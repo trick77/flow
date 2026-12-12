@@ -69,7 +69,7 @@ func (f *Fold) deployFinished(c deployCall, ok bool, output string, m mark, at t
 		f.deployRuns[id] = c.at
 	}
 	began, mine := f.deployRuns[id]
-	if !ok || !mine || state != deployDone || f.unreleased {
+	if !ok || !mine || state != deployDone || f.anyUnreleased() {
 		return
 	}
 	if rel := f.steps[event.CourseStepIdRelease]; rel.state == event.CourseStateDone && !began.After(rel.at) {

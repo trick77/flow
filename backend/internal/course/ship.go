@@ -158,6 +158,9 @@ func (f *Fold) aheadSeen(repo string, n int) {
 	if pl := f.sh.pull; pl != nil && pl.MergedAt == nil && f.sh.pullRepo != "" && f.sh.pullRepo == repo {
 		pl.Commits = n
 	}
+	if o := f.otherOf(repo); o != nil && o.pull != nil && o.pull.MergedAt == nil {
+		o.pull.Commits = n
+	}
 }
 
 // pullSaw takes a git read's commits ahead per worktree.
@@ -197,7 +200,20 @@ func (f *Fold) pullCreated(p *event.ToolFinished) {
 			pl.Base = strings.TrimSpace(b)
 		}
 	}
+	// One of another repository of the session's own (a worktree or clone beside the first) is that one's.
+	if f.known(ref.Repo) {
+		if o := f.join(ref.Repo); o != nil {
+			o.pull = pl
+			return
+		}
+	}
 	f.sh.pull, f.sh.pullRepo = pl, ref.Repo
+}
+
+// known: a worktree or clone of the session holds repo.
+func (f *Fold) known(repo string) bool {
+	return slices.ContainsFunc(f.trees, func(t tree) bool { return t.repo == repo }) ||
+		slices.ContainsFunc(f.clones, func(c clone) bool { return c.repo == repo })
 }
 
 // pullMerged takes a gh pr merge that ended ok: the pull request it names, or the cycle's when it names none, is

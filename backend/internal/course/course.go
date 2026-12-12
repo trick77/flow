@@ -14,6 +14,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"maps"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -211,6 +212,25 @@ type Fold struct {
 	// says nothing about this cycle (Steps shows it pending). Dropped for good by the first read that finds one moved;
 	// nil when none (no read before the cycle opened, as after a replay).
 	cycleHeads []Git
+
+	// Repositories (repos.go). trees: the worktrees (worktree.added); clones: repositories the host found below the
+	// session directory (SawRepo); others: the repositories beside the first one in this cycle, as they joined;
+	// self: repositories whose CI releases them (SelfRelease); mergedHeads: what each repository's last merge took,
+	// across cycles; checked: the HEAD the guard last let through per repository; lastCwd: the cwd of the last shell
+	// call's end that carried one; pushRepos: the repository beside the first a running push call pushes in;
+	// pushMarks: where each running push call began (pushMoved).
+	trees       []tree
+	clones      []clone
+	others      []*other
+	self        map[string]bool
+	mergedHeads map[string]string
+	checked     map[string]string
+	lastCwd     string
+	cwdLost     bool              // the last call moved the shell where the log cannot tell
+	pins        map[string]pin    // per repository, the course.pinned of its last merge
+	defs        map[string]string // per repository (owner/name), its default branch
+	pushRepos   map[string]string
+	pushMarks   map[string]mark
 }
 
 // startOf is where the tool call began; the current event when the fold never saw its start.
@@ -286,6 +306,9 @@ func (f *Fold) Backs(git []Git) []event.CourseBack {
 		if s := state(w.to); w.from == event.CourseStepIdMerge && refused && slices.Contains(f.refusedFor, w.to) {
 			b.Open = !satisfied(s)
 		}
+		if w.from == event.CourseStepIdMerge && !b.Open {
+			b.Open = f.otherOpen(steps, w.to)
+		}
 		out = append(out, b)
 	}
 	return out
@@ -307,6 +330,12 @@ func (f *Fold) SawGit(git []Git, began time.Time) {
 		f.cycleHeads = nil // a later reset back to the old commit is this cycle's own doing
 	}
 	f.pullSaw(git)
+	for _, o := range f.others {
+		if len(o.pushing) == 0 && !began.Before(o.pushEnd) {
+			o.pushRead = false // the read after its push: git says what it did
+		}
+	}
+	git = f.gitOf(git, "") // the first repository's gate
 	for _, id := range []event.CourseStepId{event.CourseStepIdCodeReview, event.CourseStepIdMerge} {
 		if s := f.steps[id]; s.state == event.CourseStateDone && s.commit == "" {
 			s.commit = headOf(git, f.head())
@@ -389,7 +418,7 @@ func (f *Fold) headsKept(git []Git) bool {
 }
 
 // Head is the HEAD the course is about: the one a merge would take (headOf), else the log's.
-func (f *Fold) Head(git []Git) string { return headOf(git, f.head()) }
+func (f *Fold) Head(git []Git) string { return headOf(f.gitOf(git, ""), f.head()) }
 
 // work: there is something to merge, by git (a worktree with commits of its own), by the log, or because units ran
 // in this cycle (a started session commits in its own worktree, which this host does not read), or an implementer
@@ -404,7 +433,9 @@ func New() *Fold {
 		implement: map[string]bool{}, sends: map[string]send{}, waits: map[string]bool{}, deploys: map[string]deployCall{},
 		deployRuns: map[string]time.Time{},
 		bash:       map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
-		pushing: map[string]time.Time{}, backs: map[way]int{}, bgPushes: map[string]bool{}}
+		pushing: map[string]time.Time{}, backs: map[way]int{}, bgPushes: map[string]bool{},
+		mergedHeads: map[string]string{}, checked: map[string]string{}, pushRepos: map[string]string{},
+		pushMarks: map[string]mark{}, pins: map[string]pin{}, defs: map[string]string{}}
 	for _, id := range event.CourseStepIdValues {
 		f.steps[id] = &step{state: event.CourseStatePending}
 	}
@@ -448,15 +479,21 @@ func (f *Fold) finishFrom(id event.CourseStepId, m mark, at time.Time) *step {
 }
 
 // addSpan records a pass of a step that began at m, in seq order (stable), the oldest dropped beyond maxSpans.
-func (f *Fold) addSpan(id event.CourseStepId, m mark) {
+func (f *Fold) addSpan(id event.CourseStepId, m mark) { f.addSpanOf(id, "", m) }
+
+// addSpanOf is addSpan for a repository beside the first (repo; "": a step of the first or the session's); the
+// index of the new span, -1 when it was dropped at once.
+func (f *Fold) addSpanOf(id event.CourseStepId, repo string, m mark) int {
 	i := len(f.spans)
 	for i > 0 && f.spans[i-1].Seq > m.seq {
 		i--
 	}
-	f.spans = slices.Insert(f.spans, i, event.CourseSpan{Step: id, Seq: m.seq, At: m.at})
+	f.spans = slices.Insert(f.spans, i, event.CourseSpan{Step: id, Seq: m.seq, At: m.at, Repo: repo})
 	if n := len(f.spans) - maxSpans; n > 0 {
 		f.spans = slices.Delete(f.spans, 0, n)
+		i -= n
 	}
+	return i
 }
 
 // closeSpan ends the latest open pass of a step at at; false: none open.
@@ -470,15 +507,8 @@ func (f *Fold) closeSpan(id event.CourseStepId, at time.Time) bool {
 	return true
 }
 
-// lastSpan is the index of a step's latest span, -1: none.
-func (f *Fold) lastSpan(id event.CourseStepId) int {
-	for i := len(f.spans) - 1; i >= 0; i-- {
-		if f.spans[i].Step == id {
-			return i
-		}
-	}
-	return -1
-}
+// lastSpan is the index of a step's latest span, -1: none. A repository's beside the first is not the step's.
+func (f *Fold) lastSpan(id event.CourseStepId) int { return f.lastRepoSpan(id, "") }
 
 // gateOpen: a pass of the gate runs (a push's).
 func (f *Fold) gateOpen() bool {
@@ -511,7 +541,7 @@ func (f *Fold) reopenSpan(id event.CourseStepId) {
 
 // dropSpan forgets the pass of a step that began at seq: what began it came to nothing.
 func (f *Fold) dropSpan(id event.CourseStepId, seq int) {
-	f.spans = slices.DeleteFunc(f.spans, func(s event.CourseSpan) bool { return s.Step == id && s.Seq == seq })
+	f.spans = slices.DeleteFunc(f.spans, func(s event.CourseSpan) bool { return s.Step == id && s.Seq == seq && s.Repo == "" })
 }
 
 // settleSpans ends the open pass of every step the event left not running (a unit's end, a call put back).
@@ -523,12 +553,22 @@ func (f *Fold) settleSpans(at time.Time) {
 	}
 }
 
-// Spans is where each pass of a step in this cycle began, by seq (nil: none).
+// Spans is where each pass of a step in this cycle began, by seq (nil: none). With other repositories in the cycle
+// the first one's gate, merge and release name it too.
 func (f *Fold) Spans() []event.CourseSpan {
 	if len(f.spans) == 0 {
 		return nil
 	}
-	return slices.Clone(f.spans) // closeSpan sets End anew, never through the pointer
+	out := slices.Clone(f.spans) // closeSpan sets End anew, never through the pointer
+	if len(f.others) > 0 {
+		main := f.mainRepo()
+		for i := range out {
+			if out[i].Repo == "" && slices.Contains(repoSteps, out[i].Step) {
+				out[i].Repo = main
+			}
+		}
+	}
+	return out
 }
 
 // reset puts steps of a new cycle back to pending; their rounds stay.
@@ -610,6 +650,15 @@ func (f *Fold) Apply(e event.Event) {
 			f.closeSpan(event.CourseStepIdGate, at)
 		}
 		clear(f.pushing)
+		for _, o := range f.others {
+			if len(o.pushing) > 0 {
+				f.gitMoved = true
+			}
+			clear(o.pushing)
+			f.closeRepoSpan(event.CourseStepIdGate, o.repo, at)
+		}
+		clear(f.pushRepos)
+		clear(f.pushMarks)
 		// A push in the background whose end no event told: its pass ends with the turn at the latest.
 		f.closeBgGate(at)
 		clear(f.bgPushes)
@@ -621,7 +670,13 @@ func (f *Fold) Apply(e event.Event) {
 	case *event.ToolStarted:
 		f.toolStarted(e, p)
 	case *event.ToolFinished:
+		cmd := f.bash[p.ToolID]
 		f.toolFinished(at, p)
+		if path.IsAbs(p.Cwd) {
+			// Where the shell stands after the call: its cwd, moved by the call's own cd segments.
+			f.lastCwd = cwdAfter(p.Cwd, cmd)
+			f.cwdLost = f.lastCwd == ""
+		}
 	case *event.ChildStarted:
 		// child.started follows its create_session call: the oldest one still waiting is this child's.
 		if len(f.creates) > 0 {
@@ -652,7 +707,17 @@ func (f *Fold) Apply(e event.Event) {
 	case *event.CourseRefused:
 		f.refusedCmd = p.Command
 		// A push --no-verify to a feature branch is refused for its gate, but no merge was tried.
-		if m, ok := Merging(p.Command, f.Defaults); ok && !m.PRMerge && !m.DefaultPush {
+		if m, ok := f.merging(p.Command, ""); ok && !m.PRMerge && !m.DefaultPush {
+			break
+		}
+		if o := f.join(p.Repo); o != nil {
+			o.merge.state, o.merge.at, o.merge.commit = event.CourseStateRefused, at, p.Head
+			o.merge.rounds = max(o.merge.rounds, 1)
+			f.addRepoSpan(event.CourseStepIdMerge, o.repo, f.refusedStart(p.Command, at), at)
+			o.refusedFor = slices.Clone(p.Missing)
+			for _, id := range p.Missing {
+				f.back(event.CourseStepIdMerge, id)
+			}
 			break
 		}
 		s := f.steps[event.CourseStepIdMerge]
@@ -669,17 +734,27 @@ func (f *Fold) Apply(e event.Event) {
 		}
 	case *event.CourseOverridden:
 		f.overrides[p.Head] = true
+	case *event.CourseRepo:
+		f.SawRepo(p.Path, p.Repo, p.Default)
+	case *event.CoursePinned:
+		f.pinned(p.Repo, p.Commit)
+	case *event.CourseTagged:
+		f.Tagged(p.Repo, p.Tag, at)
 	case *event.SessionStarted:
 		f.sawCwd(p.Cwd)
 	case *event.WorktreeAdded:
 		f.sawWorktree(p.Path)
 		f.worktreeAdded(p)
+		if path.IsAbs(p.Path) && p.Repo != "" && len(f.trees) < maxDirs &&
+			!slices.Contains(f.trees, tree{path.Clean(p.Path), p.Repo}) {
+			f.trees = append(f.trees, tree{path.Clean(p.Path), p.Repo})
+		}
 		if !slices.Contains(f.repos, p.Repo) {
 			f.repos = append(f.repos, p.Repo)
 		}
 		// A worktree is cut from origin/<default>: that branch is what a push must not land on unguarded.
-		if b, ok := strings.CutPrefix(p.BaseRef, "origin/"); ok && b != "" && !slices.Contains(f.Defaults, b) {
-			f.Defaults = append(f.Defaults, b)
+		if b, ok := strings.CutPrefix(p.BaseRef, "origin/"); ok && b != "" {
+			f.sawDefault(p.Repo, b)
 		}
 	}
 }
@@ -784,6 +859,18 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		case event.ToolKindBash:
 			if p.Command != "" {
 				f.bash[p.ToolID] = p.Command
+			}
+			// A push in a repository beside the first runs that one's gate. Where the call runs is told only by its
+			// end (cwd): until then where the shell stood last.
+			if pushes(p.Command) {
+				if !p.Background {
+					f.pushMarks[p.ToolID] = here
+				}
+				if o := f.join(f.repoOf(p.Command, "", pushSeg, 0)); o != nil {
+					f.pushRepos[p.ToolID] = o.repo
+					f.pushStarted(o, p.ToolID, here, p.Background)
+					break
+				}
 			}
 			// A push in the background returns at once: its end is not the gate's (git tells, later). It tries the
 			// failed push again: whether it passes is in no event, so no unit after it counts as mending.
@@ -1250,6 +1337,16 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 	default:
 		cmd, ok := f.bash[p.ToolID]
 		delete(f.bash, p.ToolID)
+		if ok && p.Cwd != "" {
+			f.pushMoved(p.ToolID, cmd, p.Cwd)
+		}
+		delete(f.pushMarks, p.ToolID)
+		if repo, other := f.pushRepos[p.ToolID]; other {
+			delete(f.pushRepos, p.ToolID)
+			if o := f.otherOf(repo); o != nil {
+				f.pushFinished(o, p.ToolID, p.Status == event.ToolStatusOk, at)
+			}
+		}
 		if f.bgPushes[p.ToolID] {
 			// A push in the background whose end is logged: its pass ends there, passed or not.
 			delete(f.bgPushes, p.ToolID)
@@ -1282,13 +1379,23 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		if strings.Contains(cmd, "push") {
 			f.pushFailed = false // a push through a wrapper (make push, a script) passed
 		}
-		m, found := Merging(cmd, f.Defaults)
+		m, found := f.merging(cmd, cmp.Or(p.Cwd, f.shellCwd()))
+		// A merge or release counts for the repository it runs in (repos.go): another one than the first keeps its own.
+		if found && (m.PRMerge || m.DefaultPush) {
+			if o := f.join(f.repoOf(cmd, p.Cwd, f.mergeSeg, m.PR)); o != nil {
+				f.mergedIn(o, m, f.startOf(p.ToolID, at), at)
+				f.resetBefore(at, event.CourseStepIdDeploy)
+				f.forgetDeploys()
+				found = false
+			}
+		}
 		// --auto only turns auto-merge on: the merge has not happened.
 		// A merge or release is a pass of its own, from its command's start to its end.
 		if found && ((m.PRMerge && !m.Auto) || m.DefaultPush) {
 			s := f.finishFrom(event.CourseStepIdMerge, f.startOf(p.ToolID, at), at)
 			s.pr, s.commit = m.PR, "" // from git (SawGit)
 			f.pullMerged(m, at)
+			f.mergedHeadOf("")
 		}
 		// A new merge, now or by auto-merge later, is not in the release made before it, nor in its deploy.
 		if found && (m.PRMerge || m.DefaultPush) {
@@ -1301,10 +1408,14 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		}
 		if Releasing(cmd) {
 			// A new release is not deployed yet.
-			f.resetBefore(at, event.CourseStepIdDeploy)
-			f.forgetDeploys()
-			f.unreleased = false
+			f.releaseDone(at)
 			start := f.startOf(p.ToolID, at)
+			if o := f.join(f.repoOf(cmd, p.Cwd, releaseSeg, 0)); o != nil {
+				f.releasedIn(o, &event.CourseRelease{At: start.at, Run: runURL.FindString(p.Output),
+					Version: releaseTag(cmd)}, start, at)
+				break
+			}
+			f.unreleased = false
 			f.finishFrom(event.CourseStepIdRelease, start, at)
 			f.released(cmd, p.Output, start.at)
 		}
@@ -1350,6 +1461,17 @@ func findings(out string) int {
 // and its review unless a mock round ran, the fixes unless any ran, the deploy until the session called deploy (in any
 // form; shown from then on, pending again after a reset).
 func (f *Fold) Steps(git []Git) []event.CourseStep {
+	out := f.mainSteps(git)
+	if len(f.others) == 0 {
+		return out
+	}
+	return f.withOthers(out, git)
+}
+
+// mainSteps is Steps with the first repository's gate, merge and release; its gate over every git entry but those of
+// the other repositories in the cycle.
+func (f *Fold) mainSteps(all []Git) []event.CourseStep {
+	git := f.gitOf(all, "")
 	head := headOf(git, f.head())
 	out := make([]event.CourseStep, 0, len(event.CourseStepIdValues))
 	for _, id := range event.CourseStepIdValues {
@@ -1391,17 +1513,21 @@ func (f *Fold) Steps(git []Git) []event.CourseStep {
 				cs.State = event.CourseStateOverridden // the owner's pass, the agent's next try still to come
 			}
 		case event.CourseStepIdCodeReview:
-			if s.state != event.CourseStateDone && s.state != event.CourseStateRunning && f.work(git) {
+			if s.state != event.CourseStateDone && s.state != event.CourseStateRunning && f.work(all) {
 				merge := f.steps[event.CourseStepIdMerge]
 				switch {
 				case f.overrides[head] && merge.state == event.CourseStateDone:
 					cs.State = event.CourseStateOverridden
-				case merge.state == event.CourseStateRefused:
+				case merge.state == event.CourseStateRefused || f.otherRefused():
 					cs.State = event.CourseStateMissing
 				}
 			}
 		}
 		out = append(out, cs)
+	}
+	if mi, ri := slices.IndexFunc(out, func(s event.CourseStep) bool { return s.ID == event.CourseStepIdMerge }),
+		slices.IndexFunc(out, func(s event.CourseStep) bool { return s.ID == event.CourseStepIdRelease }); mi >= 0 && ri >= 0 {
+		f.ciRelease(f.mainRepo(), &out[mi], &out[ri])
 	}
 	return f.settled(out)
 }
@@ -1466,22 +1592,68 @@ func gateStep(cs event.CourseStep, git []Git) event.CourseStep {
 // Check is the merge guard's answer for a command line: the steps it lacks for HEAD (none: let it run). A command
 // that merges nothing needs nothing.
 func (f *Fold) Check(command string, git []Git) (missing []event.CourseStepId, head string, merge bool) {
-	m, ok := Merging(command, f.Defaults)
+	v := f.CheckIn(command, "", git)
+	return v.Missing, v.Head, v.Merge
+}
+
+// Verdict is the merge guard's answer for a command: the steps it lacks (none: let it run), the HEAD they are
+// lacked for, the repository it merges in ("": unknown, or the session has one), and whether it merges at all.
+type Verdict struct {
+	Missing []event.CourseStepId
+	Head    string
+	Repo    string
+	Merge   bool
+}
+
+// CheckIn is Check for a command started in cwd ("": unknown). The code review is the session's; the gate is the
+// repository's the command merges in (TargetOf, repoAt; a directory no worktree or clone holds is the first
+// repository's). Where it merges is not known: the gate of every repository with commits of its own, but those whose
+// HEAD is still what their merge took.
+func (f *Fold) CheckIn(command, cwd string, git []Git) Verdict {
+	m, ok := f.merging(command, cwd)
 	if !ok {
-		return nil, "", false
+		return Verdict{}
 	}
-	head = headOf(git, f.head())
-	if f.overrides[head] {
-		return nil, head, true
+	repo, known := f.guardRepo(cwd, command)
+	if !known && f.multi() {
+		return f.checkEvery(m, git)
+	}
+	mine := f.unmerged(git, "")
+	if known {
+		mine = f.gitOf(git, repo)
+	}
+	v := Verdict{Head: headOf(mine, f.head()), Merge: true}
+	if known && f.multi() {
+		v.Repo = cmp.Or(repo, f.mainRepo())
+	}
+	// The HEAD a merge let through is the one its end took (mergedHeadOf); a refused one takes nothing.
+	defer func() {
+		if known && len(v.Missing) == 0 {
+			f.checked[cmp.Or(repo, f.mainRepo())] = v.Head
+		}
+	}()
+	if f.overrides[v.Head] {
+		return v
 	}
 	// A push --no-verify that merges nothing skips only the gate: a branch push needs no review.
 	merges := m.PRMerge || m.DefaultPush
-	if merges && f.work(git) && f.steps[event.CourseStepIdCodeReview].state != event.CourseStateDone {
-		missing = append(missing, event.CourseStepIdCodeReview)
+	keep := ""
+	if known {
+		keep = cmp.Or(repo, f.mainRepo())
 	}
-	gate := gateStep(event.CourseStep{}, git)
-	if m.NoVerify || (len(ahead(git)) > 0 && gate.State != event.CourseStateDone && gate.State != event.CourseStateOff) {
-		missing = append(missing, event.CourseStepIdGate)
+	if merges && f.work(f.unmerged(git, keep)) && f.steps[event.CourseStepIdCodeReview].state != event.CourseStateDone {
+		v.Missing = append(v.Missing, event.CourseStepIdCodeReview)
 	}
-	return missing, head, true
+	gate := gateStep(event.CourseStep{}, mine)
+	if m.NoVerify || (len(ahead(mine)) > 0 && gate.State != event.CourseStateDone && gate.State != event.CourseStateOff) {
+		v.Missing = append(v.Missing, event.CourseStepIdGate)
+	}
+	return v
+}
+
+// multi: the session knows another repository than its first (a worktree or clone of another, or one in the cycle).
+func (f *Fold) multi() bool {
+	main := f.mainRepo()
+	return len(f.others) > 0 || slices.ContainsFunc(f.trees, func(t tree) bool { return t.repo != main }) ||
+		slices.ContainsFunc(f.clones, func(c clone) bool { return c.repo != main })
 }
