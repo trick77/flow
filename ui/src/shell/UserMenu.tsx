@@ -23,14 +23,12 @@ function initials(name: string): string {
 // menu with Projects, Settings, Usage, System, the server's log page and
 // sign-out. projectsOpen, settingsOpen, usageOpen, systemOpen and logsOpen
 // mark the item of the
-// page shown. logUnseen puts the dot for unseen warnings on the Log item,
-// settingsAlert (the sandbox is outdated) puts it on the Settings item; either
-// puts it on the avatar too, so it shows with the menu closed, and the item
-// with the dot says which. The account button keeps its name and gets the
-// reasons as its description. In the rail (compact) only the avatar shows; it
-// opens Settings, settingsOpen marks it, settingsAlert dots it (the rail has
-// its own Projects, Usage, System and Log icons, Log with its own dot). Renders
-// nothing outside AuthGate.
+// page shown. settingsAlert (the sandbox is outdated) puts a dot on the
+// Settings item and on the avatar, so it shows with the menu closed. The
+// account button keeps its name and gets the reason as its description. In
+// the rail (compact) only the avatar shows; it opens Settings, settingsOpen
+// marks it, settingsAlert dots it (the rail has its own Projects, Usage,
+// System and Log icons). Renders nothing outside AuthGate.
 export function UserMenu({
   onOpenProjects,
   onOpenSettings,
@@ -42,7 +40,6 @@ export function UserMenu({
   usageOpen = false,
   systemOpen = false,
   logsOpen = false,
-  logUnseen = false,
   settingsAlert = false,
   compact = false,
 }: {
@@ -56,7 +53,6 @@ export function UserMenu({
   usageOpen?: boolean;
   systemOpen?: boolean;
   logsOpen?: boolean;
-  logUnseen?: boolean;
   settingsAlert?: boolean;
   compact?: boolean;
 }) {
@@ -67,17 +63,7 @@ export function UserMenu({
 
   if (!account) return null;
   const name = account.name;
-  const unseen = logUnseen && onOpenLogs !== undefined;
   const alert = settingsAlert && onOpenSettings !== undefined;
-  // What the avatar's dot stands for.
-  const reason =
-    alert && unseen
-      ? t("settingsAlertAndLogUnseen")
-      : alert
-        ? t("settingsAlert")
-        : unseen
-          ? t("logUnseen")
-          : null;
 
   if (compact) {
     return (
@@ -112,12 +98,12 @@ export function UserMenu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={t("account", { name })}
-        aria-describedby={reason !== null ? unseenId : undefined}
+        aria-describedby={alert ? unseenId : undefined}
         onClick={() => setOpen((o) => !o)}
       >
         <span className="avatar" aria-hidden="true">
           {initials(name)}
-          {reason !== null && <span className="log-dot" />}
+          {alert && <span className="log-dot" />}
         </span>
         <span className="user-meta">
           <span className="nm">{name}</span>
@@ -125,9 +111,9 @@ export function UserMenu({
         </span>
         <Icon name="chevUpDown" />
       </button>
-      {reason !== null && (
+      {alert && (
         <span id={unseenId} className="sr-only">
-          {reason}
+          {t("settingsAlert")}
         </span>
       )}
       {open && (
@@ -212,13 +198,6 @@ export function UserMenu({
             >
               <Icon name="list" />
               <span className="grow">{t("log")}</span>
-              {unseen && (
-                <span
-                  className="log-dot"
-                  role="img"
-                  aria-label={t("logUnseen")}
-                />
-              )}
             </button>
           )}
           {(onOpenProjects ||

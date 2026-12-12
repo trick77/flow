@@ -113,9 +113,8 @@
   line-height: 18px;
   text-align: center;
 }
-/* The gold dot marks what wants the owner: warnings and errors not seen yet
-   (the account menu's Log item, the rail's Log icon) and an outdated sandbox
-   (the Settings item, the rail's avatar); either also dots the avatar. */
+/* The gold dot marks an outdated sandbox: on the Settings item and the
+   avatars. */
 .log-dot {
   display: inline-block;
   flex: 0 0 auto;
@@ -127,19 +126,9 @@
 .rail-pages {
   padding-bottom: 6px;
 }
-.rail-pages .icon-btn {
-  position: relative;
-}
 .rail-pages .icon-btn[aria-current="page"] {
   background: var(--color-active);
   color: var(--color-ink);
-}
-.rail-pages .log-dot {
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  box-sizing: content-box;
-  border: 2px solid var(--color-panel);
 }
 .nav-row[aria-current="page"] {
   background: var(--color-active);

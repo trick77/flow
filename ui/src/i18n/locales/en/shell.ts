@@ -21,16 +21,13 @@ export const shell = {
   signOut: "Log out",
   account: "Account: {{name}}",
   plan: "Unlimited Plan",
-  // The account menu's items for usage and the server's log page; the dot (on
-  // it and on the avatar) marks warnings and errors the owner has not seen yet.
+  // The account menu's items for usage and the server's log page.
   usage: "Usage",
   system: "System",
   log: "Log",
-  logUnseen: "Unseen warnings",
-  // The same dot on the Settings item (and the avatars): the sandbox needs a
+  // The dot on the Settings item (and the avatars): the sandbox needs a
   // rebuild (Sandbox.outdated).
   settingsAlert: "Sandbox outdated",
-  settingsAlertAndLogUnseen: "Sandbox outdated, unseen warnings",
   // The rail avatar's tooltip with the dot.
   settingsWithAlert: "Settings: sandbox outdated",
   // The header's menu button on narrow screens.

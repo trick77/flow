@@ -1087,7 +1087,6 @@ export function Sidebar({
   usageOpen = false,
   systemOpen = false,
   logsOpen = false,
-  logUnseen = false,
   settingsAlert = false,
   projectsError = null,
   asks = 0,
@@ -1131,12 +1130,10 @@ export function Sidebar({
   onOpenSystem?: () => void;
   systemOpen?: boolean;
   // The server's log page: an item in the account menu (an icon in the
-  // rail); logsOpen marks it as the view shown, logUnseen puts the dot on
-  // it (and on the avatar).
+  // rail); logsOpen marks it as the view shown.
   onOpenLogs?: () => void;
   logsOpen?: boolean;
-  logUnseen?: boolean;
-  // The sandbox needs a rebuild: the same dot on Settings (account menu,
+  // The sandbox needs a rebuild: a dot on Settings (account menu,
   // avatar, the rail's avatar).
   settingsAlert?: boolean;
   // The project list failed to load: an empty list is not "no projects".
@@ -1345,9 +1342,6 @@ export function Sidebar({
         if (narrow) onCloseDrawer?.();
       }
     : undefined;
-  const logDot = logUnseen ? (
-    <span className="log-dot" role="img" aria-label={t("logUnseen")} />
-  ) : null;
   const openProjects = onOpenProjects
     ? () => {
         onOpenProjects();
@@ -1876,7 +1870,6 @@ export function Sidebar({
                   onClick={openLogs}
                 >
                   <Icon name="list" />
-                  {logDot}
                 </button>
               )}
             </div>
@@ -1962,7 +1955,6 @@ export function Sidebar({
             usageOpen={usageOpen}
             systemOpen={systemOpen}
             logsOpen={logsOpen}
-            logUnseen={logUnseen}
             settingsAlert={settingsAlert}
           />
         </>

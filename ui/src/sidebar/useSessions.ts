@@ -186,11 +186,8 @@ export interface SessionsState extends Lists {
   // away since the page loaded: gone for good, not just missing from a load.
   removed: ReadonlySet<string>;
   // logRev counts log.recorded frames: an open log page reads the records
-  // above its newest. logAlertId is the highest record id among those frames
-  // at WARN or ERROR (0: none since the page loaded): the sidebar's dot.
-  // Both change at most once per LOG_COMMIT_MS.
+  // above its newest. It changes at most once per LOG_COMMIT_MS.
   logRev: number;
-  logAlertId: number;
   // reload asks for both lists again; it settles when they are applied.
   reload: () => Promise<void>;
 }
@@ -219,8 +216,7 @@ function withoutHidden(
 
 const empty: Lists = { sessions: [], projects: [] };
 
-// LOG_COMMIT_MS is how often log.recorded frames reach logRev and logAlertId
-// at most.
+// LOG_COMMIT_MS is how often log.recorded frames reach logRev at most.
 export const LOG_COMMIT_MS = 500;
 
 // A change made while a load is under way, applied again on top of its
@@ -257,7 +253,6 @@ export function useSessions(
     setRemoved((r) => (r.has(id) ? r : new Set(r).add(id)));
   }, []);
   const [logRev, setLogRev] = useState(0);
-  const [logAlertId, setLogAlertId] = useState(0);
   // Kept apart from the lists: a load replaces those, not this.
   const [hidden, setHidden] = useState<ReadonlySet<string>>(noneHidden);
   const generation = useRef(0);
@@ -305,8 +300,8 @@ export function useSessions(
     );
   }, []);
 
-  // log.recorded frames since the last commit to logRev/logAlertId.
-  const logPending = useRef({ rev: 0, alertId: 0 });
+  // log.recorded frames since the last commit to logRev.
+  const logPending = useRef(0);
   const logTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
@@ -336,22 +331,13 @@ export function useSessions(
           addRemoved(e.sessionId);
         }
         if (e.kind === "log.recorded") {
-          const log = logPending.current;
-          log.rev += 1;
-          const id = e.logId;
-          if (
-            (e.level === "WARN" || e.level === "ERROR") &&
-            typeof id === "number"
-          ) {
-            log.alertId = Math.max(log.alertId, id);
-          }
+          logPending.current += 1;
           // Committed once per LOG_COMMIT_MS: a busy log must not render the
           // whole app on every frame.
           if (logTimer.current === null) {
             logTimer.current = setTimeout(() => {
               logTimer.current = null;
-              setLogRev(logPending.current.rev);
-              setLogAlertId(logPending.current.alertId);
+              setLogRev(logPending.current);
             }, LOG_COMMIT_MS);
           }
           // Nothing in the lists changes.
@@ -461,7 +447,6 @@ export function useSessions(
     removedRev,
     removed,
     logRev,
-    logAlertId,
     apply,
     reload,
   };

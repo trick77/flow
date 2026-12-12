@@ -17,7 +17,6 @@ import {
   type FailedDraft,
 } from "./composer/attachments";
 import { LogPage } from "./logs/LogPage";
-import { useLogDot } from "./logs/useLogDot";
 import { SystemPage } from "./system/SystemPage";
 import { UsagePage } from "./usage/UsagePage";
 import {
@@ -103,7 +102,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     removedRev,
     removed,
     logRev,
-    logAlertId,
     reload,
     reads,
   } = useSessions(EventSource, follower);
@@ -132,8 +130,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     },
     [applyList, dropDraft],
   );
-  // The Log row's dot: a warning or error the owner has not seen.
-  const logDot = useLogDot(logAlertId);
   // A row's pin, mark done and archive, each undoable from the toast.
   const actions = useSessionActions({ sessions, patch, apply, hide, unhide });
   // The address the page opened with is where it starts: no first frame on
@@ -787,7 +783,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             usageOpen={view === "usage"}
             systemOpen={view === "system"}
             logsOpen={view === "logs"}
-            logUnseen={logDot.unseen}
             settingsAlert={sandbox?.outdated === true}
             asks={egressAsks.asks.length}
             // A frame later: after the closing drawer's own focus return.
@@ -918,13 +913,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
           )}
           {view === "logs" && (
             <ViewBoundary>
-              <LogPage
-                projects={projects}
-                logRev={logRev}
-                logAlertId={logAlertId}
-                markSeen={logDot.markSeen}
-                onBack={back}
-              />
+              <LogPage projects={projects} logRev={logRev} onBack={back} />
             </ViewBoundary>
           )}
           {view === "usage" && (

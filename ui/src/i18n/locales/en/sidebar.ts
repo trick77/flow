@@ -148,13 +148,11 @@ export const sidebar = {
   schedulesAttention_other: "{{n}} schedule runs to look at",
   // A session a schedule started (not "scheduled": its own timers).
   fromSchedule: "Started by a schedule",
-  // The rail's icons for the projects page and the server's log page; the
-  // log's dot marks warnings and errors the owner has not seen yet.
+  // The rail's icons for the projects page and the server's log page.
   projects: "Projects",
   log: "Log",
   usage: "Usage",
   system: "System",
-  logUnseen: "Unseen warnings",
   // The sandbox notice's actions (its state: shell namespace). Details and
   // Settings open the Settings page.
   sandboxStart: "Start",
