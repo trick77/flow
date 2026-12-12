@@ -127,6 +127,8 @@ type Service struct {
 	// Now is the clock (tests); nil: time.Now. Open is how long a question stays open (0: AskOpen).
 	Now  func() time.Time
 	Open time.Duration
+	// Hosts describes the hosts asked about and given a rule; nil: no descriptions.
+	Hosts *Describer
 
 	mu    sync.Mutex
 	rules []RuleRow
@@ -284,6 +286,8 @@ func (s *Service) announce(ctx context.Context, a *ask) {
 		project, session = s.Names(nctx, a.ProjectID, a.SessionID)
 		cancel()
 	}
+	s.Hosts.Want(a.Host)
+	desc := s.Hosts.Description(a.Host)
 	s.mu.Lock()
 	if s.asks[hostPort{a.Host, a.Port}] != a {
 		s.mu.Unlock()
@@ -291,7 +295,7 @@ func (s *Service) announce(ctx context.Context, a *ask) {
 	}
 	a.ProjectName, a.SessionTitle = project, session
 	snap := a.Ask
-	s.publishLocked(apitypes.AppEvent{Kind: apitypes.AppEventKindEgressAsked, EgressAsk: askView(snap)})
+	s.publishLocked(apitypes.AppEvent{Kind: apitypes.AppEventKindEgressAsked, EgressAsk: askView(snap, desc)})
 	s.mu.Unlock()
 	s.log().Info("egress asked", "host", snap.Host, "port", snap.Port, "project", snap.ProjectID,
 		"session", snap.SessionID)
@@ -410,7 +414,11 @@ func (s *Service) Put(ctx context.Context, r RuleRow) (RuleRow, error) {
 		return RuleRow{}, ErrInvalid{Field: "verdict"}
 	}
 	r.Port = RulePort(r.Port)
-	return s.store(ctx, r)
+	out, err := s.store(ctx, r)
+	if err == nil {
+		s.Hosts.Want(out.Pattern)
+	}
+	return out, err
 }
 
 func (s *Service) store(ctx context.Context, r RuleRow) (RuleRow, error) {
@@ -477,8 +485,8 @@ func (s *Service) Close() {
 	}
 }
 
-func askView(a Ask) *apitypes.EgressAsk {
+func askView(a Ask, description string) *apitypes.EgressAsk {
 	return &apitypes.EgressAsk{ID: a.ID, Host: a.Host, Port: a.Port, ProjectID: a.ProjectID,
 		ProjectName: a.ProjectName, SessionID: a.SessionID, SessionTitle: a.SessionTitle, AskedAt: a.AskedAt,
-		ExpiresAt: a.ExpiresAt}
+		ExpiresAt: a.ExpiresAt, Description: description}
 }

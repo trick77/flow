@@ -2,7 +2,7 @@
 
 # Database schema
 
-40 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+41 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -102,6 +102,18 @@ Indexes:
 Checks:
 
 - `CHECK (kind IN ('github', 'claude_token', 'anthropic', 'opencode_provider'))`
+
+## egress_hosts
+
+Go types:
+
+- `egress.HostRow` (internal/egress): HostRow is what the helper model said runs over one host or pattern. An empty Description: asked, the model does not know it; never asked again.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `host` | TEXT | yes |  | 1 |
+| `description` | TEXT | no | `''` |  |
+| `asked_at` | TEXT | no |  |  |
 
 ## egress_log
 
@@ -1214,6 +1226,11 @@ erDiagram
         TEXT refresh_expires_at
         TEXT created_at
         TEXT updated_at
+    }
+    egress_hosts {
+        TEXT host PK
+        TEXT description
+        TEXT asked_at
     }
     egress_log {
         TEXT day

@@ -473,6 +473,9 @@ type EgressBuiltin struct {
 	Pattern string `json:"pattern"`
 	// Who needs it, a few words.
 	Why string `json:"why"`
+	// What runs over the host, a few words written by the helper model; absent when the model does not know the host
+	// or was not asked yet.
+	Description string `json:"description,omitempty"`
 }
 
 // EgressOverview is part of the contract.
@@ -553,6 +556,9 @@ type EgressRule struct {
 	CreatedAt time.Time `json:"createdAt"`
 	// The last connection it decided, from the target log (7 days).
 	LastUsed *time.Time `json:"lastUsed,omitempty"`
+	// What runs over the host, a few words written by the helper model; kind host only; absent when the model does
+	// not know the host or was not asked yet.
+	Description string `json:"description,omitempty"`
 }
 
 // EgressRuleCreate is part of the contract.
@@ -595,6 +601,9 @@ type EgressLogEntry struct {
 	// Connections in the 7 days.
 	Count    int64     `json:"count"`
 	LastSeen time.Time `json:"lastSeen"`
+	// What runs over the host, a few words written by the helper model; absent when the model does not know the host
+	// or was not asked yet.
+	Description string `json:"description,omitempty"`
 }
 
 // EgressAsk is part of the contract.
@@ -610,6 +619,9 @@ type EgressAsk struct {
 	AskedAt      time.Time `json:"askedAt"`
 	// When the question closes unanswered.
 	ExpiresAt time.Time `json:"expiresAt"`
+	// What runs over the host, a few words written by the helper model; absent when the model does not know the host
+	// or was not asked yet.
+	Description string `json:"description,omitempty"`
 }
 
 // EgressAnswerKind is part of the contract.
@@ -1602,12 +1614,14 @@ const (
 	AppEventKindScheduleRemoved    AppEventKind = "schedule.removed"
 	AppEventKindEgressAsked        AppEventKind = "egress.asked"
 	AppEventKindEgressSettled      AppEventKind = "egress.settled"
+	AppEventKindEgressDescribed    AppEventKind = "egress.described"
 )
 
 // AppEventKindValues lists every AppEventKind.
-var AppEventKindValues = []AppEventKind{AppEventKindSessionUpdated, AppEventKindSessionRemoved, AppEventKindProjectUpdated, AppEventKindProjectRemoved, AppEventKindSandboxUpdated, AppEventKindConnectionsUpdated, AppEventKindProfileUpdated, AppEventKindLogRecorded, AppEventKindScheduleUpdated, AppEventKindScheduleRemoved, AppEventKindEgressAsked, AppEventKindEgressSettled}
+var AppEventKindValues = []AppEventKind{AppEventKindSessionUpdated, AppEventKindSessionRemoved, AppEventKindProjectUpdated, AppEventKindProjectRemoved, AppEventKindSandboxUpdated, AppEventKindConnectionsUpdated, AppEventKindProfileUpdated, AppEventKindLogRecorded, AppEventKindScheduleUpdated, AppEventKindScheduleRemoved, AppEventKindEgressAsked, AppEventKindEgressSettled, AppEventKindEgressDescribed}
 
-// AppEvent: One frame of /api/events; the field named by kind is set.
+// AppEvent: One frame of /api/events; the field named by kind is set. egress.described carries none: hosts got
+// descriptions, re-read the egress lists.
 type AppEvent struct {
 	Kind      AppEventKind    `json:"kind"`
 	Session   *SessionSummary `json:"session,omitempty"`

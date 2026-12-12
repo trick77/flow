@@ -271,6 +271,7 @@ type egressParts struct {
 	proxy *egress.Proxy
 	watch *egress.Watch
 	own   *egress.Own
+	hosts *egress.Describer
 }
 
 // newEgress loads the rules and the mode and builds the proxy whenever BACKEND_EGRESS_LISTEN is set, the switch on or
@@ -300,6 +301,11 @@ func newEgress(ctx context.Context, cfg config.Config, db *sql.DB, publish func(
 	if err := eg.svc.Load(ctx); err != nil {
 		return nil, err
 	}
+	eg.hosts = &egress.Describer{Store: egress.SQL{DB: db}, Publish: publish, Log: log, Batch: helper.HostsPerCall}
+	if err := eg.hosts.Load(ctx); err != nil {
+		return nil, err
+	}
+	eg.svc.Hosts = eg.hosts
 	if cfg.Egress.LegacyDenySet {
 		n, err := eg.svc.SeedEnv(ctx, cfg.Egress.LegacyDeny)
 		if err != nil {
@@ -360,6 +366,7 @@ func (eg *egressParts) attach(ctx context.Context, notes *notify.Service, manage
 func (eg *egressParts) run(ctx context.Context, cfg config.Config, manager *sandboxes.Manager) <-chan struct{} {
 	done := make(chan struct{})
 	var wg sync.WaitGroup
+	wg.Go(func() { eg.hosts.Run(ctx) })
 	if eg.proxy != nil {
 		wg.Go(func() { eg.own.Run(ctx, egress.OwnEvery, egress.OwnRetry) })
 		wg.Go(func() { eg.rec.Run(ctx) })
@@ -392,11 +399,12 @@ func logHelperOff(log *slog.Logger) {
 }
 
 // attachHelper builds the helper service for h and hands it the session titles and recaps, and to sched (when not
-// nil) the reading of interval text and the naming of a schedule from its prompt; without a model it does nothing.
+// nil) the reading of interval text and the naming of a schedule from its prompt, and to hosts (when not nil) the
+// egress host descriptions; without a model it does nothing.
 // llmwire reads its variables through lookup: nil is the process environment, tests pass a map. The "on" line comes
 // once the helper is attached, so it never shows for one that failed to build or is not used.
-func attachHelper(svc *sessions.Service, sched *schedules.Service, h config.Helper, lookup func(string) (string, bool),
-	meter helper.Meter, log *slog.Logger) error {
+func attachHelper(svc *sessions.Service, sched *schedules.Service, hosts *egress.Describer, h config.Helper,
+	lookup func(string) (string, bool), meter helper.Meter, log *slog.Logger) error {
 	titles, err := helper.New(h.Model, lookup, meter, log)
 	if err != nil {
 		return fmt.Errorf("BACKEND_HELPER_MODEL: %w", err)
@@ -409,6 +417,9 @@ func attachHelper(svc *sessions.Service, sched *schedules.Service, h config.Help
 	if sched != nil {
 		sched.Gate = titles.ParseSchedule
 		sched.Namer = titles.ScheduleName
+	}
+	if hosts != nil {
+		hosts.SetDescribe(titles.DescribeHosts)
 	}
 	logHelperOn(log, titles)
 	return nil
@@ -558,7 +569,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	svc.MaxPeerMessages = cfg.MaxPeerMessages
 	svc.IdleStopAfter = cfg.SessionIdleStop
 	svc.Keys = creds
-	if err := attachHelper(svc, sched, cfg.Helper, os.LookupEnv, meter, areaLog("helper")); err != nil {
+	if err := attachHelper(svc, sched, eg.hosts, cfg.Helper, os.LookupEnv, meter, areaLog("helper")); err != nil {
 		return nil, nil, nil, nil, err
 	}
 	svc.Preferences = func(ctx context.Context) (flowdproto.Preferences, error) {

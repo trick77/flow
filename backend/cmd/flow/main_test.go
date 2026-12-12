@@ -18,6 +18,7 @@ import (
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/checks"
 	"github.com/trick77/flow/internal/config"
+	"github.com/trick77/flow/internal/egress"
 	"github.com/trick77/flow/internal/github"
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/metering"
@@ -54,6 +55,9 @@ func TestNewEgress_seedsTheRetiredDenyList(t *testing.T) {
 		if len(rules) != 1 || rules[0].Pattern != "203.0.113.7/32" || !rules[0].FromEnv ||
 			!eg.svc.Refuses(netip.MustParseAddr("203.0.113.7")) {
 			t.Errorf("rules %+v", rules)
+		}
+		if eg.hosts == nil || eg.svc.Hosts != eg.hosts {
+			t.Errorf("describer %p, the service's %p", eg.hosts, eg.svc.Hosts)
 		}
 		eg.svc.Close()
 	}
@@ -92,7 +96,8 @@ func TestAttachHelper(t *testing.T) {
 	svc := &sessions.Service{}
 	on := config.Helper{Model: "glm-5.3-flash"}
 	sched := &schedules.Service{}
-	if err := attachHelper(svc, sched, on, envMap(map[string]string{"LLMWIRE_ZAI_API_KEY": secret}), nil, log); err != nil ||
+	if err := attachHelper(svc, sched, &egress.Describer{}, on, envMap(map[string]string{"LLMWIRE_ZAI_API_KEY": secret}),
+		nil, log); err != nil ||
 		svc.Titles == nil || svc.Recaps == nil || sched.Gate == nil || sched.Namer == nil {
 		t.Fatalf("on: %v, titles %v, recaps %v, gate set %v, namer set %v", err, svc.Titles, svc.Recaps, sched.Gate != nil,
 			sched.Namer != nil)
@@ -102,7 +107,7 @@ func TestAttachHelper(t *testing.T) {
 		t.Errorf("on: %q", out)
 	}
 	svc, sched = &sessions.Service{}, &schedules.Service{}
-	if err := attachHelper(svc, sched, on, envMap(nil), nil, log); err == nil ||
+	if err := attachHelper(svc, sched, nil, on, envMap(nil), nil, log); err == nil ||
 		!strings.Contains(err.Error(), "LLMWIRE_ZAI_API_KEY") || svc.Titles != nil {
 		t.Errorf("missing key: %v, titles %v", err, svc.Titles)
 	}

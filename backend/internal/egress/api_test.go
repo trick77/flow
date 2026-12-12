@@ -137,6 +137,77 @@ func TestAPI_recentAndQuestions(t *testing.T) {
 	}
 }
 
+// The lists carry the stored descriptions and want the hosts not described yet: a rule put, the rules, the recent
+// log, the built-ins, the questions. An address rule has none and is never asked about.
+func TestAPI_descriptions(t *testing.T) {
+	a, r := newAPI(t)
+	store := SQL{DB: r.db}
+	if err := store.PutHosts(t.Context(), []HostRow{{Host: "github.com", Description: "GitHub", AskedAt: r.clock()},
+		{Host: "rule.example", Description: "R", AskedAt: r.clock()}}); err != nil {
+		t.Fatal(err)
+	}
+	d := newDescriber(t, store, 100, false)
+	r.svc.Hosts = d.d
+	for _, p := range []string{"rule.example", "missing.example", "10.0.0.0/8"} {
+		if _, err := r.svc.Put(t.Context(), RuleRow{Pattern: p, Verdict: Deny}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.d.SetDescribe(d.fake)
+	if _, err := r.svc.Put(t.Context(), RuleRow{Pattern: "Put.Example", Verdict: Allow}); err != nil {
+		t.Fatal(err)
+	}
+	d.next(t, "put.example").answer(map[string]string{"put.example": "P"}, true)
+	d.described(t)
+
+	rules := decodeBody[[]apitypes.EgressRule](t, call(t, a.ListEgressRules, "GET", "/api/egress/rules", "", nil))
+	got := map[string]string{}
+	for _, rule := range rules {
+		got[rule.Pattern] = rule.Description
+	}
+	if len(got) != 4 || got["rule.example"] != "R" || got["put.example"] != "P" || got["missing.example"] != "" ||
+		got["10.0.0.0/8"] != "" {
+		t.Errorf("rules %v", got)
+	}
+	d.next(t, "missing.example").answer(map[string]string{}, true)
+
+	entries := decodeBody[[]apitypes.EgressLogEntry](t, call(t, a.ListEgressLog, "GET", "/api/egress/log", "", nil))
+	for _, e := range entries {
+		if want := map[string]string{"github.com": "GitHub"}[e.Host]; e.Description != want {
+			t.Errorf("entry %s: %q, want %q", e.Host, e.Description, want)
+		}
+	}
+	d.next(t, "old.example").answer(map[string]string{"old.example": ""}, true)
+
+	o := decodeBody[apitypes.EgressOverview](t, call(t, a.GetEgress, "GET", "/api/egress", "", nil))
+	var wantBuiltin []string
+	for _, b := range o.Builtin {
+		if want := map[string]string{"github.com": "GitHub"}[b.Pattern]; b.Description != want {
+			t.Errorf("built-in %s: %q, want %q", b.Pattern, b.Description, want)
+		}
+		if b.Pattern != "github.com" {
+			wantBuiltin = append(wantBuiltin, b.Pattern)
+		}
+	}
+	d.next(t, wantBuiltin...).answer(map[string]string{"api.anthropic.com": "Claude API"}, true)
+	d.described(t)
+
+	held := r.hold(t.Context(), "api.anthropic.com", 8443, Origin{}, time.Hour)
+	if q := r.nextEvent(t, apitypes.AppEventKindEgressAsked).EgressAsk; q.Description != "Claude API" {
+		t.Errorf("asked %+v", q)
+	}
+	asks := decodeBody[[]apitypes.EgressAsk](t, call(t, a.ListEgressAsks, "GET", "/api/egress/asks", "", nil))
+	if len(asks) != 1 || asks[0].Description != "Claude API" {
+		t.Errorf("asks %+v", asks)
+	}
+	// Nothing new was wanted on the way: the next call is the sentinel's alone.
+	if n := d.settle(t, "z.example"); n != 0 {
+		t.Errorf("%d events pending", n)
+	}
+	r.svc.Close()
+	waittest.Recv(t, "verdict", held)
+}
+
 func TestAPI_checkNow(t *testing.T) {
 	a, _ := newAPI(t)
 	a.Watch.Warm = func(context.Context) (StatusAPI, error) {

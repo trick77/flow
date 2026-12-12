@@ -39,6 +39,16 @@ type RuleRow struct {
 	CreatedAt time.Time
 }
 
+// HostRow is what the helper model said runs over one host or pattern. An empty Description: asked, the model does
+// not know it; never asked again.
+//
+// Table: egress_hosts
+type HostRow struct {
+	Host        string
+	Description string
+	AskedAt     time.Time
+}
+
 // RuleKind tells a host rule from an address rule.
 type RuleKind string
 
