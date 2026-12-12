@@ -174,7 +174,7 @@ describe("SystemPage", () => {
     routes();
     await show();
     const versions = section(en.versions);
-    expect(within(versions).getByText("flow 0.1.152")).toBeInTheDocument();
+    expect(within(versions).getByText("0.1.152")).toBeInTheDocument();
     expect(within(versions).getByText("0.1.150")).toBeInTheDocument();
     expect(within(versions).getByText("Claude Code")).toBeInTheDocument();
     expect(within(versions).getByText(en.updateAvailable)).toBeInTheDocument();
@@ -344,7 +344,7 @@ describe("SystemPage", () => {
       errors.internal,
     );
     expect(within(section(en.versions)).queryByRole("alert")).toBeNull();
-    expect(screen.getByText("flow 0.1.152")).toBeInTheDocument();
+    expect(screen.getByText("0.1.152")).toBeInTheDocument();
     expect(screen.getAllByRole("meter").length).toBeGreaterThan(0);
   });
 
@@ -363,7 +363,7 @@ describe("SystemPage", () => {
     ).toBeInTheDocument();
     // Everything came with it: no section still loading.
     expect(screen.getByText("Claude Code")).toBeInTheDocument();
-    expect(screen.getByText("flow 0.1.152")).toBeInTheDocument();
+    expect(screen.getByText("0.1.152")).toBeInTheDocument();
     expect(screen.getAllByRole("meter").length).toBeGreaterThan(0);
     expect(screen.queryByText(en.loading)).toBeNull();
   });
@@ -373,7 +373,7 @@ describe("SystemPage", () => {
     routes({ "GET /api/harnesses": list.response });
     await show();
     // The grace is the least it waits; the hang guard is the test timeout.
-    expect(await screen.findByText("flow 0.1.152")).toBeInTheDocument();
+    expect(await screen.findByText("0.1.152")).toBeInTheDocument();
     expect(screen.queryByText("Claude Code")).toBeNull();
     await act(async () => list.release());
     expect(await screen.findByText("Claude Code")).toBeInTheDocument();
@@ -484,7 +484,7 @@ describe("SystemPage", () => {
       expect(within(section(en.versions)).getByRole("alert")).toHaveTextContent(
         errors.sandbox_unavailable,
       );
-      expect(screen.getByText("flow 0.1.152")).toBeInTheDocument();
+      expect(screen.getByText("0.1.152")).toBeInTheDocument();
 
       hidden = true;
       await act(async () => {
@@ -497,7 +497,7 @@ describe("SystemPage", () => {
         document.dispatchEvent(new Event("visibilitychange"));
       });
       expect(system()).toBe(3);
-      expect(screen.getByText("flow 0.1.153")).toBeInTheDocument();
+      expect(screen.getByText("0.1.153")).toBeInTheDocument();
       expect(within(section(en.versions)).queryByRole("alert")).toBeNull();
 
       view.unmount();

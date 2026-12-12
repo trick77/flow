@@ -2069,7 +2069,7 @@
         "type": "object", "description": "The server and the sandbox now.", "required": ["version", "startedAt", "databaseBytes"],
         "properties": {
           "version": { "type": "string", "description": "The server's build." },
-          "startedAt": { "type": "string", "format": "date-time", "description": "When the server started." },
+          "startedAt": { "type": "string", "format": "date-time", "description": "When the flow process started." },
           "databaseBytes": { "type": "integer", "format": "int64", "description": "The database's size on disk, its write-ahead log included; 0 when unreadable." },
           "hostMemoryBytes": { "type": "integer", "format": "int64", "description": "The host's memory. Absent: unknown." },
           "live": { "$ref": "#/components/schemas/SystemLive", "description": "The sandbox's load. Absent: the sandbox is not warm or its flowd cannot say." }

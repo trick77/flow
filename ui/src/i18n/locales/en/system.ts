@@ -22,8 +22,7 @@ export const system = {
   range30d: "30d",
 
   versions: "Versions",
-  server: "Server",
-  serverVersion: "flow {{version}}",
+  flow: "Flow",
   flowd: "flowd",
   pinned: "pinned",
   latest: "latest {{version}}",
