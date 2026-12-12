@@ -9,7 +9,10 @@ export interface Error {
   code: ErrorCode;
   /** The request field at fault, for invalid_request. */
   field?: string;
-  /** For logs and bug reports only; the UI never shows it as the message. */
+  /**
+   * For logs and bug reports only, unless an operation documents it as a code the UI words; the UI never
+   * shows it as the message.
+   */
   detail?: string;
   /** What the archive would lose, for work_would_be_lost. */
   archiveCheck?: ArchiveCheck;
@@ -350,7 +353,13 @@ export interface DeployServerView {
   host?: string;
   /** What runs there; empty when it could not be asked. */
   targets: DeployTarget[];
-  /** Why the server could not be asked, short; absent when it answered. */
+  /**
+   * Why the server could not be asked, a code for the UI to word; absent when it answered.
+   * token_unreadable (the stored token no longer opens with the seal key), token_refused (the agent
+   * answered 401), unreachable (no connection), timeout, bad_status (another non-2xx answer), not_agent
+   * (404: no deploy agent API at this URL), bad_answer (an answer Flow cannot read). Other codes may
+   * come later.
+   */
   error?: string;
 }
 

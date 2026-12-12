@@ -24,7 +24,12 @@ var (
 	ErrUnauthorized = errors.New("deploy: agent refused the token")
 	ErrNotFound     = errors.New("deploy: not found")
 	ErrBusy         = errors.New("deploy: a deploy of this compose project is in progress")
+	// ErrRequestIDTaken is the agent's 409 for a request_id it saw with another target.
+	ErrRequestIDTaken = errors.New("deploy: request id used for another target")
 )
+
+// requestIDTaken is the agent's error text for ErrRequestIDTaken.
+const requestIDTaken = "request_id was used for another target"
 
 // NotDeployableError is the agent's 422: the target exists but the agent will not deploy it.
 type NotDeployableError struct{ Reason string }
@@ -108,8 +113,17 @@ type Run struct {
 	EndedAt       *time.Time `json:"ended_at,omitempty"`
 }
 
-// Ended reports whether the run is over.
-func (r Run) Ended() bool { return r.State == StateDone || r.State == StateFailed }
+// Ended reports whether the run is over: it has an end time, or a state that is none of the running ones (an agent
+// newer than Flow may end a run in a state Flow does not know).
+func (r Run) Ended() bool {
+	switch {
+	case r.EndedAt != nil:
+		return true
+	case r.State == StateQueued, r.State == StatePulling, r.State == StateStarting:
+		return false
+	}
+	return true
+}
 
 // Client talks to deploy agents. The token travels only in the Authorization header; no error carries it.
 type Client struct {
@@ -139,9 +153,32 @@ func (c Client) Inventory(ctx context.Context, baseURL, token string) (Inventory
 	return inv, err
 }
 
-// Start asks the agent to deploy a compose service.
-func (c Client) Start(ctx context.Context, baseURL, token, project, service, expectVersion string) (Run, error) {
-	body, err := json.Marshal(map[string]string{"project": project, "service": service, "expect_version": expectVersion})
+// validRequestID is the agent's rule for a request_id: 1-128 printable ASCII characters, no space.
+func validRequestID(id string) bool {
+	if id == "" || len(id) > 128 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		if c := id[i]; c <= ' ' || c >= 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// Start asks the agent to deploy a compose service. requestID, when not empty, makes the start idempotent: the agent
+// answers a repeat with the same id with the run it started for it (200, a new run 202), and refuses the id for
+// another target (ErrRequestIDTaken).
+func (c Client) Start(ctx context.Context, baseURL, token, project, service, expectVersion, requestID string) (Run,
+	error) {
+	in := map[string]string{"project": project, "service": service, "expect_version": expectVersion}
+	if requestID != "" {
+		if !validRequestID(requestID) {
+			return Run{}, errors.New("deploy: invalid request id")
+		}
+		in["request_id"] = requestID
+	}
+	body, err := json.Marshal(in)
 	if err != nil {
 		return Run{}, err
 	}
@@ -217,6 +254,9 @@ func statusErr(code int, data []byte, token string) error {
 	case http.StatusNotFound:
 		return ErrNotFound
 	case http.StatusConflict:
+		if e.Error == requestIDTaken {
+			return ErrRequestIDTaken
+		}
 		return ErrBusy
 	case http.StatusUnprocessableEntity:
 		return &NotDeployableError{Reason: e.Reason}

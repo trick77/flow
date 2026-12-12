@@ -1,4 +1,5 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -41,21 +42,79 @@ const reasonKeys: Partial<
   self: "deployReasonSelf",
 };
 
+type ErrorKey =
+  | "deployErrorTokenUnreadable"
+  | "deployErrorTokenRefused"
+  | "deployErrorUnreachable"
+  | "deployErrorTimeout"
+  | "deployErrorBadStatus"
+  | "deployErrorNotAgent"
+  | "deployErrorBadAnswer";
+
+// errorKeys words the code a server could not be asked with; another code
+// reads as could not be asked, with the code.
+const errorKeys: Partial<Record<string, ErrorKey>> = {
+  token_unreadable: "deployErrorTokenUnreadable",
+  token_refused: "deployErrorTokenRefused",
+  unreachable: "deployErrorUnreachable",
+  timeout: "deployErrorTimeout",
+  bad_status: "deployErrorBadStatus",
+  not_agent: "deployErrorNotAgent",
+  bad_answer: "deployErrorBadAnswer",
+};
+
+type InvalidKey =
+  | "deployInvalidName"
+  | "deployInvalidUrlFormat"
+  | "deployInvalidUrlHttps"
+  | "deployInvalidUrlHost"
+  | "deployInvalidUrlPlain"
+  | "deployInvalidTokenLength"
+  | "deployInvalidTokenChars";
+
+// invalidKeys words the rule a refused field broke, by field and the server's
+// code; another reads as the generic invalid request.
+const invalidKeys: Partial<Record<string, InvalidKey>> = {
+  "name:name_format": "deployInvalidName",
+  "url:url_format": "deployInvalidUrlFormat",
+  "url:url_https": "deployInvalidUrlHttps",
+  "url:url_host": "deployInvalidUrlHost",
+  "url:url_plain": "deployInvalidUrlPlain",
+  "token:token_length": "deployInvalidTokenLength",
+  "token:token_chars": "deployInvalidTokenChars",
+};
+
+// serverError says why a server could not be asked, from its code.
+function serverError(t: TFunction<"settings">, code: string): string {
+  const key = errorKeys[code];
+  return key ? t(key) : t("deployErrorOther", { code });
+}
+
 // DeployServers is the register of deploy agents: each server with what its
 // agent says runs there (or why it could not be asked), its removal, which
 // asks first, and the form to add one. Read once when the page loads and
-// again after an add; no polling.
+// again after an add or a removal; no polling.
 export function DeployServers() {
   const { t } = useTranslation("settings");
   const [listed, setListed] = useState<Listed>({ kind: "loading" });
-  // Bumped to read the list again after an add.
+  // Bumped to read the list again after a change (an add, a removal): an
+  // answer to a read from before it is dropped.
   const [rev, setRev] = useState(0);
+  // Servers removed here: a read still out when one went (the server asks
+  // every agent, up to 10 s) must not bring it back.
+  const gone = useRef(new Set<string>());
 
   useEffect(() => {
     let live = true;
     listDeployServers().then(
       (answer) => {
-        if (live) setListed({ kind: "ready", servers: answer.servers });
+        if (live)
+          setListed({
+            kind: "ready",
+            servers: answer.servers.filter(
+              (s) => !gone.current.has(s.server.id),
+            ),
+          });
       },
       (err: unknown) => {
         if (live) setListed({ kind: "failed", code: errorCode(err) });
@@ -66,12 +125,15 @@ export function DeployServers() {
     };
   }, [rev]);
 
-  const removed = (id: string) =>
+  const removed = (id: string) => {
+    gone.current.add(id);
     setListed((l) =>
       l.kind === "ready"
         ? { ...l, servers: l.servers.filter((s) => s.server.id !== id) }
         : l,
     );
+    setRev((n) => n + 1);
+  };
 
   return (
     <div className="dep">
@@ -186,7 +248,7 @@ function ServerRow({
       )}
       {view.error !== undefined ? (
         <p className="page-error" role="alert">
-          {view.error}
+          {serverError(t, view.error)}
         </p>
       ) : view.targets.length === 0 ? (
         <p className="dep-none">{t("deployNoTargets")}</p>
@@ -256,8 +318,9 @@ const FIELDS: readonly Field[] = ["name", "url", "token"];
 type Refused = { field?: Field; message: string };
 
 // AddServer is the form to register a deploy agent: name, URL and token
-// (write-only, never shown again). A refused field gets the server's reason
-// below it; a failure without a field goes to the notices.
+// (write-only, never shown again). A refused field gets the rule it broke,
+// worded from the server's code, below it; a failure without a field goes to
+// the notices.
 function AddServer({ onAdded }: { onAdded: () => void }) {
   const { t } = useTranslation("settings");
   const [draft, setDraft] = useState<Record<Field, string>>({
@@ -300,9 +363,10 @@ function AddServer({ onAdded }: { onAdded: () => void }) {
         }
         if (code === "invalid_request" && err instanceof ApiError) {
           const field = FIELDS.find((f) => f === err.field);
+          const key = field && invalidKeys[`${field}:${err.detailCode}`];
           setRefused({
             field,
-            message: err.detail ?? t(code, { ns: "errors" }),
+            message: key ? t(key) : t(code, { ns: "errors" }),
           });
           return;
         }

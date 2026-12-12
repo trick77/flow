@@ -330,7 +330,8 @@ on the host. Only services labelled `ship.deploy=true` take part.
 Settings › Deploy servers registers one: a name, its `https` URL, the token. Flow stores only that (table
 `deploy_servers`, the token sealed with `BACKEND_SEAL_KEY` like the other secrets) and asks each server live what
 runs there: no static map of images to servers. A running image belongs to a project when its repository is
-`ghcr.io/<owner>/<repo>` or `ghcr.io/<owner>/<repo>-<suffix>` for one of the project's GitHub repos. Flow's server
+`ghcr.io/<owner>/<repo>` or `ghcr.io/<owner>/<repo>-<suffix>` for one of the project's GitHub repos and no other
+project's repo matches it longer (`trick77/ship-kit`'s images are not `trick77/ship`'s). Flow's server
 needs outbound HTTPS to every registered URL.
 
 While at least one server is registered, an orchestrator session gets the MCP tool `deploy` (OpenCode sessions do
@@ -343,7 +344,8 @@ start. Its forms:
 
 Flow talks to the agent; the token never enters the sandbox. A session deploys only targets whose image belongs to
 its own project; subagents cannot call the tool. "Release and deploy" to an orchestrator: it starts the release,
-waits for the run, then calls `deploy` with the released version; the course shows `deploy` after `release`.
+waits for the run, then calls `deploy` with the released version; once a session called `deploy`, its course shows
+`deploy` after `release`.
 
 Flow itself: run an agent on Flow's host and label Flow's own compose service `ship.deploy=true`. Flow restarts in
 the middle of the run; the session reads the result afterwards with `server` + `id`.

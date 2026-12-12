@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,13 +20,14 @@ import (
 	"github.com/trick77/flow/internal/store"
 )
 
+// fakeRepos is every project's repos; a "broken" key fails the read.
 type fakeRepos map[string][]string
 
-func (f fakeRepos) ProjectRepos(_ context.Context, id string) ([]string, error) {
-	if id == "broken" {
+func (f fakeRepos) AllRepos(context.Context) (map[string][]string, error) {
+	if _, ok := f["broken"]; ok {
 		return nil, errors.New("repos down")
 	}
-	return f[id], nil
+	return f, nil
 }
 
 // agent plays one deploy agent: its inventory, and the starts it was asked for.
@@ -166,19 +169,25 @@ func TestOverview_serverDownAndTokenUnreadable(t *testing.T) {
 	if views[0].Server.Name != "a-up" || views[0].Inventory == nil || len(views[0].Inventory.Targets) != 1 || views[0].Error != "" {
 		t.Errorf("up: %+v", views[0])
 	}
-	for i, want := range map[int]string{1: "unreachable", 2: "token unreadable", 3: "token refused"} {
+	for i, want := range map[int]string{1: ErrorUnreachable, 2: ErrorTokenUnreadable, 3: ErrorTokenRefused} {
 		if views[i].Inventory != nil || views[i].Error != want {
 			t.Errorf("view %d: %+v, want error %q", i, views[i], want)
 		}
 	}
 }
 
+// A server's error is a code, never prose: the UI words it.
 func TestShort(t *testing.T) {
 	for err, want := range map[error]string{
-		ErrNotFound:                      "no deploy agent API at this URL",
-		context.DeadlineExceeded:         "timed out",
-		&StatusError{Code: 500}:          "answered 500",
-		errors.New("deploy: unreadable"): "unreadable answer",
+		ErrTokenUnreadable:                   "token_unreadable",
+		ErrUnauthorized:                      "token_refused",
+		ErrNotFound:                          "not_agent",
+		context.DeadlineExceeded:             "timeout",
+		&StatusError{Code: 500}:              "bad_status",
+		ErrBusy:                              "bad_status",
+		&url.Error{Op: "Get", Err: io.EOF}:   "unreachable",
+		errors.New("deploy: unreadable"):     "bad_answer",
+		&NotDeployableError{Reason: "prose"}: "bad_answer",
 	} {
 		if got := short(err); got != want {
 			t.Errorf("short(%v) = %q, want %q", err, got, want)
@@ -216,8 +225,71 @@ func TestTargets_filterAndOrder(t *testing.T) {
 	if len(failed) != 1 || failed[0].Server.Name != "c" || failed[0].Error == "" {
 		t.Errorf("failed %+v", failed)
 	}
-	if _, _, err := s.Targets(ctx, "broken"); err == nil {
+	repos := s.Repos
+	s.Repos = fakeRepos{"broken": nil}
+	if _, _, err := s.Targets(ctx, "p1"); err == nil {
 		t.Error("repos failing must fail Targets")
+	}
+	s.Repos = repos
+}
+
+// An image belongs to the project with the longest repo it matches, across all projects: trick77/ship's project
+// does not get trick77/ship-kit's images, nor the other way round.
+func TestOwners(t *testing.T) {
+	repos := map[string][]string{"ship": {"trick77/ship"}, "kit": {"Trick77/Ship-Kit"}, "twin": {"trick77/ship-kit"},
+		"flow": {"trick77/flow", "bad"}}
+	for _, c := range []struct {
+		image string
+		want  string
+	}{
+		{"ghcr.io/trick77/ship:1", "ship"},
+		{"ghcr.io/trick77/ship-agent:1", "ship"},
+		{"ghcr.io/trick77/ship-kit:1", "kit twin"},
+		{"ghcr.io/trick77/ship-kit-agent@sha256:1", "kit twin"},
+		{"ghcr.io/trick77/shipkit:1", ""},
+		{"ghcr.io/trick77/flow", "flow"},
+		{"docker.io/trick77/flow", ""},
+	} {
+		got := Owners(c.image, repos)
+		slices.Sort(got)
+		if strings.Join(got, " ") != c.want {
+			t.Errorf("Owners(%q) = %v, want %q", c.image, got, c.want)
+		}
+	}
+	if !Owns("ghcr.io/trick77/ship-agent", "ship", repos) || Owns("ghcr.io/trick77/ship-kit", "ship", repos) ||
+		!Owns("ghcr.io/trick77/ship-kit", "kit", repos) || Owns("ghcr.io/trick77/ship-agent", "kit", repos) {
+		t.Error("Owns")
+	}
+}
+
+// Targets and Deploy go by Owners: the project of trick77/ship sees and deploys none of trick77/ship-kit's, and
+// that one none of trick77/ship's.
+func TestTargetsAndDeploy_longestRepoWins(t *testing.T) {
+	s, _ := newTestService(t)
+	s.Repos = fakeRepos{"a": {"trick77/ship"}, "b": {"trick77/ship-kit"}}
+	ctx := t.Context()
+	ag := newAgent(t, target("ship", "agent", "ghcr.io/trick77/ship-agent:1"),
+		target("kit", "web", "ghcr.io/trick77/ship-kit:1"))
+	if _, err := s.Add(ctx, "box", ag.srv.URL, testToken); err != nil {
+		t.Fatal(err)
+	}
+	for project, want := range map[string]string{"a": "ship/agent", "b": "kit/web"} {
+		got, _, err := s.Targets(ctx, project)
+		if err != nil || len(got) != 1 || got[0].Target.Project+"/"+got[0].Target.Service != want {
+			t.Errorf("targets of %s: %+v %v, want %s", project, got, err, want)
+		}
+	}
+	if _, _, err := s.Deploy(ctx, "a", "box", "kit", "web", "1", "q1"); !errors.Is(err, ErrNotYours) {
+		t.Errorf("a deploys b's: %v", err)
+	}
+	if _, _, err := s.Deploy(ctx, "b", "box", "ship", "agent", "1", "q2"); !errors.Is(err, ErrNotYours) {
+		t.Errorf("b deploys a's: %v", err)
+	}
+	if n := ag.starts.Load(); n != 0 {
+		t.Errorf("%d starts", n)
+	}
+	if _, _, err := s.Deploy(ctx, "b", "box", "kit", "web", "1", "q3"); err != nil {
+		t.Errorf("b deploys its own: %v", err)
 	}
 }
 
@@ -230,27 +302,30 @@ func TestDeployAndStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := s.Deploy(ctx, "p2", "box", "flow", "flow", "1"); !errors.Is(err, ErrNotYours) {
+	if _, _, err := s.Deploy(ctx, "p2", "box", "flow", "flow", "1", "q"); !errors.Is(err, ErrNotYours) {
 		t.Errorf("foreign image: %v", err)
 	}
-	if _, _, err := s.Deploy(ctx, "p1", "box", "other", "web", "1"); !errors.Is(err, ErrNotYours) {
+	if _, _, err := s.Deploy(ctx, "p1", "box", "other", "web", "1", "q"); !errors.Is(err, ErrNotYours) {
 		t.Errorf("other project's target: %v", err)
 	}
-	if _, _, err := s.Deploy(ctx, "p1", "box", "flow", "nope", "1"); !errors.Is(err, ErrNotFound) {
+	if _, _, err := s.Deploy(ctx, "p1", "box", "flow", "nope", "1", "q"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown target: %v", err)
 	}
-	if _, _, err := s.Deploy(ctx, "broken", "box", "flow", "flow", "1"); err == nil {
+	repos := s.Repos
+	s.Repos = fakeRepos{"broken": nil}
+	if _, _, err := s.Deploy(ctx, "p1", "box", "flow", "flow", "1", "q"); err == nil {
 		t.Error("repos failing must fail Deploy")
 	}
+	s.Repos = repos
 	if n := a.starts.Load(); n != 0 {
 		t.Fatalf("%d starts on refused deploys", n)
 	}
-	if _, _, err := s.Deploy(ctx, "p1", "nobox", "flow", "flow", "1"); !errors.Is(err, ErrNoServer) {
+	if _, _, err := s.Deploy(ctx, "p1", "nobox", "flow", "flow", "1", "q"); !errors.Is(err, ErrNoServer) {
 		t.Errorf("unknown server: %v", err)
 	}
 
 	for _, ref := range []string{"BOX", srv.ID} {
-		info, run, err := s.Deploy(ctx, "p1", ref, "flow", "flow", "1")
+		info, run, err := s.Deploy(ctx, "p1", ref, "flow", "flow", "1", "q-"+ref)
 		if err != nil || info.ID != srv.ID || run.ID != "run-1" || run.Service != "flow" {
 			t.Errorf("deploy via %q: %+v %+v %v", ref, info, run, err)
 		}
@@ -284,7 +359,7 @@ func TestDeploy_unreadableAndUnreachable(t *testing.T) {
 	if err := st.Create(ctx, Server{ID: "x", Name: "sealed", URL: a.srv.URL, Token: []byte("garbage")}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.Deploy(ctx, "p1", "sealed", "flow", "flow", "1"); !errors.Is(err, ErrTokenUnreadable) {
+	if _, _, err := s.Deploy(ctx, "p1", "sealed", "flow", "flow", "1", "q"); !errors.Is(err, ErrTokenUnreadable) {
 		t.Errorf("deploy: %v", err)
 	}
 	if _, _, err := s.Status(ctx, "x", "run-1"); !errors.Is(err, ErrTokenUnreadable) {
@@ -293,7 +368,7 @@ func TestDeploy_unreadableAndUnreachable(t *testing.T) {
 	if _, err := s.Add(ctx, "refused", a.srv.URL, strings.Repeat("z", 40)); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.Deploy(ctx, "p1", "refused", "flow", "flow", "1"); !errors.Is(err, ErrUnauthorized) {
+	if _, _, err := s.Deploy(ctx, "p1", "refused", "flow", "flow", "1", "q"); !errors.Is(err, ErrUnauthorized) {
 		t.Errorf("refused token: %v", err)
 	}
 }
@@ -337,22 +412,36 @@ func TestSQL(t *testing.T) {
 	}
 }
 
-type fakeProjectStore struct{ repos []projects.Repo }
+type fakeProjectStore struct {
+	list    []projects.Project
+	listErr error
+	repos   map[string][]projects.Repo
+}
+
+func (f fakeProjectStore) List(context.Context) ([]projects.Project, error) { return f.list, f.listErr }
 
 func (f fakeProjectStore) Repos(_ context.Context, id string) ([]projects.Repo, error) {
 	if id == "broken" {
 		return nil, io.ErrUnexpectedEOF
 	}
-	return f.repos, nil
+	return f.repos[id], nil
 }
 
 func TestProjectRepos(t *testing.T) {
-	p := ProjectRepos{Store: fakeProjectStore{repos: []projects.Repo{{FullName: "trick77/flow"}, {FullName: "trick77/ship"}}}}
-	got, err := p.ProjectRepos(t.Context(), "p1")
-	if err != nil || strings.Join(got, ",") != "trick77/flow,trick77/ship" {
+	st := fakeProjectStore{list: []projects.Project{{ID: "p1"}, {ID: "p2"}, {ID: "p3"}},
+		repos: map[string][]projects.Repo{"p1": {{FullName: "trick77/flow"}, {FullName: "trick77/ship"}},
+			"p2": {{FullName: "trick77/ship-kit"}}}}
+	got, err := ProjectRepos{Store: st}.AllRepos(t.Context())
+	if err != nil || len(got) != 3 || strings.Join(got["p1"], ",") != "trick77/flow,trick77/ship" ||
+		strings.Join(got["p2"], ",") != "trick77/ship-kit" || len(got["p3"]) != 0 {
 		t.Errorf("repos %v %v", got, err)
 	}
-	if _, err := p.ProjectRepos(t.Context(), "broken"); err == nil {
-		t.Error("store failing must fail")
+	st.list = append(st.list, projects.Project{ID: "broken"})
+	if _, err := (ProjectRepos{Store: st}).AllRepos(t.Context()); err == nil {
+		t.Error("repos failing must fail")
+	}
+	st.listErr = io.ErrUnexpectedEOF
+	if _, err := (ProjectRepos{Store: st}).AllRepos(t.Context()); err == nil {
+		t.Error("list failing must fail")
 	}
 }

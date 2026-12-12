@@ -61,7 +61,7 @@ func (a *API) CreateDeployServer(w http.ResponseWriter, r *http.Request) {
 	var ie *InvalidError
 	switch {
 	case errors.As(err, &ie):
-		// The reason is a fixed text per rule; it never carries the token.
+		// The detail is the rule's code (Reason*), which the UI words; it never carries the token.
 		httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: ie.Field, Detail: ie.Reason})
 		return
 	case errors.Is(err, ErrNameTaken):

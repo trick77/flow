@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/deploy"
@@ -20,21 +22,30 @@ type Deployer interface {
 	// Any reports whether a deploy server is registered.
 	Any(ctx context.Context) (bool, error)
 	Targets(ctx context.Context, projectID string) ([]deploy.ProjectTarget, []deploy.ServerView, error)
-	Deploy(ctx context.Context, projectID, server, composeProject, service, expectVersion string) (deploy.ServerInfo,
-		deploy.Run, error)
+	// Deploy starts a deploy; requestID makes it idempotent (the same id answers the run it started).
+	Deploy(ctx context.Context, projectID, server, composeProject, service, expectVersion, requestID string) (
+		deploy.ServerInfo, deploy.Run, error)
 	Status(ctx context.Context, server, id string) (deploy.ServerInfo, deploy.Run, error)
 }
 
 const (
-	// deployWait is how long a deploy request follows the run it started before it answers "running": within the
-	// hold flowd and the tool server give a deploy (300 s), with room for the start and the last status call.
+	// deployWait is how long a deploy request follows the run it started before it answers "running", counted from
+	// the request's creation in flowd: within the hold flowd gives a request from then (300 s), with room for the
+	// start and the last status call.
 	deployWait = 280 * time.Second
 	// deployPoll is the wait between two status calls.
 	deployPoll = 2 * time.Second
-	// deployBound ends a status call still out after deployWait: the answer must reach flowd within its hold.
+	// deployBound ends a status call still out after deployWait, from the same start: the answer must reach flowd
+	// within its hold.
 	deployBound = 295 * time.Second
-	// deployLogLines is how much of a failed run's log the answer carries, from its end.
+	// deployLogLines and deployLogBytes are how much of a failed run's log the answer carries, from its end.
 	deployLogLines = 20
+	deployLogBytes = 4 << 10
+	// deployLineBytes caps one log line; deployFieldBytes any other string an agent sent.
+	deployLineBytes  = 400
+	deployFieldBytes = 200
+	// deployAnswerBytes is what a whole answer stays under.
+	deployAnswerBytes = 8 << 10
 )
 
 const (
@@ -75,16 +86,17 @@ func (s *Service) controlDeploy(ctx context.Context, r flowdproto.ControlRequest
 	if err := decodeData(r.Data, &in); err != nil {
 		return nil, err
 	}
-	text, err := s.deploy(ctx, caller.ProjectID, in)
+	text, err := s.deploy(ctx, r, caller.ProjectID, in)
 	if err != nil {
 		return nil, err
 	}
 	return flowdproto.DeployReply{Text: text}, nil
 }
 
-// deploy is the deploy tool's answer for a session of project projectID: a run's status (ID), a deploy followed to
-// its end or for deployWait (Project or Service), else the project's targets.
-func (s *Service) deploy(ctx context.Context, projectID string, in flowdproto.Deploy) (string, error) {
+// deploy is the deploy tool's answer to request r of a session of project projectID: a run's status (ID), a deploy
+// followed to its end or for deployWait (Project or Service), else the project's targets.
+func (s *Service) deploy(ctx context.Context, r flowdproto.ControlRequest, projectID string, in flowdproto.Deploy) (
+	string, error) {
 	switch {
 	case in.ID != "":
 		if in.Server == "" {
@@ -106,16 +118,22 @@ func (s *Service) deploy(ctx context.Context, projectID string, in flowdproto.De
 		if len(missing) > 0 {
 			return "", refuse("a deploy needs server, project and service; missing: %s", strings.Join(missing, ", "))
 		}
-		return s.deployAndWait(ctx, projectID, in)
+		return s.deployAndWait(ctx, r, projectID, in)
 	}
 	return s.deployTargets(ctx, projectID)
 }
 
-// deployAndWait starts the deploy and polls its run every deployPoll until it ended or deployWait passed. A status
-// call that fails once the run started still answers its id.
-func (s *Service) deployAndWait(ctx context.Context, projectID string, in flowdproto.Deploy) (string, error) {
+// deployAndWait starts the deploy and polls its run every deployPoll until it ended or deployWait passed, both
+// counted from r's creation in flowd (flowd's hold counts from there; a request sent again after a Flow restart is
+// older than its dispatch). The start carries r's id: a request sent again attaches to the run its first send
+// started. A status call that fails once the run started still answers its id.
+func (s *Service) deployAndWait(ctx context.Context, r flowdproto.ControlRequest, projectID string,
+	in flowdproto.Deploy) (string, error) {
 	start := time.Now()
-	sv, run, err := s.Deploy.Deploy(ctx, projectID, in.Server, in.Project, in.Service, in.Version)
+	if !r.Created.IsZero() && r.Created.Before(start) {
+		start = r.Created
+	}
+	sv, run, err := s.Deploy.Deploy(ctx, projectID, in.Server, in.Project, in.Service, in.Version, r.ID)
 	if err != nil {
 		return "", s.deployErr(ctx, in.Server, err)
 	}
@@ -139,14 +157,14 @@ func (s *Service) deployAndWait(ctx context.Context, projectID string, in flowdp
 		case err != nil:
 			s.Log.Warn("deploy: reading a run", "server", sv.Name, "run", run.ID, "err", err)
 			first, rest, _ := strings.Cut(runText(sv, run, in), "\n")
-			return first + "\nstatus unreadable: " + agentErr(err) + "\n" + rest, nil
+			return answer([]string{first, "status unreadable: " + agentErr(err), rest}), nil
 		}
 		run = next
 	}
 	return runText(sv, run, in), nil
 }
 
-// deployTargets lists the project's targets, then the servers that could not be asked.
+// deployTargets lists the project's targets, then the servers that could not be asked (by their error code).
 func (s *Service) deployTargets(ctx context.Context, projectID string) (string, error) {
 	targets, failed, err := s.Deploy.Targets(ctx, projectID)
 	if errors.Is(err, deploy.ErrNoServer) {
@@ -168,50 +186,121 @@ func (s *Service) deployTargets(ctx context.Context, projectID string) (string, 
 	lines := make([]string, 0, len(targets)+len(failed))
 	for _, pt := range targets {
 		t := pt.Target
-		l := fmt.Sprintf("%s %s/%s %s version=%s %s", pt.Server.Name, t.Project, t.Service, t.Image,
-			cmp.Or(t.Version, "?"), t.State)
+		l := fmt.Sprintf("%s %s/%s %s version=%s %s", pt.Server.Name, word(t.Project), word(t.Service), word(t.Image),
+			cmp.Or(word(t.Version), "?"), word(t.State))
 		if t.Health != "" {
-			l += "/" + t.Health
+			l += "/" + word(t.Health)
 		}
 		if !t.Deployable {
-			l += " not deployable: " + t.Reason
+			l += " not deployable: " + word(t.Reason)
 		}
 		if t.LastDeploy != nil {
-			l += " last deploy " + t.LastDeploy.ID + " " + t.LastDeploy.State
+			l += " last deploy " + word(t.LastDeploy.ID) + " " + word(t.LastDeploy.State)
 		}
 		lines = append(lines, l)
 	}
 	for _, v := range failed {
-		lines = append(lines, v.Server.Name+": "+v.Error)
+		lines = append(lines, v.Server.Name+": "+word(v.Error))
 	}
-	return strings.Join(lines, "\n"), nil
+	return answer(lines), nil
 }
 
 // runText renders a run: its first line `deploy <id> <state> <server> <project>/<service>[ <before> -> <after>]`,
-// which the session's course reads, state "running" until the run ended; then its error, on failed the end of its
-// log, while running how to read the result.
+// which the session's course reads, state "running" until the run ended, then the agent's done or failed (an ended
+// run in a state Flow does not know reads failed, with a line naming the agent's state); then its error, on failed
+// the end of its log, while running how to read the result.
 func runText(sv deploy.ServerInfo, run deploy.Run, in flowdproto.Deploy) string {
-	state := "running"
+	state, other := "running", ""
 	if run.Ended() {
-		state = run.State
+		switch run.State {
+		case deploy.StateDone, deploy.StateFailed:
+			state = run.State
+		default:
+			state, other = deploy.StateFailed, cmp.Or(word(run.State), "?")
+		}
 	}
-	l := fmt.Sprintf("deploy %s %s %s %s/%s", run.ID, state, cmp.Or(sv.Name, in.Server), cmp.Or(run.Project, in.Project),
-		cmp.Or(run.Service, in.Service))
+	l := fmt.Sprintf("deploy %s %s %s %s/%s", word(run.ID), state, word(cmp.Or(sv.Name, in.Server)),
+		word(cmp.Or(run.Project, in.Project)), word(cmp.Or(run.Service, in.Service)))
 	if run.Before.Version != "" || run.After.Version != "" {
-		l += " " + cmp.Or(run.Before.Version, "?") + " -> " + cmp.Or(run.After.Version, "?")
+		l += " " + cmp.Or(word(run.Before.Version), "?") + " -> " + cmp.Or(word(run.After.Version), "?")
 	}
 	lines := []string{l}
+	if other != "" {
+		lines = append(lines, "state: "+other)
+	}
 	if run.Error != "" {
-		lines = append(lines, "error: "+run.Error)
+		lines = append(lines, "error: "+word(run.Error))
 	}
 	switch {
 	case !run.Ended():
 		lines = append(lines, deployStillRuns)
-	case run.State == deploy.StateFailed && strings.TrimSpace(run.Log) != "":
-		log := strings.Split(strings.TrimRight(run.Log, "\n"), "\n")
-		lines = append(lines, log[max(0, len(log)-deployLogLines):]...)
+	case state == deploy.StateFailed:
+		lines = append(lines, logTail(run.Log)...)
 	}
-	return strings.Join(lines, "\n")
+	return answer(lines)
+}
+
+// clip cuts s to at most n bytes at a rune boundary, "…" marking the cut; invalid UTF-8 goes.
+func clip(s string, n int) string {
+	s = strings.ToValidUTF8(s, "")
+	if len(s) <= n {
+		return s
+	}
+	const cut = "…"
+	i := n - len(cut)
+	for i > 0 && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	return s[:i] + cut
+}
+
+// breaks turns every line break an agent may send (CR LF, a lone CR, LF) into LF.
+var breaks = strings.NewReplacer("\r\n", "\n", "\r", "\n")
+
+// word is a string an agent sent, as one line of the answer: its line breaks become spaces, at most deployFieldBytes.
+func word(s string) string {
+	return clip(strings.TrimSpace(strings.ReplaceAll(breaks.Replace(s), "\n", " ")), deployFieldBytes)
+}
+
+// logTail is the end of a run's log: its last deployLogLines lines, each at most deployLineBytes, deployLogBytes in
+// all.
+func logTail(log string) []string {
+	all := strings.Split(strings.TrimRight(breaks.Replace(log), "\n \t"), "\n")
+	if len(all) == 1 && strings.TrimSpace(all[0]) == "" {
+		return nil
+	}
+	var out []string
+	size := 0
+	for i := len(all) - 1; i >= 0 && len(out) < deployLogLines; i-- {
+		l := clip(all[i], deployLineBytes)
+		if size+len(l)+1 > deployLogBytes {
+			break
+		}
+		size += len(l) + 1
+		out = append(out, l)
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out
+}
+
+// answer joins an answer's lines, keeping it under deployAnswerBytes: the lines that do not fit go, a last line
+// counts them.
+func answer(lines []string) string {
+	const room = 64 // for the last line
+	var b strings.Builder
+	for i, l := range lines {
+		if b.Len()+len(l)+1 > deployAnswerBytes-room {
+			b.WriteString("… " + strconv.Itoa(len(lines)-i) + " more lines cut")
+			break
+		}
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(l)
+	}
+	return b.String()
 }
 
 // deployErr is the refusal for a deploy server's error; one without a sentence of its own is logged.
@@ -221,15 +310,17 @@ func (s *Service) deployErr(ctx context.Context, server string, err error) error
 	case ctx.Err() != nil:
 		return ctx.Err()
 	case errors.Is(err, deploy.ErrNoServer):
-		return apitypes.Fail(apitypes.ErrorCodeNotFound, "no deploy server "+server)
+		return apitypes.Fail(apitypes.ErrorCodeNotFound, "no deploy server "+word(server))
 	case errors.Is(err, deploy.ErrNotYours):
 		return apitypes.Fail(apitypes.ErrorCodeForbidden, "that target's image does not belong to this project")
 	case errors.Is(err, deploy.ErrNotFound):
 		return apitypes.Fail(apitypes.ErrorCodeNotFound, "no such target or run")
 	case errors.Is(err, deploy.ErrBusy):
 		return apitypes.Fail(apitypes.ErrorCodeConflict, "a deploy of that compose project is running")
+	case errors.Is(err, deploy.ErrRequestIDTaken):
+		return apitypes.Fail(apitypes.ErrorCodeConflict, "this request already started a deploy of another target")
 	case errors.As(err, &nd):
-		return apitypes.Fail(apitypes.ErrorCodeConflict, "not deployable: "+nd.Reason)
+		return apitypes.Fail(apitypes.ErrorCodeConflict, "not deployable: "+word(nd.Reason))
 	case errors.Is(err, deploy.ErrTokenUnreadable):
 		return apitypes.Fail(apitypes.ErrorCodeInternal, "the server's token is unreadable")
 	}
