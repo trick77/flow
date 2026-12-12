@@ -440,3 +440,99 @@ func TestSteerSweptAtLifeStart(t *testing.T) {
 		t.Errorf("pending %v", got)
 	}
 }
+
+// A stream break while a steer is held, its turn over: once back, the server says what became of it.
+func TestSteerSettledAfterBreak(t *testing.T) {
+	t.Parallel()
+	idle := func(id string) map[string]any {
+		return map[string]any{"id": id, "type": "idle", "outcome": "succeeded"}
+	}
+	user := func(id string) map[string]any { return map[string]any{"id": id, "type": "user"} }
+	// broken ends m1's turn, holds m2 and breaks the stream once the server is set up as edit says.
+	broken := func(t *testing.T, edit func(f *fakeServe)) *steerHarness {
+		t.Helper()
+		f := newFake(t)
+		h := newSteerHarness(t, f, 0)
+		h.live()
+		h.steered("m2")
+		h.end("session.execution.succeeded")
+		f.mu.Lock()
+		f.active = false
+		edit(f)
+		f.mu.Unlock()
+		f.closeStreams()
+		return h
+	}
+	t.Run("ran in the break", func(t *testing.T) {
+		t.Parallel()
+		h := broken(t, func(f *fakeServe) {
+			f.messageList = []map[string]any{idle("msg_i2"), user("msg_m2"), idle("msg_i1"), user("msg_m1")}
+		})
+		h.waitKind(event.KindTurnEnded, 2)
+		wantWords(t, h.drafts(), endedOK, word{event.KindTurnStarted, "m2"}, endedOK)
+	})
+	t.Run("two ran together in the break", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t)
+		h := newSteerHarness(t, f, 0)
+		h.live()
+		h.steered("m2")
+		h.steered("m3")
+		h.end("session.execution.succeeded")
+		f.mu.Lock()
+		f.active = false
+		// One run took both: m2 is its turn, m3 read in it, and nothing opens a second turn for m3.
+		f.messageList = []map[string]any{idle("msg_i2"), user("msg_m3"), user("msg_m2"), idle("msg_i1"),
+			user("msg_m1")}
+		f.mu.Unlock()
+		f.closeStreams()
+		h.waitKind(event.KindTurnEnded, 2)
+		// Behind the settle: the next message is posted once the reconnect was handled whole.
+		h.command("m4", event.CmdMessageSend, event.MessageSend{MessageID: "m4", Text: "four",
+			Origin: event.MessageOriginUser})
+		waitFor(t, "the next post", func() bool { return f.promptCount() == 4 })
+		wantWords(t, h.drafts(), endedOK, word{event.KindTurnStarted, "m2"}, word{event.KindMessageUser, "m3"},
+			endedOK)
+	})
+	t.Run("still pending", func(t *testing.T) {
+		t.Parallel()
+		h := broken(t, func(f *fakeServe) {
+			f.messageList = []map[string]any{idle("msg_i1"), user("msg_m1")}
+		})
+		// The life's start read the inbox once; the settle after the reconnect reads it again.
+		waitFor(t, "the settle", func() bool {
+			h.f.mu.Lock()
+			defer h.f.mu.Unlock()
+			return h.f.inboxCalls >= 2
+		})
+		h.frame("session.execution.started", nil)
+		h.delivered("msg_m2")
+		h.end("session.execution.succeeded")
+		wantWords(t, h.drafts(), endedOK, word{event.KindTurnStarted, "m2"}, endedOK)
+	})
+	t.Run("gone in the break", func(t *testing.T) {
+		t.Parallel()
+		h := broken(t, func(f *fakeServe) {
+			// Taken back with its cancelled frame lost in the break.
+			f.pending = nil
+			f.messageList = []map[string]any{idle("msg_i1"), user("msg_m1")}
+		})
+		h.waitKind(event.KindMessageQueued, 1)
+		wantWords(t, h.drafts(), endedOK, backM2)
+	})
+	t.Run("turn open at the break", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t)
+		h := newSteerHarness(t, f, 0)
+		h.live()
+		h.steered("m2")
+		f.mu.Lock()
+		f.active = false
+		// m1's execution ended in the break, and the server ran m2 by itself after it.
+		f.messageList = []map[string]any{idle("msg_i2"), user("msg_m2"), idle("msg_i1"), user("msg_m1")}
+		f.mu.Unlock()
+		f.closeStreams()
+		h.waitKind(event.KindTurnEnded, 2)
+		wantWords(t, h.drafts(), endedOK, word{event.KindTurnStarted, "m2"}, endedOK)
+	})
+}

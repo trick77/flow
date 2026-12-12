@@ -4812,3 +4812,500 @@ func TestUserShellDetachedKilledOnStop(t *testing.T) {
 		t.Error("probes go on after Run returned")
 	}
 }
+
+// Later steps on other models during the run's first call do not cost the earlier step's model its ask: the answer
+// holds one of them, and the two it lacks are asked for with a single call.
+func TestContextWindowLateLimitTwoStepsDuringFirstAsk(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.modelListFor = func(n int) []map[string]any {
+		if n >= 1 {
+			return deepseekModels
+		}
+		return nil // the default list: it holds fake/fake-model, not the recorded turns' model
+	}
+	f.modelListFirstHold = make(chan struct{})
+	var started string
+	for _, fr := range f.frames {
+		if fr.session == fixtureID && fr.typ == "session.step.started" {
+			started = fr.raw
+		}
+	}
+	if started == "" {
+		t.Fatal("the recording has no step start")
+	}
+	other := strings.ReplaceAll(started, `"id":"deepseek-flash","providerID":"deepseek"`,
+		`"id":"fake-model","providerID":"fake"`)
+	other = strings.ReplaceAll(other, fixtureMessage, "msg_other")
+	other = strings.ReplaceAll(other, fixtureID, f.sid)
+	if !strings.Contains(other, `"providerID":"fake"`) {
+		t.Fatal("the step start names no model to rewrite")
+	}
+	// A model no list holds: the follow-up answer lacks it as well.
+	unlisted := strings.ReplaceAll(other, `"id":"fake-model","providerID":"fake"`,
+		`"id":"unlisted-model","providerID":"unlisted"`)
+	unlisted = strings.ReplaceAll(unlisted, "msg_other", "msg_unlisted")
+	f.onPrompt = func(_ int, prompt string) {
+		f.sendFixture(fixtureMessage, prompt, "", "session.text.started")
+		f.push(other)
+		f.push(unlisted)
+		f.sendFixture(fixtureMessage, prompt, "session.text.started", "session.execution.succeeded")
+	}
+	r := newRig(t, opts{serve: f})
+	waitFor(t, "the run's first ask", func() bool { return f.modelListCount() == 1 })
+	r.send("m1", "hello")
+	r.waitKind(event.KindContextUpdated, 1)
+	if n := f.modelListCount(); n != 1 {
+		t.Fatalf("model list calls %d before the first answer, want 1", n)
+	}
+	close(f.modelListFirstHold)
+	waitFor(t, "the missing models asked for", func() bool { return f.modelListCount() == 2 })
+	r.waitKind(event.KindContextUpdated, 2)
+	f.sendFixture(fixtureMessage, "msg_m1", "session.execution.succeeded", "")
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	want := event.ContextUsage{Tokens: 8849 + 5120, Limit: 1048576}
+	if got := contextEvents(t, evs); len(got) != 2 || got[1] != want {
+		t.Errorf("context.updated %+v, want the late one %+v", got, want)
+	}
+	if n := f.modelListCount(); n != 2 {
+		t.Errorf("%d model list reads, want two: the first and one follow-up for both missing models", n)
+	}
+}
+
+// An answer the server did not take is sent again when the plan comes again: the owner has answered it, so it is not
+// proposed a second time.
+func TestPlanAnswerSentAgain(t *testing.T) {
+	t.Parallel()
+	for name, deliver := range map[string]func(f *fakeServe){
+		"frame": func(f *fakeServe) { f.push(jsonFrame("permission.asked", planPrompt(f.sid))) },
+		"pending after a reconnect": func(f *fakeServe) {
+			f.mu.Lock()
+			f.pendingPermissions = []map[string]any{planPrompt(f.sid)}
+			f.active = true
+			f.mu.Unlock()
+			f.closeStreams()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			f.replyStatusFor = func(n int) int {
+				if n < 2 {
+					return http.StatusInternalServerError
+				}
+				return 0
+			}
+			r := planRig(t, f)
+			r.planReply(event.PlanReply{Decision: event.PlanReplyDecisionRejected, Feedback: "smaller"})
+			r.waitNotice("reply_failed")
+			deliver(f)
+			waitFor(t, "the answer sent again", func() bool {
+				d, _ := f.permissionReplies()
+				return len(d) >= 3 || count(r.events(), event.KindPlanProposed) >= 2
+			})
+			const want = "The owner sent the plan back: smaller"
+			if d, m := f.permissionReplies(); !slices.Equal(d, []string{"reject", "reject", "reject"}) ||
+				!slices.Equal(m, []string{want, want, want}) {
+				t.Errorf("replies %v %q", d, m)
+			}
+			if n := count(r.events(), event.KindPlanProposed); n != 1 {
+				t.Errorf("%d plan.proposed, want the first alone", n)
+			}
+		})
+	}
+}
+
+// A reviewer that could not be told its role, or whose role is unknown, does not start on the brief.
+func TestReviewerInstructionFailure(t *testing.T) {
+	t.Parallel()
+	for role, status := range map[string]int{
+		"plan-reviewer": http.StatusInternalServerError,
+		"reviewer":      http.StatusNoContent,
+	} {
+		t.Run(role, func(t *testing.T) {
+			f := newFake(t)
+			f.instructionStatusFor = func(int) int { return status }
+			r := newRig(t, opts{serve: f, mode: event.PermissionModePlan, reviewer: role})
+			r.send("m1", "hello")
+			if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeError {
+				t.Errorf("turn.ended %+v, want an error", te)
+			}
+			if n := f.promptCount(); n != 0 {
+				t.Errorf("%d prompts, want none", n)
+			}
+		})
+	}
+}
+
+// A pending request of a subagent session is the owner's too after a break: a child's prompt nobody answers would hold the parent's turn open, so the catch-up asks the children's lists as well.
+func TestStreamBreakShowsPendingSubagentPermission(t *testing.T) {
+	t.Parallel()
+	const child = "ses_child"
+	f := newFake(t)
+	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t))))
+	f.pendingBySession = map[string][]map[string]any{child: {
+		{"id": "per_child", "sessionID": child, "action": "shell", "resources": []string{"ls -la"},
+			"save": []string{}, "source": map[string]any{"type": "tool", "messageID": "msg_c", "id": "call_child"}},
+	}}
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		f.push(jsonFrame("session.created", map[string]any{"sessionID": child, "parentID": f.sid}))
+		// A frame of this session after the create: processed in order, it says the child is known.
+		f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+			"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the child known", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+	f.closeStreams()
+
+	evs := r.waitKind(event.KindPermissionRequested, 1)
+	var asked event.PermissionRequested
+	turnEvent(t, evs, event.KindPermissionRequested, &asked)
+	if asked.RequestID != "per_child" || asked.Command != "ls -la" {
+		t.Errorf("request %+v, want the child's prompt shown", asked)
+	}
+	if listed := f.pendingAskedSessions(); !slices.Contains(listed, child) {
+		t.Errorf("pending lists asked for %v, want the child's too", listed)
+	}
+	if n := count(evs, event.KindPermissionRequested); n != 1 {
+		t.Errorf("%d permission.requested, want the child's once", n)
+	}
+}
+
+// A run of the server's own whose crossed message is still queued, the owner stopped, and whose end frame is lost:
+// the grace ends it from the record, and the message is taken back first, so that end is the end of the owner's turn
+// and not a marked one the host drops.
+func TestCrossedMessageStopEndFromRecord(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	enqueueOnly(f)
+	f.interruptReplyFor = func(int) bool { return true }
+	f.messageList = []map[string]any{
+		{"id": "msg_end", "type": "idle", "outcome": "interrupted"},
+		recordStep("msg_run", "the run's own", 100, 10),
+		recordTrigger("msg_trigger"),
+	}
+	c := newCrossRigWith(t, opts{serve: f, interruptGrace: 100 * time.Millisecond})
+	c.cross("m1", "one")
+	f.push(delivered(f, "msg_trigger"))
+	pushStep(f, "msg_run", "the run's own", 100, 10)
+	c.waitKind(event.KindAssistantText, 1)
+	f.mu.Lock()
+	f.active = false
+	f.mu.Unlock()
+	if _, err := c.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		t.Fatal(err)
+	}
+	evs := c.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted || te.Origin != "" {
+		t.Errorf("turn.ended %+v, want the owner's turn interrupted", te)
+	}
+	if got := f.cancelledIDs(); !slices.Equal(got, []string{"msg_m1"}) {
+		t.Errorf("cancelled %v, want the crossed message", got)
+	}
+	if starts, _ := turnStarts(t, evs); len(starts) != 1 || starts[0].MessageID != "m1" {
+		t.Errorf("turn.started %+v, want the message's alone", starts)
+	}
+}
+
+// selfStopRig: m1's post gets no answer and cannot be taken back, so it ends as not started; the server then runs m1
+// by itself, the adapter stops that run at m1's delivery, and m2 crosses the run while it winds down. It returns once
+// m2 is posted.
+func selfStopRig(t *testing.T) (*fakeServe, *crossRig) {
+	t.Helper()
+	f := newFake(t)
+	f.dropPromptFor = func(n int) bool { return n == 0 }
+	f.cancelStatus = http.StatusInternalServerError
+	f.interruptReplyFor = func(int) bool { return true }
+	enqueueOnly(f)
+	c := newCrossRigWith(t, opts{serve: f})
+	c.send("m1", "one")
+	if te := lastTurnEnded(t, c.waitKind(event.KindTurnEnded, 1)); te.ErrorCode != adapterkit.CodeStart {
+		t.Fatalf("m1's turn.ended %+v, want not started", te)
+	}
+	interrupts := f.interruptCount()
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+	waittest.Done(t, "the run's announcement", c.held)
+	f.push(delivered(f, "msg_m1"))
+	waitFor(t, "the stop of m1's run", func() bool { return f.interruptCount() > interrupts })
+	n := f.promptCount()
+	c.send("m2", "two")
+	waitFor(t, "m2's post", func() bool { return f.promptCount() > n })
+	close(c.release)
+	return f, c
+}
+
+// The adapter's own stop of a run is not the owner's: a message that crossed that run and is handed its own run once
+// the stopped one ends is not stopped in turn.
+func TestSelfStopHandOverNotStopped(t *testing.T) {
+	t.Parallel()
+	f, c := selfStopRig(t)
+	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid, "reason": "user"}))
+	interrupts := f.interruptCount()
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+	f.push(delivered(f, "msg_m2"))
+	pushStep(f, "msg_next", "m2's answer", 200, 20)
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	evs := c.waitKind(event.KindTurnEnded, 2)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted || te.Origin != "" {
+		t.Errorf("m2's turn.ended %+v, want completed", te)
+	}
+	if n := f.interruptCount() - interrupts; n != 0 {
+		t.Errorf("%d interrupts after the hand-over, want none: nobody stopped m2", n)
+	}
+}
+
+// A stop in a cover turn after the last child ended and before its report run started: no child is left to stop, the
+// turn ends interrupted at once, and the report run the server starts next is stopped and not announced, whether the
+// child's result item was enqueued before the stop or after it.
+func TestSubagentStopReportWait(t *testing.T) {
+	t.Parallel()
+	const child = "ses_child"
+	for _, tc := range []struct {
+		name     string
+		enqueued bool
+	}{
+		{"result enqueued before the stop", true},
+		{"result enqueued after the stop", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := subagentRig(t, func(f *fakeServe) { launch(f, "call_sub", child) })
+			f := r.f
+			childText(f, child, "msg_c", "child at work")
+			coverText(t, r, "msg_c:0")
+			if tc.enqueued {
+				// Pushed ahead of the child's end, so the job row's end below says the adapter read the item too.
+				f.push(childResult(f, child, "msg_res", "completed"))
+			}
+			f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": child}))
+			waitFor(t, "the child's end", func() bool {
+				return len(jobReports(t, r.events(), event.KindTaskEnded)) == 1
+			})
+			interrupts := f.interruptCount()
+			f.mu.Lock()
+			// The parent's stop finds nothing running; the stop of the wake-up stops the run.
+			f.interruptReplyFor = func(i int) bool { return i > interrupts }
+			f.mu.Unlock()
+			r.plainStop("i1")
+			evs := r.waitKind(event.KindTurnEnded, 2)
+			if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeInterrupted {
+				t.Errorf("cover turn.ended %+v, want interrupted", te)
+			}
+			if got := f.childInterrupts(); len(got) != 0 {
+				t.Errorf("children stopped %v, want none: the child had ended", got)
+			}
+			if !tc.enqueued {
+				f.push(childResult(f, child, "msg_res", "completed"))
+			}
+			muteWakeUp(t, f, "msg_res")
+			r.send("m2", "next")
+			evs = r.waitKind(event.KindTurnEnded, 3)
+			if starts, _ := turnStarts(t, evs); len(starts) != 3 || starts[2].MessageID != "m2" {
+				t.Errorf("turn.started %+v, want no turn for the report run", starts)
+			}
+		})
+	}
+}
+
+// The stream breaks before any frame of the turn's subagent call: the catch-up finds the call in the record and the
+// child in the job list, maps the child to the call, shows its work from its own record under that call in the owner's
+// turn, and the child's work goes on in a provider's turn once the owner's turn ended.
+func TestSubagentBreakMapsChildFromRecord(t *testing.T) {
+	t.Parallel()
+	const child = "ses_child"
+	f := newFake(t)
+	f.messageList = []map[string]any{
+		idleEntry("msg_pidle", "succeeded"),
+		subagentToolEntry("msg_p1", "call_sub"),
+		{"id": firstPrompt, "type": "user"},
+	}
+	// The child's first round: no idle entry before it, and no delivery seen to find it by.
+	f.messageBySession = map[string][]map[string]any{child: {
+		recordStep("msg_c1", "child at work", 100, 10),
+		childPrompt(),
+	}}
+	f.dropJobOnStop()
+	f.onPrompt = func(_ int, prompt string) {
+		f.mu.Lock()
+		// Listed from here on: the life's start read no child.
+		f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running", "title": "probe"}}
+		f.mu.Unlock()
+		f.push(delivered(f, prompt))
+		f.closeStreams()
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "use a subagent")
+	evs := r.waitKind(event.KindTurnStarted, 2)
+	_, turns := turnStarts(t, evs)
+	if parent, turn, ok := parentOf(evs, "msg_c1:0"); !ok || parent != "call_sub" || turn != turns[0] {
+		t.Errorf("child's text from its record: parent %q turn %q (logged %t), want the call in the owner's turn",
+			parent, turn, ok)
+	}
+	if started := jobReports(t, evs, event.KindTaskStarted); len(started) != 1 || started[0].raw["id"] != child ||
+		started[0].ev.ParentTool != "call_sub" {
+		t.Errorf("task.started %+v, want the child's under the call", started)
+	}
+	childText(f, child, "msg_c2", "still at work")
+	waitFor(t, "the child's next text", func() bool {
+		parent, turn, ok := parentOf(r.events(), "msg_c2:0")
+		return ok && parent == "call_sub" && turn == turns[1]
+	})
+}
+
+// A child whose round's delivery was not seen and whose list holds no idle entry before the round (its first round) is
+// caught up from its whole list after a break: its step the break hid is shown and counted; ended in the break, its job
+// row ends with the record's outcome, not as stopped.
+func TestSubagentBreakFirstRoundNoAnchor(t *testing.T) {
+	t.Parallel()
+	const child = "ses_child"
+	for _, tc := range []struct {
+		name  string
+		ended bool
+	}{
+		{"still running", false},
+		{"ended in the break", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t)
+			f.active = false
+			f.dropJobOnStop()
+			r := subagentRigWith(t, opts{serve: f}, func(f *fakeServe) { launch(f, "call_sub", child) })
+			childStep(f, child, "msg_c1", "child at work", 100, 10)
+			coverText(t, r, "msg_c1:0")
+			record := []map[string]any{
+				recordStep("msg_c2", "after the break", 200, 20),
+				recordStep("msg_c1", "child at work", 100, 10),
+				childPrompt(),
+			}
+			f.mu.Lock()
+			if tc.ended {
+				f.messageBySession = map[string][]map[string]any{child: append(
+					[]map[string]any{idleEntry("msg_cidle", "succeeded")}, record...)}
+			} else {
+				f.messageBySession = map[string][]map[string]any{child: record}
+				f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running"}}
+			}
+			f.messageList = []map[string]any{idleEntry("msg_lidle", "succeeded"), {"id": firstPrompt, "type": "user"}}
+			f.mu.Unlock()
+			f.closeStreams()
+			waitFor(t, "the child's step from its record", func() bool { return blockCount(r.events(), "msg_c2:0") == 1 })
+			evs := r.events()
+			_, turns := turnStarts(t, evs)
+			if parent, turn, _ := parentOf(evs, "msg_c2:0"); parent != "call_sub" || turn != turns[1] {
+				t.Errorf("text from the record: parent %q turn %q, want the call in the cover turn", parent, turn)
+			}
+			if !tc.ended {
+				return
+			}
+			evs = r.waitKind(event.KindTurnEnded, 2)
+			if ended := jobReports(t, evs, event.KindTaskEnded); len(ended) != 1 || ended[0].raw["status"] != "completed" {
+				t.Errorf("task.ended %+v, want the child's completed", ended)
+			}
+			te := lastTurnEnded(t, evs)
+			if want := (event.Usage{InputTokens: 300, OutputTokens: 30}); te.Usage == nil || *te.Usage != want ||
+				te.Outcome != event.TurnOutcomeCompleted {
+				t.Errorf("turn.ended %+v, want both child steps counted, completed", te)
+			}
+		})
+	}
+}
+
+// deepseekModels is a model list that holds the recorded turns' model.
+var deepseekModels = []map[string]any{{"id": "deepseek/deepseek-flash", "modelID": "deepseek-flash",
+	"providerID": "deepseek", "limit": map[string]any{"context": 1048576, "output": 8000}}}
+
+// withoutIdle drops the idle entries: the record of a turn whose execution has not ended.
+func withoutIdle(list []map[string]any) []map[string]any {
+	var out []map[string]any
+	for _, m := range list {
+		if m["type"] != "idle" {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// pendingAskedSessions are the sessions whose pending request lists were read, in order.
+func (f *fakeServe) pendingAskedSessions() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.pendingAsked)
+}
+
+// childInterrupts are the sessions other than this one whose interrupt was asked, in order.
+func (f *fakeServe) childInterrupts() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []string
+	for _, o := range f.order {
+		if id, ok := strings.CutPrefix(o, "interrupt "); ok {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+// recordTrigger is the synthetic item a run the server started was delivered for.
+func recordTrigger(id string) map[string]any {
+	return map[string]any{"id": id, "type": "synthetic",
+		"metadata": map[string]any{"source": "shell", "jobID": "sh_other", "state": "completed", "exit": 0}}
+}
+
+// plainStop sends the owner's stop of the open turn.
+func (r *rig) plainStop(id string) {
+	r.t.Helper()
+	if _, err := r.h.Command(command(r.t, id, event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// childResult is the item the server enqueues for the parent with a subagent's result.
+func childResult(f *fakeServe, child, inbox, state string) string {
+	return jsonFrame("session.inbox.enqueued", map[string]any{"inboxID": inbox, "sessionID": f.sid,
+		"item": map[string]any{"type": "synthetic", "delivery": "steer", "payload": map[string]any{
+			"text":     "<background-result kind=\"subagent\">\n</background-result>",
+			"metadata": map[string]any{"source": "subagent", "childID": child, "agent": "General", "state": state}}}})
+}
+
+// dropJobOnStop takes a child's job off the job list once the child's interrupt was answered, as the server's list
+// drops a stopped child.
+func (f *fakeServe) dropJobOnStop() {
+	f.onChildInterrupt = func(session string) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.jobs = slices.DeleteFunc(slices.Clone(f.jobs), func(j map[string]any) bool { return j["id"] == session })
+	}
+}
+
+// muteWakeUp pushes the run the server starts for a muted result, waits for the adapter's stop of it, and pushes the
+// run's interrupted end.
+func muteWakeUp(t *testing.T, f *fakeServe, inbox string) {
+	t.Helper()
+	interrupts := f.interruptCount()
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+	f.push(delivered(f, inbox))
+	waitFor(t, "the stop of the wake-up", func() bool { return f.interruptCount() > interrupts })
+	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid, "reason": "user"}))
+}
+
+// idleEntry is the record's execution end.
+func idleEntry(id, outcome string) map[string]any {
+	return map[string]any{"id": id, "type": "idle", "outcome": outcome, "time": map[string]any{"created": 3}}
+}
+
+// subagentToolEntry is the record's step whose subagent call launched the child: the call returned at once.
+func subagentToolEntry(id, call string) map[string]any {
+	return map[string]any{"id": id, "type": "assistant",
+		"content": []map[string]any{{"type": "tool", "id": call, "name": "subagent",
+			"state": map[string]any{"status": "completed",
+				"input":   map[string]any{"agent": "general", "description": "probe", "prompt": "do it"},
+				"content": []map[string]any{{"type": "text", "text": "working in the background"}}},
+			"time": map[string]any{"created": 1, "ran": 1, "completed": 2}}},
+		"tokens": map[string]any{"input": 10, "output": 1, "reasoning": 0, "cache": map[string]any{"read": 0, "write": 0}},
+		"cost":   0.01, "time": map[string]any{"created": 1, "completed": 2}}
+}
+
+// delivered is the frame that says the server took the inbox item into the running execution.
+func delivered(f *fakeServe, inbox string) string {
+	return jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": inbox})
+}

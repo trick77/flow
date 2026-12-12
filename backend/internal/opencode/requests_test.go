@@ -563,3 +563,64 @@ func TestRequests_secretReply(t *testing.T) {
 		})
 	}
 }
+
+// A request frame whose fields do not decode is still one the agent waits on: its id is read on its own and the
+// request settled by it — a permission rejected, a form withdrawn — so nothing hangs, and nothing of the frame is
+// shown to the owner. A frame without a readable id cannot be answered and is dropped.
+func TestRequests_unreadableRequestFrames(t *testing.T) {
+	t.Parallel()
+	t.Run("permission", func(t *testing.T) {
+		r := &fakeReplier{}
+		q := newRequests(r, nil)
+		e := frameOf(t, "permission.asked", map[string]any{
+			"id": "per_1", "sessionID": requestSID, "action": "shell", "resources": []string{"uname"},
+			// The save list holds objects where the prompt keeps the rule strings it may remember.
+			"save":   []map[string]any{{"pattern": "*"}},
+			"source": map[string]any{"type": "tool", "messageID": "msg_1", "id": "call_1"},
+		})
+		e.SessionID = requestSID
+		if drafts := q.frame(t.Context(), e, true); len(drafts) != 0 {
+			t.Errorf("%d drafts, want none", len(drafts))
+		}
+		want := []replyCall{{kind: "permission", id: "per_1", decision: "reject"}}
+		if !reflect.DeepEqual(r.calls, want) {
+			t.Errorf("calls %+v, want %+v", r.calls, want)
+		}
+		if q.shown != nil {
+			t.Errorf("shown %+v, want nothing", q.shown)
+		}
+	})
+	t.Run("form", func(t *testing.T) {
+		r := &fakeReplier{}
+		q := newRequests(r, nil)
+		e := frameOf(t, "form.created", map[string]any{"form": map[string]any{
+			"id": "frm_1", "sessionID": requestSID, "title": "Questions",
+			"metadata": map[string]any{"kind": "question"},
+			// A numeric option value is where the form keeps the string an answer names it by.
+			"fields": []map[string]any{{"key": "q0", "title": "Mode", "type": "string",
+				"options": []map[string]any{{"value": 1, "label": "A"}}}},
+		}})
+		if drafts := q.frame(t.Context(), e, true); len(drafts) != 0 {
+			t.Errorf("%d drafts, want none", len(drafts))
+		}
+		want := []replyCall{{kind: "withdraw", id: "frm_1"}}
+		if !reflect.DeepEqual(r.calls, want) {
+			t.Errorf("calls %+v, want %+v", r.calls, want)
+		}
+		if q.shown != nil {
+			t.Errorf("shown %+v, want nothing", q.shown)
+		}
+	})
+	t.Run("no readable id", func(t *testing.T) {
+		r := &fakeReplier{}
+		q := newRequests(r, nil)
+		e := frameOf(t, "permission.asked", map[string]any{
+			"action": "shell", "save": []map[string]any{{"pattern": "*"}}})
+		if drafts := q.frame(t.Context(), e, true); len(drafts) != 0 {
+			t.Errorf("%d drafts, want none", len(drafts))
+		}
+		if len(r.calls) != 0 {
+			t.Errorf("calls %+v, want none: there is nothing to answer", r.calls)
+		}
+	})
+}
