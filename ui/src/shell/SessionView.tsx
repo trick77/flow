@@ -81,8 +81,8 @@ import { useDiffPanel } from "./diffPanel";
 import { Header } from "./Header";
 import { Icon } from "./Icon";
 import { now as nowOf } from "../course/model";
-import { NowCard } from "../course/NowCard";
 import { RefusalCard } from "../course/RefusalCard";
+import { StatusBox } from "../course/StatusBox";
 import { Stations } from "../course/Stations";
 import { RecapBar } from "./Recap";
 import { useSessionTitle } from "./sessionTitle";
@@ -1316,12 +1316,15 @@ function MainView({
                 }
                 dock={
                   <>
-                    {session.course && courseNow && (
+                    {session.course && (
                       <div className="dock-in">
-                        <NowCard
+                        <StatusBox
+                          sessionId={session.id}
+                          course={session.course}
                           now={courseNow}
                           tasks={backgroundTasks}
                           running={runningChildren}
+                          idle={!running && !sentView.working}
                         />
                       </div>
                     )}
