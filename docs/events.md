@@ -308,7 +308,8 @@ off the `settled` one. A child's `unseen`, `pinned`, `settled`, done and failed 
 ## Course
 
 An orchestrator session's host folds its own log and its worktrees' git into a course (`internal/course`): steps
-plan, mock, plan check, units, code review, fixes, gate, merge, release, each with a state and a round. Other roles log none.
+mock, mock review, plan, plan check, units, code review, fixes, gate, merge, release, each with a state and a round
+(mock and mock review shown once a mock round ran). Other roles log none.
 
 | Event | Written | Carries |
 |---|---|---|
@@ -316,7 +317,15 @@ plan, mock, plan check, units, code review, fixes, gate, merge, release, each wi
 | `course.refused` | by the host when its guard denies a merge command | `command`, `missing` (step ids), `head`; a recap item |
 | `course.overridden` | by the host for the owner's `course.override` | `head`; holds for that commit, never used up; a recap item |
 
-Facts, never claims: plan = the owner's approval; mock = an `*.html` the orchestrator wrote before it; plan check =
+Facts, never claims: mock = a mock round being built: an implementer Agent run of a cycle with no unit yet whose
+subagent writes (Edit/Write) only `*.html` paths, from its start to its end, or the orchestrator's own `*.html` write
+before the approval, until its turn ends; mock review = the owner's look at it, from the round's end to the next
+round (the way back), the next plan proposal or the approval. A short plan approved before such a run belongs to the
+mock: the approval is taken back, the plan is still to come, and the next proposal opens no new cycle. The price of
+reading writes, not declarations: until a cycle's first counted unit, an implementer run counts nothing until its
+first write (a non-HTML write makes it and every other such run a unit from its start, and puts back what a page it
+wrote changed; a run that wrote nothing is a unit at its end); a first run that changes only HTML reads as a mock
+round; once a unit counted in the cycle, every run is a unit. Plan = the owner's approval; plan check =
 a `plan-reviewer` run (Claude composition) or the review session's report (Mixed); units = implementer runs after
 the approval, a started session's ending only on its done or failed report or a `wait_for_sessions` answer telling
 it at rest (the answer withdraws the report), a delivered `send_message` to an implementer at rest running it again
@@ -333,12 +342,12 @@ an executable `pre-push` hook (`off` without one: only the review counts); shown
 runs (the hook runs inside it; not with `--no-verify`, a dry run, a delete, no hook) and until git is read after it,
 its time the end of the push that passed it (none for a HEAD pushed outside the orchestrator's own calls, nor after a host restart); a turn's
 end ends a push whose call never finished; git is read again after every shell command that runs git or names a push. A new plan proposed after an approval opens a new round: later steps go back to pending, a plan
-check or mock since that approval stays (it was made for the new plan).
+check or mock round since that approval stays (it was made for the new plan).
 
 Ways back (`backs`), each counted where the fold already sees the case, never from a declared reason: plan check →
 plan = a further check before the approval, after a reviewer call that ended ok or a review session of an earlier
 turn (a retry of a failed call and reviewers side by side are one check; the first one after an approval checks the
-next plan); mock → plan = a mock written again in a later turn; fixes → code review = the first review that ends ok
+next plan); mock review → mock = a further mock round while the owner looks at the last one; fixes → code review = the first review that ends ok
 after a round of fixes; gate → fixes or units = an implementer run started after the orchestrator's last `git push`
 call of the cycle ended in an error, with no push in the background or through a wrapper after it (a push that
 fails for another reason than the gate counts too; one the guard refused or the owner stopped does not, nor does a

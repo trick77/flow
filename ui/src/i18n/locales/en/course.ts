@@ -30,7 +30,7 @@ export const course = {
   },
   wayWhy: {
     objections: "the plan check objects and the plan is checked again",
-    mock: "your look at the mock sends the plan back",
+    mock: "your look at the mock asks for another round",
     rereview: "the fixes get a review of their own",
     pushFailed: "the push fails and a unit mends it",
     noReview: "the merge guard finds no review after the last unit",
@@ -76,8 +76,9 @@ export const course = {
   wayTitle: "{{from}} → {{to}}: when {{why}}",
   wayFrom: "Back to {{to}} when {{why}}",
   step: {
-    plan: "Plan",
     mock: "Mock",
+    mock_review: "Mock review",
+    plan: "Plan",
     plan_check: "Plan check",
     units: "Units",
     code_review: "Code review",
@@ -100,8 +101,10 @@ export const course = {
   sm: {
     planDone: "approved {{at}}",
     planRunning: "being drafted",
-    mockRunning: "awaiting your look",
-    mockDone: "accepted with the plan",
+    mockRunning: "being built",
+    mockDone: "built {{at}}",
+    mockReviewRunning: "awaiting your look",
+    mockReviewDone: "accepted with the plan",
     checkDone: "reviewed {{at}}",
     unitsRunning_one: "{{count}} unit started",
     unitsRunning_other: "{{count}} units started",
@@ -134,8 +137,10 @@ export const course = {
   level: "Level",
   nothingYet: "Nothing seen yet.",
   sourceOf: {
+    mock: "A cycle's first implementer runs that wrote only HTML pages, or an HTML page the orchestrator wrote before the approval",
+    mock_review:
+      "The mock's end, then your next plan, approval or another mock round",
     plan: "Your plan approval",
-    mock: "An HTML page the orchestrator wrote before the approval",
     plan_check: "The plan-reviewer run",
     units: "Implementer runs since the approval",
     code_review: "The code-review skill call and its end",

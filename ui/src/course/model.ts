@@ -47,7 +47,7 @@ export function stepOf(c: Course, id: CourseStepId): CourseStep | undefined {
 // server counts the ones taken (docs/events.md "Course") and may name others
 // (a new plan from any later step): those appear once taken.
 const WAYS: readonly (readonly [CourseStepId, CourseStepId])[] = [
-  ["mock", "plan"],
+  ["mock_review", "mock"],
   ["plan_check", "plan"],
   ["units", "plan"],
   ["fixes", "code_review"],
@@ -77,12 +77,9 @@ export type WayKind =
   | "newPlan";
 
 export function wayKind(w: Pick<Way, "from" | "to">): WayKind {
+  if (w.from === "mock_review") return "mock";
   if (w.to === "plan")
-    return w.from === "plan_check"
-      ? "objections"
-      : w.from === "mock"
-        ? "mock"
-        : "newPlan";
+    return w.from === "plan_check" ? "objections" : "newPlan";
   if (w.from === "merge") return w.to === "gate" ? "noGate" : "noReview";
   return w.from === "gate" ? "pushFailed" : "rereview";
 }
@@ -215,6 +212,9 @@ export function now(
       step,
       since: stepOf(c, "merge")?.at,
     };
+  // The mock is built and waits for the owner's look, whatever else runs.
+  if (step?.id === "mock_review" && step.state === "running")
+    return { mode: "you", why: "stopped", step, since: idle };
   const busy = started.filter((s) => works(s.status));
   if (busy.length > 0)
     return {
@@ -252,7 +252,11 @@ export function summary(t: T, s: CourseStep): string {
     case "mock:running":
       return t("sm.mockRunning");
     case "mock:done":
-      return t("sm.mockDone");
+      return t("sm.mockDone", { at: at(s) });
+    case "mock_review:running":
+      return t("sm.mockReviewRunning");
+    case "mock_review:done":
+      return t("sm.mockReviewDone");
     case "plan_check:done":
       return t("sm.checkDone", { at: at(s) });
     case "units:running":

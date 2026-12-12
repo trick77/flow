@@ -1178,8 +1178,9 @@ type CourseStepId string
 
 // CourseStepId values.
 const (
-	CourseStepIdPlan       CourseStepId = "plan"
 	CourseStepIdMock       CourseStepId = "mock"
+	CourseStepIdMockReview CourseStepId = "mock_review"
+	CourseStepIdPlan       CourseStepId = "plan"
 	CourseStepIdPlanCheck  CourseStepId = "plan_check"
 	CourseStepIdUnits      CourseStepId = "units"
 	CourseStepIdCodeReview CourseStepId = "code_review"
@@ -1190,7 +1191,7 @@ const (
 )
 
 // CourseStepIdValues lists every CourseStepId.
-var CourseStepIdValues = []CourseStepId{CourseStepIdPlan, CourseStepIdMock, CourseStepIdPlanCheck, CourseStepIdUnits, CourseStepIdCodeReview, CourseStepIdFixes, CourseStepIdGate, CourseStepIdMerge, CourseStepIdRelease}
+var CourseStepIdValues = []CourseStepId{CourseStepIdMock, CourseStepIdMockReview, CourseStepIdPlan, CourseStepIdPlanCheck, CourseStepIdUnits, CourseStepIdCodeReview, CourseStepIdFixes, CourseStepIdGate, CourseStepIdMerge, CourseStepIdRelease}
 
 // CourseState is part of the contract.
 type CourseState string

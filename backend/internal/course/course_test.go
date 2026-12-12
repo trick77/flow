@@ -50,6 +50,16 @@ func (l *log) agent(id, typ string) *log {
 func (l *log) done(id string) *log {
 	return l.add(event.KindToolFinished, event.ToolFinished{ToolID: id, Status: event.ToolStatusOk})
 }
+func (l *log) turnEnded() *log {
+	return l.add(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+}
+
+// wrote is a write by the subagent of the Agent call parent.
+func (l *log) wrote(parent, id, path string) *log {
+	l.parent = parent
+	defer func() { l.parent = "" }()
+	return l.add(event.KindToolStarted, event.ToolStarted{ToolID: id, Name: "Write", Kind: event.ToolKindWrite, Path: path})
+}
 func (l *log) commit(head string) *log {
 	return l.add(event.KindCommitsAdded, event.CommitsAdded{Repo: "o/r", Count: 1, Ahead: 1, Head: head})
 }
@@ -134,19 +144,46 @@ func TestFullCourse(t *testing.T) {
 	}
 }
 
-func TestMockSendsPlanBack(t *testing.T) {
+// The orchestrator writes the mock itself: built when its turn ends, then the owner looks; a write in a later turn
+// is the next round.
+func TestMockByTheOrchestrator(t *testing.T) {
 	l := newLog(t)
 	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "w1", Name: "Write", Kind: event.ToolKindEdit, Path: "docs/ideas/mocks/x.html"})
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "w2", Name: "Edit", Kind: event.ToolKindEdit, Path: "docs/ideas/mocks/X.HTML"})
 	want(t, l.f.Steps(nil), event.CourseStepIdMock, event.CourseStateRunning, 1)
+	if _, ok := stepOf(l.f.Steps(nil), event.CourseStepIdMockReview); ok {
+		t.Fatal("mock review shown while the mock is built")
+	}
+	l.turnEnded()
+	steps := l.f.Steps(nil)
+	want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 1)
+	want(t, steps, event.CourseStepIdMockReview, event.CourseStateRunning, 1)
 	// Feedback, a second mock in another turn: round 2.
 	l.turn = "t2"
-	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "w2", Name: "Edit", Kind: event.ToolKindEdit, Path: "docs/ideas/mocks/x.html"})
-	want(t, l.f.Steps(nil), event.CourseStepIdMock, event.CourseStateRunning, 2)
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "w3", Name: "Edit", Kind: event.ToolKindEdit, Path: "docs/ideas/mocks/x.html"})
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "w4", Name: "Edit", Kind: event.ToolKindEdit, Path: "docs/ideas/mocks/x.html"})
+	steps = l.f.Steps(nil)
+	want(t, steps, event.CourseStepIdMock, event.CourseStateRunning, 2)
+	want(t, steps, event.CourseStepIdMockReview, event.CourseStateDone, 1)
+	l.turnEnded()
 	l.turn = "t3"
-	l.proposed().approved()
-	steps := l.f.Steps(nil)
+	l.proposed()
+	steps = l.f.Steps(nil)
 	want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 2)
-	want(t, steps, event.CourseStepIdPlan, event.CourseStateDone, 1)
+	want(t, steps, event.CourseStepIdMockReview, event.CourseStateDone, 2)
+	want(t, steps, event.CourseStepIdPlan, event.CourseStateRunning, 1)
+	l.approved()
+	want(t, l.f.Steps(nil), event.CourseStepIdPlan, event.CourseStateDone, 1)
+	wantBacks(t, l.f.Backs(nil), back(event.CourseStepIdMockReview, event.CourseStepIdMock, 1))
+
+	// A plan proposed in the turn that wrote the mock: the mock is built and looked at with the plan.
+	l2 := newLog(t)
+	l2.add(event.KindToolStarted, event.ToolStarted{ToolID: "w1", Name: "Write", Kind: event.ToolKindEdit, Path: "m.html"})
+	l2.proposed()
+	steps = l2.f.Steps(nil)
+	want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 1)
+	want(t, steps, event.CourseStepIdMockReview, event.CourseStateDone, 1)
+	want(t, steps, event.CourseStepIdPlan, event.CourseStateRunning, 1)
 }
 
 // A push runs the gate: running while the call runs, then passed at the push's end.

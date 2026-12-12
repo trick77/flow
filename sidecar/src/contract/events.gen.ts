@@ -953,9 +953,12 @@ export interface PullRequestsSet {
   items: PullRequestItem[];
 }
 
-/** A step of an orchestrated session's course. mock appears only once the orchestrator wrote a mock. */
-export type CourseStepId = "plan" | "mock" | "plan_check" | "units" | "code_review" | "fixes" | "gate" | "merge" | "release";
-export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["plan", "mock", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release"];
+/**
+ * A step of an orchestrated session's course, in course order. mock (a mock round being built) and
+ * mock_review (the owner looks at it) appear only once a mock round ran.
+ */
+export type CourseStepId = "mock" | "mock_review" | "plan" | "plan_check" | "units" | "code_review" | "fixes" | "gate" | "merge" | "release";
+export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release"];
 
 /**
  * A step's stamp. stale: stamped for a commit HEAD has moved past (gate). missing: the merge needs it
@@ -992,9 +995,10 @@ export interface CourseStep {
 
 /**
  * A way back the course took: from a step to an earlier one. plan_check to plan: a further check of
- * the same plan; mock to plan: a further mock in a later turn; fixes to code_review: a review after
- * fixes; gate to fixes or units: a unit after a push that failed; merge to code_review or gate: a
- * refused merge and what it missed; any step from units on to plan: a new plan after an approval.
+ * the same plan; mock_review to mock: a further mock round after the owner's look; fixes to
+ * code_review: a review after fixes; gate to fixes or units: a unit after a push that failed; merge to
+ * code_review or gate: a refused merge and what it missed; any step from units on to plan: a new plan
+ * after an approval.
  */
 export interface CourseBack {
   from: CourseStepId;

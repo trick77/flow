@@ -1211,14 +1211,15 @@ type PullRequestsSet struct {
 	Items []PullRequestItem `json:"items"`
 }
 
-// CourseStepId: A step of an orchestrated session's course. mock appears only once the orchestrator wrote a
-// mock.
+// CourseStepId: A step of an orchestrated session's course, in course order. mock (a mock round being built) and
+// mock_review (the owner looks at it) appear only once a mock round ran.
 type CourseStepId string
 
 // CourseStepId values.
 const (
-	CourseStepIdPlan       CourseStepId = "plan"
 	CourseStepIdMock       CourseStepId = "mock"
+	CourseStepIdMockReview CourseStepId = "mock_review"
+	CourseStepIdPlan       CourseStepId = "plan"
 	CourseStepIdPlanCheck  CourseStepId = "plan_check"
 	CourseStepIdUnits      CourseStepId = "units"
 	CourseStepIdCodeReview CourseStepId = "code_review"
@@ -1229,7 +1230,7 @@ const (
 )
 
 // CourseStepIdValues lists every CourseStepId.
-var CourseStepIdValues = []CourseStepId{CourseStepIdPlan, CourseStepIdMock, CourseStepIdPlanCheck, CourseStepIdUnits, CourseStepIdCodeReview, CourseStepIdFixes, CourseStepIdGate, CourseStepIdMerge, CourseStepIdRelease}
+var CourseStepIdValues = []CourseStepId{CourseStepIdMock, CourseStepIdMockReview, CourseStepIdPlan, CourseStepIdPlanCheck, CourseStepIdUnits, CourseStepIdCodeReview, CourseStepIdFixes, CourseStepIdGate, CourseStepIdMerge, CourseStepIdRelease}
 
 // CourseState: A step's stamp. stale: stamped for a commit HEAD has moved past (gate). missing: the merge needs
 // it and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let the merge through
@@ -1273,9 +1274,9 @@ type CourseStep struct {
 }
 
 // CourseBack: A way back the course took: from a step to an earlier one. plan_check to plan: a further check of
-// the same plan; mock to plan: a further mock in a later turn; fixes to code_review: a review after fixes; gate
-// to fixes or units: a unit after a push that failed; merge to code_review or gate: a refused merge and what it
-// missed; any step from units on to plan: a new plan after an approval.
+// the same plan; mock_review to mock: a further mock round after the owner's look; fixes to code_review: a
+// review after fixes; gate to fixes or units: a unit after a push that failed; merge to code_review or gate: a
+// refused merge and what it missed; any step from units on to plan: a new plan after an approval.
 type CourseBack struct {
 	From CourseStepId `json:"from"`
 	To   CourseStepId `json:"to"`
