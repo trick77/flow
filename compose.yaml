@@ -22,6 +22,8 @@ services:
     environment:
       # The host's zone, from TIMEZONE in .env (the container's TZ).
       TZ: ${TIMEZONE}
+      # The host name from PUBLIC_FQDN in .env, the one Traefik's router rule below routes on.
+      BACKEND_PUBLIC_FQDN: ${PUBLIC_FQDN}
       # Fixed by this file (the mounts below), so not taken from .env.
       BACKEND_ADDR: ":8080"
       BACKEND_DB_PATH: /data/flow.db
@@ -45,7 +47,7 @@ services:
       traefik.enable: "true"
       # Flow is on two networks: the proxy must reach it on its own, never over the sandbox network.
       traefik.docker.network: ${PROXY_NETWORK:-traefik}
-      traefik.http.routers.flow.rule: Host(`${BACKEND_PUBLIC_FQDN:?set BACKEND_PUBLIC_FQDN in .env}`)
+      traefik.http.routers.flow.rule: Host(`${PUBLIC_FQDN:?set PUBLIC_FQDN in .env, the hostname Traefik routes Flow on}`)
       traefik.http.routers.flow.entrypoints: websecure
       # Whatever certificate Traefik serves for the name (its own wildcard, say) covers it: no certresolver.
       traefik.http.routers.flow.tls: "true"

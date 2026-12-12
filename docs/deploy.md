@@ -12,7 +12,7 @@ as root on the host, from a checkout of this repository.
   Traefik serves for it: its own wildcard, a file provider's; Flow's router names no certresolver), and an
   external Docker network Traefik reaches containers on (`PROXY_NETWORK`, default `traefik`; it may have IPv6).
 - An OIDC provider reachable from inside Flow's container at its issuer URL.
-- A DNS name for Flow (`BACKEND_PUBLIC_FQDN`, e.g. `flow.example.com`) pointing at Traefik.
+- A DNS name for Flow (`PUBLIC_FQDN`, e.g. `flow.example.com`) pointing at Traefik.
 
 ## Sizing a dedicated host
 
@@ -143,7 +143,7 @@ install -m 0600 deploy/flow.env.example .env
 install -d -o 65532 -g 65532 -m 0700 data
 ```
 
-Fill in `.env` (every setting is described there): `BACKEND_PUBLIC_FQDN`, the OIDC client (step 4), the owner's
+Fill in `.env` (every setting is described there): `PUBLIC_FQDN`, the OIDC client (step 4), the owner's
 subject or group, `BACKEND_SESSION_SECRET` (`openssl rand -hex 32`), `BACKEND_SEAL_KEY` (`openssl rand -base64 32`,
 made once; a new key makes stored credentials unreadable), `PROXY_NETWORK` if Traefik's network is not `traefik`.
 `./data` holds the database; it must belong to 65532 before the first start, or Docker makes it as root and Flow
@@ -156,7 +156,7 @@ Register Flow at the provider (details and claims: `docs/auth.md`):
 | Field | Value |
 |---|---|
 | Client type | confidential (has a secret); authorization code flow with PKCE S256 |
-| Redirect URI | `https://<BACKEND_PUBLIC_FQDN>/api/auth/callback`, exactly |
+| Redirect URI | `https://<PUBLIC_FQDN>/api/auth/callback`, exactly |
 | Scopes | `openid profile email`, plus `groups` when `BACKEND_OIDC_ALLOWED_GROUP` is set |
 | Token endpoint auth | `client_secret_basic` (tried first; `client_secret_post` also works) |
 | Response type | `code` |
@@ -177,7 +177,7 @@ says why, when a setting is missing or wrong, or when it cannot reach the provid
 
 ## 6. First sign-in
 
-Open `https://<BACKEND_PUBLIC_FQDN>/` and sign in. Without a known subject: set only
+Open `https://<PUBLIC_FQDN>/` and sign in. Without a known subject: set only
 `BACKEND_OIDC_ALLOWED_GROUP`, or a placeholder subject, sign in once, read `sub` from the log line
 `sign-in refused: not the configured owner` (`docker compose logs flow`), put it into
 `BACKEND_OIDC_ALLOWED_SUBJECT` and `docker compose up -d` again.
@@ -191,7 +191,7 @@ github.com → Settings → Developer settings → GitHub Apps → New GitHub Ap
 | Field | Value |
 |---|---|
 | GitHub App name | anything free, e.g. `flow-<your login>` |
-| Homepage URL | `https://<BACKEND_PUBLIC_FQDN>` |
+| Homepage URL | `https://<PUBLIC_FQDN>` |
 | Callback URL | empty; "Request user authorization (OAuth) during installation" off |
 | Expire user authorization tokens | on (8-hour tokens, Flow renews them) |
 | Enable Device Flow | on |
@@ -273,7 +273,7 @@ owner turns notifications on for a device. It needs egress to those hosts on 443
 ## Previews
 
 A session's dev server is opened from Flow at `https://preview-<12 hex>-<port>.<BACKEND_PREVIEW_DOMAIN>`
-(docs/architecture.md, "Previews"). Set `BACKEND_PREVIEW_DOMAIN`, usually to the same name as `BACKEND_PUBLIC_FQDN`
+(docs/architecture.md, "Previews"). Set `BACKEND_PREVIEW_DOMAIN`, usually to the same name as `PUBLIC_FQDN`
 (`preview-….flow.example.com`). It needs wildcard DNS `*.flow.example.com` pointing at Traefik and a certificate
 covering `*.flow.example.com` that Traefik serves: a `*.example.com` wildcard does not cover it (a wildcard covers one
 level only). Any other domain works as well (`preview.example.com`, or a site of its own), with the same DNS and
@@ -294,7 +294,7 @@ sandbox reach the proxy on `CONTAINER_ADDRESS:EGRESS_PORT` (3128); without it fl
 stays as it was. Then set `BACKEND_EGRESS_LISTEN=<CONTAINER_ADDRESS>:3128` in `.env` and restart Flow. The proxy
 dials from Flow's container (IPv4 only), which host-setup's `flow-sb-lan` does not cover: Flow refuses private,
 link-local and shared ranges itself (every default of `LAN_DESTINATIONS`) and its own public address (the A records
-of `BACKEND_PUBLIC_FQDN`, and of a preview name under `BACKEND_PREVIEW_DOMAIN` and its apex when it differs, read at
+of `PUBLIC_FQDN`, and of a preview name under `BACKEND_PREVIEW_DOMAIN` and its apex when it differs, read at
 start and every 10 min). A public network you added to `LAN_DESTINATIONS` must also go into Settings › Network ›
 Blocked (it takes IPv4 addresses and CIDR networks, checked after resolution in every mode, even for an allowed
 host), or the sandbox reaches it through the proxy. Upgrading from a release with `BACKEND_EGRESS_DENY`: Flow turns

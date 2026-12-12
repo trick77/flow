@@ -9,7 +9,7 @@ address. Nothing here is specific to one provider; the owner's is Authelia.
 | Field | Value |
 |---|---|
 | Client type | confidential, authorization code flow with PKCE (S256) |
-| Redirect URI | `https://<BACKEND_PUBLIC_FQDN>/api/auth/callback` (exactly; no other) |
+| Redirect URI | `https://<PUBLIC_FQDN>/api/auth/callback` (exactly; no other) |
 | Token endpoint auth | `client_secret_basic` (`client_secret_post` also works) |
 | Scopes | `openid profile email`, plus `groups` when `BACKEND_OIDC_ALLOWED_GROUP` is set |
 | ID token signing | anything the provider's discovery and JWKS announce (RS256 is fine) |
@@ -23,7 +23,7 @@ to `groups` (kit/auth reads only that one).
 
 | Variable | Meaning |
 |---|---|
-| `BACKEND_PUBLIC_FQDN` | Host name Flow is served at, e.g. `flow.example.com`. Public URL `https://<it>`: redirect URI and the only origin state changes are accepted from. |
+| `BACKEND_PUBLIC_FQDN` | Host name Flow is served at, e.g. `flow.example.com`. Public URL `https://<it>`: redirect URI and the only origin state changes are accepted from. In `.env`: `PUBLIC_FQDN`, `compose.yaml` passes it on under this name. |
 | `BACKEND_OIDC_ISSUER` | Issuer URL; Flow reads `<issuer>/.well-known/openid-configuration` at start and refuses to boot when it cannot. |
 | `BACKEND_OIDC_CLIENT_ID`, `BACKEND_OIDC_CLIENT_SECRET` | The client registered above. |
 | `BACKEND_OIDC_ALLOWED_SUBJECT` | The owner's `sub`. |
@@ -33,7 +33,8 @@ to `groups` (kit/auth reads only that one).
 
 All but the TTL are required in oidc mode, the subject and group as "at least one of": without either Flow refuses
 to start. `BACKEND_PUBLIC_FQDN` must be a bare host name (no scheme, port, path or trailing dot). In the container,
-`compose.yaml` passes nothing of this itself: every setting above goes into `.env` next to it (template
+`compose.yaml` passes only the host name itself (from `.env`'s `PUBLIC_FQDN`, which Traefik's router rule reads
+too): every other setting above goes into `.env` next to it (template
 `deploy/flow.env.example`, sequence `docs/deploy.md`), or Flow does not boot (oidc is the default mode).
 
 ## Admission
