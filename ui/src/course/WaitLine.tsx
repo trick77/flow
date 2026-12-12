@@ -9,7 +9,15 @@ import type { PlanItem } from "../timeline/fold";
 import { continueMode, DEFAULT_MODES } from "../timeline/PlanCard";
 import type { Station } from "./assign";
 import { Mark } from "./Dot";
-import { refused, shownCurrent, stepOf, type Now } from "./model";
+import {
+  pullOf,
+  refused,
+  repoName,
+  shownCurrent,
+  stepKey,
+  stepOf,
+  type Now,
+} from "./model";
 import "./course.css";
 
 // WaitKind is what the owner is asked at a station: look at the mock,
@@ -40,20 +48,23 @@ export function waitOf(
 ): WaitKind | undefined {
   if (now?.mode !== "you" || refused(course) || o.sending) return undefined;
   if (now.why === "plan" && openPlanOf(st)) return "plan";
-  if (!o.idle || now.step?.id !== st.step.id) return undefined;
+  if (!o.idle || !now.step || stepKey(now.step) !== stepKey(st.step))
+    return undefined;
   const at = now.step;
   if (at.id === "mock_review" && at.state === "running") return "mockReview";
-  const gate = stepOf(course, "gate")?.state;
+  // With several repositories: the gate and merge of the station's own.
+  const gate = stepOf(course, "gate", at.repo)?.state;
   if (
     at.id === "merge" &&
     at.state === "pending" &&
     (gate === "done" || gate === "off")
   )
     return "merge";
+  // A release the repository's CI cuts (ci) is never the owner's.
   if (
     at.id === "release" &&
     at.state === "pending" &&
-    stepOf(course, "merge")?.state === "done"
+    stepOf(course, "merge", at.repo)?.state === "done"
   )
     return "release";
   return undefined;
@@ -84,7 +95,7 @@ export function useSay(
   ) => void,
 ): Say {
   const cur = course ? shownCurrent(course) : undefined;
-  const at = cur ? `${cur.id}:${cur.state}` : "";
+  const at = cur ? `${stepKey(cur)}:${cur.state}` : "";
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [sent, setSent] = useState<string | null>(null);
@@ -141,10 +152,14 @@ export function WaitLine({
   modes = DEFAULT_MODES,
   modeCap,
   say,
+  repo,
 }: {
   kind: WaitKind;
   sessionId: string;
   course: Course;
+  // The station's repository (owner/name), with more than one in the cycle:
+  // the merge and release buttons name it.
+  repo?: string;
   // The plan waiting for a decision (kind plan).
   plan?: PlanItem;
   // The catalog's modes and the session's cap: the mode an approval
@@ -181,7 +196,24 @@ export function WaitLine({
     reply({ decision: "rejected", ...(text === "" ? {} : { feedback: text }) });
   };
 
-  const pr = course.pull?.number ?? stepOf(course, "merge")?.pr;
+  const pr = pullOf(course, repo)?.number ?? stepOf(course, "merge", repo)?.pr;
+  const name = repo !== undefined ? repoName(repo) : undefined;
+  const mergeLabel =
+    name === undefined
+      ? pr !== undefined
+        ? t("act.merge", { pr })
+        : t("act.mergePlain")
+      : pr !== undefined
+        ? t("act.mergeIn", { pr, repo: name })
+        : t("act.mergePlainIn", { repo: name });
+  const mergeReleaseLabel =
+    name === undefined
+      ? t("act.mergeRelease")
+      : pr !== undefined
+        ? t("act.mergeReleaseIn", { pr, repo: name })
+        : t("act.mergeReleasePlainIn", { repo: name });
+  const releaseLabel =
+    name === undefined ? t("act.release") : t("act.releaseIn", { repo: name });
   const off = kind === "plan" ? decided : say.held;
   const button = (label: string, onClick: () => void, primary = false) => (
     <button
@@ -205,14 +237,8 @@ export function WaitLine({
             button(t("act.approve"), approve, true),
           ]
         : kind === "merge"
-          ? [
-              sends(t("act.mergeRelease")),
-              sends(
-                pr !== undefined ? t("act.merge", { pr }) : t("act.mergePlain"),
-                true,
-              ),
-            ]
-          : [sends(t("act.release"), true)];
+          ? [sends(mergeReleaseLabel), sends(mergeLabel, true)]
+          : [sends(releaseLabel, true)];
 
   return (
     <div className="wl-wrap">

@@ -263,6 +263,26 @@
   color: var(--color-ink-bright);
   font-weight: 600;
 }
+/* Released by the repository's own CI: it runs, nobody waits on it. */
+.st-row.ci .st-fact {
+  color: var(--color-ink-warm);
+}
+/* With several repositories: a head line over each one's gate, merge and
+   release, the name in line with the rows' names; its rows follow without a
+   line between. */
+.st-repo {
+  padding: 10px 16px 0 44px;
+  border-top: 1px solid var(--color-border-faint);
+  overflow: hidden;
+  color: var(--color-muted);
+  font: 600 0.6875rem/1.4 var(--font-mono);
+  letter-spacing: 0.02em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-repo + .st-row {
+  border-top: 0;
+}
 /* The earlier block open: its cycle's rows below a firmer line. */
 .st-row.st-erl.open {
   border-bottom: 1px solid var(--color-border);
@@ -895,7 +915,8 @@
   background: var(--color-success);
   opacity: 0.75;
 }
-.cs-minis i.running {
+.cs-minis i.running,
+.cs-minis i.ci {
   background: var(--color-rain);
 }
 .cs-minis i.stale,

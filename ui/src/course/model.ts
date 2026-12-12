@@ -2,6 +2,8 @@ import type { TFunction } from "i18next";
 
 import type {
   Course,
+  CoursePull,
+  CourseRelease,
   CourseSpan,
   CourseState,
   CourseStep,
@@ -47,8 +49,68 @@ export function refused(c: Course): boolean {
   return c.steps.some((s) => s.id === "merge" && s.state === "refused");
 }
 
-export function stepOf(c: Course, id: CourseStepId): CourseStep | undefined {
-  return c.steps.find((s) => s.id === id);
+// stepOf is the step id, of repo when given: with more than one repository
+// in the cycle gate, merge and release come once per repository. Without a
+// repo the first in course order.
+export function stepOf(
+  c: Pick<Course, "steps">,
+  id: CourseStepId,
+  repo?: string,
+): CourseStep | undefined {
+  return c.steps.find(
+    (s) => s.id === id && (repo === undefined || s.repo === repo),
+  );
+}
+
+// stepKey is a step's place in the list: its id, and its repository when it
+// names one (gate, merge, release with several repositories). With one
+// repository the id alone, as before.
+export function stepKey(s: Pick<CourseStep, "id" | "repo">): string {
+  return s.repo ? `${s.id}@${s.repo}` : s.id;
+}
+
+// spanKey is the key of the step a span is a pass of.
+export function spanKey(sp: Pick<CourseSpan, "step" | "repo">): string {
+  return stepKey({ id: sp.step, repo: sp.repo });
+}
+
+// repoName is a repository's name as shown: the part after owner/.
+export function repoName(repo: string): string {
+  return repo.slice(repo.lastIndexOf("/") + 1);
+}
+
+// firstRepo is the repository the course names first (the session's first,
+// whose pull and release the course's pull and release are); undefined with
+// one repository.
+export function firstRepo(c: Pick<Course, "steps">): string | undefined {
+  return c.steps.find((s) => s.repo !== undefined)?.repo;
+}
+
+// pullOf is the pull request of repo's cycle: the course's own without a
+// repo, else the one pulls holds for it.
+export function pullOf(c: Course, repo?: string): CoursePull | undefined {
+  if (repo === undefined) return c.pull;
+  if (c.pulls) return c.pulls.find((p) => p.repo === repo);
+  return repo === firstRepo(c) ? c.pull : undefined;
+}
+
+// releaseOf is the release of repo's cycle, as pullOf.
+export function releaseOf(c: Course, repo?: string): CourseRelease | undefined {
+  if (repo === undefined) return c.release;
+  if (c.releases) return c.releases.find((r) => r.repo === repo);
+  return repo === firstRepo(c) ? c.release : undefined;
+}
+
+// lane is the course as one repository sees it: the steps of the session and
+// those of s's repository. A step of the session sees them all; with one
+// repository that is every step.
+function lane<S extends Pick<CourseStep, "repo">>(
+  steps: readonly S[],
+  s: Pick<CourseStep, "repo">,
+): S[] {
+  return s.repo === undefined
+    ? [...steps]
+    : steps.filter((p) => p.repo === undefined || p.repo === s.repo);
 }
 
 // stationed: the course's stations are the session's content. With spans the
@@ -74,7 +136,7 @@ export function stationed(c: Course | undefined): boolean {
 // to come. The gate's state is git's, and an earlier push leaves it done or
 // stale while steps before it are still to come: it counts only once they
 // are not.
-export function reach(c: Course): number {
+export function reach(c: Pick<Course, "steps">): number {
   let last = 0;
   c.steps.forEach((s, i) => {
     if (s.state === "pending" || offState(s.state)) return;
@@ -87,30 +149,40 @@ export function reach(c: Course): number {
 // current is the step the course stands at: the furthest one running, else
 // the refused merge, else the first that wants a look (none once merged: a
 // stamp gone stale behind a merge waits for nobody), else the first still to
-// come after the last one reached. None once all are through.
+// come after the last one reached. None once all are through. With several
+// repositories each step is read in its lane (the session's steps and its
+// repository's): one repository merged and released does not pass over
+// another's release still to come; the first in course order wins.
 export function current(c: Course): CourseStep | undefined {
-  const last = reach(c);
-  const merged = c.steps.some(
-    (s) =>
-      (s.id === "merge" || s.id === "release" || s.id === "deploy") &&
-      s.state === "done",
-  );
+  const merged = (steps: readonly CourseStep[]) =>
+    steps.some(
+      (s) =>
+        (s.id === "merge" || s.id === "release" || s.id === "deploy") &&
+        s.state === "done",
+    );
   // The gate's look is an earlier push's while a step before it is still to
   // come (reach): that step is next, not the gate.
-  const early = (s: CourseStep, i: number) =>
-    s.id === "gate" && c.steps.slice(0, i).some((p) => p.state === "pending");
+  const early = (steps: readonly CourseStep[], s: CourseStep) =>
+    s.id === "gate" &&
+    steps.slice(0, steps.indexOf(s)).some((p) => p.state === "pending");
+  const looks = (s: CourseStep) => {
+    const l = lane(c.steps, s);
+    return needsLook(s) && !merged(l) && !early(l, s);
+  };
+  const next = (s: CourseStep) => {
+    const l = lane(c.steps, s);
+    return s.state === "pending" && l.indexOf(s) >= reach({ steps: l });
+  };
   return (
     [...c.steps].reverse().find((s) => s.state === "running") ??
     c.steps.find((s) => s.state === "refused") ??
-    (merged
-      ? undefined
-      : c.steps.find((s, i) => needsLook(s) && !early(s, i))) ??
-    c.steps.find((s, i) => s.state === "pending" && i >= last)
+    c.steps.find(looks) ??
+    c.steps.find(next)
   );
 }
 
 // Mode is on whom the course waits: the owner, a machine (the gate inside a
-// push), or nobody while agents work.
+// push, a repository's CI cutting its release), or nobody while agents work.
 export type Mode = "you" | "machine" | "work";
 
 // NowWhy is what makes it so.
@@ -122,6 +194,7 @@ export type NowWhy =
   | "refused"
   | "stopped"
   | "gate"
+  | "ci"
   | "working"
   | "children";
 
@@ -164,8 +237,9 @@ export function now(
   if (started.some((s) => needs(s.status)))
     return { mode: "you", why: "child", step, since: idle };
   if (works(session.status)) {
-    const gate = stepOf(c, "gate");
-    return gate?.state === "running"
+    // The gate of any repository running inside the push.
+    const gate = c.steps.find((s) => s.id === "gate" && s.state === "running");
+    return gate
       ? { mode: "machine", why: "gate", step: gate, since: gate.at }
       : { mode: "work", why: "working", step, since: session.turnStartedAt };
   }
@@ -174,7 +248,7 @@ export function now(
       mode: "you",
       why: "refused",
       step,
-      since: stepOf(c, "merge")?.at,
+      since: c.steps.find((s) => s.id === "merge" && s.state === "refused")?.at,
     };
   // The mock is built and waits for the owner's look, whatever else runs.
   if (step?.id === "mock_review" && step.state === "running")
@@ -189,6 +263,15 @@ export function now(
         .map((s) => s.turnStartedAt)
         .filter((at): at is string => at !== undefined)
         .sort()[0],
+    };
+  // The deploy waits on a release a repository's CI cuts, not on the owner.
+  const ci = c.steps.find((s) => s.id === "release" && s.state === "ci");
+  if (ci && step?.id === "deploy")
+    return {
+      mode: "machine",
+      why: "ci",
+      step,
+      since: stepOf(c, "merge", ci.repo)?.at,
     };
   return step && { mode: "you", why: "stopped", step, since: idle };
 }
@@ -260,13 +343,20 @@ export function shownSteps(
         ? fixed
         : true,
   );
+  // Only the steps before it in its own lane: another repository's merge
+  // still to come leaves this one's gate as it is.
   return shown.map((s, i) =>
     s.id === "gate" &&
     (s.state === "done" || s.state === "stale") &&
-    shown
-      .slice(0, i)
-      .some((p) => p.state === "pending" || p.state === "running")
-      ? { id: s.id, round: s.round, state: "pending" }
+    lane(shown.slice(0, i), s).some(
+      (p) => p.state === "pending" || p.state === "running",
+    )
+      ? {
+          id: s.id,
+          round: s.round,
+          state: "pending",
+          ...(s.repo !== undefined ? { repo: s.repo } : {}),
+        }
       : s,
   );
 }
@@ -302,10 +392,10 @@ function richer(t: T, s: CourseStep, o: FactOf): string | undefined {
   if (o.wait) {
     if (s.id === "mock_review") return t("sm.mockReviewWait");
     if (s.id === "plan") return t("sm.planWait");
-    if (s.id === "merge" && s.state !== "done")
-      return c?.pull
-        ? t("sm.mergeWait", { pr: c.pull.number })
-        : t("sm.mergeWaitNoPr");
+    if (s.id === "merge" && s.state !== "done") {
+      const p = c && pullOf(c, s.repo);
+      return p ? t("sm.mergeWait", { pr: p.number }) : t("sm.mergeWaitNoPr");
+    }
   }
   if (!c) return undefined;
   switch (`${s.id}:${s.state}`) {
@@ -388,7 +478,7 @@ function richer(t: T, s: CourseStep, o: FactOf): string | undefined {
     case "gate:done":
       return s.commit ? t("sm.gateOn", { commit: short(s.commit) }) : undefined;
     case "merge:done": {
-      const p = c.pull;
+      const p = pullOf(c, s.repo);
       if (!p) return undefined;
       const parts: string[] = [
         p.method
@@ -398,14 +488,20 @@ function richer(t: T, s: CourseStep, o: FactOf): string | undefined {
       if (p.commits) parts.push(t("sm.commits", { count: p.commits }));
       return parts.join(sep);
     }
-    case "release:pending":
-      return shownCurrent(c)?.id === "merge" ? t("sm.afterMerge") : undefined;
+    case "release:pending": {
+      const cur = shownCurrent(c);
+      return cur?.id === "merge" && cur.repo === s.repo
+        ? t("sm.afterMerge")
+        : undefined;
+    }
     // A host that sends no release: the step's own fact, with its time.
-    case "release:done":
-      if (!c.release) return undefined;
-      return c.release.version
-        ? t("sm.released", { version: c.release.version })
+    case "release:done": {
+      const r = releaseOf(c, s.repo);
+      if (!r) return undefined;
+      return r.version
+        ? t("sm.released", { version: r.version })
         : t("sm.releaseOk");
+    }
   }
   return undefined;
 }

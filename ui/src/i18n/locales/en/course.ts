@@ -10,6 +10,10 @@ export const course = {
     earlierMerged: "merged #{{pr}}",
     earlierReleased: "released {{version}}",
     label: "{{name}}: {{fact}}",
+    // A station of one repository's gate, merge or release.
+    inRepo: "{{name}} {{repo}}",
+    // Over one repository's stations.
+    repo: "Repository {{repo}}",
     round: "round {{n}}",
     passes: "{{n}} passes",
     // The divider before a station's later pass, inside its body.
@@ -96,6 +100,13 @@ export const course = {
     merge: "Merge #{{pr}}",
     mergePlain: "Merge",
     release: "Release",
+    // With more than one repository in the cycle: the button names it, so
+    // the orchestrator knows which one.
+    mergeReleaseIn: "Merge #{{pr}}, then release {{repo}}",
+    mergeReleasePlainIn: "Merge, then release {{repo}}",
+    mergeIn: "Merge #{{pr}} in {{repo}}",
+    mergePlainIn: "Merge {{repo}}",
+    releaseIn: "Release {{repo}}",
   },
   // In the composer's bar: on whom the course waits.
   who: {
@@ -128,6 +139,8 @@ export const course = {
     overridden: "Overridden by you",
     off: "No gate",
     none: "no plan this round",
+    // A repository whose own CI cuts the release once merged.
+    ci: "releasing in CI",
   },
   // The station's fact; the state word when none fits. An en space each
   // side of a middot.
@@ -197,6 +210,15 @@ export const course = {
   // The refusal card.
   cardTitle_one: "Merge refused: {{count}} stamp missing for {{head}}",
   cardTitle_other: "Merge refused: {{count}} stamps missing for {{head}}",
+  // With several repositories: the one the refused merge was in.
+  cardTitleIn_one:
+    "Merge in {{repo}} refused: {{count}} stamp missing for {{head}}",
+  cardTitleIn_other:
+    "Merge in {{repo}} refused: {{count}} stamps missing for {{head}}",
+  cardTitleInNoHead_one: "Merge in {{repo}} refused: {{count}} stamp missing",
+  cardTitleInNoHead_other:
+    "Merge in {{repo}} refused: {{count}} stamps missing",
+  missingGateIn: "Gate: not passed on {{repo}}'s HEAD",
   cardBody:
     "Flow stopped the agent's merge and told it what is missing. It waits for the stamps or your pass.",
   missingReview: "Code review: none ran after the last unit",
@@ -216,6 +238,10 @@ export const course = {
     "Flow's merge guard refused the merge: no code review ran after the last unit. Run the code review, fix what it finds, push, then merge.",
   askPushText:
     "Flow's merge guard refused the merge: the gate has not passed on HEAD. Push the branch so the pre-push gate runs, then merge.",
+  askPushTextIn:
+    "Flow's merge guard refused the merge in {{repo}}: the gate has not passed on its HEAD. Push its branch so the pre-push gate runs, then merge.",
+  overrideTextIn:
+    "I let {{head}} in {{repo}} through Flow's merge guard. Run the merge again.",
   overrideText:
     "I let {{head}} through Flow's merge guard. Run the merge again.",
 } as const;

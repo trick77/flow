@@ -5,7 +5,7 @@ import type {
   CourseStep,
 } from "../api/types.gen";
 import type { ActivityRow, FoldItem, TimelineItem } from "../timeline/fold";
-import { current } from "./model";
+import { current, spanKey, stepKey } from "./model";
 
 // A station's items split in two: talk is what the owner reads (their
 // messages, the agent's texts, the cards that ask them), work is the rest
@@ -219,9 +219,11 @@ function standingFrom(
   );
   if (last?.end === undefined) return undefined;
   const here = current(course);
-  if (!here || spans.some((sp) => sp.step === here.id)) return undefined;
-  const ids = course.steps.map((s) => s.id);
-  if (ids.indexOf(here.id) <= ids.indexOf(last.step)) return undefined;
+  if (!here) return undefined;
+  const key = stepKey(here);
+  if (spans.some((sp) => spanKey(sp) === key)) return undefined;
+  const ids = course.steps.map(stepKey);
+  if (ids.indexOf(key) <= ids.indexOf(spanKey(last))) return undefined;
   const end = Date.parse(last.end);
   // Every place in the log from the last span on, with its time when known:
   // an owner message's, a tool row's start.
@@ -243,7 +245,14 @@ function standingFrom(
     if (m.t !== undefined && m.t <= end) k = i;
   });
   const next = k >= 0 ? marks.find((m) => m.seq > marks[k].seq) : undefined;
-  return next && { step: here.id, seq: next.seq, at: last.end };
+  return (
+    next && {
+      step: here.id,
+      seq: next.seq,
+      at: last.end,
+      ...(here.repo !== undefined ? { repo: here.repo } : {}),
+    }
+  );
 }
 
 // leadsInto is rule 6: by item index, the slot of the span of the station
@@ -259,8 +268,9 @@ function leadsInto(
   const lead = new Map<number, number>();
   const here = current(course);
   if (!here) return lead;
+  const key = stepKey(here);
   spans.forEach((sp, slot) => {
-    if (sp.step !== here.id) return;
+    if (spanKey(sp) !== key) return;
     const found = items.findIndex(
       (it, i) =>
         (pos[i] ?? -Infinity) >= sp.seq ||
@@ -329,9 +339,12 @@ export function assign(
   course: Course,
   pieces: Pieces = new Map(),
 ): Assigned {
-  const index = new Map(course.steps.map((s, i) => [s.id, i]));
+  // By key: with several repositories gate, merge and release come once per
+  // repository, each with its own spans.
+  const index = new Map(course.steps.map((s, i) => [stepKey(s), i]));
   const stations: Station[] = course.steps.map((step) => {
-    const own = (course.spans ?? []).filter((sp) => sp.step === step.id);
+    const key = stepKey(step);
+    const own = (course.spans ?? []).filter((sp) => spanKey(sp) === key);
     return {
       step,
       spans: own,
@@ -402,7 +415,7 @@ export function assign(
   const pass: number[] = [];
   const count = new Map<number, number>();
   spans.forEach((sp, k) => {
-    const st = index.get(sp.step);
+    const st = index.get(spanKey(sp));
     if (sp === standing && st !== undefined) {
       home.push(st);
       pass.push(-1);
