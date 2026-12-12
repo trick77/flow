@@ -1,15 +1,28 @@
-import type { Course, CourseSpan, CourseStep } from "../api/types.gen";
+import type {
+  Course,
+  CourseEarlier,
+  CourseSpan,
+  CourseStep,
+} from "../api/types.gen";
 import type { ActivityRow, FoldItem, TimelineItem } from "../timeline/fold";
 
+// A station's items split in two: talk is what the owner reads (their
+// messages, the agent's texts, the cards that ask them), work is the rest
+// (tool groups, files, todos, notices, previews, started sessions).
+export interface Parted {
+  talk: TimelineItem[];
+  work: TimelineItem[];
+}
+
 // One pass of a station: its span and the items that belong to it.
-export interface Pass {
+export interface Pass extends Parted {
   span: CourseSpan;
   items: TimelineItem[];
 }
 
 // A station of the course with the spans it began and the timeline items that
 // belong to it, in timeline order, and the same items by pass (one per span).
-export interface Station {
+export interface Station extends Parted {
   step: CourseStep;
   spans: CourseSpan[];
   items: TimelineItem[];
@@ -17,10 +30,68 @@ export interface Station {
 }
 
 export interface Assigned {
-  // What came before the cycle: before the owner's message that led into it.
+  // What came before the cycle: before the seq the newest earlier cycle
+  // ended at; without one, before the owner's message that led into it.
   earlier: TimelineItem[];
   // Every step the course lists, in its order, with or without items.
   stations: Station[];
+}
+
+// talks: the item is part of the conversation, not of the work.
+export function talks(item: TimelineItem): boolean {
+  switch (item.type) {
+    case "user":
+    case "text":
+    case "question":
+    case "permission":
+    case "plan":
+      return true;
+    default:
+      return false;
+  }
+}
+
+function part(items: readonly TimelineItem[]): Parted {
+  const talk: TimelineItem[] = [];
+  const work: TimelineItem[] = [];
+  for (const it of items) (talks(it) ? talk : work).push(it);
+  return { talk, work };
+}
+
+// parted fills each station's and pass's talk and work from its items.
+function parted(stations: Station[]): Station[] {
+  for (const st of stations) {
+    Object.assign(st, part(st.items));
+    for (const p of st.passes) Object.assign(p, part(p.items));
+  }
+  return stations;
+}
+
+// Cycle is the newest earlier cycle as stations: its items filed by its own
+// spans, and what lies before them (an older cycle's, or all of them when
+// the entry kept no steps or spans).
+export interface Cycle {
+  before: TimelineItem[];
+  stations: Station[];
+}
+
+// cycleOf files the items of earlier cycles (assign's earlier) into the
+// newest one's stations, as assign files the current cycle's.
+export function cycleOf(
+  items: readonly TimelineItem[],
+  entry: CourseEarlier | undefined,
+  pieces: Pieces = new Map(),
+): Cycle {
+  if (!entry?.steps?.length || !entry.spans?.length) {
+    pieces.clear();
+    return { before: [...items], stations: [] };
+  }
+  const a = assign(
+    items,
+    { guard: false, steps: entry.steps, spans: entry.spans },
+    pieces,
+  );
+  return { before: a.earlier, stations: a.stations };
 }
 
 // Pieces holds the pieces of split work groups by key from one call to the
@@ -62,13 +133,15 @@ function defined(f: FoldItem): FoldItem {
 //    session stood between stations) leads: it and what follows it up to the
 //    next span's beginning belong to that next span. One sent while its span
 //    was open stays there with what follows (rule 1).
-// 4. The first span claims everything from the last owner message before it;
-//    what came before that is earlier.
+// 4. With earlier cycles, an item before the seq the newest one ended at is
+//    earlier, and the first span claims every later one before it. Without,
+//    the first span claims everything from the last owner message before
+//    it; what came before that is earlier.
 // Each station's items are grouped by pass: the span of that station their
-// slot falls to. Without any span every item is the first station's, with
-// no pass.
+// slot falls to. Without any span every item of the cycle is the first
+// station's, with no pass.
 export function assign(
-  items: readonly TimelineItem[],
+  all: readonly TimelineItem[],
   course: Course,
   pieces: Pieces = new Map(),
 ): Assigned {
@@ -80,17 +153,30 @@ export function assign(
       step,
       spans: own,
       items: [],
-      passes: own.map((span) => ({ span, items: [] })),
+      talk: [],
+      work: [],
+      passes: own.map((span) => ({ span, items: [], talk: [], work: [] })),
     };
   });
-  const earlier: TimelineItem[] = [];
+  // Each item's place in the log, an item without a seq at the one before.
+  const at: (number | undefined)[] = [];
+  all.forEach((it, i) => at.push(it.seq ?? (i > 0 ? at[i - 1] : undefined)));
+  // Rule 4: the newest earlier cycle's end cuts the log.
+  const cut = course.earlier?.[course.earlier.length - 1]?.seq;
+  const earlier: TimelineItem[] =
+    cut === undefined ? [] : all.filter((_, i) => (at[i] ?? -Infinity) < cut);
+  const items =
+    cut === undefined ? all : all.filter((_, i) => (at[i] ?? -Infinity) >= cut);
+  const pos =
+    cut === undefined ? at : at.filter((s) => (s ?? -Infinity) >= cut);
   if (spans.length === 0) {
     // No station began yet: the whole conversation is the first one's, until
     // its span begins and rule 4 takes over.
     pieces.clear();
-    if (stations.length === 0) return { earlier: [...items], stations };
+    if (stations.length === 0)
+      return { earlier: [...earlier, ...items], stations };
     stations[0].items.push(...items);
-    return { earlier, stations };
+    return { earlier, stations: parted(stations) };
   }
   // The station of each span and its pass there; a step the course no longer
   // lists keeps the span's items with the span before it.
@@ -124,16 +210,12 @@ export function assign(
     return k;
   };
 
-  // Each item's place in the log, an item without a seq at the one before.
-  const pos: (number | undefined)[] = [];
-  items.forEach((it, i) =>
-    pos.push(it.seq ?? (i > 0 ? pos[i - 1] : undefined)),
-  );
   // Rule 4: from this index on, what lies before the first span is its.
-  let from = Infinity;
-  items.forEach((it, i) => {
-    if (it.type === "user" && (pos[i] ?? -Infinity) < spans[0].seq) from = i;
-  });
+  let from = cut === undefined ? Infinity : 0;
+  if (cut === undefined)
+    items.forEach((it, i) => {
+      if (it.type === "user" && (pos[i] ?? -Infinity) < spans[0].seq) from = i;
+    });
   // Rule 3: an owner message between stations moves what follows it up to
   // this slot's beginning there.
   let lead = -1;
@@ -231,5 +313,5 @@ export function assign(
   });
   pieces.clear();
   for (const [k, p] of next) pieces.set(k, p);
-  return { earlier, stations };
+  return { earlier, stations: parted(stations) };
 }

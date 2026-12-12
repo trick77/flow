@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Course, CourseStep } from "../api/types.gen";
 import { json, routeFetch } from "../test/routeFetch";
 import i18n from "../i18n";
-import { current, phaseOf, summary } from "./model";
+import { current, summary } from "./model";
 import { RefusalCard } from "./RefusalCard";
 
 const HEAD = "4f2a9c1d0e";
@@ -79,12 +79,6 @@ describe("summary", () => {
     const t = i18n.getFixedT(null, "course");
     expect(summary(t, s)).toMatch(/^deployed \S/);
     expect(summary(t, { ...s, state: "pending" })).toBe("Not yet");
-  });
-});
-
-describe("phaseOf", () => {
-  it("puts the deploy in the ship phase", () => {
-    expect(phaseOf("deploy")).toBe("ship");
   });
 });
 

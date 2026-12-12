@@ -3,18 +3,23 @@
 export const course = {
   label: "Course",
   stamped: "{{done}} of {{total}}",
-  // The course's three parts, over the stations.
-  phase: { plan: "Plan", build: "Build", ship: "Ship" },
   // The station list: a row per station, the session's items inside.
   st: {
     earlier: "Earlier",
     earlierFact: "Before this cycle",
+    earlierMerged: "merged #{{pr}}",
+    earlierReleased: "released {{version}}",
     label: "{{name}}: {{fact}}",
     round: "round {{n}}",
     passes: "{{n}} passes",
     // The divider before a station's later pass, inside its body.
     roundN: "Round {{n}}",
     passN: "Pass {{n}}",
+    // Over the owner's messages, the agent's texts and the cards.
+    talk: "Conversation",
+    // The station's work line; en spaces around the middot.
+    work_one: "Work · {{count}} step",
+    work_other: "Work · {{count}} steps",
   },
   // The status box above the composer: where the course stands, the
   // checklist of its stations, the next step as buttons.

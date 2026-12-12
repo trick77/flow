@@ -69,19 +69,6 @@ export function stationed(c: Course | undefined): boolean {
   );
 }
 
-export type Phase = "plan" | "build" | "ship";
-
-// PHASES are the course's three parts and the steps each holds, in order.
-export const PHASES: readonly (readonly [Phase, readonly CourseStepId[]])[] = [
-  ["plan", ["mock", "mock_review", "plan", "plan_check"]],
-  ["build", ["units", "code_review", "fixes", "gate"]],
-  ["ship", ["merge", "release", "deploy"]],
-];
-
-export function phaseOf(id: CourseStepId): Phase {
-  return PHASES.find(([, ids]) => ids.includes(id))?.[0] ?? "build";
-}
-
 // reach is how far the course got: the index of the furthest step no longer
 // to come. The gate's state is git's, and an earlier push leaves it done or
 // stale while steps before it are still to come: it counts only once they

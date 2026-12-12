@@ -6,7 +6,7 @@ import type {
   TimelineItem,
   UserItem,
 } from "../timeline/fold";
-import { assign, type Pieces } from "./assign";
+import { assign, cycleOf, talks, type Pieces } from "./assign";
 
 const step = (
   id: CourseStep["id"],
@@ -407,5 +407,154 @@ describe("assign", () => {
     expect(out.earlier[1]).toBe(a);
     expect(out.stations[0].items[0]).toBe(go);
     expect(out.stations[0].items[1]).toBe(b);
+  });
+});
+
+describe("talk and work", () => {
+  const card = (
+    type: "question" | "permission" | "plan",
+    key: string,
+    seq: number,
+  ) => ({ type, key, seq }) as unknown as TimelineItem;
+  const other = (
+    type:
+      | "files"
+      | "todo"
+      | "notice"
+      | "preview"
+      | "child-started"
+      | "child-reported"
+      | "resumed",
+    key: string,
+    seq: number,
+  ) => ({ type, key, seq }) as unknown as TimelineItem;
+
+  it("tells the conversation from the work", () => {
+    for (const it of [
+      user("u", 1),
+      text("t", 1),
+      card("question", "q", 1),
+      card("permission", "p", 1),
+      card("plan", "pl", 1),
+    ])
+      expect(talks(it)).toBe(true);
+    for (const it of [
+      fold("f", [row("r", 1)]),
+      other("files", "fi", 1),
+      other("todo", "to", 1),
+      other("notice", "n", 1),
+      other("preview", "pv", 1),
+      other("child-started", "cs", 1),
+      other("child-reported", "cr", 1),
+      other("resumed", "re", 1),
+    ])
+      expect(talks(it)).toBe(false);
+  });
+
+  it("splits each station and each of its passes", () => {
+    const c = course(
+      [step("plan"), step("units", "running")],
+      [span("plan", 10), span("units", 20), span("units", 30)],
+    );
+    const out = assign(
+      [
+        user("go", 5),
+        text("p", 11),
+        fold("f1", [row("a", 12)]),
+        text("u1", 21),
+        other("files", "fi", 22),
+        user("again", 31),
+        fold("f2", [row("b", 32)]),
+      ],
+      c,
+    );
+    const [plan, units] = out.stations;
+    expect(keys(plan.talk)).toEqual(["go", "p"]);
+    expect(keys(plan.work)).toEqual(["f1"]);
+    expect(keys(units.talk)).toEqual(["u1", "again"]);
+    expect(keys(units.work)).toEqual(["fi", "f2"]);
+    expect(keys(units.passes[0].talk)).toEqual(["u1"]);
+    expect(keys(units.passes[0].work)).toEqual(["fi"]);
+    expect(keys(units.passes[1].talk)).toEqual(["again"]);
+    expect(keys(units.passes[1].work)).toEqual(["f2"]);
+  });
+
+  it("splits the first station's items before any span", () => {
+    const out = assign(
+      [user("go", 1), fold("f", [row("a", 2)])],
+      course([step("plan", "pending")], []),
+    );
+    expect(keys(out.stations[0].talk)).toEqual(["go"]);
+    expect(keys(out.stations[0].work)).toEqual(["f"]);
+  });
+});
+
+describe("earlier cycles", () => {
+  const steps = [step("plan"), step("units", "running")];
+
+  it("cuts the log where the newest earlier cycle ended", () => {
+    const c: Course = {
+      ...course(steps, [span("units", 60)]),
+      earlier: [{ seq: 20 }, { seq: 50, pr: 20 }],
+    };
+    // The next cycle's first message without a span yet, and an owner
+    // message long before: the cut decides, not the last owner message.
+    const out = assign(
+      [
+        user("old", 1),
+        text("a", 21),
+        text("b", 49),
+        text("c", 50),
+        user("next", 51),
+        text("d", 55),
+        text("e", 61),
+      ],
+      c,
+    );
+    expect(keys(out.earlier)).toEqual(["old", "a", "b"]);
+    expect(keys(out.stations[1].items)).toEqual(["c", "next", "d", "e"]);
+  });
+
+  it("puts all of a cycle that began no station yet in its first one", () => {
+    const c: Course = {
+      ...course([step("plan", "pending"), step("units", "pending")], []),
+      earlier: [{ seq: 50 }],
+    };
+    const out = assign([text("a", 10), user("next", 50), text("b", 51)], c);
+    expect(keys(out.earlier)).toEqual(["a"]);
+    expect(keys(out.stations[0].items)).toEqual(["next", "b"]);
+  });
+
+  it("files the newest earlier cycle's items by its own spans", () => {
+    const entry = {
+      seq: 50,
+      steps: [step("plan"), step("units"), step("merge")],
+      spans: [span("plan", 10), span("units", 20), span("merge", 40)],
+    };
+    const out = cycleOf(
+      [
+        text("older", 2),
+        user("go", 8),
+        text("p", 11),
+        text("u", 21),
+        text("m", 41),
+      ],
+      entry,
+    );
+    expect(keys(out.before)).toEqual(["older"]);
+    expect(out.stations.map((s) => [s.step.id, keys(s.items)])).toEqual([
+      ["plan", ["go", "p"]],
+      ["units", ["u"]],
+      ["merge", ["m"]],
+    ]);
+  });
+
+  it("keeps all earlier items in one thread when the entry has no steps", () => {
+    const items = [text("a", 2), text("b", 3)];
+    expect(cycleOf(items, { seq: 50, pr: 3 })).toEqual({
+      before: items,
+      stations: [],
+    });
+    expect(cycleOf(items, undefined).before).toEqual(items);
   });
 });
