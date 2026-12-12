@@ -5,6 +5,7 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
   type Ref,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -117,6 +118,7 @@ export function Composer({
   initialDraft,
   onDraftTaken,
   firstPending = false,
+  status,
 }: {
   sessionId: string;
   // The session's project: where an idea typed here is kept. Without it an
@@ -197,6 +199,9 @@ export function Composer({
   // The first message is still being sent by the app: nothing is taken
   // meanwhile, a follow-up would start the first turn before it.
   firstPending?: boolean;
+  // A word on the session's state at the bar's right, before stop and
+  // send (an orchestrator's: on whom its course waits).
+  status?: ReactNode;
 }) {
   const { t } = useTranslation("composer");
   const inputId = useId();
@@ -660,6 +665,7 @@ export function Composer({
           </div>
           {idea && <IdeaTag project={project?.name} />}
           <span className="grow" />
+          {status}
           <BackgroundChip
             sessionId={sessionId}
             tasks={backgroundTasks}

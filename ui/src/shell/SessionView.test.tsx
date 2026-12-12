@@ -237,7 +237,13 @@ describe("SessionView", () => {
     const steps = [pending("plan"), pending("units"), pending("merge")];
     // Its own id per test: the stream's state outlives a test's mount.
     const lead = (course: Course, id = "lead") =>
-      ({ ...session, id, status: "working", course }) as SessionSummary;
+      ({
+        ...session,
+        id,
+        role: "orchestrator",
+        status: "working",
+        course,
+      }) as SessionSummary;
     const run = (s: SessionSummary, tool = true) => {
       const { container } = render(
         <SessionView
@@ -340,6 +346,80 @@ describe("SessionView", () => {
       // The result comes before the conversation.
       expect(body.firstElementChild).toContainElement(table);
       expect(within(body).getByText("Build it")).toBeInTheDocument();
+    });
+
+    it("says in the composer's bar that the agents work, with no status box", async () => {
+      const container = run(lead({ guard: true, steps }, "bar-working"));
+      await screen.findByRole("button", { name: "Plan: working" });
+      const bar = container.querySelector(".comp-bar") as HTMLElement;
+      expect(within(bar).getByText("working")).toHaveClass("who", "who-work");
+      expect(
+        screen.queryByRole("region", { name: "Course status" }),
+      ).not.toBeInTheDocument();
+      expect(container.querySelector(".sb")).toBeNull();
+    });
+
+    it("puts the merge's wait line in its station and says the course waits on the owner", async () => {
+      const gated: Course = {
+        guard: true,
+        steps: [
+          { id: "units", state: "done", round: 1 },
+          { id: "gate", state: "done", round: 1 },
+          pending("merge"),
+        ],
+        spans: [
+          {
+            step: "units",
+            seq: 1,
+            at: "2026-12-12T08:00:00Z",
+            end: "2026-12-12T08:30:00Z",
+          },
+        ],
+        pull: { number: 20 },
+      };
+      const s = { ...lead(gated, "bar-you"), status: "idle" } as SessionSummary;
+      const { container } = render(
+        <SessionView
+          session={s}
+          sandbox={{ state: "warm" }}
+          EventSource={FakeEventSource}
+        />,
+      );
+      const es = FakeEventSource.forUrl("/api/sessions/bar-you/events")[0];
+      act(() => {
+        es.open();
+        es.emit(
+          "flow",
+          mk(
+            "message.user",
+            { messageId: "m1", text: "Build it", origin: "user" },
+            { seq: 1, ts: "2026-12-12T08:00:00Z" },
+          ),
+        );
+        es.emit(
+          "flow",
+          mk("turn.started", { messageId: "m1" }, { seq: 2, turn: "t1" }),
+        );
+        es.emit(
+          "flow",
+          mk(
+            "turn.ended",
+            { outcome: "completed", durationMs: 1000 },
+            { seq: 3, turn: "t1" },
+          ),
+        );
+        es.emit("flow", mk("session.status", { status: "idle" }, { seq: 4 }));
+        es.caughtUp();
+      });
+      const merge = await screen.findByRole("button", { name: "Merge #20" });
+      expect(merge.closest("li")).toContainElement(
+        screen.getByRole("button", { name: /^Merge: waiting on you/ }),
+      );
+      const bar = container.querySelector(".comp-bar") as HTMLElement;
+      expect(within(bar).getByText("waiting on: you")).toHaveClass(
+        "who",
+        "who-you",
+      );
     });
 
     it("keeps the flat timeline for a begun course without spans", async () => {

@@ -5,6 +5,7 @@ import type {
   CourseStep,
 } from "../api/types.gen";
 import type { ActivityRow, FoldItem, TimelineItem } from "../timeline/fold";
+import { current } from "./model";
 
 // A station's items split in two: talk is what the owner reads (their
 // messages, the agent's texts, the cards that ask them), work is the rest
@@ -123,6 +124,143 @@ function defined(f: FoldItem): FoldItem {
   return f;
 }
 
+// cutOf is where the current cycle begins in the log (rule 4): the seq the
+// newest earlier cycle ended at, or the owner's message before it that
+// opened the new one.
+function cutOf(
+  all: readonly TimelineItem[],
+  earlier: readonly CourseEarlier[] | undefined,
+): number | undefined {
+  const entry = earlier?.[earlier.length - 1];
+  if (!entry) return undefined;
+  const cut = entry.seq;
+  // Without its spans nothing tells the cycle's last talk from the next
+  // one's first.
+  if (!entry.spans?.length) return cut;
+  // The message must come after every span of the earlier cycle and after
+  // the cycle before it: one before belongs to them.
+  const floor = Math.max(
+    earlier?.[earlier.length - 2]?.seq ?? -Infinity,
+    ...(entry.spans ?? []).map((sp) => sp.seq),
+  );
+  let u = -1;
+  all.forEach((it, i) => {
+    if (it.type === "user" && it.seq !== undefined && it.seq < cut) u = i;
+  });
+  const msg = all[u];
+  if (msg?.seq === undefined || msg.seq <= floor) return cut;
+  const from = msg.seq;
+  // Work of a turn before the message that runs on past it: the cut stays.
+  const old = all.some(
+    (it, i) =>
+      it.type === "fold" &&
+      i < u &&
+      it.rows.some((r) => r.seq !== undefined && r.seq >= from && r.seq < cut),
+  );
+  if (old) return cut;
+  // Messages sent right before it open the cycle with it.
+  let first = u;
+  while (first > 0) {
+    const prev = all[first - 1];
+    if (prev.type !== "user" || prev.seq === undefined || prev.seq <= floor)
+      break;
+    first--;
+  }
+  return all[first].seq ?? from;
+}
+
+// standingFrom is rule 5's span: from the first item or row past the end
+// of the last span, for the later station the course stands at that began
+// none. Undefined when the course stands nowhere later, the last span runs,
+// or nothing dated shows where its end falls in the log.
+function standingFrom(
+  items: readonly TimelineItem[],
+  course: Course,
+): CourseSpan | undefined {
+  const spans = course.spans ?? [];
+  const last = spans.reduce<CourseSpan | undefined>(
+    (a, sp) => (a === undefined || sp.seq > a.seq ? sp : a),
+    undefined,
+  );
+  if (last?.end === undefined) return undefined;
+  const here = current(course);
+  if (!here || spans.some((sp) => sp.step === here.id)) return undefined;
+  const ids = course.steps.map((s) => s.id);
+  if (ids.indexOf(here.id) <= ids.indexOf(last.step)) return undefined;
+  const end = Date.parse(last.end);
+  // Every place in the log from the last span on, with its time when known:
+  // an owner message's, a tool row's start.
+  const marks: { seq: number; t?: number }[] = [];
+  const mark = (seq: number | undefined, t?: string) => {
+    if (seq === undefined || seq < last.seq) return;
+    const ms = t === undefined ? NaN : Date.parse(t);
+    marks.push(Number.isNaN(ms) ? { seq } : { seq, t: ms });
+  };
+  for (const it of items) {
+    if (it.type === "fold")
+      for (const r of it.rows)
+        mark(r.seq, (r as { startedAt?: string }).startedAt);
+    else mark(it.seq, it.type === "user" ? it.ts : undefined);
+  }
+  marks.sort((a, b) => a.seq - b.seq);
+  let k = -1;
+  marks.forEach((m, i) => {
+    if (m.t !== undefined && m.t <= end) k = i;
+  });
+  const next = k >= 0 ? marks.find((m) => m.seq > marks[k].seq) : undefined;
+  return next && { step: here.id, seq: next.seq, at: last.end };
+}
+
+// leadsInto is rule 6: by item index, the slot of the span of the station
+// the course stands at that the agent's text leads into: the texts right
+// before one of its spans begins, after the tool work before it, with no
+// tool work or owner message between (a card of files or a notice may be).
+function leadsInto(
+  items: readonly TimelineItem[],
+  pos: readonly (number | undefined)[],
+  spans: readonly CourseSpan[],
+  course: Course,
+): Map<number, number> {
+  const lead = new Map<number, number>();
+  const here = current(course);
+  if (!here) return lead;
+  spans.forEach((sp, slot) => {
+    if (sp.step !== here.id) return;
+    const found = items.findIndex(
+      (it, i) =>
+        (pos[i] ?? -Infinity) >= sp.seq ||
+        (it.type === "fold" &&
+          it.rows.some((r) => (r.seq ?? -Infinity) >= sp.seq)),
+    );
+    // Nothing from its beginning on: it began after the last item.
+    const j = found < 0 ? items.length : found;
+    // A group running into the beginning: work lies between.
+    if (j < items.length && (pos[j] ?? -Infinity) < sp.seq) return;
+    // Only after the work of the span before, within it: what follows the
+    // owner's message there, with nothing done yet, answers it in place.
+    const before = Math.max(
+      -Infinity,
+      ...spans.filter((p) => p.seq < sp.seq).map((p) => p.seq),
+    );
+    const texts: number[] = [];
+    for (let i = j - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.type === "user") return;
+      const inside =
+        (pos[i] ?? -Infinity) >= before ||
+        (it.type === "fold" &&
+          it.rows.some((r) => (r.seq ?? -Infinity) >= before));
+      if (!inside) return;
+      if (it.type === "fold") {
+        for (const k of texts) lead.set(k, slot);
+        return;
+      }
+      if (it.type === "text") texts.push(i);
+    }
+  });
+  return lead;
+}
+
 // assign sorts the timeline's items into the course's stations by where in
 // the log each span began. A slot below is a span's index; -1 is earlier.
 // 1. An item belongs to the span with the greatest seq at or before its own;
@@ -137,6 +275,16 @@ function defined(f: FoldItem): FoldItem {
 //    earlier, and the first span claims every later one before it. Without,
 //    the first span claims everything from the last owner message before
 //    it; what came before that is earlier.
+//    The owner's message that opened the new cycle, with what followed it up
+//    to the cut, is the new cycle's: the cut moves back to it when no span
+//    of the earlier cycle began after it and no work of a turn before it
+//    runs on past it.
+// 5. Once the last span ended and the course stands at a later station that
+//    began no span yet (the merge waiting on the owner), what came after
+//    that end is that station's, without a pass.
+// 6. The agent's texts between the tool work before a span of the station
+//    the course stands at and its beginning lead into it ("the mock is up",
+//    "here is the plan").
 // Each station's items are grouped by pass: the span of that station their
 // slot falls to. Without any span every item of the cycle is the first
 // station's, with no pass.
@@ -145,10 +293,9 @@ export function assign(
   course: Course,
   pieces: Pieces = new Map(),
 ): Assigned {
-  const spans = course.spans ?? [];
   const index = new Map(course.steps.map((s, i) => [s.id, i]));
   const stations: Station[] = course.steps.map((step) => {
-    const own = spans.filter((sp) => sp.step === step.id);
+    const own = (course.spans ?? []).filter((sp) => sp.step === step.id);
     return {
       step,
       spans: own,
@@ -162,13 +309,17 @@ export function assign(
   const at: (number | undefined)[] = [];
   all.forEach((it, i) => at.push(it.seq ?? (i > 0 ? at[i - 1] : undefined)));
   // Rule 4: the newest earlier cycle's end cuts the log.
-  const cut = course.earlier?.[course.earlier.length - 1]?.seq;
+  const cut = cutOf(all, course.earlier);
   const earlier: TimelineItem[] =
     cut === undefined ? [] : all.filter((_, i) => (at[i] ?? -Infinity) < cut);
   const items =
     cut === undefined ? all : all.filter((_, i) => (at[i] ?? -Infinity) >= cut);
   const pos =
     cut === undefined ? at : at.filter((s) => (s ?? -Infinity) >= cut);
+  // Rule 5: a span without a pass for the station the course stands at.
+  const spans = [...(course.spans ?? [])];
+  const standing = standingFrom(items, course);
+  if (standing) spans.push(standing);
   if (spans.length === 0) {
     // No station began yet: the whole conversation is the first one's, until
     // its span begins and rule 4 takes over.
@@ -185,6 +336,11 @@ export function assign(
   const count = new Map<number, number>();
   spans.forEach((sp, k) => {
     const st = index.get(sp.step);
+    if (sp === standing && st !== undefined) {
+      home.push(st);
+      pass.push(-1);
+      return;
+    }
     if (st === undefined) {
       home.push(home[k - 1] ?? -1);
       pass.push(pass[k - 1] ?? -1);
@@ -202,7 +358,7 @@ export function assign(
       return;
     }
     stations[at].items.push(item);
-    stations[at].passes[pass[slot]].items.push(item);
+    if (pass[slot] >= 0) stations[at].passes[pass[slot]].items.push(item);
   };
   const spanAt = (s: number) => {
     let k = -1;
@@ -232,9 +388,19 @@ export function assign(
     return out;
   };
 
+  // Rule 6: the agent's texts right before the span of the station the
+  // course stands at lead into it.
+  const into = leadsInto(items, pos, spans, course);
+
   let last = -1;
   items.forEach((item, i) => {
     const prev = i > 0 ? last : i >= from ? 0 : -1;
+    const led = into.get(i);
+    if (led !== undefined) {
+      last = led;
+      put(last, item);
+      return;
+    }
     if (item.type === "user") {
       const s = pos[i];
       if (s === undefined) {

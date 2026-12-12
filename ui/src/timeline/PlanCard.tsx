@@ -11,7 +11,7 @@ import type { PlanItem } from "./fold";
 import { Markdown } from "./Markdown";
 
 // What the card offers until the catalog has loaded: the catalog's own list.
-const DEFAULT_MODES: readonly PermissionMode[] = ["plan", "auto"];
+export const DEFAULT_MODES: readonly PermissionMode[] = ["plan", "auto"];
 
 // continueMode is the mode an approved plan continues in: auto when the
 // catalog offers it within the cap (a cap the contract does not list holds

@@ -149,6 +149,77 @@ describe("assign", () => {
     ).toMatchObject({ gate: ["push", "g", "go"] });
   });
 
+  it("gives what came after the last span's end to the later station the course stands at", () => {
+    // The gate passed at 08:10; the merge waits on the owner, no span yet.
+    const c = course(
+      [step("gate"), step("merge", "pending"), step("release", "pending")],
+      [span("gate", 10, "2026-12-12T08:00:00Z", "2026-12-12T08:10:00Z")],
+    );
+    const timed = (key: string, seq: number, startedAt: string) =>
+      ({ ...row(key, seq), type: "tool", startedAt }) as unknown as ActivityRow;
+    const out = assign(
+      [
+        user("push", 5, "2026-12-12T07:59:00Z"),
+        fold("turn", [
+          timed("push", 10, "2026-12-12T08:00:00Z"),
+          timed("view", 14, "2026-12-12T08:10:05Z"),
+        ]),
+        text("merge?", 16),
+      ],
+      c,
+    );
+    const by = Object.fromEntries(
+      out.stations.map((s) => [s.step.id, keys(s.items)]),
+    );
+    expect(by).toEqual({
+      gate: ["push", "turn"],
+      merge: ["turn@14", "merge?"],
+      release: [],
+    });
+    // No pass of its own: its spans and passes stay empty.
+    expect(out.stations[1].spans).toEqual([]);
+    expect(out.stations[1].passes).toEqual([]);
+    // The course standing at the gate's own station: nothing moves.
+    const at = course(
+      [step("gate", "running"), step("merge", "pending")],
+      [span("gate", 10, "2026-12-12T08:00:00Z", "2026-12-12T08:10:00Z")],
+    );
+    expect(
+      assign([user("push", 5), text("merge?", 16)], at).stations[0].items,
+    ).toHaveLength(2);
+  });
+
+  it("lets the agent's text after a station's work lead into the station the course stands at", () => {
+    // The mock was built, its texts announce the review that waits now.
+    const c = course(
+      [step("mock"), step("mock_review", "running")],
+      [span("mock", 10), span("mock_review", 20)],
+    );
+    expect(
+      by(
+        [
+          user("go", 5),
+          fold("build", [row("w", 11)]),
+          text("up", 18),
+          text("look", 19),
+        ],
+        c,
+      ),
+    ).toMatchObject({ mock: ["go", "build"], mock_review: ["up", "look"] });
+    // Without work before it the text answers the owner where it is; a
+    // station the course does not stand at keeps its texts.
+    expect(by([user("go", 5), text("up", 18)], c)).toMatchObject({
+      mock: ["go", "up"],
+    });
+    const past = course(
+      [step("mock"), step("mock_review"), step("plan", "running")],
+      [span("mock", 10), span("mock_review", 20), span("plan", 30)],
+    );
+    expect(
+      by([user("go", 5), fold("build", [row("w", 11)]), text("up", 18)], past),
+    ).toMatchObject({ mock: ["go", "build", "up"] });
+  });
+
   it("keeps an owner message in a station still open at its time, the reply with it", () => {
     // Mock review waits for the owner; it ends only with the plan proposed
     // later. The answer and the agent's reply stay in Mock review.
@@ -547,6 +618,71 @@ describe("earlier cycles", () => {
       ["units", ["u"]],
       ["merge", ["m"]],
     ]);
+  });
+
+  it("gives the new cycle the owner's message that opened it, with the reply", () => {
+    const entry = {
+      seq: 50,
+      steps: [step("plan"), step("units")],
+      spans: [span("plan", 10), span("units", 20)],
+    };
+    const c: Course = {
+      ...course(steps, [span("units", 50)]),
+      earlier: [entry],
+    };
+    // The message and the reply come before the cut, the new turn's reads
+    // too: all of it is the new cycle's.
+    const out = assign(
+      [
+        user("go", 5),
+        text("p", 11),
+        fold("old", [row("o1", 21)]),
+        text("report", 30),
+        user("fix", 40),
+        user("also", 41),
+        text("on it", 42),
+        fold("reads", [row("r1", 43), row("r2", 50)]),
+      ],
+      c,
+    );
+    expect(keys(out.earlier)).toEqual(["go", "p", "old", "report"]);
+    expect(keys(out.stations[1].items)).toEqual([
+      "fix",
+      "also",
+      "on it",
+      "reads",
+    ]);
+  });
+
+  it("keeps the cut when the old cycle's work runs past the message or a span began after it", () => {
+    const entry = {
+      seq: 50,
+      steps: [step("plan"), step("units")],
+      spans: [span("plan", 10), span("units", 30)],
+    };
+    const c: Course = {
+      ...course(steps, [span("units", 50)]),
+      earlier: [entry],
+    };
+    // A span of the earlier cycle began after the message.
+    expect(
+      keys(assign([user("go", 5), text("p", 11), user("fix", 25)], c).earlier),
+    ).toEqual(["go", "p", "fix"]);
+    // A group of the turn before the message goes on past it.
+    const late = { ...c, earlier: [{ ...entry, spans: [span("plan", 10)] }] };
+    expect(
+      keys(
+        assign(
+          [
+            user("go", 5),
+            fold("old", [row("o1", 11), row("o2", 45)]),
+            user("fix", 40),
+            text("t", 51),
+          ],
+          late,
+        ).earlier,
+      ),
+    ).toEqual(["go", "old", "fix"]);
   });
 
   it("keeps all earlier items in one thread when the entry has no steps", () => {

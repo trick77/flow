@@ -1,0 +1,302 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+
+import { errorCode, replyPlan, sendMessage } from "../api";
+import type { Course, ErrorCode, PlanAnswer } from "../api/types.gen";
+import type { SendOutcome } from "../composer/Composer";
+import type { PermissionMode } from "../contract/events.gen";
+import type { PlanItem } from "../timeline/fold";
+import { continueMode, DEFAULT_MODES } from "../timeline/PlanCard";
+import type { Station } from "./assign";
+import { Mark } from "./Dot";
+import { current, refused, stepOf, type Now } from "./model";
+import "./course.css";
+
+// WaitKind is what the owner is asked at a station: look at the mock,
+// decide the plan, merge, release.
+export type WaitKind = "mockReview" | "plan" | "merge" | "release";
+
+// openPlanOf is the station's newest plan item while it waits for a
+// decision.
+export function openPlanOf(st: Station): PlanItem | undefined {
+  if (st.step.id !== "plan") return undefined;
+  const plan = [...st.items]
+    .reverse()
+    .find((it): it is PlanItem => it.type === "plan");
+  return plan?.open ? plan : undefined;
+}
+
+// waitOf is what the station asks the owner now; undefined when it asks
+// nothing. Only while the course waits on the owner, no merge is refused
+// (the refusal card carries its buttons) and no message goes out. The plan
+// waits inside the turn that proposed it; the other steps wait for the
+// owner's next message once no turn runs. A repo without a pre-push hook has
+// no gate to pass (off): the merge waits on nothing else.
+export function waitOf(
+  st: Station,
+  course: Course,
+  now: Now | undefined,
+  o: { idle: boolean; sending: boolean },
+): WaitKind | undefined {
+  if (now?.mode !== "you" || refused(course) || o.sending) return undefined;
+  if (now.why === "plan" && openPlanOf(st)) return "plan";
+  if (!o.idle || now.step?.id !== st.step.id) return undefined;
+  const at = now.step;
+  if (at.id === "mock_review" && at.state === "running") return "mockReview";
+  const gate = stepOf(course, "gate")?.state;
+  if (
+    at.id === "merge" &&
+    at.state === "pending" &&
+    (gate === "done" || gate === "off")
+  )
+    return "merge";
+  if (
+    at.id === "release" &&
+    at.state === "pending" &&
+    stepOf(course, "merge")?.state === "done"
+  )
+    return "release";
+  return undefined;
+}
+
+// Say is how a wait line's button tells the orchestrator: its label goes out
+// as the owner's message.
+export interface Say {
+  say: (text: string) => void;
+  // A message is on its way or went out at this step: the buttons stay off.
+  held: boolean;
+  failed: boolean;
+}
+
+// useSay sends a wait line's messages for a session. It lives with the
+// session's view, not the line: the line goes while the message is on its
+// way, and its guard and failure must outlast that. A message that went out
+// holds the buttons until the turn it starts shows (no longer idle) or the
+// course moves on (at changes), so a second click does not send it again.
+// onSend shows the message at once, as the composer's own (an echo).
+export function useSay(
+  sessionId: string,
+  course: Course | undefined,
+  idle: boolean,
+  onSend?: (
+    echo: { messageId: string; text: string; ts: string },
+    outcome: Promise<SendOutcome>,
+  ) => void,
+): Say {
+  const cur = course ? current(course) : undefined;
+  const at = cur ? `${cur.id}:${cur.state}` : "";
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [sent, setSent] = useState<string | null>(null);
+  if (sent !== null && (!idle || sent !== at)) setSent(null);
+  const sending = useRef(false);
+  // The step and the echo's sink as of the last render, for the click.
+  const latest = useRef({ at, onSend });
+  useEffect(() => {
+    latest.current = { at, onSend };
+  });
+  const say = useCallback(
+    (text: string) => {
+      if (sending.current) return;
+      sending.current = true;
+      setBusy(true);
+      setFailed(false);
+      const { at: from, onSend: echo } = latest.current;
+      const messageId = crypto.randomUUID();
+      const outcome = sendMessage(sessionId, {
+        clientId: messageId,
+        text,
+      }).then(
+        (): SendOutcome => ({ ok: true }),
+        (err: unknown): SendOutcome => ({
+          ok: false,
+          error: errorCode(err),
+          // Nothing goes back into a box: the line says it failed.
+          returned: true,
+        }),
+      );
+      echo?.({ messageId, text, ts: new Date().toISOString() }, outcome);
+      void outcome.then((r) => {
+        sending.current = false;
+        setBusy(false);
+        if (r.ok) setSent(from);
+        else setFailed(true);
+      });
+    },
+    [sessionId],
+  );
+  const held = busy || sent !== null;
+  return useMemo(() => ({ say, held, failed }), [say, held, failed]);
+}
+
+// WaitLine is the line in the open station where the course waits on the
+// owner: what it waits for and the buttons that answer, one click each.
+// The plan is decided here (approve, or ask for changes with a note); the
+// other buttons send their label to the orchestrator.
+export function WaitLine({
+  kind,
+  sessionId,
+  course,
+  plan,
+  modes = DEFAULT_MODES,
+  modeCap,
+  say,
+}: {
+  kind: WaitKind;
+  sessionId: string;
+  course: Course;
+  // The plan waiting for a decision (kind plan).
+  plan?: PlanItem;
+  // The catalog's modes and the session's cap: the mode an approval
+  // continues in, as the plan card picks it.
+  modes?: readonly PermissionMode[];
+  modeCap?: PermissionMode;
+  say: Say;
+}) {
+  const { t } = useTranslation("course");
+  const [asking, setAsking] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const [decided, setDecided] = useState(false);
+  const [error, setError] = useState<ErrorCode | null>(null);
+
+  const reply = (answer: PlanAnswer) => {
+    if (!plan) return;
+    setDecided(true);
+    setError(null);
+    replyPlan(sessionId, plan.request.requestId, answer).catch(
+      (err: unknown) => {
+        setDecided(false);
+        setError(errorCode(err));
+      },
+    );
+  };
+  const approve = () => {
+    const next = continueMode(modes, modeCap);
+    reply(
+      next ? { decision: "approved", mode: next } : { decision: "approved" },
+    );
+  };
+  const sendFeedback = () => {
+    const text = feedback.trim();
+    reply({ decision: "rejected", ...(text === "" ? {} : { feedback: text }) });
+  };
+
+  const pr = course.pull?.number ?? stepOf(course, "merge")?.pr;
+  const off = kind === "plan" ? decided : say.held;
+  const button = (label: string, onClick: () => void, primary = false) => (
+    <button
+      key={label}
+      type="button"
+      className={primary ? "btn primary" : "btn"}
+      disabled={off}
+      onClick={onClick}
+    >
+      {label}
+    </button>
+  );
+  const sends = (label: string, primary = false) =>
+    button(label, () => say.say(label), primary);
+  const acts =
+    kind === "mockReview"
+      ? [sends(t("act.lookGood"), true)]
+      : kind === "plan"
+        ? [
+            button(t("act.askChanges"), () => setAsking(true)),
+            button(t("act.approve"), approve, true),
+          ]
+        : kind === "merge"
+          ? [
+              sends(t("act.mergeRelease")),
+              sends(
+                pr !== undefined ? t("act.merge", { pr }) : t("act.mergePlain"),
+                true,
+              ),
+            ]
+          : [sends(t("act.release"), true)];
+
+  return (
+    <div className="wl-wrap">
+      <div className="wl">
+        <Mark kind="wait" />
+        <span className="wl-txt">{t(`wait.${kind}`)}</span>
+        <span className="wl-acts">{acts}</span>
+      </div>
+      {kind !== "plan" && say.failed && (
+        <p className="wl-fail" role="alert">
+          {t("messageFailed")}
+        </p>
+      )}
+      {kind === "plan" && error && (
+        <p className="wl-fail" role="alert">
+          {t(error, { ns: "errors" })}
+        </p>
+      )}
+      {kind === "plan" && asking && (
+        <div className="wl-fb">
+          <textarea
+            className="plan-fb"
+            rows={2}
+            aria-label={t("planFeedback", { ns: "timeline" })}
+            placeholder={t("planFeedback", { ns: "timeline" })}
+            value={feedback}
+            readOnly={decided}
+            autoFocus
+            onChange={(e) => setFeedback(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.repeat) return;
+              // Safari: the Enter confirming an IME candidate comes after
+              // compositionend, isComposing false, keyCode 229.
+              if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)
+                return;
+              if (e.key !== "Enter" || e.shiftKey) return;
+              e.preventDefault();
+              // A bare rejection goes only through the button.
+              if (!decided && feedback.trim() !== "") sendFeedback();
+            }}
+          />
+          <div className="wl-fb-acts">
+            <button
+              type="button"
+              className="btn ghost"
+              disabled={decided}
+              onClick={() => setAsking(false)}
+            >
+              {t("cancel", { ns: "timeline" })}
+            </button>
+            <button
+              type="button"
+              className="btn primary"
+              disabled={decided}
+              onClick={sendFeedback}
+            >
+              {t("sendFeedback", { ns: "timeline" })}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// WaitingOn is the composer bar's word on whom the course waits: the
+// owner, nobody, or the agents at work.
+export function WaitingOn({ now }: { now: Now | undefined }) {
+  const { t } = useTranslation("course");
+  if (now?.mode === "you")
+    return (
+      <span className="who who-you" role="status">
+        {t("who.you")}
+      </span>
+    );
+  if (now?.mode === "work" || now?.mode === "machine")
+    return (
+      <span className="who who-work" role="status">
+        {t("who.working")}
+      </span>
+    );
+  return (
+    <span className="who" role="status">
+      {t("who.nobody")}
+    </span>
+  );
+}

@@ -7,7 +7,7 @@ import type {
   CourseStep,
   CourseStepId,
 } from "../api/types.gen";
-import type { TimelineItem } from "../timeline/fold";
+import type { PlanItem, TimelineItem, UserItem } from "../timeline/fold";
 import { useFormatDuration, useNow } from "../timeline/time";
 import { assign, cycleOf, type Pieces, type Station } from "./assign";
 import { Dot, Mark as Sign } from "./Dot";
@@ -176,6 +176,7 @@ export function Stations({
   // The course moved on: the defaults apply again.
   if (choice.at !== here) setChoice({ at: here, open: {} });
   const chosen = choice.at === here ? choice.open : {};
+  const [decisions] = useState(() => new Map<string, UserItem>());
   const [earlierOpen, setEarlierOpen] = useState(false);
   const [olderOpen, setOlderOpen] = useState<
     Partial<Record<CourseStepId, boolean>>
@@ -224,9 +225,37 @@ export function Stations({
     </p>
   );
 
-  // The talk the conversation shows: what the result does not.
+  // A plan decided is the owner's answer: a bubble after the plan, as if
+  // said ("Approve", or the changes asked for), at the plan step's stamp.
+  // The same object while it reads the same (the timeline's Item is
+  // memoized).
+  const decision = (st: Station, plan: PlanItem): UserItem | undefined => {
+    const r = plan.resolved;
+    const ts = st.step.at;
+    if (!r || ts === undefined) return undefined;
+    const text =
+      r.decision === "approved"
+        ? t("act.approve")
+        : r.decision === "rejected"
+          ? r.feedback?.trim() || t("act.askChanges")
+          : undefined;
+    if (text === undefined) return undefined;
+    const key = `${plan.key}:decision`;
+    const had = decisions.get(key);
+    if (had?.text === text && had.ts === ts) return had;
+    const item: UserItem = { type: "user", key, text, ts, origin: "user" };
+    decisions.set(key, item);
+    return item;
+  };
+
+  // The talk the conversation shows: what the result does not, and the
+  // owner's plan decisions.
   const said = (st: Station, talk: TimelineItem[]) =>
-    inResult ? talk.filter((it) => !inResult(st, it)) : talk;
+    talk.flatMap((it) => {
+      const out = inResult?.(st, it) ? [] : [it];
+      const d = it.type === "plan" ? decision(st, it) : undefined;
+      return d ? [...out, d] : out;
+    });
 
   // The conversation by pass, a divider before every later pass with items;
   // the first station before any span began holds its talk without one.

@@ -314,6 +314,27 @@ describe("Composer", () => {
     });
   });
 
+  it("shows a given status in the bar before send, none by default", () => {
+    const { container, rerender } = render(
+      <Composer sessionId="s1" running={false} />,
+    );
+    expect(container.querySelector(".comp-status")).toBeNull();
+    rerender(
+      <Composer
+        sessionId="s1"
+        running={false}
+        status={<span className="comp-status">waiting on: you</span>}
+      />,
+    );
+    const status = screen.getByText("waiting on: you");
+    expect(status.closest(".comp-bar")).not.toBeNull();
+    expect(status.previousElementSibling).toHaveClass("grow");
+    const send = screen.getByRole("button", { name: en.composer.send });
+    expect(
+      status.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
   it("ignores an empty message", () => {
     render(<Composer sessionId="s1" running={false} />);
     const box = screen.getByLabelText(en.composer.placeholder);
