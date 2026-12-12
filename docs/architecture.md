@@ -761,7 +761,8 @@ against targeted escapes.
   the owner's global config. A public share link would publish the session's code
   on OpenCode's service, outside Flow and the owner's view; the CLI is the image's, never updated in place. It also
   prices the Xiaomi token plan's models, every region, at the pay-as-you-go API price (models.dev lists them at 0):
-  Flow always shows API cost, whatever plan or region a key is on.
+  Flow always shows API cost, whatever plan or region a key is on. serve reads the config and the plugin only at its
+  start and the unit outlives flowd: a flowd start that finds either changed owes the unit a restart.
 - **Session secrets**: a value the owner typed for one secret request of one session. The server trims white space
   (Unicode White_Space and U+FEFF) off both ends and keeps the rest as typed; a value still holding a line break then
   ends in one `\n` (OpenSSH 10.5 refuses a private key file without its final newline). Its body bound applies
