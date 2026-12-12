@@ -63,6 +63,14 @@ const rules: EgressRule[] = [
     projectId: "p1",
     createdAt: "2026-12-10T10:00:00Z",
   },
+  {
+    id: "3",
+    kind: "host",
+    pattern: "intake.example",
+    verdict: "deny",
+    asked: true,
+    createdAt: "2026-12-10T10:00:00Z",
+  },
 ];
 
 const log: EgressLogEntry[] = [
@@ -218,8 +226,12 @@ describe("NetworkPage", () => {
     const calls = routes();
     render(<NetworkPage projects={projects} onSettings={() => {}} />);
     await screen.findByText("api.stripe.com");
-    fireEvent.click(screen.getByRole("tab", { name: /Blocked 1/ }));
+    fireEvent.click(screen.getByRole("tab", { name: /Blocked 2/ }));
     expect(screen.getByText("paste.rs")).toBeInTheDocument();
+    // Answered for a question no session named: no project, still not by hand.
+    expect(screen.getByText("intake.example").closest("tr")).toHaveTextContent(
+      en.howAskedSandbox,
+    );
     const host = screen.getByRole("textbox", { name: en.addHost });
     fireEvent.change(host, { target: { value: "2001:db8::/32" } });
     fireEvent.click(screen.getByRole("button", { name: en.block }));

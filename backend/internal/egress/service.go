@@ -371,7 +371,8 @@ func (s *Service) Answer(ctx context.Context, id string, ans Answer) error {
 		s.resettleLocked()
 		return nil
 	}
-	r := RuleRow{Pattern: a.Host, Port: a.Port, Verdict: Allow, ProjectID: a.ProjectID, SessionID: a.SessionID}
+	r := RuleRow{Pattern: a.Host, Port: a.Port, Verdict: Allow, ProjectID: a.ProjectID, SessionID: a.SessionID,
+		Asked: true}
 	if ans == AnswerBlock {
 		r.Verdict = Deny
 	}

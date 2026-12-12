@@ -58,7 +58,8 @@ export const egress = {
   colUsed: "Last used",
   none: "—",
   never: "never",
-  howAsked: "asked",
+  // A rule answered in the banner for a question no session named.
+  howAskedSandbox: "asked by the sandbox",
   howByHand: "added by hand",
   howFromEnv: "from .env",
   anyPort: "443 and 80",
