@@ -386,8 +386,8 @@ func (f *Fold) beginAt(id event.CourseStepId, m mark, at time.Time) *step {
 
 // finish marks a step done, ending its pass; a step that ends with no pass open was a pass of its own, begun and
 // ended at once.
-func (f *Fold) finish(id event.CourseStepId, at time.Time) *step {
-	return f.finishFrom(id, mark{f.seq, at}, at)
+func (f *Fold) finish(id event.CourseStepId, at time.Time) {
+	f.finishFrom(id, mark{f.seq, at}, at)
 }
 
 // finishFrom is finish with a pass of its own beginning at m: where the call that made it began.

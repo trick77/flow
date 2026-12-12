@@ -22,7 +22,7 @@ func wantSpans(t *testing.T, got []event.CourseSpan, want ...sp) {
 	for i, s := range got {
 		read[i] = sp{s.Step, s.Seq, s.End != nil}
 	}
-	if !reflect.DeepEqual(read, want) && !(len(read) == 0 && len(want) == 0) {
+	if !reflect.DeepEqual(read, want) && (len(read) != 0 || len(want) != 0) {
 		t.Fatalf("spans %+v, want %+v", read, want)
 	}
 }
