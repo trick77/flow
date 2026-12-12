@@ -1,8 +1,8 @@
 // Package course folds an orchestrated session's log into its course: mock, mock review, plan, plan check, units,
-// code review, fixes, gate, merge, release, each with a stamp Flow saw for itself (a plan approval, a subagent or
-// session it ran, a skill call and its end, a commit, git's own refs), never the agent's word. The session host keeps
-// one Fold per orchestrator session, writes course.updated when a stamp changes and asks Check before a merge command
-// runs (docs/architecture.md, "Course and merge guard").
+// code review, fixes, gate, merge, release, deploy, each with a stamp Flow saw for itself (a plan approval, a subagent
+// or session it ran, a skill call and its end, a commit, git's own refs, a deploy agent's answer Flow relayed), never
+// the agent's word. The session host keeps one Fold per orchestrator session, writes course.updated when a stamp
+// changes and asks Check before a merge command runs (docs/architecture.md, "Course and merge guard").
 //
 // The course is not a line: the owner's look at a mock asks for another round, a plan check's objections send the
 // plan back, a new plan approval after units opens a new cycle. A step that begins again counts a round. The merge
@@ -30,6 +30,7 @@ const (
 	toolCreate       = "mcp__flow__create_session"
 	toolSend         = "mcp__flow__send_message"
 	toolWait         = "mcp__flow__wait_for_sessions"
+	toolDeploy       = "mcp__flow__deploy"
 	agentImplementer = "implementer"
 	agentPlanReview  = "plan-reviewer"
 	skillReview      = "code-review"
@@ -160,6 +161,7 @@ type Fold struct {
 	bash       map[string]string
 	sends      map[string]send      // send_message calls that started a unit, by tool id
 	waits      map[string]bool      // wait_for_sessions calls running, by tool id
+	deploys    map[string]bool      // deploy calls running, by tool id
 	heads      map[string]string    // HEAD by repo from commits.added
 	repos      []string             // repos in the order their worktrees were added (head)
 	overrides  map[string]bool      // heads the owner let through
@@ -360,7 +362,8 @@ func (f *Fold) work(git []Git) bool {
 // New is an empty course.
 func New() *Fold {
 	f := &Fold{steps: map[event.CourseStepId]*step{}, unitsOpen: map[string]bool{}, children: map[string]bool{},
-		implement: map[string]bool{}, sends: map[string]send{}, waits: map[string]bool{}, bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
+		implement: map[string]bool{}, sends: map[string]send{}, waits: map[string]bool{}, deploys: map[string]bool{},
+		bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
 		pushing: map[string]time.Time{}, backs: map[way]int{}, bgPushes: map[string]bool{}}
 	for _, id := range event.CourseStepIdValues {
 		f.steps[id] = &step{state: event.CourseStatePending}
@@ -496,6 +499,15 @@ func (f *Fold) reset(ids ...event.CourseStepId) {
 	}
 }
 
+// resetBefore puts the steps done before at back to pending.
+func (f *Fold) resetBefore(at time.Time, ids ...event.CourseStepId) {
+	for _, id := range ids {
+		if s := f.steps[id]; s.state == event.CourseStateDone && s.at.Before(at) {
+			f.reset(id)
+		}
+	}
+}
+
 // Apply folds one logged event. Only the main thread's events count: a subagent's own calls (ParentTool) are its
 // work inside a step the fold already counts. Only the writes of a run not yet known as unit or mock tell which.
 func (f *Fold) Apply(e event.Event) {
@@ -525,8 +537,8 @@ func (f *Fold) Apply(e event.Event) {
 		if f.approved {
 			// The course came back to the plan after an approval: a new cycle, from the furthest step it had reached.
 			f.approved, f.pushFailed, f.fixed = false, false, false
-			for _, id := range []event.CourseStepId{event.CourseStepIdRelease, event.CourseStepIdMerge,
-				event.CourseStepIdFixes, event.CourseStepIdCodeReview, event.CourseStepIdUnits} {
+			for _, id := range []event.CourseStepId{event.CourseStepIdDeploy, event.CourseStepIdRelease,
+				event.CourseStepIdMerge, event.CourseStepIdFixes, event.CourseStepIdCodeReview, event.CourseStepIdUnits} {
 				if f.steps[id].state != event.CourseStatePending {
 					f.back(id, event.CourseStepIdPlan)
 					break
@@ -535,7 +547,7 @@ func (f *Fold) Apply(e event.Event) {
 			// The new plan has its own mock and check, or none: the old cycle's stamps say nothing about it. A mock or
 			// check since the approval was made for this new plan (the orchestrator checks a plan before proposing it).
 			f.reset(event.CourseStepIdUnits, event.CourseStepIdCodeReview, event.CourseStepIdFixes,
-				event.CourseStepIdMerge, event.CourseStepIdRelease)
+				event.CourseStepIdMerge, event.CourseStepIdRelease, event.CourseStepIdDeploy)
 			var kept []event.CourseStepId
 			for _, id := range []event.CourseStepId{event.CourseStepIdMock, event.CourseStepIdMockReview,
 				event.CourseStepIdPlanCheck} {
@@ -552,7 +564,7 @@ func (f *Fold) Apply(e event.Event) {
 			// A child of the old cycle that reports later counts for nothing here. A plan check kept above keeps its
 			// call or session: its end still counts. An implementer stays one: a message hands it the new plan's units.
 			f.unitsOpen, f.creates, f.children, f.reviewTool = map[string]bool{}, nil, map[string]bool{}, ""
-			f.sends = map[string]send{}
+			f.sends, f.deploys = map[string]send{}, map[string]bool{}
 			f.runs, f.unitSeen = nil, false
 			f.refusedFor = nil
 			// The spans are the cycle's: those of a step kept above, begun since the approval, are the new plan's
@@ -716,6 +728,8 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			fixed: fixed}
 	case toolWait:
 		f.waits[p.ToolID] = true
+	case toolDeploy:
+		f.deploys[p.ToolID] = true
 	case toolSkill:
 		var in struct {
 			Skill string `json:"skill"`
@@ -1157,6 +1171,13 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		if ended {
 			f.unitEnded(at)
 		}
+	case f.deploys[p.ToolID]:
+		delete(f.deploys, p.ToolID)
+		// Only a run the server's agent reported done stamps: a failed one leaves the step as it was (pending, or done
+		// from an earlier run of this release), a running one has not ended yet.
+		if state, ok := DeployEnded(p.Output); ok && p.Status == event.ToolStatusOk && state == deployDone {
+			f.finishFrom(event.CourseStepIdDeploy, f.startOf(p.ToolID, at), at)
+		}
 	case p.Status != event.ToolStatusOk && f.createWaiting(p.ToolID):
 		// A create_session call that failed before its child.started: no session ran. One that ended ok waits on: its
 		// child.started may come after the call's end.
@@ -1213,12 +1234,13 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 			s := f.finishFrom(event.CourseStepIdMerge, f.startOf(p.ToolID, at), at)
 			s.pr, s.commit = m.PR, "" // from git (SawGit)
 		}
-		// A new merge, now or by auto-merge later, is not in the release made before it.
-		if r := f.steps[event.CourseStepIdRelease]; found && (m.PRMerge || m.DefaultPush) &&
-			r.state == event.CourseStateDone && r.at.Before(at) {
-			f.reset(event.CourseStepIdRelease)
+		// A new merge, now or by auto-merge later, is not in the release made before it, nor in its deploy.
+		if found && (m.PRMerge || m.DefaultPush) {
+			f.resetBefore(at, event.CourseStepIdRelease, event.CourseStepIdDeploy)
 		}
 		if Releasing(cmd) {
+			// A new release is not deployed yet.
+			f.resetBefore(at, event.CourseStepIdDeploy)
 			f.finishFrom(event.CourseStepIdRelease, f.startOf(p.ToolID, at), at)
 		}
 	}

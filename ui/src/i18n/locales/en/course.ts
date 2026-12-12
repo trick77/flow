@@ -74,6 +74,7 @@ export const course = {
     gate: "Gate",
     merge: "Merge",
     release: "Release",
+    deploy: "Deploy",
   },
   state: {
     pending: "Not yet",
@@ -116,6 +117,7 @@ export const course = {
     mergeRefused: "refused",
     mergeOverridden: "your pass, merge next",
     releaseDone: "started {{at}}",
+    deployDone: "deployed {{at}}",
   },
   // The refusal card.
   cardTitle_one: "Merge refused: {{count}} stamp missing for {{head}}",

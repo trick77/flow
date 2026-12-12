@@ -927,8 +927,10 @@ against targeted escapes.
   `SessionSpec.projectId`) and `BACKEND_MCP_TOKEN` (the session's token, when the host has one) into the server's own
   process environment (Claude: the start spec's `env`; OpenCode: the registration's `environment`), never the
   session's; `flowd mcp` reads these three once at start, and `BACKEND_MCP_PLAN`, set for OpenCode sessions only, which
-  offers `propose_plan`, `BACKEND_MCP_LEAD`, set for orchestrator sessions only, which offers `end_session`, and
-  `BACKEND_MCP_REPORT`, set by both adapters for a session a schedule started (`SessionSpec.scheduleRun`), which
+  offers `propose_plan`, `BACKEND_MCP_LEAD`, set for orchestrator sessions only, which offers `end_session`,
+  `BACKEND_MCP_DEPLOY`, set with it by the Claude start spec while a deploy server is registered, which offers `deploy`
+  (Flow asks the server's agent; its token stays in the server, never in a sandbox; a subagent's call is refused by the
+  sidecar), and `BACKEND_MCP_REPORT`, set by both adapters for a session a schedule started (`SessionSpec.scheduleRun`), which
   offers `report_run` unless `BACKEND_MCP_LEAD` is set too. Under OpenCode a subagent's call reaches its parent's
   process, so they name the parent session.
 - **`list_projects`**: returns the projects of `/run/flow/projects.json` (see 5), read fresh on
@@ -2374,7 +2376,7 @@ nothing (owner decision).
 ## Course and merge guard
 
 An orchestrated task has a fixed course: mock and mock review (when UI is involved), plan, plan check, units, code review,
-fixes, gate, merge, release. Flow stamps each step from what it saw (`docs/events.md` "Course"), never from what the agent
+fixes, gate, merge, release, deploy. Flow stamps each step from what it saw (`docs/events.md` "Course"), never from what the agent
 says, and refuses the merge while a stamp is missing.
 
 - One source: the orchestrator's session host. Every fact is in its own log or its worktrees' git, so no Flow→flowd

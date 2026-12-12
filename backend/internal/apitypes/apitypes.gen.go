@@ -1292,10 +1292,11 @@ const (
 	CourseStepIdGate       CourseStepId = "gate"
 	CourseStepIdMerge      CourseStepId = "merge"
 	CourseStepIdRelease    CourseStepId = "release"
+	CourseStepIdDeploy     CourseStepId = "deploy"
 )
 
 // CourseStepIdValues lists every CourseStepId.
-var CourseStepIdValues = []CourseStepId{CourseStepIdMock, CourseStepIdMockReview, CourseStepIdPlan, CourseStepIdPlanCheck, CourseStepIdUnits, CourseStepIdCodeReview, CourseStepIdFixes, CourseStepIdGate, CourseStepIdMerge, CourseStepIdRelease}
+var CourseStepIdValues = []CourseStepId{CourseStepIdMock, CourseStepIdMockReview, CourseStepIdPlan, CourseStepIdPlanCheck, CourseStepIdUnits, CourseStepIdCodeReview, CourseStepIdFixes, CourseStepIdGate, CourseStepIdMerge, CourseStepIdRelease, CourseStepIdDeploy}
 
 // CourseState is part of the contract.
 type CourseState string

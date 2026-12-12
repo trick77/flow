@@ -2,7 +2,8 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import type { Course, CourseStep } from "../api/types.gen";
 import { json, routeFetch } from "../test/routeFetch";
-import { current } from "./model";
+import i18n from "../i18n";
+import { current, phaseOf, summary } from "./model";
 import { RefusalCard } from "./RefusalCard";
 
 const HEAD = "4f2a9c1d0e";
@@ -36,8 +37,22 @@ const fullCourse = (more: Partial<Course> = {}): Course => ({
     step("gate", "running"),
     step("merge", "pending"),
     step("release", "pending"),
+    step("deploy", "pending"),
   ],
   ...more,
+});
+
+const shipped = (deploy: CourseStep["state"]): Course => ({
+  guard: true,
+  steps: [
+    step("plan", "done"),
+    step("units", "done"),
+    step("code_review", "done"),
+    step("gate", "pending"),
+    step("merge", "done", { pr: 12 }),
+    step("release", "done", { at: "2026-12-11T09:00:00Z" }),
+    step("deploy", deploy, { at: "2026-12-11T09:05:00Z" }),
+  ],
 });
 
 describe("current", () => {
@@ -50,6 +65,26 @@ describe("current", () => {
         steps: [step("plan", "done"), step("units", "pending")],
       })?.id,
     ).toBe("units");
+  });
+
+  it("is the deploy once released, none once deployed", () => {
+    expect(current(shipped("pending"))?.id).toBe("deploy");
+    expect(current(shipped("done"))).toBeUndefined();
+  });
+});
+
+describe("summary", () => {
+  it("says when the deploy ended done", () => {
+    const s = shipped("done").steps.at(-1)!;
+    const t = i18n.getFixedT(null, "course");
+    expect(summary(t, s)).toMatch(/^deployed \S/);
+    expect(summary(t, { ...s, state: "pending" })).toBe("Not yet");
+  });
+});
+
+describe("phaseOf", () => {
+  it("puts the deploy in the ship phase", () => {
+    expect(phaseOf("deploy")).toBe("ship");
   });
 });
 

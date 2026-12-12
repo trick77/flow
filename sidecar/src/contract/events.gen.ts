@@ -1001,8 +1001,8 @@ export interface PullRequestsSet {
  * A step of an orchestrated session's course, in course order. mock (a mock round being built) and
  * mock_review (the owner looks at it) appear only once a mock round ran.
  */
-export type CourseStepId = "mock" | "mock_review" | "plan" | "plan_check" | "units" | "code_review" | "fixes" | "gate" | "merge" | "release";
-export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release"];
+export type CourseStepId = "mock" | "mock_review" | "plan" | "plan_check" | "units" | "code_review" | "fixes" | "gate" | "merge" | "release" | "deploy";
+export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release", "deploy"];
 
 /**
  * A step's stamp. stale: stamped for a commit HEAD has moved past (gate). missing: the merge needs it
