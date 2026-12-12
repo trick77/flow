@@ -131,6 +131,9 @@ func launched(words []string) []string {
 // 1.4-hotfix is none).
 var version = regexp.MustCompile(`^v?\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$`)
 
+// IsVersion reports whether a tag reads as a release (version).
+func IsVersion(tag string) bool { return version.MatchString(tag) }
+
 // Releasing reports whether a command line starts a release: gh workflow run of a release workflow, gh release create
 // (not a draft), a push of a named tag (refs/tags/…, a version tag; not --tags or --follow-tags, which send whatever
 // tags exist), make release, goreleaser release (not a snapshot). Seen as the command, not what it led to: a

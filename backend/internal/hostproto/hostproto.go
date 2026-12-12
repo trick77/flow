@@ -49,6 +49,8 @@ type Request struct {
 // CourseCheck is a shell command the agent is about to run.
 type CourseCheck struct {
 	Command string `json:"command"`
+	// Cwd is the directory it starts in, as the agent's hook saw it ("": unknown, every repository's gate counts).
+	Cwd string `json:"cwd,omitempty"`
 }
 
 // CourseVerdict is the merge guard's answer: Deny with Reason, the sentence the agent gets, or let it run.
