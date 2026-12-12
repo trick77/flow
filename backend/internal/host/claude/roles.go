@@ -109,9 +109,11 @@ const (
 		"the `code-review` skill, once per worktree with changes: name its path, `<base>...HEAD` and that the " +
 		"repository's AGENTS.md counts as rules. None for a branch holding only your own one-line changes. All findings " +
 		"that hold go out as ONE brief; their fixes get no new review unless the owner's rules ask for one.\n"
-	deployRules = "- Deploy (the `deploy` tool, when you have it): only on the owner's word (\"release and deploy\"). " +
-		"After starting the release wait for its run (`gh run watch`), then `deploy` with the released version. " +
-		"`deploy` without arguments shows what runs where.\n"
+	deployRules = "- Deploy (the `deploy` tool, when you have it): a release the owner asked for is deployed too, " +
+		"without asking again; a deploy without a release only on the owner's word. Wait for the release's " +
+		"run (`gh run watch`), a failed one deploys nothing; `deploy` without arguments shows what runs " +
+		"where; then `deploy`, one after another, every deployable target of the released image with the " +
+		"released version, name the others.\n"
 	orchestratorOutro = "- Never set `run_in_background`, `model` or `effort` on a subagent call."
 )
 

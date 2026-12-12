@@ -59,15 +59,19 @@ func TestRole_onlyLeadEnds(t *testing.T) {
 	}
 }
 
-// Both orchestrator texts (subagents, started sessions) tell when to deploy: on the owner's word, after the release's
-// run.
+// Both orchestrator texts tell when to deploy: a release the owner asked for, after its run passed, each deployable
+// target of the released image in turn; a deploy alone on the owner's word.
 func TestRole_deployRules(t *testing.T) {
 	t.Parallel()
+	wanted := []string{"is deployed too, without asking again", "a deploy without a release only on the owner's word",
+		"`gh run watch`", "a failed one deploys nothing", "`deploy` without arguments", "one after another",
+		"every deployable target of the released image", "name the others"}
 	for _, agents := range [][]flowdproto.AgentSpec{{{Name: "implementer", Model: "m"}}, nil} {
 		prompt, _, _ := Role(RoleOrchestrator, agents)
-		if !strings.Contains(prompt, "\"release and deploy\"") || !strings.Contains(prompt, "`gh run watch`") ||
-			!strings.Contains(prompt, "`deploy` without arguments") {
-			t.Errorf("agents %v: prompt %q", agents, prompt)
+		for _, want := range wanted {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("agents %v: prompt lacks %q", agents, want)
+			}
 		}
 	}
 }

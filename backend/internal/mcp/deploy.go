@@ -14,7 +14,7 @@ const deployArgs = "The arguments do not fit: `server`, `project`, `service`, `v
 func (s *server) deployTool() tool {
 	return tool{
 		name: "deploy",
-		description: "Deploys this project's released image on a deploy server, on the owner's word only. " +
+		description: "Deploys this project's released image on a deploy server. " +
 			"No arguments: list targets. `server`, `project`, `service`: deploy and wait. `server`, `id`: status of a run.",
 		inputSchema: map[string]any{
 			"type": "object",
