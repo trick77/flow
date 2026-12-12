@@ -33,8 +33,9 @@ const catalog: AgentCatalog = {
   ],
 };
 
-// serve answers the agent catalog, then each other call with the next queued
-// response. The catalog's load is not counted among the calls.
+// serve answers the agent catalog and the cards' flaky tests (none), then each
+// other call with the next queued response. Neither load is counted among the
+// calls.
 function serve(answers: { status: number; body: unknown }[]) {
   const calls: string[] = [];
   vi.stubGlobal(
@@ -45,6 +46,12 @@ function serve(answers: { status: number; body: unknown }[]) {
         String(input) === "/api/agents"
       ) {
         return new Response(JSON.stringify(catalog), { status: 200 });
+      }
+      if (
+        (init?.method ?? "GET") === "GET" &&
+        String(input).endsWith("/flaky-tests")
+      ) {
+        return new Response("[]", { status: 200 });
       }
       calls.push(String(input));
       const a = answers.shift();

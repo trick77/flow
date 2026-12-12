@@ -41,6 +41,7 @@ import {
   RepoPicker,
   type ChosenRepo,
 } from "./RepoPicker";
+import { FlakyList, FlakyValue, useFlakyTests } from "./FlakyTests";
 import { SetupLog } from "./SetupLog";
 
 // ProjectsPage lists the projects with their setup state and creates,
@@ -253,6 +254,8 @@ function ProjectCard({
     repos: project.repos.map((r) => r.fullName),
   };
   const [showLog, setShowLog] = useState(false);
+  const flaky = useFlakyTests(project.id);
+  const [showFlaky, setShowFlaky] = useState(false);
   const setupRunning = setup === "running";
   if (showLog && !setupFailed && !setupRunning) setShowLog(false);
   const [renaming, setRenaming] = useState(false);
@@ -560,7 +563,23 @@ function ProjectCard({
             </span>
           </label>
         </dd>
+        <dt>{t("flaky")}</dt>
+        <dd className="pcard-flaky">
+          <FlakyValue
+            state={flaky}
+            open={showFlaky}
+            onToggle={() => setShowFlaky((s) => !s)}
+            name={project.name}
+          />
+        </dd>
       </dl>
+      {showFlaky && flaky.kind === "ready" && flaky.tests.length > 0 && (
+        <FlakyList
+          tests={flaky.tests}
+          repos={project.repos.length > 1}
+          name={project.name}
+        />
+      )}
       {setupFailed && (
         <p className="pcard-err">
           {failedRepos.length > 0
