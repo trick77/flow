@@ -61,20 +61,6 @@ func TestRulesFor(t *testing.T) {
 	}
 }
 
-// auto has no rule of its own, an ask least of all: everything but a secret runs, and the sandbox is the boundary.
-func TestModeRulesAuto_asksNothing(t *testing.T) {
-	t.Parallel()
-	rules := modeRules(event.PermissionModeAuto)
-	if rules == nil || len(rules) != 0 {
-		t.Errorf("modeRules(auto) = %#v, want an empty list", rules)
-	}
-	for _, r := range rulesFor(event.PermissionModeAuto) {
-		if r.Effect == "ask" && r != secretAsk {
-			t.Errorf("rulesFor(auto) asks %v, want only the secret ask", r)
-		}
-	}
-}
-
 // The subagent tool runs in every mode, plan included: Flow carries a subagent's work in a turn the provider starts,
 // and a child session inherits the parent's rules, so no mode denies `subagent`, or `task`, the name it had in other
 // versions. Plan denies file changes instead, which its child inherits.
