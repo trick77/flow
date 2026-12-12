@@ -112,9 +112,9 @@ type Session struct {
 	AttachmentsDir string
 	// AdmitSocket is layout.FlowdSocket, where the sidecar's Bash hook asks for the sandbox's load admission.
 	AdmitSocket string
-	// HistoryDir is the project's archived sessions' threads (layout.HistoryDir), "" while it does not exist: an
-	// additional directory, so the grep the flow note suggests reads it without a permission request.
-	HistoryDir string
+	// NoteDirs are the project's directories the flow note points at (layout.HistoryDir, layout.ChecksDir), those
+	// that exist: additional directories, so the read or grep the note suggests runs without a permission request.
+	NoteDirs []string
 	// GuardSocket is the host's own socket for the merge guard (StartSpec.GuardSocket); empty: none.
 	GuardSocket string
 }
@@ -191,9 +191,7 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 		Settings: SettingsLayer(s), OwnerPrompt: s.OwnerPrompt, Version: s.Version, AttachmentsDir: s.AttachmentsDir,
 		AdmitSocket: s.AdmitSocket, GuardSocket: s.GuardSocket}
 	spec.AdditionalDirectories, spec.AppendSystemPrompt = worktreeLayout(s.Cwd, st.Worktrees)
-	if s.HistoryDir != "" {
-		spec.AdditionalDirectories = append(spec.AdditionalDirectories, s.HistoryDir)
-	}
+	spec.AdditionalDirectories = append(spec.AdditionalDirectories, s.NoteDirs...)
 	spec.RolePrompt, spec.Agents, spec.SubagentPolicy = Role(s.Role, s.Agents)
 	if s.MCPCommand != "" {
 		srv := MCPServer{Type: "stdio", Command: s.MCPCommand, Args: []string{"mcp"},
