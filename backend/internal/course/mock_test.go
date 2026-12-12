@@ -167,6 +167,32 @@ func TestPageAfterAUnitIsAFix(t *testing.T) {
 	want(t, steps, event.CourseStepIdPlan, event.CourseStateDone, 1)
 }
 
+// The work of a mock round built by an implementer is merged like any: its review counts though the round took the
+// short plan's approval back, and the guard lets the merge through.
+func TestReviewAfterAMockRoundCounts(t *testing.T) {
+	l := newLog(t).proposed().approved()
+	mockRound(l, "m1")
+	l.commit("c3").bash("p", "git push origin x", event.ToolStatusOk).review("r1", twoFindings)
+	want(t, l.f.Steps(pushed), event.CourseStepIdCodeReview, event.CourseStateDone, 1)
+	if missing, _, merge := l.f.Check("gh pr merge 812 --rebase", pushed); !merge || len(missing) != 0 {
+		t.Fatalf("check: %v %v", missing, merge)
+	}
+}
+
+// A run that joined another's mock round and then writes code is a unit; the round, whose own run ended, is built.
+func TestMockRoundBuiltWhenTheJoinedRunTurnsUnit(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("a", "implementer").agent("b", "implementer")
+	l.wrote("a", "w1", "docs/a.html").wrote("b", "w2", "docs/b.html").done("a")
+	want(t, l.f.Steps(nil), event.CourseStepIdMock, event.CourseStateRunning, 1)
+	l.wrote("b", "w3", "b.go")
+	steps := l.f.Steps(nil)
+	want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 1)
+	want(t, steps, event.CourseStepIdMockReview, event.CourseStateRunning, 1)
+	if u := want(t, steps, event.CourseStepIdUnits, event.CourseStateRunning, 1); u.Count != 1 {
+		t.Fatalf("units %+v", u)
+	}
+}
+
 // A review that ended while a run was still undecided saw that run: it stays once the run counts as a unit.
 func TestReviewDuringAnUndecidedRunStays(t *testing.T) {
 	l := newLog(t).proposed().approved().agent("u1", "implementer").review("r", twoFindings)
