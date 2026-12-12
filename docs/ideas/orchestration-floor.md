@@ -64,8 +64,10 @@ that write only HTML; mock accepted = the next plan proposal or approval.
 The course is the session page's content ("Process first", mock `mocks/session-views.html`; the drawings that
 lost are in `mocks/course-views.html`): a row per station in the parts Plan, Build, Ship, each opening to the
 timeline items logged since its span began, a second pass in the same row. Open by default: the current station
-and any holding a card that waits on the owner. A card above the composer says where the course stands and on
-whom it waits: the owner, the gate, or agents at work.
+and any holding a card that waits on the owner. A status box docked on the composer says where the course stands,
+on whom it waits (the owner, the gate, or agents at work) and lists the stations as a checklist; while the owner is
+waited on and no turn runs it offers the next step as buttons (mock accepted, merge, release; release asks twice).
+A complete course folds it to one line.
 
 ## Open before a plan
 

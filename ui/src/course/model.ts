@@ -8,6 +8,7 @@ import type {
   SessionSummary,
 } from "../api/types.gen";
 import { formatDateTime, formatTime } from "../i18n/format";
+import type { BackgroundTask } from "../timeline/fold";
 
 // short is a commit id as git shows it short.
 export function short(sha: string | undefined): string {
@@ -175,6 +176,53 @@ export function now(
         .sort()[0],
     };
   return step && { mode: "you", why: "stopped", step, since: idle };
+}
+
+// Actor is one that works for the course right now.
+export interface Actor {
+  key: string;
+  // Who: a subagent's type, "session", "git push".
+  role: string;
+  what: string;
+  startedAt?: string;
+  // brief: what is the orchestrator's wording of the task, not something
+  // Flow saw.
+  brief?: boolean;
+}
+
+// actorsOf lists who works: the push the gate runs in, the subagents, the
+// started sessions that run.
+export function actorsOf(
+  now: Now,
+  tasks: readonly BackgroundTask[],
+  children: readonly { id: string; title: string; startedAt?: string }[],
+  names: { push: string; session: string; pushWhat: string },
+): Actor[] {
+  const out: Actor[] = [];
+  if (now.why === "gate")
+    out.push({
+      key: "push",
+      role: names.push,
+      what: names.pushWhat,
+      startedAt: now.since,
+    });
+  for (const t of tasks)
+    if (t.kind === "agent")
+      out.push({
+        key: t.taskId,
+        role: t.agentType ?? t.kind,
+        what: t.label,
+        startedAt: t.startedAt,
+        brief: true,
+      });
+  for (const c of children)
+    out.push({
+      key: c.id,
+      role: names.session,
+      what: c.title,
+      startedAt: c.startedAt,
+    });
+  return out;
 }
 
 type T = TFunction<"course">;

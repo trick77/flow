@@ -16,7 +16,29 @@ export const course = {
     roundN: "Round {{n}}",
     passN: "Pass {{n}}",
   },
-  // Where the course stands: the card above the composer.
+  // The status box above the composer: where the course stands, the
+  // checklist of its stations, the next step as buttons.
+  box: {
+    label: "Course status",
+    complete: "Course complete",
+    stations: "Stations · {{done}} of {{total}}",
+    lookGood: "Looks good, write the plan",
+    merge: "Merge",
+    mergeRelease: "Merge and release",
+    mergeReleaseConfirm: "Merge and release? Click again",
+    release: "Release",
+    releaseConfirm: "Release? Click again",
+  },
+  // What the box's buttons send to the orchestrator.
+  boxText: {
+    lookGood: "The mock looks good. Write the plan.",
+    merge: "Merge the PR.",
+    mergeRelease: "Merge the PR, then release.",
+    release: "Release.",
+  },
+  guardOff: "Merge guard off",
+  guardOffTitle:
+    "The merge guard is off for this project: merges run without the stamps.",
   mode: {
     you: "Waits for you",
     machine: "Waits for the gate",

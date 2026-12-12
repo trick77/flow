@@ -1,9 +1,10 @@
 /* An orchestrator session's course: the station list that holds the session's
-   items (Stations.tsx), the card on whom it waits (NowCard.tsx), the sidebar's
-   bars (CourseLine.tsx) and the refusal card (RefusalCard.tsx). Colours: done
-   green, stale and overridden sun, missing and refused red, running rain. */
+   items (Stations.tsx), the status box on the composer (StatusBox.tsx), the
+   sidebar's bars (CourseLine.tsx) and the refusal card (RefusalCard.tsx).
+   Colours: done green, stale and overridden sun, missing and refused red,
+   running rain. */
 
-/* Where the course stands (NowCard.tsx): amber waits for the owner, rain for
+/* Where the course stands (StatusBox.tsx): sun waits for the owner, rain for
    a machine, clay is work. */
 .m-you {
   --m: var(--color-sun);
@@ -14,58 +15,120 @@
 .m-work {
   --m: var(--color-accent-strong);
 }
-.cn-card {
-  max-width: 760px;
-  margin: 4px auto 10px;
-  padding: 9px 13px 10px;
+.sb {
+  margin: 0 0 12px;
+  padding: 12px 16px;
   border: 1px solid var(--color-border);
-  border-left: 3px solid var(--m);
-  border-radius: 8px;
-  background: var(--color-card);
+  border-radius: 14px;
+  background: var(--color-panel);
+  box-shadow: 0 10px 20px rgba(0, 0, 0, 0.18);
   font-size: 0.8125rem;
 }
-.cn-head {
+.sb.m-you {
+  border-color: var(--color-sun-line);
+}
+.sb-head {
   display: flex;
-  gap: 8px;
-  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  min-height: 30px;
+  font-size: 0.875rem;
+}
+/* The mode's mark: a ring and its dot; it breathes while others work. */
+.sb-mk {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1.6px solid var(--m);
+  border-radius: 50%;
+}
+.sb-mk::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--m);
+}
+.m-machine .sb-mk::after,
+.m-work .sb-mk::after {
+  animation: cs-breathe 1.4s ease-in-out infinite;
+}
+.sb-who {
   color: var(--m);
-  font-weight: 620;
+  font-weight: 600;
+  white-space: nowrap;
 }
-.cn-head b {
-  font-weight: inherit;
-}
-.cn-head span {
-  margin-left: auto;
-  color: var(--color-muted);
+.sb-since {
+  color: var(--color-faint);
   font-size: 0.75rem;
-  font-weight: 400;
+  white-space: nowrap;
 }
-.cn-card p {
-  margin: 2px 0 0;
+/* The reason on its own line, under the mode's words. */
+.sb-why {
+  flex: 1 1 100%;
+  order: 1;
+  min-width: 0;
+  padding-left: 28px;
+  color: var(--color-muted);
+}
+.sb-acts {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+  margin-left: auto;
+}
+.sb-btn {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 8px;
   color: var(--color-ink-bright);
+  font-size: 0.8125rem;
+  font-weight: 560;
+  white-space: nowrap;
 }
-.cn-card ul {
-  margin: 6px 0 0;
+.sb-btn:hover:not(:disabled) {
+  background: var(--color-raised);
+}
+.sb-btn.pri {
+  border-color: var(--color-sun);
+  background: var(--color-sun);
+  color: var(--color-panel);
+}
+.sb-btn.pri:hover:not(:disabled) {
+  background: var(--color-sun);
+  filter: brightness(1.08);
+}
+/* Armed: the next click sends. */
+.sb-btn.arm,
+.sb-btn.pri.arm {
+  border-color: var(--color-sun);
+  background: var(--color-sun-tint);
+  color: var(--color-sun);
+}
+.sb-btn:disabled {
+  opacity: 0.6;
+}
+.sb .sb-fail {
+  margin: 6px 0 0 28px;
+  color: var(--color-danger);
+}
+.sb-actors {
+  margin: 6px 0 0 28px;
   padding: 0;
   list-style: none;
 }
-.cn-card li {
+.sb-actors li {
   display: flex;
   gap: 9px;
   align-items: baseline;
   margin-top: 3px;
   color: var(--color-ink-dim);
 }
-.cn-card li::before {
-  content: "";
-  flex: 0 0 auto;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--m);
-  transform: translateY(-1px);
-}
-.cn-role {
+.sb-role {
   flex: 0 0 100px;
   overflow: hidden;
   color: var(--color-muted);
@@ -73,13 +136,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.cn-what {
+.sb-what {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.cn-card li em {
+.sb-actors em {
   flex: 0 0 auto;
   padding: 0 5px;
   border: 1px solid var(--color-border);
@@ -88,16 +151,153 @@
   font-size: 0.6875rem;
   font-style: normal;
 }
-.cn-time {
+.sb-time {
   flex: 0 0 auto;
   margin-left: auto;
   color: var(--color-muted);
   font-size: 0.75rem;
 }
-.cn-card .cn-fine {
-  margin-top: 7px;
+.sb .sb-fine {
+  margin: 4px 0 0 28px;
   color: var(--color-faint);
   font-size: 0.6875rem;
+}
+.sb-tail {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.sb-tail:has(.sb-guard) {
+  margin-top: 6px;
+}
+.sb-guard {
+  color: var(--color-faint);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+/* Wide, the checklist always shows: its toggle is for narrow views. */
+.sb-tog {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+.sb-tog:hover,
+.sb-sum:hover {
+  color: var(--color-ink);
+}
+.sb-chev {
+  width: 6px;
+  height: 6px;
+  margin-bottom: 3px;
+  border: solid var(--color-faint);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+[aria-expanded="true"] > .sb-chev {
+  margin: 3px 0 0;
+  transform: rotate(-135deg);
+}
+.sb-checks {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px 16px;
+  margin: 12px 0 0;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--color-border-faint);
+  list-style: none;
+}
+.sb-checks li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  white-space: nowrap;
+}
+.sb-checks .cs-dot {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+}
+.sb-nm {
+  color: var(--color-ink-dim);
+}
+.sb-fact {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-faint);
+  text-overflow: ellipsis;
+}
+.sb-checks .sb-wait .sb-nm,
+.sb-checks .sb-wait .sb-fact {
+  color: var(--color-sun);
+}
+.sb-checks .pending .sb-nm,
+.sb-checks .off .sb-nm {
+  color: var(--color-muted);
+}
+/* Complete: one line that opens to the checklist. */
+.sb-sum {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 12px;
+  align-items: center;
+  min-width: 0;
+  color: var(--color-ink-bright);
+  text-align: left;
+}
+.sb-sum b {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb-sum .done {
+  display: contents;
+}
+.sb-sum .sb-chev {
+  margin-left: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .m-machine .sb-mk::after,
+  .m-work .sb-mk::after {
+    animation: none;
+  }
+}
+/* Narrow: the buttons under the reason, the checklist in two columns behind
+   its toggle. */
+@media (max-width: 900px) {
+  .sb {
+    padding: 10px 12px;
+  }
+  .sb-why {
+    padding-left: 0;
+  }
+  .sb-acts {
+    flex: 1 1 100%;
+    order: 2;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .sb-tail {
+    margin-top: 6px;
+  }
+  .sb-tog {
+    display: inline-flex;
+  }
+  .sb-checks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sb-fold {
+    display: none;
+  }
+  .sb-actors,
+  .sb .sb-fine,
+  .sb .sb-fail {
+    margin-left: 0;
+  }
 }
 .cs-dot {
   display: grid;
