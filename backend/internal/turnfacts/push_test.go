@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -14,6 +15,50 @@ func push(t *testing.T, dir string) PushState {
 		t.Fatal(err)
 	}
 	return s
+}
+
+// A branch GitHub merged by rebase: main holds its commit under a new SHA, the fetch after it dropped the branch's
+// remote-tracking ref. Nothing is left to merge, so the guard must not ask for a gate on it.
+// Master changed a line next to the branch's hunk before the merge, so the rebased commit has another patch-id.
+func TestPushRebaseMerged(t *testing.T) {
+	lines := func(five, seven string) []byte {
+		return []byte("1\n2\n3\n4\n" + five + "\n6\n" + seven + "\n8\n9\n10\n")
+	}
+	dir := repo(t)
+	write(t, dir, "f", lines("5", "7"))
+	commit(t, dir, "one")
+	git(t, dir, "checkout", "-q", "-b", "feature")
+	write(t, dir, "f", lines("five", "7"))
+	commit(t, dir, "two")
+	git(t, dir, "update-ref", "refs/remotes/origin/feature", "HEAD")
+	if s := push(t, dir); s.Ahead != 1 || s.Pushed != s.Head {
+		t.Fatalf("before the merge: %+v", s)
+	}
+
+	git(t, dir, "checkout", "-q", "main")
+	write(t, dir, "f", lines("5", "seven"))
+	commit(t, dir, "master moved")
+	git(t, dir, "checkout", "-q", "feature")
+	git(t, dir, "update-ref", "-d", "refs/remotes/origin/feature")
+	if s := push(t, dir); s.Ahead != 1 {
+		t.Fatalf("unpushed, not merged: %+v", s)
+	}
+	git(t, dir, "checkout", "-q", "main")
+	git(t, dir, "cherry-pick", "feature")
+	if n := strings.TrimSpace(git(t, dir, "rev-list", "--count", "--cherry-pick", "--right-only", "main...feature")); n != "1" {
+		t.Fatalf("the merged commit kept its patch-id (%s left): the case is not tested", n)
+	}
+	git(t, dir, "checkout", "-q", "feature")
+	git(t, dir, "update-ref", "-d", "refs/remotes/origin/feature")
+	if s := push(t, dir); s.Ahead != 0 || s.Pushed != "" {
+		t.Fatalf("after the rebase merge: %+v", s)
+	}
+
+	write(t, dir, "b", []byte("2"))
+	commit(t, dir, "three")
+	if s := push(t, dir); s.Ahead == 0 {
+		t.Fatalf("a commit of its own after the merge: %+v", s)
+	}
 }
 
 func TestPush(t *testing.T) {

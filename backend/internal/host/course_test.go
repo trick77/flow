@@ -100,6 +100,11 @@ func TestCourse_guardRefusesThenTheOverrideLetsThrough(t *testing.T) {
 	if v := r.h.CourseCheck("git push --no-verify origin flow/demo:master"); !v.Deny || !strings.Contains(v.Reason, "--no-verify") {
 		t.Fatalf("verdict %+v", v)
 	}
+	// The gate is missing on a worktree: the refusal names its repo, the merge may run in another one.
+	if v := r.h.CourseCheck("gh pr merge 12 --rebase"); !v.Deny ||
+		!strings.Contains(v.Reason, "HEAD c2 of trick77/toolkit") {
+		t.Fatalf("verdict %+v", v)
+	}
 
 	// The owner turns the guard off for the project: let through, the course says so.
 	b, _ := json.Marshal(map[string]any{"projects": []flowdproto.ProjectRef{{ID: "p1", Name: "p", MergeGuardOff: true}}})
@@ -115,6 +120,18 @@ func TestCourse_guardRefusesThenTheOverrideLetsThrough(t *testing.T) {
 	}
 	if c := lastCourse(t, r.events()); c.Guard {
 		t.Fatalf("course after the switch: %+v", c)
+	}
+}
+
+// Two repos ahead, the first pushed: the refusal names the one the gate waits on, not the first.
+func TestRefusal_namesTheUnpushedRepos(t *testing.T) {
+	t.Parallel()
+	r := refusal([]event.CourseStepId{event.CourseStepIdGate}, "a1", []string{"b1 of o/b"}, "gh pr merge 3")
+	if !strings.Contains(r, "HEAD b1 of o/b (") || strings.Contains(r, "a1") {
+		t.Fatalf("refusal %q", r)
+	}
+	if r := refusal([]event.CourseStepId{event.CourseStepIdGate}, "a1", nil, "gh pr merge 3"); !strings.Contains(r, "HEAD a1 (") {
+		t.Fatalf("without git: %q", r)
 	}
 }
 
