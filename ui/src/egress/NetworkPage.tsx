@@ -374,7 +374,13 @@ function RuleTable({
               <td>
                 {nameOf(r.projectId) ?? (
                   <span className="eg-sub">
-                    {t(r.fromEnv ? "howFromEnv" : "howByHand")}
+                    {t(
+                      r.fromEnv
+                        ? "howFromEnv"
+                        : r.asked
+                          ? "howAskedSandbox"
+                          : "howByHand",
+                    )}
                   </span>
                 )}
               </td>

@@ -99,11 +99,13 @@ func TestSQL_rules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := s.PutRule(ctx, RuleRow{Pattern: "a.example", Verdict: Deny, ProjectID: "p2", CreatedAt: t0.Add(time.Hour)})
+	// Answered from a question over a rule by hand: the first asker kept, asked from then on.
+	b, err := s.PutRule(ctx, RuleRow{Pattern: "a.example", Verdict: Deny, ProjectID: "p2", Asked: true,
+		CreatedAt: t0.Add(time.Hour)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.ID != a.ID || b.Verdict != Deny || b.ProjectID != "p1" || b.SessionID != "s1" {
+	if a.Asked || b.ID != a.ID || b.Verdict != Deny || b.ProjectID != "p1" || b.SessionID != "s1" || !b.Asked {
 		t.Errorf("replaced %+v, first %+v", b, a)
 	}
 	if _, err := s.PutRule(ctx, RuleRow{Pattern: "*.c.example", Verdict: Allow, ProjectID: "p2",
@@ -150,7 +152,8 @@ func TestService_askOnceAnswerAlwaysLetsEveryWaiterThrough(t *testing.T) {
 	}
 }
 
-// An unanswered hold is refused and its question stays; block on an odd port stores that port.
+// An unanswered hold is refused and its question stays; block on an odd port stores that port. No session named
+// itself: the rule has no project but is marked asked, not by hand.
 func TestService_unansweredIsRefusedQuestionStays(t *testing.T) {
 	r := newSvc(t, ModeAsk)
 	if v := r.svc.Hold(t.Context(), "b.example", 8443, Origin{}, time.Millisecond); v != Deny {
@@ -163,7 +166,8 @@ func TestService_unansweredIsRefusedQuestionStays(t *testing.T) {
 	if err := r.svc.Answer(t.Context(), q.ID, AnswerBlock); err != nil {
 		t.Fatal(err)
 	}
-	if rules := r.svc.RuleList(); len(rules) != 1 || rules[0].Port != 8443 || rules[0].Verdict != Deny {
+	if rules := r.svc.RuleList(); len(rules) != 1 || rules[0].Port != 8443 || rules[0].Verdict != Deny ||
+		rules[0].ProjectID != "" || !rules[0].Asked {
 		t.Errorf("rules %+v", rules)
 	}
 	if v := r.svc.Hold(t.Context(), "b.example", 8443, Origin{}, time.Hour); v != Deny {

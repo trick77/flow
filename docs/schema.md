@@ -98,6 +98,7 @@ Go types:
 | `session_id` | TEXT | yes |  |  |
 | `from_env` | INTEGER | no | `0` |  |
 | `created_at` | TEXT | no |  |  |
+| `asked` | INTEGER | no | `0` |  |
 
 Foreign keys:
 
@@ -113,6 +114,7 @@ Checks:
 - `CHECK (port BETWEEN 1 AND 65535)`
 - `CHECK (verdict IN ('allow', 'deny'))`
 - `CHECK (from_env IN (0, 1))`
+- `CHECK (asked IN (0, 1))`
 - `CHECK (kind = 'host' OR (verdict = 'deny' AND port IS NULL))`
 
 ## log_records
@@ -1163,6 +1165,7 @@ erDiagram
         TEXT session_id
         INTEGER from_env
         TEXT created_at
+        INTEGER asked
     }
     log_records {
         INTEGER id PK

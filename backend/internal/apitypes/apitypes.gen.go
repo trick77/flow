@@ -528,7 +528,10 @@ type EgressRule struct {
 	// The session that asked.
 	SessionID string `json:"sessionId,omitempty"`
 	// Seeded from the retired BACKEND_EGRESS_DENY.
-	FromEnv   bool      `json:"fromEnv,omitempty"`
+	FromEnv bool `json:"fromEnv,omitempty"`
+	// Answers a question; with no projectId it was asked from outside a session, or by a project deleted before the
+	// answer. False: added by hand or from .env.
+	Asked     bool      `json:"asked,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	// The last connection it decided, from the target log (7 days).
 	LastUsed *time.Time `json:"lastUsed,omitempty"`

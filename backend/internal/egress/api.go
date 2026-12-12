@@ -158,7 +158,7 @@ func ruleView(r RuleRow, used time.Time) apitypes.EgressRule {
 	}
 	v := apitypes.EgressRule{ID: strconv.FormatInt(r.ID, 10), Kind: apitypes.EgressRuleKind(kind), Pattern: r.Pattern,
 		Port: r.Port, Verdict: apitypes.EgressVerdict(r.Verdict), ProjectID: r.ProjectID, SessionID: r.SessionID,
-		FromEnv: r.FromEnv, CreatedAt: r.CreatedAt}
+		FromEnv: r.FromEnv, Asked: r.Asked, CreatedAt: r.CreatedAt}
 	if !used.IsZero() {
 		v.LastUsed = &used
 	}

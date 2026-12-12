@@ -32,7 +32,10 @@ type RuleRow struct {
 	ProjectID string
 	SessionID string
 	// FromEnv: seeded from the retired BACKEND_EGRESS_DENY.
-	FromEnv   bool
+	FromEnv bool
+	// Asked: answers a question (kept once set). Without a project: asked from outside a session, or by a project
+	// deleted before the answer; a rule by hand has none either.
+	Asked     bool
 	CreatedAt time.Time
 }
 

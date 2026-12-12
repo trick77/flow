@@ -392,6 +392,11 @@ export interface EgressRule {
   sessionId?: string;
   /** Seeded from the retired BACKEND_EGRESS_DENY. */
   fromEnv?: boolean;
+  /**
+   * Answers a question; with no projectId it was asked from outside a session, or by a project deleted
+   * before the answer. False: added by hand or from .env.
+   */
+  asked?: boolean;
   createdAt: string;
   /** The last connection it decided, from the target log (7 days). */
   lastUsed?: string;

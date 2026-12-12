@@ -1194,6 +1194,7 @@
           "projectId": { "type": "string", "description": "The project that asked first; absent: added by hand or asked from outside a session." },
           "sessionId": { "type": "string", "description": "The session that asked." },
           "fromEnv": { "type": "boolean", "description": "Seeded from the retired BACKEND_EGRESS_DENY." },
+          "asked": { "type": "boolean", "description": "Answers a question; with no projectId it was asked from outside a session, or by a project deleted before the answer. False: added by hand or from .env." },
           "createdAt": { "type": "string", "format": "date-time" },
           "lastUsed": { "type": "string", "format": "date-time", "description": "The last connection it decided, from the target log (7 days)." }
         }
