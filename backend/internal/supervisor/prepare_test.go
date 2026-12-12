@@ -5,10 +5,12 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/trick77/flow/internal/flowdproto"
@@ -62,8 +64,7 @@ func TestPrepare_settingsAndToken(t *testing.T) {
 	if m := mode(oc); m != 0o644 {
 		t.Errorf("opencode config %v, want 0644", m)
 	}
-	if b, _ := os.ReadFile(oc); string(b) != `{"share": "disabled", "autoupdate": false, "plugins": [{"package": `+ //nolint:gosec // test path
-		`"/etc/flow/opencode-admit", "options": {"socket": "/run/flow/flowd.sock"}}]}`+"\n" {
+	if b, _ := os.ReadFile(oc); string(b) != OpenCodeConfig { //nolint:gosec // test path
 		t.Errorf("opencode config %q", b)
 	}
 	plugin := root + "/etc/flow/opencode-admit/server.js"
@@ -73,6 +74,35 @@ func TestPrepare_settingsAndToken(t *testing.T) {
 	for _, d := range layout.HomeDirs {
 		if m := mode(root + d.Path); m != os.FileMode(d.Mode) {
 			t.Errorf("%s: %v, want %v", d.Path, m, os.FileMode(d.Mode))
+		}
+	}
+}
+
+// The OpenCode config keeps share links and self-update off, loads the admission plugin, and prices the Xiaomi token
+// plan at the API price in every region: a flat-fee plan still shows what the turn would cost on the API.
+func TestOpenCodeConfig(t *testing.T) {
+	want := `{"share":"disabled","autoupdate":false,"plugins":[{"package":"/etc/flow/opencode-admit",` +
+		`"options":{"socket":"/run/flow/flowd.sock"}}],"providers":{`
+	if !strings.HasPrefix(OpenCodeConfig, want) {
+		t.Fatalf("OpenCodeConfig %s, want prefix %s", OpenCodeConfig, want)
+	}
+	var c struct {
+		Providers map[string]struct {
+			Models map[string]struct {
+				Cost struct {
+					Input, Output float64
+					Cache         struct{ Read float64 }
+				}
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(OpenCodeConfig), &c); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"xiaomi-token-plan-sgp", "xiaomi-token-plan-ams", "xiaomi-token-plan-cn"} {
+		cost := c.Providers[p].Models["mimo-v2.6-pro"].Cost
+		if cost.Input != 0.435 || cost.Output != 0.87 || cost.Cache.Read != 0.0036 {
+			t.Errorf("%s/mimo-v2.6-pro cost %+v, want the API price 0.435/0.87/0.0036", p, cost)
 		}
 	}
 }
