@@ -135,6 +135,10 @@ func TestPushOnce(t *testing.T) {
 func TestRunPush(t *testing.T) {
 	r := pushRig(t)
 	r.s.pushDelay = 500 * time.Millisecond
+	// The burst is in before the pusher runs (the kick waits in its buffer): a stall between records cannot split it.
+	for i := range 5 {
+		r.rec(idA, req(fmt.Sprintf("/m%d.js", i), 200))
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
@@ -145,9 +149,6 @@ func TestRunPush(t *testing.T) {
 		cancel()
 		<-done
 	}()
-	for i := range 5 {
-		r.rec(idA, req(fmt.Sprintf("/m%d.js", i), 200))
-	}
 	eventually(t, "the first push", func() bool { p, _ := r.fake.PreviewLogCalls(); return p > 0 })
 	time.Sleep(4 * r.s.pushDelay)
 	if p, _ := r.fake.PreviewLogCalls(); p != 1 {
