@@ -23,7 +23,7 @@ import type {
   SDKMessage,
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { EventDraft, TypedCommand } from "./contract/events.gen.js";
 import { parseStartSpec, systemAppend, type StartSpec } from "./options.js";
@@ -32,6 +32,13 @@ import { messageUUID, Session } from "./session.js";
 import { DraftWriter, parseLine, runSidecar } from "./stdio.js";
 import { type AdmitCall, FakeFlowd } from "./testing/flowd.js";
 import { draftErrors, fixtureLines } from "./testing/schema.js";
+
+// The harness's own clock: a test that fakes the sidecar's timers (graceTimers)
+// keeps its waits real.
+const realSetTimeout = setTimeout;
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 // attachmentReads.gate, when set, holds every attachment read open until it
 // resolves; held counts the reads it caught.
@@ -340,8 +347,6 @@ function harness(
     {
       query,
       env: { PATH: "/usr/bin", ANTHROPIC_API_KEY: SECRET },
-      // Must not run out under load; a test that needs it to passes a short one with the fake never answering.
-      interruptGraceMs: 20_000,
       ...extra,
     },
   );
@@ -407,7 +412,7 @@ function harness(
           );
         await new Promise<void>((r) => {
           wake = r;
-          setTimeout(r, 50);
+          realSetTimeout(r, 50);
         });
       }
     },
@@ -510,7 +515,24 @@ function taskStarted(id: string, over: Record<string, unknown> = {}) {
 
 // settle gives the sidecar time for work that writes no draft.
 function settle(ms = 100): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms));
+  return new Promise((r) => realSetTimeout(r, ms));
+}
+
+// GRACE_MS is the interrupt's grace of a test on graceTimers: the clock is
+// faked, so its size costs nothing.
+const GRACE_MS = 5_000;
+
+// graceTimers fakes setTimeout for the sidecar, so a test moves the
+// interrupt's grace itself (graceRunsOut) instead of waiting it out; the
+// harness keeps the real clock. Such a test starts its harness with
+// { interruptGraceMs: GRACE_MS }.
+function graceTimers(): void {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+}
+
+// graceRunsOut moves the faked clock just past GRACE_MS.
+async function graceRunsOut(): Promise<void> {
+  await vi.advanceTimersByTimeAsync(GRACE_MS + 1);
 }
 
 // waitFor polls until pred holds.
@@ -2283,8 +2305,7 @@ describe("stdio loop against a stand-in SDK", () => {
         }
       },
     ]);
-    // A grace the stop's steps beat under load, waited out below.
-    const h = harness(sdk.query, { interruptGraceMs: 3_000 });
+    const h = harness(sdk.query, { interruptGraceMs: GRACE_MS });
     h.start({ attachmentsDir: dir });
     h.send("message.send", { messageId: "m0", text: "first", origin: "user" });
     await h.kind("turn.ended");
@@ -2301,6 +2322,7 @@ describe("stdio loop against a stand-in SDK", () => {
         ],
       });
       await waitFor(() => attachmentReads.held === 1, "the read held");
+      graceTimers();
       h.send("turn.interrupt", {});
       await waitFor(() => sdk.calls[0].interrupts === 1, "the interrupt");
     } finally {
@@ -2314,8 +2336,9 @@ describe("stdio loop against a stand-in SDK", () => {
     expect((await h.kind("turn.ended")).data).toMatchObject({
       outcome: "completed",
     });
-    // Past the grace: it closed nothing.
-    await settle(3_100);
+    // Past the grace the stop armed: the interrupted turn's end took it away,
+    // so it closed nothing.
+    await graceRunsOut();
     expect(sdk.calls[0].closed).toBe(false);
     await h.close();
     expect(got.map(messageText)).toEqual(["first", "again"]);
@@ -3891,11 +3914,15 @@ describe("stdio loop against a stand-in SDK", () => {
         await new Promise(() => {}); // never answers
       },
     ]);
-    const h = harness(sdk.query, { interruptGraceMs: 200 }); // must run out: the fake never ends the turn
+    const h = harness(sdk.query, { interruptGraceMs: GRACE_MS });
     h.start();
     h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
     await waitFor(() => running, "the turn running");
+    graceTimers();
     h.send("turn.interrupt", {});
+    // The grace is armed before the SDK's interrupt is called.
+    await waitFor(() => sdk.calls[0].interrupts === 1, "the interrupt");
+    await graceRunsOut(); // the fake never ends the turn
     expect((await h.kind("turn.ended")).data).toMatchObject({
       outcome: "interrupted",
     });
@@ -4195,6 +4222,9 @@ describe("turns Claude Code begins itself", () => {
   });
 
   it("a message that joins an interrupted turn does not inherit the interrupt", async () => {
+    let gracePassed = () => {};
+    const passed = new Promise<void>((r) => (gracePassed = r));
+    let joined = false;
     const sdk = fakeSDK([
       async (ctx) => {
         await userTurn(ctx, 0.1);
@@ -4202,8 +4232,7 @@ describe("turns Claude Code begins itself", () => {
         await ctx.interrupted();
         const u = await ctx.next();
         // The interrupted run's own result, unstamped, then the joined
-        // message's, which takes longer than the interrupt's grace (3 s: long
-        // enough that the steps before the joined message beat it under load).
+        // message's, which comes only after the interrupt's grace.
         ctx.emit(
           result(undefined, {
             subtype: "error_during_execution",
@@ -4212,20 +4241,27 @@ describe("turns Claude Code begins itself", () => {
           }),
         );
         ctx.emit(requesting(u));
-        await settle(3_500);
+        joined = true;
+        await passed;
         if (ctx.closed) return;
         ctx.emit(result(u, { total_cost_usd: 0.4 }));
         await ctx.next();
       },
     ]);
-    const h = harness(sdk.query, { interruptGraceMs: 3_000 });
+    const h = harness(sdk.query, { interruptGraceMs: GRACE_MS });
     h.start();
     h.send("message.send", { messageId: "m1", text: "go", origin: "user" });
     await h.kind("turn.ended");
     await h.kind("assistant.text");
+    graceTimers();
     h.send("turn.interrupt", {});
     await waitFor(() => sdk.calls[0].interrupts === 1, "the interrupt");
     h.send("message.send", { messageId: "m2", text: "also", origin: "user" });
+    // The sidecar takes the grace away as it handles m2, before it hands m2
+    // to Claude Code: m2 at the fake proves it is gone.
+    await waitFor(() => joined, "the joined message running");
+    await graceRunsOut();
+    gracePassed();
     const ended = (await h.kind("turn.ended")).data;
     expect(ended).toMatchObject({ outcome: "completed" });
     expect(ended).not.toHaveProperty("origin");
