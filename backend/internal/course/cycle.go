@@ -18,10 +18,11 @@ func satisfied(s event.CourseState) bool {
 	return s == event.CourseStateDone || s == event.CourseStateOff || s == event.CourseStateNone
 }
 
-// roundOver: the merge is done and no unit runs or may still turn out one. A unit that starts now is the next round
-// of work, not a fix of the merged one. A unit still open when the merge ran keeps the cycle.
+// roundOver: the merge is done in some repository, every other one of the cycle with commits of its own merged too,
+// and no unit runs or may still turn out one. A unit that starts now is the next round of work, not a fix of the
+// merged one. A unit still open when the merge ran keeps the cycle; so does a repository still to merge.
 func (f *Fold) roundOver() bool {
-	return f.steps[event.CourseStepIdMerge].state == event.CourseStateDone && !f.unitRuns() && len(f.runs) == 0
+	return f.anyMerged() && !f.unitRuns() && len(f.runs) == 0 && !f.stillToMerge()
 }
 
 // nextRound opens a new cycle without a plan when a unit starts at m after the merge; true: it did.
@@ -86,6 +87,9 @@ func (f *Fold) openCycle(m mark, planned bool) {
 	f.newCycle(f.mockRan)
 	f.reviewsNewCycle(slices.Contains(kept, event.CourseStepIdPlanCheck))
 	f.shipNewCycle()
+	f.others = nil // a repository joins the new cycle with its next push, merge or release
+	clear(f.pushRepos)
+	clear(f.pushMarks)
 	// A child of the old cycle that reports later counts for nothing here. A plan check kept above keeps its call or
 	// session: its end still counts. An implementer stays one: a message hands it the new plan's units.
 	f.unitsOpen, f.creates, f.children, f.reviewTool = map[string]bool{}, nil, map[string]bool{}, ""
@@ -104,12 +108,21 @@ func (f *Fold) openCycle(m mark, planned bool) {
 // closeCycle keeps the closing cycle in Earlier when its merge is done; seq is where the next cycle begins. A cycle
 // closed without a merge leaves nothing.
 func (f *Fold) closeCycle(seq int) {
-	mg := f.steps[event.CourseStepIdMerge]
-	if mg.state != event.CourseStateDone {
+	if !f.anyMerged() {
 		return
 	}
+	// Its summary is the first repository's, or the first other one's that merged when the first did not.
+	mg, rel, pull, release := f.steps[event.CourseStepIdMerge], f.steps[event.CourseStepIdRelease], f.sh.pull, f.sh.release
+	if mg.state != event.CourseStateDone {
+		for _, o := range f.shown() {
+			if o.merge.state == event.CourseStateDone {
+				mg, rel, pull, release = &o.merge, &o.release, o.pull, o.rel
+				break
+			}
+		}
+	}
 	e := event.CourseEarlier{Seq: seq, Pr: mg.pr}
-	if pl := f.sh.pull; pl != nil {
+	if pl := pull; pl != nil {
 		if e.Pr == 0 {
 			e.Pr = pl.Number
 		}
@@ -120,8 +133,7 @@ func (f *Fold) closeCycle(seq int) {
 	if e.MergedAt == nil && !mg.at.IsZero() {
 		e.MergedAt = timeAt(mg.at)
 	}
-	rel := f.steps[event.CourseStepIdRelease]
-	if r := f.sh.release; r != nil {
+	if r := release; r != nil {
 		e.Version = r.Version
 		if rel.state == event.CourseStateDone {
 			e.ReleasedAt = timeAt(r.At)
@@ -132,7 +144,8 @@ func (f *Fold) closeCycle(seq int) {
 	// Its stations, as the strip showed them last (the gate as git last said), and where its passes began: only the
 	// newest entry carries them, the ones before stay summaries.
 	e.Steps = f.Steps(f.git)
-	e.Spans = slices.Clone(f.spans[max(len(f.spans)-maxEarlierSpans, 0):])
+	spans := f.Spans()
+	e.Spans = spans[max(len(spans)-maxEarlierSpans, 0):]
 	if len(e.Spans) == 0 {
 		e.Spans = nil
 	}
