@@ -1031,3 +1031,17 @@ func TestStart_refusedStartLine(t *testing.T) {
 		t.Errorf("the sidecar's notice is missing: %v", got)
 	}
 }
+
+// The project's directories the flow note names follow the worktrees outside the working directory: Claude Code reads
+// them without a permission request.
+func TestNewStartSpec_noteDirs(t *testing.T) {
+	t.Parallel()
+	dirs := []string{"/work/p-aaaaa1/.history", "/work/p-aaaaa1/.checks"}
+	spec := claude.NewStartSpec(claude.Session{ID: "s", Cwd: "/work/p-aaaaa1/.sessions/x/api", NoteDirs: dirs},
+		adapterkit.AgentState{Worktrees: []event.WorktreeAdded{{Repo: "a/web", Branch: "flow/x",
+			Path: "/work/p-aaaaa1/.sessions/x/web", BaseRef: "origin/main"}}})
+	want := append([]string{"/work/p-aaaaa1/.sessions/x/web"}, dirs...)
+	if !slices.Equal(spec.AdditionalDirectories, want) {
+		t.Fatalf("additional %q, want %q", spec.AdditionalDirectories, want)
+	}
+}

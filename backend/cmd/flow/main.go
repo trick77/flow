@@ -931,7 +931,7 @@ func serialChanges(lookup func(context.Context) (apitypes.Sandbox, error), publi
 func sessionService(db *sql.DB, projectStore projects.SQL, sb sessions.Sandboxes,
 	hub *sse.Hub[apitypes.AppEvent]) *sessions.Service {
 	rec := &metering.Recorder{Store: metering.SQL{DB: db}}
-	meter := sessions.Meters{rec, &checks.Recorder{Store: checks.SQL{DB: db}}}
+	meter := sessions.Meters{rec, &checks.Recorder{Store: checks.SQL{DB: db}, Sandbox: sb, Log: areaLog("checks")}}
 	return &sessions.Service{Store: sessions.SQL{DB: db}, Projects: projectStore, Sandboxes: sb, Hub: hub,
 		Log: areaLog("sessions"), Meter: meter, RecordWait: rec.RecordWait}
 }

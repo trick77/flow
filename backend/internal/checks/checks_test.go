@@ -1,17 +1,22 @@
 package checks
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/flowdproto/flowdfake"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/store"
 )
@@ -189,7 +194,7 @@ func TestStore(t *testing.T) {
 		r := Run{ProjectID: "p1", SessionID: "s-keep", Seq: int64(i + 1), Repo: "o/r", Head: "h",
 			StartedAt: t0.Add(time.Hour + time.Duration(i)*time.Minute), Result: event.CheckResultPass,
 			Steps: []event.CheckStep{}}
-		if err := s.Insert(t.Context(), r, nil, 3); err != nil {
+		if _, err := s.Insert(t.Context(), r, nil, 3); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -237,5 +242,74 @@ func TestRecorder_ignoresTheRest(t *testing.T) {
 	var n int
 	if err := db.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM check_runs`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("%d runs, %v", n, err)
+	}
+}
+
+// warmCount is the sandbox as the Recorder sees it, counting the writes it starts.
+type warmCount struct {
+	fake *flowdfake.Fake
+	n    int
+}
+
+func (w *warmCount) Warm(context.Context) (flowdproto.API, error) { w.n++; return w.fake, nil }
+
+// A run the Recorder adds rewrites the project's file with its flaky tests; an event handed on again writes nothing,
+// and a project without a sandbox directory yet gets no file.
+func TestRecorder_writesFile(t *testing.T) {
+	db := newDB(t)
+	if _, err := db.ExecContext(t.Context(), `UPDATE projects SET dir = 'p1-aaaaa1' WHERE id = 'p1'`); err != nil {
+		t.Fatal(err)
+	}
+	sb := &warmCount{fake: flowdfake.New()}
+	rec := &Recorder{Store: SQL{DB: db}, Sandbox: sb}
+	fail, pass := event.CheckStatusFail, event.CheckStatusPass
+	feed := func(project string, seq int64, g gate) {
+		t.Helper()
+		c := event.CheckRan{Repo: "o/r", Head: g.head, Started: t0.Add(time.Duration(seq) * time.Minute),
+			Ended: t0.Add(time.Duration(seq) * time.Minute), Result: event.CheckResultPass,
+			Steps: []event.CheckStep{{Name: "go test", Status: g.status}}}
+		for _, n := range g.failed {
+			c.Result = event.CheckResultFail
+			c.Failed = append(c.Failed, event.CheckFailure{Step: "go test", Scope: "o/r/p", Name: n})
+		}
+		data, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := rec.Observe(t.Context(), metering.Session{ID: "s-" + project, ProjectID: project},
+			event.Event{Seq: seq, Kind: event.KindCheckRan, Data: data}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	feed("p1", 1, gate{head: "a", status: fail, failed: []string{"TestX"}})
+	if got, ok := sb.fake.FlakyTests("p1-aaaaa1"); !ok || !strings.Contains(got, "None seen.") {
+		t.Fatalf("after one red run: %q %v", got, ok)
+	}
+	feed("p1", 2, gate{head: "a", status: pass})
+	got, _ := sb.fake.FlakyTests("p1-aaaaa1")
+	if !strings.HasPrefix(got, "# Flaky tests of p1\n") ||
+		!strings.Contains(got, "\n## o/r\n\n- `TestX` in `o/r/p`, step `go test`: red in 1 of 2 runs, last 2026-12-12\n") {
+		t.Fatalf("file:\n%s", got)
+	}
+	if sb.n != 2 {
+		t.Fatalf("%d writes for 2 runs", sb.n)
+	}
+	feed("p1", 2, gate{head: "a", status: pass})
+	feed("p2", 1, gate{head: "a", status: fail, failed: []string{"TestX"}})
+	if sb.n != 2 {
+		t.Fatalf("%d writes after a repeated event and a project without dir", sb.n)
+	}
+}
+
+// The file stays within what flowd takes, naming how many tests it left out.
+func TestRender_budget(t *testing.T) {
+	var tests []apitypes.FlakyTest
+	for i := range 5000 {
+		tests = append(tests, apitypes.FlakyTest{Repo: "o/r", Step: "go test", Scope: "o/r/p",
+			Name: fmt.Sprintf("TestFlaky%04d_with_a_long_name_to_fill_the_file", i), Red: 1, Runs: 2, LastRedAt: t0})
+	}
+	got := render("p", tests)
+	if len(got) > flowdproto.MaxFlakyTests || !strings.Contains(got, " more, left out for the file's size") {
+		t.Fatalf("%d bytes, ends %q", len(got), got[len(got)-120:])
 	}
 }
