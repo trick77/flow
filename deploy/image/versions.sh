@@ -52,11 +52,11 @@ PLAYWRIGHT_VERSION=1.66.0
 # fingerprint, not a file hash); apt checks the packages against it. docker-ce-rootless-extras (dockerd-rootless.sh,
 # rootlesskit) comes at DOCKER_APT_VERSION, like docker-ce and docker-ce-cli.
 DOCKER_KEY_SHA256=1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570
-DOCKER_VERSION=29.10.1
-DOCKER_APT_VERSION=5:29.10.1-1~debian.13~trixie
-CONTAINERD_APT_VERSION=2.4.2-4~debian.13~trixie
+DOCKER_VERSION=29.10.2
+DOCKER_APT_VERSION=5:29.10.2-1~debian.13~trixie
+CONTAINERD_APT_VERSION=2.4.3-1~debian.13~trixie
 BUILDX_APT_VERSION=0.39.1-1~debian.13~trixie
-COMPOSE_APT_VERSION=5.8.0-1~debian.13~trixie
+COMPOSE_APT_VERSION=5.8.1-1~debian.13~trixie
 
 # From Debian 13 itself (signed by Debian, versions as the point release has them; listed in the inventory):
 # git, make, gcc, libc6-dev, curl, jq, python3, ripgrep, unzip, zip, xz-utils, openssh-client, sqlite3,
