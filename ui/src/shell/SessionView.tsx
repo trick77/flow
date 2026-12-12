@@ -1394,7 +1394,8 @@ function MainView({
                       usageTurn={{
                         open: folded.turnOpen,
                         startedAt: folded.turnStartedAt,
-                        work: folded.turnWork,
+                        // No running turn shows while the host is gone.
+                        work: down ? undefined : folded.turnWork,
                       }}
                     />
                   </>

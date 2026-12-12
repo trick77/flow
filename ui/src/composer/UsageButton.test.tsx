@@ -172,6 +172,7 @@ describe("UsageButton", () => {
     const { calls, setTurn } = show(
       [json(200, standard), json(200, later)],
       true,
+      { tools: 3 },
     );
     const dialog = open();
     await screen.findByText("$12.50");
@@ -203,6 +204,14 @@ describe("UsageButton", () => {
     const dialog = open();
     expect(await within(dialog).findByText("1 tool call")).toBeInTheDocument();
     expect(within(dialog).queryByText(/tokens in subagents/)).toBeNull();
+  });
+
+  it("shows no running turn while the host is gone", async () => {
+    // The log's turn is open, its work left out: the host is down.
+    show(json(200, none), true);
+    const dialog = open();
+    expect(await within(dialog).findByText(en.usageEmpty)).toBeInTheDocument();
+    expect(within(dialog).queryByText(en.usageRunningTitle)).toBeNull();
   });
 
   it("says no turn has ended while none runs", async () => {

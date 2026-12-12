@@ -1072,6 +1072,7 @@ function createFolder(): Folder {
   let openTurn: string | undefined;
   // The open turn's work so far: its tool calls and the tasks it started.
   let turnTools = 0;
+  const turnCalls = new Set<string>();
   const turnTasks = new Set<string>();
   // The open turn while no group of it follows a message read inside it.
   let bubbleTurn: string | undefined;
@@ -1581,6 +1582,7 @@ function createFolder(): Folder {
         }
         turnOpen = true;
         turnTools = 0;
+        turnCalls.clear();
         turnTasks.clear();
         turnOrigin = e.data.origin ?? "user";
         if (self) turnFrom = undefined;
@@ -1697,8 +1699,17 @@ function createFolder(): Folder {
       }
       case "tool.started": {
         if (tools.has(e.data.toolId)) break;
-        if (turnOpen) turnTools++;
         const d = e.data;
+        // The open turn's own calls and its subagents' (by their parent
+        // call), not the owner's commands nor an earlier turn's tasks'.
+        if (
+          turnOpen &&
+          d.origin !== "user" &&
+          (e.parentTool === undefined || turnCalls.has(e.parentTool))
+        ) {
+          turnCalls.add(d.toolId);
+          turnTools++;
+        }
         const row: ToolRow = {
           type: "tool",
           key: `tool:${d.toolId}`,

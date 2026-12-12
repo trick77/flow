@@ -1251,6 +1251,35 @@ describe("typed task events", () => {
       expect(f.turnWork).toEqual({ tools: 2, tokens: 350 });
     });
 
+    it("leaves out the owner's commands and an earlier turn's subagent", () => {
+      const f = foldGrown([
+        turn("t0", 1),
+        call("bg", 2, {}, "t0"),
+        turnEnd("t0", 3),
+        turn(t, 4),
+        call("c1", 5),
+        // The subagent of c1 works: counted.
+        mk(
+          "tool.started",
+          { toolId: "n1", name: "Read", kind: "read" },
+          { seq: 6, turn: t, parentTool: "c1" },
+        ),
+        // The background subagent of the turn before works on: not counted.
+        mk(
+          "tool.started",
+          { toolId: "n2", name: "Bash", kind: "bash" },
+          { seq: 7, turn: t, parentTool: "bg" },
+        ),
+        // The owner's own command, written turnless: not counted.
+        mk(
+          "tool.started",
+          { toolId: "sh", name: "Bash", kind: "bash", origin: "user" },
+          { seq: 8 },
+        ),
+      ]);
+      expect(f.turnWork).toEqual({ tools: 2 });
+    });
+
     it("has no tokens before a task reports any", () => {
       const f = foldGrown([turn(t, 1), call("c1", 2)]);
       expect(f.turnWork).toEqual({ tools: 1 });
