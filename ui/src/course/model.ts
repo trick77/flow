@@ -69,7 +69,7 @@ export type Phase = "plan" | "build" | "ship";
 export const PHASES: readonly (readonly [Phase, readonly CourseStepId[]])[] = [
   ["plan", ["mock", "mock_review", "plan", "plan_check"]],
   ["build", ["units", "code_review", "fixes", "gate"]],
-  ["ship", ["merge", "release"]],
+  ["ship", ["merge", "release", "deploy"]],
 ];
 
 export function phaseOf(id: CourseStepId): Phase {
@@ -97,7 +97,9 @@ export function reach(c: Course): number {
 export function current(c: Course): CourseStep | undefined {
   const last = reach(c);
   const merged = c.steps.some(
-    (s) => (s.id === "merge" || s.id === "release") && s.state === "done",
+    (s) =>
+      (s.id === "merge" || s.id === "release" || s.id === "deploy") &&
+      s.state === "done",
   );
   // The gate's look is an earlier push's while a step before it is still to
   // come (reach): that step is next, not the gate.
@@ -307,6 +309,8 @@ export function summary(t: T, s: CourseStep): string {
       return t("sm.mergeOverridden");
     case "release:done":
       return t("sm.releaseDone", { at: at(s) });
+    case "deploy:done":
+      return t("sm.deployDone", { at: at(s) });
   }
   return t(`state.${s.state}`);
 }

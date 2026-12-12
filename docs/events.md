@@ -308,8 +308,8 @@ off the `settled` one. A child's `unseen`, `pinned`, `settled`, done and failed 
 ## Course
 
 An orchestrator session's host folds its own log and its worktrees' git into a course (`internal/course`): steps
-mock, mock review, plan, plan check, units, code review, fixes, gate, merge, release, each with a state and a round
-(mock and mock review shown once a mock round ran). Other roles log none.
+mock, mock review, plan, plan check, units, code review, fixes, gate, merge, release, deploy, each with a state and a
+round (mock and mock review shown once a mock round ran). Other roles log none.
 
 | Event | Written | Carries |
 |---|---|---|
@@ -343,7 +343,10 @@ build); merge = a `gh pr merge` (not `--auto`) or a push to the default branch t
 found missing, and the card lists only that; release = a release command of the orchestrator that ended ok (`gh
 workflow run` of a release workflow, `gh release create` (not a draft), a push of a named tag (`refs/tags/…` or
 a version `1.2.3`; not `--tags`/`--follow-tags`), `make release`, `goreleaser release` (not a snapshot); the command,
-not the run it started), back to pending with the session's next merge (an `--auto` one too), never guarded; gate =
+not the run it started), back to pending with the session's next merge (an `--auto` one too), never guarded; deploy
+= the session's `deploy` tool call (a deploy or a status query by id) that ended ok with a run ended `done`, read from
+the answer's first line `deploy <id> <state> …` (the agent's word, relayed by Flow; not what the orchestrator says; a
+`failed` or `running` run changes nothing), back to pending with the session's next release or merge, never guarded; gate =
 git at check time: every worktree with commits ahead of its base has HEAD equal to `refs/remotes/origin/<branch>` and
 an executable `pre-push` hook (`off` without one: only the review counts); shown `running` while a `git push` call
 runs (the hook runs inside it; not with `--no-verify`, a dry run, a delete, no hook) and until git is read after it,
@@ -361,13 +364,13 @@ call of the cycle ended in an error, with no push in the background or through a
 fails for another reason than the gate counts too; one the guard refused or the owner stopped does not, nor does a
 run that never started; a fix the orchestrator commits itself counts for nothing; from the log alone, never from a
 git read, so a replay counts the same); merge → code review, gate = a refusal, once per step it missed, `open` while the refusal stands and that step is
-still missing; units, code review, fixes, merge or release → plan = a new plan after an approval, from the furthest
+still missing; units, code review, fixes, merge, release or deploy → plan = a new plan after an approval, from the furthest
 of them the cycle had reached. Which ways exist at all is the UI's list (`ui/src/course/model.ts`), held to these.
 
 Spans (`spans`) place each step in the log, so the UI hangs timeline items on the step they belong to: one per pass
 of a step in the current cycle, `seq` = the event that began it, `at` its time, `end` once the pass ended. A pass a
 tool call makes begins at that call's `tool.started`, not at the event that told: a plan at the call `plan.proposed`
-names, a merge or a release at its command's start (`end` its `tool.finished`), a refusal at the refused command's
+names, a merge or a release at its command's start, a deploy at its tool call's start (`end` its `tool.finished`), a refusal at the refused command's
 start when logged before it (else the refusal, `at` = `end`); a step ending with no pass open and no call behind it:
 that event, `at` = `end`. Sorted by `seq`; a
 new cycle clears them but those of a plan check or mock round it keeps (begun since the approval, an open one
