@@ -1280,6 +1280,45 @@ describe("typed task events", () => {
       expect(f.turnWork).toEqual({ tools: 2 });
     });
 
+    it("keeps an earlier run's tokens and leaves out housekeeping", () => {
+      const f = foldGrown([
+        turn(t, 1),
+        start("a", {}, { seq: 2, turn: t }),
+        update("a", { usage: { tokens: 5000 } }, { seq: 3, turn: t }),
+        // A second run of the same task.
+        start("a", {}, { seq: 4, turn: t }),
+        update("a", { usage: { tokens: 200 } }, { seq: 5, turn: t }),
+        start("h", { ambient: true }, { seq: 6, turn: t }),
+        update("h", { usage: { tokens: 900 } }, { seq: 7, turn: t }),
+      ]);
+      expect(f.turnWork).toEqual({ tools: 0, tokens: 5200 });
+    });
+
+    it("leaves out a task an earlier turn's subagent starts", () => {
+      const f = foldGrown([
+        turn("t0", 1),
+        call("bg", 2, {}, "t0"),
+        turnEnd("t0", 3),
+        turn(t, 4),
+        start("n", {}, { seq: 5, turn: t, parentTool: "bg" }),
+        update("n", { usage: { tokens: 700 } }, { seq: 6, turn: t }),
+      ]);
+      expect(f.turnWork).toEqual({ tools: 0 });
+    });
+
+    it("keeps its work when its start comes again, not a late earlier call", () => {
+      const f = foldGrown([
+        turn("t0", 1),
+        turnEnd("t0", 2),
+        turn(t, 3),
+        call("c1", 4),
+        turn(t, 5),
+        // Late from the turn before.
+        call("late", 6, {}, "t0"),
+      ]);
+      expect(f.turnWork).toEqual({ tools: 1 });
+    });
+
     it("has no tokens before a task reports any", () => {
       const f = foldGrown([turn(t, 1), call("c1", 2)]);
       expect(f.turnWork).toEqual({ tools: 1 });
