@@ -956,9 +956,21 @@ export interface CourseBack {
   open?: boolean;
 }
 
+/**
+ * Where in the log a pass of a step began, as course.updated logs it (contract/events.schema.json,
+ * CourseSpan).
+ */
+export interface CourseSpan {
+  step: CourseStepId;
+  seq: number;
+  at: string;
+  end?: string;
+}
+
 export interface Course {
   steps: CourseStep[];
   backs?: CourseBack[];
+  spans?: CourseSpan[];
   /** The merge guard is on for the session's project. */
   guard: boolean;
   head?: string;

@@ -959,6 +959,17 @@
         "open": { "type": "boolean", "description": "merge only: the refusal stands, the step it points at is still missing." }
       }
     },
+    "CourseSpan": {
+      "type": "object",
+      "description": "Where in the log a pass of a step began: the event that began it, and when the pass began and ended.",
+      "required": ["step", "seq", "at"],
+      "properties": {
+        "step": { "$ref": "#/$defs/CourseStepId" },
+        "seq": { "type": "integer", "description": "The seq of the event that began the pass." },
+        "at": { "type": "string", "format": "date-time", "description": "When the pass began." },
+        "end": { "type": "string", "format": "date-time", "description": "When the pass ended; absent while it runs." }
+      }
+    },
     "CourseUpdated": {
       "type": "object",
       "description": "An orchestrated session's course as the host sees it now, whole: written when a stamp changes. Built from the log and git only, never from what the agent says.",
@@ -966,6 +977,7 @@
       "properties": {
         "steps": { "type": "array", "items": { "$ref": "#/$defs/CourseStep" } },
         "backs": { "type": "array", "items": { "$ref": "#/$defs/CourseBack" }, "description": "The ways back taken so far, in course order; absent while there is none." },
+        "spans": { "type": "array", "items": { "$ref": "#/$defs/CourseSpan" }, "description": "Where each pass of a step in the current cycle began, by seq; at most 64, the oldest dropped; absent while there is none." },
         "head": { "type": "string", "description": "HEAD of the session's first worktree when the course was last read." },
         "guard": { "type": "boolean", "description": "The merge guard is on for the session's project." }
       }
