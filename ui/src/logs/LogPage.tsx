@@ -18,7 +18,6 @@ import { Page } from "../pages/Page";
 import {
   groupRecords,
   janitorText,
-  levelRank,
   passSummary,
   recordLine,
   recordPairs,
@@ -84,19 +83,14 @@ const dayLabel = (day: string, todayText: string) =>
 // LogPage shows the server's stored log, newest first, with filters on level,
 // area, project and text. A janitor pass folds into one row. While open it
 // follows the log: every logRev (a log.recorded frame) reads the records
-// above the newest shown. The newest warning on screen, unfiltered, marks the
-// log seen (the sidebar's dot); an announced alert counts once it is shown.
+// above the newest shown.
 export function LogPage({
   projects,
   logRev,
-  markSeen,
   onBack,
 }: {
   projects: Project[];
   logRev: number;
-  // Not read: an announced alert is marked seen only once it is on screen.
-  logAlertId?: number;
-  markSeen: (id: number) => void;
   onBack?: () => void;
 }) {
   const { t } = useTranslation("logs");
@@ -258,22 +252,6 @@ export function LogPage({
       },
     );
   }, [show]);
-
-  // The warnings on screen have been seen, the newest of them marks it. Only
-  // unfiltered (the level aside): under an area, project or text filter a
-  // newer warning elsewhere would be cleared unseen.
-  const narrowed = area !== "" || project !== "" || q !== "";
-  const newestAlert = useMemo(
-    () =>
-      (records ?? []).reduce(
-        (top, r) => (levelRank(r.level) > 0 && r.id > top ? r.id : top),
-        0,
-      ),
-    [records],
-  );
-  useEffect(() => {
-    if (!narrowed && newestAlert > 0) markSeen(newestAlert);
-  }, [narrowed, newestAlert, markSeen]);
 
   const names = useMemo(
     () => new Map(projects.map((p) => [p.id, p.name])),

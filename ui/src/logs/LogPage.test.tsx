@@ -47,19 +47,14 @@ const messages = () =>
   [...document.querySelectorAll(".log-msg")].map((e) => e.textContent);
 
 function renderPage(): {
-  markSeen: ReturnType<typeof vi.fn>;
   rerender: (p: object) => void;
 } {
-  const markSeen = vi.fn();
   const props = {
     projects: [proj("pa", "alpha"), proj("pb", "beta")],
     logRev: 0,
-    logAlertId: 0,
-    markSeen,
   };
   const view = render(<LogPage {...props} />);
   return {
-    markSeen,
     rerender: (p: object) => view.rerender(<LogPage {...props} {...p} />),
   };
 }
@@ -73,18 +68,17 @@ describe("LogPage", () => {
     Reflect.deleteProperty(navigator, "clipboard");
   });
 
-  it("lists the records and marks them seen", async () => {
+  it("lists the records", async () => {
     const calls = routeFetch({
       "GET /api/logs": page([
         rec(9, { level: "ERROR", msg: "boom", project: "pa" }),
         rec(8),
       ]),
     });
-    const { markSeen } = renderPage();
+    renderPage();
     expect(params(calls[0])).toEqual({ limit: "200" });
     await screen.findByRole("list", { name: en.list });
     expect(within(rowButton("boom")).getByText("project=alpha")).toBeVisible();
-    await waitFor(() => expect(markSeen).toHaveBeenCalledWith(9));
   });
 
   it("reads again from the top when a filter changes", async () => {
@@ -145,7 +139,7 @@ describe("LogPage", () => {
     expect(messages()).toEqual(["message 9", "message 8", "message 7"]);
   });
 
-  it("follows a burst on logRev without a gap and marks new alerts seen", async () => {
+  it("follows a burst on logRev without a gap", async () => {
     const calls = routeFetch({
       "GET /api/logs": [
         page([rec(4)]),
@@ -153,15 +147,14 @@ describe("LogPage", () => {
         page([rec(7)], false),
       ],
     });
-    const { markSeen, rerender } = renderPage();
+    const { rerender } = renderPage();
     await screen.findByText("message 4");
-    rerender({ logRev: 1, logAlertId: 6 });
+    rerender({ logRev: 1 });
     await screen.findByText("message 7");
     expect(calls.slice(1).map(params)).toEqual([
       { after: "4", limit: "200" },
       { after: "6", limit: "200" },
     ]);
     expect(messages()).toEqual([7, 6, 5, 4].map((i) => `message ${i}`));
-    await waitFor(() => expect(markSeen).toHaveBeenCalledWith(6));
   });
 });

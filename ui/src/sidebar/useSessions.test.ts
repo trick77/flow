@@ -47,7 +47,7 @@ describe("useSessions", () => {
     expect(ids()).toEqual(["a", "b"]);
   });
 
-  it("keeps the highest warn or error log id, once per window", async () => {
+  it("counts log frames once per window", async () => {
     routeFetch({
       "GET /api/sessions": json(200, { items: [s("a")] }),
       "GET /api/projects": json(200, { items: [] }),
@@ -65,7 +65,6 @@ describe("useSessions", () => {
       vi.advanceTimersByTime(LOG_COMMIT_MS);
     });
     expect(result.current.logRev).toBe(2);
-    expect(result.current.logAlertId).toBe(11);
   });
 
   it("drops an older load's late answer", async () => {
