@@ -1368,6 +1368,9 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   (metadata), multicast, reserved, on the sandbox subnet, Flow's own public address (the A records of
   `BACKEND_PUBLIC_FQDN`, and of `BACKEND_PREVIEW_DOMAIN`'s apex when it differs, read at start and every 10 min) or
   in a `net` rule, so rebinding onto the bridge or the host fails.
+  Preview hosts (`preview-<short>-<port>.<BACKEND_PREVIEW_DOMAIN>`, exactly that shape) are Flow's own: allowed in
+  every mode without a rule or a question (owner rules are not consulted), and exempt from the own-address refusal
+  only, so an agent can open its own preview; Flow's public host and any other name on that address stay refused.
   The proxy listens on `BACKEND_EGRESS_LISTEN` (production `CONTAINER_ADDRESS:3128`; flow-dev, Flow on the host,
   the bridge's gateway), the address the sandbox dials too, and serves only the sandbox's address; anything else is
   closed unanswered. CONNECT and plain http; a refusal is a 403 with a short reason (clients show "Forbidden" or

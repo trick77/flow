@@ -42,8 +42,8 @@ func TestOwn_refreshKeepsTheLastKnown(t *testing.T) {
 	res := &switchResolver{m: map[string][]string{"flow.example": {"203.0.113.9", "::ffff:203.0.113.7"}}}
 	o := &Own{Names: []string{"flow.example"}, Resolver: res, Log: slog.New(slog.DiscardHandler)}
 	o.Refresh(t.Context())
-	tg := Targets{Resolver: fakeResolver{"front.example": {"203.0.113.7"}}, Refused: []func(netip.Addr) bool{o.Refuses}}
-	if _, err := tg.Resolve(t.Context(), "front.example"); !errors.Is(err, ErrRefusedIP) {
+	tg := Targets{Resolver: fakeResolver{"front.example": {"203.0.113.7"}}, Own: o.Refuses}
+	if _, err := tg.Resolve(t.Context(), "front.example", false); !errors.Is(err, ErrRefusedIP) {
 		t.Errorf("a name onto Flow's own address: %v", err)
 	}
 	res.set(map[string][]string{})

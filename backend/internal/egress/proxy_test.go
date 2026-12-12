@@ -322,6 +322,47 @@ func TestProxy_asksTheOwnerHoldingByPath(t *testing.T) {
 	}
 }
 
+// A preview host is Flow's own: through without a question although it resolves to Flow's own address; Flow's
+// public host and other names on that address stay refused, a preview host resolving inside too.
+func TestProxy_previewHostIsAllowedWithoutAQuestion(t *testing.T) {
+	asker := &fakeAsker{calls: make(chan holdCall, 4)}
+	own := netip.MustParseAddr("93.184.216.99")
+	r := newRig(t, "127.0.0.1", func(p *Proxy) {
+		p.Policy = func() Policy {
+			return Policy{Mode: ModeAsk, Rules: []Rule{{Pattern: "*.flow.example"}, {Pattern: "flow.example", Allow: true}}}
+		}
+		p.Asker = asker
+		p.Targets.Resolver = fakeResolver{
+			"preview-912f186a0200-0.flow.example": {"93.184.216.99"},
+			"preview-aaaaaaaaaaaa-1.flow.example": {"10.0.0.5"},
+			"flow.example":                        {"93.184.216.99"},
+		}
+		p.Targets.Own = func(a netip.Addr) bool { return a == own }
+		p.Preview = func(h string) bool { return strings.HasPrefix(h, "preview-") && strings.HasSuffix(h, ".flow.example") }
+	})
+	if _, _, code := r.connect(t, "preview-912f186a0200-0.flow.example:443", "s-known:"); code != http.StatusOK {
+		t.Fatalf("preview host: %d", code)
+	}
+	if got := r.dials(); len(got) != 1 || got[0] != "93.184.216.99:443" {
+		t.Errorf("dialed %v", got)
+	}
+	if _, _, code := r.connect(t, "preview-aaaaaaaaaaaa-1.flow.example:443", "s-known:"); code != http.StatusForbidden {
+		t.Errorf("preview host resolving inside: %d", code)
+	}
+	if _, _, code := r.connect(t, "flow.example:443", "s-known:"); code != http.StatusForbidden {
+		t.Errorf("Flow's public host: %d", code)
+	}
+	select {
+	case c := <-asker.calls:
+		t.Errorf("asked %+v", c)
+	default:
+	}
+	e := r.rec.all()
+	if len(e) != 3 || e[0].Verdict != Allow || e[1].Verdict != Deny || e[2].Verdict != Deny {
+		t.Errorf("recorded %+v", e)
+	}
+}
+
 func TestProxy_statusFollowsTheListener(t *testing.T) {
 	p := &Proxy{Sandbox: netip.MustParseAddr("127.0.0.1"), Log: slog.New(slog.DiscardHandler)}
 	if on, _ := p.Status(); on {

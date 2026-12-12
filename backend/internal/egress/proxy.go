@@ -35,6 +35,10 @@ type Proxy struct {
 	Targets Targets
 	// Policy is read per connection; nil: no rules, ModeOff.
 	Policy func() Policy
+	// Preview reports a preview host (preview-<short>-<port>.<preview domain>); nil: previews are off. A preview
+	// host is Flow's own: allowed without a rule or a question, and dialed although it resolves to Flow's own
+	// address (Targets.Own).
+	Preview func(host string) bool
 	// Project names a session's project; ok false for a session Flow does not know.
 	Project func(ctx context.Context, sessionID string) (projectID string, ok bool)
 	// Recorder gets every decision; nil records none.
@@ -179,27 +183,33 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	origin := p.origin(r)
 	intercepted := r.Header.Get(InterceptHeader) != "" && origin.SessionID == ""
 	r.Header.Del(InterceptHeader)
-	addrs, err := p.check(r.Context(), host, n, origin, intercepted)
+	own := p.Preview != nil && p.Preview(host)
+	addrs, err := p.check(r.Context(), host, n, origin, intercepted, own)
 	if err != nil {
 		p.Log.Info("egress refused", "host", host, "port", n, "project", origin.ProjectID, "reason", err.Error())
 		refuse(w, err)
 		return
 	}
 	if r.Method == http.MethodConnect {
-		p.tunnel(w, r, addrs, port)
+		p.tunnel(w, r, addrs, port, own)
 		return
 	}
-	p.forward(w, r, addrs, port)
+	p.forward(w, r, addrs, port, own)
 }
 
 // check decides host:port and resolves it, recording the outcome; a refusal is the error, its text the 403's. A host
-// the mode asks about waits for the owner's answer (shorter for an intercepted connection).
-func (p *Proxy) check(ctx context.Context, host string, port int, o Origin, intercepted bool) ([]netip.Addr, error) {
+// the mode asks about waits for the owner's answer (shorter for an intercepted connection). own: a preview host,
+// allowed whatever the rules and the mode say.
+func (p *Proxy) check(ctx context.Context, host string, port int, o Origin, intercepted, own bool) ([]netip.Addr,
+	error) {
 	var policy Policy
 	if p.Policy != nil {
 		policy = p.Policy()
 	}
-	v := Decide(host, port, o, policy)
+	v := Allow
+	if !own {
+		v = Decide(host, port, o, policy)
+	}
 	if v == AskOwner && !ValidPattern(host) {
 		// No rule could ever name it (an address, a single-label name): refused without a question.
 		v = Deny
@@ -221,7 +231,7 @@ func (p *Proxy) check(ctx context.Context, host string, port int, o Origin, inte
 	var err error
 	if !v.Allowed() {
 		err = ErrDenied
-	} else if addrs, err = p.Targets.Resolve(ctx, host); err != nil {
+	} else if addrs, err = p.Targets.Resolve(ctx, host, own); err != nil {
 		v = Deny
 	}
 	if p.Recorder != nil {
@@ -232,8 +242,8 @@ func (p *Proxy) check(ctx context.Context, host string, port int, o Origin, inte
 
 // tunnel dials before it answers: a client that goes away meanwhile cancels the dial (the request's context ends
 // with the connection).
-func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, addrs []netip.Addr, port string) {
-	up, err := p.dialAny(r.Context(), addrs, port)
+func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, addrs []netip.Addr, port string, own bool) {
+	up, err := p.dialAny(r.Context(), addrs, port, own)
 	if err != nil {
 		if r.Context().Err() == nil {
 			http.Error(w, "Bad Gateway: "+err.Error(), http.StatusBadGateway)
@@ -265,11 +275,11 @@ func (p *Proxy) tunnel(w http.ResponseWriter, r *http.Request, addrs []netip.Add
 }
 
 // forward relays one plain http request to the checked address.
-func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, addrs []netip.Addr, port string) {
+func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, addrs []netip.Addr, port string, own bool) {
 	tr := &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return p.dialAny(ctx, addrs, port)
+			return p.dialAny(ctx, addrs, port, own)
 		},
 		DisableKeepAlives: true,
 	}
@@ -290,14 +300,14 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request, addrs []netip.Ad
 	rp.ServeHTTP(w, r)
 }
 
-func (p *Proxy) dialAny(ctx context.Context, addrs []netip.Addr, port string) (net.Conn, error) {
+func (p *Proxy) dialAny(ctx context.Context, addrs []netip.Addr, port string, own bool) (net.Conn, error) {
 	dial := p.Dial
 	if dial == nil {
 		dial = (&net.Dialer{Timeout: 10 * time.Second}).DialContext
 	}
 	var last error
 	for _, a := range addrs {
-		if !p.Targets.Allowed(a) {
+		if !p.Targets.Allowed(a, own) {
 			continue // Resolve checked them; never dial one that is not
 		}
 		c, err := dial(ctx, "tcp4", net.JoinHostPort(a.String(), port))

@@ -319,12 +319,15 @@ func newEgress(ctx context.Context, cfg config.Config, db *sql.DB, publish func(
 	if cfg.Egress.Listen.IsValid() {
 		eg.proxy = &egress.Proxy{Sandbox: cfg.SandboxAddress,
 			Targets: egress.Targets{Resolver: net.DefaultResolver, Deny: []netip.Prefix{cfg.SandboxNetwork.Subnet},
-				Refused: []func(netip.Addr) bool{eg.own.Refuses, eg.svc.Refuses}},
+				Own: eg.own.Refuses, Refused: []func(netip.Addr) bool{eg.svc.Refuses}},
 			Recorder: eg.rec, Policy: eg.svc.Policy, Asker: eg.svc, Log: log,
 			Project: func(ctx context.Context, id string) (string, bool) {
 				s, err := sessionStore.Get(ctx, id)
 				return s.ProjectID, err == nil
 			}}
+		if d := cfg.PreviewDomain; d != "" {
+			eg.proxy.Preview = func(host string) bool { _, ok := preview.ParseHost(host, d); return ok }
+		}
 		eg.watch.Listening = eg.proxy.Status
 		eg.watch.OwnKnown = eg.own.Known
 		// Before the proxy listens: a sandbox's first connection must not reach Flow's own address unrefused. The
