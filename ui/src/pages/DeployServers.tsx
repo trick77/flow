@@ -23,23 +23,35 @@ type Listed =
   | { kind: "failed"; code: ErrorCode }
   | { kind: "ready"; servers: DeployServerView[] };
 
-// reasonKeys says in words why the agent would not deploy a target; a reason
-// not listed shows as the agent sent it.
+// labeled says whether a target is shown to carry ship.deploy=true. The agent
+// checks self and not_running before the label, so those reasons say nothing
+// about it: a stopped service counts as labelled only once it was deployed
+// (a failed deploy must stay in sight), the agent itself never.
+function labeled(target: DeployTarget): boolean {
+  switch (target.reason) {
+    case "self":
+    case "no_label":
+      return false;
+    case "not_running":
+      return target.lastDeploy !== undefined;
+    default:
+      return true;
+  }
+}
+
+// reasonKeys says in words why the agent would not deploy a listed target; a
+// reason not listed shows as the agent sent it.
 const reasonKeys: Partial<
   Record<
     string,
     | "deployReasonNotRunning"
-    | "deployReasonNoLabel"
     | "deployReasonOutsideStacks"
     | "deployReasonFilesOutsideStack"
-    | "deployReasonSelf"
   >
 > = {
   not_running: "deployReasonNotRunning",
-  no_label: "deployReasonNoLabel",
   outside_stacks: "deployReasonOutsideStacks",
   files_outside_stack: "deployReasonFilesOutsideStack",
-  self: "deployReasonSelf",
 };
 
 type ErrorKey =
@@ -158,7 +170,8 @@ export function DeployServers() {
 }
 
 // ServerRow is one server: its name, URL, the agent's host and version, what
-// runs there or why it could not be asked, and its removal.
+// runs there (services without the ship label only counted) or why it could
+// not be asked, and its removal.
 function ServerRow({
   view,
   onRemoved,
@@ -170,6 +183,8 @@ function ServerRow({
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const { server } = view;
+  const listed = view.targets.filter(labeled);
+  const unlabeled = view.targets.length - listed.length;
   const meta = [
     view.host,
     view.agentVersion
@@ -250,17 +265,26 @@ function ServerRow({
         <p className="page-error" role="alert">
           {serverError(t, view.error)}
         </p>
-      ) : view.targets.length === 0 ? (
-        <p className="dep-none">{t("deployNoTargets")}</p>
       ) : (
-        <ul className="dep-targets" aria-label={server.name}>
-          {view.targets.map((target) => (
-            <TargetRow
-              key={`${target.project}/${target.service}/${target.container}`}
-              target={target}
-            />
-          ))}
-        </ul>
+        <>
+          {listed.length === 0 ? (
+            <p className="dep-none">{t("deployNoTargets")}</p>
+          ) : (
+            <ul className="dep-targets" aria-label={server.name}>
+              {listed.map((target) => (
+                <TargetRow
+                  key={`${target.project}/${target.service}/${target.container}`}
+                  target={target}
+                />
+              ))}
+            </ul>
+          )}
+          {unlabeled > 0 && (
+            <p className="dep-none">
+              {t("deployUnlabeled", { count: unlabeled })}
+            </p>
+          )}
+        </>
       )}
     </div>
   );
