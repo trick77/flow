@@ -346,9 +346,11 @@ start. Its forms:
 - `server`, `id`: a run's status.
 
 Flow talks to the agent; the token never enters the sandbox. A session deploys only targets whose image belongs to
-its own project; subagents cannot call the tool. "Release and deploy" to an orchestrator: it starts the release,
-waits for the run, then calls `deploy` with the released version; once a session called `deploy`, its course shows
-`deploy` after `release`.
+its own project; subagents cannot call the tool. A release the owner asked for is deployed too, without asking
+again: the orchestrator waits for the release's run (a failed run deploys nothing), lists the targets and deploys,
+one after another, each deployable one that runs the released image, with the released version; the others it
+names. A deploy without a release happens only on the owner's word; once a session called `deploy`, its course
+shows `deploy` after `release`.
 
 Flow itself: `compose.yaml` labels Flow's service `ship.deploy=true`, so an agent on Flow's host is all it takes. Flow
 restarts in the middle of the run; the session reads the result afterwards with `server` + `id`.

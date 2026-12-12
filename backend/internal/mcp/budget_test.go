@@ -29,7 +29,7 @@ var approved = map[string]int{
 	"end_session":       109,
 	"propose_plan":      111,
 	"report_run":        88,
-	"deploy":            236,
+	"deploy":            210,
 }
 
 // No one session is offered every tool (end_session and report_run exclude each other), so the count is held per
