@@ -203,6 +203,9 @@ type Fold struct {
 	sh     ship               // what the push, the pull request and the release printed or named (GateLine, Pull, Release)
 	// earlier is the finished cycles before this one, oldest first (Earlier); never cleared.
 	earlier []event.CourseEarlier
+	// git is what the last read of git said (SawGit), one entry per worktree: a closing cycle's gate is read from it.
+	// Not in the log: nil after a replay until the next read.
+	git []Git
 }
 
 // startOf is where the tool call began; the current event when the fold never saw its start.
@@ -294,6 +297,7 @@ func (f *Fold) GitMoved() bool {
 // SawGit takes what the host read from git, in a read that began at began: a finished review without its commit gets
 // HEAD as it is now, the gate its time.
 func (f *Fold) SawGit(git []Git, began time.Time) {
+	f.git = slices.Clone(git)
 	f.pullSaw(git)
 	for _, id := range []event.CourseStepId{event.CourseStepIdCodeReview, event.CourseStepIdMerge} {
 		if s := f.steps[id]; s.state == event.CourseStateDone && s.commit == "" {

@@ -1452,11 +1452,13 @@ type CourseRelease struct {
 // CourseEarlier: A finished cycle before the current one, as course.updated logs it
 // (contract/events.schema.json, CourseEarlier).
 type CourseEarlier struct {
-	Seq        int        `json:"seq"`
-	Pr         int        `json:"pr,omitempty"`
-	Version    string     `json:"version,omitempty"`
-	MergedAt   *time.Time `json:"mergedAt,omitempty"`
-	ReleasedAt *time.Time `json:"releasedAt,omitempty"`
+	Seq        int          `json:"seq"`
+	Pr         int          `json:"pr,omitempty"`
+	Version    string       `json:"version,omitempty"`
+	MergedAt   *time.Time   `json:"mergedAt,omitempty"`
+	ReleasedAt *time.Time   `json:"releasedAt,omitempty"`
+	Steps      []CourseStep `json:"steps,omitempty"`
+	Spans      []CourseSpan `json:"spans,omitempty"`
 }
 
 // Course is part of the contract.

@@ -1783,7 +1783,9 @@
           "pr": { "type": "integer" },
           "version": { "type": "string" },
           "mergedAt": { "type": "string", "format": "date-time" },
-          "releasedAt": { "type": "string", "format": "date-time" }
+          "releasedAt": { "type": "string", "format": "date-time" },
+          "steps": { "type": "array", "items": { "$ref": "#/components/schemas/CourseStep" } },
+          "spans": { "type": "array", "items": { "$ref": "#/components/schemas/CourseSpan" } }
         }
       },
       "Course": {

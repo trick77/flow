@@ -369,7 +369,12 @@ kept as one entry: `seq` the event that opened the next cycle (the plan's `plan.
 `pr` the merge step's pull request (else the cycle's `pull`), `version` the cycle's release tag, `mergedAt` the pull
 request's merge time (else the merge step's), `releasedAt` the release command's start when the release step is
 `done`; each absent when not seen. A cycle closed without a done merge leaves none. Oldest first, at most 8, the oldest
-dropped; never cleared.
+dropped; never cleared. The newest entry also carries `steps` (the cycle's steps as `steps` showed them when it closed,
+a step still `running` as such; the gate as the last git read said) and `spans` (its passes, the last 32), so a client
+shows that cycle's stations and files its part of the log under them; a newer entry takes them over, the older ones
+stay summaries. Git reads are not in the log: a replay closes the cycle without them, so the replayed entry's gate is
+what the log alone says (`pending` when no read came) and a review or merge stamp holds no commit it only got from a
+read. The live entry is written to `course.updated`, so a restart's first update can show the less complete one.
 
 Ways back (`backs`), each counted where the fold already sees the case, never from a declared reason: plan check →
 plan = a further check before the approval, after a reviewer call that ended ok or a review session of an earlier

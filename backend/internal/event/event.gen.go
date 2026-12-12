@@ -1516,6 +1516,10 @@ type CourseEarlier struct {
 	MergedAt *time.Time `json:"mergedAt,omitempty"`
 	// When the release command ran; absent when the cycle was not released.
 	ReleasedAt *time.Time `json:"releasedAt,omitempty"`
+	// The cycle's steps as they stood when it closed; only on the newest entry.
+	Steps []CourseStep `json:"steps,omitempty"`
+	// Where its passes began; only on the newest entry, at most 32, the oldest dropped.
+	Spans []CourseSpan `json:"spans,omitempty"`
 }
 
 // CourseUpdated: An orchestrated session's course as the host sees it now, whole: written when a stamp changes.
