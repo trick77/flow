@@ -9,13 +9,14 @@ import (
 	"github.com/trick77/flow/internal/event"
 )
 
-// log builds a session log for the fold, one event a second.
+// log builds a session log for the fold, one event a second, seq counting from 1.
 type log struct {
 	t      *testing.T
 	f      *Fold
 	at     time.Time
 	turn   string
 	parent string
+	events []event.Event // the log so far
 }
 
 func newLog(t *testing.T) *log {
@@ -32,6 +33,8 @@ func (l *log) add(kind event.EventKind, p any) *log {
 		l.t.Fatal(err)
 	}
 	e.Turn, e.ParentTool = l.turn, l.parent
+	e.Seq = int64(len(l.events) + 1)
+	l.events = append(l.events, e)
 	l.f.Apply(e)
 	return l
 }

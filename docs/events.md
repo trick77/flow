@@ -313,7 +313,7 @@ mock, mock review, plan, plan check, units, code review, fixes, gate, merge, rel
 
 | Event | Written | Carries |
 |---|---|---|
-| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `guard` (project switch), `head`; Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
+| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `guard` (project switch), `head`; Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
 | `course.refused` | by the host when its guard denies a merge command | `command`, `missing` (step ids), `head`; a recap item |
 | `course.overridden` | by the host for the owner's `course.override` | `head`; holds for that commit, never used up; a recap item |
 
@@ -355,6 +355,15 @@ run that never started; a fix the orchestrator commits itself counts for nothing
 git read, so a replay counts the same); merge → code review, gate = a refusal, once per step it missed, `open` while the refusal stands and that step is
 still missing; units, code review, fixes, merge or release → plan = a new plan after an approval, from the furthest
 of them the cycle had reached. Which ways exist at all is the UI's list (`ui/src/course/model.ts`), held to these.
+
+Spans (`spans`) place each step in the log, so the UI hangs timeline items on the step they belong to: one per pass
+of a step in the current cycle, `seq` = the event that began it (a step ending with no pass open, a merge or a
+release command, a refusal: that event, `at` = `end`), `at` its time, `end` once the pass ended. Sorted by `seq`; a
+new cycle clears them; at most 64, the oldest dropped. A run counted later (as unit or mock round) spans from its
+Agent call; a mock round that takes back a short plan's approval turns that plan's span into its own (proposal and
+approval belong to the mock), and a run that turns out a unit puts the spans back as before. Gate: from the push
+call's event to its end (a background push: until git says passed); a gate git says passed with no push of the
+session's spans from the last event logged.
 
 ## Mock elements
 

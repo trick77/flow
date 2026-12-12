@@ -1232,10 +1232,20 @@ type CourseBack struct {
 	Open  bool         `json:"open,omitempty"`
 }
 
+// CourseSpan: Where in the log a pass of a step began, as course.updated logs it (contract/events.schema.json,
+// CourseSpan).
+type CourseSpan struct {
+	Step CourseStepId `json:"step"`
+	Seq  int          `json:"seq"`
+	At   time.Time    `json:"at"`
+	End  *time.Time   `json:"end,omitempty"`
+}
+
 // Course is part of the contract.
 type Course struct {
 	Steps []CourseStep `json:"steps"`
 	Backs []CourseBack `json:"backs,omitempty"`
+	Spans []CourseSpan `json:"spans,omitempty"`
 	// The merge guard is on for the session's project.
 	Guard bool   `json:"guard"`
 	Head  string `json:"head,omitempty"`

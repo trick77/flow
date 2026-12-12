@@ -1286,12 +1286,27 @@ type CourseBack struct {
 	Open bool `json:"open,omitempty"`
 }
 
+// CourseSpan: Where in the log a pass of a step began: the event that began it, and when the pass began and
+// ended.
+type CourseSpan struct {
+	Step CourseStepId `json:"step"`
+	// The seq of the event that began the pass.
+	Seq int `json:"seq"`
+	// When the pass began.
+	At time.Time `json:"at"`
+	// When the pass ended; absent while it runs.
+	End *time.Time `json:"end,omitempty"`
+}
+
 // CourseUpdated: An orchestrated session's course as the host sees it now, whole: written when a stamp changes.
 // Built from the log and git only, never from what the agent says.
 type CourseUpdated struct {
 	Steps []CourseStep `json:"steps"`
 	// The ways back taken so far, in course order; absent while there is none.
 	Backs []CourseBack `json:"backs,omitempty"`
+	// Where each pass of a step in the current cycle began, by seq; at most 64, the oldest dropped; absent while
+	// there is none.
+	Spans []CourseSpan `json:"spans,omitempty"`
 	// HEAD of the session's first worktree when the course was last read.
 	Head string `json:"head,omitempty"`
 	// The merge guard is on for the session's project.

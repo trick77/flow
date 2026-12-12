@@ -1009,6 +1009,17 @@ export interface CourseBack {
   open?: boolean;
 }
 
+/** Where in the log a pass of a step began: the event that began it, and when the pass began and ended. */
+export interface CourseSpan {
+  step: CourseStepId;
+  /** The seq of the event that began the pass. */
+  seq: number;
+  /** When the pass began. */
+  at: string;
+  /** When the pass ended; absent while it runs. */
+  end?: string;
+}
+
 /**
  * An orchestrated session's course as the host sees it now, whole: written when a stamp changes. Built
  * from the log and git only, never from what the agent says.
@@ -1017,6 +1028,11 @@ export interface CourseUpdated {
   steps: CourseStep[];
   /** The ways back taken so far, in course order; absent while there is none. */
   backs?: CourseBack[];
+  /**
+   * Where each pass of a step in the current cycle began, by seq; at most 64, the oldest dropped; absent
+   * while there is none.
+   */
+  spans?: CourseSpan[];
   /** HEAD of the session's first worktree when the course was last read. */
   head?: string;
   /** The merge guard is on for the session's project. */
