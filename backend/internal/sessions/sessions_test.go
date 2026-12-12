@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -219,55 +220,59 @@ func TestFollow_survivesTransientStoreErrors(t *testing.T) {
 	})
 }
 
-// A follower whose sandbox does not run asks ever more rarely (each look takes the project's lock and asks Incus).
+// A follower whose sandbox does not run asks ever more rarely (each look takes the project's lock and asks Incus),
+// and at once when the sandbox changes; another app event does not wake it. In a bubble: each wait is checked to
+// the step, and synctest.Wait proves an event was taken before its effect is asserted.
 func TestFollow_backsOffWhileTheSandboxIsDown(t *testing.T) {
-	r := newRig(t)
-	r.svc.Retry = 40 * time.Millisecond
-	r.svc.MaxRetry = time.Hour
-	if err := r.svc.Store.Create(t.Context(), Session{ID: "s1", ProjectID: "p1", Name: "s1", Provider: "claude",
-		Model: "m", Mode: "auto", Branch: "b"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	r.sb.warmErr = sandboxes.ErrNotWarm
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	start := time.Now()
-	if err := r.svc.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	// Waits of 40, 80, 160, 320, 640, 1280 ms: the seventh look comes after about 2.5 s (a fixed 40 ms: about 250 ms).
-	// A lower bound only: slowness cannot fail it.
-	waittest.For(t, "seven looks", func() bool { return r.sb.warms.Load() >= 7 })
-	if el := time.Since(start); el < 1600*time.Millisecond {
-		t.Errorf("seven looks within %s: no backoff", el)
-	}
-}
-
-// A follower waiting for its sandbox asks at once when the sandbox changes; another app event does not wake it. With an
-// hour's wait no later look can be the timer's, so no wall-time bound decides the outcome.
-func TestFollow_sandboxChangeWakesTheFollower(t *testing.T) {
-	r := newRig(t)
-	r.svc.Retry = time.Hour
-	r.svc.MaxRetry = time.Hour
-	if err := r.svc.Store.Create(t.Context(), Session{ID: "s1", ProjectID: "p1", Name: "s1", Provider: "claude",
-		Model: "m", Mode: "auto", Branch: "b"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	r.sb.warmErr = sandboxes.ErrNotWarm
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	if err := r.svc.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	waittest.For(t, "the first look", func() bool { return r.sb.warms.Load() >= 1 })
-	n := r.sb.warms.Load()
-	r.hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindProjectUpdated, ProjectID: "p1"})
-	time.Sleep(400 * time.Millisecond) // a window for a wrong wake-up, not a sync
-	if got := r.sb.warms.Load(); got != n {
-		t.Errorf("a project change woke the follower: %d looks, want %d", got, n)
-	}
-	r.hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindSandboxUpdated, Sandbox: &apitypes.Sandbox{}})
-	waittest.For(t, "the sandbox change wakes the follower", func() bool { return r.sb.warms.Load() > n })
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		r.svc.Retry = 40 * time.Millisecond
+		r.svc.MaxRetry = time.Hour
+		if err := r.svc.Store.Create(t.Context(), Session{ID: "s1", ProjectID: "p1", Name: "s1", Provider: "claude",
+			Model: "m", Mode: "auto", Branch: "b"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		r.sb.warmErr = sandboxes.ErrNotWarm
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		if err := r.svc.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		looks := func() int32 { synctest.Wait(); return r.sb.warms.Load() }
+		if n := looks(); n != 1 {
+			t.Fatalf("%d looks at the start, want 1", n)
+		}
+		for i, wait := range []time.Duration{40, 80, 160, 320, 640, 1280} {
+			wait *= time.Millisecond
+			time.Sleep(wait - time.Millisecond)
+			if n := looks(); n != int32(i+1) {
+				t.Fatalf("look %d before its %s wait ran out", n, wait)
+			}
+			time.Sleep(time.Millisecond)
+			if n := looks(); n != int32(i+2) {
+				t.Fatalf("%d looks after a %s wait, want %d", n, wait, i+2)
+			}
+		}
+		n := looks() // the next wait is 2.56 s
+		r.hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindProjectUpdated, ProjectID: "p1"})
+		if got := looks(); got != n {
+			t.Errorf("a project change woke the follower: %d looks, want %d", got, n)
+		}
+		// Nor does it push the next look back: that comes when the wait runs out.
+		time.Sleep(2560*time.Millisecond - time.Millisecond)
+		if got := looks(); got != n {
+			t.Errorf("%d looks before the 2.56 s wait ran out, want %d", got, n)
+		}
+		time.Sleep(time.Millisecond)
+		if n = looks(); n != 8 {
+			t.Errorf("%d looks after the 2.56 s wait, want 8", n)
+		}
+		r.hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindSandboxUpdated, Sandbox: &apitypes.Sandbox{}})
+		if got := looks(); got != n+1 {
+			t.Errorf("after a sandbox change %d looks, want %d", got, n+1)
+		}
+	})
 }
 
 // A sandbox stopped mid-turn ends every unit without a turn.ended in the log: the follower, finding it stopped,
