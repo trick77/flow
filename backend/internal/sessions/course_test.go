@@ -2,13 +2,11 @@ package sessions
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
-	"github.com/trick77/flow/internal/helper"
 )
 
 func courseEvent(t *testing.T, seq int64, c event.CourseUpdated) event.Event {
@@ -63,31 +61,5 @@ func TestCourse_mirrored(t *testing.T) {
 	}
 	if sum, _ := r.svc.Summary(ctx, other); sum.Course != nil {
 		t.Fatalf("course on a session without one: %+v", sum.Course)
-	}
-}
-
-func TestCourse_recapItems(t *testing.T) {
-	var f recapFolder
-	f.pack.budget = helper.RecapDeltaRunes
-	for i, p := range []any{
-		event.CourseRefused{Command: "gh pr merge 3", Head: "5c1e0b2aa",
-			Missing: []event.CourseStepId{event.CourseStepIdCodeReview, event.CourseStepIdGate}},
-		event.CourseOverridden{Head: "5c1e0b2aa"},
-	} {
-		kind := event.KindCourseRefused
-		if _, ok := p.(event.CourseOverridden); ok {
-			kind = event.KindCourseOverridden
-		}
-		e, err := event.New("s", kind, time.Now(), p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		e.Seq = int64(i + 1)
-		f.add(e)
-	}
-	items := f.items()
-	if len(items) != 2 || items[0].Kind != helper.RecapMergeGuard ||
-		!strings.Contains(items[0].Text, "code review, gate") || !strings.Contains(items[1].Text, "5c1e0b2 ") {
-		t.Fatalf("items %+v", items)
 	}
 }

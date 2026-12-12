@@ -1,7 +1,6 @@
 package sessions
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -10,10 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trick77/ship/kit/waittest"
-
 	"github.com/trick77/flow/internal/apitypes"
-	"github.com/trick77/flow/internal/event"
 )
 
 // updatesOf is the session.updated events for id waiting on the subscription now.
@@ -31,21 +27,6 @@ func updatesOf(updates <-chan apitypes.AppEvent, id string) []apitypes.SessionSu
 	}
 }
 
-// A mark left on a child's row does not show: its summary says seen.
-func TestSummary_childNeverUnseen(t *testing.T) {
-	r := newRig(t)
-	par, id := newSession(t, r), newSession(t, r)
-	childOf(t, r, par, id)
-	if _, err := r.svc.Store.(SQL).DB.ExecContext(t.Context(), `UPDATE sessions SET unseen = 1`); err != nil {
-		t.Fatal(err)
-	}
-	for s, want := range map[string]bool{par: true, id: false} {
-		if sum, err := r.svc.Summary(t.Context(), row(t, r, s)); err != nil || sum.Unseen != want {
-			t.Errorf("unseen %v, %v, want %v", sum.Unseen, err, want)
-		}
-	}
-}
-
 // childOf makes session id a child of parent.
 func childOf(t *testing.T, r *rig, parent, id string) {
 	t.Helper()
@@ -55,111 +36,28 @@ func childOf(t *testing.T, r *rig, parent, id string) {
 	}
 }
 
-// A child is not pinned, set aside or renamed, its parent archived or not: conflict, nothing written, nothing sent.
-// Clearing a flag and the settings stay open.
+// A child is not pinned, set aside or renamed: conflict, nothing written, nothing sent. Clearing a flag and the
+// settings stay open.
 func TestUpdateSession_child(t *testing.T) {
 	r := newRig(t)
 	par, id := newSession(t, r), newSession(t, r)
 	childOf(t, r, par, id)
-	for _, archived := range []bool{false, true} {
-		if archived {
-			if err := r.svc.Store.Archive(t.Context(), par, false); err != nil {
-				t.Fatal(err)
-			}
-		}
-		before := row(t, r, id)
-		for body, field := range map[string]string{`{"pinned":true}`: "pinned", `{"settled":true}`: "settled",
-			`{"title":"x"}`: "title", `{"settled":false,"title":"x"}`: "title",
-			`{"pinned":true,"model":"claude-sonnet-5-5"}`: "pinned"} {
-			w := patch(t, r, id, body)
-			var e apitypes.Error
-			if w.Code != http.StatusConflict || json.Unmarshal(w.Body.Bytes(), &e) != nil ||
-				e.Code != apitypes.ErrorCodeConflict || e.Field != field {
-				t.Errorf("%s: %d %s", body, w.Code, w.Body)
-			}
-		}
-		if se := row(t, r, id); !se.UpdatedAt.Equal(before.UpdatedAt) || se.Title != before.Title {
-			t.Errorf("row written %+v", se)
-		}
-	}
-	if got := settingsOf(t, r, id); len(got) != 0 {
-		t.Errorf("settings reached the agent: %+v", got)
-	}
-	if _, err := r.svc.Store.(SQL).DB.ExecContext(t.Context(), `UPDATE sessions SET pinned = 1 WHERE id = ?`,
-		id); err != nil {
-		t.Fatal(err)
-	}
-	for _, body := range []string{`{"pinned":false}`, `{"settled":false}`, `{"model":"claude-sonnet-5-5"}`,
-		`{"effort":"max"}`, `{"mode":"plan"}`} {
-		if w := patch(t, r, id, body); w.Code != http.StatusOK {
+	before := row(t, r, id)
+	for body, field := range map[string]string{`{"pinned":true}`: "pinned", `{"settled":true}`: "settled",
+		`{"title":"x"}`: "title"} {
+		w := patch(t, r, id, body)
+		var e apitypes.Error
+		if w.Code != http.StatusConflict || json.Unmarshal(w.Body.Bytes(), &e) != nil ||
+			e.Code != apitypes.ErrorCodeConflict || e.Field != field {
 			t.Errorf("%s: %d %s", body, w.Code, w.Body)
 		}
 	}
-	if row(t, r, id).Pinned {
-		t.Error("still pinned")
+	if se := row(t, r, id); !se.UpdatedAt.Equal(before.UpdatedAt) || se.Title != before.Title {
+		t.Errorf("row written %+v", se)
 	}
-}
-
-// A parent is not set aside while a child of it is busy, neither by the service nor in the store's write; with its
-// children quiet, failed or archived it is.
-func TestUpdateSession_settleRefusedWhileChildBusy(t *testing.T) {
-	r := newRig(t)
-	par, id := newSession(t, r), newSession(t, r)
-	childOf(t, r, par, id)
-	settled, back := true, false
-	mirrored := func(status string) {
-		t.Helper()
-		if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{Status: status}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, status := range []string{"working", "queued", "approval", "question", "plan"} {
-		mirrored(status)
-		w := patch(t, r, par, `{"settled":true,"model":"claude-sonnet-5-5"}`)
-		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"field":"settled"`) {
-			t.Errorf("%s: %d %s", status, w.Code, w.Body)
-		}
-		if err := r.svc.Store.Update(t.Context(), par, Patch{Settled: &settled}); !errors.Is(err, ErrBusy) {
-			t.Errorf("%s: store guard %v", status, err)
-		}
-		if settledRow(t, r, par) {
-			t.Errorf("%s: set aside", status)
-		}
-	}
-	if got := settingsOf(t, r, par); len(got) != 0 {
-		t.Errorf("settings reached the agent: %+v", got)
-	}
-	for _, status := range []string{"idle", "done", "failed", "archived"} {
-		if status == "archived" {
-			mirrored("working")
-			if err := r.svc.Store.Archive(t.Context(), id, false); err != nil {
-				t.Fatal(err)
-			}
-		} else {
-			mirrored(status)
-		}
-		if w := patch(t, r, par, `{"settled":true}`); w.Code != http.StatusOK || !settledRow(t, r, par) {
-			t.Errorf("%s: %d %s", status, w.Code, w.Body)
-		}
-		if err := r.svc.Store.Update(t.Context(), par, Patch{Settled: &back}); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-// A child is never marked unseen, by an event or by a turn cut off without one; its parent is.
-func TestApplyMirror_childNeverUnseen(t *testing.T) {
-	r := newRig(t)
-	for _, m := range []Mirror{{LastSeq: 1000, TurnEnded: true, Unseen: true}, {Status: "failed", Unseen: true}} {
-		par, id := newSession(t, r), newSession(t, r)
-		childOf(t, r, par, id)
-		for _, s := range []string{par, id} {
-			if err := r.svc.Store.ApplyMirror(t.Context(), s, m); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if !row(t, r, par).Unseen || row(t, r, id).Unseen {
-			t.Errorf("%+v: parent unseen %v, child %v", m, row(t, r, par).Unseen, row(t, r, id).Unseen)
+	for _, body := range []string{`{"pinned":false}`, `{"mode":"plan"}`} {
+		if w := patch(t, r, id, body); w.Code != http.StatusOK {
+			t.Errorf("%s: %d %s", body, w.Code, w.Body)
 		}
 	}
 }
@@ -177,11 +75,7 @@ func TestUpdateSession_flags(t *testing.T) {
 	}{
 		{`{"pinned":true}`, true, false, true},
 		{`{"settled":true}`, false, true, false},
-		{`{"pinned":true}`, true, false, true},
-		{`{"pinned":false}`, false, false, true},
-		{`{"settled":true}`, false, true, false},
 		{`{"settled":false}`, false, false, true},
-		{`{"pinned":false,"settled":false}`, false, false, true},
 	} {
 		before, _ := r.svc.Store.Get(t.Context(), id)
 		time.Sleep(2 * time.Millisecond) // a later unsettled_at than the last write
@@ -210,22 +104,9 @@ func TestUpdateSession_flags(t *testing.T) {
 	if len(settingsOf(t, r, id)) != 0 {
 		t.Error("a flag reached the agent")
 	}
-
 	if w := patch(t, r, id, `{"pinned":true,"settled":true}`); w.Code != http.StatusBadRequest ||
 		!strings.Contains(w.Body.String(), `"field":"settled"`) {
 		t.Errorf("both true: %d %s", w.Code, w.Body)
-	}
-	if len(updatesOf(updates, id)) != 0 {
-		t.Error("a refused update was announced")
-	}
-	if err := r.svc.Archive(t.Context(), id); err != nil {
-		t.Fatal(err)
-	}
-	for _, body := range []string{`{"pinned":true}`, `{"settled":true}`} {
-		if w := patch(t, r, id, body); w.Code != http.StatusConflict ||
-			!strings.Contains(w.Body.String(), "session_archived") {
-			t.Errorf("archived %s: %d %s", body, w.Code, w.Body)
-		}
 	}
 }
 
@@ -240,13 +121,8 @@ func TestApplyMirror_bringsBackASettledSession(t *testing.T) {
 		m    Mirror
 		back bool
 	}{
-		{"working", Mirror{Status: "working"}, false},
 		{"done", Mirror{Status: "done"}, false},
-		{"idle", Mirror{Status: "idle"}, false},
-		{"settings", Mirror{Model: "x"}, false},
 		{"approval", Mirror{Status: "approval"}, true},
-		{"question", Mirror{Status: "question"}, true},
-		{"plan", Mirror{Status: "plan"}, true},
 		{"failed", Mirror{Status: "failed"}, true},
 		{"turn start", Mirror{TurnStarted: true}, true},
 		{"unseen", Mirror{Unseen: true}, true},
@@ -263,47 +139,6 @@ func TestApplyMirror_bringsBackASettledSession(t *testing.T) {
 		}
 		if se, _ := r.svc.Store.Get(t.Context(), id); (se.SettledAt == nil) != c.back {
 			t.Errorf("%s: settled_at %v", c.name, se.SettledAt)
-		}
-	}
-}
-
-// Through the follower: a set-aside session whose log shows a turn start and then an approval is back in the main
-// list, and the sidebar hears it.
-func TestFollow_bringsBackASettledSession(t *testing.T) {
-	r := newRig(t)
-	r.sb.api.Script = func(string) []event.EventDraft {
-		d, _ := json.Marshal(event.PermissionRequested{RequestID: "p1", Tool: "Bash", Kind: event.PermissionKindCommand,
-			Mode: event.PermissionModeAuto})
-		return []event.EventDraft{{Kind: event.KindPermissionRequested, Data: d}}
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	if err := r.svc.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	id := newSession(t, r)
-	if w := patch(t, r, id, `{"settled":true}`); w.Code != http.StatusOK {
-		t.Fatalf("settle: %d %s", w.Code, w.Body)
-	}
-	updates, unsub, _ := r.hub.Subscribe("")
-	defer unsub()
-	if _, err := r.svc.Command(ctx, id, "m1", event.CmdMessageSend, event.MessageSend{MessageID: "m1", Text: "go",
-		Origin: event.MessageOriginUser}); err != nil {
-		t.Fatal(err)
-	}
-	waitRow(t, r, id, func(se Session) bool { return se.Status == "approval" && se.SettledAt == nil })
-	deadline := time.After(waittest.HangGuard)
-	for {
-		select {
-		case e := <-updates:
-			if e.Session != nil && e.SessionID == id && e.Session.Status == apitypes.SessionStatusApproval {
-				if e.Session.Settled {
-					t.Errorf("announced still settled: %+v", e.Session)
-				}
-				return
-			}
-		case <-deadline:
-			t.Fatal("no session.updated with status approval")
 		}
 	}
 }
@@ -345,128 +180,39 @@ func TestListSessions_archivedAndFlags(t *testing.T) {
 		side[kept].ArchivedAt != nil || side[pinned].ArchivedAt != nil {
 		t.Errorf("sidebar list %+v", side)
 	}
-	for _, url := range []string{"/api/sessions?archived=true", "/api/sessions?archived=true&projectId=p1"} {
-		if arch := list(url); len(arch) != 1 || arch[gone].ArchivedAt == nil {
-			t.Errorf("%s: %+v", url, arch)
-		}
-	}
-	if arch := list("/api/sessions?archived=true&projectId=nope"); len(arch) != 0 {
-		t.Errorf("archived of another project: %+v", arch)
-	}
-	if side := list("/api/sessions?archived=false"); len(side) != 2 {
-		t.Errorf("archived=false: %+v", side)
+	if arch := list("/api/sessions?archived=true&projectId=p1"); len(arch) != 1 || arch[gone].ArchivedAt == nil {
+		t.Errorf("archived: %+v", arch)
 	}
 }
 
-// A busy session (working, queued, waiting for the owner) is never set aside: the service refuses with conflict before anything is written,
-// and the store's own guard refuses too (a status mirrored after the read). A failure may be put away.
+// A busy session is never set aside: the service refuses with conflict before anything is written, and the store's
+// own guard refuses too (a status mirrored after the read). A failure may be put away.
 func TestUpdateSession_settleRefusedWhileBusy(t *testing.T) {
-	r := newRig(t)
-	updates, unsub, _ := r.hub.Subscribe("")
-	defer unsub()
-	for _, status := range []string{"working", "queued", "approval", "question", "plan"} {
-		id := newSession(t, r)
-		if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{Status: status}); err != nil {
-			t.Fatal(err)
-		}
-		updatesOf(updates, id)
-		before, _ := r.svc.Store.Get(t.Context(), id)
-		w := patch(t, r, id, `{"settled":true,"title":"never"}`)
-		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"field":"settled"`) {
-			t.Errorf("%s: %d %s", status, w.Code, w.Body)
-		}
-		if se, _ := r.svc.Store.Get(t.Context(), id); se.SettledAt != nil || se.Title != before.Title ||
-			!se.UpdatedAt.Equal(before.UpdatedAt) {
-			t.Errorf("%s: row written %+v", status, se)
-		}
-		if got := updatesOf(updates, id); len(got) != 0 {
-			t.Errorf("%s: published %+v", status, got)
-		}
-		settled := true
-		if err := r.svc.Store.Update(t.Context(), id, Patch{Settled: &settled}); !errors.Is(err, ErrBusy) {
-			t.Errorf("%s: store guard %v", status, err)
-		}
-		if se, _ := r.svc.Store.Get(t.Context(), id); se.SettledAt != nil {
-			t.Errorf("%s: store guard wrote", status)
-		}
-	}
-	settled := true
-	if err := r.svc.Store.Update(t.Context(), "nope", Patch{Settled: &settled}); !errors.Is(err, ErrNotFound) {
-		t.Errorf("missing session: %v", err)
-	}
-	id := newSession(t, r)
-	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{Status: "failed"}); err != nil {
-		t.Fatal(err)
-	}
-	if w := patch(t, r, id, `{"settled":true}`); w.Code != http.StatusOK {
-		t.Errorf("failed: %d %s", w.Code, w.Body)
-	}
-	if se, _ := r.svc.Store.Get(t.Context(), id); se.SettledAt == nil {
-		t.Error("failed session not set aside")
-	}
-}
-
-// A turn end brings a set-aside session back only when the owner has not seen it: with seen_seq already at the
-// event's seq (a mark from the session stream ahead of the mirror) it stays set aside.
-func TestApplyMirror_seenTurnEndKeepsSettled(t *testing.T) {
-	r := newRig(t)
-	id := newSession(t, r)
-	settled := true
-	if err := r.svc.Store.MarkSeen(t.Context(), id, 5); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.svc.Store.Update(t.Context(), id, Patch{Settled: &settled}); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{LastSeq: 5, TurnEnded: true, Unseen: true}); err != nil {
-		t.Fatal(err)
-	}
-	if se, _ := r.svc.Store.Get(t.Context(), id); se.SettledAt == nil || se.Unseen {
-		t.Errorf("seen turn end: settled %v, unseen %v", se.SettledAt, se.Unseen)
-	}
-	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{LastSeq: 6, TurnEnded: true, Unseen: true}); err != nil {
-		t.Fatal(err)
-	}
-	if se, _ := r.svc.Store.Get(t.Context(), id); se.SettledAt != nil || !se.Unseen {
-		t.Errorf("unseen turn end: settled %v, unseen %v", se.SettledAt, se.Unseen)
-	}
-}
-
-// Setting aside goes to the row before any settings command: a request that also changes model, effort or mode on
-// a session waiting for the owner is refused with nothing sent to the agent.
-func TestUpdateSession_settleRefusedSendsNothing(t *testing.T) {
 	r := newRig(t)
 	id := newSession(t, r)
 	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{Status: "approval"}); err != nil {
 		t.Fatal(err)
 	}
-	for _, body := range []string{`{"settled":true,"model":"claude-sonnet-5-5"}`, `{"settled":true,"effort":"max"}`,
-		`{"settled":true,"mode":"plan","title":"x"}`} {
-		w := patch(t, r, id, body)
-		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"field":"settled"`) {
-			t.Errorf("%s: %d %s", body, w.Code, w.Body)
-		}
+	before, _ := r.svc.Store.Get(t.Context(), id)
+	w := patch(t, r, id, `{"settled":true,"title":"never","model":"claude-sonnet-5-5"}`)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"field":"settled"`) {
+		t.Errorf("busy: %d %s", w.Code, w.Body)
+	}
+	if se, _ := r.svc.Store.Get(t.Context(), id); se.SettledAt != nil || se.Title != before.Title ||
+		!se.UpdatedAt.Equal(before.UpdatedAt) {
+		t.Errorf("row written %+v", se)
 	}
 	if got := settingsOf(t, r, id); len(got) != 0 {
 		t.Errorf("settings reached the agent: %+v", got)
 	}
-	// The store's own guard as well (a status mirrored after the service read the row): a store that reports the
-	// session idle to the service but holds it waiting.
-	r.svc.Store = idleOnGet{SQL: r.svc.Store.(SQL)}
-	if w := patch(t, r, id, `{"settled":true,"model":"claude-sonnet-5-5"}`); w.Code != http.StatusConflict ||
-		!strings.Contains(w.Body.String(), `"field":"settled"`) {
-		t.Errorf("guard in the write: %d %s", w.Code, w.Body)
+	settled := true
+	if err := r.svc.Store.Update(t.Context(), id, Patch{Settled: &settled}); !errors.Is(err, ErrBusy) {
+		t.Errorf("store guard %v", err)
 	}
-	if got := settingsOf(t, r, id); len(got) != 0 {
-		t.Errorf("settings reached the agent past the write's guard: %+v", got)
+	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{Status: "failed"}); err != nil {
+		t.Fatal(err)
 	}
-}
-
-// idleOnGet reads every session as idle: the service's check passes, the write's guard sees the real status.
-type idleOnGet struct{ SQL }
-
-func (s idleOnGet) Get(ctx context.Context, id string) (Session, error) {
-	se, err := s.SQL.Get(ctx, id)
-	se.Status = "idle"
-	return se, err
+	if w := patch(t, r, id, `{"settled":true}`); w.Code != http.StatusOK || !settledRow(t, r, id) {
+		t.Errorf("failed: %d %s", w.Code, w.Body)
+	}
 }

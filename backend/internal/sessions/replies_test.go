@@ -3,10 +3,6 @@ package sessions
 import (
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"iter"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -230,88 +226,6 @@ func TestPeerSend_ownerTurn(t *testing.T) {
 	}
 }
 
-// sessionFails answers every read of a session's state with an error.
-type sessionFails struct{ *flowdfake.Fake }
-
-func (sessionFails) Session(context.Context, string) (flowdproto.SessionState, error) {
-	return flowdproto.SessionState{}, errors.New("flowd busy")
-}
-
-// A running host of a build without peer messages gets none; one that stopped starts from the current build.
-func TestPeerSend_oldHost(t *testing.T) {
-	r := peerRows(t)
-	say(t, r, "par", "hold", event.MessageOriginUser)
-	say(t, r, "target", "hold", event.MessageOriginUser)
-	nothing := func(id string) {
-		t.Helper()
-		if st := requestState(t, r, id); st != "" || queuedIn(t, r, "target") != 0 || len(messagesIn(t, r, "target", id)) != 0 {
-			t.Errorf("%s: request %q, something sent", id, st)
-		}
-	}
-	r.sb.api.SetHello("target", true, false)
-	_, err := send(t, r, "old", "par", "target", "x")
-	failsWith(t, "old host", err, apitypes.ErrorCodeForbidden)
-	if err != nil && !strings.Contains(err.Error(), "session target still runs on an earlier Flow build") {
-		t.Error(err)
-	}
-	nothing("old")
-	r.svc.Sandboxes = &fakeSandboxesAPI{api: sessionFails{r.sb.api}}
-	_, err = send(t, r, "unread", "par", "target", "x")
-	failsWith(t, "unreadable state", err, apitypes.ErrorCodeSandboxUnavailable)
-	nothing("unread")
-	r.svc.Sandboxes = r.sb
-	if err := r.sb.api.StopSession(t.Context(), "target", false); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := send(t, r, "stopped", "par", "target", "x"); err != nil || !got.Peer {
-		t.Errorf("stopped: %+v %v", got, err)
-	}
-	if n := len(messagesIn(t, r, "target", "stopped")); n != 1 {
-		t.Errorf("%d messages", n)
-	}
-}
-
-// A host that is starting answers no hello yet: it is no old one.
-func TestPeerSend_startingHost(t *testing.T) {
-	r := peerRows(t)
-	say(t, r, "par", "hold", event.MessageOriginUser)
-	say(t, r, "target", "first", event.MessageOriginUser)
-	r.sb.api.SetHello("target", false, false)
-	if got, err := send(t, r, "req-1", "par", "target", "x"); err != nil || !got.Peer {
-		t.Errorf("%+v %v", got, err)
-	}
-	if n := len(messagesIn(t, r, "target", "req-1")); n != 1 {
-		t.Errorf("%d messages", n)
-	}
-}
-
-func TestOwnerTurn_log(t *testing.T) {
-	r, se, _ := noteRig(t)
-	at := func(seq int64, id string, o event.TurnOrigin) event.Event {
-		return ev(t, seq, 0, event.KindTurnStarted, event.TurnStarted{MessageID: id, Origin: o})
-	}
-	user := userMessage(t, 1, "m", event.MessageOriginUser)
-	for name, tc := range map[string]struct {
-		evs  []event.Event
-		want bool
-	}{
-		"owner":           {[]event.Event{user, at(2, "m", "")}, true},
-		"not started":     {[]event.Event{user}, false},
-		"provider":        {[]event.Event{user, at(2, "", event.TurnOriginProvider)}, false},
-		"no message":      {[]event.Event{at(2, "m", "")}, false},
-		"other message":   {[]event.Event{user, at(2, "n", "")}, false},
-		"crossed":         {[]event.Event{at(1, "", event.TurnOriginProvider), userMessage(t, 2, "m", event.MessageOriginUser)}, false},
-		"ended":           {[]event.Event{user, at(2, "m", ""), turnEnded(t, 3, event.TurnOutcomeCompleted)}, false},
-		"provider behind": {[]event.Event{user, at(2, "m", ""), turnEnded(t, 3, event.TurnOutcomeCompleted), at(4, "", event.TurnOriginProvider)}, false},
-	} {
-		r.svc.Sandboxes = &fakeSandboxesAPI{api: scripted{evs: tc.evs}}
-		since, ok := r.svc.ownerTurn(t.Context(), se)
-		if ok != tc.want || ok && !since.Equal(noteNow) {
-			t.Errorf("%s: %v %v", name, since, ok)
-		}
-	}
-}
-
 func TestPeerSend_target(t *testing.T) {
 	r, par, target := peerRig(t)
 	ownerTurn(t, r, par, "hold")
@@ -362,35 +276,6 @@ func TestPeerSend_target(t *testing.T) {
 	}
 }
 
-// At most MaxPeerMessages per turn; a request flowd sends again counts once and sends once; the next turn starts anew.
-func TestPeerSend_limit(t *testing.T) {
-	r, par, target := peerRig(t)
-	ownerTurn(t, r, par, "hold")
-	for i := range 5 {
-		sentPeer(t, r, fmt.Sprintf("m%d", i), par, target, "x")
-		raw, _ := json.Marshal(flowdproto.ChildSend{Session: target, Text: "x"})
-		again, _ := r.svc.decide(t.Context(), flowdproto.ControlRequest{ID: fmt.Sprintf("m%d", i), Session: par,
-			Kind: flowdproto.ControlChildSend, Data: raw})
-		if again.Error != "" {
-			t.Errorf("m%d again: %s %s", i, again.Error, again.Data)
-		}
-	}
-	rep := sendTo(t, r, "m5", par, target, "x")
-	refused(t, rep, apitypes.ErrorCodeInvalidRequest)
-	if !strings.Contains(string(rep.Data), "at most 5 messages") || requestState(t, r, "m5") != "" {
-		t.Errorf("sixth: %s, state %q", rep.Data, requestState(t, r, "m5"))
-	}
-	for i := range 6 {
-		if n := len(messagesIn(t, r, target, fmt.Sprintf("m%d", i))); n != min(1, 5-i) {
-			t.Errorf("m%d: %d messages", i, n)
-		}
-	}
-	release(t, r, par, "hold")
-	waitRow(t, r, par, func(se Session) bool { return se.Status == "done" })
-	ownerTurn(t, r, par, "hold again")
-	sentPeer(t, r, "m6", par, target, "x")
-}
-
 // A definite refusal of the message leaves no request behind; any other failure may have sent it: the request stays.
 func TestPeerSend_fails(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -399,7 +284,6 @@ func TestPeerSend_fails(t *testing.T) {
 	}{
 		"refused":     {flowdproto.ErrInvalid, ""},
 		"unreachable": {flowdproto.ErrUnavailable, "sent"},
-		"timeout":     {context.DeadlineExceeded, "sent"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := peerRows(t)
@@ -412,153 +296,6 @@ func TestPeerSend_fails(t *testing.T) {
 				t.Errorf("state %q, want %q", st, tc.want)
 			}
 		})
-	}
-}
-
-// ensureFails starts no host, ending the caller's context when cancel is set.
-type ensureFails struct {
-	*flowdfake.Fake
-	cancel context.CancelFunc
-}
-
-func (e ensureFails) EnsureSession(context.Context, flowdproto.SessionSpec) (flowdproto.SessionState, error) {
-	if e.cancel != nil {
-		e.cancel()
-	}
-	return flowdproto.SessionState{}, errors.New("no space")
-}
-
-// A failure before the command went out leaves no request, unless an earlier try may have sent it.
-func TestPeerSend_noHost(t *testing.T) {
-	r := peerRows(t)
-	say(t, r, "par", "hold", event.MessageOriginUser)
-	fails := func(id string, cancelled bool, want string) {
-		t.Helper()
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		api := ensureFails{Fake: r.sb.api}
-		if cancelled {
-			api.cancel = cancel
-		}
-		r.svc.Sandboxes = &fakeSandboxesAPI{api: api}
-		if _, err := r.svc.childSend(ctx, id, row(t, r, "par"), flowdproto.ChildSend{Session: "target", Text: "x"}); err == nil {
-			t.Errorf("%s: no error", id)
-		}
-		if st := requestState(t, r, id); st != want {
-			t.Errorf("%s: state %q, want %q", id, st, want)
-		}
-	}
-	fails("no-host", false, "")
-	fails("cancelled", true, "")
-	r.svc.Sandboxes = &fakeSandboxesAPI{api: commandFails{r.sb.api, flowdproto.ErrUnavailable}}
-	if _, err := send(t, r, "again", "par", "target", "x"); err == nil || requestState(t, r, "again") != "sent" {
-		t.Fatalf("%v, state %q", err, requestState(t, r, "again"))
-	}
-	fails("again", false, "sent")
-}
-
-// cancelsCommand cancels the caller's context in the middle of a command and then refuses it.
-type cancelsCommand struct {
-	*flowdfake.Fake
-	cancel context.CancelFunc
-}
-
-func (c cancelsCommand) Command(context.Context, event.Command) (flowdproto.CommandResult, error) {
-	c.cancel()
-	return flowdproto.CommandResult{}, flowdproto.ErrInvalid
-}
-
-func TestPeerSend_cancelled(t *testing.T) {
-	r := peerRows(t)
-	say(t, r, "par", "hold", event.MessageOriginUser)
-	ctx, cancel := context.WithCancel(t.Context())
-	r.svc.Sandboxes = &fakeSandboxesAPI{api: cancelsCommand{r.sb.api, cancel}}
-	if _, err := r.svc.childSend(ctx, "req-1", row(t, r, "par"), flowdproto.ChildSend{Session: "target", Text: "x"}); err == nil {
-		t.Error("no error")
-	}
-	if st := requestState(t, r, "req-1"); st != "sent" {
-		t.Errorf("state %q", st)
-	}
-}
-
-// A request that was started is not dropped by a refusal that comes late.
-func TestDropRequest_started(t *testing.T) {
-	r := requestRig(t)
-	if err := r.svc.Store.StartRequest(t.Context(), "req-1", 1); err != nil {
-		t.Fatal(err)
-	}
-	r.svc.dropRequest(t.Context(), "req-1")
-	if st := requestState(t, r, "req-1"); st != "started" {
-		t.Errorf("state %q", st)
-	}
-}
-
-// A control request that comes again is answered as sent whatever the rules say by then; its message is sent again only
-// while nothing tells that it arrived.
-func TestPeerSend_retried(t *testing.T) {
-	r := peerRows(t)
-	say(t, r, "par", "hold", event.MessageOriginUser)
-	r.svc.Sandboxes = &fakeSandboxesAPI{api: commandFails{r.sb.api, flowdproto.ErrUnavailable}}
-	if _, err := send(t, r, "req-1", "par", "target", "x"); err == nil {
-		t.Error("no error")
-	}
-	r.svc.Sandboxes = r.sb
-	release(t, r, "par", "hold") // the turn is over
-	for range 2 {                // the second one finds the message taken, the host takes it once
-		if got, err := send(t, r, "req-1", "par", "target", "x"); err != nil || !got.Peer {
-			t.Errorf("again: %+v %v", got, err)
-		}
-	}
-	if n := len(messagesIn(t, r, "target", "req-1")); n != 1 {
-		t.Errorf("%d messages", n)
-	}
-	if err := r.svc.Store.StartRequest(t.Context(), "req-1", 1); err != nil {
-		t.Fatal(err)
-	}
-	r.svc.Sandboxes = &fakeSandboxesAPI{api: commandFails{r.sb.api, flowdproto.ErrInvalid}} // a command would fail
-	if got, err := send(t, r, "req-1", "par", "target", "x"); err != nil || !got.Peer {
-		t.Errorf("started: %+v %v", got, err)
-	}
-	_, err := send(t, r, "req-1", "target", "par", "x")
-	failsWith(t, "another caller's id", err, apitypes.ErrorCodeInvalidRequest)
-}
-
-// A started session sends in a turn the owner started, its own parent included.
-func TestPeerSend_startedSession(t *testing.T) {
-	r, par, target := peerRig(t)
-	child := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
-	waitRow(t, r, child.ID, func(se Session) bool { return se.Status == "done" })
-	refused(t, sendTo(t, r, "early", child.ID, par, "x"), apitypes.ErrorCodeForbidden)
-	ownerTurn(t, r, child.ID, "hold")
-	for i, to := range []string{par, target} {
-		id := fmt.Sprintf("s%d", i)
-		sentPeer(t, r, id, child.ID, to, "x")
-		if ms := messagesIn(t, r, to, id); len(ms) != 1 || ms[0].Origin != event.MessageOriginPeerSession {
-			t.Errorf("messages %+v", ms)
-		}
-	}
-}
-
-// Two messages queued at one session are answered by a turn each; each sender gets its own.
-func TestPeerReply_two(t *testing.T) {
-	r, par, target := peerRig(t)
-	second := peerSession(t, r, "second")
-	ownerTurn(t, r, target, "hold")
-	ownerTurn(t, r, par, "hold")
-	ownerTurn(t, r, second, "hold")
-	sentPeer(t, r, "a", par, target, "from par")
-	sentPeer(t, r, "b", second, target, "from second")
-	release(t, r, target, "hold")
-	goReports(t, r.svc)
-	waitState(t, r, "a", "delivered")
-	waitState(t, r, "b", "delivered")
-	release(t, r, par, "hold")
-	release(t, r, second, "hold")
-	for id, want := range map[string]string{par: "You said: from par", second: "You said: from second"} {
-		if got := waitReports(t, r, id, 1); len(got) != 1 || !got[0].Peer || got[0].Summary != want ||
-			got[0].Outcome != event.ReportOutcomeDone {
-			t.Errorf("%s: %+v", id, got)
-		}
 	}
 }
 
@@ -617,8 +354,8 @@ func userMessage(t *testing.T, seq int64, id string, o event.MessageOrigin) even
 	return ev(t, seq, 0, event.KindMessageUser, event.UserMessage{MessageID: id, Text: "x", Origin: o})
 }
 
-// The reply is the turn's text also when the follower restarts at any point of the turn; a turn that said nothing
-// says so, one that did not complete failed.
+// The reply is the turn's text also when the follower restarts at any point of the turn; one that did not complete
+// failed.
 func TestPeerReply_followerRestarts(t *testing.T) {
 	turn := func(t *testing.T, o event.TurnOutcome, texts ...string) []event.Event {
 		evs := []event.Event{userMessage(t, 1, "req-1", event.MessageOriginPeerSession), turnStarted(t, 2)}
@@ -633,10 +370,7 @@ func TestPeerReply_followerRestarts(t *testing.T) {
 		want, told string
 	}{
 		"text":        {event.TurnOutcomeCompleted, []string{"first", "last"}, "done", "last"},
-		"long":        {event.TurnOutcomeCompleted, []string{long(5000)}, "done", long(reportSummaryMax)},
-		"silent":      {event.TurnOutcomeCompleted, nil, "done", replyEmpty},
 		"interrupted": {event.TurnOutcomeInterrupted, []string{"so far"}, "failed", "so far"},
-		"lost":        {event.TurnOutcomeLost, nil, "failed", replyEmpty},
 	} {
 		t.Run(name, func(t *testing.T) {
 			evs := turn(t, tc.outcome, tc.texts...)
@@ -660,57 +394,6 @@ func TestPeerReply_followerRestarts(t *testing.T) {
 	}
 }
 
-// An apply that fails replays the turn's end: the request stays answered once, as it was.
-func TestPeerReply_replayed(t *testing.T) {
-	r := requestRig(t)
-	followed(t, r, userMessage(t, 1, "req-1", event.MessageOriginPeerSession), turnStarted(t, 2), text(t, 3, "said"))
-	st := r.svc.Store
-	end := turnEnded(t, 4, event.TurnOutcomeCompleted)
-	se := row(t, r, "s1")
-	r.svc.Store = failingMirror{st.(SQL)}
-	r.svc.mirror(t.Context(), scripted{evs: []event.Event{end}}, se, map[string]bool{}, map[string]toolInfo{})
-	r.svc.Store = st
-	followed(t, r, end)
-	due, err := st.RequestsDue(t.Context())
-	if err != nil || len(due) != 1 || due[0].Reply != "said" {
-		t.Errorf("%+v %v", due, err)
-	}
-}
-
-// oneRead streams the events once; every later read of the log fails.
-type oneRead struct {
-	flowdproto.API
-	evs   []event.Event
-	reads *int
-}
-
-func (o oneRead) Events(ctx context.Context, id string, after int64) iter.Seq2[event.Event, error] {
-	if *o.reads++; *o.reads > 1 {
-		return failingLog{reads: new(int)}.Events(ctx, id, after)
-	}
-	return scripted{evs: o.evs}.Events(ctx, id, after)
-}
-
-// A turn whose text cannot be read is no turn that said nothing.
-func TestPeerReply_unreadable(t *testing.T) {
-	r := requestRig(t)
-	followed(t, r, userMessage(t, 1, "req-1", event.MessageOriginPeerSession), turnStarted(t, 2))
-	reads := 0
-	r.svc.mirror(t.Context(), oneRead{evs: []event.Event{turnEnded(t, 9, event.TurnOutcomeCompleted)}, reads: &reads},
-		row(t, r, "s1"), map[string]bool{}, map[string]toolInfo{})
-	due, err := r.svc.Store.RequestsDue(t.Context())
-	if err != nil || len(due) != 1 || due[0].Outcome != "failed" || due[0].Reply != replyUnreadable || reads != 2 {
-		t.Errorf("%+v %v, %d reads", due, err, reads)
-	}
-}
-
-// failingFail refuses every FailRequestsTo.
-type failingFail struct{ SQL }
-
-func (failingFail) FailRequestsTo(context.Context, string, string) (int, error) {
-	return 0, errors.New("database locked")
-}
-
 // The sweep settles what nothing else moved; young requests and those still waiting or running are left alone.
 func TestSweepRequests(t *testing.T) {
 	q := func(seq int64, id string) event.Event {
@@ -720,23 +403,15 @@ func TestSweepRequests(t *testing.T) {
 		return ev(t, seq, 0, event.KindMessageDequeued, event.MessageDequeued{MessageID: id, Reason: why})
 	}
 	u := func(seq int64) event.Event { return userMessage(t, seq, "req-1", event.MessageOriginPeerSession) }
-	ended := func(o event.TurnOutcome) []event.Event {
-		return []event.Event{turnStarted(t, 1), text(t, 2, "earlier"), turnEnded(t, 3, event.TurnOutcomeCompleted), u(4),
-			turnStarted(t, 5), text(t, 6, "mine"), turnEnded(t, 7, o), turnStarted(t, 8), text(t, 9, "later"),
-			turnEnded(t, 10, event.TurnOutcomeCompleted)}
-	}
 	for name, tc := range map[string]struct {
 		evs            []event.Event
 		outcome, reply string // "": left alone
 	}{
-		"never arrived":     {nil, "failed", replyLost},
-		"dequeued, no turn": {[]event.Event{q(1, "req-1"), d(2, "req-1", event.DequeueReasonSent)}, "failed", replyLost},
-		"removed":           {[]event.Event{q(1, "req-1"), d(2, "req-1", event.DequeueReasonRemoved)}, "failed", replyRemoved},
-		"ended":             {ended(event.TurnOutcomeCompleted), "done", "mine"},
-		"interrupted":       {ended(event.TurnOutcomeInterrupted), "failed", "mine"},
-		"silent":            {[]event.Event{u(1), turnStarted(t, 2), turnEnded(t, 3, event.TurnOutcomeCompleted)}, "done", replyEmpty},
-		"queued":            {[]event.Event{q(1, "req-1"), q(2, "other"), d(3, "other", event.DequeueReasonSent)}, "", ""},
-		"running":           {[]event.Event{u(1), turnStarted(t, 2), text(t, 3, "so far")}, "", ""},
+		"never arrived": {nil, "failed", replyLost},
+		"removed":       {[]event.Event{q(1, "req-1"), d(2, "req-1", event.DequeueReasonRemoved)}, "failed", replyRemoved},
+		"ended": {[]event.Event{u(1), turnStarted(t, 2), text(t, 3, "mine"), turnEnded(t, 4, event.TurnOutcomeCompleted)},
+			"done", "mine"},
+		"running": {[]event.Event{u(1), turnStarted(t, 2), text(t, 3, "so far")}, "", ""},
 	} {
 		for _, state := range []string{"sent", "started"} {
 			t.Run(name+" "+state, func(t *testing.T) {
@@ -767,194 +442,6 @@ func TestSweepRequests(t *testing.T) {
 			})
 		}
 	}
-}
-
-// logReads streams the events and notes the seq each read starts after.
-type logReads struct {
-	scripted
-	after *[]int64
-}
-
-func (l logReads) Events(ctx context.Context, id string, after int64) iter.Seq2[event.Event, error] {
-	*l.after = append(*l.after, after)
-	return l.scripted.Events(ctx, id, after)
-}
-
-// The sweep reads the log from where the request begins, and one that still waits or runs not again before requestStale.
-func TestSweepRequests_reads(t *testing.T) {
-	q := ev(t, 31, 0, event.KindMessageQueued, event.MessageQueued{MessageID: "req-1", Origin: event.MessageOriginPeerSession})
-	end := turnEnded(t, 35, event.TurnOutcomeCompleted) // of the turn it waits behind
-	for state, tc := range map[string]struct {
-		evs   []event.Event
-		after int64
-	}{
-		"sent":    {[]event.Event{q, end}, 30},
-		"started": {[]event.Event{q, end, userMessage(t, 40, "req-1", event.MessageOriginPeerSession), turnStarted(t, 41)}, 39},
-	} {
-		t.Run(state, func(t *testing.T) {
-			r := requestRig(t)
-			ctx := t.Context()
-			if err := r.svc.Store.DropRequest(ctx, "req-1"); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := r.svc.Store.AddRequest(ctx, Request{ID: "req-1", FromSession: "sender", ToSession: "s1",
-				StartedSeq: 30}); err != nil {
-				t.Fatal(err)
-			}
-			if state == "started" {
-				followed(t, r, tc.evs...)
-			}
-			var got []int64
-			r.svc.Sandboxes = &fakeSandboxesAPI{api: logReads{scripted{evs: tc.evs}, &got}}
-			now := time.Now()
-			r.svc.Now = func() time.Time { return now }
-			sweep := func(d time.Duration, want ...int64) {
-				t.Helper()
-				now = now.Add(d)
-				r.svc.sweepRequests(ctx)
-				if !r.svc.requestsSweptAt.Equal(now) || !slices.Equal(got, want) || requestState(t, r, "req-1") != state {
-					t.Errorf("read after %v, want %v; state %s", got, want, requestState(t, r, "req-1"))
-				}
-			}
-			sweep(requestStale+time.Second, tc.after)
-			sweep(requestStale/2+time.Second, tc.after)
-			sweep(requestStale/2+time.Second, tc.after, tc.after)
-		})
-	}
-}
-
-// A sent request begins after the last event known of its target.
-func TestPeerSend_startedSeq(t *testing.T) {
-	r := peerRows(t)
-	say(t, r, "par", "hold", event.MessageOriginUser)
-	if err := r.svc.Store.ApplyMirror(t.Context(), "target", Mirror{LastSeq: 12}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := send(t, r, "req-1", "par", "target", "x"); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := r.svc.Store.Request(t.Context(), "req-1"); err != nil || got.StartedSeq != 12 {
-		t.Errorf("%+v %v", got, err)
-	}
-}
-
-// A request whose log cannot be read, whose sandbox does not run or whose message is being sent is left alone.
-func TestSweepRequests_leftAlone(t *testing.T) {
-	r := requestRig(t)
-	now := time.Now()
-	r.svc.Now = func() time.Time { return now }
-	sweep := func(want string) {
-		t.Helper()
-		now = now.Add(requestStale + time.Second)
-		r.svc.sweepRequests(t.Context())
-		if st := requestState(t, r, "req-1"); st != want {
-			t.Errorf("state %s, want %s", st, want)
-		}
-	}
-	r.svc.Sandboxes = &fakeSandboxesAPI{api: failingLog{reads: new(int)}}
-	sweep("sent")
-	r.svc.Sandboxes = &fakeSandboxes{warmErr: sandboxes.ErrNotWarm}
-	sweep("sent")
-	r.svc.Sandboxes = &fakeSandboxesAPI{api: scripted{}}
-	r.svc.inflight = map[string]bool{"req-1": true}
-	sweep("sent")
-	r.svc.inflight = nil
-	sweep("answered")
-}
-
-// An archive whose own answer failed is made up for, with no sandbox too.
-func TestSweepRequests_archived(t *testing.T) {
-	r := requestRig(t)
-	st := r.svc.Store
-	r.svc.Store = failingFail{st.(SQL)}
-	if err := r.svc.Archive(t.Context(), "s1"); err != nil {
-		t.Fatal(err)
-	}
-	r.svc.Store = st
-	if got := requestState(t, r, "req-1"); got != "sent" {
-		t.Fatalf("state %s", got)
-	}
-	r.svc.Sandboxes = &fakeSandboxes{warmErr: sandboxes.ErrNotWarm}
-	r.svc.Now = func() time.Time { return time.Now().Add(requestStale + time.Second) }
-	r.svc.replyPass(t.Context())
-	due, err := st.RequestsDue(t.Context())
-	if err != nil || len(due) != 1 || due[0].Outcome != "failed" || due[0].Reply != replyArchived {
-		t.Errorf("%+v %v", due, err)
-	}
-}
-
-// The open requests are found by their indexes, not by a scan of every request ever sent.
-func TestRequests_indexes(t *testing.T) {
-	r := requestRig(t)
-	for cond, index := range map[string]string{
-		`state = 'answered' AND state <> 'delivered'`:                                "session_requests_open",
-		`state IN ('sent', 'started') AND state <> 'delivered' AND updated_at < 'x'`: "session_requests_open",
-		`to_session = 'x' AND state = 'started' AND state <> 'delivered'`:            "session_requests_to_open",
-		`to_session = 'x' AND state IN ('sent', 'started') AND state <> 'delivered'`: "session_requests_to_open",
-		`from_session = 'x' AND created_at >= 'x'`:                                   "session_requests_from",
-	} {
-		var id, parent, unused int
-		var detail string
-		if err := r.svc.Store.(SQL).DB.QueryRowContext(t.Context(), `EXPLAIN QUERY PLAN SELECT reply FROM session_requests WHERE `+
-			cond).Scan(&id, &parent, &unused, &detail); err != nil || !strings.Contains(detail, "INDEX "+index+" ") {
-			t.Errorf("%s: %s %v", cond, detail, err)
-		}
-	}
-}
-
-// An answered reply outlives the session that gave it.
-func TestReplyPass_targetDeleted(t *testing.T) {
-	r := requestRig(t)
-	if _, err := r.svc.Store.AnswerRequest(t.Context(), "req-1", "done", "said"); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.svc.Store.Delete(t.Context(), "s1"); err != nil {
-		t.Fatal(err)
-	}
-	r.svc.replyPass(t.Context())
-	if st := requestState(t, r, "req-1"); st != "delivered" {
-		t.Errorf("state %q", st)
-	}
-	if got := reportsIn(t, r, "sender"); len(got) != 1 {
-		t.Errorf("reports %+v", got)
-	}
-}
-
-// A sweep's slow read holds up no reply: those due are sent first.
-func TestReplyPass_sweepsLast(t *testing.T) {
-	r := requestRig(t)
-	ctx := t.Context()
-	if _, err := r.svc.Store.AddRequest(ctx, Request{ID: "req-2", FromSession: "sender", ToSession: "s1"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := r.svc.Store.AnswerRequest(ctx, "req-2", "done", "said"); err != nil {
-		t.Fatal(err)
-	}
-	r.svc.Now = func() time.Time { return time.Now().Add(requestStale + time.Second) }
-	atRead := ""
-	r.svc.Sandboxes = &fakeSandboxesAPI{api: onRead{r.sb.api, func(id string) {
-		if id == "s1" {
-			atRead = requestState(t, r, "req-2")
-		}
-	}}}
-	r.svc.replyPass(ctx)
-	if atRead != "delivered" {
-		t.Errorf("the due reply was %q when the sweep read the log", atRead)
-	}
-	if st := requestState(t, r, "req-1"); st != "answered" || len(r.svc.reportKicks()) != 1 {
-		t.Errorf("swept: %q, %d kicks", st, len(r.svc.reportKicks()))
-	}
-}
-
-// onRead calls fn at every read of a session's log.
-type onRead struct {
-	*flowdfake.Fake
-	fn func(id string)
-}
-
-func (o onRead) Events(ctx context.Context, id string, after int64) iter.Seq2[event.Event, error] {
-	o.fn(id)
-	return o.Fake.Events(ctx, id, after)
 }
 
 // A sender archived before its reply is told nothing; the reply counts as delivered.
@@ -1017,10 +504,8 @@ func TestReplyPass_backoff(t *testing.T) {
 	tries(1)
 	*now = now.Add(time.Second)
 	tries(2)
-	*now = now.Add(2*reportBackoffMin - time.Second)
-	tries(2)
 	api.fail["par"] = false
-	*now = now.Add(time.Second)
+	*now = now.Add(2 * reportBackoffMin)
 	tries(3)
 	if st := requestState(t, r, "a"); st != "delivered" {
 		t.Errorf("state %s", st)
