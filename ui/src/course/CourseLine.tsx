@@ -6,8 +6,16 @@ import "./course.css";
 
 // CourseLine is the course in a sidebar row, in place of the branch: a bar
 // per step and the step that wants a look, or how many are stamped. With
-// several repositories the step names its repository.
-export function CourseLine({ course }: { course: Course }) {
+// several repositories the step names its repository. Live (a session not
+// archived), the step it stands in pulses: an archived course may still hold
+// a running stamp, which must not.
+export function CourseLine({
+  course,
+  live = false,
+}: {
+  course: Course;
+  live?: boolean;
+}) {
   const { t } = useTranslation("course");
   const p = problem(course);
   let text: string = t("stamped", {
@@ -24,7 +32,7 @@ export function CourseLine({ course }: { course: Course }) {
   }
   return (
     <span className="cs-line">
-      <span className="cs-minis" aria-hidden="true">
+      <span className={"cs-minis" + (live ? " live" : "")} aria-hidden="true">
         {course.steps.map((s) => (
           <i key={stepKey(s)} className={s.state} />
         ))}

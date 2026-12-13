@@ -202,6 +202,17 @@ describe("a course over two repositories", () => {
     expect(container.querySelectorAll(".cs-minis i")).toHaveLength(9);
   });
 
+  it("marks the step bars live only for a live session", () => {
+    const c = twoRepos("done");
+    const archived = render(<CourseLine course={c} />);
+    expect(archived.container.querySelector(".cs-minis")).not.toHaveClass(
+      "live",
+    );
+    archived.unmount();
+    const { container } = render(<CourseLine course={c} live />);
+    expect(container.querySelector(".cs-minis")).toHaveClass("live");
+  });
+
   it("lets ship's refused HEAD through, not flow's", async () => {
     const calls = routeFetch({
       "POST /api/sessions/s1/course/override": new Response(null, {

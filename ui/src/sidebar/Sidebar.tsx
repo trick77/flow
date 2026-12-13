@@ -413,11 +413,12 @@ function LiveLead({ lead }: { lead: Extract<LineTwo, { kind: "live" }> }) {
   const clock = useMinuteClock();
   const parts: string[] = [];
   if (lead.turnStartedAt) {
-    const start = Date.parse(lead.turnStartedAt);
+    // Under a minute (or ahead of the clock's last tick) it just started.
+    const span = clock - Date.parse(lead.turnStartedAt);
     parts.push(
-      t("liveTurn", {
-        time: formatDuration(Number.isNaN(start) ? 0 : clock - start),
-      }),
+      span >= 60_000
+        ? t("liveTurn", { time: formatDuration(span) })
+        : t("liveTurnNew"),
     );
   }
   if (lead.queued > 0) {
@@ -426,7 +427,7 @@ function LiveLead({ lead }: { lead: Extract<LineTwo, { kind: "live" }> }) {
   if (lead.bg > 0) {
     parts.push(t("liveBg", { count: lead.bg, n: formatNumber(lead.bg) }));
   }
-  const text = parts.join(" · ");
+  const text = parts.join(t("liveSeparator"));
   return (
     <span className="s-lead live" title={text}>
       {text}
@@ -435,8 +436,10 @@ function LiveLead({ lead }: { lead: Extract<LineTwo, { kind: "live" }> }) {
 }
 
 // LineLead is the lead of a row's last line (lineTwo), one line, cut with an
-// ellipsis.
-function LineLead({ lead }: { lead: LineTwo }) {
+// ellipsis. Active: the row works or waits, the session or one it started
+// (an orchestrator's step runs in its children), so its course's running
+// step pulses; a stamp left running in a row at rest or set aside does not.
+function LineLead({ lead, active }: { lead: LineTwo; active: boolean }) {
   const { t } = useTranslation("sidebar");
   const titleOf = useSessionTitle();
   switch (lead.kind) {
@@ -456,7 +459,7 @@ function LineLead({ lead }: { lead: LineTwo }) {
       );
     }
     case "course":
-      return <CourseLine course={lead.course} />;
+      return <CourseLine course={lead.course} live={active} />;
     case "busy": {
       const title = t("busyChild", { title: titleOf(lead.child) });
       return (
@@ -563,6 +566,7 @@ function SessionRow({
   const unseen = session.unseen && !onShelf;
   const scheduled = session.scheduled === true;
   const hasKids = row.children.length > 0;
+  const busy = isBusy(session) || family(row).some(isBusy);
   const kidsLabel = t(open ? "hideChildren" : "showChildren");
   const status = (
     <span className="s-right s-stat">
@@ -657,7 +661,10 @@ function SessionRow({
           </>
         )}
         <span className="s-branch">
-          <LineLead lead={lineTwo(row, open, built)} />
+          <LineLead
+            lead={lineTwo(row, open, built)}
+            active={busy && !onShelf}
+          />
           {(fromSchedule || scheduled || spec) && (
             <span className="s-marks">
               {meta}
@@ -681,7 +688,7 @@ function SessionRow({
       {handlers && (
         <RowMenu
           session={session}
-          busy={isBusy(session) || family(row).some(isBusy)}
+          busy={busy}
           handlers={handlers}
           open={actsOpen}
           onOpen={(o) => onOpenActs?.(session.id, o)}
