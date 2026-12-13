@@ -126,7 +126,7 @@ func (s SQL) Helpers(ctx context.Context, sessionID string) (calls int, in, out 
 // WindowTurns implements Ledger.
 func (s SQL) WindowTurns(ctx context.Context, from, to string) ([]WindowTurn, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT session_id, project_id, parent_session_id, seq, provider, model,
-		ended_at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd
+		ended_at, duration_ms, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd
 		FROM metering_turns WHERE ended_at >= ? AND ended_at < ? ORDER BY ended_at, session_id, seq`, from, to)
 	if err != nil {
 		return nil, err
@@ -138,7 +138,7 @@ func (s SQL) WindowTurns(ctx context.Context, from, to string) ([]WindowTurn, er
 		var parent, ended sql.NullString
 		var cost sql.NullFloat64
 		if err := rows.Scan(&t.SessionID, &t.ProjectID, &parent, &t.Seq, &t.Provider, &t.Model, &ended,
-			&t.InputTokens, &t.OutputTokens, &t.CacheReadTokens, &t.CacheWriteTokens, &cost); err != nil {
+			&t.DurationMs, &t.InputTokens, &t.OutputTokens, &t.CacheReadTokens, &t.CacheWriteTokens, &cost); err != nil {
 			return nil, err
 		}
 		if parent.Valid {
@@ -205,13 +205,61 @@ func (s SQL) WindowHelpers(ctx context.Context, from, to string) ([]metering.Hel
 	return out, rows.Err()
 }
 
-// sessionFactsQuery reads the live session rows of the window's turns.
+// statusOverlap picks the status changes whose held interval [from_at, at) overlaps the window; a row without
+// from_at held nothing.
+const statusOverlap = `at > ? AND from_at < ?`
+
+// WindowStatusChanges implements Ledger.
+func (s SQL) WindowStatusChanges(ctx context.Context, from, to string) ([]metering.StatusChange, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT session_id, project_id, seq, from_status, from_at, to_status, at
+		FROM metering_status_changes WHERE `+statusOverlap+` ORDER BY session_id, seq`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []metering.StatusChange
+	for rows.Next() {
+		var c metering.StatusChange
+		var fromAt sql.NullString
+		var at string
+		if err := rows.Scan(&c.SessionID, &c.ProjectID, &c.Seq, &c.FromStatus, &fromAt, &c.ToStatus,
+			&at); err != nil {
+			return nil, err
+		}
+		c.FromAt, c.At = store.ParseNull(fromAt), store.Parse(at)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// StartedSessions implements Ledger.
+func (s SQL) StartedSessions(ctx context.Context, from, to string) (map[string]bool, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT session_id FROM metering_turns
+		WHERE parent_session_id IS NOT NULL AND session_id IN (
+		SELECT session_id FROM metering_status_changes WHERE `+statusOverlap+`)`, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
+// sessionFactsQuery reads the live session rows of the window's turns and status changes.
 const sessionFactsQuery = `SELECT id, title, role, review_role, works_in, parent_id, archived_at FROM sessions
-	WHERE id IN (SELECT session_id FROM metering_turns WHERE ended_at >= ? AND ended_at < ?)`
+	WHERE id IN (SELECT session_id FROM metering_turns WHERE ended_at >= ? AND ended_at < ?
+	UNION SELECT session_id FROM metering_status_changes WHERE ` + statusOverlap + `)`
 
 // SessionFacts implements Ledger.
 func (s SQL) SessionFacts(ctx context.Context, from, to string) (map[string]SessionFact, error) {
-	rows, err := s.DB.QueryContext(ctx, sessionFactsQuery, from, to)
+	rows, err := s.DB.QueryContext(ctx, sessionFactsQuery, from, to, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -236,14 +284,15 @@ func (s SQL) SessionFacts(ctx context.Context, from, to string) (map[string]Sess
 	return out, rows.Err()
 }
 
-// projectNamesQuery reads the names of the window's turn and helper projects.
+// projectNamesQuery reads the names of the window's turn, helper and status change projects.
 const projectNamesQuery = `SELECT id, name FROM projects WHERE id IN (
 	SELECT project_id FROM metering_turns WHERE ended_at >= ? AND ended_at < ?
-	UNION SELECT project_id FROM metering_helper_calls WHERE started_at >= ? AND started_at < ?)`
+	UNION SELECT project_id FROM metering_helper_calls WHERE started_at >= ? AND started_at < ?
+	UNION SELECT project_id FROM metering_status_changes WHERE ` + statusOverlap + `)`
 
 // ProjectNames implements Ledger.
 func (s SQL) ProjectNames(ctx context.Context, from, to string) (map[string]string, error) {
-	rows, err := s.DB.QueryContext(ctx, projectNamesQuery, from, to, from, to)
+	rows, err := s.DB.QueryContext(ctx, projectNamesQuery, from, to, from, to, from, to)
 	if err != nil {
 		return nil, err
 	}

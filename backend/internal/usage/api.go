@@ -42,7 +42,13 @@ type Ledger interface {
 	WindowTurnModels(ctx context.Context, from, to string) ([]metering.TurnModel, error)
 	// WindowHelpers are the helper calls that started in the half-open window.
 	WindowHelpers(ctx context.Context, from, to string) ([]metering.HelperCall, error)
-	// SessionFacts are the live session rows of the window's turns; a missing one was deleted.
+	// WindowStatusChanges are the status changes whose held interval overlaps the half-open window, by session
+	// and seq.
+	WindowStatusChanges(ctx context.Context, from, to string) ([]metering.StatusChange, error)
+	// StartedSessions are the sessions with a status change in the half-open window that some ledger turn, at any
+	// time, names a parent for: started sessions, also after the parent's deletion nulled the live column.
+	StartedSessions(ctx context.Context, from, to string) (map[string]bool, error)
+	// SessionFacts are the live session rows of the window's turns and status changes; a missing one was deleted.
 	SessionFacts(ctx context.Context, from, to string) (map[string]SessionFact, error)
 	// ProjectNames are the names of the window's projects; a missing one was deleted.
 	ProjectNames(ctx context.Context, from, to string) (map[string]string, error)

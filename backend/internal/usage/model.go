@@ -13,6 +13,7 @@ type WindowTurn struct {
 	Provider         string
 	Model            string
 	EndedAt          time.Time
+	DurationMs       int64
 	InputTokens      int64
 	OutputTokens     int64
 	CacheReadTokens  int64

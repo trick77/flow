@@ -1893,6 +1893,8 @@ export interface UsageReport {
   helpers: UsageHelpers;
   /** The eight sessions with the highest cost, those without one last. */
   sessions: UsageSessionRow[];
+  /** The sessions' agent time and time waiting for the owner. */
+  time: UsageTime;
 }
 
 /** All turns and helper calls of a window added up. */
@@ -1977,6 +1979,72 @@ export interface UsageSessionRow {
   deleted: boolean;
   /** The sum of the reported costs. Absent: none reported, not zero. */
   costUsd?: number;
+}
+
+/**
+ * The sessions' time in a window, from their status changes, each interval cut to the window. Agent
+ * time: held working or queued. Waiting: held approval, plan or question, or idle, done or failed
+ * between turns; a started session waits between turns for its parent, which counts nowhere. A
+ * session's last status, still held, counts nowhere. Only sessions with agent time in the window
+ * count, their waits too. Session time: the two added up. A median is 0 when there is nothing to take
+ * it of.
+ */
+export interface UsageTime {
+  /** Agent time, all sessions. */
+  agentMs: number;
+  /**
+   * Time waiting for the owner, of the sessions with agent time. A single wait counts at most its first
+   * 2 h between turns: longer, the owner was away.
+   */
+  waitingMs: number;
+  /** Sessions with agent time in the window. */
+  sessions: number;
+  /** The local days with time, ascending; an interval is split at local midnight. */
+  daily: UsageTimeDay[];
+  /** The median of the sessions' agent time, over the sessions counted. */
+  medianSessionAgentMs: number;
+  /** The median of the same sessions' session time. */
+  medianSessionMs: number;
+  /** Turns that ended in the window. */
+  turns: number;
+  /** The median duration of those turns. */
+  medianTurnMs: number;
+  /** The median of the single waits for the owner: a session's consecutive waiting statuses are one wait. */
+  medianWaitMs: number;
+  /** The eight sessions with the most agent time. */
+  longest: UsageTimeSession[];
+}
+
+/** One local calendar day's time. */
+export interface UsageTimeDay {
+  /** The day, YYYY-MM-DD. */
+  day: string;
+  /** Agent time that day. */
+  agentMs: number;
+  /** Time waiting for the owner that day. */
+  waitingMs: number;
+}
+
+/** One session's time in a window. */
+export interface UsageTimeSession {
+  /** The session's id. */
+  sessionId: string;
+  /** The session's project's id. */
+  projectId: string;
+  /** Its title. Absent: none, or the session is deleted. */
+  title?: string;
+  /** Its project's name. Absent: the project is deleted or there is none. */
+  projectName?: string;
+  /** It is archived; false for a deleted one. */
+  archived: boolean;
+  /** Its session row is gone; the ledger's rows stay. */
+  deleted: boolean;
+  /** Its agent time in the window. */
+  agentMs: number;
+  /** Its time waiting for the owner in the window. */
+  waitingMs: number;
+  /** Its ended turns in the window. */
+  turns: number;
 }
 
 /** The providers' subscription limits from the usage ledger. */
