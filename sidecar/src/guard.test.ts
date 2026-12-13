@@ -167,6 +167,27 @@ describe("specGuardHook", () => {
     "git merge feature",
     "git reset --hard HEAD~1",
     "(git cherry-pick abc)",
+    "if git diff --quiet; then git push; fi",
+    "if git diff --quiet; then :; else git commit -am x; fi",
+    "if false; then :; elif git push; then :; fi",
+    "for f in a b; do git commit -am x; done",
+    "while true; do git push; done",
+    "until git push; do :; done",
+    "if git push; then :; fi",
+    "time git commit -m x",
+    "time -p git commit -m x",
+    "! git push",
+    "{ git push; }",
+    "env GIT_DIR=.git git push",
+    "env -u HOME git push",
+    "sudo -u root git push",
+    "/usr/bin/sudo git tag v1",
+    "nohup git push &",
+    "command git commit -m x",
+    "exec git push",
+    "echo abc | xargs git cherry-pick",
+    "ls | xargs -I {} git commit -m {}",
+    "sudo env X=1 nohup gh pr merge 1",
   ])("denies %s", async (cmd) => {
     expect(specRefuses(cmd)).toBe(true);
     expect(await specGuardHook()(pre(cmd), "tu1", opts())).toEqual(deny);
@@ -181,6 +202,14 @@ describe("specGuardHook", () => {
     "echo git commit",
     "gh run list",
     "grep -r push src",
+    'echo "git push"',
+    "if git diff --quiet; then echo git push; fi",
+    "for f in commit push; do echo $f; done",
+    "time git status",
+    "env git log",
+    "sudo -u root git diff",
+    "command -v git",
+    "xargs -n 1 git show",
   ])("allows %s", async (cmd) => {
     expect(specRefuses(cmd)).toBe(false);
     expect(await specGuardHook()(pre(cmd), "tu1", opts())).toEqual({});

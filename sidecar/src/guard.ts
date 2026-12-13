@@ -154,7 +154,8 @@ export function guardHook(socket: string, deadlineMs?: number): HookCallback {
 // publishes or moves history: a spec session's mock files are its own. It
 // stops a slip, it is not a boundary: a command behind a variable, `sh -c`,
 // `eval` or an alias, `gh api`, a git option with a separate value other
-// than -C and -c passes.
+// than -C and -c, a wrapper not in SPEC_WRAPPERS (`nice`, `timeout`) or a
+// wrapper option with a separate value it does not list passes.
 
 export const SPEC_REFUSED =
   "A spec session never commits, pushes, merges, tags or opens a pull request: this command is refused. Leave the plan to the owner; another session builds it.";
@@ -179,17 +180,60 @@ const SPEC_GIT: ReadonlySet<string> = new Set([
 // SPEC_GH are the gh commands a spec session is refused, every subcommand.
 const SPEC_GH: ReadonlySet<string> = new Set(["pr", "release"]);
 
+// SPEC_KEYWORDS are the shell's reserved words that may stand before a
+// command in one simple command as specRefuses splits them (`then git push`,
+// `do git commit`); `if`/`while`/`until` take a command too. `time` is a
+// wrapper below: it takes options.
+const SPEC_KEYWORDS: ReadonlySet<string> = new Set([
+  "!",
+  "{",
+  "if",
+  "then",
+  "else",
+  "elif",
+  "while",
+  "until",
+  "do",
+]);
+
+// SPEC_WRAPPERS are commands that run the command after them, with the
+// options of theirs that take a separate value, so `sudo -u root git push`
+// reaches git.
+const SPEC_WRAPPERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["env", new Set(["-u", "-C", "-S"])],
+  ["sudo", new Set(["-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U"])],
+  ["nohup", new Set<string>()],
+  ["command", new Set<string>()],
+  ["exec", new Set(["-a"])],
+  ["time", new Set(["-f", "-o"])],
+  ["xargs", new Set(["-I", "-n", "-L", "-P", "-d", "-E", "-s", "-a"])],
+]);
+
 // specRefuses reports whether one of the command's simple commands (split
-// at ;, &, |, newlines, parentheses and backquotes, leading VAR=value words
-// skipped) runs git with a SPEC_GIT subcommand, after git's options (-C and
-// -c with their value), or gh with a SPEC_GH one. git and gh by path count
-// too. Quotes are not parsed: a quoted separator may make a quoted command
-// count, never hide a plain one.
+// at ;, &, |, newlines, parentheses and backquotes; leading VAR=value words,
+// shell keywords and wrappers with their options skipped) runs git with a
+// SPEC_GIT subcommand, after git's options (-C and -c with their value), or
+// gh with a SPEC_GH one. git and gh by path count too. Quotes are not
+// parsed: a quoted separator may make a quoted command count, never hide a
+// plain one.
 export function specRefuses(command: string): boolean {
   for (const part of command.split(/[;&|\n()`]|\$\(/)) {
     const words = part.split(/\s+/).filter((w) => w !== "");
     let i = 0;
-    while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i])) i++;
+    for (;;) {
+      const w = words[i];
+      if (w === undefined) break;
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || SPEC_KEYWORDS.has(w)) {
+        i++;
+        continue;
+      }
+      const valued = SPEC_WRAPPERS.get(w.split("/").pop() ?? "");
+      if (valued === undefined) break;
+      i++;
+      while (i < words.length && words[i].startsWith("-")) {
+        i += valued.has(words[i]) ? 2 : 1;
+      }
+    }
     const name = words[i]?.split("/").pop();
     i++;
     if (name === "gh") {
