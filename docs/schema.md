@@ -457,6 +457,7 @@ Go types:
 
 Indexes:
 
+- `metering_status_changes_at` (`at`)
 - `sqlite_autoindex_metering_status_changes_2` (`session_id`, `seq`) unique
 
 ## metering_subagent_starts
