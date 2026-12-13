@@ -55,6 +55,10 @@ type Mirror struct {
 	// TurnPrompt is written as turn_prompt when SetTurnPrompt.
 	TurnPrompt    string
 	SetTurnPrompt bool
+	// WaitingFor is written as waiting_for when SetWaitingFor (an empty one too): set at a waiting status, cleared
+	// at any other.
+	WaitingFor    string
+	SetWaitingFor bool
 	// Background is written as background_tasks when set (session.background's count); nil keeps.
 	Background *int
 	// Course is written as course when not empty (a course.updated's data).
