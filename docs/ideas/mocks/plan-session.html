@@ -1,0 +1,774 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flow mock: the plan session</title>
+<style>
+@font-face { font-family: "Flow Sans"; src: url("../../../ui/src/fonts/SansWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 700; }
+@font-face { font-family: "Flow Serif"; src: url("../../../ui/src/fonts/SerifWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 700; }
+@font-face { font-family: "Flow Mono"; src: url("../../../ui/src/fonts/MonoVariableVariable-Regular.woff2") format("woff2"); font-weight: 300 700; }
+:root {
+  --color-bg: #1f1f1e; --color-panel: #1b1b1a; --color-active: #2c2c2a; --color-border: #323230;
+  --color-border-faint: #252523; --color-border-strong: #4b4a46; --color-border-side: #343432; --color-card: #242422; --color-raised: #2a2a28;
+  --color-ink: #faf9f5; --color-ink-bright: #f3f0e8; --color-ink-soft: #e8e6dc; --color-ink-warm: #d5d2c9;
+  --color-ink-dim: #c7c5bd; --color-ink-icon: #aaa79e; --color-muted: #9c9a92; --color-muted-2: #8f8b82; --color-faint: #6f6d66;
+  --color-accent: #c6613f; --color-accent-strong: #d97757; --color-success: #5fa97a; --color-danger: #d9534f;
+  --color-sun: #e0b46a; --color-sun-tint: rgba(224, 180, 106, 0.1); --color-sun-line: rgba(224, 180, 106, 0.38);
+  --color-rain: #7fb0de; --color-rain-tint: rgba(127, 176, 222, 0.1); --color-rain-line: rgba(127, 176, 222, 0.4);
+  --color-bubble: #111110; --color-sel: #10100f; --color-track: #3a3a37; --color-popover: #2f2f2c;
+  --color-trace: #858178; --color-trace-hover: #b4b1a8; --color-trace-line: #4a4741; --color-trace-icon: #88857d; --color-trace-title: #d6d3ca;
+  --color-badge-teal: #5fb3a8;
+  --font-sans: "Flow Sans", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-serif: "Flow Serif", Georgia, "Times New Roman", Times, serif;
+  --font-mono: "Flow Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 40px;
+}
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #383837 transparent; }
+html, body { height: 100%; }
+body { margin: 0; display: flex; flex-direction: column; overflow: hidden; background: #141413; color: var(--color-ink); font: 16px/1.5 var(--font-sans); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+button:disabled { cursor: default; }
+button:focus-visible { outline: 2px solid var(--color-accent-strong); outline-offset: 2px; border-radius: 4px; }
+p { margin: 0; }
+code { font-family: var(--font-mono); font-size: .85em; padding: .1rem .28rem; border-radius: .25rem; background: var(--color-raised); color: var(--color-ink-bright); }
+svg.i { display: block; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.grow { flex: 1 1 auto; }
+
+/* ================= mock controls: not part of the app ================= */
+.mockbar { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 8px 14px; background: #141413; border-bottom: 1px dashed var(--color-border-strong); color: var(--color-muted); font-size: .8125rem; }
+.mockbar b { color: var(--color-ink-dim); font-weight: 560; }
+.mockbar .grp { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; white-space: nowrap; }
+.seg { display: inline-flex; flex: 0 0 auto; border: 1px solid var(--color-border-strong); border-radius: 8px; overflow: hidden; }
+.seg button { padding: 2px 10px; color: var(--color-muted); font-size: .75rem; white-space: nowrap; }
+.seg button + button { border-left: 1px solid var(--color-border); }
+.seg button[aria-pressed="true"] { background: var(--color-track); color: var(--color-ink-bright); }
+.seg.big button[aria-pressed="true"] { background: var(--color-accent); color: #fff; font-weight: 560; }
+.mockbar .rule { flex: 1 0 100%; height: 0; }
+.mocknote { flex: 1 0 100%; color: var(--color-sun); font-size: .75rem; }
+.mocknote:empty { display: none; }
+.notes { position: fixed; z-index: 40; right: 14px; bottom: 14px; width: 440px; max-width: calc(100vw - 28px); max-height: 76vh; overflow-y: auto; padding: 14px 16px; border: 1px dashed var(--color-border-strong); border-radius: 10px; background: #141413; box-shadow: 0 14px 34px #000a; color: var(--color-ink-dim); font-size: .8125rem; line-height: 1.5; }
+.notes[hidden] { display: none; }
+.notes h2 { margin: 0 0 6px; color: var(--color-muted); font-size: .6875rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.notes h2 + p, .notes p + p { margin-top: 6px; }
+.notes p + h2 { margin-top: 14px; }
+.notes b { color: var(--color-ink-bright); font-weight: 560; }
+
+/* ================= the app frame ================= */
+.app { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 340px minmax(0, 1fr); background: var(--color-bg); }
+.sidebar { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--color-border-side); background: var(--color-panel); color: var(--color-ink-dim); font-size: .875rem; line-height: 1.25rem; }
+.sb-top { display: flex; align-items: center; justify-content: space-between; height: 44px; padding: 0 12px 0 14px; flex: 0 0 auto; }
+.wordmark { font-family: var(--font-serif); font-weight: 500; font-size: 1.3125rem; line-height: 1.75rem; color: var(--color-ink-bright); }
+.icon-btn { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 6px; color: var(--color-ink-icon); }
+.icon-btn svg.i { width: 16px; height: 16px; }
+.sb-tools { padding: 2px 10px 4px; }
+.nav-row { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 6px; border-radius: 6px; color: var(--color-ink-dim); }
+.nav-row:hover, .nav-row[aria-current="true"] { background: var(--color-raised); color: var(--color-ink); }
+.plus-disc { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--color-active); color: var(--color-ink-bright); }
+.plus-disc svg.i { width: 12px; height: 12px; stroke-width: 2; }
+.sb-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px 10px 14px; }
+.sb-proj-head { display: flex; align-items: center; gap: 7px; height: 24px; margin: 12px 0 6px; padding: 0 6px; color: var(--color-muted-2); font-size: .75rem; line-height: 1rem; }
+.sb-proj-head svg.i { width: 12px; height: 12px; color: var(--color-faint); }
+.sb-proj-head .nm { color: var(--color-ink-dim); font-size: .8125rem; }
+.sb-proj-head .n { display: inline-grid; place-items: center; min-width: 18px; height: 16px; padding: 0 5px; border-radius: 8px; background: var(--color-active); color: var(--color-muted); font-size: .6875rem; line-height: 1; }
+.mono-badge { display: grid; place-items: center; width: 16px; height: 16px; flex: 0 0 auto; border-radius: 4px; background: var(--color-badge-teal); color: var(--color-sel); font-size: .5625rem; font-weight: 650; letter-spacing: .02em; line-height: 1; }
+.srow { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 20px 16px; row-gap: 2px; column-gap: 10px; width: 100%; padding: 8px; border-radius: 8px; color: var(--color-ink-dim); }
+.srow + .srow, .chain + .srow, .srow + .chain, .chain + .chain { margin-top: 2px; }
+.srow:hover { background: var(--color-raised); }
+.srow[aria-current="true"] { background: var(--color-sel); }
+.s-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .875rem; line-height: 20px; }
+.srow[aria-current="true"] .s-title { color: var(--color-ink); }
+.s-right { display: flex; align-items: center; justify-content: flex-end; gap: 6px; font-size: .75rem; line-height: 20px; white-space: nowrap; }
+.s-sub { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--color-muted-2); font-size: .6875rem; line-height: 16px; white-space: nowrap; }
+.s-sub svg.i { width: 13px; height: 13px; color: var(--color-faint); flex: 0 0 auto; }
+.s-sub > span:not(.minis):not(.prov) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.s-sub > .prov { flex: 0 0 auto; margin-left: auto; }
+.srow.one { grid-template-rows: 20px; }
+.minis { display: inline-flex; flex: 0 0 auto; gap: 2px; }
+.minis i { width: 8px; height: 4px; border-radius: 1px; background: var(--color-track); }
+.minis i.d { background: var(--color-success); opacity: .75; }
+.minis i.r { background: var(--color-rain); }
+.minis i.w { background: var(--color-sun); }
+.s-time { color: var(--color-faint); font-variant-numeric: tabular-nums; }
+.prov { display: inline-grid; place-items: center; height: 15px; min-width: 20px; padding: 0 3px 1px; border-radius: 4px; font-family: var(--font-mono); font-size: .5625rem; letter-spacing: .04em; line-height: 1; border: 1px solid var(--color-rain-line); background: var(--color-rain-tint); color: var(--color-rain); }
+.status { display: inline-flex; align-items: center; gap: 5px; font-weight: 500; }
+.status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.st-approval { color: var(--color-sun); }
+.st-working { color: var(--color-ink-warm); }
+.st-working::before { animation: status-pulse 1.4s ease-in-out infinite; }
+.st-done { color: var(--color-success); }
+@keyframes status-pulse { 0%, 100% { opacity: .25; transform: scale(.8); } 50% { opacity: 1; transform: scale(1); } }
+/* a build hangs under the plan it came from */
+.chain .srow.child { width: calc(100% - 18px); margin-left: 18px; }
+.chain .srow.child::before { content: ""; position: absolute; left: -10px; top: -4px; width: 8px; height: 22px; border: solid var(--color-border-strong); border-width: 0 0 1.5px 1.5px; border-radius: 0 0 0 6px; }
+
+/* main column */
+.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.hdr { flex: 0 0 auto; display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--color-border-faint); min-width: 0; }
+.hdr .menu { display: none; margin-left: -6px; }
+.crumb { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: .875rem; line-height: 1.25rem; }
+.crumb .proj { display: inline-flex; align-items: center; gap: 7px; color: var(--color-muted); white-space: nowrap; }
+.crumb .sep { color: var(--color-faint); }
+.crumb .ttl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-ink-bright); font-weight: 500; }
+.branch { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; height: 22px; padding: 0 8px; border: 1px solid var(--color-border); border-radius: 6px; color: var(--color-ink-dim); font: .6875rem/1 var(--font-mono); white-space: nowrap; }
+.branch svg.i { width: 12px; height: 12px; color: var(--color-faint); }
+#view { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 var(--s4); }
+.tl { width: 100%; max-width: 776px; margin: 0 auto; padding: var(--s7) 0 var(--s6); }
+
+/* ================= the course: one accordion, as in every session with steps ================= */
+/* As ui/src/course/course.css: rows between hairlines over the thread's full width, no frame of their own; an open
+   row is marked by a rail at the left in its station's colour. */
+.acc { border-top: 1px solid var(--color-border); border-bottom: 1px solid var(--color-border); }
+.row { border-top: 1px solid var(--color-border); }
+.row:first-child { border-top: 0; }
+.row.open { position: relative; }
+.row.open::before { content: ""; position: absolute; top: 10px; bottom: 16px; left: 0; width: 2px; border-radius: 2px; background: var(--color-border-strong); }
+.row.open.done::before { background: var(--color-success); }
+.row.open.run::before { background: var(--color-rain); }
+.row.open.wait::before { background: var(--color-sun); }
+.row-h { display: grid; grid-template-columns: 16px 104px minmax(0, 1fr) 64px 44px 10px; grid-template-areas: "mk nm sm du tm ch"; column-gap: var(--s3); align-items: center; width: 100%; min-height: 48px; padding: 12px 0 12px 12px; }
+.row-h > .mk { grid-area: mk; } .row-h .nm { grid-area: nm; } .row-h .sm { grid-area: sm; } .row-h .du { grid-area: du; } .row-h .tm { grid-area: tm; } .row-h .chev, .row-h .nochev { grid-area: ch; }
+button.row-h:not(:disabled):hover { background: rgba(255,255,255,.018); }
+.row-h .nm { color: var(--color-ink-bright); font-size: .875rem; font-weight: 600; white-space: nowrap; }
+.row-h .sm { display: flex; align-items: baseline; gap: var(--s2); min-width: 0; color: var(--color-muted); font-size: .8125rem; white-space: nowrap; }
+.row-h .sm .ft { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.row-h .sm .note { flex: 0 0 auto; padding: 0 6px; border-radius: 5px; background: var(--color-active); color: var(--color-muted-2); font-size: .6875rem; line-height: 1.125rem; }
+.row-h .du, .row-h .tm { color: var(--color-faint); font-size: .75rem; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.row-h .chev { color: var(--color-faint); justify-self: center; }
+.row.wait .row-h .sm .ft { color: var(--color-sun); }
+.row.run .row-h .sm .ft { color: var(--color-ink-warm); }
+.row.pending .row-h .nm, .row.skip .row-h .nm { color: var(--color-muted); font-weight: 450; }
+.row.pending .row-h .sm .ft, .row.skip .row-h .sm .ft { color: var(--color-faint); }
+.row-b { padding: 4px 0 24px 40px; }
+.row-b > :first-child { margin-top: 0; }
+.row-b > :last-child { margin-bottom: 0; }
+.chev { display: inline-block; width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform .16s ease; flex: 0 0 auto; }
+[aria-expanded="true"] .chev, .chev.dn { transform: rotate(45deg); }
+.mk { display: inline-block; flex: 0 0 auto; vertical-align: middle; }
+.mk svg { display: block; }
+.mk.run { position: relative; border-radius: 50%; border: 1.5px solid var(--color-ink-warm); }
+.mk.run::after { content: ""; position: absolute; inset: 0; margin: auto; width: 46%; height: 46%; border-radius: 50%; background: var(--color-ink-warm); animation: status-pulse 1.4s ease-in-out infinite; }
+
+/* artifacts */
+.part + .part { margin-top: var(--s4); }
+.card { border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-card); }
+.doc { padding: var(--s4) 18px; }
+.doc-h { display: flex; align-items: baseline; gap: var(--s3); margin-bottom: var(--s2); }
+.doc-h h4 { margin: 0; min-width: 0; color: var(--color-ink-bright); font: 600 .9375rem/1.4 var(--font-sans); }
+.doc-h .st { margin-left: auto; flex: 0 0 auto; color: var(--color-success); font-size: .75rem; white-space: nowrap; }
+.doc-h .st.sun { color: var(--color-sun); font-weight: 560; }
+.doc-h .st.dim { color: var(--color-muted); }
+.doc ul { margin: 0; padding-left: 1.2rem; font-family: var(--font-serif); font-weight: 360; font-size: .9375rem; line-height: 1.55; color: var(--color-ink-dim); }
+.doc li + li { margin-top: 2px; }
+.doc li.neu::marker { color: var(--color-rain); }
+.doc .dsub { margin: var(--s3) 0 var(--s1); color: var(--color-faint); font-size: .6875rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.doc .dsub .cnt { margin-left: 6px; color: var(--color-sun); letter-spacing: 0; text-transform: none; font-weight: 560; font-size: .75rem; }
+.doc ul.q { color: var(--color-ink-bright); }
+.doc ul.q li::marker { color: var(--color-sun); }
+.doc .ul { font-size: .8125rem; color: var(--color-ink-dim); }
+.doc .ul b { color: var(--color-ink-bright); font-weight: 560; }
+.tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 5px; background: var(--color-rain-tint); color: var(--color-rain); font: 500 .6875rem/1.125rem var(--font-sans); vertical-align: 1px; white-space: nowrap; }
+.tabs { display: flex; flex-wrap: wrap; gap: var(--s1); margin: 0 0 var(--s3) -11px; }
+.tabs button { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid transparent; border-radius: 7px; color: var(--color-muted); font-size: .8125rem; }
+.tabs button:hover { color: var(--color-ink-dim); }
+.tabs button[aria-selected="true"] { border-color: var(--color-border-strong); background: var(--color-raised); color: var(--color-ink-bright); }
+.list { margin: 0; padding: 0; list-style: none; font-size: .8125rem; color: var(--color-ink-dim); }
+.list li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: var(--s3); align-items: baseline; padding: 6px 0; border-top: 1px solid var(--color-border-faint); }
+.list li:first-child { border-top: 0; padding-top: 0; }
+.list .mk { align-self: start; margin-top: 2px; }
+.list .subl { display: block; color: var(--color-faint); font-size: .75rem; }
+.list b { color: var(--color-ink-bright); font-weight: 560; }
+.line { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: var(--s3); row-gap: 2px; align-items: start; font-size: .875rem; line-height: 1.5rem; color: var(--color-ink-dim); }
+.line > .mk { margin-top: 6px; }
+.line b { color: var(--color-ink-bright); font-weight: 560; }
+.line .tail { margin-top: 2px; color: var(--color-faint); font-size: .75rem; line-height: 1.25rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mockl { display: grid; grid-template-columns: 16px 56px minmax(0, 1fr) auto; column-gap: var(--s3); align-items: center; font-size: .8125rem; color: var(--color-ink-dim); }
+.mockl .rd { color: var(--color-muted); }
+.mockl .fl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mockl .add { color: var(--color-success); }
+.linkbtn { color: var(--color-accent-strong); font-size: .8125rem; text-decoration: underline; text-underline-offset: .18em; white-space: nowrap; }
+.units { display: grid; grid-template-columns: 16px 52px minmax(0, 1fr) 60px 72px 76px; font-size: .8125rem; color: var(--color-ink-dim); }
+.units > div { display: contents; }
+.units > div > * { padding: 6px 0; border-top: 1px solid var(--color-border-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.units > div > * + * { padding-left: var(--s3); }
+.units > div:first-child > * { border-top: 0; padding-top: 0; color: var(--color-faint); font-size: .6875rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.units .mkc { display: flex; align-items: center; }
+.units .cd { color: var(--color-ink-bright); font-weight: 560; }
+.units .r { text-align: right; font-variant-numeric: tabular-nums; }
+.units .add { color: var(--color-success); }
+.units .dim > :not(.mkc) { color: var(--color-muted); }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 var(--s3); border: 1px solid var(--color-border-strong); border-radius: 8px; color: var(--color-ink-bright); font-size: .8125rem; font-weight: 560; white-space: nowrap; }
+.btn:hover:not(:disabled) { background: var(--color-raised); }
+.btn.sm { height: 26px; padding: 0 10px; font-weight: 500; color: var(--color-ink-dim); }
+/* one colour for what the owner does: the accent, as .btn.primary in ui/src/index.css; sun only marks the waiting */
+.btn.primary { border-color: var(--color-accent); background: var(--color-accent); color: var(--color-ink); }
+.btn.primary:hover:not(:disabled) { border-color: var(--color-accent-strong); background: var(--color-accent-strong); }
+.waitline { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--s3); row-gap: var(--s2); padding: 9px var(--s3) 9px var(--s4); border: 1px solid var(--color-sun-line); border-radius: 10px; background: var(--color-sun-tint); color: var(--color-sun); font-size: .875rem; font-weight: 560; }
+.waitline > span:nth-child(2) { flex: 1 1 0; min-width: 0; }
+.waitline .acts { margin-left: auto; display: flex; flex-wrap: wrap; gap: var(--s2); }
+
+/* conversation inside a station */
+.thr { margin-top: var(--s5); }
+.sub { margin: 0 0 var(--s1); color: var(--color-faint); font-size: .6875rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.u { display: flex; flex-direction: column; align-items: flex-end; margin: var(--s3) 0; }
+.bubble { max-width: min(85%, 560px); padding: 12px 16px; border-radius: 12px; background: var(--color-bubble); color: var(--color-ink-bright); font-size: 1rem; line-height: 1.4; }
+.u .meta { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--color-faint); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.u .meta svg.i { width: 12px; height: 12px; }
+.answer { margin: var(--s3) 0; font-family: var(--font-serif); font-weight: 360; font-size: 1rem; line-height: 1.55; color: var(--color-ink-bright); }
+.thr > :last-child { margin-bottom: 0; }
+.thr.plain { margin-top: 0; padding: 0 var(--s4); }
+.acc + .thr.plain { margin-top: var(--s6); }
+.att { display: flex; align-items: center; gap: 10px; max-width: min(85%, 560px); margin-bottom: 6px; padding: 8px 12px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-card); color: var(--color-ink-dim); text-align: left; }
+.att:hover { border-color: var(--color-border-strong); }
+.att svg.i { flex: 0 0 auto; width: 16px; height: 16px; }
+.att .tx { min-width: 0; display: flex; flex-direction: column; }
+.att b { color: var(--color-ink-bright); font-weight: 560; font-size: .875rem; }
+.att small { color: var(--color-muted); font-size: .75rem; }
+.work { margin-top: var(--s4); color: var(--color-trace); font-size: .8125rem; line-height: 1.45rem; }
+.work > .wl { display: inline-flex; align-items: center; gap: var(--s2); }
+.trows { padding: var(--s2) 0 2px; }
+.trow { position: relative; display: flex; align-items: flex-start; gap: 14px; padding: 2px 0 10px; min-width: 0; }
+.trow:not(:last-child)::before { content: ""; position: absolute; left: calc(.5rem - .5px); top: 1.35rem; bottom: -.15rem; width: 1px; background: var(--color-trace-line); }
+.trow:last-child { padding-bottom: 2px; }
+.ticon { display: grid; place-items: center; width: 1rem; height: 1.45rem; flex: 0 0 auto; color: var(--color-trace-icon); }
+.ticon svg.i { width: 13px; height: 13px; stroke-width: 2; }
+.ttext { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-trace-title); }
+.ttext .verb { color: var(--color-trace); margin-right: 6px; }
+.ttext .mono { font-family: var(--font-mono); font-size: .75rem; }
+.ttext .live { color: var(--color-ink-warm); margin-left: 6px; }
+
+/* the Build station of a plan session: what implements the plan */
+.opts { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s2); }
+.opt { display: block; padding: 10px 12px 12px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-panel); }
+.opt.wide { grid-column: 1 / -1; }
+.opt.wide .opt-d { margin-bottom: 0; }
+.opt-h { display: flex; align-items: center; justify-content: space-between; gap: 9px; color: var(--color-ink-bright); font-size: .875rem; font-weight: 560; }
+.opt-h .btn { flex: 0 0 auto; height: 28px; }
+.opt-d { margin: 4px 0 10px; color: var(--color-muted); font-size: .75rem; line-height: 1.1rem; }
+.opt .rowl { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 6px 0 0; font-size: .75rem; color: var(--color-faint); }
+.aseg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 2px; border: 1px solid var(--color-border); border-radius: 8px; }
+.aseg button { height: 22px; padding: 0 9px; border-radius: 6px; color: var(--color-muted); font-size: .75rem; white-space: nowrap; }
+.aseg button[aria-pressed="true"] { background: var(--color-active); color: var(--color-ink-bright); }
+.fine { margin-top: var(--s3); color: var(--color-muted); font-size: .75rem; line-height: 1.15rem; }
+.fine b { color: var(--color-ink-dim); font-weight: 560; }
+
+/* ================= composer ================= */
+.dock { flex: 0 0 auto; padding: 0 var(--s4) var(--s4); }
+.dock-in { max-width: 776px; margin: 0 auto; }
+.composer { border: 1px solid var(--color-border-strong); border-radius: 20px; background: var(--color-raised); box-shadow: 0 14px 24px rgba(0,0,0,.22); }
+.composer .ta { padding: 18px 22px 10px; min-height: 56px; color: var(--color-faint); font-size: 1rem; line-height: 1.4rem; }
+.composer .ta.has { color: var(--color-ink-bright); }
+.comp-bar { display: flex; align-items: center; gap: var(--s2); min-height: 44px; padding: 4px 10px 8px 14px; color: var(--color-ink-warm); font-size: .8125rem; }
+.comp-bar .plus { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; color: var(--color-ink-icon); }
+.comp-bar .plus svg.i { width: 16px; height: 16px; }
+.comp-bar .mode { color: var(--color-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.send { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 30px; height: 30px; padding: 0 8px; border-radius: 8px; background: var(--color-accent); color: #fff; font-size: .8125rem; font-weight: 560; white-space: nowrap; }
+.send.labeled { padding: 0 12px 0 14px; }
+.send:disabled { background: var(--color-track); color: var(--color-faint); }
+.send svg { stroke: currentColor; fill: none; }
+.who { font-size: .75rem; white-space: nowrap; color: var(--color-faint); }
+.who.you { color: var(--color-sun); font-weight: 500; }
+.who.working { display: inline-flex; align-items: center; gap: 6px; color: var(--color-ink-warm); }
+.who.working::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: status-pulse 1.4s ease-in-out infinite; }
+.attach { display: inline-flex; align-items: center; gap: 8px; margin: 14px 14px 0; padding: 5px 6px 5px 10px; border: 1px solid var(--color-rain-line); border-radius: 9px; background: var(--color-rain-tint); color: var(--color-ink-bright); font-size: .8125rem; max-width: calc(100% - 28px); }
+.attach svg.i { width: 14px; height: 14px; color: var(--color-rain); flex: 0 0 auto; }
+.attach .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attach .v { color: var(--color-muted); white-space: nowrap; }
+.attach button { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 5px; color: var(--color-muted); }
+.attach button:hover { background: var(--color-track); color: var(--color-ink); }
+.comp-under { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px var(--s2); padding: 10px 6px 0; font-size: .8125rem; color: var(--color-muted); }
+.picker { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 10px; border: 1px solid var(--color-border); border-radius: 8px; color: var(--color-ink-dim); white-space: nowrap; }
+button.picker:hover { background: var(--color-raised); }
+.picker .ag, .picker .sub { margin: 0; color: var(--color-muted); font-size: inherit; font-weight: inherit; letter-spacing: 0; text-transform: none; }
+.picker.ro { border-style: dashed; color: var(--color-muted); }
+.picker svg.i { width: 13px; height: 13px; color: var(--color-faint); }
+.picker .chev { transform: rotate(45deg); margin-top: -3px; color: var(--color-faint); }
+.comp-note { flex: 1 0 100%; margin-top: 2px; padding: 8px 12px; border: 1px solid var(--color-sun-line); border-radius: 9px; background: var(--color-sun-tint); color: var(--color-sun); font-size: .8125rem; line-height: 1.3rem; }
+.menu-pop { position: absolute; z-index: 12; top: calc(100% + 6px); left: 6px; width: 300px; max-width: calc(100vw - 32px); padding: 6px; border: 1px solid var(--color-border-strong); border-radius: 10px; background: var(--color-popover); box-shadow: 0 14px 34px #0009; }
+.menu-pop h6 { margin: 6px 8px 4px; color: var(--color-faint); font: 600 .6875rem/1 var(--font-sans); letter-spacing: .08em; text-transform: uppercase; }
+.menu-pop button { display: grid; grid-template-columns: minmax(0, 1fr) auto 14px; align-items: center; gap: 2px 10px; width: 100%; padding: 6px 8px; border-radius: 6px; color: var(--color-ink-dim); font-size: .8125rem; }
+.menu-pop button:hover { background: var(--color-track); color: var(--color-ink); }
+.menu-pop button .by { color: var(--color-muted); font-size: .75rem; white-space: nowrap; }
+.menu-pop button .ck { color: var(--color-accent-strong); }
+.menu-pop .gone { margin: 4px 8px 6px; padding-top: 8px; border-top: 1px solid var(--color-border-strong); color: var(--color-faint); font-size: .6875rem; line-height: 1rem; }
+
+/* ================= new session ================= */
+.new { width: 100%; max-width: 776px; margin: 0 auto; padding: 9vh 0 var(--s7); }
+.new .big { margin-bottom: var(--s5); font-family: var(--font-serif); font-weight: 400; font-size: 1.75rem; line-height: 1.25; color: var(--color-ink-bright); text-align: center; }
+.new .big span { color: var(--color-accent-strong); }
+.kind { display: flex; justify-content: center; margin-bottom: var(--s3); }
+.kind-in { display: inline-grid; grid-template-columns: 1fr 1fr; padding: 3px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-panel); }
+.kind button { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 132px; height: 34px; padding: 0 18px; border-radius: 9px; color: var(--color-muted); font-size: .875rem; font-weight: 500; }
+.kind button svg.i { width: 15px; height: 15px; }
+.kind button[aria-selected="true"] { background: var(--color-active); color: var(--color-ink-bright); box-shadow: inset 0 0 0 1px var(--color-border-strong); }
+.kind button[aria-selected="true"].k-plan svg.i { color: var(--color-rain); }
+.kind button[aria-selected="true"].k-build svg.i { color: var(--color-accent-strong); }
+.kind-hint { margin-bottom: var(--s4); color: var(--color-muted); font-size: .8125rem; text-align: center; }
+.shelves { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); margin-top: var(--s6); }
+.shelves.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.shelf h3 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 var(--s2); padding: 0 4px; color: var(--color-ink-dim); font-size: .8125rem; font-weight: 560; }
+.shelf h3 small { color: var(--color-faint); font-size: .75rem; font-weight: 400; }
+.shelf.lit h3 { color: var(--color-sun); }
+.items { border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-panel); }
+.shelf.lit .items { border-color: var(--color-sun-line); }
+.item { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: var(--s3); align-items: center; padding: 10px 12px; border-top: 1px solid var(--color-border-faint); font-size: .875rem; line-height: 1.35rem; color: var(--color-ink-dim); }
+.item:first-child { border-top: 0; }
+.item > svg.i { width: 15px; height: 15px; color: var(--color-faint); align-self: start; margin-top: 4px; }
+.item.rp > svg.i { color: var(--color-rain); }
+.item .tx { min-width: 0; }
+.item .tx b { display: block; color: var(--color-ink-bright); font-weight: 500; }
+.item .tx small { display: block; color: var(--color-muted); font-size: .75rem; line-height: 1.1rem; }
+.item.used { background: var(--color-rain-tint); }
+
+/* ================= phone ================= */
+@media (max-width: 800px) {
+  .mockbar { flex-wrap: nowrap; overflow-x: auto; padding: 6px 12px; }
+  .mockbar .rule, .mocknote { display: none; }
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .sidebar { display: none; }
+  .hdr { padding: 0 12px; gap: 8px; }
+  .hdr .menu { display: grid; }
+  .crumb .proj, .crumb .sep { display: none; }
+  .scroll { padding: 0 var(--s3); }
+  .dock { padding: 0 var(--s3) var(--s3); }
+  .tl { padding: var(--s5) 0 var(--s6); }
+  .new { padding-top: var(--s5); }
+  .new .big { font-size: 1.375rem; }
+  .kind button { min-width: 0; padding: 0 22px; }
+  .shelves.two { grid-template-columns: minmax(0, 1fr); }
+  .row-h { grid-template-columns: 16px minmax(0, 1fr) auto 10px; grid-template-areas: "mk nm tm ch" ". sm sm sm"; row-gap: 2px; }
+  .row-h .du { display: none; }
+  .row-h .sm { white-space: normal; flex-wrap: wrap; row-gap: 2px; }
+  .row-h .sm .ft { overflow: visible; }
+  .units { grid-template-columns: 16px 34px minmax(0, 1fr) 56px; }
+  .units .fc, .units .tc { display: none; }
+  .units > div > * + * { padding-left: var(--s2); }
+  .mockl { grid-template-columns: 16px minmax(0, 1fr); row-gap: 2px; }
+  .mockl .rd { display: none; }
+  .mockl .linkbtn { grid-column: 2; }
+  .line { grid-template-columns: 16px minmax(0, 1fr); }
+  .line .tail, .line .linkbtn { grid-column: 2; margin-top: 0; white-space: normal; }
+  .list li { grid-template-columns: 16px minmax(0, 1fr); }
+  .waitline .acts { margin-left: 0; flex-basis: 100%; padding-left: 28px; }
+  .doc { padding: var(--s3) var(--s4); }
+  .doc-h { flex-wrap: wrap; row-gap: 2px; }
+  .doc-h .st { margin-left: 0; flex-basis: 100%; }
+  .bubble { max-width: 92%; }
+  .opts { grid-template-columns: minmax(0, 1fr); }
+  .comp-bar .mode { display: none; }}
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="mockbar" id="mockbar">
+  <span class="grp"><b>Mock</b><span class="seg big" id="screens"></span></span>
+  <span class="rule"></span>
+  <span class="grp"><b>Example</b> The owner asked for a mock <span class="seg" data-key="mock"><button data-v="first">at the start</button><button data-v="later">during the plan</button><button data-v="no">never</button></span></span>
+  <span class="grp"><span class="seg"><button id="notesbtn" aria-pressed="false">Notes</button></span></span>
+  <div class="mocknote" id="mocknote"></div>
+</div>
+<div class="app">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="main">
+    <header class="hdr" id="hdr"></header>
+    <div id="view"></div>
+  </main>
+</div>
+<div class="notes" id="notes" hidden></div>
+
+<script>
+// ---------- helpers ----------
+const MD = "&ensp;·&ensp;";
+const H = (t) => t.replaceAll(" · ", MD);
+const svg = (d) => `<svg class="i" viewBox="0 0 16 16">${d}</svg>`;
+const UI = {
+  search: svg(`<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/>`),
+  side: svg(`<rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6 3v10"/>`),
+  plus: svg(`<path d="M8 3v10M3 8h10"/>`),
+  branch: svg(`<circle cx="5" cy="3.5" r="1.5"/><circle cx="5" cy="12.5" r="1.5"/><circle cx="11" cy="5.5" r="1.5"/><path d="M5 5v6M11 7c0 2.5-2 3-6 4"/>`),
+  down: svg(`<path d="M4 6l4 4 4-4"/>`),
+  menu: svg(`<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/>`),
+  more: svg(`<circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/>`),
+  bulb: svg(`<path d="M5.5 10.5C4.3 9.7 3.5 8.4 3.5 7a4.5 4.5 0 0 1 9 0c0 1.4-.8 2.7-2 3.5V12h-5z"/><path d="M6.5 14.2h3"/>`),
+  doc: svg(`<path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3M6 8.5h4M6 11h4"/>`),
+  build: svg(`<path d="M9.6 3.2a3.2 3.2 0 0 0-4 4L2.5 10.3v3.2h3.2l3.1-3.1a3.2 3.2 0 0 0 4-4l-2 2-1.9-.5-.5-1.9z"/>`),
+  lock: svg(`<rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>`),
+  x: svg(`<path d="M4 4l8 8M12 4l-8 8"/>`),
+  arrow: svg(`<path d="M3 8h10M9 4l4 4-4 4"/>`),
+  check: svg(`<path d="M3.5 8.5l3 3 6-6.5"/>`),
+  read: svg(`<path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3"/>`),
+  edit: svg(`<path d="M10.5 2.5l3 3L6 13H3v-3z"/>`),
+  bash: svg(`<path d="M3 4l4 4-4 4"/><path d="M8.5 12H13"/>`),
+};
+const send = `<svg width="14" height="14" viewBox="0 0 14 14" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 12V2M3 6l4-4 4 4"/></svg>`;
+const chev = `<span class="chev" aria-hidden="true"></span>`;
+function mk(state, size = 16) {
+  const v = `width="${size}" height="${size}" viewBox="0 0 16 16"`;
+  if (state === "done") return `<span class="mk"><svg ${v}><circle cx="8" cy="8" r="7" fill="#5fa97a"/><path d="M4.9 8.3l2.1 2.1 4.2-4.5" fill="none" stroke="#1b1b1a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span>`;
+  if (state === "wait") return `<span class="mk"><svg ${v}><circle cx="8" cy="8" r="6.4" fill="none" stroke="#e0b46a" stroke-width="1.6"/><circle cx="8" cy="8" r="3" fill="#e0b46a"/></svg></span>`;
+  if (state === "run") return `<span class="mk run" style="width:${size}px;height:${size}px"></span>`;
+  if (state === "skip") return `<span class="mk"><svg ${v}><circle cx="8" cy="8" r="6.2" fill="none" stroke="#3a3a37" stroke-width="1.5"/><path d="M5.4 8h5.2" stroke="#6f6d66" stroke-width="1.5" stroke-linecap="round"/></svg></span>`;
+  return `<span class="mk"><svg ${v}><circle cx="8" cy="8" r="6.2" fill="none" stroke="#4b4a46" stroke-width="1.5"/></svg></span>`;
+}
+
+// ---------- sample data ----------
+const TITLE = "Rate limits per project";
+const IDEA = "Rate limits per project: cap parallel sessions and the daily spend";
+// who can plan: one agent with one model, never a composition
+// The names are the catalog's (backend/internal/sessions/providers.go) and the composer's (en/common.ts, en/composer.ts).
+const MODELS = [
+  { agent: "Claude Code", model: "Fable 5.2" },
+  { agent: "Claude Code", model: "Opus 5.5" },
+  { agent: "Claude Code", model: "Sonnet 5.5" },
+  { agent: "Claude Code", model: "Haiku 5.5", noSpec: true }, // builds, never writes a spec
+  { agent: "OpenCode", model: "DeepSeek Flash" },
+  { agent: "OpenCode", model: "MiMo-V2.6-Pro" },
+].map((m) => ({ ...m, short: m.model }));
+const NM = MODELS.length, OPUS = 1;
+const COMPS = [{ name: "Claude only" }, { name: "Mixed (DeepSeek)" }, { name: "Mixed (MiMo)" }];const VERSIONS = {
+  1: { points: [
+    ["A <code>limits</code> row per project: the highest number of parallel sessions."],
+    ["The server refuses a session start over the cap with <code>limit_reached</code>; the composer says why."],
+    ["Settings → Projects gets the field, empty means no cap."] ], open: [] },
+  2: { points: [
+    ["A <code>limits</code> row per project: the highest number of parallel sessions and a daily spend cap.", 1],
+    ["The server refuses a session start over a cap with <code>limit_reached</code>; the composer says why."],
+    ["Spend comes from the usage table, summed per day.", 1],
+    ["Settings → Projects gets both fields, empty means no cap.", 1] ],
+    open: ["Does a session started by another session count toward the parallel cap?", "The daily cap is reached while a turn runs: finish the turn, or stop it?"] },
+  3: { points: [
+    ["A <code>limits</code> row per project: the highest number of parallel sessions and a daily spend cap."],
+    ["The server refuses a start over a cap with <code>limit_reached</code>. Started sessions count like any other.", 1],
+    ["Spend comes from the usage table, summed per day in the server's time zone; the UI names the zone.", 1],
+    ["A running turn finishes; the next message is refused until the day ends or the cap is raised.", 1],
+    ["The cap is checked inside the transaction that inserts the session: two starts at once cannot both pass.", 1],
+    ["Settings → Projects gets both fields, empty means no cap."] ], open: [],
+    units: [["U1", "Migration and model"], ["U2", "Guard in start and send"], ["U3", "Settings fields"], ["U4", "Notice in composer and sidebar"]] },
+  4: { points: [
+    ["A <code>limits</code> row per project: the highest number of parallel sessions and a daily spend cap."],
+    ["The server refuses a start over a cap with <code>limit_reached</code>. Started sessions count like any other."],
+    ["Spend comes from the usage table, summed per day in the server's time zone; the UI names the zone."],
+    ["A running turn finishes; the next message is refused until the day ends or the cap is raised."],
+    ["The cap is checked inside the transaction that inserts the session: two starts at once cannot both pass."],
+    ["Settings → Projects gets both fields, empty means no cap."],
+    ["A second pair of caps per user, across projects; the lower cap wins.", 1] ], open: [],
+    units: [["U1", "Migration and model"], ["U2", "Guard in start and send"], ["U3", "Settings fields"], ["U4", "Notice in composer and sidebar"], ["U5", "Caps per user"]] },
+};
+const OBJECTIONS = [
+  ["The server's zone and en-CH can differ around midnight.", "worked in: point 3 names the server's zone, the UI shows it"],
+  ["Two starts at once both read a free slot.", "worked in: point 5 moves the check into the insert transaction"],
+];
+
+// ---------- state ----------
+const q = new URLSearchParams(location.search);
+const SCREENS = [["new", "New session"], ["draft", "{P} session: draft"], ["checked", "{P} session: approval"], ["handoff", "{P} session: handoff"], ["simple", "Build: simple"], ["orch", "Build: orchestrated"]];
+const S = {
+  screen: q.get("s") || "new",
+  kind: q.get("kind") || "plan",          // the new session's switch
+  term: "spec",
+  mock: q.get("mock") || "first",         // when the owner asked for a mock: first, later, no
+  planModel: OPUS,                         // who plans
+  pick: Number(q.get("pick")) || OPUS,    // build: a model, or from NM on a composition
+  attached: q.get("plan") === "1",        // build: a ready plan in the box
+  text: "",
+  menu: false,
+  implModel: Number(q.get("im")) || OPUS, implComp: 0,
+  cont: q.get("cont") === "1",                            // B: the owner took "Continue here"
+  ver: null, late: Number(q.get("late")) || 0,
+  flip: new Set((q.get("open") || "").split(",").filter(Boolean)), // stations toggled away from their default
+  notes: false,
+};
+// Spec is the session kind and what it hands over. Plan stays the word for the plan tool's document and its station.
+const TERM = { spec: { P: "Spec", p: "spec", Ps: "Specs", ps: "specs", PU: "SPEC" } };
+const tr = (s) => { const t = TERM[S.term]; return s.replace(/\{(PU|Ps|ps|P|p)\}/g, (_, k) => t[k]); };
+const $ = (x) => document.querySelector(x);
+const latest = () => (S.screen === "draft" ? 2 : 3);
+const planner = () => MODELS[S.planModel];
+// who reads a plan against its writer is never picked, it follows from the writer: the other agent's default model
+const checkerOf = (i) => (MODELS[i].agent === "Claude Code" ? "DeepSeek Flash" : "Opus 5.5");
+const checker = () => checkerOf(S.planModel);
+// B: the plan session goes on as the build, only with the agent that planned
+const merged = () => S.cont;
+
+// ---------- sidebar: no agent pills, the only pill marks a plan session ----------
+function srow(o) {
+  return `<button class="srow ${o.child ? "child" : ""} ${o.sub ? "" : "one"}" ${o.cur ? 'aria-current="true"' : ""} ${o.go ? `data-set="screen=${o.go}"` : ""}><span class="s-title">${o.title}</span><span class="s-right">${o.right}</span>${o.sub ? `<span class="s-sub">${o.sub}</span>` : ""}</button>`;
+}
+const pill = `<span class="prov">{PU}</span>`;
+// the second line, no branch any more: the course line where a session has stations (d done, r running, w waits, p pending),
+// "From spec" under a simple build that came from one, nothing under a simple session
+const cl = (states, text) => `<span class="minis" aria-hidden="true">${[...states].map((c) => `<i class="${c}"></i>`).join("")}</span><span>${text}</span>`;
+const fromSpec = `${UI.doc}<span>From {p}</span>`;
+const stat = (c, t) => `<span class="status st-${c}">${t}</span>`;
+function sidebarH() {
+  const s = S.screen, rows = [];
+  const built = ["simple", "orch"].includes(s);
+  if (s !== "new") {
+    const st = s === "draft" ? stat("approval", "Question") : s === "checked" || s === "handoff" ? stat("approval", "Approval") : `<span class="s-time">Ready</span>`;
+    const m2 = S.mock === "no" ? "pp" : "dd";
+    const line = s === "draft" ? cl(m2 + "wpp", "Plan: waiting on you") : s === "checked" ? cl(m2 + "wdp", "Plan: waiting on you") : s === "handoff" ? cl(m2 + "ddw", "Build: waiting on you") : cl(m2 + "ddd", "5 of 5");
+    if (s === "simple" && merged()) rows.push(srow({ title: TITLE, right: stat("working", "Working"), sub: line + pill, cur: true }));
+    else {
+      const plan = srow({ title: TITLE, right: st, sub: line + pill, cur: !built, go: built ? "handoff" : "" });
+      const build = built ? srow({ title: TITLE, right: stat("working", "Working"), sub: s === "simple" ? fromSpec : cl("drpppp", "Units: running"), cur: true, child: true }) : "";
+      rows.push(`<div class="chain">${plan}${build}</div>`);
+    }
+  }
+  rows.push(srow({ title: "Egress hosts show what runs over them", right: `<span class="s-time">14m</span>` }));
+  rows.push(`<div class="chain">${srow({ title: "Archive export as zip", right: `<span class="s-time">2d</span>`, sub: cl("ddddd", "5 of 5") + pill })}${srow({ title: "Archive export as zip", right: stat("done", "Done"), sub: fromSpec, child: true })}</div>`);
+  rows.push(srow({ title: "Sandbox disk usage in System", right: `<span class="s-time">Ready</span>`, sub: cl("ppddw", "Build: waiting on you") + pill }));
+  rows.push(srow({ title: "Why is the gate slow on arm64?", right: `<span class="s-time">3d</span>` }));
+  const all = rows.join("");
+  return `<div class="sb-top"><span class="wordmark">flow</span><span style="display:flex;gap:2px"><span class="icon-btn">${UI.search}</span><span class="icon-btn">${UI.side}</span></span></div>
+    <div class="sb-tools"><button class="nav-row" data-set="screen=new" ${s === "new" ? 'aria-current="true"' : ""}><span class="plus-disc">${UI.plus}</span>New session</button></div>
+    <div class="sb-list"><div class="sb-proj-head">${UI.down}<span class="mono-badge">FL</span><span class="nm">flow</span><span class="n">${all.split('class="srow').length - 1}</span></div>${all}</div>`;
+}
+
+// ---------- header: title and branch, nothing else ----------
+function hdrH() {
+  const s = S.screen, crumb = (t) => `<span class="icon-btn menu">${UI.menu}</span><div class="crumb"><span class="proj"><span class="mono-badge">FL</span>flow</span><span class="sep">/</span><span class="ttl">${t}</span></div>`;
+  if (s === "new") return crumb("New session");
+  const tail = `<span class="grow"></span><span class="icon-btn">${UI.more}</span>`;
+  if (["draft", "checked", "handoff"].includes(s)) return `${crumb(TITLE)}${pill}${tail}`;
+  return `${crumb(TITLE)}<span class="branch">${UI.branch}rate-limits</span>${tail}`;
+}
+
+// ---------- new session ----------
+function pickLabel(i) {
+  if (i >= NM) return `${COMPS[i - NM].name}<span class="ag">Orchestrated</span>`;
+  return `${MODELS[i].model}<span class="ag">${MODELS[i].agent}</span>`;
+}
+function menuH(plan) {
+  const cur = plan ? S.planModel : S.pick, key = plan ? "planModel" : "pick";
+  const it = (i, a, b) => `<button data-set="${key}=${i};menu=false"><span>${a}</span><span class="by">${b}</span><span class="ck">${cur === i ? UI.check : ""}</span></button>`;
+  let h = `<h6>One agent, one model</h6>${MODELS.map((m, i) => (plan && m.noSpec ? "" : it(i, m.model, m.agent))).join("")}`;
+  if (plan) h += `<div class="gone">No compositions and no Haiku here: one capable model writes the plan, the check runs on another.</div>`;
+  else h += `<h6>Compositions</h6>${COMPS.map((c, i) => it(i + NM, c.name, "Orchestrated")).join("")}`;
+  return `<div class="menu-pop" id="menu">${H(h)}</div>`;
+}
+function newH() {
+  const plan = S.kind === "plan", comp = !plan && S.pick >= NM;
+  const blocked = comp && !S.attached;
+  const kind = `<div class="kind"><div class="kind-in" role="tablist" aria-label="Kind of session">
+    <button role="tab" class="k-plan" aria-selected="${plan}" data-set="kind=plan;menu=false">${UI.doc}{P}</button>
+    <button role="tab" class="k-build" aria-selected="${!plan}" data-set="kind=build;menu=false">${UI.build}Build</button></div></div>
+    <p class="kind-hint">${plan ? "Reads and asks, writes a mock when the {p} needs one. Commits nothing. Ends with a checked {p} you can build from." : "Writes code. From a ready {p}, or straight from your message."}</p>`;
+  const attach = !plan && S.attached ? `<div class="attach">${UI.doc}<span class="t">${TITLE}</span><span class="v">{P} · plan v3 approved</span><button data-set="attached=false" aria-label="Remove the {p}">${UI.x}</button></div>` : "";
+  const ph = S.text ? S.text : plan ? "Describe what the {p} should cover" : S.attached ? "Add a note for the build (optional)" : "Describe a task or ask a question";
+  const composer = `<div class="composer">${attach}<div class="ta ${S.text ? "has" : ""}">${ph}</div><div class="comp-bar"><span class="plus">${UI.plus}</span><span class="grow"></span>
+    <button class="send labeled"${blocked ? "disabled" : ""} data-set="screen=${plan ? "draft" : comp ? "orch" : "simple"};cont=false"><span>${plan ? "Write a {p} in flow" : "Start in flow"}</span>${send}</button></div></div>`;
+  let under;
+  if (plan) under = `<button class="picker" data-set="menu=${!S.menu}" aria-expanded="${S.menu}">${pickLabel(S.planModel)}${chev}</button>
+    <span class="picker ro" title="Fixed for a {p} session">${UI.lock}Writes mocks, no commit, no push</span>
+    <span class="picker ro" title="Follows from the model, not a choice">Checked by ${checkerOf(S.pick < NM ? S.pick : OPUS)}</span>`;
+  else under = `<button class="picker" data-set="menu=${!S.menu}" aria-expanded="${S.menu}">${pickLabel(S.pick)}${chev}</button>
+    <span class="picker">Auto${chev}</span>
+    ${blocked ? `<div class="comp-note">An orchestrated build starts from a ready {p}. Pick one below, or switch to {P} and write one first.</div>` : ""}`;
+  const ideas = [IDEA, "Session list: filter by agent", "Schedules: skip a run while the last one still works"];
+  const ideaRow = (t, i) => `<div class="item">${UI.bulb}<span class="tx">${t}</span><button class="btn sm" data-idea="${i}">${plan ? "{P} this" : "Use"}</button></div>`;
+  const ideasH = `<section class="shelf"><h3>Ideas for flow<small>${plan ? "the start of a {p}" : "click one to put it into the box"}</small></h3><div class="items">${ideas.map(ideaRow).join("")}</div></section>`;
+  const ready = [[TITLE, "v3 · approved today 14:35 · Opus 5.5", true], ["Sandbox disk usage in System", "v1 · approved 12.12.2026 · MiMo-V2.6-Pro", false]];
+  const readyH = `<section class="shelf ${blocked ? "lit" : ""}"><h3>Ready {ps}<small>approved, not built yet</small></h3><div class="items">${ready.map(([t, m, on]) =>
+    `<div class="item rp ${on && S.attached ? "used" : ""}">${UI.doc}<span class="tx"><b>${t}</b><small>${m}</small></span><button class="btn sm" ${on ? `data-set="attached=${!S.attached}"` : ""}>${on && S.attached ? "In the box" : "Build this"}</button></div>`).join("")}</div></section>`;
+  return `<div class="scroll"><div class="new">
+    <p class="big">${plan ? "What needs a {p} in" : "What do you want to build in"} <span>flow</span>?</p>
+    ${kind}${composer}<div class="comp-under">${under}${S.menu ? menuH(plan) : ""}</div>
+    <div class="shelves ${plan ? "" : "two"}">${plan ? ideasH : readyH + ideasH}</div></div></div>`;
+}
+
+// ---------- station bodies ----------
+const part = (h) => `<div class="part">${h}</div>`;
+const convo = (items) => `<div class="thr"><div class="sub">Conversation</div>${items.map((it) =>
+  it.u ? `<div class="u"><div class="bubble">${it.u}</div><div class="meta">${it.t}</div></div>` : `<div class="answer">${it.a}</div>`).join("")}</div>`;
+const work = (n) => `<div class="work"><span class="wl">${H(`Work · ${n} steps`)} ${chev}</span></div>`;
+const trow = (ic, verb, text, live) => `<div class="trow"><span class="ticon">${UI[ic]}</span><span class="ttext"><span class="verb">${verb}</span><span class="mono">${text}</span>${live ? `<span class="live">· ${live}</span>` : ""}</span></div>`;
+// the plan document: its versions are the tabs a station's rounds already use
+function docH(last, status, cls, tabs = true) {
+  const v = Math.min(S.ver || last, last), d = VERSIONS[v];
+  const tb = tabs && last > 1 ? `<div class="tabs" role="tablist">${Array.from({ length: last }, (_, i) => `<button role="tab" aria-selected="${v === i + 1}" data-set="ver=${i + 1}">${mk(i + 1 < last || cls === "" ? "done" : "wait", 12)}v${i + 1}</button>`).join("")}</div>` : "";
+  const pts = d.points.map(([t, neu]) => `<li class="${neu && tabs ? "neu" : ""}">${t}${neu && tabs ? `<span class="tag">new in v${v}</span>` : ""}</li>`).join("");
+  let h = `<div class="doc-h"><h4>${TITLE}</h4><span class="st ${v === last ? cls : "dim"}">${v === last ? status : `replaced by v${last}`}</span></div><ul>${pts}</ul>`;
+  if (d.open.length) h += `<div class="dsub">Open questions<span class="cnt">${d.open.length} open</span></div><ul class="q">${d.open.map((t) => `<li>${t}</li>`).join("")}</ul>`;
+  if (d.units) h += `<div class="dsub">Units</div><div class="ul">${d.units.map(([c, t]) => `<b>${c}</b> ${t}`).join(MD)}</div>`;
+  return `${tb}<div class="card doc">${h}</div>`;
+}
+const mockArt = () => `<div class="mockl">${mk("done", 12)}<span class="rd">Round 1</span><span class="fl"><code>docs/mock/limits-settings.html</code>&ensp;<span class="add">+212</span></span><button class="linkbtn">Open preview</button></div>`;
+const objections = () => `<ul class="list">${OBJECTIONS.map(([a, b]) => `<li>${mk("done", 12)}<span>${a}<span class="subl">${b}</span></span></li>`).join("")}</ul>`;
+const waitLine = (text, btns) => `<div class="waitline">${mk("wait")}<span>${H(text)}</span><span class="acts">${btns.map(([t, p, set]) => `<button class="btn ${p ? "primary" : ""}" ${set ? `data-set="${set}"` : ""}>${t}</button>`).join("")}</span></div>`;
+
+// the Build station of a plan session: the choice of what implements it
+function handH() {
+  // three ways, each with its own button: no selection first, no line that repeats the station's fact
+  const seg = (key, arr, cur) => `<span class="aseg">${arr.map((t, i) => `<button aria-pressed="${cur === i}" data-set="${key}=${i}">${t}</button>`).join("")}</span>`;
+  const head = (t, btn, p, set) => `<div class="opt-h"><span>${H(t)}</span><button class="btn ${p ? "primary" : ""}" data-set="${set}">${btn}</button></div>`;
+  const o0 = `<div class="opt wide">${head(`In this session · ${planner().short}`, "Continue here", 1, "screen=simple;cont=true")}
+    <p class="opt-d">${planner().short} already knows the code it read for the {p} and starts at once. No steps.</p></div>`;
+  const o1 = `<div class="opt">${head("New session, simple", "Start", 0, "screen=simple;cont=false")}
+    <p class="opt-d">One agent builds it, you talk to it. No steps.</p>
+    <div class="rowl">${seg("implModel", MODELS.map((m) => m.short), S.implModel)}</div></div>`;
+  const o2 = `<div class="opt">${head("New session, orchestrated", "Start", 0, "screen=orch;cont=false")}
+    <p class="opt-d">A composition builds the units, reviews and merges.</p>
+    <div class="rowl">${seg("implComp", COMPS.map((c) => c.name), S.implComp)}</div></div>`;
+  return part(`<div class="opts">${o0}${o1}${o2}</div><p class="fine"><b>A new session</b> starts with only the {p}, on its own branch, and reads the code again. This session stays as it is.</p>`);
+}
+
+// ---------- the courses: every session's steps are stations of one accordion ----------
+const pend = (k, name) => ({ k, name, state: "pending", fact: "not yet" });
+const skip = (k, name) => ({ k, name, state: "skip", fact: "not needed" });
+const ideaMsg = { u: IDEA, t: `${UI.bulb}from an idea${MD}14:05` };
+// the stations a plan session runs through, by how far it is
+function planRows(stage) {
+  // the mock is asked for at any time, nothing is set beforehand: first thing, in the middle of the plan, or never
+  const later = S.mock === "later";
+  const wish = { u: "Good. The daily spend too, not only the parallel sessions.", t: later ? "14:21" : "14:14" };
+  const v1 = { a: "I read how a session starts and where the usage figures live. Nothing to look at here, so no mock: v1 is the first draft." };
+  const mock = { k: "mock", name: "Mock", state: "done", fact: "docs/mock/limits-settings.html", note: later ? "asked during the plan" : "", du: "4m 10s", tm: later ? "14:19" : "14:11",
+    body: () => part(mockArt()) + convo(later
+      ? [{ u: "I cannot picture the two fields in Settings. Show me a mock.", t: "14:15" }, { a: "The plan waits at v1. Here is a mock of the settings fields; v2 follows once you looked at it." }]
+      : [ideaMsg, { a: "I read how a session starts and where the usage figures live. A mock of the settings fields first, so we talk about the same thing." }]) + work(11) };
+  const mrev = { k: "mrev", name: "Mock review", state: "done", fact: "accepted, with one wish", tm: wish.t,
+    body: () => part(`<div class="line">${mk("done", 12)}<span>${H("<b>Accepted</b> · 1 round")}</span><span class="tail">${wish.t}</span></div>`) + convo([wish]) };
+  if (S.mock === "no") return [skip("mock", "Mock"), skip("mrev", "Mock review"), ...planRows0(stage, [ideaMsg, v1, wish])];
+  return [mock, mrev, ...planRows0(stage, later ? [ideaMsg, v1] : [])];
+}
+function planRows0(stage, pre) {
+  if (stage === "draft") return [
+    { k: "spec", name: "Plan", state: "wait", fact: "waiting on you · 2 questions", note: "v2", du: "6m 20s", tm: "14:22", def: true,
+      body: () => part(docH(2, "Draft", "sun")) + part(waitLine("Question 1 of 2 · do started sessions count toward the cap?", [["No, only the ones I start", 0, "screen=checked"], ["Yes, every session", 1, "screen=checked"]]))
+        + convo([...pre, { a: "v2 adds the spend cap, summed from the usage table. Two things are open before the plan can go to the check." }]) + work(9) },
+    { ...pend("check", "Plan check"), fact: `not yet · ${checker()} reads it before you approve` }];
+  const talk = [...pre, { u: "Every session counts. A running turn finishes, the next message is refused.", t: "14:25" }, { a: "Both answers are in v3. The check raised two objections, the day boundary and a race at the cap; both are worked in." }];
+  // late: the owner asked for a larger change after the check (1), then had it checked again (2). A check belongs to
+  // the version it read; a newer plan marks it stale, nothing reruns by itself. The second pass goes to the same
+  // reviewer session, which still holds the version it read and its objections.
+  const late = stage === "approval" ? S.late : 0, v = late ? 4 : 3;
+  VERSIONS[4].points[6][0] = `A second pair of caps per user, across projects${late === 2 ? "; the lower cap wins" : ""}.`; // pass 2's objection, worked in
+  if (late) talk.push({ u: "Add a cap per user too, across projects.", t: "14:38" },
+    { a: late === 2 ? `v4 adds the cap per user. ${checker()} read it again and asked which cap wins; the lower one does, it is in point 7.` : `v4 adds the cap per user, with a fifth unit. ${checker()} read v3: this change is not checked.` });
+  const spec = stage === "approval"
+    ? { k: "spec", name: "Plan", state: "wait", fact: "waiting on you · approve the plan", note: `v${v}`, du: late ? "14m 30s" : "11m 05s", tm: late ? "14:41" : "14:32", def: true,
+        body: () => part(docH(v, "Awaiting your approval", "sun")) + part(waitLine("Waiting on you · approve the plan", [["Ask for changes", 0, late ? "" : "late=1;ver=0"], ["Approve", 1, "screen=handoff"]])) + convo(talk) + work(late ? 19 : 14) }
+    : { k: "spec", name: "Plan", state: "done", fact: "v3 · approved 14:35", note: "3 versions", du: "11m 05s", tm: "14:35",
+        body: () => part(docH(3, "Approved 14:35", "")) + convo(talk) + work(14) };
+  const pass1 = () => part(objections()) + work(3);
+  const check = late === 1
+    ? { k: "check", name: "Plan check", state: "wait", fact: "read v3 · the plan is v4", note: checker(), du: "1m 48s", tm: "14:32", def: true,
+        body: () => part(`<div class="waitline"><span class="mkw">${mk("wait")}</span><span>${H(`${checker()} read v3 · v4 is not checked`)}</span><span class="acts"><button class="btn" data-set="late=2">Check again</button></span></div><p class="fine">The same reviewer goes on: it still has v3 and its two objections, and reads only what changed. You can also approve without it.</p>`) + pass1() }
+    : late === 2
+    ? { k: "check", name: "Plan check", state: "done", fact: "read v4 · 1 objection, worked in", note: `${checker()} · 2 passes`, du: "2m 26s", tm: "14:41", def: true,
+        body: () => `<div class="tabs" role="tablist"><button role="tab" aria-selected="false">${mk("done", 12)}Pass 1 · v3</button><button role="tab" aria-selected="true">${mk("done", 12)}Pass 2 · v4</button></div>`
+          + part(`<ul class="list"><li>${mk("done", 12)}<span>Both objections of pass 1 are still answered in v4.<span class="subl">known from pass 1, only checked against the change</span></span></li><li>${mk("done", 12)}<span>A cap per user and a cap per project can disagree.<span class="subl">worked in: point 7, the lower cap wins</span></span></li></ul>`)
+          + part(`<div class="line">${mk("done", 12)}<span>${H("Same reviewer session · read only the change from v3 to v4 · 38s")}</span></div>`) }
+    : { k: "check", name: "Plan check", state: "done", fact: `read v${v} · 2 objections, worked in`, note: checker(), du: "1m 48s", tm: "14:32", body: pass1 };
+  return [spec, check];
+}
+// the plan as the first station of a build session it was handed to
+const specFrom = () => ({ k: "spec", name: "{P}", state: "done", fact: "plan v3 · approved 14:35", note: "from its {p} session", tm: "14:35",
+  body: () => part(docH(3, "Approved 14:35", "", false)) + (S.mock === "no" ? "" : part(mockArt())) + part(`<div class="line">${mk("done", 12)}<span>${H(`Written by ${planner().short} · checked by ${checker()} · 3 versions`)}</span><button class="linkbtn" data-set="screen=handoff">Open the {p} session</button></div>`) });
+function rowsFor() {
+  const s = S.screen;
+  if (s === "draft") return [...planRows("draft"), pend("build", "Build")];
+  if (s === "checked") return [...planRows("approval"), pend("build", "Build")];
+  if (s === "handoff") return [...planRows("done"), { k: "build", name: "Build", state: "wait", fact: "waiting on you · choose what builds it", tm: "14:35", def: true, body: handH }];
+  // B, same agent: the spec's course stays above the plain thread, its handoff station done
+  if (s === "simple") return [...planRows("done"), { k: "build", name: "Build", state: "done", fact: `continued here · ${planner().short}`, tm: "14:36",
+    body: () => part(`<div class="line">${mk("done", 12)}<span>${H(`Simple · ${planner().short} · no steps from here on`)}</span></div>`) }];
+  // orchestrated: Plan and Plan check are not run here, the plan arrives done
+  const U = [["done", "U1", "Migration and model", 3, "+84", "6m 12s"], ["done", "U2", "Guard in start and send", 4, "+131", "9m 40s"], ["run", "U3", "Settings fields", 5, "", ""], ["pending", "U4", "Notice in composer and sidebar", "", "", ""]];
+  const tbl = `<div class="units"><div><span></span><span>Unit</span><span>Title</span><span class="r fc">Files</span><span class="r">Lines</span><span class="r tc">Time</span></div>${U.map(([st, c, t, f, l, d]) =>
+    `<div class="${st === "done" ? "" : "dim"}"><span class="mkc">${mk(st, 12)}</span><span class="cd">${c}</span><span>${t}</span><span class="r fc">${f}</span><span class="r add">${l}</span><span class="r tc">${d}</span></div>`).join("")}</div>`;
+  const units = { k: "units", name: "Units", state: "run", fact: "2 of 4 done, U3 running", du: "20m 02s", tm: "14:36", def: true,
+    body: () => part(tbl) + convo([{ a: "The {p} names four units. U1 and U2 are in, U3 runs, U4 waits for it: both touch the composer." }]) + work(6) };
+  return [specFrom(), units, pend("review", "Code review"), pend("gate", "Gate"), pend("merge", "Merge"), pend("release", "Release")];
+}
+function courseH() {
+  return `<div class="acc">${rowsFor().map((r) => {
+    const fixed = r.state === "pending" || r.state === "skip";
+    const open = !fixed && (r.def ? !S.flip.has(r.k) : S.flip.has(r.k));
+    const head = `<button class="row-h" ${fixed ? "disabled" : `data-flip="${r.k}" aria-expanded="${open}"`}>${mk(r.state)}<span class="nm">${r.name}</span><span class="sm"><span class="ft">${H(r.fact)}</span>${r.note ? `<span class="note">${r.note}</span>` : ""}</span><span class="du">${r.du || ""}</span><span class="tm">${r.tm || ""}</span>${fixed ? `<span class="nochev"></span>` : chev}</button>`;
+    return `<div class="row ${r.state} ${open ? "open" : ""}">${head}${open ? `<div class="row-b">${r.body()}</div>` : ""}</div>`;
+  }).join("")}</div>`;
+}
+// a simple build has no course: a plain thread, the spec is what its first message carries
+function simpleH() {
+  const att = `<button class="att" data-set="screen=handoff">${UI.doc}<span class="tx"><b>${TITLE}</b><small>${H(`{P} v3 · approved 14:35 · ${planner().short}, checked by ${checker()}`)}</small></span></button>`;
+  const first = merged() ? "" : `<div class="u">${att}<div class="bubble">Build this {p}.</div><div class="meta">14:36</div></div>`;
+  return `${merged() ? courseH() : ""}<div class="thr plain">${first}
+    <div class="answer">${merged() ? "Building it as planned." : "The {p} is clear, no questions."} I start with the migration and the model, then the guard in the session start.</div>
+    <div class="work"><span class="wl">${H("Work · 4 steps")} <span class="chev dn"></span></span><div class="trows">${trow("read", "Read", "backend/internal/store/model.go")}${trow("edit", "Write", "backend/internal/store/migrations/0061_project_limits.sql")}${trow("edit", "Edit", "backend/internal/store/model.go")}${trow("bash", "Bash", "go test ./internal/store/", "running")}</div></div></div>`;
+}
+function sessionH() {
+  const s = S.screen, isPlan = ["draft", "checked", "handoff"].includes(s);
+  const m = s === "simple" && merged() ? planner() : MODELS[S.implModel];
+  const label = isPlan ? `{P} · ${planner().short}` : s === "orch" ? `Orchestrated · ${COMPS[S.implComp].name}` : `${m.model} · ${m.agent}`;
+  const who = isPlan ? `<span class="who you">waiting on: you</span>` : `<span class="who working">working</span>`;
+  const ph = s === "draft" ? "Answer the question" : s === "checked" ? "Ask for a change to the plan" : s === "handoff" ? "Ask for a change: it makes v4" : "Describe a task or ask a question";
+  return `<div class="scroll"><div class="tl">${s === "simple" ? simpleH() : courseH()}</div></div>
+    <div class="dock"><div class="dock-in"><div class="composer"><div class="ta">${ph}</div><div class="comp-bar"><span class="plus">${UI.plus}</span><span class="mode">${H(label)}</span><span class="grow"></span>${who}<span class="send">${send}</span></div></div></div></div>`;
+}
+
+// ---------- mock notes ----------
+function noteLine() {
+  const s = S.screen;
+  if (s === "new") return S.kind === "plan" ? "{P}: one model, no Haiku, no compositions, no mode picker. The tools are fixed: it writes mocks, it never commits or pushes." : "Build: pick a composition in the model picker, the start is blocked until a ready {p} is in the box.";
+  if (s === "draft") return "The stations of today's orchestrated course, up to the plan check, under their names of today. Versions are the tabs of the Plan station. Click a station to open it.";
+  if (s === "checked") return S.late === 1 ? "A larger change after the check: the plan is v4, the check read v3 and says so. Nothing reruns by itself; «Check again» is yours to press."
+    : S.late === 2 ? "Pass 2 went to the same reviewer session: it kept v3 and its objections, read only the change."
+    : "Plan check: another model read the plan, fixed by the writer's model. Click «Ask for changes» to see a larger change after the check.";
+  if (s === "handoff") return "The last station is Build: what implements the {p} is chosen only here. Three ways, each with its own button; pick a model or composition first where there is one.";
+  if (s === "simple") return merged() ? "Continued here: the {p}'s stations stay above, the build goes on below as a plain thread." : "Simple mode has no steps: a plain thread, the {p} comes with the first message. A release or deploy happens when you ask for it.";
+  if (s === "orch") return "Today's orchestrated course without Plan and Plan check: the {P} station arrives done from the {p} session.";
+  return "";
+}
+const NOTES = `<h2>What this mock proposes</h2>
+<p><b>One way to show steps.</b> Every session with steps shows them as the stations of the accordion the orchestrated session has today: name, fact, duration, time, the artifact and the conversation inside. Nothing sits above the thread.</p>
+<p><b>A {p} session is the first half of today's course.</b> Mock, Mock review, Plan, Plan check, under their names of today, with the approval in the Plan station. Spec names the session and what it hands over; Plan stays the word for the plan tool's document. Versions of the plan are that station's tabs, as rounds and passes are elsewhere. Its last station, Build, is the handoff.</p>
+<p><b>A mock is optional and never set beforehand.</b> There is no switch for it in the app: you ask for a mock whenever you want one, at the start or in the middle of the plan, and the Mock station fills. A {p} that never needed one shows Mock and Mock review as not needed. The «Example» switch above only picks which of these stories the mock tells.</p>
+<p><b>An orchestrated build is the second half.</b> It opens with the {P} station, done, and goes on with Units, Code review, Gate, Merge, Release.</p>
+<p><b>A simple build has no steps.</b> That is simple mode: a plain thread as today, the {p} attached to its first message. Nothing is stamped; if the agent does not release or deploy by itself, you ask for it.</p>
+<p><b>New session.</b> The switch {P} | Build over the composer. {P}: one agent with one model and no mode picker. Its tools are fixed: reading, searching, web and writing what a UI mock needs; no commit, no push. Build: as today, plus the shelf of ready {ps}.</p>
+<p><b>Session list.</b> No agent pills any more; the one pill marks a {p} session. No branch name either: a session with stations shows the course line, a simple build from a {p} «From {p}», a simple session nothing. The branch stays in the session's header.</p>
+<p><b>Orchestrating needs a ready {p}.</b> A composition cannot start without one and the orchestrator never plans: Plan and Plan check leave the orchestrated course. Orchestration pays off for larger work; for a small change it runs too long.</p>
+<p><b>One colour for what you do.</b> Every button that acts (approve, answer, continue, send) is the accent, in a station as in a plain thread; today the orchestrated course paints them yellow. Yellow only marks that something waits on you.</p>
+<p><b>Another model reads the plan.</b> Plan check runs before the approval, as in today's orchestrated course. Its model is not picked: it follows from the writer, the other agent's default model. Claude writes, DeepSeek Flash reads; DeepSeek or MiMo writes, Opus 5.5 reads. The composer and the station name it beforehand.</p>
+<p><b>A check belongs to the version it read.</b> The station names it («read v3»). A plan changed afterwards marks the check stale; nothing reruns by itself, since the agent cannot tell a large change from a small one and every check breeds changes. «Check again» is the owner's; approving without it stays possible. Objections worked in do not make a check stale.</p>
+<p><b>A second pass is warm.</b> The reviewer is a session of its own and stays open while the {p} session lives, instead of being ended after its answer as today. Pass 2 is one more message to it: it still holds the version it read and its objections, gets what changed, and says which objections still hold and what is new.</p>
+<p><b>Three ways to build.</b> Continue here: the model that wrote the {p} builds in the same session, because it already knows the code; the stations stay above, a plain thread follows. Or a new session, simple or orchestrated, that starts clean with only the {p}.</p>`;
+
+// ---------- render ----------
+function render() {
+  document.body.className = "s-" + S.screen;
+  $("#screens").innerHTML = tr(SCREENS.map(([k, n]) => `<button data-set="screen=${k}" aria-pressed="${S.screen === k}">${n}</button>`).join(""));
+  document.querySelectorAll(".seg[data-key]").forEach((seg) => seg.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(S[seg.dataset.key]) === b.dataset.v)));
+  $("#mocknote").textContent = tr(noteLine());
+  $("#sidebar").innerHTML = tr(sidebarH());
+  $("#hdr").innerHTML = tr(hdrH());
+  const s = S.screen;
+  $("#view").innerHTML = tr(s === "new" ? newH() : sessionH());
+  $("#notes").hidden = !S.notes; $("#notes").innerHTML = tr(NOTES); $("#notesbtn").setAttribute("aria-pressed", S.notes);
+}
+const val = (v) => (v === "true" ? true : v === "false" ? false : /^-?\d+$/.test(v) ? Number(v) : v);
+const fresh = () => { S.ver = null; S.menu = false; S.late = 0; S.flip.clear(); };
+document.addEventListener("click", (e) => {
+  const hit = (x) => e.target.closest(x); let b;
+  if ((b = hit(".seg[data-key] button"))) { S[b.parentElement.dataset.key] = val(b.dataset.v); return render(); }
+  if (hit("#notesbtn")) { S.notes = !S.notes; return render(); }
+  if ((b = hit("[data-idea]"))) { S.text = b.closest(".item").querySelector(".tx").textContent; S.attached = false; return render(); }
+  if ((b = hit("[data-set]"))) {
+    const before = S.screen;
+    b.dataset.set.split(";").forEach((p) => { const [k, v] = p.split("="); S[k] = val(v); });    if (S.screen !== before) fresh();
+    return render();
+  }
+  if ((b = hit("[data-flip]"))) { const k = b.dataset.flip; S.flip.has(k) ? S.flip.delete(k) : S.flip.add(k); return render(); }
+  if (S.menu && !hit("#menu")) { S.menu = false; render(); }
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { S.menu = false; S.notes = false; return render(); }
+  const i = Number(e.key) - 1;
+  if (SCREENS[i] && !e.metaKey && !e.ctrlKey && !e.altKey) { S.screen = SCREENS[i][0]; fresh(); render(); }
+});
+render();
+</script>
+</body>
+</html>
