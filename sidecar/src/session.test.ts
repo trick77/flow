@@ -2654,7 +2654,51 @@ describe("a spec session's review session", () => {
     expect(t.answers[3]).toMatchObject({ behavior: "allow" });
   });
 
+  // Flow's refusal of a further create while the review session is open, as
+  // the tool server prints it (backend/internal/sessions/children.go).
+  const STILL_OPEN = (id: string) =>
+    `too_many_sessions: your review session ${id} is still open: send_message to it with what changed, then wait_for_sessions`;
+
+  // Each turn starts a fresh session, as a restarted sidecar: it has seen no
+  // successful create, only the refusal that names the open one.
+  it("learns its open review session from Flow's refusal of a create", async () => {
+    const send = { session: "s-rev", text: "What changed: …" };
+    const t = await turn(SPEC, [
+      { name: CREATE, input: REVIEW, text: STILL_OPEN("s-rev"), error: true },
+      { name: SEND, input: send },
+    ]);
+    expect(t.asked).toEqual([]);
+    expect(t.answers[1]).toEqual({ behavior: "allow", updatedInput: send });
+  });
+
+  it("learns nothing from the refusal of a create without the reviewer role", async () => {
+    const t = await turn(SPEC, [
+      {
+        name: CREATE,
+        input: { prompt: "p", title: "Other" },
+        text: STILL_OPEN("s-rev"),
+        error: true,
+      },
+      { name: SEND, input: { session: "s-rev", text: "t" } },
+    ]);
+    expect(t.asked).toEqual([CREATE, SEND]);
+    expect(t.answers[1]).toMatchObject({ behavior: "deny" });
+  });
+
   it.each<[string, Record<string, unknown>, Call[]]>([
+    [
+      "a create refused with another text",
+      SPEC,
+      [
+        {
+          name: CREATE,
+          input: REVIEW,
+          text: "too_many_sessions: at most 1 review sessions at a time; s-rev",
+          error: true,
+        },
+        { name: SEND, input: { session: "s-rev", text: "t" } },
+      ],
+    ],
     [
       "another session",
       SPEC,
