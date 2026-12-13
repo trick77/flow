@@ -345,7 +345,7 @@ describe("App", () => {
     // The composer names the model from the catalog, as a picker.
     expect(
       await screen.findByRole("button", {
-        name: "Model: Claude Code, Opus 5.5",
+        name: "Model: Opus 5.5, Claude Code",
       }),
     ).toBeInTheDocument();
 

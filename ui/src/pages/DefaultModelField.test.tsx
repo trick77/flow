@@ -89,19 +89,25 @@ afterEach(() => {
 });
 
 describe("DefaultModelSelect", () => {
-  it("offers none, each provider's models, then the compositions", async () => {
+  it("offers none, each provider's models (model, then agent), then the compositions", async () => {
     const onChange = await renderField("");
+    const sep = `${String.fromCharCode(0x2002)}·${String.fromCharCode(0x2002)}`;
     expect(
       within(select())
         .getAllByRole("option")
         .map((o) => [o.getAttribute("value"), o.textContent]),
     ).toEqual([
       ["", "None"],
-      ["opus", "Opus"],
-      ["sonnet", "Sonnet"],
-      ["deepseek-chat", "DeepSeek Chat (not available)"],
+      ["opus", `Opus${sep}${common.agentClaude}`],
+      ["sonnet", `Sonnet${sep}${common.agentClaude}`],
+      [
+        "deepseek-chat",
+        `DeepSeek Chat${sep}${common.agentOpencode} (not available)`,
+      ],
       ["orchestrated", common.agentOrchestratedClaude],
     ]);
+    // No agent groups: the order model, then agent, is the options' own.
+    expect(select().querySelector("optgroup")).toBeNull();
     fireEvent.change(select(), { target: { value: "deepseek-chat" } });
     expect(onChange).toHaveBeenCalledWith("deepseek-chat");
   });

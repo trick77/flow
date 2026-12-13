@@ -168,6 +168,43 @@ describe("UsageButton", () => {
     expect(screen.queryByText(en.usageNotInTotal)).toBeNull();
   });
 
+  it("names each session's agent after its model, with no agent pill", async () => {
+    show(
+      json(200, {
+        ...standard,
+        started: [
+          {
+            sessionId: "s2",
+            title: "Build it",
+            provider: "claude",
+            model: "claude-fable-5-2",
+            worksIn: "s1",
+            archived: false,
+            totals,
+            models: [],
+          },
+        ],
+      } satisfies SessionUsage),
+    );
+    const dialog = open();
+    await screen.findByText(en.usageSessions);
+    const rows = dialog.querySelectorAll(".usage-xrow");
+    expect(rows).toHaveLength(2);
+    const note = (row: Element) => row.querySelector(".d")?.textContent;
+    expect(note(rows[0])).toBe(
+      [resources.en.common.agentClaude, "3 turns"].join(en.usageSep),
+    );
+    expect(note(rows[1])).toBe(
+      [
+        en.usageRoleImplementer,
+        "Fable 5.2",
+        resources.en.common.agentClaude,
+        "3 turns",
+      ].join(en.usageSep),
+    );
+    expect(dialog.querySelector(".prov")).toBeNull();
+  });
+
   it("reads again when the turn ends, the old figures staying", async () => {
     const { calls, setTurn } = show(
       [json(200, standard), json(200, later)],

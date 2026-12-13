@@ -242,7 +242,7 @@ describe("NewSession", () => {
     expect(repos).toHaveLength(2);
     repos.forEach((r) => expect(r).toBeChecked());
     expect(
-      screen.getByRole("button", { name: "Model: Claude Code, Opus 5.5" }),
+      screen.getByRole("button", { name: "Model: Opus 5.5, Claude Code" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Permission mode: Plan" }),
@@ -323,7 +323,7 @@ describe("NewSession", () => {
     view();
     await box();
     expect(
-      screen.getByRole("button", { name: "Model: Claude Code, Haiku 5.5" }),
+      screen.getByRole("button", { name: "Model: Haiku 5.5, Claude Code" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Permission mode: Plan" }),
@@ -332,7 +332,7 @@ describe("NewSession", () => {
 
   const modelButton = (label: string) =>
     screen.findByRole("button", {
-      name: new RegExp(`^Model: Claude Code, ${label}(, effort: .+)?$`),
+      name: `Model: ${label}, Claude Code`,
     });
   const remember = (model: string) =>
     window.localStorage.setItem(PREFS_KEY, JSON.stringify({ model }));
@@ -395,7 +395,7 @@ describe("NewSession", () => {
     // Still on the remembered model: a start now would run on it.
     expect(
       screen.getByRole("button", { name: /^Model:/ }),
-    ).toHaveAccessibleName("Model: Claude Code, Haiku 5.5");
+    ).toHaveAccessibleName("Model: Haiku 5.5, Claude Code");
     expect(startButton()).toBeDisabled();
     fireEvent.keyDown(await box(), { key: "Enter" });
     fireEvent.click(startButton());
@@ -572,64 +572,53 @@ describe("NewSession", () => {
     ],
   };
 
-  it("starts on the agent's own effort, takes a picked one and remembers it", async () => {
+  it("offers no effort, sends none and remembers none, whatever was stored", async () => {
+    window.localStorage.setItem(
+      PREFS_KEY,
+      JSON.stringify({
+        provider: "claude",
+        model: "claude-opus-5-5",
+        effort: "xhigh",
+        modelEfforts: { "claude:claude-opus-5-5": "max" },
+      }),
+    );
     serve(withEfforts);
     const props = view();
     await box();
     const model = screen.getByRole("button", {
-      name: "Model: Claude Code, Opus 5.5, effort: Agent default",
+      name: "Model: Opus 5.5, Claude Code",
     });
-    expect(model.querySelector(".pick-sub")).toBeNull();
     fireEvent.click(model);
-    expect(screen.getByRole("menu")).toHaveTextContent(en.composer.effort);
-    expect(screen.getByRole("menu")).toHaveTextContent(
-      en.composer.effortLowered,
-    );
+    const menu = screen.getByRole("menu");
+    expect(menu).not.toHaveTextContent(en.composer.effortDefault);
+    expect(menu).not.toHaveTextContent(en.composer.effortXhigh);
     expect(
-      screen.getByRole("menuitemradio", { name: /Agent default/ }),
-    ).toHaveAttribute("aria-checked", "true");
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "Extra high" }));
-    expect(
-      screen
-        .getByRole("button", {
-          name: "Model: Claude Code, Opus 5.5, effort: Extra high",
-        })
-        .querySelector(".pick-sub"),
-    ).toHaveTextContent(/^Extra high$/);
+      within(menu).queryByRole("menuitemradio", { name: /Extra high/ }),
+    ).toBeNull();
     fireEvent.change(await box(), { target: { value: "Go" } });
     fireEvent.click(startButton());
     await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
-    expect(posted()).toMatchObject({
-      model: "claude-opus-5-5",
-      effort: "xhigh",
-    });
+    expect(posted()).toMatchObject({ model: "claude-opus-5-5" });
+    expect(posted()).not.toHaveProperty("effort");
     expect(JSON.parse(window.localStorage.getItem(PREFS_KEY)!)).toEqual({
       projectId: "p1",
       provider: "claude",
       model: "claude-opus-5-5",
-      effort: "xhigh",
     });
+  });
 
-    // The next new session starts on it; default goes back to the agent's own.
-    cleanup();
-    fetchMock.mockClear();
-    const next = view();
+  it("names the model first, then its agent, with no agent pill", async () => {
+    serve();
+    view();
     await box();
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: "Model: Claude Code, Opus 5.5, effort: Extra high",
-      }),
+    const model = screen.getByRole("button", { name: /^Model:/ });
+    expect(model).toHaveAccessibleName("Model: Opus 5.5, Claude Code");
+    expect(model.textContent).toMatch(/Opus 5\.5.*Claude Code/);
+    expect(model.querySelector(".pick-model")).toHaveTextContent("Opus 5.5");
+    expect(model.querySelector(".pick-agent")).toHaveTextContent(
+      en.common.agentClaude,
     );
-    expect(
-      screen.getByRole("menuitemradio", { name: "Extra high" }),
-    ).toHaveAttribute("aria-checked", "true");
-    fireEvent.click(
-      screen.getByRole("menuitemradio", { name: /Agent default/ }),
-    );
-    fireEvent.change(await box(), { target: { value: "Again" } });
-    fireEvent.click(startButton());
-    await waitFor(() => expect(next.onCreated).toHaveBeenCalled());
-    expect(posted()?.effort).toBe("default");
+    expect(model.querySelector(".prov")).toBeNull();
   });
 
   it("points to Settings when no agent can run", async () => {

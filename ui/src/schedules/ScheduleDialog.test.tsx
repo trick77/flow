@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 
-import type { Schedule, SchedulePreview } from "../api/types.gen";
+import type { Effort, Schedule, SchedulePreview } from "../api/types.gen";
 import { resetCatalog } from "../composer/catalog";
 import { resources } from "../i18n/resources";
 import { json, routeFetch, type Answer } from "../test/routeFetch";
@@ -35,6 +35,17 @@ const preview = (over: Partial<SchedulePreview> = {}): SchedulePreview => ({
 });
 
 const PARSE = "POST /api/schedules/parse";
+
+// leveled is the catalog with an agent that names efforts: still no effort
+// is offered, every schedule runs on its model's default.
+const leveled = {
+  ...catalog,
+  providers: catalog.providers.map((p) => ({
+    ...p,
+    efforts: ["low", "medium", "high", "xhigh", "max"] as Effort[],
+    defaultEffort: "high" as const,
+  })),
+};
 
 function renderDialog(
   routes: Record<string, Answer | Answer[]>,
@@ -138,13 +149,17 @@ describe("ScheduleDialog", () => {
     expect(screen.queryByText(/Daily at 06:12/)).toBeNull();
   });
 
-  it("creates with the text and the slot shown", async () => {
+  it("creates with the text and the slot shown, on the model's default effort", async () => {
     const made = schedule({ id: "new" });
     const { sent, onSaved } = renderDialog({
+      "GET /api/agents": json(200, leveled),
       [PARSE]: json(200, preview()),
       "POST /api/schedules": json(201, made),
     });
     await ready();
+    // The agent names efforts, yet none is offered.
+    expect(screen.queryByRole("button", { name: /^Effort/ })).toBeNull();
+    expect(screen.queryByText("Effort")).toBeNull();
     type(en.name, "  Versions ");
     fireEvent.click(box(/^ship/));
     fireEvent.click(box(/^flow/));
@@ -166,6 +181,8 @@ describe("ScheduleDialog", () => {
       interval: "once a day, early",
       cron: "12 6 * * *",
     });
+    // No effort sent: the server takes the model's default.
+    expect(posts[0].body).not.toHaveProperty("effort");
   });
 
   it("keeps the form when a field is refused", async () => {
@@ -206,6 +223,43 @@ describe("ScheduleDialog", () => {
     expect(sent("PATCH")[0].body).toEqual({
       name: "Agent versions",
       projectIds: ["pb"],
+    });
+  });
+
+  // editLeveled opens a schedule stored with an effort, on a catalog whose
+  // agent names efforts.
+  const editLeveled = async () => {
+    const edited = schedule({ effort: "max" });
+    const { sent } = renderDialog(
+      {
+        "GET /api/agents": json(200, leveled),
+        "PATCH /api/schedules/sc1": json(200, edited),
+      },
+      edited,
+    );
+    await ready();
+    expect(screen.queryByRole("button", { name: /^Effort/ })).toBeNull();
+    return sent;
+  };
+
+  it("edits: a stored effort stays while the model does", async () => {
+    const sent = await editLeveled();
+    type(en.prompt, "Another prompt");
+    fireEvent.click(save(en.save));
+    await waitFor(() => expect(sent("PATCH")).toHaveLength(1));
+    expect(sent("PATCH")[0].body).toEqual({ prompt: "Another prompt" });
+  });
+
+  it("edits: another model runs on its default effort", async () => {
+    const sent = await editLeveled();
+    fireEvent.click(screen.getByRole("button", { name: /^Model: / }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Haiku/ }));
+    fireEvent.click(save(en.save));
+    await waitFor(() => expect(sent("PATCH")).toHaveLength(1));
+    expect(sent("PATCH")[0].body).toEqual({
+      provider: "claude",
+      model: "claude-haiku-5-5",
+      effort: "default",
     });
   });
 

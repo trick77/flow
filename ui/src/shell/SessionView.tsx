@@ -1382,7 +1382,6 @@ function MainView({
                       role={session.role}
                       composition={session.composition}
                       model={session.model}
-                      effort={session.effort}
                       mode={session.mode}
                       modeCap={session.modeCap}
                       catalog={catalog}

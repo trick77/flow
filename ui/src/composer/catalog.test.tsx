@@ -15,10 +15,8 @@ import {
   aboveCap,
   defaultAuth,
   defaultChoice,
-  defaultEffort,
   defaultMode,
   defaultProject,
-  efforts,
   loadCatalog,
   refreshCatalog,
   resetCatalog,
@@ -144,20 +142,6 @@ describe("agent catalog", () => {
     expect(
       defaultChoice(catalog, remembered, { project: "", owner: "" })?.model.id,
     ).toBe("opus");
-  });
-
-  it("offers the efforts with the agent's own first, and picks the default", () => {
-    const leveled: ProviderInfo = {
-      ...claude,
-      efforts: ["low", "high", "max"],
-      defaultEffort: "default",
-    };
-    expect(efforts(leveled)).toEqual(["default", "low", "high", "max"]);
-    expect(efforts(claude)).toEqual([]);
-    // The remembered one while offered, else the catalog's default.
-    expect(defaultEffort(leveled, {})).toBe("default");
-    expect(defaultEffort(leveled, { effort: "max" })).toBe("max");
-    expect(defaultEffort(leveled, { effort: "xhigh" })).toBe("default");
   });
 
   it("compares modes with the cap, and toggles plan and auto", () => {

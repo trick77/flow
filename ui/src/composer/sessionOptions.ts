@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 import type {
   AgentCatalog,
   ClaudeAuth,
-  Effort,
   PermissionMode,
   ProviderInfo,
 } from "../api/types.gen";
@@ -11,9 +10,9 @@ import {
   ORCHESTRATED,
   useAgentName,
   useCompositionName,
-} from "../shell/AgentPill";
+} from "../shell/agents";
 import { choiceKey, compositionModels } from "./catalog";
-import { authKeys, effortKeys, modeHintKey, modeKeys } from "./modes";
+import { authKeys, modeHintKey, modeKeys } from "./modes";
 import type { PickerOption } from "./Picker";
 
 // useSessionOptions builds the choices a session starts with as Picker
@@ -79,17 +78,10 @@ export function useSessionOptions() {
       };
     });
 
-  const efforts = (list: readonly Effort[]): PickerOption<Effort>[] =>
-    list.map((e) => ({
-      value: e,
-      label: t(effortKeys[e]),
-      description: e === "default" ? t("effortDefaultHint") : undefined,
-    }));
-
   const auths = (list: readonly ClaudeAuth[]): PickerOption<ClaudeAuth>[] =>
     list
       .filter((a) => a in authKeys)
       .map((a) => ({ value: a, label: t(authKeys[a]) }));
 
-  return { models, modes, efforts, auths };
+  return { models, modes, auths };
 }

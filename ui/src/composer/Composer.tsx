@@ -20,7 +20,6 @@ import {
 import type {
   AgentCatalog,
   Attachment,
-  Effort,
   ErrorCode,
   Idea,
   PermissionMode,
@@ -91,7 +90,6 @@ export function Composer({
   role,
   composition,
   model,
-  effort,
   mode,
   modeCap,
   catalog,
@@ -128,15 +126,14 @@ export function Composer({
   // No turn runs, a background task still does: stop ends it. A message
   // sent meanwhile is sent, not queued.
   background?: boolean;
-  // The session's agent, model, effort and permission mode: pickers in the
-  // row under the box.
+  // The session's agent, model and permission mode: pickers in the row under
+  // the box.
   provider?: Provider;
-  // An orchestrator's model and effort are fixed by its role.
+  // An orchestrator's model is fixed by its role.
   role?: SessionRole;
   // An orchestrator's composition id, naming its fixed model.
   composition?: string;
   model?: string;
-  effort?: Effort;
   mode?: PermissionMode;
   modeCap?: PermissionMode;
   catalog?: AgentCatalog;
@@ -173,7 +170,7 @@ export function Composer({
   // and the context popover. Absent: turnOpen.
   usageTurn?: UsageTurn;
   inputRef?: Ref<HTMLTextAreaElement>;
-  // A model, effort or mode change the server accepted.
+  // A model or mode change the server accepted.
   onUpdated?: (fields: SettingsPatch) => void;
   // A plain message is sent: its client id (the id of its message.user or
   // message.queued), its text, when it was sent, and how its POST ended.
@@ -718,7 +715,6 @@ export function Composer({
             role={role}
             composition={composition}
             model={model}
-            effort={effort}
             mode={mode}
             modeCap={modeCap}
             catalog={catalog}

@@ -10,7 +10,12 @@ import {
   useAgentName,
   useKnownCatalog,
 } from "../composer";
-import { useCompositionName } from "../shell/AgentPill";
+import { useCompositionName } from "../shell/agents";
+
+// Between a model and its agent: a literal en space trips eslint's
+// no-irregular-whitespace.
+const EN = String.fromCharCode(0x2002);
+const SEP = `${EN}·${EN}`;
 
 // DefaultModelSelect picks a stored default model: a model of the catalog
 // (stored as its bare id, no provider), a composition, or none. A stored value
@@ -49,25 +54,25 @@ export function DefaultModelSelect({
       .flatMap((p) => p.models.map((m) => m.id)),
   );
   const listed = new Set<string>();
-  const groups = providers.flatMap((p) => {
-    const models = p.models.filter((m) => {
-      if (listed.has(m.id)) return false;
-      listed.add(m.id);
-      return true;
-    });
-    if (models.length === 0) return [];
-    return [
-      <optgroup key={p.provider} label={agentName(p.provider)}>
-        {models.map((m) => (
+  // Each model as the pickers name it: the model, then its agent.
+  const models = providers.flatMap((p) =>
+    p.models
+      .filter((m) => {
+        if (listed.has(m.id)) return false;
+        listed.add(m.id);
+        return true;
+      })
+      .map((m) => {
+        const name = `${m.label}${SEP}${agentName(p.provider)}`;
+        return (
           <option key={m.id} value={m.id}>
             {offered.has(m.id)
-              ? m.label
-              : t("defaultModelUnavailable", { model: m.label })}
+              ? name
+              : t("defaultModelUnavailable", { model: name })}
           </option>
-        ))}
-      </optgroup>,
-    ];
-  });
+        );
+      }),
+  );
   const compositions = providers.flatMap((p) =>
     (p.compositions ?? []).filter((c) => {
       if (listed.has(c.id)) return false;
@@ -88,7 +93,7 @@ export function DefaultModelSelect({
       onChange={(e) => onChange(e.target.value)}
     >
       <option value="">{noneLabel}</option>
-      {groups}
+      {models}
       {compositions.map((c) => {
         const name = compositionName(c.id);
         return (
