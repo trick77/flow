@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -54,7 +55,7 @@ func TestSpecReview_create(t *testing.T) {
 	if row(t, r, rev.ID).ArchivedAt != nil {
 		t.Error("the refused create archived the reviewer")
 	}
-	r.svc.endSpecReview(ctx, spec.ID)
+	r.svc.endSpecReview(ctx, spec.ID, "")
 	r.svc.Keys = keyList{}
 	_, err = r.svc.childCreate(ctx, "c3", spec, flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "plan-reviewer"})
 	failsWith(t, "no OpenCode key", err, apitypes.ErrorCodeProviderUnavailable)
@@ -105,6 +106,67 @@ func TestSpecReview_keptWarm(t *testing.T) {
 	if row(t, r, rev.ID).ArchivedAt != nil {
 		t.Error("the reviewer was archived")
 	}
+}
+
+// A model change of a spec session that changes the model reading its plan ends the open review session, so the next
+// check starts one on the new reader, never the new writer itself; a refused change ends nothing.
+func TestSpecReview_modelChangeNewReader(t *testing.T) {
+	r := newRig(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := r.svc.Start(ctx); err != nil { // the follower mirrors the new model into the row
+		t.Fatal(err)
+	}
+	both := keyList{{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "deepseek"},
+		{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "xiaomi"}}
+	r.svc.Keys = both
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"opencode","model":"`+opencodeDefaultModel+
+		`","mode":"plan","kind":"spec","title":"spec"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	rev := reviewer(t, r, "c1", row(t, r, s.Summary.ID))
+	if rev.Model != opencodeMimoModel {
+		t.Fatalf("DeepSeek Flash's plan read by %s", rev.Model)
+	}
+	// Refused: MiMo's reader, DeepSeek Flash, has no key.
+	r.svc.Keys = keyList{{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "xiaomi"}}
+	if w := patch(t, r, s.Summary.ID, `{"model":"`+opencodeMimoModel+`"}`); !strings.Contains(w.Body.String(),
+		"provider_unavailable") {
+		t.Fatalf("MiMo without its reader: %d %s", w.Code, w.Body)
+	}
+	if row(t, r, rev.ID).ArchivedAt != nil {
+		t.Error("a refused change ended the reviewer")
+	}
+	r.svc.Keys = both
+	if w := patch(t, r, s.Summary.ID, `{"model":"`+opencodeMimoModel+`"}`); w.Code != http.StatusOK {
+		t.Fatalf("MiMo: %d %s", w.Code, w.Body)
+	}
+	if row(t, r, rev.ID).ArchivedAt == nil || hostUnit(t, r, rev.ID) != flowdproto.UnitInactive {
+		t.Error("the reviewer on the old reader was not ended")
+	}
+	waitRow(t, r, s.Summary.ID, func(se Session) bool { return se.Model == opencodeMimoModel })
+	if next := reviewer(t, r, "c2", row(t, r, s.Summary.ID)); next.Model != opencodeDefaultModel {
+		t.Errorf("MiMo's plan read by %s", next.Model)
+	}
+}
+
+// A model change of a spec session that keeps the model reading its plan (Opus → Sonnet, both read by DeepSeek Flash)
+// keeps the open review session warm: a further check still goes to it.
+func TestSpecReview_modelChangeSameReader(t *testing.T) {
+	r, spec := specRig(t)
+	rev := reviewer(t, r, "c1", spec)
+	if w := patch(t, r, spec.ID, `{"model":"claude-sonnet-5-5"}`); w.Code != http.StatusOK {
+		t.Fatalf("sonnet: %d %s", w.Code, w.Body)
+	}
+	if row(t, r, rev.ID).ArchivedAt != nil {
+		t.Error("the reviewer was ended")
+	}
+	_, err := r.svc.childCreate(t.Context(), "c2", row(t, r, spec.ID), flowdproto.ChildCreate{Title: "t", Prompt: "p",
+		Role: "plan-reviewer"})
+	failsWith(t, "a second reviewer", err, apitypes.ErrorCodeTooManySessions)
 }
 
 // The owner's approval of a spec's plan stamps spec_approved_at and ends its review session; a new plan clears the

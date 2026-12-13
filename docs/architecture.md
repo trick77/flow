@@ -223,7 +223,8 @@ against targeted escapes.
   asked for, so an approved plan means "approved, do not implement, end the turn" in both adapters, nothing new built for
   it. Only the owner creates one: a session started by another one or by a schedule is refused (`invalid_request`,
   field `kind`). Its model is one whose catalog entry writes specs (`ModelInfo.spec` in the table: every model but
-  Haiku) and whose spec reviewer can run; a later model change keeps to the same rule (`conflict`, field `model`).
+  Haiku) and whose spec reviewer can run; a later model change keeps to the same rule (`conflict`, field `model`), and
+  one that changes the reviewer ends the open review session ("Review sessions" (6)).
   The reviewer (`specReviewer`) is always an OpenCode model, because review sessions are OpenCode sessions: a Claude
   model's is OpenCode's default with the stored keys (`keyedDefault`), DeepSeek Flash's is MiMo, MiMo's DeepSeek Flash,
   so no model reads its own plan. Without that model's key a spec session is `provider_unavailable`, and the catalog
@@ -1188,7 +1189,10 @@ write the address there.
   starts its next turn with the version it read and its objections still in its context. A spec session has no
   `end_session`: at the owner's approval (`plan.resolved` approved, mirrored) Flow archives it as `childEnd` would,
   mid-turn too, beside the mirror (`endSpecReview`); a failure is logged, the spec session's own archive takes it
-  along. A waiting one is still archived by the loop above. The sidecar's unasked calls hold for it (it has role
+  along. The same at the owner's model change whose `specReviewer` is another model than the open one's (DeepSeek
+  Flash → MiMo: MiMo would read its own plan, as no second one starts while it is open): ended once the change went
+  out (a refused one ends nothing), best effort, the change having reached the agent; one on the same reviewer (Opus →
+  Sonnet) stays warm. A waiting one is still archived by the loop above. The sidecar's unasked calls hold for it (it has role
   text). Its main thread's `send_message` to its own review session is allowed unasked too ("Check again"), any other
   target asked like any session's in plan, since it can reach the owner's other sessions. The sidecar takes that id
   from the session line of the last successful `create_session` with `role: plan-reviewer` it saw in the message
