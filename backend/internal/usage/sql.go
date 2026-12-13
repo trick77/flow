@@ -253,7 +253,7 @@ func (s SQL) StartedSessions(ctx context.Context, from, to string) (map[string]b
 }
 
 // sessionFactsQuery reads the live session rows of the window's turns and status changes.
-const sessionFactsQuery = `SELECT id, title, role, review_role, works_in, parent_id, archived_at FROM sessions
+const sessionFactsQuery = `SELECT id, title, role, review_role, works_in, parent_id, archived_at, course FROM sessions
 	WHERE id IN (SELECT session_id FROM metering_turns WHERE ended_at >= ? AND ended_at < ?
 	UNION SELECT session_id FROM metering_status_changes WHERE ` + statusOverlap + `)`
 
@@ -269,9 +269,11 @@ func (s SQL) SessionFacts(ctx context.Context, from, to string) (map[string]Sess
 		var id string
 		var f SessionFact
 		var works, parent, archived sql.NullString
-		if err := rows.Scan(&id, &f.Title, &f.Role, &f.ReviewRole, &works, &parent, &archived); err != nil {
+		var course string
+		if err := rows.Scan(&id, &f.Title, &f.Role, &f.ReviewRole, &works, &parent, &archived, &course); err != nil {
 			return nil, err
 		}
+		f.Merges = merges(course)
 		if works.Valid {
 			f.WorksIn = &works.String
 		}

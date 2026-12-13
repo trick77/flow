@@ -2309,9 +2309,13 @@ type UsageTime struct {
 	Sessions int `json:"sessions"`
 	// The local days with time, ascending; an interval is split at local midnight.
 	Daily []UsageTimeDay `json:"daily"`
-	// The median of the sessions' agent time, over the sessions counted.
+	// Of those sessions, the ones that merged in the window: their course has a merge done or a pull request merged
+	// then, in any cycle. Only an orchestrator's course stamps merges: a started, a plain or a deleted session has
+	// none.
+	MergedSessions int `json:"mergedSessions"`
+	// The median of the merged sessions' agent time.
 	MedianSessionAgentMs int64 `json:"medianSessionAgentMs"`
-	// The median of the same sessions' session time.
+	// The median of the merged sessions' session time.
 	MedianSessionMs int64 `json:"medianSessionMs"`
 	// Turns that ended in the window.
 	Turns int `json:"turns"`

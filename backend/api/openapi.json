@@ -2304,14 +2304,15 @@
         }
       },
       "UsageTime": {
-        "type": "object", "description": "The sessions' time in a window, from their status changes, each interval cut to the window. Agent time: held working or queued. Waiting: held approval, plan or question, or idle, done or failed between turns; a started session waits between turns for its parent, which counts nowhere. A session's last status, still held, counts nowhere. Only sessions with agent time in the window count, their waits too. Session time: the two added up. A median is 0 when there is nothing to take it of.", "required": ["agentMs", "waitingMs", "sessions", "daily", "medianSessionAgentMs", "medianSessionMs", "turns", "medianTurnMs", "medianWaitMs", "longest"],
+        "type": "object", "description": "The sessions' time in a window, from their status changes, each interval cut to the window. Agent time: held working or queued. Waiting: held approval, plan or question, or idle, done or failed between turns; a started session waits between turns for its parent, which counts nowhere. A session's last status, still held, counts nowhere. Only sessions with agent time in the window count, their waits too. Session time: the two added up. A median is 0 when there is nothing to take it of.", "required": ["agentMs", "waitingMs", "sessions", "daily", "mergedSessions", "medianSessionAgentMs", "medianSessionMs", "turns", "medianTurnMs", "medianWaitMs", "longest"],
         "properties": {
           "agentMs": { "type": "integer", "format": "int64", "description": "Agent time, all sessions." },
           "waitingMs": { "type": "integer", "format": "int64", "description": "Time waiting for the owner, of the sessions with agent time. A single wait counts at most its first 2 h between turns: longer, the owner was away." },
           "sessions": { "type": "integer", "description": "Sessions with agent time in the window." },
           "daily": { "type": "array", "items": { "$ref": "#/components/schemas/UsageTimeDay" }, "description": "The local days with time, ascending; an interval is split at local midnight." },
-          "medianSessionAgentMs": { "type": "integer", "format": "int64", "description": "The median of the sessions' agent time, over the sessions counted." },
-          "medianSessionMs": { "type": "integer", "format": "int64", "description": "The median of the same sessions' session time." },
+          "mergedSessions": { "type": "integer", "description": "Of those sessions, the ones that merged in the window: their course has a merge done or a pull request merged then, in any cycle. Only an orchestrator's course stamps merges: a started, a plain or a deleted session has none." },
+          "medianSessionAgentMs": { "type": "integer", "format": "int64", "description": "The median of the merged sessions' agent time." },
+          "medianSessionMs": { "type": "integer", "format": "int64", "description": "The median of the merged sessions' session time." },
           "turns": { "type": "integer", "description": "Turns that ended in the window." },
           "medianTurnMs": { "type": "integer", "format": "int64", "description": "The median duration of those turns." },
           "medianWaitMs": { "type": "integer", "format": "int64", "description": "The median of the single waits for the owner: a session's consecutive waiting statuses are one wait." },
