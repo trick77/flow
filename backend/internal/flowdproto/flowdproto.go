@@ -762,12 +762,14 @@ const (
 	// JobConfigSync clones the owner's agent config repository into layout.AgentConfig, or fast-forwards the
 	// checkout there (git pull --ff-only), as the agent user; then it points Claude Code's user memory
 	// (layout.ClaudeMemory) at the repository's layout.AgentConfigEntry through an import line, unless the owner
-	// keeps a file of their own there. A clean checkout of another repository (the previous config repository: no
-	// local changes, no commits missing from its upstream) is replaced by a clone. An empty Repo unlinks: no git,
-	// the checkout left as it is, only a memory file the sync wrote removed (exit 0, no Commit, no Files). Every sync
-	// is a new job (layout.ConfigSyncJobID). Exit codes: 0 synced; 2 the checkout cannot be fast-forwarded or
-	// replaced (local commits or changes, or not a checkout git can read); any other non-zero: git failed (network,
-	// auth, repository missing).
+	// keeps a file of their own there, and links Claude Code's user skills (layout.ClaudeSkills) at the
+	// repository's layout.AgentConfigSkills directory, unless the owner keeps a directory or link of their own
+	// there. A clean checkout of another repository (the previous config repository: no local changes, no commits
+	// missing from its upstream) is replaced by a clone. An empty Repo unlinks: no git, the checkout left as it is,
+	// only a memory file and a skills link the sync wrote removed (exit 0, no Commit, no Files); only a link the
+	// sync made is ever removed. Every sync is a new job (layout.ConfigSyncJobID). Exit codes: 0 synced; 2 the
+	// checkout cannot be fast-forwarded or replaced (local commits or changes, or not a checkout git can read); any
+	// other non-zero: git failed (network, auth, repository missing).
 	JobConfigSync JobKind = "config_sync"
 	// JobProjectCleanup removes a deleted project's work (ProjectDir, layout.CleanupJobID): every SessionIDs
 	// session's host and terminals are stopped and flowd's state of it dropped, then, as root and never through a

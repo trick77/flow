@@ -27,13 +27,15 @@ import (
 // discards anything of the owner's: a checkout with local commits or changes is left as it is (exit 2); a clean
 // checkout of another repository (the previous config repository) is replaced by a clone. Then Claude Code's user
 // memory (layout.ClaudeMemory) imports the repository's layout.AgentConfigEntry through memoryLink, unless the owner
-// keeps a file of their own there (one without memoryMarker as its first line). A sync with no repository only
-// removes the sync's memory file (unlink).
+// keeps a file of their own there (one without memoryMarker as its first line), and Claude Code's user skills
+// (layout.ClaudeSkills) become a link at the repository's layout.AgentConfigSkills directory (linkSkills), unless
+// the owner keeps a directory or link of their own there. A sync with no repository only removes the sync's memory
+// file and skills link (unlink).
 
 // Exit statuses of a config sync besides 0 and git's own.
 const (
 	syncRefused = 2 // the checkout cannot be fast-forwarded
-	syncFailed  = 1 // the memory link could not be written, or git said 2 (which means refused here)
+	syncFailed  = 1 // a memory or skills link could not be written, or git said 2 (which means refused here)
 )
 
 // memoryMarker is the first line of a memory file the config sync wrote: only such a file is rewritten or removed.
@@ -46,8 +48,8 @@ func memoryLink() string {
 }
 
 // startConfigSync starts a config sync of j.Repo (owner/name) as job j.ID (layout.ConfigSyncJobID); an empty Repo
-// unlinks the memory instead (no config repository any more). A sync that ended or runs is reported as it is.
-// Starting one prunes the results and logs of earlier syncs.
+// unlinks the memory and skills link instead (no config repository any more). A sync that ended or runs is reported
+// as it is. Starting one prunes the results and logs of earlier syncs.
 func (s *Supervisor) startConfigSync(ctx context.Context, j flowdproto.JobSpec) (flowdproto.JobState, error) {
 	seq, ok := strings.CutPrefix(j.ID, layout.ConfigSyncJobPrefix)
 	repoOK := j.Repo == ""
@@ -71,8 +73,9 @@ func (s *Supervisor) startConfigSync(ctx context.Context, j flowdproto.JobSpec) 
 			argv := append([]string{s.o.Exe, "job", "--kind", string(flowdproto.JobConfigSync), "--id", j.ID},
 				repoArgs...)
 			return append(argv, "--dir", s.p(layout.AgentConfig), "--memory", s.p(layout.ClaudeMemory),
-				"--home", s.p(layout.HomeVolume), "--log", s.p(layout.JobLog(j.ID)),
-				"--result", s.p(layout.JobResult(j.ID)), "--env-file", envFile, "--timeout", timeout.String())
+				"--skills", s.p(layout.ClaudeSkills), "--home", s.p(layout.HomeVolume),
+				"--log", s.p(layout.JobLog(j.ID)), "--result", s.p(layout.JobResult(j.ID)), "--env-file", envFile,
+				"--timeout", timeout.String())
 		}
 		return argv, nil, nil
 	})
@@ -121,8 +124,8 @@ func runConfigSync(ctx context.Context, a jobArgs, log *slog.Logger) error {
 	first := fmt.Sprintf("[flow] config sync of %s into %s, as %s, time limit %s", a.repo, a.dir, layout.AgentUser,
 		a.timeout)
 	if a.repo == "" {
-		first = fmt.Sprintf("[flow] config sync without a config repository: unlinking %s, %s left as it is",
-			a.memory, a.dir)
+		first = fmt.Sprintf("[flow] config sync without a config repository: unlinking %s and %s, %s left as it is",
+			a.memory, a.skills, a.dir)
 	}
 	r := jobResult{ID: a.id, Kind: flowdproto.JobConfigSync, Repo: a.repo}
 	var outcome string
@@ -203,12 +206,31 @@ func (c *configSync) run(ctx context.Context, r *jobResult) step {
 	case memoryAbsent:
 		link = "not written (the repository has no " + layout.AgentConfigEntry + ")"
 	}
-	c.outcome = fmt.Sprintf("[flow] synced %.12s, %d files; memory link %s", head, r.Files, link)
+	skills, err := linkSkills(c.a.dir, c.a.home, c.a.skills, true)
+	if err != nil {
+		c.w.note(fmt.Sprintf("[flow] Claude Code's skills %s could not be linked: %v", c.a.skills, err))
+		return step{code: syncFailed}
+	}
+	c.noteSkillsOwn(skills)
+	reason := "the repository has no " + layout.AgentConfigSkills
+	source := filepath.Join(c.a.dir, layout.AgentConfigSkills)
+	if fi, err := os.Lstat(source); err == nil && !fi.IsDir() {
+		reason = "the repository's " + layout.AgentConfigSkills + " is not a directory"
+		c.w.note(fmt.Sprintf("[flow] %s is not a directory (a link is not followed): no skills linked", source))
+	}
+	switch skills {
+	case skillsRemoved:
+		skills += " (" + reason + ")"
+	case skillsAbsent:
+		skills = "not written (" + reason + ")"
+	}
+	c.outcome = fmt.Sprintf("[flow] synced %.12s, %d files; memory link %s; skills link %s", head, r.Files, link,
+		skills)
 	return step{}
 }
 
-// unlink is a sync without a config repository: no git, the checkout left as it is, only a memory file the sync
-// wrote removed.
+// unlink is a sync without a config repository: no git, the checkout left as it is, only a memory file and a skills
+// link the sync wrote removed.
 func (c *configSync) unlink() step {
 	link, err := linkMemory("", c.a.home, c.a.memory)
 	if err != nil {
@@ -219,7 +241,16 @@ func (c *configSync) unlink() step {
 	if link == memoryAbsent {
 		link = "none there"
 	}
-	c.outcome = "[flow] unlinked: memory link " + link
+	skills, err := linkSkills(c.a.dir, c.a.home, c.a.skills, false)
+	if err != nil {
+		c.w.note(fmt.Sprintf("[flow] Claude Code's skills %s could not be removed: %v", c.a.skills, err))
+		return step{code: syncFailed}
+	}
+	c.noteSkillsOwn(skills)
+	if skills == skillsAbsent {
+		skills = "none there"
+	}
+	c.outcome = "[flow] unlinked: memory link " + link + "; skills link " + skills
 	return step{}
 }
 
@@ -228,6 +259,13 @@ func (c *configSync) noteOwn(link string) {
 	if link == memoryOwn {
 		c.w.note(fmt.Sprintf("[flow] %s does not start with Flow's line: the owner's own file, left as it is",
 			c.a.memory))
+	}
+}
+
+// noteSkillsOwn logs that the skills directory or link is the owner's and was left alone.
+func (c *configSync) noteSkillsOwn(link string) {
+	if link == skillsOwn {
+		c.w.note(fmt.Sprintf("[flow] %s is not Flow's link: the owner's own, left as it is", c.a.skills))
 	}
 }
 
@@ -403,6 +441,15 @@ const (
 	memoryAbsent  = "absent" // no entry, no memory file of the sync's
 )
 
+// What linkSkills did.
+const (
+	skillsWritten = "written"
+	skillsCurrent = "up to date"
+	skillsOwn     = "kept (the owner's own directory or link)"
+	skillsRemoved = "removed"
+	skillsAbsent  = "absent" // no entry, no link of the sync's
+)
+
 // linkMemory points Claude Code's user memory at the checkout's layout.AgentConfigEntry (memoryLink) when the
 // checkout dir has one as a regular file, and removes a memory file it wrote when it has none (or dir is "": no
 // config repository); a memory file without memoryMarker as its first line (or not a regular file) is never touched.
@@ -454,6 +501,84 @@ func linkMemory(dir, home, memory string) (string, error) {
 		return "", err
 	}
 	return memoryWritten, nil
+}
+
+// linkSkills points Claude Code's user skills at the checkout's layout.AgentConfigSkills directory while the config
+// repository has one as a directory (repo), and removes a link it wrote when it has none (or repo is false: no config
+// repository any more). A symlink carries no marker line like a memory file's, so Flow's link is the one whose target
+// is exactly the checkout's directory: a directory at skills or a link elsewhere there is the owner's own and never
+// touched. dir is passed even when unlinking because it is needed to recognise Flow's link then, and the checkout
+// may still lie there after the repository was removed from the profile. The link's parent is anchored below home (no
+// link followed there) and the link is created at its name in one step: symlink(2) is atomic and fails when an entry
+// appeared there meanwhile, so nothing is ever replaced. The link stays owned by whoever runs the job: a root-run
+// chown by name in a directory the agent owns is redirected by swapping the name, and a root-owned link in the
+// agent's own 0700 directory is followed all the same and the agent can still remove it.
+func linkSkills(dir, home, skills string, repo bool) (string, error) {
+	source := filepath.Join(dir, layout.AgentConfigSkills)
+	want := false
+	if repo {
+		fi, err := os.Lstat(source)
+		switch {
+		case err == nil:
+			// A real directory only: a committed symlink is not followed, it may point outside the checkout.
+			want = fi.IsDir()
+		case !errors.Is(err, os.ErrNotExist):
+			return "", err
+		}
+	}
+	root, name, ok, err := anchorBelow(home, skills)
+	switch {
+	case !ok:
+		return "", fmt.Errorf("%s lies not below %s", skills, home)
+	case !want && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, errPlantedPath)):
+		// Only a removal is due: a planted directory holds no link of the sync's.
+		return skillsAbsent, nil
+	case err != nil:
+		return "", err
+	}
+	defer func() { _ = root.Close() }()
+	fi, err := root.Lstat(name)
+	exists := err == nil
+	switch {
+	case exists:
+	case errors.Is(err, os.ErrNotExist):
+	default:
+		return "", err
+	}
+	if exists {
+		if fi.Mode()&fs.ModeSymlink == 0 {
+			return skillsOwn, nil
+		}
+		target, err := root.Readlink(name)
+		if err != nil {
+			return "", err
+		}
+		if target != source {
+			return skillsOwn, nil
+		}
+		if want {
+			return skillsCurrent, nil
+		}
+		// Also the dangling link left once the repository drops its skills directory.
+		if err := root.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		return skillsRemoved, nil
+	}
+	if !want {
+		return skillsAbsent, nil
+	}
+	// One step at the name (see the doc comment: atomic, nothing replaced, no chown). One config sync runs at a
+	// time, so an entry that appeared at the name between the Lstat and the Symlink is not the sync's: the owner's
+	// own, left as it is (the next sync reads it properly).
+	err = root.Symlink(source, name)
+	if errors.Is(err, fs.ErrExist) {
+		return skillsOwn, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return skillsWritten, nil
 }
 
 // readMemory reads the start of the memory file name in its anchored parent dir (enough to know whether the config
