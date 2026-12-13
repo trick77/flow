@@ -1530,10 +1530,19 @@ func (h *Host) noted(m event.MessageSend) string {
 }
 
 // specText is the agent's text of the owner's first message in a session started from an approved spec: the plan,
-// then the owner's text, each under a heading, so the agent tells the two apart.
+// then the owner's text, each under a heading, so the agent tells the two apart. A spec without a plan is Flow's
+// mark that the plan could not be had (the spec deleted, its log gone, a plan too long to send): the agent's role
+// text says the first message holds its plan, so it is told it does not instead of building with none.
 func specText(s *event.MessageSpec, text string) string {
+	if s.Plan == "" {
+		return specMissingText + "\n" + text
+	}
 	return "Approved spec (from the spec session \"" + s.Title + "\"):\n\n" + s.Plan + "\n\nThe owner's message:\n\n" + text
 }
+
+// specMissingText heads the owner's first message when the approved spec could not be attached.
+const specMissingText = "[Flow: the approved spec this session was started from could not be attached; ask the " +
+	"owner for it before you build anything.]"
 
 // reportsText is the logged text of a turn delivering reports: one report's summary, or a block per report.
 func reportsText(reports []event.ChildReport) string {
@@ -1646,9 +1655,15 @@ func (h *Host) openTurn(turn, cmd string, m event.MessageSend) {
 	h.setStatus(event.SessionStatusWorking)
 }
 
+// loggedMessage is m as message.user logs it. A spec without a plan (specText) is no card of the timeline nor a spec
+// of the course: only the agent's text carries it.
 func loggedMessage(m event.MessageSend) event.UserMessage {
-	return event.UserMessage{MessageID: m.MessageID, Text: m.Text, Origin: m.Origin, FromSession: m.FromSession,
-		Attachments: m.Attachments, Spec: m.Spec}
+	u := event.UserMessage{MessageID: m.MessageID, Text: m.Text, Origin: m.Origin, FromSession: m.FromSession,
+		Attachments: m.Attachments}
+	if m.Spec != nil && m.Spec.Plan != "" {
+		u.Spec = m.Spec
+	}
+	return u
 }
 
 // providerTrigger is what fired a turn the adapter announced, from its turn.started draft: trigger and scheduledFor,

@@ -3172,7 +3172,8 @@ func sessionBranch(b string) bool {
 // hostForCommand is Host that marks the session active before it lets the lock go: after a slow start, archiveFinished
 // waiting for the lock still sees the command that is about to be sent. A message of the owner's is written on the
 // row there too (ownerWrites), for the archive that asks before it stops the host (ArchiveUnlessLossIf), and the
-// first one of a session from a spec gets the approved plan (withSpec), which changes c.
+// first one of a session from a spec gets the approved plan (withSpec), which changes c, or fails while the plan
+// cannot be read.
 func (s *Service) hostForCommand(ctx context.Context, id string, c *event.Command) (flowdproto.API, error) {
 	defer s.Lock(id)()
 	api, _, err := s.ensureHost(ctx, id, "", true)
@@ -3181,7 +3182,7 @@ func (s *Service) hostForCommand(ctx context.Context, id string, c *event.Comman
 		err = s.ownerWrites(ctx, id, *c)
 	}
 	if err == nil {
-		s.withSpec(ctx, api, id, c)
+		err = s.withSpec(ctx, api, id, c)
 	}
 	return api, err
 }

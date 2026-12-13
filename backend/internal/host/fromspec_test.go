@@ -62,6 +62,24 @@ func TestSpec_firstMessageOnly(t *testing.T) {
 	}
 }
 
+// A spec without a plan (Flow could not attach it) heads the owner's text with a line telling the agent to ask for
+// it; the log keeps the text as typed and no spec, so the timeline shows no card of an empty plan.
+func TestSpec_missing(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	if _, err := r.h.Command(cmd(t, "m1", event.CmdMessageSend, event.MessageSend{MessageID: "m1", Text: "Build it",
+		Origin: event.MessageOriginUser, Spec: &event.MessageSpec{SessionID: "spec1", Title: "Login"}})); err != nil {
+		t.Fatal(err)
+	}
+	if m := nextSend(t, f); m.Text != specMissingText+"\nBuild it" || m.Spec != nil {
+		t.Errorf("adapter got %+v", m)
+	}
+	u := payloads[event.UserMessage](t, r.waitKind(event.KindMessageUser, 1), event.KindMessageUser)
+	if u[0].Text != "Build it" || u[0].Spec != nil {
+		t.Errorf("message.user %+v", u[0])
+	}
+}
+
 // Another session's message never carries a spec, first or not.
 func TestSpec_notFromAnotherSession(t *testing.T) {
 	f := newFake()

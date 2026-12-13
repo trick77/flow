@@ -1,8 +1,11 @@
 package sessions
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"iter"
 	"net/http"
 	"strings"
 	"testing"
@@ -10,6 +13,7 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/store"
 )
@@ -175,7 +179,8 @@ func TestFromSpec_continuedSpec(t *testing.T) {
 }
 
 // A spec whose log cannot be read (gone with its deleted row, or never written) does not fail the first message: it
-// goes without the plan, and the build session keeps running with no spec on its row.
+// goes with a spec that holds no plan, Flow's mark for the host to tell the agent to ask the owner for it, and the
+// build session keeps running with no spec on its row.
 func TestFromSpec_planGone(t *testing.T) {
 	r := newRig(t)
 	spec := approvedSpec(t, r, "p1")
@@ -196,11 +201,12 @@ func TestFromSpec_planGone(t *testing.T) {
 		MessageID: "m1", Text: "Build it", Origin: event.MessageOriginUser}); err != nil {
 		t.Fatal(err)
 	}
-	if got := userMessages(t, r, s.Summary.ID); len(got) != 1 || got[0].Spec != nil {
+	if got := userMessages(t, r, s.Summary.ID); len(got) != 1 || got[0].Text != "Build it" || got[0].Spec == nil ||
+		*got[0].Spec != (event.MessageSpec{}) {
 		t.Errorf("messages %+v", got)
 	}
 
-	// Its row kept, its log not in the sandbox: the same.
+	// Its row kept, its log not in the sandbox: the same, naming the spec.
 	spec = approvedSpec(t, r, "p1")
 	w = create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","specId":"`+
 		spec+`","message":{"clientId":"m3","text":"Build that"}}`)
@@ -208,8 +214,57 @@ func TestFromSpec_planGone(t *testing.T) {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
-	if got := userMessages(t, r, s.Summary.ID); len(got) != 1 || got[0].Spec != nil {
+	if got := userMessages(t, r, s.Summary.ID); len(got) != 1 || got[0].Spec == nil ||
+		*got[0].Spec != (event.MessageSpec{SessionID: spec, Title: "The spec"}) {
 		t.Errorf("messages %+v", got)
+	}
+}
+
+// specLogDown is a flowd whose read of one session's log fails as flowd's trouble does.
+type specLogDown struct {
+	flowdproto.API
+	spec string
+}
+
+func (d specLogDown) Events(ctx context.Context, id string, after int64) iter.Seq2[event.Event, error] {
+	if id != d.spec {
+		return d.API.Events(ctx, id, after)
+	}
+	return func(yield func(event.Event, error) bool) {
+		yield(event.Event{}, fmt.Errorf("%w: stream ended", flowdproto.ErrUnavailable))
+	}
+}
+
+// A spec log that cannot be read now fails the first message as sandbox_unavailable with nothing sent: the host
+// would never attach the plan to a later one. The owner's retry, the read working again, sends it with the plan.
+func TestFromSpec_readFailsTheSend(t *testing.T) {
+	r := newRig(t)
+	spec := approvedSpec(t, r, "p1")
+	seedSpecLog(t, r, spec)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","specId":"`+
+		spec+`","holdMessage":true,"message":{"clientId":"m1","text":"Build it"}}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	send := func() error {
+		_, err := r.svc.Command(t.Context(), s.Summary.ID, "m1", event.CmdMessageSend, event.MessageSend{
+			MessageID: "m1", Text: "Build it", Origin: event.MessageOriginUser})
+		return err
+	}
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: specLogDown{API: r.sb.api, spec: spec}}
+	failsWith(t, "the read failing", send(), apitypes.ErrorCodeSandboxUnavailable)
+	if got := userMessages(t, r, s.Summary.ID); len(got) != 0 {
+		t.Fatalf("sent anyway: %+v", got)
+	}
+	r.svc.Sandboxes = r.sb
+	if err := send(); err != nil {
+		t.Fatal(err)
+	}
+	want := event.MessageSpec{SessionID: spec, Title: "The spec", Version: 2, Plan: "Plan two"}
+	if got := userMessages(t, r, s.Summary.ID); len(got) != 1 || got[0].Spec == nil || *got[0].Spec != want {
+		t.Errorf("retried %+v", got)
 	}
 }
 
