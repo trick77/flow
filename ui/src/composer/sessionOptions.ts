@@ -25,12 +25,26 @@ export function useSessionOptions() {
 
   // models are every agent's models under the agent's name, by choiceKey;
   // with compositions, each agent's compositions after its models. One an
-  // agent cannot run now is listed disabled, saying what it lacks.
+  // agent cannot run now is listed disabled, saying what it lacks. spec keeps
+  // only the models a spec session may run on now: no disabled rows, since
+  // what such a model lacks is its reviewer's key, not its own.
   const models = (
     catalog: AgentCatalog | undefined,
-    { compositions }: { compositions: boolean },
+    { compositions, spec = false }: { compositions: boolean; spec?: boolean },
   ): PickerOption<string>[] =>
     (catalog?.providers ?? []).flatMap((p) => {
+      if (spec) {
+        if (!p.available) return [];
+        const group = agentName(p.provider);
+        return p.models
+          .filter((m) => m.spec === true)
+          .map((m) => ({
+            value: choiceKey(p.provider, m.id),
+            label: m.label,
+            description: m.via ?? undefined,
+            group,
+          }));
+      }
       // What such a model lacks follows its agent: Claude a sign-in, OpenCode
       // a stored provider key.
       const unavailable = t(

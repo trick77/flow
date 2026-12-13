@@ -115,17 +115,20 @@ const SLOT = "ideas";
 
 // IdeaList is a project's ideas under the new session's box: the open ones
 // with the day they were kept, the done ones folded away below. A click on
-// an idea hands its text to the box (onUse).
+// an idea, or its button, hands its text to the box (onUse). spec: the box
+// starts a spec session, the button and the hint say so.
 export function IdeaList({
   project,
   ideas,
   disabled = false,
+  spec = false,
   onUse,
 }: {
   project: string;
   ideas: Ideas;
   // A start runs: nothing is taken meanwhile.
   disabled?: boolean;
+  spec?: boolean;
   onUse: (text: string) => void;
 }) {
   const { t } = useTranslation("composer");
@@ -194,36 +197,50 @@ export function IdeaList({
           </button>
         )}
         {editing !== idea.id && (
-          <span className="idea-acts">
-            {isDone ? (
-              <Act
-                icon="reload"
-                label={t("ideaReopen")}
-                disabled={waits}
-                onClick={() => update(idea, { done: false })}
-              />
-            ) : (
-              <>
-                <Act
-                  icon="check"
-                  label={t("ideaDone")}
-                  disabled={waits}
-                  onClick={() => update(idea, { done: true })}
-                />
-                <Act
-                  icon="edit"
-                  label={t("ideaEdit")}
-                  disabled={waits}
-                  onClick={() => setEditing(idea.id)}
-                />
-              </>
+          <span className="idea-end">
+            {/* Always shown, unlike the actions: the explicit way to take
+                an idea, the text's click being easy to miss. */}
+            {!isDone && (
+              <button
+                type="button"
+                className="btn sm idea-take"
+                disabled={disabled}
+                onClick={() => onUse(idea.text)}
+              >
+                {t(spec ? "ideaTakeSpec" : "ideaTake")}
+              </button>
             )}
-            <Act
-              icon="trash"
-              label={t("ideaDelete")}
-              disabled={waits}
-              onClick={() => run(idea, deleteIdea(idea.id))}
-            />
+            <span className="idea-acts">
+              {isDone ? (
+                <Act
+                  icon="reload"
+                  label={t("ideaReopen")}
+                  disabled={waits}
+                  onClick={() => update(idea, { done: false })}
+                />
+              ) : (
+                <>
+                  <Act
+                    icon="check"
+                    label={t("ideaDone")}
+                    disabled={waits}
+                    onClick={() => update(idea, { done: true })}
+                  />
+                  <Act
+                    icon="edit"
+                    label={t("ideaEdit")}
+                    disabled={waits}
+                    onClick={() => setEditing(idea.id)}
+                  />
+                </>
+              )}
+              <Act
+                icon="trash"
+                label={t("ideaDelete")}
+                disabled={waits}
+                onClick={() => run(idea, deleteIdea(idea.id))}
+              />
+            </span>
           </span>
         )}
       </li>
@@ -236,7 +253,9 @@ export function IdeaList({
         <span>{t("ideasOf", { project })}</span>
         <span className="ideas-n">{formatNumber(open.length)}</span>
         {open.length > 0 && (
-          <span className="ideas-hint">{t("ideasHint")}</span>
+          <span className="ideas-hint">
+            {t(spec ? "ideasHintSpec" : "ideasHint")}
+          </span>
         )}
       </h3>
       {open.length > 0 && <ul className="idea-list">{open.map(row)}</ul>}

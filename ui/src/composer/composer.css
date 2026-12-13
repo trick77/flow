@@ -783,6 +783,17 @@ button.picker[aria-disabled="true"]:hover {
   color: var(--color-faint);
   text-decoration: line-through;
 }
+/* The take button, then the actions shown on hover. */
+.idea-end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+.idea-take.btn.sm {
+  height: 26px;
+  padding: 0 10px;
+}
 .idea-acts {
   display: flex;
   gap: 2px;
@@ -864,7 +875,7 @@ button.picker[aria-disabled="true"]:hover {
     grid-area: 2 / 1 / auto / -1;
     padding-top: 0;
   }
-  .idea-acts {
+  .idea-end {
     grid-area: 1 / 2;
   }
   .idea-tag-rest,
@@ -918,6 +929,78 @@ button.picker[aria-disabled="true"]:hover {
   width: 100%;
   max-width: 776px;
 }
+/* Spec or Build over a new session's box: two equal tabs in one row, at
+   every width, and the line saying what the picked kind does. */
+.kind {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.kind-in {
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 3px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-panel);
+}
+.kind-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 132px;
+  height: 34px;
+  padding: 0 18px;
+  border-radius: 9px;
+  color: var(--color-muted);
+  font-size: 0.875rem;
+  font-weight: 500;
+  transition:
+    background-color 0.12s,
+    color 0.12s;
+}
+.kind-tab:not(:disabled):hover {
+  color: var(--color-ink);
+}
+.kind-tab svg.i {
+  width: 15px;
+  height: 15px;
+}
+.kind-tab[aria-selected="true"] {
+  background: var(--color-active);
+  color: var(--color-ink-bright);
+  box-shadow: inset 0 0 0 1px var(--color-border-strong);
+}
+.kind-spec[aria-selected="true"] svg.i {
+  color: var(--color-rain);
+}
+.kind-build[aria-selected="true"] svg.i {
+  color: var(--color-accent-strong);
+}
+.kind-hint {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  text-align: center;
+}
+/* A spec session's fixed facts beside its model: muted, cut short of room
+   rather than pushing the row wider than the page. */
+.picker.spec-chip {
+  color: var(--color-muted);
+}
+.spec-chip-t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.comp-note.spec-none {
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
 
 @media (max-width: 760px) {
   .new-start .empty-start .big {
@@ -960,6 +1043,10 @@ button.picker[aria-disabled="true"]:hover {
   .picker .long,
   .picker .mode-t {
     display: none;
+  }
+  .kind-tab {
+    min-width: 0;
+    padding: 0 22px;
   }
   /* .composer: index.css's .comp-bar loads after this file and would win. */
   .composer .comp-bar {
