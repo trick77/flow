@@ -3330,6 +3330,9 @@ func summary(se Session, branch string, wts []Worktree) apitypes.SessionSummary 
 	if se.SpecID != nil {
 		sum.SpecID = *se.SpecID
 	}
+	if waitsForOwner(se.Status) {
+		sum.WaitingFor = se.WaitingFor
+	}
 	if event.SessionStatus(se.Status) == event.SessionStatusFailed {
 		sum.TurnStartedAt = nil // a turn cut off by a sandbox stop: open in the log, running nowhere (turnCutOff)
 	}
@@ -3556,6 +3559,7 @@ func (s *Service) turnCutOff(ctx context.Context, se Session) {
 	}
 	if cut {
 		m.Status, m.Unseen, m.At = string(event.SessionStatusFailed), true, time.Time{}
+		m.WaitingFor, m.SetWaitingFor = "", true
 		// No turn.ended comes until the sandbox's next start: the rename that waited for one is dropped, the branch
 		// keeps its name.
 		s.mu.Lock()
@@ -3656,6 +3660,8 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			if p, err := e.Payload(); err == nil {
 				m.Status = string(p.(*event.SessionStatusChanged).Status)
 				publish = true
+				// The request is logged before its status (host.go), so ns holds its excerpt already.
+				m.WaitingFor, m.SetWaitingFor = ns.waitingFor(m.Status), true
 				// The open turn stopped to wait for the owner: what it said so far is what its parent is told, also
 				// nothing yet (the report then says what it waits for).
 				if m.Status != status && waitsForOwner(m.Status) {
@@ -3764,6 +3770,18 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			}
 		}
 		s.dropUnknown(se.ID, &m, unknown)
+		switch e.Kind {
+		case event.KindSessionStatus:
+			if m.Status == "" {
+				m.SetWaitingFor = false // a status not mirrored leaves the row waiting for what it waited for
+			}
+		case event.KindPermissionRequested, event.KindQuestionAsked, event.KindPlanProposed:
+			// A request that replaces the one the session waits for logs no status (it stays the same): the row
+			// takes the new one's text from here.
+			if waitsForOwner(status) {
+				m.WaitingFor, m.SetWaitingFor, publish = ns.waitingFor(status), true, true
+			}
+		}
 		if s.Meter != nil {
 			if err := s.Meter.Observe(ctx, ms, e); err != nil {
 				if ctx.Err() == nil { // a shutdown cutting a write off is no error
@@ -3986,6 +4004,25 @@ const lastTextMax = 16 << 10
 
 // cut is a last text as stored: at most lastTextMax bytes, cut at a rune boundary.
 func cut(s string) string { return apitypes.CutBytes(s, lastTextMax) }
+
+// waitingFor is the waiting_for to store at status: the excerpt of what the session waits for (a secret's name only,
+// never its input), on one line and cut like a turn prompt; "" at a status that waits for nothing.
+func (ns *noteState) waitingFor(status string) string {
+	var s string
+	switch event.SessionStatus(status) {
+	case event.SessionStatusApproval:
+		s = ns.permission
+	case event.SessionStatusQuestion:
+		s = ns.question
+	case event.SessionStatusPlan:
+		s = ns.plan
+		// A Markdown heading's marks say nothing on one line; "#241 …" is no heading.
+		if h := strings.TrimLeft(s, "#"); len(s)-len(h) <= 6 && strings.HasPrefix(h, " ") {
+			s = h
+		}
+	}
+	return turnPrompt(s)
+}
 
 // turnPromptMax bounds a session's stored turn_prompt.
 const turnPromptMax = 300

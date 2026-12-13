@@ -1068,6 +1068,12 @@ export interface SessionSummary {
   backgroundTasks: number;
   turnStartedAt?: string;
   /**
+   * While the status is approval, question or plan: what the session waits for, on one line and cut (the
+   * permission's tool and command or path, a secret's name only, the first question, the plan's first
+   * line). Absent at any other status, or when not known (a wait from before Flow stored it).
+   */
+  waitingFor?: string;
+  /**
    * The last seq of the session's log Flow has mirrored: what a mark as seen names while the log cannot
    * be read (sandbox stopped).
    */

@@ -64,6 +64,7 @@ type Session struct {
 	RecapClosed     bool       // an archived session's final recap pass is done; a live one's means nothing
 	LastText        string     // last turn's last reply (the open turn's latest while it runs), cut; told the parent
 	TurnPrompt      string     // head of the message that started the current or last turn, cut; "": none yet
+	WaitingFor      string     // what a session waiting for the owner waits for (waitingFor), cut; "" at any other status
 	TurnStartedAt   *time.Time
 	LastActivityAt  time.Time
 	ArchivedAt      *time.Time
