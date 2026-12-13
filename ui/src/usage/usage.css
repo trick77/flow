@@ -533,15 +533,9 @@
   font-size: 0.75rem;
 }
 
-/* Ranked lists */
-.up-lists {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 40px;
-  margin-bottom: 34px;
-}
-.up-list {
-  min-width: 0;
+/* Ranked lists: one per tab, never stretched across a wide page. */
+.up-solo {
+  max-width: 40rem;
 }
 .up-rank {
   display: flex;
@@ -662,6 +656,98 @@
 }
 .up-sess-num.mut {
   color: var(--color-muted);
+}
+
+/* Time: agent working and waiting for the owner. The swatches name both
+   colours the chart's fills take (TimeTab), for the theme scanner. */
+.up-time-agent {
+  --dot: var(--color-series-2);
+}
+.up-time-wait {
+  --dot: var(--color-border-strong);
+}
+.up-dot.up-time-agent,
+.up-dot.up-time-wait {
+  border-radius: 2px;
+}
+.up-dot.up-time-ring {
+  border: 1px solid var(--color-muted-2);
+  border-radius: 2px;
+  background: none;
+}
+.up-time-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0 0 10px;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+.up-time-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.up-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+.up-tile {
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-ui);
+  background: var(--color-card);
+}
+.up-tile .l {
+  color: var(--color-muted-2);
+  font-size: 0.6875rem;
+  letter-spacing: 0.02em;
+}
+.up-tile .v {
+  margin-top: 3px;
+  color: var(--color-ink-bright);
+  font-size: 1.375rem;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.up-tile .s {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.up-sess-row.up-time-row {
+  grid-template-columns: minmax(0, 1fr) 12rem 5.5rem 5.5rem 3.5rem;
+}
+.up-time-row.head {
+  padding-top: 8px;
+  padding-bottom: 8px;
+  border-radius: var(--radius-ui) var(--radius-ui) 0 0;
+  background: var(--color-card);
+  color: var(--color-muted-2);
+  font-size: 0.6875rem;
+  letter-spacing: 0.02em;
+}
+.up-time-row.head .up-sess-num {
+  color: inherit;
+  font-size: inherit;
+}
+.up-time-split {
+  display: flex;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--color-border-strong);
+  overflow: hidden;
+}
+.up-time-split span {
+  display: block;
+  height: 100%;
+  background: var(--color-series-2);
 }
 
 /* Model dialog */
@@ -847,9 +933,12 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 24px;
   }
-  .up-lists {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 28px;
+  .up-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .up-sess-row.up-time-row {
+    grid-template-columns: minmax(0, 1fr) 9rem 5.5rem 5.5rem 3.5rem;
+    gap: 4px 8px;
   }
   .up-totals {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -883,5 +972,11 @@
   .up-lim-row {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: "nm pc" "bar bar" "sub sub";
+  }
+  .up-sess-row.up-time-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .up-time-opt {
+    display: none;
   }
 }

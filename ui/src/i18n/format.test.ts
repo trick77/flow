@@ -7,6 +7,7 @@ import {
   formatDuration,
   formatNumber,
   formatShare,
+  formatTimeSpan,
   formatUsd,
 } from "./format";
 
@@ -42,5 +43,26 @@ describe("format", () => {
     expect(formatAgo(2 * 3_600_000 + 300_000)).toBe("2h");
     expect(formatBytes(1536)).toBe("1.5 KB");
     expect(formatDuration((3 * 60 + 12) * 60_000 + 30_000)).toBe("3h 12m");
+  });
+
+  it("writes a time span to the precision its size calls for", () => {
+    const s = 1000;
+    const min = 60 * s;
+    const h = 60 * min;
+    expect(formatTimeSpan(0)).toBe("0 s");
+    expect(formatTimeSpan(-5 * s)).toBe("0 s");
+    expect(formatTimeSpan(NaN)).toBe("0 s");
+    expect(formatTimeSpan(40 * s)).toBe("40 s");
+    expect(formatTimeSpan(59.6 * s)).toBe("1 min");
+    expect(formatTimeSpan(2 * min + 40 * s)).toBe("2 min 40 s");
+    expect(formatTimeSpan(6 * min)).toBe("6 min");
+    expect(formatTimeSpan(9 * min + 59.6 * s)).toBe("10 min");
+    expect(formatTimeSpan(38 * min + 20 * s)).toBe("38 min");
+    expect(formatTimeSpan(59 * min + 40 * s)).toBe("1 h");
+    expect(formatTimeSpan(4 * h + 11 * min)).toBe("4 h 11 min");
+    expect(formatTimeSpan(99 * h + 59 * min)).toBe("99 h 59 min");
+    expect(formatTimeSpan(1234 * h + 20 * min)).toMatch(
+      new RegExp(`^1${apostrophe}234 h$`),
+    );
   });
 });

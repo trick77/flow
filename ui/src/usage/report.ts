@@ -92,9 +92,40 @@ export interface Bucket {
 // buckets groups the report's days for the measure: one per day for 7 and 30
 // days, thirteen steps of seven for 90, the oldest holding the six left.
 export function buckets(report: UsageReport, measure: Measure): Bucket[] {
-  const all = days(report);
   const byDay = new Map<string, UsageDay>();
   for (const day of report.daily) byDay.set(day.day, day);
+  return bucketed(report, (day) =>
+    (byDay.get(day)?.models ?? []).map((m) => [
+      modelKey(m),
+      measure === "cost" ? (m.costUsd ?? 0) : total(m.usage),
+    ]),
+  );
+}
+
+// TIME_SERIES are the Time chart's series keys, bottom first.
+export const TIME_SERIES = ["agent", "waiting"] as const;
+
+// timeBuckets groups the report's agent time and time waiting for the owner
+// as buckets does the tokens: by day, by week at 90 days.
+export function timeBuckets(report: UsageReport): Bucket[] {
+  const byDay = new Map(report.time.daily.map((d) => [d.day, d]));
+  return bucketed(report, (day) => {
+    const d = byDay.get(day);
+    return d
+      ? [
+          ["agent", d.agentMs],
+          ["waiting", d.waitingMs],
+        ]
+      : [];
+  });
+}
+
+// bucketed adds each bucket's days up, valuesOf giving a day's series values.
+function bucketed(
+  report: UsageReport,
+  valuesOf: (day: string) => [string, number][],
+): Bucket[] {
+  const all = days(report);
   const ranges: [number, number][] = [];
   if (report.days === 90) {
     for (let week = 12; week >= 0; week -= 1) {
@@ -108,12 +139,8 @@ export function buckets(report: UsageReport, measure: Measure): Bucket[] {
     const values = new Map<string, number>();
     let sum = 0;
     for (let i = first; i <= last; i += 1) {
-      const day = byDay.get(all[i]);
-      if (!day) continue;
-      for (const m of day.models) {
-        const value = measure === "cost" ? (m.costUsd ?? 0) : total(m.usage);
+      for (const [key, value] of valuesOf(all[i])) {
         if (value === 0) continue;
-        const key = modelKey(m);
         values.set(key, (values.get(key) ?? 0) + value);
         sum += value;
       }
@@ -147,6 +174,23 @@ export function ticks(max: number, measure: Measure): number[] {
     const nice = steps.find((step) => norm <= step) ?? 10;
     step = Math.max(min, nice * magnitude);
   }
+  return [0, step, step * 2, step * 3, step * 4];
+}
+
+// TIME_STEPS are the time axis' steps in minutes: whole minutes, quarter
+// hours, whole hours, whole days.
+const TIME_STEPS = [
+  1, 2, 5, 10, 15, 30, 60, 120, 180, 240, 360, 480, 720, 1440, 2880, 7200,
+  14400,
+];
+
+// timeTicks is five lines from 0 up, four steps above it, a step from
+// TIME_STEPS; values in ms.
+export function timeTicks(maxMs: number): number[] {
+  const raw = (maxMs > 0 ? maxMs : 0) / 4 / 60_000;
+  const minutes =
+    TIME_STEPS.find((step) => step >= raw) ?? Math.ceil(raw / 14400) * 14400;
+  const step = minutes * 60_000;
   return [0, step, step * 2, step * 3, step * 4];
 }
 

@@ -17,6 +17,8 @@ const en = resources.en.usage;
 
 const STORAGE = "flow:usage-page:v1";
 
+const MIN = 60_000;
+
 const tok = (input = 0, output = 0): TokenUsage => ({
   inputTokens: input,
   outputTokens: output,
@@ -90,6 +92,46 @@ function base(over: Partial<UsageReport> = {}): UsageReport {
         costUsd: 12.5,
       },
     ],
+    time: {
+      agentMs: (4 * 60 + 11) * MIN,
+      waitingMs: 90 * MIN,
+      sessions: 2,
+      daily: [
+        { day: "2026-12-08", agentMs: 60 * MIN, waitingMs: 30 * MIN },
+        {
+          day: "2026-12-09",
+          agentMs: (3 * 60 + 11) * MIN,
+          waitingMs: 60 * MIN,
+        },
+      ],
+      medianSessionAgentMs: 38 * MIN,
+      medianSessionMs: 71 * MIN,
+      turns: 14,
+      medianTurnMs: 160_000,
+      medianWaitMs: 6 * MIN,
+      longest: [
+        {
+          sessionId: "s1",
+          projectId: "p1",
+          title: "Fix the bug",
+          projectName: "flow",
+          archived: false,
+          deleted: false,
+          agentMs: 3 * 60 * MIN,
+          waitingMs: 45 * MIN,
+          turns: 10,
+        },
+        {
+          sessionId: "s2",
+          projectId: "p1",
+          archived: false,
+          deleted: true,
+          agentMs: 71 * MIN,
+          waitingMs: 45 * MIN,
+          turns: 4,
+        },
+      ],
+    },
     ...over,
   };
 }
@@ -202,6 +244,93 @@ describe("UsagePage", () => {
     expect(calls.find((c) => c.url.includes("/api/usage"))?.url).toContain(
       "days=7",
     );
+  });
+
+  it("lists the tabs in order and splits projects, roles and sessions", async () => {
+    routeFetch(routes(base()));
+    render(<UsagePage />);
+    await screen.findByText(en.heroTokens);
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      en.tabOverview,
+      en.tabModels,
+      en.tabProjects,
+      en.tabRoles,
+      en.tabSessions,
+      en.tabTime,
+      en.tabLimits,
+    ]);
+
+    showTab(en.tabProjects);
+    expect(screen.getByRole("heading", { name: en.byProject })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: en.byRole })).toBeNull();
+    expect(screen.queryByText("Fix the bug")).toBeNull();
+
+    showTab(en.tabRoles);
+    expect(screen.getByRole("heading", { name: en.byRole })).toBeTruthy();
+    expect(screen.getByText(en.helperCalls)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: en.byProject })).toBeNull();
+
+    showTab(en.tabSessions);
+    expect(
+      screen.getByRole("heading", { name: en.expensiveSessions }),
+    ).toBeTruthy();
+    expect(screen.getByText("Fix the bug")).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: en.byProject })).toBeNull();
+    expect(screen.queryByRole("heading", { name: en.byRole })).toBeNull();
+  });
+
+  it("shows agent time on Time, with the range but without the measure", async () => {
+    const calls = routeFetch(routes(base()));
+    render(<UsagePage />);
+    await screen.findByText(en.heroTokens);
+    showTab(en.tabTime);
+    expect(screen.getByText(en.timeHero)).toBeInTheDocument();
+    expect(screen.getByText(en.leadTime)).toBeInTheDocument();
+    expect(screen.getByRole("radiogroup", { name: en.range })).toBeTruthy();
+    expect(screen.queryByRole("radiogroup", { name: en.measure })).toBeNull();
+    // Hero, the agent figure and the chart's table.
+    expect(screen.getAllByText("4 h 11 min")).toHaveLength(3);
+    expect(screen.getByText("5 h 41 min")).toBeInTheDocument();
+    expect(screen.getByText("2 min 40 s")).toBeInTheDocument();
+    expect(screen.getByText("session time 1 h 11 min")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { name: en.longestSessions }),
+    ).toBeTruthy();
+    expect(screen.getAllByText("Fix the bug")).toHaveLength(2);
+    expect(screen.getByText(en.deletedSession)).toBeInTheDocument();
+    expect(
+      screen.getByRole("img", { name: "3 h working, 45 min waiting" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("group", { name: "Daily session time" }),
+    ).toBeTruthy();
+    expect(usageCalls(calls)).toBe(1);
+  });
+
+  it("restores a stored Time tab and falls back to Overview for an unknown one", async () => {
+    localStorage.setItem(STORAGE, JSON.stringify({ tab: "time" }));
+    routeFetch(routes(base()));
+    const view = render(<UsagePage />);
+    await screen.findByText(en.timeHero);
+    view.unmount();
+    localStorage.setItem(STORAGE, JSON.stringify({ tab: "gone" }));
+    routeFetch(routes(base()));
+    render(<UsagePage />);
+    await screen.findByText(en.heroTokens);
+  });
+
+  it("says the window is empty on Time when no session held a status", async () => {
+    const report = base();
+    routeFetch(
+      routes({
+        ...report,
+        time: { ...report.time, agentMs: 0, waitingMs: 0, longest: [] },
+      }),
+    );
+    localStorage.setItem(STORAGE, JSON.stringify({ tab: "time" }));
+    render(<UsagePage />);
+    await screen.findByText(en.empty);
+    expect(screen.queryByText(en.timeHero)).toBeNull();
   });
 
   it("shows Limits without range controls, with its own read", async () => {
