@@ -388,6 +388,9 @@ type SessionSpec struct {
 	// as a standard one.
 	Role   string      `json:"role,omitempty"`
 	Agents []AgentSpec `json:"agents,omitempty"`
+	// Spec is set for a spec session (kind spec): it writes a checked plan and mocks, never commits. A row fact,
+	// sent on every start; an older flowd ignores it and the session runs as a plain one under its plan cap.
+	Spec bool `json:"spec,omitempty"`
 	// Composition is the id of the fixed composition an orchestrator session runs (empty: none), and WorkIn the id of
 	// the session in whose worktrees this one works, without any of its own (empty: in its own). No
 	// flowd that would ignore WorkIn ever gets one: the server's bring-up delivers its own flowd to a sandbox whose

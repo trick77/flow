@@ -2006,7 +2006,8 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 		ClaudeAuth: event.ClaudeAuth(se.ClaudeAuth), Model: se.Model, Effort: event.Effort(rowEffort(se)),
 		Mode:    event.PermissionMode(se.Mode),
 		ModeCap: event.PermissionMode(se.ModeCap), ProviderSessionID: se.ProviderSessionID,
-		Worktrees: []flowdproto.WorktreeSpec{}, ScheduleRun: se.ScheduleTargetID != nil, Replay: s.Replay}
+		Worktrees: []flowdproto.WorktreeSpec{}, ScheduleRun: se.ScheduleTargetID != nil, Replay: s.Replay,
+		Spec: rowKind(se) == apitypes.SessionKindSpec}
 	if s.Limits != nil {
 		spec.Limits = s.Limits()
 	}
