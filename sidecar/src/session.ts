@@ -334,6 +334,11 @@ export class Session {
   private readonly now: () => number;
   private mode: PermissionMode;
   private modeCap: PermissionMode | undefined;
+  // continueNote: the plan approval that continued this spec session was
+  // allowed and its ExitPlanMode result still lacks the note (guard.ts,
+  // continueNoteHook); continueNoted: that approval came, once per life.
+  private continueNote = false;
+  private continueNoted = false;
   private model: string | undefined;
   // effort: default (Claude Code's own) when the start named none.
   private effort: Effort;
@@ -521,7 +526,18 @@ export class Session {
           if (c.data.decision === "approved" && c.data.mode !== undefined) {
             this.mode = c.data.mode;
           }
-          return planResult(req, c.data);
+          const r = planResult(req, c.data);
+          // The host lifts a spec session's cap right before the approval
+          // that continues it: the allowed ExitPlanMode carries the note.
+          if (
+            r.behavior === "allow" &&
+            this.spec.specSession === true &&
+            !this.specGuarded() &&
+            !this.continueNoted
+          ) {
+            this.continueNote = this.continueNoted = true;
+          }
+          return r;
         });
         return;
       case "settings.set":
@@ -534,6 +550,15 @@ export class Session {
           c.id,
         );
     }
+  }
+
+  // specGuarded: a spec session is guarded until the owner continues it,
+  // which lifts its cap above plan (settings.set, or the start's cap).
+  private specGuarded(): boolean {
+    return (
+      this.spec.specSession === true &&
+      (this.modeCap === undefined || this.modeCap === "plan")
+    );
   }
 
   private emit(d: EventDraft, cmd?: string): Promise<boolean> {
@@ -1026,6 +1051,12 @@ export class Session {
       effort: this.effort,
       canUseTool,
       lostAgents: () => this.lostAgents,
+      specGuarded: () => this.specGuarded(),
+      continueNoteDue: () => {
+        const due = this.continueNote;
+        this.continueNote = false;
+        return due;
+      },
       sessionCrons: (crons) => this.sessionCrons(crons),
       env: this.deps.env,
       stderr: this.deps.stderr,
