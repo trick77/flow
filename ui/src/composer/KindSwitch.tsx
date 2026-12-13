@@ -46,7 +46,6 @@ export function KindSwitch({
         className="kind-in"
         role="tablist"
         aria-label={t("kindLabel")}
-        aria-keyshortcuts="Shift+Tab"
         onKeyDown={onKeyDown}
       >
         {KINDS.map((k, i) => (

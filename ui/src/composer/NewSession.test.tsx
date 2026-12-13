@@ -939,6 +939,52 @@ describe("NewSession", () => {
       expect(await box()).toHaveValue("Limits");
     });
 
+    it("switches once for a held Shift+Tab", async () => {
+      serve(specCatalog);
+      view();
+      const typed = await box();
+      fireEvent.keyDown(typed, { key: "Tab", shiftKey: true });
+      expect(await specTab()).toHaveAttribute("aria-selected", "true");
+      const held = await specBox();
+      // The repeats neither flip back nor move the focus.
+      expect(
+        fireEvent.keyDown(held, { key: "Tab", shiftKey: true, repeat: true }),
+      ).toBe(false);
+      expect(await specTab()).toHaveAttribute("aria-selected", "true");
+    });
+
+    it("starts anew under a new client id when the kind changes after a lost answer", async () => {
+      const ids = ["id-1", "id-2"];
+      vi.spyOn(crypto, "randomUUID").mockImplementation(
+        () =>
+          ids.shift() as `${string}-${string}-${string}-${string}-${string}`,
+      );
+      const bodies: { kind?: string; message: { clientId: string } }[] = [];
+      fetchMock.mockImplementation(async (input, init) => {
+        if (String(input) === "/api/agents") return json(200, specCatalog);
+        if (init?.method === "POST") {
+          bodies.push(JSON.parse(String(init.body)));
+          throw new TypeError("network");
+        }
+        return json(404, { code: "not_found" });
+      });
+      view({ onAnswerLost: () => Promise.resolve() });
+      fireEvent.change(await box(), { target: { value: "Go" } });
+      fireEvent.click(startButton());
+      await screen.findByText(c.startLost, { exact: false });
+      fireEvent.keyDown(await box(), { key: "Tab", shiftKey: true });
+      expect(await specTab()).toHaveAttribute("aria-selected", "true");
+      expect(screen.queryByText(c.startLost, { exact: false })).toBeNull();
+      const write = screen.getByRole("button", { name: specIn("riptide") });
+      await waitFor(() => expect(write).toBeEnabled());
+      fireEvent.click(write);
+      await waitFor(() => expect(bodies).toHaveLength(2));
+      expect(bodies.map((b) => [b.kind, b.message.clientId])).toEqual([
+        [undefined, "id-1"],
+        ["spec", "id-2"],
+      ]);
+    });
+
     it("writes a spec on a spec model, in plan, and leaves the remembered model", async () => {
       window.localStorage.setItem(
         PREFS_KEY,
