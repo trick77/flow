@@ -26,6 +26,9 @@ type reviews struct {
 	objections []event.CourseObjection // the cycle's check passes', oldest pass first
 	passes     []event.CoursePass      // the cycle's code review passes, in order
 	sessions   []checkWait             // plan review sessions whose answer is due (Fold.checkChild)
+	// unread: a review session at rest gave the current pass no answer Flow could read (it failed, it is not done,
+	// no OBJECTIONS: line): a spec session's pass then ends missing, never reviewed.
+	unread bool
 	// reviewers are the plan review sessions the session started, oldest first: a message to one is a further check
 	// pass. Kept across cycles: the session is a reviewer whatever plan it checks.
 	reviewers []string
@@ -40,6 +43,7 @@ type checkWait struct {
 // checkBegan begins check pass pass. The cycle's first forgets the earlier checks' objections; a further one keeps
 // them: they are its earlier passes'.
 func (f *Fold) checkBegan(pass int) {
+	f.rv.unread = false
 	if pass <= 1 {
 		f.rv.objections = nil
 	}
@@ -79,11 +83,11 @@ func (f *Fold) checkAwait(id string, pass int) {
 func (f *Fold) checkSessionsGone() { f.rv.sessions = nil }
 
 // checkAnswered takes a plan reviewer's answer to check pass pass: its objections are that pass's, when it is
-// readable. The cap drops the oldest pass's first.
-func (f *Fold) checkAnswered(answer string, pass int) {
+// readable (ok). The cap drops the oldest pass's first.
+func (f *Fold) checkAnswered(answer string, pass int) (ok bool) {
 	list, ok := adapterkit.Objections(answer)
 	if !ok {
-		return
+		return false
 	}
 	f.rv.objections = slices.DeleteFunc(f.rv.objections, func(o event.CourseObjection) bool { return o.Pass == pass })
 	for _, o := range list {
@@ -94,12 +98,14 @@ func (f *Fold) checkAnswered(answer string, pass int) {
 	if n := len(f.rv.objections) - maxObjections; n > 0 {
 		f.rv.objections = slices.Delete(f.rv.objections, 0, n)
 	}
+	return true
 }
 
 // checkWaited reads the answers of the plan review sessions a wait_for_sessions answer tells at rest: each one's last
 // text follows its head line, indented by two spaces. In a spec session the answer ends the check's pass (at), once
 // no other answer or reviewer call is due: a further pass goes to the same session, so its end is in this answer, not
-// in the approval.
+// in the approval. Only a session at status done whose answer has an OBJECTIONS: block reviewed the plan: one that
+// failed, sits idle or answered otherwise ends the pass all the same (it waits no longer), but missing.
 func (f *Fold) checkWaited(output string, at time.Time) {
 	if len(f.rv.sessions) == 0 {
 		return
@@ -124,7 +130,9 @@ func (f *Fold) checkWaited(output string, at time.Time) {
 			text = append(text, strings.TrimPrefix(lines[i], "  "))
 		}
 		f.rv.sessions = slices.Delete(f.rv.sessions, w, w+1)
-		f.checkAnswered(strings.Join(text, "\n"), pass)
+		if !f.checkAnswered(strings.Join(text, "\n"), pass) || event.SessionStatus(m[2]) != event.SessionStatusDone {
+			f.rv.unread = true
+		}
 		answered = true
 	}
 	if !answered || !f.spec || len(f.rv.sessions) > 0 || f.checkTool != "" ||
@@ -132,7 +140,10 @@ func (f *Fold) checkWaited(output string, at time.Time) {
 		return
 	}
 	f.finish(event.CourseStepIdPlanCheck, at)
-	f.checkChild, f.checkOK = false, true
+	f.checkChild, f.checkOK = false, !f.rv.unread
+	if f.rv.unread {
+		f.steps[event.CourseStepIdPlanCheck].state = event.CourseStateMissing
+	}
 }
 
 // passBegan adds a code review pass at level, begun at at. One still open never ends: its call's end is not read.
