@@ -931,10 +931,12 @@ against targeted escapes.
   process environment (Claude: the start spec's `env`; OpenCode: the registration's `environment`), never the
   session's; `flowd mcp` reads these three once at start, and `BACKEND_MCP_PLAN`, set for OpenCode sessions only, which
   offers `propose_plan`, `BACKEND_MCP_LEAD`, set for orchestrator sessions only, which offers `end_session`,
-  `BACKEND_MCP_DEPLOY`, set with it by the Claude start spec while a deploy server is registered, which offers `deploy`
-  (Flow asks the server's agent; its token stays in the server, never in a sandbox; a subagent's call is refused by the
-  sidecar), and `BACKEND_MCP_REPORT`, set by both adapters for a session a schedule started (`SessionSpec.scheduleRun`), which
-  offers `report_run` unless `BACKEND_MCP_LEAD` is set too. Under OpenCode a subagent's call reaches its parent's
+  `BACKEND_MCP_DEPLOY`, set by both adapters while a deploy server is registered (`SessionSpec.deploy`), which offers
+  `deploy` (Flow asks the server's agent; its token stays in the server, never in a sandbox; a Claude subagent's call
+  is refused by the sidecar), `BACKEND_MCP_REPORT`, set by both adapters for a session a schedule started
+  (`SessionSpec.scheduleRun`), which offers `report_run` unless `BACKEND_MCP_LEAD` is set too, and
+  `BACKEND_MCP_CHILD`, set by both adapters for a started session (`SessionSpec.parentId`), which leaves out what Flow
+  refuses it: `create_session`, `wait_for_sessions`, `end_session`, `report_run` and `deploy`. Under OpenCode a subagent's call reaches its parent's
   process, so they name the parent session.
 - **`list_projects`**: returns the projects of `/run/flow/projects.json` (see 5), read fresh on
   every call, with `current` set on exactly the project `BACKEND_PROJECT_ID` names (none without it), whatever the
