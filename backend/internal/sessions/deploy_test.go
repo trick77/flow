@@ -622,7 +622,8 @@ func TestSpec_deploy(t *testing.T) {
 		t.Helper()
 		return specOf(row(body))
 	}
-	const lead = `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"auto","title":"o"}`
+	lead := fromSpec(t, r, "p1",
+		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"auto","title":"o"}`)
 	const plain = `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"p"}`
 	if sp := spec(lead); sp.Deploy {
 		t.Error("no Deployer: deploy offered")

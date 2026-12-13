@@ -862,7 +862,7 @@ func (f *Fake) startTurn(h *host, cmd string, m event.MessageSend, reports []eve
 	h.turn = turn
 	h.started = f.Now()
 	f.append(h, event.KindMessageUser, cmd, event.UserMessage{MessageID: m.MessageID, Text: m.Text,
-		Origin: m.Origin, FromSession: m.FromSession, Attachments: m.Attachments})
+		Origin: m.Origin, FromSession: m.FromSession, Attachments: m.Attachments, Spec: m.Spec})
 	h.turn = ""
 	for _, r := range reports {
 		f.append(h, event.KindChildReported, cmd, event.ChildReported(r))

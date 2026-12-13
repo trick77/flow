@@ -2,8 +2,8 @@
 // Regenerate: CONTRACTGEN_UPDATE=1 go test ./internal/contractgen/ (in backend/)
 
 /** Every error the API answers with. The UI maps each to a sentence in its errors namespace. */
-export type ErrorCode = "not_implemented" | "unauthenticated" | "forbidden" | "preview_origin" | "not_found" | "invalid_request" | "conflict" | "internal" | "upstream" | "github_not_connected" | "sandbox_unavailable" | "sandbox_busy" | "session_archived" | "request_not_pending" | "mode_above_cap" | "provider_unavailable" | "repo_in_use" | "too_many_sessions" | "sandbox_network_missing" | "project_has_sessions" | "sandbox_setup_failed" | "project_setup_failed" | "work_would_be_lost" | "schedule_not_understood" | "schedule_too_often" | "schedule_never_runs" | "schedule_busy" | "too_many_schedules";
-export const ERROR_CODE_VALUES: readonly ErrorCode[] = ["not_implemented", "unauthenticated", "forbidden", "preview_origin", "not_found", "invalid_request", "conflict", "internal", "upstream", "github_not_connected", "sandbox_unavailable", "sandbox_busy", "session_archived", "request_not_pending", "mode_above_cap", "provider_unavailable", "repo_in_use", "too_many_sessions", "sandbox_network_missing", "project_has_sessions", "sandbox_setup_failed", "project_setup_failed", "work_would_be_lost", "schedule_not_understood", "schedule_too_often", "schedule_never_runs", "schedule_busy", "too_many_schedules"];
+export type ErrorCode = "not_implemented" | "unauthenticated" | "forbidden" | "preview_origin" | "not_found" | "invalid_request" | "conflict" | "internal" | "upstream" | "github_not_connected" | "sandbox_unavailable" | "sandbox_busy" | "session_archived" | "request_not_pending" | "mode_above_cap" | "provider_unavailable" | "repo_in_use" | "too_many_sessions" | "sandbox_network_missing" | "project_has_sessions" | "sandbox_setup_failed" | "project_setup_failed" | "work_would_be_lost" | "schedule_not_understood" | "schedule_too_often" | "schedule_never_runs" | "schedule_busy" | "too_many_schedules" | "spec_required";
+export const ERROR_CODE_VALUES: readonly ErrorCode[] = ["not_implemented", "unauthenticated", "forbidden", "preview_origin", "not_found", "invalid_request", "conflict", "internal", "upstream", "github_not_connected", "sandbox_unavailable", "sandbox_busy", "session_archived", "request_not_pending", "mode_above_cap", "provider_unavailable", "repo_in_use", "too_many_sessions", "sandbox_network_missing", "project_has_sessions", "sandbox_setup_failed", "project_setup_failed", "work_would_be_lost", "schedule_not_understood", "schedule_too_often", "schedule_never_runs", "schedule_busy", "too_many_schedules", "spec_required"];
 
 export interface Error {
   code: ErrorCode;
@@ -1039,6 +1039,13 @@ export interface SessionSummary {
   kind?: SessionKind;
   /** When the owner approved a spec session's plan. Absent: not yet, or a build session. */
   specApprovedAt?: string;
+  /**
+   * The approved spec session this build session was started from. Absent: none, or that session is
+   * deleted.
+   */
+  specId?: string;
+  /** When the owner continued this spec session into building. Absent: not continued, or a build session. */
+  specContinuedAt?: string;
   /** The id of the composition the session was created with. Absent (empty): a standard session. */
   composition?: string;
   /**
@@ -1318,16 +1325,21 @@ export interface SessionCreate {
   model: string;
   /** Absent: default. */
   effort?: Effort;
-  /**
-   * Validated as given; a composition's session (model is a composition's id) starts in plan whatever
-   * mode says, a spec session starts in plan and stays capped at it.
-   */
+  /** Validated as given; a spec session starts in plan and stays capped at it. */
   mode: PermissionMode;
   /**
    * Absent: build. spec needs a model whose catalog entry has spec (a composition is invalid_request,
    * field model) and is invalid_request (field kind) for a session another one or a schedule starts.
    */
   kind?: SessionKind;
+  /**
+   * Start this build session from an approved spec session of the same project: its plan goes in front
+   * of the first message. A session that is not one (unknown, another project's, not a spec, not
+   * approved), a spec session and a session another one or a schedule starts are invalid_request (field
+   * specId). A composition (model is a composition's id) needs it, else spec_required; it then starts in
+   * mode as given.
+   */
+  specId?: string;
   /** Else derived from the first message. */
   title?: string;
   message?: MessageCreate;

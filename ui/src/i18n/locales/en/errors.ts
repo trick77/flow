@@ -39,4 +39,5 @@ export const errors: Record<ErrorCode, string> = {
   schedule_never_runs: "That time never comes. Pick another.",
   schedule_busy: "The last run is still going in every project.",
   too_many_schedules: "There are 50 schedules already. Delete one first.",
+  spec_required: "Orchestrating starts from an approved spec.",
 };

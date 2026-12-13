@@ -1258,7 +1258,7 @@ func (s *Service) commandSent(ctx context.Context, id, cmdID string, kind event.
 		return false, err
 	}
 	s.Touch(id) // as Command
-	api, err := s.hostForCommand(ctx, id, c)
+	api, err := s.hostForCommand(ctx, id, &c)
 	if err != nil {
 		return false, err
 	}

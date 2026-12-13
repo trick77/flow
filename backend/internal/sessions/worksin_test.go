@@ -82,8 +82,8 @@ func TestWorksIn_changeToPlanStops(t *testing.T) {
 func leadRig(t *testing.T, composition string) (*rig, Session) {
 	t.Helper()
 	r := newRig(t)
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1","r2"],"provider":"claude","claudeAuth":"api_key","model":"`+
-		composition+`","mode":"auto","title":"lead"}`)
+	w := create(t, r, fromSpec(t, r, "p1", `{"projectId":"p1","repoIds":["r1","r2"],"provider":"claude",
+		"claudeAuth":"api_key","model":"`+composition+`","mode":"auto","title":"lead"}`))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
@@ -114,26 +114,27 @@ func failsWith(t *testing.T, what string, err error, code apitypes.ErrorCode) {
 	}
 }
 
-// Each composition's id makes an orchestrator in plan on the composition's model, with the id on the row and in the
-// API; the spec names it and only the roles that are subagents. A standard session has none of it.
+// Each composition's id makes an orchestrator from a spec, in the mode asked for, on the composition's model, with
+// the id on the row and in the API; the spec names it and only the roles that are subagents. A standard session has
+// none of it.
 func TestComposition_createAndSpec(t *testing.T) {
 	explore := flowdproto.AgentSpec{Name: "Explore", Model: "claude-sonnet-5-5", Effort: event.EffortMedium}
 	for _, tc := range []struct {
 		model, composition, role, runs, mode string
 		agents                               []flowdproto.AgentSpec
 	}{
-		{"orchestrated", "orchestrated", "orchestrator", "claude-fable-5-2", "plan", []flowdproto.AgentSpec{explore,
+		{"orchestrated", "orchestrated", "orchestrator", "claude-fable-5-2", "auto", []flowdproto.AgentSpec{explore,
 			{Name: "implementer", Model: "claude-opus-5-5", Effort: event.EffortMedium},
 			{Name: "plan-reviewer", Model: "claude-opus-5-5", Effort: event.EffortMedium}}},
-		{"orchestrated-opencode", "orchestrated-opencode", "orchestrator", "claude-fable-5-2", "plan",
+		{"orchestrated-opencode", "orchestrated-opencode", "orchestrator", "claude-fable-5-2", "auto",
 			[]flowdproto.AgentSpec{explore}},
-		{"orchestrated-mimo", "orchestrated-mimo", "orchestrator", "claude-fable-5-2", "plan",
+		{"orchestrated-mimo", "orchestrated-mimo", "orchestrator", "claude-fable-5-2", "auto",
 			[]flowdproto.AgentSpec{explore}},
 		{"m", "", "standard", "m", "auto", nil},
 	} {
 		r := newRig(t)
-		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"`+tc.model+
-			`","mode":"auto","title":"t"}`)
+		w := create(t, r, fromSpec(t, r, "p1", `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"`+
+			tc.model+`","mode":"auto","title":"t"}`))
 		var s apitypes.Session
 		_ = json.Unmarshal(w.Body.Bytes(), &s)
 		if w.Code != http.StatusCreated || s.Composition != tc.composition || s.Summary.Composition != tc.composition ||
@@ -246,8 +247,8 @@ func emptyLead(t *testing.T, composition string) (*rig, Session) {
 		Dir: "scratch-p2"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	w := create(t, r, `{"projectId":"p2","repoIds":[],"provider":"claude","model":"`+composition+
-		`","mode":"auto","title":"lead"}`)
+	w := create(t, r, fromSpec(t, r, "p2", `{"projectId":"p2","repoIds":[],"provider":"claude","model":"`+composition+
+		`","mode":"auto","title":"lead"}`))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}

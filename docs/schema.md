@@ -1153,9 +1153,12 @@ Go types:
 | `owner_wrote` | INTEGER | no | `0` |  |
 | `kind` | TEXT | no | `'build'` |  |
 | `spec_approved_at` | TEXT | yes |  |  |
+| `spec_id` | TEXT | yes |  |  |
+| `spec_continued_at` | TEXT | yes |  |  |
 
 Foreign keys:
 
+- `spec_id` → `sessions` (`id`), on delete SET NULL
 - `works_in` → `sessions` (`id`), on delete SET NULL
 - `parent_id` → `sessions` (`id`), on delete SET NULL
 - `project_id` → `projects` (`id`), on delete CASCADE
@@ -1166,6 +1169,7 @@ Indexes:
 - `sessions_parent` (`parent_id`)
 - `sessions_schedule_target` (`schedule_target_id`) where `schedule_target_id IS NOT NULL`
 - `sessions_sidebar` (`archived_at`, `last_activity_at`)
+- `sessions_spec` (`spec_id`)
 - `sessions_works_in` (`works_in`)
 - `sqlite_autoindex_sessions_2` (`project_id`, `name`) unique
 
@@ -1752,6 +1756,8 @@ erDiagram
         INTEGER owner_wrote
         TEXT kind
         TEXT spec_approved_at
+        TEXT spec_id FK
+        TEXT spec_continued_at
     }
     system_samples {
         TEXT at PK
@@ -1780,6 +1786,7 @@ erDiagram
     session_requests }o--|| sessions : "from_session"
     session_worktrees }o--|| project_repos : "repo_id"
     session_worktrees }o--|| sessions : "session_id"
+    sessions }o--o| sessions : "spec_id"
     sessions }o--o| sessions : "works_in"
     sessions }o--o| sessions : "parent_id"
     sessions }o--|| projects : "project_id"

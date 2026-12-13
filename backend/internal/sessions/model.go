@@ -30,6 +30,12 @@ type Session struct {
 	Kind string
 	// SpecApprovedAt is when the owner approved a spec session's plan; nil: not yet, or a build session.
 	SpecApprovedAt *time.Time
+	// SpecID is the approved spec session this build session was started from, fixed at creation; nil: none, or that
+	// session is deleted.
+	SpecID *string
+	// SpecContinuedAt is when the owner continued this spec session itself into building; nil: not continued, or a
+	// build session.
+	SpecContinuedAt *time.Time
 	// WorksIn is the session in whose worktrees (or plain directory, when that one has no repository) this one works,
 	// always its parent; it has no worktree rows. nil: a session in its own directory, which may have none either.
 	WorksIn *string
