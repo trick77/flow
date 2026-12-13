@@ -90,7 +90,7 @@ func TestSpec_shape(t *testing.T) {
 	}
 }
 
-// The session's own write of a mock asset counts as a mock round too; after the approval it does not.
+// The session's own write of a mock asset counts as a mock round too.
 func TestSpec_ownMockWrite(t *testing.T) {
 	l := newSpecLog(t)
 	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "w1", Name: "Write", Kind: event.ToolKindWrite, Path: "m/x.svg"})
@@ -100,6 +100,46 @@ func TestSpec_ownMockWrite(t *testing.T) {
 	}
 	l.turnEnded()
 	want(t, l.f.Steps(nil), event.CourseStepIdMockReview, event.CourseStateRunning, 1)
+}
+
+// A spec session's approval is of its real, checked plan: a mock round after it, by the mock-writer or the session's
+// own write, leaves the plan and its check as they were; a plan proposed after it opens the next cycle.
+func TestSpec_mockAfterTheApproval(t *testing.T) {
+	for _, own := range []bool{false, true} {
+		l := newSpecLog(t).session("c1", "rv1", "plan-reviewer").waited("w1", "rv1", "OBJECTIONS: 0").
+			proposed().approved()
+		if own {
+			l.add(event.KindToolStarted, event.ToolStarted{ToolID: "w1", Name: "Write", Kind: event.ToolKindWrite,
+				Path: "m/x.html"})
+			l.turnEnded()
+		} else {
+			l.agent("m1", "mock-writer").wrote("m1", "w1", "m/x.html").done("m1")
+		}
+		steps := l.f.Steps(nil)
+		if p := want(t, steps, event.CourseStepIdPlan, event.CourseStateDone, 1); p.Version != 1 {
+			t.Fatalf("own %v: plan %+v", own, p)
+		}
+		if c := want(t, steps, event.CourseStepIdPlanCheck, event.CourseStateDone, 1); c.Count != 1 || c.Read != 1 {
+			t.Fatalf("own %v: check %+v", own, c)
+		}
+		want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 1)
+		want(t, steps, event.CourseStepIdMockReview, event.CourseStateRunning, 1)
+		wantSpans(t, l.f.Spans(),
+			sp{event.CourseStepIdPlanCheck, 1, true},
+			sp{event.CourseStepIdPlan, 5, true},
+			sp{event.CourseStepIdMock, 7, true},
+			sp{event.CourseStepIdMockReview, l.seq(), false})
+
+		// The change after the approval is a new plan: the next cycle, the mock round since the approval its own.
+		l.proposed()
+		steps = l.f.Steps(nil)
+		if p := want(t, steps, event.CourseStepIdPlan, event.CourseStateRunning, 2); p.Version != 1 {
+			t.Fatalf("own %v: new plan %+v", own, p)
+		}
+		want(t, steps, event.CourseStepIdPlanCheck, event.CourseStatePending, 0)
+		want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 1)
+		want(t, steps, event.CourseStepIdMockReview, event.CourseStateDone, 1)
+	}
 }
 
 // An orchestrator's course does not know the mock-writer: its run changes nothing.

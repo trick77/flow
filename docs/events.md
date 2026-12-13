@@ -325,8 +325,10 @@ guard lets every command through. Other sessions log none.
 Facts, never claims: mock = a mock round being built: an implementer Agent run of a cycle with no unit yet whose
 subagent writes (Edit/Write) only `*.html` paths, from its start to its end, or the orchestrator's own `*.html` write
 before the approval, until its turn ends (in a spec session: a `mock-writer` Agent run from its start to its end,
-whatever it writes, or the session's own write before the approval of a page or an asset: `.htm(l)`, `.css`, `.js`,
-`.mjs`, `.svg`, `.png`, `.jp(e)g`, `.gif`, `.webp`, `.avif`, `.ico`; an orchestrator's `mock-writer` run is nothing);
+whatever it writes, or the session's own write of a page or an asset: `.htm(l)`, `.css`, `.js`, `.mjs`, `.svg`,
+`.png`, `.jp(e)g`, `.gif`, `.webp`, `.avif`, `.ico`; after the approval too, as it builds nothing: such a round leaves
+the approved plan and its check as they were, a plan proposed after it opens the next cycle; an orchestrator's
+`mock-writer` run is nothing);
 mock review = the owner's look at it, from the round's end to the next
 round (the way back), the next plan proposal, the approval or the cycle's first unit (built without a new plan). A
 mock the orchestrator writes in the turn that proposes the plan is seen with the plan: its look runs until the plan's
@@ -334,7 +336,7 @@ approval (a rejection leaves it open). Implementer runs of one turn are one roun
 in the turn of the last round's run takes that round's build back (mock running again, its look begun anew when that
 run ends; no way back, no round); one in a later turn is the next round. A short plan approved before such a run belongs to the
 mock: the approval is taken back, the plan is still to come, and the next proposal opens no new cycle; so do the
-short plan's checks (the real plan's first check counts as its first). The price of
+short plan's checks (the real plan's first check counts as its first); not in a spec session (see above). The price of
 reading writes, not declarations: until a cycle's first counted unit, an implementer run counts nothing until its
 first write (a non-HTML write makes it and every other such run a unit from its start, and puts back what a page it
 wrote changed; a run that wrote nothing is a unit at its end; a round whose own run ended is built when the runs that
