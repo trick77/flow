@@ -108,6 +108,8 @@ type Session struct {
 	Agents      []flowdproto.AgentSpec
 	// Spec: a spec session (SessionSpec.Spec): its role text and mock-writer (SpecRole), no deploy, no commits.
 	Spec bool
+	// FromSpec: a session from an approved spec (SessionSpec.FromSpec): an orchestrator's text without planning.
+	FromSpec bool
 	// ScheduleRun: a schedule started the session (SessionSpec.ScheduleRun), so its tool server offers report_run.
 	ScheduleRun bool
 	// Deploy: a deploy server is registered and no session started this one (SessionSpec.Deploy), so its tool server
@@ -202,7 +204,7 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 		AdmitSocket: s.AdmitSocket, GuardSocket: s.GuardSocket}
 	spec.AdditionalDirectories, spec.AppendSystemPrompt = worktreeLayout(s.Cwd, st.Worktrees)
 	spec.AdditionalDirectories = append(spec.AdditionalDirectories, s.NoteDirs...)
-	spec.RolePrompt, spec.Agents, spec.SubagentPolicy = Role(s.Role, s.Agents)
+	spec.RolePrompt, spec.Agents, spec.SubagentPolicy = Role(s.Role, s.Agents, s.FromSpec)
 	if s.Spec {
 		spec.RolePrompt, spec.Agents = SpecRole()
 		spec.SpecSession = true

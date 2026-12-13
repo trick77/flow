@@ -20,7 +20,7 @@ func TestRole(t *testing.T) {
 		{Name: "Explore", Model: "claude-sonnet-5-5", Effort: event.EffortMedium},
 		{Name: "implementer", Model: "claude-opus-5-5", Effort: event.EffortHigh},
 		{Name: "summarizer", Model: "claude-haiku-5-5"},
-	})
+	}, false)
 	if !strings.HasPrefix(prompt, "## Orchestrated session") {
 		t.Errorf("prompt %q", prompt)
 	}
@@ -41,7 +41,7 @@ func TestRole(t *testing.T) {
 		policy.Effort != event.EffortMedium {
 		t.Errorf("policy %+v", policy)
 	}
-	if p, d, pol := Role("standard", []flowdproto.AgentSpec{{Name: "Explore", Model: "m"}}); p != "" || d != nil ||
+	if p, d, pol := Role("standard", []flowdproto.AgentSpec{{Name: "Explore", Model: "m"}}, true); p != "" || d != nil ||
 		pol != nil {
 		t.Errorf("standard role: %q %+v %+v", p, d, pol)
 	}
@@ -110,7 +110,20 @@ func TestNewStartSpec_spec(t *testing.T) {
 	}
 }
 
-// Both orchestrator texts tell when to deploy: a release the owner asked for, after its run passed, each deployable
+// The start of an orchestrator from a spec carries the text without planning; without the flag the planning one.
+func TestNewStartSpec_fromSpec(t *testing.T) {
+	t.Parallel()
+	s := Session{ID: "s1", Role: RoleOrchestrator, FromSpec: true}
+	if got := NewStartSpec(s, adapterkit.AgentState{}); got.RolePrompt != orchestratorSessionsSpecPrompt {
+		t.Errorf("from a spec: prompt %q", got.RolePrompt)
+	}
+	s.FromSpec = false
+	if got := NewStartSpec(s, adapterkit.AgentState{}); got.RolePrompt != orchestratorSessionsPrompt {
+		t.Errorf("not from a spec: prompt %q", got.RolePrompt)
+	}
+}
+
+// Every orchestrator text tells when to deploy: a release the owner asked for, after its run passed, each deployable
 // target of the released image in turn; a deploy alone on the owner's word.
 func TestRole_deployRules(t *testing.T) {
 	t.Parallel()
@@ -118,22 +131,75 @@ func TestRole_deployRules(t *testing.T) {
 		"`gh run watch`", "a failed one deploys nothing", "`deploy` without arguments", "one after another",
 		"every deployable target of the released image", "name the others"}
 	for _, agents := range [][]flowdproto.AgentSpec{{{Name: "implementer", Model: "m"}}, nil} {
-		prompt, _, _ := Role(RoleOrchestrator, agents)
-		for _, want := range wanted {
-			if !strings.Contains(prompt, want) {
-				t.Errorf("agents %v: prompt lacks %q", agents, want)
+		for _, fromSpec := range []bool{false, true} {
+			prompt, _, _ := Role(RoleOrchestrator, agents, fromSpec)
+			for _, want := range wanted {
+				if !strings.Contains(prompt, want) {
+					t.Errorf("agents %v, from a spec %v: prompt lacks %q", agents, fromSpec, want)
+				}
 			}
 		}
 	}
 }
 
-// Both orchestrator texts start independent units together: an allowance alone left them running one by one.
+// Every orchestrator text starts independent units together: an allowance alone left them running one by one.
 func TestRole_independentUnitsTogether(t *testing.T) {
 	t.Parallel()
 	for _, agents := range [][]flowdproto.AgentSpec{{{Name: "implementer", Model: "m"}}, nil} {
-		prompt, _, _ := Role(RoleOrchestrator, agents)
-		if !strings.Contains(prompt, "need nothing of each other (the plan says which needs which) run at once") {
-			t.Errorf("agents %v: prompt %q", agents, prompt)
+		for _, fromSpec := range []bool{false, true} {
+			prompt, _, _ := Role(RoleOrchestrator, agents, fromSpec)
+			if !strings.Contains(prompt, "need nothing of each other (the plan says which needs which) run at once") {
+				t.Errorf("agents %v, from a spec %v: prompt %q", agents, fromSpec, prompt)
+			}
+		}
+	}
+}
+
+// A session from an approved spec: its spec is the plan. Its text has no planning or plan check and says to stop on a
+// spec that does not hold; everything from the units on is the planning text's word for word, and no plan-reviewer
+// subagent is defined. Without the flag the planning text, as before.
+func TestRole_fromSpec(t *testing.T) {
+	t.Parallel()
+	explore := flowdproto.AgentSpec{Name: "Explore", Model: "e"}
+	reviewer := flowdproto.AgentSpec{Name: "plan-reviewer", Model: "p"}
+	implementer := flowdproto.AgentSpec{Name: "implementer", Model: "i"}
+	planOnly := []string{"- Plan: you write and revise it", "- Plan check:", "the whole plan", "you plan, brief"}
+	specOnly := []string{"IS the plan", "Never plan again: no `ExitPlanMode`, no plan proposal, no plan check",
+		"Mock files it names are in your worktree", "Spec wrong or incomplete while you build: stop and tell the owner",
+		"never resolve one silently"}
+	for _, tc := range []struct {
+		agents      []flowdproto.AgentSpec
+		planned     string
+		work        string
+		defs, specs int
+	}{
+		{[]flowdproto.AgentSpec{explore, implementer, reviewer}, orchestratorPrompt, subagentsWork, 3, 2},
+		{[]flowdproto.AgentSpec{explore, reviewer}, orchestratorSessionsPrompt, sessionsWork, 1, 1},
+	} {
+		old, oldDefs, _ := Role(RoleOrchestrator, tc.agents, false)
+		got, defs, _ := Role(RoleOrchestrator, tc.agents, true)
+		if old != tc.planned || len(oldDefs) != tc.defs {
+			t.Errorf("not from a spec: %d definitions, prompt %q", len(oldDefs), old)
+		}
+		if !strings.HasSuffix(old, tc.work) || !strings.HasSuffix(got, tc.work) ||
+			!strings.HasPrefix(got, "## Orchestrated session") {
+			t.Errorf("from a spec: the work part differs: %q", got)
+		}
+		if _, ok := defs["plan-reviewer"]; ok || len(defs) != tc.specs {
+			t.Errorf("from a spec: definitions %+v", defs)
+		}
+		for _, s := range planOnly {
+			if strings.Contains(got, s) || !strings.Contains(old, s) {
+				t.Errorf("%q: in the spec text or missing from the planning one", s)
+			}
+		}
+		for _, s := range specOnly {
+			if !strings.Contains(got, s) {
+				t.Errorf("spec text lacks %q", s)
+			}
+		}
+		if len(got) > len(old) {
+			t.Errorf("spec text %d chars, longer than the planning one (%d)", len(got), len(old))
 		}
 	}
 }
@@ -145,12 +211,12 @@ func TestRole_composition(t *testing.T) {
 	explore := flowdproto.AgentSpec{Name: "Explore", Model: "e", Effort: event.EffortLow}
 	reviewer := flowdproto.AgentSpec{Name: "plan-reviewer", Model: "p", Effort: event.EffortMedium}
 	all := []flowdproto.AgentSpec{explore, {Name: "implementer", Model: "i", Effort: event.EffortHigh}, reviewer}
-	subPrompt, wantDefs, wantPolicy := Role(RoleOrchestrator, all)
+	subPrompt, wantDefs, wantPolicy := Role(RoleOrchestrator, all, false)
 	if len(wantDefs) != 3 || !strings.Contains(subPrompt, "the `implementer` subagent writes code") ||
 		strings.Contains(subPrompt, "YOUR worktree") {
 		t.Errorf("with an implementer: definitions %+v, prompt %q", wantDefs, subPrompt)
 	}
-	prompt, defs, policy := Role(RoleOrchestrator, []flowdproto.AgentSpec{explore, reviewer})
+	prompt, defs, policy := Role(RoleOrchestrator, []flowdproto.AgentSpec{explore, reviewer}, false)
 	if len(defs) != 1 || !reflect.DeepEqual(defs["Explore"], wantDefs["Explore"]) ||
 		!reflect.DeepEqual(policy, wantPolicy) {
 		t.Errorf("definitions %+v, policy %+v", defs, policy)
