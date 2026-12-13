@@ -285,6 +285,17 @@
         "size": { "type": "integer", "format": "int64", "description": "Bytes." }
       }
     },
+    "MessageSpec": {
+      "type": "object",
+      "description": "The approved plan of the spec session a build session was started from, sent with that session's first message: the agent reads it in front of the text, the timeline shows it as a card of the message.",
+      "required": ["sessionId", "title", "plan"],
+      "properties": {
+        "sessionId": { "type": "string", "description": "The spec session." },
+        "title": { "type": "string", "description": "The spec session's title when the message was sent." },
+        "version": { "type": "integer", "description": "The plan's version in the spec session's cycle, from 1; absent when not known." },
+        "plan": { "type": "string", "description": "Markdown: the approved plan as proposed." }
+      }
+    },
     "UserMessage": {
       "type": "object",
       "required": ["messageId", "text", "origin"],
@@ -293,7 +304,8 @@
         "text": { "type": "string" },
         "origin": { "$ref": "#/$defs/MessageOrigin" },
         "fromSession": { "type": "string", "description": "The sending session for origin parent_session, child_report and peer_session." },
-        "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } }
+        "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } },
+        "spec": { "$ref": "#/$defs/MessageSpec", "description": "The approved spec the agent read in front of text; only on a session's first message." }
       }
     },
     "MessageQueued": {
@@ -307,7 +319,8 @@
         "front": { "type": "boolean", "description": "Queued at the head, not the tail: a message that interrupts the turn, or a queued one sent now (logged again under its id, which moves it to the head)." },
         "steer": { "type": "boolean", "description": "Handed to the agent, not read yet." },
         "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } },
-        "report": { "$ref": "#/$defs/ChildReport", "description": "Set for origin child_report: the report this message delivers." }
+        "report": { "$ref": "#/$defs/ChildReport", "description": "Set for origin child_report: the report this message delivers." },
+        "spec": { "$ref": "#/$defs/MessageSpec", "description": "The approved spec the message carries (UserMessage)." }
       }
     },
     "DequeueReason": { "type": "string", "enum": ["sent", "removed"] },
@@ -834,7 +847,8 @@
         "fromSession": { "type": "string", "description": "The sending session for origin parent_session, child_report and peer_session." },
         "whenBusy": { "$ref": "#/$defs/WhenBusy" },
         "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } },
-        "report": { "$ref": "#/$defs/ChildReport", "description": "Set for origin child_report: the report this message delivers." }
+        "report": { "$ref": "#/$defs/ChildReport", "description": "Set for origin child_report: the report this message delivers." },
+        "spec": { "$ref": "#/$defs/MessageSpec", "description": "To the host only: the approved spec for a session's first message, which the host drops on any later one. The sidecar gets it folded into text." }
       }
     },
     "MessageSendNow": {

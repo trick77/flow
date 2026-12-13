@@ -225,6 +225,22 @@ export interface Attachment {
   size: number;
 }
 
+/**
+ * The approved plan of the spec session a build session was started from, sent with that session's
+ * first message: the agent reads it in front of the text, the timeline shows it as a card of the
+ * message.
+ */
+export interface MessageSpec {
+  /** The spec session. */
+  sessionId: string;
+  /** The spec session's title when the message was sent. */
+  title: string;
+  /** The plan's version in the spec session's cycle, from 1; absent when not known. */
+  version?: number;
+  /** Markdown: the approved plan as proposed. */
+  plan: string;
+}
+
 export interface UserMessage {
   messageId: string;
   text: string;
@@ -232,6 +248,8 @@ export interface UserMessage {
   /** The sending session for origin parent_session, child_report and peer_session. */
   fromSession?: string;
   attachments?: Attachment[];
+  /** The approved spec the agent read in front of text; only on a session's first message. */
+  spec?: MessageSpec;
 }
 
 export interface MessageQueued {
@@ -250,6 +268,8 @@ export interface MessageQueued {
   attachments?: Attachment[];
   /** Set for origin child_report: the report this message delivers. */
   report?: ChildReport;
+  /** The approved spec the message carries (UserMessage). */
+  spec?: MessageSpec;
 }
 
 export type DequeueReason = "sent" | "removed";
@@ -870,6 +890,11 @@ export interface MessageSend {
   attachments?: Attachment[];
   /** Set for origin child_report: the report this message delivers. */
   report?: ChildReport;
+  /**
+   * To the host only: the approved spec for a session's first message, which the host drops on any later
+   * one. The sidecar gets it folded into text.
+   */
+  spec?: MessageSpec;
 }
 
 export interface MessageSendNow {
