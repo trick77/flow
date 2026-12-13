@@ -242,15 +242,18 @@ describe("ScheduleDialog", () => {
     return sent;
   };
 
-  it("edits: a stored effort stays while the model does", async () => {
+  it("edits: a stored effort goes back to default with any change", async () => {
     const sent = await editLeveled();
     type(en.prompt, "Another prompt");
     fireEvent.click(save(en.save));
     await waitFor(() => expect(sent("PATCH")).toHaveLength(1));
-    expect(sent("PATCH")[0].body).toEqual({ prompt: "Another prompt" });
+    expect(sent("PATCH")[0].body).toEqual({
+      prompt: "Another prompt",
+      effort: "default",
+    });
   });
 
-  it("edits: another model runs on its default effort", async () => {
+  it("edits: another model runs on its default effort too", async () => {
     const sent = await editLeveled();
     fireEvent.click(screen.getByRole("button", { name: /^Model: / }));
     fireEvent.click(screen.getByRole("menuitemradio", { name: /Haiku/ }));

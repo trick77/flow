@@ -31,18 +31,6 @@ export interface PickerSearch {
   empty: string;
 }
 
-// A further group of choices in a Picker's menu, below its own options,
-// with its own checked value and its own onChange (a model's effort under
-// the models).
-export type PickerSection = {
-  key: string;
-  heading: string;
-  note?: string;
-  value: string | undefined;
-  options: readonly PickerOption<string>[];
-  onChange: (value: string) => void;
-};
-
 // The least height a menu is given below its button before it opens above
 // instead, in px.
 const MIN_BELOW = 220;
@@ -295,7 +283,6 @@ export function Picker<T extends string>({
   waiting = false,
   title,
   search,
-  sections,
 }: {
   // The button's accessible name.
   label: string;
@@ -317,8 +304,6 @@ export function Picker<T extends string>({
   className?: string;
   placement?: "up" | "down";
   search?: PickerSearch;
-  // Further groups of choices below the options.
-  sections?: readonly PickerSection[];
 }) {
   const [open, setOpen, wrap] = usePopup();
   const button = useRef<HTMLButtonElement>(null);
@@ -361,8 +346,8 @@ export function Picker<T extends string>({
     button.current?.focus();
   };
 
-  // optionButton is one choice of the menu, its own options' or a
-  // section's: a click picks it and closes the menu.
+  // optionButton is one choice of the menu: a click picks it and closes the
+  // menu.
   const optionButton = (
     o: PickerOption<string>,
     checked: boolean,
@@ -499,28 +484,6 @@ export function Picker<T extends string>({
                   </div>
                 );
               })}
-              {/* Sections only in a menu without search: a search list
-                  holds one group of choices. */}
-              {sections?.map((s) => (
-                <div key={s.key} role="none">
-                  <div className="pop-sep" role="separator" />
-                  <div className="pop-h" role="presentation">
-                    {s.heading}
-                  </div>
-                  {s.note && (
-                    <div className="pop-h pop-note" role="presentation">
-                      {s.note}
-                    </div>
-                  )}
-                  {s.options.map((o) => (
-                    <div key={o.value} role="none">
-                      {optionButton(o, o.value === s.value, () =>
-                        s.onChange(o.value),
-                      )}
-                    </div>
-                  ))}
-                </div>
-              ))}
             </>
           )}
         </div>

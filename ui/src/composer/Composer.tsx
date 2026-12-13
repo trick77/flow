@@ -20,6 +20,7 @@ import {
 import type {
   AgentCatalog,
   Attachment,
+  Effort,
   ErrorCode,
   Idea,
   PermissionMode,
@@ -90,6 +91,7 @@ export function Composer({
   role,
   composition,
   model,
+  effort,
   mode,
   modeCap,
   catalog,
@@ -134,6 +136,8 @@ export function Composer({
   // An orchestrator's composition id, naming its fixed model.
   composition?: string;
   model?: string;
+  // Not shown: a change of model or mode puts another effort back to default.
+  effort?: Effort;
   mode?: PermissionMode;
   modeCap?: PermissionMode;
   catalog?: AgentCatalog;
@@ -229,11 +233,19 @@ export function Composer({
   // Whether the draft id was made for a shell command: a draft sent in the
   // other mode is another request, never a duplicate of it.
   const draftShell = useRef(false);
-  const settings = useSessionSettings(sessionId, onUpdated, (code) => {
-    if (code === null) clear(settingsSlot);
-    else
-      tell(settingsSlot, `${t("settingsFailed")} ${t(code, { ns: "errors" })}`);
-  });
+  const settings = useSessionSettings(
+    sessionId,
+    { effort, role },
+    onUpdated,
+    (code) => {
+      if (code === null) clear(settingsSlot);
+      else
+        tell(
+          settingsSlot,
+          `${t("settingsFailed")} ${t(code, { ns: "errors" })}`,
+        );
+    },
+  );
   const [bashOn, setBashOn] = useState(false);
   // A waiting question ends bash mode: the answer is never a shell command,
   // and after it the composer sends messages again.

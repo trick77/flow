@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { errorCode, updateSession } from "../api";
 import type {
   AgentCatalog,
+  Effort,
   ErrorCode,
   PermissionMode,
   Provider,
@@ -16,33 +17,47 @@ import { aboveCap, modelLabel } from "./catalog";
 import { modeHintKey, modeKeys } from "./modes";
 import { Picker, type PickerOption } from "./Picker";
 
-// The fields the pickers change, as the answer gave them back.
-export type SettingsPatch = Pick<SessionUpdate, "model" | "mode">;
+// The fields the pickers change, as the answer gave them back. The effort is
+// never picked: it only comes back reset to default.
+export type SettingsPatch = Pick<SessionUpdate, "model" | "effort" | "mode">;
 
 export type SessionSettings = {
   // The change under way, shown until the answer.
   pending: SettingsPatch;
-  change: (update: SettingsPatch) => void;
+  change: (update: Pick<SettingsPatch, "model" | "mode">) => void;
 };
 
 // useSessionSettings changes a session's model and mode: a change shows at
 // once (pending) and is sent as updateSession; the answer's values go to
 // onUpdated, a refusal puts the old value back and goes to onError. The
 // composer holds it: its pickers and its Shift+Tab change the same way.
+// The UI offers no effort: a session still on another one (picked when the UI
+// had the choice) is put back to default with its next change; an absent
+// effort reads as default. Not an orchestrator: it runs on its composition's
+// effort and the server refuses another (conflict).
 export function useSessionSettings(
   sessionId: string,
+  session: { effort?: Effort; role?: SessionRole },
   onUpdated: ((fields: SettingsPatch) => void) | undefined,
   onError: (code: ErrorCode | null) => void,
 ): SessionSettings {
   const [pending, setPending] = useState<SettingsPatch>({});
-  const change = (update: SettingsPatch) => {
+  const resetEffort =
+    session.effort !== undefined &&
+    session.effort !== "default" &&
+    session.role !== "orchestrator";
+  const change = (update: Pick<SettingsPatch, "model" | "mode">) => {
     setPending((p) => ({ ...p, ...update }));
     onError(null);
-    updateSession(sessionId, update).then(
+    updateSession(
+      sessionId,
+      resetEffort ? { ...update, effort: "default" } : update,
+    ).then(
       (s) => {
         setPending({});
         onUpdated?.({
           ...(update.model !== undefined ? { model: s.summary.model } : {}),
+          ...(resetEffort ? { effort: s.summary.effort ?? "default" } : {}),
           ...(update.mode !== undefined ? { mode: s.summary.mode } : {}),
         });
       },
@@ -63,7 +78,7 @@ export function settingsBusy(pending: SettingsPatch): boolean {
 // SessionPickers are a running session's model and permission mode in the row
 // under the composer, changed through settings. Only the session's own
 // agent's models are offered (a session cannot change agent); modes above the
-// cap are disabled. A session runs on its model's default effort.
+// cap are disabled. No effort is offered (see useSessionSettings).
 // The model changes between turns (docs/events.md, "Model per turn"): picked
 // while one runs, it applies to the next, and the menu says so.
 // Without a catalog they are a read-only display.

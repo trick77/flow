@@ -3,7 +3,11 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type { AgentCatalog } from "../api/types.gen";
 import { resetCatalog } from "../composer/catalog";
 import { resources } from "../i18n/resources";
-import { CompositionList, DefaultModelSelect } from "./DefaultModelField";
+import {
+  CompositionList,
+  DefaultModelSelect,
+  useDefaultModelLabel,
+} from "./DefaultModelField";
 
 const en = resources.en.settings;
 const common = resources.en.common;
@@ -115,6 +119,29 @@ describe("DefaultModelSelect", () => {
   it("keeps a stored value the catalog does not know", async () => {
     await renderField("gone-model");
     expect(select()).toHaveValue("gone-model");
+  });
+
+  it("names a stored model in its label as its option does", async () => {
+    function Label({ value }: { value: string }) {
+      const label = useDefaultModelLabel()(value, "None");
+      return <output aria-label={`label:${value}`}>{label}</output>;
+    }
+    await renderField("");
+    const values = ["", "opus", "deepseek-chat", "orchestrated"];
+    render(
+      <>
+        {values.map((v) => (
+          <Label key={v} value={v} />
+        ))}
+      </>,
+    );
+    const options = within(select()).getAllByRole("option");
+    for (const v of values) {
+      const option = options.find((o) => o.getAttribute("value") === v);
+      expect(screen.getByLabelText(`label:${v}`).textContent).toBe(
+        option?.textContent,
+      );
+    }
   });
 
   it("shows a chosen composition's models, read-only", async () => {
