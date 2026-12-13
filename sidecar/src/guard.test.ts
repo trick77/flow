@@ -3,7 +3,15 @@ import { readFileSync } from "node:fs";
 import type { HookInput } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { check, guardHook, mayMerge } from "./guard.js";
+import {
+  check,
+  guardHook,
+  mayMerge,
+  SPEC_REFUSED,
+  specGuardHook,
+  specRefuses,
+} from "./guard.js";
+import { buildOptions, parseStartSpec } from "./options.js";
 import { FakeFlowd } from "./testing/flowd.js";
 
 interface MergeCase {
@@ -134,5 +142,123 @@ describe("guardHook", () => {
       1,
     );
     expect(v.deny).toBe(true);
+  });
+});
+
+describe("specGuardHook", () => {
+  const deny = {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: SPEC_REFUSED,
+    },
+  };
+
+  it.each([
+    "git commit -m x",
+    "git push",
+    "gh pr create --fill",
+    "gh release create v1",
+    "cd app && git commit -am x",
+    "git -C app -c user.name=x commit -m y",
+    "git --no-pager stash list",
+    "GIT_AUTHOR_NAME=x /usr/bin/git tag v1",
+    "make check; git rebase -i origin/master",
+    "git merge feature",
+    "git reset --hard HEAD~1",
+    "(git cherry-pick abc)",
+  ])("denies %s", async (cmd) => {
+    expect(specRefuses(cmd)).toBe(true);
+    expect(await specGuardHook()(pre(cmd), "tu1", opts())).toEqual(deny);
+  });
+
+  it.each([
+    "git status",
+    "git diff",
+    "ls",
+    "git log --grep commit",
+    "git merge-base HEAD origin/master",
+    "echo git commit",
+    "gh run list",
+    "grep -r push src",
+  ])("allows %s", async (cmd) => {
+    expect(specRefuses(cmd)).toBe(false);
+    expect(await specGuardHook()(pre(cmd), "tu1", opts())).toEqual({});
+  });
+
+  it("leaves other tools alone", async () => {
+    const write = { ...pre("git commit"), tool_name: "Write" } as HookInput;
+    expect(await specGuardHook()(write, "tu1", opts())).toEqual({});
+  });
+});
+
+// Only a spec session's start puts the spec guard among the PreToolUse
+// hooks, and a definition's permissionMode reaches the SDK's definition.
+describe("buildOptions for a spec session", () => {
+  const state = {
+    resume: false,
+    mode: "plan" as const,
+    canUseTool: () =>
+      Promise.resolve({ behavior: "deny" as const, message: "" }),
+    lostAgents: () => new Set<string>(),
+    sessionCrons: () => Promise.resolve(),
+    env: {},
+    stderr: () => {},
+  };
+  const start = {
+    sessionId: "s",
+    resume: false,
+    cwd: "/w",
+    mode: "plan" as const,
+    claudeExecutable: "/c",
+    settingsPath: "/s",
+  };
+  const mockWriter = {
+    description: "d",
+    prompt: "p",
+    model: "inherit",
+    tools: ["Read", "Write"],
+    permissionMode: "acceptEdits" as const,
+  };
+
+  it("guards a spec session's shell and keeps the mock-writer's mode", async () => {
+    const parsed = parseStartSpec({
+      ...start,
+      specSession: true,
+      agents: { "mock-writer": mockWriter },
+    });
+    if (typeof parsed === "string") throw new Error(parsed);
+    const o = buildOptions(parsed, state);
+    expect(o.agents?.["mock-writer"]).toEqual({
+      description: "d",
+      prompt: "p",
+      model: "inherit",
+      tools: ["Read", "Write"],
+      permissionMode: "acceptEdits",
+    });
+    const bash = o.hooks?.PreToolUse?.filter((m) => m.matcher === "Bash");
+    expect(bash).toHaveLength(1);
+    expect(
+      await bash![0].hooks[0](pre("git commit -m x"), "tu1", opts()),
+    ).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+  });
+
+  it("leaves a build session without it", () => {
+    const parsed = parseStartSpec(start);
+    if (typeof parsed === "string") throw new Error(parsed);
+    const o = buildOptions(parsed, state);
+    expect(o.hooks?.PreToolUse?.some((m) => m.matcher === "Bash")).toBe(false);
+  });
+
+  it("refuses another subagent mode and a specSession that is no boolean", () => {
+    expect(
+      parseStartSpec({
+        ...start,
+        agents: { a: { ...mockWriter, permissionMode: "bypassPermissions" } },
+      }),
+    ).toBe("agents");
+    expect(parseStartSpec({ ...start, specSession: "yes" })).toBe(
+      "specSession",
+    );
   });
 });

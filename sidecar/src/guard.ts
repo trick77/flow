@@ -145,6 +145,91 @@ export function guardHook(socket: string, deadlineMs?: number): HookCallback {
   };
 }
 
+// Spec guard (docs/architecture.md, "Session kind"): a spec session writes a
+// checked plan and never commits; its Bash calls that commit, push, merge,
+// tag, rewrite or set aside history, or run `gh pr`/`gh release` are denied,
+// in every mode and for its subagents, without asking anyone. In spirit the
+// implementer's git denies of the OpenCode adapter
+// (backend/internal/opencode/modes.go, implementerGit), narrowed to what
+// publishes or moves history: a spec session's mock files are its own. It
+// stops a slip, it is not a boundary: a command behind a variable, `sh -c`,
+// `eval` or an alias, `gh api`, a git option with a separate value other
+// than -C and -c passes.
+
+export const SPEC_REFUSED =
+  "A spec session never commits, pushes, merges, tags or opens a pull request: this command is refused. Leave the plan to the owner; another session builds it.";
+
+// SPEC_GIT are the git subcommands a spec session is refused, also in their
+// read-only forms (`git stash list`, `git tag`), as the implementer's denies.
+const SPEC_GIT: ReadonlySet<string> = new Set([
+  "commit",
+  "push",
+  "pull",
+  "merge",
+  "rebase",
+  "reset",
+  "stash",
+  "tag",
+  "cherry-pick",
+  "revert",
+  "am",
+  "update-ref",
+]);
+
+// SPEC_GH are the gh commands a spec session is refused, every subcommand.
+const SPEC_GH: ReadonlySet<string> = new Set(["pr", "release"]);
+
+// specRefuses reports whether one of the command's simple commands (split
+// at ;, &, |, newlines, parentheses and backquotes, leading VAR=value words
+// skipped) runs git with a SPEC_GIT subcommand, after git's options (-C and
+// -c with their value), or gh with a SPEC_GH one. git and gh by path count
+// too. Quotes are not parsed: a quoted separator may make a quoted command
+// count, never hide a plain one.
+export function specRefuses(command: string): boolean {
+  for (const part of command.split(/[;&|\n()`]|\$\(/)) {
+    const words = part.split(/\s+/).filter((w) => w !== "");
+    let i = 0;
+    while (i < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[i])) i++;
+    const name = words[i]?.split("/").pop();
+    i++;
+    if (name === "gh") {
+      if (SPEC_GH.has(words[i] ?? "")) return true;
+      continue;
+    }
+    if (name !== "git") continue;
+    while (i < words.length && words[i].startsWith("-")) {
+      i += words[i] === "-C" || words[i] === "-c" ? 2 : 1;
+    }
+    if (SPEC_GIT.has(words[i] ?? "")) return true;
+  }
+  return false;
+}
+
+// specGuardHook denies the Bash calls specRefuses.
+export function specGuardHook(): HookCallback {
+  return (input): Promise<HookJSONOutput> => {
+    if (input.hook_event_name !== "PreToolUse" || input.tool_name !== "Bash") {
+      return Promise.resolve({});
+    }
+    const command = str(obj(input.tool_input)?.command);
+    if (command === undefined || !specRefuses(command)) {
+      return Promise.resolve({});
+    }
+    return Promise.resolve({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: SPEC_REFUSED,
+      },
+    });
+  };
+}
+
+// specGuardMatcher is the spec guard's matcher; a failed hook blocks the call.
+export function specGuardMatcher(): HookCallbackMatcher {
+  return { matcher: "Bash", hooks: [specGuardHook()], onFailure: "block" };
+}
+
 // guardMatcher blocks the call when the hook itself fails: fail closed.
 export function guardMatcher(
   socket: string,
