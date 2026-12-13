@@ -25,6 +25,7 @@ import type {
   Idea,
   PermissionMode,
   Provider,
+  SessionKind,
   SessionRole,
 } from "../api/types.gen";
 import type {
@@ -90,6 +91,7 @@ export function Composer({
   provider,
   role,
   composition,
+  kind,
   model,
   effort,
   mode,
@@ -135,6 +137,8 @@ export function Composer({
   role?: SessionRole;
   // An orchestrator's composition id, naming its fixed model.
   composition?: string;
+  // A spec session stays in plan: no mode to switch to, only spec models.
+  kind?: SessionKind;
   model?: string;
   // Not shown: a change of model or mode puts another effort back to default.
   effort?: Effort;
@@ -538,7 +542,12 @@ export function Composer({
   const dockRef = useRef<HTMLDivElement>(null);
   const toggleMode = () => {
     const next =
-      provider && model && mode && mode in modeKeys && catalog
+      kind !== "spec" &&
+      provider &&
+      model &&
+      mode &&
+      mode in modeKeys &&
+      catalog
         ? toggledMode(settings.pending.mode ?? mode, catalog.modes, modeCap)
         : undefined;
     if (!next) return false;
@@ -726,6 +735,7 @@ export function Composer({
             provider={provider}
             role={role}
             composition={composition}
+            kind={kind}
             model={model}
             mode={mode}
             modeCap={modeCap}

@@ -411,6 +411,51 @@ describe("Sidebar", () => {
     expect(document.querySelector(".prov")).toBeNull();
   });
 
+  it("ends a spec session's last line in its pill, and says Ready once approved", () => {
+    const course = {
+      steps: [
+        { id: "plan" as const, state: "running" as const, round: 1 },
+        { id: "plan_check" as const, state: "pending" as const, round: 0 },
+      ],
+    };
+    renderSidebar({
+      sessions: [
+        s({ id: "fresh", title: "Fresh spec", kind: "spec" }),
+        s({ id: "spec", title: "Spec with course", kind: "spec", course }),
+        s({
+          id: "ready",
+          title: "Approved spec",
+          kind: "spec",
+          course,
+          specApprovedAt: ago(3),
+        }),
+      ],
+    });
+    const row = (id: string) =>
+      document.querySelector(`[data-session="${id}"] > .srow`) as HTMLElement;
+    // No course yet: a last line with the pill alone.
+    expect(row("fresh")).not.toHaveClass("one");
+    const fresh = row("fresh").querySelector(".s-branch") as HTMLElement;
+    expect(fresh.children).toHaveLength(1);
+    expect(fresh.lastElementChild).toHaveClass("spec-pill");
+    // With a course: the course line, then the pill at the end; not on the
+    // title line.
+    const last = row("spec").querySelector(".s-branch") as HTMLElement;
+    expect(last.firstElementChild).toHaveClass("cs-line");
+    expect(last.lastElementChild).toHaveClass("spec-pill");
+    expect(last.lastElementChild).toHaveTextContent(
+      resources.en.common.specPill,
+    );
+    expect(row("spec").querySelectorAll(".spec-pill")).toHaveLength(1);
+    // Approved and idle: Ready in place of the time.
+    expect(row("ready").querySelector(".s-time")).toHaveTextContent(
+      en.statusReady,
+    );
+    expect(row("spec").querySelector(".s-time")).not.toHaveTextContent(
+      en.statusReady,
+    );
+  });
+
   it("opens the group of the selected child; folding it selects the main session", () => {
     render(<Owned list={[lead(), kid("a")]} start="a" />);
     expect(kids()).toEqual(["Kid a"]);

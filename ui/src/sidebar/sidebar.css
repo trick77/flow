@@ -797,6 +797,17 @@ button.sb-prow:hover {
   flex: 0 0 auto;
 }
 
+/* A spec session's pill: at the right end of the last line, under the
+   status, its own size (not the line's mono text), never cut. */
+.s-branch:has(> .spec-pill) {
+  grid-column: 1 / -1;
+}
+.s-branch .spec-pill {
+  margin-left: auto;
+  overflow: visible;
+  font-size: 0.5625rem;
+}
+
 /* The clock of a session with prompts scheduled to run later. */
 .s-branch .s-sched {
   display: inline-flex;

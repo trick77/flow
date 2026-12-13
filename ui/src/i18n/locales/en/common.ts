@@ -15,4 +15,9 @@ export const common = {
   agentOrchestratedMimo: `Orchestrated${EN}·${EN}Mixed (MiMo)`,
   agentOrchestratedClaude: `Orchestrated${EN}·${EN}Claude only`,
   agentOrchestratedOther: "Orchestrated {{id}}",
+  // A spec session (kind spec): the pill on its header and sidebar row, the
+  // pill's tooltip, and the quiet word before its model in the composer.
+  specPill: "SPEC",
+  specSession: "Spec session: writes a plan, never builds",
+  spec: "Spec",
 };

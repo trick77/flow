@@ -10,6 +10,7 @@ import { MenuButton } from "./drawer";
 import { Icon } from "./Icon";
 import { useSandboxStep } from "./sandboxStep";
 import { useSessionTitle } from "./sessionTitle";
+import { SpecPill } from "./SpecPill";
 import { useMenu } from "./useMenu";
 import "./shell.css";
 
@@ -271,7 +272,10 @@ export function Header({
   onRename,
   repos,
   onOpenRepo,
+  spec = false,
 }: {
+  // spec: a spec session; its pill follows the title.
+  spec?: boolean;
   project?: string;
   // scratch: the project is a scratch project; the pill shows the kind,
   // the project's name only in its tooltip.
@@ -323,6 +327,7 @@ export function Header({
           </>
         )}
         <Title title={title} pending={titlePending} onRename={onRename} />
+        {spec && <SpecPill />}
       </div>
       {branch !== "" && (
         <span className="chip branch-chip" title={branch}>

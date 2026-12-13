@@ -8,6 +8,7 @@ import type {
   ErrorCode,
   PermissionMode,
   Provider,
+  SessionKind,
   SessionRole,
   SessionUpdate,
 } from "../api/types.gen";
@@ -84,10 +85,14 @@ export function settingsBusy(pending: SettingsPatch): boolean {
 // Without a catalog they are a read-only display.
 // An orchestrated session's model is fixed by its role: it shows read-only as
 // its composition's name, the mode still changes.
+// A spec session (kind spec) stays in plan under its cap: no mode picker,
+// only the models that can write a spec (the server refuses another), its
+// kind named quietly before the model.
 export function SessionPickers({
   provider,
   role,
   composition,
+  kind,
   model,
   mode,
   modeCap,
@@ -98,6 +103,7 @@ export function SessionPickers({
   provider: Provider;
   role?: SessionRole;
   composition?: string;
+  kind?: SessionKind;
   model: string;
   mode: PermissionMode;
   modeCap?: PermissionMode;
@@ -106,16 +112,18 @@ export function SessionPickers({
   settings: SessionSettings;
 }) {
   const { t } = useTranslation("composer");
+  const { t: tc } = useTranslation("common");
   const agentName = useAgentName();
   const shownModel = pending.model ?? model;
   const shownMode = pending.mode ?? mode;
   const label = modelLabel(catalog, provider, shownModel);
 
   const busy = settingsBusy(pending);
+  const spec = kind === "spec";
   const providerInfo = catalog?.providers.find((p) => p.provider === provider);
-  const modelOptions: PickerOption<string>[] = (providerInfo?.models ?? []).map(
-    (m) => ({ value: m.id, label: m.label, description: m.via }),
-  );
+  const modelOptions: PickerOption<string>[] = (providerInfo?.models ?? [])
+    .filter((m) => !spec || m.spec === true)
+    .map((m) => ({ value: m.id, label: m.label, description: m.via }));
   const modes = (catalog?.modes ?? []).filter((m) => m in modeKeys);
   const capped = modes.some((m) => aboveCap(m, modeCap));
   const modeOptions: PickerOption<PermissionMode>[] = modes.map((m) => {
@@ -135,12 +143,13 @@ export function SessionPickers({
     </span>
   );
   const modelName = t("modelOf", { model: label, agent: agentName(provider) });
-  const known = shownMode in modeKeys;
+  const known = shownMode in modeKeys && !spec;
   const orchestrated = role === "orchestrator";
   const orchestratedName = useCompositionName()(composition);
 
   return (
     <>
+      {spec && <span className="picker picker-ro pick-kind">{tc("spec")}</span>}
       {orchestrated ? (
         <span
           className="picker picker-ro"

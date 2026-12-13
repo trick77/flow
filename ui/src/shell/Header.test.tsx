@@ -60,6 +60,17 @@ describe("Header", () => {
     expect(sandboxDot(sandbox)).toBe(dot);
   });
 
+  it("marks a spec session with its pill after the title", () => {
+    const { container, rerender } = render(
+      <Header title="Limits per project" spec />,
+    );
+    const pill = screen.getByText(en.common.specPill);
+    expect(pill).toHaveClass("spec-pill");
+    expect(pill.previousElementSibling).toHaveTextContent("Limits per project");
+    rerender(<Header title="Limits per project" />);
+    expect(container.querySelector(".spec-pill")).toBeNull();
+  });
+
   it("names a child's main session before its title and opens it", () => {
     const onOpen = vi.fn();
     render(
