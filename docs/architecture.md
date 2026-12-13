@@ -194,8 +194,8 @@ against targeted escapes.
   tools, a missing one all. What Flow enforces: the model and effort of every subagent call (`docs/events.md`, "Subagents
   in the foreground"; not a forked skill's, such as `code-review`: it starts through the Skill tool, which neither the
   hook nor the policy sees, and runs on the session's model); that only the main thread proposes a plan (a subagent's
-  `ExitPlanMode` is denied); the plan mode the session is created in (the owner
-  can change the mode before the first message, as on any session); `auto` after a plan approval without a mode, as for
+  `ExitPlanMode` is denied); that it starts from an approved spec ("Session kind", "From a spec"), in the mode the
+  owner created it in, no longer forced to plan; `auto` after a plan approval without a mode, as for
   any session started in plan: the host names a mode in every approval, the session's mode when no longer plan, else
   the mode it entered plan from (its log), else `auto`, held to the cap; `plan` under a cap of `plan` keeps the agent
   planning. Flow's own plan card names a mode except under a cap of `plan`, so mostly an API client reaches this. The card's default for an orchestrator
@@ -249,6 +249,23 @@ against targeted escapes.
   ("Implementer sessions"); a slip guard, no boundary (`sh -c`, a variable, `gh api` pass). Its tool server is a
   standard session's with no `deploy` (`SessionSpec.deploy` false, control request `deploy` refused `forbidden`) and no
   `end_session`. Its review session: "Review sessions" (6).
+  **From a spec.** The owner starts a build session from an approved spec session (`SessionCreate.specId`, row
+  `sessions.spec_id`): same project, kind spec, `spec_approved_at` set, archived or not; anything else is
+  `invalid_request` (field `specId`), an unknown id and another project's alike. A spec session, a started session and
+  a schedule's never name one. The owner's rule: a composition only from a spec, without one `spec_required` (409);
+  orchestrator rows from before keep running, only create refuses. Its plan is the approved one, so the orchestrator
+  starts in the mode the owner sent, not in plan. `spec_id` is `ON DELETE SET NULL`: the spec's delete neither takes
+  the build session along nor is refused for it. `SessionSpec.fromSpec` is set from it on every start.
+  `sessions.spec_continued_at`: when the owner continued a spec session itself into building (API `specContinuedAt`).
+  The first message carries the plan: the server (`withSpec`, under the session's lock as the send goes out) reads
+  the spec session's log for the last `plan.proposed` whose `plan.resolved` was approved, its version from the
+  course logged after it, and sends it as `MessageSend.spec`; the host folds it into the agent's text under
+  "Approved spec (from the spec session …)" and "The owner's message:", and logs `message.user` with the owner's text
+  and `spec` beside it, which the timeline shows as a card. Only the first: the server asks while its row shows no
+  turn (a mirror, it may lag), the host keeps it only while its log holds no `message.user` or `message.queued`
+  (`Host.messaged`, rebuilt from the log at every start; a retried command is a duplicate by id), so it attaches
+  once and never twice. A plan that cannot be read (log dropped, spec deleted, sandbox trouble, a plan over
+  `event.MaxText`) sends the message without it, logged; the send never fails for it.
 - **Owner preferences** (profile: `claudeAttribution`, `agentLanguage`, `agentInstructions`). Flow sends the current ones with every `SessionSpec`
   (`preferences`, read synchronously from the profile, so a session made right after a change gets it; a failed read
   fails a first start, while a session that has run, `last_seq` > 0, goes on without them with a warning, since
