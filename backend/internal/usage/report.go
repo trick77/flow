@@ -78,6 +78,15 @@ func (a *API) report(ctx context.Context, days int) (apitypes.UsageReport, error
 		return none, err
 	}
 	rows := windowRows(turns, models, helpers)
+	// The status changes reach back idleCap: a wait begun before the window has used its cap there (timeOf).
+	changes, err := a.Ledger.WindowStatusChanges(ctx, store.Format(from.Add(-idleCap).UTC()), toS)
+	if err != nil {
+		return none, err
+	}
+	started, err := a.Ledger.StartedSessions(ctx, fromS, toS)
+	if err != nil {
+		return none, err
+	}
 	facts, err := a.Ledger.SessionFacts(ctx, fromS, toS)
 	if err != nil {
 		return none, err
@@ -98,6 +107,7 @@ func (a *API) report(ctx context.Context, days int) (apitypes.UsageReport, error
 		Roles:    rolesOf(rows, facts),
 		Helpers:  helperTotals(helpers),
 		Sessions: sessionsOf(rows, turns, facts, names),
+		Time:     timeOf(changes, turns, started, from, to, loc, facts, names),
 	}, nil
 }
 

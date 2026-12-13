@@ -2225,7 +2225,7 @@
         }
       },
       "UsageReport": {
-        "type": "object", "description": "What all sessions used in a window, from the usage ledger.", "required": ["from", "to", "days", "timeZone", "totals", "models", "daily", "projects", "roles", "helpers", "sessions"],
+        "type": "object", "description": "What all sessions used in a window, from the usage ledger.", "required": ["from", "to", "days", "timeZone", "totals", "models", "daily", "projects", "roles", "helpers", "sessions", "time"],
         "properties": {
           "from": { "type": "string", "format": "date-time", "description": "The window's first instant: local midnight of its first day." },
           "to": { "type": "string", "format": "date-time", "description": "The window's end, exclusive: local midnight after its last day." },
@@ -2237,7 +2237,8 @@
           "projects": { "type": "array", "items": { "$ref": "#/components/schemas/UsageProject" }, "description": "Highest cost first, those without one last. Helper calls bound to no project count as one." },
           "roles": { "type": "array", "items": { "$ref": "#/components/schemas/UsageRole" }, "description": "The turn's roles, in a fixed order; helper calls are not a role." },
           "helpers": { "$ref": "#/components/schemas/UsageHelpers", "description": "The backend's own model calls in the window." },
-          "sessions": { "type": "array", "items": { "$ref": "#/components/schemas/UsageSessionRow" }, "description": "The eight sessions with the highest cost, those without one last." }
+          "sessions": { "type": "array", "items": { "$ref": "#/components/schemas/UsageSessionRow" }, "description": "The eight sessions with the highest cost, those without one last." },
+          "time": { "$ref": "#/components/schemas/UsageTime", "description": "The sessions' agent time and time waiting for the owner." }
         }
       },
       "UsageReportTotals": {
@@ -2300,6 +2301,43 @@
           "archived": { "type": "boolean", "description": "It is archived; false for a deleted one." },
           "deleted": { "type": "boolean", "description": "Its session row is gone; the ledger's rows stay." },
           "costUsd": { "type": "number", "description": "The sum of the reported costs. Absent: none reported, not zero." }
+        }
+      },
+      "UsageTime": {
+        "type": "object", "description": "The sessions' time in a window, from their status changes, each interval cut to the window. Agent time: held working or queued. Waiting: held approval, plan or question, or idle, done or failed between turns; a started session waits between turns for its parent, which counts nowhere. A session's last status, still held, counts nowhere. Only sessions with agent time in the window count, their waits too. Session time: the two added up. A median is 0 when there is nothing to take it of.", "required": ["agentMs", "waitingMs", "sessions", "daily", "medianSessionAgentMs", "medianSessionMs", "turns", "medianTurnMs", "medianWaitMs", "longest"],
+        "properties": {
+          "agentMs": { "type": "integer", "format": "int64", "description": "Agent time, all sessions." },
+          "waitingMs": { "type": "integer", "format": "int64", "description": "Time waiting for the owner, of the sessions with agent time. A single wait counts at most its first 2 h between turns: longer, the owner was away." },
+          "sessions": { "type": "integer", "description": "Sessions with agent time in the window." },
+          "daily": { "type": "array", "items": { "$ref": "#/components/schemas/UsageTimeDay" }, "description": "The local days with time, ascending; an interval is split at local midnight." },
+          "medianSessionAgentMs": { "type": "integer", "format": "int64", "description": "The median of the sessions' agent time, over the sessions counted." },
+          "medianSessionMs": { "type": "integer", "format": "int64", "description": "The median of the same sessions' session time." },
+          "turns": { "type": "integer", "description": "Turns that ended in the window." },
+          "medianTurnMs": { "type": "integer", "format": "int64", "description": "The median duration of those turns." },
+          "medianWaitMs": { "type": "integer", "format": "int64", "description": "The median of the single waits for the owner: a session's consecutive waiting statuses are one wait." },
+          "longest": { "type": "array", "items": { "$ref": "#/components/schemas/UsageTimeSession" }, "description": "The eight sessions with the most agent time." }
+        }
+      },
+      "UsageTimeDay": {
+        "type": "object", "description": "One local calendar day's time.", "required": ["day", "agentMs", "waitingMs"],
+        "properties": {
+          "day": { "type": "string", "description": "The day, YYYY-MM-DD." },
+          "agentMs": { "type": "integer", "format": "int64", "description": "Agent time that day." },
+          "waitingMs": { "type": "integer", "format": "int64", "description": "Time waiting for the owner that day." }
+        }
+      },
+      "UsageTimeSession": {
+        "type": "object", "description": "One session's time in a window.", "required": ["sessionId", "projectId", "archived", "deleted", "agentMs", "waitingMs", "turns"],
+        "properties": {
+          "sessionId": { "type": "string", "description": "The session's id." },
+          "projectId": { "type": "string", "description": "The session's project's id." },
+          "title": { "type": "string", "description": "Its title. Absent: none, or the session is deleted." },
+          "projectName": { "type": "string", "description": "Its project's name. Absent: the project is deleted or there is none." },
+          "archived": { "type": "boolean", "description": "It is archived; false for a deleted one." },
+          "deleted": { "type": "boolean", "description": "Its session row is gone; the ledger's rows stay." },
+          "agentMs": { "type": "integer", "format": "int64", "description": "Its agent time in the window." },
+          "waitingMs": { "type": "integer", "format": "int64", "description": "Its time waiting for the owner in the window." },
+          "turns": { "type": "integer", "description": "Its ended turns in the window." }
         }
       },
       "UsageLimits": {

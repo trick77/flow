@@ -2,6 +2,7 @@ package usage
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -235,4 +236,89 @@ func costOf(c *float64) float64 {
 		return 0
 	}
 	return *c
+}
+
+// A session's status changes give its time; one with no ended turn in the window keeps its title and project.
+func TestUsageReport_time(t *testing.T) {
+	r := newRig(t)
+	r.api.Now = func() time.Time { return time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC) }
+	r.session(t, "s1", "claude", "api_key")
+	r.session(t, "gone", "claude", "api_key")
+	r.session(t, "s2", "claude", "api_key")
+	r.exec(t, `INSERT INTO projects (id, name) VALUES ('p2', 'other')`)
+	r.exec(t, `UPDATE sessions SET project_id = 'p2' WHERE id = 's2'`)
+	change := func(id, project string, seq int64, from string, fromAt *time.Time, to string, at time.Time) {
+		t.Helper()
+		if err := r.meter.RecordStatusChange(t.Context(), metering.StatusChange{ID: fmt.Sprintf("%s-%d", id, seq),
+			SessionID: id, ProjectID: project, Seq: seq, FromStatus: from, FromAt: fromAt, ToStatus: to,
+			At: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := func(d time.Duration) *time.Time { x := t0.Add(d); return &x }
+	change("s1", "p1", 1, "", nil, "working", t0)
+	change("s1", "p1", 2, "working", at(0), "approval", t0.Add(10*time.Minute))
+	change("s1", "p1", 3, "approval", at(10*time.Minute), "working", t0.Add(12*time.Minute))
+	change("s1", "p1", 4, "working", at(12*time.Minute), "idle", t0.Add(20*time.Minute))
+	r.turnIn(t, metering.Turn{SessionID: "s1", Seq: 4, Turn: "t1"}, "p1", t0.Add(20*time.Minute))
+	// No turn ended: the hour it worked counts, the queued it still holds does not.
+	change("s2", "p2", 1, "", nil, "working", t0)
+	change("s2", "p2", 2, "working", at(0), "queued", t0.Add(time.Hour))
+	// Before the window: counts nowhere.
+	old := t0.Add(-30 * 24 * time.Hour)
+	change("gone", "p1", 1, "working", &old, "idle", old.Add(time.Hour))
+	r.exec(t, `DELETE FROM sessions WHERE id = 'gone'`)
+
+	got := r.usageReport(t, "?days=7").Time
+	same(t, "agent", got.AgentMs, (78 * time.Minute).Milliseconds())
+	same(t, "waiting", got.WaitingMs, (2 * time.Minute).Milliseconds())
+	same(t, "sessions", got.Sessions, 2)
+	same(t, "turns", got.Turns, 1)
+	same(t, "median turn", got.MedianTurnMs, int64(1000))
+	same(t, "daily", got.Daily, []apitypes.UsageTimeDay{{Day: "2026-12-01",
+		AgentMs: (78 * time.Minute).Milliseconds(), WaitingMs: (2 * time.Minute).Milliseconds()}})
+	same(t, "longest", got.Longest, []apitypes.UsageTimeSession{
+		{SessionID: "s2", ProjectID: "p2", Title: "Title s2", ProjectName: "other",
+			AgentMs: time.Hour.Milliseconds()},
+		{SessionID: "s1", ProjectID: "p1", Title: "Title s1", ProjectName: "demo",
+			AgentMs: (18 * time.Minute).Milliseconds(), WaitingMs: (2 * time.Minute).Milliseconds(), Turns: 1},
+	})
+}
+
+// A wait begun before the window used its cap there, read from the rows before it; a started session stays started
+// from an old ledger turn after its parent's deletion cleared the live column.
+func TestUsageReport_timeBeforeTheWindow(t *testing.T) {
+	r := newRig(t)
+	r.api.Now = func() time.Time { return time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC) }
+	from := time.Date(2026, 11, 25, 23, 0, 0, 0, time.UTC) // local midnight 26.11.2026, 7 days back
+	r.session(t, "s3", "claude", "api_key")
+	r.session(t, "par", "claude", "api_key")
+	r.session(t, "kid", "claude", "api_key")
+	r.exec(t, `UPDATE sessions SET parent_id = 'par' WHERE id = 'kid'`)
+	seq := map[string]int64{}
+	step := func(id, status string, start time.Time, d time.Duration) {
+		t.Helper()
+		seq[id]++
+		if err := r.meter.RecordStatusChange(t.Context(), metering.StatusChange{
+			ID: fmt.Sprintf("%s-%d", id, seq[id]), SessionID: id, ProjectID: "p1", Seq: seq[id],
+			FromStatus: status, FromAt: &start, ToStatus: "next", At: start.Add(d)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := time.Hour
+	step("s3", "working", from.Add(-6*h), h)
+	step("s3", "idle", from.Add(-5*h), 4*h)
+	step("s3", "idle", from.Add(-h), 4*h)
+	step("s3", "working", from.Add(3*h), h)
+	parent := "par"
+	r.turnIn(t, metering.Turn{SessionID: "kid", Seq: 1, Turn: "t0", ParentSessionID: &parent}, "p1",
+		from.Add(-30*24*h))
+	r.exec(t, `DELETE FROM sessions WHERE id = 'par'`)
+	step("kid", "working", from.Add(h), h)
+	step("kid", "idle", from.Add(2*h), h)
+
+	got := r.usageReport(t, "?days=7").Time
+	same(t, "agent", got.AgentMs, (2 * h).Milliseconds())
+	same(t, "waiting", got.WaitingMs, int64(0))
+	same(t, "median wait", got.MedianWaitMs, int64(0))
 }

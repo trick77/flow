@@ -2193,6 +2193,8 @@ type UsageReport struct {
 	Helpers UsageHelpers `json:"helpers"`
 	// The eight sessions with the highest cost, those without one last.
 	Sessions []UsageSessionRow `json:"sessions"`
+	// The sessions' agent time and time waiting for the owner.
+	Time UsageTime `json:"time"`
 }
 
 // UsageReportTotals: All turns and helper calls of a window added up.
@@ -2290,6 +2292,67 @@ type UsageSessionRow struct {
 	Deleted bool `json:"deleted"`
 	// The sum of the reported costs. Absent: none reported, not zero.
 	CostUSD *float64 `json:"costUsd,omitempty"`
+}
+
+// UsageTime: The sessions' time in a window, from their status changes, each interval cut to the window. Agent
+// time: held working or queued. Waiting: held approval, plan or question, or idle, done or failed between turns;
+// a started session waits between turns for its parent, which counts nowhere. A session's last status, still
+// held, counts nowhere. Only sessions with agent time in the window count, their waits too. Session time: the
+// two added up. A median is 0 when there is nothing to take it of.
+type UsageTime struct {
+	// Agent time, all sessions.
+	AgentMs int64 `json:"agentMs"`
+	// Time waiting for the owner, of the sessions with agent time. A single wait counts at most its first 2 h
+	// between turns: longer, the owner was away.
+	WaitingMs int64 `json:"waitingMs"`
+	// Sessions with agent time in the window.
+	Sessions int `json:"sessions"`
+	// The local days with time, ascending; an interval is split at local midnight.
+	Daily []UsageTimeDay `json:"daily"`
+	// The median of the sessions' agent time, over the sessions counted.
+	MedianSessionAgentMs int64 `json:"medianSessionAgentMs"`
+	// The median of the same sessions' session time.
+	MedianSessionMs int64 `json:"medianSessionMs"`
+	// Turns that ended in the window.
+	Turns int `json:"turns"`
+	// The median duration of those turns.
+	MedianTurnMs int64 `json:"medianTurnMs"`
+	// The median of the single waits for the owner: a session's consecutive waiting statuses are one wait.
+	MedianWaitMs int64 `json:"medianWaitMs"`
+	// The eight sessions with the most agent time.
+	Longest []UsageTimeSession `json:"longest"`
+}
+
+// UsageTimeDay: One local calendar day's time.
+type UsageTimeDay struct {
+	// The day, YYYY-MM-DD.
+	Day string `json:"day"`
+	// Agent time that day.
+	AgentMs int64 `json:"agentMs"`
+	// Time waiting for the owner that day.
+	WaitingMs int64 `json:"waitingMs"`
+}
+
+// UsageTimeSession: One session's time in a window.
+type UsageTimeSession struct {
+	// The session's id.
+	SessionID string `json:"sessionId"`
+	// The session's project's id.
+	ProjectID string `json:"projectId"`
+	// Its title. Absent: none, or the session is deleted.
+	Title string `json:"title,omitempty"`
+	// Its project's name. Absent: the project is deleted or there is none.
+	ProjectName string `json:"projectName,omitempty"`
+	// It is archived; false for a deleted one.
+	Archived bool `json:"archived"`
+	// Its session row is gone; the ledger's rows stay.
+	Deleted bool `json:"deleted"`
+	// Its agent time in the window.
+	AgentMs int64 `json:"agentMs"`
+	// Its time waiting for the owner in the window.
+	WaitingMs int64 `json:"waitingMs"`
+	// Its ended turns in the window.
+	Turns int `json:"turns"`
 }
 
 // UsageLimits: The providers' subscription limits from the usage ledger.
