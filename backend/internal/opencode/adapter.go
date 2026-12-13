@@ -119,6 +119,9 @@ type Config struct {
 	// token), sent with every
 	// registration; nil sends none.
 	MCPEnv map[string]string
+	// Deploy: the flow tool server offers deploy (mcp.DeployVar in MCPEnv), so the tools entry carries the deploy rule
+	// too (toolsText).
+	Deploy bool
 	// AttachmentsDir holds the session's image attachments by id (layout.AttachmentsDir), on the file system serve
 	// shares; a message's attachments go with its prompt as file: URLs into it. Empty: a message with attachments
 	// fails its turn.
@@ -1753,10 +1756,19 @@ func (r *run) syncMCP() {
 		return
 	}
 	r.mcpHint = hintSet
-	if err := r.a.cfg.Client.SetInstruction(r.ctx, r.sid, toolsInstructionKey, toolsInstruction); err != nil {
+	if err := r.a.cfg.Client.SetInstruction(r.ctx, r.sid, toolsInstructionKey, r.a.toolsText()); err != nil {
 		r.mcpHint = hintUnknown
 		r.a.cfg.Log.Warn("opencode flow tools instruction not set", "err", err)
 	}
+}
+
+// toolsText is the tools entry's text: toolsInstruction, followed by the deploy rule while the server offers deploy
+// (Config.Deploy). A session found again gets it set anew (adopt), so a rule an earlier life held does not stay.
+func (a *Adapter) toolsText() string {
+	if a.cfg.Deploy {
+		return toolsInstruction + "\n\n" + adapterkit.DeployRule
+	}
+	return toolsInstruction
 }
 
 // unregisterMCP removes the flow tool server's registration when the host stops, which ends the directory's flowd mcp

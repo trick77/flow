@@ -54,8 +54,8 @@ const (
 	deployStillRuns = "still running: call deploy with server and id to read the result"
 )
 
-// deployOffered reports whether an orchestrator's tool server offers deploy: a deploy server is registered. A failed
-// read offers none; the start goes on.
+// deployOffered reports whether the tool server of a session no session started offers deploy: a deploy server is
+// registered. A failed read offers none; the start goes on.
 func (s *Service) deployOffered(ctx context.Context) bool {
 	if s.Deploy == nil {
 		return false
@@ -70,7 +70,7 @@ func (s *Service) deployOffered(ctx context.Context) bool {
 	return ok
 }
 
-// controlDeploy decides a deploy request: only an orchestrator session that no session started deploys.
+// controlDeploy decides a deploy request: only a session that no session started deploys (childCaller).
 func (s *Service) controlDeploy(ctx context.Context, r flowdproto.ControlRequest) (any, error) {
 	if s.Deploy == nil {
 		return nil, apitypes.Fail(apitypes.ErrorCodeNotImplemented, "this Flow deploys nothing")
@@ -78,9 +78,6 @@ func (s *Service) controlDeploy(ctx context.Context, r flowdproto.ControlRequest
 	caller, err := s.childCaller(ctx, r.Session)
 	if err != nil {
 		return nil, err
-	}
-	if rowRole(caller) != apitypes.SessionRoleOrchestrator {
-		return nil, apitypes.Fail(apitypes.ErrorCodeForbidden, "only an orchestrator deploys")
 	}
 	var in flowdproto.Deploy
 	if err := decodeData(r.Data, &in); err != nil {

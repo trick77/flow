@@ -1574,6 +1574,8 @@ type opts struct {
 	mcpCommand []string
 	// mcpEnv is the flow tool server's environment the adapter gets; nil for none.
 	mcpEnv map[string]string
+	// deploy is Config.Deploy: the tool server offers deploy.
+	deploy bool
 	// implementer makes the session another's implementer.
 	implementer bool
 	// reviewer is the review role of a session that reviews another's work; "" for none.
@@ -1654,7 +1656,7 @@ func buildRig(t *testing.T, o opts) (*rig, *opencode.Adapter) {
 		Client:  client,
 		Session: sid, Dir: dir, Model: m, Title: "flow probe", Reconnect: o.reconnect, Log: log,
 		Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort, State: o.state,
-		OwnerPrompt: o.ownerPrompt, MCPCommand: o.mcpCommand, MCPEnv: o.mcpEnv, ReportTimeout: o.reportTimeout,
+		OwnerPrompt: o.ownerPrompt, MCPCommand: o.mcpCommand, MCPEnv: o.mcpEnv, Deploy: o.deploy, ReportTimeout: o.reportTimeout,
 		AttachmentsDir: o.attachmentsDir, Implementer: o.implementer, Reviewer: o.reviewer,
 		DeliverTimeout: o.deliverTimeout, InterruptGrace: o.interruptGrace, ResyncTimeout: o.resyncTimeout,
 		JobListTimeout: o.jobListTimeout, ReportStopBound: o.reportStopBound, ShellStopWait: o.shellStopWait,
@@ -2171,6 +2173,31 @@ func TestMCPRegisteredOnConnect(t *testing.T) {
 	if got := f.mcpPuts()[1]; got.name != "flow" || got.dir != dir || !slices.Equal(got.command, flowdMCP) ||
 		!maps.Equal(got.env, env) {
 		t.Errorf("second registration %+v", got)
+	}
+}
+
+// The tools entry carries the deploy rule after the note while the tool server offers deploy, and only the note
+// without it.
+func TestToolsInstruction_deployRule(t *testing.T) {
+	t.Parallel()
+	for _, deploy := range []bool{false, true} {
+		f := newFake(t)
+		r := newRig(t, opts{serve: f, mcpCommand: flowdMCP, deploy: deploy})
+		r.send("m1", "one")
+		r.waitKind(event.KindTurnEnded, 1)
+		want := adapterkit.FlowNote
+		if deploy {
+			want += "\n\n" + adapterkit.DeployRule
+		}
+		var got []string
+		for _, s := range f.instructionSets() {
+			if s.key == "flow-tools" {
+				got = append(got, s.value)
+			}
+		}
+		if !slices.Equal(got, []string{want}) {
+			t.Errorf("deploy %v: tools entries %q, want %q", deploy, got, want)
+		}
 	}
 }
 

@@ -13,3 +13,11 @@ const FlowNote = "`flow` MCP: `list_projects` when a task spans other repositori
 	"`preview` and share its address. Beside `.sessions/`: `.history/*.md`, archived sessions to grep for past " +
 	"work; `.checks/flaky-tests.md`, the gate's flaky tests." +
 	" A 403 or a reset from Flow's proxy means the host is not allowed yet; the owner can allow it in Flow."
+
+// DeployRule is when a session with the deploy tool deploys, the same whatever the provider: an orchestrator's role
+// text carries it as one of its rules, any other session gets it beside FlowNote while it has the tool.
+const DeployRule = "Deploy (the `deploy` tool, when you have it): a release the owner asked for is deployed too, " +
+	"without asking again; a deploy without a release only on the owner's word. Wait for the release's " +
+	"run (`gh run watch`), a failed one deploys nothing; `deploy` without arguments shows what runs " +
+	"where; then `deploy`, one after another, every deployable target of the released image with the " +
+	"released version, name the others."

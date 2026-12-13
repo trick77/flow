@@ -2,6 +2,7 @@ package host
 
 import (
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -47,6 +48,30 @@ func TestNewAdapter_selection(t *testing.T) {
 	} else if env, want := o.Config().MCPEnv, map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_PROJECT_ID": "p1",
 		"BACKEND_MCP_TOKEN": "mcp", "BACKEND_MCP_PLAN": "1"}; !reflect.DeepEqual(env, want) {
 		t.Errorf("opencode tool server environment %v, want %v", env, want)
+	}
+	// Deploy and a schedule turn their tools on; a started session gets only the child switch and no deploy rule.
+	for _, c := range []struct {
+		parent string
+		want   map[string]string
+		deploy bool
+	}{
+		{"", map[string]string{"BACKEND_MCP_REPORT": "1", "BACKEND_MCP_DEPLOY": "1"}, true},
+		{"lead", map[string]string{"BACKEND_MCP_CHILD": "1"}, false},
+	} {
+		a, err := mkIn(withPassword, func(s *Spec) {
+			s.Session.Provider, s.Session.ScheduleRun, s.Session.Deploy = event.ProviderOpencode, true, true
+			s.Session.ParentID = c.parent
+		})
+		if err != nil {
+			t.Fatalf("opencode, parent %q: %v", c.parent, err)
+		}
+		cfg := a.(*opencode.Adapter).Config()
+		want := map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_MCP_TOKEN": "mcp", "BACKEND_MCP_PLAN": "1"}
+		maps.Copy(want, c.want)
+		if !reflect.DeepEqual(cfg.MCPEnv, want) || cfg.Deploy != c.deploy {
+			t.Errorf("parent %q: environment %v, deploy %v; want %v, %v", c.parent, cfg.MCPEnv, cfg.Deploy, want,
+				c.deploy)
+		}
 	}
 	if _, err := mk(func(s *Spec) { s.Session.Provider = event.ProviderOpencode }); err == nil ||
 		!strings.Contains(err.Error(), opencode.PasswordVar) {
