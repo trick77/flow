@@ -67,6 +67,24 @@ func TestObjections_capDropsTheOldestPass(t *testing.T) {
 	}
 }
 
+// The cap drops whole passes: no pass is left with part of its objections, the latest always stays.
+func TestObjections_capDropsWholePasses(t *testing.T) {
+	l := newLog(t).proposed()
+	five := "OBJECTIONS: 5\n1. a\n2. b\n3. c\n4. d\n5. e"
+	l.checked("pr1", five).checked("pr2", "OBJECTIONS: 2\n1. a\n2. b") // 7
+	for i := range 3 {
+		l.checked(fmt.Sprintf("pr%d", i+3), five) // 12, 17, 22: pass 1 goes whole
+	}
+	got := l.f.Objections()
+	per := map[int]int{}
+	for _, o := range got {
+		per[o.Pass]++
+	}
+	if want := map[int]int{2: 2, 3: 5, 4: 5, 5: 5}; !reflect.DeepEqual(per, want) {
+		t.Fatalf("objections per pass %v, want %v", per, want)
+	}
+}
+
 func TestObjections_cutTo300Bytes(t *testing.T) {
 	long := strings.Repeat("a", 299) + "é"
 	l := newLog(t).proposed().checked("pr1", "OBJECTIONS: 1\n1. "+long+" → b")

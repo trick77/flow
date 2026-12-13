@@ -95,8 +95,14 @@ func (f *Fold) checkAnswered(answer string, pass int) (ok bool) {
 			Why: cutTitle(o.Why, maxReviewText), Change: cutTitle(o.Change, maxReviewText), Pass: pass})
 	}
 	slices.SortStableFunc(f.rv.objections, func(a, b event.CourseObjection) int { return a.Pass - b.Pass })
-	if n := len(f.rv.objections) - maxObjections; n > 0 {
-		f.rv.objections = slices.Delete(f.rv.objections, 0, n)
+	// Whole passes go, the oldest first, never the latest: a pass the list holds is all of it. A pass holds at most 5
+	// (Objections), so the latest alone always fits.
+	for len(f.rv.objections) > maxObjections {
+		oldest := f.rv.objections[0].Pass
+		if oldest == f.rv.objections[len(f.rv.objections)-1].Pass {
+			break
+		}
+		f.rv.objections = slices.DeleteFunc(f.rv.objections, func(o event.CourseObjection) bool { return o.Pass == oldest })
 	}
 	return true
 }
