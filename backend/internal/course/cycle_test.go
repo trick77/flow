@@ -130,8 +130,9 @@ func TestCycle_earlierKeepsTheNewestStations(t *testing.T) {
 		t.Fatal("earlier written through")
 	}
 
-	// A replay folds the same entry but for what git reads gave it: its gate is what the log alone says (pending),
-	// the review's commit is unknown. Git read after the replay belongs to the cycle then open.
+	// A replay folds the same entry but for what git reads gave it: its gate keeps the pass the push ended ok before
+	// the merge gave the log, on the log's last head, and the review's commit is unknown. Git read after the replay
+	// belongs to the cycle then open.
 	f := New()
 	f.Defaults = []string{"master"}
 	for _, ev := range l.events {
@@ -142,7 +143,9 @@ func TestCycle_earlierKeepsTheNewestStations(t *testing.T) {
 		!reflect.DeepEqual(r[0].Spans, spans) {
 		t.Fatalf("replay %+v, want steps %+v spans %+v", r, steps, spans)
 	}
-	want(t, r[0].Steps, event.CourseStepIdGate, event.CourseStatePending, 0)
+	if s := want(t, r[0].Steps, event.CourseStepIdGate, event.CourseStateDone, 0); s.Commit != "c3" {
+		t.Fatalf("replay gate %+v", s)
+	}
 	if s := want(t, r[0].Steps, event.CourseStepIdCodeReview, event.CourseStateDone, 2); s.Commit != "" {
 		t.Fatalf("review %+v", s)
 	}
@@ -421,4 +424,26 @@ func TestCycle_gateAfterAReplay(t *testing.T) {
 	if s := want(t, f.Steps(pushed), event.CourseStepIdGate, event.CourseStateDone, 0); s.Commit != "c3" {
 		t.Fatalf("gate %+v", s)
 	}
+}
+
+// The pass a merged cycle's gate kept sits in its Earlier entry; the next cycle's gate reads git as before.
+func TestCycle_gateKeptInTheEarlierEntry(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3").review("r", twoFindings).
+		bash("p", "git push origin x", event.ToolStatusOk)
+	end := l.at
+	l.saw(pushed)
+	l.bash("m", "gh pr merge 5 --rebase", event.ToolStatusOk)
+	gone := []Git{{Repo: "o/r", Head: "c3", Pushed: "", Hook: true, Ahead: 1}} // the merged branch's ref deleted
+	l.saw(gone)
+	l.agent("u2", "implementer")
+	e := l.f.Earlier()
+	if len(e) != 1 {
+		t.Fatalf("earlier %+v", e)
+	}
+	s := want(t, e[0].Steps, event.CourseStepIdGate, event.CourseStateDone, 1)
+	if s.Commit != "c3" || s.At == nil || !s.At.Equal(end) {
+		t.Fatalf("earlier gate %+v, want c3 at %v", s, end)
+	}
+	// The new cycle kept nothing: its gate is what git says, no commit, no time.
+	wantGatePending(t, l, gone)
 }

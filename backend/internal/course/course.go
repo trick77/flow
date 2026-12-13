@@ -180,8 +180,10 @@ type Fold struct {
 	pushStart  time.Time             // the last push call that ended ok: its start and end
 	pushEnd    time.Time
 	pushRead   bool   // git not read since that push ended (SawGit): the gate shows running meanwhile
+	pushedOk   bool   // the cycle's last push call ended ok, nothing committed since (a replay's kept gate)
 	gateHead   string // the HEAD the gate was last seen passed on (SawGit), and when (zero: unknown)
 	gateAt     time.Time
+	gateKept   *keptGate   // the gate this cycle's merge found: kept while git can no longer tell it
 	gateBase   bool        // the next git read only learns the gate as it stands (after a replay): no pass of the gate's
 	mockRan    bool        // a mock round ran in this cycle: a review counts with the approval taken back
 	backs      map[way]int // the ways back taken, each with how often
@@ -326,6 +328,7 @@ func (f *Fold) GitMoved() bool {
 // HEAD as it is now, the gate its time.
 func (f *Fold) SawGit(git []Git, began time.Time) {
 	f.git = slices.Clone(git)
+	f.bindKept(git)
 	if f.headsMoved(git) {
 		f.cycleHeads = nil // a later reset back to the old commit is this cycle's own doing
 	}
@@ -386,8 +389,9 @@ func (f *Fold) SawGit(git []Git, began time.Time) {
 func (f *Fold) GitUnread() { f.pushRead = false }
 
 // Recovered tells the fold the log is replayed. A push in it was read long ago, or never will be: none of it is due
-// any more (the gate's time does not survive a restart). The next git read learns the gate as it stands: a pass it
-// finds is no pass of the gate's (no span), only one seen after it.
+// any more (the gate's own time does not survive a restart; a kept gate carries its push's end through one). The
+// next git read learns the gate as it stands: a pass it finds is no pass of the gate's (no span), only one seen
+// after it.
 func (f *Fold) Recovered() { f.pushRead, f.gateBase = false, true }
 
 // headOf is the HEAD a merge would take: the first worktree with commits of its own, else the first one, else
@@ -704,6 +708,11 @@ func (f *Fold) Apply(e event.Event) {
 		f.heads[p.Repo] = p.Head
 		f.committed = true
 		f.aheadSeen(p.Repo, p.Ahead)
+		// A commit after the last push that ended ok: its pass says nothing about HEAD any more.
+		f.pushedOk = false
+		for _, o := range f.others {
+			o.pushedOk = false
+		}
 	case *event.CourseRefused:
 		f.refusedCmd = p.Command
 		// A push --no-verify to a feature branch is refused for its gate, but no merge was tried.
@@ -1361,7 +1370,9 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 				f.refusedCmd = ""
 			}
 			if p.Status == event.ToolStatusOk {
-				f.pushStart, f.pushEnd, f.pushRead = start, at, true
+				f.pushStart, f.pushEnd, f.pushRead, f.pushedOk = start, at, true, true
+			} else {
+				f.pushedOk = false // a push call that did not end ok: its pass is not the HEAD's
 			}
 			f.pushEnded(cmd, p)
 			if len(f.pushing) == 0 {
@@ -1383,7 +1394,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		// A merge or release counts for the repository it runs in (repos.go): another one than the first keeps its own.
 		if found && (m.PRMerge || m.DefaultPush) {
 			if o := f.join(f.repoOf(cmd, p.Cwd, f.mergeSeg, m.PR)); o != nil {
-				f.mergedIn(o, m, f.startOf(p.ToolID, at), at)
+				f.mergedIn(o, m, cmd, f.startOf(p.ToolID, at), at)
 				f.resetBefore(at, event.CourseStepIdDeploy)
 				f.forgetDeploys()
 				found = false
@@ -1394,6 +1405,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		if found && ((m.PRMerge && !m.Auto) || m.DefaultPush) {
 			s := f.finishFrom(event.CourseStepIdMerge, f.startOf(p.ToolID, at), at)
 			s.pr, s.commit = m.PR, "" // from git (SawGit)
+			f.keepGate(m, cmd, at)
 			f.pullMerged(m, at)
 			f.mergedHeadOf("")
 		}
@@ -1501,6 +1513,9 @@ func (f *Fold) mainSteps(all []Git) []event.CourseStep {
 					started = slices.MinFunc(slices.Collect(maps.Values(f.pushing)), time.Time.Compare)
 				}
 				cs.State, cs.Commit, cs.At = event.CourseStateRunning, "", &started
+			case f.steps[event.CourseStepIdMerge].state == event.CourseStateDone && f.gateKept.holds(git):
+				// The merge is done: the gate keeps what it was at it while git can no longer tell.
+				cs = f.gateKept.shown(cs)
 			case cs.State == event.CourseStateDone && f.headsKept(git):
 				// HEAD is still what the old cycle pushed: this cycle has nothing through the gate yet.
 				cs.State, cs.Commit, cs.At = event.CourseStatePending, "", nil
@@ -1587,6 +1602,100 @@ func gateStep(cs event.CourseStep, git []Git) event.CourseStep {
 		cs.State, cs.Commit = event.CourseStateDone, git[0].Head
 	}
 	return cs
+}
+
+// keptGate is the gate as a cycle's merge found it: done with the commit it passed on and its time, or off. It is
+// kept while git can no longer tell it (the merged branch's remote-tracking ref deleted, the SHA a rebase rewrote):
+// the strip shows it until git speaks again; the next cycle's gate reads git as before.
+type keptGate struct {
+	state  event.CourseState
+	commit string    // the HEAD it passed on: the log's last head or the first git read fills it in
+	at     time.Time // zero: no time the log could place
+}
+
+// holds: nothing git says now contradicts the kept gate: no worktree with a pushed ref again, none at a HEAD other
+// than the kept commit, and no gate of its own to say (worktrees ahead without a hook: git's `off` decides then).
+// An empty read holds as well; git that says anything else decides the gate as before.
+func (k *keptGate) holds(git []Git) bool {
+	if k == nil {
+		return false
+	}
+	if g := gateStep(event.CourseStep{}, git); g.State == event.CourseStateOff {
+		return false
+	}
+	return !slices.ContainsFunc(ahead(git), func(g Git) bool {
+		return g.Pushed != "" || k.commit != "" && g.Head != k.commit
+	})
+}
+
+// shown is the gate step as the kept gate shows it: its state and commit, its time when it has one.
+func (k *keptGate) shown(cs event.CourseStep) event.CourseStep {
+	cs.State, cs.Commit, cs.At = k.state, k.commit, nil
+	if !k.at.IsZero() {
+		at := k.at
+		cs.At = &at
+	}
+	return cs
+}
+
+// keptGateOf is the gate as a merge in one repository found it (repo "" the first). What git last said about it
+// decides (none read: a replay keeps done on the head the log knows, at pushed); a default push that ran the gate
+// in its own call is done at that push's end at. pushed is the end of the repository's last push call that ended ok
+// with nothing committed since (zero: none). A gate in any other state keeps nothing.
+func (f *Fold) keptGateOf(repo string, mg Merge, cmd string, pushed, at time.Time) *keptGate {
+	head := f.heads[repo]
+	if repo == "" {
+		head = f.head()
+	}
+	git := f.gitOf(f.git, repo)
+	if mg.DefaultPush && pushes(cmd) && !mg.NoVerify {
+		// The push that is the merge ran the gate in its own call: done at that push's end. One that skipped it
+		// (--no-verify, a dry run) keeps no pass of its own: what git said decides, as for a gh pr merge.
+		state, commit := event.CourseStateDone, headOf(git, head)
+		if g := gateStep(event.CourseStep{}, git); g.State == event.CourseStateOff {
+			state, commit = event.CourseStateOff, ""
+		}
+		return &keptGate{state: state, commit: commit, at: at}
+	}
+	if f.git == nil {
+		if pushed.IsZero() {
+			return nil
+		}
+		return &keptGate{state: event.CourseStateDone, commit: head, at: pushed}
+	}
+	g := gateStep(event.CourseStep{}, git)
+	if g.State != event.CourseStateDone && g.State != event.CourseStateOff {
+		return nil
+	}
+	// The time is the gate's own pass on the kept commit (SawGit), zero included: a HEAD pushed outside this
+	// session's calls has none, and another repository's push's end cannot be told live as the one that passed it.
+	when := time.Time{}
+	if repo == "" && g.Commit == f.gateHead {
+		when = f.gateAt
+	}
+	return &keptGate{state: g.State, commit: g.Commit, at: when}
+}
+
+// keepGate records the gate as this cycle's merge of the first repository found it.
+func (f *Fold) keepGate(mg Merge, cmd string, at time.Time) {
+	pushed := time.Time{}
+	if f.pushedOk {
+		pushed = f.pushEnd
+	}
+	f.gateKept = f.keptGateOf("", mg, cmd, pushed, at)
+}
+
+// bindKept gives a kept gate that still has no commit one: the HEAD the first git read after its merge found, per
+// repository. From then on it holds for that HEAD alone.
+func (f *Fold) bindKept(git []Git) {
+	if k := f.gateKept; k != nil && k.commit == "" {
+		k.commit = headOf(f.gitOf(git, ""), "")
+	}
+	for _, o := range f.others {
+		if k := o.gateKept; k != nil && k.commit == "" {
+			k.commit = headOf(f.gitOf(git, o.repo), "")
+		}
+	}
 }
 
 // Check is the merge guard's answer for a command line: the steps it lacks for HEAD (none: let it run). A command

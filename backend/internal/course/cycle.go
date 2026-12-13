@@ -39,6 +39,8 @@ func (f *Fold) nextRound(m mark) bool {
 // not return to planning). A closing cycle whose merge is done is kept in Earlier first.
 func (f *Fold) openCycle(m mark, planned bool) {
 	f.closeCycle(m.seq)
+	// The gate the closing cycle kept sits in its Earlier entry now: the new one reads git as before.
+	f.gateKept, f.pushedOk = nil, false
 	f.cycleHeads = nil
 	if f.git != nil {
 		f.cycleHeads = make([]Git, 0, min(len(f.git), maxShipRepos))

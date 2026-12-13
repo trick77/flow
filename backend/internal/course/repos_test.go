@@ -503,6 +503,70 @@ func TestCourse_theRoundWaitsForEveryRepository(t *testing.T) {
 	}
 }
 
+// A repository's gate keeps its pass after that repository's merge, while its worktree's pushed ref is gone; a HEAD
+// other than the merged one decides the gate as before. Its push's end is not tellable live as the one that passed
+// the kept commit: the kept gate carries no time.
+func TestCourse_aGateKeptAfterItsRepositorysMerge(t *testing.T) {
+	l := twoTrees(t).proposed().approved().agent("u1", "implementer").done("u1").review("r1", twoFindings).
+		bashIn("p1", "git push -u origin x", "/w/s/b", event.ToolStatusOk)
+	both := []Git{{Repo: "o/a", Head: "a1", Pushed: "a1", Hook: true, Ahead: 1},
+		{Repo: "o/b", Head: "b1", Pushed: "b1", Hook: true, Ahead: 1}}
+	l.saw(both)
+	l.bashIn("m1", "gh pr merge 1", "/w/s/b", event.ToolStatusOk)
+	gone := []Git{{Repo: "o/a", Head: "a1", Pushed: "a1", Hook: true, Ahead: 1},
+		{Repo: "o/b", Head: "b1", Hook: true, Ahead: 1}} // b's merged branch's ref deleted
+	s := repoStep(t, l.f.Steps(gone), event.CourseStepIdGate, "o/b")
+	if s.State != event.CourseStateDone || s.Commit != "b1" || s.At != nil {
+		t.Fatalf("b's gate %+v, want b1 without a time", s)
+	}
+	// a merged nothing: its gate reads git as ever.
+	if s := repoStep(t, l.f.Steps(gone), event.CourseStepIdGate, "o/a"); s.State != event.CourseStateDone ||
+		s.Commit != "a1" {
+		t.Fatalf("a's gate %+v", s)
+	}
+	moved := []Git{{Repo: "o/a", Head: "a1", Pushed: "a1", Hook: true, Ahead: 1},
+		{Repo: "o/b", Head: "b2", Hook: true, Ahead: 1}}
+	if s := repoStep(t, l.f.Steps(moved), event.CourseStepIdGate, "o/b"); s.State != event.CourseStatePending {
+		t.Fatalf("b at another HEAD: %+v", s)
+	}
+}
+
+// Another repository's kept gate follows its last push call too: a commit after it takes the pass back for a replay;
+// with nothing since, the replay keeps done at that push's end.
+func TestCourse_aRepositorysGateKeptOnlyForItsLastPush(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		after bool // a commit after the push
+	}{
+		{"nothing after the push", false},
+		{"a commit after the push", true},
+	} {
+		l := twoTrees(t).proposed().approved().agent("u1", "implementer").done("u1").review("r1", twoFindings).
+			bashIn("p1", "git push -u origin x", "/w/s/b", event.ToolStatusOk)
+		end := l.at
+		if c.after {
+			l.add(event.KindCommitsAdded, event.CommitsAdded{Repo: "o/b", Count: 1, Ahead: 1, Head: "b2"})
+		}
+		l.bashIn("m1", "gh pr merge 1", "/w/s/b", event.ToolStatusOk)
+		f := New()
+		f.Defaults = []string{"master"}
+		for _, e := range l.events {
+			f.Apply(e)
+		}
+		f.Recovered()
+		s := repoStep(t, f.Steps(nil), event.CourseStepIdGate, "o/b")
+		if c.after {
+			if s.State != event.CourseStatePending || s.At != nil {
+				t.Fatalf("%s: b's gate %+v, want no pass", c.name, s)
+			}
+			continue
+		}
+		if s.State != event.CourseStateDone || s.At == nil || !s.At.Equal(end) {
+			t.Fatalf("%s: b's gate %+v, want done at %v", c.name, s, end)
+		}
+	}
+}
+
 // The shell stands where the last call's cd left it: a push's start counts there.
 func TestCourse_theShellStaysWhereACallMovedIt(t *testing.T) {
 	l := newLog(t).add(event.KindSessionStarted, event.SessionStarted{Cwd: "/w/s/a"}).
