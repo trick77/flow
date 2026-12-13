@@ -34,7 +34,9 @@ const (
 // Allowed reports whether the connection may go ahead.
 func (v Verdict) Allowed() bool { return v == Allow || v == Unlisted }
 
-// Rule names a host pattern: a host, or *.domain for every name below domain at any depth (not domain itself). Port
+// Rule names a host pattern: a host, *.domain for every name below domain at any depth (not domain itself), or a
+// label glob, '*' standing for any text inside the first label only (build*.example.com: build7.example.com, not
+// build.x.example.com). Port
 // 0 covers 443 and 80; any other port only when a rule names it.
 type Rule struct {
 	Pattern string
@@ -95,10 +97,69 @@ func RulePort(port int) int {
 	return port
 }
 
-// ValidPattern reports whether p can be a rule's pattern: a host name (letters, digits, '-', '_', at least one dot)
-// or *.domain; no IP address (the proxy refuses those anyway).
+// globLiteral is the fewest letters a label glob keeps beside its '*': a bare "a*" would name nearly any host of the
+// domain.
+const globLiteral = 3
+
+// ValidPattern reports whether p can be a rule's pattern: a host name (letters, digits, '-', '_', at least one dot),
+// *.domain, or a label glob (one '*' in the first label, at least globLiteral other characters there, the rest a
+// name with a dot: build*.example.com); no IP address (the proxy refuses those anyway).
 func ValidPattern(p string) bool {
-	name := strings.TrimPrefix(p, "*.")
+	if pre, suf, rest, ok := labelGlob(p); ok {
+		lit := pre + suf
+		return len(lit) >= globLiteral && !strings.Contains(lit, "*") && validHost(lit) &&
+			!strings.Contains(lit, ".") && validName(rest)
+	}
+	return validName(strings.TrimPrefix(p, "*."))
+}
+
+// labelGlob splits a label glob into the first label's text before and after its '*' and the rest of the name. ok
+// false for anything else, *.domain included.
+func labelGlob(p string) (pre, suf, rest string, ok bool) {
+	if strings.HasPrefix(p, "*.") {
+		return "", "", "", false
+	}
+	first, rest, found := strings.Cut(p, ".")
+	if !found {
+		return "", "", "", false
+	}
+	pre, suf, ok = strings.Cut(first, "*")
+	return pre, suf, rest, ok
+}
+
+// IsLabelGlob reports whether p is a label glob (ValidPattern).
+func IsLabelGlob(p string) bool {
+	_, _, _, ok := labelGlob(p)
+	return ok
+}
+
+// SuggestGlob is the label glob a host's siblings would share: its first label's one run of digits replaced by '*'
+// (productionresultssa31.blob.core.windows.net → productionresultssa*.blob.core.windows.net). Empty for a host with
+// no run or more than one, or when the glob would not be a valid pattern.
+func SuggestGlob(host string) string {
+	first, rest, ok := strings.Cut(host, ".")
+	if !ok || strings.Contains(host, "*") {
+		return ""
+	}
+	start := strings.IndexAny(first, "0123456789")
+	if start < 0 {
+		return ""
+	}
+	end := start
+	for end < len(first) && first[end] >= '0' && first[end] <= '9' {
+		end++
+	}
+	if strings.ContainsAny(first[end:], "0123456789") {
+		return ""
+	}
+	g := first[:start] + "*" + first[end:] + "." + rest
+	if !IsLabelGlob(g) || !ValidPattern(g) {
+		return ""
+	}
+	return g
+}
+
+func validName(name string) bool {
 	if !validHost(name) || !strings.Contains(name, ".") || strings.HasPrefix(name, ".") ||
 		strings.HasSuffix(name, ".") || strings.Contains(name, "..") {
 		return false
@@ -129,6 +190,11 @@ func (r Rule) matches(host string, port int) bool {
 	}
 	if d, ok := strings.CutPrefix(r.Pattern, "*."); ok {
 		return strings.HasSuffix(host, "."+d)
+	}
+	if pre, suf, rest, ok := labelGlob(r.Pattern); ok {
+		label, hrest, found := strings.Cut(host, ".")
+		return found && hrest == rest && len(label) >= len(pre)+len(suf) && strings.HasPrefix(label, pre) &&
+			strings.HasSuffix(label, suf)
 	}
 	return host == r.Pattern
 }
