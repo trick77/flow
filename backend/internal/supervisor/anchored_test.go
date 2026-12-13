@@ -320,6 +320,11 @@ func TestMkdirLeaf_refusesASwap(t *testing.T) {
 		}
 		called := false
 		last := func(*os.File) error { called = true; return nil }
+		// The Lstat'd directory stays alive under another name: removed, its inode could be reused by the
+		// replacing directory below (ext4 does), which is then the same file to os.SameFile.
+		if err := os.Rename(dir, dir+"-held"); err != nil {
+			t.Fatal(err)
+		}
 		// Swapped for a link to the target.
 		r.plant(t, layout.SessionDir(testPD, "demo"))
 		r.seal(t)

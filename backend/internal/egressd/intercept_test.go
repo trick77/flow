@@ -118,8 +118,8 @@ func TestInterceptor(t *testing.T) {
 	}
 
 	proxy, targets = fakeProxy(t, http.StatusForbidden)
+	// No write: one the reset beat would take the reset as its error, leaving the read a clean EOF.
 	c = interceptRig(t, proxy, "blocked.example", port443)
-	_, _ = io.WriteString(c, "hello")
 	waittest.Recv(t, "connect", targets)
 	wantReset(t, c)
 
