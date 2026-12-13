@@ -85,11 +85,16 @@ export const egress = {
   allow: "Allow",
   block: "Block",
   addHint:
-    "Exact host or *.domain (any depth). Port optional, otherwise 443 and 80.",
+    "Exact host, *.domain (any depth) or a name like build*.example.com (* inside the first label only). Port optional, otherwise 443 and 80.",
   addBlockHint:
-    "Exact host or *.domain (any depth), port optional, otherwise 443 and 80. Or an IPv4 address or network such as 203.0.113.0/24: refused after resolution in every mode, even for an allowed host.",
+    "Exact host, *.domain (any depth) or a name like build*.example.com (* inside the first label only), port optional, otherwise 443 and 80. Or an IPv4 address or network such as 203.0.113.0/24: refused after resolution in every mode, even for an allowed host.",
   ipv6: "Flow's proxy dials IPv4 only.",
-  invalidPattern: "Not a host, *.domain or IPv4 network.",
+  invalidPattern:
+    "Not a host, *.domain, name like build*.example.com or IPv4 network.",
+  // Above a list: rules differing only in a number in their first label.
+  mergeLine_one: "{{n}} rule fits",
+  mergeLine_other: "{{n}} rules fit",
+  merge: "Merge into one",
   address: "address",
   everyPort: "every port",
   own: "Flow's own address",
@@ -123,6 +128,9 @@ export const egress = {
   askDetailSandbox:
     "No session named itself (OpenCode, Docker or flowd). Saved without a project.",
   always: "Always allow",
+  // Offered when an allowed host or another question differs only in a
+  // number in its first label.
+  alwaysPattern: "Always allow {{pattern}}",
   hour: "Allow for 1 h",
   answerBlock: "Block",
   left: "{{time}} left",

@@ -103,6 +103,7 @@ const egress: EgressOverview = {
   blocked: 0,
   builtin: [],
   own: [],
+  merge: [],
 };
 
 // serve answers the first load (profile, connections, agent catalog), then
