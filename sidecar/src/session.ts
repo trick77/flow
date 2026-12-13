@@ -267,10 +267,18 @@ function reviewCreates(m: SDKMessage): string[] {
   return ids;
 }
 
+// STILL_OPEN is Flow's refusal of a spec session's further plan-reviewer
+// create while its review session is open, as the tool server prints it
+// (backend/internal/sessions/children.go, childCreate; "code: detail"): it
+// names the open review session.
+const STILL_OPEN =
+  /\btoo_many_sessions: your review session (\S+) is still open: send_message to it with what changed, then wait_for_sessions/;
+
 // createResult is the result m carries for the create_session call callId:
-// undefined when it carries none, else the session it started, the first
-// word of the session line backend/internal/mcp writes (infoLine); "" for an
-// error or a text of another shape.
+// undefined when it carries none, else the review session it names: the one
+// it started, the first word of the session line backend/internal/mcp
+// writes (infoLine), or, for an error, the open one STILL_OPEN names; "" for
+// any other error or a text of another shape.
 function createResult(m: SDKMessage, callId: string): string | undefined {
   if (m.type !== "user" || m.parent_tool_use_id !== null) return undefined;
   const content = obj(m.message)?.content;
@@ -278,12 +286,12 @@ function createResult(m: SDKMessage, callId: string): string | undefined {
   for (const v of content as unknown[]) {
     const b = obj(v);
     if (b?.type !== "tool_result" || b.tool_use_id !== callId) continue;
-    if (b.is_error === true) return "";
     let text = str(b.content);
     if (Array.isArray(b.content)) {
       const first = obj(b.content[0]);
       if (first?.type === "text") text = str(first.text);
     }
+    if (b.is_error === true) return STILL_OPEN.exec(text ?? "")?.[1] ?? "";
     return text?.trimStart().split(/\s/, 1)[0] ?? "";
   }
   return undefined;
@@ -421,9 +429,9 @@ export class Session {
   // tool results since tell.
   private readonly schedules: Schedules;
   // A spec session's review session: reviewCalls its open plan-reviewer
-  // creates, reviewSession the one the last successful create started. Kept
-  // by this process alone: a restarted sidecar knows none, so its
-  // send_message asks the owner again.
+  // creates, reviewSession the one the last successful create started or the
+  // last refused one named. Kept by this process alone: a restarted sidecar
+  // knows none until such a create, so its send_message asks the owner again.
   private readonly reviewCalls = new Set<string>();
   private reviewSession: string | undefined;
   // trigger: the schedule command_lifecycle said fired a command, until the
@@ -1948,7 +1956,9 @@ export class Session {
 
   // observeReview follows a spec session's plan-reviewer creates to the
   // session the last successful one started: Flow keeps one at a time, so a
-  // later create that succeeds replaces it.
+  // later create that succeeds replaces it. A create Flow refuses because
+  // one is still open names that one: after a restart the only way to learn
+  // it again, since no create succeeds while it is open.
   private observeReview(m: SDKMessage): void {
     for (const id of reviewCreates(m)) this.reviewCalls.add(id);
     for (const id of this.reviewCalls) {

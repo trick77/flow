@@ -1196,9 +1196,12 @@ write the address there.
   text). Its main thread's `send_message` to its own review session is allowed unasked too ("Check again"), any other
   target asked like any session's in plan, since it can reach the owner's other sessions. The sidecar takes that id
   from the session line of the last successful `create_session` with `role: plan-reviewer` it saw in the message
-  stream (a request asked before that result came through waits for its tool row and is checked again then). Held in
-  the sidecar's memory alone: after a sidecar restart (host idle stop, resume) the id is unknown until the next such
-  create, so a `send_message` to the review session asks the owner once more. An OpenCode spec session asks for no
+  stream, or from Flow's `too_many_sessions` refusal of such a create, which names the open one (matched on the
+  server's wording, nothing taken from another error); a request asked before that result came through waits for its
+  tool row and is checked again then. Held in the sidecar's memory alone: after a sidecar restart (host idle stop,
+  resume) no create succeeds while the review session is open, so only a refused create teaches the id again. The
+  agent tries one only on its own: the role text sends it straight to `send_message` with the id from its context, so
+  after a restart that `send_message` usually asks the owner, until the approval. An OpenCode spec session asks for no
   flow tool but `request_secret` and `propose_plan` (no rule makes an MCP call ask), any target of `send_message`
   included.
 - **Ending.** `end_session` (`session`; control request `child.end`) stops a session and archives it for good. Offered
