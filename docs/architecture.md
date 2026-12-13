@@ -402,6 +402,16 @@ against targeted escapes.
   rules of its own, sent on session create and on every change: OpenCode's default policy allows everything, so auto
   is OpenCode's `build` agent as shipped; no classifier, nothing but a secret asks, the sandbox is the boundary.
   Claude's auto keeps its classifier, so the same label asks for risky actions on Claude and never on OpenCode.
+  A spec session (`SessionSpec.spec`) is the one plan-mode session on agent `build` (the session's agent), in every
+  mode, so no mode change switches it: the plan agent cannot write a mock (its `write` fails outside its plan
+  directory). Its rules are auto's, then shell denies for every git command an implementer is denied ("Implementer
+  sessions") plus `git tag`, `gh pr` and `gh release`, its subagents' too, then the flow tools' rules as plan has them:
+  `propose_plan` asks, the tool server and `flow-plan` stay. An instruction entry `flow-spec` (a turn does not start
+  without it) says: a spec, no code; files only for a static UI mock the owner asked for or the plan needs; no commit,
+  push, merge, tag, stash, reset, `gh pr`, `gh release`; a review session (`create_session`, `role: plan-reviewer`,
+  everything it needs in the prompt) and `wait_for_sessions` before the first `propose_plan`, a further check only on
+  the owner's word through `send_message` to the same one; stop after the approval. The approval under its cap of
+  `plan` answers "do not implement it, end your turn", as for any plan session. The denies stop slips, no boundary.
   OpenCode's subagent tool is not denied in any mode, plan included: a child session inherits the parent's rules,
   and the adapter carries a subagent's background run in a turn the provider starts (`docs/events.md`,
   "Subagents"). An OpenCode model takes the

@@ -113,6 +113,10 @@ type Config struct {
 	// refuses any role but "plan-reviewer"), rules that leave it no tools (reviewerRules) and no flow tool server, like
 	// an implementer.
 	Reviewer string
+	// Spec: a spec session (SessionSpec.Spec), never set together with Implementer or Reviewer. It writes a plan and
+	// at most a mock under a cap of plan, on agent build all the same (specAgent), with the git denies (specRulesFor)
+	// and its standing rules (specInstruction); it keeps the flow tool server, propose_plan included.
+	Spec bool
 	// MCPCommand is the flow tool server's command, registered with serve for Dir on every connect; nil registers none.
 	MCPCommand []string
 	// MCPEnv is the environment of the flow tool server's process (the session, its project and the session's MCP
@@ -4651,7 +4655,7 @@ func refused(err error) bool {
 
 // ensure creates the OpenCode session, or finds the one already under its id.
 func (r *run) ensure() error {
-	ns := NewSession{ID: r.sid, Title: r.a.cfg.Title, Agent: agentFor(r.mode, r.a.cfg.Agent),
+	ns := NewSession{ID: r.sid, Title: r.a.cfg.Title, Agent: r.agent(r.mode),
 		Permissions: r.rules(r.mode), Directory: r.a.cfg.Dir}
 	if m, ok := modelValue(r.model, r.effort); ok {
 		ns.Model = &m
@@ -4667,7 +4671,7 @@ func (r *run) ensure() error {
 
 // adopt applies this life's agent, rules, model and owner preferences to a session that may have been found again.
 func (r *run) adopt() error {
-	if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, agentFor(r.mode, r.a.cfg.Agent)); err != nil {
+	if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, r.agent(r.mode)); err != nil {
 		return err
 	}
 	if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, r.rules(r.mode)); err != nil {
@@ -4704,6 +4708,11 @@ func (r *run) adopt() error {
 			implementerInstruction); err != nil {
 			return err
 		}
+	} else if r.a.cfg.Spec {
+		// Mandatory too: on agent build, nothing else tells it that it writes no code and has its plan checked.
+		if err := r.a.cfg.Client.SetInstruction(r.ctx, r.sid, specInstructionKey, specInstruction); err != nil {
+			return err
+		}
 	}
 	// What an earlier life left of the plan entry is unknown here: syncPlan sets or removes it.
 	r.planHint = hintUnknown
@@ -4730,6 +4739,9 @@ func (r *run) rules(mode event.PermissionMode) []Rule {
 	if r.a.cfg.Implementer {
 		return implementerRulesFor(mode)
 	}
+	if r.a.cfg.Spec {
+		return specRulesFor(mode)
+	}
 	return rulesFor(mode)
 }
 
@@ -4741,7 +4753,18 @@ func (r *run) childRules(mode event.PermissionMode) []Rule {
 	if r.a.cfg.Implementer {
 		return implementerRulesFor(mode)
 	}
+	if r.a.cfg.Spec {
+		return specChildRules()
+	}
 	return childRulesFor(mode)
+}
+
+// agent is the OpenCode agent this session runs a mode on: every call that sets the agent takes it from here.
+func (r *run) agent(mode event.PermissionMode) string {
+	if r.a.cfg.Spec {
+		return specAgent(r.a.cfg.Agent)
+	}
+	return agentFor(mode, r.a.cfg.Agent)
 }
 
 // legacyTries bounds the failed removals of the legacy entry in one adapter's life.
@@ -4808,6 +4831,23 @@ CHANGED: <files>
 CHECK: <command> -> pass | fail (<why>)
 OPEN: <points or none>`
 
+// specInstructionKey is the key of the session instruction entry carrying a spec session's standing rules.
+const specInstructionKey = "flow-spec"
+
+// specInstruction are the standing rules of a spec session (Config.Spec), beside toolsInstruction and planInstruction:
+// it runs agent build, whose own prompt says to implement, and the plan check is only this text.
+const specInstruction = "You write a spec, never code.\n" +
+	"- Write files only for a static UI mock, and only when the owner asks for one or the plan cannot be judged " +
+	"without it.\n" +
+	"- Never git commit, push, merge, tag, stash or reset; never `gh pr` or `gh release`.\n" +
+	"- Before you first propose a plan, start a review: `create_session` with `role: plan-reviewer`. It has no tools: " +
+	"give it the owner's request and answers word for word and the whole plan. Then `wait_for_sessions`. Work in the " +
+	"objections that hold, with no further check for that.\n" +
+	"- Propose the plan with `propose_plan`.\n" +
+	"- Check again only when the owner asks: `send_message` to the same review session with what changed, then " +
+	"`wait_for_sessions`.\n" +
+	"- Once the owner approved the plan, stop."
+
 // reviewerInstructionKey is the key of the session instruction entry carrying a reviewer's role.
 const reviewerInstructionKey = "flow-reviewer"
 
@@ -4829,17 +4869,21 @@ func (r *run) exists() bool { return r.ensured || r.turn != nil }
 // the rules come first, since they already narrow what the agent then allows, and two modes outside plan run the same
 // agent. A second call that fails undoes the first, best effort, so the session matches the mode Flow keeps reporting.
 // Both calls go to this session: a child inherits the rules at its creation, and the known ones get the change once it
-// took (modeToChildren).
+// took (modeToChildren). A spec session's agent is the same in every mode (specAgent): it gets the rules alone.
 func (r *run) applyMode(old, mode event.PermissionMode) error {
 	if !r.exists() {
 		return nil
 	}
 	if mode == event.PermissionModePlan {
-		if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, agentFor(mode, r.a.cfg.Agent)); err != nil {
-			return err
+		if !r.a.cfg.Spec {
+			if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, r.agent(mode)); err != nil {
+				return err
+			}
 		}
 		if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, r.rules(mode)); err != nil {
-			r.undoAgent(old)
+			if !r.a.cfg.Spec {
+				r.undoAgent(old)
+			}
 			return err
 		}
 		return nil
@@ -4847,10 +4891,10 @@ func (r *run) applyMode(old, mode event.PermissionMode) error {
 	if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, r.rules(mode)); err != nil {
 		return err
 	}
-	if old != event.PermissionModePlan {
+	if old != event.PermissionModePlan || r.a.cfg.Spec {
 		return nil
 	}
-	if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, agentFor(mode, r.a.cfg.Agent)); err != nil {
+	if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, r.agent(mode)); err != nil {
 		r.undoRules(old)
 		return err
 	}
@@ -4891,7 +4935,7 @@ func (r *run) modeToChildren(mode event.PermissionMode) {
 // undoAgent puts the agent of mode back, best effort: the change was refused, and leaving the session on an agent the
 // mode in force does not run would hand the owner a session that is not the one Flow reports.
 func (r *run) undoAgent(mode event.PermissionMode) {
-	if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, agentFor(mode, r.a.cfg.Agent)); err != nil {
+	if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, r.agent(mode)); err != nil {
 		r.a.cfg.Log.Warn("opencode agent not put back", "err", err)
 	}
 }
