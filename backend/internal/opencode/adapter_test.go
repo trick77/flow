@@ -1580,6 +1580,10 @@ type opts struct {
 	implementer bool
 	// reviewer is the review role of a session that reviews another's work; "" for none.
 	reviewer string
+	// spec makes the session a spec session.
+	spec bool
+	// modeCap is the cap the host and the adapter start with; "" is auto.
+	modeCap event.PermissionMode
 	// reportTimeout is the adapter's wait for a subagent's report run; zero is its default.
 	reportTimeout time.Duration
 	// attachmentsDir is the attachments directory the adapter gets; "" for none.
@@ -1641,6 +1645,10 @@ func buildRig(t *testing.T, o opts) (*rig, *opencode.Adapter) {
 	if mode == "" {
 		mode = event.PermissionModeAuto
 	}
+	modeCap := o.modeCap
+	if modeCap == "" {
+		modeCap = event.PermissionModeAuto
+	}
 	m := model
 	if o.defaultModel {
 		m = ""
@@ -1655,16 +1663,16 @@ func buildRig(t *testing.T, o opts) (*rig, *opencode.Adapter) {
 	a := opencode.New(opencode.Config{
 		Client:  client,
 		Session: sid, Dir: dir, Model: m, Title: "flow probe", Reconnect: o.reconnect, Log: log,
-		Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort, State: o.state,
+		Mode: mode, ModeCap: modeCap, Effort: o.effort, State: o.state,
 		OwnerPrompt: o.ownerPrompt, MCPCommand: o.mcpCommand, MCPEnv: o.mcpEnv, Deploy: o.deploy, ReportTimeout: o.reportTimeout,
-		AttachmentsDir: o.attachmentsDir, Implementer: o.implementer, Reviewer: o.reviewer,
+		AttachmentsDir: o.attachmentsDir, Implementer: o.implementer, Reviewer: o.reviewer, Spec: o.spec,
 		DeliverTimeout: o.deliverTimeout, InterruptGrace: o.interruptGrace, ResyncTimeout: o.resyncTimeout,
 		JobListTimeout: o.jobListTimeout, ReportStopBound: o.reportStopBound, ShellStopWait: o.shellStopWait,
 		ShellKillGrace: o.shellKillGrace, ShellProbe: o.shellProbe, OrphanPoll: o.orphanPoll,
 		ShellTimeout: o.shellTimeout, AdmitSocket: o.admitSocket,
 	})
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "probe", Provider: event.ProviderOpencode,
-		Model: m, Mode: mode, ModeCap: event.PermissionModeAuto, Effort: o.effort}, Dir: dir}
+		Model: m, Mode: mode, ModeCap: modeCap, Effort: o.effort, Spec: o.spec}, Dir: dir}
 	logPath := filepath.Join(dir, "events.jsonl")
 	h, err := host.New(host.Config{Spec: spec, LogPath: logPath, Adapter: a, Version: "test", Log: log, Root: dir})
 	if err != nil {
@@ -2273,11 +2281,18 @@ func planPrompt(session string) map[string]any {
 // planRig is a session in plan mode whose running turn proposed a plan, the card shown.
 func planRig(t *testing.T, f *fakeServe) *rig {
 	t.Helper()
+	return planRigWith(t, opts{serve: f, mode: event.PermissionModePlan, mcpCommand: flowdMCP})
+}
+
+// planRigWith is planRig for the session o makes.
+func planRigWith(t *testing.T, o opts) *rig {
+	t.Helper()
+	f := o.serve
 	f.onPrompt = func(_ int, prompt string) {
 		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
 		f.push(jsonFrame("permission.asked", planPrompt(f.sid)))
 	}
-	r := newRig(t, opts{serve: f, mode: event.PermissionModePlan, mcpCommand: flowdMCP})
+	r := newRig(t, o)
 	r.send("m1", "plan it")
 	var got event.PlanProposed
 	turnEvent(t, r.waitKind(event.KindPlanProposed, 1), event.KindPlanProposed, &got)
@@ -2499,6 +2514,115 @@ func TestImplementer(t *testing.T) {
 	r.send("m3", "three")
 	r.waitKind(event.KindTurnEnded, 1)
 	check(2)
+}
+
+// specRules are a spec session's rules: the git denies, then the flow tools' rules with the plan rule given.
+func specRules(plan opencode.Rule) []opencode.Rule {
+	return append(opencode.WantSpecDenies(), secretRule, plan)
+}
+
+// specOpts are a spec session's: plan mode under a cap of plan, with the flow tool server.
+func specOpts(f *fakeServe) opts {
+	return opts{serve: f, spec: true, mode: event.PermissionModePlan, modeCap: event.PermissionModePlan,
+		mcpCommand: flowdMCP, mcpEnv: map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_MCP_PLAN": "1"}}
+}
+
+// A spec session runs agent build in plan mode, so it can write a mock, with the git denies and the propose_plan ask;
+// it keeps the flow tool server and gets its standing rules beside the tools and plan entries.
+func TestSpecSession(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	r := newRig(t, specOpts(f))
+	f.mcpTaken(1)
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	want := specRules(planAsk)
+	if got := f.createdBodies(); len(got) != 1 || got[0].Agent != "build" || !slices.Equal(*got[0].Permissions, want) {
+		t.Errorf("creates %+v, want one on build with the spec rules", got)
+	}
+	if lists := f.ruleLists(); len(lists) != 1 || !slices.Equal(lists[0], want) {
+		t.Errorf("rules %+v, want %+v", lists, want)
+	}
+	if agents := f.agentCalls(); !slices.Equal(agents, []string{"build"}) {
+		t.Errorf("agent calls %v, want build", agents)
+	}
+	var keys []string
+	for _, s := range f.instructionSets() {
+		keys = append(keys, s.key)
+		if s.key == "flow-spec" {
+			for _, part := range []string{"never code", "Never git commit", "`gh pr`", "`create_session`",
+				"`role: plan-reviewer`", "`wait_for_sessions`", "`send_message`", "`propose_plan`", "stop"} {
+				if !strings.Contains(s.value, part) {
+					t.Errorf("spec instruction %q lacks %q", s.value, part)
+				}
+			}
+		}
+	}
+	for _, k := range []string{"flow-spec", "flow-tools", "flow-plan"} {
+		if !slices.Contains(keys, k) {
+			t.Errorf("instruction sets %v, want %s among them", keys, k)
+		}
+	}
+	if puts := f.mcpPuts(); len(puts) == 0 || puts[0].env["BACKEND_MCP_PLAN"] != "1" {
+		t.Errorf("registrations %+v, want the tool server with propose_plan", puts)
+	}
+}
+
+// A spec session's agent stays build whatever mode a settings.set brings: under its cap of plan the host holds the
+// mode, and a mode out of plan (a cap above plan) changes its rules alone.
+func TestSpecSessionKeepsItsAgent(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		modeCap event.PermissionMode
+		rules   [][]opencode.Rule
+	}{
+		{"under its cap", event.PermissionModePlan, [][]opencode.Rule{specRules(planAsk)}},
+		{"out of plan", event.PermissionModeAuto, [][]opencode.Rule{specRules(planAsk), specRules(planDeny)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t)
+			f.assistantID = func(n int) string { return []string{fixtureMessage, "msg_second"}[n] }
+			o := specOpts(f)
+			o.modeCap = tc.modeCap
+			r := newRig(t, o)
+			r.send("m1", "one")
+			r.waitKind(event.KindTurnEnded, 1)
+			r.settings("s1", event.SettingsSet{Mode: event.PermissionModeAuto})
+			// The run takes commands in order: once the next turn ended, the settings.set has been applied.
+			r.send("m2", "two")
+			r.waitKind(event.KindTurnEnded, 2)
+			if got := f.ruleLists(); !slices.EqualFunc(got, tc.rules, slices.Equal) {
+				t.Errorf("rules %+v, want %+v", got, tc.rules)
+			}
+			if agents := f.agentCalls(); !slices.Equal(agents, []string{"build"}) {
+				t.Errorf("agent calls %v, want only the first, build", agents)
+			}
+		})
+	}
+}
+
+// An approval under a spec session's cap leaves it in plan mode: the call is rejected with "do not implement", whether
+// the approval names no mode or one above the cap, and the agent is not touched.
+func TestSpecPlanApproved(t *testing.T) {
+	t.Parallel()
+	const stays = "The owner approved the plan. This session stays in plan mode: do not implement it, end your turn."
+	for _, mode := range []event.PermissionMode{"", event.PermissionModeAuto} {
+		t.Run(string(mode), func(t *testing.T) {
+			f := newFake(t)
+			r := planRigWith(t, specOpts(f))
+			before := len(f.requests())
+			r.planReply(event.PlanReply{Decision: event.PlanReplyDecisionApproved, Mode: mode})
+			waitFor(t, "the reply", func() bool { d, _ := f.permissionReplies(); return len(d) > 0 })
+			if got := f.orderSince(before); !slices.Equal(got, []string{"permission reply"}) {
+				t.Errorf("requests %v, want the reply alone", got)
+			}
+			if d, m := f.permissionReplies(); !slices.Equal(d, []string{"reject"}) || m[0] != stays {
+				t.Errorf("reply %v %q, want reject %q", d, m, stays)
+			}
+			planDone(t, r, "reject")
+		})
+	}
 }
 
 // A mode change reaches the session: the rules follow the mode, and the agent switches with it: plan runs its own,
