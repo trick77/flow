@@ -334,6 +334,24 @@ func TestCommandsAndRefusals(t *testing.T) {
 	}
 }
 
+// A plan approval above a spec session's cap of plan is no mode_above_cap: a build mode is the owner's "continue
+// here" and goes to the host, which lifts the cap with it.
+func TestReplyPlan_specContinues(t *testing.T) {
+	r := newRig(t)
+	spec, err := r.api.Sessions.Create(t.Context(), apitypes.SessionCreate{ProjectID: "p1", RepoIds: []string{"r1"},
+		Provider: "claude", Model: "claude-opus-5-5", Mode: "plan", Kind: apitypes.SessionKindSpec, Title: "s"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec.Summary.ModeCap != apitypes.PermissionModePlan {
+		t.Fatalf("spec session cap %q", spec.Summary.ModeCap)
+	}
+	if c := r.post(t, "/s/"+spec.Summary.ID+"/plans/pl", `{"decision":"approved","mode":"auto"}`); c !=
+		http.StatusNoContent {
+		t.Errorf("spec session: %d, want the reply sent to the host, not mode_above_cap", c)
+	}
+}
+
 // An interrupt's body picks what is stopped: the turn, the background tasks, the shells (of one run) or one task.
 func TestInterruptTurn(t *testing.T) {
 	r := newRig(t)

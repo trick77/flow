@@ -563,6 +563,8 @@ func TestControlDeploy_callers(t *testing.T) {
 		{ID: "child", ProjectID: "p1", ParentID: &lead, Name: "c", Provider: "claude", Model: "m", Mode: "auto",
 			Role: "orchestrator"},
 		{ID: "spec", ProjectID: "p1", Name: "s", Provider: "claude", Model: "m", Mode: "plan", Kind: "spec"},
+		{ID: "continued", ProjectID: "p1", Name: "c2", Provider: "claude", Model: "m", Mode: "auto", Kind: "spec",
+			SpecApprovedAt: &noteNow, SpecContinuedAt: &noteNow},
 	} {
 		if err := r.svc.Store.Create(t.Context(), se, nil); err != nil {
 			t.Fatal(err)
@@ -579,7 +581,8 @@ func TestControlDeploy_callers(t *testing.T) {
 		t.Errorf("refused callers asked the servers: %v", f.calls)
 	}
 
-	for _, id := range []string{lead, "plain"} {
+	// A spec session the owner continued builds, and deploys, as a standard one.
+	for _, id := range []string{lead, "plain", "continued"} {
 		rep := askDeploy(t, r, id, flowdproto.Deploy{})
 		var out flowdproto.DeployReply
 		if rep.Error != "" || json.Unmarshal(rep.Data, &out) != nil || out.Text != deployNoTarget {
@@ -587,7 +590,7 @@ func TestControlDeploy_callers(t *testing.T) {
 		}
 	}
 	if got := slices.DeleteFunc(slices.Clone(f.calls), func(c string) bool { return c == "any" }); !slices.Equal(got,
-		[]string{"targets p1", "targets p1"}) {
+		[]string{"targets p1", "targets p1", "targets p1"}) {
 		t.Errorf("calls %v", f.calls)
 	}
 }
@@ -644,8 +647,12 @@ func TestSpec_deploy(t *testing.T) {
 	}
 	specSession := row(plain)
 	specSession.Kind = "spec"
-	if sp := specOf(specSession); sp.Deploy || !sp.Spec {
-		t.Errorf("spec session: deploy %v, spec %v", sp.Deploy, sp.Spec)
+	if sp := specOf(specSession); sp.Deploy || !sp.Spec || sp.SpecContinued {
+		t.Errorf("spec session: deploy %v, spec %v, continued %v", sp.Deploy, sp.Spec, sp.SpecContinued)
+	}
+	specSession.SpecContinuedAt = &noteNow
+	if sp := specOf(specSession); !sp.Deploy || !sp.Spec || !sp.SpecContinued {
+		t.Errorf("continued spec session: deploy %v, spec %v, continued %v", sp.Deploy, sp.Spec, sp.SpecContinued)
 	}
 	f.mu.Lock()
 	f.registered = false

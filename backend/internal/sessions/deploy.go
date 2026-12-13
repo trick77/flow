@@ -79,7 +79,8 @@ func (s *Service) controlDeploy(ctx context.Context, r flowdproto.ControlRequest
 	if err != nil {
 		return nil, err
 	}
-	if rowKind(caller) == apitypes.SessionKindSpec {
+	// A continued one builds and deploys as a standard session.
+	if specWriting(caller) {
 		return nil, apitypes.Fail(apitypes.ErrorCodeForbidden, "a spec session deploys nothing")
 	}
 	var in flowdproto.Deploy
