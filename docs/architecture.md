@@ -263,7 +263,9 @@ against targeted escapes.
   with step `spec` in place of mock, mock review, plan and plan check (`docs/events.md` "Course").
   `SessionSpec.specId` names the spec session: flowd copies its uncommitted files (new or changed, not ignored, links
   only inside the tree; 1000 files / 64 MiB per start) into each worktree it newly makes for the build session, so
-  the mocks are there; a resume and a works-in session get nothing, a spec whose directory is gone neither.
+  the mocks are there. That worktree's base may be newer: a changed file is copied only where upstream left it as it
+  was at the spec's base, a new one only where upstream has none; the rest keep upstream's version and are logged by
+  name, for the builder to redo from the spec. A resume and a works-in session get nothing, a spec whose directory is gone neither.
   **Continue here.** The owner lets the spec session build its plan itself, same model, warm context: an approval
   naming a mode above plan (`PlanAnswer.mode`; the cap does not refuse it there), or later, on an approved spec, a
   mode change above plan (`PATCH` session `mode`; unapproved stays `mode_above_cap`). The host lifts the cap at such an

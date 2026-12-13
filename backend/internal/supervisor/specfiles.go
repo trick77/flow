@@ -56,7 +56,7 @@ func (s *Supervisor) copyFromSpec(ctx context.Context, sp flowdproto.SessionSpec
 	if !ok {
 		return
 	}
-	copied, skipped, err := s.copyChanged(ctx, s.p(src), s.p(st.Path), base, b)
+	copied, kept, skipped, err := s.copyChanged(ctx, s.p(src), s.p(st.Path), base, b)
 	if err != nil {
 		s.o.Log.Warn("copying the spec session's files", "session", sp.ID, "spec", sp.SpecID, "repo", st.Repo,
 			"err", err)
@@ -64,6 +64,11 @@ func (s *Supervisor) copyFromSpec(ctx context.Context, sp flowdproto.SessionSpec
 	if len(copied) > 0 {
 		s.o.Log.Info("copied the spec session's files", "session", sp.ID, "spec", sp.SpecID, "repo", st.Repo,
 			"files", copied)
+	}
+	if len(kept) > 0 {
+		s.o.Log.Warn("spec session's files not copied: the build's base changed them since the spec's base, "+
+			"its edits there are for the builder to redo", "session", sp.ID, "spec", sp.SpecID, "repo", st.Repo,
+			"files", kept)
 	}
 	if skipped > 0 {
 		s.o.Log.Warn("spec session's files not copied", "session", sp.ID, "spec", sp.SpecID, "repo", st.Repo,
@@ -108,29 +113,56 @@ func (s *Supervisor) specWorktree(sp flowdproto.SessionSpec, repo string) (dir, 
 // agent's and are opened as os.Roots, so no name or link leads out of them; a file is read only when it is a regular
 // file the agent owns outside .git (openServable), and a link is made only when it points inside the tree. One
 // failing file is skipped (counted) and the rest go on.
-func (s *Supervisor) copyChanged(ctx context.Context, src, dst, base string, b *copyBudget) (copied []string, skipped int, err error) {
+//
+// dst is cut from a base fetched now, possibly newer than the spec session's: a whole file written over it would be
+// an uncommitted edit reverting what upstream changed since, committed by the builder's next `git add -A`. So a file
+// the spec's base holds is copied only while dst's HEAD holds it unchanged, and a file new in the spec session only
+// where dst has nothing; the others are kept, dst's version stays.
+func (s *Supervisor) copyChanged(ctx context.Context, src, dst, base string, b *copyBudget) (copied, kept []string, skipped int, err error) {
 	names, err := s.changedFiles(ctx, src, base)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, 0, err
 	}
 	if len(names) == 0 {
-		return nil, 0, nil
+		return nil, nil, 0, nil
+	}
+	if base == "" {
+		base = "HEAD"
+	}
+	// Both worktrees share the checkout's object store, and an id is its content anyway: equal ids, same file.
+	was, err := s.treeEntries(ctx, src, base, names)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	now, err := s.treeEntries(ctx, dst, "HEAD", names)
+	if err != nil {
+		return nil, nil, 0, err
 	}
 	uid := agentFileUID()
 	from, err := openOwnedRoot(src, uid)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, 0, err
 	}
 	defer func() { _ = from.Close() }()
 	to, err := openOwnedRoot(dst, uid)
 	if err != nil {
-		return nil, 0, err
+		return nil, nil, 0, err
 	}
 	defer func() { _ = to.Close() }()
 	var errs []error
 	for _, name := range names {
 		if !safeRel(name) {
 			skipped++
+			continue
+		}
+		if old, tracked := was[name]; tracked {
+			if now[name] != old {
+				kept = append(kept, name)
+				continue
+			}
+		} else if _, err := to.Lstat(name); !errors.Is(err, fs.ErrNotExist) {
+			// There, or its parent is a file: upstream added it since, never written over.
+			kept = append(kept, name)
 			continue
 		}
 		if b.files <= 0 {
@@ -151,7 +183,31 @@ func (s *Supervisor) copyChanged(ctx context.Context, src, dst, base string, b *
 			skipped++
 		}
 	}
-	return copied, skipped, errors.Join(errs...)
+	return copied, kept, skipped, errors.Join(errs...)
+}
+
+// treeEntries maps each of names that the commit rev of the worktree dir holds as a file or link to its mode and
+// object id; a name it lacks, or holds as a directory, is not in the map.
+func (s *Supervisor) treeEntries(ctx context.Context, dir, rev string, names []string) (map[string]string, error) {
+	m := make(map[string]string, len(names))
+	// Chunked: a thousand long names in one call could pass the kernel's limit on a command line.
+	for chunk := range slices.Chunk(names, 200) {
+		args := append([]string{"--literal-pathspecs", "ls-tree", "-z", "--full-tree", rev, "--"}, chunk...)
+		out, err := s.gitList(ctx, dir, args...)
+		if err != nil {
+			return nil, err
+		}
+		for e := range bytes.SplitSeq(out, []byte{0}) {
+			// "<mode> <type> <id>\t<name>"
+			meta, name, ok := bytes.Cut(e, []byte{'\t'})
+			f := strings.Fields(string(meta))
+			if !ok || len(f) != 3 || f[1] != "blob" {
+				continue
+			}
+			m[string(name)] = f[0] + " " + f[2]
+		}
+	}
+	return m, nil
 }
 
 // changedFiles lists, sorted and once each, the names git reports as new or changed in the worktree dir (untracked

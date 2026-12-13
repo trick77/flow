@@ -99,6 +99,64 @@ func TestSpecFiles_copiedIntoNewWorktrees(t *testing.T) {
 	}
 }
 
+// pushUpstream commits files (name → content) to master of the rig's remote repo.
+func pushUpstream(t *testing.T, r *rig, repo string, files map[string]string) {
+	t.Helper()
+	work := filepath.Join(t.TempDir(), "w")
+	gitRun(t, "", "clone", "--quiet", filepath.Join(r.base, repo+".git"), work)
+	for name, content := range files {
+		writeMode(t, filepath.Join(work, name), content, 0o644)
+	}
+	gitRun(t, work, "add", ".")
+	gitRun(t, work, "commit", "--quiet", "-m", "upstream")
+	gitRun(t, work, "push", "--quiet", "origin", "HEAD:master")
+}
+
+// A build cut from a base newer than the spec session's takes no file upstream changed or added since: the spec
+// session's whole file would revert upstream's change. What upstream left alone is copied, and the kept files are
+// logged by name.
+func TestSpecFiles_upstreamMoved(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	logs := &syncBuffer{}
+	r.log = slog.New(slog.NewTextHandler(logs, nil))
+	r.flowd()
+	if err := r.api.PutEnv(context.Background(), flowdproto.Env{Revision: 1}); err != nil {
+		t.Fatal(err)
+	}
+	pushUpstream(t, r, "trick77/toolkit", map[string]string{"same.txt": "base"})
+	ensure(t, r, sessionSpec("sp1", "mock", "trick77/toolkit"))
+	src := filepath.Join(r.root, layout.Worktree(testPD, "mock", "toolkit"))
+	for name, content := range map[string]string{
+		"README": "spec edit", "same.txt": "spec edit", "new.html": "spec new", "src/routes.ts": "spec new",
+	} {
+		writeMode(t, filepath.Join(src, name), content, 0o644)
+	}
+	writeMode(t, filepath.Join(src, "committed.txt"), "spec committed", 0o644)
+	gitRun(t, src, "add", "committed.txt")
+	gitRun(t, src, "commit", "--quiet", "-m", "anyway")
+	pushUpstream(t, r, "trick77/toolkit", map[string]string{
+		"README": "upstream", "src/routes.ts": "upstream", "committed.txt": "upstream",
+	})
+
+	ensure(t, r, fromSpecSession("b1", "build", "sp1", "trick77/toolkit"))
+	dst := filepath.Join(r.root, layout.Worktree(testPD, "build", "toolkit"))
+	for name, want := range map[string]string{
+		"README": "upstream", "src/routes.ts": "upstream", "committed.txt": "upstream",
+		"same.txt": "spec edit", "new.html": "spec new",
+	} {
+		if b, err := os.ReadFile(filepath.Join(dst, name)); err != nil || string(b) != want { //nolint:gosec // test file
+			t.Errorf("%s: %q %v, want %q", name, b, err, want)
+		}
+	}
+	if st := gitOut(t, dst, "status", "--porcelain"); st != "M same.txt\n?? new.html" {
+		t.Errorf("status %q", st)
+	}
+	if l := logs.String(); !strings.Contains(l, "files=\"[README committed.txt src/routes.ts]\"") {
+		t.Errorf("kept files not logged:\n%s", l)
+	}
+}
+
 // Only a worktree this start makes takes the files: a later start of the same session copies nothing.
 func TestSpecFiles_onlyOnce(t *testing.T) {
 	t.Parallel()
@@ -172,8 +230,8 @@ func TestSpecFiles_caps(t *testing.T) {
 			t.Parallel()
 			dst := repo()
 			b := tc.budget
-			copied, skipped, err := s.copyChanged(context.Background(), src, dst, "", &b)
-			if err != nil || !slices.Equal(copied, tc.copied) || skipped != tc.skipped {
+			copied, kept, skipped, err := s.copyChanged(context.Background(), src, dst, "", &b)
+			if err != nil || !slices.Equal(copied, tc.copied) || len(kept) != 0 || skipped != tc.skipped {
 				t.Errorf("copied %v, skipped %d, err %v; want %v, %d", copied, skipped, err, tc.copied, tc.skipped)
 			}
 			for _, n := range tc.copied {
