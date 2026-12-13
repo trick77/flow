@@ -380,7 +380,7 @@ describe("Sidebar", () => {
     expect(kids()).toEqual(["Kid a"]);
   });
 
-  it("shows no branch and no agent; a row with nothing for its last line is one line", () => {
+  it("gives every row its last line, the branch where nothing else leads it; no agent", () => {
     const course = {
       steps: [
         { id: "mock" as const, state: "done" as const, round: 1 },
@@ -397,18 +397,48 @@ describe("Sidebar", () => {
     });
     const row = (id: string) =>
       document.querySelector(`[data-session="${id}"] > .srow`) as HTMLElement;
-    expect(row("plain")).toHaveClass("one");
-    expect(row("plain").querySelector(".s-branch")).toBeNull();
-    expect(row("plain")).not.toHaveTextContent("plain-branch");
-    expect(row("crs")).not.toHaveClass("one");
+    expect(row("plain").querySelector(".s-branch")).toHaveTextContent(
+      "flow/plain-branch",
+    );
     expect(row("crs").querySelector(".s-branch .cs-line")).not.toBeNull();
     expect(row("crs")).not.toHaveTextContent("flow/crs");
-    expect(leadRow()).not.toHaveClass("one");
     expect(leadRow().querySelector(".s-branch")).toHaveTextContent(
       en.busyChild.replace("{{title}}", "Kid a"),
     );
     expect(leadRow()).not.toHaveTextContent("lead-branch");
     expect(document.querySelector(".prov")).toBeNull();
+  });
+
+  it("leads the last line with what a session waits for, its recap, or no repository", () => {
+    renderSidebar({
+      sessions: [
+        s({
+          id: "ask",
+          title: "Ask",
+          status: "question",
+          waitingFor: "Keep the old index?",
+          recap: "Added the index. Asks next.",
+        }),
+        s({ id: "old", title: "Old wait", status: "plan" }),
+        s({
+          id: "rest",
+          title: "Rest",
+          recap: "Raised the timeout. PR open.",
+        }),
+        s({ id: "none", title: "None", repos: [], branch: "" }),
+      ],
+    });
+    const last = (id: string) =>
+      document.querySelector(
+        `[data-session="${id}"] > .srow .s-branch`,
+      ) as HTMLElement;
+    expect(last("ask")).toHaveTextContent("asks: Keep the old index?");
+    expect(last("ask").firstElementChild).toHaveClass("waiting", "question");
+    expect(last("old")).toHaveTextContent(en.waitsPlanBare);
+    expect(last("rest")).toHaveTextContent("Raised the timeout.");
+    expect(last("rest")).not.toHaveTextContent("PR open");
+    expect(last("none")).toHaveTextContent(en.noRepo);
+    expect(document.querySelector(".srow.one")).toBeNull();
   });
 
   it("ends a spec session's last line in its pill, and says Ready once approved", () => {
@@ -433,16 +463,16 @@ describe("Sidebar", () => {
     });
     const row = (id: string) =>
       document.querySelector(`[data-session="${id}"] > .srow`) as HTMLElement;
-    // No course yet: a last line with the pill alone.
-    expect(row("fresh")).not.toHaveClass("one");
+    // No course yet: its branch, the pill at the end.
     const fresh = row("fresh").querySelector(".s-branch") as HTMLElement;
-    expect(fresh.children).toHaveLength(1);
-    expect(fresh.lastElementChild).toHaveClass("spec-pill");
+    expect(fresh.firstElementChild).toHaveTextContent("b");
+    expect(fresh.lastElementChild?.lastElementChild).toHaveClass("spec-pill");
     // With a course: the course line, then the pill at the end; not on the
     // title line.
     const last = row("spec").querySelector(".s-branch") as HTMLElement;
     expect(last.firstElementChild).toHaveClass("cs-line");
-    expect(last.lastElementChild).toHaveClass("spec-pill");
+    expect(last.lastElementChild).toHaveClass("s-marks");
+    expect(last.lastElementChild?.lastElementChild).toHaveClass("spec-pill");
     expect(last.lastElementChild).toHaveTextContent(
       resources.en.common.specPill,
     );
@@ -516,7 +546,6 @@ describe("Sidebar", () => {
         sessions: [build(), spec({ id: "other", title: "Other spec" })],
       });
       expect(wrap("bld")).not.toHaveClass("child");
-      expect(row("bld")).not.toHaveClass("one");
       expect(row("bld").querySelector(".s-branch")).toHaveTextContent(
         en.fromSpec,
       );

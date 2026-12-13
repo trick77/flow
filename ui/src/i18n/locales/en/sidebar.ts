@@ -84,6 +84,26 @@ export const sidebar = {
   // running, and how many others run.
   busyChild: "↳ {{title}}",
   busyMore: "+{{n}}",
+  // A row's second line when nothing above leads it (lineTwo): what the
+  // session waits for, or a word per status when the text is not known.
+  waitsQuestion: "asks: {{text}}",
+  waitsPlan: "plan: {{text}}",
+  waitsApproval: "allow: {{text}}",
+  waitsQuestionBare: "asks a question",
+  waitsPlanBare: "plan ready",
+  waitsApprovalBare: "needs approval",
+  // Its running turn: how long it runs, messages queued behind it,
+  // background tasks running.
+  liveTurn: "working {{time}}",
+  liveTurnNew: "just started",
+  liveSeparator: " · ",
+  liveQueued: "{{n}} queued",
+  liveBg_one: "{{n}} bg task",
+  liveBg_other: "{{n}} bg tasks",
+  // A branch in several repositories: how many more.
+  moreRepos_one: "+{{n}} repo",
+  moreRepos_other: "+{{n}} repos",
+  noRepo: "no repository",
   // A folded project head: what its hidden rows hold, the most urgent kind.
   foldedNeeds_one: "{{n}} needs you",
   foldedNeeds_other: "{{n}} need you",

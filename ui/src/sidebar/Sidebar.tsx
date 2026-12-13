@@ -20,7 +20,7 @@ import type {
   SidebarGrouping,
 } from "../api/types.gen";
 import { CourseLine } from "../course/CourseLine";
-import { formatNumber } from "../i18n/format";
+import { formatDuration, formatNumber } from "../i18n/format";
 import { Roll } from "../Roll";
 import { knownSchedule, scheduleAttention } from "../schedules/parts";
 import { ProjectBadge } from "../shell/ProjectBadge";
@@ -34,7 +34,6 @@ import { UserMenu } from "../shell/UserMenu";
 import { useRecapCard } from "./RecapCard";
 import {
   buildRow,
-  busyChild,
   byLastUse,
   cutRows,
   family,
@@ -55,7 +54,8 @@ import {
   type Row,
   type SectionId,
 } from "./group";
-import { RelativeTime } from "./RelativeTime";
+import { lineTwo, type LineTwo } from "./lineTwo";
+import { RelativeTime, useMinuteClock } from "./RelativeTime";
 import { ProjectLauncher } from "./ProjectLauncher";
 import { isScratch } from "./scratch";
 import { SearchPalette } from "./SearchPalette";
@@ -405,15 +405,112 @@ const NO_BUILDS: ReadonlySet<string> = new Set();
 // window switch, after a click): only that arms the recap card.
 const keyFocus = (el: HTMLElement) => el.matches(":focus-visible");
 
-// SessionRow is one main session. Under its project's head (inProject) the
-// project line would repeat the head: the title takes its place, beside
-// the status. One that started others has a chevron on its last line that
-// folds them (open, onToggle); folded, that line names the running one. A
-// row with nothing for that line is one line shorter. A row on the Done shelf (onShelf) is quiet and shows
-// its time. The row is one button; the chevron and its actions (handlers)
-// sit beside it in the wrapper, not inside. A build started from a spec
-// says so on its last line while it has no course line; nested, it stands
-// under its spec's row as a child does, with its own status and actions.
+// LiveLead is a running session's last line: how long its turn has run (on
+// the sidebar's minute clock), what is queued behind it, its background
+// tasks.
+function LiveLead({ lead }: { lead: Extract<LineTwo, { kind: "live" }> }) {
+  const { t } = useTranslation("sidebar");
+  const clock = useMinuteClock();
+  const parts: string[] = [];
+  if (lead.turnStartedAt) {
+    const start = Date.parse(lead.turnStartedAt);
+    parts.push(
+      t("liveTurn", {
+        time: formatDuration(Number.isNaN(start) ? 0 : clock - start),
+      }),
+    );
+  }
+  if (lead.queued > 0) {
+    parts.push(t("liveQueued", { n: formatNumber(lead.queued) }));
+  }
+  if (lead.bg > 0) {
+    parts.push(t("liveBg", { count: lead.bg, n: formatNumber(lead.bg) }));
+  }
+  const text = parts.join(" · ");
+  return (
+    <span className="s-lead live" title={text}>
+      {text}
+    </span>
+  );
+}
+
+// LineLead is the lead of a row's last line (lineTwo), one line, cut with an
+// ellipsis.
+function LineLead({ lead }: { lead: LineTwo }) {
+  const { t } = useTranslation("sidebar");
+  const titleOf = useSessionTitle();
+  switch (lead.kind) {
+    case "waiting": {
+      const key = {
+        question: "waitsQuestion",
+        plan: "waitsPlan",
+        approval: "waitsApproval",
+      } as const;
+      const text = lead.text
+        ? t(key[lead.status], { text: lead.text })
+        : t(`${key[lead.status]}Bare`);
+      return (
+        <span className={`s-lead waiting ${lead.status}`} title={text}>
+          {text}
+        </span>
+      );
+    }
+    case "course":
+      return <CourseLine course={lead.course} />;
+    case "busy": {
+      const title = t("busyChild", { title: titleOf(lead.child) });
+      return (
+        <>
+          <span title={title}>{title}</span>
+          {lead.more > 0 && (
+            <span className="s-more">
+              {t("busyMore", { n: formatNumber(lead.more) })}
+            </span>
+          )}
+        </>
+      );
+    }
+    case "fromSpec":
+      return (
+        <span className="s-from-spec">
+          <Icon name="map" />
+          <span>{t("fromSpec")}</span>
+        </span>
+      );
+    case "live":
+      return <LiveLead lead={lead} />;
+    case "recap":
+      return (
+        <span className="s-lead recap" title={lead.text}>
+          {lead.text}
+        </span>
+      );
+    case "branch":
+      return (
+        <>
+          <span title={lead.branch}>{lead.branch}</span>
+          {lead.more > 0 && (
+            <span className="s-more">
+              {t("moreRepos", { count: lead.more, n: formatNumber(lead.more) })}
+            </span>
+          )}
+        </>
+      );
+    case "noRepo":
+      return <span className="s-lead quiet">{t("noRepo")}</span>;
+  }
+}
+
+// SessionRow is one main session, always the same height. Under its
+// project's head (inProject) the project line would repeat the head: the
+// title takes its place, beside the status. Its last line leads with the
+// most useful fact the session has (lineTwo), its marks (schedule, spec
+// pill) at the right; one that started others has a chevron there that
+// folds them (open, onToggle). A row on the Done shelf (onShelf) is quiet
+// and shows its time. The row is one button; the chevron and its actions
+// (handlers) sit beside it in the wrapper, not inside. A build started from
+// a spec, nested, stands under its spec's row as a child does, with its own
+// status, actions and last line.
 function SessionRow({
   row,
   open,
@@ -466,7 +563,6 @@ function SessionRow({
   const unseen = session.unseen && !onShelf;
   const scheduled = session.scheduled === true;
   const hasKids = row.children.length > 0;
-  const busy = open ? undefined : busyChild(row);
   const kidsLabel = t(open ? "hideChildren" : "showChildren");
   const status = (
     <span className="s-right s-stat">
@@ -481,7 +577,6 @@ function SessionRow({
   );
   const title = <span className="s-title">{titleOf(session)}</span>;
   const spec = session.kind === "spec" && !built;
-  const course = built ? undefined : session.course;
   const proj = (
     <span className="s-proj">
       <ProjectBadge project={project} name={name} />
@@ -494,31 +589,6 @@ function SessionRow({
       )}
     </span>
   );
-  // The last line's lead: the running child while folded.
-  const busyTitle = busy && t("busyChild", { title: titleOf(busy.child) });
-  const lead = busy && (
-    <>
-      <span title={busyTitle}>{busyTitle}</span>
-      {busy.more > 0 && (
-        <span className="s-more">
-          {t("busyMore", { n: formatNumber(busy.more) })}
-        </span>
-      )}
-    </>
-  );
-  // A build from a spec says so where nothing else leads the last line.
-  const fromSpec = !!session.specId && !course && !busy;
-  // A row with nothing for its last line is one line shorter; one with
-  // children keeps it for their chevron. A spec session's ends in its pill:
-  // it always has one.
-  const lastLine =
-    spec ||
-    Boolean(course) ||
-    busy !== undefined ||
-    fromSpec ||
-    fromSchedule ||
-    scheduled ||
-    hasKids;
   const meta = (
     <>
       {fromSchedule && (
@@ -560,8 +630,7 @@ function SessionRow({
           "srow" +
           (unseen ? " unseen" : "") +
           (inProject ? " in-proj" : "") +
-          (onShelf ? " settled" : "") +
-          (lastLine ? "" : " one")
+          (onShelf ? " settled" : "")
         }
         type="button"
         aria-current={selected ? "true" : undefined}
@@ -587,19 +656,15 @@ function SessionRow({
             {title}
           </>
         )}
-        {lastLine && (
-          <span className="s-branch">
-            {course ? <CourseLine course={course} /> : lead}
-            {fromSpec && (
-              <span className="s-from-spec">
-                <Icon name="map" />
-                <span>{t("fromSpec")}</span>
-              </span>
-            )}
-            {meta}
-            {spec && <SpecPill />}
-          </span>
-        )}
+        <span className="s-branch">
+          <LineLead lead={lineTwo(row, open, built)} />
+          {(fromSchedule || scheduled || spec) && (
+            <span className="s-marks">
+              {meta}
+              {spec && <SpecPill />}
+            </span>
+          )}
+        </span>
       </button>
       {hasKids && (
         <button
