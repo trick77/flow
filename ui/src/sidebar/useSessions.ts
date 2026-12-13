@@ -17,7 +17,8 @@ import type {
   SessionSummary,
 } from "../api/types.gen";
 
-// The fields of a session the owner changes with updateSession.
+// The fields of a session the owner changes with updateSession (a spec
+// session's continue lifts its cap and stamps it).
 export type SessionPatch = Partial<
   Pick<
     SessionSummary,
@@ -26,6 +27,8 @@ export type SessionPatch = Partial<
     | "model"
     | "effort"
     | "mode"
+    | "modeCap"
+    | "specContinuedAt"
     | "pinned"
     | "settled"
   >

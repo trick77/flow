@@ -359,6 +359,19 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
         ),
     [sessions, selectedId],
   );
+  // The listed sessions built from the selected one as their spec, the
+  // oldest first.
+  const builds = useMemo(
+    () =>
+      sessions
+        .filter((s) => selectedId !== undefined && s.specId === selectedId)
+        .sort(
+          (a, b) =>
+            Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
+            a.id.localeCompare(b.id),
+        ),
+    [sessions, selectedId],
+  );
   const selectedRef = useRef(selectedId);
   useEffect(() => {
     selectedRef.current = selectedId;
@@ -466,6 +479,13 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     setNewOpened(true);
     setView("new");
   }, []);
+  // A spec session's Build station: New session on its project, this spec
+  // picked.
+  const selectedProject = selected?.projectId;
+  const onBuild = useCallback(
+    (specId: string) => startNew(selectedProject, specId),
+    [startNew, selectedProject],
+  );
   // A new empty project, with New session on it. The project is listed in
   // the same render as the pick: New session falls back to another project
   // for a pick it does not find. One at a time: a double click makes one.
@@ -977,6 +997,8 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                         session={selected}
                         main={isChild(selected) ? main : undefined}
                         started={started}
+                        builds={builds}
+                        onBuild={onBuild}
                         sandbox={sandbox}
                         projectName={project?.name}
                         projectScratch={

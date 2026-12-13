@@ -83,6 +83,8 @@ import { Icon } from "./Icon";
 import { now as nowOf, stationed } from "../course/model";
 import { RefusalCard } from "../course/RefusalCard";
 import { Stations } from "../course/Stations";
+import { BuildChoice, BuiltFrom, buildTrail } from "../course/BuildChoice";
+import { modelLabel } from "../composer/catalog";
 import {
   openPlanOf,
   useSay,
@@ -895,7 +897,14 @@ function MainView({
   firstPending = false,
   previewAsk,
   onPreviewAskDone,
+  builds = noSessions,
+  onBuild,
 }: {
+  // builds: the sessions started from this one as their spec (a spec
+  // session's Build station lists them).
+  builds?: readonly SessionSummary[];
+  // onBuild opens the new session page to build from this spec session.
+  onBuild?: (specId: string) => void;
   // archiveAsk is an archive from the sidebar that waits for the owner's
   // confirm here (what it would lose, null: not checked); undefined: none.
   // onConfirmArchive and onCancelArchive answer it.
@@ -1157,6 +1166,10 @@ function MainView({
   const modes = catalog?.modes;
   const modeCap = session.modeCap;
   const spec = session.kind === "spec";
+  // A spec session continued into building is a build session from then on:
+  // its composer, its status line. Its header keeps the pill.
+  const continued = spec && !!session.specContinuedAt;
+  const specLive = spec && !continued;
   // The model that reads a spec session's plan, as the catalog names it for
   // the session's model.
   const reviewer = spec
@@ -1165,6 +1178,47 @@ function MainView({
         ?.models.find((m) => m.id === session.model)?.specReviewer
     : undefined;
   const busy = status === "working" || status === "queued";
+  // A spec session's Build station: what builds the approved plan.
+  const { t: tc } = useTranslation("course");
+  const specModel = modelLabel(catalog, session.provider, session.model);
+  const trail = useMemo(() => {
+    const built = <BuiltFrom sessions={builds} />;
+    return buildTrail(
+      {
+        kind: session.kind,
+        specApprovedAt: session.specApprovedAt,
+        specContinuedAt: session.specContinuedAt,
+        status,
+      },
+      {
+        name: tc("build.name"),
+        waitFact: tc("build.wait"),
+        doneFact: tc("build.here", { model: specModel }),
+        built: builds.length > 0,
+        builds: built,
+        choice: (
+          <BuildChoice
+            sessionId={sessionId}
+            model={specModel}
+            onContinued={onUpdated}
+            onStart={() => onBuild?.(sessionId)}
+            builds={built}
+          />
+        ),
+      },
+    );
+  }, [
+    session.kind,
+    session.specApprovedAt,
+    session.specContinuedAt,
+    status,
+    tc,
+    specModel,
+    builds,
+    sessionId,
+    onUpdated,
+    onBuild,
+  ]);
   const renderStations = useMemo(
     () =>
       course &&
@@ -1212,9 +1266,13 @@ function MainView({
             );
           }}
           inResult={inResult}
+          trail={trail}
+          from={session.specContinuedAt}
         />
       )),
     [
+      trail,
+      session.specContinuedAt,
       course,
       courseNow,
       sessionId,
@@ -1413,7 +1471,7 @@ function MainView({
                       project={{ id: session.projectId, name: projectName }}
                       provider={session.provider}
                       role={session.role}
-                      kind={session.kind}
+                      kind={continued ? "build" : session.kind}
                       composition={session.composition}
                       model={session.model}
                       effort={session.effort}
@@ -1444,7 +1502,7 @@ function MainView({
                       firstPending={firstPending}
                       onFailedTaken={(id) => takeFailed(session.id, id)}
                       status={
-                        (session.role === "orchestrator" || spec) &&
+                        (session.role === "orchestrator" || specLive) &&
                         session.course ? (
                           <WaitingOn now={courseNow} />
                         ) : undefined
