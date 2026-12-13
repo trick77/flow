@@ -7,8 +7,8 @@ require (
 	github.com/google/nftables v0.3.0
 	github.com/miekg/dns v1.1.74
 	github.com/ncruces/go-sqlite3 v0.38.1
-	github.com/trick77/ship/kit v0.24.1
-	github.com/trick77/ship/kit/auth v0.4.4
+	github.com/trick77/ship/kit v0.24.2
+	github.com/trick77/ship/kit/auth v0.4.6
 	github.com/trick77/toolkit v0.15.1-0.20261210192351-cdfe5d0a7082
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/net v0.65.0
@@ -16,7 +16,7 @@ require (
 )
 
 require (
-	github.com/coreos/go-oidc/v3 v3.21.0 // indirect
+	github.com/coreos/go-oidc/v3 v3.22.0 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.9 // indirect
 	github.com/google/go-cmp v0.6.0 // indirect
 	github.com/mdlayher/netlink v1.7.3-0.20250113171957-fbb4dce95f42 // indirect
