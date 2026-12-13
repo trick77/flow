@@ -852,6 +852,174 @@ describe("NewSession", () => {
     });
   });
 
+  describe("spec", () => {
+    const c = en.composer;
+    const DS = "deepseek/deepseek-v4-flash";
+    // Opus and DeepSeek may write a spec, Haiku and the composition not.
+    const specCatalog: AgentCatalog = {
+      ...catalog,
+      providers: [
+        {
+          ...catalog.providers[0],
+          models: [
+            {
+              id: "claude-opus-5-5",
+              label: "Opus 5.5",
+              spec: true,
+              specReviewer: "DeepSeek Flash",
+            },
+            { id: "claude-haiku-5-5", label: "Haiku 5.5" },
+          ],
+          compositions: [
+            {
+              id: "orchestrated",
+              available: true,
+              orchestrator: { name: "orchestrator", model: "claude-opus-5-5" },
+              subagents: [],
+            },
+          ],
+        },
+        {
+          ...catalog.providers[1],
+          available: true,
+          models: [
+            {
+              id: DS,
+              label: "DeepSeek Flash",
+              via: "deepseek",
+              spec: true,
+              specReviewer: "MiMo-V2.6-Pro",
+            },
+          ],
+          defaultModel: DS,
+        },
+      ],
+    };
+    const specBox = () => screen.findByLabelText(c.specPlaceholder);
+    const specTab = () => screen.findByRole("tab", { name: c.kindSpec });
+    const buildTab = () => screen.findByRole("tab", { name: c.kindBuild });
+    const specIn = (project: string) =>
+      c.specIn.replace("{{project}}", project);
+
+    it("starts as Build and sends no kind", async () => {
+      serve(specCatalog);
+      const props = view();
+      expect(await buildTab()).toHaveAttribute("aria-selected", "true");
+      expect(await specTab()).toHaveAttribute("aria-selected", "false");
+      expect(screen.getByText(c.kindBuildHint)).toBeInTheDocument();
+      expect(screen.getByText(startQuestion("riptide"))).toBeInTheDocument();
+      fireEvent.change(await box(), { target: { value: "Go" } });
+      fireEvent.click(startButton());
+      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+      expect(posted()).not.toHaveProperty("kind");
+    });
+
+    it("writes a spec on a spec model, in plan, and leaves the remembered model", async () => {
+      window.localStorage.setItem(
+        PREFS_KEY,
+        JSON.stringify({ provider: "claude", model: "claude-haiku-5-5" }),
+      );
+      serve(specCatalog);
+      const props = view();
+      // The arrow keys move between the kinds.
+      fireEvent.keyDown(await buildTab(), { key: "ArrowLeft" });
+      expect(await specTab()).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByText(c.kindSpecHint)).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          (_, el) =>
+            el?.tagName === "P" &&
+            el.textContent === "What needs a spec in riptide?",
+        ),
+      ).toBeInTheDocument();
+      // Haiku is remembered, but cannot write a spec: the catalog's default.
+      expect(
+        screen.getByRole("button", { name: "Model: Opus 5.5, Claude Code" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /^Permission mode/ }),
+      ).toBeNull();
+      expect(screen.getByText(c.specTools)).toBeInTheDocument();
+      expect(screen.getByText("Checked by DeepSeek Flash")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
+      const items = within(screen.getByRole("menu"))
+        .getAllByRole("menuitemradio")
+        .map((i) => i.textContent);
+      expect(items).toHaveLength(2);
+      expect(items[0]).toContain("Opus 5.5");
+      expect(items[1]).toContain("DeepSeek Flash");
+      fireEvent.click(
+        screen.getByRole("menuitemradio", { name: /DeepSeek Flash/ }),
+      );
+      expect(screen.getByText("Checked by MiMo-V2.6-Pro")).toBeInTheDocument();
+
+      fireEvent.change(await specBox(), { target: { value: "Rate limits" } });
+      const send = screen.getByRole("button", { name: specIn("riptide") });
+      await waitFor(() => expect(send).toBeEnabled());
+      fireEvent.click(send);
+      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+      expect(posted()).toMatchObject({
+        kind: "spec",
+        mode: "plan",
+        provider: "opencode",
+        model: DS,
+      });
+      expect(JSON.parse(window.localStorage.getItem(PREFS_KEY)!)).toEqual({
+        projectId: "p1",
+        provider: "claude",
+        model: "claude-haiku-5-5",
+      });
+    });
+
+    it.each([
+      [
+        "a composition as the project's default",
+        "orchestrated",
+        "",
+        "Opus 5.5, Claude Code",
+      ],
+      [
+        "Haiku as the owner's default, DeepSeek remembered",
+        "",
+        "claude-haiku-5-5",
+        "DeepSeek Flash, OpenCode",
+      ],
+    ])("skips %s", async (_, project, owner, label) => {
+      window.localStorage.setItem(
+        PREFS_KEY,
+        JSON.stringify(
+          owner
+            ? { provider: "opencode", model: DS }
+            : { model: "orchestrated" },
+        ),
+      );
+      ownerDefault = owner;
+      serve(specCatalog);
+      view({ projects: withDefaults(project) });
+      fireEvent.click(await specTab());
+      expect(
+        await screen.findByRole("button", { name: `Model: ${label}` }),
+      ).toBeInTheDocument();
+    });
+
+    it("blocks the start when no model can write a spec", async () => {
+      serve(catalog);
+      view();
+      fireEvent.click(await specTab());
+      expect(screen.getByText(c.specNoModel)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /^Model:/ })).toBeNull();
+      fireEvent.change(await specBox(), { target: { value: "Go" } });
+      expect(
+        screen.getByRole("button", { name: specIn("riptide") }),
+      ).toBeDisabled();
+      // Build still starts on its model.
+      fireEvent.click(await buildTab());
+      expect(screen.queryByText(c.specNoModel)).toBeNull();
+      await waitFor(() => expect(startButton()).toBeEnabled());
+    });
+  });
+
   describe("ideas", () => {
     const c = en.composer;
     type Row = {
@@ -921,11 +1089,14 @@ describe("NewSession", () => {
       screen.findByRole("region", {
         name: c.ideasOf.replace("{{project}}", project),
       });
-    // The rows on screen as "day text", top to bottom.
+    // The rows on screen as "day text", top to bottom; the buttons left out.
     const rows = (el: HTMLElement) =>
       within(el)
         .queryAllByRole("listitem")
-        .map((li) => li.textContent);
+        .map(
+          (li) =>
+            `${li.querySelector(".idea-when")?.textContent ?? ""}${li.querySelector(".idea-text")?.textContent ?? ""}`,
+        );
     const rowOf = (el: HTMLElement, text: string) =>
       within(el).getByText(text).closest("li")!;
     const changes = () => asked.filter((a) => !a.startsWith("GET "));
@@ -975,6 +1146,34 @@ describe("NewSession", () => {
       expect(posted()).toBeUndefined();
       expect(props.onCreated).not.toHaveBeenCalled();
       expect(startButton()).toBeInTheDocument();
+    });
+
+    it("puts an idea into the box by its button, as a build or a spec", async () => {
+      serveIdeas();
+      view();
+      const el = await section();
+      const take = (label: string, text: string) =>
+        within(rowOf(el, text)).getByRole("button", { name: label });
+      // Only the open ideas have one.
+      expect(
+        within(el).getAllByRole("button", { name: c.ideaTake }),
+      ).toHaveLength(2);
+      fireEvent.click(take(c.ideaTake, "Search in tool output"));
+      expect(await box()).toHaveValue("Search in tool output");
+
+      fireEvent.change(await box(), { target: { value: "" } });
+      fireEvent.click(screen.getByRole("tab", { name: c.kindSpec }));
+      expect(within(el).getByText(c.ideasHintSpec)).toBeInTheDocument();
+      expect(within(el).queryByRole("button", { name: c.ideaTake })).toBeNull();
+      fireEvent.click(take(c.ideaTakeSpec, "Admin UI for downloads"));
+      expect(await screen.findByLabelText(c.specPlaceholder)).toHaveValue(
+        "Admin UI for downloads",
+      );
+      expect(screen.getByRole("tab", { name: c.kindSpec })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(posted()).toBeUndefined();
     });
 
     it("shows the other project's ideas after a switch, never the old one's", async () => {

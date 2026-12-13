@@ -17,6 +17,7 @@ import type {
   PermissionMode,
   Project,
   Session,
+  SessionKind,
 } from "../api/types.gen";
 import { clear, show, useOwnedSlots } from "../notify";
 import { useAgentName, useCompositionName } from "../shell/agents";
@@ -34,9 +35,11 @@ import {
   findModel,
   parseChoiceKey,
   refreshCatalog,
+  specCapable,
   toggledMode,
   useCatalog,
 } from "./catalog";
+import { KindSwitch } from "./KindSwitch";
 import { DropOverlay, useAttachDrop, useAttachPicker } from "./attachInput";
 import { AttachmentStrip } from "./AttachmentStrip";
 import { useAttachments, type Draft } from "./attachments";
@@ -69,8 +72,9 @@ const ATTACH_SLOT = "new-session-attach";
 // one while it is available. A model picked by hand stays across a project
 // switch. A session runs on its model's default effort. Every session starts
 // in plan mode (defaultMode), never in the one picked last; an orchestrated
-// one cannot leave it at the start. onCreated
-// gets the session the moment the server has made it.
+// one cannot leave it at the start. A spec session (the kind switch) runs on a
+// model that can write a spec, in plan, and never becomes the remembered
+// model. onCreated gets the session the moment the server has made it.
 //
 // The app keeps it mounted while another view shows (hidden): the draft and
 // a start under way survive a look elsewhere.
@@ -136,6 +140,9 @@ export function NewSession({
   const [left, setLeft] = useState<Record<string, string[]>>({});
   // The picked model, as choiceKey(provider, model id).
   const [model, setModel] = useState<string>();
+  // Each new form begins as Build: a spec session is asked for each time.
+  const [kind, setKind] = useState<SessionKind>("build");
+  const spec = kind === "spec";
   const [mode, setMode] = useState<PermissionMode>();
   const [auth, setAuth] = useState<ClaudeAuth>();
   const [text, setText] = useState("");
@@ -246,19 +253,30 @@ export function NewSession({
   const byHand = catalog
     ? findModel(catalog, picked?.model, picked?.provider)
     : undefined;
-  const choice = catalog
-    ? (byHand ??
-      defaultChoice(catalog, prefs, {
-        project: project?.defaultModel,
-        owner: profile.defaultModel,
-      }))
+  const storedDefaults = {
+    project: project?.defaultModel,
+    owner: profile.defaultModel,
+  };
+  const buildChoice = catalog
+    ? (byHand ?? defaultChoice(catalog, prefs, storedDefaults))
     : undefined;
+  // A spec session runs on a spec-capable model alone: the pick, else the
+  // first of the usual defaults that qualifies. The pick stays as it is, so
+  // Build gets it back (a composition included).
+  const specChoice = catalog
+    ? byHand && specCapable(byHand)
+      ? byHand
+      : defaultChoice(catalog, prefs, storedDefaults, specCapable)
+    : undefined;
+  const choice = spec ? specChoice : buildChoice;
   // Only a model picked by hand, or the one the browser would begin on
   // anyway (remembered, else the catalog's), becomes the last one used: a
   // project's or the owner's stored default must not preselect elsewhere.
+  // The remembered model is a build's: a spec session leaves it alone.
   const unstored =
     catalog && !byHand ? defaultChoice(catalog, prefs) : undefined;
   const rememberModel =
+    !spec &&
     !!choice &&
     (!!byHand ||
       (!!unstored &&
@@ -275,9 +293,10 @@ export function NewSession({
   // default arriving with the profile read, a project switch) drops it too,
   // so this runs on every render, not only on a model pick.
   if (composition && mode !== undefined) setMode(undefined);
-  const sentMode: PermissionMode | undefined = composition
-    ? "plan"
-    : chosenMode;
+  // A spec session plans, whatever was picked for a build: the server holds
+  // it there anyway.
+  const sentMode: PermissionMode | undefined =
+    composition || spec ? "plan" : chosenMode;
   const auths = choice?.provider.claudeAuths ?? [];
   const chosenAuth =
     choice?.provider.provider === "claude"
@@ -425,6 +444,7 @@ export function NewSession({
       claudeAuth: chosenAuth,
       model: choice.model.id,
       mode: sentMode,
+      ...(spec ? { kind: "spec" as const } : {}),
       message: { clientId, text: body },
       ...(draft ? { holdMessage: true } : {}),
     }).then(
@@ -467,7 +487,9 @@ export function NewSession({
   // always starts in plan. Nothing to switch to: false.
   const toggleMode = () => {
     const next =
-      !composition && sentMode ? toggledMode(sentMode, modes) : undefined;
+      !composition && !spec && sentMode
+        ? toggledMode(sentMode, modes)
+        : undefined;
     if (!next) return false;
     if (!busy) setMode(next);
     return true;
@@ -506,7 +528,9 @@ export function NewSession({
     }
   };
 
-  const modelOptions = options.models(catalog, { compositions: true });
+  const modelOptions = spec
+    ? options.models(catalog, { compositions: false, spec: true })
+    : options.models(catalog, { compositions: true });
   const modeOptions = options.modes(modes, choice?.provider);
   const modelName = choice
     ? t("modelOf", {
@@ -574,7 +598,7 @@ export function NewSession({
         </button>
       </div>
     );
-  } else if (!choice) {
+  } else if (!buildChoice) {
     dock = (
       <div className="start-notice" role="alert">
         <p>{t("noAgent")}</p>
@@ -589,11 +613,17 @@ export function NewSession({
         project={project.name}
         ideas={ideas}
         disabled={busy || keeping}
+        spec={spec}
         onUse={takeIdea}
       />
     );
+    const placeholder = t(spec ? "specPlaceholder" : "startPlaceholder");
     dock = (
       <>
+        {/* Docked with the first message, the kind is decided. */}
+        {!pending && (
+          <KindSwitch kind={kind} disabled={busy} onChange={setKind} />
+        )}
         {noIdentity && (
           <div className="start-notice quiet" role="status">
             <p>{t("noIdentity")}</p>
@@ -609,7 +639,7 @@ export function NewSession({
           {...drop.dropHandlers}
         >
           <label className="sr" htmlFor={inputId}>
-            {t("startPlaceholder")}
+            {placeholder}
           </label>
           <textarea
             ref={textarea}
@@ -617,7 +647,7 @@ export function NewSession({
             rows={2}
             // A sent start empties the field but keeps it read-only: no
             // prompt to type into it until the start fails or the view moves.
-            placeholder={pending ? undefined : t("startPlaceholder")}
+            placeholder={pending ? undefined : placeholder}
             value={text}
             readOnly={busy || keeping}
             aria-busy={busy || keeping}
@@ -667,72 +697,104 @@ export function NewSession({
                   ? t("ideaSave")
                   : busy
                     ? t("starting")
-                    : t("startIn", { project: project.name })}
+                    : t(spec ? "specIn" : "startIn", { project: project.name })}
               </span>
               <Icon name="arrowUp" />
             </button>
           </div>
         </form>
-        <div className="comp-under" {...drop.dropHandlers}>
-          <Picker
-            label={modelName}
-            value={choiceKey(choice.provider.provider, choice.model.id)}
-            options={modelOptions}
-            onChange={setModel}
-          >
-            {composition ? (
-              <span>{compositionName(composition.id)}</span>
-            ) : (
-              <span className="pick-label" title={choice.model.label}>
-                <span className="pick-model">{choice.model.label}</span>
-                <span className="long pick-agent">
-                  {agentName(choice.provider.provider)}
-                </span>
-              </span>
-            )}
-          </Picker>
-          {sentMode &&
-            (composition ? (
-              // Fixed, not a disabled picker: its reason must be
-              // reachable, and an open mode menu closes with it.
-              <span
-                className="picker picker-ro"
-                role="img"
-                aria-label={`${t("modeOf", {
-                  mode: t(modeKeys[sentMode].label),
-                })}. ${t("orchestratedPlans")}`}
-                title={t("orchestratedPlans")}
-              >
-                <Icon name="shield" />
-                <span className="mode-t" aria-hidden="true">
-                  {t(modeKeys[sentMode].label)}
-                </span>
-              </span>
-            ) : (
-              <Picker
-                label={t("modeOf", { mode: t(modeKeys[sentMode].label) })}
-                heading={t("mode")}
-                value={sentMode}
-                options={modeOptions}
-                onChange={setMode}
-              >
-                <Icon name="shield" />
-                <span className="mode-t">{t(modeKeys[sentMode].label)}</span>
-              </Picker>
-            ))}
-          {authOptions.length > 1 && chosenAuth && (
+        {/* No model can write a spec: nothing to pick, the reason instead. */}
+        {!choice ? (
+          <p className="comp-note spec-none" role="status">
+            {t("specNoModel")}
+          </p>
+        ) : (
+          <div className="comp-under" {...drop.dropHandlers}>
             <Picker
-              label={t("claudeAuthOf", { auth: t(authKeys[chosenAuth]) })}
-              heading={t("claudeAuth")}
-              value={chosenAuth}
-              options={authOptions}
-              onChange={setAuth}
+              label={modelName}
+              note={spec ? t("specModels") : undefined}
+              value={choiceKey(choice.provider.provider, choice.model.id)}
+              options={modelOptions}
+              onChange={setModel}
             >
-              <Icon name="key" />
-              <span>{t(authKeys[chosenAuth])}</span>
+              {composition ? (
+                <span>{compositionName(composition.id)}</span>
+              ) : (
+                <span className="pick-label" title={choice.model.label}>
+                  <span className="pick-model">{choice.model.label}</span>
+                  <span className="long pick-agent">
+                    {agentName(choice.provider.provider)}
+                  </span>
+                </span>
+              )}
             </Picker>
-          )}
-        </div>
+            {spec ? (
+              // Fixed for a spec session, not choices: chips in the mode
+              // picker's place.
+              <>
+                <span
+                  className="picker picker-ro spec-chip"
+                  title={t("specToolsTitle")}
+                >
+                  <Icon name="lock" />
+                  <span className="spec-chip-t">{t("specTools")}</span>
+                </span>
+                {choice.model.specReviewer && (
+                  <span
+                    className="picker picker-ro spec-chip"
+                    title={t("specCheckedByTitle")}
+                  >
+                    <span className="spec-chip-t">
+                      {t("specCheckedBy", { model: choice.model.specReviewer })}
+                    </span>
+                  </span>
+                )}
+              </>
+            ) : (
+              sentMode &&
+              (composition ? (
+                // Fixed, not a disabled picker: its reason must be
+                // reachable, and an open mode menu closes with it.
+                <span
+                  className="picker picker-ro"
+                  role="img"
+                  aria-label={`${t("modeOf", {
+                    mode: t(modeKeys[sentMode].label),
+                  })}. ${t("orchestratedPlans")}`}
+                  title={t("orchestratedPlans")}
+                >
+                  <Icon name="shield" />
+                  <span className="mode-t" aria-hidden="true">
+                    {t(modeKeys[sentMode].label)}
+                  </span>
+                </span>
+              ) : (
+                <Picker
+                  label={t("modeOf", { mode: t(modeKeys[sentMode].label) })}
+                  heading={t("mode")}
+                  value={sentMode}
+                  options={modeOptions}
+                  onChange={setMode}
+                >
+                  <Icon name="shield" />
+                  <span className="mode-t">{t(modeKeys[sentMode].label)}</span>
+                </Picker>
+              ))
+            )}
+            {authOptions.length > 1 && chosenAuth && (
+              <Picker
+                label={t("claudeAuthOf", { auth: t(authKeys[chosenAuth]) })}
+                heading={t("claudeAuth")}
+                value={chosenAuth}
+                options={authOptions}
+                onChange={setAuth}
+              >
+                <Icon name="key" />
+                <span>{t(authKeys[chosenAuth])}</span>
+              </Picker>
+            )}
+          </div>
+        )}
         {lost && (
           <p className="comp-note" role="status">
             {checking ? t("startLostChecking") : t("startLost")}
@@ -803,7 +865,7 @@ export function NewSession({
                 <p className="big">
                   <Trans
                     t={t}
-                    i18nKey="startQuestion"
+                    i18nKey={spec ? "specQuestion" : "startQuestion"}
                     values={{ project: project.name }}
                     components={{
                       name: <span className="empty-start__name" />,

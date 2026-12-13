@@ -259,32 +259,46 @@ export function findModel(
 // remembered one, else the first available provider's default (or its first
 // model). A stored id two agents offer goes to the remembered agent first. A
 // stored composition that is not available is skipped. Undefined when no
-// provider is available.
+// provider is available. eligible narrows every step: one it refuses is
+// skipped, and the last step takes a provider's first eligible model when
+// its default is not.
 export function defaultChoice(
   catalog: AgentCatalog,
   prefs: StartPrefs,
   stored: StoredDefaults = {},
+  eligible: (c: Choice) => boolean = () => true,
 ): Choice | undefined {
+  const ok = (c: Choice | undefined) => (c && eligible(c) ? c : undefined);
   const storedChoice = (id: string | undefined) => {
     if (!id) return undefined;
     return (
-      (prefs.provider !== undefined
-        ? findModel(catalog, id, prefs.provider)
-        : undefined) ?? findModel(catalog, id)
+      ok(
+        prefs.provider !== undefined
+          ? findModel(catalog, id, prefs.provider)
+          : undefined,
+      ) ?? ok(findModel(catalog, id))
     );
   };
   const fromStore = storedChoice(stored.project) ?? storedChoice(stored.owner);
   if (fromStore) return fromStore;
-  const remembered = findModel(catalog, prefs.model, prefs.provider);
+  const remembered = ok(findModel(catalog, prefs.model, prefs.provider));
   if (remembered) return remembered;
-  const provider = catalog.providers.find(
-    (p) => p.available && p.models.length > 0,
-  );
-  if (!provider) return undefined;
-  const model =
-    provider.models.find((m) => m.id === provider.defaultModel) ??
-    provider.models[0];
-  return { provider, model };
+  for (const provider of catalog.providers) {
+    if (!provider.available) continue;
+    const models = [
+      ...provider.models.filter((m) => m.id === provider.defaultModel),
+      ...provider.models,
+    ];
+    const model = models.find((m) => eligible({ provider, model: m }));
+    if (model) return { provider, model };
+  }
+  return undefined;
+}
+
+// specCapable: a spec session may run on this choice now. A composition never
+// writes a spec; a model does when the catalog says its reviewer can run.
+export function specCapable(c: Choice): boolean {
+  return !c.composition && c.provider.available && c.model.spec === true;
 }
 
 // defaultMode is the mode every new session starts in: plan, else the most

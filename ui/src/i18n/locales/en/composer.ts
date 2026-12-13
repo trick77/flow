@@ -74,8 +74,12 @@ export const composer = {
   // The project's ideas under the new session's box.
   ideasOf: "Ideas for {{project}}",
   ideasHint: "click one to put it into the box",
+  ideasHintSpec: "the start of a spec",
   ideasDone: "Done",
   ideaUse: "Put into the box",
+  // An open idea's button: into the box, for a build or a spec session.
+  ideaTake: "Use",
+  ideaTakeSpec: "Spec this",
   ideaDone: "Mark as done",
   ideaReopen: "Open again",
   ideaEdit: "Edit",
@@ -173,6 +177,26 @@ export const composer = {
   startPlaceholder: "Describe the task",
   // The new session's send button, naming where it starts.
   startIn: "Start in {{project}}",
+  // The kind of a new session: a spec session plans (and mocks), a build
+  // session writes code.
+  kindLabel: "Kind of session",
+  kindSpec: "Spec",
+  kindBuild: "Build",
+  kindSpecHint:
+    "Reads and asks, writes a mock when the spec needs one. Commits nothing. Ends with a checked spec you can build from.",
+  kindBuildHint: "Writes code, straight from your message.",
+  specQuestion: "What needs a spec in <name>{{project}}</name>?",
+  specPlaceholder: "Describe what the spec should cover",
+  specIn: "Write a spec in {{project}}",
+  specModels:
+    "No compositions here: one model writes the spec, another checks it.",
+  // Fixed for a spec session, shown where Build has the mode picker.
+  specTools: "Writes mocks, no commit, no push",
+  specToolsTitle: "Fixed for a spec session",
+  specCheckedBy: "Checked by {{model}}",
+  specCheckedByTitle: "Follows from the model, not a choice",
+  specNoModel:
+    "No model can write a spec right now: the model that reads it needs a key in Settings.",
   starting: "Starting…",
   // Under the first message while the server makes the session.
   startingSession: "Starting the session…",
