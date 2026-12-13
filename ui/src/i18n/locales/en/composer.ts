@@ -184,7 +184,24 @@ export const composer = {
   kindBuild: "Build",
   kindSpecHint:
     "Reads and asks, writes a mock when the spec needs one. Commits nothing. Ends with a checked spec you can build from.",
-  kindBuildHint: "Writes code, straight from your message.",
+  kindBuildHint:
+    "Writes code. From a ready spec, or straight from your message.",
+  // A build's ready specs under the box: the project's approved spec
+  // sessions, one picked goes into the box as the session's spec.
+  readySpecs: "Ready specs",
+  readySpecsHint: "approved, to build from",
+  specBuild: "Build from this",
+  specInBox: "In the box",
+  specVersion: "v{{n}}",
+  specApprovedOn: "approved {{date}}",
+  specSeparator: " · ",
+  fromSpecChip: "From spec: {{title}}",
+  fromSpecRemove: "Take out the spec {{title}}",
+  // A message is still needed: the server takes no empty first message.
+  fromSpecPlaceholder: "Say what to build first",
+  // The model menu's note while no spec is picked: its compositions are
+  // disabled.
+  compositionsNeedSpec: "Orchestrating starts from a ready spec",
   specQuestion: "What needs a spec in <name>{{project}}</name>?",
   specPlaceholder: "Describe what the spec should cover",
   specIn: "Write a spec in {{project}}",
@@ -225,7 +242,6 @@ export const composer = {
   authSubscriptionToken: "Subscription token",
   authSubscriptionLogin: "Subscription login",
   authApiKey: "API key",
-  orchestratedPlans: "An orchestrated session plans first",
   // Background tasks and foreground subagents: the chip in the bar while any
   // runs, and its popover.
   // The chip names them by kind: "1 shell · 2 workflows".

@@ -18,6 +18,7 @@ import type {
   Project,
   Session,
   SessionKind,
+  SessionSummary,
 } from "../api/types.gen";
 import { clear, show, useOwnedSlots } from "../notify";
 import { useAgentName, useCompositionName } from "../shell/agents";
@@ -27,6 +28,7 @@ import { Icon } from "../shell/Icon";
 import type { Echo } from "../shell/SessionView";
 import { UserMessage } from "../timeline/Cards";
 import {
+  type Choice,
   choiceKey,
   defaultAuth,
   defaultChoice,
@@ -55,6 +57,7 @@ import { useStartProfile } from "./identity";
 import { useSessionOptions } from "./sessionOptions";
 import { loadPrefs, savePrefs } from "./prefs";
 import { RepoChoice } from "./RepoChoice";
+import { readySpecs, SpecChip, SpecShelf } from "./SpecShelf";
 import { useShiftTabMode } from "./useShiftTabMode";
 
 // The form's notice slots: a new start or another set of images takes the
@@ -71,10 +74,15 @@ const ATTACH_SLOT = "new-session-attach";
 // used in this browser, else the catalog's; a stored composition counts as
 // one while it is available. A model picked by hand stays across a project
 // switch. A session runs on its model's default effort. Every session starts
-// in plan mode (defaultMode), never in the one picked last; an orchestrated
-// one cannot leave it at the start. A spec session (the kind switch) runs on a
-// model that can write a spec, in plan, and never becomes the remembered
-// model. onCreated gets the session the moment the server has made it.
+// in plan mode (defaultMode), never in the one picked last. A spec session
+// (the kind switch) runs on a model that can write a spec, in plan, and never
+// becomes the remembered model. A build may start from a ready spec of the
+// project (the shelf under the box, or specPick): its plan goes in front of
+// the first message, so the start defaults to auto. Orchestrating starts
+// only from one: without it the compositions are listed disabled and a
+// composition picked or remembered gives way to the first other model, the
+// pick and the remembered one kept for when a spec comes back. onCreated
+// gets the session the moment the server has made it.
 //
 // The app keeps it mounted while another view shows (hidden): the draft and
 // a start under way survive a look elsewhere.
@@ -84,6 +92,8 @@ export function NewSession({
   projectsError = null,
   currentProjectId,
   pick,
+  sessions = [],
+  specPick,
   hidden = false,
   profileRev = 0,
   onCreated,
@@ -102,6 +112,11 @@ export function NewSession({
   // The project the sidebar's launcher or a "+" asked for; a new seq is a
   // new ask.
   pick?: { projectId: string; seq: number };
+  // The app's session list: the project's ready specs come from it.
+  sessions?: readonly SessionSummary[];
+  // The spec session a link asked to build from (/new?spec=<id>): Build, on
+  // its project, with it in the box; a new seq is a new ask.
+  specPick?: { id: string; seq: number };
   hidden?: boolean;
   // Counts the app stream's profile.updated frames: the profile (git
   // identity notice, owner's default model) is read again on each.
@@ -201,10 +216,28 @@ export function NewSession({
   // success the next new session begins on its own default anyway.
   // Counts the picks applied: each puts the focus in the textarea.
   const [picks, setPicks] = useState(0);
+  // The spec the build starts from, as picked: it counts while it is a ready
+  // spec of the project shown (fromSpec below).
+  const [specId, setSpecId] = useState<string | undefined>(specPick?.id);
+  const [specPickSeen, setSpecPickSeen] = useState(specPick?.seq);
   if (pick && pick.seq !== pickSeen) {
     setPickSeen(pick.seq);
     if (!busy) {
       setProjectId(pick.projectId);
+      setSpecId(undefined);
+      setLost(false);
+      setPicks((n) => n + 1);
+    }
+  }
+  // A link to build from a spec: Build, on the spec's project. Not yet
+  // listed (the list still loading), the project follows the spec once it
+  // is (project below).
+  if (specPick && specPick.seq !== specPickSeen) {
+    setSpecPickSeen(specPick.seq);
+    if (!busy) {
+      setSpecId(specPick.id);
+      setKind("build");
+      setProjectId(sessions.find((s) => s.id === specPick.id)?.projectId);
       setLost(false);
       setPicks((n) => n + 1);
     }
@@ -224,9 +257,17 @@ export function NewSession({
     shown.current = !hidden;
   }, [hidden]);
 
+  const specProject =
+    specId === undefined
+      ? undefined
+      : sessions.find((s) => s.id === specId)?.projectId;
   const project =
     projects.find((p) => p.id === projectId) ??
+    projects.find((p) => p.id === specProject) ??
     defaultProject(projects, prefs, currentProjectId);
+  const specs = readySpecs(sessions, project?.id);
+  // The spec a build starts from: none for a spec session.
+  const fromSpec = spec ? undefined : specs.find((s) => s.id === specId);
   // The project's ideas, listed under the box; read again each time the view
   // shows.
   const ideas = useIdeas(project?.id, !hidden);
@@ -257,8 +298,12 @@ export function NewSession({
     project: project?.defaultModel,
     owner: profile.defaultModel,
   };
+  // Orchestrating starts from a ready spec (the server answers
+  // spec_required): without one a composition is no choice for a build.
+  const buildable = (c: Choice) => !!fromSpec || !c.composition;
+  const buildPick = byHand && buildable(byHand) ? byHand : undefined;
   const buildChoice = catalog
-    ? (byHand ?? defaultChoice(catalog, prefs, storedDefaults))
+    ? (buildPick ?? defaultChoice(catalog, prefs, storedDefaults, buildable))
     : undefined;
   // A spec session runs on a spec-capable model alone: the pick, else the
   // first of the usual defaults that qualifies. The pick stays as it is, so
@@ -272,31 +317,32 @@ export function NewSession({
   // Only a model picked by hand, or the one the browser would begin on
   // anyway (remembered, else the catalog's), becomes the last one used: a
   // project's or the owner's stored default must not preselect elsewhere.
-  // The remembered model is a build's: a spec session leaves it alone.
+  // The remembered model is a build's: a spec session leaves it alone. A
+  // remembered composition stood in for without a spec stays remembered:
+  // the model shown is not the one the browser would begin on.
   const unstored =
-    catalog && !byHand ? defaultChoice(catalog, prefs) : undefined;
+    catalog && !buildPick ? defaultChoice(catalog, prefs) : undefined;
   const rememberModel =
     !spec &&
     !!choice &&
-    (!!byHand ||
+    (!!buildPick ||
       (!!unstored &&
         choiceKey(unstored.provider.provider, unstored.model.id) ===
           choiceKey(choice.provider.provider, choice.model.id)));
   const modes = (catalog?.modes ?? []).filter((m) => m in modeKeys);
+  // A build from a spec has its plan already: it begins in auto where the
+  // catalog offers it, orchestrated or not.
   const chosenMode =
-    mode ?? (catalog ? defaultMode({ ...catalog, modes }) : undefined);
-  // A composition starts in plan, whatever is sent: the mode shows as plan.
+    mode ??
+    (fromSpec && modes.includes("auto")
+      ? "auto"
+      : catalog
+        ? defaultMode({ ...catalog, modes })
+        : undefined);
   const composition = choice?.composition;
-  // A mode picked by hand ends where a composition takes over, picked or
-  // preselected: shown as Plan meanwhile, it must not come back unseen with
-  // the next model. A composition preselected after a pick (the owner's
-  // default arriving with the profile read, a project switch) drops it too,
-  // so this runs on every render, not only on a model pick.
-  if (composition && mode !== undefined) setMode(undefined);
   // A spec session plans, whatever was picked for a build: the server holds
   // it there anyway.
-  const sentMode: PermissionMode | undefined =
-    composition || spec ? "plan" : chosenMode;
+  const sentMode: PermissionMode | undefined = spec ? "plan" : chosenMode;
   const auths = choice?.provider.claudeAuths ?? [];
   const chosenAuth =
     choice?.provider.provider === "claude"
@@ -445,6 +491,7 @@ export function NewSession({
       model: choice.model.id,
       mode: sentMode,
       ...(spec ? { kind: "spec" as const } : {}),
+      ...(fromSpec ? { specId: fromSpec.id } : {}),
       message: { clientId, text: body },
       ...(draft ? { holdMessage: true } : {}),
     }).then(
@@ -483,13 +530,10 @@ export function NewSession({
     e.preventDefault();
     start();
   };
-  // Plan and auto back and forth, as in a session's composer; a composition
-  // always starts in plan. Nothing to switch to: false.
+  // Plan and auto back and forth, as in a session's composer. Nothing to
+  // switch to: false.
   const toggleMode = () => {
-    const next =
-      !composition && !spec && sentMode
-        ? toggledMode(sentMode, modes)
-        : undefined;
+    const next = !spec && sentMode ? toggledMode(sentMode, modes) : undefined;
     if (!next) return false;
     if (!busy) setMode(next);
     return true;
@@ -530,7 +574,28 @@ export function NewSession({
 
   const modelOptions = spec
     ? options.models(catalog, { compositions: false, spec: true })
-    : options.models(catalog, { compositions: true });
+    : options.models(catalog, {
+        compositions: true,
+        compositionsOff: !fromSpec,
+      });
+  const anyComposition = (catalog?.providers ?? []).some(
+    (p) => (p.compositions ?? []).length > 0,
+  );
+  const modelNote = spec
+    ? t("specModels")
+    : !fromSpec && anyComposition
+      ? t("compositionsNeedSpec")
+      : undefined;
+  // Picking a spec, or taking it out: the box takes the focus back.
+  const pickSpec = (id: string | undefined) => {
+    if (busy) return;
+    if (id !== undefined && projectId === undefined && project) {
+      setProjectId(project.id);
+    }
+    setSpecId(id);
+    setLost(false);
+    textarea.current?.focus({ preventScroll: true });
+  };
   const modeOptions = options.modes(modes, choice?.provider);
   const modelName = choice
     ? t("modelOf", {
@@ -543,8 +608,9 @@ export function NewSession({
   const authOptions = options.auths(auths);
 
   let dock: ReactNode;
-  // The project's ideas go with the box: no box, no list.
+  // The project's ideas and ready specs go with the box: no box, no list.
   let ideaList: ReactNode = null;
+  let specShelf: ReactNode = null;
   if (!project && !projectsLoaded) {
     dock = (
       <p className="start-notice" role="status">
@@ -617,7 +683,21 @@ export function NewSession({
         onUse={takeIdea}
       />
     );
-    const placeholder = t(spec ? "specPlaceholder" : "startPlaceholder");
+    specShelf = !spec && (
+      <SpecShelf
+        specs={specs}
+        picked={fromSpec?.id}
+        disabled={busy}
+        onPick={pickSpec}
+      />
+    );
+    const placeholder = t(
+      spec
+        ? "specPlaceholder"
+        : fromSpec
+          ? "fromSpecPlaceholder"
+          : "startPlaceholder",
+    );
     dock = (
       <>
         {/* Docked with the first message, the kind is decided. */}
@@ -638,6 +718,13 @@ export function NewSession({
           aria-label={t("newTitle")}
           {...drop.dropHandlers}
         >
+          {fromSpec && !pending && (
+            <SpecChip
+              spec={fromSpec}
+              disabled={busy}
+              onRemove={() => pickSpec(undefined)}
+            />
+          )}
           <label className="sr" htmlFor={inputId}>
             {placeholder}
           </label>
@@ -712,7 +799,7 @@ export function NewSession({
           <div className="comp-under" {...drop.dropHandlers}>
             <Picker
               label={modelName}
-              note={spec ? t("specModels") : undefined}
+              note={modelNote}
               value={choiceKey(choice.provider.provider, choice.model.id)}
               options={modelOptions}
               onChange={setModel}
@@ -751,24 +838,7 @@ export function NewSession({
                 )}
               </>
             ) : (
-              sentMode &&
-              (composition ? (
-                // Fixed, not a disabled picker: its reason must be
-                // reachable, and an open mode menu closes with it.
-                <span
-                  className="picker picker-ro"
-                  role="img"
-                  aria-label={`${t("modeOf", {
-                    mode: t(modeKeys[sentMode].label),
-                  })}. ${t("orchestratedPlans")}`}
-                  title={t("orchestratedPlans")}
-                >
-                  <Icon name="shield" />
-                  <span className="mode-t" aria-hidden="true">
-                    {t(modeKeys[sentMode].label)}
-                  </span>
-                </span>
-              ) : (
+              sentMode && (
                 <Picker
                   label={t("modeOf", { mode: t(modeKeys[sentMode].label) })}
                   heading={t("mode")}
@@ -779,7 +849,7 @@ export function NewSession({
                   <Icon name="shield" />
                   <span className="mode-t">{t(modeKeys[sentMode].label)}</span>
                 </Picker>
-              ))
+              )
             )}
             {authOptions.length > 1 && chosenAuth && (
               <Picker
@@ -888,6 +958,7 @@ export function NewSession({
               {dock}
             </div>
           </div>
+          {!pending && specShelf}
           {!pending && ideaList}
         </div>
       </div>

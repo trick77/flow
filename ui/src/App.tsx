@@ -46,7 +46,12 @@ import {
   type View,
 } from "./shell";
 import { SIDEBAR_ID } from "./shell/drawer";
-import { pathForRoute, routeFromLocation, routeFromPath } from "./shell/route";
+import {
+  pathForRoute,
+  routeFromLocation,
+  routeFromPath,
+  specFromSearch,
+} from "./shell/route";
 import { ScheduleDetailPage, SchedulesPage, useSchedules } from "./schedules";
 import { ErrorBoundary, Fallback, ViewBoundary } from "./shell/ErrorBoundary";
 import { ArchiveConfirm, forgetSends, type Echo } from "./shell/SessionView";
@@ -168,6 +173,17 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const newSeqRef = useRef(newFor?.seq);
   useEffect(() => {
     newSeqRef.current = newFor?.seq;
+  });
+  // newSpec: the spec session an address (/new?spec=<id>) or startNew asked
+  // New session to build from; seq as newFor's.
+  const [newSpec, setNewSpec] = useState<
+    { id: string; seq: number } | undefined
+  >(() => {
+    const id =
+      initialRoute?.view === "new"
+        ? specFromSearch(location.search)
+        : undefined;
+    return id === undefined ? undefined : { id, seq: 1 };
   });
   // The first message of the session started last, as sent.
   const [echoFor, setEchoFor] = useState<{ sessionId: string; echo: Echo }>();
@@ -441,10 +457,12 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // The one sandbox's state: a notice in the stack.
   useSandboxNotice(sandbox, () => navigate("settings"), view === "settings");
   // A launcher pick or a project's "+" (projectId) switches New session to
-  // that project; plain New session keeps what it shows.
-  const startNew = useCallback((projectId?: string) => {
+  // that project, a spec session to build from (specId) to that spec;
+  // plain New session keeps what it shows.
+  const startNew = useCallback((projectId?: string, specId?: string) => {
     cancelTarget.current();
     if (projectId) setNewFor((f) => ({ projectId, seq: (f?.seq ?? 0) + 1 }));
+    if (specId) setNewSpec((f) => ({ id: specId, seq: (f?.seq ?? 0) + 1 }));
     setNewOpened(true);
     setView("new");
   }, []);
@@ -667,6 +685,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
       if (viewRef.current === "new") onSelect(s.summary.id);
       // The next one begins empty, on its own default project.
       setNewFor(undefined);
+      setNewSpec(undefined);
       setNewKey((k) => k + 1);
     },
     [apply, onSelect, sendFirst],
@@ -821,6 +840,8 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                 projectsError={projectsError ?? error}
                 currentProjectId={selected?.projectId}
                 pick={newFor}
+                sessions={sessions}
+                specPick={newSpec}
                 onCreated={onCreated}
                 onAnswerLost={reload}
                 onOpenSettings={() => navigate("settings")}
