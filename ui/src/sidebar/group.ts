@@ -67,7 +67,33 @@ export const isSettled = (s: Pick<SessionSummary, "settled">) =>
 export const isPinned = (s: Pick<SessionSummary, "pinned">) =>
   s.pinned === true;
 
-// Row is a main session with its children, the sessions it started.
+// isSpecBuild: a session the owner started from a spec session (specId).
+// Unlike a started child it is a session of its own: its pin, done, archive
+// and status are its own, and how it ended counts.
+export const isSpecBuild = (s: Pick<SessionSummary, "parentId" | "specId">) =>
+  !isChild(s) && !!s.specId;
+
+// specHost is the spec session a build nests under: its spec while that is
+// listed, not archived and a main session, and on the same side of the pin
+// and the Done shelf, so nesting moves the build nowhere it would not stand
+// by itself (a build pinned alone, or set aside apart from its spec, stays
+// a row of its own).
+function specHost(
+  s: SessionSummary,
+  byId: ReadonlyMap<string, SessionSummary>,
+): SessionSummary | undefined {
+  if (!isSpecBuild(s)) return undefined;
+  const spec = byId.get(s.specId ?? "");
+  if (!spec || spec.kind !== "spec" || spec.archivedAt || isChild(spec)) {
+    return undefined;
+  }
+  if (isPinned(s) && !isPinned(spec)) return undefined;
+  if (isSettled(s) !== isSettled(spec)) return undefined;
+  return spec;
+}
+
+// Row is a main session with its children: the sessions it started, and for
+// a spec session the builds started from it (specHost).
 export interface Row {
   session: SessionSummary;
   children: SessionSummary[];
@@ -75,24 +101,32 @@ export interface Row {
 
 // nest makes a row of every main session, in the input's order, its children
 // newest first (not by activity: their lines must not jump). A child is never
-// a row: one whose parent is not a row here is shown nowhere.
+// a row: one whose parent is not a row here is shown nowhere. A build nests
+// under its spec (specHost), else it is a row.
 export function nest(sessions: readonly SessionSummary[]): Row[] {
+  const all = new Map(sessions.map((s) => [s.id, s]));
   const rows: Row[] = sessions
-    .filter((s) => !isChild(s))
+    .filter((s) => !isChild(s) && !specHost(s, all))
     .map((session) => ({ session, children: [] }));
   const byId = new Map(rows.map((r) => [r.session.id, r]));
   for (const s of sessions) {
     if (isChild(s)) byId.get(s.parentId ?? "")?.children.push(s);
+    else {
+      const host = specHost(s, all);
+      if (host) byId.get(host.id)?.children.push(s);
+    }
   }
   for (const r of rows) r.children.sort(byCreation);
   return rows;
 }
 
 // rowSection is the main session's section, raised by a child that waits for
-// the owner or works; how a child ended counts for nothing.
+// the owner or works; how a started child ended counts for nothing, how a
+// build did does (an unseen done build raises its spec's row to Unseen).
 export function rowSection(row: Row): SectionId {
   let best = SECTION_ORDER.indexOf(sectionOf(row.session));
-  for (const c of row.children.filter(isBusy)) {
+  for (const c of row.children) {
+    if (!isBusy(c) && !isSpecBuild(c)) continue;
     best = Math.min(best, SECTION_ORDER.indexOf(sectionOf(c)));
   }
   return SECTION_ORDER[best];
@@ -135,9 +169,9 @@ export function shelved(
   const ids = new Set(
     nest(sessions)
       .filter(rowShelved)
-      .map((r) => r.session.id),
+      .flatMap((r) => [r.session.id, ...r.children.map((c) => c.id)]),
   );
-  return (s) => ids.has(isChild(s) ? (s.parentId ?? "") : s.id);
+  return (s) => ids.has(s.id) || (isChild(s) && ids.has(s.parentId ?? ""));
 }
 
 const byRowActivity = (a: Row, b: Row) => byActivity(a.session, b.session);

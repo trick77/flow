@@ -37,8 +37,8 @@ import {
   byLastUse,
   cutRows,
   isBusy,
-  isChild,
   isSettled,
+  isSpecBuild,
   layoutByProject,
   layoutByStatus,
   lastUse,
@@ -405,7 +405,9 @@ const keyFocus = (el: HTMLElement) => el.matches(":focus-visible");
 // folds them (open, onToggle); folded, that line names the running one. A
 // row with nothing for that line is one line shorter. A row on the Done shelf (onShelf) is quiet and shows
 // its time. The row is one button; the chevron and its actions (handlers)
-// sit beside it in the wrapper, not inside.
+// sit beside it in the wrapper, not inside. A build started from a spec
+// says so on its last line while it has no course line; nested, it stands
+// under its spec's row as a child does, with its own status and actions.
 function SessionRow({
   row,
   open,
@@ -414,6 +416,7 @@ function SessionRow({
   selected,
   onSelect,
   inProject = false,
+  nested = false,
   onShelf = false,
   fromSchedule = false,
   handlers,
@@ -431,6 +434,8 @@ function SessionRow({
   selected: boolean;
   onSelect: (id: string) => void;
   inProject?: boolean;
+  // A build under its spec's row (group.ts, specHost).
+  nested?: boolean;
   onShelf?: boolean;
   // A schedule the app knows started the session: its own mark.
   fromSchedule?: boolean;
@@ -489,6 +494,8 @@ function SessionRow({
       )}
     </>
   );
+  // A build from a spec says so where nothing else leads the last line.
+  const fromSpec = !!session.specId && !session.course && !busy;
   // A row with nothing for its last line is one line shorter; one with
   // children keeps it for their chevron. A spec session's ends in its pill:
   // it always has one.
@@ -496,6 +503,7 @@ function SessionRow({
     spec ||
     Boolean(session.course) ||
     busy !== undefined ||
+    fromSpec ||
     fromSchedule ||
     scheduled ||
     hasKids;
@@ -527,6 +535,7 @@ function SessionRow({
     <div
       className={
         "srow-wrap" +
+        (nested ? " child build" : "") +
         (hasKids ? " has-kids" : "") +
         (selected ? " is-current" : "") +
         (handlers ? " has-acts" : "") +
@@ -569,6 +578,12 @@ function SessionRow({
         {lastLine && (
           <span className="s-branch">
             {session.course ? <CourseLine course={session.course} /> : lead}
+            {fromSpec && (
+              <span className="s-from-spec">
+                <Icon name="map" />
+                <span>{t("fromSpec")}</span>
+              </span>
+            )}
             {meta}
             {spec && <SpecPill />}
           </span>
@@ -655,6 +670,7 @@ function RowGroup({
   selectedId,
   onSelect,
   main,
+  build,
 }: {
   row: Row;
   onShelf: boolean;
@@ -663,6 +679,8 @@ function RowGroup({
   selectedId?: string;
   onSelect: (id: string) => void;
   main: (open: boolean, onToggle: () => void) => ReactNode;
+  // A build started from the row's spec session: a row of its own, nested.
+  build: (s: SessionSummary) => ReactNode;
 }) {
   const [shelfOpen, setShelfOpen] = useState(false);
   const shown = row.children.length > 0 && (onShelf ? shelfOpen : open);
@@ -671,15 +689,19 @@ function RowGroup({
       {main(shown, onShelf ? () => setShelfOpen(!shelfOpen) : onToggle)}
       <Roll open={shown} className="kids-roll">
         {() =>
-          row.children.map((c) => (
-            <ChildRow
-              key={c.id}
-              session={c}
-              selected={c.id === selectedId}
-              onShelf={onShelf}
-              onSelect={onSelect}
-            />
-          ))
+          row.children.map((c) =>
+            isSpecBuild(c) ? (
+              build(c)
+            ) : (
+              <ChildRow
+                key={c.id}
+                session={c}
+                selected={c.id === selectedId}
+                onShelf={onShelf}
+                onSelect={onSelect}
+              />
+            ),
+          )
         }
       </Roll>
     </>
@@ -1262,7 +1284,7 @@ export function Sidebar({
   // the group folds, or goes to the shelf. The drawer stays open.
   const leaveChild = (id: string) => {
     const at = sessions.find((s) => s.id === selectedId);
-    if (at && isChild(at) && at.parentId === id) show(id);
+    if (at && (at.parentId === id || at.specId === id)) show(id);
   };
   const startNew = onNewSession
     ? (projectId?: string) => {
@@ -1485,27 +1507,56 @@ export function Sidebar({
         onToggle={toggle}
         selectedId={selectedId}
         onSelect={select}
-        main={(open, onToggle) => (
-          <SessionRow
-            row={row}
-            open={open}
-            onToggle={onToggle}
-            inProject={inProject}
-            onShelf={onShelf}
-            fromSchedule={knownSchedule(schedules, s) !== undefined}
-            project={projectOf.get(s.projectId)}
-            selected={s.id === selectedId}
-            onSelect={select}
-            handlers={handlers}
-            actsOpen={actsFor === s.id}
-            onOpenActs={openActs}
-            onRenameAsk={setRenameFor}
-            // The row shows the title already: a card only for a recap.
-            onHover={s.recap ? card.show : undefined}
-            onLeave={card.hide}
-            describedBy={card.describedBy(s.id)}
-          />
-        )}
+        main={(open, onToggle) =>
+          sessionRow(row, { open, onToggle, inProject, onShelf })
+        }
+        build={(b) =>
+          sessionRow(
+            { session: b, children: [] },
+            { open: false, onToggle: () => {}, inProject: true, onShelf },
+            true,
+          )
+        }
+      />
+    );
+  };
+  const sessionRow = (
+    row: Row,
+    {
+      open,
+      onToggle,
+      inProject,
+      onShelf,
+    }: {
+      open: boolean;
+      onToggle: () => void;
+      inProject: boolean;
+      onShelf: boolean;
+    },
+    nested = false,
+  ) => {
+    const s = row.session;
+    return (
+      <SessionRow
+        key={s.id}
+        row={row}
+        open={open}
+        onToggle={onToggle}
+        inProject={inProject}
+        nested={nested}
+        onShelf={onShelf}
+        fromSchedule={knownSchedule(schedules, s) !== undefined}
+        project={projectOf.get(s.projectId)}
+        selected={s.id === selectedId}
+        onSelect={select}
+        handlers={handlers}
+        actsOpen={actsFor === s.id}
+        onOpenActs={openActs}
+        onRenameAsk={setRenameFor}
+        // The row shows the title already: a card only for a recap.
+        onHover={s.recap ? card.show : undefined}
+        onLeave={card.hide}
+        describedBy={card.describedBy(s.id)}
       />
     );
   };

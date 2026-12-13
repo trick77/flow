@@ -145,6 +145,8 @@ export const sidebar = {
   schedulesAttention_other: "{{n}} schedule runs to look at",
   // A session a schedule started (not "scheduled": its own timers).
   fromSchedule: "Started by a schedule",
+  // A build started from a spec session, on its last line.
+  fromSpec: "From spec",
   // The rail's icons for the projects page and the server's log page.
   projects: "Projects",
   log: "Log",
