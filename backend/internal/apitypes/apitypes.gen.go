@@ -1330,6 +1330,7 @@ type CourseStepId string
 
 // CourseStepId values.
 const (
+	CourseStepIdSpec       CourseStepId = "spec"
 	CourseStepIdMock       CourseStepId = "mock"
 	CourseStepIdMockReview CourseStepId = "mock_review"
 	CourseStepIdPlan       CourseStepId = "plan"
@@ -1344,7 +1345,7 @@ const (
 )
 
 // CourseStepIdValues lists every CourseStepId.
-var CourseStepIdValues = []CourseStepId{CourseStepIdMock, CourseStepIdMockReview, CourseStepIdPlan, CourseStepIdPlanCheck, CourseStepIdUnits, CourseStepIdCodeReview, CourseStepIdFixes, CourseStepIdGate, CourseStepIdMerge, CourseStepIdRelease, CourseStepIdDeploy}
+var CourseStepIdValues = []CourseStepId{CourseStepIdSpec, CourseStepIdMock, CourseStepIdMockReview, CourseStepIdPlan, CourseStepIdPlanCheck, CourseStepIdUnits, CourseStepIdCodeReview, CourseStepIdFixes, CourseStepIdGate, CourseStepIdMerge, CourseStepIdRelease, CourseStepIdDeploy}
 
 // CourseState is part of the contract.
 type CourseState string
@@ -1380,6 +1381,14 @@ type CourseStep struct {
 	Repo    string       `json:"repo,omitempty"`
 	Version int          `json:"version,omitempty"`
 	Read    int          `json:"read,omitempty"`
+	Spec    *CourseSpec  `json:"spec,omitempty"`
+}
+
+// CourseSpec: The approved spec a course's spec step stands for (contract/events.schema.json, CourseSpec).
+type CourseSpec struct {
+	SessionID string `json:"sessionId"`
+	Title     string `json:"title"`
+	Version   int    `json:"version,omitempty"`
 }
 
 // CourseBack: A way back the course took, as course.updated logs it (contract/events.schema.json, CourseBack).

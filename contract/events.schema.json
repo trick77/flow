@@ -978,8 +978,8 @@
     },
     "CourseStepId": {
       "type": "string",
-      "description": "A step of an orchestrated session's course, in course order. mock (a mock round being built) and mock_review (the owner looks at it) appear only once a mock round ran. A spec session's course has only mock, mock_review, plan and plan_check.",
-      "enum": ["mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release", "deploy"]
+      "description": "A step of an orchestrated session's course, in course order. mock (a mock round being built) and mock_review (the owner looks at it) appear only once a mock round ran. A spec session's course has only mock, mock_review, plan and plan_check. spec: the approved spec an orchestrator session was started from, in place of mock, mock_review, plan and plan_check; only in such a session's course, done from the start.",
+      "enum": ["spec", "mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release", "deploy"]
     },
     "CourseState": {
       "type": "string",
@@ -1001,7 +1001,18 @@
         "pr": { "type": "integer", "description": "merge: the pull request merged." },
         "repo": { "type": "string", "description": "gate, merge, release: the repository (owner/name) the step is for; only while more than one repository is in the cycle, absent otherwise." },
         "version": { "type": "integer", "description": "plan: the plans proposed in the cycle, from 1 (each proposal is the next version); absent before the first." },
-        "read": { "type": "integer", "description": "plan_check: the plan version the last check read: the first one proposed after it began; while none has, the version waiting for the owner, else the one the next proposal gets. Absent while no check ran in the cycle." }
+        "read": { "type": "integer", "description": "plan_check: the plan version the last check read: the first one proposed after it began; while none has, the version waiting for the owner, else the one the next proposal gets. Absent while no check ran in the cycle." },
+        "spec": { "$ref": "#/$defs/CourseSpec", "description": "spec: the spec session, as the session's first message named it; absent until that message is logged." }
+      }
+    },
+    "CourseSpec": {
+      "type": "object",
+      "description": "The approved spec a course's spec step stands for: MessageSpec without its plan.",
+      "required": ["sessionId", "title"],
+      "properties": {
+        "sessionId": { "type": "string", "description": "The spec session." },
+        "title": { "type": "string", "description": "The spec session's title when the first message was sent." },
+        "version": { "type": "integer", "description": "The approved plan's version in the spec session's cycle, from 1; absent when not known." }
       }
     },
     "CourseBack": {
