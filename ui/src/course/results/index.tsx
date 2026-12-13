@@ -3,7 +3,15 @@ import type { ReactNode } from "react";
 import type { Course, CourseStep } from "../../api/types.gen";
 import type { PlanItem, TimelineItem } from "../../timeline/fold";
 import type { Station } from "../assign";
-import { firstRepo, pullOf, releaseOf, stepOf, took, unitsOf } from "../model";
+import {
+  checkPass,
+  firstRepo,
+  pullOf,
+  releaseOf,
+  stepOf,
+  took,
+  unitsOf,
+} from "../model";
 import { CheckResult } from "./CheckResult";
 import { FixesResult } from "./FixesResult";
 import { GateResult } from "./GateResult";
@@ -22,13 +30,13 @@ export interface ResultCtx {
   course: Course;
 }
 
-// planShown is the plan item the plan station's document shows: its newest
-// plan, open or decided. An open one is decided in the wait line under it.
-function planShown(st: Station): PlanItem | undefined {
-  if (st.step.id !== "plan") return undefined;
-  return [...st.items]
-    .reverse()
-    .find((it): it is PlanItem => it.type === "plan");
+// plansShown are the plan items the plan station's document shows: every
+// plan proposed in its cycle, in stream order, the newest (open or decided)
+// first in view, the older ones behind its version tabs. An open one is
+// decided in the wait line under it.
+function plansShown(st: Station): PlanItem[] {
+  if (st.step.id !== "plan") return [];
+  return st.items.filter((it): it is PlanItem => it.type === "plan");
 }
 
 // first: the step is the first repository's, or the only one's.
@@ -39,7 +47,7 @@ function first(c: Course, step: CourseStep): boolean {
 // inResult: the item shows in the station's result, so its conversation
 // leaves it out.
 export function inResult(st: Station, item: TimelineItem): boolean {
-  return item.type === "plan" && planShown(st) === item;
+  return item.type === "plan" && plansShown(st).includes(item);
 }
 
 // resultOf is what a station of the current cycle produced, from the
@@ -62,12 +70,18 @@ export function resultOf(st: Station, ctx: ResultCtx): ReactNode {
       ) : null;
     }
     case "plan": {
-      const plan = planShown(st);
-      return plan ? <PlanResult item={plan} at={step.at} /> : null;
+      const plans = plansShown(st);
+      return plans.length > 0 ? (
+        <PlanResult plans={plans} version={step.version} at={step.at} />
+      ) : null;
     }
     case "plan_check":
       return c.objections?.length ? (
-        <CheckResult objections={c.objections} />
+        <CheckResult
+          objections={c.objections}
+          passes={checkPass(c)}
+          running={step.state === "running"}
+        />
       ) : null;
     case "units": {
       const units = unitsOf(c, "units");

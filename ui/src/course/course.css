@@ -348,6 +348,13 @@
   gap: 8px;
   margin-left: auto;
 }
+/* A quiet line under a wait line: what its optional button does. */
+.wl-fine {
+  margin: 8px 0 0;
+  color: var(--color-faint);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
 .wl-fail {
   margin: 8px 0 0;
   color: var(--color-danger);
@@ -677,6 +684,10 @@
 }
 .rs-st.muted {
   color: var(--color-muted);
+}
+/* An older version of the plan: the newest replaced it. */
+.rs-st.dim {
+  color: var(--color-faint);
 }
 /* The body reads as the plan card's (.plan-body): its headings keep their
    steps. */

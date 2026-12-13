@@ -915,3 +915,82 @@ describe("Stations", () => {
     });
   });
 });
+
+// A spec session's course: plan and plan check only (mock and mock review
+// once a mock round ran), nothing after them.
+describe("Stations of a spec session", () => {
+  beforeEach(() => {
+    asked.length = 0;
+  });
+
+  const names = (container: HTMLElement) =>
+    [...container.querySelectorAll(".st-row .st-nm")].map((n) => n.textContent);
+
+  it("lists plan and plan check from the first moment, the ask in the plan", () => {
+    const fresh: Course = {
+      steps: [step("plan", "pending"), step("plan_check", "pending")],
+    };
+    const { container } = show(fresh, [user("go", 5), text("a", 6)], {
+      now: { mode: "work", why: "working", step: fresh.steps[0] },
+    });
+    expect(names(container)).toEqual(["Plan", "Plan check"]);
+    expect(station("Plan")).toHaveAttribute("aria-expanded", "true");
+    expect(within(bodyOf("Plan") as HTMLElement).getByTestId("go"));
+  });
+
+  it("notes the plan's version and the version its check read", () => {
+    const c: Course = {
+      steps: [
+        step("plan", "running", { version: 3 }),
+        step("plan_check", "done", { read: 3, count: 2 }),
+      ],
+      spans: [span("plan", 10), span("plan_check", 20)],
+      objections: [
+        { claim: "a", pass: 1 },
+        { claim: "b", pass: 1 },
+        { claim: "c", pass: 2 },
+      ],
+    };
+    show(c, [user("go", 5), text("p", 11), text("c", 21)]);
+    expect(rowOf("Plan").querySelector(".st-note")).toHaveTextContent(/^v3$/);
+    // The last pass's objections, not all of the cycle's.
+    expect(station("Plan check")).toHaveAccessibleName(
+      /^Plan check: read v3\s·\s1 objection$/,
+    );
+  });
+
+  it("marks a check that read an older plan as waiting, open with its line", () => {
+    const c: Course = {
+      steps: [
+        step("plan", "running", { version: 3 }),
+        step("plan_check", "stale", { read: 2, count: 1 }),
+      ],
+      spans: [span("plan", 10), span("plan_check", 20), span("plan", 30)],
+    };
+    show(c, [user("go", 5), text("p", 11), text("c", 21), text("p2", 31)], {
+      now: { mode: "you", why: "plan", step: c.steps[0] },
+      wait: (st) =>
+        st.step.id === "plan_check" ? <div data-testid="recheck" /> : null,
+    });
+    expect(rowOf("Plan check")).toHaveClass("stale", "st-wait");
+    expect(station("Plan check")).toHaveAccessibleName(
+      /^Plan check: read v2\s·\sthe plan is v3$/,
+    );
+    expect(station("Plan check")).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByTestId("recheck")).toBeInTheDocument();
+    expect(rowOf("Plan")).toHaveClass("st-wait");
+  });
+
+  it("waits for nobody on a stale check once the plan is approved", () => {
+    const c: Course = {
+      steps: [
+        step("plan", "done", { version: 3 }),
+        step("plan_check", "stale", { read: 2 }),
+      ],
+      spans: [span("plan", 10), span("plan_check", 20), span("plan", 30)],
+    };
+    show(c, [user("go", 5), text("p", 11), text("c", 21), text("p2", 31)]);
+    expect(rowOf("Plan check")).not.toHaveClass("st-wait");
+    expect(rowOf("Plan")).not.toHaveClass("st-wait");
+  });
+});

@@ -2,6 +2,7 @@ import type { TFunction } from "i18next";
 
 import type {
   Course,
+  CourseObjection,
   CoursePull,
   CourseRelease,
   CourseSpan,
@@ -31,13 +32,57 @@ export function needsLook(s: CourseStep): boolean {
   return LOOK.includes(s.state);
 }
 
+// staleCheck is a spec session's plan check that read an older plan than the
+// one proposed since, while that plan is still to be approved. Once the plan
+// is approved the stale stamp stays (nothing reruns it) but waits for nobody:
+// the owner approved without a further pass.
+export function staleCheck(c: Pick<Course, "steps">): CourseStep | undefined {
+  const check = c.steps.find(
+    (s) => s.id === "plan_check" && s.state === "stale",
+  );
+  if (!check) return undefined;
+  return c.steps.find((s) => s.id === "plan")?.state === "done"
+    ? undefined
+    : check;
+}
+
+// looks: the step wants the owner's look in this course (needsLook), a
+// plan check gone stale behind an approved plan not.
+function looks(c: Pick<Course, "steps">, s: CourseStep): boolean {
+  if (!needsLook(s)) return false;
+  return s.id !== "plan_check" || s.state !== "stale" || !!staleCheck(c);
+}
+
 // problem is the step the sidebar names: the first that wants a look, the
 // merge only when nothing before it does.
 export function problem(c: Course): CourseStep | undefined {
   return (
-    c.steps.find((s) => needsLook(s) && s.id !== "merge") ??
-    c.steps.find(needsLook)
+    c.steps.find((s) => looks(c, s) && s.id !== "merge") ??
+    c.steps.find((s) => looks(c, s))
   );
+}
+
+// planVersion is the version of the newest plan proposed in the cycle;
+// undefined from a host that does not count them.
+export function planVersion(c: Pick<Course, "steps">): number | undefined {
+  return c.steps.find((s) => s.id === "plan")?.version;
+}
+
+// checkPass is the plan check's current pass: its count, else the highest
+// pass its objections name.
+export function checkPass(c: Pick<Course, "steps" | "objections">): number {
+  const count = c.steps.find((s) => s.id === "plan_check")?.count;
+  if (count !== undefined && count > 0) return count;
+  return Math.max(1, ...(c.objections ?? []).map((o) => o.pass ?? 1));
+}
+
+// objectionsOf are the objections of one check pass. A host before passes
+// names none: all of them are the last check's.
+export function objectionsOf(
+  c: Pick<Course, "objections">,
+  pass: number,
+): CourseObjection[] {
+  return (c.objections ?? []).filter((o) => (o.pass ?? pass) === pass);
 }
 
 export function doneCount(c: Course): number {
@@ -165,9 +210,9 @@ export function current(c: Course): CourseStep | undefined {
   const early = (steps: readonly CourseStep[], s: CourseStep) =>
     s.id === "gate" &&
     steps.slice(0, steps.indexOf(s)).some((p) => p.state === "pending");
-  const looks = (s: CourseStep) => {
+  const wants = (s: CourseStep) => {
     const l = lane(c.steps, s);
-    return needsLook(s) && !merged(l) && !early(l, s);
+    return looks(c, s) && !merged(l) && !early(l, s);
   };
   const next = (s: CourseStep) => {
     const l = lane(c.steps, s);
@@ -176,7 +221,7 @@ export function current(c: Course): CourseStep | undefined {
   return (
     [...c.steps].reverse().find((s) => s.state === "running") ??
     c.steps.find((s) => s.state === "refused") ??
-    c.steps.find(looks) ??
+    c.steps.find(wants) ??
     c.steps.find(next)
   );
 }
@@ -403,10 +448,25 @@ function richer(t: T, s: CourseStep, o: FactOf): string | undefined {
       const files = newestMocks(c);
       return files.length > 0 ? files.join(", ") : undefined;
     }
-    // Without objections the stamp's own fact: when the check ran.
+    // The version the check read, then its last pass's objections; without
+    // objections the stamp's own fact: when the check ran.
     case "plan_check:done": {
-      const n = c.objections?.length ?? 0;
-      return n > 0 ? t("sm.objections", { count: n }) : undefined;
+      const n = objectionsOf(c, checkPass(c)).length;
+      const said =
+        n > 0
+          ? t("sm.objections", { count: n })
+          : s.read !== undefined
+            ? t("sm.checkDone", { at: at(s) }).trim()
+            : undefined;
+      if (s.read === undefined) return said;
+      return [t("sm.read", { v: s.read }), ...(said ? [said] : [])].join(sep);
+    }
+    case "plan_check:stale": {
+      const v = planVersion(c);
+      if (s.read === undefined) return undefined;
+      return v === undefined
+        ? t("sm.read", { v: s.read })
+        : t("sm.readStale", { read: s.read, v });
     }
     case "units:running": {
       const units = unitsOf(c, "units");

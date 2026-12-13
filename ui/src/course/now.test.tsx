@@ -1,5 +1,5 @@
 import type { Course, CourseStep } from "../api/types.gen";
-import { now, shownSteps, stationed } from "./model";
+import { now, problem, shownSteps, stationed } from "./model";
 import { waitOf } from "./WaitLine";
 
 const step = (
@@ -139,5 +139,36 @@ describe("stationed", () => {
   it("does not station a course without steps or no course", () => {
     expect(stationed(course())).toBe(false);
     expect(stationed(undefined)).toBe(false);
+  });
+
+  it("stations a spec session's course of plan and plan check", () => {
+    const spec = course(step("plan", "pending"), step("plan_check", "pending"));
+    expect(stationed(spec)).toBe(true);
+    expect(shownSteps(spec).map((s) => s.id)).toEqual(["plan", "plan_check"]);
+    expect(
+      stationed({
+        ...course(step("plan", "running"), step("plan_check", "pending")),
+        spans: [{ step: "plan", seq: 3, at: "2026-12-11T19:00:00Z" }],
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("a spec session's stale plan check", () => {
+  const stale = (plan: CourseStep["state"]) =>
+    course(
+      step("plan", plan, { version: 3 }),
+      step("plan_check", "stale", { read: 2 }),
+    );
+
+  it("is named while the plan waits, and waits for nobody once approved", () => {
+    expect(problem(stale("running"))?.id).toBe("plan_check");
+    expect(now(session("plan", stale("running")), [])).toMatchObject({
+      mode: "you",
+      why: "plan",
+      step: { id: "plan" },
+    });
+    expect(problem(stale("done"))).toBeUndefined();
+    expect(now(session("idle", stale("done")), [])).toBeUndefined();
   });
 });
