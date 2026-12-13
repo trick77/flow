@@ -36,59 +36,35 @@ button.picker:hover,
   background: var(--color-track);
   color: var(--color-ink);
 }
-/* The CC pill's fill is the hover's own: a mix of track and ink keeps it
-   apart from the hovered or open button, its ink text above 4.5:1. */
-button.picker:hover .prov-cc,
-.picker[aria-expanded="true"] .prov-cc {
-  background: color-mix(in srgb, var(--color-track) 86%, var(--color-ink));
-  color: var(--color-ink);
-}
 .picker svg.i {
   flex-shrink: 0;
   width: 13px;
   height: 13px;
   color: var(--color-muted);
 }
-.picker .prov {
-  flex-shrink: 0;
-  margin-right: 1px;
-}
-/* Agent and model: short of room, the agent name is cut first, down to a
-   few letters, then the model. The dot sits before the model, outside the
-   agent's cut, so it is never stray or half cut. */
+/* Model, then agent: short of room, the agent name is cut first, down to a
+   few letters, then the model. The dot sits before the agent, inside its
+   box, and goes with it when the agent is hidden. */
 .picker .pick-label {
   display: flex;
   min-width: 0;
 }
 /* Shrink is weighted by width: a smaller factor still takes a fraction of a
    pixel off the model, enough for its ellipsis. */
-.picker .pick-agent {
-  flex: 0 1000000 auto;
-  min-width: 2.5em;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .picker .pick-model {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* The dot between agent and model, spaced like the effort's below. */
-.picker .pick-agent + .pick-model::before {
-  content: "·";
-  margin: 0 5px;
-}
-/* The model's effort after its name, when not the agent's default. */
-.picker .pick-sub {
-  flex-shrink: 0;
-  margin-left: -6px;
+.picker .pick-agent {
+  flex: 0 1000000 auto;
+  min-width: 3.5em;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--color-muted);
-  white-space: nowrap;
 }
-/* The dot between model and effort: the button's gap before it is pulled
-   back above, so the room on both sides is the same margin. */
-.picker .pick-sub::before {
+.picker .pick-model + .pick-agent::before {
   content: "·";
   margin: 0 5px;
 }
@@ -98,7 +74,7 @@ button.picker:hover .prov-cc,
   cursor: default;
 }
 /* Its visible content, hidden from the a11y tree in one wrapper, keeps the
-   picker's gap between pill or icon and text. */
+   picker's gap between icon and text. */
 .picker-ro > [aria-hidden] {
   display: inline-flex;
   align-items: center;
@@ -116,11 +92,6 @@ button.picker:disabled {
 button.picker:disabled:hover,
 button.picker[aria-disabled="true"]:hover {
   background: transparent;
-  color: var(--color-ink-warm);
-}
-button.picker:disabled:hover .prov-cc,
-button.picker[aria-disabled="true"]:hover .prov-cc {
-  background: var(--color-track);
   color: var(--color-ink-warm);
 }
 .pop-note {
@@ -987,12 +958,8 @@ button.picker[aria-disabled="true"]:hover .prov-cc {
 @media (max-width: 420px) {
   /* The mode shows as its shield alone: the button's name carries it. */
   .picker .long,
-  .picker .pick-sub,
   .picker .mode-t {
     display: none;
-  }
-  .picker .pick-agent + .pick-model::before {
-    content: none;
   }
   /* .composer: index.css's .comp-bar loads after this file and would win. */
   .composer .comp-bar {
@@ -1983,9 +1950,6 @@ button.usage-mrow[aria-pressed="true"] {
   gap: 7px;
   min-width: 0;
   color: var(--color-ink-warm);
-}
-.usage-xrow .prov {
-  flex: 0 0 auto;
 }
 .usage-xrow .nm .t,
 .usage-xrow .d {

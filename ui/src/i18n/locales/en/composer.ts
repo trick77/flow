@@ -137,25 +137,19 @@ export const composer = {
   modeAutoHintNothingAsks: "Nothing asks. Sandbox limits still apply",
   // The model and mode pickers.
   model: "Model",
-  modelOf: "Model: {{agent}}, {{model}}",
-  // The model button's name with the effort section in its menu; name is
-  // modelOf's text.
-  modelEffortOf: "{{name}}, effort: {{effort}}",
+  modelOf: "Model: {{model}}, {{agent}}",
   mode: "Permission mode",
   modeOf: "Permission mode: {{mode}}",
   modeCapped: "Capped by the parent session",
   modelNextTurn: "Applies to the next turn",
-  // The effort picker: how much the agent thinks before it answers.
-  effort: "Effort",
-  effortOf: "Effort: {{effort}}",
+  // The effort levels (a composition's roles): how much the agent thinks
+  // before it answers.
   effortDefault: "Agent default",
-  effortDefaultHint: "The agent's own level for the model",
   effortLow: "Low",
   effortMedium: "Medium",
   effortHigh: "High",
   effortXhigh: "Extra high",
   effortMax: "Max",
-  effortLowered: "A model without a level runs it lower",
   settingsFailed: "The change was not applied.",
   // Starting a new session.
   newTitle: "New session",

@@ -96,12 +96,22 @@ describe("SessionPickers", () => {
     let answer: (r: Response) => void = () => {};
     fetchMock.mockReturnValueOnce(new Promise((r) => (answer = r)));
     const props = view();
-    fireEvent.click(screen.getByRole("button", { name: /^Model: / }));
-    // Only the session's own agent's models.
+    const model = screen.getByRole("button", { name: /^Model: / });
+    // The model first, then its agent; no agent pill.
+    expect(model).toHaveAccessibleName("Model: Opus 5.5, Claude Code");
+    expect(model.textContent).toMatch(/Opus 5\.5.*Claude Code/);
+    expect(model.querySelector(".prov")).toBeNull();
+    fireEvent.click(model);
+    // Only the session's own agent's models, and no effort, though the
+    // agent names efforts.
     expect(screen.queryByRole("menuitemradio", { name: /Qwen/ })).toBeNull();
+    expect(
+      screen.queryByRole("menuitemradio", { name: /Extra high/ }),
+    ).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Effort/ })).toBeNull();
     fireEvent.click(screen.getByRole("menuitemradio", { name: /Haiku/ }));
     const picker = screen.getByRole("button", {
-      name: /^Model: Claude Code, Haiku 5.5/,
+      name: "Model: Haiku 5.5, Claude Code",
     });
     // Waiting for the answer: no second change, but not dimmed (disabled).
     expect(picker).toHaveAttribute("aria-disabled", "true");
@@ -126,7 +136,7 @@ describe("SessionPickers", () => {
     expect(props.onError).toHaveBeenLastCalledWith(null);
   });
 
-  it("fixes an orchestrated session's model and effort, the mode still changes", async () => {
+  it("fixes an orchestrated session's model, the mode still changes", async () => {
     fetchMock.mockResolvedValueOnce(
       json(200, { summary: { model: "claude-opus-5-5", mode: "auto" } }),
     );
@@ -135,11 +145,12 @@ describe("SessionPickers", () => {
       composition: "orchestrated-opencode",
     });
     expect(screen.queryByRole("button", { name: /^Model:/ })).toBeNull();
-    expect(
-      screen.getByRole("img", {
-        name: `Model: Claude Code, ${en.common.agentOrchestrated}`,
-      }),
-    ).toBeInTheDocument();
+    const fixed = screen.getByRole("img", {
+      name: `Model: ${en.common.agentOrchestrated}, Claude Code`,
+    });
+    // The composition's name alone, no pill.
+    expect(fixed.textContent).toBe(en.common.agentOrchestrated);
+    expect(fixed.querySelector(".prov")).toBeNull();
     fireEvent.click(
       screen.getByRole("button", { name: "Permission mode: Plan" }),
     );

@@ -17,7 +17,7 @@ import {
   formatUsd,
   formatUsdRough,
 } from "../i18n/format";
-import { AgentPill } from "../shell/AgentPill";
+import { useAgentName } from "../shell/agents";
 import { Icon } from "../shell/Icon";
 import type { TurnWork } from "../timeline/fold";
 import { useFormatDuration, useNow } from "../timeline/time";
@@ -578,12 +578,16 @@ function Sessions({
   catalog?: AgentCatalog;
 }) {
   const { t } = useTranslation("composer");
+  const agentName = useAgentName();
   const cost = useCost();
   const sessionCost = (totals: UsageTotals) =>
     cost(totals.costUsd, totals.unreportedTurns > 0);
   const turnsOf = ({ turns }: UsageTotals) =>
     t("usageTurns", { count: turns, n: formatNumber(turns) });
-  const own: string[] = [turnsOf(usage.totals)];
+  const own: string[] = [
+    agentName(usage.provider as Provider),
+    turnsOf(usage.totals),
+  ];
   const orchestrator =
     role === "orchestrator" || (role === undefined && !!usage.composition);
   if (orchestrator) own.unshift(t("usageRoleOrchestrator"));
@@ -597,7 +601,7 @@ function Sessions({
     if (s.model) {
       note.push(modelLabel(catalog, s.provider as Provider, s.model));
     }
-    note.push(turnsOf(s.totals));
+    note.push(agentName(s.provider as Provider), turnsOf(s.totals));
     return note.join(t("usageSep"));
   };
   return (
@@ -607,11 +611,6 @@ function Sessions({
       </div>
       <div className="usage-xrow">
         <span className="nm">
-          <AgentPill
-            provider={usage.provider as Provider}
-            role={orchestrator ? "orchestrator" : undefined}
-            composition={usage.composition}
-          />
           <span className="t">{t("usageThisSession")}</span>
         </span>
         <span className="d">{own.join(t("usageSep"))}</span>
@@ -622,7 +621,6 @@ function Sessions({
         return (
           <div className="usage-xrow" key={s.sessionId}>
             <span className="nm">
-              <AgentPill provider={s.provider as Provider} />
               <span className="t" title={title}>
                 {title}
               </span>

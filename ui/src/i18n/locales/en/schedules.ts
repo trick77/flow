@@ -108,7 +108,6 @@ export const schedules = {
   projectsHint:
     "One session per project and run. Each gets all repositories of its project.",
   model: "Model",
-  effort: "Effort",
   mode: "Mode",
   credential: "Claude credential",
   // A picker's accessible name: the field and its value.

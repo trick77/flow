@@ -13,18 +13,13 @@ import { answerLost, createIdea, createSession, errorCode } from "../api";
 import type {
   AgentCatalog,
   ClaudeAuth,
-  Effort,
   ErrorCode,
   PermissionMode,
   Project,
   Session,
 } from "../api/types.gen";
 import { clear, show, useOwnedSlots } from "../notify";
-import {
-  AgentPill,
-  useAgentName,
-  useCompositionName,
-} from "../shell/AgentPill";
+import { useAgentName, useCompositionName } from "../shell/agents";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { MenuButton } from "../shell/drawer";
 import { Icon } from "../shell/Icon";
@@ -34,13 +29,9 @@ import {
   choiceKey,
   defaultAuth,
   defaultChoice,
-  defaultEffort,
   defaultMode,
   defaultProject,
-  effortListKey,
-  efforts,
   findModel,
-  hasOwnEfforts,
   parseChoiceKey,
   refreshCatalog,
   toggledMode,
@@ -55,11 +46,11 @@ import { ideaText, isIdeaDraft } from "./idea";
 import { IdeaList, useIdeas } from "./IdeaList";
 import { IdeaSaved, IdeaTag } from "./IdeaNote";
 import { useSlashMenu } from "./SlashMenu";
-import { authKeys, effortKeys, modeKeys } from "./modes";
+import { authKeys, modeKeys } from "./modes";
 import { Picker } from "./Picker";
 import { useStartProfile } from "./identity";
 import { useSessionOptions } from "./sessionOptions";
-import { loadPrefs, modelEffortKey, savePrefs } from "./prefs";
+import { loadPrefs, savePrefs } from "./prefs";
 import { RepoChoice } from "./RepoChoice";
 import { useShiftTabMode } from "./useShiftTabMode";
 
@@ -69,16 +60,16 @@ const START_SLOT = "new-session-start";
 const ATTACH_SLOT = "new-session-attach";
 
 // NewSession starts a session: the project, its repositories (all picked at
-// first), the model, the effort, the permission mode and the first message.
-// The models, efforts and modes come from the agent catalog; without an agent
-// that can run it points to Settings instead. The project of the session on
-// screen is the default, else the one used last in this browser. The model a
-// start begins with is the project's stored default, else the owner's, else
-// the last one used in this browser, else the catalog's; a stored
-// composition counts as one while it is available. A model picked by hand
-// stays across a project switch. The last effort used is the default next
-// time. Every session starts in plan mode (defaultMode), never in the one
-// picked last; an orchestrated one cannot leave it at the start. onCreated
+// first), the model, the permission mode and the first message. The models
+// and modes come from the agent catalog; without an agent that can run it
+// points to Settings instead. The project of the session on screen is the
+// default, else the one used last in this browser. The model a start begins
+// with is the project's stored default, else the owner's, else the last one
+// used in this browser, else the catalog's; a stored composition counts as
+// one while it is available. A model picked by hand stays across a project
+// switch. A session runs on its model's default effort. Every session starts
+// in plan mode (defaultMode), never in the one picked last; an orchestrated
+// one cannot leave it at the start. onCreated
 // gets the session the moment the server has made it.
 //
 // The app keeps it mounted while another view shows (hidden): the draft and
@@ -146,11 +137,6 @@ export function NewSession({
   // The picked model, as choiceKey(provider, model id).
   const [model, setModel] = useState<string>();
   const [mode, setMode] = useState<PermissionMode>();
-  // The effort picked by hand and the list it was picked on (effortListKey).
-  const [pickedEffort, setPickedEffort] = useState<{
-    list: string;
-    effort: Effort;
-  }>();
   const [auth, setAuth] = useState<ClaudeAuth>();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -281,8 +267,7 @@ export function NewSession({
   const modes = (catalog?.modes ?? []).filter((m) => m in modeKeys);
   const chosenMode =
     mode ?? (catalog ? defaultMode({ ...catalog, modes }) : undefined);
-  // A composition brings its own efforts and starts in plan, whatever is
-  // sent: no effort picker, and the mode shows as plan.
+  // A composition starts in plan, whatever is sent: the mode shows as plan.
   const composition = choice?.composition;
   // A mode picked by hand ends where a composition takes over, picked or
   // preselected: shown as Plan meanwhile, it must not come back unseen with
@@ -290,21 +275,6 @@ export function NewSession({
   // default arriving with the profile read, a project switch) drops it too,
   // so this runs on every render, not only on a model pick.
   if (composition && mode !== undefined) setMode(undefined);
-  const offeredEfforts = composition
-    ? []
-    : efforts(choice?.provider, choice?.model);
-  // A hand pick counts only on the list it was made on: the same level means
-  // something else on another.
-  const effortList = choice && effortListKey(choice.provider, choice.model);
-  const effort =
-    pickedEffort?.list === effortList ? pickedEffort?.effort : undefined;
-  const chosenEffort = composition
-    ? undefined
-    : effort && offeredEfforts.includes(effort)
-      ? effort
-      : choice
-        ? defaultEffort(choice.provider, prefs, choice.model)
-        : undefined;
   const sentMode: PermissionMode | undefined = composition
     ? "plan"
     : chosenMode;
@@ -454,35 +424,17 @@ export function NewSession({
       provider: choice.provider.provider,
       claudeAuth: chosenAuth,
       model: choice.model.id,
-      effort: chosenEffort,
       mode: sentMode,
       message: { clientId, text: body },
       ...(draft ? { holdMessage: true } : {}),
     }).then(
       (session) => {
         const stored = loadPrefs();
-        // The effort to remember, if any. A model without efforts
-        // (chosenEffort is undefined exactly then) leaves the stored ones as
-        // they are: the next session on a model that has efforts still
-        // starts on its own. So does a start on a stored default without an
-        // effort picked by hand: the effort shown followed that default, not
-        // the owner's own choice.
-        const newEffort = rememberModel || effort ? chosenEffort : undefined;
-        const ownEfforts = hasOwnEfforts(choice.model);
         savePrefs({
           projectId: project.id,
           ...(rememberModel
             ? { provider: choice.provider.provider, model: choice.model.id }
             : { provider: stored.provider, model: stored.model }),
-          effort: (ownEfforts ? undefined : newEffort) ?? stored.effort,
-          modelEfforts:
-            ownEfforts && newEffort
-              ? {
-                  ...stored.modelEfforts,
-                  [modelEffortKey(choice.provider.provider, choice.model.id)]:
-                    newEffort,
-                }
-              : stored.modelEfforts,
         });
         onCreated(session, echo, draft);
       },
@@ -556,13 +508,12 @@ export function NewSession({
 
   const modelOptions = options.models(catalog, { compositions: true });
   const modeOptions = options.modes(modes, choice?.provider);
-  const effortOptions = options.efforts(offeredEfforts);
   const modelName = choice
     ? t("modelOf", {
-        agent: agentName(choice.provider.provider),
         model: composition
           ? compositionName(composition.id)
           : choice.model.label,
+        agent: agentName(choice.provider.provider),
       })
     : "";
   const authOptions = options.auths(auths);
@@ -724,60 +675,20 @@ export function NewSession({
         </form>
         <div className="comp-under" {...drop.dropHandlers}>
           <Picker
-            label={
-              chosenEffort
-                ? t("modelEffortOf", {
-                    name: modelName,
-                    effort: t(effortKeys[chosenEffort]),
-                  })
-                : modelName
-            }
+            label={modelName}
             value={choiceKey(choice.provider.provider, choice.model.id)}
             options={modelOptions}
             onChange={setModel}
-            sections={
-              chosenEffort
-                ? [
-                    {
-                      key: "effort",
-                      heading: t("effort"),
-                      note: hasOwnEfforts(choice.model)
-                        ? undefined
-                        : t("effortLowered"),
-                      value: chosenEffort,
-                      options: effortOptions,
-                      onChange: (e) =>
-                        setPickedEffort({
-                          list: effortListKey(choice.provider, choice.model),
-                          effort: e as Effort,
-                        }),
-                    },
-                  ]
-                : undefined
-            }
           >
             {composition ? (
-              <>
-                <AgentPill
-                  provider={choice.provider.provider}
-                  role="orchestrator"
-                  composition={composition.id}
-                />
-                <span>{compositionName(composition.id)}</span>
-              </>
+              <span>{compositionName(composition.id)}</span>
             ) : (
-              <>
-                <AgentPill provider={choice.provider.provider} />
-                <span className="pick-label" title={choice.model.label}>
-                  <span className="long pick-agent">
-                    {agentName(choice.provider.provider)}
-                  </span>
-                  <span className="pick-model">{choice.model.label}</span>
+              <span className="pick-label" title={choice.model.label}>
+                <span className="pick-model">{choice.model.label}</span>
+                <span className="long pick-agent">
+                  {agentName(choice.provider.provider)}
                 </span>
-              </>
-            )}
-            {chosenEffort && chosenEffort !== "default" && (
-              <span className="pick-sub">{t(effortKeys[chosenEffort])}</span>
+              </span>
             )}
           </Picker>
           {sentMode &&

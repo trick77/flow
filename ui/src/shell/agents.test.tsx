@@ -1,52 +1,27 @@
-import { render } from "@testing-library/react";
+import { renderHook } from "@testing-library/react";
 
-import type { Provider, SessionRole } from "../api/types.gen";
 import { resources } from "../i18n/resources";
-import { AgentPill } from "./AgentPill";
+import { useAgentName, useCompositionName } from "./agents";
 
 const common = resources.en.common;
 
-type Row = [
-  Provider,
-  SessionRole | undefined,
-  string | undefined,
-  string,
-  string,
-  string,
-];
+describe("agent names", () => {
+  it("names an agent in full", () => {
+    const { result } = renderHook(() => useAgentName());
+    expect(result.current("claude")).toBe(common.agentClaude);
+    expect(result.current("opencode")).toBe(common.agentOpencode);
+  });
 
-describe("AgentPill", () => {
-  it.each<Row>([
-    ["claude", undefined, undefined, "CC", "prov-cc", common.agentClaude],
-    ["opencode", "standard", undefined, "OC", "prov-oc", common.agentOpencode],
-    [
-      "claude",
-      "orchestrator",
-      "orchestrated-opencode",
-      "OR",
-      "prov-or",
+  it("names a composition by its id, the first one when none is given", () => {
+    const { result } = renderHook(() => useCompositionName());
+    expect(result.current(undefined)).toBe(common.agentOrchestratedClaude);
+    expect(result.current("orchestrated-opencode")).toBe(
       common.agentOrchestrated,
-    ],
-    [
-      "claude",
-      "orchestrator",
-      "orchestrated-mimo",
-      "OR",
-      "prov-or",
+    );
+    expect(result.current("orchestrated-mimo")).toBe(
       common.agentOrchestratedMimo,
-    ],
-  ])(
-    "%s, role %s, composition %s: %s",
-    (provider, role, composition, short, cls, long) => {
-      const { container } = render(
-        <AgentPill provider={provider} role={role} composition={composition} />,
-      );
-      const pill = container.querySelector(".prov") as HTMLElement;
-      expect(pill).toHaveClass(cls);
-      expect(pill.querySelector("[aria-hidden]")?.textContent).toBe(short);
-      expect(pill).toHaveAttribute("title", long);
-    },
-  );
+    );
+  });
 
   it("names the MiMo composition by its implementer's model", () => {
     expect(common.agentOrchestratedMimo).toBe(

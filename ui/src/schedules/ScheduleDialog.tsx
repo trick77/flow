@@ -20,7 +20,6 @@ import {
 import type {
   AgentCatalog,
   ClaudeAuth,
-  Effort,
   ErrorCode,
   PermissionMode,
   Project,
@@ -32,14 +31,12 @@ import type {
 import {
   choiceKey,
   defaultAuth,
-  defaultEffort,
-  efforts,
   findModel,
   parseChoiceKey,
   useCatalog,
   type Choice,
 } from "../composer/catalog";
-import { authKeys, effortKeys, modeKeys } from "../composer/modes";
+import { authKeys, modeKeys } from "../composer/modes";
 import { Picker } from "../composer/Picker";
 import { loadPrefs } from "../composer/prefs";
 import { useSessionOptions } from "../composer/sessionOptions";
@@ -125,9 +122,9 @@ function firstChoice(catalog: AgentCatalog): Choice | undefined {
 }
 
 // ScheduleDialog makes a schedule or edits one: its name, projects, model,
-// effort, mode, prompt and when it runs. Without a name Flow writes one from
-// the prompt. The When text is read by the
-// server after a rest (PARSE_DELAY_MS) and the slot it drew is shown;
+// mode, prompt and when it runs. Without a name Flow writes one from the
+// prompt. A schedule runs on its model's default effort. The When text is
+// read by the server after a rest (PARSE_DELAY_MS) and the slot it drew is shown;
 // Another slot draws again. Save sends the text with that slot, so the
 // saved one is the one shown. An edited schedule keeps its slot while the
 // text stays and no other was drawn, and sends only what changed. A field
@@ -178,7 +175,6 @@ export function ScheduleDialog({
   const [picked, setPicked] = useState<
     { provider: Provider; model: string } | undefined
   >(schedule && { provider: schedule.provider, model: schedule.model });
-  const [effort, setEffort] = useState<Effort | undefined>(schedule?.effort);
   const [mode, setMode] = useState<PermissionMode | undefined>(schedule?.mode);
   const [auth, setAuth] = useState<ClaudeAuth | undefined>(
     schedule?.claudeAuth,
@@ -260,16 +256,6 @@ export function ScheduleDialog({
     providerInfo && modelInfo
       ? { provider: providerInfo, model: modelInfo }
       : undefined;
-  const offeredEfforts = efforts(choice?.provider, choice?.model);
-  // Without the model's entry nothing is known about its efforts: an edited
-  // schedule keeps the one it has.
-  const chosenEffort = !choice
-    ? effort
-    : effort && offeredEfforts.includes(effort)
-      ? effort
-      : offeredEfforts.length > 0
-        ? defaultEffort(choice.provider, {}, choice.model)
-        : undefined;
   // A schedule never runs in plan: it would wait for an approval forever.
   const modes = (catalog?.modes ?? []).filter(
     (m) => m in modeKeys && m !== "plan",
@@ -319,15 +305,15 @@ export function ScheduleDialog({
       if (!sameIds(projectIds, schedule.projectIds)) {
         body.projectIds = projectIds;
       }
+      // A schedule's stored effort stays while its model does; another
+      // model runs on its default.
       if (provider !== schedule.provider || modelId !== schedule.model) {
         body.provider = provider;
         body.model = modelId;
+        if (schedule.effort !== "default") body.effort = "default";
       }
       if (chosenAuth && chosenAuth !== schedule.claudeAuth) {
         body.claudeAuth = chosenAuth;
-      }
-      if ((chosenEffort ?? "default") !== schedule.effort) {
-        body.effort = chosenEffort ?? "default";
       }
       if (chosenMode !== schedule.mode) body.mode = chosenMode;
       if (drawn) {
@@ -349,7 +335,6 @@ export function ScheduleDialog({
         provider,
         ...(chosenAuth ? { claudeAuth: chosenAuth } : {}),
         model: modelId,
-        ...(chosenEffort ? { effort: chosenEffort } : {}),
         mode: chosenMode,
         interval: drawn.interval,
         template: drawn.template,
@@ -409,9 +394,6 @@ export function ScheduleDialog({
     chosenMode in modeKeys
       ? t(modeKeys[chosenMode].label, { ns: "composer" })
       : chosenMode;
-  const effortText = chosenEffort
-    ? t(effortKeys[chosenEffort], { ns: "composer" })
-    : "";
   const nameId = `${uid}-name`;
   const nameHintId = `${uid}-name-hint`;
   const promptId = `${uid}-prompt`;
@@ -510,24 +492,6 @@ export function ScheduleDialog({
               </Picker>
               {refusal("model")}
             </div>
-            {chosenEffort && offeredEfforts.length > 0 && (
-              <div className="field">
-                <span className="label">{t("effort")}</span>
-                <Picker
-                  className="input sch-sel"
-                  placement="down"
-                  label={t("fieldOf", {
-                    field: t("effort"),
-                    value: effortText,
-                  })}
-                  value={chosenEffort}
-                  options={options.efforts(offeredEfforts)}
-                  onChange={setEffort}
-                >
-                  <span className="sch-sel-t">{effortText}</span>
-                </Picker>
-              </div>
-            )}
             {pickMode && (
               <div className="field">
                 <span className="label">{t("mode")}</span>

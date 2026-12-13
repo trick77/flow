@@ -11,6 +11,6 @@ export {
   useKnownCatalog,
 } from "./catalog";
 export { effortKeys } from "./modes";
-export { useAgentName } from "../shell/AgentPill";
+export { useAgentName } from "../shell/agents";
 export { Composer } from "./Composer";
 export { NewSession } from "./NewSession";

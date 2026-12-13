@@ -8,13 +8,29 @@ describe("start prefs", () => {
       projectId: "p1",
       provider: "opencode",
       model: "m",
-      effort: "high",
     });
     expect(loadPrefs()).toEqual({
       projectId: "p1",
       provider: "opencode",
       model: "m",
-      effort: "high",
+    });
+  });
+
+  it("ignores the efforts an earlier version stored", () => {
+    window.localStorage.setItem(
+      PREFS_KEY,
+      JSON.stringify({
+        projectId: "p1",
+        provider: "claude",
+        model: "m",
+        effort: "high",
+        modelEfforts: { "claude:m": "max" },
+      }),
+    );
+    expect(loadPrefs()).toEqual({
+      projectId: "p1",
+      provider: "claude",
+      model: "m",
     });
   });
 

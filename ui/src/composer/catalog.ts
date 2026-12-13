@@ -5,7 +5,6 @@ import type {
   AgentCatalog,
   ClaudeAuth,
   Composition,
-  Effort,
   ErrorCode,
   ModelInfo,
   PermissionMode,
@@ -18,7 +17,7 @@ import {
   PERMISSION_MODE_VALUES,
   type TurnOrigin,
 } from "../contract/events.gen";
-import { modelEffortKey, type StartPrefs } from "./prefs";
+import type { StartPrefs } from "./prefs";
 
 export type CatalogState =
   | { state: "loading" }
@@ -307,58 +306,6 @@ export function toggledMode(
 ): PermissionMode | undefined {
   const next: PermissionMode = mode === "plan" ? "auto" : "plan";
   return modes.includes(next) && !aboveCap(next, cap) ? next : undefined;
-}
-
-// hasOwnEfforts: the model names its own efforts, which replace its
-// provider's.
-export function hasOwnEfforts(model: ModelInfo | undefined): boolean {
-  return (model?.efforts ?? []).length > 0;
-}
-
-// effortListKey names the list a model's efforts come from: its own, or its
-// provider's, which the provider's other models share.
-export function effortListKey(
-  provider: ProviderInfo,
-  model: ModelInfo,
-): string {
-  return hasOwnEfforts(model)
-    ? modelEffortKey(provider.provider, model.id)
-    : provider.provider;
-}
-
-// efforts are the efforts offered for a model, default (the agent's own)
-// first: the model's own when it names any, else its provider's; none when
-// neither takes an effort.
-export function efforts(
-  provider: ProviderInfo | undefined,
-  model?: ModelInfo,
-): Effort[] {
-  const named = hasOwnEfforts(model) ? model?.efforts : provider?.efforts;
-  const levels = (named ?? []).filter((e) => e !== "default");
-  return levels.length > 0 ? ["default", ...levels] : [];
-}
-
-// defaultEffort is the effort a start begins with: the remembered one while
-// it is offered, else the catalog's default (else the agent's own). A model
-// with its own efforts goes by what was remembered for it and by its own
-// default: a level of the provider's list means something else there.
-// Undefined when no effort is offered.
-export function defaultEffort(
-  provider: ProviderInfo,
-  prefs: StartPrefs,
-  model?: ModelInfo,
-): Effort | undefined {
-  const offered = efforts(provider, model);
-  if (offered.length === 0) return undefined;
-  const own = model && hasOwnEfforts(model) ? model : undefined;
-  const remembered = own
-    ? prefs.modelEfforts?.[modelEffortKey(provider.provider, own.id)]
-    : prefs.effort;
-  if (remembered && offered.includes(remembered)) return remembered;
-  const d = own
-    ? own.defaultEffort
-    : (model?.defaultEffort ?? provider.defaultEffort);
-  return d && offered.includes(d) ? d : "default";
 }
 
 // defaultAuth is the Claude credential a start uses: the stored setup-token
