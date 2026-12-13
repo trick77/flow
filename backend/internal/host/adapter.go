@@ -67,7 +67,7 @@ func newClaudeAdapter(spec Spec, paths Paths, logPath, version string, environ [
 			ProjectID: s.ProjectID, Attribution: prefs.Attribution, OwnerPrompt: OwnerPrompt(prefs), Role: s.Role,
 			Composition: s.Composition, Agents: s.Agents, Spec: s.Spec && !s.SpecContinued, FromSpec: s.FromSpec,
 			ScheduleRun: s.ScheduleRun,
-			Deploy: s.Deploy, Child: s.ParentID != "", AttachmentsDir: attachmentsDir(logPath), AdmitSocket: layout.FlowdSocket,
+			Deploy:      s.Deploy, Child: s.ParentID != "", AttachmentsDir: attachmentsDir(logPath), AdmitSocket: layout.FlowdSocket,
 			NoteDirs: noteDirs(s.ProjectDir)},
 		State: state,
 		Log:   log,
