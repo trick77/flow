@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 
 // tabId and panelId tie the tabs to their panel. Only the selected tab's
@@ -21,6 +22,23 @@ export function Tabs<T extends string>({
   value: T;
   onChange: (next: T) => void;
 }) {
+  const bar = useRef<HTMLDivElement>(null);
+  // A narrow bar scrolls sideways: keep the selected tab in view, also when a
+  // stored selection restores one past the bar's edge. Only the bar moves:
+  // scrollIntoView would scroll the page vertically too.
+  useEffect(() => {
+    const host = bar.current;
+    const el = host?.querySelector<HTMLElement>(`[data-tab="${value}"]`);
+    if (!host || !el || host.clientWidth === 0) return;
+    const left =
+      el.getBoundingClientRect().left -
+      host.getBoundingClientRect().left +
+      host.scrollLeft;
+    const right = left + el.offsetWidth;
+    if (left < host.scrollLeft) host.scrollLeft = left;
+    else if (right > host.scrollLeft + host.clientWidth)
+      host.scrollLeft = right - host.clientWidth;
+  }, [value]);
   const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     const i = tabs.findIndex(([tab]) => tab === value);
     const n = tabs.length;
@@ -42,6 +60,7 @@ export function Tabs<T extends string>({
   };
   return (
     <div
+      ref={bar}
       className="up-tabs"
       role="tablist"
       aria-label={label}
