@@ -107,6 +107,8 @@ export const course = {
   recheck: {
     line: "{{who}} read v{{read}} · v{{v}} is not checked",
     who: "The check",
+    // The answer to the waiting plan that asks for the further check.
+    ask: "Check again: send what changed to the same review session, then propose the plan again.",
     fine: "The same reviewer goes on: it still has v{{read}} and its objections, and reads only what changed. You can also approve without it.",
   },
   act: {
@@ -250,8 +252,7 @@ export const course = {
   overrideFine:
     "Your pass holds for {{head}} only and stays on the stamp. A new commit needs the stamps again.",
   overrideFailed: "The pass did not reach the session. Try again.",
-  messageFailed:
-    "The message to the orchestrator did not go out. Tell it yourself in the chat.",
+  messageFailed: "The message did not go out. Say it yourself in the chat.",
   // What the card's buttons send to the orchestrator.
   askReviewText:
     "Flow's merge guard refused the merge: no code review ran after the last unit. Run the code review, fix what it finds, push, then merge.",

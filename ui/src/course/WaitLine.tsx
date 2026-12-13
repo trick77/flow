@@ -177,7 +177,8 @@ export function WaitLine({
   // The station's repository (owner/name), with more than one in the cycle:
   // the merge and release buttons name it.
   repo?: string;
-  // The plan waiting for a decision (kind plan).
+  // The plan waiting for a decision (kind plan; kind recheck while one
+  // waits: the further check is then asked for in its answer).
   plan?: PlanItem;
   // The catalog's modes and the session's cap: the mode an approval
   // continues in, as the plan card picks it.
@@ -235,7 +236,13 @@ export function WaitLine({
         : t("act.mergeReleasePlainIn", { repo: name });
   const releaseLabel =
     name === undefined ? t("act.release") : t("act.releaseIn", { repo: name });
-  const off = kind === "plan" ? decided : say.held || busy;
+  // A message would wait behind the open plan's turn: with a plan waiting,
+  // the further check goes as that plan's answer, which the agent gets now.
+  const checkAgain = () => {
+    if (plan) reply({ decision: "rejected", feedback: t("recheck.ask") });
+    else say.say(t("act.checkAgain"));
+  };
+  const off = kind === "plan" ? decided : decided || say.held || busy;
   const button = (label: string, onClick: () => void, primary = false) => (
     <button
       key={label}
@@ -261,7 +268,7 @@ export function WaitLine({
           ? [sends(mergeReleaseLabel), sends(mergeLabel, true)]
           : kind === "recheck"
             ? // Optional: the plan can be approved without it.
-              [sends(t("act.checkAgain"))]
+              [button(t("act.checkAgain"), checkAgain)]
             : [sends(releaseLabel, true)];
   // A stale check always carries both; "?" only from a host that sends
   // neither, which never marks a check stale.
@@ -290,7 +297,7 @@ export function WaitLine({
           {t("messageFailed")}
         </p>
       )}
-      {kind === "plan" && error && (
+      {(kind === "plan" || kind === "recheck") && error && (
         <p className="wl-fail" role="alert">
           {t(error, { ns: "errors" })}
         </p>
