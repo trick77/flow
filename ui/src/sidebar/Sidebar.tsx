@@ -63,7 +63,9 @@ import { isSearchShortcut, shortcutKey } from "./shortcut";
 import {
   shownStatus,
   showsTime,
+  specBuilt,
   specReady,
+  specsBuilt,
   statusClass,
   statusKey,
 } from "./status";
@@ -397,6 +399,8 @@ function RenameDialog({
   );
 }
 
+const NO_BUILDS: ReadonlySet<string> = new Set();
+
 // keyFocus: a focus the keyboard moved, not one the browser gave back (a
 // window switch, after a click): only that arms the recap card.
 const keyFocus = (el: HTMLElement) => el.matches(":focus-visible");
@@ -428,6 +432,7 @@ function SessionRow({
   onHover,
   onLeave,
   describedBy,
+  builds = NO_BUILDS,
 }: {
   row: Row;
   open: boolean;
@@ -449,10 +454,14 @@ function SessionRow({
   onHover?: (s: SessionSummary, el: HTMLElement) => void;
   onLeave?: () => void;
   describedBy?: string;
+  // The ids of the spec sessions a listed session was started from.
+  builds?: ReadonlySet<string>;
 }) {
   const { t } = useTranslation("sidebar");
   const titleOf = useSessionTitle();
   const { session } = row;
+  // A spec being built is a spec no more: no pill, no course line, no Ready.
+  const built = specBuilt(session, builds);
   const name = project?.name ?? "";
   const unseen = session.unseen && !onShelf;
   const scheduled = session.scheduled === true;
@@ -466,12 +475,13 @@ function SessionRow({
         unseen={session.unseen}
         at={session.lastActivityAt}
         onShelf={onShelf}
-        ready={specReady(session)}
+        ready={specReady(session, built)}
       />
     </span>
   );
   const title = <span className="s-title">{titleOf(session)}</span>;
-  const spec = session.kind === "spec";
+  const spec = session.kind === "spec" && !built;
+  const course = built ? undefined : session.course;
   const proj = (
     <span className="s-proj">
       <ProjectBadge project={project} name={name} />
@@ -497,13 +507,13 @@ function SessionRow({
     </>
   );
   // A build from a spec says so where nothing else leads the last line.
-  const fromSpec = !!session.specId && !session.course && !busy;
+  const fromSpec = !!session.specId && !course && !busy;
   // A row with nothing for its last line is one line shorter; one with
   // children keeps it for their chevron. A spec session's ends in its pill:
   // it always has one.
   const lastLine =
     spec ||
-    Boolean(session.course) ||
+    Boolean(course) ||
     busy !== undefined ||
     fromSpec ||
     fromSchedule ||
@@ -579,7 +589,7 @@ function SessionRow({
         )}
         {lastLine && (
           <span className="s-branch">
-            {session.course ? <CourseLine course={session.course} /> : lead}
+            {course ? <CourseLine course={course} /> : lead}
             {fromSpec && (
               <span className="s-from-spec">
                 <Icon name="map" />
@@ -1215,6 +1225,7 @@ export function Sidebar({
     if (stale.length > 0) forget(stale);
   }, [sessions, hidden, foldKeys, forget]);
   const used = useMemo(() => lastUse(sessions), [sessions]);
+  const builds = useMemo(() => specsBuilt(sessions), [sessions]);
   // The cut lists the owner expanded, keyed like the folds; not kept.
   const [more, setMore] = useState<Record<string, boolean>>({});
   // The row whose actions menu is open, the one whose title is asked for.
@@ -1572,6 +1583,7 @@ export function Sidebar({
         onHover={s.recap ? card.show : undefined}
         onLeave={card.hide}
         describedBy={card.describedBy(s.id)}
+        builds={builds}
       />
     );
   };

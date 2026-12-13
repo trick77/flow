@@ -612,6 +612,29 @@ describe("Sidebar", () => {
       expect(row("spec").querySelector(".s-time")).not.toHaveTextContent(
         en.statusReady,
       );
+      expect(row("spec").querySelector(".spec-pill")).toBeNull();
+    });
+
+    it("drops a built spec's pill, course line and Ready for its running build", () => {
+      const course = {
+        steps: [
+          { id: "plan" as const, state: "done" as const, round: 1 },
+          { id: "plan_check" as const, state: "done" as const, round: 1 },
+        ],
+      };
+      renderSidebar({
+        sessions: [
+          spec({ course, specApprovedAt: ago(9) }),
+          build({ status: "working" }),
+        ],
+      });
+      const last = row("spec").querySelector(".s-branch") as HTMLElement;
+      expect(last.querySelector(".cs-line")).toBeNull();
+      expect(last.querySelector(".spec-pill")).toBeNull();
+      expect(last).toHaveTextContent(
+        en.busyChild.replace("{{title}}", "Build rate limits"),
+      );
+      expect(row("spec")).not.toHaveTextContent(en.statusReady);
     });
   });
 

@@ -913,6 +913,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                 initialQuery={archivedOpen.query}
                 focusId={archivedOpen.id}
                 projects={projects}
+                sessions={sessions}
                 rev={removedRev + flushedRev}
                 onBack={back}
               />
