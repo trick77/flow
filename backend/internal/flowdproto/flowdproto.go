@@ -394,6 +394,9 @@ type SessionSpec struct {
 	// FromSpec is set for a build session started from an approved spec session (its row's spec_id); sent on every
 	// start. Its first message carries the plan (event.MessageSpec), whatever flowd does with this.
 	FromSpec bool `json:"fromSpec,omitempty"`
+	// SpecID is that spec session's id (empty: none). flowd copies its uncommitted files (the mocks) into each
+	// worktree it makes for this session, once, when the worktree is new; an older flowd ignores it.
+	SpecID string `json:"specId,omitempty"`
 	// Composition is the id of the fixed composition an orchestrator session runs (empty: none), and WorkIn the id of
 	// the session in whose worktrees this one works, without any of its own (empty: in its own). No
 	// flowd that would ignore WorkIn ever gets one: the server's bring-up delivers its own flowd to a sandbox whose
