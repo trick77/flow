@@ -259,6 +259,9 @@ against targeted escapes.
   orchestrator's role text then has no planning or plan check (the spec is its plan; a spec that does not hold goes
   back to the owner, who changes it in the spec session) and defines no plan-reviewer subagent, and its course begins
   with step `spec` in place of mock, mock review, plan and plan check (`docs/events.md` "Course").
+  `SessionSpec.specId` names the spec session: flowd copies its uncommitted files (new or changed, not ignored, links
+  only inside the tree; 1000 files / 64 MiB per start) into each worktree it newly makes for the build session, so
+  the mocks are there; a resume and a works-in session get nothing, a spec whose directory is gone neither.
   **Continue here.** The owner lets the spec session build its plan itself, same model, warm context: an approval
   naming a mode above plan (`PlanAnswer.mode`; the cap does not refuse it there), or later, on an approved spec, a
   mode change above plan (`PATCH` session `mode`; unapproved stays `mode_above_cap`). The host lifts the cap at such an
