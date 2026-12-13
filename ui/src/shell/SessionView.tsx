@@ -1502,7 +1502,12 @@ function MainView({
                       firstPending={firstPending}
                       onFailedTaken={(id) => takeFailed(session.id, id)}
                       status={
-                        (session.role === "orchestrator" || specLive) &&
+                        // An approved spec at rest waits on the Build
+                        // station's choice, which says so itself: "nobody"
+                        // here would contradict it.
+                        (session.role === "orchestrator" ||
+                          (specLive &&
+                            !(session.specApprovedAt && !courseNow))) &&
                         session.course ? (
                           <WaitingOn now={courseNow} />
                         ) : undefined
