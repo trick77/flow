@@ -948,8 +948,9 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		case event.ToolKindEdit, event.ToolKindWrite:
 			// A mock is also an HTML page the orchestrator writes itself before the plan is approved; writes of one
 			// turn are one round, built when the turn ends.
-			// A spec session's mock may bring its assets along: they write a round too, only its pages are listed.
-			if (html(p.Path) || (f.spec && mockAsset(p.Path))) && !f.approved {
+			// A spec session's mock may bring its assets along: they write a round too, only its pages are listed. It
+			// builds nothing, so its writes after the approval are a mock round as well, as its mock-writer's are.
+			if (html(p.Path) || (f.spec && mockAsset(p.Path))) && (!f.approved || f.spec) {
 				f.mockWrote(at, e.Turn)
 				if html(p.Path) {
 					f.mockWrite(p.ToolID, p.Path)
@@ -1235,10 +1236,11 @@ func (f *Fold) runMock(r *run) {
 	}
 	r.was = was
 	m := r.start
-	if f.approved {
+	if f.approved && !f.spec {
 		// The short plan approved before the mock belongs to the mock, not to the plan: the plan is still to come.
 		// Its span, from its proposal on, is this round's. So are its checks: the real plan's first check is no
-		// check again.
+		// check again. A spec session's approval is of its real, checked plan: it and its check stand, the mock
+		// round after it is a round of its own, and a plan proposed after it opens the next cycle.
 		f.approved = false
 		f.planVersion = max(f.planVersion-1, 0)
 		pl := f.steps[event.CourseStepIdPlan]
