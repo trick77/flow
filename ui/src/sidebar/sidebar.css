@@ -345,10 +345,6 @@
   padding-top: 6px;
   padding-bottom: 6px;
 }
-.srow-wrap.child.build > .srow.one {
-  grid-template-rows: 20px;
-  align-items: center;
-}
 /* The sessions a nested build started: one level deeper, under the build.
    Padding, not margin: the spec's guide line beside them stays inside the
    box the roll clips while it runs. */
@@ -573,14 +569,6 @@
 }
 .srow.in-proj .s-title {
   grid-column: 1;
-}
-/* A row with nothing for its last line: no empty gap below it. */
-.srow.one {
-  grid-template-rows: 16px 20px;
-}
-.srow.in-proj.one {
-  grid-template-rows: 20px;
-  align-items: center;
 }
 .sb-proj-h .nm,
 .sb-prow .nm {
@@ -834,13 +822,47 @@ button.sb-prow:hover {
   flex: 0 0 auto;
 }
 
-/* A spec session's pill: at the right end of the last line, under the
-   status, its own size (not the line's mono text), never cut. */
-.s-branch:has(> .spec-pill) {
+/* The last line runs under the status too. Its lead in prose (lineTwo):
+   what the session waits for in its status's colour, a running turn, the
+   recap and "no repository" quiet; one line each, cut with an ellipsis. A
+   branch stays in the line's mono text. */
+.srow .s-branch {
   grid-column: 1 / -1;
 }
-.s-branch .spec-pill {
+.s-branch .s-lead {
+  min-width: 0;
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+}
+.s-branch .s-lead.waiting {
+  color: var(--color-cold);
+}
+.s-branch .s-lead.waiting.approval {
+  color: var(--color-sun);
+}
+.s-branch .s-lead.live {
+  color: var(--color-ink-dim);
+}
+.s-branch .s-lead.recap {
+  color: var(--color-muted);
+}
+.s-branch .s-lead.quiet {
+  color: var(--color-faint);
+  font-style: italic;
+}
+
+/* The marks (schedule clocks, a spec session's pill): at the right end of
+   the last line, under the status, never cut. The pill keeps its own size,
+   not the line's mono text. */
+.s-branch .s-marks {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
   margin-left: auto;
+  overflow: visible;
+}
+.s-branch .spec-pill {
   overflow: visible;
   font-size: 0.5625rem;
 }

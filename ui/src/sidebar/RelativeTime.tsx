@@ -40,8 +40,9 @@ function subscribe(fn: () => void): () => void {
 
 const snapshot = () => now;
 
-// useMinuteClock is the time in ms, updated once a minute.
-function useMinuteClock(): number {
+// useMinuteClock is the time in ms, updated once a minute: the clock every
+// relative time and running span in the sidebar shares.
+export function useMinuteClock(): number {
   return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
