@@ -441,6 +441,22 @@ describe("Sidebar", () => {
     expect(document.querySelector(".srow.one")).toBeNull();
   });
 
+  it("pulses the running course step only in a row that works or waits", () => {
+    const course = {
+      steps: [{ id: "units" as const, state: "running" as const, round: 1 }],
+    };
+    renderSidebar({
+      sessions: [
+        s({ id: "run", title: "Run", status: "working", course }),
+        s({ id: "cut", title: "Cut", status: "failed", course }),
+      ],
+    });
+    const minis = (id: string) =>
+      document.querySelector(`[data-session="${id}"] .cs-minis`);
+    expect(minis("run")).toHaveClass("live");
+    expect(minis("cut")).not.toHaveClass("live");
+  });
+
   it("ends a spec session's last line in its pill, and says Ready once approved", () => {
     const course = {
       steps: [

@@ -1028,6 +1028,33 @@
 .cs-minis i.ci {
   background: var(--color-rain);
 }
+/* The step a live session stands in glows: fully opaque, so it never reads
+   paler than its neighbours (cs-breathe fades to 0.35). */
+.cs-minis.live i.running,
+.cs-minis.live i.ci {
+  animation: cs-mini-pulse 1.4s ease-in-out infinite;
+}
+/* The glow lies outside the 4px bar: the row's line clips its spans
+   (.s-branch span) and would cut it off. */
+.cs-line > .cs-minis.live {
+  overflow: visible;
+}
+@keyframes cs-mini-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+  50% {
+    box-shadow: 0 0 4px 1px var(--color-rain);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cs-minis.live i.running,
+  .cs-minis.live i.ci {
+    animation: none;
+    box-shadow: 0 0 3px 0 var(--color-rain);
+  }
+}
 .cs-minis i.stale,
 .cs-minis i.overridden {
   background: var(--color-sun);
