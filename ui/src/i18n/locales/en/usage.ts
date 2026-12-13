@@ -103,8 +103,7 @@ export const usage = {
   limitSevenDay: "Weekly",
   limitSevenDayOpus: "Weekly, Opus",
   limitSevenDaySonnet: "Weekly, Sonnet",
-  limitSevenDayOverage: "Weekly, incl. overage",
-  limitOverage: "Overage",
+  limitSevenDayFable: "Weekly, Fable",
   limitResets: "Resets {{time}}",
   // How long the reported state has not changed; the provider repeats an
   // unchanged state without a new row.

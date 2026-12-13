@@ -98,6 +98,50 @@ describe("LimitsTab", () => {
     ).toEqual([row(-4, 0.85), row(-1, 0)]);
   });
 
+  it("leaves the overage credits out and names Fable's weekly window", async () => {
+    const point = (limitType: string, utilization: number) => ({
+      provider: "claude",
+      limitType,
+      at: iso(NOW - 60 * MIN),
+      utilization,
+    });
+    routeFetch({
+      "GET /api/usage/limits": json(200, {
+        limits: [
+          limit(),
+          limit({ limitType: "seven_day_overage_included", utilization: 0.71 }),
+          limit({ limitType: "overage", utilization: 0.12 }),
+        ],
+        history: [
+          point("five_hour", 0.2),
+          point("seven_day_overage_included", 0.7),
+          point("overage", 0.1),
+        ],
+      }),
+    });
+    const { container } = render(<LimitsTab now={NOW} />);
+    await screen.findByText(en.limitFiveHour, { selector: ".nm" });
+    const rows = [...container.querySelectorAll(".up-lim-row")];
+    expect(rows).toHaveLength(2);
+    const fable = rows[1] as HTMLElement;
+    expect(within(fable).getByText(en.limitSevenDayFable)).toBeInTheDocument();
+    expect(within(fable).getByText(formatShare(0.71))).toBeInTheDocument();
+    expect(screen.queryByText("seven_day_overage_included")).toBeNull();
+    expect(screen.queryByText("overage")).toBeNull();
+    expect(screen.queryByText(formatShare(0.12))).toBeNull();
+    const table = screen.getByRole("table", { name: en.limitsChartTitle });
+    const headers = within(table)
+      .getAllByRole("columnheader")
+      .map((h) => h.textContent);
+    expect(headers).toContain(en.limitSevenDayFable);
+    expect(headers).not.toContain("overage");
+    expect(
+      [...container.querySelectorAll(".up-lim-legend > span")].map(
+        (s) => s.textContent,
+      ),
+    ).toEqual([en.limitFiveHour, en.limitSevenDayFable, en.limitLine]);
+  });
+
   it("reads again every minute while visible, through errors, until unmounted", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
