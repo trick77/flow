@@ -66,7 +66,7 @@ func newClaudeAdapter(spec Spec, paths Paths, logPath, version string, environ [
 			SettingsPath: paths.Settings, Version: version, MCPCommand: exe, MCPToken: lookup(environ, claude.MCPTokenVar),
 			ProjectID: s.ProjectID, Attribution: prefs.Attribution, OwnerPrompt: OwnerPrompt(prefs), Role: s.Role,
 			Composition: s.Composition, Agents: s.Agents, ScheduleRun: s.ScheduleRun,
-			Deploy: s.Deploy, AttachmentsDir: attachmentsDir(logPath), AdmitSocket: layout.FlowdSocket,
+			Deploy: s.Deploy, Child: s.ParentID != "", AttachmentsDir: attachmentsDir(logPath), AdmitSocket: layout.FlowdSocket,
 			NoteDirs: noteDirs(s.ProjectDir)},
 		State: state,
 		Log:   log,
@@ -105,7 +105,9 @@ func newOpenCodeAdapter(spec Spec, logPath string, environ []string, state func(
 		Reviewer:    s.ReviewRole,
 		// BinDir's symlink, not this host's resolved binary: serve outlives the host, and old releases are pruned.
 		MCPCommand: []string{layout.BinDir + "/flowd", "mcp"},
-		MCPEnv:     mcpEnv(s.ID, s.ProjectID, lookup(environ, claude.MCPTokenVar), s.ScheduleRun),
+		MCPEnv: mcpEnv(s.ID, s.ProjectID, lookup(environ, claude.MCPTokenVar),
+			mcpSwitches{scheduleRun: s.ScheduleRun, deploy: s.Deploy, child: s.ParentID != ""}),
+		Deploy: s.Deploy && s.ParentID == "",
 		// The host runs inside the sandbox beside opencode serve: both see the same files.
 		AttachmentsDir: attachmentsDir(logPath),
 		AdmitSocket:    layout.FlowdSocket,
@@ -140,14 +142,27 @@ func noteDirs(projectDir string) []string {
 	return out
 }
 
+// mcpSwitches are what of the session's spec turns tools of an OpenCode session's tool server on or off.
+type mcpSwitches struct {
+	scheduleRun, deploy, child bool
+}
+
 // mcpEnv names the session and, when it has one, its project to the flow tool server (mcp.SessionIDVar,
 // mcp.ProjectIDVar), and hands it the session's MCP token when the host has one (claude.MCPTokenVar), with which it
 // proves its session to flowd. It is the OpenCode session's only (the Claude start spec builds its own), so it turns
-// on propose_plan (mcp.PlanVar), and report_run (mcp.ReportVar) for a session a schedule started.
-func mcpEnv(sessionID, projectID, token string, scheduleRun bool) map[string]string {
+// on propose_plan (mcp.PlanVar); for a started session only the child switch (mcp.ChildVar), else report_run
+// (mcp.ReportVar) for a session a schedule started and deploy (mcp.DeployVar) while a deploy server is registered.
+func mcpEnv(sessionID, projectID, token string, sw mcpSwitches) map[string]string {
 	env := map[string]string{mcp.SessionIDVar: sessionID, mcp.PlanVar: "1"}
-	if scheduleRun {
-		env[mcp.ReportVar] = "1"
+	if sw.child {
+		env[mcp.ChildVar] = "1"
+	} else {
+		if sw.scheduleRun {
+			env[mcp.ReportVar] = "1"
+		}
+		if sw.deploy {
+			env[mcp.DeployVar] = "1"
+		}
 	}
 	if projectID != "" {
 		env[mcp.ProjectIDVar] = projectID

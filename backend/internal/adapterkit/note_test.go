@@ -32,3 +32,15 @@ func TestFlowNoteBudget(t *testing.T) {
 		t.Errorf("FlowNote %d chars, approved %d: lower the number in the same commit", n, approved)
 	}
 }
+
+// DeployRule follows FlowNote in every session with the deploy tool: the same budget rule as the note's.
+func TestDeployRuleBudget(t *testing.T) {
+	t.Parallel()
+	const approved = 416
+	switch n := len(adapterkit.DeployRule); {
+	case n > approved:
+		t.Errorf("DeployRule %d chars, approved %d: a longer rule needs the owner's word", n, approved)
+	case n < approved:
+		t.Errorf("DeployRule %d chars, approved %d: lower the number in the same commit", n, approved)
+	}
+}

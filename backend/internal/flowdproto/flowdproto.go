@@ -399,7 +399,7 @@ type SessionSpec struct {
 	// ScheduleRun is set for a session a schedule started: its flow tool server offers report_run. A row fact, sent
 	// on every start; an older flowd ignores it and the run ends without a report.
 	ScheduleRun bool `json:"scheduleRun,omitempty"`
-	// Deploy is set for an orchestrator session while a deploy server is registered: its flow tool server offers
+	// Deploy is set for a session no session started while a deploy server is registered: its flow tool server offers
 	// deploy. Read at each start; an older flowd ignores it and the session has no deploy tool.
 	Deploy bool `json:"deploy,omitempty"`
 	// Replay plays the recorded demo turn for every message instead of starting the provider's agent: tests and

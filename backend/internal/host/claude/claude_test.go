@@ -718,32 +718,42 @@ func TestStartLine_admitSocket(t *testing.T) {
 	}
 }
 
-// The flow MCP server's environment names the session and its project; an orchestrator's has the lead switch, and the
-// deploy switch while a deploy server is registered (no other session's), a session a schedule started the report
-// switch. The note is the same each way.
+// The flow MCP server's environment names the session and its project; an orchestrator's has the lead switch, a
+// session a schedule started the report switch, a started session only the child switch, and a session no session
+// started the deploy switch while a deploy server is registered. The note is the same each way; with deploy and
+// without an orchestrator's role text the deploy rule follows it.
 func TestStartSpec_mcpEnv(t *testing.T) {
 	t.Parallel()
 	const exe = "/opt/flow/releases/1.2.3/flowd"
+	withRule := adapterkit.FlowNote + "\n\n" + adapterkit.DeployRule
 	for _, tc := range []struct {
-		s   claude.Session
-		env map[string]string
+		s    claude.Session
+		env  map[string]string
+		note string
 	}{
 		{claude.Session{ID: sid, Cwd: "/w", MCPCommand: exe, MCPToken: "tok", ProjectID: "p1"},
-			map[string]string{claude.MCPTokenVar: "tok", "BACKEND_SESSION_ID": sid, "BACKEND_PROJECT_ID": "p1"}},
+			map[string]string{claude.MCPTokenVar: "tok", "BACKEND_SESSION_ID": sid, "BACKEND_PROJECT_ID": "p1"},
+			adapterkit.FlowNote},
 		{claude.Session{ID: sid, Cwd: "/w", MCPCommand: exe, Role: claude.RoleOrchestrator},
-			map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_MCP_LEAD": "1"}},
+			map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_MCP_LEAD": "1"}, adapterkit.FlowNote},
 		{claude.Session{ID: sid, Cwd: "/w", MCPCommand: exe, ScheduleRun: true},
-			map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_MCP_REPORT": "1"}},
+			map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_MCP_REPORT": "1"}, adapterkit.FlowNote},
 		{claude.Session{ID: sid, Cwd: "/w", MCPCommand: exe, Role: claude.RoleOrchestrator, Deploy: true},
-			map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_MCP_LEAD": "1", "BACKEND_MCP_DEPLOY": "1"}},
+			map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_MCP_LEAD": "1", "BACKEND_MCP_DEPLOY": "1"},
+			adapterkit.FlowNote},
 		{claude.Session{ID: sid, Cwd: "/w", MCPCommand: exe, Deploy: true},
-			map[string]string{"BACKEND_SESSION_ID": sid}},
+			map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_MCP_DEPLOY": "1"}, withRule},
 		{claude.Session{ID: sid, Cwd: "/w", MCPCommand: exe, ScheduleRun: true, Deploy: true},
-			map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_MCP_REPORT": "1"}},
+			map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_MCP_REPORT": "1", "BACKEND_MCP_DEPLOY": "1"},
+			withRule},
+		{claude.Session{ID: sid, Cwd: "/w", MCPCommand: exe, Child: true},
+			map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_MCP_CHILD": "1"}, adapterkit.FlowNote},
+		{claude.Session{ID: sid, Cwd: "/w", MCPCommand: exe, Role: claude.RoleOrchestrator, Child: true, Deploy: true},
+			map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_MCP_CHILD": "1"}, adapterkit.FlowNote},
 	} {
 		s := claude.NewStartSpec(tc.s, adapterkit.AgentState{})
 		want := claude.MCPServer{Type: "stdio", Command: exe, Args: []string{"mcp"}, Env: tc.env}
-		if !reflect.DeepEqual(s.MCPServers, map[string]claude.MCPServer{"flow": want}) || s.AppendSystemPrompt != adapterkit.FlowNote {
+		if !reflect.DeepEqual(s.MCPServers, map[string]claude.MCPServer{"flow": want}) || s.AppendSystemPrompt != tc.note {
 			t.Errorf("%+v: %+v, note %q", tc.s, s.MCPServers, s.AppendSystemPrompt)
 		}
 	}

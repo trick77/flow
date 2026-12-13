@@ -105,8 +105,12 @@ type Session struct {
 	Agents      []flowdproto.AgentSpec
 	// ScheduleRun: a schedule started the session (SessionSpec.ScheduleRun), so its tool server offers report_run.
 	ScheduleRun bool
-	// Deploy: a deploy server is registered (SessionSpec.Deploy), so an orchestrator's tool server offers deploy.
+	// Deploy: a deploy server is registered and no session started this one (SessionSpec.Deploy), so its tool server
+	// offers deploy.
 	Deploy bool
+	// Child: another session started this one (SessionSpec.ParentID), so its tool server offers none of the tools Flow
+	// refuses it (mcp.ChildVar).
+	Child bool
 	// AttachmentsDir holds the session's image attachments by id (layout.AttachmentsDir); the sidecar reads a
 	// message's attachments from there.
 	AttachmentsDir string
@@ -178,9 +182,10 @@ const mcpNote = adapterkit.FlowNote
 
 // NewStartSpec builds the start line's data. The flow MCP server's env is per session (its token, the session's id
 // and project, mcp.SessionIDVar and mcp.ProjectIDVar). The system prompt note is the same for every session, and so is
-// the tool list except end_session, which only an orchestrator gets (mcp.LeadVar), deploy, which only an
-// orchestrator gets while a deploy server is registered (mcp.DeployVar), and report_run, which only a session a
-// schedule started gets (mcp.ReportVar).
+// the tool list except end_session, which only an orchestrator gets (mcp.LeadVar), deploy, which a session gets while
+// a deploy server is registered (mcp.DeployVar), report_run, which only a session a schedule started gets
+// (mcp.ReportVar), and what a started session is refused (mcp.ChildVar). A session with deploy and no role text of an
+// orchestrator gets the deploy rule appended.
 func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 	mode := st.Mode
 	if mode == "" {
@@ -203,19 +208,25 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 			srv.Env[MCPTokenVar] = s.MCPToken
 		}
 		switch {
+		case s.Child:
+			srv.Env[mcp.ChildVar] = "1"
 		case s.Role == RoleOrchestrator:
 			srv.Env[mcp.LeadVar] = "1"
-			if s.Deploy {
-				srv.Env[mcp.DeployVar] = "1"
-			}
 		case s.ScheduleRun:
 			srv.Env[mcp.ReportVar] = "1"
+		}
+		if s.Deploy && !s.Child {
+			srv.Env[mcp.DeployVar] = "1"
 		}
 		spec.MCPServers = map[string]MCPServer{"flow": srv}
 		if spec.AppendSystemPrompt != "" {
 			spec.AppendSystemPrompt += "\n\n"
 		}
 		spec.AppendSystemPrompt += mcpNote
+		// An orchestrator's role text carries the rule already.
+		if srv.Env[mcp.DeployVar] != "" && s.Role != RoleOrchestrator {
+			spec.AppendSystemPrompt += "\n\n" + adapterkit.DeployRule
+		}
 	}
 	if st.Resume {
 		c := st.PriorCostUSD // rounded by the host

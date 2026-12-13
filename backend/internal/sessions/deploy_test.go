@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -551,7 +552,8 @@ func TestDeploy_agentTextCapped(t *testing.T) {
 	}
 }
 
-// Only an orchestrator no session started deploys, for its own project; without a Deployer nothing is decided.
+// Only a session no session started deploys, whatever its role, for its own project; without a Deployer nothing is
+// decided.
 func TestControlDeploy_callers(t *testing.T) {
 	r := newRig(t)
 	lead := "lead"
@@ -569,28 +571,30 @@ func TestControlDeploy_callers(t *testing.T) {
 
 	f := &fakeDeployer{registered: true}
 	r.svc.Deploy = f
-	refused(t, askDeploy(t, r, "plain", flowdproto.Deploy{}), apitypes.ErrorCodeForbidden)
 	refused(t, askDeploy(t, r, "child", flowdproto.Deploy{}), apitypes.ErrorCodeForbidden)
 	refused(t, askDeploy(t, r, "nope", flowdproto.Deploy{}), apitypes.ErrorCodeNotFound)
 	if len(f.calls) != 0 {
 		t.Errorf("refused callers asked the servers: %v", f.calls)
 	}
 
-	rep := askDeploy(t, r, lead, flowdproto.Deploy{})
-	var out flowdproto.DeployReply
-	if rep.Error != "" || json.Unmarshal(rep.Data, &out) != nil || out.Text != deployNoTarget {
-		t.Errorf("reply %s %s", rep.Error, rep.Data)
+	for _, id := range []string{lead, "plain"} {
+		rep := askDeploy(t, r, id, flowdproto.Deploy{})
+		var out flowdproto.DeployReply
+		if rep.Error != "" || json.Unmarshal(rep.Data, &out) != nil || out.Text != deployNoTarget {
+			t.Errorf("%s: reply %s %s", id, rep.Error, rep.Data)
+		}
 	}
-	if f.calls[0] != "targets p1" {
+	if got := slices.DeleteFunc(slices.Clone(f.calls), func(c string) bool { return c == "any" }); !slices.Equal(got,
+		[]string{"targets p1", "targets p1"}) {
 		t.Errorf("calls %v", f.calls)
 	}
 }
 
-// An orchestrator's spec offers deploy while a deploy server is registered; no other session's, and none when the
-// register cannot be read.
+// The spec of a session no session started offers deploy while a deploy server is registered, whatever its role; a
+// started session's never, and none when the register cannot be read.
 func TestSpec_deploy(t *testing.T) {
 	r := newRig(t)
-	spec := func(body string) flowdproto.SessionSpec {
+	row := func(body string) Session {
 		t.Helper()
 		w := create(t, r, body)
 		if w.Code != http.StatusCreated {
@@ -602,11 +606,19 @@ func TestSpec_deploy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		return se
+	}
+	specOf := func(se Session) flowdproto.SessionSpec {
+		t.Helper()
 		sp, err := r.svc.Spec(t.Context(), se)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return sp
+	}
+	spec := func(body string) flowdproto.SessionSpec {
+		t.Helper()
+		return specOf(row(body))
 	}
 	const lead = `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"auto","title":"o"}`
 	const plain = `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"p"}`
@@ -618,8 +630,14 @@ func TestSpec_deploy(t *testing.T) {
 	if sp := spec(lead); !sp.Deploy || sp.Role != "orchestrator" {
 		t.Errorf("orchestrator with a server: deploy %v, role %q", sp.Deploy, sp.Role)
 	}
-	if sp := spec(plain); sp.Deploy {
-		t.Error("standard session: deploy offered")
+	if sp := spec(plain); !sp.Deploy {
+		t.Error("standard session with a server: deploy not offered")
+	}
+	child := row(plain)
+	parent := "lead"
+	child.ParentID = &parent
+	if sp := specOf(child); sp.Deploy {
+		t.Error("started session: deploy offered")
 	}
 	f.mu.Lock()
 	f.registered = false

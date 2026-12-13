@@ -6,9 +6,9 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 )
 
-// deployServer is an orchestrator session's server with the deploy switch and a token, talking to socket.
+// deployServer is a standard session's server with the deploy switch and a token, talking to socket.
 func deployServer(socket string) *server {
-	s := newServer("/nonexistent", "s1", "p1", "tok", false, true, false, true)
+	s := newServer("/nonexistent", "s1", "p1", "tok", switches{deploy: true})
 	s.socket = socket
 	return s
 }
