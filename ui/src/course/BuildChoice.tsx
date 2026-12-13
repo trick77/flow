@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { errorCode, updateSession } from "../api";
 import type { ErrorCode, SessionSummary } from "../api/types.gen";
 import { useSessionTitle } from "../shell/sessionTitle";
-import { shownStatus, statusKey } from "../sidebar/status";
+import { shownStatus, statusKey, type Shown } from "../sidebar/status";
 import { SessionLink } from "../timeline/SessionLink";
 import type { Trail } from "./Stations";
 
@@ -13,22 +13,41 @@ import type { Trail } from "./Stations";
 export type Continued = Pick<SessionSummary, "mode"> &
   Partial<Pick<SessionSummary, "modeCap" | "specContinuedAt">>;
 
+// buildState is what a building session says of the build: under way while
+// it works or waits for the owner (a question, an approval, a plan: the
+// building is not over, that session asks), failed when its turn did, else
+// done.
+export function buildState(s: Shown): "run" | "failed" | "done" {
+  const st = shownStatus(s);
+  if (st === "failed") return "failed";
+  return st === "idle" || st === "done" ? "done" : "run";
+}
+
 // buildTrail is a spec session's Build station once its plan is approved
-// and no plan waits: what builds it. Not continued, it waits on the owner
-// with the three ways (BuildChoice); continued, it is done, its body only
-// the sessions built from the spec, when there are any. Undefined before.
+// and no plan waits: what builds it. Continued, it is the session's own
+// state (buildState), its body the sessions built from the spec when there
+// are any (the thread goes in it too, Stations). With a build started from
+// the spec, it runs while one is under way, else it is the newest one's
+// state; its body lists the builds, and once none is under way the three
+// ways again (another build). Otherwise it waits on the owner with the
+// three ways (BuildChoice). Undefined before.
 export function buildTrail(
-  session: Pick<
-    SessionSummary,
-    "kind" | "specApprovedAt" | "specContinuedAt" | "status"
-  >,
+  session: Shown &
+    Pick<SessionSummary, "kind" | "specApprovedAt" | "specContinuedAt">,
   o: {
     name: string;
     waitFact: string;
-    doneFact: string;
+    hereFact: string;
+    // The fact of a station whose builds are other sessions: the one under
+    // way, else the newest, in that one's state.
+    builtFact: (
+      build: SessionSummary,
+      state: "run" | "failed" | "done",
+    ) => string;
     choice: ReactNode;
-    builds: ReactNode;
-    built: boolean;
+    // The list of the builds (BuiltFrom).
+    list: ReactNode;
+    builds: readonly SessionSummary[];
   },
 ): Trail | undefined {
   if (session.kind !== "spec" || !session.specApprovedAt) return undefined;
@@ -36,17 +55,41 @@ export function buildTrail(
     return {
       key: "build",
       name: o.name,
-      fact: o.doneFact,
-      wait: false,
+      fact: o.hereFact,
+      state: buildState(session),
       at: session.specContinuedAt,
-      body: o.built ? o.builds : undefined,
+      body: o.builds.length > 0 ? o.list : undefined,
     };
   if (session.status === "plan") return undefined;
+  if (o.builds.length > 0) {
+    const newest = o.builds[o.builds.length - 1];
+    const running = [...o.builds]
+      .reverse()
+      .find((b) => buildState(b) === "run");
+    const shown = running ?? newest;
+    const state = buildState(shown);
+    return {
+      key: "build",
+      name: o.name,
+      fact: o.builtFact(shown, state),
+      state,
+      at: state === "run" ? shown.createdAt : shown.lastActivityAt,
+      body:
+        state === "run" ? (
+          o.list
+        ) : (
+          <>
+            {o.list}
+            {o.choice}
+          </>
+        ),
+    };
+  }
   return {
     key: "build",
     name: o.name,
     fact: o.waitFact,
-    wait: true,
+    state: "wait",
     at: session.specApprovedAt,
     body: o.choice,
   };
@@ -62,14 +105,12 @@ export function BuildChoice({
   model,
   onContinued,
   onStart,
-  builds,
 }: {
   sessionId: string;
   // The session's model, as the catalog names it.
   model: string;
   onContinued?: (fields: Continued) => void;
   onStart?: (orchestrated: boolean) => void;
-  builds?: ReactNode;
 }) {
   const { t } = useTranslation("course");
   const [busy, setBusy] = useState(false);
@@ -94,59 +135,56 @@ export function BuildChoice({
     );
   };
   return (
-    <>
-      <div className="bc" role="group" aria-label={t("build.choices")}>
-        <div className="bc-card">
-          <div className="bc-h">{t("build.here", { model })}</div>
-          <p className="bc-d">{t("build.hereText", { model })}</p>
-          <div className="bc-a">
-            <button
-              type="button"
-              className="btn primary"
-              disabled={busy}
-              aria-busy={busy || undefined}
-              onClick={go}
-            >
-              {t("build.continue")}
-            </button>
-          </div>
-          {error && (
-            <p className="bc-err" role="alert">
-              {t("build.failed")} {t(error, { ns: "errors" })}
-            </p>
-          )}
+    <div className="bc" role="group" aria-label={t("build.choices")}>
+      <div className="bc-card">
+        <div className="bc-h">{t("build.here", { model })}</div>
+        <p className="bc-d">{t("build.hereText", { model })}</p>
+        <div className="bc-a">
+          <button
+            type="button"
+            className="btn primary"
+            disabled={busy}
+            aria-busy={busy || undefined}
+            onClick={go}
+          >
+            {t("build.continue")}
+          </button>
         </div>
-        <div className="bc-card">
-          <div className="bc-h">{t("build.simple")}</div>
-          <p className="bc-d">{t("build.simpleText")}</p>
-          <div className="bc-a">
-            <button
-              type="button"
-              className="btn"
-              aria-label={`${t("build.start")}: ${t("build.simple")}`}
-              onClick={() => onStart?.(false)}
-            >
-              {t("build.start")}
-            </button>
-          </div>
-        </div>
-        <div className="bc-card">
-          <div className="bc-h">{t("build.orchestrated")}</div>
-          <p className="bc-d">{t("build.orchestratedText")}</p>
-          <div className="bc-a">
-            <button
-              type="button"
-              className="btn"
-              aria-label={`${t("build.start")}: ${t("build.orchestrated")}`}
-              onClick={() => onStart?.(true)}
-            >
-              {t("build.start")}
-            </button>
-          </div>
+        {error && (
+          <p className="bc-err" role="alert">
+            {t("build.failed")} {t(error, { ns: "errors" })}
+          </p>
+        )}
+      </div>
+      <div className="bc-card">
+        <div className="bc-h">{t("build.simple")}</div>
+        <p className="bc-d">{t("build.simpleText")}</p>
+        <div className="bc-a">
+          <button
+            type="button"
+            className="btn"
+            aria-label={`${t("build.start")}: ${t("build.simple")}`}
+            onClick={() => onStart?.(false)}
+          >
+            {t("build.start")}
+          </button>
         </div>
       </div>
-      {builds}
-    </>
+      <div className="bc-card">
+        <div className="bc-h">{t("build.orchestrated")}</div>
+        <p className="bc-d">{t("build.orchestratedText")}</p>
+        <div className="bc-a">
+          <button
+            type="button"
+            className="btn"
+            aria-label={`${t("build.start")}: ${t("build.orchestrated")}`}
+            onClick={() => onStart?.(true)}
+          >
+            {t("build.start")}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 

@@ -120,7 +120,8 @@
   background: var(--color-rain);
 }
 .st-row.open.missing::before,
-.st-row.open.refused::before {
+.st-row.open.refused::before,
+.st-row.open.failed::before {
   background: var(--color-danger);
 }
 .st-row.open.stale::before,

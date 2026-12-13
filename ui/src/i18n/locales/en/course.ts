@@ -171,6 +171,12 @@ export const course = {
     choices: "Ways to build it",
     failed: "The session did not continue.",
     built: "Built from this spec",
+    // The station's fact once a session builds the spec: the one under way,
+    // else the newest; more: the other builds.
+    building: "Building in {{title}}",
+    builtIn: "Built in {{title}}",
+    failedIn: "Failed in {{title}}",
+    more: "{{fact}} + {{n}} more",
   },
   state: {
     pending: "not yet",

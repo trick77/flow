@@ -196,35 +196,122 @@ describe("a trail station and the thread past the course", () => {
     text("building", 6),
   ];
 
-  it("renders the items after the continue below the stations, none open", () => {
-    const trail: Trail = {
-      key: "build",
-      name: "Build",
-      fact: "In this session",
-      wait: false,
-      at: "2026-12-12T15:00:00Z",
-    };
+  const continued = (state: Trail["state"]): Trail => ({
+    key: "build",
+    name: "Build",
+    fact: "In this session",
+    state,
+    at: "2026-12-12T15:00:00Z",
+  });
+
+  it("holds the items after the continue in the running Build station, the working row last", () => {
     const { container } = render(
       <Stations
         course={frozen}
         items={items}
         renderItem={renderItem}
-        trail={trail}
+        trail={continued("run")}
+        from="2026-12-12T15:00:00Z"
+        working={<p>working row</p>}
+      />,
+    );
+    const build = station("Build");
+    expect(build).toHaveAttribute("aria-expanded", "true");
+    const li = build.closest("li") as HTMLElement;
+    expect(li).toHaveClass("running");
+    expect(li).not.toHaveClass("st-wait");
+    expect(li.querySelector(".st-run")).not.toBeNull();
+    expect(within(li).getByText("go on")).toBeInTheDocument();
+    expect(within(li).getByText("building")).toBeInTheDocument();
+    expect(within(li).getByText("working row")).toBeInTheDocument();
+    expect(container.querySelector(".st-thread")).toBeNull();
+    // The course's stations stay closed.
+    expect(station("Plan check")).toHaveAttribute("aria-expanded", "false");
+    // The follow marker ends it all.
+    expect(
+      container.querySelector(".st-acc")?.nextElementSibling,
+    ).toHaveAttribute("data-follow-end");
+    // Closed by the owner, the working row still shows, below.
+    fireEvent.click(build);
+    expect(screen.queryByText("building")).toBeNull();
+    expect(screen.getByText("working row")).toBeInTheDocument();
+  });
+
+  it("keeps the owner's toggle of the station holding the thread across its turns", () => {
+    const at = (state: Trail["state"]) => (
+      <Stations
+        course={frozen}
+        items={items}
+        renderItem={renderItem}
+        trail={continued(state)}
+        from="2026-12-12T15:00:00Z"
+      />
+    );
+    const { rerender } = render(at("run"));
+    fireEvent.click(station("Build"));
+    expect(station("Build")).toHaveAttribute("aria-expanded", "false");
+    rerender(at("done"));
+    expect(station("Build")).toHaveAttribute("aria-expanded", "false");
+    rerender(at("run"));
+    expect(station("Build")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("keeps a done Build station holding the thread open", () => {
+    render(
+      <Stations
+        course={frozen}
+        items={items}
+        renderItem={renderItem}
+        trail={continued("done")}
         from="2026-12-12T15:00:00Z"
       />,
     );
-    const thread = container.querySelector(".st-thread") as HTMLElement;
-    expect(within(thread).getByText("go on")).toBeInTheDocument();
-    expect(within(thread).getByText("building")).toBeInTheDocument();
-    expect(container.querySelector(".st-acc")).not.toContainElement(
-      screen.getByText("building"),
+    const build = station("Build");
+    expect(build).toHaveAttribute("aria-expanded", "true");
+    expect(build.closest("li")).toHaveClass("done");
+    expect(screen.getByText("building")).toBeInTheDocument();
+  });
+
+  it("runs a Build station whose build is another session, open with its body", () => {
+    render(
+      <Stations
+        course={frozen}
+        items={items.slice(0, 3)}
+        renderItem={renderItem}
+        trail={{
+          key: "build",
+          name: "Build",
+          fact: "Building in Rate limits",
+          state: "run",
+          body: <p>the builds</p>,
+        }}
+      />,
     );
-    // The course's stations stay closed; the Build row is done, no body.
+    const build = station("Build");
+    expect(build).toHaveAttribute("aria-expanded", "true");
+    expect(build.closest("li")).toHaveClass("running");
+    expect(build.closest("li")).not.toHaveClass("st-wait");
+    expect(screen.getByText("the builds")).toBeInTheDocument();
     expect(station("Plan check")).toHaveAttribute("aria-expanded", "false");
-    expect(station("Build")).toBeDisabled();
+  });
+
+  it("leaves a done Build station of another session's build closed", () => {
+    render(
+      <Stations
+        course={frozen}
+        items={items.slice(0, 3)}
+        renderItem={renderItem}
+        trail={{
+          key: "build",
+          name: "Build",
+          fact: "Built in Rate limits",
+          state: "done",
+          body: <p>the builds</p>,
+        }}
+      />,
+    );
+    expect(station("Build")).toHaveAttribute("aria-expanded", "false");
     expect(station("Build").closest("li")).toHaveClass("done");
-    // The follow marker ends the thread.
-    expect(thread.nextElementSibling).toHaveAttribute("data-follow-end");
   });
 
   it("opens a waiting trail station by default with its body", () => {
@@ -237,7 +324,7 @@ describe("a trail station and the thread past the course", () => {
           key: "build",
           name: "Build",
           fact: "Choose what builds it",
-          wait: true,
+          state: "wait",
           body: <p>three ways</p>,
         }}
       />,

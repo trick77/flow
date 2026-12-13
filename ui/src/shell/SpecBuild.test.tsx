@@ -245,7 +245,7 @@ describe("a spec session's Build station", () => {
     expect(onBuild).toHaveBeenCalledTimes(2);
   });
 
-  it("lists the sessions built from the spec", async () => {
+  it("runs while a session built from the spec works, listing it, no choice, no pill", async () => {
     const s = spec();
     const built = {
       ...base,
@@ -255,16 +255,41 @@ describe("a spec session's Build station", () => {
       status: "working",
       specId: s.id,
     } as SessionSummary;
-    mount(s, { builds: [built] });
-    const list = (await screen.findByText("Built from this spec"))
+    const { container } = mount(s, { builds: [built] });
+    const row = await screen.findByRole("button", {
+      name: "Build: Building in Build the limits",
+    });
+    expect(row).toHaveAttribute("aria-expanded", "true");
+    expect(row.closest("li")).toHaveClass("running");
+    expect(row.closest("li")).not.toHaveClass("st-wait");
+    const list = screen.getByText("Built from this spec")
       .parentElement as HTMLElement;
     expect(
       within(list).getByRole("link", { name: "Build the limits" }),
     ).toHaveAttribute("href", "/session/b1");
     expect(within(list).getByText("Working")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Continue here" })).toBeNull();
+    expect(container.querySelector(".spec-pill")).toBeNull();
   });
 
-  it("is done once continued, the build's items a thread below the stations", async () => {
+  it("is done once the build from the spec ended", async () => {
+    const s = spec();
+    const built = {
+      ...base,
+      id: "b1",
+      kind: "build",
+      title: "Build the limits",
+      status: "done",
+      specId: s.id,
+    } as SessionSummary;
+    mount(s, { builds: [built] });
+    const row = await screen.findByRole("button", {
+      name: "Build: Built in Build the limits",
+    });
+    expect(row.closest("li")).toHaveClass("done");
+  });
+
+  it("holds the build's items in the Build station once continued", async () => {
     const { container, es } = mount(
       spec({
         mode: "auto",
@@ -294,22 +319,22 @@ describe("a spec session's Build station", () => {
         ),
       );
     });
-    const row = await screen.findByRole("button", {
+    const said = await screen.findByText("Starting with the migration.");
+    const row = screen.getByRole("button", {
       name: `Build: In this session${SEP}Opus 5.5`,
     });
-    expect(row).toBeDisabled();
-    expect(row.closest("li")).toHaveClass("done");
+    expect(row).toHaveAttribute("aria-expanded", "true");
+    const li = row.closest("li") as HTMLElement;
+    expect(li).not.toHaveClass("st-wait");
     // The spec's stations stay closed above the build.
     expect(
       screen.getByRole("button", { name: /^Plan check: / }),
     ).toHaveAttribute("aria-expanded", "false");
-    const said = await screen.findByText("Starting with the migration.");
-    const thread = container.querySelector(".st-thread") as HTMLElement;
-    expect(thread).toContainElement(said);
-    expect(within(thread).getByText("Build it here")).toBeInTheDocument();
-    expect(container.querySelector(".st-acc")).not.toContainElement(
-      screen.getByText("Starting with the migration."),
-    );
+    expect(li).toContainElement(said);
+    expect(within(li).getByText("Build it here")).toBeInTheDocument();
+    expect(container.querySelector(".st-thread")).toBeNull();
+    // Continued, the header drops the pill.
+    expect(container.querySelector(".spec-pill")).toBeNull();
     // A build composer: the mode picker is back, no Spec label.
     expect(
       screen.getByRole("button", { name: "Permission mode: Auto" }),
@@ -321,6 +346,8 @@ describe("a spec session's Build station", () => {
     const { container } = mount(spec());
     await screen.findByRole("button", { name: /^Build: / });
     expect(container.querySelector(".pick-kind")).toHaveTextContent("Spec");
+    // Nothing builds it yet: the header keeps the pill.
+    expect(container.querySelector(".spec-pill")).not.toBeNull();
     expect(
       screen.queryByRole("button", { name: /^Permission mode/ }),
     ).toBeNull();
