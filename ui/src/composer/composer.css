@@ -884,6 +884,113 @@ button.picker[aria-disabled="true"]:hover {
   }
 }
 
+/* The project's ready specs, above its ideas and laid out as they are: the
+   plan's icon, title and facts, the button that puts one into the box. The
+   one in the box keeps the spec's tint. */
+.ideas.spec-shelf {
+  padding-bottom: 8px;
+}
+.spec-row {
+  align-items: center;
+}
+.spec-row.on {
+  background: var(--color-rain-tint);
+}
+.spec-row-ic.i {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  color: var(--color-rain);
+}
+.spec-row-tx {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+.spec-row-t {
+  overflow: hidden;
+  color: var(--color-ink-bright);
+  font-size: 0.9375rem;
+  line-height: 1.375rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.spec-row-d {
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  line-height: 1.1rem;
+  font-variant-numeric: tabular-nums;
+}
+.spec-row .idea-take {
+  flex: 0 0 auto;
+}
+@media (max-width: 520px) {
+  .idea-row.spec-row {
+    display: flex;
+  }
+}
+
+/* The spec a build starts from, at the top of the box: removable. */
+.spec-attach {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  align-self: flex-start;
+  max-width: calc(100% - 28px);
+  margin: 14px 14px 0;
+  padding: 5px 6px 5px 10px;
+  border: 1px solid var(--color-rain-line);
+  border-radius: 9px;
+  background: var(--color-rain-tint);
+  color: var(--color-ink-bright);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+.spec-attach svg.i {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  color: var(--color-rain);
+}
+.spec-attach-t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.spec-attach-v {
+  flex: 0 0 auto;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+.spec-attach-x {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  color: var(--color-muted);
+}
+.spec-attach-x:not(:disabled):hover {
+  background: var(--color-track);
+  color: var(--color-ink);
+}
+.spec-attach-x svg.i {
+  width: 12px;
+  height: 12px;
+  color: inherit;
+}
+.spec-attach + .sr + textarea {
+  padding-top: 10px;
+}
+@media (max-width: 520px) {
+  .spec-attach-v {
+    display: none;
+  }
+}
+
 /* A new session before its first message: the question and the composer as
    one group in the upper middle of the page. */
 .new-start {

@@ -28,9 +28,15 @@ export function useSessionOptions() {
   // agent cannot run now is listed disabled, saying what it lacks. spec keeps
   // only the models a spec session may run on now: no disabled rows, since
   // what such a model lacks is its reviewer's key, not its own.
+  // compositionsOff lists the compositions disabled: orchestrating starts
+  // from a ready spec, and none is picked (the menu's note says so).
   const models = (
     catalog: AgentCatalog | undefined,
-    { compositions, spec = false }: { compositions: boolean; spec?: boolean },
+    {
+      compositions,
+      compositionsOff = false,
+      spec = false,
+    }: { compositions: boolean; compositionsOff?: boolean; spec?: boolean },
   ): PickerOption<string>[] =>
     (catalog?.providers ?? []).flatMap((p) => {
       if (spec) {
@@ -69,7 +75,7 @@ export function useSessionOptions() {
               p.available && c.id !== ORCHESTRATED
               ? t("agentNoKey")
               : unavailable,
-          disabled: !p.available || !c.available,
+          disabled: !p.available || !c.available || compositionsOff,
           group,
         })),
       ];

@@ -9,7 +9,12 @@ import {
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 
-import type { AgentCatalog, Profile, Project } from "../api/types.gen";
+import type {
+  AgentCatalog,
+  Profile,
+  Project,
+  SessionSummary,
+} from "../api/types.gen";
 import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
 import { resetCatalog } from "./catalog";
@@ -1017,6 +1022,345 @@ describe("NewSession", () => {
       fireEvent.click(await buildTab());
       expect(screen.queryByText(c.specNoModel)).toBeNull();
       await waitFor(() => expect(startButton()).toBeEnabled());
+    });
+  });
+
+  describe("from a spec", () => {
+    const c = en.composer;
+    const orchestrated = en.common.agentOrchestratedClaude;
+    // The catalog with Claude's composition.
+    const compCatalog: AgentCatalog = {
+      ...catalog,
+      providers: [
+        {
+          ...catalog.providers[0],
+          compositions: [
+            {
+              id: "orchestrated",
+              available: true,
+              orchestrator: { name: "orchestrator", model: "claude-opus-5-5" },
+              subagents: [],
+            },
+          ],
+        },
+        catalog.providers[1],
+      ],
+    };
+    const summary = (over: Partial<SessionSummary>): SessionSummary => ({
+      id: "x",
+      projectId: "p1",
+      title: "t",
+      titlePending: false,
+      provider: "claude",
+      model: "claude-opus-5-5",
+      mode: "plan",
+      kind: "spec",
+      status: "idle",
+      unseen: false,
+      repos: [],
+      branch: "",
+      backgroundTasks: 0,
+      lastActivityAt: "2026-12-12T10:00:00Z",
+      createdAt: "2026-12-10T10:00:00Z",
+      ...over,
+    });
+    const planStep = (version: number) => ({
+      steps: [
+        { id: "plan" as const, state: "done" as const, round: 1, version },
+      ],
+    });
+    const sessions: SessionSummary[] = [
+      summary({
+        id: "older",
+        title: "Sandbox disk usage",
+        specApprovedAt: "2026-12-11T09:00:00Z",
+      }),
+      summary({
+        id: "limits",
+        title: "Rate limits",
+        specApprovedAt: "2026-12-12T14:35:00Z",
+        course: planStep(3),
+      }),
+      // Not ready: not approved, archived, a build, another project's.
+      summary({ id: "draft", title: "Still planning" }),
+      summary({
+        id: "gone",
+        title: "Archived spec",
+        specApprovedAt: "2026-12-12T15:00:00Z",
+        archivedAt: "2026-12-12T16:00:00Z",
+      }),
+      summary({ id: "bld", title: "A build", kind: "build" }),
+      summary({
+        id: "harbor",
+        projectId: "p2",
+        title: "Harbor spec",
+        specApprovedAt: "2026-12-12T15:00:00Z",
+      }),
+    ];
+    const shelf = () => screen.findByRole("region", { name: c.readySpecs });
+    const buildFrom = (title: string) =>
+      within(
+        screen
+          .getByText(title, { selector: ".spec-row-t" })
+          .closest("li") as HTMLElement,
+      ).getByRole("button", { name: c.specBuild });
+    const chip = (title: string) => c.fromSpecChip.replace("{{title}}", title);
+    const modelButton = () => screen.getByRole("button", { name: /^Model:/ });
+    const composition = () =>
+      screen.getByRole("menuitemradio", {
+        name: (n) => n.startsWith(orchestrated),
+      });
+
+    it("lists the project's approved specs, newest approval first", async () => {
+      serve(compCatalog);
+      view({ sessions });
+      const rows = within(await shelf()).getAllByRole("listitem");
+      expect(
+        rows.map((r) => r.querySelector(".spec-row-t")?.textContent),
+      ).toEqual(["Rate limits", "Sandbox disk usage"]);
+      expect(rows[0]).toHaveTextContent("v3 · approved 12.12.2026");
+      expect(rows[1]).toHaveTextContent("approved 11.12.2026");
+      expect(rows[1]).not.toHaveTextContent(/v\d/);
+      // Another project's: its own.
+      pickIn("p2");
+      await waitFor(async () =>
+        expect(
+          within(await shelf())
+            .getAllByRole("listitem")
+            .map((r) => r.querySelector(".spec-row-t")?.textContent),
+        ).toEqual(["Harbor spec"]),
+      );
+    });
+
+    it("shows no shelf without a ready spec, nor for a spec session", async () => {
+      serve(compCatalog);
+      view({ sessions: [sessions[2], sessions[3]] });
+      await box();
+      expect(screen.queryByRole("region", { name: c.readySpecs })).toBeNull();
+      cleanup();
+      view({ sessions });
+      await shelf();
+      fireEvent.click(screen.getByRole("tab", { name: c.kindSpec }));
+      expect(screen.queryByRole("region", { name: c.readySpecs })).toBeNull();
+    });
+
+    it("sends the spec picked, in auto, and takes it out again", async () => {
+      serve(compCatalog);
+      const props = view({ sessions });
+      await shelf();
+      fireEvent.click(buildFrom("Rate limits"));
+      expect(screen.getByText(chip("Rate limits"))).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: c.specInBox })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      const field = await screen.findByLabelText(c.fromSpecPlaceholder);
+      expect(
+        screen.getByRole("button", { name: "Permission mode: Auto" }),
+      ).toBeInTheDocument();
+      // Out and in again: the chip's button, then the shelf's.
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: c.fromSpecRemove.replace("{{title}}", "Rate limits"),
+        }),
+      );
+      expect(screen.queryByText(chip("Rate limits"))).toBeNull();
+      expect(
+        screen.getByRole("button", { name: "Permission mode: Plan" }),
+      ).toBeInTheDocument();
+      fireEvent.click(buildFrom("Rate limits"));
+
+      // A message is still needed.
+      expect(startButton()).toBeDisabled();
+      fireEvent.change(field, { target: { value: "Start with the table" } });
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      fireEvent.click(startButton());
+      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+      expect(posted()).toMatchObject({
+        projectId: "p1",
+        model: "claude-opus-5-5",
+        mode: "auto",
+        specId: "limits",
+      });
+    });
+
+    it("sends no spec once it is taken out", async () => {
+      serve(compCatalog);
+      const props = view({ sessions });
+      await shelf();
+      fireEvent.click(buildFrom("Rate limits"));
+      fireEvent.click(screen.getByRole("button", { name: c.specInBox }));
+      expect(screen.queryByText(chip("Rate limits"))).toBeNull();
+      fireEvent.change(await box(), { target: { value: "Go" } });
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      fireEvent.click(startButton());
+      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+      expect(posted()).not.toHaveProperty("specId");
+      expect(posted()).toMatchObject({ mode: "plan" });
+    });
+
+    it("offers compositions only with a spec, and falls back when it goes", async () => {
+      serve(compCatalog);
+      const props = view({ sessions });
+      await shelf();
+      fireEvent.click(modelButton());
+      expect(composition()).toBeDisabled();
+      expect(
+        within(screen.getByRole("menu")).getByText(c.compositionsNeedSpec),
+      ).toBeInTheDocument();
+      // The keys skip it: End lands on the last enabled model.
+      fireEvent.keyDown(screen.getByRole("menu"), { key: "End" });
+      expect(document.activeElement).toHaveTextContent("Haiku 5.5");
+      fireEvent.click(composition());
+      expect(modelButton()).toHaveAccessibleName(
+        "Model: Opus 5.5, Claude Code",
+      );
+      fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+
+      fireEvent.click(buildFrom("Rate limits"));
+      fireEvent.click(modelButton());
+      expect(composition()).toBeEnabled();
+      expect(
+        within(screen.getByRole("menu")).queryByText(c.compositionsNeedSpec),
+      ).toBeNull();
+      fireEvent.click(composition());
+      expect(modelButton()).toHaveAccessibleName(
+        `Model: ${orchestrated}, Claude Code`,
+      );
+      // An orchestrated start from a spec keeps the normal mode picker.
+      expect(
+        screen.getByRole("button", { name: "Permission mode: Auto" }),
+      ).toBeInTheDocument();
+
+      // Without the spec the composition gives way; back with it, it returns.
+      fireEvent.click(screen.getByRole("button", { name: c.specInBox }));
+      expect(modelButton()).toHaveAccessibleName(
+        "Model: Opus 5.5, Claude Code",
+      );
+      fireEvent.click(buildFrom("Rate limits"));
+      expect(modelButton()).toHaveAccessibleName(
+        `Model: ${orchestrated}, Claude Code`,
+      );
+
+      fireEvent.change(await screen.findByLabelText(c.fromSpecPlaceholder), {
+        target: { value: "Build it" },
+      });
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      fireEvent.click(startButton());
+      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+      expect(posted()).toMatchObject({
+        model: "orchestrated",
+        mode: "auto",
+        specId: "limits",
+      });
+    });
+
+    it("stands in for a remembered composition without a spec, and keeps it remembered", async () => {
+      window.localStorage.setItem(
+        PREFS_KEY,
+        JSON.stringify({ provider: "claude", model: "orchestrated" }),
+      );
+      serve(compCatalog);
+      const props = view({ sessions });
+      await shelf();
+      expect(modelButton()).toHaveAccessibleName(
+        "Model: Opus 5.5, Claude Code",
+      );
+      fireEvent.change(await box(), { target: { value: "Go" } });
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      fireEvent.click(startButton());
+      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+      expect(posted()).toMatchObject({ model: "claude-opus-5-5" });
+      expect(posted()).not.toHaveProperty("specId");
+      expect(JSON.parse(window.localStorage.getItem(PREFS_KEY)!)).toEqual({
+        projectId: "p1",
+        provider: "claude",
+        model: "orchestrated",
+      });
+    });
+
+    it("takes the remembered composition once a spec is picked", async () => {
+      window.localStorage.setItem(
+        PREFS_KEY,
+        JSON.stringify({ provider: "claude", model: "orchestrated" }),
+      );
+      serve(compCatalog);
+      view({ sessions });
+      await shelf();
+      fireEvent.click(buildFrom("Rate limits"));
+      expect(modelButton()).toHaveAccessibleName(
+        `Model: ${orchestrated}, Claude Code`,
+      );
+    });
+
+    it("preselects the spec a link names, on its project, in Build", async () => {
+      serve(compCatalog);
+      view({ sessions, specPick: { id: "harbor", seq: 1 } });
+      expect(await screen.findByText(chip("Harbor spec"))).toBeInTheDocument();
+      expect(screen.getByText(startQuestion("harbor"))).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: c.kindBuild })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    });
+
+    it("picks the spec a later link names, from a spec session too", async () => {
+      serve(compCatalog);
+      const { props, rerender } = viewWithRerender({ sessions });
+      await shelf();
+      fireEvent.click(screen.getByRole("tab", { name: c.kindSpec }));
+      rerender({ ...props, specPick: { id: "older", seq: 1 } });
+      expect(
+        await screen.findByText(chip("Sandbox disk usage")),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: c.kindBuild })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    });
+
+    it("waits for the list to know the linked spec", async () => {
+      serve(compCatalog);
+      const { props, rerender } = viewWithRerender({
+        specPick: { id: "harbor", seq: 1 },
+      });
+      await box();
+      expect(screen.queryByText(chip("Harbor spec"))).toBeNull();
+      rerender({ ...props, sessions });
+      expect(await screen.findByText(chip("Harbor spec"))).toBeInTheDocument();
+      expect(screen.getByText(startQuestion("harbor"))).toBeInTheDocument();
+    });
+
+    it("tells a spec_required refusal as any other", async () => {
+      fetchMock.mockImplementation(async (input, init) => {
+        const url = String(input);
+        if (url === "/api/agents") return json(200, compCatalog);
+        if (url === "/api/sessions" && init?.method === "POST") {
+          return json(409, { code: "spec_required", message: "spec" });
+        }
+        return json(404, { code: "not_found" });
+      });
+      render(
+        withNotices(
+          <NewSession
+            projects={projects}
+            sessions={sessions}
+            onCreated={vi.fn()}
+            onOpenSettings={vi.fn()}
+            onOpenProjects={vi.fn()}
+          />,
+        ),
+      );
+      await shelf();
+      fireEvent.click(buildFrom("Rate limits"));
+      fireEvent.change(await screen.findByLabelText(c.fromSpecPlaceholder), {
+        target: { value: "Go" },
+      });
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      fireEvent.click(startButton());
+      expect(
+        await screen.findByText(en.errors.spec_required),
+      ).toBeInTheDocument();
     });
   });
 

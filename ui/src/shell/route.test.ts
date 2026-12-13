@@ -2,6 +2,7 @@ import {
   pathForRoute,
   routeFromLocation,
   routeFromPath,
+  specFromSearch,
   type Route,
 } from "./route";
 
@@ -44,5 +45,12 @@ describe("route", () => {
     expect(routeFromLocation("/logs", "?session=s2")).toEqual({
       view: "logs",
     });
+  });
+
+  it("reads the spec a New session link builds from", () => {
+    expect(routeFromLocation("/new", "?spec=sp1")).toEqual({ view: "new" });
+    expect(specFromSearch("?project=p1&spec=sp1")).toBe("sp1");
+    expect(specFromSearch("?spec=")).toBeUndefined();
+    expect(specFromSearch("")).toBeUndefined();
   });
 });

@@ -85,6 +85,12 @@ export function routeFromLocation(
   return null;
 }
 
+// specFromSearch is the spec session a New session address asks to build
+// from (/new?spec=<id>); undefined: none.
+export function specFromSearch(search: string): string | undefined {
+  return new URLSearchParams(search).get("spec") || undefined;
+}
+
 // pathForRoute is the canonical path of a route.
 export function pathForRoute(route: Route): string {
   if (route.view === "session") {
