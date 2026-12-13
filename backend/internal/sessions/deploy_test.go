@@ -552,8 +552,8 @@ func TestDeploy_agentTextCapped(t *testing.T) {
 	}
 }
 
-// Only a session no session started deploys, whatever its role, for its own project; without a Deployer nothing is
-// decided.
+// Only a session no session started deploys, whatever its role, for its own project, never a spec session; without a
+// Deployer nothing is decided.
 func TestControlDeploy_callers(t *testing.T) {
 	r := newRig(t)
 	lead := "lead"
@@ -562,6 +562,7 @@ func TestControlDeploy_callers(t *testing.T) {
 		{ID: "plain", ProjectID: "p1", Name: "p", Provider: "claude", Model: "m", Mode: "auto"},
 		{ID: "child", ProjectID: "p1", ParentID: &lead, Name: "c", Provider: "claude", Model: "m", Mode: "auto",
 			Role: "orchestrator"},
+		{ID: "spec", ProjectID: "p1", Name: "s", Provider: "claude", Model: "m", Mode: "plan", Kind: "spec"},
 	} {
 		if err := r.svc.Store.Create(t.Context(), se, nil); err != nil {
 			t.Fatal(err)
@@ -572,6 +573,7 @@ func TestControlDeploy_callers(t *testing.T) {
 	f := &fakeDeployer{registered: true}
 	r.svc.Deploy = f
 	refused(t, askDeploy(t, r, "child", flowdproto.Deploy{}), apitypes.ErrorCodeForbidden)
+	refused(t, askDeploy(t, r, "spec", flowdproto.Deploy{}), apitypes.ErrorCodeForbidden)
 	refused(t, askDeploy(t, r, "nope", flowdproto.Deploy{}), apitypes.ErrorCodeNotFound)
 	if len(f.calls) != 0 {
 		t.Errorf("refused callers asked the servers: %v", f.calls)
@@ -591,7 +593,7 @@ func TestControlDeploy_callers(t *testing.T) {
 }
 
 // The spec of a session no session started offers deploy while a deploy server is registered, whatever its role; a
-// started session's never, and none when the register cannot be read.
+// started session's and a spec session's never, and none when the register cannot be read.
 func TestSpec_deploy(t *testing.T) {
 	r := newRig(t)
 	row := func(body string) Session {
@@ -638,6 +640,11 @@ func TestSpec_deploy(t *testing.T) {
 	child.ParentID = &parent
 	if sp := specOf(child); sp.Deploy {
 		t.Error("started session: deploy offered")
+	}
+	specSession := row(plain)
+	specSession.Kind = "spec"
+	if sp := specOf(specSession); sp.Deploy || !sp.Spec {
+		t.Errorf("spec session: deploy %v, spec %v", sp.Deploy, sp.Spec)
 	}
 	f.mu.Lock()
 	f.registered = false

@@ -611,9 +611,14 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	table := s.providers()
 	inWorktree := in.Role != "" || table.implementsInSessions(caller)
 	comp, orchestrates := table.rowComposition(caller)
+	// A spec session starts its plan's review session and nothing else: it builds nothing.
+	spec := rowKind(caller) == apitypes.SessionKindSpec
+	if spec && in.Role == "" {
+		return flowdproto.ChildInfo{}, refuse("a spec session starts only its plan review session (role plan-reviewer)")
+	}
 	if in.Role != "" {
-		if !orchestrates {
-			return flowdproto.ChildInfo{}, refuse("role is for sessions an orchestrator starts")
+		if !orchestrates && !spec {
+			return flowdproto.ChildInfo{}, refuse("role is for sessions an orchestrator or a spec session starts")
 		}
 		if in.Role != flowdproto.ReviewRolePlan {
 			return flowdproto.ChildInfo{}, refuse("unknown role %s", in.Role)
@@ -643,6 +648,12 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeTooManySessions,
 			fmt.Sprintf("at most %d %s sessions at a time", limit, what))
 	}
+	// A spec session keeps its review session, finished or not, until the owner approves: it holds the version it read
+	// and its objections, so a further check goes to it.
+	if i := slices.IndexFunc(children, func(c Session) bool { return c.ReviewRole != "" }); spec && i >= 0 {
+		return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeTooManySessions, "your review session "+
+			children[i].ID+" is still open: send_message to it with what changed, then wait_for_sessions")
+	}
 	// Never above the caller's mode as it is now; the caller's mode is the cap the started session keeps.
 	mode := cmp.Or(in.Mode, event.PermissionMode(caller.Mode))
 	if ModeRank(mode) < 0 {
@@ -663,6 +674,14 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		return flowdproto.ChildInfo{}, err
 	}
 	switch {
+	case spec:
+		// The OpenCode model that reads this writer's plan, never the writer's own; no effort: the model's default.
+		r, ok := table.specReviewer(apitypes.Provider(caller.Provider), caller.Model, keyed)
+		if !ok {
+			return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,
+				"the model that reads a spec of "+caller.Model+" has no stored key")
+		}
+		create.Provider, create.Model = apitypes.ProviderOpencode, r.ID
 	case in.Role != "":
 		// No effort: the model's default.
 		r := table.planReviewer(comp, keyed)
@@ -741,7 +760,8 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		s.Log.Warn("control: telling the parent of its started session", "session", caller.ID, "child", child.ID,
 			"err", err)
 	}
-	if !inWorktree {
+	// A spec session's review session is kept for a further check; Flow ends it at the approval (endSpecReview).
+	if !inWorktree || spec {
 		return info, nil
 	}
 	// Only now: a create that fails leaves them as they were. Read again: a create can take minutes, and one may have
@@ -861,8 +881,9 @@ func childText(se Session) string {
 
 // finishedWorker reports whether the row is a session that worked in another's worktrees, done (its turn not
 // interrupted) or failed, that status reported, with no command sent and no event logged within doneQuiet: a follow-up message may be about to start its
-// turn. A failure without a seq (a sandbox stop cut the turn off) has not been reported yet. A review session is never
-// used again: one interrupted or cut off counts as finished too, and one waiting for the owner (stuckReview).
+// turn. A failure without a seq (a sandbox stop cut the turn off) has not been reported yet. An orchestrator's review
+// session is never used again: one interrupted or cut off counts as finished too, and one waiting for the owner
+// (stuckReview). A spec session's is used again, but no create of its archives it (childCreate).
 func (s *Service) finishedWorker(se Session) bool {
 	mayGoOn := se.ReviewRole == "" && (se.TurnInterrupted || se.StatusSeq == 0)
 	if se.WorksIn == nil || se.ArchivedAt != nil || mayGoOn || se.ReportedSeq < se.StatusSeq ||
@@ -873,6 +894,29 @@ func (s *Service) finishedWorker(se Session) bool {
 	at, ok := s.lastActive[se.ID]
 	s.mu.Unlock()
 	return !ok || s.now().Sub(at) >= cmp.Or(s.doneQuiet, doneQuiet)
+}
+
+// endSpecReview archives the review session of spec session id once the owner approved its plan, as childEnd ends one
+// working in an orchestrator's worktrees: mid-turn too, whatever its queue holds. It reports nothing, so no report is
+// held or withdrawn. Locks as childEnd's. A failure is logged: the spec session's own archive takes it along.
+func (s *Service) endSpecReview(ctx context.Context, id string) {
+	defer s.Lock("children-" + id)()
+	reviews, err := s.worksIn(ctx, id)
+	if err != nil {
+		s.Log.Warn("reading a spec session's review session to end", "session", id, "err", err)
+		return
+	}
+	for _, c := range reviews {
+		if c.ReviewRole == "" {
+			continue
+		}
+		func() {
+			defer s.Lock(c.ID)()
+			if err := s.archiveLocked(ctx, c.ID, nil, true); err != nil {
+				s.Log.Warn("ending an approved spec's review session", "session", id, "review", c.ID, "err", err)
+			}
+		}()
+	}
 }
 
 // stuckReview reports whether the row is a review session waiting for the owner: its orchestrator goes on without it,

@@ -197,6 +197,8 @@ type Service struct {
 	recoverOne sync.Mutex
 	// planning holds the stops of implementers whose orchestrator changed to plan (tests wait for them).
 	planning sync.WaitGroup
+	// reviewing holds the ends of spec sessions' review sessions at an approval (tests wait for them).
+	reviewing sync.WaitGroup
 	// sweeping lets one Sweep run at a time (a bring-up's and RunIdle's); sweptAt is RunIdle's last look for pending
 	// cleanups (zero: none yet), owned by RunIdle's goroutine.
 	sweeping sync.Mutex
@@ -2034,8 +2036,8 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 			spec.Agents = append(spec.Agents, flowdproto.AgentSpec{Name: a.Name, Model: a.Model, Effort: event.Effort(a.Effort)})
 		}
 	}
-	// A started session deploys nothing (controlDeploy), so only one no session started is offered deploy.
-	spec.Deploy = se.ParentID == nil && s.deployOffered(ctx)
+	// A started session and a spec session deploy nothing (controlDeploy), so only another one is offered deploy.
+	spec.Deploy = se.ParentID == nil && !spec.Spec && s.deployOffered(ctx)
 	// The preferences count only at a session's first start: flowd keeps those and ignores later ones. A session
 	// that has run goes on without them when the profile cannot be read, so a send, stop or command does not fail
 	// for a value flowd throws away; flowd then falls back to what it kept (or, its spec and log lost, the defaults).
@@ -3483,6 +3485,7 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 	status := se.Status
 	mode := se.Mode // likewise
 	turnOpen := se.TurnStartedAt != nil
+	spec := rowKind(se) == apitypes.SessionKindSpec // fixed at creation
 	// An orchestrator in plan has no implementer at work (its reviewers go on): looked at when the pass starts (a stop an earlier pass or
 	// Flow did not get to) and on each change to plan. Beside the mirror: it waits for the children lock, which a create
 	// holds across a sandbox start.
@@ -3588,6 +3591,9 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 		case event.KindPlanProposed:
 			if p, err := e.Payload(); err == nil {
 				ns.plan = firstLine(p.(*event.PlanProposed).Plan)
+				// A spec's plan proposed again (a change the owner asked for) is not approved until its own approval.
+				m.SpecProposed = spec
+				publish = publish || spec
 			}
 		case event.KindSessionStarted:
 			if p, err := e.Payload(); err == nil {
@@ -3608,9 +3614,13 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			}
 		case event.KindPlanResolved:
 			if p, err := e.Payload(); err == nil {
-				if pr := p.(*event.PlanResolved); pr.Decision == event.PlanDecisionApproved && pr.Mode != "" {
+				pr := p.(*event.PlanResolved)
+				if pr.Decision == event.PlanDecisionApproved && pr.Mode != "" {
 					m.Mode, publish = string(pr.Mode), true
 					s.keepHeld(ctx, se.ID, &m)
+				}
+				if spec && pr.Decision == event.PlanDecisionApproved {
+					m.SpecApproved, publish = &e.TS, true
 				}
 			}
 		}
@@ -3642,6 +3652,11 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 		}
 		if m.TurnEnded {
 			s.armRename(se.ID, ns)
+		}
+		if m.SpecApproved != nil {
+			// Beside the mirror: the archive stops a host and waits for the children lock, which a create holds across a
+			// sandbox start.
+			s.reviewing.Go(func() { s.endSpecReview(ctx, se.ID) })
 		}
 		if publish {
 			s.Publish(ctx, se.ID)

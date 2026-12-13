@@ -455,6 +455,12 @@ func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 	if m.OwnerWrote {
 		q += `, owner_wrote = 1`
 	}
+	switch {
+	case m.SpecApproved != nil:
+		q, args = q+`, spec_approved_at = ?`, append(args, store.Format(*m.SpecApproved))
+	case m.SpecProposed:
+		q += `, spec_approved_at = NULL`
+	}
 	res, err := s.DB.ExecContext(ctx, q+` WHERE id = ?`, append(args, id)...)
 	return affected(res, err, "session "+id)
 }
