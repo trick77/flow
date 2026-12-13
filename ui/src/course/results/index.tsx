@@ -21,6 +21,7 @@ import { MockReviewResult } from "./MockReviewResult";
 import { PlanResult } from "./PlanResult";
 import { ReleaseResult } from "./ReleaseResult";
 import { ReviewResult } from "./ReviewResult";
+import { SpecResult } from "./SpecResult";
 import { UnitsResult } from "./UnitsResult";
 
 // What a result needs besides its station: the session (a mock page opens
@@ -57,6 +58,8 @@ export function resultOf(st: Station, ctx: ResultCtx): ReactNode {
   const c = ctx.course;
   const step = st.step;
   switch (step.id) {
+    case "spec":
+      return step.spec ? <SpecResult spec={step.spec} /> : null;
     case "mock":
       return c.mocks?.length ? (
         <MockResult sessionId={ctx.sessionId} mocks={c.mocks} />

@@ -92,6 +92,9 @@ export const course = {
     releaseOk: "release command ok",
     started: "started {{at}}",
     runLink: "run {{id}}",
+    // The spec station of a build started from a spec.
+    specFrom: "Planned and approved in its spec session",
+    openSpec: "Open spec session",
     sep: " · ",
   },
   // The line in the open station where the course waits on the owner, and
@@ -146,6 +149,28 @@ export const course = {
     merge: "Merge",
     release: "Release",
     deploy: "Deploy",
+    spec: "Spec",
+  },
+  // A spec session's last station, kept in the UI (the course has no such
+  // step): what builds the approved plan. An en space each side of a middot.
+  build: {
+    name: "Build",
+    wait: "Choose what builds it",
+    here: "In this session · {{model}}",
+    hereText:
+      "{{model}} goes on right here. It already knows the code and the spec, so nothing is read twice.",
+    continue: "Continue here",
+    simple: "New session, simple",
+    simpleText:
+      "One model builds from the spec in a fresh session. No stations: you ask for release or deploy when you want them.",
+    orchestrated: "New session, orchestrated",
+    orchestratedText:
+      "An orchestrator briefs units, has them reviewed and takes them to the merge. Worth it for larger work. Pick an orchestrated model there.",
+    start: "Start",
+    // The choices, for a screen reader.
+    choices: "Ways to build it",
+    failed: "The session did not continue.",
+    built: "Built from this spec",
   },
   state: {
     pending: "not yet",
@@ -228,6 +253,8 @@ export const course = {
     mergeOverridden: "your pass, merge next",
     releaseDone: "started {{at}}",
     deployDone: "deployed {{at}}",
+    specVersion: "v{{n}}",
+    specApproved: "approved",
   },
   // The refusal card.
   cardTitle_one: "Merge refused: {{count}} stamp missing for {{head}}",
