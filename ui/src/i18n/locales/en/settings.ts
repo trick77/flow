@@ -208,7 +208,7 @@ export const settings = {
   // Deploy servers.
   deploy: "Deploy servers",
   deployHint:
-    "A deploy agent on a Docker host lets an orchestrator session deploy a release there; Flow stores only its URL and token.",
+    "A deploy agent on a Docker host lets a session deploy a release there; Flow stores only its URL and token.",
   deployLoadFailed: "The deploy servers could not be loaded.",
   deployEmpty: "No deploy server yet.",
   deployAgent: "agent {{version}}",
