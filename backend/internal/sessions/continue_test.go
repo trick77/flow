@@ -165,12 +165,18 @@ func TestContinue_heldWhileDown(t *testing.T) {
 	if err := r.sb.api.StopSession(t.Context(), spec.ID, false); err != nil {
 		t.Fatal(err)
 	}
+	updates, unsub, _ := r.hub.Subscribe("")
+	defer unsub()
 	if w := patch(t, r, spec.ID, `{"mode":"auto"}`); w.Code != http.StatusOK {
 		t.Fatalf("patch: %d %s", w.Code, w.Body)
 	}
 	se := row(t, r, spec.ID)
 	if se.SpecContinuedAt == nil || se.ModeCap != "auto" || se.Mode != "auto" {
 		t.Fatalf("row %+v", se)
+	}
+	// No mirror announces it with the host down: the continue itself does, so other tabs leave the Build station.
+	if got := updatesOf(updates, spec.ID); len(got) == 0 || got[len(got)-1].SpecContinuedAt == nil {
+		t.Errorf("announced %+v, want the last one continued", got)
 	}
 	sp, err := r.svc.Spec(t.Context(), se)
 	if err != nil {

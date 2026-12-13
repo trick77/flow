@@ -1965,7 +1965,12 @@ func (s *Service) continueSpec(ctx context.Context, id string, set event.Setting
 		return err
 	}
 	now := s.now()
-	return s.Store.Update(ctx, id, Patch{SpecContinued: &now})
+	if err := s.Store.Update(ctx, id, Patch{SpecContinued: &now}); err != nil {
+		return err
+	}
+	// changeSettingsAs announced the row before this write; with the host down no mirror announces it after.
+	s.Publish(ctx, id)
+	return nil
 }
 
 // changeSettingsAs is changeSettings under the command id cmdID.
