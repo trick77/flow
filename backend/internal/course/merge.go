@@ -1,6 +1,8 @@
 package course
 
 import (
+	"cmp"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -564,4 +566,44 @@ func pushesTo(args, defaults []string) bool {
 		}
 	}
 	return false
+}
+
+// PushedTo is the repository (owner/name) a push's output names: git's "To <remote>" line, a URL
+// (https://host/owner/name.git, ssh://git@host/owner/name) or scp form (git@host:owner/name.git). false when the
+// output names none, or more than one (a command that pushed to two places), or one not of that shape.
+func PushedTo(output string) (string, bool) {
+	repo := ""
+	for line := range strings.Lines(output) {
+		remote, ok := strings.CutPrefix(strings.TrimRight(line, "\r\n"), "To ")
+		if !ok || strings.ContainsAny(remote, " \t") {
+			continue
+		}
+		r := remoteRepo(remote)
+		if r == "" || (repo != "" && !strings.EqualFold(r, repo)) {
+			return "", false
+		}
+		repo = cmp.Or(repo, r)
+	}
+	return repo, repo != ""
+}
+
+// remoteRepo is owner/name of a git remote address; "" when it is none.
+func remoteRepo(remote string) string {
+	p := ""
+	if u, err := url.Parse(remote); err == nil && u.Scheme != "" && u.Host != "" {
+		p = u.Path
+	} else if _, after, ok := strings.Cut(remote, ":"); ok && !strings.Contains(remote, "://") {
+		p = after
+	} else {
+		return ""
+	}
+	parts := strings.Split(strings.Trim(strings.TrimSuffix(strings.TrimRight(p, "/"), ".git"), "/"), "/")
+	if len(parts) < 2 {
+		return ""
+	}
+	o, n := parts[len(parts)-2], parts[len(parts)-1]
+	if o == "" || n == "" {
+		return ""
+	}
+	return o + "/" + n
 }

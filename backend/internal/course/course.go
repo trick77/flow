@@ -1393,9 +1393,29 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 			f.pushFailed = false // a push through a wrapper (make push, a script) passed
 		}
 		m, found := f.merging(cmd, cmp.Or(p.Cwd, f.shellCwd()))
+		// A push says where it went (git's "To <remote>"), wherever its directory: one to a repository not the
+		// session's (cd $TMP/other && git push origin HEAD:master) merges nothing here, nor undoes a release.
+		pushedTo, named := "", false
+		// A repository it does not know yet in a directory of the session is a clone not found yet (course.repo comes
+		// after the call): that push counts where its directory says.
+		if found && m.DefaultPush && !m.PRMerge && f.mainRepo() != "" {
+			if r, ok := PushedTo(p.Output); ok {
+				t, _ := TargetOf(cmp.Or(p.Cwd, f.shellCwd()), cmd, f.mergeSeg)
+				switch c := f.canonical(r); {
+				case c != "":
+					pushedTo, named = c, true
+				case !f.inSession(t.Dir):
+					found = false
+				}
+			}
+		}
 		// A merge or release counts for the repository it runs in (repos.go): another one than the first keeps its own.
 		if found && (m.PRMerge || m.DefaultPush) {
-			if o := f.join(f.repoOf(cmd, p.Cwd, f.mergeSeg, m.PR)); o != nil {
+			repo := f.repoOf(cmd, p.Cwd, f.mergeSeg, m.PR)
+			if named {
+				repo = pushedTo
+			}
+			if o := f.join(repo); o != nil {
 				f.mergedIn(o, m, cmd, f.startOf(p.ToolID, at), at)
 				f.resetBefore(at, event.CourseStepIdDeploy)
 				f.forgetDeploys()
