@@ -2547,3 +2547,158 @@ describe("lead calls", () => {
     expect(c.answer).toMatchObject({ behavior: "deny" });
   });
 });
+
+describe("a spec session's review session", () => {
+  const CREATE = "mcp__flow__create_session";
+  const SEND = "mcp__flow__send_message";
+  const SPEC = { ...ROLE, specSession: true, mode: "plan" };
+  const REVIEW = { prompt: "p", title: "Review", role: "plan-reviewer" };
+  const LINE = (id: string) =>
+    `${id} "Review" status=working mode=plan review=plan-reviewer\nIt checks the plan.`;
+
+  interface Call {
+    name: string;
+    input: Record<string, unknown>;
+    // The tool's result text; error marks it failed.
+    text?: string;
+    error?: boolean;
+    agentID?: string;
+  }
+
+  // turn plays the calls in one turn, each with its result. The owner denies
+  // every request; asked lists the tools a request went out for.
+  async function turn(over: Record<string, unknown>, calls: Call[]) {
+    const answers: PermissionResult[] = [];
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(init());
+        for (const [i, c] of calls.entries()) {
+          const id = `toolu_${i}`;
+          ctx.emit(
+            c.agentID === undefined
+              ? assistant(`msg_${i}`, [
+                  { type: "tool_use", id, name: c.name, input: c.input },
+                ])
+              : {
+                  ...assistant(`msg_${i}`, [
+                    { type: "tool_use", id, name: c.name, input: c.input },
+                  ]),
+                  parent_tool_use_id: "toolu_agent",
+                },
+          );
+          const answer = await ctx.ask(c.name, c.input, {
+            toolUseID: id,
+            requestId: `req_${i}`,
+            ...(c.agentID !== undefined && { agentID: c.agentID }),
+          });
+          answers.push(answer);
+          ctx.emit({
+            ...base,
+            type: "user",
+            parent_tool_use_id: c.agentID === undefined ? null : "toolu_agent",
+            message: {
+              role: "user",
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: id,
+                  content: [{ type: "text", text: c.text ?? "Sent." }],
+                  is_error: c.error === true || answer.behavior === "deny",
+                },
+              ],
+            },
+          });
+        }
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start(over);
+    h.send("message.send", { messageId: "m", text: "go", origin: "user" });
+    const asked: string[] = [];
+    for (;;) {
+      const d = await h.until(
+        (d) => d.kind === "permission.requested" || d.kind === "turn.ended",
+        "a request or the turn's end",
+      );
+      if (d.kind === "turn.ended") break;
+      const r = d.data as { requestId: string; tool: string };
+      asked.push(r.tool);
+      h.send("permission.reply", { requestId: r.requestId, decision: "deny" });
+    }
+    await h.close();
+    return { asked, answers };
+  }
+
+  it("lets a send_message to its review session through unasked", async () => {
+    const send = { session: "s-rev", text: "What changed: …" };
+    const t = await turn(SPEC, [
+      { name: CREATE, input: REVIEW, text: LINE("s-rev") },
+      { name: SEND, input: send },
+    ]);
+    expect(t.asked).toEqual([]);
+    expect(t.answers[1]).toEqual({ behavior: "allow", updatedInput: send });
+  });
+
+  it("follows the last review session it started", async () => {
+    const t = await turn(SPEC, [
+      { name: CREATE, input: REVIEW, text: LINE("s-old") },
+      { name: CREATE, input: REVIEW, text: LINE("s-new") },
+      { name: SEND, input: { session: "s-old", text: "t" } },
+      { name: SEND, input: { session: "s-new", text: "t" } },
+    ]);
+    expect(t.asked).toEqual([SEND]);
+    expect(t.answers[2]).toMatchObject({ behavior: "deny" });
+    expect(t.answers[3]).toMatchObject({ behavior: "allow" });
+  });
+
+  it.each<[string, Record<string, unknown>, Call[]]>([
+    [
+      "another session",
+      SPEC,
+      [
+        { name: CREATE, input: REVIEW, text: LINE("s-rev") },
+        { name: SEND, input: { session: "s-other", text: "t" } },
+      ],
+    ],
+    [
+      "no review session yet",
+      SPEC,
+      [{ name: SEND, input: { session: "s-rev", text: "t" } }],
+    ],
+    [
+      "a create that failed",
+      SPEC,
+      [
+        { name: CREATE, input: REVIEW, text: "too_many_sessions", error: true },
+        { name: SEND, input: { session: "too_many_sessions", text: "t" } },
+      ],
+    ],
+    [
+      "a subagent's send",
+      SPEC,
+      [
+        { name: CREATE, input: REVIEW, text: LINE("s-rev") },
+        {
+          name: SEND,
+          input: { session: "s-rev", text: "t" },
+          agentID: "agent_1",
+        },
+      ],
+    ],
+    [
+      "a session that is no spec session",
+      { ...ROLE, mode: "plan" },
+      [
+        { name: CREATE, input: REVIEW, text: LINE("s-rev") },
+        { name: SEND, input: { session: "s-rev", text: "t" } },
+      ],
+    ],
+  ])("asks the owner: %s", async (_, over, calls) => {
+    const t = await turn(over, calls);
+    expect(t.asked).toEqual([SEND]);
+    expect(t.answers.at(-1)).toMatchObject({ behavior: "deny" });
+  });
+});
