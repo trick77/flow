@@ -2697,6 +2697,231 @@ describe("a spec session continued here", () => {
   });
 });
 
+describe("a spec session's mock-writer", () => {
+  const SPEC = {
+    specSession: true,
+    mode: "plan",
+    modeCap: "plan",
+    agents: {
+      "mock-writer": {
+        description: "Writes a mock",
+        prompt: "You write.",
+        model: "inherit",
+        tools: ["Write"],
+        permissionMode: "acceptEdits",
+      },
+    },
+  };
+  const hookInput = (
+    event: "PreToolUse" | "PostToolUse" | "PostToolUseFailure",
+    id: string,
+    type: string,
+  ) =>
+    ({
+      session_id: SID,
+      transcript_path: "/t",
+      cwd: CWD,
+      hook_event_name: event,
+      tool_name: "Agent",
+      tool_input: { subagent_type: type, prompt: "p", description: "d" },
+      tool_use_id: id,
+      ...(event === "PostToolUse" && { tool_response: {} }),
+      ...(event === "PostToolUseFailure" && { error: "failed" }),
+    }) as HookInput;
+
+  // Step is one subagent call's hooks, run as Claude Code runs them: every
+  // matching hook of the event, all awaited. modes is what the SDK was set to
+  // once they finished. Result: the call's result message alone (a refused
+  // launch). Write: a Write's PreToolUse hooks, by the agent type named (""
+  // the lead); their decisions go to writes.
+  type Step = [
+    "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "Result" | "Write",
+    string,
+    string,
+  ];
+
+  // turn plays one turn of steps, then ends it, and returns the SDK's modes
+  // after each step and at the end, and the drafts.
+  async function turn(
+    over: Record<string, unknown>,
+    steps: Step[],
+    inTurn = 0,
+  ) {
+    const signal = new AbortController().signal;
+    const after: string[][] = [];
+    const writes: unknown[] = [];
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(init());
+        for (const [event, id, type] of steps) {
+          if (event === "Result") {
+            ctx.emit({
+              ...base,
+              type: "user",
+              parent_tool_use_id: null,
+              message: {
+                role: "user",
+                content: [
+                  {
+                    type: "tool_result",
+                    tool_use_id: id,
+                    content: "refused",
+                    is_error: true,
+                  },
+                ],
+              },
+            });
+            await ctx.drained();
+            after.push([...ctx.modes]);
+            continue;
+          }
+          if (event === "Write") {
+            const input = {
+              session_id: SID,
+              transcript_path: "/t",
+              cwd: CWD,
+              hook_event_name: "PreToolUse",
+              tool_name: "Write",
+              tool_input: { file_path: `${CWD}/x.html`, content: "x" },
+              tool_use_id: id,
+              ...(type !== "" && { agent_id: "ag1", agent_type: type }),
+            } as HookInput;
+            const out = await Promise.all(
+              (ctx.options.hooks?.PreToolUse ?? [])
+                .filter((m) => m.matcher?.split("|").includes("Write"))
+                .flatMap((m) => m.hooks.map((hk) => hk(input, id, { signal }))),
+            );
+            writes.push(...out.filter((o) => Object.keys(o).length > 0));
+            after.push([...ctx.modes]);
+            continue;
+          }
+          const matchers = (ctx.options.hooks?.[event] ?? []).filter(
+            (m) => m.matcher === "Agent|Task",
+          );
+          await Promise.all(
+            matchers.flatMap((m) =>
+              m.hooks.map((hk) =>
+                hk(hookInput(event, id, type), id, { signal }),
+              ),
+            ),
+          );
+          if (event === "PreToolUse" && ctx.modes.at(-1) === "acceptEdits") {
+            // What the SDK reports in the window is no drift.
+            ctx.emit({
+              ...base,
+              type: "system",
+              subtype: "status",
+              status: null,
+              permissionMode: "acceptEdits",
+            });
+            await ctx.drained();
+          }
+          after.push([...ctx.modes]);
+        }
+        // The turn waits for that many mode changes before it ends: those
+        // came from the steps, not from the turn's end.
+        await waitFor(() => ctx.modes.length >= inTurn, "the mode changes");
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start({ ...SPEC, ...over });
+    h.send("message.send", { messageId: "m", text: "mock it", origin: "user" });
+    await h.kind("turn.ended");
+    await h.close();
+    return { after, writes, modes: sdk.calls[0].modes, drafts: h.drafts };
+  }
+
+  it("leaves plan for its run alone, unseen by the owner", async () => {
+    const t = await turn(
+      {},
+      [
+        ["PreToolUse", "a1", "mock-writer"],
+        ["PostToolUse", "a1", "mock-writer"],
+      ],
+      2,
+    );
+    // The launch waits for acceptEdits; its result puts plan back.
+    expect(t.after[0]).toEqual(["acceptEdits"]);
+    expect(t.modes).toEqual(["acceptEdits", "plan"]);
+    expect(t.drafts.filter((d) => d.kind === "session.settings")).toEqual([]);
+    expect(
+      t.drafts.filter(
+        (d) =>
+          d.kind === "notice" &&
+          (d.data as { code: string }).code === "mode_unmapped",
+      ),
+    ).toEqual([]);
+  });
+
+  it("keeps acceptEdits until the last of two runs ends, also on a failure", async () => {
+    const t = await turn(
+      {},
+      [
+        ["PreToolUse", "a1", "mock-writer"],
+        ["PreToolUse", "a2", "mock-writer"],
+        ["PostToolUseFailure", "a1", "mock-writer"],
+        ["PostToolUse", "a2", "mock-writer"],
+      ],
+      2,
+    );
+    expect(t.after[2]).toEqual(["acceptEdits"]);
+    expect(t.modes).toEqual(["acceptEdits", "plan"]);
+  });
+
+  it("puts plan back with the result of a launch refused after it opened", async () => {
+    const t = await turn(
+      {},
+      [
+        ["PreToolUse", "a1", "mock-writer"],
+        ["Result", "a1", "mock-writer"],
+      ],
+      2,
+    );
+    expect(t.modes).toEqual(["acceptEdits", "plan"]);
+  });
+
+  it("asks the owner for a write in the window unless the mock-writer's", async () => {
+    const ASK = {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "ask",
+      },
+    };
+    const t = await turn({}, [
+      ["Write", "w0", ""],
+      ["PreToolUse", "a1", "mock-writer"],
+      ["Write", "w1", "mock-writer"],
+      ["Write", "w2", ""],
+      ["Write", "w3", "general-purpose"],
+      ["PostToolUse", "a1", "mock-writer"],
+      ["Write", "w4", ""],
+    ]);
+    // Outside the window plan's own rules decide: no answer from the hook.
+    expect(t.writes).toEqual([ASK, ASK]);
+  });
+
+  it("puts plan back at the turn's end when no result came", async () => {
+    const t = await turn({}, [["PreToolUse", "a1", "mock-writer"]]);
+    expect(t.after[0]).toEqual(["acceptEdits"]);
+    expect(t.modes).toEqual(["acceptEdits", "plan"]);
+  });
+
+  it.each([
+    ["another subagent", {}, "Explore"],
+    ["a continued session", { modeCap: "auto" }, "mock-writer"],
+    ["a session with no spec", { specSession: false }, "mock-writer"],
+  ])("leaves the mode alone for %s", async (_, over, type) => {
+    const t = await turn(over, [
+      ["PreToolUse", "a1", type],
+      ["PostToolUse", "a1", type],
+    ]);
+    expect(t.modes).toEqual([]);
+  });
+});
+
 describe("a spec session's review session", () => {
   const CREATE = "mcp__flow__create_session";
   const SEND = "mcp__flow__send_message";

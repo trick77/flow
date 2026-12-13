@@ -107,8 +107,8 @@ export interface StartSpec {
 // StartAgent is one subagent definition; effort is never default (the SDK
 // takes low|medium|high|xhigh|max). An empty tools list is a subagent with no
 // tools. permissionMode: the mode its own tool calls run in (absent: the
-// session's); only acceptEdits, the one a spec session's mock-writer needs to
-// write while the session stays in plan.
+// session's); only acceptEdits, a spec session's mock-writer's. Claude Code
+// ignores it under a session in plan: mockWriterHook does the work there.
 export interface StartAgent {
   description: string;
   prompt: string;
@@ -328,6 +328,8 @@ export interface QueryState {
   // continueNoteDue: the ExitPlanMode call ending now was approved with the
   // session's continue and its result still lacks the note; read once.
   continueNoteDue?: () => boolean;
+  // mockWriter: a spec session's mock-writer runs (mockWriterHook).
+  mockWriter?: MockWriterWindow;
 }
 
 // systemAppend is what goes after Claude Code's own system prompt: Flow's
@@ -469,6 +471,79 @@ function subagentMatcher(
   };
 }
 
+// MOCK_WRITER is a spec session's mock subagent (claude.MockWriter).
+export const MOCK_WRITER = "mock-writer";
+
+// MockWriterWindow: start opens a mock-writer run's window (the session
+// leaves plan for acceptEdits) and resolves once the mode is set; end closes
+// it with the call's result and resolves once plan is back. open: a window is
+// open now. The session decides whether a window opens.
+export interface MockWriterWindow {
+  start: (toolUseId: string) => Promise<void>;
+  end: (toolUseId: string) => Promise<void>;
+  open: () => boolean;
+}
+
+// MOCK_WINDOW_ASKS: the calls acceptEdits would run unasked (edits, a
+// filesystem command); in a window only the mock-writer's do.
+const MOCK_WINDOW_ASKS = "Write|Edit|MultiEdit|NotebookEdit|Bash";
+
+// mockWindowScopeHook keeps a window the mock-writer's: the whole session is
+// in acceptEdits meanwhile, so a call of the lead or of another subagent run
+// beside it (same message) is asked of the owner, as plan would.
+export function mockWindowScopeHook(w: MockWriterWindow): HookCallback {
+  return (input) => {
+    if (input.hook_event_name !== "PreToolUse" || !w.open()) {
+      return Promise.resolve({});
+    }
+    const pre: PreToolUseHookInput = input;
+    if (pre.agent_id !== undefined && pre.agent_type === MOCK_WRITER) {
+      return Promise.resolve({});
+    }
+    return Promise.resolve({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse" as const,
+        permissionDecision: "ask" as const,
+      },
+    });
+  };
+}
+
+// mockWriterHook opens a window at a mock-writer launch and closes it with
+// any subagent call's result (the session ignores a call it opened none for).
+// Claude Code runs a subagent under a parent in plan in plan, its
+// definition's permissionMode ignored (measured on Claude Code 2.1.341: the
+// mock-writer got the plan-mode reminder and wrote a plan instead of the
+// mock), so the session itself leaves plan while the mock-writer runs. The
+// PreToolUse hooks all finish before the launch: the subagent starts in the
+// mode set here.
+export function mockWriterHook(w: MockWriterWindow): HookCallback {
+  return async (input) => {
+    if (
+      toolKind((input as { tool_name?: string }).tool_name ?? "") !== "subagent"
+    ) {
+      return {};
+    }
+    if (input.hook_event_name === "PreToolUse") {
+      const ti = input.tool_input;
+      if (
+        ti !== null &&
+        typeof ti === "object" &&
+        (ti as Record<string, unknown>).subagent_type === MOCK_WRITER
+      ) {
+        await w.start(input.tool_use_id);
+      }
+    } else if (
+      input.hook_event_name === "PostToolUse" ||
+      input.hook_event_name === "PostToolUseFailure"
+    ) {
+      // Awaited: a call queued behind the launch runs in plan again.
+      await w.end(input.tool_use_id);
+    }
+    return {};
+  };
+}
+
 // stopHook hands the Stop hook's session_crons to the session: every prompt
 // scheduled in the session (crons, /loop, a wake-up as a one-shot cron), the
 // one full list Claude Code gives. A CLI that sends none leaves the session's
@@ -514,6 +589,32 @@ function cwdHooks(
 }
 
 export function buildOptions(spec: StartSpec, st: QueryState): Options {
+  // A spec session's mock-writer runs open a window out of plan.
+  const window =
+    spec.specSession === true &&
+    spec.agents !== undefined &&
+    Object.hasOwn(spec.agents, MOCK_WRITER)
+      ? st.mockWriter
+      : undefined;
+  const mockWriter: HookCallbackMatcher[] =
+    window !== undefined
+      ? [{ matcher: "Agent|Task", hooks: [mockWriterHook(window)] }]
+      : [];
+  const mockScope: HookCallbackMatcher[] =
+    window !== undefined
+      ? [{ matcher: MOCK_WINDOW_ASKS, hooks: [mockWindowScopeHook(window)] }]
+      : [];
+  const post: HookCallbackMatcher[] = [
+    ...(spec.specSession === true && st.continueNoteDue !== undefined
+      ? [
+          {
+            matcher: "ExitPlanMode",
+            hooks: [continueNoteHook(st.continueNoteDue)],
+          },
+        ]
+      : []),
+    ...mockWriter,
+  ];
   const o: Options = {
     cwd: spec.cwd,
     pathToClaudeCodeExecutable: spec.claudeExecutable,
@@ -545,16 +646,11 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
               ? [specGuardMatcher(st.specGuarded)]
               : []),
             subagentMatcher(spec, st.lostAgents),
+            ...mockWriter,
+            ...mockScope,
           ],
-          ...(spec.specSession === true &&
-            st.continueNoteDue !== undefined && {
-              PostToolUse: [
-                {
-                  matcher: "ExitPlanMode",
-                  hooks: [continueNoteHook(st.continueNoteDue)],
-                },
-              ],
-            }),
+          ...(post.length > 0 && { PostToolUse: post }),
+          ...(mockWriter.length > 0 && { PostToolUseFailure: mockWriter }),
           Stop: [{ hooks: [stopHook(st.sessionCrons)] }],
         },
         st.admission,
@@ -623,9 +719,8 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
           if (a.disallowedTools !== undefined) {
             d.disallowedTools = a.disallowedTools;
           }
-          // The subagent's calls run in its own mode, not the session's:
-          // how a spec session's mock-writer writes while the session is
-          // held in plan.
+          // The subagent's own mode; not under a session in plan
+          // (mockWriterHook).
           if (a.permissionMode !== undefined) {
             d.permissionMode = a.permissionMode;
           }

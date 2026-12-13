@@ -228,10 +228,11 @@ const MockWriter = "mock-writer"
 const acceptEdits = "acceptEdits"
 
 // SpecRole is what a spec session (SessionSpec.Spec) adds to its start: the role's text and the mock-writer subagent.
-// The session itself stays in plan for good (its cap), where Claude Code writes no file but the plan; the mock-writer's
-// own permissionMode acceptEdits is what lets its Write and Edit run there: the SDK's AgentDefinition.permissionMode
-// sets the mode of the subagent's own calls (not measured on a live session yet). A write outside the session's
-// directories still asks the owner.
+// The session itself stays in plan for good (its cap), where Claude Code writes no file but the plan. Under a parent
+// in plan Claude Code runs a subagent in plan too, its definition's permissionMode ignored (measured on 2.1.341), so
+// the sidecar switches the session to acceptEdits while the mock-writer runs (sidecar mockWriterHook); the
+// definition's acceptEdits stays for a Claude Code that honours it. A write outside the session's directories still
+// asks the owner.
 // It runs on the session's model ("inherit"), so a model change takes it along. No policy: the session runs on one
 // model, as a standard session, and defines no implementer or plan reviewer: its plan reviewer is a session it starts.
 func SpecRole() (prompt string, defs map[string]Agent) {
