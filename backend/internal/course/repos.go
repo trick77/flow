@@ -907,6 +907,7 @@ type Awaiting struct {
 	Repo   string
 	Merged time.Time
 	Pin    string // origin's default branch right after that merge (course.pinned); "": not logged
+	Self   bool   // its own CI releases it (SelfRelease): the tag comes by itself, soon after the merge
 }
 
 // pin is a repository's course.pinned: the commit, and the merge it was read after.
@@ -932,24 +933,25 @@ func (f *Fold) pinned(repo, commit string) {
 	f.pins[repo] = pin{commit, merge.at}
 }
 
-// AwaitingTag is the repositories whose own CI releases them, merged in this cycle and not released: the host looks
-// for the tag that holds their merge (Tagged).
+// AwaitingTag is the repositories merged in this cycle and not released: the host looks for the tag that holds their
+// merge (Tagged). A release command the fold missed or misread, or one run outside the session, closes the step
+// too: the tag on origin is what counts, the command only the fast way to see it.
 func (f *Fold) AwaitingTag() []Awaiting {
 	var out []Awaiting
 	add := func(repo string, merged time.Time) {
-		a := Awaiting{Repo: repo, Merged: merged}
+		a := Awaiting{Repo: repo, Merged: merged, Self: f.self[repo]}
 		if p, ok := f.pins[repo]; ok && p.merged.Equal(merged) {
 			a.Pin = p.commit
 		}
 		out = append(out, a)
 	}
 	mg := f.steps[event.CourseStepIdMerge]
-	if main := f.mainRepo(); main != "" && f.self[main] && mg.state == event.CourseStateDone &&
+	if main := f.mainRepo(); main != "" && mg.state == event.CourseStateDone &&
 		f.steps[event.CourseStepIdRelease].state != event.CourseStateDone {
 		add(main, mg.at)
 	}
 	for _, o := range f.shown() {
-		if f.self[o.repo] && o.merge.state == event.CourseStateDone && o.release.state != event.CourseStateDone {
+		if o.merge.state == event.CourseStateDone && o.release.state != event.CourseStateDone {
 			add(o.repo, o.merge.at)
 		}
 	}

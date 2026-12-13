@@ -2434,7 +2434,9 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
 - A repository whose own CI releases on a push to its default branch (its workflows: such a trigger plus a release
   job) shows release `ci` once merged, no release button: no command of the agent's releases it. A version tag on
   origin that holds the merged commit stamps it `done`; the host reads tags right after the merge, at turn end and
-  every 60 s while one waits, up to 30 min per merge.
+  every 60 s while one waits, up to 30 min per merge. Every other repository's release closes the same way when no
+  release command the fold saw did (one by hand, a misread one): read right after the merge and at each turn end,
+  then every 60 s for 30 min after it.
 - The owner's pass: `course.override {head}` holds for that commit; a new commit needs the stamps again. It is keyed
   on the HEAD of the repository the command merges in (unknown: the first with commits of its own).
 - The guard is a default, not a setting: the owner's pass is the one way past it, per commit.

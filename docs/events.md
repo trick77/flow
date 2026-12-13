@@ -317,7 +317,7 @@ round (mock and mock review shown once a mock round ran). Other roles log none.
 | `course.refused` | by the host when its guard denies a merge command | `command`, `missing` (step ids), `head`, `repo` (the repository it merges in, when known); a recap item |
 | `course.overridden` | by the host for the owner's `course.override` | `head`; holds for that commit, never used up; a recap item |
 | `course.repo` | by the host when a shell command names a directory below the session directory whose git toplevel no worktree holds | `path` (the toplevel), `repo` (owner/name from origin's URL), `default` (origin/HEAD, else master, else main); from here on commands there count for it, a push to its default merges |
-| `course.pinned` | by the host right after a merge ended ok in a repository whose own CI releases it | `repo`, `commit` (origin's default branch then); a restart keeps it, never a fresh tip |
+| `course.pinned` | by the host right after a merge ended ok | `repo`, `commit` (origin's default branch then); a restart keeps it, never a fresh tip |
 | `course.tagged` | by the host when a version tag on origin holds that pinned commit | `repo`, `tag`; the repository's release is done |
 
 Facts, never claims: mock = a mock round being built: an implementer Agent run of a cycle with no unit yet whose
@@ -516,6 +516,12 @@ as the host read it right after the merge (`git ls-remote`, logged as `course.pi
 without touching any ref, `git merge-base --is-ancestor`): then `course.tagged`, the step `done` at its time,
 `version` that tag. Read right after the pin, at turn end and every 60 s while such a repository waits, at most 30
 min per merge; errors are read again on the next tick. A merge with no pin logged (the host went first) stays `ci`.
+
+Every other merged repository waits for the same tag with its release step `pending`: a release command the fold
+saw closes it at once, a tag that holds the pin closes it too (a release the fold missed, misread, or that ran outside
+the session; a later merge the fold took for this repository's that origin already released). Read right after the
+pin and at each turn end, then every 60 s for 30 min after it (a release workflow the turn started tags minutes after
+the turn ended); never given up: a release by hand may come hours later, and the Release button's message ends a turn.
 
 ## Mock elements
 

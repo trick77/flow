@@ -1241,7 +1241,7 @@ export interface CourseRelease {
   run?: string;
   /**
    * The tag the command named (gh release create <tag>, a pushed tag), or the version tag on origin that
-   * first held the merge of a repository whose CI releases itself; absent when it named none.
+   * first held the merge when no release command closed the step; absent when it named none.
    */
   version?: string;
   /** Its repository (owner/name); set only in course.updated releases. */
@@ -1360,15 +1360,18 @@ export interface CourseRepo {
 }
 
 /**
- * Where origin's default branch stood right after a merge in repo, whose own CI releases it: the
- * version tag that holds commit closes its release.
+ * Where origin's default branch stood right after a merge in repo: the version tag that holds commit
+ * closes its release.
  */
 export interface CoursePinned {
   repo: string;
   commit: string;
 }
 
-/** A version tag on origin holds repo's pinned merge: its release is done, by its own CI. */
+/**
+ * A version tag on origin holds repo's pinned merge: its release is done, by its own CI or by a
+ * release the session's commands did not show.
+ */
 export interface CourseTagged {
   repo: string;
   tag: string;

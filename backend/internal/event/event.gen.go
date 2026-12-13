@@ -1519,7 +1519,7 @@ type CourseRelease struct {
 	// printed; absent when it printed none.
 	Run string `json:"run,omitempty"`
 	// The tag the command named (gh release create <tag>, a pushed tag), or the version tag on origin that first
-	// held the merge of a repository whose CI releases itself; absent when it named none.
+	// held the merge when no release command closed the step; absent when it named none.
 	Version string `json:"version,omitempty"`
 	// Its repository (owner/name); set only in course.updated releases.
 	Repo string `json:"repo,omitempty"`
@@ -1609,14 +1609,15 @@ type CourseRepo struct {
 	Default string `json:"default"`
 }
 
-// CoursePinned: Where origin's default branch stood right after a merge in repo, whose own CI releases it: the
-// version tag that holds commit closes its release.
+// CoursePinned: Where origin's default branch stood right after a merge in repo: the version tag that holds
+// commit closes its release.
 type CoursePinned struct {
 	Repo   string `json:"repo"`
 	Commit string `json:"commit"`
 }
 
-// CourseTagged: A version tag on origin holds repo's pinned merge: its release is done, by its own CI.
+// CourseTagged: A version tag on origin holds repo's pinned merge: its release is done, by its own CI or by a
+// release the session's commands did not show.
 type CourseTagged struct {
 	Repo string `json:"repo"`
 	Tag  string `json:"tag"`

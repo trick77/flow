@@ -1107,7 +1107,7 @@
       "properties": {
         "at": { "type": "string", "format": "date-time", "description": "When the release command started." },
         "run": { "type": "string", "description": "The first GitHub Actions run address (https://github.com/<owner>/<repo>/actions/runs/<id>) the command printed; absent when it printed none." },
-        "version": { "type": "string", "description": "The tag the command named (gh release create <tag>, a pushed tag), or the version tag on origin that first held the merge of a repository whose CI releases itself; absent when it named none." },
+        "version": { "type": "string", "description": "The tag the command named (gh release create <tag>, a pushed tag), or the version tag on origin that first held the merge when no release command closed the step; absent when it named none." },
         "repo": { "type": "string", "description": "Its repository (owner/name); set only in course.updated releases." }
       }
     },
@@ -1171,13 +1171,13 @@
     },
     "CoursePinned": {
       "type": "object",
-      "description": "Where origin's default branch stood right after a merge in repo, whose own CI releases it: the version tag that holds commit closes its release.",
+      "description": "Where origin's default branch stood right after a merge in repo: the version tag that holds commit closes its release.",
       "required": ["repo", "commit"],
       "properties": { "repo": { "type": "string" }, "commit": { "type": "string" } }
     },
     "CourseTagged": {
       "type": "object",
-      "description": "A version tag on origin holds repo's pinned merge: its release is done, by its own CI.",
+      "description": "A version tag on origin holds repo's pinned merge: its release is done, by its own CI or by a release the session's commands did not show.",
       "required": ["repo", "tag"],
       "properties": { "repo": { "type": "string" }, "tag": { "type": "string" } }
     },

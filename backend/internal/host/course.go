@@ -272,7 +272,7 @@ func (h *Host) courseTags() {
 		switch {
 		case !ok:
 		case a.Pin != "":
-			waiting[a.Repo] = tagWait{dir: d[0], def: d[1], merged: a.Merged, pin: a.Pin}
+			waiting[a.Repo] = tagWait{dir: d[0], def: d[1], merged: a.Merged, pin: a.Pin, self: a.Self}
 		case h.courseLive && !a.Merged.Before(h.liveSince):
 			h.coursePin(a, d[0], d[1]) // a merge of this run: never a fresh tip for one the log holds unpinned
 		}
