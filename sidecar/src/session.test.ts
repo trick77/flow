@@ -2571,10 +2571,12 @@ describe("a spec session continued here", () => {
   } as HookInput;
 
   // run plays one turn: the guard asked, a plan proposed and answered, the
-  // guard and the plan's note asked again. between runs once the plan waits.
+  // guard and the plan's note asked again. first runs before the message,
+  // between once the plan waits.
   async function run(
     over: Record<string, unknown>,
     between: (h: ReturnType<typeof harness>) => void,
+    first?: (h: ReturnType<typeof harness>) => void,
   ) {
     const signal = new AbortController().signal;
     const got: Record<string, unknown> = {};
@@ -2615,6 +2617,7 @@ describe("a spec session continued here", () => {
     ]);
     const h = harness(sdk.query);
     h.start({ specSession: true, mode: "plan", modeCap: "plan", ...over });
+    first?.(h);
     h.send("message.send", { messageId: "m", text: "spec it", origin: "user" });
     await h.kind("plan.proposed");
     between(h);
@@ -2664,6 +2667,23 @@ describe("a spec session continued here", () => {
     expect(got.note).toEqual({});
   });
 
+  it("notes no later plan after a continue by mode change", async () => {
+    const got = await run(
+      {},
+      (h) => {
+        h.send("plan.reply", {
+          requestId: "req_p",
+          decision: "approved",
+          mode: "auto",
+        });
+      },
+      (h) => h.send("settings.set", { mode: "auto", modeCap: "auto" }),
+    );
+    expect(got.before).toEqual({});
+    expect(got.plan).toMatchObject({ behavior: "allow" });
+    expect(got.note).toEqual({});
+  });
+
   it("starts unguarded with its cap lifted", async () => {
     const got = await run({ modeCap: "auto" }, (h) => {
       h.send("plan.reply", {
@@ -2673,6 +2693,7 @@ describe("a spec session continued here", () => {
       });
     });
     expect(got.before).toEqual({});
+    expect(got.note).toEqual({});
   });
 });
 
