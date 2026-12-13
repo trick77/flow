@@ -227,6 +227,37 @@ export function NetworkPage({
           />
         )}
         {actionError && <p className="page-error">{actionError}</p>}
+        {(tab === "allowed" || tab === "blocked") &&
+          data.overview.merge
+            .filter((m) => m.verdict === (tab === "allowed" ? "allow" : "deny"))
+            .map((m) => (
+              <div key={`${m.pattern}:${m.port ?? 0}`} className="eg-merge">
+                <span>
+                  {t("mergeLine", {
+                    count: m.count,
+                    n: formatNumber(m.count),
+                  })}{" "}
+                  <code className="eg-host">{m.pattern}</code>
+                  {m.port ? ` (${t("port", { port: m.port })})` : ""}
+                </span>
+                <button
+                  type="button"
+                  className="btn sm"
+                  disabled={busy}
+                  onClick={() =>
+                    act(() =>
+                      createEgressRule({
+                        pattern: m.pattern,
+                        verdict: m.verdict,
+                        ...(m.port ? { port: m.port } : {}),
+                      }),
+                    )
+                  }
+                >
+                  {t("merge")}
+                </button>
+              </div>
+            ))}
         {tab === "allowed" && ruleList(allowed)}
         {tab === "blocked" && ruleList(blocked)}
         {(tab === "allowed" || tab === "blocked") && (
@@ -435,7 +466,7 @@ function RuleTable({
 // looksIPv6 is a pattern the proxy could never refuse: it dials IPv4 only.
 const looksIPv6 = (s: string) => /^[0-9a-f:]*:[0-9a-f:]*(\/\d+)?$/i.test(s);
 
-// AddRule adds a host by hand: a host or *.domain with an optional port; the
+// AddRule adds a host by hand: a host, *.domain or label glob with an optional port; the
 // blocked list also takes an IPv4 address or network.
 function AddRule({
   verdict,

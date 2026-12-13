@@ -108,6 +108,16 @@ export function AskBanner({
         >
           {t("always")}
         </button>
+        {ask.pattern && (
+          <button
+            type="button"
+            className="btn sm"
+            disabled={busy}
+            onClick={() => answer("pattern")}
+          >
+            {t("alwaysPattern", { pattern: ask.pattern })}
+          </button>
+        )}
         <button
           type="button"
           className="btn sm"

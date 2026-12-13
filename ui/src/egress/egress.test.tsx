@@ -34,6 +34,7 @@ const overview = (o: Partial<EgressOverview> = {}): EgressOverview => ({
   blocked: 1,
   builtin: [{ pattern: "github.com", why: "git, gh" }],
   own: [],
+  merge: [],
   ...o,
 });
 
@@ -92,6 +93,26 @@ afterEach(() => {
 });
 
 describe("useEgressAsks", () => {
+  it("reads again when a question with a pattern arrives", async () => {
+    const pattern = "sa*.example.net";
+    const calls = routeFetch({
+      "GET /api/egress/asks": [
+        json(200, [ask("a")]),
+        json(200, [ask("a", { pattern }), ask("b", { pattern })]),
+      ],
+    });
+    const { result } = renderHook(() => useEgressAsks());
+    await waitFor(() => expect(result.current.asks).toHaveLength(1));
+    act(() =>
+      result.current.follower.onEvent({
+        kind: "egress.asked",
+        egressAsk: ask("b", { pattern }),
+      }),
+    );
+    await waitFor(() => expect(result.current.asks[0]?.pattern).toBe(pattern));
+    expect(calls).toHaveLength(2);
+  });
+
   it("reads on reopen and keeps a frame that came during the read", async () => {
     let resolve: (r: Response) => void = () => {};
     const calls = routeFetch({
@@ -173,6 +194,25 @@ describe("AskBanner", () => {
       { answer: "always" },
       { answer: "hour" },
     ]);
+  });
+
+  it("offers the suggested pattern only when the ask has one", async () => {
+    const calls = routeFetch({ "POST /api/egress/asks/a": json(204) });
+    const answered = vi.fn();
+    const { rerender } = render(
+      <AskBanner asks={[ask("b")]} onAnswered={answered} />,
+    );
+    expect(screen.getAllByRole("button")).toHaveLength(3);
+    const label = "Always allow sa*.blob.example.net";
+    rerender(
+      <AskBanner
+        asks={[ask("a", { pattern: "sa*.blob.example.net" })]}
+        onAnswered={answered}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: label }));
+    await waitFor(() => expect(answered).toHaveBeenCalledWith("a"));
+    expect(calls.map((c) => c.body)).toEqual([{ answer: "pattern" }]);
   });
 
   it("shows the description of the ask shown, none without one", () => {
@@ -263,6 +303,34 @@ describe("NetworkPage", () => {
         { pattern: "ok.example", verdict: "allow", port: 8443 },
       ],
     );
+  });
+
+  it("merges sibling rules into their pattern, on their verdict's tab only", async () => {
+    const calls = routeFetch({
+      "GET /api/egress": json(
+        200,
+        overview({
+          merge: [
+            { pattern: "sa*.blob.example.net", verdict: "allow", count: 6 },
+          ],
+        }),
+      ),
+      "GET /api/egress/rules": json(200, rules),
+      "GET /api/egress/log": json(200, log),
+      "POST /api/egress/rules": json(201, rules[0]),
+    });
+    render(<NetworkPage projects={projects} onSettings={() => {}} />);
+    await screen.findByText("api.stripe.com");
+    const line = screen.getByText("sa*.blob.example.net").closest("div")!;
+    expect(line).toHaveTextContent("6 rules fit");
+    fireEvent.click(within(line).getByRole("button", { name: en.merge }));
+    await waitFor(() =>
+      expect(
+        calls.filter((c) => c.method === "POST").map((c) => c.body),
+      ).toEqual([{ pattern: "sa*.blob.example.net", verdict: "allow" }]),
+    );
+    fireEvent.click(screen.getByRole("tab", { name: /Blocked 2/ }));
+    expect(screen.queryByText("sa*.blob.example.net")).toBeNull();
   });
 
   it("refuses an IPv6 net and a bad port before sending a block", async () => {

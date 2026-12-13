@@ -7,7 +7,8 @@ import type { StreamFollower } from "../sidebar/useSessions";
 export interface EgressAsks {
   // asks are the open questions, oldest first.
   asks: EgressAsk[];
-  // drop takes a question away at once (its answer was taken).
+  // drop takes a question away at once (its answer was taken) and reads the
+  // rest again.
   drop: (id: string) => void;
   // described counts the egress.described frames and the stream's reopens:
   // hosts got descriptions, whoever shows egress lists reads them again when
@@ -38,8 +39,9 @@ export function applyAskEvent(list: EgressAsk[], e: AppEvent): EgressAsk[] {
 }
 
 // useEgressAsks keeps the open network questions: read on mount and on every
-// (re)open of /api/events (it has no replay) and on egress.described, changed
-// by egress.asked and egress.settled in between. Frames that arrive while a read is under way are
+// (re)open of /api/events (it has no replay), on egress.described and when a
+// suggested pattern may have changed, changed by egress.asked and
+// egress.settled in between. Frames that arrive while a read is under way are
 // applied again on top of its answer; only the newest read counts. A failed
 // read keeps what is shown.
 export function useEgressAsks(): EgressAsks {
@@ -68,9 +70,21 @@ export function useEgressAsks(): EgressAsks {
     reload();
   }, [reload]);
 
-  const drop = useCallback((id: string) => {
-    setAsks((list) => list.filter((a) => a.id !== id));
-  }, []);
+  // patterned: a question shown offers a pattern.
+  const patterned = useRef(false);
+  useEffect(() => {
+    patterned.current = asks.some((a) => a.pattern);
+  }, [asks]);
+
+  // An answer can change the others' suggested pattern (a rule now shares
+  // it, or the pattern decided them): read them again.
+  const drop = useCallback(
+    (id: string) => {
+      setAsks((list) => list.filter((a) => a.id !== id));
+      reload();
+    },
+    [reload],
+  );
 
   // opened: the stream opened before. A reopen may have missed
   // egress.described frames, so it counts as one; the first open does not
@@ -88,6 +102,13 @@ export function useEgressAsks(): EgressAsks {
         if (e.kind !== "egress.asked" && e.kind !== "egress.settled") return;
         during.current?.push(e);
         setAsks((list) => applyAskEvent(list, e));
+        // A pattern is read anew each time: a question with one has a
+        // sibling, the others shown may now get it; a question closing can
+        // take it from the rest.
+        if (
+          e.kind === "egress.asked" ? e.egressAsk?.pattern : patterned.current
+        )
+          reload();
       },
       onOpen: () => {
         if (opened.current) setDescribed((n) => n + 1);

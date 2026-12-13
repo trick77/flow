@@ -122,11 +122,27 @@
 }
 .eg-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   min-width: 0;
 }
 .eg-filter {
   max-width: 360px;
+}
+.eg-merge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  font-size: 0.8125rem;
+}
+.eg-merge > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .eg-table {
   width: 100%;
