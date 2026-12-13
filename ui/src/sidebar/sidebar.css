@@ -530,12 +530,20 @@
   padding: 0;
 }
 /* A session under its project's head: title and status on one line, the
-   branch below; no project line. */
+   course or schedule marks below; no project line. */
 .srow.in-proj {
   grid-template-rows: 20px 16px;
 }
 .srow.in-proj .s-title {
   grid-column: 1;
+}
+/* A row with nothing for its last line: no empty gap below it. */
+.srow.one {
+  grid-template-rows: 16px 20px;
+}
+.srow.in-proj.one {
+  grid-template-rows: 20px;
+  align-items: center;
 }
 .sb-proj-h .nm,
 .sb-prow .nm {
@@ -784,24 +792,6 @@ button.sb-prow:hover {
   }
 }
 
-/* "· 4 repos" after the branch of a multi-repository session. */
-.s-branch .s-repos,
-.s-branch .s-sep {
-  flex: 0 0 auto;
-  overflow: visible;
-  color: var(--color-muted-2);
-  font-family: var(--font-sans);
-  font-size: 0.6875rem;
-}
-/* A space's width (0.211em in the sans font) to its count, not the line's
-   6px gap. */
-.s-branch .s-sep {
-  margin-right: calc(0.211em - 6px);
-}
-/* Without a branch the count has nothing before it. */
-.s-branch.nobranch .s-sep:first-child {
-  display: none;
-}
 /* How many other children run: never cut off with the title before it. */
 .s-branch .s-more {
   flex: 0 0 auto;
