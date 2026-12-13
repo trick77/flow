@@ -171,4 +171,11 @@ describe("a spec session's stale plan check", () => {
     expect(problem(stale("done"))).toBeUndefined();
     expect(now(session("idle", stale("done")), [])).toBeUndefined();
   });
+
+  it("names a check nobody read while the plan waits, not once approved", () => {
+    const unread = (plan: CourseStep["state"]) =>
+      course(step("plan", plan, { version: 1 }), step("plan_check", "missing"));
+    expect(problem(unread("running"))?.id).toBe("plan_check");
+    expect(problem(unread("done"))).toBeUndefined();
+  });
 });

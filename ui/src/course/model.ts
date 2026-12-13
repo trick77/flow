@@ -47,10 +47,14 @@ export function staleCheck(c: Pick<Course, "steps">): CourseStep | undefined {
 }
 
 // looks: the step wants the owner's look in this course (needsLook), a
-// plan check gone stale behind an approved plan not.
+// plan check stale or unread (missing) behind an approved plan not: the
+// owner approved without it.
 function looks(c: Pick<Course, "steps">, s: CourseStep): boolean {
   if (!needsLook(s)) return false;
-  return s.id !== "plan_check" || s.state !== "stale" || !!staleCheck(c);
+  return (
+    s.id !== "plan_check" ||
+    c.steps.find((p) => p.id === "plan")?.state !== "done"
+  );
 }
 
 // problem is the step the sidebar names: the first that wants a look, the
@@ -468,6 +472,9 @@ function richer(t: T, s: CourseStep, o: FactOf): string | undefined {
         ? t("sm.read", { v: s.read })
         : t("sm.readStale", { read: s.read, v });
     }
+    // The reviewer failed or its answer could not be read: nobody read it.
+    case "plan_check:missing":
+      return t("sm.checkMissing");
     case "units:running": {
       const units = unitsOf(c, "units");
       if (units.length === 0) return undefined;

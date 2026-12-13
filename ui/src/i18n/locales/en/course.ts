@@ -205,6 +205,7 @@ export const course = {
     mockReviewRunning: "awaiting your look",
     mockReviewDone: "accepted with the plan",
     checkDone: "reviewed {{at}}",
+    checkMissing: "the review gave no answer",
     unitsRunning_one: "{{count}} unit started",
     unitsRunning_other: "{{count}} units started",
     unitsDone_one: "{{count}} unit done",
