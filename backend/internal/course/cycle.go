@@ -49,6 +49,7 @@ func (f *Fold) openCycle(m mark, planned bool) {
 		}
 	}
 	f.pushFailed, f.fixed = false, false
+	f.planVersion, f.planWaiting = 0, false // a new cycle's plans count from 1
 	if planned {
 		f.approved = false
 		for _, id := range []event.CourseStepId{event.CourseStepIdDeploy, event.CourseStepIdRelease,
@@ -70,7 +71,7 @@ func (f *Fold) openCycle(m mark, planned bool) {
 			if s := f.steps[id]; !s.at.After(f.approvedAt) {
 				f.reset(id)
 				if id == event.CourseStepIdPlanCheck {
-					f.checkTool, f.checkChild, f.checkOK = "", false, false
+					f.checkTool, f.checkChild, f.checkOK, f.check = "", false, false, checkRead{}
 				}
 			} else {
 				kept = append(kept, id)
@@ -83,7 +84,7 @@ func (f *Fold) openCycle(m mark, planned bool) {
 			event.CourseStepIdPlanCheck)
 		f.steps[event.CourseStepIdPlan].state = event.CourseStateNone
 		f.steps[event.CourseStepIdPlanCheck].state = event.CourseStateNone
-		f.checkTool, f.checkChild, f.checkOK = "", false, false
+		f.checkTool, f.checkChild, f.checkOK, f.check = "", false, false, checkRead{}
 	}
 	f.mockRan = slices.Contains(kept, event.CourseStepIdMock)
 	f.newCycle(f.mockRan)

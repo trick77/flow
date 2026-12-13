@@ -1112,6 +1112,8 @@ export interface CourseStep {
   level?: string;
   pr?: number;
   repo?: string;
+  version?: number;
+  read?: number;
 }
 
 /** A way back the course took, as course.updated logs it (contract/events.schema.json, CourseBack). */
@@ -1176,6 +1178,7 @@ export interface CourseObjection {
   claim: string;
   why?: string;
   change?: string;
+  pass?: number;
 }
 
 /**

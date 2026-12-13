@@ -309,11 +309,13 @@ off the `settled` one. A child's `unseen`, `pinned`, `settled`, done and failed 
 
 An orchestrator session's host folds its own log and its worktrees' git into a course (`internal/course`): steps
 mock, mock review, plan, plan check, units, code review, fixes, gate, merge, release, deploy, each with a state and a
-round (mock and mock review shown once a mock round ran). Other roles log none.
+round (mock and mock review shown once a mock round ran). A spec session's host folds the first part only: mock, mock
+review, plan, plan check; nothing it runs is a unit, review, push, merge, release or deploy, it reads no git, and its
+guard lets every command through. Other sessions log none.
 
 | Event | Written | Carries |
 |---|---|---|
-| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `units` (the cycle's implementer runs), `mocks` (the mock rounds' pages), `objections` (the last plan check's), `passes` (the code review passes and their findings), `gateLine` (the passing push hook's last line), `pull` (the cycle's pull request), `release` (the cycle's release), `pulls`/`releases` (per repository, with `repo`, only while more than one is in the cycle), `earlier` (the finished cycles before it), `head`; Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
+| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `units` (the cycle's implementer runs), `mocks` (the mock rounds' pages), `objections` (the cycle's plan check passes', by `pass`), `passes` (the code review passes and their findings), `gateLine` (the passing push hook's last line), `pull` (the cycle's pull request), `release` (the cycle's release), `pulls`/`releases` (per repository, with `repo`, only while more than one is in the cycle), `earlier` (the finished cycles before it), `head`; Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
 | `course.refused` | by the host when its guard denies a merge command | `command`, `missing` (step ids), `head`, `repo` (the repository it merges in, when known); a recap item |
 | `course.overridden` | by the host for the owner's `course.override` | `head`; holds for that commit, never used up; a recap item |
 | `course.repo` | by the host when a shell command names a directory below the session directory whose git toplevel no worktree holds | `path` (the toplevel), `repo` (owner/name from origin's URL), `default` (origin/HEAD, else master, else main); from here on commands there count for it, a push to its default merges |
@@ -322,7 +324,10 @@ round (mock and mock review shown once a mock round ran). Other roles log none.
 
 Facts, never claims: mock = a mock round being built: an implementer Agent run of a cycle with no unit yet whose
 subagent writes (Edit/Write) only `*.html` paths, from its start to its end, or the orchestrator's own `*.html` write
-before the approval, until its turn ends; mock review = the owner's look at it, from the round's end to the next
+before the approval, until its turn ends (in a spec session: a `mock-writer` Agent run from its start to its end,
+whatever it writes, or the session's own write before the approval of a page or an asset: `.htm(l)`, `.css`, `.js`,
+`.mjs`, `.svg`, `.png`, `.jp(e)g`, `.gif`, `.webp`, `.avif`, `.ico`; an orchestrator's `mock-writer` run is nothing);
+mock review = the owner's look at it, from the round's end to the next
 round (the way back), the next plan proposal, the approval or the cycle's first unit (built without a new plan). A
 mock the orchestrator writes in the turn that proposes the plan is seen with the plan: its look runs until the plan's
 approval (a rejection leaves it open). Implementer runs of one turn are one round: a further run that writes a mock
@@ -334,8 +339,17 @@ reading writes, not declarations: until a cycle's first counted unit, an impleme
 first write (a non-HTML write makes it and every other such run a unit from its start, and puts back what a page it
 wrote changed; a run that wrote nothing is a unit at its end; a round whose own run ended is built when the runs that
 joined it turn out units); a first run that changes only HTML reads as a mock
-round; once a unit counted in the cycle, every run is a unit. Plan = the owner's approval; plan check =
-a `plan-reviewer` run (Claude composition) or the review session's report (Mixed); units = implementer runs after
+round; once a unit counted in the cycle, every run is a unit. Plan = the owner's approval, `version` the plans
+proposed in the cycle (each `plan.proposed` the next, from 1; a short plan a mock round takes back is taken back with
+it); plan check = a `plan-reviewer` run (Claude composition) or the review session's report (Mixed: a
+`create_session` with role `plan-reviewer`); a `send_message` to such a session (any cycle) is a further pass,
+counted as one (way back plan check → plan as for any check), answered by its next report in a `wait_for_sessions`
+answer. `read` = the version the cycle's latest check read: the first plan proposed after its start (a check runs
+before the proposal it belongs to; one while a plan waits reads the re-proposal that works its objections in); until
+one follows, the plan waiting for the owner, else the one the next proposal gets (1 after an approval). A spec
+session's review session's report ends the pass (`done`; an orchestrator's ends with the approval, as before), and a
+plan proposed with a higher version than a finished check's `read` makes the check `stale` until the next pass; an
+orchestrator's check keeps its state (it does not check twice). Units = implementer runs after
 the approval, a started session's ending only on its done or failed report or a `wait_for_sessions` answer telling
 it at rest (the answer withdraws the report), a delivered `send_message` to an implementer at rest running it again
 (across cycles too); code review = the orchestrator's own
@@ -468,12 +482,15 @@ out. `to` is the path below the session directory (the parent of a worktree, `wo
 read against `session.started.cwd`: `/<worktree dir>/<path>`, which the session's files preview serves; absent
 outside it. At most 32, the oldest dropped; a new cycle keeps them exactly when it keeps the mock step.
 
-Objections (`objections`) are the last finished plan check's, read from the reviewer's answer in the block
+Objections (`objections`) are the cycle's plan check passes', `pass` the plan check's `count` when the pass began
+(the highest is the last check's), read from the reviewer's answer in the block
 `PlanReviewerPrompt` asks for (`OBJECTIONS: <n>`, then `<k>. <claim> → <why> → <change>`; text around the block, an
 objection wrapped over lines and `->` tolerated): a `plan-reviewer` Agent call's output when it ends `ok`, or a review
 session's last text in a `wait_for_sessions` answer telling it at rest (the indented lines under its head line). Each
-part at most 300 bytes, a missing `why`/`change` absent; at most 5. A new check's start clears them; an answer without
-an `OBJECTIONS:` line leaves none. A new cycle keeps them exactly when it keeps the plan check step. This is the
+part at most 300 bytes, a missing `why`/`change` absent; at most 5 a pass, 20 in all (the oldest pass's dropped first).
+A further pass keeps the earlier passes'; the cycle's first check (count 1 again) clears them; an answer replaces its
+own pass's, one without an `OBJECTIONS:` line adds none. A new cycle keeps them exactly when it keeps the plan check
+step. This is the
 reviewer's word, relayed: no stamp depends on it.
 
 Passes (`passes`) list the cycle's code review passes in order, one per `code-review` Skill call that counts for the

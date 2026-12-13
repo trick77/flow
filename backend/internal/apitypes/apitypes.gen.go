@@ -1363,16 +1363,18 @@ var CourseStateValues = []CourseState{CourseStatePending, CourseStateRunning, Co
 
 // CourseStep: One step of the course, as course.updated logs it (contract/events.schema.json, CourseStep).
 type CourseStep struct {
-	ID     CourseStepId `json:"id"`
-	State  CourseState  `json:"state"`
-	Round  int          `json:"round"`
-	At     *time.Time   `json:"at,omitempty"`
-	Commit string       `json:"commit,omitempty"`
-	Count  int          `json:"count,omitempty"`
-	Cut    bool         `json:"cut,omitempty"`
-	Level  string       `json:"level,omitempty"`
-	Pr     int          `json:"pr,omitempty"`
-	Repo   string       `json:"repo,omitempty"`
+	ID      CourseStepId `json:"id"`
+	State   CourseState  `json:"state"`
+	Round   int          `json:"round"`
+	At      *time.Time   `json:"at,omitempty"`
+	Commit  string       `json:"commit,omitempty"`
+	Count   int          `json:"count,omitempty"`
+	Cut     bool         `json:"cut,omitempty"`
+	Level   string       `json:"level,omitempty"`
+	Pr      int          `json:"pr,omitempty"`
+	Repo    string       `json:"repo,omitempty"`
+	Version int          `json:"version,omitempty"`
+	Read    int          `json:"read,omitempty"`
 }
 
 // CourseBack: A way back the course took, as course.updated logs it (contract/events.schema.json, CourseBack).
@@ -1439,6 +1441,7 @@ type CourseObjection struct {
 	Claim  string `json:"claim"`
 	Why    string `json:"why,omitempty"`
 	Change string `json:"change,omitempty"`
+	Pass   int    `json:"pass,omitempty"`
 }
 
 // CourseFinding: One finding of a code review pass, as course.updated logs it (contract/events.schema.json,

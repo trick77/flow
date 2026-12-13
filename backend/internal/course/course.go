@@ -1,7 +1,8 @@
 // Package course folds an orchestrated session's log into its course: mock, mock review, plan, plan check, units,
 // code review, fixes, gate, merge, release, deploy, each with a stamp Flow saw for itself (a plan approval, a subagent
 // or session it ran, a skill call and its end, a commit, git's own refs, a deploy agent's answer Flow relayed), never
-// the agent's word. The session host keeps one Fold per orchestrator session, writes course.updated when a stamp
+// the agent's word. The session host keeps one Fold per orchestrator session (a spec session's: NewSpec, its first
+// part up to the plan check), writes course.updated when a stamp
 // changes and asks Check before a merge command runs (docs/architecture.md, "Course and merge guard").
 //
 // The course is not a line: the owner's look at a mock asks for another round, a plan check's objections send the
@@ -35,8 +36,21 @@ const (
 	toolDeploy       = "mcp__flow__deploy"
 	agentImplementer = "implementer"
 	agentPlanReview  = "plan-reviewer"
+	agentMockWriter  = "mock-writer" // a spec session's mock subagent
 	skillReview      = "code-review"
 )
+
+// specSteps are the steps of a spec session's course: it plans and mocks, never builds.
+var specSteps = []event.CourseStepId{event.CourseStepIdMock, event.CourseStepIdMockReview, event.CourseStepIdPlan,
+	event.CourseStepIdPlanCheck}
+
+// checkRead is the plan version the cycle's latest plan check read (Steps' read). A check runs before the proposal
+// it belongs to: the first plan proposed after its start fixes it.
+type checkRead struct {
+	on    bool // a check began in this cycle
+	read  int  // the version it read, once fixed
+	fixed bool // a plan was proposed since it began
+}
 
 // Git is what the host read from one worktree's git when it asked: HEAD, the commit its branch's remote-tracking
 // ref points at (empty: never pushed), whether a pre-push hook is installed (the gate), and the commits on HEAD its
@@ -77,6 +91,7 @@ type step struct {
 type create struct {
 	tool  string
 	unit  bool  // an implementer, not a plan reviewer
+	pass  int   // a plan reviewer's: the check pass it answers
 	begun begun // what its start counted, taken back when no session came of it
 	fixed bool  // Fold.fixed before it
 	at    time.Time
@@ -119,6 +134,8 @@ type mockWas struct {
 	mockRan    bool
 	checkOK    bool
 	checkTurn  string
+	version    int                // Fold.planVersion
+	check      checkRead          // Fold.check
 	back       bool               // it counted the way mock review → mock
 	spans      []event.CourseSpan // the spans then: those of the steps above are put back
 }
@@ -146,7 +163,15 @@ type started struct {
 type Fold struct {
 	// Defaults are the default branches of the session's repositories: a push to one is a merge.
 	Defaults []string
-	steps    map[event.CourseStepId]*step
+	// spec: a spec session's course (NewSpec): mock, mock review, plan and plan check only. Its mock is a mock-writer
+	// run; nothing it runs is a unit, a review, a push, a merge, a release or a deploy, and the guard never stops it.
+	spec  bool
+	steps map[event.CourseStepId]*step
+	// planVersion: the plans proposed in this cycle; planWaiting: the last one waits for the owner's answer.
+	planVersion int
+	planWaiting bool
+	check       checkRead // what the cycle's latest plan check read
+	checkPass   int       // the check pass the open plan-reviewer call (checkTool) answers
 	// cycle facts: since the latest plan approval
 	approved   bool
 	unitsOpen  map[string]bool // implementer Agent calls not finished, by tool id
@@ -323,12 +348,15 @@ func (f *Fold) Backs(git []Git) []event.CourseBack {
 func (f *Fold) GitMoved() bool {
 	m := f.gitMoved
 	f.gitMoved = false
-	return m
+	return m && !f.spec
 }
 
 // SawGit takes what the host read from git, in a read that began at began: a finished review without its commit gets
 // HEAD as it is now, the gate its time.
 func (f *Fold) SawGit(git []Git, began time.Time) {
+	if f.spec {
+		return // no step of a spec session's course reads git
+	}
 	f.git = slices.Clone(git)
 	f.bindKept(git)
 	if f.headsMoved(git) {
@@ -447,6 +475,16 @@ func New() *Fold {
 	}
 	return f
 }
+
+// NewSpec is an empty course of a spec session: the first part of an orchestrated one, up to the plan check.
+func NewSpec() *Fold {
+	f := New()
+	f.spec = true
+	return f
+}
+
+// Spec reports whether this is a spec session's course: no git, no repositories, no merge guard.
+func (f *Fold) Spec() bool { return f.spec }
 
 // begin moves a step to running, counting a round when it was not running already.
 func (f *Fold) begin(id event.CourseStepId, at time.Time) *step {
@@ -626,7 +664,11 @@ func (f *Fold) Apply(e event.Event) {
 		}
 		// The plan's pass begins with the call that proposed it.
 		f.beginAt(event.CourseStepIdPlan, f.startOf(p.ToolID, at), at)
+		f.planVersion++
+		f.planWaiting = true
+		f.versionProposed()
 	case *event.PlanResolved:
+		f.planWaiting = false
 		if p.Decision != event.PlanDecisionApproved {
 			break
 		}
@@ -693,7 +735,7 @@ func (f *Fold) Apply(e event.Event) {
 				f.implement[p.Session] = true
 				f.sessionBegan(p.Session, p.Title, c.begun.step, c.at)
 			} else {
-				f.checkSession(p.Session)
+				f.checkSession(p.Session, c.pass)
 			}
 		}
 	case *event.ChildReported:
@@ -778,6 +820,9 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 	case toolAgent, toolTask:
 		switch p.AgentType {
 		case agentImplementer:
+			if f.spec {
+				break // a spec session builds nothing: no unit
+			}
 			// A run after the merge begins the next round: a unit from its start. Before follow: the new cycle
 			// forgets the old one's runs.
 			fresh := f.nextRound(here)
@@ -790,10 +835,20 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			f.unitsOpen[p.ToolID] = true
 			f.unitBegan(p.ToolID, f.unitStarted(here).step)
 		case agentPlanReview:
-			f.checkStarted(at, e.Turn)
+			f.checkPass = f.checkStarted(at, e.Turn)
 			// From here the calls tell how the check ends (checkOK): the session before it no longer stands for one.
 			f.checkTool, f.checkChild = p.ToolID, false
 			f.checkSessionsGone()
+		case agentMockWriter:
+			// A spec session names its mock: the run is a mock round from its start, whatever it writes. An
+			// orchestrator's runs tell by their writes alone.
+			if f.spec {
+				f.follow(p.ToolID, p.Description, at)
+				r := &run{tool: p.ToolID, turn: e.Turn, start: here, mock: true}
+				f.runs = append(f.runs, r)
+				f.runMock(r)
+				f.runRound(p.ToolID)
+			}
 		}
 	case toolCreate:
 		var in struct {
@@ -802,9 +857,12 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		_ = json.Unmarshal(p.Input, &in)
 		unit := in.Role != agentPlanReview
 		if !unit {
-			f.creates = append(f.creates, create{tool: p.ToolID})
-			f.checkStarted(at, e.Turn)
+			pass := f.checkStarted(at, e.Turn)
+			f.creates = append(f.creates, create{tool: p.ToolID, pass: pass})
 			f.checkChild = true
+			break
+		}
+		if f.spec {
 			break
 		}
 		f.nextRound(here)
@@ -818,7 +876,14 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			Session string `json:"session"`
 		}
 		_ = json.Unmarshal(p.Input, &in)
-		if !f.implement[in.Session] || f.children[in.Session] {
+		if f.reviewer(in.Session) {
+			// A message to a plan review session asks it to check again: a further pass, answered in the next
+			// wait_for_sessions answer that tells it at rest.
+			f.checkChild = true
+			f.checkAwait(in.Session, f.checkStarted(at, e.Turn))
+			break
+		}
+		if f.spec || !f.implement[in.Session] || f.children[in.Session] {
 			break
 		}
 		// Runs not yet known are units from here, whether the message goes out or not: counted before the steps are
@@ -837,6 +902,9 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 	case toolWait:
 		f.waits[p.ToolID] = true
 	case toolDeploy:
+		if f.spec {
+			break
+		}
 		f.deploys[p.ToolID] = deployStarted(p.Input, at)
 		f.deploySeen = true
 	case toolSkill:
@@ -848,7 +916,7 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		// Any review after the approval counts: the orchestrator may commit a fix itself, no unit. A unit that starts
 		// after it takes the stamp back (unitStarted). After a mock round the approval is taken back, but the round's
 		// commits are work a merge takes: a review of them counts too.
-		if !isReviewSkill(in.Skill) || (!f.approved && !f.built() && !f.mockRan) {
+		if f.spec || !isReviewSkill(in.Skill) || (!f.approved && !f.built() && !f.mockRan) {
 			break
 		}
 		f.reviewTool = p.ToolID
@@ -863,13 +931,19 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		case event.ToolKindEdit, event.ToolKindWrite:
 			// A mock is also an HTML page the orchestrator writes itself before the plan is approved; writes of one
 			// turn are one round, built when the turn ends.
-			if html(p.Path) && !f.approved {
+			// A spec session's mock may bring its assets along: they write a round too, only its pages are listed.
+			if (html(p.Path) || (f.spec && mockAsset(p.Path))) && !f.approved {
 				f.mockWrote(at, e.Turn)
-				f.mockWrite(p.ToolID, p.Path)
+				if html(p.Path) {
+					f.mockWrite(p.ToolID, p.Path)
+				}
 			}
 		case event.ToolKindBash:
 			if p.Command != "" {
 				f.bash[p.ToolID] = p.Command
+			}
+			if f.spec {
+				break // a spec session pushes nothing the course counts: no gate, merge or release
 			}
 			// A push in a repository beside the first runs that one's gate. Where the call runs is told only by its
 			// end (cwd): until then where the shell stood last.
@@ -910,7 +984,9 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 // The same plan checked again went back from the check before: a reviewer call that ended ok, or a review session
 // started in an earlier turn (its end is in no event). A retry of a failed call and reviewers side by side are one
 // check.
-func (f *Fold) checkStarted(at time.Time, turn string) {
+//
+// It returns the check's pass: the step's count with it.
+func (f *Fold) checkStarted(at time.Time, turn string) int {
 	s := f.steps[event.CourseStepIdPlanCheck]
 	if f.approved && !s.at.After(f.approvedAt) {
 		s.count, f.checkOK = 0, false
@@ -920,10 +996,51 @@ func (f *Fold) checkStarted(at time.Time, turn string) {
 	}
 	f.checkOK, f.checkTurn = false, turn
 	s.count++
-	f.checkBegan()
+	f.check = checkRead{on: true}
+	f.checkBegan(s.count)
+	return s.count
+}
+
+// versionProposed fixes what the latest check read: the plan just proposed (planVersion), when none was proposed
+// since it began. In a spec session a revision after a finished check, none begun since, leaves that check stale: it
+// read an older version. An orchestrator does not check twice: its check stays as it was.
+func (f *Fold) versionProposed() {
+	if !f.check.on {
+		return
+	}
+	if !f.check.fixed {
+		f.check.read, f.check.fixed = f.planVersion, true
+		return
+	}
+	if s := f.steps[event.CourseStepIdPlanCheck]; f.spec && s.state == event.CourseStateDone && f.check.read < f.planVersion {
+		s.state = event.CourseStateStale
+	}
+}
+
+// readNow is the version the latest check read: fixed by the proposal after it, else the plan waiting for the
+// owner, else the version the next proposal gets (1 after an approval: that proposal opens a new cycle).
+func (f *Fold) readNow() int {
+	switch {
+	case f.check.fixed:
+		return f.check.read
+	case f.planWaiting:
+		return f.planVersion
+	case f.approved:
+		return 1
+	}
+	return f.planVersion + 1
 }
 
 func html(path string) bool { return strings.HasSuffix(strings.ToLower(path), ".html") }
+
+// mockAsset: a file a UI mock is made of, beside its pages.
+func mockAsset(p string) bool {
+	switch strings.ToLower(path.Ext(p)) {
+	case ".html", ".htm", ".css", ".js", ".mjs", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".ico":
+		return true
+	}
+	return false
+}
 
 // mockBuilding: a run's mock round is still being written.
 func (f *Fold) mockBuilding() bool {
@@ -1004,8 +1121,8 @@ func (f *Fold) childEvent(e event.Event) {
 // unit, and every other such run with it.
 func (f *Fold) childWrite(e event.Event) {
 	i := slices.IndexFunc(f.runs, func(r *run) bool { return r.tool == e.ParentTool })
-	if i < 0 || e.Kind != event.KindToolStarted {
-		return
+	if f.spec || i < 0 || e.Kind != event.KindToolStarted {
+		return // a spec session's runs are mock rounds from their start (mock-writer)
 	}
 	p, err := e.Payload()
 	if err != nil {
@@ -1024,6 +1141,12 @@ func (f *Fold) childWrite(e event.Event) {
 		return
 	}
 	r.mock = true
+	f.runMock(r)
+}
+
+// runMock takes a run as a mock round: part of the round being written, the round its turn built still unseen, or
+// the next round.
+func (f *Fold) runMock(r *run) {
 	sameTurn := r.turn != "" && f.mockRunAt == r.turn
 	f.mockRunAt = r.turn
 	if f.steps[event.CourseStepIdMock].state == event.CourseStateRunning {
@@ -1038,7 +1161,7 @@ func (f *Fold) childWrite(e event.Event) {
 	f.mockSeq++
 	was := &mockWas{seq: f.mockSeq, steps: map[event.CourseStepId]step{}, approved: f.approved,
 		approvedAt: f.approvedAt, mockRan: f.mockRan, checkOK: f.checkOK, checkTurn: f.checkTurn,
-		spans: slices.Clone(f.spans)}
+		version: f.planVersion, check: f.check, spans: slices.Clone(f.spans)}
 	for _, id := range mockSteps {
 		was.steps[id] = *f.steps[id]
 	}
@@ -1049,6 +1172,7 @@ func (f *Fold) childWrite(e event.Event) {
 		// Its span, from its proposal on, is this round's. So are its checks: the real plan's first check is no
 		// check again.
 		f.approved = false
+		f.planVersion = max(f.planVersion-1, 0)
 		pl := f.steps[event.CourseStepIdPlan]
 		pl.state, pl.at, pl.rounds = event.CourseStatePending, time.Time{}, max(pl.rounds-1, 0)
 		if i := f.lastSpan(event.CourseStepIdPlan); i >= 0 {
@@ -1057,7 +1181,7 @@ func (f *Fold) childWrite(e event.Event) {
 		}
 		if pc := f.steps[event.CourseStepIdPlanCheck]; !pc.at.After(f.approvedAt) && pc.state != event.CourseStateRunning {
 			f.reset(event.CourseStepIdPlanCheck)
-			pc.rounds, f.checkOK, f.checkTurn = 0, false, ""
+			pc.rounds, f.checkOK, f.checkTurn, f.check = 0, false, "", checkRead{}
 			approvedAt := f.approvedAt
 			f.spans = slices.DeleteFunc(f.spans, func(s event.CourseSpan) bool {
 				return s.Step == event.CourseStepIdPlanCheck && !s.At.After(approvedAt)
@@ -1091,6 +1215,7 @@ func (f *Fold) decide(at time.Time) {
 		}
 		f.approved, f.approvedAt, f.mockRan = w.approved, w.approvedAt, w.mockRan
 		f.checkOK, f.checkTurn = w.checkOK, w.checkTurn
+		f.planVersion, f.check = w.version, w.check
 		if w.back {
 			f.unback(way{event.CourseStepIdMockReview, event.CourseStepIdMock})
 		}
@@ -1238,7 +1363,9 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 	defer f.ended(p.ToolID)
 	defer f.trackEnded(at, p) // after the course decided what the run was
 	f.mockWriteEnded(p)
-	f.pullCreated(p)
+	if !f.spec {
+		f.pullCreated(p)
+	}
 	switch {
 	case slices.ContainsFunc(f.runs, func(r *run) bool { return r.tool == p.ToolID }):
 		f.runEnded(at, p.ToolID)
@@ -1249,7 +1376,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		f.checkTool, f.checkOK = "", p.Status == event.ToolStatusOk
 		f.finish(event.CourseStepIdPlanCheck, at)
 		if f.checkOK {
-			f.checkAnswered(p.Output)
+			f.checkAnswered(p.Output, f.checkPass)
 		}
 	case p.ToolID == f.reviewTool:
 		f.reviewTool = ""
@@ -1305,7 +1432,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 	case f.waits[p.ToolID]:
 		delete(f.waits, p.ToolID)
 		if p.Status == event.ToolStatusOk {
-			f.checkWaited(p.Output) // a plan review session's answer is only here
+			f.checkWaited(p.Output, at) // a plan review session's answer is only here
 		}
 		if p.Status != event.ToolStatusOk || p.OutputTruncated {
 			break
@@ -1348,6 +1475,9 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 	default:
 		cmd, ok := f.bash[p.ToolID]
 		delete(f.bash, p.ToolID)
+		if f.spec {
+			break // nothing a spec session's shell runs is a step of its course
+		}
 		if ok && p.Cwd != "" {
 			f.pushMoved(p.ToolID, cmd, p.Cwd)
 		}
@@ -1496,7 +1626,7 @@ func findings(out string) int {
 // form; shown from then on, pending again after a reset).
 func (f *Fold) Steps(git []Git) []event.CourseStep {
 	out := f.mainSteps(git)
-	if len(f.others) == 0 {
+	if f.spec || len(f.others) == 0 {
 		return out
 	}
 	return f.withOthers(out, git)
@@ -1514,6 +1644,9 @@ func (f *Fold) mainSteps(all []Git) []event.CourseStep {
 			s.rounds == 0 {
 			continue
 		}
+		if f.spec && !slices.Contains(specSteps, id) {
+			continue
+		}
 		if id == event.CourseStepIdDeploy && !f.deploySeen {
 			continue
 		}
@@ -1524,6 +1657,12 @@ func (f *Fold) mainSteps(all []Git) []event.CourseStep {
 			cs.At = &at
 		}
 		switch id {
+		case event.CourseStepIdPlan:
+			cs.Version = f.planVersion
+		case event.CourseStepIdPlanCheck:
+			if f.check.on {
+				cs.Read = f.readNow()
+			}
 		case event.CourseStepIdGate:
 			cs = gateStep(cs, git)
 			gated := len(ahead(git)) > 0 && cs.State != event.CourseStateOff // a pre-push hook, something to push
@@ -1742,8 +1881,8 @@ type Verdict struct {
 // HEAD is still what their merge took.
 func (f *Fold) CheckIn(command, cwd string, git []Git) Verdict {
 	m, ok := f.merging(command, cwd)
-	if !ok {
-		return Verdict{}
+	if !ok || f.spec {
+		return Verdict{} // a spec session's course has no review or gate to ask for
 	}
 	repo, known := f.guardRepo(cwd, command)
 	if !known && f.multi() {

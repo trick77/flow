@@ -1004,18 +1004,20 @@ export interface PullRequestsSet {
 
 /**
  * A step of an orchestrated session's course, in course order. mock (a mock round being built) and
- * mock_review (the owner looks at it) appear only once a mock round ran.
+ * mock_review (the owner looks at it) appear only once a mock round ran. A spec session's course has
+ * only mock, mock_review, plan and plan_check.
  */
 export type CourseStepId = "mock" | "mock_review" | "plan" | "plan_check" | "units" | "code_review" | "fixes" | "gate" | "merge" | "release" | "deploy";
 export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release", "deploy"];
 
 /**
- * A step's stamp. stale: stamped for a commit HEAD has moved past (gate). missing: the merge needs it
- * and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let the merge
- * through without it. off: the step does not apply (no pre-push hook, so no gate). none: the step does
- * not happen in this cycle: a round of work that began without a plan (plan, plan_check); it blocks
- * nothing. ci: release of a repository whose own CI releases on every push to its default branch,
- * merged and no version tag on origin holds the merge yet.
+ * A step's stamp. stale: stamped for a commit HEAD has moved past (gate), or, in a spec session, the
+ * last plan check read an older plan version than the one proposed since (plan_check). missing: the
+ * merge needs it and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let
+ * the merge through without it. off: the step does not apply (no pre-push hook, so no gate). none: the
+ * step does not happen in this cycle: a round of work that began without a plan (plan, plan_check); it
+ * blocks nothing. ci: release of a repository whose own CI releases on every push to its default
+ * branch, merged and no version tag on origin holds the merge yet.
  */
 export type CourseState = "pending" | "running" | "done" | "stale" | "missing" | "refused" | "overridden" | "off" | "none" | "ci";
 export const COURSE_STATE_VALUES: readonly CourseState[] = ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none", "ci"];
@@ -1048,6 +1050,17 @@ export interface CourseStep {
    * repository is in the cycle, absent otherwise.
    */
   repo?: string;
+  /**
+   * plan: the plans proposed in the cycle, from 1 (each proposal is the next version); absent before the
+   * first.
+   */
+  version?: number;
+  /**
+   * plan_check: the plan version the last check read: the first one proposed after it began; while none
+   * has, the version waiting for the owner, else the one the next proposal gets. Absent while no check
+   * ran in the cycle.
+   */
+  read?: number;
 }
 
 /**
@@ -1160,6 +1173,11 @@ export interface CourseObjection {
   why?: string;
   /** What to change, cut to 300 bytes; absent when the line had no such part. */
   change?: string;
+  /**
+   * The check pass of the cycle that raised it, from 1 (the plan_check step's count when that pass
+   * began): the highest is the last check's, lower ones an earlier pass's.
+   */
+  pass?: number;
 }
 
 /** One finding of a code review pass, read from the skill's JSON result. */
@@ -1296,8 +1314,9 @@ export interface CourseUpdated {
    */
   mocks?: CourseMockFile[];
   /**
-   * The last finished plan check's objections, in its order; at most 5; absent when it had none or its
-   * answer was not readable.
+   * The plan check passes' objections of the cycle, oldest pass first, each pass's in its order (pass);
+   * at most 5 per pass and 20 in all, the oldest pass's dropped first; absent when none had any or their
+   * answers were not readable.
    */
   objections?: CourseObjection[];
   /**

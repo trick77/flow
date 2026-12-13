@@ -22,7 +22,8 @@ import (
 
 // The course of an orchestrator session (internal/course): the host folds every event it logs or recovers, keeps
 // what git says about the worktrees, writes course.updated when a stamp changes and answers the merge guard's
-// course_check. Only an orchestrator session has one; every other session's log never carries a course event.
+// course_check. Only an orchestrator session and a spec session have one; every other session's log never carries
+// a course event.
 
 // PushReader reads a worktree's HEAD, remote-tracking ref, pre-push hook and commits ahead of base (turnfacts.Push);
 // nil reads no git, as Config.Facts nil runs none.
@@ -39,8 +40,19 @@ func pushFor(spec Spec) PushReader {
 	return turnfacts.Push
 }
 
-// courseOn reports whether the session keeps a course: an orchestrator session's host does.
-func courseOn(spec Spec) bool { return spec.Session.Role == claude.RoleOrchestrator }
+// courseOn reports whether the session keeps a course: an orchestrator session's host does, and a spec session's
+// (its plan and mock part only).
+func courseOn(spec Spec) bool {
+	return spec.Session.Role == claude.RoleOrchestrator || spec.Session.Spec
+}
+
+// newCourse is the session's empty course, in its shape: a spec session's ends at the plan check.
+func newCourse(spec Spec) *course.Fold {
+	if spec.Session.Spec && spec.Session.Role != claude.RoleOrchestrator {
+		return course.NewSpec()
+	}
+	return course.New()
+}
 
 // reposFor is the host's git for the course's repositories: none for a replay session.
 func reposFor(spec Spec) turnfacts.RepoGit {
@@ -71,8 +83,8 @@ func (h *Host) courseApply(e event.Event) {
 // host serves, off mu (discoverRun): the event is folded before the answer, a later one counts with it. Callers
 // hold mu.
 func (h *Host) courseDiscover(e event.Event) {
-	if h.cfg.Repos == nil {
-		return
+	if h.cfg.Repos == nil || h.course.Spec() {
+		return // a spec session's course has no repository steps
 	}
 	var jobs []discoverJob
 	switch e.Kind {
@@ -364,7 +376,7 @@ func (h *Host) courseAfter(e event.Event) {
 // courseReadGit reads the worktrees' push state off the lock and logs the course again with it. One read at a time;
 // a trigger while one runs reads again after it. Callers hold mu.
 func (h *Host) courseReadGit() {
-	if h.course == nil || h.cfg.Push == nil || h.stopped {
+	if h.course == nil || h.course.Spec() || h.cfg.Push == nil || h.stopped {
 		return
 	}
 	if h.courseReading {
@@ -430,12 +442,13 @@ func (h *Host) CourseCheck(command string) hostproto.CourseVerdict {
 }
 
 // CourseCheckIn is the merge guard: whether the agent may run command, started in cwd ("": unknown), now. A command
-// that merges nothing and a session without a course pass at once; a merge reads git
+// that merges nothing, a session without a course and a spec session (no review or gate in its course) pass at
+// once; a merge reads git
 // fresh and is refused while a stamp is missing for HEAD, logging course.refused: the session's code review, the gate
 // of the repository it merges in. The owner's override for HEAD lets it through.
 func (h *Host) CourseCheckIn(command, cwd string) hostproto.CourseVerdict {
 	h.mu.Lock()
-	if h.course == nil {
+	if h.course == nil || h.course.Spec() {
 		h.mu.Unlock()
 		return hostproto.CourseVerdict{}
 	}

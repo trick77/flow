@@ -1689,7 +1689,9 @@
           "cut": { "type": "boolean" },
           "level": { "type": "string" },
           "pr": { "type": "integer" },
-          "repo": { "type": "string" }
+          "repo": { "type": "string" },
+          "version": { "type": "integer" },
+          "read": { "type": "integer" }
         }
       },
       "CourseBack": {
@@ -1749,7 +1751,8 @@
         "properties": {
           "claim": { "type": "string" },
           "why": { "type": "string" },
-          "change": { "type": "string" }
+          "change": { "type": "string" },
+          "pass": { "type": "integer" }
         }
       },
       "CourseFinding": {

@@ -102,6 +102,38 @@ func TestCourse_guardRefusesThenTheOverrideLetsThrough(t *testing.T) {
 	}
 }
 
+// A spec session keeps a course of its plan and mock part: its guard never asks for a review or the gate.
+func TestCourse_specSession(t *testing.T) {
+	s := spec()
+	s.Session.Replay, s.Session.ProjectID, s.Session.Spec = false, "p1", true
+	if !courseOn(s) {
+		t.Fatal("no course for a spec session")
+	}
+	g := &fakeGit{}
+	g.set(turnfacts.PushState{Head: "c1", Hook: true, Ahead: 1})
+	f := newFake()
+	r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f, Push: g.read})
+	r.waitKind(event.KindCourseUpdated, 1)
+	f.out <- draft(event.KindCommitsAdded, event.CommitsAdded{Repo: "trick77/toolkit", Count: 1, Ahead: 1, Head: "c1"})
+	r.waitKind(event.KindCommitsAdded, 1)
+	for _, c := range []string{"gh pr merge 12 --rebase", "git push --no-verify origin flow/demo:master"} {
+		if v := r.h.CourseCheck(c); v.Deny {
+			t.Fatalf("%s: verdict %+v", c, v)
+		}
+	}
+	evs := r.events()
+	if slices.ContainsFunc(evs, func(e event.Event) bool { return e.Kind == event.KindCourseRefused }) {
+		t.Fatal("a spec session's merge refused")
+	}
+	var got []event.CourseStepId
+	for _, st := range lastCourse(t, evs).Steps {
+		got = append(got, st.ID)
+	}
+	if !slices.Equal(got, []event.CourseStepId{event.CourseStepIdPlan, event.CourseStepIdPlanCheck}) {
+		t.Fatalf("steps %v", got)
+	}
+}
+
 // Two repos ahead, the first pushed: the refusal names the one the gate waits on, not the first.
 func TestRefusal_namesTheUnpushedRepos(t *testing.T) {
 	t.Parallel()

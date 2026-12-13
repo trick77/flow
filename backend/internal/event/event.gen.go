@@ -1275,7 +1275,8 @@ type PullRequestsSet struct {
 }
 
 // CourseStepId: A step of an orchestrated session's course, in course order. mock (a mock round being built) and
-// mock_review (the owner looks at it) appear only once a mock round ran.
+// mock_review (the owner looks at it) appear only once a mock round ran. A spec session's course has only mock,
+// mock_review, plan and plan_check.
 type CourseStepId string
 
 // CourseStepId values.
@@ -1296,8 +1297,9 @@ const (
 // CourseStepIdValues lists every CourseStepId.
 var CourseStepIdValues = []CourseStepId{CourseStepIdMock, CourseStepIdMockReview, CourseStepIdPlan, CourseStepIdPlanCheck, CourseStepIdUnits, CourseStepIdCodeReview, CourseStepIdFixes, CourseStepIdGate, CourseStepIdMerge, CourseStepIdRelease, CourseStepIdDeploy}
 
-// CourseState: A step's stamp. stale: stamped for a commit HEAD has moved past (gate). missing: the merge needs
-// it and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let the merge through
+// CourseState: A step's stamp. stale: stamped for a commit HEAD has moved past (gate), or, in a spec session,
+// the last plan check read an older plan version than the one proposed since (plan_check). missing: the merge
+// needs it and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let the merge through
 // without it. off: the step does not apply (no pre-push hook, so no gate). none: the step does not happen in
 // this cycle: a round of work that began without a plan (plan, plan_check); it blocks nothing. ci: release of a
 // repository whose own CI releases on every push to its default branch, merged and no version tag on origin
@@ -1343,6 +1345,11 @@ type CourseStep struct {
 	// gate, merge, release: the repository (owner/name) the step is for; only while more than one repository is in
 	// the cycle, absent otherwise.
 	Repo string `json:"repo,omitempty"`
+	// plan: the plans proposed in the cycle, from 1 (each proposal is the next version); absent before the first.
+	Version int `json:"version,omitempty"`
+	// plan_check: the plan version the last check read: the first one proposed after it began; while none has, the
+	// version waiting for the owner, else the one the next proposal gets. Absent while no check ran in the cycle.
+	Read int `json:"read,omitempty"`
 }
 
 // CourseBack: A way back the course took: from a step to an earlier one. plan_check to plan: a further check of
@@ -1444,6 +1451,9 @@ type CourseObjection struct {
 	Why string `json:"why,omitempty"`
 	// What to change, cut to 300 bytes; absent when the line had no such part.
 	Change string `json:"change,omitempty"`
+	// The check pass of the cycle that raised it, from 1 (the plan_check step's count when that pass began): the
+	// highest is the last check's, lower ones an earlier pass's.
+	Pass int `json:"pass,omitempty"`
 }
 
 // CourseFinding: One finding of a code review pass, read from the skill's JSON result.
@@ -1558,8 +1568,9 @@ type CourseUpdated struct {
 	// The .html files the mock rounds of the current cycle wrote, in write order; at most 32, the oldest dropped;
 	// absent while there is none.
 	Mocks []CourseMockFile `json:"mocks,omitempty"`
-	// The last finished plan check's objections, in its order; at most 5; absent when it had none or its answer was
-	// not readable.
+	// The plan check passes' objections of the cycle, oldest pass first, each pass's in its order (pass); at most 5
+	// per pass and 20 in all, the oldest pass's dropped first; absent when none had any or their answers were not
+	// readable.
 	Objections []CourseObjection `json:"objections,omitempty"`
 	// The code review passes of the current cycle, in order; at most 8, the oldest dropped; absent while there is
 	// none.
