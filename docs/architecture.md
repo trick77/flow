@@ -568,7 +568,8 @@ against targeted escapes.
   volume's mountpoint (reported by the agent's daemon, in the agent's home) likewise and counts a link there as in
   use. The diff's temporary index beside a worktree's git directory is removed as the agent, not as root. Not
   anchored: the config sync job's write of Claude's memory file (`claude/CLAUDE.md`, a new file renamed over the
-  name, by path). The cgroup patterns that tell a Flow unit match only units directly in `/system.slice/`; Docker's
+  name, by path). The skills link is anchored: its parent below the home volume, the link created under a new name
+  and renamed over the name. The cgroup patterns that tell a Flow unit match only units directly in `/system.slice/`; Docker's
   daemon only at its system unit or the agent's user unit, its containers in a chain of slices below the root or the
   agent's user manager, so a user unit named `flow-session-<id>.service` is no session. Each refusal has a test that
   plants the link or file. Still no boundary: every session's processes run as the same uid 65532, so one session's agent can read
@@ -745,8 +746,8 @@ against targeted escapes.
   `/login` credentials ([authentication](https://code.claude.com/docs/en/authentication),
   [env-vars](https://code.claude.com/docs/en/env-vars)). So flowd also removes the cloud-provider variables and
   `ANTHROPIC_AUTH_TOKEN` from host environments. An `apiKeyHelper` in the user settings on the home volume would win
-  over a subscription token; the config sync links only `CLAUDE.md` and never writes settings, so only the owner
-  puts one there. Neither secret rotates; a replaced one reaches a session at
+  over a subscription token; the config sync links `CLAUDE.md` and the skills directory, never writes settings, so
+  only the owner puts one there. Neither secret rotates; a replaced one reaches a session at
   its next host start.
 - OpenCode provider keys: the keys are Flow's switch for the sandbox's `opencode serve` unit (transient,
   `flow-opencode.service`): flowd starts it while `providers.env` holds one and stops it without. Both files are
@@ -2151,7 +2152,12 @@ OpenCode reports none.
   `common.md`, not the repository's `CLAUDE.md`: the owner's `CLAUDE.md` holds Mac-only rules (local tooling) that
   are wrong in a sandbox; `common.md` is the part that holds everywhere. The memory file is Flow's only while its
   first line is Flow's marker: written, rewritten, or removed when the repository has no `common.md`; a file without
-  the marker is the owner's and never touched. Only the memory is linked; settings are not synced. Runs: before a
+  the marker is the owner's and never touched. Claude Code's user skills `/srv/flow-home/claude/skills` link at the
+  checkout's `skills/`: Flow's is the link pointing at exactly that path, a real directory or another link there is
+  the owner's and never touched, and the link goes when the repository has no `skills/` or there is no repository.
+  Memory and skills are linked; settings are not synced. Trap: a skill that writes into its own directory (a
+  first-run setup that rewrites a style guide, say) makes local changes in the checkout, and the sync then refuses
+  every fast-forward (`conflict`) until the change is committed to the config repository or discarded. Runs: before a
   Claude session's host starts (not for a host already running, not for OpenCode; skipped when the last sync of the
   current repository ended synced, and was recorded, less than 5 min ago, a mark in memory that goes with the
   checkouts' marks at a bring-up), waited for at most 30 s and never failing the start (a longer sync finishes on its

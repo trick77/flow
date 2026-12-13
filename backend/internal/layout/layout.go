@@ -75,6 +75,9 @@ const (
 	// ClaudeMemory is Claude Code's user memory under CLAUDE_CONFIG_DIR: the config sync points it at
 	// AgentConfigEntry through an import line, unless the owner keeps a file of their own there.
 	ClaudeMemory = ClaudeConfig + "/CLAUDE.md"
+	// ClaudeSkills is Claude Code's user skills under CLAUDE_CONFIG_DIR: the config sync links it to the config
+	// repository's AgentConfigSkills directory, unless the owner keeps a directory or link of their own there.
+	ClaudeSkills = ClaudeConfig + "/skills"
 )
 
 // GoFlags is the agents' GOFLAGS in every project of the sandbox: SQLite in go-sqlite3-wasm is Go generated from
@@ -90,6 +93,9 @@ const GoFlags = "-gcflags=github.com/ncruces/go-sqlite3-wasm/...=-race=false"
 
 // AgentConfigEntry is the file of the config repository (in AgentConfig) Flow imports into ClaudeMemory.
 const AgentConfigEntry = "common.md"
+
+// AgentConfigSkills is the directory of the config repository (in AgentConfig) Flow links as ClaudeSkills.
+const AgentConfigSkills = "skills"
 
 // HomeDirs are the agent-owned directories flowd makes on the home volume (at its start and on every environment
 // push), parents first. A new volume's root is root 0711, so the agent can make none of them itself; root must
