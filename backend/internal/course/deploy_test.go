@@ -232,3 +232,105 @@ func TestDeployLastAndUnguarded(t *testing.T) {
 		t.Fatalf("missing %v", missing)
 	}
 }
+
+// lostStart is a start for version whose answer named no run: Flow deployed itself and restarted under the call.
+func (l *log) lostStart(tool, version string) *log {
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: tool, Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
+		Input: raw(map[string]string{"server": "prod", "project": "app", "service": "web", "version": version})})
+	return l.add(event.KindToolFinished, event.ToolFinished{ToolID: tool, Status: event.ToolStatusError,
+		Output: "Flow does not answer (flowd_unreachable). Try again later."})
+}
+
+// A start whose answer was lost: the next run of its target and version a later answer reports is its run, from the
+// start's begin; another target, another version or a run a later start answered is not.
+func TestDeployLostStart(t *testing.T) {
+	t.Run("self deploy", func(t *testing.T) {
+		l := released(t).lostStart("d", "2")
+		lost := l.at // the lost start's end
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+		l.add(event.KindToolStarted, event.ToolStarted{ToolID: "ls", Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
+			Input: raw(map[string]string{})})
+		l.add(event.KindToolFinished, event.ToolFinished{ToolID: "ls", Status: event.ToolStatusOk,
+			Output: "prod app/web ghcr.io/o/app:2 version=2 running/healthy last deploy r1 done"})
+		l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
+		if b := l.f.deployRuns["r1"]; !b.Before(lost) {
+			t.Fatalf("r1 began %v, want the lost start's begin, before its end %v", b, lost)
+		}
+	})
+	t.Run("v prefix", func(t *testing.T) {
+		l := released(t).lostStart("d", "v2")
+		l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
+	})
+	t.Run("other version", func(t *testing.T) {
+		l := released(t).lostStart("d", "3")
+		l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+	})
+	t.Run("other target", func(t *testing.T) {
+		l := released(t).lostStart("d", "2")
+		l.query("q", "r1", "deploy r1 done prod app/api 1 -> 2")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+	})
+	t.Run("other server", func(t *testing.T) {
+		l := released(t).lostStart("d", "2")
+		l.query("q", "r1", "deploy r1 done staging app/web 1 -> 2")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+	})
+	t.Run("refused start", func(t *testing.T) {
+		l := released(t)
+		l.add(event.KindToolStarted, event.ToolStarted{ToolID: "d", Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
+			Input: raw(map[string]string{"server": "prod", "project": "app", "service": "web", "version": "2"})})
+		l.add(event.KindToolFinished, event.ToolFinished{ToolID: "d", Status: event.ToolStatusError,
+			Output: "conflict: a deploy of that compose project is running"})
+		l.query("q", "rB", "deploy rB done prod app/web 1 -> 2")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+	})
+	t.Run("run named before the start", func(t *testing.T) {
+		l := released(t)
+		l.add(event.KindToolStarted, event.ToolStarted{ToolID: "ls", Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
+			Input: raw(map[string]string{})})
+		l.add(event.KindToolFinished, event.ToolFinished{ToolID: "ls", Status: event.ToolStatusOk,
+			Output: "prod app/web ghcr.io/o/app:2 version=2 rolled back last deploy r0 rolled back"})
+		l.lostStart("d", "2")
+		l.query("q", "r0", "deploy r0 done prod app/web 1 -> 2")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+		// The lost start is still looked for: its own run claims.
+		l.query("q2", "r1", "deploy r1 done prod app/web 1 -> 2")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
+	})
+	t.Run("run named by a call begun before the start", func(t *testing.T) {
+		l := released(t)
+		l.add(event.KindToolStarted, event.ToolStarted{ToolID: "ls", Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
+			Input: raw(map[string]string{})})
+		l.lostStart("d", "2")
+		l.add(event.KindToolFinished, event.ToolFinished{ToolID: "ls", Status: event.ToolStatusOk,
+			Output: "prod app/web ghcr.io/o/app:2 version=2 running last deploy r0 done"})
+		l.query("q", "r0", "deploy r0 done prod app/web 1 -> 2")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+	})
+	t.Run("no version", func(t *testing.T) {
+		l := released(t).lostStart("d", "")
+		l.query("q", "r0", "deploy r0 done prod app/web 0 -> 1")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+	})
+	t.Run("claimed once", func(t *testing.T) {
+		l := released(t).lostStart("d", "2")
+		l.query("q", "r1", "deploy r1 failed prod app/web 1 -> 2")
+		l.query("q2", "r9", "deploy r9 done prod app/web 1 -> 2")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+	})
+	t.Run("a later start answered", func(t *testing.T) {
+		l := released(t).lostStart("d", "2")
+		l.deploy("d2", event.ToolStatusOk, "deploy r2 failed prod app/web 1 -> ?")
+		l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+	})
+	t.Run("a new release forgets", func(t *testing.T) {
+		l := released(t).lostStart("d", "2")
+		l.bash("rel2", "gh workflow run Release -f bump=patch", event.ToolStatusOk)
+		l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+	})
+}

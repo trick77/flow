@@ -348,7 +348,10 @@ workflow run` of a release workflow, `gh release create` (not a draft), a push o
 a version `1.2.3`; not `--tags`/`--follow-tags`), `make release`, `goreleaser release` (not a snapshot); the command,
 not the run it started), back to pending with the session's next merge (an `--auto` one too), never guarded; deploy
 = the session's `deploy` tool call (a deploy or a status query by id) that ended ok with a run ended `done`, only a run
-a start of this session (no `id`, a project or service named: the server's own split) answered first, begun after the
+a start of this session (no `id`, a project or service named: the server's own split) answered first (or, for the
+last start answered `flowd_unreachable`, as when Flow deploys itself and restarts under the call, the next run of
+its server, project/service and asked version (a start without one claims nothing) a later answer reports, that no
+call begun before the start named; a later start's answer ends that), begun after the
 current release and no merge since (a run of another session, or started before that release, counts for nothing; a
 call still out when a release, merge or new plan comes records nothing; after a merge put a done release back to
 pending, none stamps until the next release; shown once the session called `deploy` at all), read from
