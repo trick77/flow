@@ -61,6 +61,10 @@ type Mirror struct {
 	Course string
 	// OwnerWrote sets owner_wrote: the event is a message of the owner's other than the session's first.
 	OwnerWrote bool
+	// SpecApproved writes spec_approved_at (the approval's time); SpecProposed clears it (a new plan of a spec
+	// session). Neither keeps it.
+	SpecApproved *time.Time
+	SpecProposed bool
 }
 
 // Patch is what the owner changes on a session row directly; "" keeps a field. A title is the owner's (title_source

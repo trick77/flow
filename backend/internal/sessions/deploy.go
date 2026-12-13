@@ -79,6 +79,9 @@ func (s *Service) controlDeploy(ctx context.Context, r flowdproto.ControlRequest
 	if err != nil {
 		return nil, err
 	}
+	if rowKind(caller) == apitypes.SessionKindSpec {
+		return nil, apitypes.Fail(apitypes.ErrorCodeForbidden, "a spec session deploys nothing")
+	}
 	var in flowdproto.Deploy
 	if err := decodeData(r.Data, &in); err != nil {
 		return nil, err

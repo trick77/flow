@@ -182,6 +182,20 @@ func TestChildRefused(t *testing.T) {
 	wantText(t, "no socket", res, true, childUnreachable)
 }
 
+// A spec session's server has no switch on (its host sets neither LeadVar nor DeployVar): it starts, messages and
+// waits for its review session, and has neither end_session nor deploy.
+func TestSpecSessionTools(t *testing.T) {
+	var got []string
+	for _, tl := range newServer("/nonexistent", "s1", "p1", "tok", switches{}).tools {
+		got = append(got, tl.name)
+	}
+	want := []string{"list_projects", "request_secret", "preview", "create_session", "send_message", "get_status",
+		"list_sessions", "wait_for_sessions"}
+	if !slices.Equal(got, want) {
+		t.Errorf("tools %v, want %v", got, want)
+	}
+}
+
 // Without session or token, and with arguments that do not fit, nothing is asked of flowd.
 func TestChildNotRelayed(t *testing.T) {
 	f := startFlowd(t, `{"id":"r","data":[]}`)

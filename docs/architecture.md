@@ -228,7 +228,26 @@ against targeted escapes.
   model's is OpenCode's default with the stored keys (`keyedDefault`), DeepSeek Flash's is MiMo, MiMo's DeepSeek Flash,
   so no model reads its own plan. Without that model's key a spec session is `provider_unavailable`, and the catalog
   clears `spec` on the writer and names the reviewer's label in `specReviewer` while it can run.
-  `sessions.spec_approved_at` holds when the owner approved the plan (NULL: not yet).
+  `sessions.spec_approved_at` holds when the owner approved the plan (NULL: not yet): the mirror stamps it with the
+  time of a `plan.resolved` approved and clears it at every `plan.proposed`, so a new plan after an approval (a change
+  the owner asked for) is unapproved until its own approval. `SessionSpec.spec` → `claude.Session.Spec` → the start
+  line's `rolePrompt` and `agents` (`claude.SpecRole`, `host/claude/roles.go`) and `specSession`; no subagent policy,
+  the session runs on one model. Role text, kept by the model or not: plan mode and `ExitPlanMode` as any session; a
+  UI mock only when the owner asks or the plan cannot be judged without it; never commit, push, merge, tag or open a
+  PR; before a plan's first `ExitPlanMode` a review session (`create_session`, `role: plan-reviewer`, then
+  `wait_for_sessions`), its brief the owner's request and answers word for word and the whole plan, objections that
+  hold worked in with no further check; a further check only when the owner asks ("Check again"): `send_message` to
+  the same review session with what changed since the version it read, then `wait_for_sessions`; after the approval
+  end the turn. Subagent `mock-writer` (tools Read, Glob, Grep, Write, Edit; `inherit`, the session's model) writes
+  the mock: the session is held in plan for good, where Claude Code writes nothing but the plan, so its definition
+  carries `permissionMode: acceptEdits` (`StartAgent.permissionMode`, only that value taken), and its own calls run in
+  that mode, not the session's plan; a write outside the session's directories still asks the owner. Not measured on
+  a live session yet. Enforced: the sidecar's spec guard (`guard.ts`, `specSession`) denies a Bash call, a
+  subagent's too, in every mode, unasked, whose simple command runs `git` commit, push, pull, merge, rebase, reset,
+  stash, tag, cherry-pick, revert, am or update-ref, or `gh pr`/`gh release`, the implementer's git denies in spirit
+  ("Implementer sessions"); a slip guard, no boundary (`sh -c`, a variable, `gh api` pass). Its tool server is a
+  standard session's with no `deploy` (`SessionSpec.deploy` false, control request `deploy` refused `forbidden`) and no
+  `end_session`. Its review session: "Review sessions" (6).
 - **Owner preferences** (profile: `claudeAttribution`, `agentLanguage`, `agentInstructions`). Flow sends the current ones with every `SessionSpec`
   (`preferences`, read synchronously from the profile, so a session made right after a change gets it; a failed read
   fails a first start, while a session that has run, `last_seq` > 0, goes on without them with a warning, since
@@ -947,7 +966,8 @@ against targeted escapes.
   process environment (Claude: the start spec's `env`; OpenCode: the registration's `environment`), never the
   session's; `flowd mcp` reads these three once at start, and `BACKEND_MCP_PLAN`, set for OpenCode sessions only, which
   offers `propose_plan`, `BACKEND_MCP_LEAD`, set for orchestrator sessions only, which offers `end_session`,
-  `BACKEND_MCP_DEPLOY`, set by both adapters while a deploy server is registered (`SessionSpec.deploy`), which offers
+  `BACKEND_MCP_DEPLOY`, set by both adapters while a deploy server is registered (`SessionSpec.deploy`, never for a
+  spec session), which offers
   `deploy` (Flow asks the server's agent; its token stays in the server, never in a sandbox; a Claude subagent's call
   is refused by the sidecar), `BACKEND_MCP_REPORT`, set by both adapters for a session a schedule started
   (`SessionSpec.scheduleRun`), which offers `report_run` unless `BACKEND_MCP_LEAD` is set too, and
@@ -1081,7 +1101,8 @@ write the address there.
   effort or `ClaudeAuth`. A composition's id is refused for a started session. A session started by an orchestrator
   always has session role `standard` and runs on its composition's implementer (`implementer()`, read from the composition's
   table); the orchestrator may name neither provider nor model. Exception: `role` on `create_session` (only
-  `plan-reviewer`), refused unless an orchestrator calls, and with it `provider`, `model` and `repos`. That session runs on
+  `plan-reviewer`), refused unless an orchestrator or a spec session calls ("Review sessions"), and with it
+  `provider`, `model` and `repos`. That session runs on
   the composition's `plan-reviewer` model when that role is a session, else (`orchestrated`) on OpenCode's default
   model the stored keys run (`planReviewer()`), in mode `plan`, whatever mode was asked for, its `mode_cap` `plan` too, so nobody raises it,
   the owner included; it works in the orchestrator's worktrees (`sessions.works_in`, `sessions.review_role`). A refusal carries an API error code and one sentence for
@@ -1149,6 +1170,16 @@ write the address there.
   its `get_status` and its `end_session` are allowed without asking the owner, in every mode. Measured: in plan mode Claude Code asks
   `canUseTool` for the `flow` tools, so every plan would cost the owner clicks.
   Known limit: the unasked `get_status` holds for any session id, not only those this one started.
+  A spec session ("Session kind") starts one too, its only kind of child: a create without `role` is refused
+  (`invalid_request`). It runs on `specReviewer(writer's provider, writer's model)`, refused `provider_unavailable`
+  before any row when that cannot run. One at a time, kept warm: while one is not archived, finished or not, a
+  further create with `role` is `too_many_sessions`, naming it and telling the agent to `send_message` to it; no
+  create of a spec session archives a finished one (`archiveFinished`), so a later `send_message` ("Check again")
+  starts its next turn with the version it read and its objections still in its context. A spec session has no
+  `end_session`: at the owner's approval (`plan.resolved` approved, mirrored) Flow archives it as `childEnd` would,
+  mid-turn too, beside the mirror (`endSpecReview`); a failure is logged, the spec session's own archive takes it
+  along. A waiting one is still archived by the loop above. The sidecar's unasked calls hold for it (it has role
+  text); its `send_message` is asked like any session's in plan.
 - **Ending.** `end_session` (`session`; control request `child.end`) stops a session and archives it for good. Offered
   only to orchestrator sessions: the Claude start spec sets `BACKEND_MCP_LEAD` in the MCP server's `env`; every other
   session's tool list goes without it, and Flow refuses `child.end` from any other caller, a started session too
