@@ -290,8 +290,13 @@ against targeted escapes.
   and `spec` beside it, which the timeline shows as a card. Only the first: the server asks while its row shows no
   turn (a mirror, it may lag), the host keeps it only while its log holds no `message.user` or `message.queued`
   (`Host.messaged`, rebuilt from the log at every start; a retried command is a duplicate by id), so it attaches
-  once and never twice. A plan that cannot be read (log dropped, spec deleted, sandbox trouble, a plan over
-  `event.MaxText`) sends the message without it, logged; the send never fails for it.
+  once and never twice. Since it never attaches later and an orchestrator's role text counts on the plan, a plan
+  that cannot be read now (flowd trouble, the read's 10 s `turnLogWait` over the whole spec log) fails the send
+  `sandbox_unavailable`, nothing sent, and the owner's retry attaches it. One not to be had at all (spec deleted,
+  its log dropped or not in the sandbox, no approved plan in it, a plan over `event.MaxText`) is logged and sends
+  `spec` with no `plan` (id and title as far as known): the host heads the agent's text with one sentence that the
+  approved spec could not be attached and to ask the owner for it before building (`specText`), and logs
+  `message.user` without `spec`, so neither the timeline nor the course shows an empty spec.
 - **Owner preferences** (profile: `claudeAttribution`, `agentLanguage`, `agentInstructions`). Flow sends the current ones with every `SessionSpec`
   (`preferences`, read synchronously from the profile, so a session made right after a change gets it; a failed read
   fails a first start, while a session that has run, `last_seq` > 0, goes on without them with a warning, since
