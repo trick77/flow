@@ -97,6 +97,8 @@ func (f *Fold) openCycle(m mark, planned bool) {
 	// session: its end still counts. An implementer stays one: a message hands it the new plan's units.
 	f.unitsOpen, f.creates, f.children, f.reviewTool = map[string]bool{}, nil, map[string]bool{}, ""
 	f.sends = map[string]send{}
+	// A message to a reviewer still out puts back no check of the old cycle's: its pass stands as counted.
+	f.checkSends = map[string]checkWas{}
 	f.forgetDeploys()
 	f.runs, f.unitSeen = nil, false
 	f.refusedFor = nil

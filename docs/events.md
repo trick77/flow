@@ -344,7 +344,8 @@ proposed in the cycle (each `plan.proposed` the next, from 1; a short plan a moc
 it); plan check = a `plan-reviewer` run (Claude composition) or the review session's report (Mixed: a
 `create_session` with role `plan-reviewer`); a `send_message` to such a session (any cycle) is a further pass,
 counted as one (way back plan check → plan as for any check), answered by its next report in a `wait_for_sessions`
-answer. `read` = the version the cycle's latest check read: the first plan proposed after its start (a check runs
+answer; such a call, the `create_session` too, that does not end `ok` (refused while a reviewer is open, not
+delivered) counts nothing, the check stays as it was before it. `read` = the version the cycle's latest check read: the first plan proposed after its start (a check runs
 before the proposal it belongs to; one while a plan waits reads the re-proposal that works its objections in); until
 one follows, the plan waiting for the owner, else the one the next proposal gets (1 after an approval). A spec
 session's review session's report ends the pass (`done`; an orchestrator's ends with the approval, as before), and a
