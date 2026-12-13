@@ -60,19 +60,29 @@ var orchestratorAgents = map[string]roleAgent{
 // name the role knows, with the entry's model and effort; an unknown name is skipped) and the policy for every other
 // subagent. Nothing for the standard role or an unknown one. agents without an implementer: the composition implements
 // in started sessions (the server leaves a role that runs as a session out), the text says so and there is neither an
-// implementer subagent nor a plan-reviewer one; with an implementer there are both.
-func Role(role string, agents []flowdproto.AgentSpec) (prompt string, defs map[string]Agent, policy *SubagentPolicy) {
+// implementer subagent nor a plan-reviewer one; with an implementer there are both. fromSpec: a session from an
+// approved spec (SessionSpec.FromSpec), whose spec is its plan: the text without planning or a plan check, and no
+// plan-reviewer subagent.
+func Role(role string, agents []flowdproto.AgentSpec, fromSpec bool) (prompt string, defs map[string]Agent,
+	policy *SubagentPolicy) {
 	if role != RoleOrchestrator {
 		return "", nil, nil
 	}
-	prompt = orchestratorPrompt
 	inSessions := !slices.ContainsFunc(agents, func(a flowdproto.AgentSpec) bool { return a.Name == "implementer" })
-	if inSessions {
+	switch {
+	case inSessions && fromSpec:
+		prompt = orchestratorSessionsSpecPrompt
+	case inSessions:
 		prompt = orchestratorSessionsPrompt
+	case fromSpec:
+		prompt = orchestratorSpecPrompt
+	default:
+		prompt = orchestratorPrompt
 	}
 	for _, a := range agents {
 		ra, ok := orchestratorAgents[a.Name]
-		if !ok || inSessions && (a.Name == "implementer" || a.Name == "plan-reviewer") {
+		if !ok || inSessions && (a.Name == "implementer" || a.Name == "plan-reviewer") ||
+			fromSpec && a.Name == "plan-reviewer" {
 			continue
 		}
 		if defs == nil {
@@ -89,15 +99,25 @@ func Role(role string, agents []flowdproto.AgentSpec) (prompt string, defs map[s
 		Effort: event.EffortMedium}
 }
 
-// The parts both orchestrator texts share.
+// The parts the orchestrator texts share.
 const (
-	orchestratorIntro = "## Orchestrated session\n\n" +
-		"You run the work: you plan, brief, check and commit. Another model writes the code, but for the one-line " +
+	orchestratorHead = "## Orchestrated session\n\n" +
+		"You run the work: you "
+	orchestratorContext = "Another model writes the code, but for the one-line " +
 		"exception below. Your context is the expensive one: keep it small.\n\n" +
 		"- Search: beyond one known file → the `Explore` subagent. " +
-		"Read yourself only the exact lines a brief must quote, or a file whose path and line you know.\n" +
+		"Read yourself only the exact lines a brief must quote, or a file whose path and line you know.\n"
+	orchestratorIntro = orchestratorHead + "plan, brief, check and commit. " + orchestratorContext +
 		"- Plan: you write and revise it yourself from what `Explore` found, never the `Plan` subagent. What only the " +
 		"owner can decide, ask before you write it. Open decisions are the owner's: never resolve one silently.\n"
+	// orchestratorSpecIntro is a session from an approved spec's: planned, checked and approved in the spec session,
+	// so no plan or plan check here. A spec that does not hold goes back to the owner, who changes it there.
+	orchestratorSpecIntro = orchestratorHead + "brief, check and commit. " + orchestratorContext +
+		"- Spec: the approved spec in the owner's first message IS the plan, checked and approved in its spec session. " +
+		"Never plan again: no `ExitPlanMode`, no plan proposal, no plan check. Brief its units from it at once. Mock " +
+		"files it names are in your worktree (Flow copied them).\n" +
+		"- Spec wrong or incomplete while you build: stop and tell the owner, who changes it in the spec session; never " +
+		"re-plan on your own. Open decisions are the owner's: never resolve one silently.\n"
 	planCheckRules = "Its brief, all it knows since it has no tools: the owner's request and answers word for word, " +
 		"the whole plan, what `Explore` reported. Judge each objection yourself and work in what holds: no new search " +
 		"for it, no second check, none for a plan revised within the same request.\n"
@@ -123,7 +143,13 @@ const orchestratorSessionsPrompt = orchestratorIntro +
 	"`end_session`. No `ExitPlanMode` unchecked: refused/failed/hung: `end_session`, one retry, then ask " +
 	"the owner. " +
 	planCheckRules +
-	"- Implementation: a session you start with `create_session` writes the code. It runs on another model, works in " +
+	sessionsWork
+
+// orchestratorSessionsSpecPrompt is orchestratorSessionsPrompt for a session from an approved spec.
+const orchestratorSessionsSpecPrompt = orchestratorSpecIntro + sessionsWork
+
+// sessionsWork is what an orchestrator with started implementer sessions does from the plan on.
+const sessionsWork = "- Implementation: a session you start with `create_session` writes the code. It runs on another model, works in " +
 	"YOUR worktree (same files, your uncommitted changes too) and never commits. Its `prompt` is the brief, all it " +
 	"knows: quote what it needs. " + briefRules +
 	"- Never pass `provider`, `model` or `repos` to `create_session`. An implementing session refused with " +
@@ -152,7 +178,13 @@ const orchestratorSessionsPrompt = orchestratorIntro +
 const orchestratorPrompt = orchestratorIntro +
 	"- Plan check: before a request's `ExitPlanMode` the `plan-reviewer` subagent gets the plan. " +
 	planCheckRules +
-	"- Implementation: the `implementer` subagent writes code. " + briefRules +
+	subagentsWork
+
+// orchestratorSpecPrompt is orchestratorPrompt for a session from an approved spec.
+const orchestratorSpecPrompt = orchestratorSpecIntro + subagentsWork
+
+// subagentsWork is what an orchestrator with an implementer subagent does from the plan on.
+const subagentsWork = "- Implementation: the `implementer` subagent writes code. " + briefRules +
 	"- Units on disjoint files (another repo counts) that need nothing of each other (the plan says which needs which) run at once, all in one message; " +
 	"the rest one after another.\n" +
 	"- After each run: confirm HEAD is unmoved, only the briefed files changed and the check passed, then commit. " +
