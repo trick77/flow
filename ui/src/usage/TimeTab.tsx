@@ -29,6 +29,7 @@ export function TimeTab({ report }: { report: UsageReport }) {
     color: COLORS[key],
   }));
   const longest = time.longest[0];
+  const merged = time.mergedSessions > 0;
   const titleOf = (s: UsageTimeSession) =>
     s.deleted ? t("deletedSession") : s.title || t("untitledSession");
 
@@ -42,6 +43,7 @@ export function TimeTab({ report }: { report: UsageReport }) {
             {t("timeHeroSub", {
               count: time.sessions,
               n: formatNumber(time.sessions),
+              merged: formatNumber(time.mergedSessions),
             })}
           </p>
           <div className="up-figs">
@@ -95,10 +97,14 @@ export function TimeTab({ report }: { report: UsageReport }) {
       <section className="up-sec up-tiles">
         <Tile
           label={t("tileSessionAgent")}
-          value={formatTimeSpan(time.medianSessionAgentMs)}
-          sub={t("tileSessionAgentSub", {
-            value: formatTimeSpan(time.medianSessionMs),
-          })}
+          value={merged ? formatTimeSpan(time.medianSessionAgentMs) : t("none")}
+          sub={
+            merged
+              ? t("tileSessionAgentSub", {
+                  value: formatTimeSpan(time.medianSessionMs),
+                })
+              : t("tileSessionNone")
+          }
         />
         <Tile
           label={t("tileLongest")}

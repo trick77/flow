@@ -102,9 +102,14 @@ export const usage = {
   leadTime:
     "Agent time across all sessions, without the time spent waiting for you",
   timeHero: "Agent time",
-  timeHeroSub_one: "{{n}} session" + SEP + "session time minus waiting for you",
+  timeHeroSub_one:
+    "{{n}} session, {{merged}} merged" +
+    SEP +
+    "session time minus waiting for you",
   timeHeroSub_other:
-    "{{n}} sessions" + SEP + "session time minus waiting for you",
+    "{{n}} sessions, {{merged}} merged" +
+    SEP +
+    "session time minus waiting for you",
   timeAgent: "Agent working",
   timeAgentSub: "{{share}} of session time",
   timeWaiting: "Waiting for you",
@@ -114,8 +119,10 @@ export const usage = {
   // The bars stack agent time and waiting: session time.
   dailySessionTime: "Daily session time",
   weeklySessionTime: "Weekly session time",
-  tileSessionAgent: "Median agent time per session",
+  // The session medians take only the sessions with a merge.
+  tileSessionAgent: "Median agent time, merged",
   tileSessionAgentSub: "session time {{value}}",
+  tileSessionNone: "no merged session",
   tileLongest: "Longest session",
   tileTurn: "Median turn",
   tileWait: "Median wait for you",
