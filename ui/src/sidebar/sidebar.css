@@ -349,6 +349,23 @@
   grid-template-rows: 20px;
   align-items: center;
 }
+/* The sessions a nested build started: one level deeper, under the build.
+   Padding, not margin: the spec's guide line beside them stays inside the
+   box the roll clips while it runs. */
+.kids-roll.deep {
+  position: relative;
+  padding-left: 22px;
+}
+/* The spec's guide line runs on past them while a sibling follows. */
+.kids-roll.deep:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 11px;
+  width: 1px;
+  background: var(--color-border-strong);
+}
 .s-branch .s-from-spec {
   display: inline-flex;
   align-items: center;

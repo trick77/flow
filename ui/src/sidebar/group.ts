@@ -97,35 +97,66 @@ function specHost(
 export interface Row {
   session: SessionSummary;
   children: SessionSummary[];
+  // A spec session's row: the sessions each nested build started, by the
+  // build's id. They have no row of their own to stand under but the build's
+  // inside this one.
+  started?: Map<string, SessionSummary[]>;
 }
+
+// buildRow is a nested build's own row inside its spec's: the build and the
+// sessions it started.
+export const buildRow = (row: Row, build: SessionSummary): Row => ({
+  session: build,
+  children: row.started?.get(build.id) ?? [],
+});
+
+// family is everything a row holds below its main session: its children and
+// the sessions its nested builds started.
+export const family = (row: Row): SessionSummary[] => [
+  ...row.children,
+  ...[...(row.started?.values() ?? [])].flat(),
+];
 
 // nest makes a row of every main session, in the input's order, its children
 // newest first (not by activity: their lines must not jump). A child is never
-// a row: one whose parent is not a row here is shown nowhere. A build nests
-// under its spec (specHost), else it is a row.
+// a row: one whose parent is not a row here, nor a build nested in one, is
+// shown nowhere. A build nests under its spec (specHost), else it is a row.
 export function nest(sessions: readonly SessionSummary[]): Row[] {
   const all = new Map(sessions.map((s) => [s.id, s]));
   const rows: Row[] = sessions
     .filter((s) => !isChild(s) && !specHost(s, all))
     .map((session) => ({ session, children: [] }));
   const byId = new Map(rows.map((r) => [r.session.id, r]));
+  // The nested builds' started sessions, filled below: a child may come
+  // before its build in the input.
+  const nested = new Map<string, SessionSummary[]>();
   for (const s of sessions) {
-    if (isChild(s)) byId.get(s.parentId ?? "")?.children.push(s);
-    else {
-      const host = specHost(s, all);
-      if (host) byId.get(host.id)?.children.push(s);
-    }
+    if (isChild(s)) continue;
+    const host = specHost(s, all);
+    const row = host && byId.get(host.id);
+    if (!row) continue;
+    row.children.push(s);
+    const kids: SessionSummary[] = [];
+    nested.set(s.id, kids);
+    (row.started ??= new Map()).set(s.id, kids);
+  }
+  for (const s of sessions) {
+    if (!isChild(s)) continue;
+    const id = s.parentId ?? "";
+    (byId.get(id)?.children ?? nested.get(id))?.push(s);
   }
   for (const r of rows) r.children.sort(byCreation);
+  for (const kids of nested.values()) kids.sort(byCreation);
   return rows;
 }
 
 // rowSection is the main session's section, raised by a child that waits for
-// the owner or works; how a started child ended counts for nothing, how a
-// build did does (an unseen done build raises its spec's row to Unseen).
+// the owner or works, a nested build's own children too; how a started child
+// ended counts for nothing, how a build did does (an unseen done build raises
+// its spec's row to Unseen).
 export function rowSection(row: Row): SectionId {
   let best = SECTION_ORDER.indexOf(sectionOf(row.session));
-  for (const c of row.children) {
+  for (const c of family(row)) {
     if (!isBusy(c) && !isSpecBuild(c)) continue;
     best = Math.min(best, SECTION_ORDER.indexOf(sectionOf(c)));
   }
@@ -133,11 +164,12 @@ export function rowSection(row: Row): SectionId {
 }
 
 // busyChild is a row's most urgent running child (one that waits for the
-// owner before one that works, then the newest) and how many others run.
+// owner before one that works, then the newest) and how many others run; a
+// session a nested build started counts, so the folded spec row names it.
 export function busyChild(
   row: Row,
 ): { child: SessionSummary; more: number } | undefined {
-  const busy = row.children.filter(isBusy).sort(byCreation);
+  const busy = family(row).filter(isBusy).sort(byCreation);
   if (busy.length === 0) return undefined;
   const child = busy.find((c) => sectionOf(c) === "needs") ?? busy[0];
   return { child, more: busy.length - 1 };
@@ -159,7 +191,7 @@ export function rowStatus(row: Row, open = false): SessionSummary["status"] {
 // rowShelved: the row stands on the Done shelf, its main session settled and
 // no child waiting or working.
 const rowShelved = (row: Row) =>
-  isSettled(row.session) && !row.children.some(isBusy);
+  isSettled(row.session) && !family(row).some(isBusy);
 
 // shelved tells which sessions stand on the Done shelf: the shelved rows'
 // main sessions and their children.
@@ -285,7 +317,7 @@ export function cutRows(
     rowSection(r) !== "idle" ||
     (selectedId !== undefined &&
       (r.session.id === selectedId ||
-        r.children.some((c) => c.id === selectedId)));
+        family(r).some((c) => c.id === selectedId)));
   let room = Math.max(0, limit - rows.filter(loud).length);
   const shown: Row[] = [];
   for (const r of rows) {

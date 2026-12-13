@@ -33,9 +33,11 @@ import { SpecPill } from "../shell/SpecPill";
 import { UserMenu } from "../shell/UserMenu";
 import { useRecapCard } from "./RecapCard";
 import {
+  buildRow,
   busyChild,
   byLastUse,
   cutRows,
+  family,
   isBusy,
   isSettled,
   isSpecBuild,
@@ -604,7 +606,7 @@ function SessionRow({
       {handlers && (
         <RowMenu
           session={session}
-          busy={isBusy(session) || row.children.some(isBusy)}
+          busy={isBusy(session) || family(row).some(isBusy)}
           handlers={handlers}
           open={actsOpen}
           onOpen={(o) => onOpenActs?.(session.id, o)}
@@ -661,7 +663,8 @@ function ChildRow({
 // RowGroup is a main session's row (main) and, rolled open below it, its
 // children's lines. On the Done shelf whether it is open is the group's own
 // state, folded whenever it comes there; elsewhere the sidebar's (open,
-// onToggle).
+// onToggle). A nested build's group (nested) rolls its children one level
+// deeper than its spec's.
 function RowGroup({
   row,
   onShelf,
@@ -669,6 +672,7 @@ function RowGroup({
   onToggle,
   selectedId,
   onSelect,
+  nested = false,
   main,
   build,
 }: {
@@ -678,8 +682,9 @@ function RowGroup({
   onToggle: () => void;
   selectedId?: string;
   onSelect: (id: string) => void;
+  nested?: boolean;
   main: (open: boolean, onToggle: () => void) => ReactNode;
-  // A build started from the row's spec session: a row of its own, nested.
+  // A build started from the row's spec session: a group of its own, nested.
   build: (s: SessionSummary) => ReactNode;
 }) {
   const [shelfOpen, setShelfOpen] = useState(false);
@@ -687,7 +692,7 @@ function RowGroup({
   return (
     <>
       {main(shown, onShelf ? () => setShelfOpen(!shelfOpen) : onToggle)}
-      <Roll open={shown} className="kids-roll">
+      <Roll open={shown} className={"kids-roll" + (nested ? " deep" : "")}>
         {() =>
           row.children.map((c) =>
             isSpecBuild(c) ? (
@@ -1002,7 +1007,7 @@ function RailList({
   const ordered = orderRows(sessions);
   const onShelf = shelved(sessions);
   const holds = (r: Row) =>
-    r.session.id === selectedId || r.children.some((c) => c.id === selectedId);
+    r.session.id === selectedId || family(r).some((c) => c.id === selectedId);
   const picked = nest(sessions).find((r) => holds(r) && onShelf(r.session));
   const list = picked ? [...ordered, picked] : ordered;
   return (
@@ -1280,11 +1285,20 @@ export function Sidebar({
     show(id);
     if (narrow) onCloseDrawer?.();
   };
-  // leaveChild shows the main session while one of its children is selected:
-  // the group folds, or goes to the shelf. The drawer stays open.
+  // leaveChild shows the main session while one of its children is selected,
+  // or a session one of its nested builds started: the group folds, or goes
+  // to the shelf. The drawer stays open.
   const leaveChild = (id: string) => {
     const at = sessions.find((s) => s.id === selectedId);
-    if (at && (at.parentId === id || at.specId === id)) show(id);
+    const parent = at?.parentId
+      ? sessions.find((s) => s.id === at.parentId)
+      : undefined;
+    if (
+      at &&
+      (at.parentId === id || at.specId === id || parent?.specId === id)
+    ) {
+      show(id);
+    }
   };
   const startNew = onNewSession
     ? (projectId?: string) => {
@@ -1488,12 +1502,18 @@ export function Sidebar({
   };
   // A row: its main session, then its children's lines. Off the shelf the
   // group is open while the owner unfolded it or reads one of its children;
-  // folding it then leaves that child.
-  const rowView = (row: Row, inProject: boolean, onShelf = false) => {
+  // folding it then leaves that child. A build nested in a spec's row is a
+  // group of its own one level deeper, with its own fold.
+  const rowView = (
+    row: Row,
+    inProject: boolean,
+    onShelf = false,
+    nested = false,
+  ): ReactNode => {
     const s = row.session;
     const key = childrenKey(s.id);
     const unfolded = !folds.isFolded(key, true);
-    const reading = row.children.some((c) => c.id === selectedId);
+    const reading = family(row).some((c) => c.id === selectedId);
     const toggle = () => {
       if (reading) leaveChild(s.id);
       if (unfolded || !reading) folds.toggle(key, true);
@@ -1507,16 +1527,11 @@ export function Sidebar({
         onToggle={toggle}
         selectedId={selectedId}
         onSelect={select}
+        nested={nested}
         main={(open, onToggle) =>
-          sessionRow(row, { open, onToggle, inProject, onShelf })
+          sessionRow(row, { open, onToggle, inProject, onShelf }, nested)
         }
-        build={(b) =>
-          sessionRow(
-            { session: b, children: [] },
-            { open: false, onToggle: () => {}, inProject: true, onShelf },
-            true,
-          )
-        }
+        build={(b) => rowView(buildRow(row, b), true, onShelf, true)}
       />
     );
   };

@@ -1,9 +1,11 @@
 import type { Project, SessionStatus, SessionSummary } from "../api/types.gen";
 import { SESSION_STATUS_VALUES } from "../api/types.gen";
 import {
+  buildRow,
   busyChild,
   byLastUse,
   cutRows,
+  family,
   layoutByProject,
   layoutByStatus,
   nest,
@@ -176,6 +178,42 @@ describe("nest", () => {
       const list = [spec({ settled: true }), build({ settled: true })];
       const onShelf = shelved(list);
       expect(onShelf(list[1])).toBe(true);
+    });
+
+    // A session the build started (an implementer, a reviewer).
+    const started = (status: SessionStatus, id = "c") =>
+      s(id, status, "2026-11-26T10:00:00Z", { parentId: "b" });
+
+    it("keeps the sessions a nested build started under it", () => {
+      const [row] = nest([started("idle"), build(), spec()]);
+      expect(ids([row])).toEqual([["sp", ["b"]]]);
+      const b = buildRow(row, row.children[0]);
+      expect(ids([b])).toEqual([["b", ["c"]]]);
+      expect(family(row).map((x) => x.id)).toEqual(["b", "c"]);
+    });
+
+    it("keeps a top-level build's started sessions as its children", () => {
+      expect(ids(nest([started("idle"), build()]))).toEqual([["b", ["c"]]]);
+    });
+
+    it("raises its spec's row by what a nested build started", () => {
+      const rowOf = (c: SessionSummary) => nest([spec(), build(), c])[0];
+      expect(rowSection(rowOf(started("approval")))).toBe("needs");
+      expect(rowSection(rowOf(started("working")))).toBe("working");
+      expect(rowSection(rowOf(started("done")))).toBe("idle");
+      // Folded, the spec's row shows the one that waits for the owner.
+      const row = rowOf(started("question"));
+      expect(rowStatus(row)).toBe("question");
+      expect(busyChild(row)?.child.id).toBe("c");
+    });
+
+    it("keeps a spec off the shelf while a nested build's session runs", () => {
+      const list = [
+        spec({ settled: true }),
+        build({ settled: true }),
+        started("working"),
+      ];
+      expect(shelved(list)(list[0])).toBe(false);
     });
   });
 });
