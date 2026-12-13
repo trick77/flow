@@ -255,7 +255,10 @@ against targeted escapes.
   a schedule's never name one. The owner's rule: a composition only from a spec, without one `spec_required` (409);
   orchestrator rows from before keep running, only create refuses. Its plan is the approved one, so the orchestrator
   starts in the mode the owner sent, not in plan. `spec_id` is `ON DELETE SET NULL`: the spec's delete neither takes
-  the build session along nor is refused for it. `SessionSpec.fromSpec` is set from it on every start.
+  the build session along nor is refused for it. `SessionSpec.fromSpec` is set from it on every start: an
+  orchestrator's role text then has no planning or plan check (the spec is its plan; a spec that does not hold goes
+  back to the owner, who changes it in the spec session) and defines no plan-reviewer subagent, and its course begins
+  with step `spec` in place of mock, mock review, plan and plan check (`docs/events.md` "Course").
   `sessions.spec_continued_at`: when the owner continued a spec session itself into building (API `specContinuedAt`).
   The first message carries the plan: the server (`withSpec`, under the session's lock as the send goes out) reads
   the spec session's log for the last `plan.proposed` whose `plan.resolved` was approved, its version from the
@@ -2490,7 +2493,8 @@ nothing (owner decision).
 ## Course and merge guard
 
 An orchestrated task has a fixed course: mock and mock review (when UI is involved), plan, plan check, units, code review,
-fixes, gate, merge, release, deploy. Flow stamps each step from what it saw (`docs/events.md` "Course"), never from what the agent
+fixes, gate, merge, release, deploy; one started from an approved spec has the spec in place of mock to plan
+check. Flow stamps each step from what it saw (`docs/events.md` "Course"), never from what the agent
 says, and refuses the merge while a stamp is missing. The course runs in cycles: a new plan after an approval opens
 one, and so does a unit that starts after the merge (iterative work: the next round, plan and plan check `none` in
 it, never blocking). The guard reads only the current cycle; the finished ones before it stay as small entries
