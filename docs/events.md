@@ -350,7 +350,10 @@ answer; such a call, the `create_session` too, that does not end `ok` (refused w
 delivered) counts nothing, the check stays as it was before it. `read` = the version the cycle's latest check read: the first plan proposed after its start (a check runs
 before the proposal it belongs to; one while a plan waits reads the re-proposal that works its objections in); until
 one follows, the plan waiting for the owner, else the one the next proposal gets (1 after an approval). A spec
-session's review session's report ends the pass (`done`; an orchestrator's ends with the approval, as before), and a
+session's review session's report ends the pass (`done`; an orchestrator's ends with the approval, as before): `done`
+only when every session the pass waited for is at status `done` with an `OBJECTIONS:` block Flow can read, else
+`missing` (failed, idle, an answer without the block: the plan was not reviewed; an approval leaves it so, the next
+pass is a retry, no way back), and a
 plan proposed with a higher version than a finished check's `read` makes the check `stale` until the next pass; an
 orchestrator's check keeps its state (it does not check twice). Units = implementer runs after
 the approval, a started session's ending only on its done or failed report or a `wait_for_sessions` answer telling
@@ -496,7 +499,7 @@ part at most 300 bytes, a missing `why`/`change` absent; at most 5 a pass, 20 in
 A further pass keeps the earlier passes'; the cycle's first check (count 1 again) clears them; an answer replaces its
 own pass's, one without an `OBJECTIONS:` line adds none. A new cycle keeps them exactly when it keeps the plan check
 step. This is the
-reviewer's word, relayed: no stamp depends on it.
+reviewer's word, relayed: no stamp depends on what it says, only a spec session's check on whether it could be read.
 
 Passes (`passes`) list the cycle's code review passes in order, one per `code-review` Skill call that counts for the
 step: `level` (its args' first word), `at` its start, `end`, `count` and `cut` once it ended `ok` (`count`/`cut` as the

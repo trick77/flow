@@ -25,8 +25,13 @@ func (l *log) send(tool, session string) *log {
 
 // waited is a wait_for_sessions call whose answer tells session done with its last text answer.
 func (l *log) waited(tool, session, answer string) *log {
+	return l.waitedAt(tool, session, "done", answer)
+}
+
+// waitedAt is waited with the session at status.
+func (l *log) waitedAt(tool, session, status, answer string) *log {
 	l.add(event.KindToolStarted, event.ToolStarted{ToolID: tool, Name: "mcp__flow__wait_for_sessions", Kind: event.ToolKindMCP})
-	out := session + " \"plan check\" status=done mode=plan review=plan-reviewer\n  " + answer
+	out := session + " \"plan check\" status=" + status + " mode=plan review=plan-reviewer\n  " + answer
 	return l.add(event.KindToolFinished, event.ToolFinished{ToolID: tool, Status: event.ToolStatusOk, Output: out})
 }
 
@@ -319,6 +324,33 @@ func TestSpec_planAfterCheckAgainIsItsOwnPass(t *testing.T) {
 	l.rejected().proposed()
 	if n := len(l.f.Spans()); n != 4 {
 		t.Fatalf("spans %+v", l.f.Spans())
+	}
+}
+
+// Only a review session done with a readable OBJECTIONS: block reviewed the plan: a failed or idle one, or an answer
+// without the block, ends the pass missing; the next pass through the session is a retry, no way back.
+func TestSpec_unreadCheckIsMissing(t *testing.T) {
+	for name, wait := range map[string][2]string{
+		"failed":     {"failed", "provider error"},
+		"idle":       {"idle", "OBJECTIONS: 0"},
+		"unreadable": {"done", "looks fine to me"},
+	} {
+		l := newSpecLog(t).session("c1", "rv1", "plan-reviewer").waitedAt("w1", "rv1", wait[0], wait[1]).proposed()
+		if c := want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateMissing, 1); c.Count != 1 {
+			t.Fatalf("%s: check %+v", name, c)
+		}
+		wantSpans(t, l.f.Spans(), sp{event.CourseStepIdPlanCheck, 1, true}, sp{event.CourseStepIdPlan, 5, false})
+		// The owner's approval of the unread plan does not make it reviewed.
+		l2 := newSpecLog(t).session("c1", "rv1", "plan-reviewer").waitedAt("w1", "rv1", wait[0], wait[1]).proposed().approved()
+		want(t, l2.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateMissing, 1)
+
+		l.send("s1", "rv1").waited("w2", "rv1", "OBJECTIONS: 0")
+		if c := want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 2); c.Count != 2 {
+			t.Fatalf("%s: retried check %+v", name, c)
+		}
+		if b := l.f.Backs(nil); b != nil {
+			t.Fatalf("%s: backs %+v", name, b)
+		}
 	}
 }
 
