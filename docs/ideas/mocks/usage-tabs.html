@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flow mock: usage tabs, time tab, limits without overage</title>
+<style>
+@font-face { font-family: "Flow Sans"; src: url("../../../ui/src/fonts/SansWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 700; }
+@font-face { font-family: "Flow Serif"; src: url("../../../ui/src/fonts/SerifWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 700; }
+@font-face { font-family: "Flow Mono"; src: url("../../../ui/src/fonts/MonoVariableVariable-Regular.woff2") format("woff2"); font-weight: 300 700; }
+:root {
+  --bg: #1f1f1e; --panel: #1b1b1a; --border: #323230; --border-strong: #4b4a46; --track: #3a3a37; --raised: #2a2a28;
+  --ink: #faf9f5; --ink-bright: #f3f0e8; --ink-dim: #c7c5bd; --muted: #9c9a92; --faint: #6f6d66; --card: #242422;
+  --accent: #c6613f; --accent-strong: #d97757; --ok: #5fa97a; --bad: #d9534f; --sun: #e0b46a;
+  --s1: #bb9046; --s2: #609ed6; --s3: #5fab7b; --s4: #b182cd; --s5: #d07b8d; --s6: #39aec6;
+  --work: #609ed6; --wait: #4b4a46;
+  --sans: "Flow Sans", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --serif: "Flow Serif", Georgia, serif; --mono: "Flow Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #383837 transparent; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+.num { font-variant-numeric: tabular-nums; }
+
+/* mock controls: not part of the product */
+.mockbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 8px 14px; background: #141413; border-bottom: 1px dashed var(--border-strong); color: var(--muted); font-size: .8125rem; }
+.mockbar b { color: var(--ink-dim); font-weight: 560; }
+.legend { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--ink-dim); font-size: .75rem; }
+.legend i, body.marks [data-new]::after { display: inline-grid; place-items: center; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 8px; background: var(--accent-strong); color: #1b1b1a; font: normal 700 .625rem/1 var(--sans); }
+.legend i { margin-right: 6px; }
+body.marks [data-new] { position: relative; outline: 1px dashed var(--accent-strong); outline-offset: 3px; border-radius: 4px; }
+body.marks [data-new]::after { content: attr(data-new); position: absolute; z-index: 3; top: -10px; right: -6px; }
+.mockbar label { display: inline-flex; gap: 6px; align-items: center; }
+
+/* page */
+.page { max-width: 1180px; margin: 0 auto; padding: 32px 32px 80px; }
+.pg-h { font: 500 1.75rem/1.2 var(--serif); margin: 0 0 4px; }
+.pg-lead { color: var(--muted); margin: 0 0 20px; font-size: .9375rem; }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; min-height: 30px; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; font-size: .8125rem; }
+.seg button { padding: 4px 11px; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--raised); color: var(--ink-bright); }
+.controls .gone { visibility: hidden; }
+
+.tabs { display: flex; gap: 24px; margin: 0 0 28px; border-bottom: 1px solid var(--border); overflow-x: auto; scrollbar-width: none; }
+body.marks .tabs { padding-top: 12px; }
+.tab { position: relative; flex: 0 0 auto; height: 38px; padding: 0 1px; color: var(--muted); font-size: .875rem; white-space: nowrap; }
+.tab:hover { color: var(--ink-dim); }
+.tab[aria-selected="true"] { color: var(--ink-bright); }
+.tab[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--accent-strong); border-radius: 2px; }
+
+h2 { font: 500 1.0625rem/1.3 var(--sans); margin: 0; color: var(--ink-bright); }
+h3 { font: 500 .9375rem/1.3 var(--sans); margin: 0; color: var(--ink-dim); }
+.sec { margin-bottom: 40px; }
+.sec-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.aside { color: var(--faint); font-size: .8125rem; }
+.note { color: var(--faint); font-size: .8125rem; margin: 14px 0 0; }
+
+/* hero */
+.hero { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 36px; margin-bottom: 40px; }
+.hero-v { font: 500 2.75rem/1.05 var(--serif); letter-spacing: -.01em; }
+.hero-l { color: var(--muted); font-size: .8125rem; margin-bottom: 6px; }
+.hero-sub { color: var(--muted); font-size: .8125rem; margin-top: 6px; }
+.figs { margin-top: 22px; display: grid; gap: 12px; }
+.fig { display: grid; grid-template-columns: 10px 1fr auto; gap: 2px 10px; align-items: baseline; font-size: .875rem; }
+.fig .dot { width: 8px; height: 8px; border-radius: 2px; align-self: center; }
+.fig .v { font-variant-numeric: tabular-nums; color: var(--ink-bright); }
+.fig .s { grid-column: 2 / 4; color: var(--faint); font-size: .75rem; }
+
+/* bar chart */
+.chart { position: relative; }
+.chart svg { width: 100%; height: auto; display: block; }
+.chart .ax { fill: var(--faint); font: 11px var(--sans); }
+.chart .grid { stroke: var(--border); stroke-width: 1; }
+.chart-legend { display: flex; gap: 16px; font-size: .75rem; color: var(--muted); margin-bottom: 8px; }
+.chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.chart-legend b { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+
+/* stat tiles */
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.tile { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+.tile .l { color: var(--muted); font-size: .75rem; }
+.tile .v { font: 500 1.375rem/1.3 var(--serif); margin-top: 2px; }
+.tile .s { color: var(--faint); font-size: .75rem; }
+
+/* ranked rows */
+.rank { display: grid; gap: 14px; }
+.rank-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; font-size: .875rem; }
+.rank-row .nm { color: var(--ink-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rank-row .v { color: var(--ink-bright); font-variant-numeric: tabular-nums; }
+.track { grid-column: 1 / 3; height: 6px; border-radius: 3px; background: var(--track); overflow: hidden; display: flex; }
+.track span { display: block; height: 100%; background: var(--accent-strong); }
+.rank-row .sub { grid-column: 1 / 3; color: var(--faint); font-size: .75rem; margin-top: -2px; }
+.lists { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; }
+
+/* session table rows */
+.sess { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.sess-row { display: grid; grid-template-columns: minmax(0, 1fr) 170px 80px 80px 80px; gap: 16px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--border); font-size: .875rem; }
+.sess-row:first-child { border-top: 0; }
+.sess-row.head { color: var(--faint); font-size: .75rem; padding-top: 8px; padding-bottom: 8px; background: var(--panel); }
+.sess-t { color: var(--ink-bright); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sess-p { color: var(--faint); font-size: .75rem; }
+.sess-row .n { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.sess-row .n.hi { color: var(--ink-bright); }
+.model { display: flex; align-items: center; gap: 8px; color: var(--ink-dim); font-size: .8125rem; white-space: nowrap; }
+.model i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.time-row { grid-template-columns: minmax(0, 1fr) 220px 80px 80px 80px; }
+.split { height: 8px; border-radius: 4px; background: var(--wait); overflow: hidden; display: flex; }
+.split span { background: var(--work); }
+
+/* limits */
+.lim { display: grid; gap: 18px; max-width: 760px; }
+.lim-row { display: grid; grid-template-columns: 180px minmax(0, 1fr) 56px; gap: 4px 16px; align-items: center; font-size: .875rem; }
+.lim-row .nm { color: var(--ink-dim); }
+.lim-row .pc { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink-bright); }
+.lim-row .sub { grid-column: 2 / 4; color: var(--faint); font-size: .75rem; }
+.meter { height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; }
+.meter span { display: block; height: 100%; background: var(--accent-strong); }
+.lim-chart { margin-top: 36px; }
+.line-chart svg { width: 100%; height: auto; display: block; }
+.removed { margin-top: 22px; padding: 10px 14px; border: 1px dashed var(--border-strong); border-radius: 8px; color: var(--faint); font-size: .8125rem; display: none; }
+body.marks .removed { display: block; }
+.removed s { color: var(--muted); }
+
+@media (max-width: 900px) {
+  .page { padding: 20px 16px 60px; }
+  .hero { grid-template-columns: 1fr; }
+  .lists { grid-template-columns: 1fr; }
+  .tiles { grid-template-columns: 1fr 1fr; }
+  .sess-row, .time-row { grid-template-columns: minmax(0, 1fr) 70px 70px; }
+  .sess-row .model, .sess-row .hide-n { display: none; }
+  .time-row .split, .time-row.head .hide-n { display: none; }
+}
+</style>
+</head>
+<body class="marks">
+<div class="mockbar">
+  <b>Mock</b> Usage page, new tab split
+  <label><input type="checkbox" id="marks" checked> mark changes</label>
+  <div class="legend">
+    <span><i>1</i>Sessions tab split into Projects, Roles, Sessions</span>
+    <span><i>2</i>New tab Time: session time minus waiting for you</span>
+    <span><i>3</i>Limits: overage rows and lines gone</span>
+  </div>
+</div>
+
+<main class="page">
+  <h1 class="pg-h">Usage</h1>
+  <p class="pg-lead" id="lead">Tokens and API cost across all sessions</p>
+
+  <div class="controls">
+    <div class="seg" id="range"><button aria-pressed="false">7d</button><button aria-pressed="true">30d</button><button aria-pressed="false">90d</button></div>
+    <div class="seg" id="measure"><button aria-pressed="true">Cost</button><button aria-pressed="false">Tokens</button></div>
+  </div>
+
+  <div class="tabs" role="tablist" id="tabs">
+    <button class="tab" role="tab" data-tab="overview">Overview</button>
+    <button class="tab" role="tab" data-tab="models">Models</button>
+    <button class="tab" role="tab" data-tab="projects" data-new="1">Projects</button>
+    <button class="tab" role="tab" data-tab="roles" data-new="1">Roles</button>
+    <button class="tab" role="tab" data-tab="sessions">Sessions</button>
+    <button class="tab" role="tab" data-tab="time" data-new="2">Time</button>
+    <button class="tab" role="tab" data-tab="limits" data-new="3">Limits</button>
+  </div>
+
+  <div id="panel"></div>
+</main>
+
+<script>
+const EN = " ", SEP = EN + "·" + EN;
+const $ = (s) => document.querySelector(s);
+const pad = (n) => String(n).padStart(2, "0");
+const hm = (min) => { const h = Math.floor(min / 60), m = Math.round(min % 60); return h ? `${h} h ${pad(m)} min` : `${m} min`; };
+const usd = (v) => "$" + v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).replace(/,/g, "'");
+const pct = (v) => Math.round(v * 100) + "%";
+
+// deterministic pseudo data
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const DAYS = 30, today = new Date(2026, 11, 13);
+const days = Array.from({ length: DAYS }, (_, i) => {
+  const d = new Date(today); d.setDate(d.getDate() - (DAYS - 1 - i));
+  const weekend = d.getDay() === 0 || d.getDay() === 6;
+  const work = weekend ? rnd() * 90 : 80 + rnd() * 240;
+  const wait = work * (0.35 + rnd() * 0.6);
+  return { d, work, wait };
+});
+const totWork = days.reduce((a, x) => a + x.work, 0), totWait = days.reduce((a, x) => a + x.wait, 0);
+
+const MODELS = { opus: ["Opus 5.5", "var(--s1)"], sonnet: ["Sonnet 5.5", "var(--s2)"], fable: ["Fable 5.2", "var(--s3)"], haiku: ["Haiku 5.5", "var(--s4)"] };
+const SESS = [
+  ["server: spec session continues while host is down", "flow", "opus", 42, 63.1, 214, 182],
+  ["ui: nested build keeps started sessions", "flow", "opus", 37, 48.7, 166, 310],
+  ["Relume TV: guide grid rewrite", "relume-tv", "fable", 55, 41.2, 251, 96],
+  ["loom 0.10.2 migrations", "loom", "sonnet", 28, 22.9, 118, 402],
+  ["scener: stack merge", "scener", "opus", 19, 19.4, 72, 55],
+  ["trakk: playlist import", "trakk", "sonnet", 24, 14.8, 97, 141],
+  ["ship: gate timing", "ship", "haiku", 12, 6.3, 44, 23],
+  ["gallery: thumbnails", "gallery", "sonnet", 16, 5.9, 63, 380],
+];
+
+function bars(series, opts) {
+  const W = 900, H = 240, L = 44, B = 22, T = 8;
+  const max = Math.max(...series.map((s) => s.parts.reduce((a, p) => a + p.v, 0)));
+  const top = Math.ceil(max / opts.step) * opts.step, bw = (W - L) / series.length;
+  let g = "";
+  for (let y = 0; y <= top; y += opts.step) {
+    const py = H - B - (y / top) * (H - B - T);
+    g += `<line class="grid" x1="${L}" x2="${W}" y1="${py}" y2="${py}"/><text class="ax" x="${L - 8}" y="${py + 4}" text-anchor="end">${opts.fmt(y)}</text>`;
+  }
+  series.forEach((s, i) => {
+    let y = H - B;
+    s.parts.forEach((p) => {
+      const h = (p.v / top) * (H - B - T);
+      y -= h;
+      g += `<rect x="${L + i * bw + 2}" y="${y}" width="${bw - 4}" height="${h}" rx="2" fill="${p.c}"><title>${s.label}: ${opts.tip(p)}</title></rect>`;
+    });
+    if (i % 5 === 0 || i === series.length - 1) g += `<text class="ax" x="${L + i * bw + bw / 2}" y="${H - 6}" text-anchor="middle">${s.label}</text>`;
+  });
+  return `<svg viewBox="0 0 ${W} ${H}">${g}</svg>`;
+}
+const dayLbl = (d) => `${pad(d.getDate())}.${pad(d.getMonth() + 1)}.`;
+
+const VIEWS = {
+  overview: () => `
+    <div class="hero">
+      <div>
+        <div class="hero-l">API cost</div>
+        <div class="hero-v num">${usd(1284.37)}</div>
+        <div class="hero-sub">54 sessions${SEP}API cost</div>
+        <div class="figs">
+          ${Object.entries({ opus: [.61, "412M"], sonnet: [.24, "288M"], fable: [.11, "96M"], haiku: [.04, "61M"] }).map(([k, [s, tk]]) =>
+            `<div class="fig"><span class="dot" style="background:${MODELS[k][1]}"></span><span>${MODELS[k][0]}</span><span class="v">${usd(1284.37 * s)}</span><span class="s">${pct(s)} of cost${SEP}${tk} tokens</span></div>`).join("")}
+        </div>
+      </div>
+      <div class="chart">
+        <div class="sec-h"><h3>Daily API cost</h3><span class="aside">14.11.2026 to 13.12.2026</span></div>
+        ${bars(days.map((x) => ({ label: dayLbl(x.d), parts: [
+          { v: x.work * .09, c: "var(--s1)", n: "Opus" }, { v: x.work * .035, c: "var(--s2)", n: "Sonnet" }, { v: x.work * .015, c: "var(--s3)", n: "Fable" }] })),
+          { step: 10, fmt: (v) => "$" + v, tip: (p) => `${p.n} ${usd(p.v)}` })}
+      </div>
+    </div>
+    <p class="note">Overview, Models: unchanged.</p>`,
+
+  models: () => `<p class="note">Models: unchanged (model or day breakdown).</p>`,
+
+  projects: () => `
+    <section class="sec" data-new="1">
+      <div class="sec-h"><h2>By project</h2><span class="aside">was the left column of Sessions</span></div>
+      <div class="rank" style="max-width:640px">
+        ${[["flow", 612.4], ["relume-tv", 241.9], ["loom", 166.2], ["scener", 101.7], ["trakk", 88.0], ["No project", 41.3], ["gallery", 32.8]].map(([n, v]) =>
+          `<div class="rank-row"><span class="nm">${n}</span><span class="v">${usd(v)}</span><div class="track"><span style="width:${v / 612.4 * 100}%"></span></div><span class="sub">${pct(v / 1284.37)}</span></div>`).join("")}
+      </div>
+    </section>`,
+
+  roles: () => `
+    <section class="sec" data-new="1">
+      <div class="sec-h"><h2>By role</h2><span class="aside">was the right column of Sessions</span></div>
+      <div class="rank" style="max-width:640px">
+        ${[["Standard session", 498.1], ["Implementer", 371.5], ["Orchestrator", 188.0], ["Reviewer", 142.6], ["Plan reviewer", 51.2], ["Started session", 22.9]].map(([n, v]) =>
+          `<div class="rank-row"><span class="nm">${n}</span><span class="v">${usd(v)}</span><div class="track"><span style="width:${v / 498.1 * 100}%"></span></div><span class="sub">${pct(v / 1284.37)}</span></div>`).join("")}
+      </div>
+      <p class="note" style="margin-top:26px">Outside session turns</p>
+      <div class="rank" style="max-width:640px;margin-top:8px">
+        <div class="rank-row"><span class="nm">Helper calls</span><span class="v">${usd(10.07)}</span><div class="track"><span style="width:2%"></span></div><span class="sub">1%</span></div>
+      </div>
+    </section>`,
+
+  sessions: () => `
+    <section class="sec">
+      <div class="sec-h"><h2>Most expensive sessions</h2></div>
+      <div class="sess">
+        <div class="sess-row head"><span>Session</span><span>Model</span><span class="n hide-n">Turns</span><span class="n hide-n">Tokens</span><span class="n">Cost</span></div>
+        ${SESS.map(([t, p, m, turns, cost]) =>
+          `<div class="sess-row"><div><div class="sess-t">${t}</div><div class="sess-p">${p}</div></div><div class="model"><i style="background:${MODELS[m][1]}"></i>${MODELS[m][0]}</div><span class="n hide-n">${turns} turns</span><span class="n hide-n">${(cost * 2.7).toFixed(1)}M</span><span class="n hi">${usd(cost)}</span></div>`).join("")}
+      </div>
+      <p class="note">Sessions: only the list now; projects and roles have their own tabs.</p>
+    </section>`,
+
+  time: () => {
+    const n = 54, medWork = 38;
+    const sorted = [...SESS].sort((a, b) => b[5] - a[5]);
+    return `
+    <div class="hero" data-new="2">
+      <div>
+        <div class="hero-l">Agent time</div>
+        <div class="hero-v num">${hm(totWork)}</div>
+        <div class="hero-sub">${n} sessions${SEP}session time minus waiting for you</div>
+        <div class="figs">
+          <div class="fig"><span class="dot" style="background:var(--work)"></span><span>Agent working</span><span class="v">${hm(totWork)}</span><span class="s">${pct(totWork / (totWork + totWait))} of session time</span></div>
+          <div class="fig"><span class="dot" style="background:var(--wait)"></span><span>Waiting for you</span><span class="v">${hm(totWait)}</span><span class="s">reply, approval, question</span></div>
+          <div class="fig"><span class="dot" style="background:transparent;border:1px solid var(--faint)"></span><span>Session time</span><span class="v">${hm(totWork + totWait)}</span><span class="s">first message to last turn's end</span></div>
+        </div>
+      </div>
+      <div class="chart">
+        <div class="sec-h"><h3>Daily agent time</h3><span class="aside">14.11.2026 to 13.12.2026</span></div>
+        <div class="chart-legend"><span><b style="background:var(--work)"></b>Agent working</span><span><b style="background:var(--wait)"></b>Waiting for you</span></div>
+        ${bars(days.map((x) => ({ label: dayLbl(x.d), parts: [{ v: x.work / 60, c: "var(--work)", n: "Working" }, { v: x.wait / 60, c: "var(--wait)", n: "Waiting" }] })),
+          { step: 2, fmt: (v) => v + " h", tip: (p) => `${p.n} ${hm(p.v * 60)}` })}
+      </div>
+    </div>
+
+    <section class="sec" data-new="2">
+      <div class="tiles">
+        <div class="tile"><div class="l">Median agent time per session</div><div class="v">${hm(medWork)}</div><div class="s">session time ${hm(71)}</div></div>
+        <div class="tile"><div class="l">Longest session</div><div class="v">${hm(251)}</div><div class="s">Relume TV: guide grid rewrite</div></div>
+        <div class="tile"><div class="l">Median turn</div><div class="v">2 min 40 s</div><div class="s">1'412 turns</div></div>
+        <div class="tile"><div class="l">Median wait for you</div><div class="v">6 min</div><div class="s">per reply or approval</div></div>
+      </div>
+    </section>
+
+    <section class="sec" data-new="2">
+      <div class="sec-h"><h2>Longest sessions</h2><span class="aside">by agent time</span></div>
+      <div class="sess">
+        <div class="sess-row time-row head"><span>Session</span><span class="hide-n">Working / waiting</span><span class="n">Agent</span><span class="n hide-n">Waiting</span><span class="n hide-n">Turns</span></div>
+        ${sorted.map(([t, p, m, turns, cost, work, wait]) =>
+          `<div class="sess-row time-row"><div><div class="sess-t">${t}</div><div class="sess-p">${p}</div></div><div class="split"><span style="width:${work / (work + wait) * 100}%"></span></div><span class="n hi">${hm(work)}</span><span class="n hide-n">${hm(wait)}</span><span class="n hide-n">${turns}</span></div>`).join("")}
+      </div>
+      <p class="note">Agent time = from each prompt to its turn's end, minus the time an approval or question waited on you. Range and project filter apply; Cost/Tokens toggle hidden.</p>
+    </section>`;
+  },
+
+  limits: () => {
+    const rows = [["5-hour window", .42, "Resets 17:40" + SEP + "unchanged for 12 min"], ["Weekly", .67, "Resets 16.12.2026, 09:00" + SEP + "changed just now"], ["Weekly, Opus", .81, "Resets 16.12.2026, 09:00" + SEP + "unchanged for 3 min"], ["Weekly, Sonnet", .18, "Resets 16.12.2026, 09:00" + SEP + "unchanged for 2 h"]];
+    // utilisation lines, last 7 days, no overage series
+    const W = 900, H = 220, L = 56, B = 22, T = 8, steps = 7 * 24;
+    const y = (v) => H - B - v * (H - B - T);
+    const line = (k, rate, dash) => {
+      let v = 0, d = "";
+      for (let i = 0; i <= steps; i++) {
+        if (i % (k === 0 ? 5 : 168) === 0 && i) v = 0;
+        if (k === 0 && (i % 24) < 8) { d += `${i ? "L" : "M"}${L + i / steps * (W - L)},${y(v)}`; continue; }
+        v = Math.min(1, v + rate * rnd());
+        d += `${i ? "L" : "M"}${L + i / steps * (W - L)},${y(v)}`;
+      }
+      return `<path d="${d}" fill="none" stroke="${dash ? "var(--muted)" : "var(--accent-strong)"}" stroke-width="1.5" ${dash ? 'stroke-dasharray="4 3"' : ""}/>`;
+    };
+    let g = "";
+    [0, .25, .5, .75, 1].forEach((v) => g += `<line class="grid" x1="${L}" x2="${W}" y1="${y(v)}" y2="${y(v)}"/><text class="ax" x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${pct(v)}</text>`);
+    g += `<line x1="${L}" x2="${W}" y1="${y(1)}" y2="${y(1)}" stroke="var(--bad)" stroke-dasharray="2 3"/>`;
+    g += line(0, .18) + line(1, .009, true) + line(2, .011, true) + line(3, .003, true);
+    for (let i = 0; i < 7; i++) { const d = new Date(today); d.setDate(d.getDate() - 6 + i); g += `<text class="ax" x="${L + (i + .5) / 7 * (W - L)}" y="${H - 6}" text-anchor="middle">${dayLbl(d)}</text>`; }
+    return `
+    <section class="sec">
+      <div class="sec-h"><h2>Claude subscription</h2></div>
+      <div class="lim" data-new="3">
+        ${rows.map(([n, v, s]) => `<div class="lim-row"><span class="nm">${n}</span><div class="meter"><span style="width:${v * 100}%"></span></div><span class="pc">${pct(v)}</span><span class="sub">${s}</span></div>`).join("")}
+      </div>
+      <div class="lim-chart line-chart" data-new="3">
+        <div class="sec-h"><h3>Utilisation</h3><span class="aside">06.12.2026 to 13.12.2026</span></div>
+        <div class="chart-legend">
+          <span><b style="background:var(--accent-strong);height:2px"></b>5-hour window</span>
+          <span><b style="background:var(--muted);height:2px"></b>Weekly</span>
+          <span><b style="background:var(--muted);height:2px"></b>Weekly, Opus</span>
+          <span><b style="background:var(--muted);height:2px"></b>Weekly, Sonnet</span>
+          <span><b style="background:var(--bad);height:2px"></b>Limit</span>
+        </div>
+        <svg viewBox="0 0 ${W} ${H}">${g}</svg>
+      </div>
+      <div class="removed">Removed: <s>Weekly, incl. overage</s> and <s>Overage</s>, as rows and as chart lines.</div>
+      <p class="note">Reported by Claude Code while a session runs. OpenCode reports no limits.</p>
+    </section>`;
+  },
+};
+
+const LEADS = { time: "Agent time across all sessions, without the time spent waiting for you", limits: "Tokens and API cost across all sessions" };
+function show(tab) {
+  document.querySelectorAll(".tab").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === tab)));
+  $("#panel").innerHTML = VIEWS[tab]();
+  $("#lead").textContent = LEADS[tab] || "Tokens and API cost across all sessions";
+  $("#range").classList.toggle("gone", tab === "limits");
+  $("#measure").classList.toggle("gone", tab === "limits" || tab === "time");
+}
+$("#tabs").addEventListener("click", (e) => { const b = e.target.closest(".tab"); if (b) show(b.dataset.tab); });
+document.querySelectorAll(".seg").forEach((s) => s.addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  s.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+}));
+$("#marks").addEventListener("change", (e) => document.body.classList.toggle("marks", e.target.checked));
+show(new URLSearchParams(location.search).get("tab") || "time");
+</script>
+</body>
+</html>
