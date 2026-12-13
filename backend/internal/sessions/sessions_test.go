@@ -531,26 +531,32 @@ func (f *fakeSandboxesAPI) Warm(context.Context) (flowdproto.API, error)   { ret
 func (f *fakeSandboxesAPI) Forget()                                        {}
 
 // The orchestrated composition in place of a model: the session runs on the orchestrator's model and effort under
-// the role orchestrator, starts in plan whatever mode was asked for, and the host's spec carries the resolved model,
-// never the composition's id.
+// the role orchestrator, from an approved spec, in the mode asked for, and the host's spec carries the resolved model,
+// never the composition's id. Without a spec it is refused.
 func TestCreate_orchestrated(t *testing.T) {
 	r := newRig(t)
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"auto","title":"o"}`)
+	const body = `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"auto","title":"o"}`
+	if w := create(t, r, body); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"spec_required"`) {
+		t.Errorf("without a spec: %d %s", w.Code, w.Body)
+	}
+	w := create(t, r, fromSpec(t, r, "p1", body))
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
 	}
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	if s.Summary.Model != "claude-fable-5-2" || s.Summary.Effort != apitypes.EffortMedium ||
-		s.Summary.Role != apitypes.SessionRoleOrchestrator || s.Summary.Mode != apitypes.PermissionModePlan {
+		s.Summary.Role != apitypes.SessionRoleOrchestrator || s.Summary.Mode != apitypes.PermissionModeAuto ||
+		s.Summary.SpecID == "" {
 		t.Errorf("summary %+v", s.Summary)
 	}
 	if se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID); se.Model != "claude-fable-5-2" || se.Effort != "medium" ||
-		se.Role != "orchestrator" {
+		se.Role != "orchestrator" || se.SpecID == nil || *se.SpecID != s.Summary.SpecID {
 		t.Errorf("row %+v", se)
 	}
 	spec, ok := r.sb.api.Spec(s.Summary.ID)
-	if !ok || spec.Model != "claude-fable-5-2" || spec.Effort != event.EffortMedium || spec.Mode != event.PermissionModePlan {
+	if !ok || spec.Model != "claude-fable-5-2" || spec.Effort != event.EffortMedium ||
+		spec.Mode != event.PermissionModeAuto || !spec.FromSpec || spec.Spec {
 		t.Errorf("spec %+v (found %v)", spec, ok)
 	}
 }

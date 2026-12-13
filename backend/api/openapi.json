@@ -922,7 +922,8 @@
           "session_archived", "request_not_pending", "mode_above_cap", "provider_unavailable", "repo_in_use",
           "too_many_sessions", "sandbox_network_missing", "project_has_sessions",
           "sandbox_setup_failed", "project_setup_failed", "work_would_be_lost",
-          "schedule_not_understood", "schedule_too_often", "schedule_never_runs", "schedule_busy", "too_many_schedules"
+          "schedule_not_understood", "schedule_too_often", "schedule_never_runs", "schedule_busy", "too_many_schedules",
+          "spec_required"
         ]
       },
       "Error": {
@@ -1651,6 +1652,8 @@
           "role": { "$ref": "#/components/schemas/SessionRole", "description": "Absent reads as standard; the server always sends it." },
           "kind": { "$ref": "#/components/schemas/SessionKind", "description": "Absent reads as build; the server always sends it." },
           "specApprovedAt": { "type": "string", "format": "date-time", "description": "When the owner approved a spec session's plan. Absent: not yet, or a build session." },
+          "specId": { "type": "string", "description": "The approved spec session this build session was started from. Absent: none, or that session is deleted." },
+          "specContinuedAt": { "type": "string", "format": "date-time", "description": "When the owner continued this spec session into building. Absent: not continued, or a build session." },
           "composition": { "type": "string", "description": "The id of the composition the session was created with. Absent (empty): a standard session." },
           "worksIn": { "type": "string", "description": "The id of the session whose worktrees this one works in; repos and branch are then that session's. Absent (empty): a session with its own worktrees." },
           "reviewRole": { "$ref": "#/components/schemas/ReviewRole", "description": "Absent: not a review session." },
@@ -1881,8 +1884,9 @@
           "claudeAuth": { "$ref": "#/components/schemas/ClaudeAuth", "description": "For provider claude; default subscription_token. Never inferred from which credentials exist." },
           "model": { "type": "string", "description": "A model id, or a composition's id (orchestrated, orchestrated-opencode, orchestrated-mimo), which the server resolves to the composition's orchestrator model and effort and the role orchestrator; with it, an absent effort, default or the composition's own effort is accepted and the session runs at the composition's effort, any other effort is invalid_request." },
           "effort": { "$ref": "#/components/schemas/Effort", "description": "Absent: default." },
-          "mode": { "$ref": "#/components/schemas/PermissionMode", "description": "Validated as given; a composition's session (model is a composition's id) starts in plan whatever mode says, a spec session starts in plan and stays capped at it." },
+          "mode": { "$ref": "#/components/schemas/PermissionMode", "description": "Validated as given; a spec session starts in plan and stays capped at it." },
           "kind": { "$ref": "#/components/schemas/SessionKind", "description": "Absent: build. spec needs a model whose catalog entry has spec (a composition is invalid_request, field model) and is invalid_request (field kind) for a session another one or a schedule starts." },
+          "specId": { "type": "string", "description": "Start this build session from an approved spec session of the same project: its plan goes in front of the first message. A session that is not one (unknown, another project's, not a spec, not approved), a spec session and a session another one or a schedule starts are invalid_request (field specId). A composition (model is a composition's id) needs it, else spec_required; it then starts in mode as given." },
           "title": { "type": "string", "description": "Else derived from the first message." },
           "message": { "$ref": "#/components/schemas/MessageCreate" },
           "holdMessage": { "type": "boolean", "description": "Make the session from `message` (title, clientId idempotency) but do not send it: the browser sends it with sendMessage under the same clientId once its images are uploaded. Only with `message`." }

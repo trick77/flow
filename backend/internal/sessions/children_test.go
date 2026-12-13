@@ -38,6 +38,9 @@ func childRig(t *testing.T, parentBody string, setup ...func(*Service)) (*rig, s
 		t.Fatal(err)
 	}
 	r.svc.GoControl(ctx)
+	if strings.Contains(parentBody, specSlot) {
+		parentBody = strings.ReplaceAll(parentBody, specSlot, approvedSpec(t, r, "p1"))
+	}
 	w := create(t, r, parentBody)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create parent: %d %s", w.Code, w.Body)
@@ -356,8 +359,8 @@ func TestChildCreate_mode(t *testing.T) {
 
 // An orchestrator's started session is a standard one on the implementer's model; it may not pick provider or model.
 func TestChildCreate_orchestrator(t *testing.T) {
-	r, par := childRig(t, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","claudeAuth":"api_key",
-		"model":"orchestrated","mode":"auto","title":"lead"}`)
+	r, par := childRig(t, `{"specId":"`+specSlot+`","projectId":"p1","repoIds":["r1"],"provider":"claude",
+		"claudeAuth":"api_key","model":"orchestrated","mode":"plan","title":"lead"}`)
 	child := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
 	comp, _ := providerSpecs.compositionByID(apitypes.Orchestrated)
 	impl, ok := providerSpecs.implementer(comp)

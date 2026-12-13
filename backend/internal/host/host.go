@@ -206,6 +206,10 @@ type Host struct {
 	// to remember; the host answers them itself. Rebuilt from the log on start, gone with the session.
 	allowed map[string]bool
 	queue   []event.MessageSend
+	// messaged: the log holds a message of the session (message.user or message.queued), rebuilt from the log on
+	// start. Only a message before any carries the approved spec it was sent with: the server attaches one while its
+	// mirrored row shows no turn, which may lag behind the log.
+	messaged bool
 	// handed are the queued messages the adapter was given to put into the running turn (whenBusy steer) and has not
 	// said read, started or taken back yet; each is in queue too. removing maps those the owner removed meanwhile to
 	// the remove's command: they leave the queue once the adapter took them back. sendingNow likewise those the owner
@@ -496,7 +500,7 @@ func (h *Host) recover(events []event.Event) {
 			// it unread ended with the host before, and the new one does not inherit Claude Code's queue.
 			h.queue = slices.DeleteFunc(h.queue, func(m event.MessageSend) bool { return m.MessageID == p.MessageID })
 			m := event.MessageSend{MessageID: p.MessageID, Text: p.Text, Origin: p.Origin, FromSession: p.FromSession,
-				Attachments: p.Attachments, Report: p.Report}
+				Attachments: p.Attachments, Report: p.Report, Spec: p.Spec}
 			if p.Front {
 				h.queue = slices.Insert(h.queue, 0, m)
 			} else {
@@ -600,6 +604,8 @@ const NoticeProviderSession = "provider_session"
 // worktrees.
 func (h *Host) observe(turn string, p any) {
 	switch p := p.(type) {
+	case *event.UserMessage, *event.MessageQueued:
+		h.messaged = true
 	case *event.Notice:
 		if p.Code == NoticeProviderSession && turn != "" {
 			h.provider = true
@@ -847,26 +853,13 @@ func (h *Host) apply(c event.Command, p any) error {
 			m.Text = h.maskString(m.Text)
 			p = &m
 		}
-		switch {
-		case h.turn == "" && len(h.queue) > 0:
-			// Idle with messages still queued (a host started held): the new one goes behind them, or ahead with
-			// interrupt as on a busy host, and the queue drains in that order.
-			if err := h.enqueue(cmd, *p, p.WhenBusy == event.WhenBusyInterrupt); err != nil {
-				return err
-			}
-			h.drain()
-		case h.turn == "":
-			return h.startTurn(cmd, *p, nil)
-		case p.WhenBusy == event.WhenBusyInterrupt:
-			if err := h.enqueue(cmd, *p, true); err != nil {
-				return err
-			}
-			h.interrupt(cmd)
-		case h.steers(*p):
-			return h.steer(cmd, *p)
-		default:
-			return h.enqueue(cmd, *p, false)
+		if p.Spec != nil && (h.messaged || p.Origin != event.MessageOriginUser) {
+			// The spec goes with the session's first message only, the owner's: a later one never repeats it.
+			m := *p
+			m.Spec = nil
+			p = &m
 		}
+		return h.message(cmd, p)
 	case *event.MessageSendNow:
 		i := slices.IndexFunc(h.queue, func(m event.MessageSend) bool { return m.MessageID == p.MessageID })
 		if i < 0 {
@@ -1083,6 +1076,31 @@ func (h *Host) apply(c event.Command, p any) error {
 		h.requestStop()
 	default:
 		return &CommandError{Code: hostproto.CodeUnknown, Detail: string(c.Kind)}
+	}
+	return nil
+}
+
+// message runs a message.send: a turn of its own when idle, else as its whenBusy says; callers hold mu.
+func (h *Host) message(cmd string, p *event.MessageSend) error {
+	switch {
+	case h.turn == "" && len(h.queue) > 0:
+		// Idle with messages still queued (a host started held): the new one goes behind them, or ahead with
+		// interrupt as on a busy host, and the queue drains in that order.
+		if err := h.enqueue(cmd, *p, p.WhenBusy == event.WhenBusyInterrupt); err != nil {
+			return err
+		}
+		h.drain()
+	case h.turn == "":
+		return h.startTurn(cmd, *p, nil)
+	case p.WhenBusy == event.WhenBusyInterrupt:
+		if err := h.enqueue(cmd, *p, true); err != nil {
+			return err
+		}
+		h.interrupt(cmd)
+	case h.steers(*p):
+		return h.steer(cmd, *p)
+	default:
+		return h.enqueue(cmd, *p, false)
 	}
 	return nil
 }
@@ -1419,7 +1437,16 @@ func agentText(m event.MessageSend, reports []event.ChildReport) string {
 		}
 		return strings.Join(blocks, "\n\n")
 	}
+	if m.Spec != nil {
+		return specText(m.Spec, m.Text)
+	}
 	return m.Text
+}
+
+// specText is the agent's text of the owner's first message in a session started from an approved spec: the plan,
+// then the owner's text, each under a heading, so the agent tells the two apart.
+func specText(s *event.MessageSpec, text string) string {
+	return "Approved spec (from the spec session \"" + s.Title + "\"):\n\n" + s.Plan + "\n\nThe owner's message:\n\n" + text
 }
 
 // reportsText is the logged text of a turn delivering reports: one report's summary, or a block per report.
@@ -1504,6 +1531,7 @@ func (h *Host) startTurn(cmd string, m event.MessageSend, reports []event.Messag
 	}
 	m.WhenBusy, m.Report = "", nil
 	m.Text = agentText(m, delivered)
+	m.Spec = nil // in the text now
 	if c, err := event.NewCommand(id, h.cfg.Spec.Session.ID, event.CmdMessageSend, m); err == nil {
 		// The snapshot is taken before the adapter gets the message (facts.go): the turn's change begins where the
 		// agent's work begins, and an interrupt queued now still reaches the adapter behind the message. A worktree
@@ -1533,7 +1561,7 @@ func (h *Host) openTurn(turn, cmd string, m event.MessageSend) {
 
 func loggedMessage(m event.MessageSend) event.UserMessage {
 	return event.UserMessage{MessageID: m.MessageID, Text: m.Text, Origin: m.Origin, FromSession: m.FromSession,
-		Attachments: m.Attachments}
+		Attachments: m.Attachments, Spec: m.Spec}
 }
 
 // providerTrigger is what fired a turn the adapter announced, from its turn.started draft: trigger and scheduledFor,
@@ -1611,7 +1639,7 @@ func (h *Host) enqueue(cmd string, m event.MessageSend, front bool) error {
 
 func queued(m event.MessageSend, front bool) event.MessageQueued {
 	return event.MessageQueued{MessageID: m.MessageID, Text: m.Text, Origin: m.Origin, FromSession: m.FromSession,
-		Front: front, Attachments: m.Attachments, Report: m.Report}
+		Front: front, Attachments: m.Attachments, Report: m.Report, Spec: m.Spec}
 }
 
 // steers reports whether m is handed into the open turn rather than queued behind it; callers hold mu. Not while the
@@ -1622,6 +1650,7 @@ func queued(m event.MessageSend, front bool) event.MessageQueued {
 func (h *Host) steers(m event.MessageSend) bool {
 	s := h.cfg.Spec.Session
 	return m.WhenBusy == event.WhenBusySteer && m.Origin == event.MessageOriginUser && len(m.Attachments) == 0 &&
+		m.Spec == nil &&
 		(s.Provider == event.ProviderClaude || s.Provider == event.ProviderOpencode) && !s.Replay && h.turn != "" &&
 		!h.providerTurn && h.turnFrom == event.MessageOriginUser && h.ending == nil && h.pendingID == ""
 }

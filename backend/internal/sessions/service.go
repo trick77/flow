@@ -446,6 +446,11 @@ func (s *Service) settings(in apitypes.SessionCreate, single bool, keyed map[str
 	if !slices.Contains(apitypes.SessionKindValues, kind) || (single && kind == apitypes.SessionKindSpec) {
 		return settings{}, apitypes.Invalid("kind")
 	}
+	// Building from a spec is the owner's start of a build session; whether specId names an approved spec of the
+	// project is createFor's to check (specSession).
+	if in.SpecID != "" && (single || kind == apitypes.SessionKindSpec) {
+		return settings{}, apitypes.Invalid("specId")
+	}
 	if _, ok := s.providers()[in.Provider]; !ok {
 		return settings{}, apitypes.Invalid("provider")
 	}
@@ -475,6 +480,10 @@ func (s *Service) settings(in apitypes.SessionCreate, single bool, keyed map[str
 		if in.Provider != lead {
 			return settings{}, apitypes.Invalid("model")
 		}
+		// The owner's rule: a composition orchestrates only what a spec session worked out and the owner approved.
+		if in.SpecID == "" {
+			return settings{}, apitypes.Fail(apitypes.ErrorCodeSpecRequired, "a composition starts from an approved spec")
+		}
 		// An effort that asks for no other one is taken: none, default (what an effort picker sends when nothing was
 		// chosen) or the composition's own. The session runs at the composition's effort either way.
 		if st.effort != "" && st.effort != string(event.EffortDefault) && st.effort != string(comp.Orchestrator.Effort) {
@@ -482,9 +491,8 @@ func (s *Service) settings(in apitypes.SessionCreate, single bool, keyed map[str
 		}
 		st.model, st.effort = comp.Orchestrator.Model, string(comp.Orchestrator.Effort)
 		st.role, st.composition = string(apitypes.SessionRoleOrchestrator), comp.ID
-		// An orchestrator plans before it changes anything, whatever mode was asked for. The server enforces that at
-		// the start only; later turns follow the role's text.
-		st.mode = string(event.PermissionModePlan)
+		// No plan mode forced: its plan is the approved spec its first message carries, so it starts in the mode the
+		// owner asked for.
 	}
 	if !apitypes.ValidModel(st.model) {
 		return settings{}, apitypes.Invalid("model")
@@ -498,6 +506,23 @@ func (s *Service) settings(in apitypes.SessionCreate, single bool, keyed map[str
 		st.effort = string(event.EffortDefault)
 	}
 	return st, nil
+}
+
+// specSession checks that id names a spec session of the project whose plan the owner approved, archived or not: a
+// build session starts from it. Anything else is invalid_request (field specId), an unknown id and another project's
+// session alike, so the answer tells nothing of sessions outside the project.
+func (s *Service) specSession(ctx context.Context, projectID, id string) error {
+	spec, err := s.Store.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return apitypes.Invalid("specId")
+	}
+	if err != nil {
+		return err
+	}
+	if spec.ProjectID != projectID || rowKind(spec) != apitypes.SessionKindSpec || spec.SpecApprovedAt == nil {
+		return apitypes.Invalid("specId")
+	}
+	return nil
 }
 
 // createFor is create, for a schedule's run target when targetID is not "" (CreateForSchedule): the row holds it.
@@ -543,6 +568,12 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 			return s.Describe(ctx, se)
 		}
 		if !errors.Is(err, ErrNotFound) {
+			return apitypes.Session{}, err
+		}
+	}
+	// After the retry's answer: a spec planned anew since the first call does not refuse its repeat.
+	if in.SpecID != "" {
+		if err := s.specSession(ctx, in.ProjectID, in.SpecID); err != nil {
 			return apitypes.Session{}, err
 		}
 	}
@@ -595,6 +626,9 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 		Status: string(event.SessionStatusIdle)}
 	if targetID != "" {
 		se.ScheduleTargetID = &targetID
+	}
+	if in.SpecID != "" {
+		se.SpecID = &in.SpecID
 	}
 	// The helper's title comes seconds later (retitle): browsers show a placeholder meanwhile, not the derived line,
 	// which stays the fallback.
@@ -2020,7 +2054,7 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 		Mode:    event.PermissionMode(se.Mode),
 		ModeCap: event.PermissionMode(se.ModeCap), ProviderSessionID: se.ProviderSessionID,
 		Worktrees: []flowdproto.WorktreeSpec{}, ScheduleRun: se.ScheduleTargetID != nil, Replay: s.Replay,
-		Spec: rowKind(se) == apitypes.SessionKindSpec}
+		Spec: rowKind(se) == apitypes.SessionKindSpec, FromSpec: se.SpecID != nil}
 	if s.Limits != nil {
 		spec.Limits = s.Limits()
 	}
@@ -3066,13 +3100,17 @@ func sessionBranch(b string) bool {
 
 // hostForCommand is Host that marks the session active before it lets the lock go: after a slow start, archiveFinished
 // waiting for the lock still sees the command that is about to be sent. A message of the owner's is written on the
-// row there too (ownerWrites), for the archive that asks before it stops the host (ArchiveUnlessLossIf).
-func (s *Service) hostForCommand(ctx context.Context, id string, c event.Command) (flowdproto.API, error) {
+// row there too (ownerWrites), for the archive that asks before it stops the host (ArchiveUnlessLossIf), and the
+// first one of a session from a spec gets the approved plan (withSpec), which changes c.
+func (s *Service) hostForCommand(ctx context.Context, id string, c *event.Command) (flowdproto.API, error) {
 	defer s.Lock(id)()
 	api, _, err := s.ensureHost(ctx, id, "", true)
 	if err == nil {
 		s.Touch(id)
-		err = s.ownerWrites(ctx, id, c)
+		err = s.ownerWrites(ctx, id, *c)
+	}
+	if err == nil {
+		s.withSpec(ctx, api, id, c)
 	}
 	return api, err
 }
@@ -3102,7 +3140,7 @@ func (s *Service) Command(ctx context.Context, id, cmdID string, kind event.Comm
 		return flowdproto.CommandResult{}, err
 	}
 	s.Touch(id) // before Host's lock: an idle stop waiting for it then sees the command
-	api, err := s.hostForCommand(ctx, id, c)
+	api, err := s.hostForCommand(ctx, id, &c)
 	if err != nil {
 		return flowdproto.CommandResult{}, err
 	}
@@ -3205,7 +3243,8 @@ func summary(se Session, branch string, wts []Worktree) apitypes.SessionSummary 
 	sum := apitypes.SessionSummary{ID: se.ID, ProjectID: se.ProjectID, Title: se.Title, TitlePending: se.TitlePending,
 		Provider: apitypes.Provider(se.Provider), ClaudeAuth: apitypes.ClaudeAuth(se.ClaudeAuth), Model: se.Model,
 		Effort: apitypes.Effort(rowEffort(se)), Mode: apitypes.PermissionMode(se.Mode), ModeCap: apitypes.PermissionMode(se.ModeCap),
-		Role: rowRole(se), Kind: rowKind(se), SpecApprovedAt: se.SpecApprovedAt, Status: apitypes.SessionStatus(se.Status), Unseen: se.Unseen && se.ParentID == nil, Repos: []string{}, Branch: branch, Composition: se.Composition,
+		Role: rowRole(se), Kind: rowKind(se), SpecApprovedAt: se.SpecApprovedAt, SpecContinuedAt: se.SpecContinuedAt,
+		Status: apitypes.SessionStatus(se.Status), Unseen: se.Unseen && se.ParentID == nil, Repos: []string{}, Branch: branch, Composition: se.Composition,
 		TurnStartedAt: se.TurnStartedAt, LastSeq: int(se.LastSeq), LastActivityAt: se.LastActivityAt,
 		CreatedAt: se.CreatedAt, Pinned: se.Pinned, Settled: se.SettledAt != nil, ArchivedAt: se.ArchivedAt,
 		Recap: se.Recap, RecapAt: se.RecapAt, BackgroundTasks: max(se.BackgroundTasks, 0),
@@ -3215,6 +3254,9 @@ func summary(se Session, branch string, wts []Worktree) apitypes.SessionSummary 
 	}
 	if se.WorksIn != nil {
 		sum.WorksIn = *se.WorksIn
+	}
+	if se.SpecID != nil {
+		sum.SpecID = *se.SpecID
 	}
 	if event.SessionStatus(se.Status) == event.SessionStatusFailed {
 		sum.TurnStartedAt = nil // a turn cut off by a sandbox stop: open in the log, running nowhere (turnCutOff)

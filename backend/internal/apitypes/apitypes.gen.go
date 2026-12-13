@@ -41,10 +41,11 @@ const (
 	ErrorCodeScheduleNeverRuns     ErrorCode = "schedule_never_runs"
 	ErrorCodeScheduleBusy          ErrorCode = "schedule_busy"
 	ErrorCodeTooManySchedules      ErrorCode = "too_many_schedules"
+	ErrorCodeSpecRequired          ErrorCode = "spec_required"
 )
 
 // ErrorCodeValues lists every ErrorCode.
-var ErrorCodeValues = []ErrorCode{ErrorCodeNotImplemented, ErrorCodeUnauthenticated, ErrorCodeForbidden, ErrorCodePreviewOrigin, ErrorCodeNotFound, ErrorCodeInvalidRequest, ErrorCodeConflict, ErrorCodeInternal, ErrorCodeUpstream, ErrorCodeGithubNotConnected, ErrorCodeSandboxUnavailable, ErrorCodeSandboxBusy, ErrorCodeSessionArchived, ErrorCodeRequestNotPending, ErrorCodeModeAboveCap, ErrorCodeProviderUnavailable, ErrorCodeRepoInUse, ErrorCodeTooManySessions, ErrorCodeSandboxNetworkMissing, ErrorCodeProjectHasSessions, ErrorCodeSandboxSetupFailed, ErrorCodeProjectSetupFailed, ErrorCodeWorkWouldBeLost, ErrorCodeScheduleNotUnderstood, ErrorCodeScheduleTooOften, ErrorCodeScheduleNeverRuns, ErrorCodeScheduleBusy, ErrorCodeTooManySchedules}
+var ErrorCodeValues = []ErrorCode{ErrorCodeNotImplemented, ErrorCodeUnauthenticated, ErrorCodeForbidden, ErrorCodePreviewOrigin, ErrorCodeNotFound, ErrorCodeInvalidRequest, ErrorCodeConflict, ErrorCodeInternal, ErrorCodeUpstream, ErrorCodeGithubNotConnected, ErrorCodeSandboxUnavailable, ErrorCodeSandboxBusy, ErrorCodeSessionArchived, ErrorCodeRequestNotPending, ErrorCodeModeAboveCap, ErrorCodeProviderUnavailable, ErrorCodeRepoInUse, ErrorCodeTooManySessions, ErrorCodeSandboxNetworkMissing, ErrorCodeProjectHasSessions, ErrorCodeSandboxSetupFailed, ErrorCodeProjectSetupFailed, ErrorCodeWorkWouldBeLost, ErrorCodeScheduleNotUnderstood, ErrorCodeScheduleTooOften, ErrorCodeScheduleNeverRuns, ErrorCodeScheduleBusy, ErrorCodeTooManySchedules, ErrorCodeSpecRequired}
 
 // Error is part of the contract.
 type Error struct {
@@ -1276,6 +1277,10 @@ type SessionSummary struct {
 	Kind SessionKind `json:"kind,omitempty"`
 	// When the owner approved a spec session's plan. Absent: not yet, or a build session.
 	SpecApprovedAt *time.Time `json:"specApprovedAt,omitempty"`
+	// The approved spec session this build session was started from. Absent: none, or that session is deleted.
+	SpecID string `json:"specId,omitempty"`
+	// When the owner continued this spec session into building. Absent: not continued, or a build session.
+	SpecContinuedAt *time.Time `json:"specContinuedAt,omitempty"`
 	// The id of the composition the session was created with. Absent (empty): a standard session.
 	Composition string `json:"composition,omitempty"`
 	// The id of the session whose worktrees this one works in; repos and branch are then that session's. Absent
@@ -1602,12 +1607,16 @@ type SessionCreate struct {
 	Model string `json:"model"`
 	// Absent: default.
 	Effort Effort `json:"effort,omitempty"`
-	// Validated as given; a composition's session (model is a composition's id) starts in plan whatever mode says, a
-	// spec session starts in plan and stays capped at it.
+	// Validated as given; a spec session starts in plan and stays capped at it.
 	Mode PermissionMode `json:"mode"`
 	// Absent: build. spec needs a model whose catalog entry has spec (a composition is invalid_request, field model)
 	// and is invalid_request (field kind) for a session another one or a schedule starts.
 	Kind SessionKind `json:"kind,omitempty"`
+	// Start this build session from an approved spec session of the same project: its plan goes in front of the
+	// first message. A session that is not one (unknown, another project's, not a spec, not approved), a spec
+	// session and a session another one or a schedule starts are invalid_request (field specId). A composition
+	// (model is a composition's id) needs it, else spec_required; it then starts in mode as given.
+	SpecID string `json:"specId,omitempty"`
 	// Else derived from the first message.
 	Title   string         `json:"title,omitempty"`
 	Message *MessageCreate `json:"message,omitempty"`
