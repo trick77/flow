@@ -27,10 +27,18 @@ const SettingsLayer = claude.BaseSettings + "\n"
 // OpenCodeConfig is Flow's OpenCode config (openCodeConfigPath), which OpenCode merges over the owner's global config
 // (OPENCODE_CONFIG): no public share links, since those publish a session's code on OpenCode's service, outside the
 // owner's view; no self-update, since the release pins the CLI; the load admission's plugin (openCodePlugin), with
-// flowd's socket as its option. OpenCode 2.4.5 collects `plugins` from every config document rather than letting the
-// later layer replace the list (ConfigPluginSource.scan flatMaps each document's plugins; measured on flow-dev: a
-// plugin in the global config and one in OPENCODE_CONFIG both load, each with its own options), so the owner's
-// plugins stay. `providers` sets apiPrices (below). docs/architecture.md, "Sandbox layout".
+// flowd's socket as its option; `skills` naming layout.ClaudeSkills, the place the config sync manages for Claude
+// Code, so both agents see the same skills: the sync's link to the checkout's layout.AgentConfigSkills, or the
+// owner's own directory there. When the sync removes its link (no config repository any more, or no `skills/` in
+// it), OpenCode loses them too, although the checkout itself stays on the home volume. Measured with OpenCode 2.5.1
+// (the `opencode serve` of a Flow sandbox, Flow's config plus this entry): a path absent at the server's start is
+// tolerated, and a link written or removed later is picked up by the running server without a restart (the path is
+// watched). Per OpenCode's docs the `skills` arrays of every config document are combined, so the owner's own entries
+// stay, and the config sync does not run before an OpenCode session, so OpenCode sees the state of the last sync (a
+// Claude session's start or Sync now). OpenCode 2.4.5 collects `plugins` from every config document rather than
+// letting the later layer replace the list (ConfigPluginSource.scan flatMaps each document's plugins; measured on
+// flow-dev: a plugin in the global config and one in OPENCODE_CONFIG both load, each with its own options), so the
+// owner's plugins stay. `providers` sets apiPrices (below). docs/architecture.md, "Sandbox layout".
 var OpenCodeConfig = openCodeConfig()
 
 func openCodeConfig() string {
@@ -66,8 +74,10 @@ func openCodeConfig() string {
 		Share      string              `json:"share"`
 		Autoupdate bool                `json:"autoupdate"`
 		Plugins    []plugin            `json:"plugins"`
+		Skills     []string            `json:"skills"`
 		Providers  map[string]provider `json:"providers"`
-	}{"disabled", false, []plugin{{openCodePluginDir, map[string]string{"socket": layout.FlowdSocket}}}, providers})
+	}{"disabled", false, []plugin{{openCodePluginDir, map[string]string{"socket": layout.FlowdSocket}}},
+		[]string{layout.ClaudeSkills}, providers})
 	if err != nil {
 		panic(err)
 	}

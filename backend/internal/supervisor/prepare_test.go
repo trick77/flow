@@ -124,15 +124,17 @@ func TestPrepare_openCodeRestartOnChange(t *testing.T) {
 	}
 }
 
-// The OpenCode config keeps share links and self-update off, loads the admission plugin, and prices the Xiaomi token
-// plan at the API price in every region: a flat-fee plan still shows what the turn would cost on the API.
+// The OpenCode config keeps share links and self-update off, loads the admission plugin, names the same skills
+// directory the config sync keeps for Claude Code, and prices the Xiaomi token plan at the API price in every
+// region: a flat-fee plan still shows what the turn would cost on the API.
 func TestOpenCodeConfig(t *testing.T) {
 	want := `{"share":"disabled","autoupdate":false,"plugins":[{"package":"/etc/flow/opencode-admit",` +
-		`"options":{"socket":"/run/flow/flowd.sock"}}],"providers":{`
+		`"options":{"socket":"/run/flow/flowd.sock"}}],"skills":["/srv/flow-home/claude/skills"],"providers":{`
 	if !strings.HasPrefix(OpenCodeConfig, want) {
 		t.Fatalf("OpenCodeConfig %s, want prefix %s", OpenCodeConfig, want)
 	}
 	var c struct {
+		Skills    []string
 		Providers map[string]struct {
 			Models map[string]struct {
 				Cost struct {
@@ -144,6 +146,9 @@ func TestOpenCodeConfig(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(OpenCodeConfig), &c); err != nil {
 		t.Fatal(err)
+	}
+	if len(c.Skills) != 1 || c.Skills[0] != "/srv/flow-home/claude/skills" {
+		t.Errorf("skills %q", c.Skills)
 	}
 	for _, p := range []string{"xiaomi-token-plan-sgp", "xiaomi-token-plan-ams", "xiaomi-token-plan-cn"} {
 		cost := c.Providers[p].Models["mimo-v2.6-pro"].Cost
