@@ -311,7 +311,19 @@ An orchestrator session's host folds its own log and its worktrees' git into a c
 mock, mock review, plan, plan check, units, code review, fixes, gate, merge, release, deploy, each with a state and a
 round (mock and mock review shown once a mock round ran). A spec session's host folds the first part only: mock, mock
 review, plan, plan check; nothing it runs is a unit, review, push, merge, release or deploy, it reads no git, and its
-guard lets every command through. Other sessions log none.
+guard lets every command through. An orchestrator started from an approved spec (`SessionSpec.fromSpec`) folds a third
+shape: step `spec` in place of mock, mock review, plan and plan check, then units to deploy as ever. Other sessions
+log none.
+
+From a spec: `spec` is `done` from the start, round 1; its `spec` object (`sessionId`, `title`, `version` when known)
+and `at` come from the first `message.user` that carries `spec`, absent until it is logged; a later one changes
+nothing. The spec is the approved plan: the approval stands from the start (a code review counts, an orchestrator's
+own `*.html` write is no mock round), every implementer run is a unit from its start (no mock round: the mock was the
+spec session's). A `plan.proposed` or `plan.resolved` anyway, a `plan-reviewer` run, a `create_session` with role
+`plan-reviewer` count for nothing (the role text forbids them; a proposal would otherwise open a cycle and reset the
+units). The next cycle opens only by a unit after the merge, as below (an owner's message alone opens none); `spec`
+stays `done` with its facts across cycles and is in every `earlier` entry's `steps`. A session without the flag (one
+logged before it) keeps the planned shape.
 
 | Event | Written | Carries |
 |---|---|---|
