@@ -83,6 +83,12 @@
   gap: 16px;
   min-width: 0;
 }
+/* As wide as the composer below it (776px), 8px past the thread each side. */
+@media (min-width: 840px) {
+  .st {
+    margin-inline: -8px;
+  }
+}
 .st-acc {
   margin: 0;
   padding: 0;
@@ -360,23 +366,14 @@
   justify-content: flex-end;
   gap: 8px;
 }
-/* The wait line's buttons: bright labels. In the station list the primary
-   button is sun, the colour of what waits on the owner. */
+/* The wait line's buttons: bright labels. The primary one is the accent as
+   everywhere; sun only marks what waits on the owner. */
 .wl-wrap .btn {
   color: var(--color-ink-bright);
   font-weight: 560;
 }
 .wl-wrap .btn.ghost {
   color: var(--color-muted);
-}
-.st .btn.primary {
-  border-color: var(--color-sun);
-  background: var(--color-sun);
-  color: var(--color-panel);
-}
-.st .btn.primary:not(:disabled):hover {
-  border-color: #e8c283;
-  background: #e8c283;
 }
 /* The composer bar's word on whom the course waits. */
 .who {
