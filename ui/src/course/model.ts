@@ -162,23 +162,30 @@ function lane<S extends Pick<CourseStep, "repo">>(
     : steps.filter((p) => p.repo === undefined || p.repo === s.repo);
 }
 
+// begins: the step's state says something ran in this session. The gate's
+// state is git's (a push by hand), the spec step's another session's (the
+// approved spec a build started from, done from the start): neither began
+// anything here.
+export function begins(s: Pick<CourseStep, "id" | "state">): boolean {
+  return (
+    s.id !== "gate" &&
+    s.id !== "spec" &&
+    s.state !== "pending" &&
+    !offState(s.state)
+  );
+}
+
 // stationed: the course's stations are the session's content. With spans the
 // items sort into them by where each station began. A fresh course, no step
-// begun yet, shows them from its first moment, the conversation in the first
-// station. The gate's state is git's (a push by hand) and begins nothing: a
-// fresh course stays stationed through it. A begun step without spans (a
-// course known only from git) has nothing to sort the items by: the flat
-// timeline. A host on an older release logs no spans: it flips once its plan
-// begins (accepted).
+// begun yet (begins), shows them from its first moment, the conversation in
+// the first station that holds items. A begun step without spans (a course
+// known only from git) has nothing to sort the items by: the flat timeline.
+// A host on an older release logs no spans: it flips once its plan begins
+// (accepted).
 export function stationed(c: Course | undefined): boolean {
   if (!c) return false;
   if (c.spans?.length) return true;
-  return (
-    c.steps.length > 0 &&
-    c.steps.every(
-      (s) => s.id === "gate" || s.state === "pending" || offState(s.state),
-    )
-  );
+  return c.steps.length > 0 && !c.steps.some(begins);
 }
 
 // reach is how far the course got: the index of the furthest step no longer
@@ -576,6 +583,19 @@ function richer(t: T, s: CourseStep, o: FactOf): string | undefined {
 // summary is the step's short line under its label: what its results say
 // when the course carries them, else what the stamp says.
 export function summary(t: T, s: CourseStep, o: FactOf = {}): string {
+  // The approved spec a build started from: its title and version, when the
+  // course names it yet.
+  if (s.id === "spec") {
+    const parts = s.spec
+      ? [
+          s.spec.title,
+          ...(s.spec.version !== undefined && s.spec.version > 0
+            ? [t("sm.specVersion", { n: s.spec.version })]
+            : []),
+        ]
+      : [];
+    return [...parts, t("sm.specApproved")].join(t("sm.sep"));
+  }
   const rich = richer(t, s, o);
   if (rich !== undefined) return rich;
   const count = s.count ?? 0;

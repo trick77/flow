@@ -156,6 +156,83 @@ function piecesOf(
   });
 }
 
+// holds: the station can hold the session's items. The spec station stands
+// for another session's work (the approved spec a build started from): the
+// build's first message and what follows belong to the station after it.
+function holds(st: Station): boolean {
+  return st.step.id !== "spec";
+}
+
+// Thread is the log cut at a moment: what came before it, for the stations,
+// and what came from then on, a plain thread below them.
+export interface Thread {
+  before: TimelineItem[];
+  after: TimelineItem[];
+}
+
+// threadFrom cuts the log at since (a spec session's continue into building:
+// its course stays as it was, the build goes on below it). The first owner
+// message or tool row stamped at or after since opens the thread; an item
+// without a time goes with the one before it, the log's order being time's.
+// A work group whose rows cross the moment is split there as by assign's
+// rule 2, the later piece keyed by the group's key and its first row's seq.
+export function threadFrom(
+  all: readonly TimelineItem[],
+  since: string | undefined,
+  pieces: Pieces = new Map(),
+): Thread {
+  const from = since === undefined ? NaN : Date.parse(since);
+  if (Number.isNaN(from)) {
+    pieces.clear();
+    return { before: [...all], after: [] };
+  }
+  const late = (t: string | undefined) =>
+    t !== undefined && Date.parse(t) >= from;
+  const next: Pieces = new Map();
+  const keep = (p: FoldItem): FoldItem => {
+    const had = pieces.get(p.key);
+    const out = had !== undefined && same(had, p) ? had : p;
+    next.set(out.key, out);
+    return out;
+  };
+  let cut = -1;
+  let split: [FoldItem, FoldItem] | undefined;
+  for (let i = 0; i < all.length && cut < 0; i++) {
+    const it = all[i];
+    if (it.type === "user" || it.type === "resumed") {
+      if (late(it.ts)) cut = i;
+    } else if (it.type === "fold") {
+      // A turn started from then on is the thread's whole.
+      const k = late(it.startedAt)
+        ? 0
+        : it.rows.findIndex((r) =>
+            late((r as { startedAt?: string }).startedAt),
+          );
+      if (k === 0) cut = i;
+      else if (k > 0) {
+        cut = i;
+        const [a, b] = piecesOf(it, [
+          { key: it.key, rows: it.rows.slice(0, k) },
+          {
+            key: `${it.key}@${it.rows[k].seq ?? "thread"}`,
+            rows: it.rows.slice(k),
+          },
+        ]).map(keep);
+        split = [a, b];
+      }
+    }
+  }
+  pieces.clear();
+  for (const [k, p] of next) pieces.set(k, p);
+  if (cut < 0) return { before: [...all], after: [] };
+  if (split)
+    return {
+      before: [...all.slice(0, cut), split[0]],
+      after: [split[1], ...all.slice(cut + 1)],
+    };
+  return { before: all.slice(0, cut), after: all.slice(cut) };
+}
+
 // FIRST is the slot of what came before the first span in the first cycle:
 // the first station's, in no pass.
 const FIRST = -2;
@@ -432,9 +509,9 @@ export function assign(
     // No station began yet: the whole conversation is the first one's, until
     // its span begins and rule 4 takes over.
     pieces.clear();
-    if (stations.length === 0)
-      return { earlier: [...earlier, ...items], stations };
-    stations[0].items.push(...items);
+    const opening = stations.findIndex(holds);
+    if (opening < 0) return { earlier: [...earlier, ...items], stations };
+    stations[opening].items.push(...items);
     return { earlier, stations: parted(stations) };
   }
   // The station of each span and its pass there; a step the course no longer
@@ -484,7 +561,7 @@ export function assign(
   // first span's, when it runs at all (it began a span, or the plan being
   // checked before it is proposed); else the first span's. A step without a
   // plan this round, or one still to come, holds nothing.
-  const live = stations.findIndex((s) => !offState(s.step.state));
+  const live = stations.findIndex((s) => holds(s) && !offState(s.step.state));
   const runs =
     live >= 0 &&
     (home[0] < 0 || live < home[0]) &&

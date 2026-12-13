@@ -8,12 +8,13 @@ import {
   assign,
   cycleOf,
   firstCycle,
+  threadFrom,
   type Pieces,
   type Station,
 } from "./assign";
 import { Dot, Mark as Sign } from "./Dot";
 import {
-  offState,
+  begins,
   repoName,
   shownCurrent,
   shownSteps,
@@ -113,6 +114,18 @@ const shows = (n: ReactNode) => n !== undefined && n !== null && n !== false;
 
 const NONE: ReadonlySet<string> = new Set();
 
+// Trail is a station after the course's, kept by the view rather than the
+// course (a spec session's Build): its row as the others', its body the
+// view's. It waits on the owner or is done.
+export interface Trail {
+  key: string;
+  name: string;
+  fact: string;
+  wait: boolean;
+  at?: string;
+  body?: ReactNode;
+}
+
 // Said is what a station's conversation shows: a timeline item, or a plan's
 // decision whose time is not known (a bubble without one).
 type Said = TimelineItem | { type: "decided"; key: string; text: string };
@@ -125,10 +138,12 @@ type Said = TimelineItem | { type: "decided"; key: string; text: string };
 // station the course stands at (once through, the last with items), and
 // every station with a card that waits on the owner, which stays open. The
 // owner's toggles hold until the course moves on. A finished earlier cycle
-// is one folded block above.
+// is one folded block above. A trail station follows the course's last; once
+// the session went on past its course (from), what came after is a plain
+// thread below them all, and no station opens by itself.
 export function Stations({
   course,
-  items,
+  items: all,
   renderItem,
   now,
   waiting = NONE,
@@ -136,9 +151,16 @@ export function Stations({
   result,
   wait,
   inResult,
+  trail,
+  from,
 }: {
   course: Course;
   items: TimelineItem[];
+  // A station after the course's (Trail).
+  trail?: Trail;
+  // The moment the session went on past its course (a spec session continued
+  // into building): the items from then on are the thread below.
+  from?: string;
   renderItem: (item: TimelineItem) => ReactNode;
   // The timeline's working indicator (null when none shows): at the end of
   // the followed station, above its follow marker.
@@ -161,6 +183,11 @@ export function Stations({
   const id = useId();
   const [pieces] = useState<Pieces>(() => new Map());
   const [olderPieces] = useState<Pieces>(() => new Map());
+  const [threadPieces] = useState<Pieces>(() => new Map());
+  const { before: items, after: below } = useMemo(
+    () => threadFrom(all, from, threadPieces),
+    [all, from, threadPieces],
+  );
   // Only the steps the list shows file items: a hidden one began nothing.
   const { earlier, stations } = useMemo(
     () =>
@@ -188,17 +215,14 @@ export function Stations({
     [earlier, newest, olderPieces],
   );
   // A fresh course while the agent works: nothing stamped, no span yet. The
-  // first station stands for where it is (the turn's start on).
+  // first station that holds items stands for where it is (the turn's start
+  // on): not the spec a build started from.
+  const opening = stations.find((s) => s.step.id !== "spec");
   const fresh =
     now?.mode === "work" &&
     !course.spans?.length &&
-    stations.every(
-      (s) =>
-        s.step.id === "gate" ||
-        s.step.state === "pending" ||
-        offState(s.step.state),
-    )
-      ? stations[0] && stepKey(stations[0].step)
+    !stations.some((s) => begins(s.step))
+      ? opening && stepKey(opening.step)
       : undefined;
   // Stations by key (stepKey): with several repositories a step id is no
   // longer one station.
@@ -242,8 +266,17 @@ export function Stations({
     const st = [...list].reverse().find(openable);
     return st && stepKey(st.step);
   };
-  const anchor =
-    here === undefined
+  // Past the course (gone on below it, its thread empty yet or not), or a
+  // trail station waiting while the agent does not work: that is where the
+  // owner looks, no station of the course opens by itself.
+  const trailOpenByDefault = trail?.wait === true && trail.body !== undefined;
+  const past =
+    from !== undefined ||
+    below.length > 0 ||
+    (trailOpenByDefault && now?.mode !== "work");
+  const anchor = past
+    ? undefined
+    : here === undefined
       ? last(stations)
       : upTo >= 0 && openable(stations[upTo])
         ? here
@@ -257,8 +290,20 @@ export function Stations({
     stepKey(st.step) === anchor || held(st) || (looked(st) && openable(st));
   // The station following keeps in view: the one holding the newest item;
   // without one, the last open by default, else the current one's header.
+  // Past the course the end of it all is followed: the thread's, else the
+  // trail station's.
   const opened = [...stations].reverse().find(byDefault);
-  const followed = holder ?? (opened && stepKey(opened.step)) ?? here;
+  const followed = past
+    ? undefined
+    : (holder ?? (opened && stepKey(opened.step)) ?? here);
+  const [trailChoice, setTrailChoice] = useState<{
+    wait?: boolean;
+    open?: boolean;
+  }>({ wait: trail?.wait });
+  // The trail station turned (waiting to done): its default applies again.
+  if (trailChoice.wait !== trail?.wait) setTrailChoice({ wait: trail?.wait });
+  const trailOpen =
+    trail?.body !== undefined && (trailChoice.open ?? trailOpenByDefault);
 
   const divider = (st: Station, n: number, at: string) => (
     <p className="st-div">
@@ -420,7 +465,8 @@ export function Stations({
       ? ""
       : o.wait
         ? timeOf(now?.since ?? latest?.at)
-        : timeOf(latest?.end ?? latest?.at);
+        : // The spec ran in another session: when it was approved.
+          timeOf(latest?.end ?? latest?.at ?? (sid === "spec" ? step.at : ""));
     const body = `${id}-${o.key}`;
     const state = o.fresh ? "running" : step.state;
     // A stale plan check waits on the owner too (check again or approve),
@@ -538,6 +584,48 @@ export function Stations({
     });
   };
 
+  // The trail station's row: as a station's, its body the view's.
+  const trailRow = (tr: Trail) => {
+    const body = `${id}-trail-${tr.key}`;
+    const can = tr.body !== undefined;
+    return (
+      <li
+        key={`trail-${tr.key}`}
+        className={
+          "st-row" +
+          (tr.wait ? " st-wait" : " done") +
+          (trailOpen ? " open" : "")
+        }
+      >
+        <button
+          type="button"
+          className="st-h"
+          disabled={!can}
+          aria-expanded={can ? trailOpen : undefined}
+          aria-controls={trailOpen ? body : undefined}
+          aria-label={t("st.label", { name: tr.name, fact: tr.fact })}
+          onClick={() => setTrailChoice({ wait: tr.wait, open: !trailOpen })}
+        >
+          <Sign kind={tr.wait ? "wait" : "done"} />
+          <span className="st-nm">{tr.name}</span>
+          <span className="st-sm">
+            <span className="st-fact" title={tr.fact}>
+              {tr.fact}
+            </span>
+          </span>
+          <span className="st-du" />
+          <span className="st-tm">{timeOf(tr.at)}</span>
+          <i className={can ? "st-chev" : "st-nochev"} aria-hidden="true" />
+        </button>
+        {trailOpen && (
+          <div className="st-b" id={body}>
+            {tr.body}
+          </div>
+        )}
+      </li>
+    );
+  };
+
   // The head line over one repository's gate, merge and release.
   const repoHead = (cycle: string) => (repo: string) => (
     <li
@@ -604,13 +692,18 @@ export function Stations({
           {earlierOpen && byRepo(cycle.stations, olderRow, repoHead("earlier"))}
         </ul>
       )}
-      {stations.length > 0 && (
+      {(stations.length > 0 || trail) && (
         <ul className="st-acc">
           {byRepo(stations, stationRow, repoHead("now"))}
+          {trail && trailRow(trail)}
         </ul>
+      )}
+      {below.length > 0 && (
+        <div className="st-thread">{below.map(renderItem)}</div>
       )}
       {/* No station followed (none open, the course through): at the end. */}
       {!stations.some((s) => stepKey(s.step) === followed) && working}
+      {past && <i className="st-end" data-follow-end="" />}
     </div>
   );
 }
