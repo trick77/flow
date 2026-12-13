@@ -29,6 +29,7 @@ import { Icon, type IconName } from "../shell/Icon";
 import { useMediaQuery } from "../shell/useMediaQuery";
 import { useMenu, usePopup, type PopupState } from "../shell/useMenu";
 import { useSessionTitle } from "../shell/sessionTitle";
+import { SpecPill } from "../shell/SpecPill";
 import { UserMenu } from "../shell/UserMenu";
 import { useRecapCard } from "./RecapCard";
 import {
@@ -57,7 +58,13 @@ import { ProjectLauncher } from "./ProjectLauncher";
 import { isScratch } from "./scratch";
 import { SearchPalette } from "./SearchPalette";
 import { isSearchShortcut, shortcutKey } from "./shortcut";
-import { shownStatus, showsTime, statusClass, statusKey } from "./status";
+import {
+  shownStatus,
+  showsTime,
+  specReady,
+  statusClass,
+  statusKey,
+} from "./status";
 import { useFolds } from "./useFolds";
 import "./sidebar.css";
 
@@ -76,15 +83,22 @@ function RowStatus({
   unseen,
   at,
   onShelf,
+  ready = false,
 }: {
   status: SessionSummary["status"];
   unseen: boolean;
   at: string;
   onShelf: boolean;
+  // ready: an approved spec (specReady) says so in place of the time.
+  ready?: boolean;
 }) {
   const { t } = useTranslation("sidebar");
   if (showsTime({ status, unseen }) || onShelf) {
-    return <RelativeTime className="s-time" at={at} />;
+    return ready ? (
+      <span className="s-time">{t("statusReady")}</span>
+    ) : (
+      <RelativeTime className="s-time" at={at} />
+    );
   }
   return (
     <span className={`status ${statusClass(status)}`}>
@@ -445,10 +459,12 @@ function SessionRow({
         unseen={session.unseen}
         at={session.lastActivityAt}
         onShelf={onShelf}
+        ready={specReady(session)}
       />
     </span>
   );
   const title = <span className="s-title">{titleOf(session)}</span>;
+  const spec = session.kind === "spec";
   const proj = (
     <span className="s-proj">
       <ProjectBadge project={project} name={name} />
@@ -474,8 +490,10 @@ function SessionRow({
     </>
   );
   // A row with nothing for its last line is one line shorter; one with
-  // children keeps it for their chevron.
+  // children keeps it for their chevron. A spec session's ends in its pill:
+  // it always has one.
   const lastLine =
+    spec ||
     Boolean(session.course) ||
     busy !== undefined ||
     fromSchedule ||
@@ -552,6 +570,7 @@ function SessionRow({
           <span className="s-branch">
             {session.course ? <CourseLine course={session.course} /> : lead}
             {meta}
+            {spec && <SpecPill />}
           </span>
         )}
       </button>

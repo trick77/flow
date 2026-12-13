@@ -43,6 +43,14 @@ export function showsTime(
   );
 }
 
+// specReady: a spec session whose plan the owner approved. It has nothing
+// left to do but be built: where a row would show the time it says so.
+export function specReady(
+  s: Pick<SessionSummary, "kind" | "specApprovedAt">,
+): boolean {
+  return s.kind === "spec" && !!s.specApprovedAt;
+}
+
 // statusClass picks the dot color; plan waits on the owner like a question.
 export function statusClass(status: SessionStatus): string {
   if (status === "plan") return "st-question";

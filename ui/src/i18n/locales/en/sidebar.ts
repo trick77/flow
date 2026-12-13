@@ -106,6 +106,8 @@ export const sidebar = {
   statusDone: "Done",
   statusFailed: "Failed",
   statusIdle: "Idle",
+  // A spec session whose plan the owner approved, in place of the time.
+  statusReady: "Ready",
   branch: "Branch",
   // A session with activity the owner has not seen (its title is bold).
   unseen: "New activity",

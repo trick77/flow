@@ -1156,6 +1156,15 @@ function MainView({
   const sending = sentView.working;
   const modes = catalog?.modes;
   const modeCap = session.modeCap;
+  const spec = session.kind === "spec";
+  // The model that reads a spec session's plan, as the catalog names it for
+  // the session's model.
+  const reviewer = spec
+    ? catalog?.providers
+        .find((p) => p.provider === session.provider)
+        ?.models.find((m) => m.id === session.model)?.specReviewer
+    : undefined;
+  const busy = status === "working" || status === "queued";
   const renderStations = useMemo(
     () =>
       course &&
@@ -1189,6 +1198,9 @@ function MainView({
                   modes={modes}
                   modeCap={modeCap}
                   say={say}
+                  spec={spec}
+                  reviewer={reviewer}
+                  busy={busy || sending}
                 />
               )
             );
@@ -1196,7 +1208,19 @@ function MainView({
           inResult={inResult}
         />
       )),
-    [course, courseNow, sessionId, running, sending, modes, modeCap, say],
+    [
+      course,
+      courseNow,
+      sessionId,
+      running,
+      sending,
+      modes,
+      modeCap,
+      say,
+      spec,
+      reviewer,
+      busy,
+    ],
   );
   // One poll of the session's ports for the header, the cards and the
   // links (PreviewProvider); phones list them in the More menu.
@@ -1235,6 +1259,7 @@ function MainView({
             title={renaming ?? session.title}
             titlePending={renaming === null && session.titlePending}
             onRename={renaming === null ? rename : undefined}
+            spec={spec}
             branch={session.branch}
             repos={diff.repos}
             onOpenRepo={diff.openRepo}
@@ -1381,6 +1406,7 @@ function MainView({
                       project={{ id: session.projectId, name: projectName }}
                       provider={session.provider}
                       role={session.role}
+                      kind={session.kind}
                       composition={session.composition}
                       model={session.model}
                       effort={session.effort}
@@ -1411,7 +1437,8 @@ function MainView({
                       firstPending={firstPending}
                       onFailedTaken={(id) => takeFailed(session.id, id)}
                       status={
-                        session.role === "orchestrator" && session.course ? (
+                        (session.role === "orchestrator" || spec) &&
+                        session.course ? (
                           <WaitingOn now={courseNow} />
                         ) : undefined
                       }

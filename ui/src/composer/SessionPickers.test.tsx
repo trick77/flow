@@ -146,6 +146,39 @@ describe("SessionPickers", () => {
     expect(props.onError).toHaveBeenLastCalledWith(null);
   });
 
+  it("offers a spec session no mode and only the models that write specs", () => {
+    const specCatalog: AgentCatalog = {
+      ...catalog,
+      providers: catalog.providers.map((p) =>
+        p.provider === "claude"
+          ? {
+              ...p,
+              models: [
+                {
+                  id: "claude-opus-5-5",
+                  label: "Opus 5.5",
+                  spec: true,
+                  specReviewer: "DeepSeek Flash",
+                },
+                { id: "claude-haiku-5-5", label: "Haiku 5.5" },
+              ],
+            }
+          : p,
+      ),
+    };
+    view({ kind: "spec", catalog: specCatalog });
+    expect(
+      screen.queryByRole("button", { name: /^Permission mode/ }),
+    ).toBeNull();
+    expect(screen.queryByRole("img", { name: /^Permission mode/ })).toBeNull();
+    expect(screen.getByText(en.common.spec)).toHaveClass("pick-kind");
+    fireEvent.click(screen.getByRole("button", { name: /^Model: / }));
+    expect(
+      screen.getByRole("menuitemradio", { name: /Opus 5\.5/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("menuitemradio", { name: /Haiku/ })).toBeNull();
+  });
+
   it("fixes an orchestrated session's model, the mode still changes", async () => {
     fetchMock.mockResolvedValueOnce(
       json(200, { summary: { model: "claude-opus-5-5", mode: "auto" } }),
