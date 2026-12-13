@@ -919,6 +919,26 @@ describe("NewSession", () => {
       expect(posted()).not.toHaveProperty("kind");
     });
 
+    it("switches spec and build on Shift+Tab, in the box and with the focus on nothing", async () => {
+      serve(specCatalog);
+      view();
+      const typed = await box();
+      fireEvent.change(typed, { target: { value: "Limits" } });
+      // In the box: the key does not move the focus back, the text stays.
+      expect(fireEvent.keyDown(typed, { key: "Tab", shiftKey: true })).toBe(
+        false,
+      );
+      expect(await specTab()).toHaveAttribute("aria-selected", "true");
+      expect(await specBox()).toHaveValue("Limits");
+      // With the focus on nothing, as after a click into the page.
+      (document.activeElement as HTMLElement | null)?.blur();
+      expect(
+        fireEvent.keyDown(document.body, { key: "Tab", shiftKey: true }),
+      ).toBe(false);
+      expect(await buildTab()).toHaveAttribute("aria-selected", "true");
+      expect(await box()).toHaveValue("Limits");
+    });
+
     it("writes a spec on a spec model, in plan, and leaves the remembered model", async () => {
       window.localStorage.setItem(
         PREFS_KEY,
