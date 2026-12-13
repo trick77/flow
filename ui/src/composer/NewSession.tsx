@@ -57,7 +57,7 @@ import { useSessionOptions } from "./sessionOptions";
 import { loadPrefs, savePrefs } from "./prefs";
 import { RepoChoice } from "./RepoChoice";
 import { readySpecs, SpecChip, SpecShelf } from "./SpecShelf";
-import { useShiftTabMode } from "./useShiftTabMode";
+import { useShiftTabToggle } from "./useShiftTabToggle";
 
 // The form's notice slots: a new start or another set of images takes the
 // old failure down.
@@ -531,12 +531,22 @@ export function NewSession({
   };
   // Shift+Tab switches spec and build here: the first choice of a new
   // session. The mode keeps the key in a session's composer; here it has
-  // its picker. The key is taken while a start holds the form, too.
+  // its picker. While a start holds the form nothing switches and the key
+  // does what it always does.
+  // Another kind is another session: a start whose answer was lost must not
+  // be found again under its id, in the old kind.
+  const changeKind = (next: SessionKind) => {
+    if (next === kind) return;
+    draftId.current = null;
+    setLost(false);
+    setKind(next);
+  };
   const toggleKind = () => {
-    if (!busy) setKind((k) => (k === "spec" ? "build" : "spec"));
+    if (busy) return false;
+    changeKind(spec ? "build" : "spec");
     return true;
   };
-  useShiftTabMode(textarea, toggleKind);
+  useShiftTabToggle(textarea, toggleKind);
 
   const edit = (value: string) => {
     draftId.current = null;
@@ -566,7 +576,10 @@ export function NewSession({
       !e.altKey &&
       !e.metaKey
     ) {
-      if (toggleKind()) e.preventDefault();
+      // Held after a switch: neither flip again nor move the focus.
+      if (e.repeat) {
+        if (!busy) e.preventDefault();
+      } else if (toggleKind()) e.preventDefault();
     }
   };
 
@@ -700,7 +713,7 @@ export function NewSession({
       <>
         {/* Docked with the first message, the kind is decided. */}
         {!pending && (
-          <KindSwitch kind={kind} disabled={busy} onChange={setKind} />
+          <KindSwitch kind={kind} disabled={busy} onChange={changeKind} />
         )}
         {noIdentity && (
           <div className="start-notice quiet" role="status">
@@ -736,6 +749,8 @@ export function NewSession({
             value={text}
             readOnly={busy || keeping}
             aria-busy={busy || keeping}
+            // Where the key switches the kind: in the box, not on the tabs.
+            aria-keyshortcuts={busy ? undefined : "Shift+Tab"}
             autoFocus
             onChange={(e) => edit(e.target.value)}
             onKeyDown={onKeyDown}

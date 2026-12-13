@@ -56,7 +56,7 @@ import {
   type SettingsPatch,
 } from "./SessionPickers";
 import { UsageButton } from "./UsageButton";
-import { useShiftTabMode } from "./useShiftTabMode";
+import { useShiftTabToggle } from "./useShiftTabToggle";
 import { useTurnEnded, type UsageTurn } from "./usagePopup";
 
 const noTasks: readonly BackgroundTask[] = [];
@@ -554,7 +554,7 @@ export function Composer({
     if (!settingsBusy(settings.pending)) settings.change({ mode: next });
     return true;
   };
-  useShiftTabMode(dockRef, toggleMode);
+  useShiftTabToggle(dockRef, toggleMode);
 
   // Flow's own commands, offered while the box holds a lone "/token". None
   // in bash mode (the text is a shell command), while a send holds the box,

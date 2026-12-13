@@ -2,7 +2,7 @@ import { fireEvent, render } from "@testing-library/react";
 import { useRef } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { useShiftTabMode } from "./useShiftTabMode";
+import { useShiftTabToggle } from "./useShiftTabToggle";
 
 function Harness({
   toggle,
@@ -12,7 +12,7 @@ function Harness({
   hidden?: boolean;
 }) {
   const dock = useRef<HTMLTextAreaElement>(null);
-  useShiftTabMode(dock, toggle);
+  useShiftTabToggle(dock, toggle);
   return (
     <>
       <section className="view" hidden={hidden}>
@@ -36,7 +36,7 @@ function Harness({
 const shiftTab = (target: Element = document.body, extra = {}) =>
   fireEvent.keyDown(target, { key: "Tab", shiftKey: true, ...extra });
 
-describe("useShiftTabMode", () => {
+describe("useShiftTabToggle", () => {
   it("switches with the focus on nothing", () => {
     const toggle = vi.fn(() => true);
     render(<Harness toggle={toggle} />);

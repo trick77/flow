@@ -5,14 +5,15 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 const POPUP =
   '[aria-modal="true"], [role="dialog"], [role="alertdialog"], [role="menu"]';
 
-// useShiftTabMode lets Shift+Tab switch the mode with the focus on nothing,
+// useShiftTabToggle lets Shift+Tab switch a composer's setting (a session's
+// mode, a new session's kind: spec or build) with the focus on nothing,
 // as after a click into the timeline. A focused control keeps the key for
 // moving back, the composer's own field switches in its own handler, which
 // runs first. Only while the composer's view is on screen (a page such as
 // Settings hides it, mounted) and no popup is open; a held key switches once.
-// toggle reports whether it had a mode to switch to; without one the key
+// toggle reports whether it had something to switch to; without it the key
 // does what it always does.
-export function useShiftTabMode(
+export function useShiftTabToggle(
   root: RefObject<HTMLElement | null>,
   toggle: () => boolean,
 ) {
