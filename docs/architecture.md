@@ -566,10 +566,10 @@ against targeted escapes.
   link or file itself; a session start fails on it. The agent-written event log is read the same way, a regular file
   with no second name, and a start whose log is refused fails before its host unit starts; the janitor opens a
   volume's mountpoint (reported by the agent's daemon, in the agent's home) likewise and counts a link there as in
-  use. The diff's temporary index beside a worktree's git directory is removed as the agent, not as root. Not
-  anchored: the config sync job's write of Claude's memory file (`claude/CLAUDE.md`, a new file renamed over the
-  name, by path). The skills link is anchored: its parent below the home volume, the link created under a new name
-  and renamed over the name. The cgroup patterns that tell a Flow unit match only units directly in `/system.slice/`; Docker's
+  use. The diff's temporary index beside a worktree's git directory is removed as the agent, not as root. The config
+  sync's memory file and skills link (`claude/CLAUDE.md`, `claude/skills`) are anchored as well: the parent below the
+  home volume, the memory a new file renamed over the name inside it, the link created in it in one step. The cgroup
+  patterns that tell a Flow unit match only units directly in `/system.slice/`; Docker's
   daemon only at its system unit or the agent's user unit, its containers in a chain of slices below the root or the
   agent's user manager, so a user unit named `flow-session-<id>.service` is no session. Each refusal has a test that
   plants the link or file. Still no boundary: every session's processes run as the same uid 65532, so one session's agent can read
@@ -759,7 +759,10 @@ against targeted escapes.
   two, so a restarted flowd carries it out instead of losing it. The unit runs with
   `OPENCODE_CONFIG=/etc/flow/opencode.json`, which flowd writes at its start (root 0644): `{"share": "disabled",
   "autoupdate": false}` plus the load admission's plugin (`/etc/flow/opencode-admit`, written beside it), merged over
-  the owner's global config. A public share link would publish the session's code
+  the owner's global config. `skills` names `/srv/flow-home/claude/skills`, the same place as Claude Code's user
+  skills (the config sync's link or the owner's own directory there), so an unlink removes them from both agents; a
+  running `opencode serve` picks up a link written or removed later without a restart (measured, 2.5.1). A public
+  share link would publish the session's code
   on OpenCode's service, outside Flow and the owner's view; the CLI is the image's, never updated in place. It also
   prices the Xiaomi token plan's models, every region, at the pay-as-you-go API price (models.dev lists them at 0):
   Flow always shows API cost, whatever plan or region a key is on. serve reads the config and the plugin only at its
@@ -2154,10 +2157,16 @@ OpenCode reports none.
   first line is Flow's marker: written, rewritten, or removed when the repository has no `common.md`; a file without
   the marker is the owner's and never touched. Claude Code's user skills `/srv/flow-home/claude/skills` link at the
   checkout's `skills/`: Flow's is the link pointing at exactly that path, a real directory or another link there is
-  the owner's and never touched, and the link goes when the repository has no `skills/` or there is no repository.
-  Memory and skills are linked; settings are not synced. Trap: a skill that writes into its own directory (a
-  first-run setup that rewrites a style guide, say) makes local changes in the checkout, and the sync then refuses
-  every fast-forward (`conflict`) until the change is committed to the config repository or discarded. Runs: before a
+  the owner's and never touched, and the link goes when the repository has no `skills/` or there is no repository. The
+  link is created in one step and never replaces an entry that appeared meanwhile, it is owned by the job's user, and
+  a committed `skills` symlink in the repository is not followed. OpenCode reads the same place (its config's `skills`
+  entry names `/srv/flow-home/claude/skills`), so an unlink removes the skills from both agents, and a running
+  `opencode serve` picks up changes without a restart (measured, 2.5.1); the sync does not run before an OpenCode
+  session, so it sees the state of the last sync. Memory and skills are linked; settings are not synced. Trap: since
+  `claude/skills` IS the checkout's `skills/`, anything written below Claude's user skills directory lands in the
+  checkout: a skill rewriting its own files, and equally a new user skill an agent or the owner creates there in a
+  session (an untracked file). Either makes the sync refuse every fast-forward (`conflict`), for `common.md` too,
+  until it is committed to the config repository or removed from the checkout. Runs: before a
   Claude session's host starts (not for a host already running, not for OpenCode; skipped when the last sync of the
   current repository ended synced, and was recorded, less than 5 min ago, a mark in memory that goes with the
   checkouts' marks at a bring-up), waited for at most 30 s and never failing the start (a longer sync finishes on its
