@@ -128,6 +128,56 @@ describe("nest", () => {
     ]);
     expect(ids(got)).toEqual([["p", ["c2", "c1"]]]);
   });
+
+  describe("builds from a spec", () => {
+    const at = "2026-11-26T08:00:00Z";
+    const spec = (extra: Partial<SessionSummary> = {}) => ({
+      ...s("sp", "idle", at),
+      kind: "spec" as const,
+      specApprovedAt: at,
+      ...extra,
+    });
+    const build = (extra: Partial<SessionSummary> = {}) => ({
+      ...s("b", "idle", "2026-11-26T09:00:00Z"),
+      specId: "sp",
+      ...extra,
+    });
+
+    it("nests a build under its listed spec", () => {
+      expect(ids(nest([build(), spec()]))).toEqual([["sp", ["b"]]]);
+    });
+
+    it.each([
+      ["its spec is not listed", [build()]],
+      ["its spec is archived", [build(), spec({ archivedAt: at })]],
+      ["it is pinned alone", [build({ pinned: true }), spec()]],
+      ["it is set aside alone", [build({ settled: true }), spec()]],
+      ["its spec is set aside alone", [build(), spec({ settled: true })]],
+    ])("keeps a build a row of its own when %s", (_, list) => {
+      expect(ids(nest(list)).find(([id]) => id === "b")).toEqual(["b", []]);
+    });
+
+    it("goes with a pinned spec", () => {
+      expect(ids(nest([build(), spec({ pinned: true })]))).toEqual([
+        ["sp", ["b"]],
+      ]);
+    });
+
+    it("raises its spec's section, by how it ended too", () => {
+      const rowOf = (b: SessionSummary) => nest([spec(), b])[0];
+      expect(rowSection(rowOf(build({ status: "approval" })))).toBe("needs");
+      expect(rowSection(rowOf(build({ status: "done", unseen: true })))).toBe(
+        "done",
+      );
+      expect(rowSection(rowOf(build({ status: "done" })))).toBe("idle");
+    });
+
+    it("shelves a nested build with its spec", () => {
+      const list = [spec({ settled: true }), build({ settled: true })];
+      const onShelf = shelved(list);
+      expect(onShelf(list[1])).toBe(true);
+    });
+  });
 });
 
 describe("a row and its children", () => {

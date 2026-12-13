@@ -335,6 +335,26 @@
   grid-column: 1;
   font-size: 0.8125rem;
 }
+/* A build started from the spec above: a full row of its own (title and
+   status, then its last line), indented under the spec as a child is. */
+.srow-wrap.child.build > .srow {
+  grid-template-rows: 20px 16px;
+  align-items: stretch;
+  /* Top and bottom only: the room a touch screen keeps for the actions
+     button on the right (has-acts) stays. */
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.srow-wrap.child.build > .srow.one {
+  grid-template-rows: 20px;
+  align-items: center;
+}
+.s-branch .s-from-spec {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
 .srow-wrap.child::before {
   content: "";
   position: absolute;

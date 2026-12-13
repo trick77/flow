@@ -456,6 +456,97 @@ describe("Sidebar", () => {
     );
   });
 
+  describe("builds from a spec", () => {
+    const spec = (over: Partial<SessionSummary> = {}) =>
+      s({
+        id: "spec",
+        title: "Rate limits",
+        kind: "spec",
+        specApprovedAt: ago(30),
+        lastActivityAt: ago(30),
+        ...over,
+      });
+    const build = (over: Partial<SessionSummary> = {}) =>
+      s({ id: "bld", title: "Build rate limits", specId: "spec", ...over });
+    const row = (id: string) =>
+      document.querySelector(`[data-session="${id}"] > .srow`) as HTMLElement;
+    const wrap = (id: string) =>
+      document.querySelector(`[data-session="${id}"]`) as HTMLElement;
+
+    it("nests a build under its spec with its own last line and actions", () => {
+      renderSidebar({
+        sessions: [spec(), build()],
+        selectedId: "bld",
+        ...acts(),
+      });
+      // Selected, the group is open: the build stands under its spec.
+      expect(wrap("bld")).toHaveClass("child", "build");
+      expect(
+        wrap("spec").nextElementSibling?.contains(wrap("bld")),
+      ).toBeTruthy();
+      expect(row("bld").querySelector(".s-branch")).toHaveTextContent(
+        en.fromSpec,
+      );
+      // Its own actions, not its spec's.
+      expect(
+        within(wrap("bld")).getByRole("button", { name: en.rowActions }),
+      ).toBeInTheDocument();
+      // One row in the list for both: the spec's.
+      const idle = screen.getByRole("region", { name: en.sectionIdle });
+      expect(
+        within(idle).getAllByRole("button", { name: /started sessions$/ }),
+      ).toHaveLength(1);
+    });
+
+    it("keeps the course line of a build that has one", () => {
+      const course = {
+        steps: [{ id: "units" as const, state: "running" as const, round: 1 }],
+      };
+      renderSidebar({
+        sessions: [spec(), build({ course })],
+        selectedId: "bld",
+      });
+      const last = row("bld").querySelector(".s-branch") as HTMLElement;
+      expect(last.querySelector(".cs-line")).not.toBeNull();
+      expect(last).not.toHaveTextContent(en.fromSpec);
+    });
+
+    it("stays top-level, from spec, when its spec is not listed", () => {
+      renderSidebar({
+        sessions: [build(), spec({ id: "other", title: "Other spec" })],
+      });
+      expect(wrap("bld")).not.toHaveClass("child");
+      expect(row("bld")).not.toHaveClass("one");
+      expect(row("bld").querySelector(".s-branch")).toHaveTextContent(
+        en.fromSpec,
+      );
+    });
+
+    it("raises its spec's row to the section of a build that needs the owner", () => {
+      renderSidebar({
+        sessions: [spec(), build({ status: "approval" })],
+      });
+      const needs = screen.getByRole("region", { name: en.sectionNeeds });
+      // Folded, the spec's row carries the build's status and its line.
+      expect(within(needs).getByText("Rate limits")).toBeInTheDocument();
+      expect(row("spec").querySelector(".s-stat")).toHaveTextContent(
+        en.statusApproval,
+      );
+      expect(row("spec").querySelector(".s-branch")).toHaveTextContent(
+        en.busyChild.replace("{{title}}", "Build rate limits"),
+      );
+    });
+
+    it("says Ready no more once the spec went on to build", () => {
+      renderSidebar({
+        sessions: [spec({ specContinuedAt: ago(5) })],
+      });
+      expect(row("spec").querySelector(".s-time")).not.toHaveTextContent(
+        en.statusReady,
+      );
+    });
+  });
+
   it("opens the group of the selected child; folding it selects the main session", () => {
     render(<Owned list={[lead(), kid("a")]} start="a" />);
     expect(kids()).toEqual(["Kid a"]);
