@@ -12,6 +12,7 @@ import {
 } from "./Cards";
 import type { FilesItem, UserItem } from "./fold";
 import { OpenDiff } from "./OpenDiff";
+import { OpenSession } from "./SessionLink";
 
 const en = resources.en;
 
@@ -134,6 +135,63 @@ describe("UserMessage", () => {
     expect(screen.queryByRole("heading")).toBeNull();
     expect(screen.queryByRole("listitem")).toBeNull();
     expect(container.querySelector("code")).toBeNull();
+  });
+
+  describe("from a spec", () => {
+    const tl = en.timeline;
+    const spec = {
+      sessionId: "sp1",
+      title: "Rate limits",
+      version: 3,
+      plan: "## Steps\n\n- add the `limits` table",
+    };
+
+    it("shows the spec over the bubble, folded, its plan and link once unfolded", () => {
+      const open = vi.fn<(id: string) => void>();
+      const { container } = render(
+        <OpenSession.Provider value={open}>
+          <UserMessage item={user({ spec })} sessionId="s1" />
+        </OpenSession.Provider>,
+      );
+      const head = screen.getByRole("button", { name: /Rate limits/ });
+      expect(head).toHaveAttribute("aria-expanded", "false");
+      expect(head.querySelector(".u-spec-t")?.textContent).toBe(
+        `${tl.specCardKind}${tl.separator}Rate limits${tl.separator}v3`,
+      );
+      expect(head).toHaveTextContent(tl.specCardApproved);
+      const parts = Array.from(
+        container.querySelector(".u-msg")?.children ?? [],
+      ).map((el) => el.classList[1] ?? el.className);
+      expect(parts).toEqual(["u-spec", "bubble", "u-meta"]);
+      expect(screen.queryByRole("heading", { name: "Steps" })).toBeNull();
+      expect(screen.queryByRole("link")).toBeNull();
+
+      fireEvent.click(head);
+      expect(head).toHaveAttribute("aria-expanded", "true");
+      expect(
+        screen.getByRole("heading", { name: "Steps" }),
+      ).toBeInTheDocument();
+      expect(screen.getByText("limits").tagName).toBe("CODE");
+      const link = screen.getByRole("link", { name: tl.specCardOpen });
+      expect(link).toHaveAttribute("href", "/session/sp1");
+      fireEvent.click(link);
+      expect(open).toHaveBeenCalledWith("sp1");
+
+      fireEvent.click(head);
+      expect(screen.queryByRole("heading", { name: "Steps" })).toBeNull();
+    });
+
+    it("leaves the version out while unknown", () => {
+      render(
+        <UserMessage
+          item={user({ spec: { ...spec, version: undefined } })}
+          sessionId="s1"
+        />,
+      );
+      expect(
+        screen.getByRole("button", { name: /Rate limits/ }),
+      ).not.toHaveTextContent("v3");
+    });
   });
 });
 

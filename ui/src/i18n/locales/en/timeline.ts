@@ -112,6 +112,11 @@ export const timeline = {
   fromParent: "From parent session",
   fromChild: "Report from a started session",
   fromPeer: "From another session",
+  // The approved spec a session was started from, over its first message.
+  specCardKind: "Spec",
+  specCardVersion: "v{{n}}",
+  specCardApproved: "approved",
+  specCardOpen: "Open spec session",
   // Cards for sessions this one started and the reports they sent back.
   childStarted: "Started session",
   childReported: "Report from",

@@ -3,6 +3,7 @@ import type {
   ContextUsage,
   FileChange,
   MessageOrigin,
+  MessageSpec,
   NoticeLevel,
   OpenBlock,
   PassthroughDisplay,
@@ -254,6 +255,9 @@ export interface UserItem extends Placed {
   fromSession?: string;
   // The images sent along, absent when there are none.
   attachments?: Attachment[];
+  // The approved spec the session was started from: only on its first
+  // message.
+  spec?: MessageSpec;
 }
 
 // This session started another one (child.started).
@@ -1543,6 +1547,7 @@ function createFolder(): Folder {
             ...(e.data.attachments?.length
               ? { attachments: e.data.attachments }
               : {}),
+            ...(e.data.spec !== undefined ? { spec: e.data.spec } : {}),
           });
           items.push(u);
           // Its cards follow it: the first one takes the bubble's place.

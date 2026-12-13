@@ -28,6 +28,7 @@ import type {
 import { Markdown } from "./Markdown";
 import { OpenDiff } from "./OpenDiff";
 import { SessionLink } from "./SessionLink";
+import { SpecCard } from "./SpecCard";
 import { WorkingDots } from "./WorkingDots";
 
 export function UserMessage({
@@ -58,6 +59,7 @@ export function UserMessage({
           )}
         </div>
       )}
+      {item.spec && <SpecCard spec={item.spec} />}
       {from !== null ? (
         <div className="bubble answer report-body">
           <Markdown text={item.text} />
