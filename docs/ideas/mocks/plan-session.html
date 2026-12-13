@@ -469,11 +469,11 @@ const S = {
   term: "spec",
   mock: q.get("mock") || "first",         // when the owner asked for a mock: first, later, no
   planModel: OPUS,                         // who plans
-  pick: Number(q.get("pick")) || OPUS,    // build: a model, or from NM on a composition
+  pick: q.has("pick") ? Number(q.get("pick")) : OPUS,   // build: a model, or from NM on a composition
   attached: q.get("plan") === "1",        // build: a ready plan in the box
   text: "",
   menu: false,
-  implModel: Number(q.get("im")) || OPUS, implComp: 0,
+  implModel: q.has("im") ? Number(q.get("im")) : OPUS, implComp: 0,
   cont: q.get("cont") === "1",                            // B: the owner took "Continue here"
   ver: null, late: Number(q.get("late")) || 0,
   flip: new Set((q.get("open") || "").split(",").filter(Boolean)), // stations toggled away from their default
@@ -485,8 +485,8 @@ const tr = (s) => { const t = TERM[S.term]; return s.replace(/\{(PU|Ps|ps|P|p)\}
 const $ = (x) => document.querySelector(x);
 const latest = () => (S.screen === "draft" ? 2 : 3);
 const planner = () => MODELS[S.planModel];
-// who reads a plan against its writer is never picked, it follows from the writer: the other agent's default model
-const checkerOf = (i) => (MODELS[i].agent === "Claude Code" ? "DeepSeek Flash" : "Opus 5.5");
+// who reads a plan against its writer is never picked, it follows from the writer and is always an OpenCode model
+const checkerOf = (i) => (MODELS[i].model === "DeepSeek Flash" ? "MiMo-V2.6-Pro" : "DeepSeek Flash");
 const checker = () => checkerOf(S.planModel);
 // B: the plan session goes on as the build, only with the agent that planned
 const merged = () => S.cont;
@@ -557,11 +557,11 @@ function newH() {
   const attach = !plan && S.attached ? `<div class="attach">${UI.doc}<span class="t">${TITLE}</span><span class="v">{P} · plan v3 approved</span><button data-set="attached=false" aria-label="Remove the {p}">${UI.x}</button></div>` : "";
   const ph = S.text ? S.text : plan ? "Describe what the {p} should cover" : S.attached ? "Add a note for the build (optional)" : "Describe a task or ask a question";
   const composer = `<div class="composer">${attach}<div class="ta ${S.text ? "has" : ""}">${ph}</div><div class="comp-bar"><span class="plus">${UI.plus}</span><span class="grow"></span>
-    <button class="send labeled"${blocked ? "disabled" : ""} data-set="screen=${plan ? "draft" : comp ? "orch" : "simple"};cont=false"><span>${plan ? "Write a {p} in flow" : "Start in flow"}</span>${send}</button></div></div>`;
+    <button class="send labeled" ${blocked ? "disabled" : ""} data-set="screen=${plan ? "draft" : comp ? `orch;implComp=${S.pick - NM}` : `simple;implModel=${S.pick}`};cont=false"><span>${plan ? "Write a {p} in flow" : "Start in flow"}</span>${send}</button></div></div>`;
   let under;
   if (plan) under = `<button class="picker" data-set="menu=${!S.menu}" aria-expanded="${S.menu}">${pickLabel(S.planModel)}${chev}</button>
     <span class="picker ro" title="Fixed for a {p} session">${UI.lock}Writes mocks, no commit, no push</span>
-    <span class="picker ro" title="Follows from the model, not a choice">Checked by ${checkerOf(S.pick < NM ? S.pick : OPUS)}</span>`;
+    <span class="picker ro" title="Follows from the model, not a choice">Checked by ${checker()}</span>`;
   else under = `<button class="picker" data-set="menu=${!S.menu}" aria-expanded="${S.menu}">${pickLabel(S.pick)}${chev}</button>
     <span class="picker">Auto${chev}</span>
     ${blocked ? `<div class="comp-note">An orchestrated build starts from a ready {p}. Pick one below, or switch to {P} and write one first.</div>` : ""}`;
@@ -731,7 +731,7 @@ const NOTES = `<h2>What this mock proposes</h2>
 <p><b>Session list.</b> No agent pills any more; the one pill marks a {p} session. No branch name either: a session with stations shows the course line, a simple build from a {p} «From {p}», a simple session nothing. The branch stays in the session's header.</p>
 <p><b>Orchestrating needs a ready {p}.</b> A composition cannot start without one and the orchestrator never plans: Plan and Plan check leave the orchestrated course. Orchestration pays off for larger work; for a small change it runs too long.</p>
 <p><b>One colour for what you do.</b> Every button that acts (approve, answer, continue, send) is the accent, in a station as in a plain thread; today the orchestrated course paints them yellow. Yellow only marks that something waits on you.</p>
-<p><b>Another model reads the plan.</b> Plan check runs before the approval, as in today's orchestrated course. Its model is not picked: it follows from the writer, the other agent's default model. Claude writes, DeepSeek Flash reads; DeepSeek or MiMo writes, Opus 5.5 reads. The composer and the station name it beforehand.</p>
+<p><b>Another model reads the plan.</b> Plan check runs before the approval, as in today's orchestrated course. Its model is not picked: it follows from the writer. Claude writes, DeepSeek Flash reads; DeepSeek writes, MiMo reads; MiMo writes, DeepSeek reads. The composer and the station name it beforehand.</p>
 <p><b>A check belongs to the version it read.</b> The station names it («read v3»). A plan changed afterwards marks the check stale; nothing reruns by itself, since the agent cannot tell a large change from a small one and every check breeds changes. «Check again» is the owner's; approving without it stays possible. Objections worked in do not make a check stale.</p>
 <p><b>A second pass is warm.</b> The reviewer is a session of its own and stays open while the {p} session lives, instead of being ended after its answer as today. Pass 2 is one more message to it: it still holds the version it read and its objections, gets what changed, and says which objections still hold and what is new.</p>
 <p><b>Three ways to build.</b> Continue here: the model that wrote the {p} builds in the same session, because it already knows the code; the stations stay above, a plain thread follows. Or a new session, simple or orchestrated, that starts clean with only the {p}.</p>`;

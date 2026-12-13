@@ -6,7 +6,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 
-import type { AgentCatalog } from "../api/types.gen";
+import type { AgentCatalog, Effort } from "../api/types.gen";
 import { resources } from "../i18n/resources";
 import {
   SessionPickers,
@@ -64,18 +64,28 @@ describe("SessionPickers", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  type Props = Omit<Parameters<typeof SessionPickers>[0], "settings">;
+  type Props = Omit<Parameters<typeof SessionPickers>[0], "settings"> & {
+    effort?: Effort;
+  };
   function Pickers({
     onUpdated,
     onError,
+    effort,
     ...rest
   }: Props & {
     onUpdated: (fields: SettingsPatch) => void;
     onError: (code: string | null) => void;
   }) {
-    const settings = useSessionSettings("s1", onUpdated, onError);
+    const settings = useSessionSettings(
+      "s1",
+      { effort, role: rest.role },
+      onUpdated,
+      onError,
+    );
     return <SessionPickers {...rest} settings={settings} />;
   }
+  const sent = (call: number) =>
+    JSON.parse(String(fetchMock.mock.calls[call][1]?.body)) as unknown;
   function view(over: Partial<Props> = {}) {
     const props = { onUpdated: vi.fn(), onError: vi.fn() };
     render(
@@ -158,6 +168,58 @@ describe("SessionPickers", () => {
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
       mode: "auto",
     });
+    await waitFor(() =>
+      expect(props.onUpdated).toHaveBeenCalledWith({ mode: "auto" }),
+    );
+  });
+
+  it("puts a session's stored effort back to default with a model change", async () => {
+    fetchMock.mockResolvedValueOnce(
+      json(200, {
+        summary: { model: "claude-haiku-5-5", effort: "default", mode: "plan" },
+      }),
+    );
+    const props = view({ effort: "max" });
+    fireEvent.click(screen.getByRole("button", { name: /^Model: / }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Haiku/ }));
+    expect(sent(0)).toEqual({ model: "claude-haiku-5-5", effort: "default" });
+    await waitFor(() =>
+      expect(props.onUpdated).toHaveBeenCalledWith({
+        model: "claude-haiku-5-5",
+        effort: "default",
+      }),
+    );
+  });
+
+  it("sends no effort for a session on the default one", async () => {
+    fetchMock.mockResolvedValueOnce(
+      json(200, { summary: { model: "claude-haiku-5-5", mode: "plan" } }),
+    );
+    const props = view({ effort: "default" });
+    fireEvent.click(screen.getByRole("button", { name: /^Model: / }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Haiku/ }));
+    expect(sent(0)).toEqual({ model: "claude-haiku-5-5" });
+    await waitFor(() =>
+      expect(props.onUpdated).toHaveBeenCalledWith({
+        model: "claude-haiku-5-5",
+      }),
+    );
+  });
+
+  it("leaves an orchestrator's effort alone: the server refuses another", async () => {
+    fetchMock.mockResolvedValueOnce(
+      json(200, { summary: { model: "claude-opus-5-5", mode: "auto" } }),
+    );
+    const props = view({
+      role: "orchestrator",
+      composition: "orchestrated-opencode",
+      effort: "high",
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Permission mode: Plan" }),
+    );
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Auto/ }));
+    expect(sent(0)).toEqual({ mode: "auto" });
     await waitFor(() =>
       expect(props.onUpdated).toHaveBeenCalledWith({ mode: "auto" }),
     );

@@ -1,4 +1,8 @@
 // The Settings page. Owned by the projects and settings pages area.
+
+// EN is an en space, as a literal one trips eslint.
+const EN = String.fromCharCode(0x2002);
+
 export const settings = {
   title: "Settings",
   lead: "Applies to every project and session on this server.",
@@ -29,6 +33,8 @@ export const settings = {
   defaultModelHint:
     "What a new session begins with, in every project without a default of its own. You can still pick another model for each session.",
   defaultModelNone: "No preference",
+  // A model, then its agent, as the pickers name it.
+  defaultModelOf: `{{model}}${EN}·${EN}{{agent}}`,
   defaultModelUnavailable: "{{model}} (not available)",
   defaultModelUnknown: "{{model}} (not in the catalog)",
   compositionLabel: "Models of an orchestrated session",

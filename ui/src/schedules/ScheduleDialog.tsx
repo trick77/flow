@@ -123,7 +123,8 @@ function firstChoice(catalog: AgentCatalog): Choice | undefined {
 
 // ScheduleDialog makes a schedule or edits one: its name, projects, model,
 // mode, prompt and when it runs. Without a name Flow writes one from the
-// prompt. A schedule runs on its model's default effort. The When text is
+// prompt. No effort is offered: a new schedule runs on its model's default,
+// an edited one is put back to it on save. The When text is
 // read by the server after a rest (PARSE_DELAY_MS) and the slot it drew is shown;
 // Another slot draws again. Save sends the text with that slot, so the
 // saved one is the one shown. An edited schedule keeps its slot while the
@@ -305,13 +306,12 @@ export function ScheduleDialog({
       if (!sameIds(projectIds, schedule.projectIds)) {
         body.projectIds = projectIds;
       }
-      // A schedule's stored effort stays while its model does; another
-      // model runs on its default.
       if (provider !== schedule.provider || modelId !== schedule.model) {
         body.provider = provider;
         body.model = modelId;
-        if (schedule.effort !== "default") body.effort = "default";
       }
+      // No effort is offered: one stored before is put back to default.
+      if (schedule.effort !== "default") body.effort = "default";
       if (chosenAuth && chosenAuth !== schedule.claudeAuth) {
         body.claudeAuth = chosenAuth;
       }

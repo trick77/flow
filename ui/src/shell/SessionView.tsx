@@ -918,7 +918,8 @@ function MainView({
   catalog?: AgentCatalog;
   // onSeen is told when the server took a seen mark for the session.
   onSeen?: () => void;
-  // onUpdated gets the fields of an accepted rename, model or mode change.
+  // onUpdated gets the fields of an accepted rename, model or mode change
+  // (and the effort such a change put back to default).
   onUpdated?: (fields: SessionPatch) => void;
   session: SessionSummary;
   // started: the session's children. What they ask shows after its timeline,
@@ -1382,6 +1383,7 @@ function MainView({
                       role={session.role}
                       composition={session.composition}
                       model={session.model}
+                      effort={session.effort}
                       mode={session.mode}
                       modeCap={session.modeCap}
                       catalog={catalog}

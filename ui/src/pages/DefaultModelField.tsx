@@ -1,7 +1,7 @@
 import { Fragment } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { CompositionRole } from "../api/types.gen";
+import type { AgentCatalog, CompositionRole } from "../api/types.gen";
 import {
   anyModelLabel,
   compositionOf,
@@ -12,10 +12,37 @@ import {
 } from "../composer";
 import { useCompositionName } from "../shell/agents";
 
-// Between a model and its agent: a literal en space trips eslint's
-// no-irregular-whitespace.
-const EN = String.fromCharCode(0x2002);
-const SEP = `${EN}·${EN}`;
+// useModelNames names each model of the catalog once, as the pickers do: the
+// model, then the agent of the first provider listing it; "(not available)"
+// when no available provider offers it (a start preselects a stored id from
+// the first available provider that offers it). In the catalog's order.
+function useModelNames(catalog: AgentCatalog | undefined): Map<string, string> {
+  const { t } = useTranslation("settings");
+  const agentName = useAgentName();
+  const providers = catalog?.providers ?? [];
+  const offered = new Set(
+    providers
+      .filter((p) => p.available)
+      .flatMap((p) => p.models.map((m) => m.id)),
+  );
+  const names = new Map<string, string>();
+  for (const p of providers) {
+    for (const m of p.models) {
+      if (names.has(m.id)) continue;
+      const name = t("defaultModelOf", {
+        model: m.label,
+        agent: agentName(p.provider),
+      });
+      names.set(
+        m.id,
+        offered.has(m.id)
+          ? name
+          : t("defaultModelUnavailable", { model: name }),
+      );
+    }
+  }
+  return names;
+}
 
 // DefaultModelSelect picks a stored default model: a model of the catalog
 // (stored as its bare id, no provider), a composition, or none. A stored value
@@ -42,37 +69,11 @@ export function DefaultModelSelect({
 }) {
   const { t } = useTranslation("settings");
   const catalog = useKnownCatalog();
-  const agentName = useAgentName();
   const compositionName = useCompositionName();
+  const modelNames = useModelNames(catalog);
 
   const providers = catalog?.providers ?? [];
-  // A start preselects a stored id from the first available provider that
-  // offers it: it is unavailable only when none does.
-  const offered = new Set(
-    providers
-      .filter((p) => p.available)
-      .flatMap((p) => p.models.map((m) => m.id)),
-  );
-  const listed = new Set<string>();
-  // Each model as the pickers name it: the model, then its agent.
-  const models = providers.flatMap((p) =>
-    p.models
-      .filter((m) => {
-        if (listed.has(m.id)) return false;
-        listed.add(m.id);
-        return true;
-      })
-      .map((m) => {
-        const name = `${m.label}${SEP}${agentName(p.provider)}`;
-        return (
-          <option key={m.id} value={m.id}>
-            {offered.has(m.id)
-              ? name
-              : t("defaultModelUnavailable", { model: name })}
-          </option>
-        );
-      }),
-  );
+  const listed = new Set(modelNames.keys());
   const compositions = providers.flatMap((p) =>
     (p.compositions ?? []).filter((c) => {
       if (listed.has(c.id)) return false;
@@ -93,7 +94,11 @@ export function DefaultModelSelect({
       onChange={(e) => onChange(e.target.value)}
     >
       <option value="">{noneLabel}</option>
-      {models}
+      {[...modelNames].map(([id, name]) => (
+        <option key={id} value={id}>
+          {name}
+        </option>
+      ))}
       {compositions.map((c) => {
         const name = compositionName(c.id);
         return (
@@ -112,8 +117,8 @@ export function DefaultModelSelect({
 }
 
 // useDefaultModelLabel names a stored default model as DefaultModelSelect's
-// option for it does: noneLabel for none, "(not available)" for one no
-// available provider offers, "(not in the catalog)" for one it does not know.
+// option for it does: noneLabel for none, "(not in the catalog)" for one it
+// does not know.
 export function useDefaultModelLabel(): (
   value: string,
   noneLabel: string,
@@ -121,19 +126,11 @@ export function useDefaultModelLabel(): (
   const { t } = useTranslation("settings");
   const catalog = useKnownCatalog();
   const compositionName = useCompositionName();
+  const modelNames = useModelNames(catalog);
   return (value, noneLabel) => {
     if (value === "") return noneLabel;
-    const providers = catalog?.providers ?? [];
-    for (const p of providers) {
-      const m = p.models.find((x) => x.id === value);
-      if (!m) continue;
-      const offered = providers.some(
-        (q) => q.available && q.models.some((x) => x.id === value),
-      );
-      return offered
-        ? m.label
-        : t("defaultModelUnavailable", { model: m.label });
-    }
+    const model = modelNames.get(value);
+    if (model !== undefined) return model;
     const c = compositionOf(catalog, value);
     if (c) {
       const name = compositionName(c.id);

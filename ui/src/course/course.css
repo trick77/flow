@@ -83,11 +83,9 @@
   gap: 16px;
   min-width: 0;
 }
-/* As wide as the composer below it (776px), 8px past the thread each side. */
-@media (min-width: 840px) {
-  .st {
-    margin-inline: -8px;
-  }
+/* A thread of stations is as wide as the composer below it. */
+.tl:has(> .st) {
+  max-width: 776px;
 }
 .st-acc {
   margin: 0;
