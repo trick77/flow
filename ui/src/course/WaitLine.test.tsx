@@ -72,7 +72,10 @@ function Line({
   spec = false,
   busy = false,
   reviewer,
+  open,
 }: {
+  // The plan waiting elsewhere in the course (a recheck's station has none).
+  open?: PlanItem;
   c: Course;
   st: Station;
   now?: Now;
@@ -89,7 +92,7 @@ function Line({
       kind={kind}
       sessionId="s1"
       course={c}
-      plan={st.items.find((i): i is PlanItem => i.type === "plan")}
+      plan={open ?? st.items.find((i): i is PlanItem => i.type === "plan")}
       modes={["plan", "auto"]}
       say={say}
       spec={spec}
@@ -199,7 +202,7 @@ describe("WaitLine", () => {
       screen.getByRole("button", { name: "Looks good, write the plan" }),
     );
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "The message to the orchestrator did not go out.",
+      "The message did not go out.",
     );
     expect(
       screen.getByRole("button", { name: "Looks good, write the plan" }),
@@ -297,7 +300,26 @@ describe("WaitLine", () => {
       ).toBeDisabled();
     });
 
-    it("sends Check again as the owner's message", async () => {
+    it("asks for it in the waiting plan's answer: a message would wait behind that turn", async () => {
+      const calls = routeFetch({
+        "POST /api/sessions/s1/plans/p-1": new Response(null, { status: 204 }),
+      });
+      render(
+        <Line c={stale} st={check} now={waiting} idle={false} open={plan()} />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+      await waitFor(() => expect(calls).toHaveLength(1));
+      expect(calls[0].body).toEqual({
+        decision: "rejected",
+        feedback:
+          "Check again: send what changed to the same review session, then propose the plan again.",
+      });
+      expect(
+        screen.getByRole("button", { name: "Check again" }),
+      ).toBeDisabled();
+    });
+
+    it("sends Check again as the owner's message when no plan waits", async () => {
       const calls = routeFetch({
         "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
       });

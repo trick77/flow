@@ -1194,7 +1194,13 @@ function MainView({
                   sessionId={sessionId}
                   course={course}
                   repo={st.step.repo}
-                  plan={kind === "plan" ? openPlanOf(st) : undefined}
+                  plan={
+                    kind === "plan"
+                      ? openPlanOf(st)
+                      : kind === "recheck" && plan?.open
+                        ? plan
+                        : undefined
+                  }
                   modes={modes}
                   modeCap={modeCap}
                   say={say}
@@ -1220,6 +1226,7 @@ function MainView({
       spec,
       reviewer,
       busy,
+      plan,
     ],
   );
   // One poll of the session's ports for the header, the cards and the
