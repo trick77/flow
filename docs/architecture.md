@@ -1189,7 +1189,14 @@ write the address there.
   `end_session`: at the owner's approval (`plan.resolved` approved, mirrored) Flow archives it as `childEnd` would,
   mid-turn too, beside the mirror (`endSpecReview`); a failure is logged, the spec session's own archive takes it
   along. A waiting one is still archived by the loop above. The sidecar's unasked calls hold for it (it has role
-  text); its `send_message` is asked like any session's in plan.
+  text). Its main thread's `send_message` to its own review session is allowed unasked too ("Check again"), any other
+  target asked like any session's in plan, since it can reach the owner's other sessions. The sidecar takes that id
+  from the session line of the last successful `create_session` with `role: plan-reviewer` it saw in the message
+  stream (a request asked before that result came through waits for its tool row and is checked again then). Held in
+  the sidecar's memory alone: after a sidecar restart (host idle stop, resume) the id is unknown until the next such
+  create, so a `send_message` to the review session asks the owner once more. An OpenCode spec session asks for no
+  flow tool but `request_secret` and `propose_plan` (no rule makes an MCP call ask), any target of `send_message`
+  included.
 - **Ending.** `end_session` (`session`; control request `child.end`) stops a session and archives it for good. Offered
   only to orchestrator sessions: the Claude start spec sets `BACKEND_MCP_LEAD` in the MCP server's `env`; every other
   session's tool list goes without it, and Flow refuses `child.end` from any other caller, a started session too
