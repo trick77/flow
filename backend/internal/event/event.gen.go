@@ -1296,11 +1296,13 @@ type PullRequestsSet struct {
 
 // CourseStepId: A step of an orchestrated session's course, in course order. mock (a mock round being built) and
 // mock_review (the owner looks at it) appear only once a mock round ran. A spec session's course has only mock,
-// mock_review, plan and plan_check.
+// mock_review, plan and plan_check. spec: the approved spec an orchestrator session was started from, in place
+// of mock, mock_review, plan and plan_check; only in such a session's course, done from the start.
 type CourseStepId string
 
 // CourseStepId values.
 const (
+	CourseStepIdSpec       CourseStepId = "spec"
 	CourseStepIdMock       CourseStepId = "mock"
 	CourseStepIdMockReview CourseStepId = "mock_review"
 	CourseStepIdPlan       CourseStepId = "plan"
@@ -1315,7 +1317,7 @@ const (
 )
 
 // CourseStepIdValues lists every CourseStepId.
-var CourseStepIdValues = []CourseStepId{CourseStepIdMock, CourseStepIdMockReview, CourseStepIdPlan, CourseStepIdPlanCheck, CourseStepIdUnits, CourseStepIdCodeReview, CourseStepIdFixes, CourseStepIdGate, CourseStepIdMerge, CourseStepIdRelease, CourseStepIdDeploy}
+var CourseStepIdValues = []CourseStepId{CourseStepIdSpec, CourseStepIdMock, CourseStepIdMockReview, CourseStepIdPlan, CourseStepIdPlanCheck, CourseStepIdUnits, CourseStepIdCodeReview, CourseStepIdFixes, CourseStepIdGate, CourseStepIdMerge, CourseStepIdRelease, CourseStepIdDeploy}
 
 // CourseState: A step's stamp. stale: stamped for a commit HEAD has moved past (gate), or, in a spec session,
 // the last plan check read an older plan version than the one proposed since (plan_check). missing: the merge
@@ -1370,6 +1372,18 @@ type CourseStep struct {
 	// plan_check: the plan version the last check read: the first one proposed after it began; while none has, the
 	// version waiting for the owner, else the one the next proposal gets. Absent while no check ran in the cycle.
 	Read int `json:"read,omitempty"`
+	// spec: the spec session, as the session's first message named it; absent until that message is logged.
+	Spec *CourseSpec `json:"spec,omitempty"`
+}
+
+// CourseSpec: The approved spec a course's spec step stands for: MessageSpec without its plan.
+type CourseSpec struct {
+	// The spec session.
+	SessionID string `json:"sessionId"`
+	// The spec session's title when the first message was sent.
+	Title string `json:"title"`
+	// The approved plan's version in the spec session's cycle, from 1; absent when not known.
+	Version int `json:"version,omitempty"`
 }
 
 // CourseBack: A way back the course took: from a step to an earlier one. plan_check to plan: a further check of

@@ -1677,7 +1677,7 @@
           "course": { "$ref": "#/components/schemas/Course", "description": "An orchestrator session's stamps, as its last course.updated had them; kept after archive. Absent: no course logged." }
         }
       },
-      "CourseStepId": { "type": "string", "enum": ["mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release", "deploy"] },
+      "CourseStepId": { "type": "string", "enum": ["spec", "mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release", "deploy"] },
       "CourseState": { "type": "string", "enum": ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none", "ci"] },
       "CourseStep": {
         "type": "object", "required": ["id", "state", "round"],
@@ -1694,7 +1694,17 @@
           "pr": { "type": "integer" },
           "repo": { "type": "string" },
           "version": { "type": "integer" },
-          "read": { "type": "integer" }
+          "read": { "type": "integer" },
+          "spec": { "$ref": "#/components/schemas/CourseSpec" }
+        }
+      },
+      "CourseSpec": {
+        "type": "object", "required": ["sessionId", "title"],
+        "description": "The approved spec a course's spec step stands for (contract/events.schema.json, CourseSpec).",
+        "properties": {
+          "sessionId": { "type": "string" },
+          "title": { "type": "string" },
+          "version": { "type": "integer" }
         }
       },
       "CourseBack": {

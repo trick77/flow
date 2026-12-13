@@ -46,10 +46,14 @@ func courseOn(spec Spec) bool {
 	return spec.Session.Role == claude.RoleOrchestrator || spec.Session.Spec
 }
 
-// newCourse is the session's empty course, in its shape: a spec session's ends at the plan check.
+// newCourse is the session's empty course, in its shape: a spec session's ends at the plan check, an orchestrator's
+// from an approved spec begins with it. A session logged before FromSpec existed has no flag: the shape it had.
 func newCourse(spec Spec) *course.Fold {
-	if spec.Session.Spec && spec.Session.Role != claude.RoleOrchestrator {
+	switch {
+	case spec.Session.Spec && spec.Session.Role != claude.RoleOrchestrator:
 		return course.NewSpec()
+	case spec.Session.FromSpec:
+		return course.NewFromSpec()
 	}
 	return course.New()
 }

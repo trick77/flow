@@ -1101,8 +1101,8 @@ export interface SessionSummary {
   course?: Course;
 }
 
-export type CourseStepId = "mock" | "mock_review" | "plan" | "plan_check" | "units" | "code_review" | "fixes" | "gate" | "merge" | "release" | "deploy";
-export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release", "deploy"];
+export type CourseStepId = "spec" | "mock" | "mock_review" | "plan" | "plan_check" | "units" | "code_review" | "fixes" | "gate" | "merge" | "release" | "deploy";
+export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["spec", "mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release", "deploy"];
 
 export type CourseState = "pending" | "running" | "done" | "stale" | "missing" | "refused" | "overridden" | "off" | "none" | "ci";
 export const COURSE_STATE_VALUES: readonly CourseState[] = ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none", "ci"];
@@ -1121,6 +1121,14 @@ export interface CourseStep {
   repo?: string;
   version?: number;
   read?: number;
+  spec?: CourseSpec;
+}
+
+/** The approved spec a course's spec step stands for (contract/events.schema.json, CourseSpec). */
+export interface CourseSpec {
+  sessionId: string;
+  title: string;
+  version?: number;
 }
 
 /** A way back the course took, as course.updated logs it (contract/events.schema.json, CourseBack). */

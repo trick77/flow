@@ -1030,10 +1030,12 @@ export interface PullRequestsSet {
 /**
  * A step of an orchestrated session's course, in course order. mock (a mock round being built) and
  * mock_review (the owner looks at it) appear only once a mock round ran. A spec session's course has
- * only mock, mock_review, plan and plan_check.
+ * only mock, mock_review, plan and plan_check. spec: the approved spec an orchestrator session was
+ * started from, in place of mock, mock_review, plan and plan_check; only in such a session's course,
+ * done from the start.
  */
-export type CourseStepId = "mock" | "mock_review" | "plan" | "plan_check" | "units" | "code_review" | "fixes" | "gate" | "merge" | "release" | "deploy";
-export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release", "deploy"];
+export type CourseStepId = "spec" | "mock" | "mock_review" | "plan" | "plan_check" | "units" | "code_review" | "fixes" | "gate" | "merge" | "release" | "deploy";
+export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["spec", "mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release", "deploy"];
 
 /**
  * A step's stamp. stale: stamped for a commit HEAD has moved past (gate), or, in a spec session, the
@@ -1086,6 +1088,21 @@ export interface CourseStep {
    * ran in the cycle.
    */
   read?: number;
+  /**
+   * spec: the spec session, as the session's first message named it; absent until that message is
+   * logged.
+   */
+  spec?: CourseSpec;
+}
+
+/** The approved spec a course's spec step stands for: MessageSpec without its plan. */
+export interface CourseSpec {
+  /** The spec session. */
+  sessionId: string;
+  /** The spec session's title when the first message was sent. */
+  title: string;
+  /** The approved plan's version in the spec session's cycle, from 1; absent when not known. */
+  version?: number;
 }
 
 /**

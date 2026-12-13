@@ -3,6 +3,7 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/host/claude"
+	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/turnfacts"
 	"github.com/trick77/ship/kit/waittest"
 )
@@ -131,6 +133,49 @@ func TestCourse_specSession(t *testing.T) {
 	}
 	if !slices.Equal(got, []event.CourseStepId{event.CourseStepIdPlan, event.CourseStepIdPlanCheck}) {
 		t.Fatalf("steps %v", got)
+	}
+}
+
+// An orchestrator from an approved spec: its course begins with the spec, done, and the facts of the first message's
+// spec; its start carries the role text without planning. Without the flag (a session logged before it) the planned
+// shape and text.
+func TestCourse_fromSpec(t *testing.T) {
+	s := orchestrator()
+	s.Session.FromSpec = true
+	f := newFake()
+	r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f})
+	r.waitKind(event.KindCourseUpdated, 1)
+	if _, err := r.h.Command(sendSpec(t, "m1", "Build it")); err != nil {
+		t.Fatal(err)
+	}
+	ref := event.CourseSpec{SessionID: approved.SessionID, Title: approved.Title, Version: approved.Version}
+	waittest.For(t, "the spec's facts in course.updated", func() bool {
+		steps := lastCourse(t, r.events()).Steps
+		return len(steps) > 0 && steps[0].ID == event.CourseStepIdSpec && steps[0].State == event.CourseStateDone &&
+			steps[0].Spec != nil && *steps[0].Spec == ref
+	})
+	if steps := newCourse(orchestrator()).Steps(nil); slices.ContainsFunc(steps,
+		func(st event.CourseStep) bool { return st.ID == event.CourseStepIdSpec }) {
+		t.Fatalf("spec step without the flag: %+v", steps)
+	}
+
+	paths := Paths{Node: layout.NodeBin, Claude: layout.ClaudeCLI, Settings: layout.Settings}
+	prompt := func(fromSpec bool) string {
+		t.Helper()
+		s := orchestrator()
+		s.Session.FromSpec = fromSpec
+		a, err := newAdapter(s, Pace{}, paths, filepath.Join(t.TempDir(), "events.jsonl"), "1.2.3", nil,
+			func() AgentState { return AgentState{} }, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return claude.NewStartSpec(a.(*claude.Adapter).Config().Session, AgentState{}).RolePrompt
+	}
+	if p := prompt(true); !strings.Contains(p, "IS the plan") || strings.Contains(p, "- Plan check:") {
+		t.Errorf("from a spec: %q", p)
+	}
+	if p := prompt(false); strings.Contains(p, "IS the plan") || !strings.Contains(p, "- Plan check:") {
+		t.Errorf("not from a spec: %q", p)
 	}
 }
 
