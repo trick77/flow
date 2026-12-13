@@ -273,6 +273,8 @@ func TestUsageReport_time(t *testing.T) {
 	same(t, "agent", got.AgentMs, (78 * time.Minute).Milliseconds())
 	same(t, "waiting", got.WaitingMs, (2 * time.Minute).Milliseconds())
 	same(t, "sessions", got.Sessions, 2)
+	same(t, "merged sessions", got.MergedSessions, 0)
+	same(t, "median session agent", got.MedianSessionAgentMs, int64(0))
 	same(t, "turns", got.Turns, 1)
 	same(t, "median turn", got.MedianTurnMs, int64(1000))
 	same(t, "daily", got.Daily, []apitypes.UsageTimeDay{{Day: "2026-12-01",
@@ -283,6 +285,16 @@ func TestUsageReport_time(t *testing.T) {
 		{SessionID: "s1", ProjectID: "p1", Title: "Title s1", ProjectName: "demo",
 			AgentMs: (18 * time.Minute).Milliseconds(), WaitingMs: (2 * time.Minute).Milliseconds(), Turns: 1},
 	})
+
+	// s1's course stamps a merge in the window: the medians are s1's alone. s2's merged long before it.
+	r.exec(t, `UPDATE sessions SET course = ? WHERE id = 's1'`,
+		`{"steps":[{"id":"merge","state":"done","round":1,"at":"`+t0.Add(20*time.Minute).Format(time.RFC3339)+`"}]}`)
+	r.exec(t, `UPDATE sessions SET course = ? WHERE id = 's2'`,
+		`{"steps":[],"earlier":[{"seq":1,"mergedAt":"`+old.Format(time.RFC3339)+`"}]}`)
+	got = r.usageReport(t, "?days=7").Time
+	same(t, "merged sessions after the merge", got.MergedSessions, 1)
+	same(t, "median session agent after the merge", got.MedianSessionAgentMs, (18 * time.Minute).Milliseconds())
+	same(t, "median session after the merge", got.MedianSessionMs, (20 * time.Minute).Milliseconds())
 }
 
 // A wait begun before the window used its cap there, read from the rows before it; a started session stays started

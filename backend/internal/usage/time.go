@@ -69,7 +69,9 @@ type piece struct {
 // re-sent as idle), joined and its between-turn part capped at idleCap before it is cut to the window. A started
 // session (started: a ledger turn names a parent; or the live row does) waits for its parent between turns (kindOf).
 // Only sessions with agent time in the window count, their waits too: hero, tiles and the session count cover one
-// set. turns are the window's ended turns.
+// set. The session medians take only the ones of that set that merged in the window (SessionFact.Merges): work that
+// got no merge says little about how long work takes, and a merge from before the window is not this window's work.
+// turns are the window's ended turns.
 func timeOf(changes []metering.StatusChange, turns []WindowTurn, started map[string]bool, from, to time.Time,
 	loc *time.Location, facts map[string]SessionFact, names map[string]string) apitypes.UsageTime {
 	out := apitypes.UsageTime{Daily: []apitypes.UsageTimeDay{}, Longest: []apitypes.UsageTimeSession{}}
@@ -181,7 +183,9 @@ func timeOf(changes []metering.StatusChange, turns []WindowTurn, started map[str
 
 	var agent, total []int64
 	for id, s := range sessions {
-		agent, total = append(agent, s.agent), append(total, s.agent+s.waiting)
+		if slices.ContainsFunc(facts[id].Merges, func(at time.Time) bool { return !at.Before(from) && at.Before(to) }) {
+			agent, total = append(agent, s.agent), append(total, s.agent+s.waiting)
+		}
 		row := apitypes.UsageTimeSession{SessionID: id, ProjectID: s.projectID, AgentMs: s.agent,
 			WaitingMs: s.waiting, Turns: turnsOf[id], ProjectName: names[s.projectID]}
 		if fact, ok := facts[id]; ok {
@@ -191,7 +195,7 @@ func timeOf(changes []metering.StatusChange, turns []WindowTurn, started map[str
 		}
 		out.Longest = append(out.Longest, row)
 	}
-	out.Sessions = len(agent)
+	out.Sessions, out.MergedSessions = len(sessions), len(agent)
 	out.MedianSessionAgentMs, out.MedianSessionMs = median(agent), median(total)
 	slices.SortFunc(out.Longest, func(x, y apitypes.UsageTimeSession) int {
 		return cmp.Or(cmp.Compare(y.AgentMs, x.AgentMs), cmp.Compare(x.SessionID, y.SessionID))

@@ -2001,9 +2001,15 @@ export interface UsageTime {
   sessions: number;
   /** The local days with time, ascending; an interval is split at local midnight. */
   daily: UsageTimeDay[];
-  /** The median of the sessions' agent time, over the sessions counted. */
+  /**
+   * Of those sessions, the ones that merged in the window: their course has a merge done or a pull
+   * request merged then, in any cycle. Only an orchestrator's course stamps merges: a started, a plain
+   * or a deleted session has none.
+   */
+  mergedSessions: number;
+  /** The median of the merged sessions' agent time. */
   medianSessionAgentMs: number;
-  /** The median of the same sessions' session time. */
+  /** The median of the merged sessions' session time. */
   medianSessionMs: number;
   /** Turns that ended in the window. */
   turns: number;

@@ -31,4 +31,6 @@ type SessionFact struct {
 	WorksIn    *string
 	ParentID   *string
 	ArchivedAt *time.Time
+	// Merges are the times the session's course (course column) stamps a merge (merges).
+	Merges []time.Time
 }

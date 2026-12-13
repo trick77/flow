@@ -138,12 +138,27 @@ func TestTimeOf_medians(t *testing.T) {
 	}
 	turns := []WindowTurn{{SessionID: "s1", DurationMs: 1000}, {SessionID: "s1", DurationMs: 3000},
 		{SessionID: "s2", DurationMs: 2000}, {SessionID: "s3", DurationMs: 9000}}
-	got := timeOf(changes, turns, nil, from, to, loc, nil, nil)
+	inWindow := SessionFact{Merges: []time.Time{at.Add(time.Hour)}}
+	facts := map[string]SessionFact{"s1": inWindow, "s2": inWindow, "s3": inWindow, "s4": inWindow}
+	got := timeOf(changes, turns, nil, from, to, loc, facts, nil)
 	same(t, "sessions", got.Sessions, 3)
+	same(t, "merged sessions", got.MergedSessions, 3)
 	same(t, "waiting", got.WaitingMs, (26 * time.Minute).Milliseconds())
 	same(t, "median session agent", got.MedianSessionAgentMs, (30 * time.Minute).Milliseconds())
 	// s1 32 min, s2 30 min, s3 44 min
 	same(t, "median session", got.MedianSessionMs, (32 * time.Minute).Milliseconds())
+
+	// Without a merge in the window s2 leaves the medians, and only them: s1 and s3 are left. Its merges fall
+	// before the window and on its end, which belongs to the next one.
+	facts["s2"] = SessionFact{Merges: []time.Time{from.Add(-time.Minute), to}}
+	unmerged := timeOf(changes, turns, nil, from, to, loc, facts, nil)
+	same(t, "sessions without s2's merge", unmerged.Sessions, 3)
+	same(t, "merged sessions without s2's merge", unmerged.MergedSessions, 2)
+	same(t, "agent without s2's merge", unmerged.AgentMs, got.AgentMs)
+	same(t, "longest without s2's merge", len(unmerged.Longest), 3)
+	same(t, "median session agent without s2's merge", unmerged.MedianSessionAgentMs,
+		(25 * time.Minute).Milliseconds())
+	same(t, "median session without s2's merge", unmerged.MedianSessionMs, (38 * time.Minute).Milliseconds())
 	same(t, "turns", got.Turns, 4)
 	same(t, "median turn", got.MedianTurnMs, int64(2500))
 	// waits: s1 approval and idle joined 22, s3 4 min
