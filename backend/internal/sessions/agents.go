@@ -80,6 +80,39 @@ func (t providerTable) planReviewer(c apitypes.Composition, keyed map[string]boo
 		Model: t.keyedDefault(apitypes.ProviderOpencode, keyed)}
 }
 
+// specReviewer is the model that reads the plan of a spec session on this provider and model: always an OpenCode one,
+// as review sessions are OpenCode sessions. A Claude model's is OpenCode's default with these keys stored
+// (keyedDefault); an OpenCode model's is the other OpenCode model, DeepSeek Flash's MiMo and any other's DeepSeek Flash,
+// so a spec is never read by the model that wrote it. ok false when that model cannot run: its key is not stored, or
+// the provider is not one the rule knows.
+func (t providerTable) specReviewer(p apitypes.Provider, model string, keyed map[string]bool) (
+	r apitypes.ModelInfo, ok bool) {
+	var id string
+	switch p {
+	case apitypes.ProviderClaude:
+		id = t.keyedDefault(apitypes.ProviderOpencode, keyed)
+	case apitypes.ProviderOpencode:
+		id = opencodeDefaultModel
+		if model == opencodeDefaultModel {
+			id = opencodeMimoModel
+		}
+	default:
+		return apitypes.ModelInfo{}, false
+	}
+	r, listed := t[apitypes.ProviderOpencode].model(id)
+	if !listed || t.missingKey(apitypes.ProviderOpencode, id, keyed) != "" {
+		return apitypes.ModelInfo{}, false
+	}
+	return r, true
+}
+
+// writesSpec reports whether the provider lists the model as one that writes specs (its entry's Spec): the table's
+// fact alone, whether its reviewer can run or not.
+func (t providerTable) writesSpec(p apitypes.Provider, model string) bool {
+	m, ok := t[p].model(model)
+	return ok && m.Spec
+}
+
 // implementsInSessions reports whether the row is an orchestrator whose started sessions are its implementer and
 // work in its worktrees.
 func (t providerTable) implementsInSessions(se Session) bool {
@@ -101,7 +134,8 @@ type Keys interface {
 // runs one of its models. An unavailable provider still lists its models, so the picker can show them disabled and say
 // a key is missing: the contract's available=false means "no key", not "not built". A provider's default model is the
 // one the stored keys run (keyedDefault). A composition is available when its leading provider is, its implementer's
-// model is listed and can run, and the key of every role's model that runs as a session is stored.
+// model is listed and can run, and the key of every role's model that runs as a session is stored. A model offers spec
+// when its entry writes specs and its specReviewer can run.
 func (t providerTable) catalog(ctx context.Context, keys Keys, signedIn func(context.Context) bool) (
 	apitypes.AgentCatalog, error) {
 	list, keyed, err := storedKeys(ctx, keys)
@@ -115,10 +149,20 @@ func (t providerTable) catalog(ctx context.Context, keys Keys, signedIn func(con
 		if !ok {
 			continue
 		}
-		info := apitypes.ProviderInfo{Provider: p, Models: spec.Models, DefaultModel: t.keyedDefault(p, keyed),
+		info := apitypes.ProviderInfo{Provider: p, Models: slices.Clone(spec.Models), DefaultModel: t.keyedDefault(p, keyed),
 			Efforts: spec.Efforts, DefaultEffort: spec.DefaultEffort, Capabilities: spec.Capabilities}
 		if info.Models == nil {
 			info.Models = []apitypes.ModelInfo{} // required by the contract: never null
+		}
+		// A clone: the table is never written. The entry's Spec says the model writes specs; offered only while its
+		// reviewer can run.
+		for i := range info.Models {
+			m := &info.Models[i]
+			r, ok := t.specReviewer(p, m.ID, keyed)
+			m.Spec = m.Spec && ok
+			if m.Spec {
+				m.SpecReviewer = r.Label
+			}
 		}
 		// By name, sign-in: Claude has its own credential modes, OpenCode a key per model's provider.
 		switch p {

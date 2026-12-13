@@ -423,18 +423,26 @@ func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent 
 
 // settings is what a create's provider, model, effort and mode resolve to: what the session's row holds.
 type settings struct {
-	model, effort, role, mode string
+	model, effort, role, mode, kind string
+	// modeCap is the cap the row holds from the start ("": none of its own; a started session's comes from its parent).
+	modeCap string
 	// composition is the id of the composition given in place of a model; "": a model was.
 	composition string
 }
 
-// settings checks a create's provider, Claude credential mode, model, effort and mode and resolves them. single: a
-// composition in place of a model is refused, as for a session another one starts.
-func (s *Service) settings(in apitypes.SessionCreate, single bool) (settings, error) {
+// settings checks a create's provider, Claude credential mode, model, effort, mode and kind and resolves them. single:
+// a composition in place of a model and a spec session are refused, as for a session another one or a schedule starts.
+// keyed are the stored OpenCode provider keys a spec session's reviewer needs (storedKeys); nil: not known, not checked.
+func (s *Service) settings(in apitypes.SessionCreate, single bool, keyed map[string]bool) (settings, error) {
 	// A started session never orchestrates: one level deep.
 	lead, comp, composed := s.providers().ledComposition(in.Model)
 	if single && composed {
 		return settings{}, apitypes.Invalid("model")
+	}
+	kind := cmp.Or(in.Kind, apitypes.SessionKindBuild)
+	// A spec is the owner's: what another session or a schedule starts builds.
+	if !slices.Contains(apitypes.SessionKindValues, kind) || (single && kind == apitypes.SessionKindSpec) {
+		return settings{}, apitypes.Invalid("kind")
 	}
 	if _, ok := s.providers()[in.Provider]; !ok {
 		return settings{}, apitypes.Invalid("provider")
@@ -448,7 +456,19 @@ func (s *Service) settings(in apitypes.SessionCreate, single bool) (settings, er
 	// A composition in place of a model: the session runs on its orchestrator's model and effort, under the role
 	// orchestrator. Past this point the composition's id is only recorded, the model is the one it resolves to.
 	st := settings{model: in.Model, effort: string(in.Effort), role: string(apitypes.SessionRoleStandard),
-		mode: string(in.Mode)}
+		mode: string(in.Mode), kind: string(kind)}
+	if kind == apitypes.SessionKindSpec {
+		// One model writes the spec, a listed one that writes specs: never a composition.
+		if composed || !s.providers().writesSpec(in.Provider, in.Model) {
+			return settings{}, apitypes.Invalid("model")
+		}
+		if _, ok := s.providers().specReviewer(in.Provider, in.Model, keyed); keyed != nil && !ok {
+			return settings{}, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,
+				"the model that reads a spec of "+in.Model+" has no stored key")
+		}
+		// Plan only, for good: the cap keeps an approved plan from implementing (the adapters end the turn there).
+		st.mode, st.modeCap = string(event.PermissionModePlan), string(event.PermissionModePlan)
+	}
 	if composed {
 		if in.Provider != lead {
 			return settings{}, apitypes.Invalid("model")
@@ -481,7 +501,15 @@ func (s *Service) settings(in apitypes.SessionCreate, single bool) (settings, er
 // createFor is create, for a schedule's run target when targetID is not "" (CreateForSchedule): the row holds it.
 func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, parent *parentLink, targetID string) (
 	apitypes.Session, error) {
-	st, err := s.settings(in, parent != nil || targetID != "")
+	// The keys only for a spec: its reviewer's must be stored. Read only then, no store call on every create.
+	var keyed map[string]bool
+	if in.Kind == apitypes.SessionKindSpec && s.Keys != nil {
+		var err error
+		if _, keyed, err = storedKeys(ctx, s.Keys); err != nil {
+			return apitypes.Session{}, err
+		}
+	}
+	st, err := s.settings(in, parent != nil || targetID != "", keyed)
 	if err != nil {
 		return apitypes.Session{}, err
 	}
@@ -561,7 +589,8 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 		return apitypes.Session{}, err
 	}
 	se := Session{ID: store.NewID(), ProjectID: in.ProjectID, Title: title, TitleSource: source, Provider: string(in.Provider),
-		Model: model, Effort: effort, Role: role, Composition: st.composition, Mode: mode, Status: string(event.SessionStatusIdle)}
+		Model: model, Effort: effort, Role: role, Composition: st.composition, Kind: st.kind, Mode: mode, ModeCap: st.modeCap,
+		Status: string(event.SessionStatusIdle)}
 	if targetID != "" {
 		se.ScheduleTargetID = &targetID
 	}
@@ -1625,6 +1654,14 @@ func rowEffort(se Session) string {
 	return se.Effort
 }
 
+// rowKind is the row's kind, build for a row that holds none (a test or a store without the column).
+func rowKind(se Session) apitypes.SessionKind {
+	if se.Kind == "" {
+		return apitypes.SessionKindBuild
+	}
+	return apitypes.SessionKind(se.Kind)
+}
+
 // rowRole is the row's role, standard for a row that holds none (a test or a store without the column).
 func rowRole(se Session) apitypes.SessionRole {
 	if se.Role == "" {
@@ -1714,6 +1751,24 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 	}
 	if model != "" && !apitypes.ValidModel(model) {
 		return apitypes.Session{}, apitypes.Invalid("model")
+	}
+	// A spec session keeps to models that write specs and whose reviewer can run, as at its creation. Its mode needs
+	// nothing here: its cap is plan.
+	if rowKind(se) == apitypes.SessionKindSpec && model != "" && model != se.Model {
+		p := apitypes.Provider(se.Provider)
+		if !s.providers().writesSpec(p, model) {
+			return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "model"}
+		}
+		if s.Keys != nil {
+			_, keyed, err := storedKeys(ctx, s.Keys)
+			if err != nil {
+				return apitypes.Session{}, err
+			}
+			if _, ok := s.providers().specReviewer(p, model, keyed); !ok {
+				return apitypes.Session{}, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,
+					"the model that reads a spec of "+model+" has no stored key")
+			}
+		}
 	}
 	// An effort the session's model (the one asked for with it, if any) does not take names something the session cannot
 	// run at, so it is refused as invalid rather than silently dropped.
@@ -3136,7 +3191,7 @@ func summary(se Session, branch string, wts []Worktree) apitypes.SessionSummary 
 	sum := apitypes.SessionSummary{ID: se.ID, ProjectID: se.ProjectID, Title: se.Title, TitlePending: se.TitlePending,
 		Provider: apitypes.Provider(se.Provider), ClaudeAuth: apitypes.ClaudeAuth(se.ClaudeAuth), Model: se.Model,
 		Effort: apitypes.Effort(rowEffort(se)), Mode: apitypes.PermissionMode(se.Mode), ModeCap: apitypes.PermissionMode(se.ModeCap),
-		Role: rowRole(se), Status: apitypes.SessionStatus(se.Status), Unseen: se.Unseen && se.ParentID == nil, Repos: []string{}, Branch: branch, Composition: se.Composition,
+		Role: rowRole(se), Kind: rowKind(se), SpecApprovedAt: se.SpecApprovedAt, Status: apitypes.SessionStatus(se.Status), Unseen: se.Unseen && se.ParentID == nil, Repos: []string{}, Branch: branch, Composition: se.Composition,
 		TurnStartedAt: se.TurnStartedAt, LastSeq: int(se.LastSeq), LastActivityAt: se.LastActivityAt,
 		CreatedAt: se.CreatedAt, Pinned: se.Pinned, Settled: se.SettledAt != nil, ArchivedAt: se.ArchivedAt,
 		Recap: se.Recap, RecapAt: se.RecapAt, BackgroundTasks: max(se.BackgroundTasks, 0),

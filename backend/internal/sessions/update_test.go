@@ -100,6 +100,49 @@ func TestUpdateSession(t *testing.T) {
 	}
 }
 
+// A spec session's model changes only to one that writes specs and whose reviewer can run, never to a composition;
+// its mode never leaves plan (its cap).
+func TestUpdate_specSession(t *testing.T) {
+	r := newRig(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := r.svc.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.Keys = keyList{{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "deepseek"}}
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"claude-opus-5-5","mode":"plan",
+		"kind":"spec","title":"s"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	id := s.Summary.ID
+	for _, model := range []string{"claude-haiku-5-5", "orchestrated", "orchestrated-opencode", "m"} {
+		if w := patch(t, r, id, `{"model":"`+model+`"}`); w.Code != http.StatusConflict {
+			t.Errorf("model %s: %d %s", model, w.Code, w.Body)
+		}
+	}
+	if w := patch(t, r, id, `{"mode":"auto"}`); w.Code != http.StatusBadRequest ||
+		!strings.Contains(w.Body.String(), "mode_above_cap") {
+		t.Errorf("mode auto: %d %s", w.Code, w.Body)
+	}
+	if got := settingsOf(t, r, id); len(got) != 0 {
+		t.Errorf("a refused change reached the agent: %+v", got)
+	}
+	r.svc.Keys = keyList{}
+	if w := patch(t, r, id, `{"model":"claude-sonnet-5-5"}`); !strings.Contains(w.Body.String(), "provider_unavailable") {
+		t.Errorf("sonnet without a reviewer: %d %s", w.Code, w.Body)
+	}
+	r.svc.Keys = keyList{{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "deepseek"}}
+	if w := patch(t, r, id, `{"model":"claude-sonnet-5-5"}`); w.Code != http.StatusOK {
+		t.Fatalf("sonnet: %d %s", w.Code, w.Body)
+	}
+	waitRow(t, r, id, func(se Session) bool {
+		return se.Model == "claude-sonnet-5-5" && se.Mode == "plan" && se.ModeCap == "plan" && se.Kind == "spec"
+	})
+}
+
 // The follower mirrors the log's settings into the row: a session.settings (the owner's change as applied, or the
 // agent's correction) and an approved plan's mode.
 func TestFollow_mirrorsSettingsAndPlanMode(t *testing.T) {

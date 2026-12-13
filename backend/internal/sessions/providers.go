@@ -10,7 +10,8 @@ import (
 // management. The catalog is built from it.
 type providerSpec struct {
 	// Models are the models the composer offers, kept by hand: a provider accepts any model id, and Flow asks no API for
-	// a list. Via names the key that runs a model; a model without one runs on the provider's own sign-in.
+	// a list. Via names the key that runs a model; a model without one runs on the provider's own sign-in. Spec: the
+	// model writes specs (a spec session may run on it); the catalog clears it while its specReviewer cannot run.
 	Models []apitypes.ModelInfo
 	// DefaultModel is the model a new session gets unless the owner picks another; one of Models.
 	DefaultModel string
@@ -34,10 +35,11 @@ type providerTable map[apitypes.Provider]providerSpec
 // contract's order.
 var providerSpecs = providerTable{
 	apitypes.ProviderClaude: {
+		// Haiku writes no spec, by decision.
 		Models: []apitypes.ModelInfo{
-			{ID: apitypes.ModelFable, Label: apitypes.ModelFableLabel},
-			{ID: apitypes.ModelOpus, Label: apitypes.ModelOpusLabel},
-			{ID: apitypes.ModelSonnet, Label: apitypes.ModelSonnetLabel},
+			{ID: apitypes.ModelFable, Label: apitypes.ModelFableLabel, Spec: true},
+			{ID: apitypes.ModelOpus, Label: apitypes.ModelOpusLabel, Spec: true},
+			{ID: apitypes.ModelSonnet, Label: apitypes.ModelSonnetLabel, Spec: true},
 			{ID: apitypes.ModelHaiku, Label: apitypes.ModelHaikuLabel},
 		},
 		DefaultModel: apitypes.ModelOpus,
@@ -98,8 +100,8 @@ var providerSpecs = providerTable{
 		Models: []apitypes.ModelInfo{
 			{ID: opencodeDefaultModel, Label: "DeepSeek Flash", Via: "deepseek",
 				Efforts:       []apitypes.Effort{apitypes.EffortLow, apitypes.EffortHigh, apitypes.EffortMax},
-				DefaultEffort: apitypes.EffortDefault},
-			{ID: opencodeMimoModel, Label: "MiMo-V2.6-Pro", Via: "xiaomi"},
+				DefaultEffort: apitypes.EffortDefault, Spec: true},
+			{ID: opencodeMimoModel, Label: "MiMo-V2.6-Pro", Via: "xiaomi", Spec: true},
 		},
 		DefaultModel: opencodeDefaultModel,
 		// The adapter stops a background job by id, but drops that stop during the owner's turn

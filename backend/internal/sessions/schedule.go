@@ -35,7 +35,7 @@ func ScheduleClientID(targetID string) string { return "sched-" + targetID }
 func (s *Service) CheckSettings(provider, claudeAuth, model, effort, mode string) (string, error) {
 	st, err := s.settings(apitypes.SessionCreate{Provider: apitypes.Provider(provider),
 		ClaudeAuth: apitypes.ClaudeAuth(claudeAuth), Model: model, Effort: apitypes.Effort(effort),
-		Mode: apitypes.PermissionMode(mode)}, true)
+		Mode: apitypes.PermissionMode(mode)}, true, nil)
 	return st.effort, err
 }
 

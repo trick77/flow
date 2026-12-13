@@ -217,6 +217,18 @@ against targeted escapes.
   worktree with changes (none for only the orchestrator's own one-line changes), the findings in one brief, their fixes
   not reviewed again unless the owner's rules ask for it. Not enforced either: a sandbox whose flowd is older than the server runs the session
   without the role (no text, no definitions, no policy) while the row still says `orchestrator`.
+- **Session kind** (`sessions.kind`: `build`, `spec`). Set at creation and fixed, beside the role (a column of its own:
+  `role`'s CHECK cannot be altered in place). A spec session only writes a checked plan (UI mock files at most), never
+  commits or pushes: one model, never a composition, role `standard`, mode and `mode_cap` `plan` whatever the create
+  asked for, so an approved plan means "approved, do not implement, end the turn" in both adapters, nothing new built for
+  it. Only the owner creates one: a session started by another one or by a schedule is refused (`invalid_request`,
+  field `kind`). Its model is one whose catalog entry writes specs (`ModelInfo.spec` in the table: every model but
+  Haiku) and whose spec reviewer can run; a later model change keeps to the same rule (`conflict`, field `model`).
+  The reviewer (`specReviewer`) is always an OpenCode model, because review sessions are OpenCode sessions: a Claude
+  model's is OpenCode's default with the stored keys (`keyedDefault`), DeepSeek Flash's is MiMo, MiMo's DeepSeek Flash,
+  so no model reads its own plan. Without that model's key a spec session is `provider_unavailable`, and the catalog
+  clears `spec` on the writer and names the reviewer's label in `specReviewer` while it can run.
+  `sessions.spec_approved_at` holds when the owner approved the plan (NULL: not yet).
 - **Owner preferences** (profile: `claudeAttribution`, `agentLanguage`, `agentInstructions`). Flow sends the current ones with every `SessionSpec`
   (`preferences`, read synchronously from the profile, so a session made right after a change gets it; a failed read
   fails a first start, while a session that has run, `last_seq` > 0, goes on without them with a warning, since

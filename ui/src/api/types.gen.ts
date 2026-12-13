@@ -898,6 +898,16 @@ export interface ModelInfo {
   efforts?: Effort[];
   /** The effort a new session on this model gets unless the owner picks another. */
   defaultEffort?: Effort;
+  /**
+   * A spec session (kind spec) may run on this model now: the model writes specs and the model that
+   * reads its plan (specReviewer) can run. Absent: false.
+   */
+  spec?: boolean;
+  /**
+   * Label of the model that reads the plan of a spec session on this model, always an OpenCode one. Only
+   * with spec.
+   */
+  specReviewer?: string;
 }
 
 export interface ProviderInfo {
@@ -956,6 +966,14 @@ export interface ProviderCapabilities {
  */
 export type SessionRole = "standard" | "orchestrator";
 export const SESSION_ROLE_VALUES: readonly SessionRole[] = ["standard", "orchestrator"];
+
+/**
+ * build: a session that may change code. spec: a session that only writes a plan (UI mock files at
+ * most), never commits or pushes, on one model (never a composition), held to plan; another model
+ * reads its plan before the owner approves it. Set at creation.
+ */
+export type SessionKind = "build" | "spec";
+export const SESSION_KIND_VALUES: readonly SessionKind[] = ["build", "spec"];
 
 /**
  * What a session an orchestrator started reviews. plan-reviewer: checks its plan. reviewer: only on
@@ -1017,6 +1035,10 @@ export interface SessionSummary {
   modeCap?: PermissionMode;
   /** Absent reads as standard; the server always sends it. */
   role?: SessionRole;
+  /** Absent reads as build; the server always sends it. */
+  kind?: SessionKind;
+  /** When the owner approved a spec session's plan. Absent: not yet, or a build session. */
+  specApprovedAt?: string;
   /** The id of the composition the session was created with. Absent (empty): a standard session. */
   composition?: string;
   /**
@@ -1295,9 +1317,14 @@ export interface SessionCreate {
   effort?: Effort;
   /**
    * Validated as given; a composition's session (model is a composition's id) starts in plan whatever
-   * mode says.
+   * mode says, a spec session starts in plan and stays capped at it.
    */
   mode: PermissionMode;
+  /**
+   * Absent: build. spec needs a model whose catalog entry has spec (a composition is invalid_request,
+   * field model) and is invalid_request (field kind) for a session another one or a schedule starts.
+   */
+  kind?: SessionKind;
   /** Else derived from the first message. */
   title?: string;
   message?: MessageCreate;
@@ -1310,6 +1337,10 @@ export interface SessionCreate {
 
 export interface SessionUpdate {
   title?: string;
+  /**
+   * On a spec session only a model whose catalog entry has spec; another one, or a composition, is
+   * conflict.
+   */
   model?: string;
   effort?: Effort;
   mode?: PermissionMode;

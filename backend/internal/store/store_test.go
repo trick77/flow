@@ -301,6 +301,36 @@ func TestMigration0038_backfillsComposition(t *testing.T) {
 	}
 }
 
+// 0068 makes every session before it a build session, with no approved spec.
+func TestMigration0068_existingSessionsBuild(t *testing.T) {
+	path := open(t)
+	db := migrateBefore(t, path, "0068")
+	for _, q := range []string{
+		`INSERT INTO projects (id, name, dir) VALUES ('p1', 'demo', 'demo-p1')`,
+		`INSERT INTO sessions (id, project_id, name, provider, model, mode, branch)
+			VALUES ('s', 'p1', 's', 'claude', 'm', 'plan', 'b')`,
+	} {
+		if _, err := db.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = db.Close()
+	db, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var kind string
+	var approved sql.NullString
+	if err := db.QueryRowContext(t.Context(), `SELECT kind, spec_approved_at FROM sessions WHERE id = 's'`).
+		Scan(&kind, &approved); err != nil || kind != "build" || approved.Valid {
+		t.Errorf("kind %q, approved %v, %v", kind, approved, err)
+	}
+	if _, err := db.ExecContext(t.Context(), `UPDATE sessions SET kind = 'draft' WHERE id = 's'`); err == nil {
+		t.Error("a kind outside build and spec was accepted")
+	}
+}
+
 // 0059 hands the title of a schedule's session to the schedule where it is still the schedule's name: equal to it,
 // or the name cut as a title is (80 bytes, on a rune, no space left at the cut) for a name longer than that. A title
 // the owner gave stays the owner's, also one that begins as the name does.

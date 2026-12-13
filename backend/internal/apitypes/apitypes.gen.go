@@ -1134,6 +1134,12 @@ type ModelInfo struct {
 	Efforts []Effort `json:"efforts,omitempty"`
 	// The effort a new session on this model gets unless the owner picks another.
 	DefaultEffort Effort `json:"defaultEffort,omitempty"`
+	// A spec session (kind spec) may run on this model now: the model writes specs and the model that reads its plan
+	// (specReviewer) can run. Absent: false.
+	Spec bool `json:"spec,omitempty"`
+	// Label of the model that reads the plan of a spec session on this model, always an OpenCode one. Only with
+	// spec.
+	SpecReviewer string `json:"specReviewer,omitempty"`
 }
 
 // ProviderInfo is part of the contract.
@@ -1190,6 +1196,20 @@ const (
 
 // SessionRoleValues lists every SessionRole.
 var SessionRoleValues = []SessionRole{SessionRoleStandard, SessionRoleOrchestrator}
+
+// SessionKind: build: a session that may change code. spec: a session that only writes a plan (UI mock files at
+// most), never commits or pushes, on one model (never a composition), held to plan; another model reads its plan
+// before the owner approves it. Set at creation.
+type SessionKind string
+
+// SessionKind values.
+const (
+	SessionKindBuild SessionKind = "build"
+	SessionKindSpec  SessionKind = "spec"
+)
+
+// SessionKindValues lists every SessionKind.
+var SessionKindValues = []SessionKind{SessionKindBuild, SessionKindSpec}
 
 // ReviewRole: What a session an orchestrator started reviews. plan-reviewer: checks its plan. reviewer: only on
 // past sessions, none is created any more.
@@ -1252,6 +1272,10 @@ type SessionSummary struct {
 	ModeCap      PermissionMode `json:"modeCap,omitempty"`
 	// Absent reads as standard; the server always sends it.
 	Role SessionRole `json:"role,omitempty"`
+	// Absent reads as build; the server always sends it.
+	Kind SessionKind `json:"kind,omitempty"`
+	// When the owner approved a spec session's plan. Absent: not yet, or a build session.
+	SpecApprovedAt *time.Time `json:"specApprovedAt,omitempty"`
 	// The id of the composition the session was created with. Absent (empty): a standard session.
 	Composition string `json:"composition,omitempty"`
 	// The id of the session whose worktrees this one works in; repos and branch are then that session's. Absent
@@ -1575,8 +1599,12 @@ type SessionCreate struct {
 	Model string `json:"model"`
 	// Absent: default.
 	Effort Effort `json:"effort,omitempty"`
-	// Validated as given; a composition's session (model is a composition's id) starts in plan whatever mode says.
+	// Validated as given; a composition's session (model is a composition's id) starts in plan whatever mode says, a
+	// spec session starts in plan and stays capped at it.
 	Mode PermissionMode `json:"mode"`
+	// Absent: build. spec needs a model whose catalog entry has spec (a composition is invalid_request, field model)
+	// and is invalid_request (field kind) for a session another one or a schedule starts.
+	Kind SessionKind `json:"kind,omitempty"`
 	// Else derived from the first message.
 	Title   string         `json:"title,omitempty"`
 	Message *MessageCreate `json:"message,omitempty"`
@@ -1587,7 +1615,8 @@ type SessionCreate struct {
 
 // SessionUpdate is part of the contract.
 type SessionUpdate struct {
-	Title  string         `json:"title,omitempty"`
+	Title string `json:"title,omitempty"`
+	// On a spec session only a model whose catalog entry has spec; another one, or a composition, is conflict.
 	Model  string         `json:"model,omitempty"`
 	Effort Effort         `json:"effort,omitempty"`
 	Mode   PermissionMode `json:"mode,omitempty"`
