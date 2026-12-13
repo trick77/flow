@@ -38,6 +38,7 @@ import {
 } from "./report";
 import { LimitsTab } from "./LimitsTab";
 import { panelId, tabId, Tabs } from "./Tabs";
+import { TimeTab } from "./TimeTab";
 import { UsageChart, type Series } from "./UsageChart";
 import {
   providerLabel,
@@ -52,7 +53,10 @@ type Days = 7 | 30 | 90;
 const TABS = [
   ["overview", "tabOverview"],
   ["models", "tabModels"],
+  ["projects", "tabProjects"],
+  ["roles", "tabRoles"],
   ["sessions", "tabSessions"],
+  ["time", "tabTime"],
   ["limits", "tabLimits"],
 ] as const;
 
@@ -177,11 +181,13 @@ const ROLE_KEYS = {
   deleted: "roleDeleted",
 } as const;
 
-// UsagePage is the usage page: the range and measure over three tabs.
+// UsagePage is the usage page: the range and measure over its tabs.
 // Overview holds the hero's figures and chart, totals and tokens by type;
-// Models the model or day breakdown; Sessions projects, roles and the most
-// expensive sessions. One report serves these tabs. A fourth, Limits, shows
-// the subscription's limits with its own read, without range and measure.
+// Models the model or day breakdown; Projects and Roles their ranked lists,
+// Roles with the helper calls outside session turns; Sessions the most
+// expensive sessions; Time the agent time apart from waiting for the owner,
+// by range only. One report serves these tabs. Limits shows the
+// subscription's limits with its own read, without range and measure.
 export function UsagePage({ onBack }: { onBack?: () => void }) {
   const { t } = useTranslation("usage");
   const catalog = useKnownCatalog();
@@ -298,10 +304,13 @@ export function UsagePage({ onBack }: { onBack?: () => void }) {
     ? Math.max(264, figuresH > 0 ? Math.round(figuresH - 32) : 0)
     : 264;
   const revealed = useReveal(report !== undefined || failed !== null);
+  // Time counts status changes, which a window can hold without an ended
+  // turn: a session still in its first.
   const empty =
     report !== undefined &&
-    report.totals.turns === 0 &&
-    report.helpers.calls === 0;
+    (tab === "time"
+      ? report.time.agentMs === 0 && report.time.waitingMs === 0
+      : report.totals.turns === 0 && report.helpers.calls === 0);
 
   const totalsValue = report
     ? measure === "cost"
@@ -339,7 +348,11 @@ export function UsagePage({ onBack }: { onBack?: () => void }) {
   );
 
   return (
-    <Page title={t("title")} lead={t("lead")} onBack={onBack}>
+    <Page
+      title={t("title")}
+      lead={tab === "time" ? t("leadTime") : t("lead")}
+      onBack={onBack}
+    >
       {tab !== "limits" && (
         <div className="up-controls">
           <Segment
@@ -352,15 +365,17 @@ export function UsagePage({ onBack }: { onBack?: () => void }) {
             value={days}
             onChange={chooseDays}
           />
-          <Segment
-            label={t("measure")}
-            options={[
-              ["cost", t("measureCost")],
-              ["tokens", t("measureTokens")],
-            ]}
-            value={measure}
-            onChange={setMeasure}
-          />
+          {tab !== "time" && (
+            <Segment
+              label={t("measure")}
+              options={[
+                ["cost", t("measureCost")],
+                ["tokens", t("measureTokens")],
+              ]}
+              value={measure}
+              onChange={setMeasure}
+            />
+          )}
           {report && all.length > 0 && (
             <span className="up-range">
               {t("window", {
@@ -576,133 +591,134 @@ export function UsagePage({ onBack }: { onBack?: () => void }) {
               </section>
             )}
 
+            {tab === "projects" && (
+              <section className="up-sec up-solo" aria-labelledby="up-project">
+                <div className="up-sec-h">
+                  <h2 className="up-h2" id="up-project">
+                    {t("byProject")}
+                  </h2>
+                </div>
+                <RankRows
+                  entries={projects}
+                  totals={totalsValue}
+                  measure={measure}
+                />
+              </section>
+            )}
+
+            {tab === "roles" && (
+              <section className="up-sec up-solo" aria-labelledby="up-role">
+                <div className="up-sec-h">
+                  <h2 className="up-h2" id="up-role">
+                    {t("byRole")}
+                  </h2>
+                </div>
+                <RankRows
+                  entries={roleValues}
+                  totals={totalsValue}
+                  measure={measure}
+                  peak={rolePeak}
+                />
+                {report.helpers.calls > 0 && (
+                  <div className="up-outside">
+                    <p className="up-caption">{t("outsideTurns")}</p>
+                    <div className="up-rank">
+                      <div className="up-rank-row">
+                        <span className="up-rank-nm">{t("helperCalls")}</span>
+                        <span className="up-rank-v">
+                          {helperValue === undefined
+                            ? t("none")
+                            : measure === "cost"
+                              ? formatUsd(helperValue)
+                              : formatCompact(helperValue)}
+                        </span>
+                        <div className="up-rank-track">
+                          <span
+                            style={{
+                              width: `${
+                                helperValue !== undefined && rolePeak > 0
+                                  ? Math.max(
+                                      1,
+                                      Math.round(
+                                        (helperValue / rolePeak) * 100,
+                                      ),
+                                    )
+                                  : 0
+                              }%`,
+                            }}
+                          />
+                        </div>
+                        <span className="up-rank-sub">
+                          {helperValue === undefined
+                            ? ""
+                            : formatShare(share(helperValue, totalsValue))}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+
+            {tab === "time" && <TimeTab report={report} />}
+
             {tab === "sessions" && (
-              <>
-                <div className="up-lists">
-                  <section className="up-list" aria-labelledby="up-project">
-                    <div className="up-sec-h">
-                      <h2 className="up-h2" id="up-project">
-                        {t("byProject")}
-                      </h2>
-                    </div>
-                    <RankRows
-                      entries={projects}
-                      totals={totalsValue}
-                      measure={measure}
-                    />
-                  </section>
-                  <section className="up-list" aria-labelledby="up-role">
-                    <div className="up-sec-h">
-                      <h2 className="up-h2" id="up-role">
-                        {t("byRole")}
-                      </h2>
-                    </div>
-                    <RankRows
-                      entries={roleValues}
-                      totals={totalsValue}
-                      measure={measure}
-                      peak={rolePeak}
-                    />
-                    {report.helpers.calls > 0 && (
-                      <div className="up-outside">
-                        <p className="up-caption">{t("outsideTurns")}</p>
-                        <div className="up-rank">
-                          <div className="up-rank-row">
-                            <span className="up-rank-nm">
-                              {t("helperCalls")}
-                            </span>
-                            <span className="up-rank-v">
-                              {helperValue === undefined
-                                ? t("none")
-                                : measure === "cost"
-                                  ? formatUsd(helperValue)
-                                  : formatCompact(helperValue)}
-                            </span>
-                            <div className="up-rank-track">
-                              <span
-                                style={{
-                                  width: `${
-                                    helperValue !== undefined && rolePeak > 0
-                                      ? Math.max(
-                                          1,
-                                          Math.round(
-                                            (helperValue / rolePeak) * 100,
-                                          ),
-                                        )
-                                      : 0
-                                  }%`,
-                                }}
-                              />
-                            </div>
-                            <span className="up-rank-sub">
-                              {helperValue === undefined
-                                ? ""
-                                : formatShare(share(helperValue, totalsValue))}
-                            </span>
+              <section className="up-sec" aria-labelledby="up-sessions">
+                <div className="up-sec-h">
+                  <h2 className="up-h2" id="up-sessions">
+                    {t("expensiveSessions")}
+                  </h2>
+                </div>
+                <div className="up-sess conn">
+                  {report.sessions.map((s) => {
+                    const key = modelKey({
+                      provider: s.provider,
+                      model: s.model,
+                    });
+                    const color =
+                      colors.get(key) ?? "var(--color-series-other)";
+                    return (
+                      <div className="up-sess-row conn-row" key={s.sessionId}>
+                        <div className="up-sess-main">
+                          <div className="up-sess-title">
+                            {s.deleted
+                              ? t("deletedSession")
+                              : s.title || t("untitledSession")}
                           </div>
+                          <div className="up-sess-proj">
+                            {s.projectId === ""
+                              ? t("noProject")
+                              : (s.projectName ?? t("deletedProject"))}
+                          </div>
+                        </div>
+                        <div className="up-sess-model">
+                          <span
+                            className="up-dot"
+                            style={{ "--dot": color } as CSSProperties}
+                          />
+                          <span className="nm">
+                            {labels.get(modelKey(s)) ?? labelOf(s.model)}
+                          </span>
+                        </div>
+                        <div className="up-sess-num mut">
+                          {t("sessionTurns", {
+                            count: s.turns,
+                            n: formatNumber(s.turns),
+                          })}
+                        </div>
+                        <div className="up-sess-num mut">
+                          {formatCompact(total(s.usage))}
+                        </div>
+                        <div className="up-sess-num">
+                          {s.costUsd === undefined
+                            ? t("none")
+                            : formatUsd(s.costUsd)}
                         </div>
                       </div>
-                    )}
-                  </section>
+                    );
+                  })}
                 </div>
-
-                <section className="up-sec" aria-labelledby="up-sessions">
-                  <div className="up-sec-h">
-                    <h2 className="up-h2" id="up-sessions">
-                      {t("expensiveSessions")}
-                    </h2>
-                  </div>
-                  <div className="up-sess conn">
-                    {report.sessions.map((s) => {
-                      const key = modelKey({
-                        provider: s.provider,
-                        model: s.model,
-                      });
-                      const color =
-                        colors.get(key) ?? "var(--color-series-other)";
-                      return (
-                        <div className="up-sess-row conn-row" key={s.sessionId}>
-                          <div className="up-sess-main">
-                            <div className="up-sess-title">
-                              {s.deleted
-                                ? t("deletedSession")
-                                : s.title || t("untitledSession")}
-                            </div>
-                            <div className="up-sess-proj">
-                              {s.projectId === ""
-                                ? t("noProject")
-                                : (s.projectName ?? t("deletedProject"))}
-                            </div>
-                          </div>
-                          <div className="up-sess-model">
-                            <span
-                              className="up-dot"
-                              style={{ "--dot": color } as CSSProperties}
-                            />
-                            <span className="nm">
-                              {labels.get(modelKey(s)) ?? labelOf(s.model)}
-                            </span>
-                          </div>
-                          <div className="up-sess-num mut">
-                            {t("sessionTurns", {
-                              count: s.turns,
-                              n: formatNumber(s.turns),
-                            })}
-                          </div>
-                          <div className="up-sess-num mut">
-                            {formatCompact(total(s.usage))}
-                          </div>
-                          <div className="up-sess-num">
-                            {s.costUsd === undefined
-                              ? t("none")
-                              : formatUsd(s.costUsd)}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              </>
+              </section>
             )}
           </div>
         )}

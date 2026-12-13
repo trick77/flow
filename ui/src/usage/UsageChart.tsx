@@ -6,9 +6,10 @@ import {
   formatDay,
   formatDayShort,
   formatNumber,
+  formatTimeSpan,
   formatUsd,
 } from "../i18n/format";
-import { ticks, type Bucket, type Measure } from "./report";
+import { ticks, timeTicks, type Bucket, type Measure } from "./report";
 
 // Series is one model in the chart: its key, label and colour.
 export interface Series {
@@ -17,11 +18,22 @@ export interface Series {
   color: string;
 }
 
-function valueText(value: number, measure: Measure): string {
+// ChartMeasure is what the bars stand for: a Measure, or time in ms.
+export type ChartMeasure = Measure | "time";
+
+function valueText(value: number, measure: ChartMeasure): string {
+  if (measure === "time") return formatTimeSpan(value);
   return measure === "cost" ? formatUsd(value) : formatCompact(value);
 }
 
-function tickText(value: number, whole: boolean): string {
+function tickText(
+  value: number,
+  measure: ChartMeasure,
+  whole: boolean,
+): string {
+  // A time axis starts at a bare 0: "0 s" reads like a unit the steps lack.
+  if (measure === "time" && value === 0) return "0";
+  if (measure !== "cost") return valueText(value, measure);
   if (whole) return `$${formatNumber(value, { maximumFractionDigits: 0 })}`;
   return formatUsd(value);
 }
@@ -75,7 +87,7 @@ export function UsageChart({
 }: {
   buckets: Bucket[];
   series: Series[];
-  measure: Measure;
+  measure: ChartMeasure;
   titleId: string;
   single?: string;
   height?: number;
@@ -108,18 +120,14 @@ export function UsageChart({
   }, []);
 
   const max = Math.max(0, ...buckets.map((b) => b.total));
-  const lines = ticks(max, measure);
+  const lines = measure === "time" ? timeTicks(max) : ticks(max, measure);
   const top = lines[lines.length - 1];
   const whole = lines.every((tick) => Math.abs(tick - Math.round(tick)) < 1e-9);
   const baseY = height - 26;
   const plotH = height - 16 - 26;
   const yOf = (value: number) => baseY - (value / top) * plotH;
   const gutter = Math.max(
-    ...lines.map((tick) =>
-      labelWidth(
-        measure === "cost" ? tickText(tick, whole) : formatCompact(tick),
-      ),
-    ),
+    ...lines.map((tick) => labelWidth(tickText(tick, measure, whole))),
   );
   const left = Math.ceil(gutter) + 12;
   const right = 6;
@@ -161,7 +169,7 @@ export function UsageChart({
               textAnchor="end"
               dominantBaseline="middle"
             >
-              {measure === "cost" ? tickText(tick, whole) : formatCompact(tick)}
+              {tickText(tick, measure, whole)}
             </text>
           ))}
           {lines.map((tick) =>

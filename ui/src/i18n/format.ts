@@ -175,6 +175,28 @@ export function formatDuration(ms: number): string {
   return unit(m, "minute");
 }
 
+// formatTimeSpan is a measured span to the precision its size calls for:
+// "40 s" and "2 min 40 s" under ten minutes, "38 min" under an hour,
+// "4 h 11 min" under 100 hours, "312 h" from there on.
+export function formatTimeSpan(ms: number): string {
+  const safe = Math.max(0, Number.isFinite(ms) ? ms : 0);
+  const seconds = Math.round(safe / 1000);
+  if (seconds < 60) return `${seconds} s`;
+  if (seconds < 600) {
+    const s = seconds % 60;
+    const m = `${Math.floor(seconds / 60)} min`;
+    return s === 0 ? m : `${m} ${s} s`;
+  }
+  const minutes = Math.round(safe / MINUTE);
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 100 * 60) {
+    const m = minutes % 60;
+    const h = `${Math.floor(minutes / 60)} h`;
+    return m === 0 ? h : `${h} ${m} min`;
+  }
+  return `${formatNumber(Math.round(minutes / 60))} h`;
+}
+
 // formatAgo is how long ago something was, in the largest whole unit: "4m",
 // "2h", "3d", "5w", "1y". Under a minute (and a time in the future) it is
 // null: the caller says "now" in its own words.

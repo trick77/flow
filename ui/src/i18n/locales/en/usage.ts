@@ -18,7 +18,10 @@ export const usage = {
   tabs: "Usage sections",
   tabOverview: "Overview",
   tabModels: "Models",
+  tabProjects: "Projects",
+  tabRoles: "Roles",
   tabSessions: "Sessions",
+  tabTime: "Time",
   tabLimits: "Limits",
   // The window's first and last local day, and a chart bucket's first and last.
   window: "{{first}} to {{last}}",
@@ -94,6 +97,37 @@ export const usage = {
   chartTable: "Chart figures",
   chartSingle: "{{model}} by day",
   chartPeriod: "Day or week",
+  // The Time tab: session time from the status changes, split into the
+  // agent's time (working, queued) and the time it waited for the owner.
+  leadTime:
+    "Agent time across all sessions, without the time spent waiting for you",
+  timeHero: "Agent time",
+  timeHeroSub_one: "{{n}} session" + SEP + "session time minus waiting for you",
+  timeHeroSub_other:
+    "{{n}} sessions" + SEP + "session time minus waiting for you",
+  timeAgent: "Agent working",
+  timeAgentSub: "{{share}} of session time",
+  timeWaiting: "Waiting for you",
+  timeWaitingSub: "reply, approval, question",
+  timeSession: "Session time",
+  timeSessionSub: "working plus waiting for you",
+  // The bars stack agent time and waiting: session time.
+  dailySessionTime: "Daily session time",
+  weeklySessionTime: "Weekly session time",
+  tileSessionAgent: "Median agent time per session",
+  tileSessionAgentSub: "session time {{value}}",
+  tileLongest: "Longest session",
+  tileTurn: "Median turn",
+  tileWait: "Median wait for you",
+  tileWaitSub: "per reply or approval",
+  longestSessions: "Longest sessions",
+  longestAside: "by agent time",
+  colSession: "Session",
+  colSplit: "Working / waiting",
+  colAgent: "Agent",
+  colWaiting: "Waiting",
+  colTurns: "Turns",
+  timeSplit: "{{agent}} working, {{waiting}} waiting",
   // The Limits tab: the subscription's limit windows as Claude Code reports
   // them.
   limitsEmpty:

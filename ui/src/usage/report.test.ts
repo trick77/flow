@@ -1,5 +1,14 @@
 import type { TokenUsage, UsageModel, UsageReport } from "../api/types.gen";
-import { buckets, dayRows, days, rankModels, total } from "./report";
+import {
+  buckets,
+  dayRows,
+  days,
+  rankModels,
+  TIME_SERIES,
+  timeBuckets,
+  timeTicks,
+  total,
+} from "./report";
 
 const tok = (input = 0, output = 0): TokenUsage => ({
   inputTokens: input,
@@ -33,6 +42,18 @@ function report(over: Partial<UsageReport> = {}): UsageReport {
     roles: [],
     helpers: { calls: 0, inputTokens: 0, outputTokens: 0 },
     sessions: [],
+    time: {
+      agentMs: 0,
+      waitingMs: 0,
+      sessions: 0,
+      daily: [],
+      medianSessionAgentMs: 0,
+      medianSessionMs: 0,
+      turns: 0,
+      medianTurnMs: 0,
+      medianWaitMs: 0,
+      longest: [],
+    },
     ...over,
   };
 }
@@ -74,6 +95,48 @@ describe("buckets", () => {
         measure === "tokens" ? total(full.totals.usage) : full.totals.costUsd,
       );
     }
+  });
+});
+
+describe("timeBuckets", () => {
+  it("stacks agent time under the waiting, a week per bucket at 90 days", () => {
+    const base = report();
+    const all = days(report({ to: "2026-12-09T23:00:00Z", days: 90 }));
+    const full = report({
+      to: "2026-12-09T23:00:00Z",
+      days: 90,
+      time: {
+        ...base.time,
+        daily: [
+          { day: all[0], agentMs: 1000, waitingMs: 0 },
+          { day: all[88], agentMs: 2000, waitingMs: 500 },
+          { day: all[89], agentMs: 3000, waitingMs: 700 },
+        ],
+      },
+    });
+    const list = timeBuckets(full);
+    expect(list).toHaveLength(13);
+    expect(list[0].values).toEqual(new Map([["agent", 1000]]));
+    expect(list[12].values).toEqual(
+      new Map([
+        ["agent", 5000],
+        ["waiting", 1200],
+      ]),
+    );
+    expect(list[12].total).toBe(6200);
+    expect([...TIME_SERIES]).toEqual(["agent", "waiting"]);
+  });
+});
+
+describe("timeTicks", () => {
+  it("steps in whole minutes, hours or days", () => {
+    const min = 60_000;
+    expect(timeTicks(0)).toEqual([0, min, 2 * min, 3 * min, 4 * min]);
+    expect(timeTicks(50 * min)[1]).toBe(15 * min);
+    expect(timeTicks(7 * 60 * min)[1]).toBe(120 * min);
+    const top = timeTicks(400 * 60 * min);
+    expect(top[1]).toBe(7200 * min);
+    expect(top[4]).toBeGreaterThanOrEqual(400 * 60 * min);
   });
 });
 
