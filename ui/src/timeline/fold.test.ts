@@ -470,6 +470,33 @@ describe("foldEvents: questions, plans, the queue", () => {
   });
 });
 
+describe("foldEvents on a first message from a spec", () => {
+  it("carries the spec on the message, none on a later one", () => {
+    const spec = {
+      sessionId: "sp1",
+      title: "Rate limits",
+      version: 2,
+      plan: "Do it",
+    };
+    const f = foldRaw([
+      mk(
+        "message.user",
+        { messageId: "m1", text: "Go", origin: "user", spec },
+        { seq: 1 },
+      ),
+      mk(
+        "message.user",
+        { messageId: "m2", text: "More", origin: "user" },
+        { seq: 2 },
+      ),
+    ]);
+    const users = f.items.filter((i) => i.type === "user");
+    expect(users).toHaveLength(2);
+    expect(users[0]).toMatchObject({ text: "Go", spec });
+    expect(users[1]).not.toHaveProperty("spec");
+  });
+});
+
 describe("foldEvents on a message read inside a turn", () => {
   const t = "t";
   const step = (id: string, seq: number) =>

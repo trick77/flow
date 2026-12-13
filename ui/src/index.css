@@ -753,6 +753,68 @@ svg.i {
   color: var(--color-faint);
   font-size: 0.75rem;
 }
+/* The spec a session was started from, over its first message: one line
+   that unfolds the plan, the width of a bubble. */
+.u-spec {
+  width: min(85%, 600px);
+  margin-bottom: 6px;
+}
+.u-spec-h {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 12px;
+  border-radius: inherit;
+  color: var(--color-ink-dim);
+  text-align: left;
+}
+.u-spec-h:hover {
+  color: var(--color-ink);
+}
+.u-spec-h svg.i {
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  color: var(--color-muted);
+}
+.u-spec-h svg.u-spec-ic {
+  color: var(--color-rain);
+}
+.u-spec-t {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.u-spec-title {
+  color: var(--color-ink-bright);
+  font-weight: 500;
+}
+.u-spec-q {
+  flex: 0 0 auto;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+}
+.u-spec .plan-body {
+  padding-top: 4px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+.u-spec-foot {
+  padding: 8px 12px;
+}
+.u-spec-link {
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+  text-decoration: none;
+}
+.u-spec-link:hover {
+  color: var(--color-ink);
+  text-decoration: underline;
+}
 
 /* A command the owner ran in bash mode: on the user's side like a bubble. */
 .u-shell {
