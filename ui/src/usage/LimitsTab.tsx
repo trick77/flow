@@ -24,12 +24,16 @@ const LABELS = {
   seven_day: "limitSevenDay",
   seven_day_opus: "limitSevenDayOpus",
   seven_day_sonnet: "limitSevenDaySonnet",
-  seven_day_overage_included: "limitSevenDayOverage",
-  overage: "limitOverage",
+  // Despite its name, Fable's own weekly window (timeline/Cards.tsx).
+  seven_day_overage_included: "limitSevenDayFable",
 } as const;
 
 const known = (limitType: string): limitType is keyof typeof LABELS =>
   Object.prototype.hasOwnProperty.call(LABELS, limitType);
+
+// The overage credits stay in the ledger, not on the tab: neither as a row
+// nor as a chart series.
+const shown = (l: { limitType: string }) => l.limitType !== "overage";
 
 // The windows that lead, in this order; the rest follow as returned.
 const FIRST = ["five_hour", "seven_day"];
@@ -123,7 +127,11 @@ function useLimits(fixedNow?: number) {
 // now fixes the clock for ages and the chart window.
 export function LimitsTab({ now: fixedNow }: { now?: number }) {
   const { t } = useTranslation("usage");
-  const { data, failed, now } = useLimits(fixedNow);
+  const { data: answer, failed, now } = useLimits(fixedNow);
+  const data = answer && {
+    limits: answer.limits.filter(shown),
+    history: answer.history.filter(shown),
+  };
   const revealed = useReveal(data !== null || failed !== null);
   const id = useId();
   const headingId = `${id}-h`;
