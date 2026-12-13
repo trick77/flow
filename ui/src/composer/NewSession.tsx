@@ -38,7 +38,6 @@ import {
   parseChoiceKey,
   refreshCatalog,
   specCapable,
-  toggledMode,
   useCatalog,
 } from "./catalog";
 import { KindSwitch } from "./KindSwitch";
@@ -530,15 +529,14 @@ export function NewSession({
     e.preventDefault();
     start();
   };
-  // Plan and auto back and forth, as in a session's composer. Nothing to
-  // switch to: false.
-  const toggleMode = () => {
-    const next = !spec && sentMode ? toggledMode(sentMode, modes) : undefined;
-    if (!next) return false;
-    if (!busy) setMode(next);
+  // Shift+Tab switches spec and build here: the first choice of a new
+  // session. The mode keeps the key in a session's composer; here it has
+  // its picker. The key is taken while a start holds the form, too.
+  const toggleKind = () => {
+    if (!busy) setKind((k) => (k === "spec" ? "build" : "spec"));
     return true;
   };
-  useShiftTabMode(textarea, toggleMode);
+  useShiftTabMode(textarea, toggleKind);
 
   const edit = (value: string) => {
     draftId.current = null;
@@ -568,7 +566,7 @@ export function NewSession({
       !e.altKey &&
       !e.metaKey
     ) {
-      if (toggleMode()) e.preventDefault();
+      if (toggleKind()) e.preventDefault();
     }
   };
 
