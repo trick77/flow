@@ -1698,6 +1698,26 @@ func rowKind(se Session) apitypes.SessionKind {
 	return apitypes.SessionKind(se.Kind)
 }
 
+// specWriting reports whether the session is a spec session still at its spec: kind spec and not continued. A
+// continued one keeps its kind and approval, and builds like a standard session: what only a spec session is held to
+// (no deploy, only a plan reviewer started, models that write specs) no longer holds for it.
+func specWriting(se Session) bool {
+	return rowKind(se) == apitypes.SessionKindSpec && se.SpecContinuedAt == nil
+}
+
+// SpecContinues reports whether the owner's approval of se's plan in mode continues the spec session here: a spec
+// session not continued yet, a mode above plan. Its cap does not refuse that mode: the host lifts it with the
+// approval (host.PlanReply), the mirror stamps spec_continued_at from that lift.
+func SpecContinues(se Session, mode event.PermissionMode) bool {
+	return specWriting(se) && liftsCap(string(mode))
+}
+
+// liftsCap reports whether a logged cap is above plan: on a spec session, the owner's continue (continueSpec, or the
+// host's at an approval that continues).
+func liftsCap(c string) bool {
+	return ModeRank(event.PermissionMode(c)) > ModeRank(event.PermissionModePlan)
+}
+
 // rowRole is the row's role, standard for a row that holds none (a test or a store without the column).
 func rowRole(se Session) apitypes.SessionRole {
 	if se.Role == "" {
@@ -1788,10 +1808,18 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 	if model != "" && !apitypes.ValidModel(model) {
 		return apitypes.Session{}, apitypes.Invalid("model")
 	}
-	// A spec session keeps to models that write specs and whose reviewer can run, as at its creation. Its mode needs
-	// nothing here: its cap is plan. reviewer is the model that reads its plan after the change ("": none known).
+	mode := event.PermissionMode(in.Mode)
+	if mode != "" && ModeRank(mode) < 0 {
+		return apitypes.Session{}, apitypes.Invalid("mode")
+	}
+	// A build mode on a spec session whose plan the owner approved continues it here (continueSpec): the cap of plan
+	// is lifted. Before the approval it stays above the cap, as for any session.
+	continuing := specWriting(se) && se.SpecApprovedAt != nil && ModeRank(mode) > ModeRank(event.PermissionModePlan)
+	// A spec session keeps to models that write specs and whose reviewer can run, as at its creation; a continued one
+	// builds, on any model. Its mode needs nothing here: its cap is plan. reviewer is the model that reads its plan
+	// after the change ("": none known).
 	reviewer := ""
-	if rowKind(se) == apitypes.SessionKindSpec && model != "" && model != se.Model {
+	if specWriting(se) && !continuing && model != "" && model != se.Model {
 		p := apitypes.Provider(se.Provider)
 		if !s.providers().writesSpec(p, model) {
 			return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "model"}
@@ -1816,11 +1844,7 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 		!s.providers().takesEffort(apitypes.Provider(se.Provider), cmp.Or(model, se.Model), effort)) {
 		return apitypes.Session{}, apitypes.Invalid("effort")
 	}
-	mode := event.PermissionMode(in.Mode)
-	if mode != "" && ModeRank(mode) < 0 {
-		return apitypes.Session{}, apitypes.Invalid("mode")
-	}
-	if mode != "" && se.ModeCap != "" && ModeRank(mode) > ModeRank(event.PermissionMode(se.ModeCap)) {
+	if mode != "" && !continuing && se.ModeCap != "" && ModeRank(mode) > ModeRank(event.PermissionMode(se.ModeCap)) {
 		return apitypes.Session{}, apitypes.Fail(apitypes.ErrorCodeModeAboveCap, "")
 	}
 	// An orchestrator session runs on its composition's model and effort: another one is refused, the same one is no
@@ -1859,7 +1883,12 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 	if mode != "" && string(mode) != se.Mode {
 		set.Mode = mode
 	}
-	if set.Model != "" || set.Effort != "" || set.Mode != "" {
+	switch {
+	case continuing:
+		if err := s.continueSpec(ctx, id, set); err != nil {
+			return apitypes.Session{}, err
+		}
+	case set.Model != "" || set.Effort != "" || set.Mode != "":
 		if err := s.changeSettings(ctx, id, set); err != nil {
 			return apitypes.Session{}, err
 		}
@@ -1920,7 +1949,27 @@ func (s *Service) writeRow(ctx context.Context, se Session, p Patch) error {
 // session.resumed in the timeline at every switch. Only a clear answer counts as down: a flowd that cannot be asked
 // gets the command the way any other does (ensureHost's retry), and is held only when that found the sandbox stopped.
 func (s *Service) changeSettings(ctx context.Context, id string, set event.SettingsSet) error {
-	cmdID := "settings-" + store.NewID()
+	return s.changeSettingsAs(ctx, id, "settings-"+store.NewID(), set)
+}
+
+// continueSpec continues an approved spec session here, in the build mode set names (Update): set with the cap
+// lifted goes out as settings.set under SpecContinueCmd, held like any change while the host is down (Spec adds the
+// cap to it), and the host logs it as session.settings, which the mirror stamps as the continue; the agent's spec
+// guard and rules fall with the cap. Then the row (spec_continued_at, the cap), so the answer and every later start
+// say continued (Spec's held lift, which a host whose log holds the command skips). Not before the send: a host this
+// send starts would log that held lift under the command's id and take the command, mode and all, as done. The
+// owner's next message starts the building.
+func (s *Service) continueSpec(ctx context.Context, id string, set event.SettingsSet) error {
+	set.ModeCap = flowdproto.SpecContinueCap
+	if err := s.changeSettingsAs(ctx, id, flowdproto.SpecContinueCmd, set); err != nil {
+		return err
+	}
+	now := s.now()
+	return s.Store.Update(ctx, id, Patch{SpecContinued: &now})
+}
+
+// changeSettingsAs is changeSettings under the command id cmdID.
+func (s *Service) changeSettingsAs(ctx context.Context, id, cmdID string, set event.SettingsSet) error {
 	s.Touch(id) // before the lock: an idle stop waiting for it then sees the change
 	defer s.Lock(id)()
 	if !s.hostDown(ctx, id) {
@@ -2055,6 +2104,7 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 		ModeCap: event.PermissionMode(se.ModeCap), ProviderSessionID: se.ProviderSessionID,
 		Worktrees: []flowdproto.WorktreeSpec{}, ScheduleRun: se.ScheduleTargetID != nil, Replay: s.Replay,
 		Spec: rowKind(se) == apitypes.SessionKindSpec, FromSpec: se.SpecID != nil}
+	spec.SpecContinued = spec.Spec && se.SpecContinuedAt != nil
 	if s.Limits != nil {
 		spec.Limits = s.Limits()
 	}
@@ -2062,9 +2112,21 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 	if err != nil {
 		return flowdproto.SessionSpec{}, err
 	}
+	// A continued spec session's cap lift is held under SpecContinueCmd at every start: a host whose log holds it
+	// skips it, one that was down at the continue logs it first. The pending table keeps no cap, so a continue held
+	// with its mode (continueSpec) gets the cap added here, also before its row says continued.
+	pending := slices.ContainsFunc(held, func(p PendingSettings) bool { return p.CmdID == flowdproto.SpecContinueCmd })
+	spec.SpecContinued = spec.SpecContinued || (spec.Spec && pending)
+	if spec.SpecContinued && !pending {
+		spec.Settings = append(spec.Settings, flowdproto.HeldSettings{ID: flowdproto.SpecContinueCmd,
+			Set: event.SettingsSet{ModeCap: flowdproto.SpecContinueCap}})
+	}
 	for _, p := range held {
-		spec.Settings = append(spec.Settings, flowdproto.HeldSettings{ID: p.CmdID, Set: event.SettingsSet{
-			Model: p.Model, Effort: event.Effort(p.Effort), Mode: event.PermissionMode(p.Mode)}})
+		set := event.SettingsSet{Model: p.Model, Effort: event.Effort(p.Effort), Mode: event.PermissionMode(p.Mode)}
+		if spec.Spec && p.CmdID == flowdproto.SpecContinueCmd {
+			set.ModeCap = flowdproto.SpecContinueCap
+		}
+		spec.Settings = append(spec.Settings, flowdproto.HeldSettings{ID: p.CmdID, Set: set})
 	}
 	if se.ParentID != nil {
 		spec.ParentID = *se.ParentID
@@ -2084,8 +2146,9 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 			spec.Agents = append(spec.Agents, flowdproto.AgentSpec{Name: a.Name, Model: a.Model, Effort: event.Effort(a.Effort)})
 		}
 	}
-	// A started session and a spec session deploy nothing (controlDeploy), so only another one is offered deploy.
-	spec.Deploy = se.ParentID == nil && !spec.Spec && s.deployOffered(ctx)
+	// A started session and a spec session deploy nothing (controlDeploy), so only another one is offered deploy; a
+	// continued spec session builds, as a standard one, and is offered it from its next start.
+	spec.Deploy = se.ParentID == nil && !specWriting(se) && s.deployOffered(ctx)
 	// The preferences count only at a session's first start: flowd keeps those and ignores later ones. A session
 	// that has run goes on without them when the profile cannot be read, so a send, stop or command does not fail
 	// for a value flowd throws away; flowd then falls back to what it kept (or, its spec and log lost, the defaults).
@@ -3542,6 +3605,13 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 	mode := se.Mode // likewise
 	turnOpen := se.TurnStartedAt != nil
 	spec := rowKind(se) == apitypes.SessionKindSpec // fixed at creation
+	// continued: the owner let the spec session build (its cap lifted in the log). specPlan: the plan last proposed is
+	// the spec's, proposed before the continue, so its approval is the spec's (approval and continue may come
+	// together: the lift is logged right before the plan.resolved). A plan the continued session proposes later is
+	// build work: it neither clears nor stamps the spec's approval. A pass starting between that lift and its
+	// approval finds the approval cleared.
+	continued := se.SpecContinuedAt != nil
+	specPlan := spec && (!continued || se.SpecApprovedAt == nil)
 	// An orchestrator in plan has no implementer at work (its reviewers go on): looked at when the pass starts (a stop an earlier pass or
 	// Flow did not get to) and on each change to plan. Beside the mirror: it waits for the children lock, which a create
 	// holds across a sandbox start.
@@ -3648,8 +3718,9 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			if p, err := e.Payload(); err == nil {
 				ns.plan = firstLine(p.(*event.PlanProposed).Plan)
 				// A spec's plan proposed again (a change the owner asked for) is not approved until its own approval.
-				m.SpecProposed = spec
-				publish = publish || spec
+				specPlan = spec && !continued
+				m.SpecProposed = specPlan
+				publish = publish || specPlan
 			}
 		case event.KindSessionStarted:
 			if p, err := e.Payload(); err == nil {
@@ -3663,6 +3734,11 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 				m.Model, m.Effort, m.Mode, m.ModeCap = st.Model, string(st.Effort), string(st.Mode), string(st.ModeCap)
 				publish = true
 				s.keepHeld(ctx, se.ID, &m)
+				// A spec session's cap goes above plan only by the owner's continue: stamped once, from the log, so it
+				// stands whichever way the lift came (an approval that continues, a mode change, a held one).
+				if spec && liftsCap(string(st.ModeCap)) {
+					m.SpecContinued, continued = &e.TS, true
+				}
 			}
 		case event.KindCourseUpdated:
 			if _, err := e.Payload(); err == nil {
@@ -3675,8 +3751,9 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 					m.Mode, publish = string(pr.Mode), true
 					s.keepHeld(ctx, se.ID, &m)
 				}
-				if spec && pr.Decision == event.PlanDecisionApproved {
+				if specPlan && pr.Decision == event.PlanDecisionApproved {
 					m.SpecApproved, publish = &e.TS, true
+					specPlan = false // approved: a later resolution of the same plan stamps nothing anew
 				}
 			}
 		}

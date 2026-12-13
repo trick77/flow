@@ -611,8 +611,9 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	table := s.providers()
 	inWorktree := in.Role != "" || table.implementsInSessions(caller)
 	comp, orchestrates := table.rowComposition(caller)
-	// A spec session starts its plan's review session and nothing else: it builds nothing.
-	spec := rowKind(caller) == apitypes.SessionKindSpec
+	// A spec session starts its plan's review session and nothing else: it builds nothing. One the owner continued
+	// builds, and starts sessions as a standard session does.
+	spec := specWriting(caller)
 	if spec && in.Role == "" {
 		return flowdproto.ChildInfo{}, refuse("a spec session starts only its plan review session (role plan-reviewer)")
 	}

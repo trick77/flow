@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/store"
 )
 
@@ -262,6 +263,11 @@ func (s SQL) Update(ctx context.Context, id string, p Patch) error {
 	default:
 		q, args = q+`, settled_at = NULL, unsettled_at = ?`, append(args, args[0])
 	}
+	if p.SpecContinued != nil {
+		// The first continue's time stands; the cap goes with it at once, for a host that is down too.
+		q, args = q+`, spec_continued_at = COALESCE(spec_continued_at, ?), mode_cap = ?`,
+			append(args, store.Format(*p.SpecContinued), string(flowdproto.SpecContinueCap))
+	}
 	res, err := s.DB.ExecContext(ctx, q+where, append(args, id)...)
 	if err == nil && p.Settled != nil && *p.Settled {
 		if n, _ := res.RowsAffected(); n == 0 {
@@ -465,6 +471,9 @@ func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 		q, args = q+`, spec_approved_at = ?`, append(args, store.Format(*m.SpecApproved))
 	case m.SpecProposed:
 		q += `, spec_approved_at = NULL`
+	}
+	if m.SpecContinued != nil {
+		q, args = q+`, spec_continued_at = COALESCE(spec_continued_at, ?)`, append(args, store.Format(*m.SpecContinued))
 	}
 	res, err := s.DB.ExecContext(ctx, q+` WHERE id = ?`, append(args, id)...)
 	return affected(res, err, "session "+id)
