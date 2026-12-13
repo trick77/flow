@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 
 import type {
   AgentCatalog,
@@ -104,6 +104,7 @@ function base(over: Partial<UsageReport> = {}): UsageReport {
           waitingMs: 60 * MIN,
         },
       ],
+      mergedSessions: 1,
       medianSessionAgentMs: 38 * MIN,
       medianSessionMs: 71 * MIN,
       turns: 14,
@@ -294,6 +295,12 @@ describe("UsagePage", () => {
     expect(screen.getByText("2 min 40 s")).toBeInTheDocument();
     expect(screen.getByText("session time 1 h 11 min")).toBeInTheDocument();
     expect(
+      // getByText folds the en spaces around the middot into plain ones.
+      screen.getByText(
+        "2 sessions, 1 merged · session time minus waiting for you",
+      ),
+    ).toBeInTheDocument();
+    expect(
       screen.getByRole("heading", { name: en.longestSessions }),
     ).toBeTruthy();
     expect(screen.getAllByText("Fix the bug")).toHaveLength(2);
@@ -305,6 +312,28 @@ describe("UsagePage", () => {
       screen.getByRole("group", { name: "Daily session time" }),
     ).toBeTruthy();
     expect(usageCalls(calls)).toBe(1);
+  });
+
+  it("shows no session median on Time when no session merged", async () => {
+    const report = base();
+    routeFetch(
+      routes({
+        ...report,
+        time: {
+          ...report.time,
+          mergedSessions: 0,
+          medianSessionAgentMs: 0,
+          medianSessionMs: 0,
+        },
+      }),
+    );
+    render(<UsagePage />);
+    await screen.findByText(en.heroTokens);
+    showTab(en.tabTime);
+    const tile = screen.getByText(en.tileSessionAgent).parentElement!;
+    expect(within(tile).getByText(en.none)).toBeInTheDocument();
+    expect(within(tile).getByText(en.tileSessionNone)).toBeInTheDocument();
+    expect(within(tile).queryByText(/session time/)).toBeNull();
   });
 
   it("restores a stored Time tab and falls back to Overview for an unknown one", async () => {

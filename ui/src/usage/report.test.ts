@@ -47,6 +47,7 @@ function report(over: Partial<UsageReport> = {}): UsageReport {
       waitingMs: 0,
       sessions: 0,
       daily: [],
+      mergedSessions: 0,
       medianSessionAgentMs: 0,
       medianSessionMs: 0,
       turns: 0,
