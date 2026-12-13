@@ -10,10 +10,12 @@ import { continueMode, DEFAULT_MODES } from "../timeline/PlanCard";
 import type { Station } from "./assign";
 import { Mark } from "./Dot";
 import {
+  planVersion,
   pullOf,
   refused,
   repoName,
   shownCurrent,
+  staleCheck,
   stepKey,
   stepOf,
   type Now,
@@ -21,8 +23,9 @@ import {
 import "./course.css";
 
 // WaitKind is what the owner is asked at a station: look at the mock,
-// decide the plan, merge, release.
-export type WaitKind = "mockReview" | "plan" | "merge" | "release";
+// decide the plan, merge, release, or have a plan check that read an older
+// plan read the newest (recheck, optional).
+export type WaitKind = "mockReview" | "plan" | "merge" | "release" | "recheck";
 
 // openPlanOf is the station's newest plan item while it waits for a
 // decision.
@@ -39,13 +42,17 @@ export function openPlanOf(st: Station): PlanItem | undefined {
 // (the refusal card carries its buttons) and no message goes out. The plan
 // waits inside the turn that proposed it; the other steps wait for the
 // owner's next message once no turn runs. A repo without a pre-push hook has
-// no gate to pass (off): the merge waits on nothing else.
+// no gate to pass (off): the merge waits on nothing else. A stale plan check
+// (staleCheck) offers its further pass whatever the course waits on: its
+// button stays off while the session works (WaitLine's busy).
 export function waitOf(
   st: Station,
   course: Course,
   now: Now | undefined,
   o: { idle: boolean; sending: boolean },
 ): WaitKind | undefined {
+  const stale = staleCheck(course);
+  if (stale && stepKey(stale) === stepKey(st.step)) return "recheck";
   if (now?.mode !== "you" || refused(course) || o.sending) return undefined;
   if (now.why === "plan" && openPlanOf(st)) return "plan";
   if (!o.idle || !now.step || stepKey(now.step) !== stepKey(st.step))
@@ -153,10 +160,20 @@ export function WaitLine({
   modeCap,
   say,
   repo,
+  spec = false,
+  reviewer,
+  busy = false,
 }: {
   kind: WaitKind;
   sessionId: string;
   course: Course;
+  // A spec session: its approval keeps the mode (it stays in plan, capped;
+  // the server tells the agent not to build).
+  spec?: boolean;
+  // The model that reads a spec session's plan (recheck names it).
+  reviewer?: string;
+  // The session works: a message-sending button stays off (recheck).
+  busy?: boolean;
   // The station's repository (owner/name), with more than one in the cycle:
   // the merge and release buttons name it.
   repo?: string;
@@ -186,6 +203,10 @@ export function WaitLine({
     );
   };
   const approve = () => {
+    if (spec) {
+      reply({ decision: "approved" });
+      return;
+    }
     const next = continueMode(modes, modeCap);
     reply(
       next ? { decision: "approved", mode: next } : { decision: "approved" },
@@ -214,7 +235,7 @@ export function WaitLine({
         : t("act.mergeReleasePlainIn", { repo: name });
   const releaseLabel =
     name === undefined ? t("act.release") : t("act.releaseIn", { repo: name });
-  const off = kind === "plan" ? decided : say.held;
+  const off = kind === "plan" ? decided : say.held || busy;
   const button = (label: string, onClick: () => void, primary = false) => (
     <button
       key={label}
@@ -238,15 +259,32 @@ export function WaitLine({
           ]
         : kind === "merge"
           ? [sends(mergeReleaseLabel), sends(mergeLabel, true)]
-          : [sends(releaseLabel, true)];
+          : kind === "recheck"
+            ? // Optional: the plan can be approved without it.
+              [sends(t("act.checkAgain"))]
+            : [sends(releaseLabel, true)];
+  // A stale check always carries both; "?" only from a host that sends
+  // neither, which never marks a check stale.
+  const read = stepOf(course, "plan_check")?.read ?? "?";
+  const text =
+    kind === "recheck"
+      ? t("recheck.line", {
+          who: reviewer ?? t("recheck.who"),
+          read,
+          v: planVersion(course) ?? "?",
+        })
+      : t(`wait.${kind}`);
 
   return (
     <div className="wl-wrap">
       <div className="wl">
         <Mark kind="wait" />
-        <span className="wl-txt">{t(`wait.${kind}`)}</span>
+        <span className="wl-txt">{text}</span>
         <span className="wl-acts">{acts}</span>
       </div>
+      {kind === "recheck" && (
+        <p className="wl-fine">{t("recheck.fine", { read })}</p>
+      )}
       {kind !== "plan" && say.failed && (
         <p className="wl-fail" role="alert">
           {t("messageFailed")}

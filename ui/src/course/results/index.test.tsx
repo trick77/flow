@@ -104,12 +104,17 @@ describe("resultOf", () => {
     expect(inResult(open, open.items[0])).toBe(true);
   });
 
-  it("keeps an older plan of the station, and a plan in another station, in the conversation", () => {
+  it("shows every plan of the station behind its version tabs, a plan in another station in the conversation", () => {
     const old = plan(false);
     const newer = { ...plan(false), key: "plan:newer" };
-    const st = station(step("plan", "done"), [old, newer]);
-    expect(inResult(st, old)).toBe(false);
+    const st = station(step("plan", "done", { version: 2 }), [old, newer]);
+    expect(inResult(st, old)).toBe(true);
     expect(inResult(st, newer)).toBe(true);
+    expect(
+      [...shows(st, older).querySelectorAll("[role=tab]")].map(
+        (t) => t.textContent,
+      ),
+    ).toEqual(["v1", "v2"]);
     const elsewhere = station(step("plan_check", "done"), [old]);
     expect(inResult(elsewhere, old)).toBe(false);
   });

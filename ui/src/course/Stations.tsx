@@ -17,6 +17,7 @@ import {
   repoName,
   shownCurrent,
   shownSteps,
+  staleCheck,
   stepKey,
   summary,
   timeOf,
@@ -248,7 +249,12 @@ export function Stations({
         ? here
         : (holder ?? last(stations.slice(0, upTo + 1)));
   const held = (st: Station) => st.items.some((it) => waiting.has(it.key));
-  const byDefault = (st: Station) => stepKey(st.step) === anchor || held(st);
+  // A stale plan check asks the owner whether to check again: open too.
+  const stale = staleCheck(course);
+  const looked = (st: Station) =>
+    stale !== undefined && stepKey(st.step) === stepKey(stale);
+  const byDefault = (st: Station) =>
+    stepKey(st.step) === anchor || held(st) || (looked(st) && openable(st));
   // The station following keeps in view: the one holding the newest item;
   // without one, the last open by default, else the current one's header.
   const opened = [...stations].reverse().find(byDefault);
@@ -342,6 +348,8 @@ export function Stations({
       pinned?: boolean;
       toggle: () => void;
       wait?: boolean;
+      // Marked as waiting though the course does not stand here.
+      look?: boolean;
       current?: boolean;
       mark?: ReactNode;
       result?: ReactNode;
@@ -371,18 +379,21 @@ export function Stations({
     // passes when it ran more than once.
     const reviews = o.course?.passes?.length ?? n;
     const rounds = Math.max(step.round, n);
+    // The plan's: the version of its newest plan, when the host counts them.
     const passes =
-      sid === "mock" || sid === "mock_review"
-        ? rounds > 1
-          ? t("st.round", { n: rounds })
-          : ""
-        : sid === "code_review"
-          ? reviews > 1
-            ? t("st.passes", { n: reviews })
+      sid === "plan" && step.version !== undefined
+        ? t("st.version", { n: step.version })
+        : sid === "mock" || sid === "mock_review"
+          ? rounds > 1
+            ? t("st.round", { n: rounds })
             : ""
-          : n > 1
-            ? t("st.passes", { n })
-            : "";
+          : sid === "code_review"
+            ? reviews > 1
+              ? t("st.passes", { n: reviews })
+              : ""
+            : n > 1
+              ? t("st.passes", { n })
+              : "";
     // Running: the time so far, ticking, and no time of day. Waiting on the
     // owner: the time its passes took up to the wait, and since when it
     // waits. Else what its passes took and when the last ended. The mock
@@ -412,13 +423,16 @@ export function Stations({
         : timeOf(latest?.end ?? latest?.at);
     const body = `${id}-${o.key}`;
     const state = o.fresh ? "running" : step.state;
+    // A stale plan check waits on the owner too (check again or approve),
+    // whatever station the course stands at.
+    const waits = o.wait === true || o.look === true;
     return (
       <li
         key={o.key}
         className={
           `st-row ${state}` +
           (o.open ? " open" : "") +
-          (o.wait ? " st-wait" : "")
+          (waits ? " st-wait" : "")
         }
         aria-current={o.current ? "step" : undefined}
       >
@@ -434,7 +448,7 @@ export function Stations({
             if (!o.pinned) o.toggle();
           }}
         >
-          <Mark state={state} wait={o.wait === true} />
+          <Mark state={state} wait={waits} />
           <span className="st-nm">{name}</span>
           <span className="st-sm">
             <span className="st-fact" title={fact}>
@@ -496,6 +510,7 @@ export function Stations({
         now?.mode === "you" &&
         now.step !== undefined &&
         stepKey(now.step) === sid,
+      look: looked(st),
       current: sid === here,
       // The followed station ends in the working row, then the marker.
       mark: followed === sid && (

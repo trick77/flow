@@ -69,12 +69,18 @@ function Line({
   now,
   idle = true,
   sending = false,
+  spec = false,
+  busy = false,
+  reviewer,
 }: {
   c: Course;
   st: Station;
   now?: Now;
   idle?: boolean;
   sending?: boolean;
+  spec?: boolean;
+  busy?: boolean;
+  reviewer?: string;
 }) {
   const say = useSay("s1", c, idle);
   const kind = waitOf(st, c, now, { idle, sending });
@@ -86,6 +92,9 @@ function Line({
       plan={st.items.find((i): i is PlanItem => i.type === "plan")}
       modes={["plan", "auto"]}
       say={say}
+      spec={spec}
+      busy={busy}
+      reviewer={reviewer}
     />
   ) : null;
 }
@@ -244,6 +253,69 @@ describe("WaitLine", () => {
         decision: "rejected",
         feedback: "Split Uri out.",
       });
+    });
+
+    it("approves a spec session's plan without a mode: it stays in plan", async () => {
+      const calls = routeFetch({
+        "POST /api/sessions/s1/plans/p-1": new Response(null, { status: 204 }),
+      });
+      render(<Line c={planning} st={st} now={at} idle={false} spec />);
+      fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+      await waitFor(() => expect(calls).toHaveLength(1));
+      expect(calls[0].body).toEqual({ decision: "approved" });
+    });
+  });
+
+  describe("a stale plan check", () => {
+    const stale = course([
+      step("plan", "running", { version: 3 }),
+      step("plan_check", "stale", { read: 2 }),
+    ]);
+    const check = station(stale.steps[1]);
+    const waiting = you(stale.steps[0], "plan");
+
+    it("offers one optional further pass, naming the reviewer and the versions", () => {
+      render(
+        <Line c={stale} st={check} now={waiting} reviewer="DeepSeek Flash" />,
+      );
+      expect(
+        screen.getByText(/^DeepSeek Flash read v2\s·\sv3 is not checked$/),
+      ).toBeInTheDocument();
+      expect(buttons()).toEqual([["Check again", "btn"]]);
+      expect(
+        screen.getByText(/^The same reviewer goes on: it still has v2/),
+      ).toBeInTheDocument();
+    });
+
+    it("says the check without a reviewer's name, and stays off while the session works", () => {
+      render(<Line c={stale} st={check} now={waiting} busy />);
+      expect(
+        screen.getByText(/^The check read v2\s·\sv3 is not checked$/),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Check again" }),
+      ).toBeDisabled();
+    });
+
+    it("sends Check again as the owner's message", async () => {
+      const calls = routeFetch({
+        "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
+      });
+      render(<Line c={stale} st={check} now={waiting} idle={false} />);
+      fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+      await waitFor(() => expect(calls).toHaveLength(1));
+      expect(calls[0].body).toMatchObject({ text: "Check again" });
+    });
+
+    it("asks nothing once the plan is approved", () => {
+      const approved = course([
+        step("plan", "done", { version: 3 }),
+        step("plan_check", "stale", { read: 2 }),
+      ]);
+      const { container } = render(
+        <Line c={approved} st={station(approved.steps[1])} />,
+      );
+      expect(container).toBeEmptyDOMElement();
     });
   });
 });

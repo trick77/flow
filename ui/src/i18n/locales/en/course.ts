@@ -16,6 +16,8 @@ export const course = {
     repo: "Repository {{repo}}",
     round: "round {{n}}",
     passes: "{{n}} passes",
+    // The plan station's note: the version of the newest plan.
+    version: "v{{n}}",
     // The divider before a station's later pass, inside its body.
     roundN: "Round {{n}}",
     passN: "Pass {{n}}",
@@ -40,6 +42,15 @@ export const course = {
     approved: "Approved {{at}}",
     rejected: "Changes asked",
     expired: "Not decided",
+    // The plan's versions in the cycle, one tab each; an older one is
+    // shown as it was, replaced by the newest.
+    versions: "Plan versions",
+    version: "v{{n}}",
+    replaced: "Replaced by v{{n}}",
+    // The plan check's passes, one tab each.
+    checkPasses: "Plan check passes",
+    checkPass: "Pass {{n}}",
+    noObjections: "No objections.",
     why: "why: {{text}}",
     change: "change: {{text}}",
     colUnit: "Unit",
@@ -92,10 +103,17 @@ export const course = {
     merge: "Waiting on you · merge next",
     release: "Waiting on you · release next",
   },
+  // A spec session's plan check read an older plan than the one waiting.
+  recheck: {
+    line: "{{who}} read v{{read}} · v{{v}} is not checked",
+    who: "The check",
+    fine: "The same reviewer goes on: it still has v{{read}} and its objections, and reads only what changed. You can also approve without it.",
+  },
   act: {
     lookGood: "Looks good, write the plan",
     askChanges: "Ask for changes",
     approve: "Approve",
+    checkAgain: "Check again",
     mergeRelease: "Merge and release",
     merge: "Merge #{{pr}}",
     mergePlain: "Merge",
@@ -148,6 +166,9 @@ export const course = {
     planWait: "waiting on you · approve the plan",
     mergeWait: "waiting on you · #{{pr}} ready",
     mergeWaitNoPr: "waiting on you · merge next",
+    // The plan version the last check read; stale: a newer one came since.
+    read: "read v{{v}}",
+    readStale: "read v{{read}} · the plan is v{{v}}",
     objections_one: "{{count}} objection",
     objections_other: "{{count}} objections",
     unitsOf: "{{done}} of {{total}} done",
