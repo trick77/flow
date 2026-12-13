@@ -319,6 +319,26 @@ describe("WaitLine", () => {
       ).toBeDisabled();
     });
 
+    it("offers it again for the next plan the check is stale against", async () => {
+      const calls = routeFetch({
+        "POST /api/sessions/s1/plans/p-1": new Response(null, { status: 204 }),
+      });
+      const { rerender } = render(
+        <Line c={stale} st={check} now={waiting} idle={false} open={plan()} />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+      await waitFor(() => expect(calls).toHaveLength(1));
+      const next: PlanItem = {
+        ...plan(),
+        key: "plan:p-2",
+        request: { requestId: "p-2", plan: "# v4" },
+      };
+      rerender(
+        <Line c={stale} st={check} now={waiting} idle={false} open={next} />,
+      );
+      expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled();
+    });
+
     it("sends Check again as the owner's message when no plan waits", async () => {
       const calls = routeFetch({
         "POST /api/sessions/s1/messages": json(202, { id: "m1" }),

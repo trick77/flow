@@ -189,19 +189,22 @@ export function WaitLine({
   const { t } = useTranslation("course");
   const [asking, setAsking] = useState(false);
   const [feedback, setFeedback] = useState("");
-  const [decided, setDecided] = useState(false);
+  // The request answered here. A recheck line outlives the plan it answered
+  // (the check can stay stale against the next one): only that plan's
+  // answer holds the buttons.
+  const [answered, setAnswered] = useState<string | null>(null);
   const [error, setError] = useState<ErrorCode | null>(null);
+  const decided = answered !== null && answered === plan?.request.requestId;
 
   const reply = (answer: PlanAnswer) => {
     if (!plan) return;
-    setDecided(true);
+    const requestId = plan.request.requestId;
+    setAnswered(requestId);
     setError(null);
-    replyPlan(sessionId, plan.request.requestId, answer).catch(
-      (err: unknown) => {
-        setDecided(false);
-        setError(errorCode(err));
-      },
-    );
+    replyPlan(sessionId, requestId, answer).catch((err: unknown) => {
+      setAnswered(null);
+      setError(errorCode(err));
+    });
   };
   const approve = () => {
     if (spec) {

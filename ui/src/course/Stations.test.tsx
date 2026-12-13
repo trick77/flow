@@ -959,6 +959,20 @@ describe("Stations of a spec session", () => {
     );
   });
 
+  it("says that a failed review gave no answer", () => {
+    const c: Course = {
+      steps: [
+        step("plan", "running", { version: 1 }),
+        step("plan_check", "missing", { count: 1 }),
+      ],
+      spans: [span("plan_check", 10), span("plan", 20)],
+    };
+    show(c, [user("go", 5), text("c", 11), text("p", 21)]);
+    expect(station("Plan check")).toHaveAccessibleName(
+      "Plan check: the review gave no answer",
+    );
+  });
+
   it("marks a check that read an older plan as waiting, open with its line", () => {
     const c: Course = {
       steps: [
