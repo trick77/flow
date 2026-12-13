@@ -628,7 +628,7 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 		se.ScheduleTargetID = &targetID
 	}
 	if in.SpecID != "" {
-		se.SpecID = &in.SpecID
+		se.SpecID, se.FromSpec = &in.SpecID, true
 	}
 	// The helper's title comes seconds later (retitle): browsers show a placeholder meanwhile, not the derived line,
 	// which stays the fallback.
@@ -2103,7 +2103,7 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 		Mode:    event.PermissionMode(se.Mode),
 		ModeCap: event.PermissionMode(se.ModeCap), ProviderSessionID: se.ProviderSessionID,
 		Worktrees: []flowdproto.WorktreeSpec{}, ScheduleRun: se.ScheduleTargetID != nil, Replay: s.Replay,
-		Spec: rowKind(se) == apitypes.SessionKindSpec, FromSpec: se.SpecID != nil}
+		Spec: rowKind(se) == apitypes.SessionKindSpec, FromSpec: se.FromSpec}
 	spec.SpecContinued = spec.Spec && se.SpecContinuedAt != nil
 	if s.Limits != nil {
 		spec.Limits = s.Limits()

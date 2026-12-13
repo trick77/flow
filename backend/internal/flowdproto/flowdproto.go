@@ -395,8 +395,8 @@ type SessionSpec struct {
 	// spec_continued_at): from then on the agent runs as a build session, no spec guard, no spec role. Sent on every
 	// start; the cap's lift reaches the log as Settings entry SpecContinueCmd.
 	SpecContinued bool `json:"specContinued,omitempty"`
-	// FromSpec is set for a build session started from an approved spec session (its row's spec_id); sent on every
-	// start. Its first message carries the plan (event.MessageSpec), whatever flowd does with this.
+	// FromSpec is set for a build session started from an approved spec session (its row's from_spec, which
+	// outlives the spec's delete); sent on every start. Its first message carries the plan (event.MessageSpec), whatever flowd does with this.
 	FromSpec bool `json:"fromSpec,omitempty"`
 	// SpecID is that spec session's id (empty: none). flowd copies its uncommitted files (the mocks) into each
 	// worktree it makes for this session, once, when the worktree is new; an older flowd ignores it.
