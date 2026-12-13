@@ -495,7 +495,8 @@ Objections (`objections`) are the cycle's plan check passes', `pass` the plan ch
 `PlanReviewerPrompt` asks for (`OBJECTIONS: <n>`, then `<k>. <claim> → <why> → <change>`; text around the block, an
 objection wrapped over lines and `->` tolerated): a `plan-reviewer` Agent call's output when it ends `ok`, or a review
 session's last text in a `wait_for_sessions` answer telling it at rest (the indented lines under its head line). Each
-part at most 300 bytes, a missing `why`/`change` absent; at most 5 a pass, 20 in all (the oldest pass's dropped first).
+part at most 300 bytes, a missing `why`/`change` absent; at most 5 a pass, 20 in all (whole passes dropped, the oldest first, never
+the latest: a pass present is complete, one below the lowest `pass` present may have been dropped).
 A further pass keeps the earlier passes'; the cycle's first check (count 1 again) clears them; an answer replaces its
 own pass's, one without an `OBJECTIONS:` line adds none. A new cycle keeps them exactly when it keeps the plan check
 step. This is the
