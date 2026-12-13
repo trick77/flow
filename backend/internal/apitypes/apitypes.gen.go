@@ -574,6 +574,19 @@ type EgressOverview struct {
 	Builtin []EgressBuiltin `json:"builtin"`
 	// Flow's own public IPv4 addresses, always refused.
 	Own []EgressOwnAddress `json:"own"`
+	// Single-host rules one label glob could replace, a group per glob, verdict and port with at least two rules.
+	Merge []EgressMerge `json:"merge"`
+}
+
+// EgressMerge is part of the contract.
+type EgressMerge struct {
+	// The label glob: the rules' first label with its one run of digits as *.
+	Pattern string `json:"pattern"`
+	// Absent: 443 and 80.
+	Port    int           `json:"port,omitempty"`
+	Verdict EgressVerdict `json:"verdict"`
+	// Rules it would replace (createEgressRule with the pattern does).
+	Count int `json:"count"`
 }
 
 // EgressOwnAddress is part of the contract.
@@ -583,8 +596,8 @@ type EgressOwnAddress struct {
 	Name string `json:"name"`
 }
 
-// EgressRuleKind: host: a host or *.domain. net: an IPv4 address or network, blocked after resolution in every
-// mode.
+// EgressRuleKind: host: a host, *.domain or a label glob. net: an IPv4 address or network, blocked after
+// resolution in every mode.
 type EgressRuleKind string
 
 // EgressRuleKind values.
@@ -617,7 +630,8 @@ var EgressVerdictValues = []EgressVerdict{EgressVerdictAllow, EgressVerdictDeny}
 type EgressRule struct {
 	ID   string         `json:"id"`
 	Kind EgressRuleKind `json:"kind"`
-	// A host, or *.domain for every name below domain; kind net: a.b.c.d/n.
+	// A host, *.domain for every name below domain, or a label glob (build*.example.com: * is any text inside the
+	// first label); kind net: a.b.c.d/n.
 	Pattern string `json:"pattern"`
 	// Absent: 443 and 80.
 	Port    int           `json:"port,omitempty"`
@@ -641,7 +655,8 @@ type EgressRule struct {
 
 // EgressRuleCreate is part of the contract.
 type EgressRuleCreate struct {
-	// A host, *.domain, or an IPv4 address or network (deny only, no port).
+	// A host, *.domain, a label glob (one * in the first label beside at least 3 other characters, a domain with a
+	// dot after it), or an IPv4 address or network (deny only, no port).
 	Pattern string        `json:"pattern"`
 	Port    int           `json:"port,omitempty"`
 	Verdict EgressVerdict `json:"verdict"`
@@ -697,6 +712,9 @@ type EgressAsk struct {
 	AskedAt      time.Time `json:"askedAt"`
 	// When the question closes unanswered.
 	ExpiresAt time.Time `json:"expiresAt"`
+	// A label glob to allow instead of the host (answer pattern): the host's first label with its one run of digits
+	// as *, offered while an allowing rule for the port or another open question shares it and no rule names it yet.
+	Pattern string `json:"pattern,omitempty"`
 	// What runs over the host, a few words written by the helper model; absent when the model does not know the host
 	// or was not asked yet.
 	Description string `json:"description,omitempty"`
@@ -707,13 +725,14 @@ type EgressAnswerKind string
 
 // EgressAnswerKind values.
 const (
-	EgressAnswerKindAlways EgressAnswerKind = "always"
-	EgressAnswerKindHour   EgressAnswerKind = "hour"
-	EgressAnswerKindBlock  EgressAnswerKind = "block"
+	EgressAnswerKindAlways  EgressAnswerKind = "always"
+	EgressAnswerKindHour    EgressAnswerKind = "hour"
+	EgressAnswerKindBlock   EgressAnswerKind = "block"
+	EgressAnswerKindPattern EgressAnswerKind = "pattern"
 )
 
 // EgressAnswerKindValues lists every EgressAnswerKind.
-var EgressAnswerKindValues = []EgressAnswerKind{EgressAnswerKindAlways, EgressAnswerKindHour, EgressAnswerKindBlock}
+var EgressAnswerKindValues = []EgressAnswerKind{EgressAnswerKindAlways, EgressAnswerKindHour, EgressAnswerKindBlock, EgressAnswerKindPattern}
 
 // EgressAnswer is part of the contract.
 type EgressAnswer struct {

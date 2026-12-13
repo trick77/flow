@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -93,13 +94,15 @@ func (a *API) overview(ctx context.Context) (apitypes.EgressOverview, error) {
 			o.CheckedAt = &at
 		}
 	}
-	for _, r := range a.Service.RuleList() {
+	rules := a.Service.RuleList()
+	for _, r := range rules {
 		if r.Verdict == Allow {
 			o.Allowed++
 		} else {
 			o.Blocked++
 		}
 	}
+	o.Merge = merges(rules)
 	hosts := a.Service.Hosts
 	patterns := make([]string, 0, len(Builtin))
 	for _, r := range Builtin {
@@ -124,6 +127,61 @@ func (a *API) overview(ctx context.Context) (apitypes.EgressOverview, error) {
 	}
 	o.Today.Waiting = len(a.Service.Asks())
 	return o, nil
+}
+
+// merges groups the single-host rules sharing a SuggestGlob, verdict and port; groups of two or more, in the order
+// of their newest rule. A glob any rule for the port already names is not offered: storing it would turn that rule's
+// verdict. Count is what the merge replaces (Service.covered): every single-host rule of the verdict and port the
+// glob matches, not only the group.
+func merges(rules []RuleRow) []apitypes.EgressMerge {
+	type key struct {
+		pattern string
+		port    int
+		verdict Verdict
+	}
+	type named struct {
+		pattern string
+		port    int
+	}
+	have := map[named]bool{}
+	for _, r := range rules {
+		if r.Kind == KindHost {
+			have[named{r.Pattern, r.Port}] = true
+		}
+	}
+	var order []key
+	count := map[key]int{}
+	for _, r := range rules {
+		if r.Kind != KindHost {
+			continue
+		}
+		g := SuggestGlob(r.Pattern)
+		k := key{g, r.Port, r.Verdict}
+		if g == "" || have[named{g, r.Port}] {
+			continue
+		}
+		if count[k] == 0 {
+			order = append(order, k)
+		}
+		count[k]++
+	}
+	out := []apitypes.EgressMerge{}
+	for _, k := range order {
+		if count[k] < 2 {
+			continue
+		}
+		glob := Rule{Pattern: k.pattern, Port: k.port}
+		n := 0
+		for _, r := range rules {
+			if r.Kind == KindHost && r.Verdict == k.verdict && r.Port == k.port &&
+				!strings.Contains(r.Pattern, "*") && glob.matches(r.Pattern, cmp.Or(r.Port, 443)) {
+				n++
+			}
+		}
+		out = append(out, apitypes.EgressMerge{Pattern: k.pattern, Port: k.port,
+			Verdict: apitypes.EgressVerdict(k.verdict), Count: n})
+	}
+	return out
 }
 
 // log is the stored log from day on with what the recorder still holds.

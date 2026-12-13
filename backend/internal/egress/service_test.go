@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -149,6 +150,124 @@ func TestService_askOnceAnswerAlwaysLetsEveryWaiterThrough(t *testing.T) {
 	// The rule without a port covers port 80 too: no question.
 	if v := r.svc.Hold(t.Context(), "a.example", 80, Origin{}, time.Hour); v != Allow || len(r.svc.Asks()) != 0 {
 		t.Errorf("port 80: %s", v)
+	}
+}
+
+// A label glob replaces the single-host rules of its verdict and port it matches; other ports, verdicts and hosts
+// stay.
+func TestService_globReplacesCoveredRules(t *testing.T) {
+	r := newSvc(t, ModeOff)
+	ctx := t.Context()
+	for _, row := range []RuleRow{
+		{Pattern: "res2.blob.example.net", Verdict: Allow, ProjectID: "p1", SessionID: "s1", Asked: true},
+		{Pattern: "res31.blob.example.net", Verdict: Allow, ProjectID: "p2"},
+		{Pattern: "res4.blob.example.net", Port: 8443, Verdict: Allow},
+		{Pattern: "res5.blob.example.net", Verdict: Deny},
+		{Pattern: "web6.blob.example.net", Verdict: Allow},
+	} {
+		if _, err := r.svc.Put(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+		r.advance(time.Minute)
+	}
+	g, err := r.svc.Put(ctx, RuleRow{Pattern: "res*.blob.example.net", Verdict: Allow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Replaced rules of two projects: neither project's delete may take the glob.
+	if g.ProjectID != "" || g.SessionID != "" || !g.Asked {
+		t.Errorf("glob %+v, want no project, asked", g)
+	}
+	var left []string
+	for _, row := range r.svc.RuleList() {
+		left = append(left, row.Pattern)
+	}
+	if !slices.Equal(left, []string{"res*.blob.example.net", "web6.blob.example.net", "res5.blob.example.net",
+		"res4.blob.example.net"}) {
+		t.Errorf("rules %v", left)
+	}
+	if v := Decide("res99.blob.example.net", 443, Origin{}, r.svc.Policy()); v != Allow {
+		t.Errorf("res99: %s", v)
+	}
+}
+
+// A glob keeps a project only when every rule it replaces had it, the asking one's included.
+func TestWithOwner(t *testing.T) {
+	p1 := RuleRow{ProjectID: "p1", SessionID: "s-old"}
+	p1new := RuleRow{ProjectID: "p1", SessionID: "s-new"}
+	hand := RuleRow{}
+	for _, c := range []struct {
+		name          string
+		r             RuleRow
+		covered       []RuleRow
+		project, sess string
+	}{
+		{"nothing replaced", RuleRow{ProjectID: "p2", SessionID: "s"}, nil, "p2", "s"},
+		{"one project, by hand", RuleRow{}, []RuleRow{p1new, p1}, "p1", "s-old"},
+		{"one project, asked by it", RuleRow{ProjectID: "p1", SessionID: "s"}, []RuleRow{p1}, "p1", "s"},
+		{"asked by another", RuleRow{ProjectID: "p2", SessionID: "s"}, []RuleRow{p1}, "", ""},
+		{"a rule by hand among them", RuleRow{ProjectID: "p1", SessionID: "s"}, []RuleRow{p1, hand}, "", ""},
+	} {
+		got := withOwner(c.r, c.covered)
+		if got.ProjectID != c.project || got.SessionID != c.sess {
+			t.Errorf("%s: %q %q", c.name, got.ProjectID, got.SessionID)
+		}
+	}
+}
+
+// Two open questions for sibling hosts suggest their glob; answering pattern stores it, which settles both.
+func TestService_answerPattern(t *testing.T) {
+	r := newSvc(t, ModeAsk)
+	first := r.hold(t.Context(), "res2.blob.example.net", 443, Origin{SessionID: "s1", ProjectID: "p1"}, time.Hour)
+	q := r.nextEvent(t, apitypes.AppEventKindEgressAsked).EgressAsk
+	if q.Pattern != "" {
+		t.Errorf("alone: pattern %q", q.Pattern)
+	}
+	if err := r.svc.Answer(t.Context(), q.ID, AnswerPattern); err == nil {
+		t.Error("pattern answered without a suggestion")
+	}
+	second := r.hold(t.Context(), "res31.blob.example.net", 443, Origin{}, time.Hour)
+	if q2 := r.nextEvent(t, apitypes.AppEventKindEgressAsked).EgressAsk; q2.Pattern != "res*.blob.example.net" {
+		t.Errorf("sibling: pattern %q", q2.Pattern)
+	}
+	// Read anew: the first question now has a sibling too.
+	for _, a := range r.svc.Asks() {
+		if a.Pattern != "res*.blob.example.net" {
+			t.Errorf("ask %+v", a)
+		}
+	}
+	if err := r.svc.Answer(t.Context(), q.ID, AnswerPattern); err != nil {
+		t.Fatal(err)
+	}
+	for _, ch := range []<-chan Verdict{first, second} {
+		if v := waittest.Recv(t, "verdict", ch); v != Allow {
+			t.Errorf("verdict %s, want allow", v)
+		}
+	}
+	rules := r.svc.RuleList()
+	if len(rules) != 1 || rules[0].Pattern != "res*.blob.example.net" || rules[0].ProjectID != "p1" {
+		t.Errorf("rules %+v", rules)
+	}
+	// The glob stored: a sibling asked later is decided by it.
+	if v := r.svc.Hold(t.Context(), "res7.blob.example.net", 443, Origin{}, time.Hour); v != Allow {
+		t.Errorf("res7: %s", v)
+	}
+	// An allowing rule for a sibling suggests the glob too; one for another port does not.
+	for _, row := range []RuleRow{{Pattern: "web1.example.net", Verdict: Allow}, {Pattern: "cdn1.example.net",
+		Port: 8443, Verdict: Allow}} {
+		if _, err := r.svc.Put(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.hold(t.Context(), "web2.example.net", 443, Origin{}, time.Hour)
+	r.hold(t.Context(), "cdn2.example.net", 443, Origin{}, time.Hour)
+	waittest.For(t, "two questions", func() bool { return len(r.svc.Asks()) == 2 })
+	got := map[string]string{}
+	for _, a := range r.svc.Asks() {
+		got[a.Host] = a.Pattern
+	}
+	if got["web2.example.net"] != "web*.example.net" || got["cdn2.example.net"] != "" {
+		t.Errorf("suggestions %v", got)
 	}
 }
 

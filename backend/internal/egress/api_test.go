@@ -74,6 +74,41 @@ func TestAPI_overviewAndMode(t *testing.T) {
 	if o.Today.Connections != 13 || o.Today.Blocked != 3 {
 		t.Errorf("today %+v", o.Today)
 	}
+	if len(o.Merge) != 0 {
+		t.Errorf("merge %+v", o.Merge)
+	}
+	// Two sibling rules are offered as one glob; the count is every rule it replaces (res. too); once it is stored
+	// they are gone and nothing is offered.
+	for _, p := range []string{"res2.blob.example.net", "res31.blob.example.net", "res.blob.example.net"} {
+		if _, err := r.svc.Put(t.Context(), RuleRow{Pattern: p, Verdict: Allow}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o = decodeBody[apitypes.EgressOverview](t, call(t, a.GetEgress, "GET", "/api/egress", "", nil))
+	if len(o.Merge) != 1 || o.Merge[0] != (apitypes.EgressMerge{Pattern: "res*.blob.example.net",
+		Verdict: apitypes.EgressVerdictAllow, Count: 3}) {
+		t.Fatalf("merge %+v", o.Merge)
+	}
+	rec = call(t, a.CreateEgressRule, "POST", "/api/egress/rules",
+		`{"pattern":"res*.blob.example.net","verdict":"allow"}`, nil)
+	if rec.Code != 201 {
+		t.Fatalf("create glob %d", rec.Code)
+	}
+	o = decodeBody[apitypes.EgressOverview](t, call(t, a.GetEgress, "GET", "/api/egress", "", nil))
+	if len(o.Merge) != 0 || o.Allowed != 2 {
+		t.Errorf("after the merge %+v", o)
+	}
+	// A glob blocked already is never offered to allowing rules: storing it would turn the block.
+	for _, row := range []RuleRow{{Pattern: "web*.example.net", Verdict: Deny},
+		{Pattern: "web2.example.net", Verdict: Allow}, {Pattern: "web3.example.net", Verdict: Allow}} {
+		if _, err := r.svc.Put(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o = decodeBody[apitypes.EgressOverview](t, call(t, a.GetEgress, "GET", "/api/egress", "", nil))
+	if len(o.Merge) != 0 {
+		t.Errorf("merge over a block %+v", o.Merge)
+	}
 	rec = call(t, a.SetEgressMode, "PUT", "/api/egress/mode", `{"mode":"strict"}`, nil)
 	if o := decodeBody[apitypes.EgressOverview](t, rec); rec.Code != 200 || o.Mode != apitypes.EgressModeStrict {
 		t.Errorf("set mode %d %+v", rec.Code, o)

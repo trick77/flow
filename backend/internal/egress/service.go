@@ -28,11 +28,13 @@ const (
 // Answer is the owner's answer to a question.
 type Answer string
 
-// Answers: a rule that allows, an allowance for an hour kept in memory only, a rule that denies.
+// Answers: a rule that allows, an allowance for an hour kept in memory only, a rule that denies, a rule that allows
+// the question's suggested label glob.
 const (
-	AnswerAlways Answer = "always"
-	AnswerHour   Answer = "hour"
-	AnswerBlock  Answer = "block"
+	AnswerAlways  Answer = "always"
+	AnswerHour    Answer = "hour"
+	AnswerBlock   Answer = "block"
+	AnswerPattern Answer = "pattern"
 )
 
 // Ask is an open question: a host no rule names, asked from a session (project and session set) or from the sandbox
@@ -44,6 +46,9 @@ type Ask struct {
 	ProjectID, SessionID      string
 	ProjectName, SessionTitle string
 	AskedAt, ExpiresAt        time.Time
+	// Pattern is the label glob suggested for the host (SuggestGlob), read anew from the rules and open questions
+	// each time the question is read: set while an allowing rule for the port or another open question shares it.
+	Pattern string
 }
 
 // ErrInvalid is a request the service refuses; Field names what is wrong.
@@ -137,6 +142,7 @@ type Service struct {
 	// reloadMu orders the reloads: an older read swapped in after a newer one would take the newer one's rules for
 	// gone.
 	reloadMu sync.Mutex
+	writeMu  sync.Mutex
 	mu       sync.Mutex
 	rules    []RuleRow
 	mode     Mode
@@ -254,7 +260,9 @@ func (s *Service) Asks() []Ask {
 	defer s.mu.Unlock()
 	out := make([]Ask, 0, len(s.asks))
 	for _, a := range s.asks {
-		out = append(out, a.Ask)
+		q := a.Ask
+		q.Pattern = s.suggestLocked(a)
+		out = append(out, q)
 	}
 	slices.SortFunc(out, func(a, b Ask) int {
 		if c := a.AskedAt.Compare(b.AskedAt); c != 0 {
@@ -263,6 +271,33 @@ func (s *Service) Asks() []Ask {
 		return cmp.Compare(a.ID, b.ID)
 	})
 	return out
+}
+
+// suggestLocked is the label glob to offer for a's host: its SuggestGlob, when no rule names that glob yet and an
+// allowing host rule for the same port or another open question shares it. Empty otherwise.
+func (s *Service) suggestLocked(a *ask) string {
+	g := SuggestGlob(a.Host)
+	if g == "" {
+		return ""
+	}
+	port := RulePort(a.Port)
+	sibling := false
+	for _, r := range s.rules {
+		if r.Kind != KindHost || r.Port != port {
+			continue
+		}
+		if r.Pattern == g {
+			return ""
+		}
+		sibling = sibling || r.Verdict == Allow && SuggestGlob(r.Pattern) == g
+	}
+	for _, o := range s.asks {
+		sibling = sibling || o != a && RulePort(o.Port) == port && SuggestGlob(o.Host) == g
+	}
+	if !sibling {
+		return ""
+	}
+	return g
 }
 
 // Hold asks the owner about host:port (or joins the open question for it) and waits up to wait, or until ctx ends,
@@ -322,6 +357,7 @@ func (s *Service) announce(ctx context.Context, a *ask) {
 	}
 	a.ProjectName, a.SessionTitle = project, session
 	snap := a.Ask
+	snap.Pattern = s.suggestLocked(a)
 	s.publishLocked(apitypes.AppEvent{Kind: apitypes.AppEventKindEgressAsked, EgressAsk: askView(snap, desc)})
 	s.mu.Unlock()
 	s.log().Info("egress asked", "host", snap.Host, "port", snap.Port, "project", snap.ProjectID,
@@ -374,10 +410,11 @@ func (s *Service) resettleLocked() {
 }
 
 // Answer answers the open question id. ErrNotFound when it is not open (answered, expired), ErrInvalid for an
-// unknown answer. always and block store a rule for the host and port, the question's project its first asker (none
-// when that project was deleted meanwhile); hour allows it for HourAllow in memory.
+// unknown answer, or pattern for a question with no suggestion. always and block store a rule for the host and port,
+// pattern an allowing rule for the suggested glob (it replaces the rules it covers), the question's project its first
+// asker (none when that project was deleted meanwhile); hour allows it for HourAllow in memory.
 func (s *Service) Answer(ctx context.Context, id string, ans Answer) error {
-	if ans != AnswerAlways && ans != AnswerHour && ans != AnswerBlock {
+	if ans != AnswerAlways && ans != AnswerHour && ans != AnswerBlock && ans != AnswerPattern {
 		return ErrInvalid{Field: "answer"}
 	}
 	s.mu.Lock()
@@ -387,9 +424,16 @@ func (s *Service) Answer(ctx context.Context, id string, ans Answer) error {
 			a = x
 		}
 	}
+	pattern := ""
+	if a != nil {
+		pattern = s.suggestLocked(a)
+	}
 	s.mu.Unlock()
 	if a == nil {
 		return ErrNotFound
+	}
+	if ans == AnswerPattern && pattern == "" {
+		return ErrInvalid{Field: "answer", Why: "the question has no pattern to allow"}
 	}
 	if ans == AnswerHour {
 		s.mu.Lock()
@@ -404,8 +448,11 @@ func (s *Service) Answer(ctx context.Context, id string, ans Answer) error {
 	}
 	r := RuleRow{Pattern: a.Host, Port: a.Port, Verdict: Allow, ProjectID: a.ProjectID, SessionID: a.SessionID,
 		Asked: true}
-	if ans == AnswerBlock {
+	switch ans {
+	case AnswerBlock:
 		r.Verdict = Deny
+	case AnswerPattern:
+		r.Pattern = pattern
 	}
 	_, err := s.Put(ctx, r)
 	if errors.Is(err, ErrNoProject) {
@@ -429,7 +476,7 @@ func (s *Service) Put(ctx context.Context, r RuleRow) (RuleRow, error) {
 			return RuleRow{}, ErrInvalid{Field: "port", Why: "an address rule covers every port"}
 		}
 		r.Kind, r.Pattern = KindNet, p.String()
-		return s.store(ctx, r)
+		return s.store(ctx, r, nil)
 	}
 	r.Kind = KindHost
 	switch {
@@ -441,14 +488,70 @@ func (s *Service) Put(ctx context.Context, r RuleRow) (RuleRow, error) {
 		return RuleRow{}, ErrInvalid{Field: "verdict"}
 	}
 	r.Port = RulePort(r.Port)
-	out, err := s.store(ctx, r)
+	// One write at a time: the rules a glob replaces are picked and deleted without another write changing them.
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	covered := s.covered(r)
+	owned := withOwner(r, covered)
+	out, err := s.store(ctx, owned, covered)
+	if errors.Is(err, ErrNoProject) && r.ProjectID == "" && owned.ProjectID != "" {
+		// The inherited asker's project went meanwhile (its rules with it): stored without one.
+		r.Asked = owned.Asked
+		out, err = s.store(ctx, r, s.covered(r))
+	}
 	if err == nil {
 		s.Hosts.Want(out.Pattern)
 	}
 	return out, err
 }
 
-func (s *Service) store(ctx context.Context, r RuleRow) (RuleRow, error) {
+// withOwner is r as it replaces covered. A project's delete takes its rules (cascade): the glob keeps a project only
+// when every rule it replaces had that one (r's own, when it names one), or one project's delete would take rules
+// another project or the owner by hand added. Its session is r's, else the oldest covered rule's (RuleList is newest
+// first). Asked when r or any covered rule was.
+func withOwner(r RuleRow, covered []RuleRow) RuleRow {
+	if len(covered) == 0 {
+		return r
+	}
+	project, session := covered[len(covered)-1].ProjectID, covered[len(covered)-1].SessionID
+	for _, c := range covered {
+		r.Asked = r.Asked || c.Asked
+		if c.ProjectID != project {
+			project = ""
+		}
+	}
+	switch {
+	case r.ProjectID == "":
+		r.ProjectID, r.SessionID = project, session
+	case r.ProjectID != project:
+		r.ProjectID, r.SessionID = "", ""
+	}
+	if r.ProjectID == "" {
+		r.SessionID = ""
+	}
+	return r
+}
+
+// covered is what a label glob rule replaces: the stored host rules with its verdict and port whose single host it
+// matches, newest first. Nothing for any other rule.
+func (s *Service) covered(r RuleRow) []RuleRow {
+	if !IsLabelGlob(r.Pattern) {
+		return nil
+	}
+	rule := r.Rule()
+	var out []RuleRow
+	for _, c := range s.RuleList() {
+		if c.Kind == KindHost && c.Verdict == r.Verdict && c.Port == r.Port && c.Pattern != r.Pattern &&
+			!strings.Contains(c.Pattern, "*") && rule.matches(c.Pattern, cmp.Or(c.Port, 443)) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// store puts r, then removes the rules it replaces, then reloads once. A removal that fails is only logged: r is
+// stored and decides their hosts already, the rule left over is redundant, not wrong.
+func (s *Service) store(ctx context.Context, r RuleRow, replaces []RuleRow) (RuleRow, error) {
 	if r.CreatedAt.IsZero() {
 		r.CreatedAt = s.now()
 	}
@@ -458,6 +561,15 @@ func (s *Service) store(ctx context.Context, r RuleRow) (RuleRow, error) {
 	}
 	s.log().Info("egress rule stored", "pattern", out.Pattern, "port", out.Port, "verdict", out.Verdict,
 		"project", out.ProjectID)
+	for _, c := range replaces {
+		if err := s.Store.DeleteRule(ctx, c.ID); err != nil {
+			if !errors.Is(err, ErrNotFound) {
+				s.log().Warn("egress rule not replaced", "pattern", c.Pattern, "by", out.Pattern, "err", err)
+			}
+			continue
+		}
+		s.log().Info("egress rule replaced", "pattern", c.Pattern, "by", out.Pattern)
+	}
 	return out, s.Reload(ctx)
 }
 
@@ -515,5 +627,5 @@ func (s *Service) Close() {
 func askView(a Ask, description string) *apitypes.EgressAsk {
 	return &apitypes.EgressAsk{ID: a.ID, Host: a.Host, Port: a.Port, ProjectID: a.ProjectID,
 		ProjectName: a.ProjectName, SessionID: a.SessionID, SessionTitle: a.SessionTitle, AskedAt: a.AskedAt,
-		ExpiresAt: a.ExpiresAt, Description: description}
+		ExpiresAt: a.ExpiresAt, Description: description, Pattern: a.Pattern}
 }

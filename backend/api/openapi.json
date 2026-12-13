@@ -840,7 +840,7 @@
       },
       "post": {
         "tags": ["egress"], "operationId": "createEgressRule", "x-flow-area": "egress",
-        "summary": "Add a rule", "description": "Allows or blocks a host (or *.domain, every name below it) for the whole sandbox. A rule for the same pattern and port is replaced (it keeps its first asker). Questions it decides are settled. invalid_request (field pattern) for a pattern that is not a host name or *.domain, (field port) for a port outside 1-65535, (field projectId) for a project Flow does not know.",
+        "summary": "Add a rule", "description": "Allows or blocks a host (or *.domain, every name below it) for the whole sandbox. A rule for the same pattern and port is replaced (it keeps its first asker). A label glob also removes the single-host rules with its verdict and port it matches; it keeps a project only when every rule it replaces had that one (a project's delete takes its rules). Questions it decides are settled. invalid_request (field pattern) for a pattern that is not a host name, *.domain or label glob, (field port) for a port outside 1-65535, (field projectId) for a project Flow does not know.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EgressRuleCreate" } } } },
         "responses": { "201": { "description": "The rule.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EgressRule" } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -871,7 +871,7 @@
       "parameters": [{ "$ref": "#/components/parameters/AskID" }],
       "post": {
         "tags": ["egress"], "operationId": "answerEgressAsk", "x-flow-area": "egress",
-        "summary": "Answer a question", "description": "always: a rule allows the host for the whole sandbox, the asking project noted as the first asker. hour: allowed for one hour, kept in memory only (nothing saved, a restart forgets it). block: a rule refuses it. Connections waiting on it go ahead or are refused at once. not_found for a question no longer open, invalid_request (field answer) for another value.",
+        "summary": "Answer a question", "description": "always: a rule allows the host for the whole sandbox, the asking project noted as the first asker. pattern: a rule allows the question's pattern instead and replaces the allowing rules it matches (invalid_request, field answer, when the question has none). hour: allowed for one hour, kept in memory only (nothing saved, a restart forgets it). block: a rule refuses it. Connections waiting on it go ahead or are refused at once. not_found for a question no longer open, invalid_request (field answer) for another value.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EgressAnswer" } } } },
         "responses": { "204": { "description": "Answered." }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -1261,7 +1261,7 @@
         }
       },
       "EgressOverview": {
-        "type": "object", "required": ["enabled", "mode", "state", "today", "allowed", "blocked", "builtin", "own"],
+        "type": "object", "required": ["enabled", "mode", "state", "today", "allowed", "blocked", "builtin", "own", "merge"],
         "properties": {
           "enabled": { "type": "boolean", "description": "BACKEND_EGRESS_PROXY: the sandbox goes through Flow." },
           "mode": { "$ref": "#/components/schemas/EgressMode" },
@@ -1272,7 +1272,17 @@
           "allowed": { "type": "integer", "description": "Allowing rules." },
           "blocked": { "type": "integer", "description": "Denying rules." },
           "builtin": { "type": "array", "items": { "$ref": "#/components/schemas/EgressBuiltin" } },
-          "own": { "type": "array", "items": { "$ref": "#/components/schemas/EgressOwnAddress" }, "description": "Flow's own public IPv4 addresses, always refused." }
+          "own": { "type": "array", "items": { "$ref": "#/components/schemas/EgressOwnAddress" }, "description": "Flow's own public IPv4 addresses, always refused." },
+          "merge": { "type": "array", "items": { "$ref": "#/components/schemas/EgressMerge" }, "description": "Single-host rules one label glob could replace, a group per glob, verdict and port with at least two rules." }
+        }
+      },
+      "EgressMerge": {
+        "type": "object", "required": ["pattern", "verdict", "count"],
+        "properties": {
+          "pattern": { "type": "string", "description": "The label glob: the rules' first label with its one run of digits as *." },
+          "port": { "type": "integer", "description": "Absent: 443 and 80." },
+          "verdict": { "$ref": "#/components/schemas/EgressVerdict" },
+          "count": { "type": "integer", "description": "Rules it would replace (createEgressRule with the pattern does)." }
         }
       },
       "EgressOwnAddress": {
@@ -1282,7 +1292,7 @@
           "name": { "type": "string", "description": "The name it resolved from: BACKEND_PUBLIC_FQDN or the preview domain." }
         }
       },
-      "EgressRuleKind": { "type": "string", "description": "host: a host or *.domain. net: an IPv4 address or network, blocked after resolution in every mode.", "enum": ["host", "net"] },
+      "EgressRuleKind": { "type": "string", "description": "host: a host, *.domain or a label glob. net: an IPv4 address or network, blocked after resolution in every mode.", "enum": ["host", "net"] },
       "EgressModeUpdate": {
         "type": "object", "required": ["mode"],
         "properties": { "mode": { "$ref": "#/components/schemas/EgressMode" } }
@@ -1293,7 +1303,7 @@
         "properties": {
           "id": { "type": "string" },
           "kind": { "$ref": "#/components/schemas/EgressRuleKind" },
-          "pattern": { "type": "string", "description": "A host, or *.domain for every name below domain; kind net: a.b.c.d/n." },
+          "pattern": { "type": "string", "description": "A host, *.domain for every name below domain, or a label glob (build*.example.com: * is any text inside the first label); kind net: a.b.c.d/n." },
           "port": { "type": "integer", "description": "Absent: 443 and 80." },
           "verdict": { "$ref": "#/components/schemas/EgressVerdict" },
           "projectId": { "type": "string", "description": "The project that asked first; absent: added by hand or asked from outside a session." },
@@ -1308,7 +1318,7 @@
       "EgressRuleCreate": {
         "type": "object", "required": ["pattern", "verdict"],
         "properties": {
-          "pattern": { "type": "string", "description": "A host, *.domain, or an IPv4 address or network (deny only, no port)." },
+          "pattern": { "type": "string", "description": "A host, *.domain, a label glob (one * in the first label beside at least 3 other characters, a domain with a dot after it), or an IPv4 address or network (deny only, no port)." },
           "port": { "type": "integer" },
           "verdict": { "$ref": "#/components/schemas/EgressVerdict" },
           "projectId": { "type": "string", "description": "Noted as the first asker (from the Recent list); absent: by hand." }
@@ -1340,10 +1350,11 @@
           "sessionTitle": { "type": "string" },
           "askedAt": { "type": "string", "format": "date-time" },
           "expiresAt": { "type": "string", "format": "date-time", "description": "When the question closes unanswered." },
+          "pattern": { "type": "string", "description": "A label glob to allow instead of the host (answer pattern): the host's first label with its one run of digits as *, offered while an allowing rule for the port or another open question shares it and no rule names it yet." },
           "description": { "type": "string", "description": "What runs over the host, a few words written by the helper model; absent when the model does not know the host or was not asked yet." }
         }
       },
-      "EgressAnswerKind": { "type": "string", "enum": ["always", "hour", "block"] },
+      "EgressAnswerKind": { "type": "string", "enum": ["always", "hour", "block", "pattern"] },
       "EgressAnswer": {
         "type": "object", "required": ["answer"],
         "properties": { "answer": { "$ref": "#/components/schemas/EgressAnswerKind" } }

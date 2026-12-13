@@ -460,6 +460,21 @@ export interface EgressOverview {
   builtin: EgressBuiltin[];
   /** Flow's own public IPv4 addresses, always refused. */
   own: EgressOwnAddress[];
+  /**
+   * Single-host rules one label glob could replace, a group per glob, verdict and port with at least two
+   * rules.
+   */
+  merge: EgressMerge[];
+}
+
+export interface EgressMerge {
+  /** The label glob: the rules' first label with its one run of digits as *. */
+  pattern: string;
+  /** Absent: 443 and 80. */
+  port?: number;
+  verdict: EgressVerdict;
+  /** Rules it would replace (createEgressRule with the pattern does). */
+  count: number;
 }
 
 export interface EgressOwnAddress {
@@ -468,7 +483,10 @@ export interface EgressOwnAddress {
   name: string;
 }
 
-/** host: a host or *.domain. net: an IPv4 address or network, blocked after resolution in every mode. */
+/**
+ * host: a host, *.domain or a label glob. net: an IPv4 address or network, blocked after resolution in
+ * every mode.
+ */
 export type EgressRuleKind = "host" | "net";
 export const EGRESS_RULE_KIND_VALUES: readonly EgressRuleKind[] = ["host", "net"];
 
@@ -482,7 +500,10 @@ export const EGRESS_VERDICT_VALUES: readonly EgressVerdict[] = ["allow", "deny"]
 export interface EgressRule {
   id: string;
   kind: EgressRuleKind;
-  /** A host, or *.domain for every name below domain; kind net: a.b.c.d/n. */
+  /**
+   * A host, *.domain for every name below domain, or a label glob (build*.example.com: * is any text
+   * inside the first label); kind net: a.b.c.d/n.
+   */
   pattern: string;
   /** Absent: 443 and 80. */
   port?: number;
@@ -509,7 +530,10 @@ export interface EgressRule {
 }
 
 export interface EgressRuleCreate {
-  /** A host, *.domain, or an IPv4 address or network (deny only, no port). */
+  /**
+   * A host, *.domain, a label glob (one * in the first label beside at least 3 other characters, a
+   * domain with a dot after it), or an IPv4 address or network (deny only, no port).
+   */
   pattern: string;
   port?: number;
   verdict: EgressVerdict;
@@ -556,14 +580,20 @@ export interface EgressAsk {
   /** When the question closes unanswered. */
   expiresAt: string;
   /**
+   * A label glob to allow instead of the host (answer pattern): the host's first label with its one run
+   * of digits as *, offered while an allowing rule for the port or another open question shares it and
+   * no rule names it yet.
+   */
+  pattern?: string;
+  /**
    * What runs over the host, a few words written by the helper model; absent when the model does not
    * know the host or was not asked yet.
    */
   description?: string;
 }
 
-export type EgressAnswerKind = "always" | "hour" | "block";
-export const EGRESS_ANSWER_KIND_VALUES: readonly EgressAnswerKind[] = ["always", "hour", "block"];
+export type EgressAnswerKind = "always" | "hour" | "block" | "pattern";
+export const EGRESS_ANSWER_KIND_VALUES: readonly EgressAnswerKind[] = ["always", "hour", "block", "pattern"];
 
 export interface EgressAnswer {
   answer: EgressAnswerKind;

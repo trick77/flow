@@ -1349,7 +1349,7 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   allowing rules, the hour's allowances, then the mode: `off` (allow, log as `unlisted`), `ask`, `strict` (refuse);
   one mode for the whole sandbox, `owner_profile.egress_mode`, default `off`. A rule without a port is 443 and 80; an
   answer for another port stores that port, or the retry would ask again.
-  Rules (`egress_rules`, kind `host`: a host or `*.domain`, allow or deny; kind `net`: an IPv4 address or CIDR
+  Rules (`egress_rules`, kind `host`: a host, `*.domain` or a label glob, allow or deny; kind `net`: an IPv4 address or CIDR
   network, deny only, refused after resolution in every mode like the built-in refused classes, even for an allowed
   host) hold for the whole sandbox; the project that asked first
   is only noted, and its delete takes its rules in the same transaction (foreign key, cascade): another project's
@@ -1359,7 +1359,12 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   waits shorter); then refused. The question stays open 10 min, one per host and port however many connections ask
   (`egress.asked` / `egress.settled` on `/api/events`, a needs-you push note); the answer counts for the next try.
   Always and Block store a rule, Allow for 1 h is an allowance in memory only (a restart forgets it, nothing
-  saved). Every change (answer, rule by hand, removal, mode) settles the open questions it now decides. Questions
+  saved). Label glob (`build*.example.com`, `*` any text inside the first label, at least 3 other characters
+  there): numbered sibling hosts (Azure's `productionresultssaN.blob.core.windows.net`) would otherwise take a rule
+  and a question each. Flow suggests one (the first label's single digit run as `*`) on a question while an allowing
+  rule for the port or another open question shares it (answer `pattern`), and in the overview's `merge` for two
+  or more rules; never widens by itself. A stored glob removes the single-host rules of its verdict and port it
+  matches. Every change (answer, rule by hand, removal, mode) settles the open questions it now decides. Questions
   block no turn and do not count as busy. Rules and mode are read from memory per connection, written through to
   the database first.
   Descriptions: each host or pattern gets a few words on what runs over it, from the helper model (task
