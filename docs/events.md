@@ -450,7 +450,9 @@ of a step in the current cycle, `seq` = the event that began it, `at` its time, 
 tool call makes begins at that call's `tool.started`, not at the event that told: a plan at the call `plan.proposed`
 names, a merge or a release at its command's start, a deploy at its tool call's start (`end` its `tool.finished`), a refusal at the refused command's
 start when logged before it (else the refusal, `at` = `end`); a step ending with no pass open and no call behind it:
-that event, `at` = `end`. Sorted by `seq`; a
+that event, `at` = `end`. A plan proposed while the last one still waits (rejected, a "check again") after a plan
+check pass began since that one's pass: a plan pass of its own, the waiting plan's ending where that check pass began
+(a plan round too). Sorted by `seq`; a
 new cycle clears them but those of a plan check or mock round it keeps (begun since the approval, an open one
 too); at most 64, the oldest dropped. A run counted later (as unit or mock round) spans from its
 Agent call; a mock round that takes back a short plan's approval turns that plan's span into its own (proposal and

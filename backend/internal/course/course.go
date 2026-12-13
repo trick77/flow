@@ -664,8 +664,20 @@ func (f *Fold) Apply(e event.Event) {
 			// The course came back to the plan after an approval: a new cycle, from the furthest step it had reached.
 			f.openCycle(mark{f.seq, at}, true)
 		}
-		// The plan's pass begins with the call that proposed it.
-		f.beginAt(event.CourseStepIdPlan, f.startOf(p.ToolID, at), at)
+		// The plan's pass begins with the call that proposed it. A plan still waiting (rejected, not approved) whose
+		// pass began before the latest check pass did (the owner's "check again", a reviewer call after the rejection)
+		// ended where that check began: the proposal after the check is a pass of its own, else the UI files it under the
+		// check, the latest span before it.
+		start := f.startOf(p.ToolID, at)
+		if pl := f.steps[event.CourseStepIdPlan]; pl.state == event.CourseStateRunning {
+			if ci, pi := f.lastSpan(event.CourseStepIdPlanCheck), f.lastSpan(event.CourseStepIdPlan); ci >= 0 && pi >= 0 &&
+				f.spans[ci].Seq > f.spans[pi].Seq && start.seq > f.spans[ci].Seq {
+				f.closeSpan(event.CourseStepIdPlan, f.spans[ci].At)
+				pl.rounds++
+				f.addSpan(event.CourseStepIdPlan, start)
+			}
+		}
+		f.beginAt(event.CourseStepIdPlan, start, at)
 		f.planVersion++
 		f.planWaiting = true
 		f.versionProposed()

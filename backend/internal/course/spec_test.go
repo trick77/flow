@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/event"
 )
@@ -239,6 +240,46 @@ func TestSpec_failedReviewerCallCountsNoPass(t *testing.T) {
 		t.Fatalf("second pass answered %+v", c)
 	}
 	wantBacks(t, l.f.Backs(nil), back(event.CourseStepIdPlanCheck, event.CourseStepIdPlan, 1))
+}
+
+// A plan proposed after the owner's "check again" (a rejection, a message to the reviewer, its answer) is a pass of the
+// plan's own: the UI files a timeline item under the latest span at or before it, so v3 must not land in the check's.
+func TestSpec_planAfterCheckAgainIsItsOwnPass(t *testing.T) {
+	l := newSpecLog(t).session("c1", "rv1", "plan-reviewer").waited("w1", "rv1", "OBJECTIONS: 0") // seq 1-4
+	l.proposed().rejected().proposed().rejected()                                                 // v1 seq 5, v2 seq 7
+	l.send("s1", "rv1").waited("w2", "rv1", "OBJECTIONS: 0")                                      // seq 9-12
+	l.proposed()                                                                                  // v3 seq 13
+	wantSpans(t, l.f.Spans(),
+		sp{event.CourseStepIdPlanCheck, 1, true},
+		sp{event.CourseStepIdPlan, 5, true},
+		sp{event.CourseStepIdPlanCheck, 9, true},
+		sp{event.CourseStepIdPlan, 13, false})
+	spans := l.f.Spans()
+	ts := func(seq int) time.Time { return l.events[seq-1].TS }
+	if s := spans[0]; !s.At.Equal(ts(1)) || !s.End.Equal(ts(4)) {
+		t.Fatalf("first check %+v", s)
+	}
+	// The first plan pass holds v1 and v2 and ends where the second check began.
+	if s := spans[1]; !s.At.Equal(ts(5)) || !s.End.Equal(ts(9)) {
+		t.Fatalf("first plan pass %+v", s)
+	}
+	if s := spans[2]; !s.At.Equal(ts(9)) || !s.End.Equal(ts(12)) {
+		t.Fatalf("second check %+v", s)
+	}
+	if s := spans[3]; !s.At.Equal(ts(13)) || !s.At.After(spans[2].At) {
+		t.Fatalf("second plan pass %+v", s)
+	}
+	if p := want(t, l.f.Steps(nil), event.CourseStepIdPlan, event.CourseStateRunning, 2); p.Version != 3 {
+		t.Fatalf("plan %+v", p)
+	}
+	if c := want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 2); c.Read != 3 {
+		t.Fatalf("check %+v", c)
+	}
+	// A plain revision with no check between stays in its pass.
+	l.rejected().proposed()
+	if n := len(l.f.Spans()); n != 4 {
+		t.Fatalf("spans %+v", l.f.Spans())
+	}
 }
 
 // An orchestrator does not check twice: a proposal after its check leaves the check as it was.
