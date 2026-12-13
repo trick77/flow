@@ -240,10 +240,16 @@ against targeted escapes.
   hold worked in with no further check; a further check only when the owner asks ("Check again"): `send_message` to
   the same review session with what changed since the version it read, then `wait_for_sessions`; after the approval
   end the turn. Subagent `mock-writer` (tools Read, Glob, Grep, Write, Edit; `inherit`, the session's model) writes
-  the mock: the session is held in plan for good, where Claude Code writes nothing but the plan, so its definition
-  carries `permissionMode: acceptEdits` (`StartAgent.permissionMode`, only that value taken), and its own calls run in
-  that mode, not the session's plan; a write outside the session's directories still asks the owner. Not measured on
-  a live session yet. Enforced: the sidecar's spec guard (`guard.ts`, `specSession`) denies a Bash call, a
+  the mock: the session is held in plan for good, where Claude Code writes nothing but the plan, and runs a subagent
+  in plan too, its definition's `permissionMode` ignored (measured on Claude Code 2.1.341: the mock-writer got the
+  plan-mode reminder and wrote a plan, not the mock). So the sidecar opens a window per mock-writer call
+  (`mockWriterHook`): its PreToolUse sets the SDK to `acceptEdits` before the launch, its result (PostToolUse,
+  PostToolUseFailure, awaited; a refused launch's result message) puts Flow's mode back after the last open run, the
+  turn's end at the latest; only while the spec guard holds and Flow's mode is plan. The mode is the session's, so in
+  the window a Write, Edit, MultiEdit, NotebookEdit or Bash of anyone but the mock-writer (the lead, a subagent
+  launched beside it) is asked of the owner (`mockWindowScopeHook`). Flow's mode stays plan, no `session.settings`; the SDK's `acceptEdits` reports
+  meanwhile are no drift. The definition keeps `permissionMode: acceptEdits` (`StartAgent.permissionMode`, only that
+  value taken). A write outside the session's directories still asks the owner. Enforced: the sidecar's spec guard (`guard.ts`, `specSession`) denies a Bash call, a
   subagent's too, in every mode, unasked, whose simple command runs `git` commit, push, pull, merge, rebase, reset,
   stash, tag, cherry-pick, revert, am or update-ref, or `gh pr`/`gh release`, the implementer's git denies in spirit
   ("Implementer sessions"); a slip guard, no boundary (`sh -c`, a variable, `gh api` pass). Its tool server is a
@@ -442,7 +448,8 @@ against targeted escapes.
   `default`, `acceptEdits`, `bypassPermissions` and `dontAsk`
   ([permissions](https://code.claude.com/docs/en/agent-sdk/permissions)) map to no Flow mode: a report of one (init, status, a
   `setPermissionMode` answer) puts Flow's mode back once, a re-assert answered with such a mode again raises the
-  notice `mode_unmapped`; a mode Flow has ends the drift. Only the owner changes the mode (the picker, a plan
+  notice `mode_unmapped`; a mode Flow has ends the drift. Exception: a spec session's mock-writer window
+  (`acceptEdits`, "Session kind") is no drift and never shown. Only the owner changes the mode (the picker, a plan
   approval): "allow always" drops the `setMode` suggestions of a tool request. A host replaying a log takes the
   session row's mode or cap for one outside the enum.
   OpenCode:

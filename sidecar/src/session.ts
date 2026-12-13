@@ -414,6 +414,11 @@ export class Session {
   // query holds nothing up.
   private settingsChain: Promise<void> = Promise.resolve();
   private settingsQuery: Query | undefined;
+  // mockWriting: the mock-writer runs (their Agent call's tool_use_id) the
+  // SDK left plan for, acceptEdits (mockWriterStart); mockOpened resolves once
+  // that mode is set.
+  private mockWriting = new Set<string>();
+  private mockOpened: Promise<void> = Promise.resolve();
   // deliveryChain passes user messages waiting for their attachments' files
   // to the prompt stream in order; deliveries counts those still on it.
   private deliveryChain: Promise<void> = Promise.resolve();
@@ -1065,6 +1070,11 @@ export class Session {
         return due;
       },
       sessionCrons: (crons) => this.sessionCrons(crons),
+      mockWriter: {
+        start: (id) => this.mockWriterStart(id),
+        end: (id) => this.mockWriterEnd(id),
+        open: () => this.mockWriting.size > 0,
+      },
       env: this.deps.env,
       stderr: this.deps.stderr,
     });
@@ -1106,6 +1116,8 @@ export class Session {
       this.input = undefined;
       this.cancelRequests(CANCELLED);
       this.startedTools.clear();
+      // The next query starts in Flow's mode.
+      this.mockWriting.clear();
       // The background tasks went with the process. One that reported its
       // own end already has it, and an ambient one shows no run to end.
       for (const task of this.background) {
@@ -1274,6 +1286,7 @@ export class Session {
       }
     }
     this.admission?.toolResults(m);
+    this.mockWriterResults(m);
     this.lifecycle(m);
     await this.steered(m);
     if (
@@ -1561,6 +1574,9 @@ export class Session {
     this.startedTools.clear();
     // So do the shell commands still counted as running.
     this.admission?.turnEnded();
+    // A mock-writer's window never outlasts its turn (an interrupt, a call
+    // whose result hook never came).
+    if (this.mockWriting.size > 0) void this.mockWriterClose();
     this.watchHeld();
     for (const w of this.idleWaiters.splice(0)) w();
   }
@@ -1720,6 +1736,8 @@ export class Session {
     if (typeof sdkMode !== "string" || q === undefined || this.q !== q) {
       return;
     }
+    // The mode of a mock-writer's window, not a drift.
+    if (sdkMode === "acceptEdits" && this.mockWriting.size > 0) return;
     if (fromSDKMode(sdkMode) !== undefined) {
       if (this.modeDrift?.q === q) this.modeDrift = undefined;
       return;
@@ -1767,6 +1785,88 @@ export class Session {
     }
   }
 
+  // mockWriterStart opens a window for a spec session's mock-writer run: the
+  // SDK goes to acceptEdits while it runs, since Claude Code runs a subagent
+  // of a session in plan in plan, whatever its definition says
+  // (mockWriterHook). Flow's mode stays plan, the owner sees no change. Only
+  // while the spec guard holds and the session is in plan: a continued
+  // session writes anyway. The launch waits for the mode, not for a failure.
+  private mockWriterStart(id: string): Promise<void> {
+    const q = this.q;
+    if (q === undefined || this.mode !== "plan" || !this.specGuarded()) {
+      return Promise.resolve();
+    }
+    this.mockWriting.add(id);
+    if (this.mockWriting.size > 1) return this.mockOpened;
+    this.mockOpened = new Promise((resolve) => {
+      this.onSettingsChain(q, [
+        async () => {
+          try {
+            // Any run still open, not just the opener: one that joined
+            // waits for this step.
+            if (this.q !== q || this.mockWriting.size === 0) return;
+            if (this.mode !== "plan") return;
+            await q.setPermissionMode("acceptEdits");
+          } catch (err) {
+            this.deps.log(`setPermissionMode failed: ${errorText(err)}`);
+          } finally {
+            resolve();
+          }
+        },
+      ]);
+    });
+    return this.mockOpened;
+  }
+
+  // mockWriterEnd closes a run's window with its result; the last one puts
+  // Flow's mode back on the SDK (an owner's continue meanwhile stands).
+  private mockWriterEnd(id: string): Promise<void> {
+    if (!this.mockWriting.delete(id) || this.mockWriting.size > 0) {
+      return Promise.resolve();
+    }
+    return this.mockWriterClose();
+  }
+
+  // mockWriterResults ends the windows of calls whose result came back
+  // without a result hook: a launch refused after its PreToolUse opened one
+  // (another hook, a deny rule, the owner) gets neither PostToolUse nor
+  // PostToolUseFailure.
+  private mockWriterResults(m: SDKMessage): void {
+    if (m.type !== "user" || this.mockWriting.size === 0) return;
+    const content = obj((m as Record<string, unknown>).message)?.content;
+    if (!Array.isArray(content)) return;
+    for (const c of content) {
+      const b = obj(c);
+      const id = str(b?.tool_use_id);
+      if (b?.type === "tool_result" && id !== undefined) {
+        void this.mockWriterEnd(id);
+      }
+    }
+  }
+
+  // mockWriterClose puts Flow's mode back on the SDK after a window and
+  // resolves once it is.
+  private mockWriterClose(): Promise<void> {
+    this.mockWriting.clear();
+    const q = this.running(this.q);
+    if (q === undefined) return Promise.resolve();
+    return new Promise((resolve) => {
+      this.onSettingsChain(q, [
+        async () => {
+          try {
+            if (this.q !== q || this.mockWriting.size > 0) return;
+            const r = await q.setPermissionMode(toSDKMode(this.mode));
+            this.sdkModeReported(q, r?.mode);
+          } catch (err) {
+            this.deps.log(`setPermissionMode failed: ${errorText(err)}`);
+          } finally {
+            resolve();
+          }
+        },
+      ]);
+    });
+  }
+
   // running is the query a change was made for while it still runs.
   private running(q: Query | undefined): Query | undefined {
     return q !== undefined && this.q === q ? q : undefined;
@@ -1792,6 +1892,8 @@ export class Session {
     try {
       const live = this.running(q);
       if (live === undefined) return; // the next query starts with this.mode
+      // plan during a mock-writer's window: its close puts it on the SDK.
+      if (mode === "plan" && this.mockWriting.size > 0) return;
       try {
         const r = await live.setPermissionMode(toSDKMode(mode));
         this.sdkModeReported(q, r?.mode);
