@@ -2069,6 +2069,9 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 	if se.ParentID != nil {
 		spec.ParentID = *se.ParentID
 	}
+	if se.SpecID != nil {
+		spec.SpecID = *se.SpecID
+	}
 	if se.WorksIn != nil {
 		spec.WorkIn, spec.ReviewRole = *se.WorksIn, se.ReviewRole
 	}

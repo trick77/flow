@@ -1162,13 +1162,18 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	if err != nil {
 		return flowdproto.SessionState{}, err
 	}
+	budget := specCopyBudget()
 	for _, w := range sp.Worktrees {
 		if hasWorktree(spec.Worktrees, w.Repo) {
 			continue
 		}
+		fresh := sp.SpecID != "" && !s.worktreeMade(sp.ProjectDir, sp.Name, w.Repo)
 		st, err := s.addWorktree(ctx, sp.ProjectDir, sp.Name, w)
 		if err != nil {
 			return flowdproto.SessionState{}, err
+		}
+		if fresh {
+			s.copyFromSpec(ctx, sp, st, budget)
 		}
 		spec.Worktrees = append(spec.Worktrees, st)
 		if err := s.writeSpec(spec); err != nil {

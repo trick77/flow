@@ -556,7 +556,7 @@ func TestCreate_orchestrated(t *testing.T) {
 	}
 	spec, ok := r.sb.api.Spec(s.Summary.ID)
 	if !ok || spec.Model != "claude-fable-5-2" || spec.Effort != event.EffortMedium ||
-		spec.Mode != event.PermissionModeAuto || !spec.FromSpec || spec.Spec {
+		spec.Mode != event.PermissionModeAuto || !spec.FromSpec || spec.SpecID != s.Summary.SpecID || spec.Spec {
 		t.Errorf("spec %+v (found %v)", spec, ok)
 	}
 }
