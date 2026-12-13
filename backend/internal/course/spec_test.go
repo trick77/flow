@@ -1,0 +1,211 @@
+package course
+
+import (
+	"reflect"
+	"slices"
+	"testing"
+
+	"github.com/trick77/flow/internal/event"
+)
+
+func newSpecLog(t *testing.T) *log {
+	l := newLog(t)
+	l.f = NewSpec()
+	l.f.Defaults = []string{"master"}
+	return l
+}
+
+// send is a send_message call to session that was delivered.
+func (l *log) send(tool, session string) *log {
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: tool, Name: "mcp__flow__send_message", Kind: event.ToolKindMCP,
+		Input: raw(map[string]string{"session": session, "text": "check again"})})
+	return l.add(event.KindToolFinished, event.ToolFinished{ToolID: tool, Status: event.ToolStatusOk})
+}
+
+// waited is a wait_for_sessions call whose answer tells session done with its last text answer.
+func (l *log) waited(tool, session, answer string) *log {
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: tool, Name: "mcp__flow__wait_for_sessions", Kind: event.ToolKindMCP})
+	out := session + " \"plan check\" status=done mode=plan review=plan-reviewer\n  " + answer
+	return l.add(event.KindToolFinished, event.ToolFinished{ToolID: tool, Status: event.ToolStatusOk, Output: out})
+}
+
+func (l *log) rejected() *log {
+	return l.add(event.KindPlanResolved, event.PlanResolved{RequestID: "p", Decision: event.PlanDecisionRejected})
+}
+
+func ids(steps []event.CourseStep) []event.CourseStepId {
+	var out []event.CourseStepId
+	for _, s := range steps {
+		out = append(out, s.ID)
+	}
+	return out
+}
+
+func wantIDs(t *testing.T, steps []event.CourseStep, want ...event.CourseStepId) {
+	t.Helper()
+	if got := ids(steps); !slices.Equal(got, want) {
+		t.Fatalf("steps %v, want %v", got, want)
+	}
+}
+
+// A spec session's course is mock, mock review, plan and plan check; nothing it runs after the approval shows a
+// later step, and the guard asks for nothing.
+func TestSpec_shape(t *testing.T) {
+	l := newSpecLog(t)
+	wantIDs(t, l.f.Steps(nil), event.CourseStepIdPlan, event.CourseStepIdPlanCheck)
+	// The mock-writer's run is a mock round, whatever it writes; only its pages are listed.
+	l.agent("m1", "mock-writer").wrote("m1", "w1", "mocks/x.html").wrote("m1", "w2", "mocks/x.css")
+	want(t, l.f.Steps(nil), event.CourseStepIdMock, event.CourseStateRunning, 1)
+	l.done("m1")
+	steps := l.f.Steps(nil)
+	wantIDs(t, steps, event.CourseStepIdMock, event.CourseStepIdMockReview, event.CourseStepIdPlan,
+		event.CourseStepIdPlanCheck)
+	want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 1)
+	want(t, steps, event.CourseStepIdMockReview, event.CourseStateRunning, 1)
+	if m := l.f.Mocks(); len(m) != 1 || m[0].File != "mocks/x.html" || m[0].Round != 1 {
+		t.Fatalf("mocks %+v", m)
+	}
+
+	l.session("c1", "rv1", "plan-reviewer").waited("w1", "rv1", "OBJECTIONS: 0").proposed().approved()
+	l.agent("u1", "implementer").wrote("u1", "w3", "a.go").done("u1").commit("c1").review("r1", twoFindings)
+	l.bash("p1", "git push origin HEAD:master", event.ToolStatusOk).bash("m2", "gh pr merge 3 --rebase", event.ToolStatusOk)
+	l.saw(pushed)
+	steps = l.f.Steps(pushed)
+	wantIDs(t, steps, event.CourseStepIdMock, event.CourseStepIdMockReview, event.CourseStepIdPlan,
+		event.CourseStepIdPlanCheck)
+	want(t, steps, event.CourseStepIdPlan, event.CourseStateDone, 1)
+	want(t, steps, event.CourseStepIdPlanCheck, event.CourseStateDone, 1)
+	if l.f.Units() != nil || l.f.Passes() != nil || l.f.Pull() != nil || l.f.Earlier() != nil {
+		t.Fatalf("units %+v passes %+v pull %+v earlier %+v", l.f.Units(), l.f.Passes(), l.f.Pull(), l.f.Earlier())
+	}
+	if slices.ContainsFunc(l.f.Spans(), func(s event.CourseSpan) bool { return !slices.Contains(specSteps, s.Step) }) {
+		t.Fatalf("spans %+v", l.f.Spans())
+	}
+	if v := l.f.CheckIn("gh pr merge 3 --rebase", "", []Git{{Repo: "o/r", Head: "c9", Hook: true, Ahead: 1}}); len(v.Missing) != 0 {
+		t.Fatalf("guard %+v", v)
+	}
+	if l.f.GitMoved() {
+		t.Fatal("a spec session's course asks for git")
+	}
+}
+
+// The session's own write of a mock asset counts as a mock round too; after the approval it does not.
+func TestSpec_ownMockWrite(t *testing.T) {
+	l := newSpecLog(t)
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "w1", Name: "Write", Kind: event.ToolKindWrite, Path: "m/x.svg"})
+	want(t, l.f.Steps(nil), event.CourseStepIdMock, event.CourseStateRunning, 1)
+	if l.f.Mocks() != nil {
+		t.Fatalf("mocks %+v", l.f.Mocks())
+	}
+	l.turnEnded()
+	want(t, l.f.Steps(nil), event.CourseStepIdMockReview, event.CourseStateRunning, 1)
+}
+
+// An orchestrator's course does not know the mock-writer: its run changes nothing.
+func TestSpec_mockWriterIsNoneOfAnOrchestrators(t *testing.T) {
+	l := newLog(t).proposed().approved()
+	before := l.f.Steps(nil)
+	l.agent("m1", "mock-writer").wrote("m1", "w1", "mocks/x.html").done("m1")
+	if got := l.f.Steps(nil); !reflect.DeepEqual(got, before) {
+		t.Fatalf("steps %+v, want %+v", got, before)
+	}
+	if l.f.Mocks() != nil || l.f.Units() != nil {
+		t.Fatalf("mocks %+v units %+v", l.f.Mocks(), l.f.Units())
+	}
+}
+
+func TestPlanVersions(t *testing.T) {
+	for name, l := range map[string]*log{"spec": newSpecLog(t), "orchestrator": newLog(t)} {
+		l.proposed().rejected().proposed().rejected().proposed()
+		if p := want(t, l.f.Steps(nil), event.CourseStepIdPlan, event.CourseStateRunning, 0); p.Version != 3 {
+			t.Fatalf("%s: plan %+v", name, p)
+		}
+		if c := want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStatePending, 0); c.Read != 0 {
+			t.Fatalf("%s: read without a check %+v", name, c)
+		}
+		// The proposal after the approval opens a new cycle: version 1 again.
+		l.approved().proposed()
+		if p := want(t, l.f.Steps(nil), event.CourseStepIdPlan, event.CourseStateRunning, 0); p.Version != 1 {
+			t.Fatalf("%s: plan of the new cycle %+v", name, p)
+		}
+	}
+}
+
+// A check runs before the proposal it belongs to; a second pass through the same review session while a plan waits
+// reads the re-proposal that works its objections in.
+func TestSpec_checkReadsTheVersionAfterIt(t *testing.T) {
+	l := newSpecLog(t).session("c1", "rv1", "plan-reviewer")
+	if c := want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 1); c.Read != 1 {
+		t.Fatalf("check before any plan %+v", c)
+	}
+	l.waited("w1", "rv1", "OBJECTIONS: 1\n  1. a → b → c")
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 1)
+	l.proposed()
+	if c := want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 1); c.Read != 1 {
+		t.Fatalf("check of plan 1 %+v", c)
+	}
+	l.rejected().proposed().rejected().proposed()
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateStale, 1)
+
+	// v3 waits: a further pass through the same session reads it until v4 follows.
+	l.send("s1", "rv1")
+	if c := want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 2); c.Read != 3 || c.Count != 2 {
+		t.Fatalf("second pass %+v", c)
+	}
+	l.waited("w2", "rv1", "OBJECTIONS: 1\n  1. d → e → f")
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 2)
+	l.rejected().proposed()
+	steps := l.f.Steps(nil)
+	if c := want(t, steps, event.CourseStepIdPlanCheck, event.CourseStateDone, 2); c.Read != 4 || c.Count != 2 {
+		t.Fatalf("second pass after v4 %+v", c)
+	}
+	if p := want(t, steps, event.CourseStepIdPlan, event.CourseStateRunning, 0); p.Version != 4 {
+		t.Fatalf("plan %+v", p)
+	}
+	wantBacks(t, l.f.Backs(nil), back(event.CourseStepIdPlanCheck, event.CourseStepIdPlan, 1))
+	wantObj := []event.CourseObjection{{Claim: "a", Why: "b", Change: "c", Pass: 1}, {Claim: "d", Why: "e", Change: "f", Pass: 2}}
+	if got := l.f.Objections(); !reflect.DeepEqual(got, wantObj) {
+		t.Fatalf("objections %+v, want %+v", got, wantObj)
+	}
+}
+
+// A revision after the check with none before it leaves the check stale; a further pass clears it.
+func TestSpec_staleCheck(t *testing.T) {
+	for _, reproposed := range []bool{false, true} {
+		l := newSpecLog(t).proposed().rejected().proposed().rejected().session("c1", "rv1", "plan-reviewer").
+			waited("w1", "rv1", "OBJECTIONS: 0").proposed()
+		if c := want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 1); c.Read != 3 {
+			t.Fatalf("check %+v", c)
+		}
+		l.rejected().proposed()
+		if c := want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateStale, 1); c.Read != 3 {
+			t.Fatalf("stale check %+v", c)
+		}
+		l.send("s1", "rv1").waited("w2", "rv1", "OBJECTIONS: 0")
+		read := 4
+		if reproposed {
+			l.rejected().proposed()
+			read = 5
+		}
+		if c := want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 2); c.Read != read || c.Count != 2 {
+			t.Fatalf("re-proposed %v: check %+v", reproposed, c)
+		}
+	}
+}
+
+// An orchestrator does not check twice: a proposal after its check leaves the check as it was.
+func TestOrchestrator_proposalAfterTheCheckIsNotStale(t *testing.T) {
+	l := newLog(t).checked("pr1", "OBJECTIONS: 0").proposed().rejected().proposed()
+	steps := l.f.Steps(nil)
+	if c := want(t, steps, event.CourseStepIdPlanCheck, event.CourseStateDone, 1); c.Read != 1 {
+		t.Fatalf("check %+v", c)
+	}
+	if p := want(t, steps, event.CourseStepIdPlan, event.CourseStateRunning, 1); p.Version != 2 {
+		t.Fatalf("plan %+v", p)
+	}
+	// Its review session's answer does not end the check either: the approval does, as before.
+	l2 := newLog(t).session("c1", "rv1", "plan-reviewer").waited("w1", "rv1", "OBJECTIONS: 0").proposed()
+	want(t, l2.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 1)
+	l2.approved()
+	want(t, l2.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 1)
+}

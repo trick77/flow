@@ -33,18 +33,37 @@ func result(n int) string {
 
 func TestObjections_fromAnAgentCheck(t *testing.T) {
 	l := newLog(t).proposed().checked("pr1", "Some words first.\nOBJECTIONS: 2\n1. a → b → c\n2. d -> e")
-	want := []event.CourseObjection{{Claim: "a", Why: "b", Change: "c"}, {Claim: "d", Why: "e"}}
+	want := []event.CourseObjection{{Claim: "a", Why: "b", Change: "c", Pass: 1}, {Claim: "d", Why: "e", Pass: 1}}
 	if got := l.f.Objections(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("objections %+v, want %+v", got, want)
 	}
-	// A second check replaces them; one with none leaves none.
+	// A second check adds its own as pass 2, the first pass's stay; one with none adds none.
 	l.checked("pr2", "OBJECTIONS: 1\n1. x → y → z")
-	if got := l.f.Objections(); !reflect.DeepEqual(got, []event.CourseObjection{{Claim: "x", Why: "y", Change: "z"}}) {
+	want = append(want, event.CourseObjection{Claim: "x", Why: "y", Change: "z", Pass: 2})
+	if got := l.f.Objections(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("objections after the second check %+v", got)
 	}
 	l.checked("pr3", "OBJECTIONS: 0")
+	if got := l.f.Objections(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("objections after a check with none %+v", got)
+	}
+	// The first check after the approval checks the next plan: pass 1 again, the earlier ones go.
+	l.approved().checked("pr4", "OBJECTIONS: 0")
 	if got := l.f.Objections(); got != nil {
-		t.Fatalf("objections of a check with none %+v", got)
+		t.Fatalf("objections of the approved plan's checks %+v", got)
+	}
+}
+
+// The cap drops the oldest pass's objections first.
+func TestObjections_capDropsTheOldestPass(t *testing.T) {
+	l := newLog(t).proposed()
+	five := "OBJECTIONS: 5\n1. a\n2. b\n3. c\n4. d\n5. e"
+	for i := range maxObjections/5 + 1 {
+		l.checked(fmt.Sprintf("pr%d", i), five)
+	}
+	got := l.f.Objections()
+	if len(got) != maxObjections || got[0].Pass != 2 || got[len(got)-1].Pass != maxObjections/5+1 {
+		t.Fatalf("objections %+v", got)
 	}
 }
 
@@ -62,7 +81,8 @@ func TestObjections_fromAReviewSession(t *testing.T) {
 	out := "other \"x\" status=done mode=auto\n  OBJECTIONS: 1\n  1. not this → no → no\n" +
 		"rv1 \"plan check\" status=done mode=auto review=plan-reviewer\n  OBJECTIONS: 2\n  1. a long\n  claim → b → c\n  \n  2. d → e → f"
 	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "w1", Status: event.ToolStatusOk, Output: out})
-	want := []event.CourseObjection{{Claim: "a long claim", Why: "b", Change: "c"}, {Claim: "d", Why: "e", Change: "f"}}
+	want := []event.CourseObjection{{Claim: "a long claim", Why: "b", Change: "c", Pass: 1},
+		{Claim: "d", Why: "e", Change: "f", Pass: 1}}
 	if got := l.f.Objections(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("objections %+v, want %+v", got, want)
 	}

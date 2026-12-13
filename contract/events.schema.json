@@ -964,12 +964,12 @@
     },
     "CourseStepId": {
       "type": "string",
-      "description": "A step of an orchestrated session's course, in course order. mock (a mock round being built) and mock_review (the owner looks at it) appear only once a mock round ran.",
+      "description": "A step of an orchestrated session's course, in course order. mock (a mock round being built) and mock_review (the owner looks at it) appear only once a mock round ran. A spec session's course has only mock, mock_review, plan and plan_check.",
       "enum": ["mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release", "deploy"]
     },
     "CourseState": {
       "type": "string",
-      "description": "A step's stamp. stale: stamped for a commit HEAD has moved past (gate). missing: the merge needs it and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let the merge through without it. off: the step does not apply (no pre-push hook, so no gate). none: the step does not happen in this cycle: a round of work that began without a plan (plan, plan_check); it blocks nothing. ci: release of a repository whose own CI releases on every push to its default branch, merged and no version tag on origin holds the merge yet.",
+      "description": "A step's stamp. stale: stamped for a commit HEAD has moved past (gate), or, in a spec session, the last plan check read an older plan version than the one proposed since (plan_check). missing: the merge needs it and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let the merge through without it. off: the step does not apply (no pre-push hook, so no gate). none: the step does not happen in this cycle: a round of work that began without a plan (plan, plan_check); it blocks nothing. ci: release of a repository whose own CI releases on every push to its default branch, merged and no version tag on origin holds the merge yet.",
       "enum": ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none", "ci"]
     },
     "CourseStep": {
@@ -985,7 +985,9 @@
         "cut": { "type": "boolean", "description": "code_review: its output was cut, so the findings were not counted." },
         "level": { "type": "string", "description": "code_review: the level it ran at (high, medium, ...)." },
         "pr": { "type": "integer", "description": "merge: the pull request merged." },
-        "repo": { "type": "string", "description": "gate, merge, release: the repository (owner/name) the step is for; only while more than one repository is in the cycle, absent otherwise." }
+        "repo": { "type": "string", "description": "gate, merge, release: the repository (owner/name) the step is for; only while more than one repository is in the cycle, absent otherwise." },
+        "version": { "type": "integer", "description": "plan: the plans proposed in the cycle, from 1 (each proposal is the next version); absent before the first." },
+        "read": { "type": "integer", "description": "plan_check: the plan version the last check read: the first one proposed after it began; while none has, the version waiting for the owner, else the one the next proposal gets. Absent while no check ran in the cycle." }
       }
     },
     "CourseBack": {
@@ -1054,7 +1056,8 @@
       "properties": {
         "claim": { "type": "string", "description": "The claim in the plan it objects to, cut to 300 bytes." },
         "why": { "type": "string", "description": "Why it is wrong, cut to 300 bytes; absent when the line had no such part." },
-        "change": { "type": "string", "description": "What to change, cut to 300 bytes; absent when the line had no such part." }
+        "change": { "type": "string", "description": "What to change, cut to 300 bytes; absent when the line had no such part." },
+        "pass": { "type": "integer", "description": "The check pass of the cycle that raised it, from 1 (the plan_check step's count when that pass began): the highest is the last check's, lower ones an earlier pass's." }
       }
     },
     "CourseFinding": {
@@ -1135,7 +1138,7 @@
         "spans": { "type": "array", "items": { "$ref": "#/$defs/CourseSpan" }, "description": "Where each pass of a step in the current cycle began, by seq; at most 64, the oldest dropped; absent while there is none." },
         "units": { "type": "array", "items": { "$ref": "#/$defs/CourseUnit" }, "description": "The runs of the current cycle, in start order; at most 64, the oldest dropped; absent while there is none." },
         "mocks": { "type": "array", "items": { "$ref": "#/$defs/CourseMockFile" }, "description": "The .html files the mock rounds of the current cycle wrote, in write order; at most 32, the oldest dropped; absent while there is none." },
-        "objections": { "type": "array", "items": { "$ref": "#/$defs/CourseObjection" }, "description": "The last finished plan check's objections, in its order; at most 5; absent when it had none or its answer was not readable." },
+        "objections": { "type": "array", "items": { "$ref": "#/$defs/CourseObjection" }, "description": "The plan check passes' objections of the cycle, oldest pass first, each pass's in its order (pass); at most 5 per pass and 20 in all, the oldest pass's dropped first; absent when none had any or their answers were not readable." },
         "passes": { "type": "array", "items": { "$ref": "#/$defs/CoursePass" }, "description": "The code review passes of the current cycle, in order; at most 8, the oldest dropped; absent while there is none." },
         "gateLine": { "type": "string", "description": "The last non-empty line the pre-push hook of the push that passed the gate printed (the output before git's own report from its To <url> line on, git's progress lines skipped), ANSI escapes stripped, cut to 200 bytes; absent when that push ran in the background, its hook printed nothing, ran other commands after it, or the gate is not done on the current HEAD." },
         "pull": { "$ref": "#/$defs/CoursePull", "description": "The cycle's pull request; absent while there is none." },

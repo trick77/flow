@@ -327,7 +327,7 @@ func New(cfg Config) (*Host, error) {
 	}
 	h.loadSecrets()
 	if courseOn(cfg.Spec) {
-		h.course = course.New() // default branches from the logged worktree.added events
+		h.course = newCourse(cfg.Spec) // default branches from the logged worktree.added events
 		h.tops, h.repoDirs, h.asked, h.pinning = map[string]bool{}, map[string][2]string{}, map[string]bool{}, map[string]bool{}
 		if cfg.Repos != nil {
 			h.tags = newStamper(cfg.Repos, h.courseTagged, cfg.Log)

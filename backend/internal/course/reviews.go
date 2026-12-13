@@ -14,71 +14,125 @@ import (
 const (
 	maxPasses        = 8   // Fold.Passes: beyond it the oldest go
 	maxFindings      = 32  // findings kept per pass: the first ones
-	maxCheckSessions = 8   // plan review sessions waited for at once
+	maxCheckSessions = 8   // plan review sessions waited for at once, and known for a further pass
 	maxReviewText    = 300 // bytes of an objection's part, a finding's summary
 	maxFindingFile   = 200 // bytes of a finding's file
+	maxObjections    = 20  // Fold.Objections over the cycle's check passes (5 a pass): beyond it the oldest pass's go
 )
 
 // reviews is what the fold keeps for Objections and Passes: what the plan check and the code review answered. Nothing
-// here changes a step.
+// here changes a step but a spec session's check pass, which ends with its review session's answer.
 type reviews struct {
-	objections []event.CourseObjection // the last finished plan check's
+	objections []event.CourseObjection // the cycle's check passes', oldest pass first
 	passes     []event.CoursePass      // the cycle's code review passes, in order
-	sessions   []string                // plan review sessions started for the open check (Fold.checkChild), by id
+	sessions   []checkWait             // plan review sessions whose answer is due (Fold.checkChild)
+	// reviewers are the plan review sessions the session started, oldest first: a message to one is a further check
+	// pass. Kept across cycles: the session is a reviewer whatever plan it checks.
+	reviewers []string
 }
 
-// checkBegan forgets the last check's objections: a new check runs.
-func (f *Fold) checkBegan() { f.rv.objections = nil }
+// checkWait is a plan review session whose answer to a check pass is due.
+type checkWait struct {
+	id   string
+	pass int
+}
 
-// checkSession notes a started plan review session: its answer comes in a wait_for_sessions answer.
-func (f *Fold) checkSession(id string) {
-	if id == "" || !f.checkChild || slices.Contains(f.rv.sessions, id) {
+// checkBegan begins check pass pass. The cycle's first forgets the earlier checks' objections; a further one keeps
+// them: they are its earlier passes'.
+func (f *Fold) checkBegan(pass int) {
+	if pass <= 1 {
+		f.rv.objections = nil
+	}
+}
+
+// checkSession notes a started plan review session: its answer to pass comes in a wait_for_sessions answer, and a
+// message to it later asks for a further pass.
+func (f *Fold) checkSession(id string, pass int) {
+	if id == "" {
 		return
 	}
-	f.rv.sessions = append(f.rv.sessions, id)
+	if !slices.Contains(f.rv.reviewers, id) {
+		f.rv.reviewers = append(f.rv.reviewers, id)
+		if n := len(f.rv.reviewers) - maxCheckSessions; n > 0 {
+			f.rv.reviewers = slices.Delete(f.rv.reviewers, 0, n)
+		}
+	}
+	if f.checkChild {
+		f.checkAwait(id, pass)
+	}
+}
+
+// reviewer: id is a plan review session the session started.
+func (f *Fold) reviewer(id string) bool { return id != "" && slices.Contains(f.rv.reviewers, id) }
+
+// checkAwait waits for a review session's answer to pass; an answer still due from it belongs to the newer pass.
+func (f *Fold) checkAwait(id string, pass int) {
+	f.rv.sessions = slices.DeleteFunc(f.rv.sessions, func(w checkWait) bool { return w.id == id })
+	f.rv.sessions = append(f.rv.sessions, checkWait{id, pass})
 	if n := len(f.rv.sessions) - maxCheckSessions; n > 0 {
 		f.rv.sessions = slices.Delete(f.rv.sessions, 0, n)
 	}
 }
 
-// checkSessionsGone forgets the plan review sessions: their answers count for no check any more (Fold.checkChild off).
+// checkSessionsGone forgets the plan review sessions' answers due: they count for no check any more (Fold.checkChild
+// off). The sessions stay reviewers.
 func (f *Fold) checkSessionsGone() { f.rv.sessions = nil }
 
-// checkAnswered takes a plan reviewer's answer: its objections are the check's, when it is readable.
-func (f *Fold) checkAnswered(answer string) {
+// checkAnswered takes a plan reviewer's answer to check pass pass: its objections are that pass's, when it is
+// readable. The cap drops the oldest pass's first.
+func (f *Fold) checkAnswered(answer string, pass int) {
 	list, ok := adapterkit.Objections(answer)
 	if !ok {
 		return
 	}
-	f.rv.objections = nil
+	f.rv.objections = slices.DeleteFunc(f.rv.objections, func(o event.CourseObjection) bool { return o.Pass == pass })
 	for _, o := range list {
 		f.rv.objections = append(f.rv.objections, event.CourseObjection{Claim: cutTitle(o.Claim, maxReviewText),
-			Why: cutTitle(o.Why, maxReviewText), Change: cutTitle(o.Change, maxReviewText)})
+			Why: cutTitle(o.Why, maxReviewText), Change: cutTitle(o.Change, maxReviewText), Pass: pass})
+	}
+	slices.SortStableFunc(f.rv.objections, func(a, b event.CourseObjection) int { return a.Pass - b.Pass })
+	if n := len(f.rv.objections) - maxObjections; n > 0 {
+		f.rv.objections = slices.Delete(f.rv.objections, 0, n)
 	}
 }
 
 // checkWaited reads the answers of the plan review sessions a wait_for_sessions answer tells at rest: each one's last
-// text follows its head line, indented by two spaces.
-func (f *Fold) checkWaited(output string) {
+// text follows its head line, indented by two spaces. In a spec session the answer ends the check's pass (at), once
+// no other answer or reviewer call is due: a further pass goes to the same session, so its end is in this answer, not
+// in the approval.
+func (f *Fold) checkWaited(output string, at time.Time) {
 	if len(f.rv.sessions) == 0 {
 		return
 	}
 	ended := WaitedEnded(output)
 	lines := strings.Split(output, "\n")
+	answered := false
 	for i := 0; i < len(lines); i++ {
 		m := waitLine.FindStringSubmatch(lines[i])
-		if m == nil || !slices.Contains(f.rv.sessions, m[1]) || !slices.Contains(ended, m[1]) {
+		if m == nil || !slices.Contains(ended, m[1]) {
 			continue
 		}
+		w := slices.IndexFunc(f.rv.sessions, func(w checkWait) bool { return w.id == m[1] })
+		if w < 0 {
+			continue
+		}
+		pass := f.rv.sessions[w].pass
 		var text []string
 		for i+1 < len(lines) && (strings.HasPrefix(lines[i+1], "  ") || lines[i+1] == "") &&
 			waitLine.FindStringSubmatch(lines[i+1]) == nil {
 			i++
 			text = append(text, strings.TrimPrefix(lines[i], "  "))
 		}
-		f.rv.sessions = slices.DeleteFunc(f.rv.sessions, func(s string) bool { return s == m[1] })
-		f.checkAnswered(strings.Join(text, "\n"))
+		f.rv.sessions = slices.Delete(f.rv.sessions, w, w+1)
+		f.checkAnswered(strings.Join(text, "\n"), pass)
+		answered = true
 	}
+	if !answered || !f.spec || len(f.rv.sessions) > 0 || f.checkTool != "" ||
+		f.steps[event.CourseStepIdPlanCheck].state != event.CourseStateRunning {
+		return
+	}
+	f.finish(event.CourseStepIdPlanCheck, at)
+	f.checkChild, f.checkOK = false, true
 }
 
 // passBegan adds a code review pass at level, begun at at. One still open never ends: its call's end is not read.
