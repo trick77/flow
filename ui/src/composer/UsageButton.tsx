@@ -236,7 +236,11 @@ function UsageView({
   const row = rows.find((r) => rowKey(r) === picked);
   return (
     <>
-      <Head usage={usage} catalog={catalog}>
+      <Head
+        usage={usage}
+        catalog={catalog}
+        openSince={work ? turn.startedAt : undefined}
+      >
         {hints}
       </Head>
       {running}
@@ -326,20 +330,63 @@ function Running({
   );
 }
 
-// Head: the one figure and how much work it was.
+// A turn the ledger lacks: its start, the ledger's turns it is to come
+// after, its end once seen (ms).
+type Unledgered = { since: number; base: number; endedAt?: number };
+
+// useUnledgered is the time of the turns the ledger does not count yet: the
+// open one so far, and an ended one until the ledger has more turns than
+// before it (the server writes it a moment after the log's end, and a queued
+// turn may start at once). Without it the time would drop back at each end.
+function useUnledgered(
+  openSince: string | undefined,
+  turns: number,
+  now: number,
+): number {
+  const [list, setList] = useState<Unledgered[]>([]);
+  const since = openSince === undefined ? NaN : Date.parse(openSince);
+  const open = list.find((u) => u.endedAt === undefined);
+  // Adjusted while rendering: the props tell what changed.
+  let next = list;
+  if (open && open.since !== since) {
+    next = next.map((u) => (u === open ? { ...u, endedAt: now } : u));
+  }
+  next = next.filter((u) => u.endedAt === undefined || turns <= u.base);
+  if (!Number.isNaN(since) && open?.since !== since) {
+    const pending = next.filter((u) => u.endedAt !== undefined).length;
+    next = [...next, { since, base: turns + pending }];
+  }
+  if (next.length !== list.length || next.some((u, i) => u !== list[i])) {
+    setList(next);
+  }
+  return next.reduce(
+    (ms, u) => ms + Math.max(0, (u.endedAt ?? now) - u.since),
+    0,
+  );
+}
+
+// Head: the one figure and how much work it was. The ledger counts ended
+// turns only: a turn running for hours would leave the time far behind, so
+// the turns it lacks are added to it.
 function Head({
   usage,
   catalog,
+  openSince,
   children,
 }: {
   usage: SessionUsage;
   catalog?: AgentCatalog;
+  // The open turn's start, its work known.
+  openSince?: string;
   children?: ReactNode;
 }) {
   const { t } = useTranslation("composer");
   const duration = useFormatDuration();
+  const now = useNow();
   const { total } = money(usage);
-  const { turns, durationMs } = usage.totals;
+  const { turns } = usage.totals;
+  const durationMs =
+    usage.totals.durationMs + useUnledgered(openSince, turns, now);
   const unreported = unreportedTurns(usage);
   const tokens = formatCompact(tokenTotal(allTokens(usage)));
   const saving = saved(usage);

@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 
 import type {
   AgentCatalog,
@@ -220,6 +227,49 @@ describe("UsageButton", () => {
     expect(await screen.findByText("$20.00")).toBeInTheDocument();
     expect(calls).toHaveLength(2);
     expect(screen.queryByText(en.usageRunningTurn)).toBeNull();
+  });
+
+  describe("while a turn runs", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      // An hour into the open turn.
+      vi.setSystemTime(Date.parse(T1) + 3_600_000);
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("adds its time so far to the ended turns' time", async () => {
+      // The ledger has the turn only on the second read after its end.
+      const ledgered: SessionUsage = {
+        ...standard,
+        totals: { ...totals, turns: 4, durationMs: 134_000 + 4_200_000 },
+      };
+      const { calls, setTurn } = show(
+        [json(200, standard), json(200, standard), json(200, ledgered)],
+        true,
+        { tools: 3 },
+      );
+      const dialog = open();
+      expect(
+        await within(dialog).findByText("1h 02m working"),
+      ).toBeInTheDocument();
+      setTurn(false);
+      await waitFor(() => expect(calls).toHaveLength(2));
+      // Still counted while the ledger lacks it.
+      expect(within(dialog).getByText("1h 02m working")).toBeInTheDocument();
+      expect(
+        await within(dialog).findByText("1h 12m working"),
+      ).toBeInTheDocument();
+    });
+
+    it("leaves it out while the host is gone", async () => {
+      show(json(200, standard), true);
+      const dialog = open();
+      expect(
+        await within(dialog).findByText("2m 14s working"),
+      ).toBeInTheDocument();
+    });
   });
 
   it("shows the running turn's work while no turn has ended", async () => {
