@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"log/slog"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -14,11 +15,17 @@ import (
 	"github.com/trick77/flow/internal/turnfacts"
 )
 
-// A repository whose own CI releases on every push to its default branch never runs a release command in the
-// session: the release step closes once a version tag on origin holds the merge. Right after a merge the host
-// pins origin's default branch tip (M, course.pinned); the stamper logs course.tagged once a version tag holds M.
+// The release step closes once a version tag on origin holds the merge, whether or not the session ran a release
+// command the fold saw: one it misread, one run outside the session, a repository whose own CI releases on every
+// push to its default branch. Right after a merge the host pins origin's default branch tip (M, course.pinned); the
+// stamper logs course.tagged once a version tag holds M.
+//
+// A self-releasing repository's tag comes by itself, minutes after the merge: it is read every tagEvery, for at most
+// tagLimit. Any other's comes when someone releases, maybe hours later: it is never given up, and is read right after
+// the merge and at each turn's end (the Release button sends a message), then every tagEvery for tagLimit after it,
+// since a release workflow the turn started tags minutes after the turn ended.
 
-// Bounds of the tag watch: how often it reads while a repository waits, how long it waits after a merge.
+// Bounds of a tag watch's reads on the clock: how often, how long after a merge (self-releasing) or a poke (others).
 var (
 	tagEvery = 60 * time.Second
 	tagLimit = 30 * time.Minute
@@ -36,6 +43,7 @@ type tagWait struct {
 	dir, def string
 	merged   time.Time
 	pin      string // the merge's course.pinned commit
+	self     bool   // its own CI releases it: read on the clock, for at most tagLimit
 }
 
 // tagWatch is one merge waiting for its tag.
@@ -47,11 +55,15 @@ type tagWatch struct {
 	seen    map[string]bool // version tags read from origin, by name
 	pending []turnfacts.Tag // version tags still to check, next first
 	listed  bool            // origin's tags were read once
+	until   time.Time       // not self-releasing: read on the clock until then (tagLimit after the last poke)
 }
 
-// stamper reads origin's tags for the merged repositories that wait for one, right after a merge, when poked (a
-// turn's end) and every tagEvery while any waits, each at most tagLimit; until ctx ends. found is called without
-// the stamper's lock held; a read that fails is read again next time.
+// clocked reports whether the watch is read every tagEvery at now.
+func (w *tagWatch) clocked(now time.Time) bool { return w.self || now.Before(w.until) }
+
+// stamper reads origin's tags for the merged repositories that wait for one, right after a merge and when poked (a
+// turn's end), and every tagEvery for tagLimit after the merge (self-releasing) or the last poke (others); until ctx
+// ends. found is called without the stamper's lock held; a read that fails is read again next time.
 type stamper struct {
 	git   turnfacts.RepoGit
 	found func(repo, tag string)
@@ -79,7 +91,11 @@ func (s *stamper) await(waiting map[string]tagWait) {
 		}
 	}
 	for repo, at := range waiting {
-		if _, ok := s.watches[repo]; ok || at.dir == "" || at.pin == "" {
+		if w, ok := s.watches[repo]; ok {
+			w.self = at.self // its workflows read after the watch began
+			continue
+		}
+		if at.dir == "" || at.pin == "" {
 			continue
 		}
 		if ended, ok := s.over[repo]; ok && ended.Equal(at.merged) {
@@ -103,23 +119,27 @@ func (s *stamper) poke() {
 	}
 }
 
-// run reads until ctx ends.
+// run reads until ctx ends: every watch when poked, the clocked ones also every tagEvery.
 func (s *stamper) run(ctx context.Context) {
+	all := true
 	for {
-		s.round(ctx)
+		s.round(ctx, all)
 		s.mu.Lock()
-		waiting := len(s.watches) > 0
+		now := time.Now()
+		clocked := slices.ContainsFunc(slices.Collect(maps.Values(s.watches)), func(w *tagWatch) bool { return w.clocked(now) })
 		s.mu.Unlock()
 		var t *time.Timer
 		var tick <-chan time.Time
-		if waiting {
+		if clocked {
 			t = time.NewTimer(tagEvery)
 			tick = t.C
 		}
 		select {
 		case <-ctx.Done():
 		case <-s.kick:
+			all = true
 		case <-tick:
+			all = false
 		}
 		if t != nil {
 			t.Stop()
@@ -130,17 +150,24 @@ func (s *stamper) run(ctx context.Context) {
 	}
 }
 
-// round reads once for every watch, dropping those past tagLimit.
-func (s *stamper) round(ctx context.Context) {
+// round reads once for every watch (all: a poke, which opens the others' clocked window) or the clocked ones,
+// dropping the self-releasing ones past tagLimit.
+func (s *stamper) round(ctx context.Context, all bool) {
 	s.mu.Lock()
 	var ws []tagWatch
+	now := time.Now()
 	for repo, w := range s.watches {
-		if time.Since(w.since) > tagLimit {
+		if w.self && now.Sub(w.since) > tagLimit {
 			delete(s.watches, repo)
 			s.over[repo] = w.merged
 			continue
 		}
-		ws = append(ws, *w)
+		if all && !w.self {
+			w.until = now.Add(tagLimit)
+		}
+		if all || w.clocked(now) {
+			ws = append(ws, *w)
+		}
 	}
 	s.mu.Unlock()
 	slices.SortFunc(ws, func(a, b tagWatch) int { return strings.Compare(a.repo, b.repo) })

@@ -133,7 +133,7 @@ func TestStamper_findsTheTagThatHoldsTheMerge(t *testing.T) {
 		go s.run(ctx)
 		synctest.Wait() // idle: nothing waits
 
-		s.await(map[string]tagWait{"o/ship": {"/s/ship", "master", merged1, "m1"}, "o/new": {"/s/new", "main", merged1, ""}})
+		s.await(map[string]tagWait{"o/ship": {"/s/ship", "master", merged1, "m1", true}, "o/new": {"/s/new", "main", merged1, "", true}})
 		synctest.Wait()
 		if tipped, listed := git.counts(); tipped != 0 || listed != 1 {
 			t.Fatalf("right after the pin: tip %d tags %d", tipped, listed)
@@ -183,9 +183,9 @@ func TestStamper_givesUp(t *testing.T) {
 		done := make(chan struct{})
 		go func() { s.run(ctx); close(done) }()
 		synctest.Wait()
-		s.await(map[string]tagWait{"o/a": {"/s/a", "main", merged1, "m1"}, "o/b": {"/s/b", "main", merged1, "m1"}})
+		s.await(map[string]tagWait{"o/a": {"/s/a", "main", merged1, "m1", true}, "o/b": {"/s/b", "main", merged1, "m1", true}})
 		synctest.Wait()
-		s.await(map[string]tagWait{"o/a": {"/s/a", "main", merged1, "m1"}}) // b released by a command
+		s.await(map[string]tagWait{"o/a": {"/s/a", "main", merged1, "m1", true}}) // b released by a command
 		time.Sleep(tagLimit + 2*tagEvery)
 		synctest.Wait()
 		_, listed := git.counts()
@@ -197,14 +197,14 @@ func TestStamper_givesUp(t *testing.T) {
 			t.Fatalf("watches %d, tag reads %d", left, listed)
 		}
 		// The course still has a waiting (every event hands it over): the merge given up is not watched again.
-		s.await(map[string]tagWait{"o/a": {"/s/a", "main", merged1, "m1"}})
+		s.await(map[string]tagWait{"o/a": {"/s/a", "main", merged1, "m1", true}})
 		time.Sleep(3 * tagEvery)
 		synctest.Wait()
 		if _, again := git.counts(); again != listed {
 			t.Fatalf("a merge given up read again: %d tag reads", again-listed)
 		}
 		// A later merge of a is another wait: read at once, for its own pin.
-		s.await(map[string]tagWait{"o/a": {"/s/a", "main", merged1.Add(time.Hour), "m2"}})
+		s.await(map[string]tagWait{"o/a": {"/s/a", "main", merged1.Add(time.Hour), "m2", true}})
 		synctest.Wait()
 		s.mu.Lock()
 		w := s.watches["o/a"]
@@ -218,6 +218,60 @@ func TestStamper_givesUp(t *testing.T) {
 		case <-done:
 		default:
 			t.Fatal("the watch outlived its host")
+		}
+	})
+}
+
+// A repository released by hand is read right after its pin and at each poke (a turn's end), then on the clock for
+// tagLimit after it (a release workflow the turn started tags minutes after its end), and never given up: its
+// release may come hours later.
+func TestStamper_aReleaseByHandIsReadAfterPokes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		git := newFakeRepos()
+		git.tags = []turnfacts.Tag{{Name: "v0.1.9", SHA: "old"}}
+		found := &foundTags{}
+		s := newStamper(git, found.add, slog.New(slog.DiscardHandler))
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go s.run(ctx)
+		synctest.Wait()
+
+		s.await(map[string]tagWait{"o/flow": {"/s/flow", "master", merged1, "m1", false}})
+		synctest.Wait()
+		if _, listed := git.counts(); listed != 1 {
+			t.Fatalf("right after the pin: %d tag reads", listed)
+		}
+		time.Sleep(tagLimit / 2)
+		synctest.Wait()
+		if _, listed := git.counts(); listed < 1+int(tagLimit/tagEvery)/2-1 {
+			t.Fatalf("in the window: %d tag reads", listed)
+		}
+		time.Sleep(tagLimit)
+		synctest.Wait()
+		_, closed := git.counts()
+		time.Sleep(3 * tagLimit)
+		synctest.Wait()
+		s.mu.Lock()
+		left := len(s.watches)
+		s.mu.Unlock()
+		if _, listed := git.counts(); listed != closed || left != 1 {
+			t.Fatalf("hours later: %d tag reads after the window, %d watches", listed-closed, left)
+		}
+
+		// The turn that ran the release ends before CI tags: a tick after the poke finds it.
+		s.poke()
+		synctest.Wait()
+		git.set(func(r *fakeRepos) {
+			r.tags = append(r.tags, turnfacts.Tag{Name: "v0.1.10", SHA: "new"})
+			r.holds["m1>new"] = true
+		})
+		if found.list() != nil {
+			t.Fatalf("found before the tag: %q", found.list())
+		}
+		time.Sleep(3 * tagEvery)
+		synctest.Wait()
+		if !slices.Equal(found.list(), []string{"o/flow v0.1.10"}) {
+			t.Fatalf("found %q", found.list())
 		}
 	})
 }
@@ -248,7 +302,7 @@ func TestStamper_checksEveryTagInBatches(t *testing.T) {
 		defer cancel()
 		go s.run(ctx)
 		synctest.Wait()
-		s.await(map[string]tagWait{"o/a": {"/s/a", "main", merged1, "m1"}})
+		s.await(map[string]tagWait{"o/a": {"/s/a", "main", merged1, "m1", true}})
 		synctest.Wait()
 		if found.list() != nil {
 			t.Fatalf("found in the first batch: %q", found.list())
@@ -267,7 +321,7 @@ func TestStamper_checksEveryTagInBatches(t *testing.T) {
 
 		// Another merge: the tag new since its pin goes first, though v1.14.0 outranks it.
 		git.set(func(r *fakeRepos) { r.holds["m2>late"] = true })
-		s.await(map[string]tagWait{"o/a": {"/s/a", "main", merged1.Add(time.Hour), "m2"}})
+		s.await(map[string]tagWait{"o/a": {"/s/a", "main", merged1.Add(time.Hour), "m2", true}})
 		synctest.Wait()
 		git.set(func(r *fakeRepos) { r.tags = append(r.tags, turnfacts.Tag{Name: "v0.0.2", SHA: "late"}) })
 		time.Sleep(tagEvery)
