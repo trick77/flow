@@ -330,6 +330,19 @@ type Attachment struct {
 	Size int64 `json:"size"`
 }
 
+// MessageSpec: The approved plan of the spec session a build session was started from, sent with that session's
+// first message: the agent reads it in front of the text, the timeline shows it as a card of the message.
+type MessageSpec struct {
+	// The spec session.
+	SessionID string `json:"sessionId"`
+	// The spec session's title when the message was sent.
+	Title string `json:"title"`
+	// The plan's version in the spec session's cycle, from 1; absent when not known.
+	Version int `json:"version,omitempty"`
+	// Markdown: the approved plan as proposed.
+	Plan string `json:"plan"`
+}
+
 // UserMessage is part of the contract.
 type UserMessage struct {
 	MessageID string        `json:"messageId"`
@@ -338,6 +351,8 @@ type UserMessage struct {
 	// The sending session for origin parent_session, child_report and peer_session.
 	FromSession string       `json:"fromSession,omitempty"`
 	Attachments []Attachment `json:"attachments,omitempty"`
+	// The approved spec the agent read in front of text; only on a session's first message.
+	Spec *MessageSpec `json:"spec,omitempty"`
 }
 
 // MessageQueued is part of the contract.
@@ -355,6 +370,8 @@ type MessageQueued struct {
 	Attachments []Attachment `json:"attachments,omitempty"`
 	// Set for origin child_report: the report this message delivers.
 	Report *ChildReport `json:"report,omitempty"`
+	// The approved spec the message carries (UserMessage).
+	Spec *MessageSpec `json:"spec,omitempty"`
 }
 
 // DequeueReason is part of the contract.
@@ -1119,6 +1136,9 @@ type MessageSend struct {
 	Attachments []Attachment `json:"attachments,omitempty"`
 	// Set for origin child_report: the report this message delivers.
 	Report *ChildReport `json:"report,omitempty"`
+	// To the host only: the approved spec for a session's first message, which the host drops on any later one. The
+	// sidecar gets it folded into text.
+	Spec *MessageSpec `json:"spec,omitempty"`
 }
 
 // MessageSendNow is part of the contract.
