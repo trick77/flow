@@ -25,7 +25,7 @@ import {
 } from "./contract/events.gen.js";
 import type { Admission } from "./admit.js";
 import type { BashCwds } from "./cwds.js";
-import { guardMatcher } from "./guard.js";
+import { guardMatcher, specGuardMatcher } from "./guard.js";
 import { toSDKMode } from "./modes.js";
 import { toolKind } from "./tools.js";
 
@@ -97,11 +97,16 @@ export interface StartSpec {
   // guardSocket: the session host's socket the merge guard asks before a
   // command that may merge (guard.ts). Absent: no guard.
   guardSocket?: string;
+  // specSession: a spec session, which never commits; its shell commands
+  // that would are denied (guard.ts, specGuardMatcher).
+  specSession?: boolean;
 }
 
 // StartAgent is one subagent definition; effort is never default (the SDK
 // takes low|medium|high|xhigh|max). An empty tools list is a subagent with no
-// tools.
+// tools. permissionMode: the mode its own tool calls run in (absent: the
+// session's); only acceptEdits, the one a spec session's mock-writer needs to
+// write while the session stays in plan.
 export interface StartAgent {
   description: string;
   prompt: string;
@@ -109,6 +114,7 @@ export interface StartAgent {
   effort?: Effort;
   tools?: string[];
   disallowedTools?: string[];
+  permissionMode?: "acceptEdits";
 }
 
 // SubagentPolicy: inherit lists the subagent types that run on the session's
@@ -143,7 +149,8 @@ function isStartAgent(v: unknown): boolean {
     typeof v.model === "string" &&
     isAgentEffort(v.effort) &&
     (v.tools === undefined || isStringArray(v.tools)) &&
-    (v.disallowedTools === undefined || isStringArray(v.disallowedTools))
+    (v.disallowedTools === undefined || isStringArray(v.disallowedTools)) &&
+    (v.permissionMode === undefined || v.permissionMode === "acceptEdits")
   );
 }
 
@@ -286,6 +293,8 @@ export function parseStartSpec(v: unknown): StartSpec | string {
     return "admitSocket";
   if (s.guardSocket !== undefined && typeof s.guardSocket !== "string")
     return "guardSocket";
+  if (s.specSession !== undefined && typeof s.specSession !== "boolean")
+    return "specSession";
   return s as unknown as StartSpec;
 }
 
@@ -524,6 +533,7 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
             ...(spec.guardSocket !== undefined
               ? [guardMatcher(spec.guardSocket)]
               : []),
+            ...(spec.specSession === true ? [specGuardMatcher()] : []),
             subagentMatcher(spec, st.lostAgents),
           ],
           Stop: [{ hooks: [stopHook(st.sessionCrons)] }],
@@ -593,6 +603,12 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
           if (a.tools !== undefined) d.tools = a.tools;
           if (a.disallowedTools !== undefined) {
             d.disallowedTools = a.disallowedTools;
+          }
+          // The subagent's calls run in its own mode, not the session's:
+          // how a spec session's mock-writer writes while the session is
+          // held in plan.
+          if (a.permissionMode !== undefined) {
+            d.permissionMode = a.permissionMode;
           }
           return [name, d];
         },

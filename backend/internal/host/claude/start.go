@@ -52,6 +52,9 @@ type StartSpec struct {
 	RolePrompt     string           `json:"rolePrompt,omitempty"`
 	Agents         map[string]Agent `json:"agents,omitempty"`
 	SubagentPolicy *SubagentPolicy  `json:"subagentPolicy,omitempty"`
+	// SpecSession: a spec session (Session.Spec); the sidecar denies the shell commands that commit, push, merge,
+	// tag or open a pull request.
+	SpecSession bool `json:"specSession,omitempty"`
 	// Env is added over the sidecar's own environment for Claude Code; the host leaves it empty and controls the
 	// sidecar's process environment instead (Env).
 	Env map[string]string `json:"env,omitempty"`
@@ -103,6 +106,8 @@ type Session struct {
 	Role        string
 	Composition string
 	Agents      []flowdproto.AgentSpec
+	// Spec: a spec session (SessionSpec.Spec): its role text and mock-writer (SpecRole), no deploy, no commits.
+	Spec bool
 	// ScheduleRun: a schedule started the session (SessionSpec.ScheduleRun), so its tool server offers report_run.
 	ScheduleRun bool
 	// Deploy: a deploy server is registered and no session started this one (SessionSpec.Deploy), so its tool server
@@ -198,6 +203,10 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 	spec.AdditionalDirectories, spec.AppendSystemPrompt = worktreeLayout(s.Cwd, st.Worktrees)
 	spec.AdditionalDirectories = append(spec.AdditionalDirectories, s.NoteDirs...)
 	spec.RolePrompt, spec.Agents, spec.SubagentPolicy = Role(s.Role, s.Agents)
+	if s.Spec {
+		spec.RolePrompt, spec.Agents = SpecRole()
+		spec.SpecSession = true
+	}
 	if s.MCPCommand != "" {
 		srv := MCPServer{Type: "stdio", Command: s.MCPCommand, Args: []string{"mcp"},
 			Env: map[string]string{mcp.SessionIDVar: s.ID}}
@@ -215,7 +224,8 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 		case s.ScheduleRun:
 			srv.Env[mcp.ReportVar] = "1"
 		}
-		if s.Deploy && !s.Child {
+		// A spec session builds nothing, so it deploys nothing either (the server sends no Deploy for one).
+		if s.Deploy && !s.Child && !s.Spec {
 			srv.Env[mcp.DeployVar] = "1"
 		}
 		spec.MCPServers = map[string]MCPServer{"flow": srv}

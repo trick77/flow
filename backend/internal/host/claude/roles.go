@@ -21,6 +21,8 @@ type Agent struct {
 	// Tools are the tools it has: nil is all of them, empty none.
 	Tools           []string `json:"tools,omitzero"`
 	DisallowedTools []string `json:"disallowedTools,omitempty"`
+	// PermissionMode is the SDK mode the subagent's own tool calls run in; "": the session's.
+	PermissionMode string `json:"permissionMode,omitempty"`
 }
 
 // SubagentPolicy is what a call of a subagent Flow did not define runs on. Inherit: the types that keep the
@@ -186,3 +188,55 @@ const implementerPrompt = `You get one brief (Goal / Files / Change / Constraint
   OPEN: <what the orchestrator has to know or decide, or "none">`
 
 const planReviewerDescription = "Checks a finished plan once, from its text alone, no tools. Reports OBJECTIONS: n."
+
+// MockWriter is the subagent that writes a spec session's UI mock.
+const MockWriter = "mock-writer"
+
+// acceptEdits is the SDK permission mode that runs file edits in the session's directories without asking.
+const acceptEdits = "acceptEdits"
+
+// SpecRole is what a spec session (SessionSpec.Spec) adds to its start: the role's text and the mock-writer subagent.
+// The session itself stays in plan for good (its cap), where Claude Code writes no file but the plan; the mock-writer's
+// own permissionMode acceptEdits is what lets its Write and Edit run there: the SDK's AgentDefinition.permissionMode
+// sets the mode of the subagent's own calls (not measured on a live session yet). A write outside the session's
+// directories still asks the owner.
+// It runs on the session's model ("inherit"), so a model change takes it along. No policy: the session runs on one
+// model, as a standard session, and defines no implementer or plan reviewer: its plan reviewer is a session it starts.
+func SpecRole() (prompt string, defs map[string]Agent) {
+	return specPrompt, map[string]Agent{MockWriter: {Description: mockWriterDescription, Prompt: mockWriterPrompt,
+		Model: "inherit", Tools: []string{"Read", "Glob", "Grep", "Write", "Edit"},
+		DisallowedTools: []string{endSessionTool, deployTool}, PermissionMode: acceptEdits}}
+}
+
+// specPrompt is the text of a spec session: a checked plan, a mock at most, nothing built.
+const specPrompt = "## Spec session\n\n" +
+	"You write a plan for the owner to approve; you never build it. This session stays in plan mode for good.\n\n" +
+	"- Plan: work it out in plan mode, propose it with `ExitPlanMode`. What only the owner can decide, ask before you " +
+	"write it. Open decisions are the owner's: never resolve one silently.\n" +
+	"- Mock: a static UI mock only when the owner asks for one (at any time) or the plan cannot be judged without " +
+	"seeing it. The `" + MockWriter + "` subagent writes it: brief it with the directory to write under (below your " +
+	"working directory) and what to show; name the files it reports in the plan.\n" +
+	"- Never commit, push, merge, tag or open a pull request: the owner builds the plan in another session.\n" +
+	"- Plan check: before a plan's FIRST `ExitPlanMode`, in a message of its own, `create_session` with " +
+	"`role: plan-reviewer` (allowed in plan mode), then `wait_for_sessions` (`timeout_seconds: 600`). " +
+	"Its brief, all it knows since it has no tools: the owner's request and answers word for word, the whole plan. " +
+	"Judge each objection yourself and work in what holds: no new search for it, no second check for it. " +
+	"No `ExitPlanMode` unchecked: refused/failed/hung: one retry (`send_message` to a review session that is open), " +
+	"then ask the owner.\n" +
+	"- The review session stays open: Flow ends it once the owner approves. One at a time: never a second " +
+	"`create_session` while it is open. Check again only when the owner asks: `send_message` to the SAME session with " +
+	"what changed since the version it read (it still holds that version and its objections), then " +
+	"`wait_for_sessions`.\n" +
+	"- Start no other session.\n" +
+	"- Approved: end your turn; nothing is implemented here. A change the owner asks for afterwards is a new plan."
+
+const mockWriterDescription = "Writes the files of one static UI mock under the directory it is given and reports " +
+	"their paths. Only for a mock the owner asked for or the plan cannot be judged without."
+
+const mockWriterPrompt = `You get one brief: the directory to write under and what the mock shows; write exactly that.
+
+- Write only the files a static UI mock needs (HTML, CSS, a little script, placeholder data), all under the briefed directory. Never touch another file.
+- No build step, no dependencies, no server: it opens as plain files.
+- End with exactly this block:
+  FILES: <one path per line>
+  OPEN: <what the brief left open, or "none">`

@@ -6,8 +6,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/mcp"
 )
 
 // The orchestrator role: its text, one definition per known agent with the spec's model and effort and the role's
@@ -56,6 +58,55 @@ func TestRole_onlyLeadEnds(t *testing.T) {
 		if !none && !slices.Contains(a.disallowedTools, "mcp__flow__deploy") {
 			t.Errorf("%s may deploy: %v", name, a.disallowedTools)
 		}
+	}
+}
+
+// A spec session: its text with the rules of its plan check, and mock-writer alone, which writes in plan through its
+// own mode and can neither run commands, start subagents, end sessions nor deploy.
+func TestSpecRole(t *testing.T) {
+	t.Parallel()
+	prompt, defs := SpecRole()
+	for _, want := range []string{"## Spec session", "never build it", "Never commit, push, merge, tag or open a pull request",
+		"`role: plan-reviewer`", "`wait_for_sessions`", "the owner's request and answers word for word, the whole plan",
+		"Flow ends it once the owner approves", "`send_message` to the SAME session", "Start no other session",
+		"`mock-writer`", "Approved: end your turn"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("prompt lacks %q", want)
+		}
+	}
+	if strings.Contains(prompt, "`end_session`") {
+		t.Error("prompt names end_session, which a spec session is not offered")
+	}
+	if len(defs) != 1 {
+		t.Fatalf("definitions %+v, want mock-writer alone", defs)
+	}
+	m, ok := defs["mock-writer"]
+	if !ok || m.Model != "inherit" || m.PermissionMode != "acceptEdits" || m.Effort != "" ||
+		!slices.Equal(m.Tools, []string{"Read", "Glob", "Grep", "Write", "Edit"}) ||
+		!slices.Equal(m.DisallowedTools, []string{"mcp__flow__end_session", "mcp__flow__deploy"}) ||
+		!strings.Contains(m.Prompt, "FILES:") || m.Description == "" {
+		t.Errorf("mock-writer %+v", m)
+	}
+}
+
+// A spec session's start: SpecRole over any role, the guard flag, and no deploy even when the spec offers one; a
+// standard session has none of it.
+func TestNewStartSpec_spec(t *testing.T) {
+	t.Parallel()
+	s := Session{ID: "s1", MCPCommand: "/flowd", Deploy: true, Spec: true}
+	got := NewStartSpec(s, adapterkit.AgentState{})
+	prompt, defs := SpecRole()
+	if !got.SpecSession || got.RolePrompt != prompt || !reflect.DeepEqual(got.Agents, defs) || got.SubagentPolicy != nil {
+		t.Errorf("start %+v", got)
+	}
+	env := got.MCPServers["flow"].Env
+	if env[mcp.DeployVar] != "" || env[mcp.LeadVar] != "" || env[mcp.ChildVar] != "" {
+		t.Errorf("tool server env %v", env)
+	}
+	s.Spec = false
+	got = NewStartSpec(s, adapterkit.AgentState{})
+	if got.SpecSession || got.RolePrompt != "" || got.Agents != nil || got.MCPServers["flow"].Env[mcp.DeployVar] == "" {
+		t.Errorf("build session %+v", got)
 	}
 }
 
