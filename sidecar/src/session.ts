@@ -334,11 +334,12 @@ export class Session {
   private readonly now: () => number;
   private mode: PermissionMode;
   private modeCap: PermissionMode | undefined;
-  // continueNote: the plan approval that continued this spec session was
-  // allowed and its ExitPlanMode result still lacks the note (guard.ts,
-  // continueNoteHook); continueNoted: that approval came, once per life.
+  // continueAt: the plan request shown when a settings.set lifted this spec
+  // session's cap, the approval that continues it; continueNote: that
+  // approval was allowed and its ExitPlanMode result still lacks the note
+  // (guard.ts, continueNoteHook).
+  private continueAt: string | undefined;
   private continueNote = false;
-  private continueNoted = false;
   private model: string | undefined;
   // effort: default (Claude Code's own) when the start named none.
   private effort: Effort;
@@ -527,23 +528,29 @@ export class Session {
             this.mode = c.data.mode;
           }
           const r = planResult(req, c.data);
-          // The host lifts a spec session's cap right before the approval
-          // that continues it: the allowed ExitPlanMode carries the note.
-          if (
-            r.behavior === "allow" &&
-            this.spec.specSession === true &&
-            !this.specGuarded() &&
-            !this.continueNoted
-          ) {
-            this.continueNote = this.continueNoted = true;
-          }
+          if (r.behavior === "allow" && req.requestId === this.continueAt)
+            this.continueNote = true;
+          this.continueAt = undefined;
           return r;
         });
         return;
-      case "settings.set":
+      case "settings.set": {
+        const guarded = this.specGuarded();
         if (c.data.modeCap !== undefined) this.modeCap = c.data.modeCap;
+        // The host lifts the cap right before the approval that continues:
+        // the plan it answers is the one shown now, so only that approval's
+        // ExitPlanMode carries the note. A lift with no plan shown is a
+        // continue by mode change (or a restart's held lift): the host heads
+        // the owner's next message with the sentence, so a later plan's
+        // approval must not repeat it.
+        if (guarded && !this.specGuarded()) {
+          const p = this.active;
+          this.continueAt =
+            p?.kind === "plan" && p.shown ? p.req.requestId : undefined;
+        }
         this.settings(c.id, c.data.mode, c.data.model, c.data.effort);
         return;
+      }
       default:
         void this.emit(
           notice("sidecar_command_skipped", "warning", { kind: c.kind }),
