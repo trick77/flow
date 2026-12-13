@@ -898,8 +898,10 @@ func (s *Service) finishedWorker(se Session) bool {
 
 // endSpecReview archives the review session of spec session id once the owner approved its plan, as childEnd ends one
 // working in an orchestrator's worktrees: mid-turn too, whatever its queue holds. It reports nothing, so no report is
-// held or withdrawn. Locks as childEnd's. A failure is logged: the spec session's own archive takes it along.
-func (s *Service) endSpecReview(ctx context.Context, id string) {
+// held or withdrawn. Locks as childEnd's. A failure is logged: the spec session's own archive takes it along. keep, if
+// not "", is the OpenCode model the plan is read by from now on: a review session on it stays, with its context (a
+// model change of the spec session that keeps its reviewer).
+func (s *Service) endSpecReview(ctx context.Context, id, keep string) {
 	defer s.Lock("children-" + id)()
 	reviews, err := s.worksIn(ctx, id)
 	if err != nil {
@@ -907,7 +909,8 @@ func (s *Service) endSpecReview(ctx context.Context, id string) {
 		return
 	}
 	for _, c := range reviews {
-		if c.ReviewRole == "" {
+		if c.ReviewRole == "" || c.ArchivedAt != nil ||
+			keep != "" && c.Provider == string(apitypes.ProviderOpencode) && c.Model == keep {
 			continue
 		}
 		func() {

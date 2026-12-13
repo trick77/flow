@@ -1755,7 +1755,8 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 		return apitypes.Session{}, apitypes.Invalid("model")
 	}
 	// A spec session keeps to models that write specs and whose reviewer can run, as at its creation. Its mode needs
-	// nothing here: its cap is plan.
+	// nothing here: its cap is plan. reviewer is the model that reads its plan after the change ("": none known).
+	reviewer := ""
 	if rowKind(se) == apitypes.SessionKindSpec && model != "" && model != se.Model {
 		p := apitypes.Provider(se.Provider)
 		if !s.providers().writesSpec(p, model) {
@@ -1766,10 +1767,12 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 			if err != nil {
 				return apitypes.Session{}, err
 			}
-			if _, ok := s.providers().specReviewer(p, model, keyed); !ok {
+			r, ok := s.providers().specReviewer(p, model, keyed)
+			if !ok {
 				return apitypes.Session{}, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,
 					"the model that reads a spec of "+model+" has no stored key")
 			}
+			reviewer = r.ID
 		}
 	}
 	// An effort the session's model (the one asked for with it, if any) does not take names something the session cannot
@@ -1826,6 +1829,14 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 		if err := s.changeSettings(ctx, id, set); err != nil {
 			return apitypes.Session{}, err
 		}
+	}
+	// The open review session was started on the old model's reviewer, and no second one starts while it is open
+	// (childCreate): kept, a "Check again" would go to a model that may be the new writer itself. One on the new
+	// reviewer stays warm. Only once the change went out, so a refused or failed change ends nothing; best effort as
+	// at the approval, since the change has reached the agent and can no longer be refused; nor cut off by a client
+	// that hangs up now.
+	if set.Model != "" && reviewer != "" {
+		s.endSpecReview(context.WithoutCancel(ctx), id, reviewer)
 	}
 	se, err = s.Store.Get(ctx, id)
 	if err != nil {
@@ -3656,7 +3667,7 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 		if m.SpecApproved != nil {
 			// Beside the mirror: the archive stops a host and waits for the children lock, which a create holds across a
 			// sandbox start.
-			s.reviewing.Go(func() { s.endSpecReview(ctx, se.ID) })
+			s.reviewing.Go(func() { s.endSpecReview(ctx, se.ID, "") })
 		}
 		if publish {
 			s.Publish(ctx, se.ID)
