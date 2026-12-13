@@ -45,26 +45,37 @@ func fromSpec(t *testing.T, r *rig, projectID, body string) string {
 // followed by the course's version of it.
 func seedSpecLog(t *testing.T, r *rig, id string) {
 	t.Helper()
-	var log []event.Event
-	add := func(kind event.EventKind, p any) {
-		e, err := event.New(id, kind, time.Now().UTC(), p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		e.Seq = int64(len(log) + 1)
-		log = append(log, e)
+	l := &specLog{t: t, id: id}
+	l.add(event.KindPlanProposed, event.PlanProposed{RequestID: "q1", Plan: "Plan one"})
+	l.add(event.KindCourseUpdated, planCourse(1))
+	l.add(event.KindPlanResolved, event.PlanResolved{RequestID: "q1", Decision: event.PlanDecisionRejected})
+	l.add(event.KindPlanProposed, event.PlanProposed{RequestID: "q2", Plan: "Plan two"})
+	l.add(event.KindCourseUpdated, planCourse(2))
+	l.add(event.KindPlanResolved, event.PlanResolved{RequestID: "q2", Decision: event.PlanDecisionApproved})
+	r.sb.api.Seed(id, l.log, int64(len(l.log)))
+}
+
+// specLog builds a spec session's log for the fake sandbox.
+type specLog struct {
+	t   *testing.T
+	id  string
+	log []event.Event
+}
+
+func (l *specLog) add(kind event.EventKind, p any) {
+	l.t.Helper()
+	e, err := event.New(l.id, kind, time.Now().UTC(), p)
+	if err != nil {
+		l.t.Fatal(err)
 	}
-	course := func(v int) event.CourseUpdated {
-		return event.CourseUpdated{Steps: []event.CourseStep{{ID: event.CourseStepIdPlan, State: event.CourseStateDone,
-			Round: 1, Version: v}}}
-	}
-	add(event.KindPlanProposed, event.PlanProposed{RequestID: "q1", Plan: "Plan one"})
-	add(event.KindCourseUpdated, course(1))
-	add(event.KindPlanResolved, event.PlanResolved{RequestID: "q1", Decision: event.PlanDecisionRejected})
-	add(event.KindPlanProposed, event.PlanProposed{RequestID: "q2", Plan: "Plan two"})
-	add(event.KindCourseUpdated, course(2))
-	add(event.KindPlanResolved, event.PlanResolved{RequestID: "q2", Decision: event.PlanDecisionApproved})
-	r.sb.api.Seed(id, log, int64(len(log)))
+	e.Seq = int64(len(l.log) + 1)
+	l.log = append(l.log, e)
+}
+
+// planCourse is the course.updated the course logs after a proposal of version v.
+func planCourse(v int) event.CourseUpdated {
+	return event.CourseUpdated{Steps: []event.CourseStep{{ID: event.CourseStepIdPlan, State: event.CourseStateDone,
+		Round: 1, Version: v}}}
 }
 
 // userMessages are the message.user payloads of the session's log, in order.
@@ -113,6 +124,53 @@ func TestFromSpec_firstMessage(t *testing.T) {
 	got = userMessages(t, r, s.Summary.ID)
 	if len(got) != 2 || got[1].Text != "And more" || got[1].Spec != nil {
 		t.Errorf("second message %+v", got)
+	}
+}
+
+// A continued spec session's later plans are build work of its own: a build session from it gets the plan approved
+// before the continue, also when that approval is the one that continued it (the lift logged right before it).
+func TestFromSpec_continuedSpec(t *testing.T) {
+	r := newRig(t)
+	lift := event.SessionSettings{Model: "claude-opus-5-5", Mode: event.PermissionModeAuto,
+		ModeCap: event.PermissionModeAuto}
+	for _, tc := range []struct {
+		what  string
+		build func(l *specLog)
+	}{
+		{"continued after the approval", func(l *specLog) {
+			l.add(event.KindPlanProposed, event.PlanProposed{RequestID: "q1", Plan: "The spec"})
+			l.add(event.KindCourseUpdated, planCourse(1))
+			l.add(event.KindPlanResolved, event.PlanResolved{RequestID: "q1", Decision: event.PlanDecisionApproved})
+			l.add(event.KindSessionSettings, lift)
+		}},
+		{"continued by the approval", func(l *specLog) {
+			l.add(event.KindPlanProposed, event.PlanProposed{RequestID: "q1", Plan: "The spec"})
+			l.add(event.KindCourseUpdated, planCourse(1))
+			l.add(event.KindSessionSettings, lift)
+			l.add(event.KindPlanResolved, event.PlanResolved{RequestID: "q1", Decision: event.PlanDecisionApproved,
+				Mode: event.PermissionModeAuto})
+		}},
+	} {
+		spec := approvedSpec(t, r, "p1")
+		l := &specLog{t: t, id: spec}
+		tc.build(l)
+		// Later, switched back to plan, it plans and the owner approves a fix of its own.
+		l.add(event.KindPlanProposed, event.PlanProposed{RequestID: "q2", Plan: "Fix the failing test"})
+		l.add(event.KindCourseUpdated, planCourse(2))
+		l.add(event.KindPlanResolved, event.PlanResolved{RequestID: "q2", Decision: event.PlanDecisionApproved})
+		r.sb.api.Seed(spec, l.log, int64(len(l.log)))
+		clientID := store.NewID()
+		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","specId":"`+
+			spec+`","message":{"clientId":"`+clientID+`","text":"Build it"}}`)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("%s: create: %d %s", tc.what, w.Code, w.Body)
+		}
+		var s apitypes.Session
+		_ = json.Unmarshal(w.Body.Bytes(), &s)
+		want := event.MessageSpec{SessionID: spec, Title: "The spec", Version: 1, Plan: "The spec"}
+		if got := userMessages(t, r, s.Summary.ID); len(got) != 1 || got[0].Spec == nil || *got[0].Spec != want {
+			t.Errorf("%s: first message %+v", tc.what, got)
+		}
 	}
 }
 

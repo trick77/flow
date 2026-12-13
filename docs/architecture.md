@@ -281,7 +281,8 @@ against targeted escapes.
   spec's steps as they were at the continue and its approval: the host folds nothing after (`courseFrozen`), since
   the spec fold would count the build's pages as mock rounds and its next plan as the spec's.
   The first message carries the plan: the server (`withSpec`, under the session's lock as the send goes out) reads
-  the spec session's log for the last `plan.proposed` whose `plan.resolved` was approved, its version from the
+  the spec session's log for the last `plan.proposed` whose `plan.resolved` was approved, none proposed after a
+  `session.settings` lifting its cap (a continued spec's later plans are its own build work), its version from the
   course logged after it, and sends it as `MessageSend.spec`; the host folds it into the agent's text under
   "Approved spec (from the spec session …)" and "The owner's message:", and logs `message.user` with the owner's text
   and `spec` beside it, which the timeline shows as a card. Only the first: the server asks while its row shows no
