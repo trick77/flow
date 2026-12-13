@@ -259,7 +259,24 @@ against targeted escapes.
   orchestrator's role text then has no planning or plan check (the spec is its plan; a spec that does not hold goes
   back to the owner, who changes it in the spec session) and defines no plan-reviewer subagent, and its course begins
   with step `spec` in place of mock, mock review, plan and plan check (`docs/events.md` "Course").
-  `sessions.spec_continued_at`: when the owner continued a spec session itself into building (API `specContinuedAt`).
+  **Continue here.** The owner lets the spec session build its plan itself, same model, warm context: an approval
+  naming a mode above plan (`PlanAnswer.mode`; the cap does not refuse it there), or later, on an approved spec, a
+  mode change above plan (`PATCH` session `mode`; unapproved stays `mode_above_cap`). The host lifts the cap at such an
+  approval before it logs it; a mode change goes as `settings.set` with `modeCap`; both under command id
+  `spec-continue` (`flowdproto.SpecContinueCmd`), the cap `auto`, as none. A session.settings lifting a spec session's
+  cap is the continue: the mirror stamps `sessions.spec_continued_at` (once, API `specContinuedAt`), the mode change
+  writes it and `mode_cap` at once too, for a host that is down; every later start sends `SessionSpec.specContinued`
+  and the lift as a held setting the log then skips. Kind and `spec_approved_at` stay (a build session from it is
+  still allowed); a plan the continued session proposes later is its own, neither clearing nor stamping the spec's
+  approval. From then on it is a standard session: deploy, any model, any started session, no plan reviewer. The
+  agent: the sidecar's spec guard reads the cap at every call and goes with the lift; the approval that continues is
+  allowed like a build session's, its `ExitPlanMode` result carries one sentence that the spec rules are lifted
+  (PostToolUse); a continue after the approval heads the owner's next message with that sentence (host,
+  `continueNote`, from the log). The role text stays until the host restarts; a restarted one starts the standard
+  role, no mock-writer (`claude.Session.Spec` off), since the spec text forbids what it now does. OpenCode drops the
+  spec rules and agent with the cap and swaps the `flow-spec` entry for the lifting sentence. The course keeps the
+  spec's steps as they were at the continue and its approval: the host folds nothing after (`courseFrozen`), since
+  the spec fold would count the build's pages as mock rounds and its next plan as the spec's.
   The first message carries the plan: the server (`withSpec`, under the session's lock as the send goes out) reads
   the spec session's log for the last `plan.proposed` whose `plan.resolved` was approved, its version from the
   course logged after it, and sends it as `MessageSend.spec`; the host folds it into the agent's text under
@@ -433,6 +450,8 @@ against targeted escapes.
   everything it needs in the prompt) and `wait_for_sessions` before the first `propose_plan`, a further check only on
   the owner's word through `send_message` to the same one; stop after the approval. The approval under its cap of
   `plan` answers "do not implement it, end your turn", as for any plan session. The denies stop slips, no boundary.
+  Continued ("Session kind", "Continue here"; `Config.SpecContinued` or a cap above plan): auto's rules and agents
+  as a standard session's, and `flow-spec` says in one sentence that the spec rules are lifted.
   OpenCode's subagent tool is not denied in any mode, plan included: a child session inherits the parent's rules,
   and the adapter carries a subagent's background run in a turn the provider starts (`docs/events.md`,
   "Subagents"). An OpenCode model takes the
