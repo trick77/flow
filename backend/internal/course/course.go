@@ -167,6 +167,8 @@ type Fold struct {
 	waits      map[string]bool       // wait_for_sessions calls running, by tool id
 	deploys    map[string]deployCall // deploy calls running, by tool id
 	deployRuns map[string]time.Time  // runs a start call of this session answered first, by run id: the call's begin
+	lostStart  *deployCall           // the last start whose answer named no run (Flow restarted under it), unclaimed
+	runsSeen   map[string]time.Time  // every run id a deploy answer named, by id: when it was first named
 	deploySeen bool                  // the session called deploy: the step is shown from then on
 	unreleased bool                  // a merge put the done release back to pending: no deploy stamps until a new one
 	heads      map[string]string     // HEAD by repo from commits.added
@@ -435,8 +437,8 @@ func (f *Fold) work(git []Git) bool {
 func New() *Fold {
 	f := &Fold{steps: map[event.CourseStepId]*step{}, unitsOpen: map[string]bool{}, children: map[string]bool{},
 		implement: map[string]bool{}, sends: map[string]send{}, waits: map[string]bool{}, deploys: map[string]deployCall{},
-		deployRuns: map[string]time.Time{},
-		bash:       map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
+		deployRuns: map[string]time.Time{}, runsSeen: map[string]time.Time{},
+		bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
 		pushing: map[string]time.Time{}, backs: map[way]int{}, bgPushes: map[string]bool{},
 		mergedHeads: map[string]string{}, checked: map[string]string{}, pushRepos: map[string]string{},
 		pushMarks: map[string]mark{}, pins: map[string]pin{}, defs: map[string]string{}}

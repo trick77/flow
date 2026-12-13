@@ -14,31 +14,45 @@ const deployDone = "done"
 
 // deployLine is the first line of a deploy answer about one run, as sessions' runText writes it:
 // deploy <id> <state> <server> <project>/<service>[ <before> -> <after>].
-var deployLine = regexp.MustCompile(`^deploy (\S+) (done|failed|running) .+ \S*/\S*(?: \S+ -> \S+)?$`)
+var deployLine = regexp.MustCompile(`^deploy (\S+) (done|failed|running) (.+) (\S*)/(\S*)(?: \S+ -> (\S+))?$`)
+
+// listedRun is a target's last run in the list of targets (sessions' deployTargets): ... last deploy <id> <state>,
+// the state as the agent sent it (spaces kept).
+var listedRun = regexp.MustCompile(` last deploy (\S+)`)
+
+// lostAnswer is in the deploy tool's answer when flowd dropped the call unanswered (mcp's childUnreachable): the
+// start may have started a run all the same. A refusal (busy, not deployable, …) started none.
+const lostAnswer = "(flowd_unreachable)"
 
 // DeployEnded reads a deploy tool answer: the state of the run it reports (done, failed, running), ok only when its
 // first line is a run's. The list of targets (a call without arguments) reports no run.
 func DeployEnded(output string) (state string, ok bool) {
-	_, state, ok = deployRun(output)
-	return state, ok
+	r, ok := deployRun(output)
+	return r.state, ok
 }
 
-// deployRun is DeployEnded with the run's id.
-func deployRun(output string) (id, state string, ok bool) {
+// runLine is a run as the first line of a deploy answer names it; after is "" when the line has no versions.
+type runLine struct {
+	id, state, server, project, service, after string
+}
+
+// deployRun reads the run of a deploy answer, ok only when its first line is a run's.
+func deployRun(output string) (runLine, bool) {
 	first, _, _ := strings.Cut(output, "\n")
 	m := deployLine.FindStringSubmatch(strings.TrimRight(first, "\r"))
 	if m == nil {
-		return "", "", false
+		return runLine{}, false
 	}
-	return m[1], m[2], true
+	return runLine{id: m[1], state: m[2], server: m[3], project: m[4], service: m[5], after: m[6]}, true
 }
 
 // deployCall is a deploy tool call running: whether it is a start, when it began, and whether it is stale (it began
-// before a release, merge or new cycle that came while it ran).
+// before a release, merge or new cycle that came while it ran). A start keeps the target and version it named.
 type deployCall struct {
-	start bool
-	at    time.Time
-	stale bool
+	start                             bool
+	at                                time.Time
+	stale                             bool
+	server, project, service, version string
 }
 
 // deployStarted reads a deploy call's input. A start is a call without id that names a project or a service: the
@@ -46,27 +60,78 @@ type deployCall struct {
 func deployStarted(input json.RawMessage, at time.Time) deployCall {
 	var in struct {
 		ID      string `json:"id"`
+		Server  string `json:"server"`
 		Project string `json:"project"`
 		Service string `json:"service"`
+		Version string `json:"version"`
 	}
 	_ = json.Unmarshal(input, &in)
-	return deployCall{start: in.ID == "" && (in.Project != "" || in.Service != ""), at: at}
+	return deployCall{start: in.ID == "" && (in.Project != "" || in.Service != ""), at: at, server: in.Server,
+		project: in.Project, service: in.Service, version: in.Version}
+}
+
+// claims reports whether r can be the run of start c, whose answer was lost: no call that began before c had it in
+// its answer, the same server (as c named it: a server named by id, which the answer prints by name, claims
+// nothing), the same target, and the version c asked for. A start without a version claims nothing: the lost call may
+// never have reached Flow, and only the asked version tells its run from an older one of the target.
+func (f *Fold) claims(c deployCall, r runLine) bool {
+	if seen, ok := f.runsSeen[r.id]; ok && seen.Before(c.at) {
+		return false
+	}
+	return c.version != "" && c.server == r.server && (c.project == "" || c.project == r.project) &&
+		(c.service == "" || c.service == r.service) &&
+		strings.TrimPrefix(c.version, "v") == strings.TrimPrefix(r.after, "v")
+}
+
+// seeRuns records the runs answer names, in its first line or as targets' last runs, at the begin of the call that
+// had them (they were there by then).
+func (f *Fold) seeRuns(output string, at time.Time) {
+	ids := []string{}
+	if r, ok := deployRun(output); ok {
+		ids = append(ids, r.id)
+	}
+	for _, m := range listedRun.FindAllStringSubmatch(output, -1) {
+		ids = append(ids, m[1])
+	}
+	for _, id := range ids {
+		if _, ok := f.runsSeen[id]; !ok {
+			f.runsSeen[id] = at
+		}
+	}
 }
 
 // deployFinished takes a deploy call's end: a start's answer makes its run this session's (from the call's begin);
 // a run of this session reported done stamps the step, its pass from m (the call's start), unless its start began
 // before the release it would deploy, or a merge put the release back to pending and no new one is done. A stale
 // call's answer records nothing.
+//
+// A start whose answer names no run may still have started one: Flow deploying itself restarts under the call, the
+// new flowd drops it and the tool answers flowd_unreachable while the run goes on. The next run of its server,
+// target and asked version a later answer reports, no call begun before the start had named, is taken as that
+// start's (claims).
 func (f *Fold) deployFinished(c deployCall, ok bool, output string, m mark, at time.Time) {
+	defer f.seeRuns(output, c.at) // after the claim: a run first named in this answer is not one seen before
 	if c.stale {
 		return
 	}
-	id, state, found := deployRun(output)
+	r, found := deployRun(output)
 	if !found {
+		if c.start && strings.Contains(output, lostAnswer) {
+			f.lostStart = &c
+		}
 		return
 	}
-	if _, known := f.deployRuns[id]; c.start && !known {
-		f.deployRuns[id] = c.at
+	id, state := r.id, r.state
+	_, known := f.deployRuns[id]
+	switch {
+	case c.start:
+		if !known {
+			f.deployRuns[id] = c.at
+		}
+		f.lostStart = nil // a later start answered: the lost one is not looked for any more
+	case !known && f.lostStart != nil && f.claims(*f.lostStart, r):
+		f.deployRuns[id] = f.lostStart.at
+		f.lostStart = nil
 	}
 	began, mine := f.deployRuns[id]
 	if !ok || !mine || state != deployDone || f.anyUnreleased() {
@@ -92,4 +157,5 @@ func (f *Fold) forgetDeploys() {
 		f.deploys[tool] = c
 	}
 	f.deployRuns = map[string]time.Time{}
+	f.lostStart = nil
 }
