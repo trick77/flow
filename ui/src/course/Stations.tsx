@@ -116,12 +116,14 @@ const NONE: ReadonlySet<string> = new Set();
 
 // Trail is a station after the course's, kept by the view rather than the
 // course (a spec session's Build): its row as the others', its body the
-// view's. It waits on the owner or is done.
+// view's. It waits on the owner, runs (what it stands for is under way),
+// failed or is done. Past the course (Stations' from) it holds the thread
+// below it.
 export interface Trail {
   key: string;
   name: string;
   fact: string;
-  wait: boolean;
+  state: "wait" | "run" | "failed" | "done";
   at?: string;
   body?: ReactNode;
 }
@@ -139,8 +141,9 @@ type Said = TimelineItem | { type: "decided"; key: string; text: string };
 // every station with a card that waits on the owner, which stays open. The
 // owner's toggles hold until the course moves on. A finished earlier cycle
 // is one folded block above. A trail station follows the course's last; once
-// the session went on past its course (from), what came after is a plain
-// thread below them all, and no station opens by itself.
+// the session went on past its course (from), what came after is its thread
+// (a plain thread below them all without one), and no station of the course
+// opens by itself.
 export function Stations({
   course,
   items: all,
@@ -266,10 +269,19 @@ export function Stations({
     const st = [...list].reverse().find(openable);
     return st && stepKey(st.step);
   };
+  // Past the course the trail station holds the thread (and the working
+  // row): that is where the session goes on.
+  const holds = trail !== undefined && from !== undefined;
+  const trailBody =
+    trail !== undefined &&
+    (trail.body !== undefined ||
+      (holds && (below.length > 0 || shows(working))));
+  // Open by default: a trail station waiting or running with a body, and one
+  // holding the thread.
+  const trailOpenByDefault = trailBody && (trail.state !== "done" || holds);
   // Past the course (gone on below it, its thread empty yet or not), or a
-  // trail station waiting while the agent does not work: that is where the
+  // trail station open while the agent does not work: that is where the
   // owner looks, no station of the course opens by itself.
-  const trailOpenByDefault = trail?.wait === true && trail.body !== undefined;
   const past =
     from !== undefined ||
     below.length > 0 ||
@@ -296,14 +308,16 @@ export function Stations({
   const followed = past
     ? undefined
     : (holder ?? (opened && stepKey(opened.step)) ?? here);
+  // The trail station turned (waiting to running to done): its default
+  // applies again. One holding the thread stays open by default whatever
+  // its turns do: the owner's toggle holds across them.
+  const trailTurn = holds && trail.state !== "wait" ? "held" : trail?.state;
   const [trailChoice, setTrailChoice] = useState<{
-    wait?: boolean;
+    turn?: string;
     open?: boolean;
-  }>({ wait: trail?.wait });
-  // The trail station turned (waiting to done): its default applies again.
-  if (trailChoice.wait !== trail?.wait) setTrailChoice({ wait: trail?.wait });
-  const trailOpen =
-    trail?.body !== undefined && (trailChoice.open ?? trailOpenByDefault);
+  }>({ turn: trailTurn });
+  if (trailChoice.turn !== trailTurn) setTrailChoice({ turn: trailTurn });
+  const trailOpen = trailBody && (trailChoice.open ?? trailOpenByDefault);
 
   const divider = (st: Station, n: number, at: string) => (
     <p className="st-div">
@@ -584,16 +598,23 @@ export function Stations({
     });
   };
 
-  // The trail station's row: as a station's, its body the view's.
+  // The trail station's row: as a station's, its body the view's, then
+  // past the course the thread and the working row.
   const trailRow = (tr: Trail) => {
     const body = `${id}-trail-${tr.key}`;
-    const can = tr.body !== undefined;
+    const can = trailBody;
     return (
       <li
         key={`trail-${tr.key}`}
         className={
           "st-row" +
-          (tr.wait ? " st-wait" : " done") +
+          (tr.state === "wait"
+            ? " st-wait"
+            : tr.state === "run"
+              ? " running"
+              : tr.state === "failed"
+                ? " failed"
+                : " done") +
           (trailOpen ? " open" : "")
         }
       >
@@ -604,9 +625,9 @@ export function Stations({
           aria-expanded={can ? trailOpen : undefined}
           aria-controls={trailOpen ? body : undefined}
           aria-label={t("st.label", { name: tr.name, fact: tr.fact })}
-          onClick={() => setTrailChoice({ wait: tr.wait, open: !trailOpen })}
+          onClick={() => setTrailChoice({ turn: trailTurn, open: !trailOpen })}
         >
-          <Sign kind={tr.wait ? "wait" : "done"} />
+          <Sign kind={tr.state} />
           <span className="st-nm">{tr.name}</span>
           <span className="st-sm">
             <span className="st-fact" title={tr.fact}>
@@ -620,6 +641,10 @@ export function Stations({
         {trailOpen && (
           <div className="st-b" id={body}>
             {tr.body}
+            {holds && below.length > 0 && (
+              <div className="st-thr">{below.map(renderItem)}</div>
+            )}
+            {holds && working}
           </div>
         )}
       </li>
@@ -698,11 +723,14 @@ export function Stations({
           {trail && trailRow(trail)}
         </ul>
       )}
-      {below.length > 0 && (
+      {!holds && below.length > 0 && (
         <div className="st-thread">{below.map(renderItem)}</div>
       )}
-      {/* No station followed (none open, the course through): at the end. */}
-      {!stations.some((s) => stepKey(s.step) === followed) && working}
+      {/* No station followed (none open, the course through): at the end;
+          the trail station's own while it is open. */}
+      {!stations.some((s) => stepKey(s.step) === followed) &&
+        !(holds && trailOpen) &&
+        working}
       {past && <i className="st-end" data-follow-end="" />}
     </div>
   );

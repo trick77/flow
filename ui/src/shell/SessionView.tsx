@@ -1167,7 +1167,8 @@ function MainView({
   const modeCap = session.modeCap;
   const spec = session.kind === "spec";
   // A spec session continued into building is a build session from then on:
-  // its composer, its status line. Its header keeps the pill.
+  // its composer, its status line, a header without the pill (as one with a
+  // build started from it).
   const continued = spec && !!session.specContinuedAt;
   const specLive = spec && !continued;
   // The model that reads a spec session's plan, as the catalog names it for
@@ -1182,27 +1183,40 @@ function MainView({
   const { t: tc } = useTranslation("course");
   const specModel = modelLabel(catalog, session.provider, session.model);
   const trail = useMemo(() => {
-    const built = <BuiltFrom sessions={builds} />;
+    const more = builds.length - 1;
     return buildTrail(
       {
         kind: session.kind,
         specApprovedAt: session.specApprovedAt,
         specContinuedAt: session.specContinuedAt,
         status,
+        backgroundTasks: session.backgroundTasks,
       },
       {
         name: tc("build.name"),
         waitFact: tc("build.wait"),
-        doneFact: tc("build.here", { model: specModel }),
-        built: builds.length > 0,
-        builds: built,
+        hereFact: tc("build.here", { model: specModel }),
+        builtFact: (b, state) => {
+          const fact = tc(
+            state === "run"
+              ? "build.building"
+              : state === "failed"
+                ? "build.failedIn"
+                : "build.builtIn",
+            { title: titleOf(b) },
+          );
+          return more > 0
+            ? tc("build.more", { fact, n: formatNumber(more) })
+            : fact;
+        },
+        builds,
+        list: <BuiltFrom sessions={builds} />,
         choice: (
           <BuildChoice
             sessionId={sessionId}
             model={specModel}
             onContinued={onUpdated}
             onStart={() => onBuild?.(sessionId)}
-            builds={built}
           />
         ),
       },
@@ -1211,7 +1225,9 @@ function MainView({
     session.kind,
     session.specApprovedAt,
     session.specContinuedAt,
+    session.backgroundTasks,
     status,
+    titleOf,
     tc,
     specModel,
     builds,
@@ -1324,7 +1340,7 @@ function MainView({
             title={renaming ?? session.title}
             titlePending={renaming === null && session.titlePending}
             onRename={renaming === null ? rename : undefined}
-            spec={spec}
+            spec={spec && !continued && builds.length === 0}
             branch={session.branch}
             repos={diff.repos}
             onOpenRepo={diff.openRepo}
