@@ -555,6 +555,72 @@ func TestCreate_orchestrated(t *testing.T) {
 	}
 }
 
+// A spec session runs on one model that writes specs, in plan and capped at plan whatever mode was asked for, under
+// the role standard; a composition, Haiku, an unknown kind and a model whose reviewer has no key are refused, and
+// neither a started session nor a schedule's is ever one.
+func TestCreate_spec(t *testing.T) {
+	r := newRig(t)
+	r.svc.Keys = keyList{{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "deepseek"}}
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"claude-opus-5-5","mode":"auto",
+		"kind":"spec","title":"s"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	if s.Summary.Kind != apitypes.SessionKindSpec || s.Summary.Mode != apitypes.PermissionModePlan ||
+		s.Summary.ModeCap != apitypes.PermissionModePlan || s.Summary.Role != apitypes.SessionRoleStandard ||
+		s.Summary.SpecApprovedAt != nil {
+		t.Errorf("summary %+v", s.Summary)
+	}
+	se, err := r.svc.Store.Get(t.Context(), s.Summary.ID)
+	if err != nil || se.Kind != "spec" || se.Mode != "plan" || se.ModeCap != "plan" || se.Role != "standard" ||
+		se.Model != "claude-opus-5-5" || se.SpecApprovedAt != nil {
+		t.Errorf("row %+v, %v", se, err)
+	}
+	if spec, ok := r.sb.api.Spec(s.Summary.ID); !ok || spec.Mode != event.PermissionModePlan ||
+		spec.ModeCap != event.PermissionModePlan {
+		t.Errorf("host spec %+v (found %v)", spec, ok)
+	}
+	// A create without a kind builds.
+	if se, _ := r.svc.Store.Get(t.Context(), newSession(t, r)); se.Kind != "build" {
+		t.Errorf("default kind %q", se.Kind)
+	}
+
+	for _, tc := range []struct{ what, body, field string }{
+		{"composition", `"provider":"claude","model":"orchestrated","mode":"plan","kind":"spec"`, "model"},
+		{"haiku", `"provider":"claude","model":"claude-haiku-5-5","mode":"plan","kind":"spec"`, "model"},
+		{"unlisted model", `"provider":"claude","model":"m","mode":"plan","kind":"spec"`, "model"},
+		{"unknown kind", `"provider":"claude","model":"claude-opus-5-5","mode":"plan","kind":"draft"`, "kind"},
+	} {
+		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],`+tc.body+`}`)
+		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"field":"`+tc.field+`"`) {
+			t.Errorf("%s: %d %s", tc.what, w.Code, w.Body)
+		}
+	}
+	// OpenCode reads the spec: without a key of its models nobody can.
+	r.svc.Keys = keyList{}
+	_, err = r.svc.Create(t.Context(), apitypes.SessionCreate{ProjectID: "p1", Provider: "claude",
+		Model: "claude-opus-5-5", Mode: "plan", Kind: apitypes.SessionKindSpec})
+	failsWith(t, "no OpenCode key", err, apitypes.ErrorCodeProviderUnavailable)
+
+	_, err = r.svc.create(t.Context(), apitypes.SessionCreate{ProjectID: "p1", Provider: "claude",
+		Model: "claude-opus-5-5", Mode: "plan", Kind: apitypes.SessionKindSpec},
+		&parentLink{ID: s.Summary.ID, ModeCap: "plan"})
+	var ae *apitypes.Error
+	if !errors.As(err, &ae) || ae.Code != apitypes.ErrorCodeInvalidRequest || ae.Field != "kind" {
+		t.Errorf("started spec session: %v", err)
+	}
+	if _, err := r.svc.createFor(t.Context(), apitypes.SessionCreate{ProjectID: "p1", Provider: "claude",
+		Model: "claude-opus-5-5", Mode: "plan", Kind: apitypes.SessionKindSpec}, nil, "target"); !errors.As(err, &ae) ||
+		ae.Field != "kind" {
+		t.Errorf("schedule's spec session: %v", err)
+	}
+	if list, _ := r.svc.Store.List(t.Context(), ListFilter{}); len(list) != 2 {
+		t.Errorf("%d sessions, want the spec and the build one", len(list))
+	}
+}
+
 func TestCommandAndHost(t *testing.T) {
 	r := newRig(t)
 	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"t"}`)

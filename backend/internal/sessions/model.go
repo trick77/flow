@@ -25,6 +25,11 @@ type Session struct {
 	Role string
 	// Composition is the id of an orchestrator session's composition, fixed at creation; "" for a standard session.
 	Composition string
+	// Kind is build or spec (writes a checked plan only, on one model, capped at plan), fixed at creation; "" reads as
+	// build.
+	Kind string
+	// SpecApprovedAt is when the owner approved a spec session's plan; nil: not yet, or a build session.
+	SpecApprovedAt *time.Time
 	// WorksIn is the session in whose worktrees (or plain directory, when that one has no repository) this one works,
 	// always its parent; it has no worktree rows. nil: a session in its own directory, which may have none either.
 	WorksIn *string

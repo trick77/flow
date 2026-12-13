@@ -92,6 +92,65 @@ func TestProviderSpecs(t *testing.T) {
 	}
 }
 
+// A spec is read by an OpenCode model, never its writer: a Claude model's by OpenCode's keyed default, DeepSeek Flash's
+// by MiMo, MiMo's by DeepSeek Flash; none while that model's key is missing.
+func TestSpecReviewer(t *testing.T) {
+	const deepseek, mimo = opencodeDefaultModel, opencodeMimoModel
+	both := map[string]bool{"deepseek": true, "xiaomi": true}
+	for _, tc := range []struct {
+		provider apitypes.Provider
+		model    string
+		keyed    map[string]bool
+		want     string // "": none can read it
+	}{
+		{apitypes.ProviderClaude, apitypes.ModelOpus, both, deepseek},
+		{apitypes.ProviderClaude, apitypes.ModelFable, map[string]bool{"xiaomi": true}, mimo},
+		{apitypes.ProviderClaude, apitypes.ModelOpus, map[string]bool{}, ""},
+		{apitypes.ProviderOpencode, deepseek, both, mimo},
+		{apitypes.ProviderOpencode, deepseek, map[string]bool{"deepseek": true}, ""},
+		{apitypes.ProviderOpencode, mimo, both, deepseek},
+		{apitypes.ProviderOpencode, mimo, map[string]bool{"xiaomi": true}, ""},
+		{"nope", "m", both, ""},
+	} {
+		r, ok := providerSpecs.specReviewer(tc.provider, tc.model, tc.keyed)
+		if r.ID != tc.want || ok != (tc.want != "") {
+			t.Errorf("%s %s with %v: %q %v, want %q", tc.provider, tc.model, tc.keyed, r.ID, ok, tc.want)
+		}
+	}
+	if providerSpecs.writesSpec(apitypes.ProviderClaude, apitypes.ModelHaiku) {
+		t.Error("Haiku writes specs")
+	}
+}
+
+// The catalog offers spec on a model that writes specs while its reviewer can run, and names that reviewer.
+func TestCatalog_spec(t *testing.T) {
+	cat, err := providerSpecs.catalog(t.Context(), keyList{{kind: apitypes.ApiKeyKindOpencodeProvider,
+		provider: "deepseek"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, p := range cat.Providers {
+		for _, m := range p.Models {
+			if m.Spec != (m.SpecReviewer != "") {
+				t.Errorf("%s: spec %v, reviewer %q", m.ID, m.Spec, m.SpecReviewer)
+			}
+			got[m.ID] = m.SpecReviewer
+		}
+	}
+	want := map[string]string{apitypes.ModelFable: "DeepSeek Flash", apitypes.ModelOpus: "DeepSeek Flash",
+		apitypes.ModelSonnet: "DeepSeek Flash", apitypes.ModelHaiku: "", opencodeDefaultModel: "",
+		opencodeMimoModel: "DeepSeek Flash"}
+	for id, w := range want {
+		if got[id] != w {
+			t.Errorf("%s: reviewer %q, want %q", id, got[id], w)
+		}
+	}
+	if m, _ := providerSpecs[apitypes.ProviderOpencode].model(opencodeDefaultModel); !m.Spec {
+		t.Error("the catalog wrote into the table")
+	}
+}
+
 // Every effort an OpenCode model offers, and its default, has a variant the adapter runs it at.
 func TestOpencodeEffortsHaveVariants(t *testing.T) {
 	for _, m := range providerSpecs[apitypes.ProviderOpencode].Models {

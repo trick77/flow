@@ -1562,7 +1562,9 @@
           "descriptionCode": { "type": "string", "description": "i18n key of the one-line description." },
           "via": { "type": "string", "description": "Provider of the stored key the model runs on (sets its env var); can differ from the provider id in the model id." },
           "efforts": { "type": "array", "items": { "$ref": "#/components/schemas/Effort" }, "description": "The effort levels this model takes, least to most, without default (always offered), in place of the provider's. Absent: the provider's efforts apply." },
-          "defaultEffort": { "$ref": "#/components/schemas/Effort", "description": "The effort a new session on this model gets unless the owner picks another." }
+          "defaultEffort": { "$ref": "#/components/schemas/Effort", "description": "The effort a new session on this model gets unless the owner picks another." },
+          "spec": { "type": "boolean", "description": "A spec session (kind spec) may run on this model now: the model writes specs and the model that reads its plan (specReviewer) can run. Absent: false." },
+          "specReviewer": { "type": "string", "description": "Label of the model that reads the plan of a spec session on this model, always an OpenCode one. Only with spec." }
         }
       },
       "ProviderInfo": {
@@ -1593,6 +1595,11 @@
         "type": "string",
         "description": "standard: a session on one model. orchestrator: a session that plans, briefs, checks and commits, hands search and implementation to other roles of a fixed composition (subagents, or sessions it starts) and has its plan checked by one; set at creation.",
         "enum": ["standard", "orchestrator"]
+      },
+      "SessionKind": {
+        "type": "string",
+        "description": "build: a session that may change code. spec: a session that only writes a plan (UI mock files at most), never commits or pushes, on one model (never a composition), held to plan; another model reads its plan before the owner approves it. Set at creation.",
+        "enum": ["build", "spec"]
       },
       "ReviewRole": {
         "type": "string",
@@ -1642,6 +1649,8 @@
           "mode": { "$ref": "#/components/schemas/PermissionMode" },
           "modeCap": { "$ref": "#/components/schemas/PermissionMode" },
           "role": { "$ref": "#/components/schemas/SessionRole", "description": "Absent reads as standard; the server always sends it." },
+          "kind": { "$ref": "#/components/schemas/SessionKind", "description": "Absent reads as build; the server always sends it." },
+          "specApprovedAt": { "type": "string", "format": "date-time", "description": "When the owner approved a spec session's plan. Absent: not yet, or a build session." },
           "composition": { "type": "string", "description": "The id of the composition the session was created with. Absent (empty): a standard session." },
           "worksIn": { "type": "string", "description": "The id of the session whose worktrees this one works in; repos and branch are then that session's. Absent (empty): a session with its own worktrees." },
           "reviewRole": { "$ref": "#/components/schemas/ReviewRole", "description": "Absent: not a review session." },
@@ -1869,7 +1878,8 @@
           "claudeAuth": { "$ref": "#/components/schemas/ClaudeAuth", "description": "For provider claude; default subscription_token. Never inferred from which credentials exist." },
           "model": { "type": "string", "description": "A model id, or a composition's id (orchestrated, orchestrated-opencode, orchestrated-mimo), which the server resolves to the composition's orchestrator model and effort and the role orchestrator; with it, an absent effort, default or the composition's own effort is accepted and the session runs at the composition's effort, any other effort is invalid_request." },
           "effort": { "$ref": "#/components/schemas/Effort", "description": "Absent: default." },
-          "mode": { "$ref": "#/components/schemas/PermissionMode", "description": "Validated as given; a composition's session (model is a composition's id) starts in plan whatever mode says." },
+          "mode": { "$ref": "#/components/schemas/PermissionMode", "description": "Validated as given; a composition's session (model is a composition's id) starts in plan whatever mode says, a spec session starts in plan and stays capped at it." },
+          "kind": { "$ref": "#/components/schemas/SessionKind", "description": "Absent: build. spec needs a model whose catalog entry has spec (a composition is invalid_request, field model) and is invalid_request (field kind) for a session another one or a schedule starts." },
           "title": { "type": "string", "description": "Else derived from the first message." },
           "message": { "$ref": "#/components/schemas/MessageCreate" },
           "holdMessage": { "type": "boolean", "description": "Make the session from `message` (title, clientId idempotency) but do not send it: the browser sends it with sendMessage under the same clientId once its images are uploaded. Only with `message`." }
@@ -1879,7 +1889,7 @@
         "type": "object",
         "properties": {
           "title": { "type": "string" },
-          "model": { "type": "string" },
+          "model": { "type": "string", "description": "On a spec session only a model whose catalog entry has spec; another one, or a composition, is conflict." },
           "effort": { "$ref": "#/components/schemas/Effort" },
           "mode": { "$ref": "#/components/schemas/PermissionMode" },
           "pinned": { "type": "boolean", "description": "True is conflict for a session another one started." },

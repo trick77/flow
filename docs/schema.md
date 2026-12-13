@@ -1151,6 +1151,8 @@ Go types:
 | `course` | TEXT | no | `''` |  |
 | `schedule_target_id` | TEXT | yes |  |  |
 | `owner_wrote` | INTEGER | no | `0` |  |
+| `kind` | TEXT | no | `'build'` |  |
+| `spec_approved_at` | TEXT | yes |  |  |
 
 Foreign keys:
 
@@ -1183,6 +1185,7 @@ Checks:
 - `CHECK (title_pending IN (0, 1))`
 - `CHECK (review_role IN ('', 'plan-reviewer', 'reviewer'))`
 - `CHECK (owner_wrote IN (0, 1))`
+- `CHECK (kind IN ('build', 'spec'))`
 
 ## system_samples
 
@@ -1747,6 +1750,8 @@ erDiagram
         TEXT course
         TEXT schedule_target_id
         INTEGER owner_wrote
+        TEXT kind
+        TEXT spec_approved_at
     }
     system_samples {
         TEXT at PK
