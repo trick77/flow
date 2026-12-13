@@ -1580,8 +1580,8 @@ type opts struct {
 	implementer bool
 	// reviewer is the review role of a session that reviews another's work; "" for none.
 	reviewer string
-	// spec makes the session a spec session.
-	spec bool
+	// spec makes the session a spec session; specContinued one the owner continued into building.
+	spec, specContinued bool
 	// modeCap is the cap the host and the adapter start with; "" is auto.
 	modeCap event.PermissionMode
 	// reportTimeout is the adapter's wait for a subagent's report run; zero is its default.
@@ -1666,13 +1666,15 @@ func buildRig(t *testing.T, o opts) (*rig, *opencode.Adapter) {
 		Mode: mode, ModeCap: modeCap, Effort: o.effort, State: o.state,
 		OwnerPrompt: o.ownerPrompt, MCPCommand: o.mcpCommand, MCPEnv: o.mcpEnv, Deploy: o.deploy, ReportTimeout: o.reportTimeout,
 		AttachmentsDir: o.attachmentsDir, Implementer: o.implementer, Reviewer: o.reviewer, Spec: o.spec,
+		SpecContinued:  o.specContinued,
 		DeliverTimeout: o.deliverTimeout, InterruptGrace: o.interruptGrace, ResyncTimeout: o.resyncTimeout,
 		JobListTimeout: o.jobListTimeout, ReportStopBound: o.reportStopBound, ShellStopWait: o.shellStopWait,
 		ShellKillGrace: o.shellKillGrace, ShellProbe: o.shellProbe, OrphanPoll: o.orphanPoll,
 		ShellTimeout: o.shellTimeout, AdmitSocket: o.admitSocket,
 	})
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "probe", Provider: event.ProviderOpencode,
-		Model: m, Mode: mode, ModeCap: modeCap, Effort: o.effort, Spec: o.spec}, Dir: dir}
+		Model: m, Mode: mode, ModeCap: modeCap, Effort: o.effort, Spec: o.spec, SpecContinued: o.specContinued},
+		Dir: dir}
 	logPath := filepath.Join(dir, "events.jsonl")
 	h, err := host.New(host.Config{Spec: spec, LogPath: logPath, Adapter: a, Version: "test", Log: log, Root: dir})
 	if err != nil {
@@ -2569,60 +2571,131 @@ func TestSpecSession(t *testing.T) {
 }
 
 // A spec session's agent stays build whatever mode a settings.set brings: under its cap of plan the host holds the
-// mode, and a mode out of plan (a cap above plan) changes its rules alone.
+// mode.
 func TestSpecSessionKeepsItsAgent(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name    string
-		modeCap event.PermissionMode
-		rules   [][]opencode.Rule
-	}{
-		{"under its cap", event.PermissionModePlan, [][]opencode.Rule{specRules(planAsk)}},
-		{"out of plan", event.PermissionModeAuto, [][]opencode.Rule{specRules(planAsk), specRules(planDeny)}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFake(t)
-			f.assistantID = func(n int) string { return []string{fixtureMessage, "msg_second"}[n] }
-			o := specOpts(f)
-			o.modeCap = tc.modeCap
-			r := newRig(t, o)
-			r.send("m1", "one")
-			r.waitKind(event.KindTurnEnded, 1)
-			r.settings("s1", event.SettingsSet{Mode: event.PermissionModeAuto})
-			// The run takes commands in order: once the next turn ended, the settings.set has been applied.
-			r.send("m2", "two")
-			r.waitKind(event.KindTurnEnded, 2)
-			if got := f.ruleLists(); !slices.EqualFunc(got, tc.rules, slices.Equal) {
-				t.Errorf("rules %+v, want %+v", got, tc.rules)
-			}
-			if agents := f.agentCalls(); !slices.Equal(agents, []string{"build"}) {
-				t.Errorf("agent calls %v, want only the first, build", agents)
-			}
-		})
+	f := newFake(t)
+	f.assistantID = func(n int) string { return []string{fixtureMessage, "msg_second"}[n] }
+	r := newRig(t, specOpts(f))
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	r.settings("s1", event.SettingsSet{Mode: event.PermissionModeAuto})
+	// The run takes commands in order: once the next turn ended, the settings.set has been applied.
+	r.send("m2", "two")
+	r.waitKind(event.KindTurnEnded, 2)
+	if got, want := f.ruleLists(), [][]opencode.Rule{specRules(planAsk)}; !slices.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("rules %+v, want %+v", got, want)
+	}
+	if agents := f.agentCalls(); !slices.Equal(agents, []string{"build"}) {
+		t.Errorf("agent calls %v, want only the first, build", agents)
 	}
 }
 
-// An approval under a spec session's cap leaves it in plan mode: the call is rejected with "do not implement", whether
-// the approval names no mode or one above the cap, and the agent is not touched.
+// An approval without a mode under a spec session's cap leaves it in plan mode: the call is rejected with "do not
+// implement", and the agent is not touched.
 func TestSpecPlanApproved(t *testing.T) {
 	t.Parallel()
 	const stays = "The owner approved the plan. This session stays in plan mode: do not implement it, end your turn."
-	for _, mode := range []event.PermissionMode{"", event.PermissionModeAuto} {
-		t.Run(string(mode), func(t *testing.T) {
-			f := newFake(t)
-			r := planRigWith(t, specOpts(f))
-			before := len(f.requests())
-			r.planReply(event.PlanReply{Decision: event.PlanReplyDecisionApproved, Mode: mode})
-			waitFor(t, "the reply", func() bool { d, _ := f.permissionReplies(); return len(d) > 0 })
-			if got := f.orderSince(before); !slices.Equal(got, []string{"permission reply"}) {
-				t.Errorf("requests %v, want the reply alone", got)
-			}
-			if d, m := f.permissionReplies(); !slices.Equal(d, []string{"reject"}) || m[0] != stays {
-				t.Errorf("reply %v %q, want reject %q", d, m, stays)
-			}
-			planDone(t, r, "reject")
-		})
+	f := newFake(t)
+	r := planRigWith(t, specOpts(f))
+	before := len(f.requests())
+	r.planReply(event.PlanReply{Decision: event.PlanReplyDecisionApproved})
+	waitFor(t, "the reply", func() bool { d, _ := f.permissionReplies(); return len(d) > 0 })
+	if got := f.orderSince(before); !slices.Equal(got, []string{"permission reply"}) {
+		t.Errorf("requests %v, want the reply alone", got)
 	}
+	if d, m := f.permissionReplies(); !slices.Equal(d, []string{"reject"}) || m[0] != stays {
+		t.Errorf("reply %v %q, want reject %q", d, m, stays)
+	}
+	planDone(t, r, "reject")
+}
+
+// specLifted reports whether the session's flow-spec entry was last set to the note that lifts the spec rules.
+func specLifted(f *fakeServe) bool {
+	var last string
+	for _, s := range f.instructionSets() {
+		if s.key == "flow-spec" {
+			last = s.value
+		}
+	}
+	return strings.Contains(last, "no longer hold") && strings.Contains(last, "commits")
+}
+
+// An approval naming a build mode continues a spec session here: the host lifts the cap first, the spec entry says
+// the rules are lifted, and the approval is a build session's, auto's rules without the git denies on agent build.
+func TestSpecPlanApprovedContinues(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	r := planRigWith(t, specOpts(f))
+	before := len(f.requests())
+	r.planReply(event.PlanReply{Decision: event.PlanReplyDecisionApproved, Mode: event.PermissionModeAuto})
+	waitFor(t, "the reply", func() bool { d, _ := f.permissionReplies(); return len(d) > 0 })
+	if got, want := f.orderSince(before), []string{"instruction", "permissions", "agent", "instruction delete",
+		"permission reply"}; !slices.Equal(got, want) {
+		t.Errorf("requests %v, want %v", got, want)
+	}
+	if d, m := f.permissionReplies(); !slices.Equal(d, []string{"once"}) || m[0] != "" {
+		t.Errorf("reply %v %q, want once", d, m)
+	}
+	if !specLifted(f) {
+		t.Errorf("instruction sets %+v, want flow-spec lifted", f.instructionSets())
+	}
+	lists, agents := f.ruleLists(), f.agentCalls()
+	if !slices.Equal(lists[len(lists)-1], autoRules) || agents[len(agents)-1] != "build" {
+		t.Errorf("rules %+v, agents %v, want auto's on build", lists, agents)
+	}
+	evs := planDone(t, r, "once")
+	var st event.SessionSettings
+	for _, e := range evs {
+		if e.Kind == event.KindSessionSettings && e.Cmd == flowdproto.SpecContinueCmd {
+			turnEvent(t, []event.Event{e}, event.KindSessionSettings, &st)
+		}
+	}
+	if st.ModeCap != event.PermissionModeAuto {
+		t.Errorf("events %+v, want the cap lifted under %s", evs, flowdproto.SpecContinueCmd)
+	}
+}
+
+// A mode change that lifts a spec session's cap (the owner's continue after the approval) runs auto's rules on agent
+// build, the spec entry lifted; a spec session started continued runs as a standard one from its first create, and its
+// entry says so too: an earlier life's spec text must not stay.
+func TestSpecContinued(t *testing.T) {
+	t.Parallel()
+	t.Run("live", func(t *testing.T) {
+		f := newFake(t)
+		f.assistantID = func(n int) string { return []string{fixtureMessage, "msg_second"}[n] }
+		r := newRig(t, specOpts(f))
+		r.send("m1", "one")
+		r.waitKind(event.KindTurnEnded, 1)
+		r.settings("s1", event.SettingsSet{Mode: event.PermissionModeAuto, ModeCap: event.PermissionModeAuto})
+		r.send("m2", "two")
+		r.waitKind(event.KindTurnEnded, 2)
+		if got, want := f.ruleLists(), [][]opencode.Rule{specRules(planAsk), autoRules}; !slices.EqualFunc(got, want,
+			slices.Equal) {
+			t.Errorf("rules %+v, want %+v", got, want)
+		}
+		if agents := f.agentCalls(); !slices.Equal(agents, []string{"build", "build"}) {
+			t.Errorf("agent calls %v, want build, then build for auto", agents)
+		}
+		if !specLifted(f) {
+			t.Errorf("instruction sets %+v, want flow-spec lifted", f.instructionSets())
+		}
+	})
+	t.Run("at the start", func(t *testing.T) {
+		f := newFake(t)
+		o := specOpts(f)
+		o.specContinued, o.mode, o.modeCap = true, event.PermissionModeAuto, event.PermissionModeAuto
+		r := newRig(t, o)
+		r.send("m1", "one")
+		r.waitKind(event.KindTurnEnded, 1)
+		if got := f.createdBodies(); len(got) != 1 || got[0].Agent != "build" ||
+			!slices.Equal(*got[0].Permissions, autoRules) {
+			t.Errorf("creates %+v, want one on build with auto's rules", got)
+		}
+		if !specLifted(f) {
+			t.Errorf("instruction sets %+v, want flow-spec lifted", f.instructionSets())
+		}
+	})
 }
 
 // A mode change reaches the session: the rules follow the mode, and the agent switches with it: plan runs its own,
