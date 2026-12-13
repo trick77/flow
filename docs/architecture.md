@@ -255,7 +255,9 @@ against targeted escapes.
   a schedule's never name one. The owner's rule: a composition only from a spec, without one `spec_required` (409);
   orchestrator rows from before keep running, only create refuses. Its plan is the approved one, so the orchestrator
   starts in the mode the owner sent, not in plan. `spec_id` is `ON DELETE SET NULL`: the spec's delete neither takes
-  the build session along nor is refused for it. `SessionSpec.fromSpec` is set from it on every start: an
+  the build session along nor is refused for it. The fact is kept apart from the reference (`sessions.from_spec`,
+  written with `spec_id`, never cleared): `SessionSpec.fromSpec` is set from it on every start, also after the
+  spec's delete (an orchestrator would otherwise restart in the planned shape and role text): an
   orchestrator's role text then has no planning or plan check (the spec is its plan; a spec that does not hold goes
   back to the owner, who changes it in the spec session) and defines no plan-reviewer subagent, and its course begins
   with step `spec` in place of mock, mock review, plan and plan check (`docs/events.md` "Course").

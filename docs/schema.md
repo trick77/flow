@@ -1154,6 +1154,7 @@ Go types:
 | `kind` | TEXT | no | `'build'` |  |
 | `spec_approved_at` | TEXT | yes |  |  |
 | `spec_id` | TEXT | yes |  |  |
+| `from_spec` | INTEGER | no | `0` |  |
 | `spec_continued_at` | TEXT | yes |  |  |
 
 Foreign keys:
@@ -1757,6 +1758,7 @@ erDiagram
         TEXT kind
         TEXT spec_approved_at
         TEXT spec_id FK
+        INTEGER from_spec
         TEXT spec_continued_at
     }
     system_samples {

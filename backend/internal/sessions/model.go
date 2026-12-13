@@ -33,6 +33,9 @@ type Session struct {
 	// SpecID is the approved spec session this build session was started from, fixed at creation; nil: none, or that
 	// session is deleted.
 	SpecID *string
+	// FromSpec is whether this build session was started from an approved spec session, fixed at creation; unlike
+	// SpecID it outlives the spec's delete.
+	FromSpec bool
 	// SpecContinuedAt is when the owner continued this spec session itself into building; nil: not continued, or a
 	// build session.
 	SpecContinuedAt *time.Time

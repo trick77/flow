@@ -559,6 +559,29 @@ func TestCreate_orchestrated(t *testing.T) {
 		spec.Mode != event.PermissionModeAuto || !spec.FromSpec || spec.SpecID != s.Summary.SpecID || spec.Spec {
 		t.Errorf("spec %+v (found %v)", spec, ok)
 	}
+
+	// The spec deleted (its project's archived sessions): the reference goes, the fact stays, so every later start
+	// keeps the orchestrator's shape from a spec.
+	if err := r.svc.Store.Delete(t.Context(), s.Summary.SpecID); err != nil {
+		t.Fatal(err)
+	}
+	se, err := r.svc.Store.Get(t.Context(), s.Summary.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if se.SpecID != nil || !se.FromSpec {
+		t.Errorf("row after the spec's delete: spec_id %v, from_spec %v", se.SpecID, se.FromSpec)
+	}
+	next, err := r.svc.Spec(t.Context(), se)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !next.FromSpec || next.SpecID != "" {
+		t.Errorf("spec after the spec's delete: fromSpec %v, specId %q", next.FromSpec, next.SpecID)
+	}
+	if out, err := r.svc.Describe(t.Context(), se); err != nil || out.Summary.SpecID != "" {
+		t.Errorf("summary after the spec's delete: specId %q (%v)", out.Summary.SpecID, err)
+	}
 }
 
 // A spec session runs on one model that writes specs, in plan and capped at plan whatever mode was asked for, under
