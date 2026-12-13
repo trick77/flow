@@ -193,6 +193,54 @@ func TestSpec_staleCheck(t *testing.T) {
 	}
 }
 
+// reviewerRefused is a create_session call for a plan reviewer that the server refused: no session started.
+func (l *log) reviewerRefused(tool string) *log {
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: tool, Name: "mcp__flow__create_session", Kind: event.ToolKindMCP,
+		Input: raw(map[string]string{"prompt": "check", "role": "plan-reviewer"})})
+	return l.add(event.KindToolFinished, event.ToolFinished{ToolID: tool, Status: event.ToolStatusError,
+		Output: "too_many_sessions"})
+}
+
+// sendFailed is a send_message call to session that was not delivered.
+func (l *log) sendFailed(tool, session string) *log {
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: tool, Name: "mcp__flow__send_message", Kind: event.ToolKindMCP,
+		Input: raw(map[string]string{"session": session, "text": "check again"})})
+	return l.add(event.KindToolFinished, event.ToolFinished{ToolID: tool, Status: event.ToolStatusError, Output: "archived"})
+}
+
+// A call to a review session that did not end ok asked for no pass: a refused second reviewer, a message not
+// delivered leave the check, its spans, its ways back and the answers due as they were.
+func TestSpec_failedReviewerCallCountsNoPass(t *testing.T) {
+	l := newSpecLog(t).session("c1", "rv1", "plan-reviewer").waited("w1", "rv1", "OBJECTIONS: 1\n  1. a → b → c").
+		proposed()
+	before, spans, objections := l.f.Steps(nil), l.f.Spans(), l.f.Objections()
+	l.reviewerRefused("c2")
+	if got := l.f.Steps(nil); !reflect.DeepEqual(got, before) {
+		t.Fatalf("after a refused create: steps %+v, want %+v", got, before)
+	}
+	if !reflect.DeepEqual(l.f.Spans(), spans) || !reflect.DeepEqual(l.f.Objections(), objections) || l.f.Backs(nil) != nil {
+		t.Fatalf("after a refused create: spans %+v objections %+v backs %+v", l.f.Spans(), l.f.Objections(), l.f.Backs(nil))
+	}
+	l.sendFailed("s1", "rv1")
+	if got := l.f.Steps(nil); !reflect.DeepEqual(got, before) {
+		t.Fatalf("after an undelivered message: steps %+v, want %+v", got, before)
+	}
+	if !reflect.DeepEqual(l.f.Spans(), spans) || l.f.Backs(nil) != nil || len(l.f.rv.sessions) != 0 {
+		t.Fatalf("after an undelivered message: spans %+v backs %+v due %+v", l.f.Spans(), l.f.Backs(nil), l.f.rv.sessions)
+	}
+
+	// The message that goes out is the second pass, and its answer ends it.
+	l.send("s2", "rv1")
+	if c := want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 2); c.Count != 2 {
+		t.Fatalf("second pass %+v", c)
+	}
+	l.waited("w2", "rv1", "OBJECTIONS: 0")
+	if c := want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 2); c.Count != 2 {
+		t.Fatalf("second pass answered %+v", c)
+	}
+	wantBacks(t, l.f.Backs(nil), back(event.CourseStepIdPlanCheck, event.CourseStepIdPlan, 1))
+}
+
 // An orchestrator does not check twice: a proposal after its check leaves the check as it was.
 func TestOrchestrator_proposalAfterTheCheckIsNotStale(t *testing.T) {
 	l := newLog(t).checked("pr1", "OBJECTIONS: 0").proposed().rejected().proposed()

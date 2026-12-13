@@ -90,10 +90,11 @@ type step struct {
 // create is a create_session call whose child.started has not come yet.
 type create struct {
 	tool  string
-	unit  bool  // an implementer, not a plan reviewer
-	pass  int   // a plan reviewer's: the check pass it answers
-	begun begun // what its start counted, taken back when no session came of it
-	fixed bool  // Fold.fixed before it
+	unit  bool     // an implementer, not a plan reviewer
+	pass  int      // a plan reviewer's: the check pass it answers
+	check checkWas // a plan reviewer's: the check before its start, put back when no session came of it
+	begun begun    // what its start counted, taken back when no session came of it
+	fixed bool     // Fold.fixed before it
 	at    time.Time
 }
 
@@ -189,6 +190,7 @@ type Fold struct {
 	committed  bool            // the session added commits (commits.added), in any cycle
 	bash       map[string]string
 	sends      map[string]send       // send_message calls that started a unit, by tool id
+	checkSends map[string]checkWas   // send_message calls to a plan review session, by tool id
 	waits      map[string]bool       // wait_for_sessions calls running, by tool id
 	deploys    map[string]deployCall // deploy calls running, by tool id
 	deployRuns map[string]time.Time  // runs a start call of this session answered first, by run id: the call's begin
@@ -464,7 +466,7 @@ func (f *Fold) work(git []Git) bool {
 // New is an empty course.
 func New() *Fold {
 	f := &Fold{steps: map[event.CourseStepId]*step{}, unitsOpen: map[string]bool{}, children: map[string]bool{},
-		implement: map[string]bool{}, sends: map[string]send{}, waits: map[string]bool{}, deploys: map[string]deployCall{},
+		implement: map[string]bool{}, sends: map[string]send{}, checkSends: map[string]checkWas{}, waits: map[string]bool{}, deploys: map[string]deployCall{},
 		deployRuns: map[string]time.Time{}, runsSeen: map[string]time.Time{},
 		bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
 		pushing: map[string]time.Time{}, backs: map[way]int{}, bgPushes: map[string]bool{},
@@ -857,8 +859,8 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		_ = json.Unmarshal(p.Input, &in)
 		unit := in.Role != agentPlanReview
 		if !unit {
-			pass := f.checkStarted(at, e.Turn)
-			f.creates = append(f.creates, create{tool: p.ToolID, pass: pass})
+			was := f.checkCall(at, e.Turn)
+			f.creates = append(f.creates, create{tool: p.ToolID, pass: was.pass, check: was})
 			f.checkChild = true
 			break
 		}
@@ -878,9 +880,12 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		_ = json.Unmarshal(p.Input, &in)
 		if f.reviewer(in.Session) {
 			// A message to a plan review session asks it to check again: a further pass, answered in the next
-			// wait_for_sessions answer that tells it at rest.
+			// wait_for_sessions answer that tells it at rest. A message not delivered asked for nothing (toolFinished).
+			was := f.checkCall(at, e.Turn)
+			was.session = in.Session
+			f.checkSends[p.ToolID] = was
 			f.checkChild = true
-			f.checkAwait(in.Session, f.checkStarted(at, e.Turn))
+			f.checkAwait(in.Session, was.pass)
 			break
 		}
 		if f.spec || !f.implement[in.Session] || f.children[in.Session] {
@@ -999,6 +1004,57 @@ func (f *Fold) checkStarted(at time.Time, turn string) int {
 	f.check = checkRead{on: true}
 	f.checkBegan(s.count)
 	return s.count
+}
+
+// checkWas is the plan check before a call to a review session (create_session with role plan-reviewer, a message to
+// one) began its pass: put back when the call does not end ok. The server refuses a second reviewer while one is open,
+// a message to an archived one is not delivered: neither asked for a pass.
+type checkWas struct {
+	session    string // a message's review session ("": a create)
+	pass       int    // the pass the call counted
+	span       int    // the seq of the pass's span it opened (0: the check ran already)
+	back       bool   // it counted the way plan check → plan
+	step       step
+	ok         bool // Fold.checkOK
+	turn       string
+	check      checkRead
+	child      bool
+	sessions   []checkWait
+	objections []event.CourseObjection
+}
+
+// checkCall counts a pass for a call to a review session (checkStarted) and returns the check as it was before.
+func (f *Fold) checkCall(at time.Time, turn string) checkWas {
+	pc := f.steps[event.CourseStepIdPlanCheck]
+	w := checkWas{step: *pc, ok: f.checkOK, turn: f.checkTurn, check: f.check, child: f.checkChild,
+		sessions: slices.Clone(f.rv.sessions), objections: slices.Clone(f.rv.objections)}
+	backs := f.backs[way{event.CourseStepIdPlanCheck, event.CourseStepIdPlan}]
+	if pc.state != event.CourseStateRunning {
+		w.span = f.seq
+	}
+	w.pass = f.checkStarted(at, turn)
+	w.back = f.backs[way{event.CourseStepIdPlanCheck, event.CourseStepIdPlan}] > backs
+	return w
+}
+
+// checkUndone puts the check back as it was before a call to a review session that did not end ok. A pass begun since
+// stands: then only the call's own answer is no longer due.
+func (f *Fold) checkUndone(w checkWas) {
+	if f.steps[event.CourseStepIdPlanCheck].count != w.pass {
+		f.rv.sessions = slices.DeleteFunc(f.rv.sessions, func(c checkWait) bool {
+			return c.id == w.session && c.pass == w.pass
+		})
+		return
+	}
+	if w.span != 0 {
+		f.dropSpan(event.CourseStepIdPlanCheck, w.span)
+	}
+	if w.back {
+		f.unback(way{event.CourseStepIdPlanCheck, event.CourseStepIdPlan})
+	}
+	*f.steps[event.CourseStepIdPlanCheck] = w.step
+	f.checkOK, f.checkTurn, f.check, f.checkChild = w.ok, w.turn, w.check, w.child
+	f.rv.sessions, f.rv.objections = w.sessions, w.objections
 }
 
 // versionProposed fixes what the latest check read: the plan just proposed (planVersion), when none was proposed
@@ -1409,6 +1465,12 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 			s.count = findings(p.Output)
 		}
 		f.passEnded(at, s.count, s.cut, list)
+	case f.checkSends[p.ToolID].session != "":
+		w := f.checkSends[p.ToolID]
+		delete(f.checkSends, p.ToolID)
+		if p.Status != event.ToolStatusOk {
+			f.checkUndone(w) // not delivered (the session archived, gone): no pass, no answer due
+		}
 	case f.sends[p.ToolID].session != "":
 		s := f.sends[p.ToolID]
 		delete(f.sends, p.ToolID)
@@ -1470,6 +1532,8 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 			if c.begun.pass != "" && !f.unitRuns() {
 				f.dropSpan(c.begun.pass, c.begun.seq)
 			}
+		} else {
+			f.checkUndone(c.check) // refused (a reviewer still open: too_many_sessions): no pass
 		}
 		f.unitEnded(at)
 	default:
