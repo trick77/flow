@@ -4,7 +4,13 @@ import { useTranslation } from "react-i18next";
 import type { Course, CourseSpan, CourseStep } from "../api/types.gen";
 import type { PlanItem, TimelineItem, UserItem } from "../timeline/fold";
 import { useFormatDuration, useNow } from "../timeline/time";
-import { assign, cycleOf, type Pieces, type Station } from "./assign";
+import {
+  assign,
+  cycleOf,
+  firstCycle,
+  type Pieces,
+  type Station,
+} from "./assign";
 import { Dot, Mark as Sign } from "./Dot";
 import {
   offState,
@@ -156,7 +162,13 @@ export function Stations({
   const [olderPieces] = useState<Pieces>(() => new Map());
   // Only the steps the list shows file items: a hidden one began nothing.
   const { earlier, stations } = useMemo(
-    () => assign(items, { ...course, steps: shownSteps(course) }, pieces),
+    () =>
+      assign(
+        items,
+        { ...course, steps: shownSteps(course) },
+        pieces,
+        firstCycle(course),
+      ),
     [items, course, pieces],
   );
   const newest = course.earlier?.[course.earlier.length - 1];
@@ -298,19 +310,28 @@ export function Stations({
       renderItem(it)
     );
 
-  // The conversation by pass, a divider before every later pass with items;
-  // the first station before any span began holds its talk without one.
-  const thread = (st: Station, older: boolean) =>
-    st.passes.length === 0
-      ? said(st, st.talk, older).map(sayOne)
-      : st.passes.map((p, n) => (
-          <Fragment key={`${p.span.seq}`}>
-            {n > 0 &&
-              p.talk.length + p.work.length > 0 &&
-              divider(st, n, p.span.at)}
-            {said(st, p.talk, older).map(sayOne)}
-          </Fragment>
-        ));
+  // The conversation by pass, a divider before every later pass with items.
+  // The first station holds what came before any span without a pass: the
+  // first cycle's ask and what led to its plan, before its passes.
+  const thread = (st: Station, older: boolean) => {
+    if (st.passes.length === 0) return said(st, st.talk, older).map(sayOne);
+    const inPass = new Set(st.passes.flatMap((p) => p.talk));
+    return [
+      ...said(
+        st,
+        st.talk.filter((it) => !inPass.has(it)),
+        older,
+      ).map(sayOne),
+      ...st.passes.map((p, n) => (
+        <Fragment key={`${p.span.seq}`}>
+          {n > 0 &&
+            p.talk.length + p.work.length > 0 &&
+            divider(st, n, p.span.at)}
+          {said(st, p.talk, older).map(sayOne)}
+        </Fragment>
+      )),
+    ];
+  };
 
   const row = (
     st: Station,

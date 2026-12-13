@@ -282,6 +282,67 @@ describe("assign", () => {
     });
   });
 
+  it("gives the first station all before the first span in the first cycle, in no pass", () => {
+    // The plan is checked before it is proposed: plan_check's span comes
+    // first, the plan's only at the proposal.
+    const c = course(
+      [step("plan", "running"), step("plan_check"), step("units", "pending")],
+      [span("plan_check", 10), span("plan", 20)],
+    );
+    const items = [
+      user("ask", 1),
+      fold("fold:2", [row("r1", 2), row("r2", 4), row("r3", 11)]),
+      user("steer", 3),
+      text("a", 5),
+      text("check", 12),
+      text("plan", 21),
+    ];
+    const out = assign(items, c, new Map(), true);
+    expect(keys(out.earlier)).toEqual([]);
+    const [plan, check] = out.stations;
+    expect(keys(plan.items)).toEqual(["ask", "fold:2", "steer", "a", "plan"]);
+    expect(plan.passes.map((p) => keys(p.items))).toEqual([["plan"]]);
+    expect(keys(check.items)).toEqual(["fold:2@10", "check"]);
+    // The same log without the flag: the last owner message cuts.
+    expect(by(items, c).earlier).toEqual(["ask", "fold:2"]);
+  });
+
+  it("gives a first cycle's lead to the first span's station when the plan never ran", () => {
+    const c = course(
+      [step("plan", "pending"), step("units", "running")],
+      [span("units", 10)],
+    );
+    const out = assign(
+      [user("ask", 1), text("a", 2), user("more", 5), text("b", 11)],
+      c,
+      new Map(),
+      true,
+    );
+    expect(keys(out.earlier)).toEqual([]);
+    expect(keys(out.stations[0].items)).toEqual([]);
+    expect(keys(out.stations[1].items)).toEqual(["ask", "a", "more", "b"]);
+    expect(out.stations[1].passes.map((p) => keys(p.items))).toEqual([["b"]]);
+  });
+
+  it("keeps the fallback when a plan came before the first span (a new plan after an approval)", () => {
+    const c = course(
+      [step("plan", "running"), step("plan_check", "done")],
+      [span("plan_check", 10), span("plan", 20)],
+    );
+    const planA: TimelineItem = {
+      type: "plan",
+      key: "planA",
+      seq: 3,
+    } as unknown as TimelineItem;
+    const out = assign(
+      [user("ask", 1), planA, user("again", 5), text("c", 11)],
+      c,
+      new Map(),
+      true,
+    );
+    expect(keys(out.earlier)).toEqual(["ask", "planA"]);
+  });
+
   it("splits a work group where a span begins, the clock on the last piece", () => {
     const c = course(build, [
       span("plan", 1),
