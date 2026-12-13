@@ -860,9 +860,11 @@ describe("Stations", () => {
         "Earlier: Before this cycle",
       );
       unmount();
+      // A cycle closed without a merge left only its way back to plan.
       const plain: Course = {
         steps: [step("plan", "done"), step("units", "running")],
         spans: [span("plan", 10), span("units", 20)],
+        backs: [{ from: "units", to: "plan", count: 1 }],
       };
       show(plain, [
         user("old", 1),
@@ -873,6 +875,36 @@ describe("Stations", () => {
       fireEvent.click(station("Earlier"));
       expect(screen.getByTestId("before")).toBeInTheDocument();
       expect(within(rowOf("Plan")).queryByTestId("before")).toBeNull();
+    });
+
+    it("shows no Earlier row in the first cycle, what led to the plan in its station before the plan", () => {
+      // The plan is checked before it is proposed; a check sent it back once.
+      const first: Course = {
+        steps: [step("plan", "running"), step("plan_check", "done")],
+        spans: [span("plan_check", 10), span("plan", 20)],
+        backs: [{ from: "plan_check", to: "plan", count: 1 }],
+      };
+      show(first, [
+        user("ask", 1),
+        text("finding", 2),
+        user("steer", 5),
+        text("checking", 11),
+        text("proposed", 21),
+      ]);
+      expect(
+        screen.queryByRole("button", { name: /^Earlier: / }),
+      ).not.toBeInTheDocument();
+      const plan = bodyOf("Plan") as HTMLElement;
+      const order = ["ask", "finding", "steer", "proposed"].map((k) =>
+        within(plan).getByTestId(k),
+      );
+      order.reduce((a, b) => {
+        expect(a.compareDocumentPosition(b)).toBe(
+          Node.DOCUMENT_POSITION_FOLLOWING,
+        );
+        return b;
+      });
+      expect(within(plan).queryByTestId("checking")).toBeNull();
     });
 
     it("shows no Earlier row when the cycle holds everything", () => {

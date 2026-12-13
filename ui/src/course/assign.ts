@@ -5,7 +5,7 @@ import type {
   CourseStep,
 } from "../api/types.gen";
 import type { ActivityRow, FoldItem, TimelineItem } from "../timeline/fold";
-import { current, spanKey, stepKey } from "./model";
+import { current, offState, spanKey, stepKey } from "./model";
 
 // A station's items split in two: talk is what the owner reads (their
 // messages, the agent's texts, the cards that ask them), work is the rest
@@ -32,7 +32,8 @@ export interface Station extends Parted {
 
 export interface Assigned {
   // What came before the cycle: before the seq the newest earlier cycle
-  // ended at; without one, before the owner's message that led into it.
+  // ended at; without one, before the owner's message that led into it;
+  // nothing in the first cycle.
   earlier: TimelineItem[];
   // Every step the course lists, in its order, with or without items.
   stations: Station[];
@@ -153,6 +154,31 @@ function piecesOf(
           },
     );
   });
+}
+
+// FIRST is the slot of what came before the first span in the first cycle:
+// the first station's, in no pass.
+const FIRST = -2;
+
+// The ways back that open a new cycle: a new plan after an approval, from a
+// step of units on. plan_check to plan stays in the cycle.
+const newPlan = new Set<string>([
+  "units",
+  "code_review",
+  "fixes",
+  "gate",
+  "merge",
+  "release",
+  "deploy",
+]);
+
+// firstCycle: the course has had no cycle before this one. One closed with a
+// merge left an earlier entry, one closed without left a way back to plan.
+export function firstCycle(course: Course): boolean {
+  return (
+    !course.earlier?.length &&
+    !course.backs?.some((b) => b.to === "plan" && newPlan.has(b.from))
+  );
 }
 
 // cutOf is where the current cycle begins in the log (rule 4): the seq the
@@ -313,9 +339,12 @@ function leadsInto(
 //    next span's beginning belong to that next span. One sent while its span
 //    was open stays there with what follows (rule 1).
 // 4. With earlier cycles, an item before the seq the newest one ended at is
-//    earlier, and the first span claims every later one before it. Without,
-//    the first span claims everything from the last owner message before
-//    it; what came before that is earlier.
+//    earlier, and the first span claims every later one before it. In the
+//    first cycle nothing is earlier: what came before the first span (the
+//    owner's ask, the agent finding out what to plan) is the first
+//    station's, without a pass. Else (a cycle closed without a merge left no
+//    entry) the first span claims everything from the last owner message
+//    before it; what came before that is earlier.
 //    The owner's message that opened the new cycle, with what followed it up
 //    to the cut, is the new cycle's: the cut moves back to it when no span
 //    of the earlier cycle began after it and no work of a turn before it
@@ -330,10 +359,13 @@ function leadsInto(
 // Each station's items are grouped by pass: the span of that station their
 // slot falls to. Without any span every item of the cycle is the first
 // station's, with no pass.
+// first: the course is in its first cycle (firstCycle); an earlier cycle's
+// stations (cycleOf) never are.
 export function assign(
   all: readonly TimelineItem[],
   course: Course,
   pieces: Pieces = new Map(),
+  first = false,
 ): Assigned {
   // By key: with several repositories gate, merge and release come once per
   // repository, each with its own spans.
@@ -428,6 +460,10 @@ export function assign(
     pass.push(n);
   });
   const put = (slot: number, item: TimelineItem) => {
+    if (slot === FIRST) {
+      stations[opening].items.push(item);
+      return;
+    }
     const at = slot < 0 ? -1 : home[slot];
     if (at < 0) {
       earlier.push(item);
@@ -442,9 +478,33 @@ export function assign(
     return k;
   };
 
-  // Rule 4: from this index on, what lies before the first span is its.
+  // Rule 4. In the first cycle nothing is earlier: what lies before the
+  // first span is the opening station's, without a pass (pre).
+  // The station that holds it: the first one this round has before the
+  // first span's, when it runs at all (it began a span, or the plan being
+  // checked before it is proposed); else the first span's. A step without a
+  // plan this round, or one still to come, holds nothing.
+  const live = stations.findIndex((s) => !offState(s.step.state));
+  const runs =
+    live >= 0 &&
+    (home[0] < 0 || live < home[0]) &&
+    (stations[live].spans.length > 0 ||
+      stations[live].step.state !== "pending" ||
+      (stations[live].step.id === "plan" &&
+        stations[home[0]]?.step.id === "plan_check"));
+  const opening = runs ? live : home[0];
+  // A plan before the first span was proposed in a cycle before this one (a
+  // new plan after an approval, before any unit, leaves no other trace): the
+  // first cycle's plan begins its own span.
+  const firstSpan = Math.min(...spans.map((sp) => sp.seq));
+  const replanned = items.some(
+    (it, i) => it.type === "plan" && (pos[i] ?? -Infinity) < firstSpan,
+  );
+  const pre =
+    cut === undefined && first && !replanned && opening >= 0 ? FIRST : -1;
+  // Else from this index on, what lies before the first span is its.
   let from = cut === undefined ? Infinity : 0;
-  if (cut === undefined)
+  if (cut === undefined && pre !== FIRST)
     items.forEach((it, i) => {
       if (it.type === "user" && (pos[i] ?? -Infinity) < spans[0].seq) from = i;
     });
@@ -453,7 +513,8 @@ export function assign(
   let lead = -1;
   const slotOf = (i: number, s: number) => {
     const k = spanAt(s);
-    return Math.max(k >= 0 ? k : i >= from ? 0 : -1, lead);
+    const own = k >= 0 ? k : i >= from ? 0 : pre;
+    return lead >= 0 ? Math.max(own, lead) : own;
   };
 
   // Rule 6: the agent's texts right before the span of the station the
@@ -462,7 +523,7 @@ export function assign(
 
   let last = -1;
   items.forEach((item, i) => {
-    const prev = i > 0 ? last : i >= from ? 0 : -1;
+    const prev = i > 0 ? last : i >= from ? 0 : pre;
     const led = into.get(i);
     if (led !== undefined) {
       last = led;
