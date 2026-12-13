@@ -23,8 +23,6 @@ import { CourseLine } from "../course/CourseLine";
 import { formatNumber } from "../i18n/format";
 import { Roll } from "../Roll";
 import { knownSchedule, scheduleAttention } from "../schedules/parts";
-import { AgentPill } from "../shell/AgentPill";
-import { shortBranch } from "../shell/branch";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { SIDEBAR_ID } from "../shell/drawer";
 import { Icon, type IconName } from "../shell/Icon";
@@ -390,8 +388,8 @@ const keyFocus = (el: HTMLElement) => el.matches(":focus-visible");
 // SessionRow is one main session. Under its project's head (inProject) the
 // project line would repeat the head: the title takes its place, beside
 // the status. One that started others has a chevron on its last line that
-// folds them (open, onToggle); folded, that line names the running one in
-// place of the branch. A row on the Done shelf (onShelf) is quiet and shows
+// folds them (open, onToggle); folded, that line names the running one. A
+// row with nothing for that line is one line shorter. A row on the Done shelf (onShelf) is quiet and shows
 // its time. The row is one button; the chevron and its actions (handlers)
 // sit beside it in the wrapper, not inside.
 function SessionRow({
@@ -463,11 +461,9 @@ function SessionRow({
       )}
     </span>
   );
-  const multiRepo = session.repos.length > 1;
-  // The last line's lead: the running child while folded, else the branch
-  // and its repositories.
+  // The last line's lead: the running child while folded.
   const busyTitle = busy && t("busyChild", { title: titleOf(busy.child) });
-  const lead = busy ? (
+  const lead = busy && (
     <>
       <span title={busyTitle}>{busyTitle}</span>
       {busy.more > 0 && (
@@ -476,29 +472,15 @@ function SessionRow({
         </span>
       )}
     </>
-  ) : (
-    <>
-      {session.branch !== "" && (
-        <>
-          <Icon name="branch" />
-          <span title={session.branch}>{shortBranch(session.branch)}</span>
-        </>
-      )}
-      {multiRepo && (
-        <>
-          <span className="s-sep" aria-hidden="true">
-            {t("metaSeparator")}
-          </span>
-          <span className="s-repos">
-            {t("repoCount", {
-              count: session.repos.length,
-              n: formatNumber(session.repos.length),
-            })}
-          </span>
-        </>
-      )}
-    </>
   );
+  // A row with nothing for its last line is one line shorter; one with
+  // children keeps it for their chevron.
+  const lastLine =
+    Boolean(session.course) ||
+    busy !== undefined ||
+    fromSchedule ||
+    scheduled ||
+    hasKids;
   const meta = (
     <>
       {fromSchedule && (
@@ -539,7 +521,8 @@ function SessionRow({
           "srow" +
           (unseen ? " unseen" : "") +
           (inProject ? " in-proj" : "") +
-          (onShelf ? " settled" : "")
+          (onShelf ? " settled" : "") +
+          (lastLine ? "" : " one")
         }
         type="button"
         aria-current={selected ? "true" : undefined}
@@ -565,19 +548,12 @@ function SessionRow({
             {title}
           </>
         )}
-        <span
-          className={"s-branch" + (session.branch === "" ? " nobranch" : "")}
-        >
-          {session.course ? <CourseLine course={session.course} /> : lead}
-          {meta}
-        </span>
-        <span className="s-right">
-          <AgentPill
-            provider={session.provider}
-            role={session.role}
-            composition={session.composition}
-          />
-        </span>
+        {lastLine && (
+          <span className="s-branch">
+            {session.course ? <CourseLine course={session.course} /> : lead}
+            {meta}
+          </span>
+        )}
       </button>
       {hasKids && (
         <button

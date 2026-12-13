@@ -380,6 +380,37 @@ describe("Sidebar", () => {
     expect(kids()).toEqual(["Kid a"]);
   });
 
+  it("shows no branch and no agent; a row with nothing for its last line is one line", () => {
+    const course = {
+      steps: [
+        { id: "mock" as const, state: "done" as const, round: 1 },
+        { id: "plan" as const, state: "pending" as const, round: 0 },
+      ],
+    };
+    renderSidebar({
+      sessions: [
+        s({ id: "plain", title: "Plain", branch: "flow/plain-branch" }),
+        s({ id: "crs", title: "Coursed", branch: "flow/crs", course }),
+        lead(),
+        kid("a", { status: "working" }),
+      ],
+    });
+    const row = (id: string) =>
+      document.querySelector(`[data-session="${id}"] > .srow`) as HTMLElement;
+    expect(row("plain")).toHaveClass("one");
+    expect(row("plain").querySelector(".s-branch")).toBeNull();
+    expect(row("plain")).not.toHaveTextContent("plain-branch");
+    expect(row("crs")).not.toHaveClass("one");
+    expect(row("crs").querySelector(".s-branch .cs-line")).not.toBeNull();
+    expect(row("crs")).not.toHaveTextContent("flow/crs");
+    expect(leadRow()).not.toHaveClass("one");
+    expect(leadRow().querySelector(".s-branch")).toHaveTextContent(
+      en.busyChild.replace("{{title}}", "Kid a"),
+    );
+    expect(leadRow()).not.toHaveTextContent("lead-branch");
+    expect(document.querySelector(".prov")).toBeNull();
+  });
+
   it("opens the group of the selected child; folding it selects the main session", () => {
     render(<Owned list={[lead(), kid("a")]} start="a" />);
     expect(kids()).toEqual(["Kid a"]);

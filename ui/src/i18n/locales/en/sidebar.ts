@@ -77,12 +77,10 @@ export const sidebar = {
   // A project head's count, as its tooltip.
   sessionCount_one: "{{n}} session",
   sessionCount_other: "{{n}} sessions",
-  // Before the count after a row's branch.
-  metaSeparator: "·",
   // The chevron of a session that started others.
   showChildren: "Show started sessions",
   hideChildren: "Hide started sessions",
-  // In place of its branch while they are folded: the most urgent one
+  // On a row's last line while they are folded: the most urgent one
   // running, and how many others run.
   busyChild: "↳ {{title}}",
   busyMore: "+{{n}}",
@@ -109,9 +107,6 @@ export const sidebar = {
   statusFailed: "Failed",
   statusIdle: "Idle",
   branch: "Branch",
-  // After the branch of a session working in more than one repository.
-  repoCount_one: "{{n}} repo",
-  repoCount_other: "{{n}} repos",
   // A session with activity the owner has not seen (its title is bold).
   unseen: "New activity",
   // A session that has prompts scheduled to run later (wake-ups, crons).

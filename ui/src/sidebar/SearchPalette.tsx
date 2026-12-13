@@ -13,7 +13,6 @@ import { useTranslation } from "react-i18next";
 import { listArchivedSessions } from "../api";
 import type { Project, SessionSummary } from "../api/types.gen";
 import { formatDateTime, formatNumber } from "../i18n/format";
-import { AgentPill } from "../shell/AgentPill";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { Icon } from "../shell/Icon";
 import { useSessionTitle } from "../shell/sessionTitle";
@@ -399,11 +398,6 @@ export function SearchPalette({
                     >
                       {t(statusKey(shownStatus(r.session)))}
                     </span>
-                    <AgentPill
-                      provider={r.session.provider}
-                      role={r.session.role}
-                      composition={r.session.composition}
-                    />
                   </span>
                 </li>
               ))}
