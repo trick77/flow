@@ -24,6 +24,28 @@ type mergeCase struct {
 
 // TestMergingFixture checks every case of contract/fixtures/merge.jsonl against Merging; the sidecar holds its
 // prefilter to the same file (every case with out must pass it).
+func TestPushedTo(t *testing.T) {
+	for _, c := range []struct {
+		out, repo string
+		ok        bool
+	}{
+		{"344\n0\nTo https://github.com/trick77/claude-config.git\n   d83ba19..913a9af  HEAD -> master\nin_progress\n", "trick77/claude-config", true},
+		{"To git@github.com:trick77/flow.git\n   a..b  agent -> agent\n", "trick77/flow", true},
+		{"To ssh://git@github.com/trick77/flow\n", "trick77/flow", true},
+		{"To https://x-access-token@github.com/trick77/flow.git/\n", "trick77/flow", true},
+		{"To https://github.com/trick77/flow.git\nTo https://github.com/Trick77/Flow\n", "trick77/flow", true},
+		{"To https://github.com/trick77/flow.git\nTo https://github.com/trick77/ship.git\n", "", false}, // two places
+		{"To /srv/repos/flow.git\n", "", false},
+		{"Everything up-to-date\n", "", false},
+		{"", "", false},
+		{"Pushed To https://github.com/a/b\n", "", false}, // not git's line
+	} {
+		if repo, ok := PushedTo(c.out); repo != c.repo || ok != c.ok {
+			t.Errorf("PushedTo(%q) = %q %v, want %q %v", c.out, repo, ok, c.repo, c.ok)
+		}
+	}
+}
+
 func TestMergingFixture(t *testing.T) {
 	f, err := os.Open(mergeFixture)
 	if err != nil {

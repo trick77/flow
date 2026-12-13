@@ -117,6 +117,78 @@ func TestCommandDirs(t *testing.T) {
 	}
 }
 
+// bashOut is a shell call that ran in cwd and printed out.
+func (l *log) bashOut(id, cmd, cwd, out string) *log {
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: id, Name: "Bash", Kind: event.ToolKindBash, Command: cmd})
+	return l.add(event.KindToolFinished, event.ToolFinished{ToolID: id, Status: event.ToolStatusOk, Cwd: cwd, Output: out})
+}
+
+// The incident: flow merged and released, then the session pushed a commit to master of its config repository from
+// a temporary clone it named through a variable. The push merged nothing of flow's: the release stays done, no second
+// merge. Without git's "To" line the push still counts for flow; the tag that holds the merge closes the release.
+func TestCourse_aPushToAnotherRepositoryKeepsTheRelease(t *testing.T) {
+	const flow = "trick77/flow"
+	foreign := "W=$(mktemp -d /tmp/cfg.XXXXXX); cd $W/config && git commit -qm skills && git push origin HEAD:master 2>&1 | tail -3"
+	start := func() *log {
+		l := newLog(t).add(event.KindSessionStarted, event.SessionStarted{Cwd: "/w/s/flow"}).
+			add(event.KindWorktreeAdded, event.WorktreeAdded{Repo: flow, Branch: "agent", Path: "/w/s/flow",
+				BaseRef: "origin/master"}).
+			proposed().approved().agent("u1", "implementer").done("u1").
+			add(event.KindCommitsAdded, event.CommitsAdded{Repo: flow, Count: 1, Ahead: 1, Head: "f1"}).
+			review("r1", twoFindings).
+			bashIn("p1", "git push -u origin agent", "/w/s/flow", event.ToolStatusOk)
+		l.saw([]Git{{Repo: flow, Head: "f1", Pushed: "f1", Hook: true, Ahead: 1}})
+		l.bashIn("m1", "gh pr merge 342 --rebase", "/w/s/flow", event.ToolStatusOk)
+		l.bashOut("rel1", "gh workflow run Release -f bump=patch", "/w/s/flow",
+			"https://github.com/trick77/flow/actions/runs/49087524958\n")
+		return l
+	}
+	git := []Git{{Repo: flow, Head: "f1", Pushed: "f1", Hook: true, Ahead: 1}}
+
+	l := start()
+	merged := want(t, l.f.Steps(git), event.CourseStepIdMerge, event.CourseStateDone, 0)
+	want(t, l.f.Steps(git), event.CourseStepIdRelease, event.CourseStateDone, 0)
+	l.bashOut("cfg", foreign, "/w/s/flow", "To https://github.com/trick77/claude-config.git\n   d83ba19..913a9af  HEAD -> master\n")
+	steps := l.f.Steps(git)
+	want(t, steps, event.CourseStepIdRelease, event.CourseStateDone, 0)
+	if m := want(t, steps, event.CourseStepIdMerge, event.CourseStateDone, 0); !m.At.Equal(*merged.At) {
+		t.Fatalf("the config push stamped flow's merge again: %+v", m)
+	}
+	if a := l.f.AwaitingTag(); a != nil || slices.ContainsFunc(steps, func(s event.CourseStep) bool { return s.Repo != "" }) {
+		t.Fatalf("awaiting %+v, steps %+v", a, steps)
+	}
+
+	// Its output cut (git push -q): the push counts for flow and puts the release back, until origin's tag holds
+	// the pinned tip, as it does: the release came before the push, and flow's master did not move.
+	l = start()
+	l.bashOut("cfg", foreign, "/w/s/flow", "")
+	want(t, l.f.Steps(git), event.CourseStepIdRelease, event.CourseStatePending, 0)
+	a := l.f.AwaitingTag()
+	if len(a) != 1 || a[0].Repo != flow || a[0].Self || a[0].Pin != "" {
+		t.Fatalf("awaiting %+v", a)
+	}
+	l.add(event.KindCoursePinned, event.CoursePinned{Repo: flow, Commit: "e716b345"})
+	l.add(event.KindCourseTagged, event.CourseTagged{Repo: flow, Tag: "0.1.210"})
+	if r := want(t, l.f.Steps(git), event.CourseStepIdRelease, event.CourseStateDone, 0); r.At == nil || !r.At.Equal(l.at) {
+		t.Fatalf("release %+v", r)
+	}
+	if rel := l.f.Release(); rel == nil || rel.Version != "0.1.210" || l.f.AwaitingTag() != nil {
+		t.Fatalf("release %+v, awaiting %+v", rel, l.f.AwaitingTag())
+	}
+}
+
+// A push that names a repository the fold does not know yet, from a directory of the session, is a clone not found
+// yet (course.repo comes after the call): it still counts as a merge, where its directory says.
+func TestCourse_aPushFromAFreshCloneStillMerges(t *testing.T) {
+	const flow = "trick77/flow"
+	l := newLog(t).add(event.KindSessionStarted, event.SessionStarted{Cwd: "/w/s/flow"}).
+		add(event.KindWorktreeAdded, event.WorktreeAdded{Repo: flow, Branch: "agent", Path: "/w/s/flow",
+			BaseRef: "origin/master"})
+	l.bashOut("c1", "git clone -q https://github.com/trick77/ship.git /w/s/ship && cd /w/s/ship && git commit -qam x && "+
+		"git push origin HEAD:master", "/w/s/flow", "To https://github.com/trick77/ship.git\n   a..b  HEAD -> master\n")
+	want(t, l.f.Steps(nil), event.CourseStepIdMerge, event.CourseStateDone, 0)
+}
+
 // bashIn is a shell call that ran in cwd.
 func (l *log) bashIn(id, cmd, cwd string, st event.ToolStatus) *log {
 	l.add(event.KindToolStarted, event.ToolStarted{ToolID: id, Name: "Bash", Kind: event.ToolKindBash, Command: cmd})
