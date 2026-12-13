@@ -537,6 +537,74 @@ describe("Sidebar", () => {
       );
     });
 
+    // A session the build started.
+    const impl = (over: Partial<SessionSummary> = {}) =>
+      s({ id: "impl", title: "Implement unit", parentId: "bld", ...over });
+    const kidsOf = (id: string) =>
+      wrap(id).nextElementSibling?.classList.contains("kids-roll")
+        ? [
+            ...(wrap(id).nextElementSibling as HTMLElement).querySelectorAll(
+              ":scope > .srow-wrap > .srow .s-title",
+            ),
+          ].map((t) => t.textContent)
+        : [];
+
+    it("rolls a nested build's started sessions under the build", () => {
+      render(<Owned list={[spec(), build(), impl()]} start="impl" />);
+      // Selected, both groups are open: the session under its build, one
+      // level deeper than the build under its spec.
+      expect(kidsOf("spec")).toEqual(["Build rate limits"]);
+      expect(kidsOf("bld")).toEqual(["Implement unit"]);
+      expect(wrap("bld").nextElementSibling).toHaveClass("deep");
+      expect(wrap("impl")).toHaveClass("child");
+      expect(wrap("impl")).not.toHaveClass("build");
+      // Folding the build leaves its session for the build; the spec's
+      // group stays open.
+      fireEvent.click(
+        within(wrap("bld")).getByRole("button", { name: /started sessions$/ }),
+      );
+      expect(kidsOf("bld")).toEqual([]);
+      expect(row("bld")).toHaveAttribute("aria-current", "true");
+      expect(kidsOf("spec")).toEqual(["Build rate limits"]);
+      // Folding the spec from a nested build's session leaves it for the
+      // spec.
+      fireEvent.click(
+        within(wrap("bld")).getByRole("button", { name: /started sessions$/ }),
+      );
+      fireEvent.click(row("impl"));
+      fireEvent.click(
+        within(wrap("spec")).getByRole("button", { name: /started sessions$/ }),
+      );
+      expect(kidsOf("spec")).toEqual([]);
+      expect(row("spec")).toHaveAttribute("aria-current", "true");
+    });
+
+    it("lifts the spec's row by a nested build's session that needs the owner", () => {
+      renderSidebar({
+        sessions: [spec(), build(), impl({ status: "approval" })],
+      });
+      const needs = screen.getByRole("region", { name: en.sectionNeeds });
+      expect(within(needs).getByText("Rate limits")).toBeInTheDocument();
+      // Folded, the spec's row carries that session's status and its line.
+      expect(kidsOf("spec")).toEqual([]);
+      expect(row("spec").querySelector(".s-stat")).toHaveTextContent(
+        en.statusApproval,
+      );
+      expect(row("spec").querySelector(".s-branch")).toHaveTextContent(
+        en.busyChild.replace("{{title}}", "Implement unit"),
+      );
+    });
+
+    it("keeps a top-level build's started sessions under it", () => {
+      renderSidebar({
+        sessions: [build(), impl({ status: "working" })],
+        selectedId: "impl",
+      });
+      expect(wrap("bld")).not.toHaveClass("child");
+      expect(kidsOf("bld")).toEqual(["Implement unit"]);
+      expect(wrap("bld").nextElementSibling).not.toHaveClass("deep");
+    });
+
     it("says Ready no more once the spec went on to build", () => {
       renderSidebar({
         sessions: [spec({ specContinuedAt: ago(5) })],
