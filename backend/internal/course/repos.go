@@ -396,6 +396,7 @@ type clone struct{ dir, repo, def string }
 type other struct {
 	repo                 string
 	gate, merge, release step
+	gateKept             *keptGate            // the gate its merge found: kept while git can no longer tell it
 	refusedFor           []event.CourseStepId // what its last refusal found missing
 	pull                 *event.CoursePull    // its pull request in the cycle
 	rel                  *event.CourseRelease // its release in the cycle
@@ -403,6 +404,7 @@ type other struct {
 	pushing              map[string]time.Time // its foreground push calls running, by tool id: start
 	pushRead             bool                 // a push of it ended ok and git was not read since
 	pushEnd              time.Time            // when its last push call ended
+	pushedOk             bool                 // its last push call ended ok, nothing committed since (a replay's kept gate)
 }
 
 func (o *other) stepOf(id event.CourseStepId) *step {
@@ -674,7 +676,7 @@ func (f *Fold) anyMerged() bool {
 
 // mergedIn takes a merge that ended ok in a repository beside the first: its pass from m, its release back to pending,
 // the HEAD the guard let through as what it merged.
-func (f *Fold) mergedIn(o *other, mg Merge, m mark, at time.Time) {
+func (f *Fold) mergedIn(o *other, mg Merge, cmd string, m mark, at time.Time) {
 	if o == nil {
 		return
 	}
@@ -683,6 +685,11 @@ func (f *Fold) mergedIn(o *other, mg Merge, m mark, at time.Time) {
 		o.merge.rounds = max(o.merge.rounds, 1)
 		f.addRepoSpan(event.CourseStepIdMerge, o.repo, m, at)
 		f.mergedHeadOf(o.repo)
+		pushed := time.Time{}
+		if o.pushedOk {
+			pushed = o.pushEnd
+		}
+		o.gateKept = f.keptGateOf(o.repo, mg, cmd, pushed, at)
 		if mg.PRMerge {
 			o.pull = mergedPull(o.pull, mg, at)
 		}
@@ -853,8 +860,12 @@ func (f *Fold) pushMoved(tool, cmd, cwd string) {
 }
 
 func (f *Fold) pushFinished(o *other, tool string, ok bool, at time.Time) {
-	if _, running := o.pushing[tool]; running && ok {
-		o.pushRead, o.pushEnd = true, at
+	if _, running := o.pushing[tool]; running {
+		if ok {
+			o.pushRead, o.pushEnd, o.pushedOk = true, at, true
+		} else {
+			o.pushedOk = false // a push call that did not end ok: its pass is not the HEAD's
+		}
 	}
 	delete(o.pushing, tool)
 	if len(o.pushing) == 0 {
@@ -970,6 +981,9 @@ func (f *Fold) otherSteps(o *other, git []Git) []event.CourseStep {
 			switch {
 			case gated && (len(o.pushing) > 0 || o.pushRead):
 				cs.State, cs.Commit, cs.At = event.CourseStateRunning, "", nil
+			case o.merge.state == event.CourseStateDone && o.gateKept.holds(mine):
+				cs = o.gateKept.shown(cs)
+				cs.Repo = o.repo
 			case cs.State == event.CourseStateDone && f.headsKept(mine):
 				cs.State, cs.Commit, cs.At = event.CourseStatePending, "", nil
 			}

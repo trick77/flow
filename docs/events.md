@@ -357,8 +357,15 @@ the answer's first line `deploy <id> <state> …` (the agent's word, relayed by 
 git at check time: every worktree with commits ahead of its base has HEAD equal to `refs/remotes/origin/<branch>` and
 an executable `pre-push` hook (`off` without one: only the review counts); shown `running` while a `git push` call
 runs (the hook runs inside it; not with `--no-verify`, a dry run, a delete, no hook) and until git is read after it,
-its time the end of the push that passed it (none for a HEAD pushed outside the orchestrator's own calls, nor after a host restart); a turn's
-end ends a push whose call never finished; git is read again after every shell command that runs git or names a push. A new plan proposed after an approval opens a new round: later steps go back to pending, a plan
+its time the end of the push that passed it (none for a HEAD pushed outside the orchestrator's own calls; a host
+restart drops it, but a kept gate carries its push's end through one); a turn's
+end ends a push whose call never finished; git is read again after every shell command that runs git or names a push.
+Once the cycle's merge is `done`, the gate keeps what it was at the merge (`done` bound to the merged HEAD with its
+time, or `off`) while no worktree has a pushed ref again or a HEAD other than the merged one, and git's `off` (no
+hook) decides over it. The kept commit is the one the merge found; a replay takes it from the log's last head, or
+from the first git read after it, and carries the push's end that passed it only when the last push call ended ok
+with nothing committed since. A default push that skipped the gate (`--no-verify`, a dry run) keeps no pass of its
+own. A new plan proposed after an approval opens a new round: later steps go back to pending, a plan
 check or mock round since that approval stays (it was made for the new plan). So does a unit that starts (an
 implementer Agent call, a unit session's `create_session`, a `send_message` running an implementer again) while the
 merge is `done` and no unit runs: a round of work without a plan. Plan and plan check are `none` in it (no time, no
@@ -377,11 +384,13 @@ kept as one entry: `seq` the event that opened the next cycle (the plan's `plan.
 request's merge time (else the merge step's), `releasedAt` the release command's start when the release step is
 `done`; each absent when not seen. A cycle closed without a done merge leaves none. Oldest first, at most 8, the oldest
 dropped; never cleared. The newest entry also carries `steps` (the cycle's steps as `steps` showed them when it closed,
-a step still `running` as such; the gate as the last git read said) and `spans` (its passes, the last 32), so a client
-shows that cycle's stations and files its part of the log under them; a newer entry takes them over, the older ones
-stay summaries. Git reads are not in the log: a replay closes the cycle without them, so the replayed entry's gate is
-what the log alone says (`pending` when no read came) and a review or merge stamp holds no commit it only got from a
-read. The live entry is written to `course.updated`, so a restart's first update can show the less complete one.
+a step still `running` as such; the gate as the last git read said, or its merge kept it) and `spans` (its passes, the
+last 32), so a client shows that cycle's stations and files its part of the log under them; a newer entry takes them
+over, the older ones stay summaries. Git reads are not in the log: a replay closes the cycle without them, so the
+replayed entry's gate keeps `done` on the log's last head when a push call that ended ok went before the merge, else
+is what the log alone says (`pending` when no read came), and a review or merge stamp holds no commit it only got
+from a read. The live entry is written to `course.updated`, so a restart's first update can show the less complete
+one.
 
 Repositories: gate, merge and release are kept per repository, every other step once for the session. A command
 counts for the repository it runs in: the directory of its segment that merges, pushes or releases, from the call's

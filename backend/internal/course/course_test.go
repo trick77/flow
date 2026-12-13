@@ -238,6 +238,220 @@ func TestGateWhilePushing(t *testing.T) {
 	}
 }
 
+// A gate the merge passed keeps its pass where git can no longer tell it: the merged branch's remote-tracking ref
+// deleted after a rebase merge, the SHA rewritten.
+func TestGateKeptAfterMerge(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3").review("r", twoFindings).
+		bash("p", "git push origin x", event.ToolStatusOk)
+	end := l.at
+	l.saw(pushed)
+	l.bash("m", "gh pr merge 5 --rebase", event.ToolStatusOk)
+	for _, c := range []struct {
+		name string
+		git  []Git
+	}{
+		{"the ref gone", []Git{{Repo: "o/r", Head: "c3", Pushed: "", Hook: true, Ahead: 0}}},
+		{"still ahead of the base", []Git{{Repo: "o/r", Head: "c3", Pushed: "", Hook: true, Ahead: 1}}},
+		{"not read", nil},
+	} {
+		s := want(t, l.f.Steps(c.git), event.CourseStepIdGate, event.CourseStateDone, 1)
+		if s.Commit != "c3" || s.At == nil || !s.At.Equal(end) {
+			t.Fatalf("%s: gate %+v, want c3 at %v", c.name, s, end)
+		}
+	}
+	// A commit after the merge is not through the gate, and a pushed ref again says stale as ever.
+	s := want(t, l.f.Steps([]Git{{Repo: "o/r", Head: "c4", Pushed: "", Hook: true, Ahead: 1}}),
+		event.CourseStepIdGate, event.CourseStatePending, 1)
+	if s.Commit != "" || s.At != nil {
+		t.Fatalf("a commit after the merge: gate %+v", s)
+	}
+	if s := want(t, l.f.Steps([]Git{{Repo: "o/r", Head: "c4", Pushed: "c3", Hook: true, Ahead: 1}}),
+		event.CourseStepIdGate, event.CourseStateStale, 1); s.Commit != "c3" {
+		t.Fatalf("pushed at the old commit: gate %+v", s)
+	}
+}
+
+// A merge with no push before it keeps nothing: the gate git watched with a pending pass reads git as ever after it.
+func TestGateNotKeptFromAPendingPass(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3").review("r", twoFindings)
+	unpushed := []Git{{Repo: "o/r", Head: "c3", Pushed: "", Hook: true, Ahead: 1}}
+	l.saw(unpushed)
+	l.bash("m", "gh pr merge 5 --rebase", event.ToolStatusOk)
+	s := want(t, l.f.Steps(unpushed), event.CourseStepIdGate, event.CourseStatePending, 1)
+	if s.Commit != "" || s.At != nil {
+		t.Fatalf("gate %+v", s)
+	}
+}
+
+// A gate that was off at the merge stays off after it.
+func TestGateOffKeptAfterMerge(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3").review("r", twoFindings)
+	off := []Git{{Repo: "o/r", Head: "c3", Pushed: "", Ahead: 1}} // no pre-push hook
+	l.saw(off)
+	l.bash("m", "gh pr merge 5 --rebase", event.ToolStatusOk)
+	want(t, l.f.Steps(nil), event.CourseStepIdGate, event.CourseStateOff, 1)
+	want(t, l.f.Steps(off), event.CourseStepIdGate, event.CourseStateOff, 1)
+}
+
+// Git reads are not in the log: a replay keeps the gate done on the log's last head when a push call ended ok before
+// the merge, at that push's end.
+func TestGateKeptAfterAReplay(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3").review("r", twoFindings).
+		bash("p", "git push origin x", event.ToolStatusOk)
+	end := l.at
+	l.bash("m", "gh pr merge 5 --rebase", event.ToolStatusOk)
+	f := New()
+	f.Defaults = []string{"master"}
+	for _, e := range l.events {
+		f.Apply(e)
+	}
+	f.Recovered()
+	for name, fold := range map[string]*Fold{"the log alone": l.f, "a replay": f} {
+		s := want(t, fold.Steps(nil), event.CourseStepIdGate, event.CourseStateDone, 1)
+		if s.Commit != "c3" || s.At == nil || !s.At.Equal(end) {
+			t.Fatalf("%s: gate %+v, want c3 at %v", name, s, end)
+		}
+	}
+}
+
+// The kept gate is bound to the commit it passed on: a replay takes it from the log's last head. A HEAD moved on is
+// not through it (pending), and a worktree without the gate's hook leaves the gate to git's own `off`.
+func TestGateKeptBindsToItsCommit(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3").review("r", twoFindings).
+		bash("p", "git push origin x", event.ToolStatusOk)
+	l.bash("m", "gh pr merge 5 --rebase", event.ToolStatusOk)
+	f := New()
+	f.Defaults = []string{"master"}
+	for _, e := range l.events {
+		f.Apply(e)
+	}
+	f.Recovered()
+	s := want(t, f.Steps([]Git{{Repo: "o/r", Head: "c3", Pushed: "", Hook: true, Ahead: 1}}),
+		event.CourseStepIdGate, event.CourseStateDone, 1)
+	if s.Commit != "c3" {
+		t.Fatalf("gate %+v", s)
+	}
+	s = want(t, f.Steps([]Git{{Repo: "o/r", Head: "c4", Pushed: "", Hook: true, Ahead: 1}}),
+		event.CourseStepIdGate, event.CourseStatePending, 1)
+	if s.Commit != "" || s.At != nil {
+		t.Fatalf("a commit after the merge: gate %+v", s)
+	}
+	want(t, f.Steps([]Git{{Repo: "o/r", Head: "c3", Hook: false, Ahead: 1}}),
+		event.CourseStepIdGate, event.CourseStateOff, 1)
+}
+
+// A kept gate the log gave no commit binds to the HEAD of the first git read after it, and from then on holds for
+// that HEAD alone.
+func TestGateKeptBindsToTheNextRead(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").review("r", twoFindings).
+		bash("p", "git push origin x", event.ToolStatusOk)
+	l.bash("m", "gh pr merge 5 --rebase", event.ToolStatusOk)
+	f := New()
+	f.Defaults = []string{"master"}
+	for _, e := range l.events {
+		f.Apply(e)
+	}
+	f.Recovered()
+	bound := []Git{{Repo: "o/r", Head: "c3", Pushed: "", Hook: true, Ahead: 1}}
+	f.SawGit(bound, l.at.Add(time.Millisecond))
+	if s := want(t, f.Steps(bound), event.CourseStepIdGate, event.CourseStateDone, 1); s.Commit != "c3" {
+		t.Fatalf("gate %+v, want c3", s)
+	}
+	want(t, f.Steps([]Git{{Repo: "o/r", Head: "c4", Pushed: "", Hook: true, Ahead: 1}}),
+		event.CourseStepIdGate, event.CourseStatePending, 1)
+}
+
+// A default-branch push that skipped the gate keeps no pass of its own: it ran none. One that ran it keeps done at
+// its end.
+func TestGateOfAGateSkippingDefaultPush(t *testing.T) {
+	unpushed := []Git{{Repo: "o/r", Head: "c3", Pushed: "", Hook: true, Ahead: 1}}
+	for _, c := range []struct {
+		name string
+		cmd  string
+		kept bool
+	}{
+		{"no verify", "git push --no-verify origin HEAD:master", false},
+		{"a dry run", "git push --dry-run origin HEAD:master", false},
+		{"the gate ran", "git push origin HEAD:master", true},
+	} {
+		l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3").review("r", twoFindings)
+		l.saw(unpushed)
+		l.bash("m", c.cmd, event.ToolStatusOk)
+		end := l.at
+		l.saw(unpushed)
+		if !c.kept {
+			s := want(t, l.f.Steps(unpushed), event.CourseStepIdGate, event.CourseStatePending, 1)
+			if s.Commit != "" || s.At != nil {
+				t.Fatalf("%s: gate %+v, want no pass", c.name, s)
+			}
+			continue
+		}
+		s := want(t, l.f.Steps(unpushed), event.CourseStepIdGate, event.CourseStateDone, 1)
+		if s.Commit != "c3" || s.At == nil || !s.At.Equal(end) {
+			t.Fatalf("%s: gate %+v, want c3 at %v", c.name, s, end)
+		}
+	}
+}
+
+// The kept gate follows the last push: a commit after it, or a push call that ends in error, takes the pass back.
+// A replay then keeps nothing, not the old push's end, and neither does the Earlier entry it closes.
+func TestGateNotKeptFromAnOldPush(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		tail func(l *log)
+	}{
+		{"a commit after the push", func(l *log) { l.commit("c3") }},
+		{"a push that ends in error", func(l *log) {
+			l.bash("p2", "git push origin x", event.ToolStatusError)
+		}},
+		{"both", func(l *log) {
+			l.commit("c3").bash("p2", "git push origin x", event.ToolStatusError)
+		}},
+	} {
+		l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c2").review("r", twoFindings).
+			bash("p", "git push origin x", event.ToolStatusOk)
+		c.tail(l)
+		l.bash("m", "gh pr merge 5 --rebase", event.ToolStatusOk)
+		f := New()
+		f.Defaults = []string{"master"}
+		for _, e := range l.events {
+			f.Apply(e)
+		}
+		f.Recovered()
+		if s := want(t, f.Steps(nil), event.CourseStepIdGate, event.CourseStatePending, 1); s.At != nil {
+			t.Fatalf("%s: gate %+v, want no pass of the old push", c.name, s)
+		}
+		l.agent("u2", "implementer") // the cycle closes into Earlier
+		f.Apply(l.events[len(l.events)-1])
+		e := f.Earlier()
+		if len(e) != 1 {
+			t.Fatalf("%s: earlier %+v", c.name, e)
+		}
+		if s := want(t, e[0].Steps, event.CourseStepIdGate, event.CourseStatePending, 0); s.At != nil {
+			t.Fatalf("%s: earlier gate %+v", c.name, s)
+		}
+	}
+}
+
+// The kept gate carries the time of the gate's own pass on its commit (SawGit), zero included: a HEAD an implementer
+// pushed itself has none, and no other push's end stands in for it.
+func TestGateKeptWithoutAnotherPushsTime(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c2").review("r", twoFindings).
+		bash("p", "git push origin x", event.ToolStatusOk) // the orchestrator's push of c2
+	l.saw([]Git{{Repo: "o/r", Head: "c2", Pushed: "c2", Hook: true, Ahead: 1}})
+	l.commit("c3") // the implementer pushed c3 itself: no push call of this session
+	l.saw([]Git{{Repo: "o/r", Head: "c3", Pushed: "c3", Hook: true, Ahead: 1}})
+	if s := want(t, l.f.Steps([]Git{{Repo: "o/r", Head: "c3", Pushed: "c3", Hook: true, Ahead: 1}}),
+		event.CourseStepIdGate, event.CourseStateDone, 1); s.Commit != "c3" || s.At != nil {
+		t.Fatalf("before the merge: gate %+v, want c3 without a time", s)
+	}
+	l.bash("m", "gh pr merge 5 --rebase", event.ToolStatusOk)
+	if s := want(t, l.f.Steps([]Git{{Repo: "o/r", Head: "c3", Pushed: "", Hook: true, Ahead: 1}}),
+		event.CourseStepIdGate, event.CourseStateDone, 1); s.Commit != "c3" || s.At != nil {
+		t.Fatalf("gate %+v, want c3 without a time", s)
+	}
+}
+
 func TestCommandClassifiers(t *testing.T) {
 	for _, c := range []struct {
 		name string
