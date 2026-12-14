@@ -214,7 +214,7 @@ describe("Stations", () => {
     asked.length = 0;
   });
 
-  it("lists the stations as one block in course order, no phase headings", () => {
+  it("lists the stations as one block in course order, the check before the plan, no phase headings", () => {
     const { container } = show(mockLoop, mockItems);
     expect(screen.queryAllByRole("heading")).toHaveLength(0);
     expect(container.querySelectorAll(".st-acc")).toHaveLength(1);
@@ -225,8 +225,8 @@ describe("Stations", () => {
     ).toEqual([
       "Mock",
       "Mock review",
-      "Plan",
       "Plan check",
+      "Plan",
       "Units",
       "Code review",
       "Gate",
@@ -460,7 +460,7 @@ describe("Stations", () => {
     expect(body.querySelector(".st-thr")).toBeNull();
   });
 
-  it("orders a body: result, wait, conversation, work", () => {
+  it("orders a body: result, conversation, work, then the wait at its end", () => {
     const { container } = show(building, buildingItems, {
       result: (st) =>
         st.step.id === "units" ? <div data-testid="result" /> : null,
@@ -476,13 +476,14 @@ describe("Stations", () => {
             ? "wait"
             : c.className,
       ),
-    ).toEqual(["result", "wait", "st-thr", "st-work", "st-end"]);
+    ).toEqual(["result", "st-thr", "st-work", "wait", "st-end"]);
     // Nothing given: no slot.
     fireEvent.click(station("Plan"));
     expect(
       [...(bodyOf("Plan") as HTMLElement).children].map((c) => c.className),
     ).toEqual(["st-thr", "st-work"]);
-    expect(container.querySelectorAll(".st-part")).toHaveLength(2);
+    expect(container.querySelectorAll(".st-part")).toHaveLength(1);
+    expect(container.querySelectorAll(".st-line")).toHaveLength(1);
   });
 
   it("answers a decided plan with the owner's bubble after it", () => {
@@ -926,14 +927,14 @@ describe("Stations of a spec session", () => {
   const names = (container: HTMLElement) =>
     [...container.querySelectorAll(".st-row .st-nm")].map((n) => n.textContent);
 
-  it("lists plan and plan check from the first moment, the ask in the plan", () => {
+  it("lists plan check and plan from the first moment, the ask in the plan", () => {
     const fresh: Course = {
       steps: [step("plan", "pending"), step("plan_check", "pending")],
     };
     const { container } = show(fresh, [user("go", 5), text("a", 6)], {
       now: { mode: "work", why: "working", step: fresh.steps[0] },
     });
-    expect(names(container)).toEqual(["Plan", "Plan check"]);
+    expect(names(container)).toEqual(["Plan check", "Plan"]);
     expect(station("Plan")).toHaveAttribute("aria-expanded", "true");
     expect(within(bodyOf("Plan") as HTMLElement).getByTestId("go"));
   });
@@ -973,7 +974,7 @@ describe("Stations of a spec session", () => {
     );
   });
 
-  it("marks a check that read an older plan as waiting, open with its line", () => {
+  it("asks for a further pass at the waiting plan when the check read an older one", () => {
     const c: Course = {
       steps: [
         step("plan", "running", { version: 3 }),
@@ -984,15 +985,47 @@ describe("Stations of a spec session", () => {
     show(c, [user("go", 5), text("p", 11), text("c", 21), text("p2", 31)], {
       now: { mode: "you", why: "plan", step: c.steps[0] },
       wait: (st) =>
-        st.step.id === "plan_check" ? <div data-testid="recheck" /> : null,
+        st.step.id === "plan" ? <div data-testid="recheck" /> : null,
     });
-    expect(rowOf("Plan check")).toHaveClass("stale", "st-wait");
+    // The check keeps its stamp; the ask is the plan's, at its end.
+    expect(rowOf("Plan check")).toHaveClass("stale");
+    expect(rowOf("Plan check")).not.toHaveClass("st-wait");
     expect(station("Plan check")).toHaveAccessibleName(
       /^Plan check: read v2\s·\sthe plan is v3$/,
     );
-    expect(station("Plan check")).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByTestId("recheck")).toBeInTheDocument();
     expect(rowOf("Plan")).toHaveClass("st-wait");
+    expect(station("Plan")).toHaveAttribute("aria-expanded", "true");
+    const body = bodyOf("Plan") as HTMLElement;
+    expect(within(body).getByTestId("recheck")).toBeInTheDocument();
+    expect(body.lastElementChild?.previousElementSibling).toHaveClass(
+      "st-line",
+    );
+  });
+
+  it("follows the station whose line waits on the owner, not the one with the newest item", () => {
+    const c: Course = {
+      steps: [
+        step("plan", "running", { version: 1 }),
+        step("plan_check", "done", { read: 1, count: 1 }),
+      ],
+      spans: [span("plan", 10), span("plan_check", 20)],
+    };
+    const { container } = show(
+      c,
+      [user("go", 5), text("p", 11), text("c", 21)],
+      {
+        now: { mode: "you", why: "plan", step: c.steps[0] },
+        wait: (st) =>
+          st.step.id === "plan" ? <div data-testid="approve" /> : null,
+      },
+    );
+    expect(names(container)).toEqual(["Plan check", "Plan"]);
+    const ends = container.querySelectorAll("[data-follow-end]");
+    expect(ends).toHaveLength(1);
+    expect(rowOf("Plan")).toContainElement(ends[0] as HTMLElement);
+    expect(screen.getByTestId("approve").compareDocumentPosition(ends[0])).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
   });
 
   it("waits for nobody on a stale check once the plan is approved", () => {

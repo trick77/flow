@@ -108,6 +108,20 @@ function Mark({ state, wait }: { state: CourseStep["state"]; wait: boolean }) {
   return <Dot state={state} />;
 }
 
+// inOrder is the stations as the list shows them: the plan check before the
+// plan. The course lists the check after the plan, but it runs before each
+// proposal it belongs to (the first, and a further pass the owner asks for
+// in the answer to a waiting plan): the plan station holds what came last
+// and the decision waiting on the owner.
+function inOrder(stations: Station[]): Station[] {
+  const plan = stations.findIndex((s) => s.step.id === "plan");
+  const check = stations.findIndex((s) => s.step.id === "plan_check");
+  if (plan < 0 || check !== plan + 1) return stations;
+  const out = [...stations];
+  [out[plan], out[check]] = [out[check], out[plan]];
+  return out;
+}
+
 // shows: a render prop gave something to show.
 const shows = (n: ReactNode) => n !== undefined && n !== null && n !== false;
 
@@ -130,10 +144,11 @@ export interface Trail {
 type Said = TimelineItem | { type: "decided"; key: string; text: string };
 
 // Stations is an orchestrator session's content: the course's stations as one
-// accordion, a row per station in course order. A station's body holds, top
-// to bottom, its result, the line that waits on the owner, the conversation
-// (the owner's messages, the agent's texts, the cards; a divider before every
-// later pass) and one folded work line with everything else. Open: the
+// accordion, a row per station in course order, the plan check before the
+// plan (inOrder). A station's body holds, top to bottom, its result, the
+// conversation (the owner's messages, the agent's texts, the cards; a divider
+// before every later pass), one folded work line with everything else, and
+// last the line that waits on the owner: where the view follows. Open: the
 // station the course stands at (once through, the last with items), and
 // every station with a card that waits on the owner, which stays open. The
 // owner's toggles hold until the course moves on. A finished earlier cycle
@@ -168,7 +183,7 @@ export function Stations({
   // What the station produced, first in its body; nothing shows when it
   // gives nothing (the row's fact already says the stamp).
   result?: (st: Station) => ReactNode;
-  // The line that waits on the owner, under the result.
+  // The line that waits on the owner, at the station's end.
   wait?: (st: Station) => ReactNode;
   // The item shows in the station's result: its conversation leaves it out.
   inResult?: (st: Station, item: TimelineItem) => boolean;
@@ -270,19 +285,29 @@ export function Stations({
         ? here
         : (holder ?? last(stations.slice(0, upTo + 1)));
   const held = (st: Station) => st.items.some((it) => waiting.has(it.key));
-  // A stale plan check asks the owner whether to check again: open too.
+  // A stale plan check asks the owner whether to check again, at the plan
+  // station: open too.
   const stale = staleCheck(course);
-  const looked = (st: Station) =>
-    stale !== undefined && stepKey(st.step) === stepKey(stale);
+  const looked = (st: Station) => stale !== undefined && st.step.id === "plan";
   const byDefault = (st: Station) =>
     stepKey(st.step) === anchor || held(st) || (looked(st) && openable(st));
-  // The station following keeps in view: the one holding the newest item;
+  // The station following keeps in view: the one whose line waits on the
+  // owner, the line at its end; else the one holding the newest item;
   // without one, the last open by default, else the current one's header.
   // With the trail station where the owner looks, the end of it all.
+  const asking =
+    now?.mode === "you"
+      ? [...stations]
+          .reverse()
+          .find((st) => shows(slots.get(stepKey(st.step))?.wait))
+      : undefined;
   const opened = [...stations].reverse().find(byDefault);
   const followed = past
     ? undefined
-    : (holder ?? (opened && stepKey(opened.step)) ?? here);
+    : ((asking && stepKey(asking.step)) ??
+      holder ??
+      (opened && stepKey(opened.step)) ??
+      here);
   // The trail station turned (waiting to running to done): its default
   // applies again.
   const trailTurn = trail?.state;
@@ -501,7 +526,6 @@ export function Stations({
         {o.open && (
           <div className="st-b" id={body}>
             {shows(o.result) && <div className="st-part">{o.result}</div>}
-            {shows(o.line) && <div className="st-part">{o.line}</div>}
             {said(st, st.talk, o.older === true).length > 0 && (
               <div className="st-thr">
                 <p className="st-sub">{t("st.talk")}</p>
@@ -511,6 +535,7 @@ export function Stations({
             {st.work.length > 0 && (
               <Work items={st.work} renderItem={renderItem} live={o.live} />
             )}
+            {shows(o.line) && <div className="st-line">{o.line}</div>}
             {o.mark}
           </div>
         )}
@@ -680,12 +705,13 @@ export function Stations({
               </div>
             )}
           </li>
-          {earlierOpen && byRepo(cycle.stations, olderRow, repoHead("earlier"))}
+          {earlierOpen &&
+            byRepo(inOrder(cycle.stations), olderRow, repoHead("earlier"))}
         </ul>
       )}
       {(stations.length > 0 || trail) && (
         <ul className="st-acc">
-          {byRepo(stations, stationRow, repoHead("now"))}
+          {byRepo(inOrder(stations), stationRow, repoHead("now"))}
           {trail && trailRow(trail)}
         </ul>
       )}

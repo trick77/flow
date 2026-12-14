@@ -24,7 +24,9 @@ import "./course.css";
 
 // WaitKind is what the owner is asked at a station: look at the mock,
 // decide the plan, merge, release, or have a plan check that read an older
-// plan read the newest (recheck, optional).
+// plan read the newest (recheck, optional). Both plan asks belong to the plan
+// station: a plan waiting with a stale check offers the further pass beside
+// Approve, one line at the station's end.
 export type WaitKind = "mockReview" | "plan" | "merge" | "release" | "recheck";
 
 // openPlanOf is the station's newest plan item while it waits for a
@@ -43,7 +45,8 @@ export function openPlanOf(st: Station): PlanItem | undefined {
 // waits inside the turn that proposed it; the other steps wait for the
 // owner's next message once no turn runs. A repo without a pre-push hook has
 // no gate to pass (off): the merge waits on nothing else. A stale plan check
-// (staleCheck) offers its further pass whatever the course waits on: its
+// (staleCheck) offers its further pass at the plan station whatever the
+// course waits on, with the waiting plan's decision when one waits: its
 // button stays off while the session works (WaitLine's busy).
 export function waitOf(
   st: Station,
@@ -51,13 +54,14 @@ export function waitOf(
   now: Now | undefined,
   o: { idle: boolean; sending: boolean },
 ): WaitKind | undefined {
-  const stale = staleCheck(course);
-  if (stale && stepKey(stale) === stepKey(st.step)) return "recheck";
-  if (now?.mode !== "you" || refused(course) || o.sending) return undefined;
-  if (now.why === "plan" && openPlanOf(st)) return "plan";
-  if (!o.idle || !now.step || stepKey(now.step) !== stepKey(st.step))
+  const asks =
+    now?.mode === "you" && !refused(course) && !o.sending ? now : undefined;
+  if (asks?.why === "plan" && openPlanOf(st)) return "plan";
+  if (st.step.id === "plan" && staleCheck(course)) return "recheck";
+  if (!asks) return undefined;
+  if (!o.idle || !asks.step || stepKey(asks.step) !== stepKey(st.step))
     return undefined;
-  const at = now.step;
+  const at = asks.step;
   if (at.id === "mock_review" && at.state === "running") return "mockReview";
   // With several repositories: the gate and merge of the station's own.
   const gate = stepOf(course, "gate", at.repo)?.state;
@@ -245,6 +249,9 @@ export function WaitLine({
     if (plan) reply({ decision: "rejected", feedback: t("recheck.ask") });
     else say.say(t("act.checkAgain"));
   };
+  // A plan waiting while the check read an older one: the further pass
+  // goes as its answer, beside Approve.
+  const stale = kind === "plan" && staleCheck(course) !== undefined;
   const off = kind === "plan" ? decided : decided || say.held || busy;
   const button = (label: string, onClick: () => void, primary = false) => (
     <button
@@ -265,6 +272,7 @@ export function WaitLine({
       : kind === "plan"
         ? [
             button(t("act.askChanges"), () => setAsking(true)),
+            ...(stale ? [button(t("act.checkAgain"), checkAgain)] : []),
             button(t("act.approve"), approve, true),
           ]
         : kind === "merge"
@@ -276,14 +284,12 @@ export function WaitLine({
   // A stale check always carries both; "?" only from a host that sends
   // neither, which never marks a check stale.
   const read = stepOf(course, "plan_check")?.read ?? "?";
-  const text =
-    kind === "recheck"
-      ? t("recheck.line", {
-          who: reviewer ?? t("recheck.who"),
-          read,
-          v: planVersion(course) ?? "?",
-        })
-      : t(`wait.${kind}`);
+  const recheck = t("recheck.line", {
+    who: reviewer ?? t("recheck.who"),
+    read,
+    v: planVersion(course) ?? "?",
+  });
+  const text = kind === "recheck" ? recheck : t(`wait.${kind}`);
 
   return (
     <div className="wl-wrap">
@@ -292,7 +298,8 @@ export function WaitLine({
         <span className="wl-txt">{text}</span>
         <span className="wl-acts">{acts}</span>
       </div>
-      {kind === "recheck" && (
+      {stale && <p className="wl-fine wl-stale">{recheck}</p>}
+      {(kind === "recheck" || stale) && (
         <p className="wl-fine">{t("recheck.fine", { read })}</p>
       )}
       {kind !== "plan" && say.failed && (
