@@ -90,6 +90,7 @@ Go types:
 | `question` | TEXT | no |  |  |
 | `kind` | TEXT | no |  |  |
 | `state` | TEXT | no |  |  |
+| `input` | TEXT | no | `''` |  |
 | `error_class` | TEXT | no | `''` |  |
 | `choice` | TEXT | no | `''` |  |
 | `confidence` | REAL | yes |  |  |
@@ -1296,6 +1297,7 @@ erDiagram
         TEXT question
         TEXT kind
         TEXT state
+        TEXT input
         TEXT error_class
         TEXT choice
         REAL confidence

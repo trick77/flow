@@ -1151,6 +1151,7 @@
           "question": { "$ref": "#/components/schemas/CourseQuestion" },
           "kind": { "$ref": "#/components/schemas/CourseDecisionKind" },
           "state": { "$ref": "#/components/schemas/CourseDecisionState" },
+          "input": { "type": "string", "description": "The text the model read, redacted and cut; absent once 90 days old." },
           "errorClass": { "type": "string" },
           "choice": { "type": "string", "description": "A choice question's answer." },
           "confidence": { "type": "number", "description": "A choice's confidence, 0 to 1." },

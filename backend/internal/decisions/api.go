@@ -50,7 +50,7 @@ func (a *API) ListCourseDecisions(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, apitypes.CourseDecision{ID: d.ID, ProjectID: d.ProjectID, SessionID: d.SessionID, Seq: d.Seq,
 			Question: apitypes.CourseQuestion(d.Question), Kind: apitypes.CourseDecisionKind(d.Kind),
-			State: apitypes.CourseDecisionState(d.State), ErrorClass: d.ErrorClass, Choice: d.Choice,
+			State: apitypes.CourseDecisionState(d.State), Input: d.Input, ErrorClass: d.ErrorClass, Choice: d.Choice,
 			Confidence: d.Confidence, Probability: d.Probability, Probabilities: probs, Refused: d.Refused,
 			Expected: d.Expected, Actual: d.Actual, AskedAt: d.AskedAt, AnsweredAt: d.AnsweredAt, ActedAt: d.ActedAt})
 	}

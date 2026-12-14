@@ -22,6 +22,8 @@ type memStore struct {
 	rows map[int64]*Decision
 	keys map[[3]any]int64
 	next int64
+	// forgot is the cutoffs Forget was called with.
+	forgot []time.Time
 }
 
 func newMem() *memStore { return &memStore{rows: map[int64]*Decision{}, keys: map[[3]any]int64{}} }
@@ -70,6 +72,20 @@ func (m *memStore) Act(_ context.Context, id int64, actual string, _ time.Time) 
 }
 
 func (m *memStore) List(context.Context, string, int) ([]Decision, error) { return nil, nil }
+
+func (m *memStore) Forget(_ context.Context, before time.Time) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.forgot = append(m.forgot, before)
+	return 0, nil
+}
+
+// forgotten is the cutoffs Forget was called with.
+func (m *memStore) forgotten() []time.Time {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]time.Time(nil), m.forgot...)
+}
 
 // get is the row the event at seq asked q, a copy; ok false when none.
 func (m *memStore) get(seq int64, q coursemachine.Question) (Decision, bool) {
@@ -136,6 +152,9 @@ type fixture struct {
 	others map[string]Info
 }
 
+// fixtureNow is the observer's clock in the fixture.
+var fixtureNow = time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
+
 func newFixture(t *testing.T, info Info, a *asker) *fixture {
 	t.Helper()
 	m := newMem()
@@ -145,7 +164,7 @@ func newFixture(t *testing.T, info Info, a *asker) *fixture {
 			return i, nil
 		}
 		return info, nil
-	}}
+	}, Now: func() time.Time { return fixtureNow }}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { o.Run(ctx); close(done) }()
@@ -470,6 +489,19 @@ func TestFailedQuestion(t *testing.T) {
 	seq := f.send(event.KindMessageUser, event.UserMessage{Origin: event.MessageOriginUser, Text: "x"})
 	if d := f.answered(seq, coursemachine.ScopeChange); d.State != StateFailed || d.ErrorClass != "error" {
 		t.Errorf("decision = %+v", d)
+	}
+}
+
+// A question keeps the text the model read; the observer blanks texts older than TextDays from its start on.
+func TestInputKeptThenForgotten(t *testing.T) {
+	f := newFixture(t, Info{Kind: "build", FromSpec: true}, &asker{})
+	waittest.For(t, "forgotten at start", func() bool { return len(f.store.forgotten()) > 0 })
+	if got, want := f.store.forgotten()[0], fixtureNow.AddDate(0, 0, -TextDays); !got.Equal(want) {
+		t.Errorf("forgot before %v, want %v", got, want)
+	}
+	seq := f.send(event.KindMessageUser, event.UserMessage{Origin: event.MessageOriginUser, Text: "  add CSV export  "})
+	if d, _ := f.store.get(seq, coursemachine.ScopeChange); d.Input != "add CSV export" {
+		t.Errorf("input = %q", d.Input)
 	}
 }
 

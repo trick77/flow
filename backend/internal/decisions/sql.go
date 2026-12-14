@@ -22,6 +22,8 @@ type Store interface {
 	Act(ctx context.Context, id int64, actual string, at time.Time) error
 	// List returns the newest decisions, question "" for any, at most limit.
 	List(ctx context.Context, question string, limit int) ([]Decision, error)
+	// Forget blanks the input of decisions asked before before, returning how many.
+	Forget(ctx context.Context, before time.Time) (int64, error)
 }
 
 // SQL is the Store on Flow's database.
@@ -33,10 +35,10 @@ var _ Store = SQL{}
 func (s SQL) Ask(ctx context.Context, d Decision) (int64, bool, error) {
 	var id int64
 	err := s.DB.QueryRowContext(ctx, `INSERT INTO course_decisions
-			(project_id, session_id, seq, question, kind, state, asked_at)
-		SELECT id, ?, ?, ?, ?, 'pending', ? FROM projects WHERE id = ?
+			(project_id, session_id, seq, question, kind, state, input, asked_at)
+		SELECT id, ?, ?, ?, ?, 'pending', ?, ? FROM projects WHERE id = ?
 		ON CONFLICT (session_id, seq, question) DO NOTHING RETURNING id`,
-		d.SessionID, d.Seq, d.Question, d.Kind, store.Format(d.AskedAt), d.ProjectID).Scan(&id)
+		d.SessionID, d.Seq, d.Question, d.Kind, d.Input, store.Format(d.AskedAt), d.ProjectID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
 	}
@@ -75,9 +77,19 @@ func (s SQL) Act(ctx context.Context, id int64, actual string, at time.Time) err
 	return err
 }
 
+// Forget implements Store.
+func (s SQL) Forget(ctx context.Context, before time.Time) (int64, error) {
+	res, err := s.DB.ExecContext(ctx, `UPDATE course_decisions SET input = '' WHERE input != '' AND asked_at < ?`,
+		store.Format(before))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // List implements Store.
 func (s SQL) List(ctx context.Context, question string, limit int) ([]Decision, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, project_id, session_id, seq, question, kind, state, error_class,
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, project_id, session_id, seq, question, kind, state, input, error_class,
 			choice, confidence, probability, probabilities, refused, expected, actual, asked_at, answered_at, acted_at
 		FROM course_decisions WHERE ?1 = '' OR question = ?1 ORDER BY asked_at DESC, id DESC LIMIT ?2`, question, limit)
 	if err != nil {
@@ -89,7 +101,7 @@ func (s SQL) List(ctx context.Context, question string, limit int) ([]Decision, 
 		var d Decision
 		var probs, asked string
 		var answered, acted sql.NullString
-		if err := rows.Scan(&d.ID, &d.ProjectID, &d.SessionID, &d.Seq, &d.Question, &d.Kind, &d.State, &d.ErrorClass,
+		if err := rows.Scan(&d.ID, &d.ProjectID, &d.SessionID, &d.Seq, &d.Question, &d.Kind, &d.State, &d.Input, &d.ErrorClass,
 			&d.Choice, &d.Confidence, &d.Probability, &probs, &d.Refused, &d.Expected, &d.Actual, &asked, &answered,
 			&acted); err != nil {
 			return nil, err

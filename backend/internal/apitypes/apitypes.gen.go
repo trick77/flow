@@ -406,11 +406,13 @@ type CourseDecision struct {
 	// The session whose event asked it; it may be archived.
 	SessionID string `json:"sessionId"`
 	// The event that asked it.
-	Seq        int64               `json:"seq"`
-	Question   CourseQuestion      `json:"question"`
-	Kind       CourseDecisionKind  `json:"kind"`
-	State      CourseDecisionState `json:"state"`
-	ErrorClass string              `json:"errorClass,omitempty"`
+	Seq      int64               `json:"seq"`
+	Question CourseQuestion      `json:"question"`
+	Kind     CourseDecisionKind  `json:"kind"`
+	State    CourseDecisionState `json:"state"`
+	// The text the model read, redacted and cut; absent once 90 days old.
+	Input      string `json:"input,omitempty"`
+	ErrorClass string `json:"errorClass,omitempty"`
 	// A choice question's answer.
 	Choice string `json:"choice,omitempty"`
 	// A choice's confidence, 0 to 1.

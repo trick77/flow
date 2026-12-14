@@ -4,6 +4,8 @@
 -- handing an event on again asks nothing twice. session_id has no key: the pairs outlive archived sessions. state:
 -- pending (asked, no answer yet), answered, failed (no answer: error_class says why). probabilities is the choice's
 -- per value as JSON ({} for a predicate). actual '' until seen; a server restart between ask and act leaves it ''.
+-- input is the text the model read (redacted, cut), kept to label and check the pairs by hand; the observer blanks it
+-- 90 days after asked_at, so session text does not outlive the calibration it serves.
 CREATE TABLE course_decisions (
     id INTEGER PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
@@ -12,6 +14,7 @@ CREATE TABLE course_decisions (
     question TEXT NOT NULL CHECK (question IN ('mock_review_reply', 'unit_report', 'scope_change', 'open_decision')),
     kind TEXT NOT NULL CHECK (kind IN ('spec', 'build')),
     state TEXT NOT NULL CHECK (state IN ('pending', 'answered', 'failed')),
+    input TEXT NOT NULL DEFAULT '',
     error_class TEXT NOT NULL DEFAULT '',
     choice TEXT NOT NULL DEFAULT '',
     confidence REAL,

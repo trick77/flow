@@ -43,6 +43,20 @@ const queueLen = 64
 // workers is how many questions are asked at once.
 const workers = 2
 
+// forgetEvery is how often the observer blanks inputs older than TextDays; also once at start.
+const forgetEvery = 24 * time.Hour
+
+// forget blanks the inputs older than TextDays.
+func (o *Observer) forget(ctx context.Context) {
+	n, err := o.Store.Forget(ctx, o.now().AddDate(0, 0, -TextDays))
+	switch {
+	case err != nil && ctx.Err() == nil:
+		o.logger().Warn("decisions: forgetting old texts", "err", err)
+	case n > 0:
+		o.logger().Info("decisions: old texts forgotten", "count", n)
+	}
+}
+
 // maxPending bounds the decisions a session keeps waiting for an act: one whose act never shows (a unit report the
 // course never answers) must not pile up for the session's life.
 const maxPending = 32
@@ -137,6 +151,18 @@ func (o *Observer) Start(ctx context.Context) {
 func (o *Observer) Run(ctx context.Context) {
 	o.init()
 	var wg sync.WaitGroup
+	wg.Go(func() {
+		t := time.NewTicker(forgetEvery)
+		defer t.Stop()
+		for {
+			o.forget(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	})
 	for range workers {
 		wg.Go(func() {
 			for {
@@ -393,7 +419,7 @@ func (o *Observer) begin(ctx context.Context, st *state, se metering.Session, e 
 		kind = "spec"
 	}
 	id, added, err := o.Store.Ask(ctx, Decision{ProjectID: se.ProjectID, SessionID: se.ID, Seq: e.Seq,
-		Question: string(a.q), Kind: kind, AskedAt: e.TS})
+		Question: string(a.q), Kind: kind, Input: decide.Text(a.input), AskedAt: e.TS})
 	if err != nil {
 		if ctx.Err() == nil {
 			o.logger().Warn("decisions: recording a question", "session", se.ID, "seq", e.Seq, "err", err)
