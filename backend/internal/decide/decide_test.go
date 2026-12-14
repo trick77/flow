@@ -81,7 +81,8 @@ func TestBody(t *testing.T) {
 func TestAskChoice(t *testing.T) {
 	f := &fakeCaller{reply: `{"answers":[{"name":"state","type":"choice","choice":"b","confidence":0.9,
 		"probabilities":[{"value":"a","probability":0.1},{"value":"b","probability":0.9}]}],
-		"usage":{"input_tokens":1000,"cached_tokens":200}}`}
+		"usage":{"input_tokens":1000,"input_tokens_details":{"cached_tokens":150,"cache_write_tokens":50},
+		"output_tokens":0,"total_tokens":1000}}`}
 	m := &rows{}
 	c := &Client{Caller: f, Meter: m}
 	a, err := c.Ask(context.Background(), "unit_report", "s1", "p1", pick, "x")
@@ -97,7 +98,7 @@ func TestAskChoice(t *testing.T) {
 	r := m.list[0]
 	if r.Task != "unit_report" || *r.SessionID != "s1" || r.ProjectID != "p1" || r.Provider != Provider ||
 		r.Model != Model || r.Outcome != metering.HelperOK || *r.PromptTokens != 1000 || r.InputTokens != 800 ||
-		*r.CacheReadTokens != 200 || r.OutputTokens != 0 {
+		*r.CacheReadTokens != 150 || *r.CacheWriteTokens != 50 || r.OutputTokens != 0 {
 		t.Errorf("row = %+v", r)
 	}
 	if r.CostUSD == nil || *r.CostUSD < 0.0000999 || *r.CostUSD > 0.0001001 {
