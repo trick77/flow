@@ -29,6 +29,11 @@ export const common = {
   specSuperseded: "superseded",
   specWriting: "being written",
   specApproved: "approved",
+  // The same three when they start a line, no version before them (the
+  // sidebar's rows).
+  specApprovedOnLead: "Approved {{date}}",
+  specSupersededLead: "Superseded",
+  specWritingLead: "Being written",
   specReadOnly: "read-only",
   // A build's header: the spec it works by now.
   fromSpec: "From spec",

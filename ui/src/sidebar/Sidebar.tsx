@@ -456,7 +456,7 @@ function LineLead({
 }) {
   const { t } = useTranslation("sidebar");
   const titleOf = useSessionTitle();
-  const facts = useSpecFacts();
+  const facts = useSpecFacts({ lead: true });
   switch (lead.kind) {
     case "waiting": {
       const key = {
@@ -739,7 +739,7 @@ function ChildRow({
   onOpenActs?: (id: string, open: boolean) => void;
 }) {
   const titleOf = useSessionTitle();
-  const facts = useSpecFacts();
+  const facts = useSpecFacts({ lead: true });
   const spec = isSpec(session);
   const rest = spec && specFrozen(session);
   const acts = spec && !rest ? handlers : undefined;

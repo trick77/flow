@@ -160,22 +160,28 @@ export function archiveGroup(id: string, sessions: readonly S[]): string[] {
 
 // useSpecFacts words a spec by its plan: "v3 · approved 12.12.2026", "v3 ·
 // superseded", "v4 · being written"; the version left out while unknown.
-export function useSpecFacts(): (s: S, superseded?: boolean) => string {
+// lead: the words start a line (the sidebar), so without a version the state
+// is capitalised: "Approved 12.12.2026".
+export function useSpecFacts({ lead = false }: { lead?: boolean } = {}): (
+  s: S,
+  superseded?: boolean,
+) => string {
   const { t } = useTranslation("common");
   return useCallback(
     (s, superseded = false) => {
       const v = specVersion(s);
+      const cap = lead && v === undefined;
       const state = superseded
-        ? t("specSuperseded")
+        ? t(cap ? "specSupersededLead" : "specSuperseded")
         : s.specApprovedAt
-          ? t("specApprovedOn", {
+          ? t(cap ? "specApprovedOnLead" : "specApprovedOn", {
               date: formatDate(new Date(s.specApprovedAt)),
             })
-          : t("specWriting");
+          : t(cap ? "specWritingLead" : "specWriting");
       return v === undefined
         ? state
         : `${t("specVersion", { n: v })}${t("specSeparator")}${state}`;
     },
-    [t],
+    [t, lead],
   );
 }
