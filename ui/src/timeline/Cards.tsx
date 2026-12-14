@@ -157,9 +157,16 @@ export function ChildReportedCard({ item }: { item: ChildReportedItem }) {
 }
 
 export function AssistantText({ item }: { item: TextItem }) {
-  return (
+  const answer = (
     <div className={item.live ? "answer live" : "answer"}>
       <Markdown text={item.text} />
+    </div>
+  );
+  if (!item.endsTurn || item.ts === undefined) return answer;
+  return (
+    <div className="a-msg">
+      {answer}
+      <div className="a-meta">{formatTime(new Date(item.ts))}</div>
     </div>
   );
 }
