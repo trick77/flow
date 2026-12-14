@@ -7,7 +7,6 @@ import {
   check,
   guardHook,
   mayMerge,
-  SPEC_CONTINUED,
   SPEC_REFUSED,
   specGuardHook,
   specRefuses,
@@ -273,52 +272,11 @@ describe("buildOptions for a spec session", () => {
     ).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
   });
 
-  it("lets the guard go and notes the continue once, as the session says", async () => {
-    const parsed = parseStartSpec({ ...start, specSession: true });
-    if (typeof parsed === "string") throw new Error(parsed);
-    let guarded = true;
-    let due = true;
-    const o = buildOptions(parsed, {
-      ...state,
-      specGuarded: () => guarded,
-      continueNoteDue: () => {
-        const d = due;
-        due = false;
-        return d;
-      },
-    });
-    const bash = o.hooks?.PreToolUse?.find((m) => m.matcher === "Bash");
-    const commit = () => bash!.hooks[0](pre("git commit -m x"), "tu1", opts());
-    expect(await commit()).toMatchObject({
-      hookSpecificOutput: { permissionDecision: "deny" },
-    });
-    guarded = false;
-    expect(await commit()).toEqual({});
-    const exit = o.hooks?.PostToolUse?.find(
-      (m) => m.matcher === "ExitPlanMode",
-    );
-    const post = {
-      ...pre(""),
-      hook_event_name: "PostToolUse",
-      tool_name: "ExitPlanMode",
-      tool_input: {},
-      tool_response: {},
-    } as HookInput;
-    expect(await exit!.hooks[0](post, "tu1", opts())).toEqual({
-      hookSpecificOutput: {
-        hookEventName: "PostToolUse",
-        additionalContext: SPEC_CONTINUED,
-      },
-    });
-    expect(await exit!.hooks[0](post, "tu1", opts())).toEqual({});
-  });
-
   it("leaves a build session without it", () => {
     const parsed = parseStartSpec(start);
     if (typeof parsed === "string") throw new Error(parsed);
-    const o = buildOptions(parsed, { ...state, continueNoteDue: () => true });
+    const o = buildOptions(parsed, state);
     expect(o.hooks?.PreToolUse?.some((m) => m.matcher === "Bash")).toBe(false);
-    expect(o.hooks?.PostToolUse).toBeUndefined();
   });
 
   it("refuses another subagent mode and a specSession that is no boolean", () => {

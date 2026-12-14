@@ -164,12 +164,6 @@ type Host struct {
 	// session.settings, approved plans), none before any: beforePlan is read from it, not from mode, which a restart
 	// seeds from the row, by then already plan.
 	beforePlan, loggedMode event.PermissionMode
-	// A spec session the owner continued into building (its cap lifted, the spec's SpecContinued or the log's lift):
-	// continued. specApproved: its last plan was approved. continueNote: the agent has not been told yet that the spec
-	// rules are lifted (the lift, no approval in the same breath, no owner message since): the owner's next message
-	// carries it (continueNoteText). courseFrozen: the spec's course holds what it had at the continue and its approval;
-	// the build work after it is folded into nothing (courseFold).
-	continued, specApproved, continueNote, courseFrozen bool
 	// costUSD sums the turns' reported costs, modelTotals is the last usage per model they reported; provider is set
 	// once the log shows the provider ran a turn (see providerKinds). All go into a restarted agent's start: resume,
 	// and the cost and usage its totals continue from.
@@ -459,13 +453,12 @@ func (h *Host) recover(events []event.Event) {
 			h.seen[e.Cmd] = true
 			delete(h.reported, e.Cmd)
 		}
-		h.courseFold(e)
+		h.courseApply(e)
 		p, err := e.Payload()
 		if err != nil {
 			continue
 		}
 		h.observe(e.Turn, p)
-		h.freezeCourse()
 		switch p := p.(type) {
 		case *event.SessionStarted:
 			h.started = true
@@ -593,8 +586,7 @@ func (h *Host) tryWrite(e event.Event) error {
 	if p, err := o.Payload(); err == nil {
 		h.observe(e.Turn, p)
 	}
-	h.courseFold(o)
-	h.freezeCourse()
+	h.courseApply(o)
 	h.broadcast(hostproto.Frame{Appended: e.Seq})
 	h.courseAfter(o) // after the broadcast: a course.updated it logs comes after the event it follows
 	return nil
@@ -612,15 +604,8 @@ const NoticeProviderSession = "provider_session"
 // worktrees.
 func (h *Host) observe(turn string, p any) {
 	switch p := p.(type) {
-	case *event.UserMessage:
+	case *event.UserMessage, *event.MessageQueued:
 		h.messaged = true
-		if p.Origin == event.MessageOriginUser {
-			h.continueNote = false // it went with this one (ownerText)
-		}
-	case *event.MessageQueued:
-		h.messaged = true
-	case *event.PlanProposed:
-		h.specApproved = false
 	case *event.Notice:
 		if p.Code == NoticeProviderSession && turn != "" {
 			h.provider = true
@@ -649,22 +634,11 @@ func (h *Host) observe(turn string, p any) {
 		}
 		if p.ModeCap != "" {
 			h.modeCap = knownMode(p.ModeCap, h.cfg.Spec.Session.ModeCap)
-			// A spec session's cap goes above plan only by the owner's continue.
-			if h.cfg.Spec.Session.Spec && !h.continued && modeRank(h.modeCap) > modeRank(event.PermissionModePlan) {
-				h.continued, h.continueNote = true, true
-			}
 		}
 	case *event.PlanResolved:
 		if p.Decision == event.PlanDecisionApproved && p.Mode != "" {
 			h.mode = knownMode(p.Mode, h.cfg.Spec.Session.Mode)
 			h.loggedMode = h.mode
-		}
-		if p.Decision == event.PlanDecisionApproved {
-			h.specApproved = true
-			// The approval that continues tells the agent itself (a build session's approval, the sidecar's note).
-			if h.continued && p.Mode != event.PermissionModePlan {
-				h.continueNote = false
-			}
 		}
 	case *event.SessionBackground:
 		h.background = p.Count
@@ -688,25 +662,6 @@ func (h *Host) observe(turn string, p any) {
 		// The last end's snapshot of the repo was taken in the worktree before: the new one's side store does not
 		// hold that tree, so a provider turn takes a fresh start snapshot there instead.
 		delete(h.lastSnaps, p.Repo)
-	}
-}
-
-// courseFold folds e into the course (courseApply) unless the course is frozen; the course's own course.updated is
-// always taken, it is the last one logged. Callers hold mu (or run during recovery).
-func (h *Host) courseFold(e event.Event) {
-	if h.courseFrozen && e.Kind != event.KindCourseUpdated {
-		return
-	}
-	h.courseApply(e)
-}
-
-// freezeCourse freezes a continued spec session's course once its continue and its approval are both folded, after
-// the event that completed them (recovery and the live log reach the same point): its steps are the spec's, mock to
-// plan check, and the building after it has none of them. Left to the fold, the build session's writes of a page
-// would count as mock rounds and its next plan would reopen the spec's. Callers hold mu.
-func (h *Host) freezeCourse() {
-	if h.continued && h.specApproved {
-		h.courseFrozen = true
 	}
 }
 
@@ -736,36 +691,6 @@ func (h *Host) continueMode() event.PermissionMode {
 	}
 	return event.PermissionModeAuto
 }
-
-// continues reports whether the owner's approval naming mode continues a spec session here: a build mode for a spec
-// session not continued yet. Only a mode the owner named: one the host names (continueMode) never lifts the cap, so
-// an approval without a mode keeps the spec a spec. Callers hold mu.
-func (h *Host) continues(mode event.PermissionMode) bool {
-	return h.cfg.Spec.Session.Spec && !h.continued && modeRank(mode) > modeRank(event.PermissionModePlan)
-}
-
-// liftSpecCap lifts a spec session's cap at the approval that continues it, before the approval is logged and sent:
-// session.settings under flowdproto.SpecContinueCmd (Flow stamps the continue from it, a later start's held lift is
-// skipped for it), and settings.set to the adapter ahead of the plan.reply, so the agent hears the approval as a
-// build session's and its spec guard and rules are gone. A lift that cannot be logged leaves the cap: the approval
-// then keeps plan, as for any spec. Callers hold mu.
-func (h *Host) liftSpecCap() {
-	set := event.SettingsSet{ModeCap: flowdproto.SpecContinueCap}
-	if err := h.logSettings(flowdproto.SpecContinueCmd, &set); err != nil {
-		h.cfg.Log.Error("spec continue not logged", "session", h.cfg.Spec.Session.ID, "err", err)
-		return
-	}
-	h.seen[flowdproto.SpecContinueCmd] = true
-	if c, err := event.NewCommand(flowdproto.SpecContinueCmd, h.cfg.Spec.Session.ID, event.CmdSettingsSet,
-		set); err == nil {
-		h.send(c)
-	}
-}
-
-// continueNoteText heads the owner's first message after a spec session was continued without an approval in the
-// same breath (a mode change after the approval): its role text, kept until a restart, says it builds nothing.
-const continueNoteText = "[Flow: the owner continued this spec session into building: the spec rules are lifted, " +
-	"implement the approved plan here; commits and pushes are allowed.]"
 
 // capped is mode held to cap: an agent never starts or runs above its session's cap.
 func capped(mode, modeCap event.PermissionMode) event.PermissionMode {
@@ -1075,8 +1000,6 @@ func (h *Host) apply(c event.Command, p any) error {
 		}
 		if p.Decision == event.PlanReplyDecisionApproved && p.Mode == "" {
 			p.Mode = h.continueMode()
-		} else if p.Decision == event.PlanReplyDecisionApproved && h.continues(p.Mode) {
-			h.liftSpecCap()
 		}
 		if p.Mode != "" {
 			p.Mode = capped(p.Mode, h.modeCap) // the plan goes on in the mode the cap allows
@@ -1520,30 +1443,6 @@ func agentText(m event.MessageSend, reports []event.ChildReport) string {
 	return m.Text
 }
 
-// noted is the line that heads m for the agent while a continue is not told yet (continueNote): only the owner's own
-// message carries it, the first one logged after the continue. "" otherwise. Callers hold mu.
-func (h *Host) noted(m event.MessageSend) string {
-	if !h.continueNote || m.Origin != event.MessageOriginUser {
-		return ""
-	}
-	return continueNoteText + "\n"
-}
-
-// joinNote is the agent's text of an owner's message: note (noted) in front of text. The continue's own start sends
-// no text of the owner's: then the note alone, or emptyText when the note was given already.
-func joinNote(note, text string) string {
-	if text != "" {
-		return note + text
-	}
-	if note != "" {
-		return strings.TrimSuffix(note, "\n")
-	}
-	return emptyText
-}
-
-// emptyText is the agent's text of an owner's message with no text, which only a continue sends.
-const emptyText = "[Flow: the owner continued into building: implement the approved plan.]"
-
 // specText is the agent's text of the owner's first message in a session started from an approved spec: the plan,
 // then the owner's text, each under a heading, so the agent tells the two apart. A spec without a plan is Flow's
 // mark that the plan could not be had (the spec deleted, its log gone, a plan too long to send): the agent's role
@@ -1628,7 +1527,6 @@ func (h *Host) deliverReports(cmd string, batch []event.MessageSend, fromQueue b
 // never written) is not logged again.
 func (h *Host) startTurn(cmd string, m event.MessageSend, reports []event.MessageSend) error {
 	turn := "t-" + strconv.Itoa(h.turns+1)
-	note := h.noted(m) // before the message is logged, which marks the note given
 	if err := h.tryAppend(event.KindMessageUser, cmd, turn, loggedMessage(m)); err != nil {
 		return &CommandError{Code: hostproto.CodeInvalid, Detail: err.Error()}
 	}
@@ -1650,7 +1548,7 @@ func (h *Host) startTurn(cmd string, m event.MessageSend, reports []event.Messag
 		id = m.MessageID
 	}
 	m.WhenBusy, m.Report = "", nil
-	m.Text = joinNote(note, agentText(m, delivered))
+	m.Text = agentText(m, delivered)
 	m.Spec = nil // in the text now
 	if c, err := event.NewCommand(id, h.cfg.Spec.Session.ID, event.CmdMessageSend, m); err == nil {
 		// The snapshot is taken before the adapter gets the message (facts.go): the turn's change begins where the
@@ -1785,7 +1683,7 @@ func (h *Host) steers(m event.MessageSend) bool {
 // adapter says what became of it: steeredRead, steeredStart or steeredBack.
 func (h *Host) steer(cmd string, m event.MessageSend) error {
 	out := m
-	out.Text = joinNote(h.noted(m), agentText(m, nil))
+	out.Text = agentText(m, nil)
 	c, err := event.NewCommand(cmd, h.cfg.Spec.Session.ID, event.CmdMessageSend, out)
 	if err != nil {
 		return &CommandError{Code: hostproto.CodeInvalid, Detail: err.Error()}

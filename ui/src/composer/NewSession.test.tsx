@@ -1263,7 +1263,7 @@ describe("NewSession", () => {
         specId: "limits",
         message: { text: "" },
       });
-      // The echo shows the spec's card, not a continue's line.
+      // The echo shows the spec's card, not the bare line.
       expect(props.onCreated.mock.calls[0][1]).toMatchObject({
         text: "",
         spec: { sessionId: "limits", title: "Rate limits", plan: "" },

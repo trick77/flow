@@ -1279,8 +1279,6 @@ type SessionSummary struct {
 	SpecApprovedAt *time.Time `json:"specApprovedAt,omitempty"`
 	// The approved spec session this build session was started from. Absent: none, or that session is deleted.
 	SpecID string `json:"specId,omitempty"`
-	// When the owner continued this spec session into building. Absent: not continued, or a build session.
-	SpecContinuedAt *time.Time `json:"specContinuedAt,omitempty"`
 	// The id of the composition the session was created with. Absent (empty): a standard session.
 	Composition string `json:"composition,omitempty"`
 	// The id of the session whose worktrees this one works in; repos and branch are then that session's. Absent
@@ -1650,9 +1648,6 @@ type SessionUpdate struct {
 	Pinned bool `json:"pinned,omitempty"`
 	// True is conflict for a session another one started, and while the session or one it started is busy.
 	Settled bool `json:"settled,omitempty"`
-	// With a mode that continues an approved spec session: its building starts at once, with a message of the
-	// owner's that holds no text. Ignored on any other change.
-	Build bool `json:"build,omitempty"`
 }
 
 // SeenMark is part of the contract.

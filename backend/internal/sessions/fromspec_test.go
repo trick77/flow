@@ -131,53 +131,6 @@ func TestFromSpec_firstMessage(t *testing.T) {
 	}
 }
 
-// A continued spec session's later plans are build work of its own: a build session from it gets the plan approved
-// before the continue, also when that approval is the one that continued it (the lift logged right before it).
-func TestFromSpec_continuedSpec(t *testing.T) {
-	r := newRig(t)
-	lift := event.SessionSettings{Model: "claude-opus-5-5", Mode: event.PermissionModeAuto,
-		ModeCap: event.PermissionModeAuto}
-	for _, tc := range []struct {
-		what  string
-		build func(l *specLog)
-	}{
-		{"continued after the approval", func(l *specLog) {
-			l.add(event.KindPlanProposed, event.PlanProposed{RequestID: "q1", Plan: "The spec"})
-			l.add(event.KindCourseUpdated, planCourse(1))
-			l.add(event.KindPlanResolved, event.PlanResolved{RequestID: "q1", Decision: event.PlanDecisionApproved})
-			l.add(event.KindSessionSettings, lift)
-		}},
-		{"continued by the approval", func(l *specLog) {
-			l.add(event.KindPlanProposed, event.PlanProposed{RequestID: "q1", Plan: "The spec"})
-			l.add(event.KindCourseUpdated, planCourse(1))
-			l.add(event.KindSessionSettings, lift)
-			l.add(event.KindPlanResolved, event.PlanResolved{RequestID: "q1", Decision: event.PlanDecisionApproved,
-				Mode: event.PermissionModeAuto})
-		}},
-	} {
-		spec := approvedSpec(t, r, "p1")
-		l := &specLog{t: t, id: spec}
-		tc.build(l)
-		// Later, switched back to plan, it plans and the owner approves a fix of its own.
-		l.add(event.KindPlanProposed, event.PlanProposed{RequestID: "q2", Plan: "Fix the failing test"})
-		l.add(event.KindCourseUpdated, planCourse(2))
-		l.add(event.KindPlanResolved, event.PlanResolved{RequestID: "q2", Decision: event.PlanDecisionApproved})
-		r.sb.api.Seed(spec, l.log, int64(len(l.log)))
-		clientID := store.NewID()
-		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","specId":"`+
-			spec+`","message":{"clientId":"`+clientID+`","text":"Build it"}}`)
-		if w.Code != http.StatusCreated {
-			t.Fatalf("%s: create: %d %s", tc.what, w.Code, w.Body)
-		}
-		var s apitypes.Session
-		_ = json.Unmarshal(w.Body.Bytes(), &s)
-		want := event.MessageSpec{SessionID: spec, Title: "The spec", Version: 1, Plan: "The spec"}
-		if got := userMessages(t, r, s.Summary.ID); len(got) != 1 || got[0].Spec == nil || *got[0].Spec != want {
-			t.Errorf("%s: first message %+v", tc.what, got)
-		}
-	}
-}
-
 // A spec whose log cannot be read (gone with its deleted row, or never written) does not fail the first message: it
 // goes with a spec that holds no plan, Flow's mark for the host to tell the agent to ask the owner for it, and the
 // build session keeps running with no spec on its row.

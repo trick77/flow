@@ -9,7 +9,6 @@ package claude
 import (
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 
 	"github.com/trick77/flow/internal/adapterkit"
@@ -107,8 +106,7 @@ type Session struct {
 	Role        string
 	Composition string
 	Agents      []flowdproto.AgentSpec
-	// Spec: a spec session (SessionSpec.Spec): its role text and mock-writer (SpecRole), no commits. Not for
-	// one the owner continued (SessionSpec.SpecContinued): that one starts as a standard session.
+	// Spec: a spec session (SessionSpec.Spec): its role text and mock-writer (SpecRole), no commits.
 	Spec bool
 	// FromSpec: a session from an approved spec (SessionSpec.FromSpec): an orchestrator's text without planning.
 	FromSpec bool
@@ -207,10 +205,7 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 	spec.AdditionalDirectories, spec.AppendSystemPrompt = worktreeLayout(s.Cwd, st.Worktrees)
 	spec.AdditionalDirectories = append(spec.AdditionalDirectories, s.NoteDirs...)
 	spec.RolePrompt, spec.Agents, spec.SubagentPolicy = Role(s.Role, s.Agents, s.FromSpec)
-	// A cap above plan on a spec session is the owner's continue: a sidecar restarted after it within this host's life
-	// starts as the build session it now is.
-	rank := func(m event.PermissionMode) int { return slices.Index(event.PermissionModeValues, m) }
-	if s.Spec && rank(st.ModeCap) <= rank(event.PermissionModePlan) {
+	if s.Spec {
 		spec.RolePrompt, spec.Agents = SpecRole()
 		spec.SpecSession = true
 	}

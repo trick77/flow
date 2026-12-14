@@ -69,8 +69,6 @@ type Mirror struct {
 	// session). Neither keeps it.
 	SpecApproved *time.Time
 	SpecProposed bool
-	// SpecContinued writes spec_continued_at unless it holds a time already (a spec session's cap lifted in the log).
-	SpecContinued *time.Time
 }
 
 // Patch is what the owner changes on a session row directly; "" keeps a field. A title is the owner's (title_source
@@ -79,9 +77,6 @@ type Mirror struct {
 type Patch struct {
 	Title           string
 	Pinned, Settled *bool
-	// SpecContinued, the owner's continue of an approved spec session, writes spec_continued_at unless it holds a time
-	// already, and mode_cap flowdproto.SpecContinueCap: the row is right at once, also while the host is down (Service.continueSpec).
-	SpecContinued *time.Time
 }
 
 // Store keeps session and worktree rows.

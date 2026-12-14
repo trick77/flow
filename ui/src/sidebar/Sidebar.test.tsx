@@ -650,16 +650,6 @@ describe("Sidebar", () => {
       expect(wrap("bld").nextElementSibling).not.toHaveClass("deep");
     });
 
-    it("says Ready no more once the spec went on to build", () => {
-      renderSidebar({
-        sessions: [spec({ specContinuedAt: ago(5) })],
-      });
-      expect(row("spec").querySelector(".s-time")).not.toHaveTextContent(
-        en.statusReady,
-      );
-      expect(row("spec").querySelector(".spec-pill")).toBeNull();
-    });
-
     it("drops a built spec's pill, course line and Ready for its running build", () => {
       const course = {
         steps: [

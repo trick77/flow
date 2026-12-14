@@ -59,7 +59,7 @@ func (s *Service) withSpec(ctx context.Context, api flowdproto.API, id string, c
 	return nil
 }
 
-// approvedSpec is the spec session's plan the owner approved last before it was continued, read from its log, with
+// approvedSpec is the spec session's plan the owner approved last, read from its log, with
 // its title and, when its course said, the plan's version. errNoSpec (logged, with the spec's id and title as far as
 // known) when there is none to be had; any other error is a read that may succeed when tried again.
 func (s *Service) approvedSpec(ctx context.Context, api flowdproto.API, specID string) (*event.MessageSpec, error) {
@@ -82,10 +82,6 @@ func (s *Service) approvedSpec(ctx context.Context, api flowdproto.API, specID s
 		version       int
 	}
 	var cur, approved *proposal
-	// continued: the spec session's cap was lifted (the owner's continue, as the mirror stamps it). A plan it proposes
-	// after that is build work of its own, not the spec: the approval that may come right behind the lift still
-	// counts (an approval that continues logs the lift first), a later proposal does not.
-	continued := false
 	// upTo past any seq: the read ends where the log does (stream.caught_up).
 	err = readTurn(ctx, api, specID, 0, 1<<62, func(e event.Event) {
 		p, err := e.Payload()
@@ -93,13 +89,7 @@ func (s *Service) approvedSpec(ctx context.Context, api flowdproto.API, specID s
 			return
 		}
 		switch p := p.(type) {
-		case *event.SessionSettings:
-			continued = continued || liftsCap(string(p.ModeCap))
 		case *event.PlanProposed:
-			if continued {
-				cur = nil
-				return
-			}
 			cur = &proposal{request: p.RequestID, plan: p.Plan}
 		case *event.CourseUpdated:
 			// The course folds a proposal into the plan step's version and logs it right after.

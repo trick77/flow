@@ -24,16 +24,6 @@ describe("QueueBar", () => {
     { messageId: "m/2", text: "And tag it" },
   ];
 
-  it("names Continue here's message, which holds no text", () => {
-    render(
-      <QueueBar
-        sessionId="s1"
-        queue={[{ messageId: "spec-build", text: "", origin: "user" }]}
-      />,
-    );
-    expect(screen.getByText(en.timeline.buildStarted)).toBeInTheDocument();
-  });
-
   it("sends one now and removes another", async () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
     render(<QueueBar sessionId="s1" queue={queue} />);

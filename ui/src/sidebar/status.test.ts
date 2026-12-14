@@ -31,16 +31,10 @@ describe("a spec being built", () => {
   };
   const builds = specsBuilt([{ specId: "spec" }, {}, { specId: "" }]);
 
-  it("is built once continued or with a build started from it", () => {
+  it("is built with a build started from it", () => {
     expect([...builds]).toEqual(["spec"]);
     expect(specBuilt(spec, new Set())).toBe(false);
     expect(specBuilt(spec, builds)).toBe(true);
-    expect(
-      specBuilt(
-        { ...spec, specContinuedAt: "2026-12-13T11:00:00Z" },
-        new Set(),
-      ),
-    ).toBe(true);
     expect(specBuilt({ ...spec, kind: "build" }, builds)).toBe(false);
   });
 

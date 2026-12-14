@@ -1156,7 +1156,6 @@ Go types:
 | `spec_approved_at` | TEXT | yes |  |  |
 | `spec_id` | TEXT | yes |  |  |
 | `from_spec` | INTEGER | no | `0` |  |
-| `spec_continued_at` | TEXT | yes |  |  |
 | `waiting_for` | TEXT | no | `''` |  |
 
 Foreign keys:
@@ -1761,7 +1760,6 @@ erDiagram
         TEXT spec_approved_at
         TEXT spec_id FK
         INTEGER from_spec
-        TEXT spec_continued_at
         TEXT waiting_for
     }
     system_samples {

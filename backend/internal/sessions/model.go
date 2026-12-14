@@ -36,9 +36,6 @@ type Session struct {
 	// FromSpec is whether this build session was started from an approved spec session, fixed at creation; unlike
 	// SpecID it outlives the spec's delete.
 	FromSpec bool
-	// SpecContinuedAt is when the owner continued this spec session itself into building; nil: not continued, or a
-	// build session.
-	SpecContinuedAt *time.Time
 	// WorksIn is the session in whose worktrees (or plain directory, when that one has no repository) this one works,
 	// always its parent; it has no worktree rows. nil: a session in its own directory, which may have none either.
 	WorksIn *string
