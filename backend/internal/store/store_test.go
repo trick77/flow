@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"maps"
@@ -328,6 +329,86 @@ func TestMigration0068_existingSessionsBuild(t *testing.T) {
 	}
 	if _, err := db.ExecContext(t.Context(), `UPDATE sessions SET kind = 'draft' WHERE id = 's'`); err == nil {
 		t.Error("a kind outside build and spec was accepted")
+	}
+}
+
+// 0074 makes an OpenCode spec session a build session with no approval, and clears spec_id on every build whose spec_id
+// names no spec session (a continued spec 0072 converted, an OpenCode one converted here); from_spec stays.
+func TestMigration0074_specsClaudeOnly(t *testing.T) {
+	path := open(t)
+	db := migrateBefore(t, path, "0074")
+	row := func(id, provider, kind string, approved bool, specID string) string {
+		a, s := "NULL", "NULL"
+		if approved {
+			a = "'2026-12-01T10:00:00Z'"
+		}
+		if specID != "" {
+			s, kind = "'"+specID+"'", "build"
+		}
+		fromSpec := 0
+		if specID != "" {
+			fromSpec = 1
+		}
+		return fmt.Sprintf(`INSERT INTO sessions (id, project_id, name, provider, model, mode, branch, kind,
+			spec_approved_at, spec_id, from_spec) VALUES ('%s', 'p1', '%s', '%s', 'm', 'plan', 'b', '%s', %s, %s, %d)`,
+			id, id, provider, kind, a, s, fromSpec)
+	}
+	for _, q := range []string{
+		`INSERT INTO projects (id, name, dir) VALUES ('p1', 'demo', 'demo-p1')`,
+		row("specOC", "opencode", "spec", true, ""),
+		row("specCL", "claude", "spec", true, ""),
+		row("continued", "claude", "build", false, ""), // a continued spec 0072 converted
+		row("fromCL", "claude", "", false, "specCL"),
+		row("fromOC", "claude", "", false, "specOC"),
+		row("fromContinued", "opencode", "", false, "continued"),
+		row("plain", "opencode", "build", false, ""),
+	} {
+		if _, err := db.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = db.Close()
+	db, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	want := map[string]struct {
+		kind     string
+		approved bool
+		specID   string
+		fromSpec bool
+	}{
+		"specOC":        {"build", false, "", false},
+		"specCL":        {"spec", true, "", false},
+		"continued":     {"build", false, "", false},
+		"fromCL":        {"build", false, "specCL", true},
+		"fromOC":        {"build", false, "", true},
+		"fromContinued": {"build", false, "", true},
+		"plain":         {"build", false, "", false},
+	}
+	rows, err := db.QueryContext(t.Context(), `SELECT id, kind, spec_approved_at, spec_id, from_spec FROM sessions`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	n := 0
+	for rows.Next() {
+		var id, kind string
+		var approved, specID sql.NullString
+		var fromSpec bool
+		if err := rows.Scan(&id, &kind, &approved, &specID, &fromSpec); err != nil {
+			t.Fatal(err)
+		}
+		n++
+		w := want[id]
+		if kind != w.kind || approved.Valid != w.approved || specID.String != w.specID || fromSpec != w.fromSpec {
+			t.Errorf("%s: kind %q, approved %v, spec_id %v, from_spec %v; want %+v", id, kind, approved, specID,
+				fromSpec, w)
+		}
+	}
+	if err := rows.Err(); err != nil || n != len(want) {
+		t.Errorf("%d rows, %v", n, err)
 	}
 }
 

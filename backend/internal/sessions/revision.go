@@ -136,13 +136,15 @@ func (s *Service) refuseRevisionRemoval(ctx context.Context, id string, c event.
 // decides): the turn of the approval ends first, a message queued or on its way behind it runs first (a plan it
 // proposes again takes the approval back, and nothing is sent). Before the send the revision's files (its mocks) are
 // copied into the build's worktrees; a copy that fails is logged and the message goes anyway, telling the agent.
-func (s *Service) deliverRevision(ctx context.Context, id string) {
+// Whether it was sent now.
+func (s *Service) deliverRevision(ctx context.Context, id string) bool {
 	defer s.Lock("deliver-" + id)()
 	if !s.sendRevision(ctx, id) {
-		return
+		return false
 	}
 	s.Publish(ctx, id)
 	s.stopFrozen(ctx, id)
+	return true
 }
 
 // sendRevision is deliverRevision's send and stamp; whether it was sent. Under the revision's lock it looks whether
@@ -206,7 +208,9 @@ func (s *Service) sendRevision(ctx context.Context, id string) bool {
 }
 
 // deliverRevisions runs deliverRevision for every revision approved and not sent, while the sandbox is warm: it
-// never starts a stopped one for them.
+// never starts a stopped one for them. A revision not sent is backed off as a reply's sender is (reportBackoff):
+// each try reads its log, copies its files and may start the build's host, so one that cannot go is not tried every
+// tick. Its turn's end (the mirror) still tries at once.
 func (s *Service) deliverRevisions(ctx context.Context) {
 	list, err := s.Store.RevisionsDue(ctx)
 	if err != nil {
@@ -215,6 +219,15 @@ func (s *Service) deliverRevisions(ctx context.Context) {
 		}
 		return
 	}
+	due := map[string]bool{}
+	for _, se := range list {
+		due[se.ID] = true
+	}
+	for id := range s.revisionBackoff {
+		if !due[id] {
+			delete(s.revisionBackoff, id)
+		}
+	}
 	if len(list) == 0 {
 		return
 	}
@@ -222,6 +235,20 @@ func (s *Service) deliverRevisions(ctx context.Context) {
 		return
 	}
 	for _, se := range list {
-		s.deliverRevision(ctx, se.ID)
+		if s.now().Before(s.revisionBackoff[se.ID].until) {
+			continue
+		}
+		if s.deliverRevision(ctx, se.ID) || ctx.Err() != nil {
+			delete(s.revisionBackoff, se.ID)
+			continue
+		}
+		if s.revisionBackoff == nil {
+			s.revisionBackoff = map[string]reportBackoff{}
+		}
+		d := reportBackoffMin
+		if b, ok := s.revisionBackoff[se.ID]; ok {
+			d = min(b.delay*2, reportBackoffMax)
+		}
+		s.revisionBackoff[se.ID] = reportBackoff{until: s.now().Add(d), delay: d}
 	}
 }

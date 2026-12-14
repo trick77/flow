@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
@@ -263,6 +264,48 @@ func TestRevision_due(t *testing.T) {
 	r.svc.deliverRevision(ctx, gone.ID)
 	if got := userMessages(t, r, build); len(got) != 2 {
 		t.Errorf("an archived revision was sent: %d messages", len(got))
+	}
+}
+
+// An approved revision that cannot be sent (a message left queued in its log) is backed off on the idle look: not
+// tried again before its back-off ends, the back-off doubling per failed try; sent, it is forgotten.
+func TestRevision_dueBackoff(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	r.svc.Now = func() time.Time { return now }
+	spec, build := builtSpec(t, r)
+	rev := revision(t, r, spec, "v1")
+	l := &specLog{t: t, id: rev.ID}
+	l.add(event.KindPlanProposed, event.PlanProposed{RequestID: "q1", Plan: "Plan"})
+	l.add(event.KindPlanResolved, event.PlanResolved{RequestID: "q1", Decision: event.PlanDecisionApproved})
+	l.add(event.KindMessageQueued, event.MessageQueued{MessageID: "m9", Text: "more", Origin: event.MessageOriginUser})
+	r.sb.api.Seed(rev.ID, l.log, int64(len(l.log)))
+	if err := r.svc.Store.ApplyMirror(ctx, rev.ID, Mirror{SpecApproved: &noteNow}); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.deliverRevisions(ctx)
+	if b := r.svc.revisionBackoff[rev.ID]; b.delay != reportBackoffMin || !b.until.Equal(now.Add(reportBackoffMin)) {
+		t.Fatalf("back-off after the first try %+v", b)
+	}
+	r.svc.deliverRevisions(ctx) // within the back-off: not tried, so not doubled
+	if b := r.svc.revisionBackoff[rev.ID]; b.delay != reportBackoffMin {
+		t.Fatalf("tried within the back-off: %+v", b)
+	}
+	now = now.Add(reportBackoffMin)
+	r.svc.deliverRevisions(ctx)
+	if b := r.svc.revisionBackoff[rev.ID]; b.delay != 2*reportBackoffMin {
+		t.Fatalf("back-off after the second try %+v", b)
+	}
+	l.add(event.KindMessageDequeued, event.MessageDequeued{MessageID: "m9", Reason: event.DequeueReasonRemoved})
+	r.sb.api.Seed(rev.ID, l.log, int64(len(l.log)))
+	now = now.Add(2 * reportBackoffMin)
+	r.svc.deliverRevisions(ctx)
+	if got := userMessages(t, r, build); len(got) != 2 || got[1].Spec == nil || got[1].Spec.SessionID != rev.ID {
+		t.Fatalf("build's messages %+v", got)
+	}
+	if _, ok := r.svc.revisionBackoff[rev.ID]; ok {
+		t.Error("back-off kept after the send")
 	}
 }
 
