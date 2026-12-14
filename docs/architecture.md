@@ -2699,8 +2699,9 @@ the thresholds before Flow takes a transition itself (then the course-wide guard
 - What the agent did (`actual`): read from the events after the ask. mock: the mock's round went up; plan: the plan
   step moved; stay: the owner wrote again first. units: a unit started; code_review: the review began; owner: the
   session waited for a permission, question or plan. build: the build started an implementer or added commits since;
-  revision: a revision spec session of the build began (`revision_of`); neither yet: no act. owner or agent: whether
-  the next message came from the owner or from a session.
+  revision: a revision spec session of the build began (`revision_of`); neither yet: no act. `open_decision` gets
+  none: after a turn ends the owner nearly always writes next, whatever the text left open; its rows are labelled
+  by hand.
 - Server only (`internal/decisions`): one more meter in the follower's fan-out (`sessions.Meters`). Observe never
   fails and never waits: a question is a row (`course_decisions`, unique by session, seq, question, so a replayed
   event asks nothing twice), queued (64, two asked at a time, 60 s each); a full queue records it `failed`

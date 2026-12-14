@@ -85,8 +85,8 @@ type state struct {
 	course *event.CourseUpdated
 	// text is the turn's last assistant text, the final reply once the turn ends.
 	text string
-	// implementers are the turn's open implementer runs, by tool id.
-	implementers map[string]bool
+	// implementers are the open implementer runs, by tool id.
+	implementers map[string]*run
 	pending      []pend
 }
 
@@ -242,7 +242,7 @@ func (o *Observer) state(ctx context.Context, id string) (*state, bool) {
 		}
 		return nil, false
 	}
-	st = &state{info: info, implementers: map[string]bool{}}
+	st = &state{info: info, implementers: map[string]*run{}}
 	if info.Course != "" {
 		var cu event.CourseUpdated
 		if err := jsonUnmarshal(info.Course, &cu); err == nil {
@@ -256,6 +256,35 @@ func (o *Observer) state(ctx context.Context, id string) (*state, bool) {
 	}
 	o.live[id] = st
 	return st, true
+}
+
+// run is an open implementer run.
+type run struct {
+	// background: launched to run on; its tool.finished only says it began.
+	background bool
+	// told: its handback came (asked there).
+	told bool
+}
+
+// handbackTool is the tool an implementer reports through; its call's envelope names the run (parentTool).
+const handbackTool = "SubagentHandback"
+
+// handbackMessage is the report a handback call carries, "" for none. An input the writer cut is its JSON's first
+// part as a string: that part is taken as it is.
+func handbackMessage(p *event.ToolStarted) string {
+	var in struct {
+		Message string `json:"message"`
+	}
+	if err := jsonUnmarshal(string(p.Input), &in); err == nil && in.Message != "" {
+		return strings.TrimSpace(in.Message)
+	}
+	if p.InputTruncated {
+		var cut string
+		if err := jsonUnmarshal(string(p.Input), &cut); err == nil {
+			return strings.TrimSpace(cut)
+		}
+	}
+	return ""
 }
 
 // observed reports whether the session's course is one the questions are about.
@@ -289,11 +318,10 @@ func (o *Observer) apply(st *state, se metering.Session, e event.Event, p any) [
 	case *event.CommitsAdded:
 		o.act(st, e, coursemachine.ScopeChange, coursemachine.Build)
 	case *event.UserMessage:
+		// open_decision gets no act: after a turn ends the owner nearly always writes next, whatever the text left
+		// open, so who wrote next tells nothing. Its rows are labelled by hand.
 		if p.Origin == event.MessageOriginUser {
-			o.act(st, e, coursemachine.OpenDecision, coursemachine.ToOwner)
 			o.act(st, e, coursemachine.MockReviewReply, coursemachine.Stay)
-		} else {
-			o.act(st, e, coursemachine.OpenDecision, coursemachine.Agent)
 		}
 		if p.Origin != event.MessageOriginUser || p.Spec != nil || strings.TrimSpace(p.Text) == "" {
 			break
@@ -305,18 +333,36 @@ func (o *Observer) apply(st *state, se metering.Session, e event.Event, p any) [
 			asks = append(asks, askNow{q: coursemachine.ScopeChange, input: p.Text})
 		}
 	case *event.ToolStarted:
-		if p.Kind == event.ToolKindSubagent && p.AgentType == "implementer" && st.info.Kind != "spec" {
+		switch {
+		case p.Kind == event.ToolKindSubagent && p.AgentType == "implementer" && st.info.Kind != "spec":
 			// In a build from a spec every implementer run is a unit (docs/events.md "Course").
-			st.implementers[p.ToolID] = true
+			st.implementers[p.ToolID] = &run{background: p.Background}
 			o.act(st, e, coursemachine.ScopeChange, coursemachine.Build)
+		case p.Name == handbackTool && e.ParentTool != "":
+			// The run's report: its tool.finished only points here, and a background run's says only that it began.
+			r := st.implementers[e.ParentTool]
+			if r == nil || r.told {
+				break
+			}
+			r.told = true
+			if r.background {
+				delete(st.implementers, e.ParentTool)
+			}
+			if msg := handbackMessage(p); msg != "" {
+				asks = append(asks, askNow{q: coursemachine.UnitReport, input: msg,
+					facts: coursemachine.Facts{OpenUnits: st.openUnits(e.ParentTool)}})
+			}
 		}
 	case *event.ToolFinished:
-		if st.implementers[p.ToolID] {
-			delete(st.implementers, p.ToolID)
-			if out := strings.TrimSpace(p.Output); out != "" {
-				asks = append(asks, askNow{q: coursemachine.UnitReport, input: out,
-					facts: coursemachine.Facts{OpenUnits: st.openUnits(p.ToolID)}})
-			}
+		r := st.implementers[p.ToolID]
+		if r == nil || r.background {
+			break // a background run's tool.finished says only that it began; its handback ends it
+		}
+		delete(st.implementers, p.ToolID)
+		// A run that handed back nothing (an older agent): its output is the report unless it points elsewhere.
+		if out := strings.TrimSpace(p.Output); !r.told && out != "" && !strings.Contains(out, handbackTool) {
+			asks = append(asks, askNow{q: coursemachine.UnitReport, input: out,
+				facts: coursemachine.Facts{OpenUnits: st.openUnits(p.ToolID)}})
 		}
 	case *event.ChildReported:
 		// Only a unit's report: a review session's verdict is no unit, and the course counts no unit for it.

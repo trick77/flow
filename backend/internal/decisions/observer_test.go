@@ -3,6 +3,7 @@ package decisions
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -117,6 +118,13 @@ func (a *asker) Ask(ctx context.Context, task, _, _ string, _ decide.Question, i
 	return a.answers[task], nil
 }
 
+// input is the text the last question of task was asked about.
+func (a *asker) input(task string) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.inputs[task]
+}
+
 type fixture struct {
 	t     *testing.T
 	o     *Observer
@@ -163,12 +171,18 @@ func unitsCourse(tools []string, sessions []string) *event.CourseUpdated {
 // send logs one event and returns its seq.
 func (f *fixture) send(kind event.EventKind, payload any) int64 {
 	f.t.Helper()
+	return f.sendIn("", kind, payload)
+}
+
+// sendIn sends an event of the subagent run parent ("" for the lead's own).
+func (f *fixture) sendIn(parent string, kind event.EventKind, payload any) int64 {
+	f.t.Helper()
 	f.seq++
 	e, err := event.New(f.se.ID, kind, time.Unix(f.seq, 0), payload)
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	e.Seq = f.seq
+	e.Seq, e.ParentTool = f.seq, parent
 	if err := f.o.Observe(context.Background(), f.se, e); err != nil {
 		f.t.Fatalf("Observe: %v", err)
 	}
@@ -257,8 +271,8 @@ func TestScopeChangeAndOpenDecision(t *testing.T) {
 		t.Errorf("open decision read %q, want the final reply", got)
 	}
 	f.send(event.KindMessageUser, event.UserMessage{Origin: event.MessageOriginUser, Text: "yes, revise"})
-	if o, _ := f.store.get(end, coursemachine.OpenDecision); o.Actual != string(coursemachine.ToOwner) {
-		t.Errorf("open decision actual = %q", o.Actual)
+	if o, _ := f.store.get(end, coursemachine.OpenDecision); o.Actual != "" {
+		t.Errorf("open decision actual = %q, want none: who writes next tells nothing", o.Actual)
 	}
 	// The owner starts a revision of the build's spec: its first event is the act.
 	f.others["rev"] = Info{Kind: "spec", RevisionOf: "s1"}
@@ -293,12 +307,21 @@ func TestUnitReport(t *testing.T) {
 		"unit_report": sure("complete")}})
 	f.send(event.KindToolStarted, event.ToolStarted{ToolID: "t1", Kind: event.ToolKindSubagent, AgentType: "implementer"})
 	f.send(event.KindCourseUpdated, unitsCourse([]string{"t1"}, nil))
-	seq := f.send(event.KindToolFinished, event.ToolFinished{ToolID: "t1", Status: event.ToolStatusOk,
-		Output: "Done the parser; the gate is red on two tests."})
+	// The run reports through its handback; its tool.finished only points there and asks nothing more.
+	seq := f.sendIn("t1", event.KindToolStarted, event.ToolStarted{ToolID: "h1", Name: handbackTool,
+		Kind: event.ToolKindOther, Input: []byte(`{"message":"Done the parser; the gate is red on two tests."}`)})
+	f.send(event.KindToolFinished, event.ToolFinished{ToolID: "t1", Status: event.ToolStatusOk,
+		Output: `This agent's report was delivered to you as a message (its SubagentHandback call).`})
 	// The reporting unit is the only one running: complete means the review is next.
 	d := f.answered(seq, coursemachine.UnitReport)
 	if d.Expected != string(coursemachine.ToCodeReview) {
 		t.Errorf("decision = %+v", d)
+	}
+	if in := f.ask.input("unit_report"); in != "Done the parser; the gate is red on two tests." {
+		t.Errorf("asked about %q, want the handback's message", in)
+	}
+	if n := f.store.count(); n != 1 {
+		t.Errorf("%d questions, want the handback's alone", n)
 	}
 	// The orchestrator goes on to the review: the act says so.
 	f.send(event.KindCourseUpdated, &event.CourseUpdated{
@@ -331,6 +354,33 @@ func TestChildReport(t *testing.T) {
 	f.send(event.KindChildReported, event.ChildReported{Session: "peer", Peer: true, Summary: "my reply"})
 	if n := f.store.count(); n != 1 {
 		t.Errorf("a peer's reply asked: %d rows", n)
+	}
+}
+
+// A background run's tool.finished says only that it began: its handback is the report. A run that hands back
+// nothing (an older agent) is asked about its output.
+func TestUnitReportBackgroundAndOutput(t *testing.T) {
+	f := newFixture(t, Info{Kind: "build", FromSpec: true}, &asker{answers: map[string]decide.Answer{
+		"unit_report": sure("complete")}})
+	f.send(event.KindToolStarted, event.ToolStarted{ToolID: "bg", Kind: event.ToolKindSubagent,
+		AgentType: "implementer", Background: true})
+	f.send(event.KindToolFinished, event.ToolFinished{ToolID: "bg", Status: event.ToolStatusOk, Output: "launched"})
+	if n := f.store.count(); n != 0 {
+		t.Fatalf("the launch asked: %d rows", n)
+	}
+	// A cut input is the first part of its JSON as a string: taken as it is.
+	seq := f.sendIn("bg", event.KindToolStarted, event.ToolStarted{ToolID: "h", Name: handbackTool,
+		Kind: event.ToolKindOther, InputTruncated: true, Input: []byte(`"{\"message\":\"Parser done, tests gr"`)})
+	f.answered(seq, coursemachine.UnitReport)
+	if in := f.ask.input("unit_report"); !strings.Contains(in, "Parser done") {
+		t.Errorf("asked about %q", in)
+	}
+	f.send(event.KindToolStarted, event.ToolStarted{ToolID: "old", Kind: event.ToolKindSubagent, AgentType: "implementer"})
+	seq = f.send(event.KindToolFinished, event.ToolFinished{ToolID: "old", Status: event.ToolStatusOk,
+		Output: "Done, gate green."})
+	f.answered(seq, coursemachine.UnitReport)
+	if in := f.ask.input("unit_report"); in != "Done, gate green." {
+		t.Errorf("asked about %q", in)
 	}
 }
 
