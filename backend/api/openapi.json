@@ -26,6 +26,7 @@
     { "name": "tokens", "description": "Read-only API tokens for clients without the session cookie." },
     { "name": "ideas", "description": "Thoughts the owner keeps for a project, never sent to an agent." },
     { "name": "checks", "description": "ship's gate runs in a project's sessions and the flaky tests they show." },
+    { "name": "decisions", "description": "The decision model's readings at the course's transitions (shadow phase)." },
     { "name": "deploy", "description": "Deploy servers (Docker hosts running the deploy agent) and what runs on each." },
     { "name": "notifications", "description": "Push notifications to the owner's browsers." },
     { "name": "egress", "description": "The sandbox's way out through Flow: mode, host rules, the target log and open questions." },
@@ -738,6 +739,17 @@
         "responses": { "200": { "description": "The flaky tests.", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/FlakyTest" } } } } }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
+    "/api/course-decisions": {
+      "get": {
+        "tags": ["decisions"], "operationId": "listCourseDecisions", "x-flow-area": "decisions", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
+        "summary": "Course decisions", "description": "The decision model's readings at the course's transitions, all projects, newest first: the question, the answer, the transition Flow expects from it and what the agent did (the shadow phase: Flow records, it steers nothing). For calibrating the thresholds.",
+        "parameters": [
+          { "name": "question", "in": "query", "required": false, "description": "Only this question.", "schema": { "$ref": "#/components/schemas/CourseQuestion" } },
+          { "name": "limit", "in": "query", "required": false, "description": "At most this many, default 200; clamped to 1 to 1000.", "schema": { "type": "integer" } }
+        ],
+        "responses": { "200": { "description": "The decisions.", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/CourseDecision" } } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
     "/api/ideas/{ideaId}": {
       "parameters": [{ "$ref": "#/components/parameters/IdeaID" }],
       "patch": {
@@ -1121,6 +1133,35 @@
           "text": { "type": "string" },
           "createdAt": { "type": "string", "format": "date-time" },
           "doneAt": { "type": "string", "format": "date-time", "description": "When it was marked done; absent: open." }
+        }
+      },
+      "CourseQuestion": {
+        "type": "string", "description": "A transition the decision model reads: the owner's reply to a mock (spec session), a unit's report, the owner's message in a build from a spec (correction or change of scope), the agent's final reply (does it leave a decision to the owner).",
+        "enum": ["mock_review_reply", "unit_report", "scope_change", "open_decision"]
+      },
+      "CourseDecisionKind": { "type": "string", "description": "The session's kind.", "enum": ["spec", "build"] },
+      "CourseDecisionState": { "type": "string", "description": "failed: no answer, errorClass says why (dropped: the queue was full).", "enum": ["pending", "answered", "failed"] },
+      "CourseDecision": {
+        "type": "object", "required": ["id", "projectId", "sessionId", "seq", "question", "kind", "state", "probabilities", "refused", "askedAt"],
+        "properties": {
+          "id": { "type": "integer", "format": "int64" },
+          "projectId": { "type": "string" },
+          "sessionId": { "type": "string", "description": "The session whose event asked it; it may be archived." },
+          "seq": { "type": "integer", "format": "int64", "description": "The event that asked it." },
+          "question": { "$ref": "#/components/schemas/CourseQuestion" },
+          "kind": { "$ref": "#/components/schemas/CourseDecisionKind" },
+          "state": { "$ref": "#/components/schemas/CourseDecisionState" },
+          "errorClass": { "type": "string" },
+          "choice": { "type": "string", "description": "A choice question's answer." },
+          "confidence": { "type": "number", "description": "A choice's confidence, 0 to 1." },
+          "probability": { "type": "number", "description": "A predicate's probability that it holds (open_decision)." },
+          "probabilities": { "type": "object", "additionalProperties": { "type": "number" }, "description": "A choice's probability per value; empty for a predicate." },
+          "refused": { "type": "boolean", "description": "The model declined to answer." },
+          "expected": { "type": "string", "description": "The transition Flow would take: mock, plan, stay, units, code_review, build, revision, owner, agent." },
+          "actual": { "type": "string", "description": "What the agent did, in the same words; absent until seen (a server restart in between leaves it absent)." },
+          "askedAt": { "type": "string", "format": "date-time" },
+          "answeredAt": { "type": "string", "format": "date-time" },
+          "actedAt": { "type": "string", "format": "date-time" }
         }
       },
       "FlakyTest": {

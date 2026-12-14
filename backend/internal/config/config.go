@@ -1,5 +1,6 @@
 // Package config reads the server's configuration from BACKEND_* environment variables. The helper model's host and
-// key are llmwire's own LLMWIRE_* variables: Load has llmwire judge them, it never keeps their values.
+// key are llmwire's own LLMWIRE_* variables: Load has llmwire judge them, it never keeps their values. The decision
+// model's key (LLMWIRE_OPENAI_API_KEY) is required; Load checks it is set and keeps it neither.
 package config
 
 import (
@@ -14,6 +15,7 @@ import (
 
 	"github.com/trick77/ship/kit/env"
 
+	"github.com/trick77/flow/internal/decide"
 	"github.com/trick77/flow/internal/helper"
 	"github.com/trick77/flow/internal/sandbox"
 )
@@ -335,6 +337,7 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 	}
 	cfg.Helper = loadHelper(r, getenv)
+	loadDecide(r, getenv)
 	if err := r.Err(); err != nil {
 		return Config{}, err
 	}
@@ -383,6 +386,15 @@ func loadHelper(r *env.Reader, getenv func(string) string) Helper {
 		return Helper{}
 	}
 	return Helper{Model: model}
+}
+
+// loadDecide requires the decision model's key (internal/decide): the decision model is no option, a start without
+// it fails naming the variable. Its value is not kept: cmd/flow reads it once to build the client.
+func loadDecide(r *env.Reader, getenv func(string) string) {
+	if strings.TrimSpace(getenv(decide.KeyEnv)) == "" {
+		r.Fail("%s is required: the key of the decision model (OpenAI's Decisions API, %s) that reads the course's "+
+			"free text", decide.KeyEnv, decide.Model)
+	}
 }
 
 // loadPreviewDomain reads BACKEND_PREVIEW_DOMAIN, a bare host name of at least two labels (localhost aside),

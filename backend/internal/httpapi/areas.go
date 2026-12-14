@@ -169,6 +169,11 @@ type Checks interface {
 	ListFlakyTests(w http.ResponseWriter, r *http.Request)
 }
 
+// Decisions is the decisions area: the decision model's readings at the course's transitions (shadow phase).
+type Decisions interface {
+	ListCourseDecisions(w http.ResponseWriter, r *http.Request)
+}
+
 // Deploy is the deploy area: the registered deploy servers and what runs on each.
 type Deploy interface {
 	ListDeployServers(w http.ResponseWriter, r *http.Request)
@@ -218,6 +223,7 @@ type Areas struct {
 	Tokens        Tokens
 	Ideas         Ideas
 	Checks        Checks
+	Decisions     Decisions
 	Deploy        Deploy
 	Notifications Notifications
 	Egress        Egress
@@ -510,6 +516,9 @@ func (n NotImplemented) DeleteIdea(w http.ResponseWriter, _ *http.Request) { n.a
 
 // ListFlakyTests answers not_implemented.
 func (n NotImplemented) ListFlakyTests(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ListCourseDecisions answers not_implemented.
+func (n NotImplemented) ListCourseDecisions(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // ListDeployServers answers not_implemented.
 func (n NotImplemented) ListDeployServers(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

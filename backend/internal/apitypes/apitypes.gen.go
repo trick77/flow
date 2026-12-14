@@ -358,6 +358,78 @@ type Idea struct {
 	DoneAt *time.Time `json:"doneAt,omitempty"`
 }
 
+// CourseQuestion: A transition the decision model reads: the owner's reply to a mock (spec session), a unit's
+// report, the owner's message in a build from a spec (correction or change of scope), the agent's final reply
+// (does it leave a decision to the owner).
+type CourseQuestion string
+
+// CourseQuestion values.
+const (
+	CourseQuestionMockReviewReply CourseQuestion = "mock_review_reply"
+	CourseQuestionUnitReport      CourseQuestion = "unit_report"
+	CourseQuestionScopeChange     CourseQuestion = "scope_change"
+	CourseQuestionOpenDecision    CourseQuestion = "open_decision"
+)
+
+// CourseQuestionValues lists every CourseQuestion.
+var CourseQuestionValues = []CourseQuestion{CourseQuestionMockReviewReply, CourseQuestionUnitReport, CourseQuestionScopeChange, CourseQuestionOpenDecision}
+
+// CourseDecisionKind: The session's kind.
+type CourseDecisionKind string
+
+// CourseDecisionKind values.
+const (
+	CourseDecisionKindSpec  CourseDecisionKind = "spec"
+	CourseDecisionKindBuild CourseDecisionKind = "build"
+)
+
+// CourseDecisionKindValues lists every CourseDecisionKind.
+var CourseDecisionKindValues = []CourseDecisionKind{CourseDecisionKindSpec, CourseDecisionKindBuild}
+
+// CourseDecisionState: failed: no answer, errorClass says why (dropped: the queue was full).
+type CourseDecisionState string
+
+// CourseDecisionState values.
+const (
+	CourseDecisionStatePending  CourseDecisionState = "pending"
+	CourseDecisionStateAnswered CourseDecisionState = "answered"
+	CourseDecisionStateFailed   CourseDecisionState = "failed"
+)
+
+// CourseDecisionStateValues lists every CourseDecisionState.
+var CourseDecisionStateValues = []CourseDecisionState{CourseDecisionStatePending, CourseDecisionStateAnswered, CourseDecisionStateFailed}
+
+// CourseDecision is part of the contract.
+type CourseDecision struct {
+	ID        int64  `json:"id"`
+	ProjectID string `json:"projectId"`
+	// The session whose event asked it; it may be archived.
+	SessionID string `json:"sessionId"`
+	// The event that asked it.
+	Seq        int64               `json:"seq"`
+	Question   CourseQuestion      `json:"question"`
+	Kind       CourseDecisionKind  `json:"kind"`
+	State      CourseDecisionState `json:"state"`
+	ErrorClass string              `json:"errorClass,omitempty"`
+	// A choice question's answer.
+	Choice string `json:"choice,omitempty"`
+	// A choice's confidence, 0 to 1.
+	Confidence *float64 `json:"confidence,omitempty"`
+	// A predicate's probability that it holds (open_decision).
+	Probability *float64 `json:"probability,omitempty"`
+	// A choice's probability per value; empty for a predicate.
+	Probabilities map[string]float64 `json:"probabilities"`
+	// The model declined to answer.
+	Refused bool `json:"refused"`
+	// The transition Flow would take: mock, plan, stay, units, code_review, build, revision, owner, agent.
+	Expected string `json:"expected,omitempty"`
+	// What the agent did, in the same words; absent until seen (a server restart in between leaves it absent).
+	Actual     string     `json:"actual,omitempty"`
+	AskedAt    time.Time  `json:"askedAt"`
+	AnsweredAt *time.Time `json:"answeredAt,omitempty"`
+	ActedAt    *time.Time `json:"actedAt,omitempty"`
+}
+
 // FlakyTest is part of the contract.
 type FlakyTest struct {
 	// owner/name

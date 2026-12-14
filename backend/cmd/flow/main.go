@@ -33,6 +33,8 @@ import (
 	"github.com/trick77/flow/internal/configsync"
 	"github.com/trick77/flow/internal/credentials"
 	"github.com/trick77/flow/internal/dbbackup"
+	"github.com/trick77/flow/internal/decide"
+	"github.com/trick77/flow/internal/decisions"
 	"github.com/trick77/flow/internal/deploy"
 	"github.com/trick77/flow/internal/egress"
 	"github.com/trick77/flow/internal/event"
@@ -181,7 +183,12 @@ func serve(logs *logstore.Store) (err error) {
 		}
 		opts.Areas.Egress = eg.api()
 		var p *preview.Service
-		svc, manager, notes, sched, err := wire(base, cfg, db, hub, eg, &opts.Areas,
+		obs, err := decisionObserver(db)
+		if err != nil {
+			return err
+		}
+		opts.Areas.Decisions = &decisions.API{Store: decisions.SQL{DB: db}}
+		svc, manager, notes, sched, err := wire(base, cfg, db, hub, eg, obs, &opts.Areas,
 			func(svc *sessions.Service, manager *sandboxes.Manager) (*preview.Service, error) {
 				var err error
 				p, err = wirePreviews(cfg, sessions.SQL{DB: db}, manager, svc, &opts)
@@ -216,6 +223,7 @@ func serve(logs *logstore.Store) (err error) {
 				Log: areaLog("system")}).Run(base)
 		}()
 		egressDone := eg.run(base, cfg, manager)
+		obs.Start(base)
 		// Runs before db.Close (defers run last first): background title calls, the idle rule, the recap pass, the
 		// schedules' worker, the janitor, the preview log push, the resource sampler and the database copy end with base
 		// and are waited for, so none touches the database after it closed. A recap call cut off by base stores nothing
@@ -235,6 +243,7 @@ func serve(logs *logstore.Store) (err error) {
 			<-backedUp
 			<-sampled
 			<-egressDone
+			obs.Wait()
 			if !svc.FlushTitles(titleFlushTimeout) {
 				slog.Warn("helper title calls still running at shutdown")
 			}
@@ -518,7 +527,8 @@ func notifyService(cfg config.Config, db *sql.DB, log *slog.Logger) *notify.Serv
 // notifications. previews builds the preview service (nil while previews are off) once the sessions and the sandbox
 // manager exist, before any of their hooks is set or can run.
 func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apitypes.AppEvent], eg *egressParts,
-	areas *httpapi.Areas, previews func(*sessions.Service, *sandboxes.Manager) (*preview.Service, error),
+	obs *decisions.Observer, areas *httpapi.Areas,
+	previews func(*sessions.Service, *sandboxes.Manager) (*preview.Service, error),
 ) (*sessions.Service, *sandboxes.Manager, *notify.Service, *schedules.Service, error) {
 	key, err := sealKey(cfg)
 	if err != nil {
@@ -558,7 +568,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 			slog.Warn("metering a GitHub renewal failure", "err", err)
 		}
 	}
-	svc := sessionService(db, projectStore, manager, hub)
+	svc := sessionService(db, projectStore, manager, hub, obs)
 	// Before anything that may call a hook starts (the janitor, Reconcile, the followers, gh.Run).
 	p, err := previews(svc, manager)
 	if err != nil {
@@ -934,11 +944,32 @@ func serialChanges(lookup func(context.Context) (apitypes.Sandbox, error), publi
 // sessionService is the sessions area, its follower and its started sessions' waits feeding the metering ledger and
 // the checks area's gate runs on the same database.
 func sessionService(db *sql.DB, projectStore projects.SQL, sb sessions.Sandboxes,
-	hub *sse.Hub[apitypes.AppEvent]) *sessions.Service {
+	hub *sse.Hub[apitypes.AppEvent], obs *decisions.Observer) *sessions.Service {
 	rec := &metering.Recorder{Store: metering.SQL{DB: db}}
-	meter := sessions.Meters{rec, &checks.Recorder{Store: checks.SQL{DB: db}, Sandbox: sb, Log: areaLog("checks")}}
+	meter := sessions.Meters{rec, &checks.Recorder{Store: checks.SQL{DB: db}, Sandbox: sb, Log: areaLog("checks")}, obs}
 	return &sessions.Service{Store: sessions.SQL{DB: db}, Projects: projectStore, Sandboxes: sb, Hub: hub,
 		Log: areaLog("sessions"), Meter: meter, RecordWait: rec.RecordWait}
+}
+
+// decisionObserver is the course's shadow phase: it reads every session's events beside the metering ledger and asks
+// the decision model at the transitions free text decides (internal/decisions). The key is required (config.Load);
+// its calls are metered as helper calls.
+func decisionObserver(db *sql.DB) (*decisions.Observer, error) {
+	log := areaLog("decisions")
+	client, err := decide.New(os.Getenv(decide.KeyEnv), &metering.Recorder{Store: metering.SQL{DB: db}}, log)
+	if err != nil {
+		return nil, err
+	}
+	rows := sessions.SQL{DB: db}
+	return &decisions.Observer{Store: decisions.SQL{DB: db}, Asker: client, Log: log,
+		Lookup: func(ctx context.Context, id string) (decisions.Info, error) {
+			se, err := rows.Get(ctx, id)
+			if err != nil {
+				return decisions.Info{}, err
+			}
+			return decisions.Info{Kind: se.Kind, FromSpec: se.FromSpec, Worker: se.ParentID != nil,
+				Course: se.Course}, nil
+		}}, nil
 }
 
 // areaLog is the default logger with the area its records are filed under in the server's log.

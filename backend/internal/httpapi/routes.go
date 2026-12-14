@@ -124,6 +124,7 @@ var Routes = []Route{
 	{"DELETE", "/api/ideas/{ideaId}", "deleteIdea", "ideas", false, false, func(a *Areas) http.HandlerFunc { return a.Ideas.DeleteIdea }},
 
 	{"GET", "/api/projects/{projectId}/flaky-tests", "listFlakyTests", "checks", false, false, func(a *Areas) http.HandlerFunc { return a.Checks.ListFlakyTests }},
+	{"GET", "/api/course-decisions", "listCourseDecisions", "decisions", false, true, func(a *Areas) http.HandlerFunc { return a.Decisions.ListCourseDecisions }},
 
 	{"GET", "/api/deploy/servers", "listDeployServers", "deploy", false, false, func(a *Areas) http.HandlerFunc { return a.Deploy.ListDeployServers }},
 	{"POST", "/api/deploy/servers", "createDeployServer", "deploy", false, false, func(a *Areas) http.HandlerFunc { return a.Deploy.CreateDeployServer }},
@@ -202,6 +203,9 @@ func withDefaults(a Areas) *Areas {
 	}
 	if a.Checks == nil {
 		a.Checks = n
+	}
+	if a.Decisions == nil {
+		a.Decisions = n
 	}
 	if a.Deploy == nil {
 		a.Deploy = n
