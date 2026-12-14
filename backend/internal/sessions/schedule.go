@@ -184,7 +184,8 @@ func (s *Service) MarkAllSeen(ctx context.Context, id string) error {
 
 // SettleIf sets a session aside (the sidebar's Done shelf) once may, asked of the session with its lock held, says
 // yes; ErrKept for a no, the session untouched. It is how a schedule's run that ended changed puts its session away,
-// and how the owner's build created from a spec puts the spec away unless pinned (settleBuilt):
+// and how the owner's build created from a spec, or a revision sent to its build, puts the spec away unless pinned
+// (settleBuilt):
 // may sees the session as it is when the lock is taken, so a message or a pin that lands while it waits keeps the
 // session. Busy is refused as Update refuses it (conflict, field settled), in the write's own guard; an archived or
 // unknown session answers as there.

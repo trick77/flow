@@ -136,7 +136,7 @@ func (s *Service) refuseRevisionRemoval(ctx context.Context, id string, c event.
 // decides): the turn of the approval ends first, a message queued or on its way behind it runs first (a plan it
 // proposes again takes the approval back, and nothing is sent). Before the send the revision's files (its mocks) are
 // copied into the build's scratch directory; a copy that fails is logged and the message goes anyway, telling the agent.
-// Whether it was sent now.
+// A revision sent is set aside as a built spec is, a pinned one kept (settleSent). Whether it was sent now.
 func (s *Service) deliverRevision(ctx context.Context, id string) bool {
 	defer s.Lock("deliver-" + id)()
 	if !s.sendRevision(ctx, id) {
@@ -144,7 +144,56 @@ func (s *Service) deliverRevision(ctx context.Context, id string) bool {
 	}
 	s.Publish(ctx, id)
 	s.stopFrozen(ctx, id)
+	s.oweSettle(id)
+	s.settleSent(ctx, id)
 	return true
+}
+
+// settleSent sets revision id aside (setAside) while it owes that (oweSettle, at its send), once. The send comes at
+// the revision's turn's end, whose turn.ended the host logs right before its done status: the row may still say
+// working, and the settle is refused. Then it stays owed, and the mirror's next status of the revision that does not
+// block a settle tries again (mirrorPass): after the turn's unseen mark, which would bring it back. The note is taken
+// before each try: one try at a time, and none after one that landed or was kept, so a revision the owner brings back
+// (Reopen) stays. In memory only: a restart between the send and that status leaves the revision in the list.
+func (s *Service) settleSent(ctx context.Context, id string) {
+	// Twice at most: a status mirrored between a refusal and the note owed again found no note, so the row is read
+	// once more. A refusal on a status that does not block (a busy child) waits for the next status.
+	for range 2 {
+		if !s.takeSettle(id) || !s.setAside(ctx, id) {
+			return
+		}
+		s.oweSettle(id)
+		se, err := s.Store.Get(ctx, id)
+		if err != nil || blocksSettle(se) {
+			return
+		}
+	}
+}
+
+// oweSettle notes that revision id, sent, is to be set aside (settleSent).
+func (s *Service) oweSettle(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.settleOwed == nil {
+		s.settleOwed = map[string]bool{}
+	}
+	s.settleOwed[id] = true
+}
+
+// owesSettle reports whether revision id is still to be set aside.
+func (s *Service) owesSettle(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.settleOwed[id]
+}
+
+// takeSettle takes revision id's note, whether there was one.
+func (s *Service) takeSettle(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	owed := s.settleOwed[id]
+	delete(s.settleOwed, id)
+	return owed
 }
 
 // sendRevision is deliverRevision's send and stamp; whether it was sent. Under the revision's lock it looks whether

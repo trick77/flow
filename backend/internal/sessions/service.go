@@ -242,6 +242,9 @@ type Service struct {
 	// freezing holds the revisions on their way to their build (sendRevision), between its look under the revision's
 	// lock and the stamp: frozen already for refuseFrozen.
 	freezing map[string]bool
+	// settleOwed holds the revisions sent whose settle waits for a status that does not block it (settleSent); in
+	// memory only. Dropped with the session's follower.
+	settleOwed map[string]bool
 	// flushing: FlushTitles began, no title call starts any more (guarded by mu, as titling.Go is).
 	flushing bool
 	// renames holds, per session, the helper title whose branch rename waits for the running turn's end
@@ -3697,6 +3700,7 @@ func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSch
 		if s.follows[id] == f {
 			delete(s.follows, id)
 			delete(s.renames, id) // archived or gone: no branch to rename
+			delete(s.settleOwed, id)
 		}
 		s.mu.Unlock()
 		s.dropScheduled(id) // archived or gone; read from the log again should it come back
@@ -4069,6 +4073,11 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 				// An approval waits for its turn's end (deliverRevision); beside the mirror, as below.
 				s.reviewing.Go(func() { s.deliverRevision(ctx, se.ID) })
 			}
+		}
+		if se.RevisionOf != nil && m.Status != "" && !blocksSettle(Session{Status: m.Status}) && s.owesSettle(se.ID) {
+			// A revision sent at its turn's end is set aside at the status after it (settleSent); beside the mirror, as
+			// SettleIf takes its lock.
+			s.reviewing.Go(func() { s.settleSent(ctx, se.ID) })
 		}
 		if m.SpecApproved != nil {
 			// Beside the mirror: the archive stops a host and waits for the children lock, which a create holds across a

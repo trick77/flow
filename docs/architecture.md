@@ -369,7 +369,7 @@ against targeted escapes.
   permission and question replies (they end what runs), archive. A peer's reply to it counts as delivered, a report
   to it as told, unsent. The create also stops the spec session's host unless a turn of it runs: a cron or wake-up
   the agent scheduled dies with it (the idle stop keeps a host with scheduled work). The owner's build (not a child's)
-then sets the spec aside (the Done shelf; a pinned spec is kept, a refusal is logged, the build starts anyway; see
+then sets the spec aside (the Done shelf; marked seen; a pinned spec is kept, a refusal is logged, the build starts anyway; see
 "Session flags"). Its review session is reached
   only from a turn of its own. A turn still open on a built spec (one that began before the freeze, a host from
   before the status in its hello) keeps Stop on the read-only bar.
@@ -390,7 +390,10 @@ then sets the spec aside (the Done shelf; a pinned spec is kept, a refusal is lo
   name: the revision replaces the spec, but a mock it dropped stays, since a revision without mocks of its own must
   not empty the build's; a `.git` or a link out of the tree left behind is no failure); a copy that fails is logged and the plan goes anyway with `filesNotCopied`, the agent told
   to ask the owner for them. Sent: `revision_sent_at` (`Session.revisionSentAt`), and the
-  revision is frozen as a built spec. The send waits while the revision works (`specBusy` under its lock, then marked
+  revision is frozen and set aside as a built spec (a pinned one kept). Sent at its turn's end, the row may still say
+  working (the host logs `done` right after `turn.ended`): the refused settle stays owed in memory and the mirror's
+  next status that allows it tries again, until a try lands or is kept, never after (a revision brought back stays; a Flow restart in
+  between leaves it in the list). The send waits while the revision works (`specBusy` under its lock, then marked
   freezing in memory so no send to it passes before the stamp; the send to the build goes after that lock, which an
   archive of the group would otherwise wait on in id order): the approval's own turn ends first, a message behind it
   runs first (a plan it proposes again takes the approval back, nothing is sent). Sent from the mirror at the approval
@@ -1916,8 +1919,9 @@ child, one that is pinned, unseen, working, queued or waiting for the owner, one
 those days, and a parent while a child of it, not archived, is not idle, done or failed. A schedule's run that ends
 `changed` sets its session aside at once and then marks it seen, and counts on Schedules until its page is opened,
 unless the owner took it over (`SettleIf`; see "Schedule worker"). The owner's build, once created from a spec,
-sets the spec aside (`settleBuilt`, `SettleIf`) unless it is pinned, read under its lock, which a pin of a spec
-session is written under; a refusal (busy) or failure is logged and the build starts anyway. Archived sessions are out of
+sets the spec aside (`settleBuilt`, `SettleIf`) and then marks it seen, unless it is pinned, read under its lock,
+which a pin of a spec session is written under; a refusal (busy) or failure is logged and the build starts anyway. A
+revision sent to its build is set aside so too (`settleSent`), the send kept on a refusal. Archived sessions are out of
 the sidebar's list and come from `GET /api/sessions?archived=true`, each with its `archivedAt`, children left out.
 
 **Session title (helper model).** Without an owner's title it is the first message's first line (`title_source`
