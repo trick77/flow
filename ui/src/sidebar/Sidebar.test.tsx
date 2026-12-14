@@ -432,7 +432,7 @@ describe("Sidebar", () => {
       document.querySelector(
         `[data-session="${id}"] > .srow .s-branch`,
       ) as HTMLElement;
-    expect(last("ask")).toHaveTextContent("asks: Keep the old index?");
+    expect(last("ask")).toHaveTextContent("Asks: Keep the old index?");
     expect(last("ask").firstElementChild).toHaveClass("waiting", "question");
     expect(last("old")).toHaveTextContent(en.waitsPlanBare);
     expect(last("rest")).toHaveTextContent("Raised the timeout.");
