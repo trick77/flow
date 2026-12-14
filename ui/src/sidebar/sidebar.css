@@ -552,6 +552,18 @@
 .sb-proj-h .n {
   flex: 0 0 auto;
 }
+/* A scratch project's kind pill: as high as the count and the badge beside
+   it (16px), so flex centres all three on the same line; the base pill's
+   1px bottom margin would lift it by half a pixel. The 1px below a 13px
+   line puts the word's ink (ascenders included) in the middle; a 12px line
+   lifts it a pixel. */
+.sb-proj-h .kind-pill {
+  box-sizing: border-box;
+  height: 16px;
+  margin-bottom: 0;
+  padding-bottom: 1px;
+  line-height: 13px;
+}
 .sb-plist {
   margin: 0;
   padding: 0;
