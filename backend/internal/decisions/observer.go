@@ -27,6 +27,8 @@ type Info struct {
 	Worker bool
 	// Course is the last course.updated's data as stored on the row, "" for none.
 	Course string
+	// RevisionOf is the build session whose spec this spec session revises, "" for none.
+	RevisionOf string
 }
 
 // Asker puts a question to the decision model; *decide.Client is one.
@@ -85,9 +87,7 @@ type state struct {
 	text string
 	// implementers are the turn's open implementer runs, by tool id.
 	implementers map[string]bool
-	// built: the turn started a unit or added commits.
-	built   bool
-	pending []pend
+	pending      []pend
 }
 
 // pend is an asked decision waiting for what the agent does.
@@ -207,11 +207,17 @@ func (o *Observer) Observe(ctx context.Context, se metering.Session, e event.Eve
 		return nil //nolint:nilerr // an unknown or broken payload asks nothing
 	}
 	o.init()
-	st := o.state(ctx, se.ID)
+	st, created := o.state(ctx, se.ID)
 	if st == nil {
 		return nil
 	}
 	o.mu.Lock()
+	if created && st.info.RevisionOf != "" {
+		// A revision of the build's spec began: the build's open scope question was a change of scope.
+		if b := o.live[st.info.RevisionOf]; b != nil {
+			o.act(b, e, coursemachine.ScopeChange, coursemachine.Revision)
+		}
+	}
 	asks := o.apply(st, se, e, p)
 	o.mu.Unlock()
 	for _, a := range asks {
@@ -220,21 +226,21 @@ func (o *Observer) Observe(ctx context.Context, se metering.Session, e event.Eve
 	return nil
 }
 
-// state is the session's, looked up on its first event; nil when the session is no one's to observe (a worker, a
-// build not from a spec) or its row cannot be read now (asked again at its next event).
-func (o *Observer) state(ctx context.Context, id string) *state {
+// state is the session's, looked up on its first event (created true then); nil when its row cannot be read now
+// (asked again at its next event).
+func (o *Observer) state(ctx context.Context, id string) (*state, bool) {
 	o.mu.Lock()
 	st, ok := o.live[id]
 	o.mu.Unlock()
 	if ok {
-		return st
+		return st, false
 	}
 	info, err := o.Lookup(ctx, id)
 	if err != nil {
 		if ctx.Err() == nil {
 			o.logger().Debug("decisions: reading the session", "session", id, "err", err)
 		}
-		return nil
+		return nil, false
 	}
 	st = &state{info: info, implementers: map[string]bool{}}
 	if info.Course != "" {
@@ -246,10 +252,10 @@ func (o *Observer) state(ctx context.Context, id string) *state {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if cur, ok := o.live[id]; ok {
-		return cur
+		return cur, false
 	}
 	o.live[id] = st
-	return st
+	return st, true
 }
 
 // observed reports whether the session's course is one the questions are about.
@@ -275,13 +281,13 @@ func (o *Observer) apply(st *state, se metering.Session, e event.Event, p any) [
 		st.course = p
 		o.actCourse(st, e)
 	case *event.TurnStarted:
-		st.text, st.built = "", false
+		st.text = ""
 	case *event.AssistantText:
 		if t := strings.TrimSpace(p.Text); t != "" {
 			st.text = t
 		}
 	case *event.CommitsAdded:
-		st.built = true
+		o.act(st, e, coursemachine.ScopeChange, coursemachine.Build)
 	case *event.UserMessage:
 		if p.Origin == event.MessageOriginUser {
 			o.act(st, e, coursemachine.OpenDecision, coursemachine.ToOwner)
@@ -299,23 +305,25 @@ func (o *Observer) apply(st *state, se metering.Session, e event.Event, p any) [
 			asks = append(asks, askNow{q: coursemachine.ScopeChange, input: p.Text})
 		}
 	case *event.ToolStarted:
-		if p.Kind == event.ToolKindSubagent && p.AgentType == "implementer" {
+		if p.Kind == event.ToolKindSubagent && p.AgentType == "implementer" && st.info.Kind != "spec" {
+			// In a build from a spec every implementer run is a unit (docs/events.md "Course").
 			st.implementers[p.ToolID] = true
-			st.built = true
+			o.act(st, e, coursemachine.ScopeChange, coursemachine.Build)
 		}
 	case *event.ToolFinished:
 		if st.implementers[p.ToolID] {
 			delete(st.implementers, p.ToolID)
 			if out := strings.TrimSpace(p.Output); out != "" {
 				asks = append(asks, askNow{q: coursemachine.UnitReport, input: out,
-					facts: coursemachine.Facts{OpenUnits: st.openUnits() - 1}})
+					facts: coursemachine.Facts{OpenUnits: st.openUnits(p.ToolID)}})
 			}
 		}
 	case *event.ChildReported:
-		if !p.Peer && strings.TrimSpace(p.Summary) != "" && st.info.Kind != "spec" {
+		// Only a unit's report: a review session's verdict is no unit, and the course counts no unit for it.
+		if !p.Peer && strings.TrimSpace(p.Summary) != "" && st.info.Kind != "spec" && st.sessionUnit(p.Session) {
 			asks = append(asks, askNow{q: coursemachine.UnitReport,
 				input: "Outcome Flow read from the session's status: " + string(p.Outcome) + "\n\n" + p.Summary,
-				facts: coursemachine.Facts{OpenUnits: max(st.openUnits()-1, 0)}})
+				facts: coursemachine.Facts{OpenUnits: st.openUnits(p.Session)}})
 		}
 	case *event.SessionStatusChanged:
 		switch p.Status {
@@ -323,11 +331,6 @@ func (o *Observer) apply(st *state, se metering.Session, e event.Event, p any) [
 			o.act(st, e, coursemachine.UnitReport, coursemachine.ToOwner)
 		}
 	case *event.TurnEnded:
-		act := coursemachine.Revision
-		if st.built {
-			act = coursemachine.Build
-		}
-		o.act(st, e, coursemachine.ScopeChange, act)
 		if st.text != "" {
 			asks = append(asks, askNow{q: coursemachine.OpenDecision, input: st.text})
 		}
@@ -434,18 +437,31 @@ func (st *state) stepState(id event.CourseStepId) event.CourseState {
 	return ""
 }
 
-// openUnits is the units of the course still running.
-func (st *state) openUnits() int {
+// openUnits is the units of the course still running but the one with id except (the one reporting).
+func (st *state) openUnits(except string) int {
 	if st.course == nil {
 		return 0
 	}
 	n := 0
 	for _, u := range st.course.Units {
-		if u.State == event.CourseUnitStateRunning {
+		if u.State == event.CourseUnitStateRunning && u.ID != except {
 			n++
 		}
 	}
 	return n
+}
+
+// sessionUnit reports whether the started session id is one of the course's units.
+func (st *state) sessionUnit(id string) bool {
+	if st.course == nil {
+		return false
+	}
+	for _, u := range st.course.Units {
+		if u.Session && u.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (st *state) snapshot() snapshot {

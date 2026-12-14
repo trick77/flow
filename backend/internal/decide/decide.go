@@ -137,8 +137,25 @@ func Body(q Question, input string) ([]byte, error) {
 	if len(q.Choices) > 0 {
 		d.Type, d.Choices = "choice", q.Choices
 	}
-	return json.Marshal(request{Model: Model, Input: firstRunes(redact.String(strings.TrimSpace(input)), InputRunes),
+	return json.Marshal(request{Model: Model, Input: cut(redact.String(strings.TrimSpace(input))),
 		Questions: []questionDTO{d}})
+}
+
+// headRunes is how much of a text longer than InputRunes keeps its start; the rest of the budget goes to its end,
+// where a report or a reply puts its conclusion ("2 tests still fail", "A or B?").
+const headRunes = 2000
+
+// cutMark joins a long text's head and tail.
+const cutMark = "\n[…]\n"
+
+// cut is s within InputRunes: whole when it fits, else its head and its tail around cutMark.
+func cut(s string) string {
+	if utf8.RuneCountInString(s) <= InputRunes {
+		return s
+	}
+	r := []rune(s)
+	tail := InputRunes - headRunes - utf8.RuneCountInString(cutMark)
+	return string(r[:headRunes]) + cutMark + string(r[len(r)-tail:])
 }
 
 // Ask puts q about input to the API, metered as task for the session (sessionID "" for none). err: the call
@@ -171,8 +188,10 @@ func (c *Client) Ask(ctx context.Context, task, sessionID, projectID string, q Q
 	} else {
 		row.Outcome, row.ErrorClass = metering.HelperError, errorClass(ctx, err)
 	}
-	if ctx.Err() == nil && c.Meter != nil {
-		if merr := c.Meter.RecordHelperCall(ctx, row); merr != nil {
+	// A call the caller cancelled (a shutdown) is not metered; one past its deadline was sent and is.
+	if !errors.Is(ctx.Err(), context.Canceled) && c.Meter != nil {
+		mctx := context.WithoutCancel(ctx)
+		if merr := c.Meter.RecordHelperCall(mctx, row); merr != nil {
 			c.logger().Warn("decide: metering the call", "task", task, "err", merr)
 		}
 	}
@@ -228,12 +247,12 @@ func hasValue(opts []Option, v string) bool {
 func errorClass(ctx context.Context, err error) string {
 	var ae *llmwire.APIError
 	switch {
-	case ctx.Err() != nil:
+	case errors.Is(ctx.Err(), context.Canceled):
 		return "canceled"
+	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
 	case errors.As(err, &ae) && ae.StatusCode > 0:
 		return fmt.Sprintf("http_%d", ae.StatusCode)
-	case errors.Is(err, context.DeadlineExceeded):
-		return "timeout"
 	}
 	return "transport"
 }
@@ -250,13 +269,4 @@ func (c *Client) logger() *slog.Logger {
 		return c.Log
 	}
 	return slog.Default()
-}
-
-// firstRunes is s cut to n runes.
-func firstRunes(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	r := []rune(s)
-	return string(r[:n])
 }

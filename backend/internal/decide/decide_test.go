@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/trick77/toolkit/llmwire"
 
@@ -67,9 +68,12 @@ func TestBody(t *testing.T) {
 	if strings.Contains(got.Input, "abcdefghijklmnop") || !strings.HasPrefix(got.Input, "text with") {
 		t.Errorf("input not redacted and trimmed: %q", got.Input)
 	}
-	b, _ = Body(holds, strings.Repeat("ä", InputRunes+10))
+	// A long text keeps its start and its end, where a report puts its conclusion.
+	b, _ = Body(holds, "START"+strings.Repeat("ä", InputRunes)+"2 tests still fail")
 	_ = json.Unmarshal(b, &got)
-	if got.Questions[0].Type != "predicate" || len([]rune(got.Input)) != InputRunes {
+	if got.Questions[0].Type != "predicate" || len([]rune(got.Input)) != InputRunes ||
+		!strings.HasPrefix(got.Input, "START") || !strings.HasSuffix(got.Input, "2 tests still fail") ||
+		!strings.Contains(got.Input, cutMark) {
 		t.Errorf("predicate body: type %q, %d runes", got.Questions[0].Type, len([]rune(got.Input)))
 	}
 }
@@ -153,6 +157,15 @@ func TestAskFailure(t *testing.T) {
 	}
 	if r := m.list[0]; r.Outcome != metering.HelperError || r.ErrorClass != "http_503" || r.CostUSD != nil {
 		t.Errorf("row = %+v", r)
+	}
+	// A call past its deadline was sent: metered as a timeout.
+	dctx, dcancel := context.WithDeadline(context.Background(), time.Unix(1, 0))
+	defer dcancel()
+	m = &rows{}
+	f = &fakeCaller{err: context.DeadlineExceeded}
+	_, _ = (&Client{Caller: f, Meter: m}).Ask(dctx, "t", "", "p", pick, "x")
+	if len(m.list) != 1 || m.list[0].ErrorClass != "timeout" {
+		t.Errorf("timed out call: rows %+v", m.list)
 	}
 	// A call cut off by the caller's end is not metered: the shutdown, not the API.
 	ctx, cancel := context.WithCancel(context.Background())
