@@ -222,13 +222,14 @@ against targeted escapes.
   commits or pushes: one model, never a composition, role `standard`, mode and `mode_cap` `plan` whatever the create
   asked for, so an approved plan means "approved, do not implement, end the turn" in both adapters, nothing new built for
   it. Only the owner creates one: a session started by another one or by a schedule is refused (`invalid_request`,
-  field `kind`). Its model is one whose catalog entry writes specs (`ModelInfo.spec` in the table: every model but
-  Haiku) and whose spec reviewer can run; a later model change keeps to the same rule (`conflict`, field `model`), and
-  one that changes the reviewer ends the open review session ("Review sessions" (6)).
-  The reviewer (`specReviewer`) is always an OpenCode model, because review sessions are OpenCode sessions: a Claude
-  model's is OpenCode's default with the stored keys (`keyedDefault`), DeepSeek Flash's is MiMo, MiMo's DeepSeek Flash,
-  so no model reads its own plan. Without that model's key a spec session is `provider_unavailable`, and the catalog
-  clears `spec` on the writer and names the reviewer's label in `specReviewer` while it can run.
+  field `kind`). It runs on Claude only: its model is one whose catalog entry writes specs (`ModelInfo.spec` in the
+  table: the Claude models but Haiku, no OpenCode model; any other is `invalid_request`, field `model`) while the spec
+  reviewer can run; a later model change keeps to the same rule (`conflict`, field `model`) and leaves the open review
+  session ("Review sessions" (6)).
+  The reviewer (`specReviewer`) is always an OpenCode model, because review sessions are OpenCode sessions: OpenCode's
+  default with the stored keys (`keyedDefault`), whatever Claude model writes, so no model reads its own plan. Without
+  that model's key a spec session is `provider_unavailable`, and the catalog clears `spec` on the writer and names the
+  reviewer's label in `specReviewer` while it can run.
   `sessions.spec_approved_at` holds when the owner approved the plan (NULL: not yet): the mirror stamps it with the
   time of a `plan.resolved` approved and clears it at every `plan.proposed`, so a new plan after an approval (a change
   the owner asked for) is unapproved until its own approval. `SessionSpec.spec` → `claude.Session.Spec` → the start
@@ -289,8 +290,7 @@ against targeted escapes.
   with no text under the fixed id `spec-build` (a repeat is the host's duplicate), which the agent gets as the
   sentence alone; the timeline shows it as a line, no bubble. A plain mode change sends none. The role text stays
   until the host restarts; a restarted one starts the standard
-  role, no mock-writer (`claude.Session.Spec` off), since the spec text forbids what it now does. OpenCode drops the
-  spec rules and agent with the cap and swaps the `flow-spec` entry for the lifting sentence. The course keeps the
+  role, no mock-writer (`claude.Session.Spec` off), since the spec text forbids what it now does. The course keeps the
   spec's steps as they were at the continue and its approval: the host folds nothing after (`courseFrozen`), since
   the spec fold would count the build's pages as mock rounds and its next plan as the spec's.
   The first message carries the plan: the server (`withSpec`, under the session's lock as the send goes out) reads
@@ -466,18 +466,6 @@ against targeted escapes.
   rules of its own, sent on session create and on every change: OpenCode's default policy allows everything, so auto
   is OpenCode's `build` agent as shipped; no classifier, nothing but a secret asks, the sandbox is the boundary.
   Claude's auto keeps its classifier, so the same label asks for risky actions on Claude and never on OpenCode.
-  A spec session (`SessionSpec.spec`) is the one plan-mode session on agent `build` (the session's agent), in every
-  mode, so no mode change switches it: the plan agent cannot write a mock (its `write` fails outside its plan
-  directory). Its rules are auto's, then shell denies for every git command an implementer is denied ("Implementer
-  sessions") plus `git tag`, `gh pr` and `gh release`, its subagents' too, then the flow tools' rules as plan has them:
-  `propose_plan` asks, the tool server and `flow-plan` stay. An instruction entry `flow-spec` (a turn does not start
-  without it) says: a spec, no code; files only for a static UI mock the owner asked for or the plan needs; no commit,
-  push, merge, tag, stash, reset, `gh pr`, `gh release`; a review session (`create_session`, `role: plan-reviewer`,
-  everything it needs in the prompt) and `wait_for_sessions` before the first `propose_plan`, a further check only on
-  the owner's word through `send_message` to the same one; stop after the approval. The approval under its cap of
-  `plan` answers "do not implement it, end your turn", as for any plan session. The denies stop slips, no boundary.
-  Continued ("Session kind", "Continue here"; `Config.SpecContinued` or a cap above plan): auto's rules and agents
-  as a standard session's, and `flow-spec` says in one sentence that the spec rules are lifted.
   OpenCode's subagent tool is not denied in any mode, plan included: a child session inherits the parent's rules,
   and the adapter carries a subagent's background run in a turn the provider starts (`docs/events.md`,
   "Subagents"). An OpenCode model takes the
@@ -1247,17 +1235,15 @@ write the address there.
   `canUseTool` for the `flow` tools, so every plan would cost the owner clicks.
   Known limit: the unasked `get_status` holds for any session id, not only those this one started.
   A spec session ("Session kind") starts one too, its only kind of child: a create without `role` is refused
-  (`invalid_request`). It runs on `specReviewer(writer's provider, writer's model)`, refused `provider_unavailable`
+  (`invalid_request`). It runs on `specReviewer` (OpenCode's default with the stored keys), refused `provider_unavailable`
   before any row when that cannot run. One at a time, kept warm: while one is not archived, finished or not, a
   further create with `role` is `too_many_sessions`, naming it and telling the agent to `send_message` to it; no
   create of a spec session archives a finished one (`archiveFinished`), so a later `send_message` ("Check again")
   starts its next turn with the version it read and its objections still in its context. A spec session has no
   `end_session`: at the owner's approval (`plan.resolved` approved, mirrored) Flow archives it as `childEnd` would,
   mid-turn too, beside the mirror (`endSpecReview`); a failure is logged, the spec session's own archive takes it
-  along. The same at the owner's model change whose `specReviewer` is another model than the open one's (DeepSeek
-  Flash → MiMo: MiMo would read its own plan, as no second one starts while it is open): ended once the change went
-  out (a refused one ends nothing), best effort, the change having reached the agent; one on the same reviewer (Opus →
-  Sonnet) stays warm. A waiting one is still archived by the loop above. The sidecar's unasked calls hold for it (it has role
+  along. The owner's model change (Opus → Sonnet) leaves it warm: the reviewer does not follow the writer's model.
+  A waiting one is still archived by the loop above. The sidecar's unasked calls hold for it (it has role
   text). Its main thread's `send_message` to its own review session is allowed unasked too ("Check again"), any other
   target asked like any session's in plan, since it can reach the owner's other sessions. The sidecar takes that id
   from the session line of the last successful `create_session` with `role: plan-reviewer` it saw in the message
@@ -1266,9 +1252,7 @@ write the address there.
   tool row and is checked again then. Held in the sidecar's memory alone: after a sidecar restart (host idle stop,
   resume) no create succeeds while the review session is open, so only a refused create teaches the id again. The
   agent tries one only on its own: the role text sends it straight to `send_message` with the id from its context, so
-  after a restart that `send_message` usually asks the owner, until the approval. An OpenCode spec session asks for no
-  flow tool but `request_secret` and `propose_plan` (no rule makes an MCP call ask), any target of `send_message`
-  included.
+  after a restart that `send_message` usually asks the owner, until the approval.
 - **Ending.** `end_session` (`session`; control request `child.end`) stops a session and archives it for good. Offered
   only to orchestrator sessions: the Claude start spec sets `BACKEND_MCP_LEAD` in the MCP server's `env`; every other
   session's tool list goes without it, and Flow refuses `child.end` from any other caller, a started session too

@@ -89,8 +89,8 @@ func TestSpecRole(t *testing.T) {
 	}
 }
 
-// A spec session's start: SpecRole over any role, the guard flag, and no deploy even when the spec offers one; a
-// standard session has none of it.
+// A spec session's start: SpecRole over any role, the guard flag, and the deploy tool and rule a build session has
+// (the same tool list and system prompt tail, for the fork's prompt cache); a standard session has no spec part.
 func TestNewStartSpec_spec(t *testing.T) {
 	t.Parallel()
 	s := Session{ID: "s1", MCPCommand: "/flowd", Deploy: true, Spec: true}
@@ -100,8 +100,11 @@ func TestNewStartSpec_spec(t *testing.T) {
 		t.Errorf("start %+v", got)
 	}
 	env := got.MCPServers["flow"].Env
-	if env[mcp.DeployVar] != "" || env[mcp.LeadVar] != "" || env[mcp.ChildVar] != "" {
+	if env[mcp.DeployVar] == "" || env[mcp.LeadVar] != "" || env[mcp.ChildVar] != "" {
 		t.Errorf("tool server env %v", env)
+	}
+	if !strings.HasSuffix(got.AppendSystemPrompt, adapterkit.DeployRule) {
+		t.Errorf("no deploy rule: %q", got.AppendSystemPrompt)
 	}
 	s.Spec = false
 	got = NewStartSpec(s, adapterkit.AgentState{})

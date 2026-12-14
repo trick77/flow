@@ -860,7 +860,8 @@ describe("NewSession", () => {
   describe("spec", () => {
     const c = en.composer;
     const DS = "deepseek/deepseek-v4-flash";
-    // Opus and DeepSeek may write a spec, Haiku and the composition not.
+    const SONNET = "claude-sonnet-5-5";
+    // Opus and Sonnet may write a spec, Haiku, DeepSeek and the composition not.
     const specCatalog: AgentCatalog = {
       ...catalog,
       providers: [
@@ -870,6 +871,12 @@ describe("NewSession", () => {
             {
               id: "claude-opus-5-5",
               label: "Opus 5.5",
+              spec: true,
+              specReviewer: "DeepSeek Flash",
+            },
+            {
+              id: SONNET,
+              label: "Sonnet 5.5",
               spec: true,
               specReviewer: "DeepSeek Flash",
             },
@@ -887,15 +894,7 @@ describe("NewSession", () => {
         {
           ...catalog.providers[1],
           available: true,
-          models: [
-            {
-              id: DS,
-              label: "DeepSeek Flash",
-              via: "deepseek",
-              spec: true,
-              specReviewer: "MiMo-V2.6-Pro",
-            },
-          ],
+          models: [{ id: DS, label: "DeepSeek Flash", via: "deepseek" }],
           defaultModel: DS,
         },
       ],
@@ -1019,11 +1018,11 @@ describe("NewSession", () => {
         .map((i) => i.textContent);
       expect(items).toHaveLength(2);
       expect(items[0]).toContain("Opus 5.5");
-      expect(items[1]).toContain("DeepSeek Flash");
+      expect(items[1]).toContain("Sonnet 5.5");
       fireEvent.click(
-        screen.getByRole("menuitemradio", { name: /DeepSeek Flash/ }),
+        screen.getByRole("menuitemradio", { name: /Sonnet 5.5/ }),
       );
-      expect(screen.getByText("Checked by MiMo-V2.6-Pro")).toBeInTheDocument();
+      expect(screen.getByText("Checked by DeepSeek Flash")).toBeInTheDocument();
 
       fireEvent.change(await specBox(), { target: { value: "Rate limits" } });
       const send = screen.getByRole("button", { name: specIn("riptide") });
@@ -1033,8 +1032,8 @@ describe("NewSession", () => {
       expect(posted()).toMatchObject({
         kind: "spec",
         mode: "plan",
-        provider: "opencode",
-        model: DS,
+        provider: "claude",
+        model: SONNET,
       });
       expect(JSON.parse(window.localStorage.getItem(PREFS_KEY)!)).toEqual({
         projectId: "p1",
@@ -1049,22 +1048,24 @@ describe("NewSession", () => {
         "orchestrated",
         "",
         "Opus 5.5, Claude Code",
+        { model: "orchestrated" },
       ],
       [
-        "Haiku as the owner's default, DeepSeek remembered",
+        "Haiku as the owner's default, Sonnet remembered",
         "",
         "claude-haiku-5-5",
-        "DeepSeek Flash, OpenCode",
+        "Sonnet 5.5, Claude Code",
+        { provider: "claude", model: SONNET },
       ],
-    ])("skips %s", async (_, project, owner, label) => {
-      window.localStorage.setItem(
-        PREFS_KEY,
-        JSON.stringify(
-          owner
-            ? { provider: "opencode", model: DS }
-            : { model: "orchestrated" },
-        ),
-      );
+      [
+        "Haiku as the owner's default and DeepSeek, remembered",
+        "",
+        "claude-haiku-5-5",
+        "Opus 5.5, Claude Code",
+        { provider: "opencode", model: DS },
+      ],
+    ])("skips %s", async (_, project, owner, label, remembered) => {
+      window.localStorage.setItem(PREFS_KEY, JSON.stringify(remembered));
       ownerDefault = owner;
       serve(specCatalog);
       view({ projects: withDefaults(project) });

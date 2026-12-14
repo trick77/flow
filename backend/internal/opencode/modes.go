@@ -27,8 +27,7 @@ func agentFor(mode event.PermissionMode, agent string) string {
 // to every running child too, and a change to plan stops the running children instead (modeToChildren). Every list
 // ends with the rules of the flow tools (withSecretAsk, withPlanRule), the empty one of auto included:
 // every caller that sends rules takes them from here, for a child from childRulesFor, for an implementer from
-// implementerRulesFor, for a spec session from specRulesFor and specChildRules, or for a reviewer from reviewerRules
-// (run.rules, run.childRules).
+// implementerRulesFor, or for a reviewer from reviewerRules (run.rules, run.childRules).
 func rulesFor(mode event.PermissionMode) []Rule {
 	return withPlanRule(withSecretAsk(modeRules(mode)), planEffect(mode))
 }
@@ -78,25 +77,6 @@ func implementerRulesFor(mode event.PermissionMode) []Rule {
 	return withPlanRule(withSecretAsk(append(modeRules(mode), implementerDenies()...)), "deny")
 }
 
-// specAgent is the agent a spec session (Config.Spec) runs in every mode: the session's, `build` when none, though its
-// Flow mode is plan. The plan agent cannot write a mock: its `write` fails outside its plan directory (planRules). So
-// no mode change switches its agent either.
-func specAgent(agent string) string {
-	return agentFor(event.PermissionModeAuto, agent)
-}
-
-// specRulesFor is rulesFor for a spec session (Config.Spec): auto's rules, so the build agent may write a mock, then
-// the git denies (specDenies), then the flow tools' rules as rulesFor has them, propose_plan asking in plan mode, which
-// the session's cap holds it in.
-func specRulesFor(mode event.PermissionMode) []Rule {
-	return withPlanRule(withSecretAsk(append(modeRules(event.PermissionModeAuto), specDenies()...)), planEffect(mode))
-}
-
-// specChildRules is childRulesFor for a spec session's subagent: the same denies, no plan of its own.
-func specChildRules() []Rule {
-	return withPlanRule(withSecretAsk(append(modeRules(event.PermissionModeAuto), specDenies()...)), "deny")
-}
-
 // reviewerRules is rulesFor for a reviewer (Config.Reviewer), in every mode: no tools. Measured, opencode serve 2.4.5:
 // with this rule last the model's request carries no `tools` at all, under the plan agent and under build; without it the
 // plan agent's has `edit`, `glob`, `grep`, `question`, `read`, `shell`, `skill`, `subagent`, `webfetch`, `websearch`,
@@ -127,35 +107,11 @@ var implementerGitForms = []string{"git %s *", "git -C * %s *", "git -c * %s *",
 // behind a variable, another command or a path ("A=1 git commit", "env", "time", "xargs", "sh -c", "/usr/bin/git
 // commit"). So the denies stop a slip, they are no boundary.
 func implementerDenies() []Rule {
-	return gitDenies(implementerGit)
-}
-
-// gitDenies deny each git command in each of implementerGitForms.
-func gitDenies(cmds []string) []Rule {
-	rules := make([]Rule, 0, len(implementerGitForms)*len(cmds))
-	for _, c := range cmds {
+	rules := make([]Rule, 0, len(implementerGitForms)*len(implementerGit))
+	for _, c := range implementerGit {
 		for _, form := range implementerGitForms {
 			rules = append(rules, Rule{Action: "shell", Resource: fmt.Sprintf(form, c), Effect: "deny"})
 		}
-	}
-	return rules
-}
-
-// specGit are the git commands a spec session is denied beyond implementerGit: a tag publishes, it moves no worktree,
-// so an implementer keeps it (its sender commits and tags as it likes).
-var specGit = []string{"tag"}
-
-// specGh are the gh commands that open, merge or publish what a spec session must never: it hands over a plan, the
-// work comes later. The read-only ones ("gh pr view", "git tag -l") are denied too, as with implementerDenies.
-var specGh = []string{"gh pr *", "gh release *"}
-
-// specDenies deny a spec session what implementerDenies deny an implementer, plus specGit and specGh: it writes a
-// plan and at most a mock, nothing that would commit, publish or move the worktree. Like those, they stop a slip, they
-// are no boundary.
-func specDenies() []Rule {
-	rules := append(implementerDenies(), gitDenies(specGit)...)
-	for _, c := range specGh {
-		rules = append(rules, Rule{Action: "shell", Resource: c, Effect: "deny"})
 	}
 	return rules
 }
