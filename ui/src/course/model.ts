@@ -123,6 +123,23 @@ export function spanKey(sp: Pick<CourseSpan, "step" | "repo">): string {
   return stepKey({ id: sp.step, repo: sp.repo });
 }
 
+// betweenKey is the key of the step the orchestrator works on between two
+// stamps, while no step runs: its last pass (the newest span), else the step
+// the course stands at. Undefined while a step runs or none is left to come.
+export function betweenKey(c: Course): string | undefined {
+  if (c.steps.some((s) => s.state === "running" || s.state === "ci")) {
+    return undefined;
+  }
+  if (!c.steps.some((s) => s.state === "pending")) return undefined;
+  const last = (c.spans ?? []).reduce<CourseSpan | undefined>(
+    (a, sp) => (a === undefined || sp.seq > a.seq ? sp : a),
+    undefined,
+  );
+  if (last) return spanKey(last);
+  const at = shownCurrent(c);
+  return at ? stepKey(at) : undefined;
+}
+
 // repoName is a repository's name as shown: the part after owner/.
 export function repoName(repo: string): string {
   return repo.slice(repo.lastIndexOf("/") + 1);

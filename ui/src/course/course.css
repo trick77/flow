@@ -1011,11 +1011,30 @@
     box-shadow: 0 0 4px 1px var(--color-rain);
   }
 }
+/* Between two stamps only the orchestrator works: the step in work glows
+   neutral, its bar keeps its stamp's colour, fully opaque (done fades it). */
+.cs-minis.live i.orch {
+  opacity: 1;
+  animation: cs-mini-pulse-between 1.4s ease-in-out infinite;
+}
+@keyframes cs-mini-pulse-between {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+  50% {
+    box-shadow: 0 0 4px 1px var(--color-ink-dim);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .cs-minis.live i.running,
   .cs-minis.live i.ci {
     animation: none;
     box-shadow: 0 0 3px 0 var(--color-rain);
+  }
+  .cs-minis.live i.orch {
+    animation: none;
+    box-shadow: 0 0 3px 0 var(--color-ink-dim);
   }
 }
 .cs-minis i.stale,
