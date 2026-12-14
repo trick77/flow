@@ -227,7 +227,9 @@ against targeted escapes.
   field `kind`). It runs on Claude only: its model is one whose catalog entry writes specs (`ModelInfo.spec` in the
   table: the Claude models but Haiku, no OpenCode model; any other is `invalid_request`, field `model`) while the spec
   reviewer can run; a later model change keeps to the same rule (`conflict`, field `model`) and leaves the open review
-  session ("Review sessions" (6)).
+  session ("Review sessions" (6)). Spec rows from before on OpenCode became build sessions with no approval (0074, as
+  0072 the continued ones), and a build's `spec_id` naming a row that is no spec any more was cleared there
+  (`from_spec` kept): the group archive reads `spec_id` and would take a full build session along.
   The reviewer (`specReviewer`) is always an OpenCode model, because review sessions are OpenCode sessions: OpenCode's
   default with the stored keys (`keyedDefault`), whatever Claude model writes, so no model reads its own plan. Without
   that model's key a spec session is `provider_unavailable`, and the catalog clears `spec` on the writer and names the
@@ -312,13 +314,19 @@ against targeted escapes.
   `standard`. `SessionSpec.forkOf` → `claude.Session.ForkOf` → start line `forkOf` on the first start only (no
   `notice {provider_session}` yet); the sidecar then passes `resume` = forkOf, `forkSession`, `sessionId` = the
   fork's own (the SDK takes `sessionId` with `resume` only with `forkSession`), later starts resume the fork's own id.
-  Same prefix on every start: the spec session's role text and `mock-writer` (`SpecRole`), the worktree note of its
+  Same prefix: the spec session's role text and `mock-writer` (`SpecRole`), the worktree note of its
   worktrees (flowd hands a works-in session the other's in `host.Spec.shared`), flow note, deploy tool and rule, the
   spec session's kept preferences (flowd, at the fork's first start, not the profile's), model. Not: `specSession`
-  (the guard), mode and cap, the id. Its first message carries no plan to the agent (`forkText`: the owner approved
-  the plan above, this fork builds it, the spec rules of the role text no longer hold, then the owner's text); the
-  server still sends `spec` with the plan, so `message.user` and the timeline's card are as for any build from a
-  spec. Cost: the SDK's totals of a forked session continue from the transcript's (sdk.d.ts, `total_cost_usd`; not
+  (the guard), mode and cap, the id. The role text only at the first start and at a resume while the fork's own cache
+  can be warm: a resume whose last turn ended more than an hour ago (`adapterkit.CacheLife`, the same life as
+  `forkCacheLife`; `AgentState.cacheCold`, the host's clock against its log's last `turn.ended`) reads the whole
+  conversation anew anyway, so it starts with a standard session's role (no spec text, no `mock-writer`). The fork's
+  first message, whoever sent it (the owner, a peer, a report) and with a spec or none, carries the note that this
+  session is a fork started to build the plan and the spec rules no longer hold here (`forkNote`; the host's first
+  turn of a fork), and the spec role text itself says such a note takes its rules back, so the rule holds after a
+  compaction too. The owner's first message carries no plan to the agent (`forkText`: the note, then the owner's
+  text); the server still sends `spec` with the plan, so `message.user` and the timeline's card are as for any build
+  from a spec. Cost: the SDK's totals of a forked session continue from the transcript's (sdk.d.ts, `total_cost_usd`; not
   measured), so flowd reads what the spec session had spent from its log at the fork's first start
   (`host.Spec.forkBase`, kept), and the host adds it to the fork's prior cost on every start (its model totals until
   the fork logged its own); the fork's turns report only their own. Archiving: a build and its spec are one group
@@ -334,7 +342,9 @@ against targeted escapes.
   (`BuiltBy`, a subquery on `sessions_spec`, no column; a list costs no query per row), the one definition the
   freeze, this check and a revision's look read; the create publishes the spec
   session, and the undo of a failed one again. Refused `conflict` ("the spec session is still working") while the
-  spec session works (`specBusy`): its host's live status shows a turn (queued messages wait only behind one), or a
+  spec session works (`specBusy`): its host's live status shows a turn, its log leaves a message queued (a host
+  stopped mid-turn or started held: frozen, it would wait unseen and run at some later host start; a log that cannot
+  be read counts as busy; a sandbox not warm is not looked at), or a
   send passed the freeze check under its lock and has not had the host's answer yet (`Service.sending`, counted from
   inside the lock): frozen then, that turn would run on a built spec, and a plan it proposed again would clear the
   approval while plan replies are refused. The Build station's buttons are off with that sentence while a turn runs. A built spec is frozen: the owner talks to the build session. Refused
@@ -368,7 +378,8 @@ against targeted escapes.
   archive of the group would otherwise wait on in id order): the approval's own turn ends first, a message behind it
   runs first (a plan it proposes again takes the approval back, nothing is sent). Sent from the mirror at the approval
   and at each of the revision's turn ends, else from `RunIdle` while the sandbox is
-  warm (a restart, a sandbox away); a revision or build archived is never sent. The build's course shows the revision
+  warm (a restart, a sandbox away), a revision not sent there backed off as a reply's sender is (5 s doubling to
+  5 min, in memory); a revision or build archived is never sent. The build's course shows the revision
   as its spec from then on (`specRef`). A revision not approved yet changes
   nothing: the build goes on by the spec it has. Group: every revision goes with the build's archive; an open
   one's own archive takes only itself (its line under the build has the one action Archive), a sent one's the whole
