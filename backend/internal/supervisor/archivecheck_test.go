@@ -103,7 +103,8 @@ func TestArchiveCheck_rebaseMergedUpstream(t *testing.T) {
 	}
 }
 
-// Files beside the worktrees in the session directory are lost with it.
+// Files beside the worktrees in the session directory are lost with it; what lies in its scratch directory is
+// nobody's work and counts as none.
 func TestArchiveCheck_strayFiles(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -113,6 +114,7 @@ func TestArchiveCheck_strayFiles(t *testing.T) {
 	}
 	dir := filepath.Join(r.root, layout.SessionDir(testPD, "demo"))
 	writeFile(t, filepath.Join(dir, "plan.md"), "plan")
+	writeFile(t, filepath.Join(r.root, layout.SessionScratch(testPD, "demo"), "mock.html"), "mock")
 	if err := os.Mkdir(filepath.Join(dir, "scratch"), 0o755); err != nil {
 		t.Fatal(err)
 	}

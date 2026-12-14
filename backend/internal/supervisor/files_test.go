@@ -62,6 +62,7 @@ func TestFiles(t *testing.T) {
 	}
 	writeIn(sessDir, "Notes.html", "notes")
 	writeIn(sessDir, "sub/index.html", "sub")
+	writeIn(filepath.Join(r.root, layout.SessionScratch(testPD, "demo")), "mock/index.html", "scratch")
 	writeIn(sessDir, ".git/config", "secret")
 	if err := os.Symlink(outside, filepath.Join(sessDir, "out.txt")); err != nil {
 		t.Fatal(err)
@@ -106,6 +107,7 @@ func TestFiles(t *testing.T) {
 		"/toolkit/in.css":         {"text/css; charset=utf-8", "p{}"},
 		"/Notes.html":             {"text/html; charset=utf-8", "notes"},
 		"/sub/":                   {"text/html; charset=utf-8", "sub"},
+		"/.scratch/mock/":         {"text/html; charset=utf-8", "scratch"},
 	} {
 		resp, body := do(http.MethodGet, p)
 		if resp.StatusCode != http.StatusOK || body != want.body ||
