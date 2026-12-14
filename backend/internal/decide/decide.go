@@ -121,12 +121,12 @@ type response struct {
 			Probability float64 `json:"probability"`
 		} `json:"probabilities"`
 	} `json:"answers"`
+	// As the API answered on 2026-12-14: input_tokens, and the cache counts in input_tokens_details.
 	Usage struct {
 		InputTokens       int64 `json:"input_tokens"`
-		CachedTokens      int64 `json:"cached_tokens"`
-		CacheWriteTokens  int64 `json:"cache_write_tokens"`
 		InputTokenDetails struct {
-			CachedTokens int64 `json:"cached_tokens"`
+			CachedTokens     int64 `json:"cached_tokens"`
+			CacheWriteTokens int64 `json:"cache_write_tokens"`
 		} `json:"input_tokens_details"`
 	} `json:"usage"`
 }
@@ -210,8 +210,8 @@ func parse(raw json.RawMessage, q Question) (Answer, usage, error) {
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return Answer{}, usage{}, ErrUnusable
 	}
-	u := usage{total: r.Usage.InputTokens, cached: max(r.Usage.CachedTokens, r.Usage.InputTokenDetails.CachedTokens),
-		cacheWrite: r.Usage.CacheWriteTokens}
+	u := usage{total: r.Usage.InputTokens, cached: r.Usage.InputTokenDetails.CachedTokens,
+		cacheWrite: r.Usage.InputTokenDetails.CacheWriteTokens}
 	for _, x := range r.Answers {
 		if x.Name != q.Name {
 			continue
