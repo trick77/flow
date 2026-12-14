@@ -244,7 +244,7 @@ func (o *Observer) Observe(ctx context.Context, se metering.Session, e event.Eve
 			o.act(b, e, coursemachine.ScopeChange, coursemachine.Revision)
 		}
 	}
-	asks := o.apply(st, se, e, p)
+	asks := o.apply(st, e, p)
 	o.mu.Unlock()
 	for _, a := range asks {
 		o.begin(ctx, st, se, e, a)
@@ -326,7 +326,7 @@ type askNow struct {
 }
 
 // apply takes e into st, records the acts it shows, and returns the questions it raises. Under o.mu.
-func (o *Observer) apply(st *state, se metering.Session, e event.Event, p any) []askNow {
+func (o *Observer) apply(st *state, e event.Event, p any) []askNow {
 	if !st.observed() {
 		return nil
 	}
