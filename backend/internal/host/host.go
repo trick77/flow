@@ -870,8 +870,10 @@ func (h *Host) apply(c event.Command, p any) error {
 			m.Text = h.maskString(m.Text)
 			p = &m
 		}
-		if p.Spec != nil && (h.messaged || p.Origin != event.MessageOriginUser) {
-			// The spec goes with the session's first message only, the owner's: a later one never repeats it.
+		if p.Spec != nil && (h.messaged && p.Spec.Revision != event.SpecRevisionApproved ||
+			p.Origin != event.MessageOriginUser) {
+			// The spec goes with the session's first message only, the owner's: a later one never repeats it. A
+			// revision's approved plan is a later one's by nature (it replaces the spec the session builds).
 			m := *p
 			m.Spec = nil
 			p = &m
@@ -1456,6 +1458,10 @@ func agentText(m event.MessageSend, reports []event.ChildReport, fork bool) stri
 		return strings.Join(blocks, "\n\n")
 	}
 	switch {
+	case m.Spec != nil && m.Spec.Revision == event.SpecRevisionApproved:
+		return revisedText(m.Spec, m.Text)
+	case m.Spec != nil && m.Spec.Revision == event.SpecRevisionBase:
+		return reviseText(m.Spec, m.Text)
 	case m.Spec != nil && fork:
 		return forkText(m.Spec, m.Text)
 	case m.Spec != nil:

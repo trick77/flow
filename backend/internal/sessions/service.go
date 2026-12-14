@@ -197,7 +197,8 @@ type Service struct {
 	recoverOne sync.Mutex
 	// planning holds the stops of implementers whose orchestrator changed to plan (tests wait for them).
 	planning sync.WaitGroup
-	// reviewing holds the ends of spec sessions' review sessions at an approval (tests wait for them).
+	// reviewing holds the ends of spec sessions' review sessions at an approval, and a revision's send to its build
+	// (tests wait for them).
 	reviewing sync.WaitGroup
 	// sweeping lets one Sweep run at a time (a bring-up's and RunIdle's); sweptAt is RunIdle's last look for pending
 	// cleanups (zero: none yet), owned by RunIdle's goroutine.
@@ -451,6 +452,10 @@ func (s *Service) settings(in apitypes.SessionCreate, single bool, keyed map[str
 	if in.SpecID != "" && (single || kind == apitypes.SessionKindSpec) {
 		return settings{}, apitypes.Invalid("specId")
 	}
+	// A revision is a spec session of the owner's; which spec it revises is createFor's to check (revisedBuild).
+	if in.Revises != "" && (single || kind != apitypes.SessionKindSpec) {
+		return settings{}, apitypes.Invalid("revises")
+	}
 	if _, ok := s.providers()[in.Provider]; !ok {
 		return settings{}, apitypes.Invalid("provider")
 	}
@@ -605,21 +610,32 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 	}
 	// After the retry's answer: a spec planned anew since the first call, or built by it, does not refuse its repeat.
 	specTitle, fork := "", false
-	unlockSpec := func() {}
-	defer func() { unlockSpec() }()
+	unlockLink := func() {}
+	defer func() { unlockLink() }()
 	if in.SpecID != "" {
 		// One build per spec, decided under the spec session's lock until the row is in: of two creates at once one
 		// makes it, and a message to the spec (its send takes the same lock) goes before the freeze or is refused.
-		unlockSpec = s.Lock(in.SpecID)
+		unlockLink = s.Lock(in.SpecID)
 		spec, err := s.specSession(ctx, in.ProjectID, in.SpecID)
 		if err != nil {
 			return apitypes.Session{}, err
 		}
-		if spec.BuiltBy != nil {
+		if spec.BuiltBy != nil || spec.RevisionOf != nil {
 			return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "specId",
 				Detail: "the spec has a build session already"}
 		}
 		specTitle, fork = spec.Title, forks(st, in.Provider, spec)
+	}
+	revisionOf := ""
+	if in.Revises != "" {
+		if revisionOf, err = s.revisedBuild(ctx, in.ProjectID, in.Revises); err != nil {
+			return apitypes.Session{}, err
+		}
+		// One open revision per build, decided under this lock until the row is in.
+		unlockLink = s.Lock("revise-" + revisionOf)
+		if err := s.openRevision(ctx, revisionOf); err != nil {
+			return apitypes.Session{}, err
+		}
 	}
 	project, err := s.Projects.Get(ctx, in.ProjectID)
 	if err != nil {
@@ -683,6 +699,9 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 			se.WorksIn = &in.SpecID // no parent: the owner's session, not a worker (isWorker)
 		}
 	}
+	if revisionOf != "" {
+		se.RevisionOf = &revisionOf
+	}
 	// The helper's title comes seconds later (retitle): browsers show a placeholder meanwhile, not the derived line,
 	// which stays the fallback.
 	se.TitlePending = source == "derived" && in.Message != nil && !bare && s.Titles != nil
@@ -736,8 +755,8 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 			return apitypes.Session{}, err
 		}
 	}
-	unlockSpec()
-	unlockSpec = func() {}
+	unlockLink()
+	unlockLink = func() {}
 	if se.SpecID != nil {
 		s.Publish(ctx, *se.SpecID) // built: open browsers show it frozen
 	}
@@ -1666,7 +1685,8 @@ func scheduleChange(e event.Event) (pending, ok bool) {
 const SweepEvery = 10 * time.Minute
 
 // RunIdle applies the idle stop (only its upgrade rule while IdleStopAfter is 0) at once and then every IdleTick
-// until ctx ends, and retries pending cleanups and due log drops at most every SweepEvery (sweepPending).
+// until ctx ends, retries pending cleanups and due log drops at most every SweepEvery (sweepPending), and sends the
+// approved revisions not sent yet (deliverRevisions).
 func (s *Service) RunIdle(ctx context.Context) {
 	t := time.NewTicker(cmp.Or(s.IdleTick, DefaultIdleTick))
 	defer t.Stop()
@@ -1675,6 +1695,7 @@ func (s *Service) RunIdle(ctx context.Context) {
 			s.Log.Warn("stop idle session hosts", "err", err)
 		}
 		s.sweepPending(ctx)
+		s.deliverRevisions(ctx) // one the approval's send missed (a sandbox away, a restart in between)
 		select {
 		case <-ctx.Done():
 			return
@@ -2661,7 +2682,8 @@ type groupMember struct {
 }
 
 // groupOf is the group of sessions archived as one with se, those not archived: a build session with the spec
-// session it was started from (spec_id), a spec session with the build sessions started from it (Store.Linked). So
+// session it was started from (spec_id) and its revisions, open or sent (revision_of), a spec session with the build
+// sessions started from it (Store.Linked), a sent revision with its build; an open revision's archive takes only it. So
 // archiving one archives all, as a session's archive takes the sessions it started. Builds come first: a fork works
 // in its spec session's directory and is stopped and archived before that goes. A session of no group is alone in
 // it; se archived is not in it.
@@ -2674,11 +2696,16 @@ func (s *Service) groupOf(ctx context.Context, se Session) ([]Session, error) {
 		if err != nil {
 			return nil, err
 		}
-		if m.SpecID != nil {
-			spec, err := s.Store.Get(ctx, *m.SpecID)
+		// Up: the spec a build was started from, the build a sent revision belongs to (an open one goes alone).
+		up := m.SpecID
+		if m.RevisionOf != nil && m.RevisionSentAt != nil {
+			up = m.RevisionOf
+		}
+		if up != nil {
+			linked, err := s.Store.Get(ctx, *up)
 			switch {
 			case err == nil:
-				next = append(next, spec)
+				next = append(next, linked)
 			case !errors.Is(err, ErrNotFound):
 				return nil, err
 			}
@@ -3487,6 +3514,10 @@ func summary(se Session, branch string, wts []Worktree) apitypes.SessionSummary 
 	if se.BuiltBy != nil && rowKind(se) == apitypes.SessionKindSpec {
 		sum.BuiltBy = *se.BuiltBy
 	}
+	if se.RevisionOf != nil {
+		sum.RevisionOf = *se.RevisionOf
+	}
+	sum.RevisionSentAt = se.RevisionSentAt
 	if waitsForOwner(se.Status) {
 		sum.WaitingFor = se.WaitingFor
 	}
@@ -3957,6 +3988,10 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			// Beside the mirror: the archive stops a host and waits for the children lock, which a create holds across a
 			// sandbox start.
 			s.reviewing.Go(func() { s.endSpecReview(ctx, se.ID) })
+			if se.RevisionOf != nil {
+				// Beside the mirror too: the send may start the build session's host.
+				s.reviewing.Go(func() { s.deliverRevision(ctx, se.ID) })
+			}
 		}
 		if publish {
 			s.Publish(ctx, se.ID)

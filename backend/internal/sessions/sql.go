@@ -18,7 +18,7 @@ type SQL struct{ DB *sql.DB }
 var _ Store = SQL{}
 
 const cols = `id, project_id, parent_id, name, title, title_source, title_pending, provider, claude_auth, provider_session_id, model,
-	effort, role, composition, kind, spec_approved_at, spec_id, from_spec, works_in, review_role, mode, mode_cap, branch, status, status_at, status_seq, reported_seq, unseen, seen_seq, last_seq, turn_end_seq, turn_interrupted, recap, recap_seq,
+	effort, role, composition, kind, spec_approved_at, spec_id, from_spec, revision_of, revision_sent_at, works_in, review_role, mode, mode_cap, branch, status, status_at, status_seq, reported_seq, unseen, seen_seq, last_seq, turn_end_seq, turn_interrupted, recap, recap_seq,
 	recap_at, recap_pending_at, recap_closed, last_text, turn_prompt, waiting_for, background_tasks, course, turn_started_at, last_activity_at, archived_at, cleanup_pending, log_dropped,
 	pinned, settled_at, unsettled_at, client_id, schedule_target_id, owner_wrote, created_at, updated_at,
 	(SELECT t.schedule_id FROM schedule_run_targets t WHERE t.id = sessions.schedule_target_id),
@@ -27,10 +27,11 @@ const cols = `id, project_id, parent_id, name, title, title_source, title_pendin
 func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	var s Session
 	var parent, worksIn, recapAt, recapPending, turn, archived, settled, unsettled, clientID, target, schedule,
-		specApproved, specID, builtBy sql.NullString
+		specApproved, specID, builtBy, revisionOf, revisionSent sql.NullString
 	var statusAt, activity, created, updated string
 	err := sc.Scan(&s.ID, &s.ProjectID, &parent, &s.Name, &s.Title, &s.TitleSource, &s.TitlePending, &s.Provider, &s.ClaudeAuth,
-		&s.ProviderSessionID, &s.Model, &s.Effort, &s.Role, &s.Composition, &s.Kind, &specApproved, &specID, &s.FromSpec, &worksIn, &s.ReviewRole, &s.Mode, &s.ModeCap, &s.Branch, &s.Status, &statusAt,
+		&s.ProviderSessionID, &s.Model, &s.Effort, &s.Role, &s.Composition, &s.Kind, &specApproved, &specID, &s.FromSpec,
+		&revisionOf, &revisionSent, &worksIn, &s.ReviewRole, &s.Mode, &s.ModeCap, &s.Branch, &s.Status, &statusAt,
 		&s.StatusSeq, &s.ReportedSeq, &s.Unseen, &s.SeenSeq, &s.LastSeq, &s.TurnEndSeq, &s.TurnInterrupted, &s.Recap, &s.RecapSeq, &recapAt, &recapPending, &s.RecapClosed, &s.LastText,
 		&s.TurnPrompt, &s.WaitingFor, &s.BackgroundTasks, &s.Course, &turn, &activity, &archived, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &clientID, &target, &s.OwnerWrote, &created, &updated, &schedule,
 		&builtBy)
@@ -38,6 +39,10 @@ func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	if builtBy.Valid {
 		s.BuiltBy = &builtBy.String
 	}
+	if revisionOf.Valid {
+		s.RevisionOf = &revisionOf.String
+	}
+	s.RevisionSentAt = store.ParseNull(revisionSent)
 	if parent.Valid {
 		s.ParentID = &parent.String
 	}
@@ -168,8 +173,8 @@ func (s SQL) Children(ctx context.Context, parentID string) ([]Session, error) {
 
 // Linked implements Store.
 func (s SQL) Linked(ctx context.Context, id string) ([]Session, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions WHERE spec_id = ? AND archived_at IS NULL
-		ORDER BY created_at, id`, id)
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions WHERE (spec_id = ? OR revision_of = ?)
+		AND archived_at IS NULL ORDER BY created_at, id`, id, id)
 	if err != nil {
 		return nil, err
 	}
@@ -183,6 +188,34 @@ func (s SQL) Linked(ctx context.Context, id string) ([]Session, error) {
 		out = append(out, se)
 	}
 	return out, rows.Err()
+}
+
+// RevisionsDue implements Store, oldest approval first.
+func (s SQL) RevisionsDue(ctx context.Context) ([]Session, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions WHERE revision_of IS NOT NULL
+		AND revision_sent_at IS NULL AND spec_approved_at IS NOT NULL AND archived_at IS NULL
+		AND EXISTS (SELECT 1 FROM sessions b WHERE b.id = sessions.revision_of AND b.archived_at IS NULL)
+		ORDER BY spec_approved_at, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Session
+	for rows.Next() {
+		se, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, se)
+	}
+	return out, rows.Err()
+}
+
+// RevisionSent implements Store.
+func (s SQL) RevisionSent(ctx context.Context, id string, at time.Time) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE sessions SET revision_sent_at = ?, updated_at = ?
+		WHERE id = ? AND revision_sent_at IS NULL`, store.Format(at), store.Format(time.Now()), id)
+	return err
 }
 
 // Branches implements Store.
@@ -237,12 +270,13 @@ func (s SQL) Create(ctx context.Context, se Session, worktrees []Worktree) error
 		clientID = sql.NullString{String: se.ClientID, Valid: true}
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO sessions (id, project_id, parent_id, name, title, title_source, title_pending,
-		provider, claude_auth, provider_session_id, model, effort, role, composition, kind, spec_approved_at, spec_id, from_spec, works_in,
+		provider, claude_auth, provider_session_id, model, effort, role, composition, kind, spec_approved_at, spec_id, from_spec,
+		revision_of, revision_sent_at, works_in,
 		review_role, mode, mode_cap, branch, status, pinned, settled_at, unsettled_at, client_id, schedule_target_id)
-		VALUES (?, ?,?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?,?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		se.ID, se.ProjectID, se.ParentID, se.Name, se.Title, se.TitleSource, se.TitlePending, se.Provider, se.ClaudeAuth,
 		se.ProviderSessionID, se.Model, se.Effort, se.Role, se.Composition, se.Kind, nullTime(se.SpecApprovedAt), se.SpecID,
-		se.FromSpec, se.WorksIn, se.ReviewRole, se.Mode, se.ModeCap, se.Branch,
+		se.FromSpec, se.RevisionOf, nullTime(se.RevisionSentAt), se.WorksIn, se.ReviewRole, se.Mode, se.ModeCap, se.Branch,
 		se.Status, se.Pinned, nullTime(se.SettledAt), nullTime(se.UnsettledAt), clientID, se.ScheduleTargetID)
 	if err != nil {
 		if strings.Contains(err.Error(), "sessions.client_id") {

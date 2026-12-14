@@ -1050,6 +1050,18 @@ export interface SessionSummary {
    * session. Absent: not built, or a build session.
    */
   builtBy?: string;
+  /**
+   * On a revision spec session: the build session whose spec it revises. The build's specs are its
+   * specId and every session with this revisionOf; the spec it builds by now is the revision sent last
+   * (revisionSentAt), else its specId. Absent: no revision, or that build is deleted.
+   */
+  revisionOf?: string;
+  /**
+   * When this revision's approved plan was sent to its build session (revisionOf) as a message. Set: the
+   * revision is built and frozen as a spec with builtBy is. Absent: not sent (not approved yet, or its
+   * build archived).
+   */
+  revisionSentAt?: string;
   /** The id of the composition the session was created with. Absent (empty): a standard session. */
   composition?: string;
   /**
@@ -1366,6 +1378,15 @@ export interface SessionCreate {
    * then starts in mode as given.
    */
   specId?: string;
+  /**
+   * Only with kind spec: start a revision of a built spec session of the same project (builtBy set, or a
+   * revision sent): the new spec session belongs to that build (revisionOf), its first message carries
+   * the spec the build works by now as its starting point, and its approved plan is sent to the build
+   * session once, as a message. Unknown, another project's or not a spec, or with another kind:
+   * invalid_request (field revises). Not built, its build archived, or a revision of that build neither
+   * sent nor archived exists: conflict (field revises).
+   */
+  revises?: string;
   /** Else derived from the first message. */
   title?: string;
   message?: MessageCreate;

@@ -1283,6 +1283,13 @@ type SessionSummary struct {
 	// reply or settings change of the owner's (conflict); the owner talks to the build session. Absent: not built,
 	// or a build session.
 	BuiltBy string `json:"builtBy,omitempty"`
+	// On a revision spec session: the build session whose spec it revises. The build's specs are its specId and
+	// every session with this revisionOf; the spec it builds by now is the revision sent last (revisionSentAt), else
+	// its specId. Absent: no revision, or that build is deleted.
+	RevisionOf string `json:"revisionOf,omitempty"`
+	// When this revision's approved plan was sent to its build session (revisionOf) as a message. Set: the revision
+	// is built and frozen as a spec with builtBy is. Absent: not sent (not approved yet, or its build archived).
+	RevisionSentAt *time.Time `json:"revisionSentAt,omitempty"`
 	// The id of the composition the session was created with. Absent (empty): a standard session.
 	Composition string `json:"composition,omitempty"`
 	// The id of the session whose worktrees this one works in; repos and branch are then that session's. With
@@ -1639,6 +1646,12 @@ type SessionCreate struct {
 	// (field specId); a deleted build frees it. A composition (model is a composition's id) needs it, else
 	// spec_required; it then starts in mode as given.
 	SpecID string `json:"specId,omitempty"`
+	// Only with kind spec: start a revision of a built spec session of the same project (builtBy set, or a revision
+	// sent): the new spec session belongs to that build (revisionOf), its first message carries the spec the build
+	// works by now as its starting point, and its approved plan is sent to the build session once, as a message.
+	// Unknown, another project's or not a spec, or with another kind: invalid_request (field revises). Not built,
+	// its build archived, or a revision of that build neither sent nor archived exists: conflict (field revises).
+	Revises string `json:"revises,omitempty"`
 	// Else derived from the first message.
 	Title   string         `json:"title,omitempty"`
 	Message *MessageCreate `json:"message,omitempty"`

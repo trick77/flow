@@ -244,7 +244,7 @@ func TestRole_fromSpec(t *testing.T) {
 	implementer := flowdproto.AgentSpec{Name: "implementer", Model: "i"}
 	planOnly := []string{"- Plan: you write and revise it", "- Plan check:", "the whole plan", "you plan, brief"}
 	specOnly := []string{"IS the plan", "Never plan again: no `ExitPlanMode`, no plan proposal, no plan check",
-		"Mock files it names are in your worktree", "Spec wrong or incomplete while you build: stop and tell the owner",
+		"Mock files it names are in your worktree", "A change of scope: stop and tell the owner to revise the spec",
 		"never resolve one silently"}
 	for _, tc := range []struct {
 		agents      []flowdproto.AgentSpec

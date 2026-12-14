@@ -680,6 +680,11 @@ func (f *Fold) Apply(e event.Event) {
 		}
 	}
 	switch p := p.(type) {
+	case *event.UserMessage:
+		// A revision spec session starts from the spec in force: its first proposal is that one's next version.
+		if f.spec && p.Spec != nil && p.Spec.Revision == event.SpecRevisionBase && f.planVersion == 0 && !f.approved {
+			f.planVersion = max(p.Spec.Version, 0)
+		}
 	case *event.PlanProposed:
 		// The plan after a mock: the owner's look is done, the final plan is on the table. A mock the orchestrator
 		// wrote itself in this turn is built first: the owner sees it only now, with the plan, and the plan's answer

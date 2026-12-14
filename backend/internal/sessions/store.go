@@ -88,8 +88,13 @@ type Store interface {
 	// Children lists the sessions not archived that this session started (parent_id), oldest first.
 	Children(ctx context.Context, parentID string) ([]Session, error)
 	// Linked lists the sessions not archived that go with id as its group (groupOf): those started from spec session
-	// id (spec_id), oldest first.
+	// id (spec_id) and the revisions of build session id (revision_of), oldest first.
 	Linked(ctx context.Context, id string) ([]Session, error)
+	// RevisionsDue lists the revisions not archived whose plan is approved and not sent to their build session yet,
+	// that build not archived (deliverRevision), oldest approval first.
+	RevisionsDue(ctx context.Context) ([]Session, error)
+	// RevisionSent stamps a revision sent at at; one stamped already keeps its stamp.
+	RevisionSent(ctx context.Context, id string, at time.Time) error
 	// Create inserts the session and its worktrees; ErrClientIDTaken when a session holds its ClientID.
 	Create(ctx context.Context, s Session, worktrees []Worktree) error
 	// Update writes only the patch's fields, so it cannot undo a mirror written meanwhile. Settled true on a session
