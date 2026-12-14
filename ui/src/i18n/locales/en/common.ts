@@ -23,6 +23,8 @@ export const common = {
   // A spec's plan, in a few words (shell/specs.ts, useSpecFacts).
   specVersion: "v{{n}}",
   specSeparator: " · ",
+  // The same in the session header's spec mark, beside the title: en spaces.
+  specHeadSeparator: `${EN}·${EN}`,
   specApprovedOn: "approved {{date}}",
   specSuperseded: "superseded",
   specWriting: "being written",

@@ -3,7 +3,13 @@ import type {
   SessionSummary,
   SidebarGrouping,
 } from "../api/types.gen";
-import { buildOf, isOrchestrated, specFrozen } from "../shell/specs";
+import {
+  buildOf,
+  isOrchestrated,
+  isSpec,
+  specFrozen,
+  specLinks,
+} from "../shell/specs";
 import { shownStatus, type Shown } from "./status";
 
 export type SectionId = "needs" | "working" | "done" | "idle";
@@ -85,6 +91,9 @@ function specHost(
 export interface Row {
   session: SessionSummary;
   children: SessionSummary[];
+  // superseded: the main session is a spec of a simple build that a revision
+  // sent later replaced (specLinks, by currentSpecId, as a nested spec row).
+  superseded?: boolean;
 }
 
 // nest makes a row of every main session, in the input's order, its children
@@ -95,7 +104,11 @@ export function nest(sessions: readonly SessionSummary[]): Row[] {
   const all = new Map(sessions.map((s) => [s.id, s]));
   const rows: Row[] = sessions
     .filter((s) => !isChild(s) && !specHost(s, all))
-    .map((session) => ({ session, children: [] }));
+    .map((session) => ({
+      session,
+      children: [],
+      superseded: isSpec(session) && specLinks(session, sessions).superseded,
+    }));
   const byId = new Map(rows.map((r) => [r.session.id, r]));
   for (const s of sessions) {
     const host = isChild(s) ? s.parentId : specHost(s, all)?.id;
