@@ -16,7 +16,9 @@ type Decision struct {
 	// Kind is the session's: spec or build.
 	Kind string
 	// State is pending, answered or failed.
-	State      string
+	State string
+	// Input is the text the model read (redacted, cut); "" once older than TextDays.
+	Input      string
 	ErrorClass string
 	Choice     string
 	// Confidence is a choice's, Probability a predicate's; nil when not answered or not that kind of question.
@@ -31,6 +33,10 @@ type Decision struct {
 	AnsweredAt    *time.Time
 	ActedAt       *time.Time
 }
+
+// TextDays is how long a decision keeps its input: long enough to label the shadow phase's pairs, not so long that
+// session text outlives it.
+const TextDays = 90
 
 // States of a Decision.
 const (

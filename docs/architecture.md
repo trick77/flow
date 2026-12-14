@@ -2709,8 +2709,11 @@ the thresholds before Flow takes a transition itself (then the course-wide guard
   not from a spec are not observed.
 - Up to 6000 characters of each text, redacted (`redact.String`), go to OpenAI; a longer one keeps its first 2000
   and its end, where a report or reply puts its conclusion. Every call is a helper call in the ledger (task = the
-  question; one past its deadline too, class `timeout`; only one cut off by the shutdown is not), its cost the input tokens at $0.10/1M (read 2026-12-13; cached input at the same rate
-  until its own price is known: an upper bound).
+  question; one past its deadline too, class `timeout`; only one cut off by the shutdown is not), its cost the input
+  tokens at $0.10/1M (read 2026-12-13; cached input at the same rate until its own price is known: an upper bound).
+- The row keeps that text (`input`): session logs are dropped at archive, and a pair nobody can reread cannot be
+  labelled or checked. The observer blanks it 90 days after the ask (`TextDays`, at start and daily), so session
+  text does not outlive the calibration; the pair itself stays.
 - In memory per session (dropped at `Forget`): the course, the turn's last text, its open implementer runs, the
   pending decisions. A server restart loses the pending ones' acts: their `actual` stays empty.
 - `GET /api/course-decisions` (token-readable) lists the pairs for calibration.

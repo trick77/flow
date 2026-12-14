@@ -291,6 +291,8 @@ export interface CourseDecision {
   question: CourseQuestion;
   kind: CourseDecisionKind;
   state: CourseDecisionState;
+  /** The text the model read, redacted and cut; absent once 90 days old. */
+  input?: string;
   errorClass?: string;
   /** A choice question's answer. */
   choice?: string;

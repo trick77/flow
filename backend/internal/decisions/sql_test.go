@@ -20,7 +20,8 @@ func TestSQL(t *testing.T) {
 	}
 	s := SQL{DB: db}
 	at := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
-	d := Decision{ProjectID: "p1", SessionID: "s1", Seq: 4, Question: "unit_report", Kind: "build", AskedAt: at}
+	d := Decision{ProjectID: "p1", SessionID: "s1", Seq: 4, Question: "unit_report", Kind: "build", AskedAt: at,
+		Input: "parser done"}
 	id, added, err := s.Ask(ctx, d)
 	if err != nil || !added || id == 0 {
 		t.Fatalf("Ask: %d %v %v", id, added, err)
@@ -45,7 +46,7 @@ func TestSQL(t *testing.T) {
 	_ = s.Fail(ctx, id, "late", at)                    // an answered one stays answered
 
 	id2, _, _ := s.Ask(ctx, Decision{ProjectID: "p1", SessionID: "s1", Seq: 9, Question: "open_decision",
-		Kind: "spec", AskedAt: at.Add(time.Minute)})
+		Kind: "spec", AskedAt: at.Add(time.Minute), Input: "A or B?"})
 	if err := s.Fail(ctx, id2, "dropped", at.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -70,5 +71,19 @@ func TestSQL(t *testing.T) {
 	}
 	if one, _ := s.List(ctx, "", 1); len(one) != 1 {
 		t.Errorf("limit 1: %d", len(one))
+	}
+	if got.Input != "parser done" {
+		t.Errorf("input = %q", got.Input)
+	}
+	// Forget blanks the texts asked before its cutoff, only those, and once.
+	if n, err := s.Forget(ctx, at.Add(30*time.Second)); err != nil || n != 1 {
+		t.Fatalf("Forget: %d, %v", n, err)
+	}
+	if n, _ := s.Forget(ctx, at.Add(30*time.Second)); n != 0 {
+		t.Errorf("second Forget blanked %d", n)
+	}
+	all, _ = s.List(ctx, "", 10)
+	if all[1].Input != "" || all[0].Input != "A or B?" || all[1].Choice != "partial" {
+		t.Errorf("after Forget: old %q, new %q", all[1].Input, all[0].Input)
 	}
 }

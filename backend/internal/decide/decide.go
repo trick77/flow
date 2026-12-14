@@ -137,9 +137,11 @@ func Body(q Question, input string) ([]byte, error) {
 	if len(q.Choices) > 0 {
 		d.Type, d.Choices = "choice", q.Choices
 	}
-	return json.Marshal(request{Model: Model, Input: cut(redact.String(strings.TrimSpace(input))),
-		Questions: []questionDTO{d}})
+	return json.Marshal(request{Model: Model, Input: Text(input), Questions: []questionDTO{d}})
 }
+
+// Text is input as the model reads it: redacted and cut to InputRunes.
+func Text(input string) string { return cut(redact.String(strings.TrimSpace(input))) }
 
 // headRunes is how much of a text longer than InputRunes keeps its start; the rest of the budget goes to its end,
 // where a report or a reply puts its conclusion ("2 tests still fail", "A or B?").
