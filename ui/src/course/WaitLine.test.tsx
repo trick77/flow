@@ -274,24 +274,46 @@ describe("WaitLine", () => {
       step("plan", "running", { version: 3 }),
       step("plan_check", "stale", { read: 2 }),
     ]);
-    const check = station(stale.steps[1]);
+    // The plan station: the ask is the plan's, not the check's.
+    const at = station(stale.steps[0]);
+    const holding = (p: PlanItem) => station(stale.steps[0], [p]);
     const waiting = you(stale.steps[0], "plan");
 
-    it("offers one optional further pass, naming the reviewer and the versions", () => {
+    it("offers the further pass beside Approve while the plan waits, naming the reviewer and the versions", () => {
       render(
-        <Line c={stale} st={check} now={waiting} reviewer="DeepSeek Flash" />,
+        <Line
+          c={stale}
+          st={holding(plan())}
+          now={waiting}
+          idle={false}
+          reviewer="DeepSeek Flash"
+        />,
       );
+      expect(
+        screen.getByText(/^Waiting on you\s·\sapprove the plan$/),
+      ).toBeInTheDocument();
       expect(
         screen.getByText(/^DeepSeek Flash read v2\s·\sv3 is not checked$/),
       ).toBeInTheDocument();
-      expect(buttons()).toEqual([["Check again", "btn"]]);
       expect(
         screen.getByText(/^The same reviewer goes on: it still has v2/),
       ).toBeInTheDocument();
+      expect(buttons()).toEqual([
+        ["Ask for changes", "btn"],
+        ["Check again", "btn"],
+        ["Approve", "btn primary"],
+      ]);
+    });
+
+    it("asks nothing at the plan check's own station", () => {
+      const { container } = render(
+        <Line c={stale} st={station(stale.steps[1])} now={waiting} />,
+      );
+      expect(container).toBeEmptyDOMElement();
     });
 
     it("says the check without a reviewer's name, and stays off while the session works", () => {
-      render(<Line c={stale} st={check} now={waiting} busy />);
+      render(<Line c={stale} st={at} now={waiting} busy />);
       expect(
         screen.getByText(/^The check read v2\s·\sv3 is not checked$/),
       ).toBeInTheDocument();
@@ -305,7 +327,7 @@ describe("WaitLine", () => {
         "POST /api/sessions/s1/plans/p-1": new Response(null, { status: 204 }),
       });
       render(
-        <Line c={stale} st={check} now={waiting} idle={false} open={plan()} />,
+        <Line c={stale} st={holding(plan())} now={waiting} idle={false} />,
       );
       fireEvent.click(screen.getByRole("button", { name: "Check again" }));
       await waitFor(() => expect(calls).toHaveLength(1));
@@ -317,6 +339,7 @@ describe("WaitLine", () => {
       expect(
         screen.getByRole("button", { name: "Check again" }),
       ).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
     });
 
     it("offers it again for the next plan the check is stale against", async () => {
@@ -324,7 +347,7 @@ describe("WaitLine", () => {
         "POST /api/sessions/s1/plans/p-1": new Response(null, { status: 204 }),
       });
       const { rerender } = render(
-        <Line c={stale} st={check} now={waiting} idle={false} open={plan()} />,
+        <Line c={stale} st={holding(plan())} now={waiting} idle={false} />,
       );
       fireEvent.click(screen.getByRole("button", { name: "Check again" }));
       await waitFor(() => expect(calls).toHaveLength(1));
@@ -334,7 +357,7 @@ describe("WaitLine", () => {
         request: { requestId: "p-2", plan: "# v4" },
       };
       rerender(
-        <Line c={stale} st={check} now={waiting} idle={false} open={next} />,
+        <Line c={stale} st={holding(next)} now={waiting} idle={false} />,
       );
       expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled();
     });
@@ -343,7 +366,8 @@ describe("WaitLine", () => {
       const calls = routeFetch({
         "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
       });
-      render(<Line c={stale} st={check} now={waiting} idle={false} />);
+      render(<Line c={stale} st={at} now={waiting} idle={false} />);
+      expect(buttons()).toEqual([["Check again", "btn"]]);
       fireEvent.click(screen.getByRole("button", { name: "Check again" }));
       await waitFor(() => expect(calls).toHaveLength(1));
       expect(calls[0].body).toMatchObject({ text: "Check again" });
@@ -355,7 +379,7 @@ describe("WaitLine", () => {
         step("plan_check", "stale", { read: 2 }),
       ]);
       const { container } = render(
-        <Line c={approved} st={station(approved.steps[1])} />,
+        <Line c={approved} st={station(approved.steps[0])} />,
       );
       expect(container).toBeEmptyDOMElement();
     });

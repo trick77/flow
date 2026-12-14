@@ -327,6 +327,10 @@
 .st-part + .st-part {
   margin-top: 16px;
 }
+/* The line waiting on the owner ends the station, after its talk and work. */
+.st-line {
+  margin-top: 24px;
+}
 /* The line where the course waits on the owner: sun-tinted, its words, its
    buttons at the right. */
 .wl {
@@ -361,6 +365,14 @@
   color: var(--color-faint);
   font-size: 0.75rem;
   line-height: 1.5;
+}
+/* The stale check under a waiting plan's line: what it read, then what its
+   further pass does, as one note. */
+.wl-stale {
+  color: var(--color-muted);
+}
+.wl-stale + .wl-fine {
+  margin-top: 2px;
 }
 .wl-fail {
   margin: 8px 0 0;
