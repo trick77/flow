@@ -330,9 +330,17 @@ func SessionDir(projectDir, name string) string { return path.Join(SessionsRoot(
 
 // SessionScratch is a session directory's place for files that belong in no repository (mocks, screenshots, check
 // scripts), beside the worktrees: a file in a worktree is untracked there, which a push gate refuses. No repository
-// directory has its name (ValidName: no leading dot). A build session's is filled from its spec session's.
+// directory has its name (ValidName: no leading dot).
 func SessionScratch(projectDir, name string) string {
 	return path.Join(SessionDir(projectDir, name), ".scratch")
+}
+
+// SessionMocks is where a spec session's mocks go, in its scratch directory: the one part of it a build session
+// takes over from its spec session. A directory of its own, so the copy neither carries what else an agent left in
+// the scratch directory (a dependency tree would use up the copy's caps before the mocks) nor writes over the
+// builder's own files there.
+func SessionMocks(projectDir, name string) string {
+	return path.Join(SessionScratch(projectDir, name), "mock")
 }
 
 // Worktree is a repository's worktree in a session.

@@ -14,14 +14,14 @@ import (
 	"github.com/trick77/flow/internal/layout"
 )
 
-// Caps on what a build session takes over from its spec session's scratch directory. A spec session writes a plan and
-// a few mock files; a runaway one (a build output or a dependency tree written there) must not fill the disk of
-// every session started from it. Files beyond either cap are skipped and the skip is logged.
+// Caps on what a build session takes over from its spec session's mocks. A spec session writes a plan and a few
+// mock files; a runaway one (a build output or a dependency tree written there) must not fill the disk of every
+// session started from it. Files beyond either cap are not copied, which is logged and an error.
 const (
 	specCopyMaxFiles = 1000
 	specCopyMaxBytes = 64 << 20
-	// specCopyMaxEntries bounds the walk itself, directories included: a tree of files too large to copy is not read
-	// to its end.
+	// specCopyMaxEntries ends the walk, directories included: a tree with far more files than are copied is not
+	// walked to its end. It bounds the entries visited, not one directory's listing, which is read whole.
 	specCopyMaxEntries = 10 * specCopyMaxFiles
 )
 
@@ -35,35 +35,53 @@ func specCopyBudget() *copyBudget {
 	return &copyBudget{files: specCopyMaxFiles, bytes: specCopyMaxBytes}
 }
 
-// copyFromSpec copies the scratch directory (layout.SessionScratch) of the spec session sp.SpecID into dst, the
-// scratch directory sp's agent works beside: the builder has the mocks the spec session wrote, outside every
-// worktree, where no push gate sees them. A file of the same name is replaced. Never fails a start: a spec session
-// that is gone, of another project or without a scratch directory copies nothing, and a failure is logged (and
-// returned, for CopySpecFiles).
-func (s *Supervisor) copyFromSpec(sp flowdproto.SessionSpec, dst string, b *copyBudget) error {
-	src, ok := s.specScratch(sp)
+// errOverBudget is copyOne's answer for a file larger than the bytes the copy has left.
+var errOverBudget = errors.New("larger than the bytes the copy has left")
+
+// copyFromSpec copies the mocks (layout.SessionMocks) of the spec session sp.SpecID into those of the session
+// directory name of projectDir, the one sp's agent works in: the builder has the mocks the spec session wrote, outside
+// every worktree, where no push gate sees them. A file of the same name is replaced; whatever else either scratch
+// directory holds is left alone. Never fails a start: a spec session that is gone, of another project or without
+// mocks copies nothing, and a failure is logged (and returned, for CopySpecFiles). What is never copied by rule (a
+// .git, a link out of the tree, a FIFO) is logged and no failure; a file that could not be read or written, or that
+// the caps left behind, is one.
+func (s *Supervisor) copyFromSpec(sp flowdproto.SessionSpec, projectDir, name string) error {
+	src, ok := s.specMocks(sp)
 	if !ok {
 		return nil
 	}
-	copied, skipped, err := copyTree(s.p(src), s.p(dst), b)
+	if _, err := os.Lstat(s.p(src)); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	dst := layout.SessionMocks(projectDir, name)
+	// The scratch directory too: a session started before it had one.
+	for _, d := range []string{path.Dir(dst), dst} {
+		if _, err := mkdirOwnedIn(s.p(path.Dir(d)), path.Base(d)); err != nil {
+			s.o.Log.Warn("copying the spec session's files", "session", sp.ID, "spec", sp.SpecID, "err", err)
+			return err
+		}
+	}
+	copied, left, cut, err := copyTree(s.p(src), s.p(dst), specCopyBudget())
 	if err != nil {
 		s.o.Log.Warn("copying the spec session's files", "session", sp.ID, "spec", sp.SpecID, "err", err)
 	}
-	if len(copied) > 0 {
-		s.o.Log.Info("copied the spec session's files", "session", sp.ID, "spec", sp.SpecID, "files", copied)
+	if len(copied) > 0 || left > 0 {
+		s.o.Log.Info("copied the spec session's files", "session", sp.ID, "spec", sp.SpecID, "files", copied,
+			"leftByRule", left)
 	}
-	if skipped > 0 {
-		s.o.Log.Warn("spec session's files not copied", "session", sp.ID, "spec", sp.SpecID, "skipped", skipped)
+	if cut > 0 {
+		s.o.Log.Warn("spec session's files not copied: beyond the caps", "session", sp.ID, "spec", sp.SpecID,
+			"atLeast", cut)
 		if err == nil {
-			err = fmt.Errorf("%d files not copied", skipped)
+			err = fmt.Errorf("%d files or more not copied: beyond the caps", cut)
 		}
 	}
 	return err
 }
 
-// CopySpecFiles implements flowdproto.API: copyFromSpec from spec session c.Spec into the scratch directory session id
-// works beside, its own or, for one that works in another session (a build forked from its spec session), that one's
-// while it still holds its directory. Under id's unit lock, as a start.
+// CopySpecFiles implements flowdproto.API: copyFromSpec from spec session c.Spec into the mocks of the session
+// directory session id works in, its own or, for one that works in another session (a build forked from its spec
+// session), that one's while it still holds its directory. Under id's unit lock, as a start.
 func (s *Supervisor) CopySpecFiles(_ context.Context, id string, c flowdproto.SpecFilesCopy) error {
 	if !layout.ValidName(id) || !layout.ValidName(c.Spec) {
 		return invalid("session id %q or spec %q", id, c.Spec)
@@ -86,20 +104,15 @@ func (s *Supervisor) CopySpecFiles(_ context.Context, id string, c flowdproto.Sp
 	if err != nil || strings.TrimSpace(string(b)) != owner {
 		return fmt.Errorf("session %s: its working directory is not held by %s", id, owner)
 	}
-	dst := layout.SessionScratch(sp.Session.ProjectDir, sp.Session.Name)
-	// A session started before it had one.
-	if err := s.mkdirAgent(s.p(dst)); err != nil {
-		return err
-	}
 	in := sp.Session
 	in.ID, in.SpecID = id, c.Spec
-	return s.copyFromSpec(in, dst, specCopyBudget())
+	return s.copyFromSpec(in, sp.Session.ProjectDir, sp.Session.Name)
 }
 
-// specScratch is the scratch directory of sp's spec session (root-relative), from the spec flowd stored for it. Its
+// specMocks is the mocks directory of sp's spec session (root-relative), from the spec flowd stored for it. Its
 // directory is taken from the layout, not from a stored path, and only while the spec session still holds its
 // directory: an archived one's name may be another session's by now.
-func (s *Supervisor) specScratch(sp flowdproto.SessionSpec) (dir string, ok bool) {
+func (s *Supervisor) specMocks(sp flowdproto.SessionSpec) (dir string, ok bool) {
 	if sp.SpecID == "" || sp.SpecID == sp.ID {
 		return "", false
 	}
@@ -116,43 +129,84 @@ func (s *Supervisor) specScratch(sp flowdproto.SessionSpec) (dir string, ok bool
 		s.o.Log.Info("spec session's files not copied: its directory is gone", "session", sp.ID, "spec", sp.SpecID)
 		return "", false
 	}
-	return layout.SessionScratch(other.Session.ProjectDir, other.Session.Name), true
+	return layout.SessionMocks(other.Session.ProjectDir, other.Session.Name), true
 }
 
-// copyTree copies every file of the directory src to the same name below the directory dst, in name order; a src that
-// is not there copies nothing. Both are the agent's and are opened as os.Roots, so no name or link leads out of
-// them; a file is read only when it is a regular file the agent owns outside .git (openServable), and a link is made
-// only when it points inside the tree. One failing file is skipped (counted) and the rest go on; the walk ends where
-// the file cap or the walk's own (specCopyMaxEntries) is reached, counted as one skip.
-func copyTree(src, dst string, b *copyBudget) (copied []string, skipped int, err error) {
-	if _, err := os.Lstat(src); errors.Is(err, fs.ErrNotExist) {
-		return nil, 0, nil
+// mkdirOwnedIn makes the directory name in parent, the agent's when flowd is root, and reports whether it was
+// missing. parent must be there, a real directory and the agent's (openOwnedRoot): nothing above name is made, so a
+// session directory that is gone stays gone. A name that is there must be a real directory, not a link.
+func mkdirOwnedIn(parent, name string) (made bool, err error) {
+	root, err := openOwnedRoot(parent, agentFileUID())
+	if err != nil {
+		return false, err
 	}
+	defer func() { _ = root.Close() }()
+	if err := root.Mkdir(name, 0o750); err == nil {
+		// The mode whatever the umask, as mkdirAgent sets it.
+		if err := root.Chmod(name, 0o750); err != nil {
+			return true, err
+		}
+		if asRoot() {
+			if err := root.Lchown(name, layout.AgentUID, layout.AgentGID); err != nil {
+				return true, err
+			}
+		}
+		return true, nil
+	} else if !errors.Is(err, fs.ErrExist) {
+		return false, err
+	}
+	fi, err := root.Lstat(name)
+	if err != nil {
+		return false, err
+	}
+	if !fi.IsDir() {
+		return false, fmt.Errorf("%s in %s is a link or not a directory", name, parent)
+	}
+	return false, nil
+}
+
+// copyTree copies every file of the directory src to the same name below the directory dst, in name order. Both are
+// the agent's and are opened as os.Roots, so no name or link leads out of them; a file is read only when it is a
+// regular file the agent owns outside .git (openServable), and a link is made only when it points inside the tree.
+// left counts what is never copied by rule (a .git, a link out of the tree, a FIFO); cut what the caps left behind: a
+// file beyond the bytes left is passed over while a smaller one after it still fits, and the walk ends where the file
+// cap or the walk's own (specCopyMaxEntries) is reached, counted once. A file that fails is in err, and the rest go
+// on.
+func copyTree(src, dst string, b *copyBudget) (copied []string, left, cut int, err error) {
 	uid := agentFileUID()
 	from, err := openOwnedRoot(src, uid)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	defer func() { _ = from.Close() }()
 	to, err := openOwnedRoot(dst, uid)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, 0, err
 	}
 	defer func() { _ = to.Close() }()
 	var errs []error
+	failed := func(name string, err error) {
+		if len(errs) < 5 {
+			errs = append(errs, fmt.Errorf("%s: %w", name, err))
+		}
+	}
 	entries := 0
-	// WalkDir reads names and follows no link: a linked directory is an entry, copied as a link or skipped.
+	// WalkDir reads names and follows no link: a linked directory is an entry, copied as a link or left.
 	walkErr := fs.WalkDir(from.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 		if name == "." {
 			return err
 		}
 		if entries++; entries > specCopyMaxEntries {
-			skipped++
+			cut++
 			return fs.SkipAll
 		}
-		if err != nil || !safeRel(name) {
-			skipped++
-			if d != nil && d.IsDir() {
+		if err != nil {
+			failed(name, err)
+			return nil
+		}
+		if !safeRel(name) {
+			left++
+			if d.IsDir() {
 				return fs.SkipDir
 			}
 			return nil
@@ -161,28 +215,27 @@ func copyTree(src, dst string, b *copyBudget) (copied []string, skipped int, err
 			return nil
 		}
 		if b.files <= 0 {
-			skipped++
+			cut++
 			return fs.SkipAll
 		}
 		ok, err := copyOne(from, to, name, uid, b)
 		switch {
+		case errors.Is(err, errOverBudget):
+			cut++
 		case err != nil:
-			skipped++
-			if len(errs) < 5 {
-				errs = append(errs, fmt.Errorf("%s: %w", name, err))
-			}
+			failed(name, err)
 		case ok:
 			b.files--
 			copied = append(copied, name)
 		default:
-			skipped++
+			left++
 		}
 		return nil
 	})
 	if walkErr != nil {
 		errs = append(errs, walkErr)
 	}
-	return copied, skipped, errors.Join(errs...)
+	return copied, left, cut, errors.Join(errs...)
 }
 
 // safeRel reports whether name is a clean relative name inside the tree and in no .git.
@@ -199,8 +252,8 @@ func safeRel(name string) bool {
 }
 
 // copyOne copies name from root from to root to: a regular file with its permission bits, a link only when its target
-// stays inside the tree. False without an error for anything else (a directory, a FIFO, a link out) and for a file
-// beyond the byte budget, which it then does not touch.
+// stays inside the tree. False without an error for anything else (a directory, a FIFO, a link out, a file gone
+// since); errOverBudget for a file beyond the byte budget, which it then does not touch.
 func copyOne(from, to *os.Root, name string, uid int, b *copyBudget) (bool, error) {
 	fi, err := from.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -221,14 +274,14 @@ func copyOne(from, to *os.Root, name string, uid int, b *copyBudget) (bool, erro
 	}
 	defer func() { _ = f.Close() }()
 	if fi.Size() > b.bytes {
-		return false, nil
+		return false, errOverBudget
 	}
 	data, err := io.ReadAll(io.LimitReader(f, b.bytes+1))
 	if err != nil {
 		return false, err
 	}
 	if int64(len(data)) > b.bytes { // grew since the stat
-		return false, nil
+		return false, errOverBudget
 	}
 	if err := mkdirParents(to, name); err != nil {
 		return false, err

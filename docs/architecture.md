@@ -157,7 +157,8 @@ against targeted escapes.
   `scratchBeside`), else a write there asks the owner; the files preview serves it as any file of the session
   directory (`/.scratch/…`); the archive check counts nothing in it (nobody's work: an unbuilt spec session's mock goes
   with the archive unasked); the Review panel and `files.changed` do not show it (they read worktrees). A file or link the agent
-  put at that name fails no start, the session then has none.
+  put at that name fails no start, the session then has none. Only the leaf is made, in a session directory that is
+  there: a works-in session's start holds no lock of the session it works in, which may be archived meanwhile.
 - **Agent working directory** (owner decision, deviates from the spec's "cwd = session directory"). A session made
   with one repository works in that worktree, one made with several or with none in the session directory (one with
   none has no branch, `branch` is empty): in the session directory a single-repo agent wrote files beside its
@@ -264,7 +265,7 @@ against targeted escapes.
   the window a Write, Edit, MultiEdit, NotebookEdit or Bash of anyone but the mock-writer (the lead, a subagent
   launched beside it) is asked of the owner (`mockWindowScopeHook`). Flow's mode stays plan, no `session.settings`; the SDK's `acceptEdits` reports
   meanwhile are no drift. The definition keeps `permissionMode: acceptEdits` (`StartAgent.permissionMode`, only that
-  value taken). A write outside the session's directories still asks the owner; the role text sends the mock to the scratch directory, which is one of them. Enforced: the sidecar's spec guard (`guard.ts`, `specSession`) denies a Bash call, a
+  value taken). A write outside the session's directories still asks the owner; the role text sends the mock to `.scratch/mock`, in the scratch directory, which is one of them. Enforced: the sidecar's spec guard (`guard.ts`, `specSession`) denies a Bash call, a
   subagent's too, in every mode, unasked, whose simple command runs `git` commit, push, pull, merge, rebase, reset,
   stash, tag, cherry-pick, revert, am or update-ref, or `gh pr`/`gh release`, the implementer's git denies in spirit
   ("Implementer sessions"); a slip guard, no boundary (`sh -c`, a variable, `gh api` pass). Its tool server is a
@@ -283,10 +284,12 @@ against targeted escapes.
   orchestrator's role text then has no planning or plan check (the spec is its plan; a small correction the owner gives
   in the build is followed, a change of scope goes back to the owner as a revision, see **Revision**) and defines no plan-reviewer subagent, and its course begins
   with step `spec` in place of mock, mock review, plan and plan check (`docs/events.md` "Course").
-  `SessionSpec.specId` names the spec session: flowd copies the files of its scratch directory (links only inside
-  the tree, no `.git`; 1000 files / 64 MiB) into the build session's at the start that makes that directory, so the
-  mocks are there and no worktree holds an untracked file. What a spec session left uncommitted in a worktree is not
-  copied. A later start and a works-in session get nothing, a spec whose directory is gone neither.
+  `SessionSpec.specId` names the spec session: flowd copies its mocks (`layout.SessionMocks`, `.scratch/mock`, where
+  the role text sends the mock-writer; links only inside the tree, no `.git`; 1000 files / 64 MiB) into the build
+  session's at the start that makes its scratch directory, so the mocks are there and no worktree holds an untracked
+  file. Only that directory, not the whole scratch directory: a dependency tree an agent left there would use up the
+  caps before the mocks, and a revision's copy would write over the builder's own scratch files. What a spec session
+  left uncommitted in a worktree is not copied. A later start and a works-in session get nothing, a spec whose directory is gone neither.
   The first message carries the plan: the server (`withSpec`, under the session's lock as the send goes out) reads
   the spec session's log for the last `plan.proposed` whose `plan.resolved` was approved, its version from the
   course logged after it, and sends it as `MessageSend.spec`; the host folds it into the agent's text under
@@ -378,9 +381,9 @@ against targeted escapes.
   duplicate): a busy build queues it, a stopped one is started; the host keeps `spec` on it however late and tells
   the agent it replaces the spec it was started from. Queued, it shows as "Revised spec" with its title and version,
   sent now but never removed (the removal is `conflict`: stamped sent, it would be lost). Before the send flowd copies
-  the files of the revision's scratch directory (its mocks) into the build's, a fork's is its spec session's
+  the revision's mocks into the build's, a fork's are its spec session's
   (`CopySpecFiles`, `POST /v1/sessions/{id}/spec-files` `{spec}`, as a build's first start, over a file of the same
-  name: the revision replaces the spec); a copy that fails is logged and the plan goes anyway with `filesNotCopied`, the agent told
+  name: the revision replaces the spec; a `.git` or a link out of the tree left behind is no failure); a copy that fails is logged and the plan goes anyway with `filesNotCopied`, the agent told
   to ask the owner for them. Sent: `revision_sent_at` (`Session.revisionSentAt`), and the
   revision is frozen as a built spec. The send waits while the revision works (`specBusy` under its lock, then marked
   freezing in memory so no send to it passes before the stamp; the send to the build goes after that lock, which an

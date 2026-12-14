@@ -346,8 +346,8 @@ type MessageSpec struct {
 	// message of a revision spec session, which revises it. approved: a revision's approved plan, sent to the build
 	// session as a message of its own after its first.
 	Revision SpecRevision `json:"revision,omitempty"`
-	// With revision approved: the files of the revision's scratch directory (its mocks) could not be copied into the
-	// build's before the send; the host tells the agent.
+	// With revision approved: the revision's mocks (.scratch/mock in its session directory) could not be copied into
+	// the build's before the send; the host tells the agent.
 	FilesNotCopied bool `json:"filesNotCopied,omitempty"`
 }
 
