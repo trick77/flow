@@ -116,7 +116,7 @@ const (
 	orchestratorSpecIntro = orchestratorHead + "brief, check and commit. " + orchestratorContext +
 		"- Spec: the approved spec in the owner's first message IS the plan, checked and approved in its spec session. " +
 		"Never plan again: no `ExitPlanMode`, no plan proposal, no plan check. Brief its units from it at once. Mock " +
-		"files it names are in `.scratch/mock/` beside your worktree.\n" +
+		"files: `.scratch/mock/` in the worktree's parent directory.\n" +
 		"- Spec wrong or incomplete while you build: a small correction the owner gives here, follow it. A change of " +
 		"scope: stop and tell the owner to revise the spec; the revision reaches you as a message with the revised " +
 		"spec. Never re-plan on your own. Open decisions are the owner's: never resolve one silently.\n"
@@ -253,7 +253,7 @@ const specPrompt = "## Spec session\n\n" +
 	"write it. Open decisions are the owner's: never resolve one silently.\n" +
 	"- Mock: a static UI mock only when the owner asks for one (at any time) or the plan cannot be judged without " +
 	"seeing it. The `" + MockWriter + "` subagent writes it: brief it with the directory to write under (in " +
-	"`.scratch/mock/` beside the worktrees, never in a worktree) and what to show; name the files it reports in the plan.\n" +
+	"`.scratch/mock/` of the worktrees' parent directory, never in a worktree) and what to show; name the files it reports in the plan.\n" +
 	"- Never commit, push, merge, tag or open a pull request: the owner builds the plan in another session.\n" +
 	"- Plan check: before a plan's FIRST `ExitPlanMode`, in a message of its own, `create_session` with " +
 	"`role: plan-reviewer` (allowed in plan mode), then `wait_for_sessions` (`timeout_seconds: 600`). " +

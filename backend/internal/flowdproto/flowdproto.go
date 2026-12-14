@@ -401,7 +401,7 @@ type SessionSpec struct {
 	// outlives the spec's delete); sent on every start. Its first message carries the plan (event.MessageSpec), whatever flowd does with this.
 	FromSpec bool `json:"fromSpec,omitempty"`
 	// SpecID is that spec session's id (empty: none). flowd copies its mocks (layout.SessionMocks, in
-	// its scratch directory) into this session's, once, at the start that makes this session's scratch directory.
+	// its scratch directory) into this session's, once (host.Spec.SpecFiles).
 	SpecID string `json:"specId,omitempty"`
 	// Composition is the id of the fixed composition an orchestrator session runs (empty: none), and WorkIn the id of
 	// the session in whose worktrees this one works, without any of its own (empty: in its own). No

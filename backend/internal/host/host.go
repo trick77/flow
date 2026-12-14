@@ -59,6 +59,9 @@ type Spec struct {
 	// result carries the spec session's cost and usage, so the agent is started with them as its prior ones and the
 	// fork's own turns count from there. nil for any other session.
 	ForkBase *Spent `json:"forkBase,omitempty"`
+	// SpecFiles is set once flowd took over the mocks of the spec session a build was started from
+	// (Session.SpecID), kept as Cwd is: a later start copies nothing, whatever became of the directories since.
+	SpecFiles bool `json:"specFiles,omitempty"`
 }
 
 // AgentPreferences are the preferences the agent runs with: the kept ones, the defaults without (attribution off).
