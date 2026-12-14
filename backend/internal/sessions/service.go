@@ -511,19 +511,40 @@ func (s *Service) settings(in apitypes.SessionCreate, single bool, keyed map[str
 
 // specSession checks that id names a spec session of the project whose plan the owner approved, archived or not: a
 // build session starts from it. Anything else is invalid_request (field specId), an unknown id and another project's
-// session alike, so the answer tells nothing of sessions outside the project. title is the spec session's.
-func (s *Service) specSession(ctx context.Context, projectID, id string) (title string, err error) {
+// session alike, so the answer tells nothing of sessions outside the project. The row is the spec session's.
+func (s *Service) specSession(ctx context.Context, projectID, id string) (Session, error) {
 	spec, err := s.Store.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) {
-		return "", apitypes.Invalid("specId")
+		return Session{}, apitypes.Invalid("specId")
 	}
 	if err != nil {
-		return "", err
+		return Session{}, err
 	}
 	if spec.ProjectID != projectID || rowKind(spec) != apitypes.SessionKindSpec || spec.SpecApprovedAt == nil {
-		return "", apitypes.Invalid("specId")
+		return Session{}, apitypes.Invalid("specId")
 	}
-	return spec.Title, nil
+	return spec, nil
+}
+
+// forks reports whether a build of st from spec session spec forks the spec session's conversation (works_in = its
+// id, no worktrees of its own), so that its first request reads the spec session's prompt cache. That cache holds
+// for the same request prefix only: the same model, tool list and system prompt (measured: one tool less, another
+// role text or another working directory and the whole conversation is read again). So only a build on the spec
+// session's model, of one Claude session (a composition's orchestrator has its own role text and subagents), from a
+// spec session whose agent ran (its provider session is known and a turn ended) and whose directory is still there
+// (not archived, its log not dropped). Any other build starts cold, in worktrees of its own.
+func forks(st settings, provider apitypes.Provider, spec Session) bool {
+	return st.composition == "" && provider == apitypes.ProviderClaude && spec.Provider == string(apitypes.ProviderClaude) &&
+		st.model == spec.Model && spec.ProviderSessionID != "" && spec.TurnEndSeq > 0 && spec.ArchivedAt == nil &&
+		!spec.LogDropped
+}
+
+// forkOf is the spec session a build forked from (forks): its works_in is its spec_id and nobody started it. "": none.
+func forkOf(se Session) string {
+	if se.WorksIn == nil || se.SpecID == nil || *se.WorksIn != *se.SpecID || se.ParentID != nil {
+		return ""
+	}
+	return *se.SpecID
 }
 
 // createFor is create, for a schedule's run target when targetID is not "" (CreateForSchedule): the row holds it.
@@ -583,11 +604,13 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 		}
 	}
 	// After the retry's answer: a spec planned anew since the first call does not refuse its repeat.
-	specTitle := ""
+	specTitle, fork := "", false
 	if in.SpecID != "" {
-		if specTitle, err = s.specSession(ctx, in.ProjectID, in.SpecID); err != nil {
+		spec, err := s.specSession(ctx, in.ProjectID, in.SpecID)
+		if err != nil {
 			return apitypes.Session{}, err
 		}
+		specTitle, fork = spec.Title, forks(st, in.Provider, spec)
 	}
 	project, err := s.Projects.Get(ctx, in.ProjectID)
 	if err != nil {
@@ -612,6 +635,9 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 	}
 	if parent != nil && parent.WorksIn && len(chosen) > 0 {
 		return apitypes.Session{}, apitypes.Invalid("repoIds")
+	}
+	if fork {
+		chosen = nil // it works in the spec session's worktrees, whatever the form chose
 	}
 	// Only a derived title may be replaced by the helper model's (HelperTitle). A schedule's session has its
 	// starter's title as a started session has: the schedule's name, which it follows while the owner has not
@@ -644,6 +670,9 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 	}
 	if in.SpecID != "" {
 		se.SpecID, se.FromSpec = &in.SpecID, true
+		if fork {
+			se.WorksIn = &in.SpecID // no parent: the owner's session, not a worker (isWorker)
+		}
 	}
 	// The helper's title comes seconds later (retitle): browsers show a placeholder meanwhile, not the derived line,
 	// which stays the fallback.
@@ -950,15 +979,22 @@ func (s *Service) renameBranch(ctx context.Context, id, title string) {
 	}
 }
 
-// publishBranch is Publish after the session's branch changed: the sessions working in its worktrees show it too.
+// publishBranch is Publish after the session's branch changed: the sessions working in its worktrees show it too,
+// those it started and a build forked from it.
 func (s *Service) publishBranch(ctx context.Context, id string) {
 	s.Publish(ctx, id)
-	list, err := s.worksIn(ctx, id)
+	se, err := s.Store.Get(ctx, id)
+	if err != nil {
+		return
+	}
+	list, err := s.Store.List(ctx, ListFilter{ProjectID: se.ProjectID})
 	if err != nil {
 		return
 	}
 	for _, c := range list {
-		s.Publish(ctx, c.ID)
+		if c.WorksIn != nil && *c.WorksIn == id {
+			s.Publish(ctx, c.ID)
+		}
 	}
 }
 
@@ -2079,6 +2115,7 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 	if se.WorksIn != nil {
 		spec.WorkIn, spec.ReviewRole = *se.WorksIn, se.ReviewRole
 	}
+	spec.ForkOf = forkOf(se)
 	if comp, ok := s.providers().rowComposition(se); ok {
 		spec.Role, spec.Composition = se.Role, comp.ID
 		for _, a := range comp.Subagents {

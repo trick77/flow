@@ -55,6 +55,9 @@ type StartSpec struct {
 	// SpecSession: a spec session (Session.Spec); the sidecar denies the shell commands that commit, push, merge,
 	// tag or open a pull request.
 	SpecSession bool `json:"specSession,omitempty"`
+	// ForkOf is the spec session whose conversation a forked build's first start forks (Session.ForkOf); only while
+	// Resume is false. The sidecar resumes it with forkSession and SessionID as the fork's id.
+	ForkOf string `json:"forkOf,omitempty"`
 	// Env is added over the sidecar's own environment for Claude Code; the host leaves it empty and controls the
 	// sidecar's process environment instead (Env).
 	Env map[string]string `json:"env,omitempty"`
@@ -128,6 +131,12 @@ type Session struct {
 	NoteDirs []string
 	// GuardSocket is the host's own socket for the merge guard (StartSpec.GuardSocket); empty: none.
 	GuardSocket string
+	// ForkOf: a build forked from this spec session (SessionSpec.ForkOf): it starts as the spec session does, so its
+	// requests begin with the same prefix and read the spec session's prompt cache (NewStartSpec).
+	ForkOf string
+	// Shared are the worktrees of the session this one works in (host.Spec.Shared), for the worktree note of a
+	// session that logged none of its own.
+	Shared []event.WorktreeAdded
 }
 
 // BaseSettings is the part of the Flow settings layer every session shares, also written to layout.Settings by flowd:
@@ -202,12 +211,29 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 		Effort: st.Effort, ClaudeAuth: s.ClaudeAuth, ClaudeExecutable: s.ClaudeExecutable, SettingsPath: s.SettingsPath,
 		Settings: SettingsLayer(s), OwnerPrompt: s.OwnerPrompt, Version: s.Version, AttachmentsDir: s.AttachmentsDir,
 		AdmitSocket: s.AdmitSocket, GuardSocket: s.GuardSocket}
-	spec.AdditionalDirectories, spec.AppendSystemPrompt = worktreeLayout(s.Cwd, st.Worktrees)
+	wts := st.Worktrees
+	if len(wts) == 0 {
+		wts = s.Shared // working in another session's: its note
+	}
+	spec.AdditionalDirectories, spec.AppendSystemPrompt = worktreeLayout(s.Cwd, wts)
 	spec.AdditionalDirectories = append(spec.AdditionalDirectories, s.NoteDirs...)
 	spec.RolePrompt, spec.Agents, spec.SubagentPolicy = Role(s.Role, s.Agents, s.FromSpec)
-	if s.Spec {
+	switch {
+	case s.Spec:
 		spec.RolePrompt, spec.Agents = SpecRole()
 		spec.SpecSession = true
+	case s.ForkOf != "":
+		// The only reason a build forks its spec session is that session's prompt cache, and the cache holds only for
+		// the same request prefix: model, tool list (the mock-writer is part of the Agent tool's text) and system
+		// prompt (measured on SDK 0.3.341: one tool less, another role text or another cwd and the whole conversation
+		// is read again; the permission mode may differ). So the fork keeps the spec session's role text and subagent,
+		// at every start (a restart within the cache's lifetime stays warm too), as it keeps its cwd, worktree note
+		// and preferences (flowd). Not the spec guard: the fork builds, and its first message says the spec rules are
+		// off.
+		spec.RolePrompt, spec.Agents = SpecRole()
+		if !st.Resume {
+			spec.ForkOf = s.ForkOf
+		}
 	}
 	if s.MCPCommand != "" {
 		srv := MCPServer{Type: "stdio", Command: s.MCPCommand, Args: []string{"mcp"},
@@ -241,7 +267,8 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 			spec.AppendSystemPrompt += "\n\n" + adapterkit.DeployRule
 		}
 	}
-	if st.Resume {
+	// A fork's first start continues the spec session's conversation, and the SDK its totals (host.Spec.ForkBase).
+	if st.Resume || spec.ForkOf != "" {
 		c := st.PriorCostUSD // rounded by the host
 		spec.PriorCostUSD = &c
 		spec.PriorModelUsage = st.PriorModelUsage

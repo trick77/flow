@@ -113,10 +113,11 @@ func TestNewAdapter_selection(t *testing.T) {
 		t.Errorf("env %v", cfg.Env)
 	}
 
-	// A session that works in another's worktree is that session's implementer, without the tool server.
+	// A session that works in the worktree of the session that started it is that session's implementer, without the
+	// tool server.
 	oa, err = mkIn(withPassword, func(s *Spec) {
 		s.Session.Provider = event.ProviderOpencode
-		s.Session.WorkIn = "lead"
+		s.Session.WorkIn, s.Session.ParentID = "lead", "lead"
 	})
 	if err != nil {
 		t.Fatal(err)

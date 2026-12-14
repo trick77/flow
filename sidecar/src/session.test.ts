@@ -1450,6 +1450,85 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(sdk.calls[0].options.sessionId).toBeUndefined();
   });
 
+  it("a fork's first start forks the spec session under its own id, from the spec session's totals; a restart resumes its own", async () => {
+    const SPEC = "0193a8f2-5d1e-7c3a-9b2e-000000000001";
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(init());
+        // The forked transcript's totals carry the spec session's 1.2.
+        ctx.emit(
+          result(u, {
+            total_cost_usd: 1.5,
+            modelUsage: {
+              opus: { inputTokens: 150, outputTokens: 30, costUSD: 1.5 },
+            },
+          }),
+        );
+        await ctx.next();
+        throw new Error("exited");
+      },
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start({
+      resume: false,
+      forkOf: SPEC,
+      priorCostUsd: 1.2,
+      priorModelUsage: [
+        { model: "opus", inputTokens: 100, outputTokens: 20, costUsd: 1.2 },
+      ],
+    });
+    h.send("message.send", { messageId: "m1", text: "hi", origin: "user" });
+    expect((await h.kind("turn.ended")).data).toMatchObject({
+      costUsd: 0.3,
+      models: [
+        { model: "opus", inputTokens: 50, outputTokens: 10, costUsd: 0.3 },
+      ],
+    });
+    h.send("message.send", { messageId: "m2", text: "b", origin: "user" });
+    await waitFor(
+      () => h.drafts.filter((d) => d.kind === "turn.ended").length >= 2,
+      "the second turn's end",
+    );
+    h.send("message.send", { messageId: "m3", text: "c", origin: "user" });
+    await waitFor(
+      () => h.drafts.filter((d) => d.kind === "turn.ended").length >= 3,
+      "the third turn's end",
+    );
+    await h.close();
+    expect(sdk.calls[0].options).toMatchObject({
+      resume: SPEC,
+      forkSession: true,
+      sessionId: SID,
+    });
+    expect(sdk.calls[1].options.resume).toBe(SID);
+    expect(sdk.calls[1].options.forkSession).toBeUndefined();
+    expect(sdk.calls[1].options.sessionId).toBeUndefined();
+  });
+
+  it("refuses forkOf on a resume start", () => {
+    const data = {
+      sessionId: SID,
+      resume: true,
+      cwd: CWD,
+      mode: "auto",
+      claudeExecutable: "/usr/local/bin/claude",
+      settingsPath: "/etc/flow/claude-settings.json",
+    };
+    expect(typeof parseStartSpec({ ...data, resume: false, forkOf: "x" })).toBe(
+      "object",
+    );
+    expect(parseStartSpec({ ...data, forkOf: "x" })).toBe("forkOf");
+    expect(parseStartSpec({ ...data, resume: false, forkOf: "" })).toBe(
+      "forkOf",
+    );
+  });
+
   it("[docs only] shows concurrent requests one at a time; a withdrawn one is denied without a draft", async () => {
     const got: Record<string, PermissionResult> = {};
     let withdraw: (() => void) | undefined;

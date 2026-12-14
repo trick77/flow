@@ -405,6 +405,10 @@ type SessionSpec struct {
 	WorkIn      string `json:"workIn,omitempty"`
 	// ReviewRole is set for a session that reviews for the session WorkIn (ReviewRolePlan); empty for any other.
 	ReviewRole string `json:"reviewRole,omitempty"`
+	// ForkOf is set for a build forked from its spec session (WorkIn and SpecID name it too): the agent's first start
+	// forks the spec session's conversation, with the spec session's role text, preferences and worktree note, so its
+	// requests begin with the spec session's prefix and read its prompt cache. A row fact, sent on every start.
+	ForkOf string `json:"forkOf,omitempty"`
 	// ScheduleRun is set for a session a schedule started: its flow tool server offers report_run. A row fact, sent
 	// on every start; an older flowd ignores it and the run ends without a report.
 	ScheduleRun bool `json:"scheduleRun,omitempty"`
@@ -431,6 +435,10 @@ type SessionSpec struct {
 	// commands, as it does after a start for a host that could not log them.
 	Settings []HeldSettings `json:"settings,omitempty"`
 }
+
+// Worker reports whether the session works in the worktrees of the session that started it (an implementer or a
+// review session); a build forked from its spec session works in that one's too, started by the owner.
+func (s SessionSpec) Worker() bool { return s.WorkIn != "" && s.ParentID == s.WorkIn }
 
 // HeldSettings is a settings change waiting for the host's start, under the command id it is logged with.
 type HeldSettings struct {

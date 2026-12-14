@@ -113,6 +113,82 @@ func TestNewStartSpec_spec(t *testing.T) {
 	}
 }
 
+// A build forked from a spec session starts with every part of the request prefix the spec session has (role text and
+// mock-writer, the worktree note of the spec's worktrees, flow note and deploy rule, owner prompt, settings layer,
+// tool server switches, model, additional directories), or its first request does not read the spec session's
+// prompt cache. Not the spec guard, the mode or the id; forkOf only on its first start, the role text on every one.
+func TestNewStartSpec_forkSharesTheSpecPrefix(t *testing.T) {
+	t.Parallel()
+	wts := []event.WorktreeAdded{
+		{Repo: "trick77/flow", Branch: "flow/login", Path: "/p/sessions/login/flow", BaseRef: "origin/master"},
+		{Repo: "trick77/ship", Branch: "flow/login", Path: "/p/sessions/login/ship", BaseRef: "origin/master"},
+	}
+	common := Session{Cwd: "/p/sessions/login", ClaudeAuth: event.ClaudeAuthSubscriptionToken,
+		ClaudeExecutable: "/usr/local/bin/claude", SettingsPath: "/etc/flow/claude-settings.json", Version: "1.2.3",
+		MCPCommand: "/opt/flow/bin/flowd", ProjectID: "p1", OwnerPrompt: "Answer in German.", Deploy: true,
+		AttachmentsDir: "/a", AdmitSocket: "/run/flowd.sock", NoteDirs: []string{"/p/.history"}}
+	spec := common
+	spec.ID, spec.MCPToken, spec.Spec = "spec1", "token-spec", true
+	fork := common
+	fork.ID, fork.MCPToken, fork.FromSpec, fork.ForkOf, fork.Shared = "fork1", "token-fork", true, "spec1", wts
+	model := "claude-opus-5-5"
+	s := NewStartSpec(spec, adapterkit.AgentState{Resume: true, Model: model, Mode: event.PermissionModePlan,
+		ModeCap: event.PermissionModePlan, Worktrees: wts})
+	f := NewStartSpec(fork, adapterkit.AgentState{Model: model, Mode: event.PermissionModeAuto})
+	if s.AppendSystemPrompt == "" || !strings.Contains(s.AppendSystemPrompt, "/p/sessions/login/ship") {
+		t.Fatalf("spec session's append %q: no worktree note", s.AppendSystemPrompt)
+	}
+	for _, c := range []struct {
+		field     string
+		spec, got any
+	}{
+		{"rolePrompt", s.RolePrompt, f.RolePrompt},
+		{"agents", s.Agents, f.Agents},
+		{"subagentPolicy", s.SubagentPolicy, f.SubagentPolicy},
+		{"appendSystemPrompt", s.AppendSystemPrompt, f.AppendSystemPrompt},
+		{"ownerPrompt", s.OwnerPrompt, f.OwnerPrompt},
+		{"settings", string(s.Settings), string(f.Settings)},
+		{"model", s.Model, f.Model},
+		{"effort", s.Effort, f.Effort},
+		{"cwd", s.Cwd, f.Cwd},
+		{"additionalDirectories", s.AdditionalDirectories, f.AdditionalDirectories},
+		{"settingsPath", s.SettingsPath, f.SettingsPath},
+		{"claudeExecutable", s.ClaudeExecutable, f.ClaudeExecutable},
+	} {
+		if !reflect.DeepEqual(c.spec, c.got) {
+			t.Errorf("%s: spec session %v, fork %v", c.field, c.spec, c.got)
+		}
+	}
+	// The tool list: the same server, the same switches; only the session's own identity differs.
+	switches := func(env map[string]string) map[string]string {
+		out := map[string]string{}
+		for _, k := range []string{mcp.DeployVar, mcp.LeadVar, mcp.ChildVar, mcp.ReportVar, mcp.PlanVar} {
+			out[k] = env[k]
+		}
+		return out
+	}
+	ss, fs := s.MCPServers["flow"], f.MCPServers["flow"]
+	if len(s.MCPServers) != 1 || len(f.MCPServers) != 1 || ss.Command != fs.Command || !slices.Equal(ss.Args, fs.Args) ||
+		!reflect.DeepEqual(switches(ss.Env), switches(fs.Env)) || ss.Env[mcp.DeployVar] == "" {
+		t.Errorf("tool servers: spec session %+v, fork %+v", s.MCPServers, f.MCPServers)
+	}
+	if !s.SpecSession || f.SpecSession {
+		t.Errorf("spec guard: spec session %v, fork %v", s.SpecSession, f.SpecSession)
+	}
+	if f.ForkOf != "spec1" || f.Resume || f.SessionID != "fork1" || f.Mode != event.PermissionModeAuto || f.ModeCap != "" {
+		t.Errorf("fork's first start %+v", f)
+	}
+	// The SDK's totals continue from the forked transcript's: the prior ones go with the first start too.
+	if f.PriorCostUSD == nil {
+		t.Error("fork's first start: no prior cost")
+	}
+	// Its later starts resume its own conversation, with the same role text.
+	later := NewStartSpec(fork, adapterkit.AgentState{Resume: true, Model: model, Mode: event.PermissionModeAuto})
+	if later.ForkOf != "" || later.RolePrompt != s.RolePrompt || later.AppendSystemPrompt != s.AppendSystemPrompt {
+		t.Errorf("fork's later start: forkOf %q, role or note differs", later.ForkOf)
+	}
+}
+
 // The start of an orchestrator from a spec carries the text without planning; without the flag the planning one.
 func TestNewStartSpec_fromSpec(t *testing.T) {
 	t.Parallel()
