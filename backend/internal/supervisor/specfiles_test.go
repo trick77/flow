@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -201,6 +202,70 @@ func TestSpecFiles_sourceGone(t *testing.T) {
 		if err != nil || len(entries) != 0 {
 			t.Errorf("%s: scratch directory %v %v, want there and empty", name, entries, err)
 		}
+	}
+}
+
+// What makes a copy fail is an error, which a revision's delivery tells the agent: a mock that cannot be written (a
+// directory lies where it goes), more files than the cap, a file where the mocks directory goes. The mocks that can
+// be copied are. A spec session without mocks is none.
+func TestSpecFiles_failures(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	ctx := context.Background()
+	ensure(t, r, sessionSpec("sp1", "mock", "trick77/toolkit"), sessionSpec("rv1", "rev", "trick77/toolkit"),
+		sessionSpec("rv2", "many", "trick77/toolkit"))
+	ensure(t, r, fromSpecSession("b1", "build", "sp1", "trick77/toolkit"))
+	if entries, err := os.ReadDir(scratchOf(r, "build")); err != nil || len(entries) != 0 {
+		t.Fatalf("a spec session without mocks: %v %v", entries, err)
+	}
+	if err := r.api.CopySpecFiles(ctx, "b1", flowdproto.SpecFilesCopy{Spec: "rv1"}); err != nil {
+		t.Errorf("a revision without mocks: %v", err)
+	}
+
+	writeMode(t, filepath.Join(mocksOf(r, "rev"), "a.html"), "a", 0o644)
+	writeMode(t, filepath.Join(mocksOf(r, "rev"), "b.html"), "b", 0o644)
+	writeMode(t, filepath.Join(mocksOf(r, "build"), "a.html", "keep.txt"), "in the way", 0o644)
+	err := r.api.CopySpecFiles(ctx, "b1", flowdproto.SpecFilesCopy{Spec: "rv1"})
+	if err == nil || !strings.Contains(err.Error(), "a.html") {
+		t.Errorf("a directory where the mock goes: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(mocksOf(r, "build"), "b.html")); err != nil || string(b) != "b" { //nolint:gosec // test file
+		t.Errorf("the mock beside the failing one: %q %v", b, err)
+	}
+
+	for i := range specCopyMaxFiles + 1 {
+		writeMode(t, filepath.Join(mocksOf(r, "many"), "f", strconv.Itoa(i)), "x", 0o644)
+	}
+	err = r.api.CopySpecFiles(ctx, "sp1", flowdproto.SpecFilesCopy{Spec: "rv2"})
+	if err == nil || !strings.Contains(err.Error(), "beyond the caps") {
+		t.Errorf("more files than the cap: %v", err)
+	}
+	if entries, err := os.ReadDir(filepath.Join(mocksOf(r, "mock"), "f")); err != nil || len(entries) != specCopyMaxFiles {
+		t.Errorf("copied up to the cap: %d %v, want %d", len(entries), err, specCopyMaxFiles)
+	}
+
+	if err := os.RemoveAll(mocksOf(r, "build")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, mocksOf(r, "build"), "a file")
+	if err := r.api.CopySpecFiles(ctx, "b1", flowdproto.SpecFilesCopy{Spec: "rv1"}); err == nil {
+		t.Error("copied into a file taken for the mocks directory")
+	}
+}
+
+// A source or a target that is not there is an error, never made.
+func TestCopyTree_missing(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	b := copyBudget{files: 10, bytes: 1 << 20}
+	if _, _, _, err := copyTree(filepath.Join(dir, "none"), dir, &b); err == nil {
+		t.Error("no source: no error")
+	}
+	if _, _, _, err := copyTree(dir, filepath.Join(dir, "none"), &b); err == nil {
+		t.Error("no target: no error")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "none")); !os.IsNotExist(err) {
+		t.Errorf("made (%v)", err)
 	}
 }
 
