@@ -457,6 +457,78 @@ describe("Sidebar", () => {
     expect(minis("cut")).not.toHaveClass("live");
   });
 
+  it("pulses the step in work between two stamps while the row works", () => {
+    const steps = [
+      { id: "spec" as const, state: "done" as const, round: 1 },
+      { id: "units" as const, state: "done" as const, round: 2 },
+      { id: "code_review" as const, state: "pending" as const, round: 1 },
+    ];
+    const spans = [
+      { step: "units" as const, seq: 149, at: "2026-12-14T15:54:04Z" },
+      { step: "units" as const, seq: 404, at: "2026-12-14T16:28:02Z" },
+    ];
+    renderSidebar({
+      sessions: [
+        s({
+          id: "gap",
+          title: "Gap",
+          status: "working",
+          course: { steps, spans },
+        }),
+        s({
+          id: "fresh",
+          title: "Fresh",
+          status: "working",
+          course: { steps },
+        }),
+        s({
+          id: "run",
+          title: "Run",
+          status: "working",
+          course: {
+            steps: [
+              steps[0],
+              steps[1],
+              { ...steps[2], state: "running" as const },
+            ],
+            spans,
+          },
+        }),
+        s({ id: "rest", title: "Rest", course: { steps, spans } }),
+        s({
+          id: "bg",
+          title: "Background",
+          status: "idle",
+          backgroundTasks: 1,
+          course: { steps, spans },
+        }),
+        s({
+          id: "through",
+          title: "Through",
+          status: "working",
+          course: {
+            steps: [
+              steps[0],
+              steps[1],
+              { ...steps[2], state: "done" as const },
+            ],
+            spans,
+          },
+        }),
+      ],
+    });
+    const orch = (id: string) =>
+      [...document.querySelectorAll(`[data-session="${id}"] .cs-minis i`)].map(
+        (i) => i.classList.contains("orch"),
+      );
+    expect(orch("gap")).toEqual([false, true, false]);
+    expect(orch("fresh")).toEqual([false, false, true]);
+    expect(orch("bg")).toEqual([false, false, false]);
+    expect(orch("through")).toEqual([false, false, false]);
+    expect(orch("run")).toEqual([false, false, false]);
+    expect(orch("rest")).toEqual([false, false, false]);
+  });
+
   it("marks a spec with a sheet, no course on its line, Ready once approved", () => {
     const course = {
       steps: [
