@@ -1176,18 +1176,19 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 		return flowdproto.SessionState{}, err
 	}
 	// The scratch directory of the session directory the agent works in, its own or the one it shares. Only the start
-	// that makes it takes over the spec session's files, so nothing is copied twice or over the builder's own.
+	// that makes it takes over the spec session's mocks, so nothing is copied twice or over a mock the builder changed;
+	// an agent that removes the directory gets them again. The agent owns the session directory: a file or a link it
+	// put at that name fails no start, it only has no scratch directory then. Only the leaf is made, in a directory
+	// that is there and the agent's: the one a works-in session shares may be archived by now (its lock is not held),
+	// and must not come back.
 	scratch := layout.SessionScratch(sp.ProjectDir, sp.Name)
 	if sp.WorkIn != "" {
 		scratch = layout.SessionScratch(other.Session.ProjectDir, other.Session.Name)
 	}
-	// The agent owns the session directory: a file or a link it put at that name fails no start, it only has no
-	// scratch directory then.
-	_, serr := os.Lstat(s.p(scratch))
-	if err := s.mkdirAgent(s.p(scratch)); err != nil {
+	if made, err := mkdirOwnedIn(s.p(path.Dir(scratch)), path.Base(scratch)); err != nil {
 		s.o.Log.Warn("scratch directory not made", "session", sp.ID, "dir", scratch, "err", err)
-	} else if errors.Is(serr, os.ErrNotExist) && sp.WorkIn == "" {
-		_ = s.copyFromSpec(sp, scratch, specCopyBudget()) // logged there; never fails the start
+	} else if made && sp.WorkIn == "" {
+		_ = s.copyFromSpec(sp, sp.ProjectDir, sp.Name) // logged there; never fails the start
 	}
 	// A host that resumes an existing log logs no worktree.added for its spec (only a first start does): worktrees
 	// added while it was down get theirs as commands once it runs.

@@ -295,7 +295,7 @@
         "version": { "type": "integer", "description": "The plan's version in the spec session's cycle, from 1; absent when not known." },
         "plan": { "type": "string", "description": "Markdown: the approved plan as proposed." },
         "revision": { "$ref": "#/$defs/SpecRevision", "description": "Absent: the plan a build session was started from. base: the plan in force of a built spec, on the first message of a revision spec session, which revises it. approved: a revision's approved plan, sent to the build session as a message of its own after its first." },
-        "filesNotCopied": { "type": "boolean", "description": "With revision approved: the files of the revision's scratch directory (its mocks) could not be copied into the build's before the send; the host tells the agent." }
+        "filesNotCopied": { "type": "boolean", "description": "With revision approved: the revision's mocks (.scratch/mock in its session directory) could not be copied into the build's before the send; the host tells the agent." }
       }
     },
     "SpecRevision": { "type": "string", "enum": ["base", "approved"] },

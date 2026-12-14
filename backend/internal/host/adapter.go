@@ -140,7 +140,8 @@ func attachmentsDir(logPath string) string {
 // noteDirs are the directories the flow note names that are directories now: the project's (layout.HistoryDir,
 // layout.ChecksDir) and the scratch directory beside the agent's worktree (scratchBeside). Claude Code is not handed
 // a directory that is not there. The first archive makes the one, the first gate run the other; a host started later
-// gets it. OpenCode needs none: Flow's rules leave reads and writes outside the working directory allowed.
+// gets it. OpenCode gets none: its default allows everything and Flow's rules add no ask
+// for a path outside the working directory (opencode/modes.go); a write to the scratch directory was not measured.
 func noteDirs(projectDir, cwd string) []string {
 	if !layout.ValidProjectDir(projectDir) {
 		return nil

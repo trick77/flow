@@ -25,6 +25,7 @@ func TestPaths(t *testing.T) {
 	for got, want := range map[string]string{
 		SessionDir("web-4c5d", "flaky"):          "/srv/flow-work/work/web-4c5d/.sessions/flaky",
 		SessionScratch("web-4c5d", "flaky"):      "/srv/flow-work/work/web-4c5d/.sessions/flaky/.scratch",
+		SessionMocks("web-4c5d", "flaky"):        "/srv/flow-work/work/web-4c5d/.sessions/flaky/.scratch/mock",
 		Worktree("web-4c5d", "flaky", "riptide"): "/srv/flow-work/work/web-4c5d/.sessions/flaky/riptide",
 		EventLog(id):                             "/srv/flow-work/sessions/" + id + "/events.jsonl",
 		HostUnitSession(HostUnit(id)):            id,

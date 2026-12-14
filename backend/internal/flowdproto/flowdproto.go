@@ -351,7 +351,7 @@ type BranchRename struct {
 	To   string `json:"to"`
 }
 
-// SpecFilesCopy names the spec session whose scratch directory's files a session takes over (API.CopySpecFiles).
+// SpecFilesCopy names the spec session whose mocks (layout.SessionMocks) a session takes over (API.CopySpecFiles).
 type SpecFilesCopy struct {
 	Spec string `json:"spec"`
 }
@@ -400,8 +400,8 @@ type SessionSpec struct {
 	// FromSpec is set for a build session started from an approved spec session (its row's from_spec, which
 	// outlives the spec's delete); sent on every start. Its first message carries the plan (event.MessageSpec), whatever flowd does with this.
 	FromSpec bool `json:"fromSpec,omitempty"`
-	// SpecID is that spec session's id (empty: none). flowd copies the files of its scratch directory
-	// (layout.SessionScratch: the mocks) into this session's, once, at the start that makes that directory.
+	// SpecID is that spec session's id (empty: none). flowd copies its mocks (layout.SessionMocks, in
+	// its scratch directory) into this session's, once, at the start that makes this session's scratch directory.
 	SpecID string `json:"specId,omitempty"`
 	// Composition is the id of the fixed composition an orchestrator session runs (empty: none), and WorkIn the id of
 	// the session in whose worktrees this one works, without any of its own (empty: in its own). No
@@ -1211,11 +1211,12 @@ type API interface {
 	// starts a host; a running one logs worktree.added with the new branch. ErrNotFound for a session without a spec.
 	// On the wire: POST /v1/sessions/{id}/branch.
 	RenameBranch(ctx context.Context, sessionID string, r BranchRename) (BranchRenamed, error)
-	// CopySpecFiles copies the files of spec session c.Spec's scratch directory (its mocks) into the scratch directory
-	// the session works beside (its own, or for one that works in another session that one's), as a build's first
-	// start does (SessionSpec.SpecID), over a file of the same name. A revision's delivery to its build runs it. Never
-	// starts a host. An error when any file could not be copied or the session has no spec; a spec session without a
-	// scratch directory or whose directory is gone copies nothing, no error. On the wire: POST
+	// CopySpecFiles copies spec session c.Spec's mocks (layout.SessionMocks) into those of the session directory the
+	// session works in (its own, or for one that works in another session that one's), as a build's first start does
+	// (SessionSpec.SpecID), over a file of the same name. A revision's delivery to its build runs it. Never starts a
+	// host. An error when a file could not be copied or was beyond the caps, or the session has no spec; what is never
+	// copied by rule (a .git, a link out of the tree) is none, and a spec session without mocks or whose directory is
+	// gone copies nothing, no error. On the wire: POST
 	// /v1/sessions/{id}/spec-files.
 	CopySpecFiles(ctx context.Context, sessionID string, c SpecFilesCopy) error
 	// EgressStatus reports flowd's side of the sandbox's way out, with a direct connection attempt past Flow's proxy

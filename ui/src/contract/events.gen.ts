@@ -246,7 +246,7 @@ export interface MessageSpec {
    */
   revision?: SpecRevision;
   /**
-   * With revision approved: the files of the revision's scratch directory (its mocks) could not be
+   * With revision approved: the revision's mocks (.scratch/mock in its session directory) could not be
    * copied into the build's before the send; the host tells the agent.
    */
   filesNotCopied?: boolean;
