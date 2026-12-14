@@ -208,7 +208,11 @@ describe("a spec session's Build station", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Continue here" }),
     );
-    expect(api.updateSession).toHaveBeenCalledWith(s.id, { mode: "auto" });
+    // Continue here builds at once: no message to type first.
+    expect(api.updateSession).toHaveBeenCalledWith(s.id, {
+      mode: "auto",
+      build: true,
+    });
     await waitFor(() =>
       expect(onUpdated).toHaveBeenCalledWith({
         mode: "auto",

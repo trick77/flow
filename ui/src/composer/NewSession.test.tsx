@@ -1236,8 +1236,8 @@ describe("NewSession", () => {
       ).toBeInTheDocument();
       fireEvent.click(buildFrom("Rate limits"));
 
-      // A message is still needed.
-      expect(startButton()).toBeDisabled();
+      // A message only adds to the plan.
+      await waitFor(() => expect(startButton()).toBeEnabled());
       fireEvent.change(field, { target: { value: "Start with the table" } });
       await waitFor(() => expect(startButton()).toBeEnabled());
       fireEvent.click(startButton());
@@ -1248,6 +1248,35 @@ describe("NewSession", () => {
         mode: "auto",
         specId: "limits",
       });
+    });
+
+    it("starts from a spec with no text", async () => {
+      serve(compCatalog);
+      const props = view({ sessions });
+      await shelf();
+      fireEvent.click(buildFrom("Rate limits"));
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      fireEvent.click(startButton());
+      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+      expect(posted()).toMatchObject({
+        specId: "limits",
+        message: { text: "" },
+      });
+      // The echo shows the spec's card, not a continue's line.
+      expect(props.onCreated.mock.calls[0][1]).toMatchObject({
+        text: "",
+        spec: { sessionId: "limits", title: "Rate limits", plan: "" },
+      });
+    });
+
+    it("needs text without a spec", async () => {
+      serve(compCatalog);
+      view({ sessions });
+      await shelf();
+      fireEvent.click(buildFrom("Rate limits"));
+      fireEvent.click(screen.getByRole("button", { name: c.specInBox }));
+      await box();
+      expect(startButton()).toBeDisabled();
     });
 
     it("sends no spec once it is taken out", async () => {

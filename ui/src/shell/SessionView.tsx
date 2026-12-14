@@ -28,6 +28,7 @@ import type {
   SessionStatus,
   SessionSummary,
 } from "../api/types.gen";
+import type { MessageSpec } from "../contract/events.gen";
 import { Composer } from "../composer";
 import type { FailedDraft } from "../composer/attachments";
 import type { SendOutcome } from "../composer/Composer";
@@ -400,12 +401,15 @@ function MoreMenu({
 // message.queued carry. The first message of a session just started stands
 // above all the log holds; one sent from the composer below it (Sent).
 // attachments: the images a first message goes with, uploaded by the app
-// after the start (the composer's own echoes carry none).
+// after the start (the composer's own echoes carry none). spec: the spec a
+// build starts from, its card shown until the log's (with the plan) takes
+// over.
 export type Echo = {
   messageId: string;
   text: string;
   ts: string;
   attachments?: Attachment[];
+  spec?: MessageSpec;
 };
 
 // Sent is a message sent from the composer that the log does not hold yet.
@@ -715,6 +719,7 @@ export function shownTimeline(
     ts: echo.ts,
     origin: "user",
     ...(echo.attachments ? { attachments: echo.attachments } : {}),
+    ...(echo.spec ? { spec: echo.spec } : {}),
   };
   return {
     ...view,
