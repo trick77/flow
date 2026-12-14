@@ -368,7 +368,9 @@ against targeted escapes.
   a held change too) and an image upload. Open: reading, the title, flags, an interrupt, a queued message's removal,
   permission and question replies (they end what runs), archive. A peer's reply to it counts as delivered, a report
   to it as told, unsent. The create also stops the spec session's host unless a turn of it runs: a cron or wake-up
-  the agent scheduled dies with it (the idle stop keeps a host with scheduled work). Its review session is reached
+  the agent scheduled dies with it (the idle stop keeps a host with scheduled work). The owner's build (not a child's)
+then sets the spec aside (the Done shelf; a pinned spec is kept, a refusal is logged, the build starts anyway; see
+"Session flags"). Its review session is reached
   only from a turn of its own. A turn still open on a built spec (one that began before the freeze, a host from
   before the status in its hello) keeps Stop on the read-only bar.
   **Revision.** A change of scope to a built spec is a new spec session (`SessionCreate.revises`, kind spec only,
@@ -1913,7 +1915,9 @@ clears `unseen` stamps `unsettled_at`. The server sets aside by itself, hourly, 
 child, one that is pinned, unseen, working, queued or waiting for the owner, one whose `unsettled_at` falls within
 those days, and a parent while a child of it, not archived, is not idle, done or failed. A schedule's run that ends
 `changed` sets its session aside at once and then marks it seen, and counts on Schedules until its page is opened,
-unless the owner took it over (`SettleIf`; see "Schedule worker"). Archived sessions are out of
+unless the owner took it over (`SettleIf`; see "Schedule worker"). The owner's build, once created from a spec,
+sets the spec aside (`settleBuilt`, `SettleIf`) unless it is pinned, read under its lock, which a pin of a spec
+session is written under; a refusal (busy) or failure is logged and the build starts anyway. Archived sessions are out of
 the sidebar's list and come from `GET /api/sessions?archived=true`, each with its `archivedAt`, children left out.
 
 **Session title (helper model).** Without an owner's title it is the first message's first line (`title_source`

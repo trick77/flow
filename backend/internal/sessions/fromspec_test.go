@@ -324,3 +324,119 @@ func TestMessageText(t *testing.T) {
 		}
 	}
 }
+
+// ownersBuild is the owner's build from spec with a first message, created; its row.
+func ownersBuild(t *testing.T, r *rig, spec, clientID string) Session {
+	t.Helper()
+	if w := create(t, r, buildBody(spec, clientID)); w.Code != http.StatusCreated {
+		t.Fatalf("build: %d %s", w.Code, w.Body)
+	}
+	build, err := r.svc.Store.ByClientID(t.Context(), clientID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return build
+}
+
+// The owner's build sets its spec aside (the Done shelf) by the time the create answers; the build itself is not,
+// and its first message went out: the spec's settle does not wait on the build, which is not its child.
+func TestFromSpec_buildSettlesTheSpec(t *testing.T) {
+	r := newRig(t)
+	spec := approvedSpec(t, r, "p1")
+	seedSpecLog(t, r, spec)
+	build := ownersBuild(t, r, spec, "b1")
+	if !settledRow(t, r, spec) {
+		t.Error("spec not settled after its build's create")
+	}
+	if settledRow(t, r, build.ID) {
+		t.Error("build settled")
+	}
+	if got := userMessages(t, r, build.ID); len(got) != 1 || got[0].Text != "go" || got[0].Spec == nil {
+		t.Errorf("build's first message %+v", got)
+	}
+}
+
+// A pinned spec stays pinned and in the list; the build is made.
+func TestFromSpec_buildKeepsAPinnedSpec(t *testing.T) {
+	r := newRig(t)
+	spec := approvedSpec(t, r, "p1")
+	seedSpecLog(t, r, spec)
+	pinned := true
+	if err := r.svc.Store.Update(t.Context(), spec, Patch{Pinned: &pinned}); err != nil {
+		t.Fatal(err)
+	}
+	ownersBuild(t, r, spec, "b1")
+	if se := row(t, r, spec); !se.Pinned || se.SettledAt != nil {
+		t.Errorf("pinned spec: pinned %v, settled at %v", se.Pinned, se.SettledAt)
+	}
+}
+
+// A settle the store refuses (the spec's row says working: the busy guard) is logged, the build is made all the
+// same and the spec stays in the list.
+func TestFromSpec_buildSettleRefused(t *testing.T) {
+	r := newRig(t)
+	spec := approvedSpec(t, r, "p1")
+	seedSpecLog(t, r, spec)
+	if err := r.svc.Store.ApplyMirror(t.Context(), spec, Mirror{At: time.Now().UTC(),
+		Status: string(event.SessionStatusWorking)}); err != nil {
+		t.Fatal(err)
+	}
+	build := ownersBuild(t, r, spec, "b1")
+	if settledRow(t, r, spec) {
+		t.Error("busy spec settled")
+	}
+	if se := row(t, r, spec); se.BuiltBy == nil || *se.BuiltBy != build.ID {
+		t.Errorf("spec built by %v", se.BuiltBy)
+	}
+}
+
+// A repeated create (the first's clientId) answers the build and does not set the spec aside again: the owner's
+// reopen meanwhile stands.
+func TestFromSpec_buildRepeatKeepsAReopen(t *testing.T) {
+	r := newRig(t)
+	spec := approvedSpec(t, r, "p1")
+	seedSpecLog(t, r, spec)
+	ownersBuild(t, r, spec, "b1")
+	if !settledRow(t, r, spec) {
+		t.Fatal("spec not settled after its build's create")
+	}
+	settled := false
+	if _, err := r.svc.Update(t.Context(), spec, apitypes.SessionUpdate{}, Flags{Settled: &settled}); err != nil {
+		t.Fatal(err)
+	}
+	ownersBuild(t, r, spec, "b1")
+	if settledRow(t, r, spec) {
+		t.Error("spec settled again by the create's repeat")
+	}
+}
+
+// The settle does not ride on the create's request: a client gone by then still leaves the spec set aside, its retry
+// answering early would not.
+func TestFromSpec_settleOutlivesTheRequest(t *testing.T) {
+	r := newRig(t)
+	spec := approvedSpec(t, r, "p1")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	r.svc.settleBuilt(ctx, spec)
+	if !settledRow(t, r, spec) {
+		t.Error("spec not settled on a cancelled request's context")
+	}
+}
+
+// A build from an archived spec is made; the spec stays archived and is not set aside.
+func TestFromSpec_buildFromAnArchivedSpec(t *testing.T) {
+	r := newRig(t)
+	spec := approvedSpec(t, r, "p1")
+	seedSpecLog(t, r, spec)
+	if err := r.svc.Store.Archive(t.Context(), spec, false); err != nil {
+		t.Fatal(err)
+	}
+	build := ownersBuild(t, r, spec, "b1")
+	se := row(t, r, spec)
+	if se.ArchivedAt == nil || se.SettledAt != nil {
+		t.Errorf("archived spec: archived at %v, settled at %v", se.ArchivedAt, se.SettledAt)
+	}
+	if se.BuiltBy == nil || *se.BuiltBy != build.ID {
+		t.Errorf("spec built by %v", se.BuiltBy)
+	}
+}
