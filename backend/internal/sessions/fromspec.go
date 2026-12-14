@@ -124,6 +124,24 @@ func (s *Service) stopFrozen(ctx context.Context, id string) {
 	s.hostStopped(ctx, api, id)
 }
 
+// settleBuilt sets spec session id, built just now, aside (the Done shelf), as the owner's "mark done" does: the
+// owner works on in its build session, the spec is finished work in the list. A pinned spec is kept, settling would
+// clear its pin. Callers hold none of id's locks (SettleIf takes it). Not on the request's context: the build is
+// made, a client gone now must not leave the spec in the list (its retry answers early, settling nothing). A refusal
+// (a status mirrored busy meanwhile) or a failure is logged and never fails the build's create; a spec archived or
+// gone is no failure (a build from an archived spec is allowed).
+func (s *Service) settleBuilt(ctx context.Context, id string) {
+	ctx = context.WithoutCancel(ctx)
+	err := s.SettleIf(ctx, id, func(st RunState) bool { return !st.Pinned })
+	var ae *apitypes.Error
+	switch {
+	case err == nil, errors.Is(err, ErrKept):
+	case errors.As(err, &ae) && (ae.Code == apitypes.ErrorCodeNotFound || ae.Code == apitypes.ErrorCodeSessionArchived):
+	default:
+		s.Log.Warn("setting a built spec session aside", "session", id, "err", err)
+	}
+}
+
 // errNoSpec is approvedSpec's answer when the plan is not to be had, however often the send is tried: the spec
 // session or its log is gone, it holds no approved plan, or the plan is too long to send along.
 var errNoSpec = errors.New("from spec: the approved plan is not available")
