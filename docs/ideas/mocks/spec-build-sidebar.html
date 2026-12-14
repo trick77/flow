@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flow mock: a spec and its builds in the sidebar</title>
+<style>
+@font-face { font-family: "Flow Sans"; src: url("../../../ui/src/fonts/SansWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 800; }
+@font-face { font-family: "Flow Serif"; src: url("../../../ui/src/fonts/SerifWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 800; }
+@font-face { font-family: "Flow Mono"; src: url("../../../ui/src/fonts/MonoVariableVariable-Regular.woff2") format("woff2"); font-weight: 400; }
+:root {
+  --color-bg: #1f1f1e; --color-panel: #1b1b1a; --color-active: #2c2c2a; --color-border: #323230;
+  --color-ink: #faf9f5; --color-muted: #9c9a92; --color-muted-2: #8f8b82; --color-accent: #c6613f;
+  --color-accent-strong: #d97757; --color-success: #5fa97a; --color-danger: #d9534f; --color-card: #242422;
+  --color-raised: #2a2a28; --color-border-strong: #4b4a46; --color-border-side: #343432; --color-track: #3a3a37;
+  --color-ink-bright: #f3f0e8; --color-ink-warm: #d5d2c9; --color-ink-dim: #c7c5bd; --color-sun: #e0b46a;
+  --color-rain: #7fb0de; --color-cold: #8fb4d9; --color-faint: #6f6d66; --color-sel: #10100f;
+  --color-rain-tint: rgba(127, 176, 222, 0.1); --color-rain-line: rgba(127, 176, 222, 0.4);
+  --color-badge-clay: #d97757; --color-badge-teal: #5fb3a8;
+  --font-sans: "Flow Sans", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-serif: "Flow Serif", Georgia, "Times New Roman", serif;
+  --font-mono: "Flow Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #383837 transparent; }
+body { margin: 0; min-height: 100vh; background: var(--color-bg); color: var(--color-ink); font: 16px/1.5 var(--font-sans); -webkit-font-smoothing: antialiased; }
+
+/* mock frame: not part of the product */
+.intro { max-width: 1100px; padding: 22px 24px 6px; }
+.intro h1 { margin: 0 0 6px; font: 500 1.5rem/1.3 var(--font-serif); color: var(--color-ink-bright); }
+.intro p { margin: 0 0 8px; color: var(--color-ink-dim); font-size: .875rem; }
+.intro p i { color: var(--color-muted); font-style: normal; }
+.cast { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 10px 0 0; padding: 0; list-style: none; color: var(--color-muted); font-size: .8125rem; }
+.cast b { color: var(--color-ink-dim); font-weight: 560; }
+.opts { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 28px 22px; padding: 18px 24px 60px; }
+.opt { flex: 0 0 304px; width: 304px; }
+.opt > h2 { display: flex; align-items: baseline; gap: 9px; margin: 0 0 2px; font: 600 1rem/1.4 var(--font-sans); color: var(--color-ink-bright); }
+.opt > h2 .no { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--color-active); color: var(--color-ink-dim); font-size: .75rem; font-weight: 600; transform: translateY(-1px); }
+.opt > .model { min-height: 3.9rem; margin: 0 0 10px; color: var(--color-muted); font-size: .8125rem; line-height: 1.3rem; }
+.opt > ul { margin: 8px 0 0; padding: 0; list-style: none; font-size: .8125rem; line-height: 1.3rem; color: var(--color-ink-dim); }
+.opt > ul li { position: relative; padding-left: 16px; margin-top: 4px; }
+.opt > ul li::before { position: absolute; left: 0; font-weight: 700; }
+.opt > ul li.pro::before { content: "+"; color: var(--color-success); }
+.opt > ul li.con::before { content: "\2212"; color: var(--color-danger); }
+
+/* the sidebar, as in the app (index.css, sidebar.css, course.css) */
+.sidebar { border: 1px solid var(--color-border-side); border-radius: 10px; background: var(--color-panel); color: var(--color-ink-dim); font-size: .875rem; line-height: 1.25rem; padding: 0 10px 12px; overflow: hidden; }
+.sb-section { margin-top: 14px; }
+.sb-section-h { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; padding: 0 6px; color: var(--color-muted-2); font-size: .75rem; line-height: 1rem; }
+.sb-section-h .n { display: inline-grid; place-items: center; min-width: 18px; height: 16px; padding: 0 5px; border-radius: 8px; background: var(--color-active); color: var(--color-muted); font-size: .6875rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.srow-wrap { position: relative; }
+.srow-wrap + .srow-wrap, .srow-wrap + .kids, .item + .item { margin-top: 2px; }
+/* By project: a project's head, its rows without their project line. */
+.sb-proj-head { display: flex; align-items: center; gap: 7px; height: 24px; margin-bottom: 2px; padding: 0 6px 0 2px; color: var(--color-muted-2); font-size: .75rem; }
+.sb-proj-head svg.i { width: 14px; height: 14px; transform: rotate(90deg); }
+.sb-proj-head .n { display: inline-grid; place-items: center; min-width: 18px; height: 16px; padding: 0 5px; border-radius: 8px; background: var(--color-active); color: var(--color-muted); font-size: .6875rem; line-height: 1; }
+.in-proj > .srow-wrap > .srow { grid-template-rows: 20px 16px; }
+.in-proj > .srow-wrap > .srow > .s-proj { display: none; }
+.in-proj > .srow-wrap > .srow > .s-title { grid-column: 1; grid-row: 1; }
+.in-proj > .srow-wrap > .srow > .s-right { grid-column: 2; grid-row: 1; line-height: 20px; }
+.plan .p-title .mono-badge { display: inline-grid; margin-right: 6px; width: 14px; height: 14px; vertical-align: -2px; }
+/* mock control: the sidebar's own view switch, for all five at once */
+.viewbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 12px; padding: 8px 24px; background: #141413; border-bottom: 1px dashed var(--color-border-strong); color: var(--color-muted); font-size: .8125rem; }
+.viewbar .seg { display: inline-flex; border: 1px solid var(--color-border-strong); border-radius: 8px; overflow: hidden; }
+.viewbar button { padding: 3px 12px; border: 0; background: none; color: var(--color-muted); font: inherit; cursor: pointer; }
+.viewbar button[aria-pressed="true"] { background: var(--color-active); color: var(--color-ink-bright); }
+.srow { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 16px 20px 16px; row-gap: 2px; column-gap: 10px; width: 100%; padding: 8px; border-radius: 8px; cursor: pointer; transition: background-color .12s; }
+.srow:hover { background: var(--color-raised); }
+.s-proj, .s-branch { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--color-muted-2); font-size: .75rem; line-height: 16px; }
+.s-branch { grid-column: 1 / -1; gap: 6px; }
+.s-proj span:last-child, .s-branch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.s-branch span { font-family: var(--font-mono); font-size: .6875rem; }
+.mono-badge { display: grid; place-items: center; width: 16px; height: 16px; flex: 0 0 auto; border-radius: 4px; background: var(--color-badge-clay); color: var(--color-sel); font-size: .5625rem; font-weight: 650; line-height: 1; }
+.mono-badge.teal { background: var(--color-badge-teal); }
+.s-title { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-ink-dim); font-size: .875rem; line-height: 20px; }
+.srow.unseen .s-title { color: var(--color-ink-bright); font-weight: 530; }
+.s-right { display: flex; align-items: center; justify-content: flex-end; gap: 6px; font-size: .75rem; line-height: 16px; white-space: nowrap; }
+.status { display: inline-flex; align-items: center; gap: 5px; font-weight: 500; }
+.status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.st-approval { color: var(--color-sun); } .st-question { color: var(--color-cold); }
+.st-working { color: var(--color-ink-warm); } .st-working::before { animation: status-pulse 1.4s ease-in-out infinite; }
+.st-done { color: var(--color-success); } .st-failed { color: var(--color-danger); } .st-idle { color: var(--color-faint); }
+.s-time { color: var(--color-faint); font-variant-numeric: tabular-nums; }
+@keyframes status-pulse { 0%, 100% { opacity: .25; transform: scale(.8); } 50% { opacity: 1; transform: scale(1); } }
+.s-branch .s-lead { min-width: 0; font-family: var(--font-sans); font-size: .75rem; }
+.s-lead.waiting { color: var(--color-cold); } .s-lead.live { color: var(--color-ink-dim); }
+.s-lead.recap { color: var(--color-muted); }
+.s-branch .s-marks { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; margin-left: auto; overflow: visible; }
+.cs-line { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.s-branch .cs-line, .s-branch .cs-line > span:last-child { font-family: var(--font-sans); font-size: .75rem; }
+.s-branch .cs-minis { display: inline-flex; flex: 0 0 auto; gap: 2px; overflow: visible; }
+.cs-minis i { width: 8px; height: 4px; border-radius: 1px; background: var(--color-track); }
+.cs-minis i.done { background: var(--color-success); opacity: .75; }
+.cs-minis i.running { background: var(--color-rain); animation: cs-mini-pulse 1.4s ease-in-out infinite; }
+@keyframes cs-mini-pulse { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 50% { box-shadow: 0 0 4px 1px var(--color-rain); } }
+.c-running { color: var(--color-ink-dim); } .c-done { color: var(--color-muted); }
+svg.i { flex: 0 0 auto; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--color-faint); }
+
+/* started sessions under a row, as today: indented, a guide line at the left */
+.kids { margin-left: 11px; padding-left: 11px; border-left: 1px solid var(--color-border-strong); }
+.kids .srow { grid-template-rows: 20px; align-items: center; padding: 5px 8px; }
+.kids .srow .s-title { grid-column: 1; font-size: .8125rem; }
+.kids .srow.build { grid-template-rows: 20px 16px; align-items: stretch; padding-top: 6px; padding-bottom: 6px; }
+.kids-btn { position: absolute; bottom: 4px; left: 0; display: grid; place-items: center; width: 24px; height: 24px; color: var(--color-muted-2); }
+.kids-btn svg.i { width: 14px; height: 14px; color: inherit; transform: rotate(90deg); }
+.has-kids > .srow .s-branch { padding-left: 18px; }
+.kids-btn.shut svg.i { transform: none; }
+/* an approved spec not built yet, in place of the time */
+.st-ready { color: var(--color-rain); font-weight: 500; }
+
+/* new: what kind a session is, an icon before its title: a sheet for a
+   spec, a hammer for a session an orchestrated build started */
+.k-ico { display: inline-block; margin-right: 7px; vertical-align: -2px; }
+.k-ico svg.i { display: block; width: 14px; height: 14px; }
+.k-ico.spec svg.i { color: var(--color-rain); }
+.k-ico.build svg.i { color: var(--color-muted); }
+.s-title.quiet { color: var(--color-muted); font-weight: 400; }
+
+/* the flow, step by step: a sidebar excerpt beside the session shown */
+.flow { max-width: 1180px; padding: 0 24px 80px; }
+.flow > h2 { margin: 8px 0 6px; font: 500 1.25rem/1.3 var(--font-serif); color: var(--color-ink-bright); }
+.flow > p { max-width: 900px; margin: 0 0 14px; color: var(--color-ink-dim); font-size: .875rem; }
+.rules { margin: 0 0 8px; border-collapse: collapse; font-size: .8125rem; }
+.rules th, .rules td { padding: 6px 22px 6px 0; border-bottom: 1px solid var(--color-border); color: var(--color-ink-dim); text-align: left; vertical-align: top; }
+.rules th { color: var(--color-muted); font-weight: 500; }
+.step { margin-top: 32px; }
+.step header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
+.step .no { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--color-active); color: var(--color-ink-dim); font-size: .75rem; font-weight: 600; transform: translateY(-1px); }
+.step h3 { margin: 0; font: 600 1rem/1.4 var(--font-sans); color: var(--color-ink-bright); }
+.step .who { margin-left: auto; color: var(--color-muted); font-size: .75rem; }
+.step .who b { color: var(--color-ink-dim); font-weight: 560; }
+.step .cap { max-width: 860px; margin: 2px 0 10px 32px; color: var(--color-muted); font-size: .8125rem; }
+.frame { display: flex; overflow: hidden; border: 1px solid var(--color-border-side); border-radius: 10px; background: var(--color-bg); }
+.frame .sidebar { flex: 0 0 304px; padding: 10px 10px 12px; border: 0; border-right: 1px solid var(--color-border-side); border-radius: 0; }
+.pane { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.pane-h { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 18px; border-bottom: 1px solid var(--color-border); color: var(--color-ink-bright); font-size: .875rem; font-weight: 560; }
+.pane-h .k-ico { margin-right: 0; }
+.chip { padding: 1px 7px 2px; border: 1px solid var(--color-border-strong); border-radius: 5px; color: var(--color-muted); font: 400 .6875rem var(--font-mono); }
+.chip.ro { border-color: var(--color-rain-line); background: var(--color-rain-tint); color: var(--color-rain); }
+.pane-b { display: flex; flex: 1; flex-direction: column; gap: 12px; padding: 16px 18px; }
+.msg.user { align-self: flex-end; max-width: 70%; padding: 8px 12px; border-radius: 12px; background: #111110; color: var(--color-ink-bright); font-size: .875rem; }
+.msg.agent { max-width: 84%; color: var(--color-ink-dim); font: .9375rem/1.5 var(--font-serif); }
+.card { max-width: 640px; padding: 12px 14px; border: 1px solid var(--color-border-strong); border-radius: 10px; background: var(--color-card); color: var(--color-ink-dim); font-size: .8125rem; }
+.card h4 { display: flex; align-items: center; gap: 7px; margin: 0 0 4px; color: var(--color-ink-bright); font: 600 .875rem var(--font-sans); }
+.card h4 .k-ico { margin-right: 0; }
+.card p { margin: 0 0 8px; color: var(--color-muted); }
+.card ul { margin: 0; padding-left: 18px; }
+.card .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.btn { padding: 4px 12px 5px; border: 1px solid var(--color-border-strong); border-radius: 7px; color: var(--color-ink-dim); font-size: .8125rem; white-space: nowrap; }
+.btn.primary { border-color: var(--color-accent); background: var(--color-accent); color: #fff; }
+.ways { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.ways > div { padding: 8px 10px; border: 1px solid var(--color-border); border-radius: 8px; }
+.ways b { display: block; margin-bottom: 8px; color: var(--color-ink-bright); font-weight: 560; }
+.composer { display: flex; align-items: center; justify-content: space-between; margin: 0 18px 16px; padding: 10px 12px; border: 1px solid var(--color-border-strong); border-radius: 12px; background: var(--color-card); color: var(--color-faint); font-size: .875rem; }
+.composer .send { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--color-accent); color: #fff; font-size: .8125rem; }
+.frozen { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 18px 16px; padding: 10px 12px; border: 1px dashed var(--color-rain-line); border-radius: 12px; background: var(--color-rain-tint); color: var(--color-ink-dim); font-size: .8125rem; }
+.frozen .sp { flex: 1; }
+.toast { display: flex; align-items: center; gap: 10px; margin-top: 14px; padding: 8px 10px; border: 1px solid var(--color-border-strong); border-radius: 8px; background: var(--color-raised); color: var(--color-ink-dim); font-size: .8125rem; }
+.toast u { margin-left: auto; color: var(--color-accent-strong); text-decoration: none; }
+@media (max-width: 760px) { .frame { flex-direction: column; } .frame .sidebar { flex: none; border-right: 0; border-bottom: 1px solid var(--color-border-side); } }
+@media (prefers-reduced-motion: reduce) { .st-working::before, .cs-minis i.running { animation: none; } }
+</style>
+</head>
+<body>
+
+<div class="viewbar"><span>Sidebar view</span>
+  <span class="seg"><button type="button" data-view="status">By status</button><button type="button" data-view="project">By project</button></span>
+</div>
+<div class="intro">
+  <h1>A spec and its builds in the sidebar</h1>
+  <p>The spec phase is closed in itself: what it leaves is an approved plan. So a build is no child of its spec any more. An orchestrated build is the parent it already is, and its spec becomes one of its children, beside the sessions it started: a sheet marks the spec, a hammer a session that builds. A simple build has no parent and no child: it is a plain row, and its spec stays in the list as a row at rest. Segments show only an orchestrated build's course, never a plan. The same list twice: every parent unfolded, and folded.</p>
+  <ul class="cast">
+    <li><b>Egress rules import</b> plan v1, one orchestrated build, a session it started asks</li>
+    <li><b>Merge guard for stacked PRs</b> plan v3, one orchestrated build running, with two sessions it started</li>
+    <li><b>Usage export as CSV</b> plan v2, built by one simple session, which asks</li>
+    <li><b>Schedules: pause all</b> plan v1 approved, not built yet</li>
+    <li><b>Notifications digest</b> spec still being written</li>
+    <li><b>Archive search</b> plan v2, one orchestrated build whose units run as subagents</li>
+    <li>two plain sessions</li>
+  </ul>
+</div>
+
+<div class="opts" id="opts"></div>
+
+<div class="flow">
+  <h2>The flow: a built spec is read-only</h2>
+  <p>The first build freezes its spec: from then on it is the record of what was asked for, not someone to talk to. During a build the owner talks to the session that builds. A change that goes beyond the spec is a revision: a spec session of its own that starts from the frozen one, and whose approved plan goes to the running build.</p>
+  <table class="rules">
+    <tr><th>Phase</th><th>The owner talks to</th><th>The spec</th></tr>
+    <tr><td>Spec written or approved, not built</td><td>the spec session</td><td>writable: v1, v2, v3</td></tr>
+    <tr><td>Simple build</td><td>the build session; on the spec's model it is a fork of the spec session, its prompt cache warm</td><td>read-only</td></tr>
+    <tr><td>Orchestrated build</td><td>the orchestrator, for everything</td><td>read-only; a revision is a new spec session under the build</td></tr>
+  </table>
+  <div id="steps"></div>
+</div>
+
+<script>
+const ICON = {
+  chev: '<svg class="i" viewBox="0 0 16 16"><path d="M6 4l4 4-4 4"/></svg>',
+  doc: '<svg class="i" viewBox="0 0 16 16"><path d="M4 1.8h5.2L12 4.6v9.6H4z"/><path d="M9 2v3h3M6 8h4M6 10.6h4"/></svg>',
+  hammer: '<svg class="i" viewBox="0 0 16 16"><path d="M8.2 2.2l5.6 5.6-2 2-5.6-5.6z"/><path d="M8.4 6.4L2.6 12.2a1 1 0 0 0 0 1.4l.2.2a1 1 0 0 0 1.4 0L10 8"/></svg>',
+};
+const STATUS = {
+  working: ["Working", "st-working"], question: ["Question", "st-question"], plan: ["Plan", "st-question"],
+  failed: ["Failed", "st-failed"], done: ["Done", "st-done"],
+};
+const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+
+// right: a status word, "Ready", or a time.
+function right(o) {
+  if (o.st) return `<span class="status ${STATUS[o.st][1]}">${STATUS[o.st][0]}</span>`;
+  if (o.ready) return `<span class="st-ready">Ready</span>`;
+  return `<span class="s-time">${o.time ?? ""}</span>`;
+}
+const marks = (m) => (m ? `<span class="s-marks">${m}</span>` : "");
+
+// row: a main session (three lines), o.kids its children's html.
+function row(o) {
+  const kids = o.kids && !o.shut ? `<div class="kids">${o.kids}</div>` : "";
+  return `<div class="item" data-proj="${o.proj ?? "flow"}"><div class="srow-wrap${o.kids ? " has-kids" : ""}">
+    <div class="srow${o.unseen ? " unseen" : ""}">
+      <span class="s-proj"><span class="mono-badge${o.proj === "trakk" ? " teal" : ""}">${(o.proj ?? "flow")[0].toUpperCase()}</span><span>${o.proj ?? "flow"}</span></span>
+      <span class="s-right">${right(o)}</span>
+      <span class="s-title">${o.pre ?? ""}${esc(o.title)}</span>
+      <span class="s-branch">${o.line}${marks(o.marks)}</span>
+    </div>${o.kids ? `<span class="kids-btn${o.shut ? " shut" : ""}">${ICON.chev}</span>` : ""}
+  </div>${kids}</div>`;
+}
+// kid: a started session, one line; build: a nested build, two lines.
+function kid(o) {
+  const two = o.line !== undefined;
+  const kids = o.kids ? `<div class="kids">${o.kids}</div>` : "";
+  return `<div class="srow-wrap${o.kids ? " has-kids" : ""}">
+    <div class="srow${two ? " build" : ""}${o.unseen ? " unseen" : ""}">
+      <span class="s-title${o.quiet ? " quiet" : ""}">${o.pre ?? ""}${esc(o.title)}</span><span class="s-right">${right(o)}</span>
+      ${two ? `<span class="s-branch">${o.line}${marks(o.marks)}</span>` : ""}
+    </div>${o.kids ? `<span class="kids-btn">${ICON.chev}</span>` : ""}
+  </div>${kids}`;
+}
+function section(name, rows) {
+  const n = (rows.match(/class="item"/g) ?? []).length;
+  return `<div class="sb-section"><div class="sb-section-h"><span>${name}</span><span class="n">${n}</span></div>${rows}</div>`;
+}
+
+// The second lines.
+const course = (done, total, text, run = true) =>
+  `<span class="cs-line"><span class="cs-minis">${Array.from({ length: total }, (_, i) =>
+    `<i class="${i < done ? "done" : i === done && run ? "running" : ""}"></i>`).join("")}</span><span class="${run ? "c-running" : "c-done"}">${text}</span></span>`;
+const waiting = (t) => `<span class="s-lead waiting">${t}</span>`;
+const live = (t) => `<span class="s-lead live">${t}</span>`;
+const recap = (t) => `<span class="s-lead recap">${t}</span>`;
+// A plan's facts, as the composer's spec shelf words them.
+const planned = (v, date) => recap(`v${v} · approved ${date}`);
+
+// What kind a session is, before its title. The spec's own title is its
+// build's: under the build its row shows the plan's facts.
+const SHEET = `<span class="k-ico spec" title="Spec session">${ICON.doc}</span>`;
+const HAMMER = `<span class="k-ico build" title="Build session">${ICON.hammer}</span>`;
+const specKid = (v, date) => kid({ pre: SHEET, title: `v${v} · approved ${date}`, quiet: true });
+// A spec with no parent: not built yet, or built by a simple build.
+const specAlone = (o) => row({ ...o, pre: SHEET });
+
+// list is the sidebar by status, every parent unfolded or folded (shut).
+// An orchestrated build is the parent it already is: its spec is one of its
+// children, beside the sessions it started. A simple build started no
+// session: no parent, no child, its spec a row of its own, at rest.
+const list = (shut) =>
+  section("Needs you",
+    // A session it started asks: the build's status says so (as today), its
+    // second line stays its course.
+    row({ title: "Egress rules import", st: "question", unseen: true, shut, line: course(3, 6, "Units: running"),
+      kids: specKid(1, "09.12.2026") +
+            kid({ pre: HAMMER, title: "Parser for rule files", st: "question", unseen: true }) +
+            kid({ pre: HAMMER, title: "Rules page: import dialog", st: "working" }) }) +
+    row({ title: "Usage export: stream the rows", st: "question", line: waiting("asks: Keep the old JSON endpoint?"), unseen: true }) +
+    specAlone({ title: "Notifications digest", st: "plan", line: waiting("plan: One digest mail per day"), unseen: true })) +
+  section("Working",
+    row({ title: "Merge guard for stacked PRs", st: "working", shut, line: course(2, 6, "Units: running"),
+      kids: specKid(3, "12.12.2026") +
+            kid({ pre: HAMMER, title: "Guard API and migration", st: "working" }) +
+            kid({ pre: HAMMER, title: "Banner in the session view", st: "working" }) }) +
+    // Its units run as subagents: no sessions, so no rows; the course says it.
+    row({ title: "Archive search", st: "working", shut, line: course(3, 6, "Units: running"),
+      kids: specKid(2, "11.12.2026") }) +
+    row({ title: "Fix flaky TestFlood", st: "working", line: live("working 12 min · 1 bg task") })) +
+  section("Seen",
+    specAlone({ title: "Usage export as CSV", time: "4 d", line: planned(2, "10.12.2026") }) +
+    specAlone({ title: "Schedules: pause all", proj: "trakk", ready: true, line: planned(1, "13.12.2026") }) +
+    row({ title: "Bump vite to 8", proj: "trakk", time: "3 h", line: recap("Vite 8 is in, the build and all tests pass.") }));
+
+const OPTIONS = [
+  { name: "Unfolded", html: list(false),
+    model: "An orchestrated build with its children: the spec first, then the sessions it started.",
+    notes: [
+      ["pro", "Every row is a session with its own status; two levels at most."],
+      ["pro", "The spec's row is one quiet line: version and approval, its title is the build's."],
+      ["pro", "One build session per spec. Units it runs as sessions are rows under it; units it runs as subagents are no sessions and show only in its segments."],
+      ["con", "A simple build's spec lies in Seen as a row at rest, away from its build."],
+    ] },
+  { name: "Folded", html: list(true),
+    model: "The same list with every parent folded: an orchestrated build is one row, as a simple build is.",
+    notes: [
+      ["pro", "Nothing is lost on the row: its own status and its course in segments stay."],
+      ["pro", "Only the chevron tells an orchestrated build from a simple one."],
+      ["con", "A started session that asks shows in the status only (Question); what it asks needs the row unfolded. As today: the course leads the second line."],
+    ] },
+];
+
+const PROJECTS = ["flow", "trakk"];
+
+// byProject regroups a sidebar drawn by status: the list's rows under their
+// project's head, in the order they had, without their project line.
+function byProject(sidebar) {
+  const sections = [...sidebar.querySelectorAll(".sb-section")];
+  const items = sections.flatMap((s) => [...s.querySelectorAll(":scope > .item")]);
+  for (const name of PROJECTS) {
+    const own = items.filter((el) => el.dataset.proj === name);
+    if (own.length === 0) continue;
+    const sec = document.createElement("div");
+    sec.className = "sb-section";
+    sec.innerHTML = `<div class="sb-proj-head">${ICON.chev}<span class="mono-badge${name === "trakk" ? " teal" : ""}">${name[0].toUpperCase()}</span><span>${name}</span><span class="n">${own.length}</span></div>`;
+    for (const el of own) {
+      el.classList.add("in-proj");
+      sec.append(el);
+    }
+    sidebar.append(sec);
+  }
+  for (const s of sections) s.remove();
+}
+
+function render(view) {
+  document.getElementById("opts").innerHTML = OPTIONS.map((o, i) => {
+    return `<section class="opt">
+      <h2><span class="no">${i + 1}</span>${o.name}</h2>
+      <p class="model">${o.model}</p>
+      <div class="sidebar">${o.html}</div>
+      <ul>${o.notes.map(([k, t]) => `<li class="${k}">${t}</li>`).join("")}</ul>
+    </section>`;
+  }).join("");
+  for (const opt of document.querySelectorAll(".opt")) {
+    if (view === "project") byProject(opt.querySelector(".sidebar"));
+  }
+  for (const b of document.querySelectorAll(".viewbar button")) b.setAttribute("aria-pressed", String(b.dataset.view === view));
+}
+for (const b of document.querySelectorAll(".viewbar button")) {
+  b.addEventListener("click", () => {
+    history.replaceState(null, "", "#" + b.dataset.view);
+    render(b.dataset.view);
+  });
+}
+render(location.hash === "#project" ? "project" : "status");
+
+// The flow's steps: a sidebar excerpt and the session the owner looks at.
+const GUARD = "Merge guard for stacked PRs";
+const chip = (t, cls = "") => `<span class="chip ${cls}">${t}</span>`;
+const user = (t) => `<div class="msg user">${t}</div>`;
+const agent = (t) => `<div class="msg agent">${t}</div>`;
+const composer = (t) => `<div class="composer"><span>${t}</span><span class="send">↑</span></div>`;
+const pane = (head, body, foot) => `<div class="pane"><div class="pane-h">${head}</div><div class="pane-b">${body}</div>${foot}</div>`;
+const step = (o) => `<section class="step">
+  <header><span class="no">${o.n}</span><h3>${o.title}</h3><span class="who">The owner talks to <b>${o.who}</b></span></header>
+  <p class="cap">${o.cap}</p>
+  <div class="frame"><div class="sidebar">${o.side}</div>${o.pane}</div>
+</section>`;
+const unitA = kid({ pre: HAMMER, title: "Guard API and migration", st: "working" });
+const unitB = kid({ pre: HAMMER, title: "Banner in the session view", st: "working" });
+const unitC = kid({ pre: HAMMER, title: "Guard: skip draft PRs", st: "working" });
+const v3 = specKid(3, "12.12.2026");
+const other = row({ title: "Fix flaky TestFlood", st: "working", line: live("working 12 min · 1 bg task") });
+const guard = (o) => row({ title: GUARD, st: "working", line: course(2, 6, "Units: running"), ...o });
+
+document.getElementById("steps").innerHTML = [
+  step({ n: 1, title: "The spec is approved", who: "the spec session",
+    cap: "Not built yet: the spec session still answers, a message makes the next version. Its Build station offers the two ways: a simple build session, a fork of this one while it runs on the same model, or an orchestrated one.",
+    side: specAlone({ title: GUARD, ready: true, line: planned(3, "12.12.2026") }) + other,
+    pane: pane(`${SHEET}${GUARD}${chip("v3 · approved")}`,
+      `<div class="card"><h4>Build</h4><p>Choose what builds it.</p><div class="ways" style="grid-template-columns:1fr 1fr">
+        <div><b>New session, simple</b><span class="btn primary">Start</span></div>
+        <div><b>New session, orchestrated</b><span class="btn">Start</span></div></div></div>`,
+      composer("Message the spec session")) }),
+  step({ n: 2, title: "The build starts, the spec freezes", who: "the orchestrator",
+    cap: "The orchestrated build is the row, the spec its first child. Opened, the spec shows its plan and no composer: what it offers is the way to the build, and a revision.",
+    side: guard({ line: course(1, 6, "Units: running"), kids: v3 + unitA + unitB }) + other,
+    pane: pane(`${SHEET}${GUARD}${chip("v3 · read-only", "ro")}`,
+      `<div class="card"><h4>Plan v3</h4><ul><li>1 What the guard checks</li><li>2 API: PR states and the override</li><li>3 Banner in the session view</li><li>4 Tests</li></ul></div>`,
+      `<div class="frozen"><span>Built by <b>${GUARD}</b>. This spec is read-only.</span><span class="sp"></span><span class="btn">Open the build</span><span class="btn">Revise as a new spec</span></div>`) }),
+  step({ n: 3, title: "A small change goes to the orchestrator", who: "the orchestrator",
+    cap: "What the spec covers, the orchestrator takes itself: it briefs a session for it. The spec is not touched.",
+    side: guard({ kids: v3 + unitA + unitB + unitC }) + other,
+    pane: pane(`${GUARD}${chip("orchestrated")}${chip("from spec v3")}`,
+      user("Skip draft PRs in the guard.") +
+      agent("That is within the spec: section 2 names the PR states. I brief a session for it; the two running ones are not affected."),
+      composer("Message the orchestrator")) }),
+  step({ n: 4, title: "A change of scope: the orchestrator asks for a revision", who: "the orchestrator",
+    cap: "Beyond the spec the orchestrator does not replan on its own: from a spec it has no plan check. It says so and offers the revision. Today its text sends the owner to the spec session, and nothing brings the changed spec back.",
+    side: guard({ st: "question", unseen: true, kids: v3 + unitA + unitB + unitC }) + other,
+    pane: pane(`${GUARD}${chip("orchestrated")}${chip("from spec v3")}`,
+      user("The guard should also cover merge queues.") +
+      agent("That is outside spec v3: a second entry point and a change to the API. I go on with what does not depend on it.") +
+      `<div class="card"><h4>${SHEET}Change to the spec</h4><p>Merge queues as a second entry point.</p><div class="acts"><span class="btn primary">Revise the spec</span><span class="btn">Build without it</span></div></div>`,
+      composer("Message the orchestrator")) }),
+  step({ n: 5, title: "The revision is a spec session of its own", who: "the revision's spec session",
+    cap: "It starts from v3's plan and mocks and the orchestrator's note, writes v4, has it checked and waits for the approval. It stands under the build it is for; v3 stays as it was.",
+    side: guard({ st: "plan", unseen: true,
+      kids: kid({ pre: SHEET, title: "v4 · in revision", st: "plan", unseen: true }) + v3 + unitA + unitB + unitC }) + other,
+    pane: pane(`${SHEET}${GUARD}${chip("v4 · revises v3")}`,
+      agent("I start from v3 and the orchestrator's note. One section is new, two change; the rest stands.") +
+      `<div class="card"><h4>Plan v4</h4><ul><li>2 API: PR states and the override <i>(changed)</i></li><li>4 Tests <i>(changed)</i></li><li>5 Merge queues as a second entry point <i>(new)</i></li></ul><p style="margin:8px 0 0">Checked by the plan reviewer.</p><div class="acts"><span class="btn primary">Approve</span><span class="btn">Ask for changes</span></div></div>`,
+      composer("Message the spec session")) }),
+  step({ n: 6, title: "Approved, v4 goes to the running build", who: "the revision's spec session",
+    cap: "The approved revision's Build station names the build it was written for first. This is the piece missing today: a plan reaches a build only in its first message.",
+    side: guard({ kids: kid({ pre: SHEET, title: "v4 · approved 15.12.2026", quiet: true, ready: true }) + v3 + unitA + unitB + unitC }) + other,
+    pane: pane(`${SHEET}${GUARD}${chip("v4 · approved")}`,
+      `<div class="card"><h4>Build</h4><p>This revision was written for a running build.</p><div class="ways" style="grid-template-columns:1.4fr 1fr">
+        <div><b>Send v4 to ${GUARD}</b><span class="btn primary">Send to the build</span></div>
+        <div><b>Start a new build from v4</b><span class="btn">Start</span></div></div></div>`,
+      composer("Message the spec session")) }),
+  step({ n: 7, title: "The orchestrator builds on v4", who: "the orchestrator",
+    cap: "The build gets what changed since v3 as a card on its timeline, and from then on both specs are read-only: v4 the one that holds, v3 superseded.",
+    side: guard({ kids: specKid(4, "15.12.2026") + kid({ pre: SHEET, title: "v3 · superseded", quiet: true }) + unitA + unitB + unitC +
+      kid({ pre: HAMMER, title: "Merge queue entry point", st: "working" }) }) + other,
+    pane: pane(`${GUARD}${chip("orchestrated")}${chip("from spec v4")}`,
+      `<div class="card"><h4>${SHEET}Spec v4, changes since v3</h4><ul><li>2 API: PR states and the override (changed)</li><li>4 Tests (changed)</li><li>5 Merge queues as a second entry point (new)</li></ul></div>` +
+      agent("Taken. Two sessions are not affected and go on, one I brief again for the API change, one is new for the merge queues."),
+      composer("Message the orchestrator")) }),
+  step({ n: 8, title: "Archive the parent: everything goes with it", who: "nobody",
+    cap: "Archiving the build takes its specs and the sessions it started along, in one step and with one undo. Today a session it started goes along, a build nested under its spec does not.",
+    side: other + `<div class="toast"><span>Archived: ${GUARD} with 6 sessions</span><u>Undo</u></div>`,
+    pane: pane(`Archived sessions`,
+      `<div class="card"><h4>${GUARD}</h4><p>Archived 16.12.2026</p><ul><li>the orchestrated build</li><li>its specs v3 and v4</li><li>4 sessions it started</li></ul><div class="acts"><span class="btn">Restore all</span></div></div>`, "") }),
+].join("");
+</script>
+</body>
+</html>
