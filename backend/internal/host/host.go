@@ -200,12 +200,12 @@ type Host struct {
 	factsOff map[string]bool
 	// ending is the open turn's end as the adapter reported it, while withFacts reads the turn's end facts, with
 	// that turn's id: a host.shutdown in that window ends the turn with it, not with its own interrupted end.
-	ending       *turnEnding
-	turns        int
-	turnStart    time.Time
+	ending    *turnEnding
+	turns     int
+	turnStart time.Time
 	// turnEnd is when the log's last turn.ended was written (zero: none), rebuilt from the log on start: whether the
 	// provider's prompt cache can still be warm (AgentState.CacheCold).
-	turnEnd time.Time
+	turnEnd      time.Time
 	interruptCmd string
 	pendingID    string
 	pendingKind  event.EventKind
