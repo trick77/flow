@@ -318,6 +318,21 @@ against targeted escapes.
   (`host.Spec.forkBase`, kept), and the host adds it to the fork's prior cost on every start (its model totals until
   the fork logged its own); the fork's turns report only their own. Archiving: the spec's archive removes the
   directory the fork works in (its next start fails, `sharedCwd`); the fork's archive removes only its own directory.
+  **Built.** One spec session, one build (owner's rule): a create naming a spec that some session's `spec_id` names,
+  archived or not, is `conflict` (field `specId`); a deleted build (a failed create's undo) frees it. Decided under the
+  spec session's lock from the look to the insert, so of two creates at once one makes it. No unique index: rows
+  from before may hold several builds of one spec. `Session.builtBy` is the build (the oldest), read with the row
+  (`BuiltBy`, a subquery on `sessions_spec`, no column; a list costs no query per row); the create publishes the spec
+  session, and the undo of a failed one again. A built spec is frozen: the owner talks to the build session. Refused
+  `conflict` ("the spec is built: write to its build session"), under the spec session's lock as the build's create,
+  before any host start: `message.send` of any origin (the owner's, a peer's `send_message`, a report), `send_now`,
+  `shell.run`, `plan.reply`, `settings.set` (`Update`'s model, effort, mode; `changeSettings` again under the lock,
+  a held change too) and an image upload. Open: reading, the title, flags, an interrupt, a queued message's removal,
+  permission and question replies (they end what runs), archive. A peer's reply to it counts as delivered, a report
+  to it as told, unsent. The create also stops the spec session's host unless a turn of it runs: a cron or wake-up
+  the agent scheduled dies with it (the idle stop keeps a host with scheduled work). Its review session is reached
+  only from a turn of its own. Not closed: a message sent just before the build's create passes the check (the send
+  goes out after the lock): its turn runs, and queued messages behind it drain, as before the freeze.
 - **Owner preferences** (profile: `claudeAttribution`, `agentLanguage`, `agentInstructions`). Flow sends the current ones with every `SessionSpec`
   (`preferences`, read synchronously from the profile, so a session made right after a change gets it; a failed read
   fails a first start, while a session that has run, `last_seq` > 0, goes on without them with a warning, since

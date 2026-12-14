@@ -625,15 +625,18 @@ func TestSpec_deploy(t *testing.T) {
 		t.Helper()
 		return specOf(row(body))
 	}
-	lead := fromSpec(t, r, "p1",
-		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"auto","title":"o"}`)
+	// A spec has one build: each orchestrator from a spec of its own.
+	lead := func() string {
+		return fromSpec(t, r, "p1",
+			`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"auto","title":"o"}`)
+	}
 	const plain = `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"p"}`
-	if sp := spec(lead); sp.Deploy {
+	if sp := spec(lead()); sp.Deploy {
 		t.Error("no Deployer: deploy offered")
 	}
 	f := &fakeDeployer{registered: true}
 	r.svc.Deploy = f
-	if sp := spec(lead); !sp.Deploy || sp.Role != "orchestrator" {
+	if sp := spec(lead()); !sp.Deploy || sp.Role != "orchestrator" {
 		t.Errorf("orchestrator with a server: deploy %v, role %q", sp.Deploy, sp.Role)
 	}
 	if sp := spec(plain); !sp.Deploy {
@@ -653,13 +656,13 @@ func TestSpec_deploy(t *testing.T) {
 	f.mu.Lock()
 	f.registered = false
 	f.mu.Unlock()
-	if sp := spec(lead); sp.Deploy {
+	if sp := spec(lead()); sp.Deploy {
 		t.Error("no server: deploy offered")
 	}
 	f.mu.Lock()
 	f.registered, f.anyErr = true, errors.New("db")
 	f.mu.Unlock()
-	if sp := spec(lead); sp.Deploy {
+	if sp := spec(lead()); sp.Deploy {
 		t.Error("unreadable register: deploy offered")
 	}
 }

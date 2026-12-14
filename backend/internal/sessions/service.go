@@ -603,12 +603,21 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 			return apitypes.Session{}, err
 		}
 	}
-	// After the retry's answer: a spec planned anew since the first call does not refuse its repeat.
+	// After the retry's answer: a spec planned anew since the first call, or built by it, does not refuse its repeat.
 	specTitle, fork := "", false
+	unlockSpec := func() {}
+	defer func() { unlockSpec() }()
 	if in.SpecID != "" {
+		// One build per spec, decided under the spec session's lock until the row is in: of two creates at once one
+		// makes it, and a message to the spec (its send takes the same lock) goes before the freeze or is refused.
+		unlockSpec = s.Lock(in.SpecID)
 		spec, err := s.specSession(ctx, in.ProjectID, in.SpecID)
 		if err != nil {
 			return apitypes.Session{}, err
+		}
+		if spec.BuiltBy != nil {
+			return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "specId",
+				Detail: "the spec has a build session already"}
 		}
 		specTitle, fork = spec.Title, forks(st, in.Provider, spec)
 	}
@@ -727,6 +736,11 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 			return apitypes.Session{}, err
 		}
 	}
+	unlockSpec()
+	unlockSpec = func() {}
+	if se.SpecID != nil {
+		s.Publish(ctx, *se.SpecID) // built: open browsers show it frozen
+	}
 	// Until the session is usable a failure takes it back out: in the sandbox first (host unit, worktrees, the
 	// directory's claim; EnsureSession may have got that far before failing), through the no-start path so a
 	// stopped sandbox stays stopped, then the row. A retry then neither finds a half-made session nor its leftovers.
@@ -743,6 +757,9 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 			s.Log.Error("removing a failed session", "session", se.ID, "err", derr)
 		} else {
 			s.setWorktreesUnsure(se.ID, false) // the row is gone
+			if se.SpecID != nil {
+				s.Publish(ctx, *se.SpecID) // no longer built
+			}
 		}
 		// Gone like an archived one: the previews area drops what a request in the meantime left of it.
 		if s.Archived != nil {
@@ -764,6 +781,9 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 	s.Follow(se.ID)
 	if se.TitlePending {
 		s.retitle(se.ID, se.ProjectID, in.Message.Text)
+	}
+	if se.SpecID != nil {
+		s.stopFrozen(ctx, *se.SpecID)
 	}
 	se, err = s.Store.Get(ctx, se.ID)
 	if err != nil {
@@ -1886,6 +1906,21 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 	// Written here as well, a write landing after a mirrored correction would put the refused value back. The row
 	// write goes first: its guard (no setting aside of a busy session) refuses the request before anything reached the
 	// agent.
+	var set event.SettingsSet
+	if model != "" && model != se.Model {
+		set.Model = model
+	}
+	if effort != "" && effort != rowEffort(se) {
+		set.Effort = event.Effort(effort)
+	}
+	if mode != "" && string(mode) != se.Mode {
+		set.Mode = mode
+	}
+	changes := set.Model != "" || set.Effort != "" || set.Mode != ""
+	// A built spec keeps the settings it planned with; its title and flags stay open.
+	if changes && frozen(se) {
+		return apitypes.Session{}, errFrozen()
+	}
 	rowChange := title != "" || f.Pinned != nil || f.Settled != nil
 	if rowChange {
 		err := s.writeRow(ctx, se, Patch{Title: title, Pinned: f.Pinned, Settled: f.Settled})
@@ -1897,17 +1932,7 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 		}
 		s.Publish(ctx, id) // a settings change is announced by the follower's mirror, with the values in force
 	}
-	var set event.SettingsSet
-	if model != "" && model != se.Model {
-		set.Model = model
-	}
-	if effort != "" && effort != rowEffort(se) {
-		set.Effort = event.Effort(effort)
-	}
-	if mode != "" && string(mode) != se.Mode {
-		set.Mode = mode
-	}
-	if set.Model != "" || set.Effort != "" || set.Mode != "" {
+	if changes {
 		if err := s.changeSettings(ctx, id, set); err != nil {
 			return apitypes.Session{}, err
 		}
@@ -1963,6 +1988,9 @@ func (s *Service) changeSettings(ctx context.Context, id string, set event.Setti
 	cmdID := "settings-" + store.NewID()
 	s.Touch(id) // before the lock: an idle stop waiting for it then sees the change
 	defer s.Lock(id)()
+	if err := s.refuseFrozen(ctx, id, event.CmdSettingsSet); err != nil {
+		return err // built since Update read the row
+	}
 	if !s.hostDown(ctx, id) {
 		c, err := event.NewCommand(cmdID, id, event.CmdSettingsSet, set)
 		if err != nil {
@@ -2419,6 +2447,9 @@ func (s *Service) CommandHeld(ctx context.Context, id, cmdID string, kind event.
 func (s *Service) commandHeldLocked(ctx context.Context, id string, c event.Command, mayStart, stopAfter bool) (
 	flowdproto.CommandResult, bool, error) {
 	kind, cmdID := c.Kind, c.ID
+	if err := s.refuseFrozen(ctx, id, kind); err != nil {
+		return flowdproto.CommandResult{}, false, err
+	}
 	if kind == event.CmdMessageSendNow { // the one held command that starts a turn
 		se, err := s.Store.Get(ctx, id)
 		if err == nil {
@@ -3152,6 +3183,9 @@ func sessionBranch(b string) bool {
 // cannot be read.
 func (s *Service) hostForCommand(ctx context.Context, id string, c *event.Command) (flowdproto.API, error) {
 	defer s.Lock(id)()
+	if err := s.refuseFrozen(ctx, id, c.Kind); err != nil {
+		return nil, err // before the host: a built spec's is not started for it
+	}
 	api, _, err := s.ensureHost(ctx, id, "", true)
 	if err == nil {
 		s.Touch(id)
@@ -3209,6 +3243,9 @@ func (s *Service) Command(ctx context.Context, id, cmdID string, kind event.Comm
 // starts a stopped sandbox and a host that is not running.
 func (s *Service) PutAttachment(ctx context.Context, id, attachmentID string, data []byte) (flowdproto.AttachmentInfo, error) {
 	s.Touch(id) // before Host's lock, as Command does
+	if err := s.refuseFrozen(ctx, id, event.CmdMessageSend); err != nil {
+		return flowdproto.AttachmentInfo{}, err // an image is a message's: a built spec's host is not started for it
+	}
 	api, err := s.Host(ctx, id)
 	if err != nil {
 		return flowdproto.AttachmentInfo{}, err
@@ -3305,6 +3342,9 @@ func summary(se Session, branch string, wts []Worktree) apitypes.SessionSummary 
 	}
 	if se.SpecID != nil {
 		sum.SpecID = *se.SpecID
+	}
+	if se.BuiltBy != nil && rowKind(se) == apitypes.SessionKindSpec {
+		sum.BuiltBy = *se.BuiltBy
 	}
 	if waitsForOwner(se.Status) {
 		sum.WaitingFor = se.WaitingFor

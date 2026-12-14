@@ -36,6 +36,10 @@ type Session struct {
 	// FromSpec is whether this build session was started from an approved spec session, fixed at creation; unlike
 	// SpecID it outlives the spec's delete.
 	FromSpec bool
+	// BuiltBy is the build session started from this spec session (the oldest, should there be several from before
+	// the rule of one), read with the row from the build's spec_id, no column of its own; nil: none, the spec is not
+	// built. A built spec is frozen (frozen).
+	BuiltBy *string
 	// WorksIn is the session in whose worktrees (or plain directory, when that one has no repository) this one works,
 	// always its parent; it has no worktree rows. nil: a session in its own directory, which may have none either.
 	WorksIn *string

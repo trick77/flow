@@ -321,7 +321,7 @@ func (s *Service) archiveStuck(ctx context.Context, backoff map[string]reportBac
 }
 
 // report tells child's parent the child's status, read again under the report's lock: still due, the same status,
-// no wait holding it. A review session's parent, and a parent gone or archived, is told nothing, and the status counts
+// no wait holding it. A review session's parent, and a parent gone, archived or a built spec, is told nothing, and the status counts
 // as told. A failed send leaves the row due: the next pass sends the same command again. False only for a failed send.
 func (s *Service) report(ctx context.Context, api flowdproto.API, child Session) bool {
 	defer s.Lock("report-" + child.ID)()
@@ -344,7 +344,7 @@ func (s *Service) report(ctx context.Context, api flowdproto.API, child Session)
 	}
 	parent, err := s.Store.Get(ctx, *child.ParentID)
 	switch {
-	case errors.Is(err, ErrNotFound) || err == nil && parent.ArchivedAt != nil:
+	case errors.Is(err, ErrNotFound) || err == nil && (parent.ArchivedAt != nil || frozen(parent)):
 		s.markReported(ctx, child)
 		return true
 	case err != nil:

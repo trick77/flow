@@ -1279,6 +1279,10 @@ type SessionSummary struct {
 	SpecApprovedAt *time.Time `json:"specApprovedAt,omitempty"`
 	// The approved spec session this build session was started from. Absent: none, or that session is deleted.
 	SpecID string `json:"specId,omitempty"`
+	// The build session started from this spec session. Set: the spec is built and frozen, it takes no message, plan
+	// reply or settings change of the owner's (conflict); the owner talks to the build session. Absent: not built,
+	// or a build session.
+	BuiltBy string `json:"builtBy,omitempty"`
 	// The id of the composition the session was created with. Absent (empty): a standard session.
 	Composition string `json:"composition,omitempty"`
 	// The id of the session whose worktrees this one works in; repos and branch are then that session's. With
@@ -1631,8 +1635,9 @@ type SessionCreate struct {
 	// its first message tells the agent to build the plan above. The text may be blank either way (sent as none; the
 	// title is the spec's, without holdMessage only). A session that is not one (unknown, another project's, not a
 	// spec, not approved), a spec session and a session another one or a schedule starts are invalid_request (field
-	// specId). A composition (model is a composition's id) needs it, else spec_required; it then starts in mode as
-	// given.
+	// specId). One spec session, one build: a spec that has a build session (builtBy), archived or not, is conflict
+	// (field specId); a deleted build frees it. A composition (model is a composition's id) needs it, else
+	// spec_required; it then starts in mode as given.
 	SpecID string `json:"specId,omitempty"`
 	// Else derived from the first message.
 	Title   string         `json:"title,omitempty"`
