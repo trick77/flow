@@ -252,11 +252,55 @@ func TestDeployLostStart(t *testing.T) {
 			Input: raw(map[string]string{})})
 		l.add(event.KindToolFinished, event.ToolFinished{ToolID: "ls", Status: event.ToolStatusOk,
 			Output: "prod app/web ghcr.io/o/app:2 version=2 running/healthy last deploy r1 done"})
-		l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
 		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
 		if b := l.f.deployRuns["r1"]; !b.Before(lost) {
 			t.Fatalf("r1 began %v, want the lost start's begin, before its end %v", b, lost)
 		}
+	})
+	t.Run("self deploy, run queried", func(t *testing.T) {
+		l := released(t).lostStart("d", "2")
+		l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
+	})
+	// The list of targets claims only a done run whose target runs the asked version, on the start's server and
+	// target, not named before the start.
+	listed := func(l *log, tool, out string) {
+		l.add(event.KindToolStarted, event.ToolStarted{ToolID: tool, Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
+			Input: raw(map[string]string{})})
+		l.add(event.KindToolFinished, event.ToolFinished{ToolID: tool, Status: event.ToolStatusOk, Output: out})
+	}
+	for name, c := range map[string]struct {
+		version, out string
+		done         bool
+	}{
+		"listed among others": {"2", "staging app/web ghcr.io/o/app:1 version=1 running last deploy r7 done\n" +
+			"prod app/web ghcr.io/o/app:2 version=2 running/healthy last deploy r1 done", true},
+		"listed v prefix":        {"v2", "prod app/web ghcr.io/o/app:2 version=2 running last deploy r1 done", true},
+		"listed rolled back":     {"2", "prod app/web ghcr.io/o/app:1 version=1 running last deploy r1 rolled back", false},
+		"listed failed":          {"2", "prod app/web ghcr.io/o/app:2 version=2 running last deploy r1 failed", false},
+		"listed running":         {"2", "prod app/web ghcr.io/o/app:1 version=1 running last deploy r1 running", false},
+		"listed other version":   {"3", "prod app/web ghcr.io/o/app:2 version=2 running last deploy r1 done", false},
+		"listed other target":    {"2", "prod app/api ghcr.io/o/api:2 version=2 running last deploy r1 done", false},
+		"listed other server":    {"2", "staging app/web ghcr.io/o/app:2 version=2 running last deploy r1 done", false},
+		"listed unknown version": {"2", "prod app/web ghcr.io/o/app:2 version=? running last deploy r1 done", false},
+		"listed no version":      {"", "prod app/web ghcr.io/o/app:2 version=2 running last deploy r1 done", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := released(t).lostStart("d", c.version)
+			listed(l, "ls", c.out)
+			state := event.CourseStatePending
+			if c.done {
+				state = event.CourseStateDone
+			}
+			want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, state, 0)
+		})
+	}
+	t.Run("listed run named before the start", func(t *testing.T) {
+		l := released(t)
+		listed(l, "ls0", "prod app/web ghcr.io/o/app:2 version=2 running last deploy r0 done")
+		l.lostStart("d", "2")
+		listed(l, "ls", "prod app/web ghcr.io/o/app:2 version=2 running last deploy r0 done")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
 	})
 	t.Run("v prefix", func(t *testing.T) {
 		l := released(t).lostStart("d", "v2")
