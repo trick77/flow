@@ -124,22 +124,39 @@ func (s *Service) stopFrozen(ctx context.Context, id string) {
 	s.hostStopped(ctx, api, id)
 }
 
-// settleBuilt sets spec session id, built just now, aside (the Done shelf), as the owner's "mark done" does: the
-// owner works on in its build session, the spec is finished work in the list. A pinned spec is kept, settling would
-// clear its pin. Callers hold none of id's locks (SettleIf takes it). Not on the request's context: the build is
-// made, a client gone now must not leave the spec in the list (its retry answers early, settling nothing). A refusal
-// (a status mirrored busy meanwhile) or a failure is logged and never fails the build's create; a spec archived or
-// gone is no failure (a build from an archived spec is allowed).
+// settleBuilt sets spec session id, built just now, aside (setAside); a refusal (a status mirrored busy meanwhile) is
+// logged and never fails the build's create.
 func (s *Service) settleBuilt(ctx context.Context, id string) {
+	if s.setAside(ctx, id) {
+		s.Log.Warn("setting a built spec session aside: it is busy", "session", id)
+	}
+}
+
+// setAside sets spec session id, built or a revision sent to its build (settleSent), aside (the Done shelf), as the
+// owner's "mark done" does: the owner works on in its build session, the spec is finished work in the list. A pinned
+// spec is kept, settling would clear its pin. Set aside, it is marked seen, as a schedule's settled run is: a turn end
+// the owner has not looked at would count on the tab's badge while no row of the main list shows it. Callers hold none
+// of id's locks (SettleIf takes it). Not on the request's context: the build is made, a client gone now must not leave
+// the spec in the list (its retry answers early, settling nothing). A failure is logged; a spec archived or gone is no
+// failure (a build from an archived spec is allowed). Whether it was refused for a busy status (conflict, field
+// settled), not logged here.
+func (s *Service) setAside(ctx context.Context, id string) (busy bool) {
 	ctx = context.WithoutCancel(ctx)
 	err := s.SettleIf(ctx, id, func(st RunState) bool { return !st.Pinned })
 	var ae *apitypes.Error
 	switch {
-	case err == nil, errors.Is(err, ErrKept):
+	case err == nil:
+		if err := s.MarkAllSeen(ctx, id); err != nil {
+			s.Log.Warn("marking a spec session set aside seen", "session", id, "err", err)
+		}
+	case errors.Is(err, ErrKept):
 	case errors.As(err, &ae) && (ae.Code == apitypes.ErrorCodeNotFound || ae.Code == apitypes.ErrorCodeSessionArchived):
+	case errors.As(err, &ae) && ae.Code == apitypes.ErrorCodeConflict && ae.Field == "settled":
+		return true
 	default:
-		s.Log.Warn("setting a built spec session aside", "session", id, "err", err)
+		s.Log.Warn("setting a built or sent spec session aside", "session", id, "err", err)
 	}
+	return false
 }
 
 // errNoSpec is approvedSpec's answer when the plan is not to be had, however often the send is tried: the spec

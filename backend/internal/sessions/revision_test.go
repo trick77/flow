@@ -216,6 +216,81 @@ func TestRevision_waitsForItsTurn(t *testing.T) {
 	}
 }
 
+// A revision sent goes to the Done shelf, marked seen. Sent at its turn's end, while the row still says working (the
+// host logs its done status right after turn.ended), it goes at that status, once: brought back (Reopen), it stays.
+// A pinned revision is sent and kept.
+func TestRevision_setAside(t *testing.T) {
+	t.Run("at the approval", func(t *testing.T) {
+		r := newRig(t)
+		spec, _ := builtSpec(t, r)
+		rev := revision(t, r, spec, "v1")
+		approve(t, r, rev.ID)
+		if se := row(t, r, rev.ID); se.RevisionSentAt == nil || se.SettledAt == nil || se.Pinned || se.Unseen {
+			t.Errorf("sent at the approval: sent at %v, settled at %v, pinned %v, unseen %v", se.RevisionSentAt,
+				se.SettledAt, se.Pinned, se.Unseen)
+		}
+	})
+
+	t.Run("at the status after its turn's end", func(t *testing.T) {
+		ctx := t.Context()
+		r := newRig(t)
+		spec, _ := builtSpec(t, r)
+		rev := revision(t, r, spec, "v1")
+		mirrorOne := func(kind event.EventKind, payload any) Session {
+			t.Helper()
+			se := row(t, r, rev.ID)
+			e := ev(t, se.LastSeq+1, 0, kind, payload)
+			r.svc.mirror(ctx, scripted{API: r.sb.api, evs: []event.Event{e}}, se, map[string]bool{},
+				map[string]toolInfo{})
+			r.svc.reviewing.Wait()
+			return row(t, r, rev.ID)
+		}
+		done := r.svc.markSending(rev.ID) // a message on its way: the approval's send waits for the turn's end
+		approve(t, r, rev.ID)
+		done()
+		status := func(st event.SessionStatus) Session {
+			return mirrorOne(event.KindSessionStatus, event.SessionStatusChanged{Status: st})
+		}
+		if se := status(event.SessionStatusWorking); se.RevisionSentAt != nil {
+			t.Fatalf("sent while a message is on its way: sent at %v", se.RevisionSentAt)
+		}
+		se := mirrorOne(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+		if se.RevisionSentAt == nil || se.SettledAt != nil || se.Status != string(event.SessionStatusWorking) {
+			t.Fatalf("at the turn's end: sent at %v, settled at %v, status %s", se.RevisionSentAt, se.SettledAt,
+				se.Status)
+		}
+		se = status(event.SessionStatusDone)
+		if se.SettledAt == nil || se.Unseen {
+			t.Fatalf("at the done status: settled at %v, unseen %v", se.SettledAt, se.Unseen)
+		}
+		reopen := false
+		if _, err := r.svc.Update(ctx, rev.ID, apitypes.SessionUpdate{}, Flags{Settled: &reopen}); err != nil {
+			t.Fatal(err)
+		}
+		if se := status(event.SessionStatusIdle); se.SettledAt != nil {
+			t.Errorf("set aside again after Reopen: settled at %v", se.SettledAt)
+		}
+	})
+
+	t.Run("pinned", func(t *testing.T) {
+		r := newRig(t)
+		spec, build := builtSpec(t, r)
+		rev := revision(t, r, spec, "v1")
+		pinned := true
+		if err := r.svc.Store.Update(t.Context(), rev.ID, Patch{Pinned: &pinned}); err != nil {
+			t.Fatal(err)
+		}
+		approve(t, r, rev.ID)
+		if se := row(t, r, rev.ID); se.RevisionSentAt == nil || !se.Pinned || se.SettledAt != nil {
+			t.Errorf("pinned revision: sent at %v, pinned %v, settled at %v", se.RevisionSentAt, se.Pinned,
+				se.SettledAt)
+		}
+		if got := userMessages(t, r, build); len(got) != 2 || got[1].Spec == nil || got[1].Spec.SessionID != rev.ID {
+			t.Errorf("pinned revision's send %+v", got)
+		}
+	})
+}
+
 // A queued revision delivery is not the owner's to remove: it is stamped sent and would be lost. Another message's
 // removal goes to the host.
 func TestRevision_notRemoved(t *testing.T) {

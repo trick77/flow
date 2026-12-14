@@ -1322,8 +1322,9 @@ type SessionSummary struct {
 	// Put at the top of the sidebar by the owner; a session another one started cannot be.
 	Pinned bool `json:"pinned,omitempty"`
 	// Set aside by the owner, by the idle rule, as a schedule's changed run or as a spec once the owner's build is
-	// created from it (a pinned spec is kept; a refusal is logged, the build starts anyway): out of the sidebar's
-	// main list, not archived. A session another one started cannot be.
+	// created from it or, a revision, once it is sent to its build (a pinned spec is kept; a refusal is logged, the
+	// build starts or the revision goes anyway): out of the sidebar's main list, not archived. A session another one
+	// started cannot be.
 	Settled bool `json:"settled,omitempty"`
 	// The session's host has prompts scheduled to run later: its last schedule.updated had items.
 	Scheduled bool `json:"scheduled,omitempty"`
