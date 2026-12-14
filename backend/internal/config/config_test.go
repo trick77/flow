@@ -6,10 +6,27 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/trick77/flow/internal/decide"
 )
 
+// lookup reads vars; the decision model's required key has a value unless vars names it.
 func lookup(vars map[string]string) func(string) string {
-	return func(name string) string { return vars[name] }
+	return func(name string) string {
+		if v, ok := vars[name]; ok || name != decide.KeyEnv {
+			return v
+		}
+		return "fixture-key"
+	}
+}
+
+func TestLoad_decisionKeyRequired(t *testing.T) {
+	for _, v := range []string{"", "  "} {
+		_, err := Load(lookup(oidcVars(map[string]string{decide.KeyEnv: v})))
+		if err == nil || !strings.Contains(err.Error(), decide.KeyEnv) {
+			t.Errorf("key %q: err %v, want one naming %s", v, err, decide.KeyEnv)
+		}
+	}
 }
 
 // oidcVars is a complete oidc-mode environment plus extra.
@@ -22,6 +39,7 @@ func oidcVars(extra map[string]string) map[string]string {
 		"BACKEND_OIDC_ALLOWED_SUBJECT": "owner-sub",
 		"BACKEND_SESSION_SECRET":       strings.Repeat("s", 32),
 		"BACKEND_SEAL_KEY":             "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+		decide.KeyEnv:                  "fixture-key",
 	}
 	maps.Copy(vars, extra)
 	return vars

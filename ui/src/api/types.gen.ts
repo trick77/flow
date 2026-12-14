@@ -265,6 +265,55 @@ export interface Idea {
   doneAt?: string;
 }
 
+/**
+ * A transition the decision model reads: the owner's reply to a mock (spec session), a unit's report,
+ * the owner's message in a build from a spec (correction or change of scope), the agent's final reply
+ * (does it leave a decision to the owner).
+ */
+export type CourseQuestion = "mock_review_reply" | "unit_report" | "scope_change" | "open_decision";
+export const COURSE_QUESTION_VALUES: readonly CourseQuestion[] = ["mock_review_reply", "unit_report", "scope_change", "open_decision"];
+
+/** The session's kind. */
+export type CourseDecisionKind = "spec" | "build";
+export const COURSE_DECISION_KIND_VALUES: readonly CourseDecisionKind[] = ["spec", "build"];
+
+/** failed: no answer, errorClass says why (dropped: the queue was full). */
+export type CourseDecisionState = "pending" | "answered" | "failed";
+export const COURSE_DECISION_STATE_VALUES: readonly CourseDecisionState[] = ["pending", "answered", "failed"];
+
+export interface CourseDecision {
+  id: number;
+  projectId: string;
+  /** The session whose event asked it; it may be archived. */
+  sessionId: string;
+  /** The event that asked it. */
+  seq: number;
+  question: CourseQuestion;
+  kind: CourseDecisionKind;
+  state: CourseDecisionState;
+  errorClass?: string;
+  /** A choice question's answer. */
+  choice?: string;
+  /** A choice's confidence, 0 to 1. */
+  confidence?: number;
+  /** A predicate's probability that it holds (open_decision). */
+  probability?: number;
+  /** A choice's probability per value; empty for a predicate. */
+  probabilities: Record<string, number>;
+  /** The model declined to answer. */
+  refused: boolean;
+  /** The transition Flow would take: mock, plan, stay, units, code_review, build, revision, owner, agent. */
+  expected?: string;
+  /**
+   * What the agent did, in the same words; absent until seen (a server restart in between leaves it
+   * absent).
+   */
+  actual?: string;
+  askedAt: string;
+  answeredAt?: string;
+  actedAt?: string;
+}
+
 export interface FlakyTest {
   /** owner/name */
   repo: string;

@@ -1,0 +1,385 @@
+package decisions
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/trick77/ship/kit/waittest"
+
+	"github.com/trick77/flow/internal/coursemachine"
+	"github.com/trick77/flow/internal/decide"
+	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/metering"
+)
+
+// memStore is a Store in memory.
+type memStore struct {
+	mu   sync.Mutex
+	rows map[int64]*Decision
+	keys map[[3]any]int64
+	next int64
+}
+
+func newMem() *memStore { return &memStore{rows: map[int64]*Decision{}, keys: map[[3]any]int64{}} }
+
+func (m *memStore) Ask(_ context.Context, d Decision) (int64, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := [3]any{d.SessionID, d.Seq, d.Question}
+	if _, ok := m.keys[k]; ok {
+		return 0, false, nil
+	}
+	m.next++
+	d.ID, d.State = m.next, StatePending
+	m.rows[d.ID], m.keys[k] = &d, d.ID
+	return d.ID, true, nil
+}
+
+func (m *memStore) Answer(_ context.Context, d Decision) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r := m.rows[d.ID]
+	if r.State != StatePending {
+		return nil
+	}
+	r.State, r.Choice, r.Confidence, r.Probability, r.Expected, r.Refused = StateAnswered, d.Choice, d.Confidence,
+		d.Probability, d.Expected, d.Refused
+	return nil
+}
+
+func (m *memStore) Fail(_ context.Context, id int64, class string, _ time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r := m.rows[id]; r.State == StatePending {
+		r.State, r.ErrorClass = StateFailed, class
+	}
+	return nil
+}
+
+func (m *memStore) Act(_ context.Context, id int64, actual string, _ time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r := m.rows[id]; r.Actual == "" {
+		r.Actual = actual
+	}
+	return nil
+}
+
+func (m *memStore) List(context.Context, string, int) ([]Decision, error) { return nil, nil }
+
+// get is the row the event at seq asked q, a copy; ok false when none.
+func (m *memStore) get(seq int64, q coursemachine.Question) (Decision, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.rows {
+		if r.Seq == seq && r.Question == string(q) {
+			return *r, true
+		}
+	}
+	return Decision{}, false
+}
+
+func (m *memStore) count() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.rows)
+}
+
+// asker answers from a table; block, when set, holds every call until it is closed.
+type asker struct {
+	mu      sync.Mutex
+	answers map[string]decide.Answer
+	err     error
+	block   chan struct{}
+	inputs  map[string]string
+}
+
+func (a *asker) Ask(ctx context.Context, task, _, _ string, _ decide.Question, input string) (decide.Answer, error) {
+	if a.block != nil {
+		select {
+		case <-a.block:
+		case <-ctx.Done():
+			return decide.Answer{}, ctx.Err()
+		}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.inputs == nil {
+		a.inputs = map[string]string{}
+	}
+	a.inputs[task] = input
+	if a.err != nil {
+		return decide.Answer{}, a.err
+	}
+	return a.answers[task], nil
+}
+
+type fixture struct {
+	t     *testing.T
+	o     *Observer
+	store *memStore
+	ask   *asker
+	se    metering.Session
+	seq   int64
+}
+
+func newFixture(t *testing.T, info Info, a *asker) *fixture {
+	t.Helper()
+	m := newMem()
+	o := &Observer{Store: m, Asker: a, Lookup: func(context.Context, string) (Info, error) { return info, nil }}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { o.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); waittest.Done(t, "observer stops", done) })
+	return &fixture{t: t, o: o, store: m, ask: a, se: metering.Session{ID: "s1", ProjectID: "p1"}}
+}
+
+// send logs one event and returns its seq.
+func (f *fixture) send(kind event.EventKind, payload any) int64 {
+	f.t.Helper()
+	f.seq++
+	e, err := event.New(f.se.ID, kind, time.Unix(f.seq, 0), payload)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	e.Seq = f.seq
+	if err := f.o.Observe(context.Background(), f.se, e); err != nil {
+		f.t.Fatalf("Observe: %v", err)
+	}
+	return e.Seq
+}
+
+// answered waits for the question seq asked to be answered or failed.
+func (f *fixture) answered(seq int64, q coursemachine.Question) Decision {
+	f.t.Helper()
+	var d Decision
+	waittest.For(f.t, string(q)+" answered", func() bool {
+		var ok bool
+		d, ok = f.store.get(seq, q)
+		return ok && d.State != StatePending
+	})
+	return d
+}
+
+func course(steps ...event.CourseStep) *event.CourseUpdated {
+	return &event.CourseUpdated{Steps: steps}
+}
+
+func sure(choice string) decide.Answer { return decide.Answer{Choice: choice, Confidence: 0.95} }
+
+func TestMockReviewReply(t *testing.T) {
+	f := newFixture(t, Info{Kind: "spec"}, &asker{answers: map[string]decide.Answer{
+		"mock_review_reply": sure("change")}})
+	f.send(event.KindCourseUpdated, course(
+		event.CourseStep{ID: event.CourseStepIdMock, State: event.CourseStateDone, Round: 1},
+		event.CourseStep{ID: event.CourseStepIdMockReview, State: event.CourseStateRunning, Round: 1},
+		event.CourseStep{ID: event.CourseStepIdPlan, State: event.CourseStatePending, Round: 1}))
+	seq := f.send(event.KindMessageUser, event.UserMessage{MessageID: "m", Origin: event.MessageOriginUser,
+		Text: "the button should be blue"})
+	d := f.answered(seq, coursemachine.MockReviewReply)
+	if d.Choice != "change" || d.Expected != string(coursemachine.ToMock) || d.Kind != "spec" {
+		t.Errorf("decision = %+v", d)
+	}
+	// The agent builds the next mock round: the act is "mock", a later course change does not move it.
+	f.send(event.KindCourseUpdated, course(
+		event.CourseStep{ID: event.CourseStepIdMock, State: event.CourseStateRunning, Round: 2},
+		event.CourseStep{ID: event.CourseStepIdPlan, State: event.CourseStatePending, Round: 1}))
+	f.send(event.KindCourseUpdated, course(
+		event.CourseStep{ID: event.CourseStepIdMock, State: event.CourseStateDone, Round: 2},
+		event.CourseStep{ID: event.CourseStepIdPlan, State: event.CourseStateRunning, Round: 2}))
+	if d, _ := f.store.get(seq, coursemachine.MockReviewReply); d.Actual != string(coursemachine.ToMock) {
+		t.Errorf("actual = %q", d.Actual)
+	}
+}
+
+func TestMockReplyOnlyWhileTheMockWaits(t *testing.T) {
+	f := newFixture(t, Info{Kind: "spec"}, &asker{})
+	f.send(event.KindCourseUpdated, course(event.CourseStep{ID: event.CourseStepIdPlan, State: event.CourseStateRunning,
+		Round: 1}))
+	f.send(event.KindMessageUser, event.UserMessage{Origin: event.MessageOriginUser, Text: "plan it"})
+	if n := f.store.count(); n != 0 {
+		t.Errorf("%d questions without a mock waiting", n)
+	}
+}
+
+func TestScopeChangeAndOpenDecision(t *testing.T) {
+	f := newFixture(t, Info{Kind: "build", FromSpec: true}, &asker{answers: map[string]decide.Answer{
+		"scope_change":  sure("scope_change"),
+		"open_decision": {Probability: 0.9},
+	}})
+	// The first message carries the spec: never a question.
+	f.send(event.KindMessageUser, event.UserMessage{Origin: event.MessageOriginUser, Text: "",
+		Spec: &event.MessageSpec{SessionID: "spec", Plan: "the plan"}})
+	if n := f.store.count(); n != 0 {
+		t.Fatalf("%d questions on the spec message", n)
+	}
+	seq := f.send(event.KindMessageUser, event.UserMessage{Origin: event.MessageOriginUser,
+		Text: "also add an export to CSV"})
+	f.send(event.KindTurnStarted, event.TurnStarted{})
+	f.send(event.KindAssistantText, event.AssistantText{BlockID: "b1", Text: "Thinking."})
+	f.send(event.KindAssistantText, event.AssistantText{BlockID: "b2", Text: "CSV export is outside the spec. Revise it?"})
+	end := f.send(event.KindTurnEnded, event.TurnEnded{})
+	d := f.answered(seq, coursemachine.ScopeChange)
+	if d.Expected != string(coursemachine.Revision) || d.Actual != string(coursemachine.Revision) {
+		t.Errorf("scope change = %+v", d)
+	}
+	o := f.answered(end, coursemachine.OpenDecision)
+	if o.Expected != string(coursemachine.ToOwner) || o.Probability == nil || *o.Probability != 0.9 {
+		t.Errorf("open decision = %+v", o)
+	}
+	if got := f.ask.inputs["open_decision"]; got != "CSV export is outside the spec. Revise it?" {
+		t.Errorf("open decision read %q, want the final reply", got)
+	}
+	f.send(event.KindMessageUser, event.UserMessage{Origin: event.MessageOriginUser, Text: "yes, revise"})
+	if o, _ := f.store.get(end, coursemachine.OpenDecision); o.Actual != string(coursemachine.ToOwner) {
+		t.Errorf("open decision actual = %q", o.Actual)
+	}
+}
+
+func TestScopeChangeBuilt(t *testing.T) {
+	f := newFixture(t, Info{Kind: "build", FromSpec: true}, &asker{answers: map[string]decide.Answer{
+		"scope_change": sure("correction")}})
+	seq := f.send(event.KindMessageUser, event.UserMessage{Origin: event.MessageOriginUser, Text: "rename the button"})
+	f.send(event.KindTurnStarted, event.TurnStarted{})
+	f.send(event.KindToolStarted, event.ToolStarted{ToolID: "t1", Name: "Agent", Kind: event.ToolKindSubagent,
+		AgentType: "implementer"})
+	f.send(event.KindTurnEnded, event.TurnEnded{})
+	if d := f.answered(seq, coursemachine.ScopeChange); d.Expected != string(coursemachine.Build) ||
+		d.Actual != string(coursemachine.Build) {
+		t.Errorf("decision = %+v", d)
+	}
+}
+
+func TestUnitReport(t *testing.T) {
+	f := newFixture(t, Info{Kind: "build", FromSpec: true}, &asker{answers: map[string]decide.Answer{
+		"unit_report": sure("partial")}})
+	f.send(event.KindCourseUpdated, &event.CourseUpdated{
+		Steps: []event.CourseStep{{ID: event.CourseStepIdUnits, State: event.CourseStateRunning, Round: 1},
+			{ID: event.CourseStepIdCodeReview, State: event.CourseStatePending, Round: 1}},
+		Units: []event.CourseUnit{{ID: "t1", State: event.CourseUnitStateRunning}}})
+	f.send(event.KindToolStarted, event.ToolStarted{ToolID: "t1", Kind: event.ToolKindSubagent, AgentType: "implementer"})
+	seq := f.send(event.KindToolFinished, event.ToolFinished{ToolID: "t1", Status: event.ToolStatusOk,
+		Output: "Done the parser; the gate is red on two tests."})
+	d := f.answered(seq, coursemachine.UnitReport)
+	if d.Expected != string(coursemachine.ToUnits) {
+		t.Errorf("decision = %+v", d)
+	}
+	// The orchestrator goes on to the review: the act says so.
+	f.send(event.KindCourseUpdated, &event.CourseUpdated{
+		Steps: []event.CourseStep{{ID: event.CourseStepIdUnits, State: event.CourseStateDone, Round: 1},
+			{ID: event.CourseStepIdCodeReview, State: event.CourseStateRunning, Round: 1}},
+		Units: []event.CourseUnit{{ID: "t1", State: event.CourseUnitStateDone}}})
+	if d, _ := f.store.get(seq, coursemachine.UnitReport); d.Actual != string(coursemachine.ToCodeReview) {
+		t.Errorf("actual = %q", d.Actual)
+	}
+}
+
+func TestChildReport(t *testing.T) {
+	f := newFixture(t, Info{Kind: "build", FromSpec: true}, &asker{answers: map[string]decide.Answer{
+		"unit_report": sure("blocked")}})
+	seq := f.send(event.KindChildReported, event.ChildReported{Session: "c", Outcome: event.ReportOutcomeDone,
+		Summary: "I need to know which database to use."})
+	if d := f.answered(seq, coursemachine.UnitReport); d.Expected != string(coursemachine.ToOwner) {
+		t.Errorf("decision = %+v", d)
+	}
+	if got := f.ask.inputs["unit_report"]; got == "" || got[:len("Outcome Flow read")] != "Outcome Flow read" {
+		t.Errorf("input = %q", got)
+	}
+	f.send(event.KindChildReported, event.ChildReported{Session: "peer", Peer: true, Summary: "my reply"})
+	if n := f.store.count(); n != 1 {
+		t.Errorf("a peer's reply asked: %d rows", n)
+	}
+}
+
+func TestNotObserved(t *testing.T) {
+	for name, info := range map[string]Info{
+		"plain build": {Kind: "build"},
+		"worker":      {Kind: "build", FromSpec: true, Worker: true},
+	} {
+		f := newFixture(t, info, &asker{})
+		f.send(event.KindMessageUser, event.UserMessage{Origin: event.MessageOriginUser, Text: "do more"})
+		f.send(event.KindAssistantText, event.AssistantText{Text: "Which one?"})
+		f.send(event.KindTurnEnded, event.TurnEnded{})
+		if n := f.store.count(); n != 0 {
+			t.Errorf("%s: %d questions", name, n)
+		}
+	}
+}
+
+// A replayed event asks nothing twice.
+func TestReplay(t *testing.T) {
+	f := newFixture(t, Info{Kind: "build", FromSpec: true}, &asker{answers: map[string]decide.Answer{
+		"scope_change": sure("correction")}})
+	e, _ := event.New("s1", event.KindMessageUser, time.Unix(1, 0), event.UserMessage{Origin: event.MessageOriginUser,
+		Text: "fix the typo"})
+	e.Seq = 7
+	for range 2 {
+		_ = f.o.Observe(context.Background(), f.se, e)
+	}
+	f.answered(7, coursemachine.ScopeChange)
+	if n := f.store.count(); n != 1 {
+		t.Errorf("%d rows", n)
+	}
+}
+
+// Observe never waits on the model, and a question past the queue's bound is recorded dropped.
+func TestObserveNeverWaits(t *testing.T) {
+	a := &asker{block: make(chan struct{})}
+	f := newFixture(t, Info{Kind: "build", FromSpec: true}, a)
+	n := queueLen + workers + 5
+	for range n {
+		f.send(event.KindMessageUser, event.UserMessage{Origin: event.MessageOriginUser, Text: "and this"})
+	}
+	if c := f.store.count(); c != n {
+		t.Fatalf("%d rows, want %d", c, n)
+	}
+	dropped := 0
+	f.store.mu.Lock()
+	for _, r := range f.store.rows {
+		if r.State == StateFailed && r.ErrorClass == "dropped" {
+			dropped++
+		}
+	}
+	f.store.mu.Unlock()
+	if dropped < 5 {
+		t.Errorf("%d dropped, want at least 5", dropped)
+	}
+	close(a.block)
+}
+
+func TestPendingBounded(t *testing.T) {
+	f := newFixture(t, Info{Kind: "build", FromSpec: true}, &asker{answers: map[string]decide.Answer{
+		"unit_report": sure("complete")}})
+	for i := range maxPending + 3 {
+		f.send(event.KindChildReported, event.ChildReported{Session: "c", Summary: "done " + string(rune('a'+i))})
+	}
+	f.o.mu.Lock()
+	n := len(f.o.live["s1"].pending)
+	f.o.mu.Unlock()
+	if n != maxPending {
+		t.Errorf("%d pending, want %d", n, maxPending)
+	}
+}
+
+func TestFailedQuestion(t *testing.T) {
+	f := newFixture(t, Info{Kind: "build", FromSpec: true}, &asker{err: errors.New("503")})
+	seq := f.send(event.KindMessageUser, event.UserMessage{Origin: event.MessageOriginUser, Text: "x"})
+	if d := f.answered(seq, coursemachine.ScopeChange); d.State != StateFailed || d.ErrorClass != "error" {
+		t.Errorf("decision = %+v", d)
+	}
+}
+
+func TestForget(t *testing.T) {
+	f := newFixture(t, Info{Kind: "spec"}, &asker{})
+	f.send(event.KindTurnStarted, event.TurnStarted{})
+	f.o.Forget("s1")
+	f.o.mu.Lock()
+	_, ok := f.o.live["s1"]
+	f.o.mu.Unlock()
+	if ok {
+		t.Error("state kept after Forget")
+	}
+}

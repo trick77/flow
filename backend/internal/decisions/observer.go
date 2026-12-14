@@ -1,0 +1,467 @@
+// Package decisions is the course's shadow phase (docs/architecture.md, "Course decisions"): at the transitions free
+// text decides, Flow asks the decision model (internal/decide), records the transition it would take
+// (internal/coursemachine) and what the agent did, and steers nothing. The pairs calibrate the thresholds before
+// Flow takes the transitions itself.
+package decisions
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/trick77/flow/internal/coursemachine"
+	"github.com/trick77/flow/internal/decide"
+	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/metering"
+)
+
+// Info is what the observer needs of a session's row.
+type Info struct {
+	// Kind is spec or build ("" reads as build).
+	Kind string
+	// FromSpec: a build started from an approved spec session.
+	FromSpec bool
+	// Worker: started by another session (a parent): its reports reach its parent, its course is none.
+	Worker bool
+	// Course is the last course.updated's data as stored on the row, "" for none.
+	Course string
+}
+
+// Asker puts a question to the decision model; *decide.Client is one.
+type Asker interface {
+	Ask(ctx context.Context, task, sessionID, projectID string, q decide.Question, input string) (decide.Answer, error)
+}
+
+// queueLen bounds the questions waiting for the model: a follower catching up on a backlog asks in a burst, and a
+// question past the bound is dropped (recorded failed, "dropped") rather than holding the follower.
+const queueLen = 64
+
+// workers is how many questions are asked at once.
+const workers = 2
+
+// maxPending bounds the decisions a session keeps waiting for an act: one whose act never shows (a unit report the
+// course never answers) must not pile up for the session's life.
+const maxPending = 32
+
+// askTimeout bounds one question.
+const askTimeout = 60 * time.Second
+
+// Observer is a sessions.Meter: it reads each event of a session's log and asks at the transitions. Observe never
+// fails and never waits on the model. Run asks the queued questions.
+type Observer struct {
+	Store  Store
+	Asker  Asker
+	Lookup func(ctx context.Context, id string) (Info, error)
+	Log    *slog.Logger
+	// Now is the clock; time.Now by default.
+	Now func() time.Time
+
+	once  sync.Once
+	queue chan job
+	runs  sync.WaitGroup
+
+	mu   sync.Mutex
+	live map[string]*state
+}
+
+// job is one question to ask.
+type job struct {
+	id        int64
+	sessionID string
+	projectID string
+	q         coursemachine.Question
+	input     string
+	facts     coursemachine.Facts
+}
+
+// state is what the observer keeps of a followed session, from Observe until Forget; a server restart rebuilds it
+// from the row and the events that follow (decisions pending then never learn their act).
+type state struct {
+	info   Info
+	course *event.CourseUpdated
+	// text is the turn's last assistant text, the final reply once the turn ends.
+	text string
+	// implementers are the turn's open implementer runs, by tool id.
+	implementers map[string]bool
+	// built: the turn started a unit or added commits.
+	built   bool
+	pending []pend
+}
+
+// pend is an asked decision waiting for what the agent does.
+type pend struct {
+	id   int64
+	q    coursemachine.Question
+	base snapshot
+}
+
+// snapshot is the course at the ask, to tell what moved since.
+type snapshot struct {
+	units     int
+	mockRound int
+	planState event.CourseState
+	planRound int
+	// reviewRound counts the code review's passes begun: a round up, or a pending one begun, is a review started.
+	reviewRound int
+}
+
+func (o *Observer) now() time.Time {
+	if o.Now != nil {
+		return o.Now()
+	}
+	return time.Now()
+}
+
+func (o *Observer) logger() *slog.Logger {
+	if o.Log != nil {
+		return o.Log
+	}
+	return slog.Default()
+}
+
+func (o *Observer) init() {
+	o.once.Do(func() {
+		o.queue = make(chan job, queueLen)
+		o.live = map[string]*state{}
+	})
+}
+
+// Start runs Run in the background; Wait waits for it to return.
+func (o *Observer) Start(ctx context.Context) {
+	o.runs.Go(func() { o.Run(ctx) })
+}
+
+// Run asks the queued questions until ctx ends.
+func (o *Observer) Run(ctx context.Context) {
+	o.init()
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case j := <-o.queue:
+					o.ask(ctx, j)
+				}
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// Wait returns once Start's Run has returned: no question is asked or recorded after it.
+func (o *Observer) Wait() { o.runs.Wait() }
+
+// ask puts j to the model and records the answer and the expected transition.
+func (o *Observer) ask(ctx context.Context, j job) {
+	actx, cancel := context.WithTimeout(ctx, askTimeout)
+	defer cancel()
+	q := decide.Question{Name: string(j.q), Instructions: instructions[j.q], Choices: coursemachine.Choices[j.q]}
+	a, err := o.Asker.Ask(actx, string(j.q), j.sessionID, j.projectID, q, j.input)
+	if ctx.Err() != nil {
+		return
+	}
+	at := o.now()
+	if err != nil {
+		class := "error"
+		if actx.Err() != nil {
+			class = "timeout"
+		}
+		if ferr := o.Store.Fail(ctx, j.id, class, at); ferr != nil {
+			o.logger().Warn("decisions: recording a failed question", "id", j.id, "err", ferr)
+		}
+		return
+	}
+	d := Decision{ID: j.id, Choice: a.Choice, Probabilities: a.Probabilities, Refused: a.Refused, AnsweredAt: &at,
+		Expected: string(coursemachine.Expect(j.q, a, j.facts))}
+	if !a.Refused {
+		if j.q == coursemachine.OpenDecision {
+			d.Probability = &a.Probability
+		} else {
+			d.Confidence = &a.Confidence
+		}
+	}
+	if err := o.Store.Answer(ctx, d); err != nil {
+		o.logger().Warn("decisions: recording an answer", "id", j.id, "err", err)
+	}
+}
+
+// Forget implements sessions.Meter.
+func (o *Observer) Forget(sessionID string) {
+	o.init()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	delete(o.live, sessionID)
+}
+
+// Observe implements sessions.Meter. It never returns an error: a fault here must not hold the follower.
+func (o *Observer) Observe(ctx context.Context, se metering.Session, e event.Event) error {
+	if e.Seq <= 0 {
+		return nil
+	}
+	p, err := e.Payload()
+	if err != nil {
+		return nil //nolint:nilerr // an unknown or broken payload asks nothing
+	}
+	o.init()
+	st := o.state(ctx, se.ID)
+	if st == nil {
+		return nil
+	}
+	o.mu.Lock()
+	asks := o.apply(st, se, e, p)
+	o.mu.Unlock()
+	for _, a := range asks {
+		o.begin(ctx, st, se, e, a)
+	}
+	return nil
+}
+
+// state is the session's, looked up on its first event; nil when the session is no one's to observe (a worker, a
+// build not from a spec) or its row cannot be read now (asked again at its next event).
+func (o *Observer) state(ctx context.Context, id string) *state {
+	o.mu.Lock()
+	st, ok := o.live[id]
+	o.mu.Unlock()
+	if ok {
+		return st
+	}
+	info, err := o.Lookup(ctx, id)
+	if err != nil {
+		if ctx.Err() == nil {
+			o.logger().Debug("decisions: reading the session", "session", id, "err", err)
+		}
+		return nil
+	}
+	st = &state{info: info, implementers: map[string]bool{}}
+	if info.Course != "" {
+		var cu event.CourseUpdated
+		if err := jsonUnmarshal(info.Course, &cu); err == nil {
+			st.course = &cu
+		}
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if cur, ok := o.live[id]; ok {
+		return cur
+	}
+	o.live[id] = st
+	return st
+}
+
+// observed reports whether the session's course is one the questions are about.
+func (st *state) observed() bool {
+	return !st.info.Worker && (st.info.Kind == "spec" || st.info.FromSpec)
+}
+
+// askNow is a question an event raised.
+type askNow struct {
+	q     coursemachine.Question
+	input string
+	facts coursemachine.Facts
+}
+
+// apply takes e into st, records the acts it shows, and returns the questions it raises. Under o.mu.
+func (o *Observer) apply(st *state, se metering.Session, e event.Event, p any) []askNow {
+	if !st.observed() {
+		return nil
+	}
+	var asks []askNow
+	switch p := p.(type) {
+	case *event.CourseUpdated:
+		st.course = p
+		o.actCourse(st, e)
+	case *event.TurnStarted:
+		st.text, st.built = "", false
+	case *event.AssistantText:
+		if t := strings.TrimSpace(p.Text); t != "" {
+			st.text = t
+		}
+	case *event.CommitsAdded:
+		st.built = true
+	case *event.UserMessage:
+		if p.Origin == event.MessageOriginUser {
+			o.act(st, e, coursemachine.OpenDecision, coursemachine.ToOwner)
+			o.act(st, e, coursemachine.MockReviewReply, coursemachine.Stay)
+		} else {
+			o.act(st, e, coursemachine.OpenDecision, coursemachine.Agent)
+		}
+		if p.Origin != event.MessageOriginUser || p.Spec != nil || strings.TrimSpace(p.Text) == "" {
+			break
+		}
+		switch {
+		case st.info.Kind == "spec" && st.stepState(event.CourseStepIdMockReview) == event.CourseStateRunning:
+			asks = append(asks, askNow{q: coursemachine.MockReviewReply, input: p.Text})
+		case st.info.Kind != "spec" && st.info.FromSpec:
+			asks = append(asks, askNow{q: coursemachine.ScopeChange, input: p.Text})
+		}
+	case *event.ToolStarted:
+		if p.Kind == event.ToolKindSubagent && p.AgentType == "implementer" {
+			st.implementers[p.ToolID] = true
+			st.built = true
+		}
+	case *event.ToolFinished:
+		if st.implementers[p.ToolID] {
+			delete(st.implementers, p.ToolID)
+			if out := strings.TrimSpace(p.Output); out != "" {
+				asks = append(asks, askNow{q: coursemachine.UnitReport, input: out,
+					facts: coursemachine.Facts{OpenUnits: st.openUnits() - 1}})
+			}
+		}
+	case *event.ChildReported:
+		if !p.Peer && strings.TrimSpace(p.Summary) != "" && st.info.Kind != "spec" {
+			asks = append(asks, askNow{q: coursemachine.UnitReport,
+				input: "Outcome Flow read from the session's status: " + string(p.Outcome) + "\n\n" + p.Summary,
+				facts: coursemachine.Facts{OpenUnits: max(st.openUnits()-1, 0)}})
+		}
+	case *event.SessionStatusChanged:
+		switch p.Status {
+		case event.SessionStatusQuestion, event.SessionStatusPlan, event.SessionStatusApproval:
+			o.act(st, e, coursemachine.UnitReport, coursemachine.ToOwner)
+		}
+	case *event.TurnEnded:
+		act := coursemachine.Revision
+		if st.built {
+			act = coursemachine.Build
+		}
+		o.act(st, e, coursemachine.ScopeChange, act)
+		if st.text != "" {
+			asks = append(asks, askNow{q: coursemachine.OpenDecision, input: st.text})
+		}
+		st.text = ""
+	}
+	return asks
+}
+
+// begin records a question as pending and queues it; a question the event already asked (a replay) is not asked
+// again.
+func (o *Observer) begin(ctx context.Context, st *state, se metering.Session, e event.Event, a askNow) {
+	kind := "build"
+	if st.info.Kind == "spec" {
+		kind = "spec"
+	}
+	id, added, err := o.Store.Ask(ctx, Decision{ProjectID: se.ProjectID, SessionID: se.ID, Seq: e.Seq,
+		Question: string(a.q), Kind: kind, AskedAt: e.TS})
+	if err != nil {
+		if ctx.Err() == nil {
+			o.logger().Warn("decisions: recording a question", "session", se.ID, "seq", e.Seq, "err", err)
+		}
+		return
+	}
+	if !added {
+		return
+	}
+	o.mu.Lock()
+	st.pending = append(st.pending, pend{id: id, q: a.q, base: st.snapshot()})
+	if over := len(st.pending) - maxPending; over > 0 {
+		st.pending = st.pending[over:] // the oldest never learn their act
+	}
+	o.mu.Unlock()
+	select {
+	case o.queue <- job{id: id, sessionID: se.ID, projectID: se.ProjectID, q: a.q, input: a.input, facts: a.facts}:
+	default:
+		if err := o.Store.Fail(ctx, id, "dropped", o.now()); err != nil && ctx.Err() == nil {
+			o.logger().Warn("decisions: recording a dropped question", "id", id, "err", err)
+		}
+	}
+}
+
+// act records actual for the session's pending decisions of q and drops them. Under o.mu.
+func (o *Observer) act(st *state, e event.Event, q coursemachine.Question, actual coursemachine.Transition) {
+	o.actIf(st, e, func(p pend) (coursemachine.Transition, bool) { return actual, p.q == q })
+}
+
+// actCourse records the acts a course change shows. Under o.mu.
+func (o *Observer) actCourse(st *state, e event.Event) {
+	now := st.snapshot()
+	o.actIf(st, e, func(p pend) (coursemachine.Transition, bool) {
+		switch p.q {
+		case coursemachine.MockReviewReply:
+			switch {
+			case now.mockRound > p.base.mockRound:
+				return coursemachine.ToMock, true
+			case now.planRound > p.base.planRound || now.planState != p.base.planState:
+				return coursemachine.ToPlan, true
+			}
+		case coursemachine.UnitReport:
+			switch {
+			case now.reviewRound > p.base.reviewRound:
+				return coursemachine.ToCodeReview, true
+			case now.units > p.base.units:
+				return coursemachine.ToUnits, true
+			}
+		}
+		return "", false
+	})
+}
+
+// actIf records the act match finds for each pending decision and keeps the rest. Under o.mu: the store calls are
+// quick single-row updates, done here so the order of acts is the log's.
+func (o *Observer) actIf(st *state, e event.Event, match func(pend) (coursemachine.Transition, bool)) {
+	keep := st.pending[:0]
+	for _, p := range st.pending {
+		actual, ok := match(p)
+		if !ok {
+			keep = append(keep, p)
+			continue
+		}
+		if err := o.Store.Act(context.WithoutCancel(context.Background()), p.id, string(actual), e.TS); err != nil {
+			o.logger().Warn("decisions: recording an act", "id", p.id, "err", err)
+		}
+	}
+	st.pending = keep
+}
+
+func (st *state) step(id event.CourseStepId) *event.CourseStep {
+	if st.course == nil {
+		return nil
+	}
+	for i := range st.course.Steps {
+		if st.course.Steps[i].ID == id {
+			return &st.course.Steps[i]
+		}
+	}
+	return nil
+}
+
+func (st *state) stepState(id event.CourseStepId) event.CourseState {
+	if s := st.step(id); s != nil {
+		return s.State
+	}
+	return ""
+}
+
+// openUnits is the units of the course still running.
+func (st *state) openUnits() int {
+	if st.course == nil {
+		return 0
+	}
+	n := 0
+	for _, u := range st.course.Units {
+		if u.State == event.CourseUnitStateRunning {
+			n++
+		}
+	}
+	return n
+}
+
+func (st *state) snapshot() snapshot {
+	var s snapshot
+	if st.course == nil {
+		return s
+	}
+	s.units = len(st.course.Units)
+	if m := st.step(event.CourseStepIdMock); m != nil {
+		s.mockRound = m.Round
+	}
+	if p := st.step(event.CourseStepIdPlan); p != nil {
+		s.planState, s.planRound = p.State, p.Round
+	}
+	if r := st.step(event.CourseStepIdCodeReview); r != nil && r.State != event.CourseStatePending {
+		s.reviewRound = r.Round
+	}
+	return s
+}

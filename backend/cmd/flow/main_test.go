@@ -18,6 +18,7 @@ import (
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/checks"
 	"github.com/trick77/flow/internal/config"
+	"github.com/trick77/flow/internal/decisions"
 	"github.com/trick77/flow/internal/egress"
 	"github.com/trick77/flow/internal/github"
 	"github.com/trick77/flow/internal/httpapi"
@@ -63,14 +64,25 @@ func TestNewEgress_seedsTheRetiredDenyList(t *testing.T) {
 	}
 }
 
-// The running server's session service feeds the metering ledger and the checks area's gate runs on Flow's database.
+// The running server's session service feeds the metering ledger, the checks area's gate runs on Flow's database and
+// the decisions' observer.
 func TestSessionServiceFeedsTheLedger(t *testing.T) {
 	db := testDB(t)
 	sb := sandboxesStub{}
-	svc := sessionService(db, projects.SQL{DB: db}, sb, nil)
+	obs, err := decisionObserver(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := sessionService(db, projects.SQL{DB: db}, sb, nil, obs)
 	ms, ok := svc.Meter.(sessions.Meters)
-	if !ok || len(ms) != 2 {
-		t.Fatalf("Meter = %T %v, want the ledger and the gate runs", svc.Meter, svc.Meter)
+	if !ok || len(ms) != 3 {
+		t.Fatalf("Meter = %T %v, want the ledger, the gate runs and the decisions", svc.Meter, svc.Meter)
+	}
+	if ms[2] != sessions.Meter(obs) {
+		t.Errorf("Meter[2] = %T, want the decisions' observer", ms[2])
+	}
+	if st, ok := obs.Store.(decisions.SQL); !ok || st.DB != db {
+		t.Errorf("decisions store %T, not the server's database", obs.Store)
 	}
 	rec, ok := ms[0].(*metering.Recorder)
 	if !ok || rec == nil {
@@ -258,7 +270,11 @@ func TestAttachNotes(t *testing.T) {
 func TestScheduleService_publishesFromTheStart(t *testing.T) {
 	db := testDB(t)
 	var events []apitypes.AppEvent
-	svc := sessionService(db, projects.SQL{DB: db}, nil, nil)
+	obs, err := decisionObserver(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := sessionService(db, projects.SQL{DB: db}, nil, nil, obs)
 	sched, api := scheduleService(t.Context(), testConfig(), db, svc, projects.SQL{DB: db},
 		notifyService(testConfig(), db, slog.New(slog.DiscardHandler)),
 		func(e apitypes.AppEvent) { events = append(events, e) })

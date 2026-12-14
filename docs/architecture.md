@@ -2675,6 +2675,42 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   the guard is a lock on the standard paths only: a merge through the terminal, `gh api` or a renamed binary passes.
   It catches the agent forgetting a step, not an agent working around it.
 
+## Course decisions
+
+The course's transitions are the agent's today: it decides from its role text whether a step is done, what comes
+next, when to ask the owner and when to go back; Flow only stamps what it saw and refuses the merge. Most planning
+transitions are facts since the spec session (the owner's approval, the reviewer's `OBJECTIONS:` block). Where free
+text decides, a decision model reads it: OpenAI's Decisions API (`POST /v1/decisions`, `gpt-6-luna`, one typed
+question per call: a choice with a confidence, or a predicate's probability; `internal/decide`). Required: without
+`LLMWIRE_OPENAI_API_KEY` the server does not start.
+
+Shadow phase (now): Flow asks, records what it would do and what the agent did, and steers nothing. The pairs set
+the thresholds before Flow takes a transition itself (then the course-wide guard refuses out-of-order calls).
+
+- Questions (`internal/coursemachine`): `mock_review_reply`, the owner's message in a spec session while the mock
+  review runs (approve → plan, change → mock, question → stay); `scope_change`, the owner's message in a build from a
+  spec, not the first one that carries the spec (correction → build, scope_change → revision); `unit_report`, an
+  implementer's handback or a started session's report in a build from a spec (complete → code review, or units while
+  others run; partial, failed → units; blocked → owner); `open_decision`, the agent's last text of a turn in either
+  (does it leave a decision to the owner → owner, else agent).
+- Below the threshold (global 0.8: a choice's confidence; a predicate's probability at least 0.8 or at most 0.2)
+  or refused: the owner decides. One mechanism for "when to ask the owner".
+- What the agent did (`actual`): read from the events after the ask. mock: the mock's round went up; plan: the plan
+  step moved; stay: the owner wrote again first. units: a unit started; code_review: the review began; owner: the
+  session waited for a permission, question or plan. build or revision: whether the turn started an implementer or
+  added commits. owner or agent: whether the next message came from the owner or from a session.
+- Server only (`internal/decisions`): one more meter in the follower's fan-out (`sessions.Meters`). Observe never
+  fails and never waits: a question is a row (`course_decisions`, unique by session, seq, question, so a replayed
+  event asks nothing twice), queued (64, two asked at a time, 60 s each); a full queue records it `failed`
+  `dropped`. Sessions' hosts stay untouched: no key and no OpenAI egress in the sandbox. Workers' sessions and builds
+  not from a spec are not observed.
+- Up to 6000 characters of each text, redacted (`redact.String`), go to OpenAI. Every call is a helper call in the
+  ledger (task = the question), its cost the input tokens at $0.10/1M (read 2026-12-13; cached input at the same rate
+  until its own price is known: an upper bound).
+- In memory per session (dropped at `Forget`): the course, the turn's last text, its open implementer runs, the
+  pending decisions. A server restart loses the pending ones' acts: their `actual` stays empty.
+- `GET /api/course-decisions` (token-readable) lists the pairs for calibration.
+
 ## Where state lives
 
 | State | Place |

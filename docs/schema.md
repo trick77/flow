@@ -2,7 +2,7 @@
 
 # Database schema
 
-42 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+43 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -74,6 +74,49 @@ Checks:
 
 - `CHECK (dirty IN (0, 1))`
 - `CHECK (result IN ('pass', 'fail'))`
+
+## course_decisions
+
+Go types:
+
+- `decisions.Decision` (internal/decisions): Decision is one question the decision model was asked at a transition of a session's course, its answer, the transition Flow expects from it and what the agent did.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | INTEGER | no |  | 1 |
+| `project_id` | TEXT | no |  |  |
+| `session_id` | TEXT | no |  |  |
+| `seq` | INTEGER | no |  |  |
+| `question` | TEXT | no |  |  |
+| `kind` | TEXT | no |  |  |
+| `state` | TEXT | no |  |  |
+| `error_class` | TEXT | no | `''` |  |
+| `choice` | TEXT | no | `''` |  |
+| `confidence` | REAL | yes |  |  |
+| `probability` | REAL | yes |  |  |
+| `probabilities` | TEXT | no | `'{}'` |  |
+| `refused` | INTEGER | no | `0` |  |
+| `expected` | TEXT | no | `''` |  |
+| `actual` | TEXT | no | `''` |  |
+| `asked_at` | TEXT | no |  |  |
+| `answered_at` | TEXT | yes |  |  |
+| `acted_at` | TEXT | yes |  |  |
+
+Foreign keys:
+
+- `project_id` → `projects` (`id`), on delete CASCADE
+
+Indexes:
+
+- `course_decisions_time` (`asked_at`)
+- `sqlite_autoindex_course_decisions_1` (`session_id`, `seq`, `question`) unique
+
+Checks:
+
+- `CHECK (question IN ('mock_review_reply', 'unit_report', 'scope_change', 'open_decision'))`
+- `CHECK (kind IN ('spec', 'build'))`
+- `CHECK (state IN ('pending', 'answered', 'failed'))`
+- `CHECK (refused IN (0, 1))`
 
 ## credentials
 
@@ -1245,6 +1288,26 @@ erDiagram
         TEXT result
         TEXT steps
     }
+    course_decisions {
+        INTEGER id PK
+        TEXT project_id FK
+        TEXT session_id
+        INTEGER seq
+        TEXT question
+        TEXT kind
+        TEXT state
+        TEXT error_class
+        TEXT choice
+        REAL confidence
+        REAL probability
+        TEXT probabilities
+        INTEGER refused
+        TEXT expected
+        TEXT actual
+        TEXT asked_at
+        TEXT answered_at
+        TEXT acted_at
+    }
     credentials {
         TEXT id PK
         TEXT kind
@@ -1779,6 +1842,7 @@ erDiagram
     }
     check_failures }o--|| check_runs : "run_id"
     check_runs }o--|| projects : "project_id"
+    course_decisions }o--|| projects : "project_id"
     egress_log }o--o| projects : "project_id"
     egress_rules }o--o| projects : "project_id"
     project_ideas }o--|| projects : "project_id"
