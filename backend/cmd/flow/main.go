@@ -967,8 +967,11 @@ func decisionObserver(db *sql.DB) (*decisions.Observer, error) {
 			if err != nil {
 				return decisions.Info{}, err
 			}
-			return decisions.Info{Kind: se.Kind, FromSpec: se.FromSpec, Worker: se.ParentID != nil,
-				Course: se.Course}, nil
+			info := decisions.Info{Kind: se.Kind, FromSpec: se.FromSpec, Worker: se.ParentID != nil, Course: se.Course}
+			if se.RevisionOf != nil {
+				info.RevisionOf = *se.RevisionOf
+			}
+			return info, nil
 		}}, nil
 }
 

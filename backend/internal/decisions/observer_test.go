@@ -124,17 +124,40 @@ type fixture struct {
 	ask   *asker
 	se    metering.Session
 	seq   int64
+	// others are the rows of sessions other than s1.
+	others map[string]Info
 }
 
 func newFixture(t *testing.T, info Info, a *asker) *fixture {
 	t.Helper()
 	m := newMem()
-	o := &Observer{Store: m, Asker: a, Lookup: func(context.Context, string) (Info, error) { return info, nil }}
+	f := &fixture{others: map[string]Info{}}
+	o := &Observer{Store: m, Asker: a, Lookup: func(_ context.Context, id string) (Info, error) {
+		if i, ok := f.others[id]; ok {
+			return i, nil
+		}
+		return info, nil
+	}}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { o.Run(ctx); close(done) }()
 	t.Cleanup(func() { cancel(); waittest.Done(t, "observer stops", done) })
-	return &fixture{t: t, o: o, store: m, ask: a, se: metering.Session{ID: "s1", ProjectID: "p1"}}
+	f.t, f.o, f.store, f.ask, f.se = t, o, m, a, metering.Session{ID: "s1", ProjectID: "p1"}
+	return f
+}
+
+// unitsCourse is a build's course with the given running units; session units are started sessions.
+func unitsCourse(tools []string, sessions []string) *event.CourseUpdated {
+	cu := &event.CourseUpdated{Steps: []event.CourseStep{
+		{ID: event.CourseStepIdUnits, State: event.CourseStateRunning, Round: 1},
+		{ID: event.CourseStepIdCodeReview, State: event.CourseStatePending, Round: 1}}}
+	for _, id := range tools {
+		cu.Units = append(cu.Units, event.CourseUnit{ID: id, State: event.CourseUnitStateRunning})
+	}
+	for _, id := range sessions {
+		cu.Units = append(cu.Units, event.CourseUnit{ID: id, Session: true, State: event.CourseUnitStateRunning})
+	}
+	return cu
 }
 
 // send logs one event and returns its seq.
@@ -223,8 +246,8 @@ func TestScopeChangeAndOpenDecision(t *testing.T) {
 	f.send(event.KindAssistantText, event.AssistantText{BlockID: "b2", Text: "CSV export is outside the spec. Revise it?"})
 	end := f.send(event.KindTurnEnded, event.TurnEnded{})
 	d := f.answered(seq, coursemachine.ScopeChange)
-	if d.Expected != string(coursemachine.Revision) || d.Actual != string(coursemachine.Revision) {
-		t.Errorf("scope change = %+v", d)
+	if d.Expected != string(coursemachine.Revision) || d.Actual != "" {
+		t.Errorf("scope change = %+v, want no act before a revision began", d)
 	}
 	o := f.answered(end, coursemachine.OpenDecision)
 	if o.Expected != string(coursemachine.ToOwner) || o.Probability == nil || *o.Probability != 0.9 {
@@ -237,6 +260,14 @@ func TestScopeChangeAndOpenDecision(t *testing.T) {
 	if o, _ := f.store.get(end, coursemachine.OpenDecision); o.Actual != string(coursemachine.ToOwner) {
 		t.Errorf("open decision actual = %q", o.Actual)
 	}
+	// The owner starts a revision of the build's spec: its first event is the act.
+	f.others["rev"] = Info{Kind: "spec", RevisionOf: "s1"}
+	e, _ := event.New("rev", event.KindTurnStarted, time.Unix(100, 0), event.TurnStarted{})
+	e.Seq = 1
+	_ = f.o.Observe(context.Background(), metering.Session{ID: "rev", ProjectID: "p1"}, e)
+	if d, _ := f.store.get(seq, coursemachine.ScopeChange); d.Actual != string(coursemachine.Revision) {
+		t.Errorf("scope change actual = %q after the revision began", d.Actual)
+	}
 }
 
 func TestScopeChangeBuilt(t *testing.T) {
@@ -244,10 +275,14 @@ func TestScopeChangeBuilt(t *testing.T) {
 		"scope_change": sure("correction")}})
 	seq := f.send(event.KindMessageUser, event.UserMessage{Origin: event.MessageOriginUser, Text: "rename the button"})
 	f.send(event.KindTurnStarted, event.TurnStarted{})
-	f.send(event.KindToolStarted, event.ToolStarted{ToolID: "t1", Name: "Agent", Kind: event.ToolKindSubagent,
-		AgentType: "implementer"})
-	f.send(event.KindTurnEnded, event.TurnEnded{})
-	if d := f.answered(seq, coursemachine.ScopeChange); d.Expected != string(coursemachine.Build) ||
+	f.send(event.KindTurnEnded, event.TurnEnded{}) // a turn that only answers acts nothing
+	if d := f.answered(seq, coursemachine.ScopeChange); d.Actual != "" {
+		t.Errorf("act %q after a turn without work", d.Actual)
+	}
+	// A later turn commits the correction: the act is build.
+	f.send(event.KindTurnStarted, event.TurnStarted{})
+	f.send(event.KindCommitsAdded, event.CommitsAdded{Repo: "o/r", Count: 1})
+	if d, _ := f.store.get(seq, coursemachine.ScopeChange); d.Expected != string(coursemachine.Build) ||
 		d.Actual != string(coursemachine.Build) {
 		t.Errorf("decision = %+v", d)
 	}
@@ -255,16 +290,14 @@ func TestScopeChangeBuilt(t *testing.T) {
 
 func TestUnitReport(t *testing.T) {
 	f := newFixture(t, Info{Kind: "build", FromSpec: true}, &asker{answers: map[string]decide.Answer{
-		"unit_report": sure("partial")}})
-	f.send(event.KindCourseUpdated, &event.CourseUpdated{
-		Steps: []event.CourseStep{{ID: event.CourseStepIdUnits, State: event.CourseStateRunning, Round: 1},
-			{ID: event.CourseStepIdCodeReview, State: event.CourseStatePending, Round: 1}},
-		Units: []event.CourseUnit{{ID: "t1", State: event.CourseUnitStateRunning}}})
+		"unit_report": sure("complete")}})
 	f.send(event.KindToolStarted, event.ToolStarted{ToolID: "t1", Kind: event.ToolKindSubagent, AgentType: "implementer"})
+	f.send(event.KindCourseUpdated, unitsCourse([]string{"t1"}, nil))
 	seq := f.send(event.KindToolFinished, event.ToolFinished{ToolID: "t1", Status: event.ToolStatusOk,
 		Output: "Done the parser; the gate is red on two tests."})
+	// The reporting unit is the only one running: complete means the review is next.
 	d := f.answered(seq, coursemachine.UnitReport)
-	if d.Expected != string(coursemachine.ToUnits) {
+	if d.Expected != string(coursemachine.ToCodeReview) {
 		t.Errorf("decision = %+v", d)
 	}
 	// The orchestrator goes on to the review: the act says so.
@@ -280,6 +313,13 @@ func TestUnitReport(t *testing.T) {
 func TestChildReport(t *testing.T) {
 	f := newFixture(t, Info{Kind: "build", FromSpec: true}, &asker{answers: map[string]decide.Answer{
 		"unit_report": sure("blocked")}})
+	f.send(event.KindCourseUpdated, unitsCourse(nil, []string{"c"}))
+	// A review session's verdict is no unit's report.
+	f.send(event.KindChildReported, event.ChildReported{Session: "reviewer", Outcome: event.ReportOutcomeDone,
+		Summary: "OBJECTIONS: none"})
+	if n := f.store.count(); n != 0 {
+		t.Fatalf("a reviewer's report asked: %d rows", n)
+	}
 	seq := f.send(event.KindChildReported, event.ChildReported{Session: "c", Outcome: event.ReportOutcomeDone,
 		Summary: "I need to know which database to use."})
 	if d := f.answered(seq, coursemachine.UnitReport); d.Expected != string(coursemachine.ToOwner) {
@@ -291,6 +331,16 @@ func TestChildReport(t *testing.T) {
 	f.send(event.KindChildReported, event.ChildReported{Session: "peer", Peer: true, Summary: "my reply"})
 	if n := f.store.count(); n != 1 {
 		t.Errorf("a peer's reply asked: %d rows", n)
+	}
+}
+
+// A spec session's implementer run (a mock round) is no unit.
+func TestSpecImplementerNoUnit(t *testing.T) {
+	f := newFixture(t, Info{Kind: "spec"}, &asker{})
+	f.send(event.KindToolStarted, event.ToolStarted{ToolID: "t1", Kind: event.ToolKindSubagent, AgentType: "implementer"})
+	f.send(event.KindToolFinished, event.ToolFinished{ToolID: "t1", Status: event.ToolStatusOk, Output: "mock written"})
+	if n := f.store.count(); n != 0 {
+		t.Errorf("%d questions", n)
 	}
 }
 
@@ -353,6 +403,7 @@ func TestObserveNeverWaits(t *testing.T) {
 func TestPendingBounded(t *testing.T) {
 	f := newFixture(t, Info{Kind: "build", FromSpec: true}, &asker{answers: map[string]decide.Answer{
 		"unit_report": sure("complete")}})
+	f.send(event.KindCourseUpdated, unitsCourse(nil, []string{"c"}))
 	for i := range maxPending + 3 {
 		f.send(event.KindChildReported, event.ChildReported{Session: "c", Summary: "done " + string(rune('a'+i))})
 	}
