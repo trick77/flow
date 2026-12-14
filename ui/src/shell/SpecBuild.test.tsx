@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 
 import * as api from "../api";
 import type { AgentCatalog, Course, SessionSummary } from "../api/types.gen";
@@ -253,6 +260,44 @@ describe("a built spec", () => {
       screen.getByRole("button", { name: "Revise as a new spec" }),
     );
     expect(onRevise).toHaveBeenCalledWith(s.id);
+  });
+
+  it("keeps Stop on the read-only bar while a turn sent before the build runs", async () => {
+    vi.mocked(api.interruptTurn).mockResolvedValue();
+    const s = spec({ builtBy: "b1" });
+    const { es } = mount(s, {
+      links: { buildId: "b1", build: builder, superseded: false },
+    });
+    await screen.findByText("This spec is built. Talk to its build session.");
+    const stop = { name: "Stop the running turn" };
+    expect(screen.queryByRole("button", stop)).toBeNull();
+    act(() => {
+      es.emit(
+        "flow",
+        mk(
+          "message.user",
+          { messageId: "m2", text: "One more thing", origin: "user" },
+          { seq: 7 },
+        ),
+      );
+      es.emit(
+        "flow",
+        mk("turn.started", { messageId: "m2" }, { seq: 8, turn: "t2" }),
+      );
+    });
+    fireEvent.click(await screen.findByRole("button", stop));
+    expect(api.interruptTurn).toHaveBeenCalledWith(s.id);
+    act(() => {
+      es.emit(
+        "flow",
+        mk(
+          "turn.ended",
+          { outcome: "interrupted", durationMs: 1000 },
+          { seq: 9, turn: "t2" },
+        ),
+      );
+    });
+    await waitFor(() => expect(screen.queryByRole("button", stop)).toBeNull());
   });
 
   it("opens the build's revision being written instead of a new one", async () => {

@@ -27,6 +27,17 @@
   padding: 0 12px;
   font-size: 0.8125rem;
 }
+/* Stop, as the composer's: a filled square in the text's colour. */
+.frozen .frozen-stop {
+  gap: 6px;
+}
+.frozen .frozen-stop svg.i {
+  width: 10px;
+  height: 10px;
+  color: currentColor;
+  fill: currentColor;
+  stroke: none;
+}
 
 /* The headers' filler between their left and right ends. */
 .hdr-spacer {

@@ -265,6 +265,7 @@ export function NewSession({
     if (!busy) {
       setProjectId(pick.projectId);
       setSpecId(undefined);
+      setWay(undefined);
       setRevises(undefined);
       setLost(false);
       setPicks((n) => n + 1);
@@ -703,6 +704,8 @@ export function NewSession({
       setProjectId(project.id);
     }
     setSpecId(id);
+    // The Build station's way was for the spec it came with.
+    setWay(undefined);
     setLost(false);
     textarea.current?.focus({ preventScroll: true });
   };

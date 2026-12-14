@@ -44,6 +44,36 @@ describe("QueueBar", () => {
     expect(remove[1]).toBeDisabled();
   });
 
+  it("shows a revised spec by its title, sent now but never removed", () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    render(
+      <QueueBar
+        sessionId="s1"
+        queue={[
+          {
+            messageId: "revision-r1-1",
+            text: "",
+            origin: "user",
+            revision: { title: "Rate limits", version: 4 },
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByText(en.composer.queuedRevision)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        `Rate limits${en.common.specSeparator}${en.common.specVersion.replace("{{n}}", "4")}`,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: en.composer.remove }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: en.composer.sendNow }));
+    expect(fetchMock.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([
+      ["/api/sessions/s1/queue/revision-r1-1/send-now", "POST"],
+    ]);
+  });
+
   it("asks before interrupting a long-running tool", () => {
     const now = Date.parse("2026-12-03T10:00:00Z");
     vi.useFakeTimers({ toFake: ["Date"] });
