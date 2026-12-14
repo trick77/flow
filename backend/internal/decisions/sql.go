@@ -24,6 +24,8 @@ type Store interface {
 	List(ctx context.Context, question string, limit int) ([]Decision, error)
 	// Forget blanks the input of decisions asked before before, returning how many.
 	Forget(ctx context.Context, before time.Time) (int64, error)
+	// Interrupt marks every pending decision failed, class interrupted: an earlier process asked it.
+	Interrupt(ctx context.Context, at time.Time) (int64, error)
 }
 
 // SQL is the Store on Flow's database.
@@ -81,6 +83,16 @@ func (s SQL) Act(ctx context.Context, id int64, actual string, at time.Time) err
 func (s SQL) Forget(ctx context.Context, before time.Time) (int64, error) {
 	res, err := s.DB.ExecContext(ctx, `UPDATE course_decisions SET input = '' WHERE input != '' AND asked_at < ?`,
 		store.Format(before))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// Interrupt implements Store.
+func (s SQL) Interrupt(ctx context.Context, at time.Time) (int64, error) {
+	res, err := s.DB.ExecContext(ctx, `UPDATE course_decisions SET state = 'failed', error_class = 'interrupted',
+		answered_at = ? WHERE state = 'pending'`, store.Format(at))
 	if err != nil {
 		return 0, err
 	}
