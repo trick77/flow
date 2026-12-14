@@ -457,130 +457,75 @@ describe("Sidebar", () => {
     expect(minis("cut")).not.toHaveClass("live");
   });
 
-  it("ends a spec session's last line in its pill, and says Ready once approved", () => {
+  it("marks a spec with a sheet, no course on its line, Ready once approved", () => {
     const course = {
       steps: [
-        { id: "plan" as const, state: "running" as const, round: 1 },
-        { id: "plan_check" as const, state: "pending" as const, round: 0 },
+        { id: "plan" as const, state: "done" as const, round: 1, version: 3 },
+        { id: "plan_check" as const, state: "done" as const, round: 1 },
       ],
     };
     renderSidebar({
       sessions: [
-        s({ id: "fresh", title: "Fresh spec", kind: "spec" }),
-        s({ id: "spec", title: "Spec with course", kind: "spec", course }),
+        s({ id: "fresh", title: "Fresh spec", kind: "spec", course }),
         s({
           id: "ready",
           title: "Approved spec",
           kind: "spec",
           course,
-          specApprovedAt: ago(3),
+          specApprovedAt: "2026-11-27T10:00:00Z",
         }),
+        s({ id: "plain", title: "Plain" }),
       ],
     });
     const row = (id: string) =>
       document.querySelector(`[data-session="${id}"] > .srow`) as HTMLElement;
-    // No course yet: its branch, the pill at the end.
-    const fresh = row("fresh").querySelector(".s-branch") as HTMLElement;
-    expect(fresh.firstElementChild).toHaveTextContent("b");
-    expect(fresh.lastElementChild?.lastElementChild).toHaveClass("spec-pill");
-    // With a course: the course line, then the pill at the end; not on the
-    // title line.
-    const last = row("spec").querySelector(".s-branch") as HTMLElement;
-    expect(last.firstElementChild).toHaveClass("cs-line");
-    expect(last.lastElementChild).toHaveClass("s-marks");
-    expect(last.lastElementChild?.lastElementChild).toHaveClass("spec-pill");
-    expect(last.lastElementChild).toHaveTextContent(
-      resources.en.common.specPill,
+    const sheet = (id: string) =>
+      row(id).querySelector(".s-title > .k-ico.spec");
+    expect(sheet("fresh")).not.toBeNull();
+    expect(sheet("ready")).not.toBeNull();
+    expect(row("plain").querySelector(".k-ico")).toBeNull();
+    expect(document.querySelector(".cs-line")).toBeNull();
+    expect(row("fresh").querySelector(".s-branch")).toHaveTextContent("b");
+    expect(row("ready").querySelector(".s-branch")).toHaveTextContent(
+      "v3 · approved 27.11.2026",
     );
-    expect(row("spec").querySelectorAll(".spec-pill")).toHaveLength(1);
-    // Approved and idle: Ready in place of the time.
-    expect(row("ready").querySelector(".s-time")).toHaveTextContent(
+    expect(row("ready").querySelector(".st-ready")).toHaveTextContent(
       en.statusReady,
     );
-    expect(row("spec").querySelector(".s-time")).not.toHaveTextContent(
-      en.statusReady,
-    );
+    expect(row("fresh")).not.toHaveTextContent(en.statusReady);
   });
 
-  describe("builds from a spec", () => {
+  describe("a build and its specs", () => {
+    // A spec course at plan version n.
+    const v = (n: number) => ({
+      steps: [
+        { id: "plan" as const, state: "done" as const, round: 1, version: n },
+      ],
+    });
     const spec = (over: Partial<SessionSummary> = {}) =>
       s({
         id: "spec",
         title: "Rate limits",
         kind: "spec",
-        specApprovedAt: ago(30),
+        specApprovedAt: "2026-11-27T10:00:00Z",
+        builtBy: "bld",
         lastActivityAt: ago(30),
+        createdAt: ago(9000),
+        course: v(3),
         ...over,
       });
     const build = (over: Partial<SessionSummary> = {}) =>
-      s({ id: "bld", title: "Build rate limits", specId: "spec", ...over });
+      s({
+        id: "bld",
+        title: "Build rate limits",
+        specId: "spec",
+        createdAt: ago(100),
+        ...over,
+      });
     const row = (id: string) =>
       document.querySelector(`[data-session="${id}"] > .srow`) as HTMLElement;
     const wrap = (id: string) =>
       document.querySelector(`[data-session="${id}"]`) as HTMLElement;
-
-    it("nests a build under its spec with its own last line and actions", () => {
-      renderSidebar({
-        sessions: [spec(), build()],
-        selectedId: "bld",
-        ...acts(),
-      });
-      // Selected, the group is open: the build stands under its spec.
-      expect(wrap("bld")).toHaveClass("child", "build");
-      expect(
-        wrap("spec").nextElementSibling?.contains(wrap("bld")),
-      ).toBeTruthy();
-      expect(row("bld").querySelector(".s-branch")).toHaveTextContent(
-        en.fromSpec,
-      );
-      // Its own actions, not its spec's.
-      expect(
-        within(wrap("bld")).getByRole("button", { name: en.rowActions }),
-      ).toBeInTheDocument();
-      // One row in the list for both: the spec's.
-      const idle = screen.getByRole("region", { name: en.sectionIdle });
-      expect(
-        within(idle).getAllByRole("button", { name: /started sessions$/ }),
-      ).toHaveLength(1);
-    });
-
-    it("keeps the course line of a build that has one", () => {
-      const course = {
-        steps: [{ id: "units" as const, state: "running" as const, round: 1 }],
-      };
-      renderSidebar({
-        sessions: [spec(), build({ course })],
-        selectedId: "bld",
-      });
-      const last = row("bld").querySelector(".s-branch") as HTMLElement;
-      expect(last.querySelector(".cs-line")).not.toBeNull();
-      expect(last).not.toHaveTextContent(en.fromSpec);
-    });
-
-    it("stays top-level, from spec, when its spec is not listed", () => {
-      renderSidebar({
-        sessions: [build(), spec({ id: "other", title: "Other spec" })],
-      });
-      expect(wrap("bld")).not.toHaveClass("child");
-      expect(row("bld").querySelector(".s-branch")).toHaveTextContent(
-        en.fromSpec,
-      );
-    });
-
-    it("raises its spec's row to the section of a build that needs the owner", () => {
-      renderSidebar({
-        sessions: [spec(), build({ status: "approval" })],
-      });
-      const needs = screen.getByRole("region", { name: en.sectionNeeds });
-      // Folded, the spec's row carries the build's status and its line.
-      expect(within(needs).getByText("Rate limits")).toBeInTheDocument();
-      expect(row("spec").querySelector(".s-stat")).toHaveTextContent(
-        en.statusApproval,
-      );
-      expect(row("spec").querySelector(".s-branch")).toHaveTextContent(
-        en.busyChild.replace("{{title}}", "Build rate limits"),
-      );
-    });
 
     // A session the build started.
     const impl = (over: Partial<SessionSummary> = {}) =>
@@ -594,82 +539,105 @@ describe("Sidebar", () => {
           ].map((t) => t.textContent)
         : [];
 
-    it("rolls a nested build's started sessions under the build", () => {
-      render(<Owned list={[spec(), build(), impl()]} start="impl" />);
-      // Selected, both groups are open: the session under its build, one
-      // level deeper than the build under its spec.
-      expect(kidsOf("spec")).toEqual(["Build rate limits"]);
-      expect(kidsOf("bld")).toEqual(["Implement unit"]);
-      expect(wrap("bld").nextElementSibling).toHaveClass("deep");
-      expect(wrap("impl")).toHaveClass("child");
-      expect(wrap("impl")).not.toHaveClass("build");
-      // Folding the build leaves its session for the build; the spec's
-      // group stays open.
+    it("rolls an orchestrated build's specs, then its sessions, under it", () => {
+      const course = {
+        steps: [{ id: "units" as const, state: "running" as const, round: 1 }],
+      };
+      const list = [
+        spec(),
+        spec({
+          id: "rev",
+          builtBy: undefined,
+          revisionOf: "bld",
+          revisionSentAt: ago(10),
+          specApprovedAt: "2026-11-27T13:00:00Z",
+          createdAt: ago(20),
+          course: v(4),
+        }),
+        build({ role: "orchestrator", status: "working", course }),
+        impl({ status: "working" }),
+      ];
+      render(<Owned list={list} start="impl" />);
+      expect(kidsOf("bld")).toEqual([
+        "v4 · approved 27.11.2026",
+        "v3 · superseded",
+        "Implement unit",
+      ]);
+      expect(wrap("rev").querySelector(".k-ico.spec")).not.toBeNull();
+      expect(wrap("impl").querySelector(".k-ico.build")).not.toBeNull();
+      expect(row("bld").querySelector(".k-ico")).toBeNull();
+      // A built spec under its build rests: quiet, no status.
+      expect(row("spec").querySelector(".s-title")).toHaveClass("quiet");
+      expect(row("spec").querySelector(".s-right")).toBeNull();
+      // The build keeps its course; folded, one row.
+      expect(row("bld").querySelector(".cs-line")).not.toBeNull();
       fireEvent.click(
         within(wrap("bld")).getByRole("button", { name: /started sessions$/ }),
       );
       expect(kidsOf("bld")).toEqual([]);
       expect(row("bld")).toHaveAttribute("aria-current", "true");
-      expect(kidsOf("spec")).toEqual(["Build rate limits"]);
-      // Folding the spec from a nested build's session leaves it for the
-      // spec.
-      fireEvent.click(
-        within(wrap("bld")).getByRole("button", { name: /started sessions$/ }),
-      );
-      fireEvent.click(row("impl"));
-      fireEvent.click(
-        within(wrap("spec")).getByRole("button", { name: /started sessions$/ }),
-      );
-      expect(kidsOf("spec")).toEqual([]);
-      expect(row("spec")).toHaveAttribute("aria-current", "true");
     });
 
-    it("lifts the spec's row by a nested build's session that needs the owner", () => {
-      renderSidebar({
-        sessions: [spec(), build(), impl({ status: "approval" })],
-      });
-      const needs = screen.getByRole("region", { name: en.sectionNeeds });
-      expect(within(needs).getByText("Rate limits")).toBeInTheDocument();
-      // Folded, the spec's row carries that session's status and its line.
-      expect(kidsOf("spec")).toEqual([]);
-      expect(row("spec").querySelector(".s-stat")).toHaveTextContent(
-        en.statusApproval,
-      );
-      expect(row("spec").querySelector(".s-branch")).toHaveTextContent(
-        en.busyChild.replace("{{title}}", "Implement unit"),
-      );
-    });
-
-    it("keeps a top-level build's started sessions under it", () => {
-      renderSidebar({
-        sessions: [build(), impl({ status: "working" })],
-        selectedId: "impl",
-      });
-      expect(wrap("bld")).not.toHaveClass("child");
-      expect(kidsOf("bld")).toEqual(["Implement unit"]);
-      expect(wrap("bld").nextElementSibling).not.toHaveClass("deep");
-    });
-
-    it("drops a built spec's pill, course line and Ready for its running build", () => {
-      const course = {
-        steps: [
-          { id: "plan" as const, state: "done" as const, round: 1 },
-          { id: "plan_check" as const, state: "done" as const, round: 1 },
-        ],
-      };
+    it("lifts the build by a revision that waits for the owner", () => {
       renderSidebar({
         sessions: [
-          spec({ course, specApprovedAt: ago(9) }),
-          build({ status: "working" }),
+          spec(),
+          spec({
+            id: "rev",
+            builtBy: undefined,
+            specApprovedAt: undefined,
+            revisionOf: "bld",
+            status: "plan",
+            unseen: true,
+            course: v(4),
+          }),
+          build({ role: "orchestrator", status: "working" }),
+        ],
+        selectedId: "rev",
+      });
+      const needs = screen.getByRole("region", { name: en.sectionNeeds });
+      expect(within(needs).getByText("Build rate limits")).toBeInTheDocument();
+      expect(row("bld").querySelector(".s-stat")).toHaveTextContent(
+        en.statusPlan,
+      );
+      expect(row("rev")).toHaveClass("unseen");
+      expect(row("rev")).toHaveTextContent("v4 · being written");
+      expect(row("rev").querySelector(".s-right")).toHaveTextContent(
+        en.statusPlan,
+      );
+    });
+
+    it("leaves a simple build plain, its spec a row at rest in Seen", () => {
+      renderSidebar({
+        sessions: [
+          spec({ status: "done", unseen: true, course: v(2) }),
+          build({ status: "question", worksIn: "spec" }),
         ],
       });
-      const last = row("spec").querySelector(".s-branch") as HTMLElement;
-      expect(last.querySelector(".cs-line")).toBeNull();
-      expect(last.querySelector(".spec-pill")).toBeNull();
-      expect(last).toHaveTextContent(
-        en.busyChild.replace("{{title}}", "Build rate limits"),
-      );
+      expect(wrap("bld").querySelector(".kids-btn")).toBeNull();
+      expect(row("bld").querySelector(".k-ico")).toBeNull();
+      const idle = screen.getByRole("region", { name: en.sectionIdle });
+      expect(within(idle).getByText("Rate limits")).toBeInTheDocument();
+      expect(row("spec")).not.toHaveClass("unseen");
+      expect(row("spec").querySelector(".s-time")).not.toBeNull();
       expect(row("spec")).not.toHaveTextContent(en.statusReady);
+      expect(row("spec").querySelector(".s-branch")).toHaveTextContent(
+        "v2 · approved",
+      );
+    });
+
+    it("groups the same way by project", () => {
+      renderSidebar({
+        grouping: "project",
+        sessions: [
+          spec(),
+          build({ role: "orchestrator", status: "working" }),
+          spec({ id: "alone", title: "Not built", builtBy: undefined }),
+        ],
+        selectedId: "spec",
+      });
+      expect(kidsOf("bld")).toEqual(["v3 · approved 27.11.2026"]);
+      expect(row("alone").querySelector(".st-ready")).not.toBeNull();
     });
   });
 

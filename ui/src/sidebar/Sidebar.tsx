@@ -28,18 +28,24 @@ import { SIDEBAR_ID } from "../shell/drawer";
 import { Icon, type IconName } from "../shell/Icon";
 import { useMediaQuery } from "../shell/useMediaQuery";
 import { useMenu, usePopup, type PopupState } from "../shell/useMenu";
+import { KindIcon } from "../shell/KindIcon";
 import { useSessionTitle } from "../shell/sessionTitle";
-import { SpecPill } from "../shell/SpecPill";
+import {
+  currentSpecId,
+  isOrchestrated,
+  isSpec,
+  specFrozen,
+  specReady,
+  useSpecFacts,
+} from "../shell/specs";
 import { UserMenu } from "../shell/UserMenu";
 import { useRecapCard } from "./RecapCard";
 import {
-  buildRow,
   byLastUse,
   cutRows,
-  family,
   isBusy,
+  isChild,
   isSettled,
-  isSpecBuild,
   layoutByProject,
   layoutByStatus,
   lastUse,
@@ -60,15 +66,7 @@ import { ProjectLauncher } from "./ProjectLauncher";
 import { isScratch } from "./scratch";
 import { SearchPalette } from "./SearchPalette";
 import { isSearchShortcut, shortcutKey } from "./shortcut";
-import {
-  shownStatus,
-  showsTime,
-  specBuilt,
-  specReady,
-  specsBuilt,
-  statusClass,
-  statusKey,
-} from "./status";
+import { shownStatus, showsTime, statusClass, statusKey } from "./status";
 import { useFolds } from "./useFolds";
 import "./sidebar.css";
 
@@ -80,8 +78,8 @@ const sectionKeys = {
 } as const satisfies Record<SectionId, string>;
 
 // RowStatus is the row's top right: the status word, or for an idle or a
-// seen done row how long ago its last activity was (showsTime). A row on
-// the shelf always shows its time: it is set aside, its word is moot.
+// seen done row how long ago its last activity was (showsTime). A row at
+// rest (on the shelf, a built spec) always shows its time: its word is moot.
 function RowStatus({
   status,
   unseen,
@@ -99,7 +97,7 @@ function RowStatus({
   const { t } = useTranslation("sidebar");
   if (showsTime({ status, unseen }) || onShelf) {
     return ready ? (
-      <span className="s-time">{t("statusReady")}</span>
+      <span className="st-ready">{t("statusReady")}</span>
     ) : (
       <RelativeTime className="s-time" at={at} />
     );
@@ -399,8 +397,6 @@ function RenameDialog({
   );
 }
 
-const NO_BUILDS: ReadonlySet<string> = new Set();
-
 // keyFocus: a focus the keyboard moved, not one the browser gave back (a
 // window switch, after a click): only that arms the recap card.
 const keyFocus = (el: HTMLElement) => el.matches(":focus-visible");
@@ -442,6 +438,7 @@ function LiveLead({ lead }: { lead: Extract<LineTwo, { kind: "live" }> }) {
 function LineLead({ lead, active }: { lead: LineTwo; active: boolean }) {
   const { t } = useTranslation("sidebar");
   const titleOf = useSessionTitle();
+  const facts = useSpecFacts();
   switch (lead.kind) {
     case "waiting": {
       const key = {
@@ -473,13 +470,14 @@ function LineLead({ lead, active }: { lead: LineTwo; active: boolean }) {
         </>
       );
     }
-    case "fromSpec":
+    case "spec": {
+      const text = facts(lead.spec);
       return (
-        <span className="s-from-spec">
-          <Icon name="map" />
-          <span>{t("fromSpec")}</span>
+        <span className="s-lead recap" title={text}>
+          {text}
         </span>
       );
+    }
     case "live":
       return <LiveLead lead={lead} />;
     case "recap":
@@ -506,14 +504,13 @@ function LineLead({ lead, active }: { lead: LineTwo; active: boolean }) {
 
 // SessionRow is one main session, always the same height. Under its
 // project's head (inProject) the project line would repeat the head: the
-// title takes its place, beside the status. Its last line leads with the
-// most useful fact the session has (lineTwo), its marks (schedule, spec
-// pill) at the right; one that started others has a chevron there that
-// folds them (open, onToggle). A row on the Done shelf (onShelf) is quiet
-// and shows its time. The row is one button; the chevron and its actions
-// (handlers) sit beside it in the wrapper, not inside. A build started from
-// a spec, nested, stands under its spec's row as a child does, with its own
-// status, actions and last line.
+// title takes its place, beside the status. A spec has a sheet before its
+// title. Its last line leads with the most useful fact the session has
+// (lineTwo), its schedule marks at the right; one with children has a
+// chevron there that folds them (open, onToggle). A row on the Done shelf
+// (onShelf) is quiet and shows its time, as a built spec does: it rests,
+// the owner talks to its build. The row is one button; the chevron and its
+// actions (handlers) sit beside it in the wrapper, not inside.
 function SessionRow({
   row,
   open,
@@ -522,7 +519,6 @@ function SessionRow({
   selected,
   onSelect,
   inProject = false,
-  nested = false,
   onShelf = false,
   fromSchedule = false,
   handlers,
@@ -532,7 +528,6 @@ function SessionRow({
   onHover,
   onLeave,
   describedBy,
-  builds = NO_BUILDS,
 }: {
   row: Row;
   open: boolean;
@@ -541,8 +536,6 @@ function SessionRow({
   selected: boolean;
   onSelect: (id: string) => void;
   inProject?: boolean;
-  // A build under its spec's row (group.ts, specHost).
-  nested?: boolean;
   onShelf?: boolean;
   // A schedule the app knows started the session: its own mark.
   fromSchedule?: boolean;
@@ -554,19 +547,16 @@ function SessionRow({
   onHover?: (s: SessionSummary, el: HTMLElement) => void;
   onLeave?: () => void;
   describedBy?: string;
-  // The ids of the spec sessions a listed session was started from.
-  builds?: ReadonlySet<string>;
 }) {
   const { t } = useTranslation("sidebar");
   const titleOf = useSessionTitle();
   const { session } = row;
-  // A spec being built is a spec no more: no pill, no course line, no Ready.
-  const built = specBuilt(session, builds);
   const name = project?.name ?? "";
-  const unseen = session.unseen && !onShelf;
+  const rest = onShelf || specFrozen(session);
+  const unseen = session.unseen && !rest;
   const scheduled = session.scheduled === true;
   const hasKids = row.children.length > 0;
-  const busy = isBusy(session) || family(row).some(isBusy);
+  const busy = isBusy(session) || row.children.some(isBusy);
   const kidsLabel = t(open ? "hideChildren" : "showChildren");
   const status = (
     <span className="s-right s-stat">
@@ -574,13 +564,17 @@ function SessionRow({
         status={rowStatus(row, open)}
         unseen={session.unseen}
         at={session.lastActivityAt}
-        onShelf={onShelf}
-        ready={specReady(session, built)}
+        onShelf={rest}
+        ready={specReady(session)}
       />
     </span>
   );
-  const title = <span className="s-title">{titleOf(session)}</span>;
-  const spec = session.kind === "spec" && !built;
+  const title = (
+    <span className="s-title">
+      {isSpec(session) && <KindIcon kind="spec" />}
+      {titleOf(session)}
+    </span>
+  );
   const proj = (
     <span className="s-proj">
       <ProjectBadge project={project} name={name} />
@@ -621,7 +615,6 @@ function SessionRow({
     <div
       className={
         "srow-wrap" +
-        (nested ? " child build" : "") +
         (hasKids ? " has-kids" : "") +
         (selected ? " is-current" : "") +
         (handlers ? " has-acts" : "") +
@@ -661,15 +654,9 @@ function SessionRow({
           </>
         )}
         <span className="s-branch">
-          <LineLead
-            lead={lineTwo(row, open, built)}
-            active={busy && !onShelf}
-          />
-          {(fromSchedule || scheduled || spec) && (
-            <span className="s-marks">
-              {meta}
-              {spec && <SpecPill />}
-            </span>
+          <LineLead lead={lineTwo(row, open)} active={busy && !onShelf} />
+          {(fromSchedule || scheduled) && (
+            <span className="s-marks">{meta}</span>
           )}
         </span>
       </button>
@@ -699,44 +686,75 @@ function SessionRow({
   );
 }
 
-// ChildRow is a session another one started: one line under its main
-// session's row, which holds everything else. A child that waits for the
-// owner reads as working here: the main session asks. Whether the owner has
-// seen it counts for nothing.
+// ChildRow is one line under its main session's row, which holds everything
+// else. A started session that waits for the owner reads as working here:
+// the main session asks; whether the owner has seen it counts for nothing.
+// One an orchestrated build started has a hammer before its title (build).
+// An orchestrated build's spec (spec) has a sheet and its plan's facts for
+// a title (the build's title is its own); a built one rests, quiet, no
+// status; a revision being written shows its own status, the owner answers
+// it there.
 function ChildRow({
   session,
   selected,
   onShelf,
   onSelect,
+  build = false,
+  superseded = false,
 }: {
   session: SessionSummary;
   selected: boolean;
   onShelf: boolean;
   onSelect: (id: string) => void;
+  build?: boolean;
+  superseded?: boolean;
 }) {
   const titleOf = useSessionTitle();
+  const facts = useSpecFacts();
+  const spec = isSpec(session);
+  const rest = spec && specFrozen(session);
   return (
     <div
       className={"srow-wrap child" + (selected ? " is-current" : "")}
       data-session={session.id}
     >
       <button
-        className={"srow" + (onShelf ? " settled" : "")}
+        className={
+          "srow" +
+          (onShelf ? " settled" : "") +
+          (spec && session.unseen && !rest && !onShelf ? " unseen" : "")
+        }
         type="button"
         aria-current={selected ? "true" : undefined}
         onClick={() => onSelect(session.id)}
       >
-        <span className="s-title">{titleOf(session)}</span>
-        <span className="s-right">
-          <RowStatus
-            status={
-              sectionOf(session) === "needs" ? "working" : shownStatus(session)
-            }
-            unseen={false}
-            at={session.lastActivityAt}
-            onShelf={onShelf}
-          />
+        <span className={rest ? "s-title quiet" : "s-title"}>
+          {spec ? (
+            <>
+              <KindIcon kind="spec" />
+              {facts(session, superseded)}
+            </>
+          ) : (
+            <>
+              {build && <KindIcon kind="build" />}
+              {titleOf(session)}
+            </>
+          )}
         </span>
+        {!rest && (
+          <span className="s-right">
+            <RowStatus
+              status={
+                !spec && sectionOf(session) === "needs"
+                  ? "working"
+                  : shownStatus(session)
+              }
+              unseen={spec && session.unseen}
+              at={session.lastActivityAt}
+              onShelf={onShelf}
+            />
+          </span>
+        )}
       </button>
     </div>
   );
@@ -745,8 +763,7 @@ function ChildRow({
 // RowGroup is a main session's row (main) and, rolled open below it, its
 // children's lines. On the Done shelf whether it is open is the group's own
 // state, folded whenever it comes there; elsewhere the sidebar's (open,
-// onToggle). A nested build's group (nested) rolls its children one level
-// deeper than its spec's.
+// onToggle).
 function RowGroup({
   row,
   onShelf,
@@ -754,9 +771,7 @@ function RowGroup({
   onToggle,
   selectedId,
   onSelect,
-  nested = false,
   main,
-  build,
 }: {
   row: Row;
   onShelf: boolean;
@@ -764,31 +779,28 @@ function RowGroup({
   onToggle: () => void;
   selectedId?: string;
   onSelect: (id: string) => void;
-  nested?: boolean;
   main: (open: boolean, onToggle: () => void) => ReactNode;
-  // A build started from the row's spec session: a group of its own, nested.
-  build: (s: SessionSummary) => ReactNode;
 }) {
   const [shelfOpen, setShelfOpen] = useState(false);
   const shown = row.children.length > 0 && (onShelf ? shelfOpen : open);
+  const orchestrated = isOrchestrated(row.session);
+  const current = currentSpecId(row.session, row.children);
   return (
     <>
       {main(shown, onShelf ? () => setShelfOpen(!shelfOpen) : onToggle)}
-      <Roll open={shown} className={"kids-roll" + (nested ? " deep" : "")}>
+      <Roll open={shown} className="kids-roll">
         {() =>
-          row.children.map((c) =>
-            isSpecBuild(c) ? (
-              build(c)
-            ) : (
-              <ChildRow
-                key={c.id}
-                session={c}
-                selected={c.id === selectedId}
-                onShelf={onShelf}
-                onSelect={onSelect}
-              />
-            ),
-          )
+          row.children.map((c) => (
+            <ChildRow
+              key={c.id}
+              session={c}
+              selected={c.id === selectedId}
+              onShelf={onShelf}
+              onSelect={onSelect}
+              build={orchestrated && isChild(c)}
+              superseded={specFrozen(c) && c.id !== current}
+            />
+          ))
         }
       </Roll>
     </>
@@ -1089,7 +1101,7 @@ function RailList({
   const ordered = orderRows(sessions);
   const onShelf = shelved(sessions);
   const holds = (r: Row) =>
-    r.session.id === selectedId || family(r).some((c) => c.id === selectedId);
+    r.session.id === selectedId || r.children.some((c) => c.id === selectedId);
   const picked = nest(sessions).find((r) => holds(r) && onShelf(r.session));
   const list = picked ? [...ordered, picked] : ordered;
   return (
@@ -1297,7 +1309,6 @@ export function Sidebar({
     if (stale.length > 0) forget(stale);
   }, [sessions, hidden, foldKeys, forget]);
   const used = useMemo(() => lastUse(sessions), [sessions]);
-  const builds = useMemo(() => specsBuilt(sessions), [sessions]);
   // The cut lists the owner expanded, keyed like the folds; not kept.
   const [more, setMore] = useState<Record<string, boolean>>({});
   // The row whose actions menu is open, the one whose title is asked for.
@@ -1368,20 +1379,11 @@ export function Sidebar({
     show(id);
     if (narrow) onCloseDrawer?.();
   };
-  // leaveChild shows the main session while one of its children is selected,
-  // or a session one of its nested builds started: the group folds, or goes
-  // to the shelf. The drawer stays open.
+  // leaveChild shows the main session while one of its children is
+  // selected: the group folds, or goes to the shelf. The drawer stays open.
   const leaveChild = (id: string) => {
-    const at = sessions.find((s) => s.id === selectedId);
-    const parent = at?.parentId
-      ? sessions.find((s) => s.id === at.parentId)
-      : undefined;
-    if (
-      at &&
-      (at.parentId === id || at.specId === id || parent?.specId === id)
-    ) {
-      show(id);
-    }
+    const row = nest(sessions).find((r) => r.session.id === id);
+    if (row?.children.some((c) => c.id === selectedId)) show(id);
   };
   const startNew = onNewSession
     ? (projectId?: string) => {
@@ -1585,18 +1587,16 @@ export function Sidebar({
   };
   // A row: its main session, then its children's lines. Off the shelf the
   // group is open while the owner unfolded it or reads one of its children;
-  // folding it then leaves that child. A build nested in a spec's row is a
-  // group of its own one level deeper, with its own fold.
+  // folding it then leaves that child.
   const rowView = (
     row: Row,
     inProject: boolean,
     onShelf = false,
-    nested = false,
   ): ReactNode => {
     const s = row.session;
     const key = childrenKey(s.id);
     const unfolded = !folds.isFolded(key, true);
-    const reading = family(row).some((c) => c.id === selectedId);
+    const reading = row.children.some((c) => c.id === selectedId);
     const toggle = () => {
       if (reading) leaveChild(s.id);
       if (unfolded || !reading) folds.toggle(key, true);
@@ -1610,11 +1610,9 @@ export function Sidebar({
         onToggle={toggle}
         selectedId={selectedId}
         onSelect={select}
-        nested={nested}
         main={(open, onToggle) =>
-          sessionRow(row, { open, onToggle, inProject, onShelf }, nested)
+          sessionRow(row, { open, onToggle, inProject, onShelf })
         }
-        build={(b) => rowView(buildRow(row, b), true, onShelf, true)}
       />
     );
   };
@@ -1631,7 +1629,6 @@ export function Sidebar({
       inProject: boolean;
       onShelf: boolean;
     },
-    nested = false,
   ) => {
     const s = row.session;
     return (
@@ -1641,7 +1638,6 @@ export function Sidebar({
         open={open}
         onToggle={onToggle}
         inProject={inProject}
-        nested={nested}
         onShelf={onShelf}
         fromSchedule={knownSchedule(schedules, s) !== undefined}
         project={projectOf.get(s.projectId)}
@@ -1655,7 +1651,6 @@ export function Sidebar({
         onHover={s.recap ? card.show : undefined}
         onLeave={card.hide}
         describedBy={card.describedBy(s.id)}
-        builds={builds}
       />
     );
   };

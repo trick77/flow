@@ -8,6 +8,13 @@ export const shell = {
   branch: "Branch",
   // The main session's title in the header of a session it started.
   openMain: "Open {{title}}",
+  // A built spec's bar in place of the composer, and its ways out.
+  frozenBuilt: "This spec is built. Talk to its build session.",
+  frozenSuperseded:
+    "This spec is superseded by a later revision. Talk to its build session.",
+  openBuild: "Open the build",
+  revise: "Revise as a new spec",
+  openRevision: "Open the revision",
   // The requests of a session it started, in the main session's view.
   childAsks: "{{title}} waits for you",
   // Renaming the open session from its header title.

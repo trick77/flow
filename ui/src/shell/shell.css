@@ -1,3 +1,33 @@
+/* A built spec's bar where the composer would be: quiet, dashed in the
+   spec's blue, its ways out at the right. */
+.frozen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px dashed var(--color-rain-line);
+  border-radius: 12px;
+  background: var(--color-rain-tint);
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+.frozen svg.i {
+  width: 14px;
+  height: 14px;
+  color: var(--color-rain);
+}
+.frozen-t {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.frozen .btn {
+  height: 28px;
+  padding: 0 12px;
+  font-size: 0.8125rem;
+}
+
 /* The headers' filler between their left and right ends. */
 .hdr-spacer {
   flex: 1 1 auto;

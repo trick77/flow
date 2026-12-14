@@ -115,13 +115,12 @@ const NONE: ReadonlySet<string> = new Set();
 
 // Trail is a station after the course's, kept by the view rather than the
 // course (a spec session's Build): its row as the others', its body the
-// view's. It waits on the owner, runs (what it stands for is under way),
-// failed or is done.
+// view's. It waits on the owner, is not due yet (pending), or is done.
 export interface Trail {
   key: string;
   name: string;
   fact: string;
-  state: "wait" | "run" | "failed" | "done";
+  state: "wait" | "pending" | "done";
   at?: string;
   body?: ReactNode;
 }
@@ -584,11 +583,9 @@ export function Stations({
           "st-row" +
           (tr.state === "wait"
             ? " st-wait"
-            : tr.state === "run"
-              ? " running"
-              : tr.state === "failed"
-                ? " failed"
-                : " done") +
+            : tr.state === "pending"
+              ? " pending"
+              : " done") +
           (trailOpen ? " open" : "")
         }
       >

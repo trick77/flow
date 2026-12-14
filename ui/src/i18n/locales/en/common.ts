@@ -15,9 +15,22 @@ export const common = {
   agentOrchestratedMimo: `Orchestrated${EN}·${EN}Mixed (MiMo)`,
   agentOrchestratedClaude: `Orchestrated${EN}·${EN}Claude only`,
   agentOrchestratedOther: "Orchestrated {{id}}",
-  // A spec session (kind spec): the pill on its header and sidebar row, the
-  // pill's tooltip, and the quiet word before its model in the composer.
-  specPill: "SPEC",
+  // A spec session (kind spec): the sheet's tooltip, the word on its header
+  // and before its model in the composer.
   specSession: "Spec session: writes a plan, never builds",
   spec: "Spec",
+  revision: "Revision",
+  // A spec's plan, in a few words (shell/specs.ts, useSpecFacts).
+  specVersion: "v{{n}}",
+  specSeparator: " · ",
+  specApprovedOn: "approved {{date}}",
+  specSuperseded: "superseded",
+  specWriting: "being written",
+  specApproved: "approved",
+  specReadOnly: "read-only",
+  // A build's header: the spec it works by now.
+  fromSpec: "From spec",
+  // A session an orchestrated build started: the hammer's word and tooltip.
+  build: "Build",
+  buildSession: "Started by the build",
 };

@@ -1,4 +1,5 @@
 import type { Course, SessionSummary } from "../api/types.gen";
+import { isSpec } from "../shell/specs";
 import { busyChild, type Row } from "./group";
 import { shownStatus } from "./status";
 
@@ -10,7 +11,7 @@ export type LineTwo =
   | { kind: "waiting"; status: Waiting; text?: string }
   | { kind: "course"; course: Course }
   | { kind: "busy"; child: SessionSummary; more: number }
-  | { kind: "fromSpec" }
+  | { kind: "spec"; spec: SessionSummary }
   | { kind: "live"; turnStartedAt?: string; queued: number; bg: number }
   | { kind: "recap"; text: string }
   | { kind: "branch"; branch: string; more: number }
@@ -28,13 +29,13 @@ export function firstSentence(text: string): string {
 }
 
 // lineTwo picks the lead of a row's second line, never none: what the
-// session waits for, its course, the running child while folded (open:
-// unfolded), that it is a build from a spec, its running turn, the first
+// session waits for, an approved spec's plan facts or a build's course, the
+// running child while folded (open: unfolded), its running turn, the first
 // sentence of its recap, its branch; a session without any of these works
 // in no repository. A wait the server knows no text for (from before it
-// stored one) still leads, in a word per status. A spec being built (built,
-// specBuilt) shows no course: its frozen spec course says nothing.
-export function lineTwo(row: Row, open: boolean, built = false): LineTwo {
+// stored one) still leads, in a word per status. A spec never shows its
+// course: segments are a build's.
+export function lineTwo(row: Row, open: boolean): LineTwo {
   const s = row.session;
   if (waits(s.status)) {
     return {
@@ -43,10 +44,11 @@ export function lineTwo(row: Row, open: boolean, built = false): LineTwo {
       text: s.waitingFor || undefined,
     };
   }
-  if (s.course && !built) return { kind: "course", course: s.course };
+  if (isSpec(s)) {
+    if (s.specApprovedAt) return { kind: "spec", spec: s };
+  } else if (s.course) return { kind: "course", course: s.course };
   const busy = open ? undefined : busyChild(row);
   if (busy) return { kind: "busy", ...busy };
-  if (s.specId) return { kind: "fromSpec" };
   const live = shownStatus(s);
   if (live === "working" || live === "queued") {
     // Queued: a shell call of the running turn waits for capacity. Idle or

@@ -590,7 +590,7 @@ export function summary(t: T, s: CourseStep, o: FactOf = {}): string {
       ? [
           s.spec.title,
           ...(s.spec.version !== undefined && s.spec.version > 0
-            ? [t("sm.specVersion", { n: s.spec.version })]
+            ? [t("specVersion", { ns: "common", n: s.spec.version })]
             : []),
         ]
       : [];

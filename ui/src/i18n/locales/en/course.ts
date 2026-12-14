@@ -158,20 +158,19 @@ export const course = {
     wait: "Choose what builds it",
     simple: "New session, simple",
     simpleText:
-      "One model builds from the spec in a fresh session. No stations: you ask for release or deploy when you want them.",
+      "One model builds from the spec. On the spec's model it goes on from this session's warm context. No stations: you ask for release or deploy when you want them.",
     orchestrated: "New session, orchestrated",
     orchestratedText:
-      "An orchestrator briefs units, has them reviewed and takes them to the merge. Worth it for larger work. Pick an orchestrated model there.",
+      "An orchestrator briefs units, has them reviewed and takes them to the merge. Worth it for larger work.",
     start: "Start",
     // The choices, for a screen reader.
     choices: "Ways to build it",
-    built: "Built from this spec",
-    // The station's fact once a session builds the spec: the one under way,
-    // else the newest; more: the other builds.
-    building: "Building in {{title}}",
+    // The station's fact once a session builds the spec.
     builtIn: "Built in {{title}}",
-    failedIn: "Failed in {{title}}",
-    more: "{{fact}} + {{n}} more",
+    built: "Built",
+    // A revision's station: its approved plan goes to the build by itself.
+    willSend: "Will be sent to the build session when approved",
+    sent: "Sent to the build session",
   },
   state: {
     pending: "not yet",
@@ -254,7 +253,6 @@ export const course = {
     mergeOverridden: "your pass, merge next",
     releaseDone: "started {{at}}",
     deployDone: "deployed {{at}}",
-    specVersion: "v{{n}}",
     specApproved: "approved",
   },
   // The refusal card.

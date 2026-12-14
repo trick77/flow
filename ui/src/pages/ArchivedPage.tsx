@@ -19,7 +19,7 @@ import { useSessionTitle } from "../shell/sessionTitle";
 import { contains, highlight, terms } from "../sidebar/search";
 import { isScratch } from "../sidebar/scratch";
 import { Marked } from "../sidebar/SearchPalette";
-import { specBuilt, specsBuilt } from "../sidebar/status";
+import { isSpec } from "../shell/specs";
 import { Page } from "./Page";
 
 // A row's archive time, in milliseconds; none (an older server) sorts last.
@@ -91,15 +91,12 @@ function ArchivedRecap({
 // opens with, focusId the row it scrolls to, marks and opens the recap of.
 export function ArchivedPage({
   projects,
-  sessions = [],
   rev = 0,
   initialQuery = "",
   focusId,
   onBack,
 }: {
   projects: Project[];
-  // The listed sessions: a build among them marks its spec built.
-  sessions?: readonly SessionSummary[];
   rev?: number;
   initialQuery?: string;
   focusId?: string;
@@ -154,9 +151,6 @@ export function ArchivedPage({
 
   const byId = new Map(projects.map((p) => [p.id, p]));
   const words = terms(query);
-  // A spec being built shows no course line, as in the sidebar (specBuilt):
-  // its builds archived or still listed.
-  const builds = specsBuilt([...(items ?? []), ...sessions]);
   // What a row shows of its project, and so what the filter looks at: the
   // name, "Other" for a gone one, the kind for a scratch project (its number
   // is hidden, a match on it would mark nothing).
@@ -253,7 +247,9 @@ export function ArchivedPage({
                         </>
                       )}
                     </span>
-                    {s.course && !specBuilt(s, builds) && (
+                    {/* Segments are a build's course, never a spec's, as
+                        in the sidebar. */}
+                    {s.course && !isSpec(s) && (
                       <span className="arch-course">
                         <CourseLine course={s.course} />
                       </span>

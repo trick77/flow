@@ -202,6 +202,60 @@ describe("useSessionActions", () => {
     expect(sent("DELETE")).toHaveLength(1);
   });
 
+  it("hides a build's whole group at once, one undo, one request", async () => {
+    const { result, one, sent } = await setup({
+      "GET /api/sessions": json(200, {
+        items: [
+          s("g", { role: "orchestrator", specId: "sp" }),
+          s("sp", { kind: "spec", builtBy: "g" }),
+          s("rv", {
+            kind: "spec",
+            revisionOf: "g",
+            revisionSentAt: "2026-11-26T11:00:00Z",
+          }),
+          s("c", { parentId: "g" }),
+          s("other"),
+        ],
+      }),
+      "GET /api/sessions/sp/archive-check": json(200, clean),
+      "DELETE /api/sessions/sp": json(204),
+    });
+    const gone = () => ["g", "sp", "rv"].filter((id) => !one(id));
+    await archiveNow(result, "sp");
+    expect(gone()).toEqual(["g", "sp", "rv"]);
+    expect(one("other")).toBeDefined();
+    expect(result.current.actions.notice).toMatchObject({
+      title: en.noticeArchived,
+      body: "Title g with 3 sessions",
+    });
+    act(() => result.current.actions.notice?.undo?.());
+    expect(gone()).toEqual([]);
+    await archiveNow(result, "sp");
+    act(() => vi.advanceTimersByTime(NOTICE_MS));
+    await flush();
+    expect(sent("DELETE").map((c) => c.url)).toEqual(["/api/sessions/sp"]);
+    expect(gone()).toEqual(["g", "sp", "rv"]);
+    expect(result.current.lists.hidden).toEqual([]);
+  });
+
+  it("archives an open revision alone", async () => {
+    const { result, one } = await setup({
+      "GET /api/sessions": json(200, {
+        items: [
+          s("g", { role: "orchestrator", specId: "sp" }),
+          s("sp", { kind: "spec", builtBy: "g" }),
+          s("rv", { kind: "spec", revisionOf: "g" }),
+        ],
+      }),
+      "GET /api/sessions/rv/archive-check": json(200, clean),
+    });
+    await archiveNow(result, "rv");
+    expect(one("rv")).toBeUndefined();
+    expect(one("g")).toBeDefined();
+    expect(one("sp")).toBeDefined();
+    expect(result.current.actions.notice).toMatchObject({ body: "Title rv" });
+  });
+
   it("asks before an archive that would lose work and sends the confirmed one with drop", async () => {
     const loss = {
       reachable: true,

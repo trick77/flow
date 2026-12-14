@@ -43,36 +43,6 @@ export function showsTime(
   );
 }
 
-// specReady: a spec session whose plan the owner approved. It has nothing
-// left to do but be built: where a row would show the time it says so. One
-// being built (specBuilt) is no longer waiting for that.
-export function specReady(
-  s: Pick<SessionSummary, "kind" | "specApprovedAt">,
-  built = false,
-): boolean {
-  return s.kind === "spec" && !!s.specApprovedAt && !built;
-}
-
-// specBuilt: a spec session that is being built, with a build started from
-// it (builds: the ids of the spec sessions the listed sessions were started
-// from): no pill, no course line, no Ready.
-export function specBuilt(
-  s: Pick<SessionSummary, "id" | "kind">,
-  builds: ReadonlySet<string>,
-): boolean {
-  return s.kind === "spec" && builds.has(s.id);
-}
-
-// specsBuilt is the ids of the spec sessions the given sessions were started
-// from (specBuilt's builds).
-export function specsBuilt(
-  sessions: readonly Pick<SessionSummary, "specId">[],
-): Set<string> {
-  const out = new Set<string>();
-  for (const s of sessions) if (s.specId) out.add(s.specId);
-  return out;
-}
-
 // statusClass picks the dot color; plan waits on the owner like a question.
 export function statusClass(status: SessionStatus): string {
   if (status === "plan") return "st-question";

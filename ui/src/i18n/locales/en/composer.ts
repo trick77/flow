@@ -192,11 +192,14 @@ export const composer = {
   readySpecsHint: "approved, to build from",
   specBuild: "Build from this",
   specInBox: "In the box",
-  specVersion: "v{{n}}",
-  specApprovedOn: "approved {{date}}",
-  specSeparator: " · ",
   fromSpecChip: "From spec: {{title}}",
   fromSpecRemove: "Take out the spec {{title}}",
+  // A revision of a built spec: a spec session that starts from it.
+  reviseChip: "Revises: {{title}}",
+  reviseRemove: "Do not revise {{title}}",
+  revisePlaceholder: "What should change in the spec?",
+  reviseQuestion: "What should change in <name>{{title}}</name>?",
+  reviseIn: "Write the revision",
   // The plan is the task: a message only adds to it.
   fromSpecPlaceholder: "Anything to add? (optional)",
   // With images: they go in a message, which needs text.

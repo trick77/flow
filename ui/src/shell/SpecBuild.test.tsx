@@ -79,9 +79,10 @@ const notFound = () =>
 function mount(
   s: SessionSummary,
   more: Partial<Parameters<typeof SessionView>[0]> = {},
+  open: (id: string) => void = vi.fn(),
 ) {
   const view = render(
-    <OpenSession.Provider value={vi.fn()}>
+    <OpenSession.Provider value={open}>
       <SessionView
         session={s}
         sandbox={{ state: "warm" }}
@@ -184,67 +185,152 @@ describe("a spec session's Build station", () => {
         name: "Start: New session, orchestrated",
       }),
     );
-    expect(onBuild).toHaveBeenCalledWith(s.id);
+    expect(onBuild).toHaveBeenLastCalledWith(s.id, "orchestrated");
     fireEvent.click(
       screen.getByRole("button", { name: "Start: New session, simple" }),
     );
-    expect(onBuild).toHaveBeenCalledTimes(2);
+    expect(onBuild).toHaveBeenLastCalledWith(s.id, "simple");
   });
 
-  it("runs while a session built from the spec works, listing it, no choice, no pill", async () => {
-    const s = spec();
-    const built = {
-      ...base,
-      id: "b1",
-      kind: "build",
-      title: "Build the limits",
-      status: "working",
-      specId: s.id,
-    } as SessionSummary;
-    const { container } = mount(s, { builds: [built] });
-    const row = await screen.findByRole("button", {
-      name: "Build: Building in Build the limits",
-    });
-    expect(row).toHaveAttribute("aria-expanded", "true");
-    expect(row.closest("li")).toHaveClass("running");
-    expect(row.closest("li")).not.toHaveClass("st-wait");
-    const list = screen.getByText("Built from this spec")
-      .parentElement as HTMLElement;
-    expect(
-      within(list).getByRole("link", { name: "Build the limits" }),
-    ).toHaveAttribute("href", "/session/b1");
-    expect(within(list).getByText("Working")).toBeInTheDocument();
-    expect(
-      screen.queryByRole("group", { name: "Ways to build it" }),
-    ).toBeNull();
-    expect(container.querySelector(".spec-pill")).toBeNull();
-  });
-
-  it("is done once the build from the spec ended", async () => {
-    const s = spec();
-    const built = {
-      ...base,
-      id: "b1",
-      kind: "build",
-      title: "Build the limits",
-      status: "done",
-      specId: s.id,
-    } as SessionSummary;
-    mount(s, { builds: [built] });
-    const row = await screen.findByRole("button", {
-      name: "Build: Built in Build the limits",
-    });
-    expect(row.closest("li")).toHaveClass("done");
-  });
-
-  it("keeps a spec composer once approved", async () => {
+  it("keeps a spec composer once approved, the header naming its version", async () => {
     const { container } = mount(spec());
     await screen.findByRole("button", { name: /^Build: / });
     expect(container.querySelector(".pick-kind")).toHaveTextContent("Spec");
-    // Nothing builds it yet: the header keeps the pill.
-    expect(container.querySelector(".spec-pill")).not.toBeNull();
+    expect(container.querySelector(".hdr .spec-mark")).toHaveTextContent(
+      /^Spec v2\s·\sapproved$/,
+    );
     expect(
       screen.queryByRole("button", { name: /^Permission mode/ }),
     ).toBeNull();
+  });
+});
+
+describe("a built spec", () => {
+  beforeEach(() => {
+    FakeEventSource.reset();
+    vi.stubGlobal("fetch", vi.fn(notFound));
+    vi.mocked(api.listPreviews).mockResolvedValue({ items: [] });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.mocked(api.listPreviews).mockReset();
+  });
+
+  const builder = {
+    ...base,
+    id: "b1",
+    kind: "build",
+    title: "Build the limits",
+    status: "working",
+  } as SessionSummary;
+
+  it("is read-only: a bar in place of the composer, its build named", async () => {
+    const open = vi.fn();
+    const onRevise = vi.fn();
+    const s = spec({ builtBy: "b1" });
+    const { container } = mount(
+      s,
+      { links: { buildId: "b1", build: builder, superseded: false }, onRevise },
+      open,
+    );
+    await screen.findByRole("button", {
+      name: "Build: Built in Build the limits",
+    });
+    expect(
+      screen.queryByRole("group", { name: "Ways to build it" }),
+    ).toBeNull();
+    expect(container.querySelector("textarea")).toBeNull();
+    expect(container.querySelector(".pick-kind")).toBeNull();
+    expect(
+      screen.getByText("This spec is built. Talk to its build session."),
+    ).toBeInTheDocument();
+    expect(container.querySelector(".hdr .spec-mark")).toHaveTextContent(
+      /^Spec v2\s·\sread-only$/,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open the build" }));
+    expect(open).toHaveBeenCalledWith("b1");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Revise as a new spec" }),
+    );
+    expect(onRevise).toHaveBeenCalledWith(s.id);
+  });
+
+  it("opens the build's revision being written instead of a new one", async () => {
+    const open = vi.fn();
+    const onRevise = vi.fn();
+    const revision = { ...base, id: "r1", revisionOf: "b1" } as SessionSummary;
+    mount(
+      spec({ builtBy: "b1" }),
+      {
+        links: {
+          buildId: "b1",
+          build: builder,
+          openRevision: revision,
+          superseded: false,
+        },
+        onRevise,
+      },
+      open,
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Open the revision" }),
+    );
+    expect(open).toHaveBeenCalledWith("r1");
+    expect(onRevise).not.toHaveBeenCalled();
+  });
+
+  it("says when a later revision holds", async () => {
+    mount(spec({ builtBy: "b1" }), {
+      links: { buildId: "b1", build: builder, superseded: true },
+    });
+    expect(
+      await screen.findByText(
+        "This spec is superseded by a later revision. Talk to its build session.",
+      ),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("a revision", () => {
+  beforeEach(() => {
+    FakeEventSource.reset();
+    vi.stubGlobal("fetch", vi.fn(notFound));
+    vi.mocked(api.listPreviews).mockResolvedValue({ items: [] });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.mocked(api.listPreviews).mockReset();
+  });
+
+  it("goes to its build when approved: no choice, its composer kept", async () => {
+    const { container } = mount(spec({ revisionOf: "b1" }), {
+      links: { buildId: "b1", superseded: false },
+    });
+    const row = await screen.findByRole("button", {
+      name: "Build: Will be sent to the build session when approved",
+    });
+    expect(row.closest("li")).toHaveClass("pending");
+    expect(
+      screen.queryByRole("group", { name: "Ways to build it" }),
+    ).toBeNull();
+    expect(container.querySelector("textarea")).not.toBeNull();
+    expect(container.querySelector(".hdr .spec-mark")).toHaveTextContent(
+      "Revision v2",
+    );
+  });
+
+  it("is read-only once sent", async () => {
+    const { container } = mount(
+      spec({ revisionOf: "b1", revisionSentAt: "2026-12-12T14:40:00Z" }),
+      { links: { buildId: "b1", superseded: false } },
+    );
+    const row = await screen.findByRole("button", {
+      name: "Build: Sent to the build session",
+    });
+    expect(row.closest("li")).toHaveClass("done");
+    expect(container.querySelector("textarea")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Open the build" }),
+    ).toBeInTheDocument();
   });
 });

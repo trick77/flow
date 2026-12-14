@@ -4,8 +4,11 @@ import { useTranslation } from "react-i18next";
 import { ApiError, archiveSession, errorCode, updateSession } from "../api";
 import { archiveSessionPath, checkArchive } from "../api/client";
 import type { ArchiveCheck, SessionUpdate } from "../api/types.gen";
+import { formatNumber } from "../i18n/format";
 import { NOTICE_MS, type Notice } from "../notify";
 import { useSessionTitle } from "../shell/sessionTitle";
+import { archiveGroup, buildOf } from "../shell/specs";
+import { isChild } from "./group";
 import type { SessionPatch, SessionsState } from "./useSessions";
 
 // ArchiveAsk is an archive that waits for the owner's confirm: what it would
@@ -90,8 +93,12 @@ export function useSessionActions(
   const titleOf = useSessionTitle();
   const [notice, setNotice] = useState<Notice | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  // The archive waiting for its undo window to pass; drop: confirmed.
-  const pending = useRef<{ id: string; drop: boolean } | null>(null);
+  // The archive waiting for its undo window to pass; drop: confirmed; group:
+  // every session it takes along that has a row (archiveGroup), id among
+  // them.
+  const pending = useRef<{ id: string; drop: boolean; group: string[] } | null>(
+    null,
+  );
   const [asking, setAsking] = useState<ArchiveAsk | null>(null);
   // The archive check on its way (its own object: a later one replaces it),
   // and its session for the row's busy state.
@@ -137,28 +144,29 @@ export function useSessionActions(
   function commit(leaving = false): Promise<void> {
     const p = pending.current;
     if (p === null) return Promise.resolve();
-    const { id, drop } = p;
+    const { id, drop, group } = p;
     pending.current = null;
     if (leaving) {
       archiveOnLeave(id, drop);
       return Promise.resolve();
     }
-    return archiveSession(id, drop).then(
-      () => apply({ kind: "session.removed", sessionId: id }),
-      (err: unknown) => {
-        if (errorCode(err) === "not_found") {
-          apply({ kind: "session.removed", sessionId: id });
-          return;
-        }
-        unhide(id);
-        const check = wouldLose(err);
-        if (check !== undefined) {
-          setAsking({ sessionId: id, check });
-          return;
-        }
-        report(err);
-      },
-    );
+    // The server archives the whole group with the one request.
+    const removed = () => {
+      for (const g of group) apply({ kind: "session.removed", sessionId: g });
+    };
+    return archiveSession(id, drop).then(removed, (err: unknown) => {
+      if (errorCode(err) === "not_found") {
+        removed();
+        return;
+      }
+      for (const g of group) unhide(g);
+      const check = wouldLose(err);
+      if (check !== undefined) {
+        setAsking({ sessionId: id, check });
+        return;
+      }
+      report(err);
+    });
   }
   // The newest commit, for the page-leave and unmount handlers.
   const commitRef = useRef(commit);
@@ -330,9 +338,27 @@ export function useSessionActions(
   };
 
   // offer hides the row and offers the undo; the archive waits for its time.
+  // A build's group goes at once, every row of it (archiveGroup): the notice
+  // names the build and counts the rest, the sessions they started too.
   const offer = (sessionId: string, drop: boolean) => {
-    const body = title(sessionId);
-    hide(sessionId);
+    const all = latest.current;
+    const group = archiveGroup(sessionId, all);
+    const s = all.find((x) => x.id === sessionId);
+    const head = (s && buildOf(s)) || sessionId;
+    const along = all.filter(
+      (x) =>
+        group.includes(x.id) ||
+        (isChild(x) && group.includes(x.parentId ?? "")),
+    ).length;
+    const body =
+      group.length > 1
+        ? t("noticeArchivedGroup", {
+            title: title(head),
+            count: along - 1,
+            n: formatNumber(along - 1),
+          })
+        : title(sessionId);
+    for (const g of group) hide(g);
     // act sends the archive pending before this one; this one waits.
     act({
       title: t("noticeArchived"),
@@ -340,10 +366,10 @@ export function useSessionActions(
       icon: "archive",
       undo: () => {
         if (pending.current?.id === sessionId) pending.current = null;
-        unhide(sessionId);
+        for (const g of group) unhide(g);
       },
     });
-    pending.current = { id: sessionId, drop };
+    pending.current = { id: sessionId, drop, group };
   };
 
   // archive asks what would be lost first: nothing, and it goes as before;
@@ -410,10 +436,10 @@ export function useSessionActions(
   // (persisted) comes back as it was left: the archive is gone by then, so
   // its row and its notice with the Undo go now.
   function leave(e: PageTransitionEvent) {
-    const id = pending.current?.id ?? null;
+    const group = pending.current?.group ?? null;
     void commit(true);
-    if (!e.persisted || id === null) return;
-    apply({ kind: "session.removed", sessionId: id });
+    if (!e.persisted || group === null) return;
+    for (const g of group) apply({ kind: "session.removed", sessionId: g });
     stopTimer();
     up.current = false;
     owner.current = null;

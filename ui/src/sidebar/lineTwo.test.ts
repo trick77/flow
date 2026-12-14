@@ -56,10 +56,10 @@ describe("lineTwo", () => {
     expect(lineTwo(row({ course }), false)).toEqual({ kind: "course", course });
   });
 
-  it("shows no course of a spec being built", () => {
-    expect(lineTwo(row({ course, kind: "spec" }), false, true).kind).toBe(
-      "branch",
-    );
+  it("shows a spec's plan facts once approved, never its course", () => {
+    expect(lineTwo(row({ course, kind: "spec" }), false).kind).toBe("branch");
+    const r = row({ course, kind: "spec", specApprovedAt: at, builtBy: "b" });
+    expect(lineTwo(r, false)).toEqual({ kind: "spec", spec: r.session });
   });
 
   it("names the running child only while folded", () => {
@@ -69,10 +69,6 @@ describe("lineTwo", () => {
       more: 0,
     });
     expect(lineTwo(row({}, [kid]), true).kind).toBe("branch");
-  });
-
-  it("says a build is from a spec", () => {
-    expect(lineTwo(row({ specId: "sp" }), false)).toEqual({ kind: "fromSpec" });
   });
 
   it("shows a working turn, what is queued and background tasks", () => {
@@ -142,10 +138,7 @@ describe("lineTwo", () => {
     );
     const noCourse = { ...all, course: undefined, status: "working" as const };
     expect(lineTwo(row(noCourse, [kid]), false).kind).toBe("busy");
-    expect(lineTwo(row(noCourse), false).kind).toBe("fromSpec");
-    expect(lineTwo(row({ ...noCourse, specId: undefined }), false).kind).toBe(
-      "live",
-    );
+    expect(lineTwo(row(noCourse), false).kind).toBe("live");
     expect(lineTwo(row({ recap: "Did it." }), false).kind).toBe("recap");
   });
 });
