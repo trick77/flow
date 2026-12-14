@@ -607,6 +607,37 @@ describe("Sidebar", () => {
       );
     });
 
+    it("archives an open revision from its own line, a built spec has none", () => {
+      const handlers = acts();
+      renderSidebar({
+        sessions: [
+          spec(),
+          spec({
+            id: "rev",
+            builtBy: undefined,
+            specApprovedAt: undefined,
+            revisionOf: "bld",
+            status: "plan",
+            course: v(4),
+          }),
+          build({ role: "orchestrator", status: "working" }),
+        ],
+        selectedId: "rev",
+        ...handlers,
+      });
+      expect(
+        within(wrap("spec")).queryByRole("button", { name: en.rowActions }),
+      ).toBeNull();
+      fireEvent.click(
+        within(wrap("rev")).getByRole("button", { name: en.rowActions }),
+      );
+      expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual(
+        [en.archiveRow],
+      );
+      fireEvent.click(screen.getByRole("menuitem", { name: en.archiveRow }));
+      expect(handlers.onArchive).toHaveBeenCalledWith("rev");
+    });
+
     it("leaves a simple build plain, its spec a row at rest in Seen", () => {
       renderSidebar({
         sessions: [

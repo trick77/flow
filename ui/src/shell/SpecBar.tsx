@@ -1,7 +1,9 @@
-import { useContext } from "react";
+import { useContext, useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { errorCode, interruptTurn } from "../api";
 import type { SessionSummary } from "../api/types.gen";
+import { clear, show, useOwnedSlots } from "../notify";
 import { OpenSession, SessionLink } from "../timeline/SessionLink";
 import { Icon } from "./Icon";
 import { specFrozen, specVersion, type SpecLinks } from "./specs";
@@ -53,17 +55,40 @@ export function SpecMark({
 
 // FrozenBar stands in for a built spec's composer: it takes no message, the
 // owner talks to its build session. Its ways out: the build, and a
-// revision (the one being written, else a new one: onRevise).
+// revision (the one being written, else a new one: onRevise). A turn still
+// open (sessionId, running: one sent just before the freeze) keeps its Stop.
 export function FrozenBar({
   links,
   onRevise,
+  sessionId,
+  running = false,
 }: {
   links: SpecLinks;
   onRevise?: () => void;
+  sessionId?: string;
+  running?: boolean;
 }) {
   const { t } = useTranslation("shell");
   const open = useContext(OpenSession);
   const revision = links.openRevision;
+  const [stopping, setStopping] = useState(false);
+  const slot = `frozen-stop-${sessionId ?? ""}`;
+  useOwnedSlots(slot);
+  const stop = () => {
+    if (!sessionId) return;
+    clear(slot);
+    setStopping(true);
+    interruptTurn(sessionId)
+      .catch((err: unknown) =>
+        show(slot, {
+          title: t("actionFailed", { ns: "notify" }),
+          body: t(errorCode(err), { ns: "errors" }),
+          icon: "alert",
+          error: true,
+        }),
+      )
+      .finally(() => setStopping(false));
+  };
   return (
     <div className="dock-in">
       <div className="frozen" role="status">
@@ -71,6 +96,18 @@ export function FrozenBar({
         <span className="frozen-t">
           {t(links.superseded ? "frozenSuperseded" : "frozenBuilt")}
         </span>
+        {running && sessionId && (
+          <button
+            type="button"
+            className="btn sm frozen-stop"
+            aria-label={t("stop", { ns: "composer" })}
+            disabled={stopping}
+            onClick={stop}
+          >
+            <Icon name="stop" />
+            {t("stopLabel", { ns: "composer" })}
+          </button>
+        )}
         {links.buildId && open && (
           <button
             type="button"

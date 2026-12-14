@@ -23,6 +23,8 @@ export const composer = {
   queuedReply: "Reply · delivered when the turn ends",
   // The sender line of a queued message another session sent.
   queuedFromPeer: "From another session",
+  // The sender line of a revision's approved spec queued for the build.
+  queuedRevision: "Revised spec",
   queueLabel: "Queued messages",
   // How many images a queued message carries.
   queuedImages_one: "{{n}} image",

@@ -68,4 +68,18 @@ describe("BuildChoice", () => {
     );
     expect(onStart.mock.calls).toEqual([["simple"], ["orchestrated"]]);
   });
+
+  it("starts nothing while the spec session works, and says why", () => {
+    const onStart = vi.fn();
+    render(<BuildChoice onStart={onStart} busy />);
+    const buttons = screen.getAllByRole("button");
+    expect(buttons).toHaveLength(2);
+    for (const b of buttons) {
+      expect(b).toBeDisabled();
+      expect(b).toHaveAccessibleDescription(en.build.busy);
+    }
+    fireEvent.click(buttons[0]);
+    expect(onStart).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent(en.build.busy);
+  });
 });

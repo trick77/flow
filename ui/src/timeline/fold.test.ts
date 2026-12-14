@@ -467,6 +467,30 @@ describe("foldEvents: questions, plans, the queue", () => {
       ),
     ]);
     expect(delivered.queue).toEqual([]);
+
+    // A revision's approved spec carries its title and version, no text.
+    const revised = foldRaw([
+      mk(
+        "message.queued",
+        {
+          messageId: "revision-r1-1",
+          text: "",
+          origin: "user",
+          spec: {
+            sessionId: "r1",
+            title: "Rate limits",
+            version: 4,
+            plan: "p",
+            revision: "approved",
+          },
+        },
+        { seq: 1 },
+      ),
+    ]);
+    expect(revised.queue[0].revision).toEqual({
+      title: "Rate limits",
+      version: 4,
+    });
   });
 });
 

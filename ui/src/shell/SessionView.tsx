@@ -1204,10 +1204,16 @@ function MainView({
         tc,
         {
           buildTitle,
-          choice: <BuildChoice onStart={(way) => onBuild?.(sessionId, way)} />,
+          choice: (
+            <BuildChoice
+              busy={running}
+              onStart={(way) => onBuild?.(sessionId, way)}
+            />
+          ),
         },
       ),
     [
+      running,
       session.kind,
       session.specApprovedAt,
       session.builtBy,
@@ -1468,6 +1474,8 @@ function MainView({
                     {frozen ? (
                       <FrozenBar
                         links={links}
+                        sessionId={session.id}
+                        running={running}
                         onRevise={
                           onRevise && links.buildId
                             ? () => onRevise(sessionId)

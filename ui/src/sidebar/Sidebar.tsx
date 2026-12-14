@@ -138,6 +138,7 @@ function RowMenu({
   open,
   onOpen,
   onRename,
+  archiveOnly = false,
 }: {
   session: SessionSummary;
   busy: boolean;
@@ -145,6 +146,9 @@ function RowMenu({
   open: boolean;
   onOpen: (open: boolean) => void;
   onRename: () => void;
+  // Only Archive: a child line's one action (an open revision under its
+  // build).
+  archiveOnly?: boolean;
 }) {
   const { t } = useTranslation("sidebar");
   const state: PopupState = [
@@ -239,15 +243,19 @@ function RowMenu({
           >
             {/* Nothing that waits for the owner or works is put out of sight
                 by hand: no Mark done. Reopen stays. */}
-            {(settled || !busy) &&
-              item(t(settled ? "unsettle" : "settle"), "check", () =>
-                handlers.onSettle(session.id, !settled),
-              )}
-            {item(t(pinned ? "unpin" : "pin"), "pin", () =>
-              handlers.onPin(session.id, !pinned),
+            {!archiveOnly && (
+              <>
+                {(settled || !busy) &&
+                  item(t(settled ? "unsettle" : "settle"), "check", () =>
+                    handlers.onSettle(session.id, !settled),
+                  )}
+                {item(t(pinned ? "unpin" : "pin"), "pin", () =>
+                  handlers.onPin(session.id, !pinned),
+                )}
+                {item(t("rename"), "edit", onRename)}
+                <div className="pop-sep" role="separator" />
+              </>
             )}
-            {item(t("rename"), "edit", onRename)}
-            <div className="pop-sep" role="separator" />
             {item(
               t("archiveRow"),
               "archive",
@@ -693,7 +701,8 @@ function SessionRow({
 // An orchestrated build's spec (spec) has a sheet and its plan's facts for
 // a title (the build's title is its own); a built one rests, quiet, no
 // status; a revision being written shows its own status, the owner answers
-// it there.
+// it there, and has the one action Archive (handlers): it goes alone, the
+// build takes one open revision at a time.
 function ChildRow({
   session,
   selected,
@@ -701,6 +710,9 @@ function ChildRow({
   onSelect,
   build = false,
   superseded = false,
+  handlers,
+  actsOpen = false,
+  onOpenActs,
 }: {
   session: SessionSummary;
   selected: boolean;
@@ -708,14 +720,23 @@ function ChildRow({
   onSelect: (id: string) => void;
   build?: boolean;
   superseded?: boolean;
+  handlers?: RowActionHandlers;
+  actsOpen?: boolean;
+  onOpenActs?: (id: string, open: boolean) => void;
 }) {
   const titleOf = useSessionTitle();
   const facts = useSpecFacts();
   const spec = isSpec(session);
   const rest = spec && specFrozen(session);
+  const acts = spec && !rest ? handlers : undefined;
   return (
     <div
-      className={"srow-wrap child" + (selected ? " is-current" : "")}
+      className={
+        "srow-wrap child" +
+        (selected ? " is-current" : "") +
+        (acts ? " has-acts" : "") +
+        (acts && actsOpen ? " acts-open" : "")
+      }
       data-session={session.id}
     >
       <button
@@ -742,7 +763,7 @@ function ChildRow({
           )}
         </span>
         {!rest && (
-          <span className="s-right">
+          <span className={acts ? "s-right s-stat" : "s-right"}>
             <RowStatus
               status={
                 !spec && sectionOf(session) === "needs"
@@ -756,6 +777,17 @@ function ChildRow({
           </span>
         )}
       </button>
+      {acts && (
+        <RowMenu
+          session={session}
+          busy={isBusy(session)}
+          handlers={acts}
+          open={actsOpen}
+          onOpen={(o) => onOpenActs?.(session.id, o)}
+          onRename={() => {}}
+          archiveOnly
+        />
+      )}
     </div>
   );
 }
@@ -772,6 +804,9 @@ function RowGroup({
   selectedId,
   onSelect,
   main,
+  handlers,
+  actsFor,
+  onOpenActs,
 }: {
   row: Row;
   onShelf: boolean;
@@ -780,6 +815,10 @@ function RowGroup({
   selectedId?: string;
   onSelect: (id: string) => void;
   main: (open: boolean, onToggle: () => void) => ReactNode;
+  // The row actions, for the children that have any (ChildRow).
+  handlers?: RowActionHandlers;
+  actsFor?: string | null;
+  onOpenActs?: (id: string, open: boolean) => void;
 }) {
   const [shelfOpen, setShelfOpen] = useState(false);
   const shown = row.children.length > 0 && (onShelf ? shelfOpen : open);
@@ -799,6 +838,9 @@ function RowGroup({
               onSelect={onSelect}
               build={orchestrated && isChild(c)}
               superseded={specFrozen(c) && c.id !== current}
+              handlers={handlers}
+              actsOpen={actsFor === c.id}
+              onOpenActs={onOpenActs}
             />
           ))
         }
@@ -1613,6 +1655,9 @@ export function Sidebar({
         main={(open, onToggle) =>
           sessionRow(row, { open, onToggle, inProject, onShelf })
         }
+        handlers={handlers}
+        actsFor={actsFor}
+        onOpenActs={openActs}
       />
     );
   };

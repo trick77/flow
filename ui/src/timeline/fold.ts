@@ -379,6 +379,8 @@ export interface QueuedMessage {
     outcome: ReportOutcome;
     peer?: boolean;
   };
+  // A revision's approved spec sent to the build: no text of its own.
+  revision?: { title: string; version?: number };
 }
 
 export interface FilesItem extends Placed {
@@ -1511,6 +1513,12 @@ function createFolder(): Folder {
           m.report = { session, outcome };
           if (title !== undefined) m.report.title = title;
           if (peer) m.report.peer = true;
+        }
+        if (e.data.spec?.revision === "approved") {
+          m.revision = { title: e.data.spec.title };
+          if (e.data.spec.version !== undefined && e.data.spec.version > 0) {
+            m.revision.version = e.data.spec.version;
+          }
         }
         const rest = queue.filter((q) => q.messageId !== m.messageId);
         queue = e.data.front ? [m, ...rest] : [...rest, m];

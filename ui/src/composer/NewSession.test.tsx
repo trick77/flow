@@ -1409,6 +1409,24 @@ describe("NewSession", () => {
       });
     });
 
+    it("forgets the Build station's way once the spec is taken out", async () => {
+      serve(compCatalog);
+      view({
+        sessions,
+        specPick: { id: "limits", seq: 1, as: "orchestrated" },
+      });
+      await waitFor(() =>
+        expect(modelButton()).toHaveAccessibleName(
+          `Model: ${orchestrated}, Claude Code`,
+        ),
+      );
+      fireEvent.click(screen.getByRole("button", { name: c.specInBox }));
+      fireEvent.click(buildFrom("Rate limits"));
+      expect(modelButton()).toHaveAccessibleName(
+        "Model: Opus 5.5, Claude Code",
+      );
+    });
+
     it("starts a simple build on the spec's model", async () => {
       serve(compCatalog);
       const props = view({

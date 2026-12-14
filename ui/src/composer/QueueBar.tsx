@@ -27,6 +27,9 @@ export interface Queued {
     outcome: ReportOutcome;
     peer?: boolean;
   };
+  // A revision's approved spec sent to the build: shown by its title, sent
+  // now but never removed (the server refuses: it would be lost).
+  revision?: { title: string; version?: number };
 }
 
 // LONG_TOOL_MS: from this age on, a running foreground tool is asked about
@@ -132,7 +135,16 @@ export function QueueBar({
                 {q.origin === "peer_session" && (
                   <span className="q-from">{t("queuedFromPeer")}</span>
                 )}
-                <span className="q-txt">{q.text}</span>
+                {q.revision !== undefined && (
+                  <span className="q-from">{t("queuedRevision")}</span>
+                )}
+                <span className="q-txt">
+                  {q.revision !== undefined
+                    ? q.revision.version !== undefined
+                      ? `${q.revision.title}${t("specSeparator", { ns: "common" })}${t("specVersion", { ns: "common", n: q.revision.version })}`
+                      : q.revision.title
+                    : q.text}
+                </span>
               </div>
               <div className="q-meta">
                 <span>
@@ -163,16 +175,18 @@ export function QueueBar({
                     >
                       {t("sendNow")}
                     </button>
-                    <button
-                      className="q-act q-x"
-                      type="button"
-                      aria-label={t("remove")}
-                      title={t("remove")}
-                      disabled={busy.has(q.messageId)}
-                      onClick={() => act(q.messageId, removeQueued)}
-                    >
-                      <Icon name="x" />
-                    </button>
+                    {q.revision === undefined && (
+                      <button
+                        className="q-act q-x"
+                        type="button"
+                        aria-label={t("remove")}
+                        title={t("remove")}
+                        disabled={busy.has(q.messageId)}
+                        onClick={() => act(q.messageId, removeQueued)}
+                      >
+                        <Icon name="x" />
+                      </button>
+                    )}
                   </>
                 )}
               </div>
