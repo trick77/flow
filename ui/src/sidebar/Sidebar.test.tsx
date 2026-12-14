@@ -546,6 +546,13 @@ describe("Sidebar", () => {
           course,
           specApprovedAt: "2026-11-27T10:00:00Z",
         }),
+        // No plan version known: the state starts the line, capitalised.
+        s({
+          id: "bare",
+          title: "Bare spec",
+          kind: "spec",
+          specApprovedAt: "2026-11-28T10:00:00Z",
+        }),
         s({ id: "plain", title: "Plain" }),
       ],
     });
@@ -560,6 +567,9 @@ describe("Sidebar", () => {
     expect(row("fresh").querySelector(".s-branch")).toHaveTextContent("b");
     expect(row("ready").querySelector(".s-branch")).toHaveTextContent(
       "v3 · approved 27.11.2026",
+    );
+    expect(row("bare").querySelector(".s-branch")).toHaveTextContent(
+      /^Approved 28\.11\.2026$/,
     );
     expect(row("ready").querySelector(".st-ready")).toHaveTextContent(
       en.statusReady,
@@ -690,13 +700,17 @@ describe("Sidebar", () => {
             specApprovedAt: undefined,
             revisionOf: "bld",
             status: "plan",
-            course: v(4),
+            course: undefined,
           }),
           build({ role: "orchestrator", status: "working" }),
         ],
         selectedId: "rev",
         ...handlers,
       });
+      // No plan version yet: the state starts the line, capitalised.
+      expect(row("rev").querySelector(".s-title")).toHaveTextContent(
+        /^Being written$/,
+      );
       expect(
         within(wrap("spec")).queryByRole("button", { name: en.rowActions }),
       ).toBeNull();
