@@ -772,7 +772,12 @@ a.spec-mark:hover {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.u-meta {
+.a-msg {
+  min-width: 0;
+}
+/* A message's time: under the owner's bubble, and under a turn's last answer. */
+.u-meta,
+.a-meta {
   margin-top: 6px;
   color: var(--color-faint);
   font-size: 0.75rem;

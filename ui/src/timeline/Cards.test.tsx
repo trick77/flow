@@ -4,13 +4,15 @@ import type { ReactNode } from "react";
 import type { FileChange } from "../contract/events.gen";
 import { resources } from "../i18n/resources";
 import {
+  AssistantText,
   ChildReportedCard,
   ChildStartedCard,
   FilesCard,
   UserMessage,
   WorkingIndicator,
 } from "./Cards";
-import type { FilesItem, UserItem } from "./fold";
+import { formatTime } from "../i18n/format";
+import type { FilesItem, TextItem, UserItem } from "./fold";
 import { OpenDiff } from "./OpenDiff";
 import { OpenSession } from "./SessionLink";
 
@@ -54,6 +56,32 @@ describe("FilesCard", () => {
     expect(head).toHaveAttribute("title", en.timeline.filesShowDiff);
     fireEvent.click(head);
     expect(open).toHaveBeenCalledExactlyOnceWith("dev/riptide", head);
+  });
+});
+
+describe("AssistantText", () => {
+  const text = (over: Partial<TextItem> = {}): TextItem => ({
+    type: "text",
+    key: "text:b",
+    text: "Done.",
+    live: false,
+    ts: "2026-11-26T12:05:00Z",
+    ...over,
+  });
+
+  it("shows the time under the turn's last answer", () => {
+    const { container } = render(
+      <AssistantText item={text({ endsTurn: true })} />,
+    );
+    expect(container.querySelector(".a-meta")).toHaveTextContent(
+      formatTime(new Date("2026-11-26T12:05:00Z")),
+    );
+  });
+
+  it("shows none under an answer within the turn", () => {
+    const { container } = render(<AssistantText item={text()} />);
+    expect(container.querySelector(".answer")).toHaveTextContent("Done.");
+    expect(container.querySelector(".a-meta")).toBeNull();
   });
 });
 

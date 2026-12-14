@@ -300,7 +300,7 @@ describe("foldEvents edge cases", () => {
     };
     const f = foldEvents(s);
     expect(f.items).toEqual([
-      { type: "text", key: "text:b1", text: "a", live: false, seq: 1 },
+      { type: "text", key: "text:b1", text: "a", live: false, seq: 1, ts: TS },
       { type: "text", key: "text:b2", text: "typing", live: true, seq: 1 },
     ]);
   });
@@ -834,6 +834,115 @@ describe("groups of a turn's activity", () => {
     expect(first.startedAt).toBeUndefined();
     expect(second.startedAt).toBe(events[0].ts);
     expect(f.openTool?.toolId).toBe("d");
+  });
+});
+
+describe("the time under a turn's last answer", () => {
+  const at = (s: number) => `2026-11-26T12:00:${String(s).padStart(2, "0")}Z`;
+  const text = (id: string, seq: number, turn?: string, extra = {}) =>
+    mk(
+      "assistant.text",
+      { blockId: id, text: id },
+      { seq, turn, ts: at(seq), ...extra },
+    );
+  const tool = (id: string, seq: number, turn: string) =>
+    mk(
+      "tool.started",
+      { toolId: id, name: "Read", kind: "read", path: `${id}.go` },
+      { seq, turn },
+    );
+  const start = (turn: string | undefined, seq: number) =>
+    mk("turn.started", { messageId: `m${seq}` }, { seq, turn });
+  const end = (turn: string | undefined, seq: number) =>
+    mk("turn.ended", { outcome: "completed", durationMs: 5 }, { seq, turn });
+  const marked = (f: Folded) =>
+    f.items.flatMap((i) =>
+      i.type === "text" && i.endsTurn ? [`${i.key}@${i.ts}`] : [],
+    );
+
+  const turn = [
+    start("t", 1),
+    text("a", 2, "t"),
+    tool("x", 3, "t"),
+    text("b", 4, "t"),
+    // A subagent's text is a note on its row, never the answer.
+    text("sub", 5, "t", { parentTool: "x" }),
+    tool("y", 6, "t"),
+    text("c", 7, "t"),
+  ];
+
+  it("marks only the last answer, once the turn ended", () => {
+    expect(marked(foldGrown(turn))).toEqual([]);
+    const f = foldGrown([
+      ...turn,
+      end("t", 8),
+      start("u", 9),
+      text("d", 10, "u"),
+      text("e", 11, "u"),
+      end("u", 12),
+    ]);
+    expect(marked(f)).toEqual([`text:c@${at(7)}`, `text:e@${at(11)}`]);
+  });
+
+  it("keeps the mark on a last block whose text was replaced", () => {
+    const f = foldGrown([
+      ...turn,
+      mk(
+        "assistant.text",
+        { blockId: "c", text: "c, again" },
+        { seq: 8, turn: "t", ts: at(8) },
+      ),
+      end("t", 9),
+    ]);
+    expect(marked(f)).toEqual([`text:c@${at(7)}`]);
+  });
+
+  it("hands out a new item when the turn ends, the old snapshot as it was", () => {
+    const before = stateOf(turn);
+    const running = foldEvents(before);
+    const last = running.items.find((i) => i.key === "text:c");
+    expect(last).toBeDefined();
+    const ended = foldEvents(
+      reduceStream(before, { type: "event", event: end("t", 8) }),
+    );
+    const now = ended.items.find((i) => i.key === "text:c");
+    expect(now).not.toBe(last);
+    expect(now).toMatchObject({ key: "text:c", endsTurn: true });
+    expect(last).not.toHaveProperty("endsTurn");
+  });
+
+  it("marks each turn without an id on its own", () => {
+    const f = foldRaw([
+      text("a", 1),
+      end(undefined, 2),
+      text("b", 3),
+      text("c", 4),
+      end(undefined, 5),
+    ]);
+    expect(marked(f)).toEqual([`text:a@${at(1)}`, `text:c@${at(4)}`]);
+  });
+
+  it("marks no subagent text without its row, nor one from before the turn", () => {
+    const f = foldRaw([
+      start("t", 1),
+      text("a", 2, "t"),
+      text("sub", 3, "t", { parentTool: "gone" }),
+      end("t", 4),
+      text("late", 5),
+      start(undefined, 6),
+      tool("x", 7, "t"),
+      end(undefined, 8),
+    ]);
+    expect(marked(f)).toEqual([`text:a@${at(2)}`]);
+  });
+
+  it("gives a live block no time", () => {
+    const f = foldEvents({
+      ...stateOf([start("t", 1)]),
+      live: [{ blockId: "b", text: "typing" }],
+    });
+    expect(f.items[f.items.length - 1]).toMatchObject({ live: true });
+    expect(f.items[f.items.length - 1]).not.toHaveProperty("ts");
   });
 });
 

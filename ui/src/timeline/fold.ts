@@ -321,6 +321,10 @@ export interface TextItem extends Placed {
   text: string;
   // Still being written (deltas); replaced by the durable assistant.text.
   live: boolean;
+  // When the durable block was written; a live one has none.
+  ts?: string;
+  // The turn's last answer, once the turn ended: it shows its time.
+  endsTurn?: boolean;
 }
 
 export interface TodoListItem extends Placed {
@@ -1058,6 +1062,9 @@ function createFolder(): Folder {
   const perms = new Map<string, PermissionItem>();
   const todos = new Map<string, TodoListItem>();
   const texts = new Map<string, TextItem>();
+  // Each running turn's latest answer, by turn ("" without one); marked
+  // when the turn ends, so the time does not hop while it runs.
+  const lastText = new Map<string, TextItem>();
   const questions = new Map<string, QuestionItem>();
   const plans = new Map<string, PlanItem>();
   // Shown plans and questions by their own call's tool id.
@@ -1575,6 +1582,8 @@ function createFolder(): Folder {
         reportCards = 0;
         // The message above began this turn: it was not read in another one.
         bubbleTurn = undefined;
+        // A new turn marks only its own texts, not one written before it.
+        if (!sameTurn) lastText.delete(e.turn ?? "");
         const self = e.data.origin === "provider";
         // Only a turn the agent began has a schedule behind it.
         const trigger = self ? e.data.trigger : undefined;
@@ -1620,6 +1629,12 @@ function createFolder(): Folder {
       }
       case "turn.ended": {
         heldEarly.clear();
+        const last = lastText.get(e.turn ?? "");
+        if (last) {
+          last.endsTurn = true;
+          dirty.add(last);
+          lastText.delete(e.turn ?? "");
+        }
         // A turn without a row still shows how long it took: its group,
         // empty, opens here. So does one with no row since a message read
         // inside it: the turn's end stands below that bubble.
@@ -1693,8 +1708,17 @@ function createFolder(): Folder {
           key: `text:${e.data.blockId}`,
           text: e.data.text,
           live: false,
+          ts: e.ts,
         };
         texts.set(e.data.blockId, t);
+        // A subagent's text without its row is no answer; a text of a turn
+        // already ended waits for no end.
+        if (
+          e.parentTool === undefined &&
+          (e.turn === undefined || !ended.has(e.turn))
+        ) {
+          lastText.set(e.turn ?? "", t);
+        }
         items.push(stamp(t));
         // Text closes its turn's group: the next step lands below it.
         closeTurnFold(e.turn);
