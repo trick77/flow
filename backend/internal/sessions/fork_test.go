@@ -70,9 +70,17 @@ func TestFork_coldOtherwise(t *testing.T) {
 	ran := ranSpec(t, r)
 	never := approvedSpec(t, r, "p1")
 	seedSpecLog(t, r, never)
+	// The spec session's last turn ended past the prompt cache's life: its row's status_at says so.
+	cold := approvedSpec(t, r, "p1")
+	if err := r.svc.Store.ApplyMirror(t.Context(), cold, Mirror{LastSeq: 5, ProviderSessionID: cold, TurnEnded: true,
+		Status: string(event.SessionStatusDone), At: time.Now().Add(-forkCacheLife - time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	seedSpecLog(t, r, cold)
 	for name, se := range map[string]Session{
 		"other model":    buildFrom(t, r, ran, "claude-sonnet-5-5"),
 		"spec never ran": buildFrom(t, r, never, "claude-opus-5-5"),
+		"cache cold":     buildFrom(t, r, cold, "claude-opus-5-5"),
 	} {
 		sp, _ := r.sb.api.Spec(se.ID)
 		if se.WorksIn != nil || se.Branch == "" || sp.ForkOf != "" || sp.WorkIn != "" || len(sp.Worktrees) != 1 {
@@ -85,9 +93,10 @@ func TestFork_coldOtherwise(t *testing.T) {
 // still has its directory.
 func TestForks(t *testing.T) {
 	t.Parallel()
-	ran := Session{Provider: "claude", Model: "claude-opus-5-5", ProviderSessionID: "x", TurnEndSeq: 3}
-	st := settings{model: "claude-opus-5-5"}
 	now := time.Now()
+	ran := Session{Provider: "claude", Model: "claude-opus-5-5", ProviderSessionID: "x", TurnEndSeq: 3,
+		StatusAt: now.Add(-forkCacheLife + time.Minute)}
+	st := settings{model: "claude-opus-5-5"}
 	for name, tc := range map[string]struct {
 		st       settings
 		provider apitypes.Provider
@@ -103,8 +112,10 @@ func TestForks(t *testing.T) {
 		"archived":         {st, apitypes.ProviderClaude, func(s Session) Session { s.ArchivedAt = &now; return s }, false},
 		"log dropped":      {st, apitypes.ProviderClaude, func(s Session) Session { s.LogDropped = true; return s }, false},
 		"model changed to": {settings{model: "claude-fable-5-2"}, apitypes.ProviderClaude, func(s Session) Session { s.Model = "claude-fable-5-2"; return s }, true},
+		"cache cold":       {st, apitypes.ProviderClaude, func(s Session) Session { s.StatusAt = now.Add(-forkCacheLife); return s }, false},
+		"turn open":        {st, apitypes.ProviderClaude, func(s Session) Session { s.TurnStartedAt = &now; return s }, false},
 	} {
-		if got := forks(tc.st, tc.provider, tc.spec(ran)); got != tc.want {
+		if got := forks(tc.st, tc.provider, tc.spec(ran), now); got != tc.want {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
 		}
 	}
@@ -146,5 +157,23 @@ func TestFork_notAWorker(t *testing.T) {
 	}
 	if isWorker(se) {
 		t.Error("isWorker")
+	}
+}
+
+// A session started by one that works in another's worktrees (a forked build) with no repository named inherits the
+// repositories of the worktrees it works in, not its own (none).
+func TestChildRepos_workplace(t *testing.T) {
+	r := newRig(t)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"Spec"}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	in := s.Summary.ID
+	fork := Session{ID: "fork", ProjectID: "p1", WorksIn: &in, SpecID: &in}
+	got, err := r.svc.childRepos(t.Context(), fork, nil)
+	if err != nil || len(got) != 1 || got[0] != "r1" {
+		t.Errorf("repos %v, %v", got, err)
 	}
 }

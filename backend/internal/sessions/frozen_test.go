@@ -69,6 +69,79 @@ func TestBuild_onePerSpec(t *testing.T) {
 	}
 }
 
+// A build archived while its spec is not (a row from before a build and its spec were archived together) does not
+// count: the spec is not built, not frozen, a build may be made from it, and it cannot be revised. Archived with it,
+// the build counts again.
+func TestBuild_archivedAlone(t *testing.T) {
+	r := newRig(t)
+	spec := approvedSpec(t, r, "p1")
+	seedSpecLog(t, r, spec)
+	if w := create(t, r, buildBody(spec, "b1")); w.Code != http.StatusCreated {
+		t.Fatalf("first build: %d %s", w.Code, w.Body)
+	}
+	build, err := r.svc.Store.ByClientID(t.Context(), "b1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.Store.Archive(t.Context(), build.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if se := row(t, r, spec); se.BuiltBy != nil || frozen(se) {
+		t.Fatalf("spec with only an archived build: built by %v", se.BuiltBy)
+	}
+	if _, err := r.svc.revisedBuild(t.Context(), "p1", spec); !isConflict(err, "revises") {
+		t.Errorf("revise: %v", err)
+	}
+	if w := create(t, r, buildBody(spec, "b2")); w.Code != http.StatusCreated {
+		t.Fatalf("build after the old one's archive: %d %s", w.Code, w.Body)
+	}
+	second, err := r.svc.Store.ByClientID(t.Context(), "b2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if se := row(t, r, spec); se.BuiltBy == nil || *se.BuiltBy != second.ID || !frozen(se) {
+		t.Errorf("spec built by %v, want %s", se.BuiltBy, second.ID)
+	}
+	if err := r.svc.Store.Archive(t.Context(), spec, false); err != nil {
+		t.Fatal(err)
+	}
+	if se := row(t, r, spec); se.BuiltBy == nil || *se.BuiltBy != build.ID {
+		t.Errorf("archived spec built by %v, want the oldest %s", se.BuiltBy, build.ID)
+	}
+}
+
+// No build while the spec session works: its turn open (the host's live status, ahead of the row) or a message on its
+// way to its host. conflict, the spec stays unbuilt; once that is over the build is made.
+func TestBuild_specWorking(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	r.sb.api.Script = holdScript(t)
+	spec := approvedSpec(t, r, "p1")
+	seedSpecLog(t, r, spec)
+	if _, err := r.svc.Command(ctx, spec, "h1", event.CmdMessageSend, event.MessageSend{MessageID: "h1",
+		Text: "hold on", Origin: event.MessageOriginUser}); err != nil {
+		t.Fatal(err)
+	}
+	if w := create(t, r, buildBody(spec, "b1")); w.Code != http.StatusConflict ||
+		!strings.Contains(w.Body.String(), "still working") {
+		t.Fatalf("build while the turn runs: %d %s", w.Code, w.Body)
+	}
+	if err := r.sb.api.StopSession(ctx, spec, false); err != nil {
+		t.Fatal(err)
+	}
+	done := r.svc.markSending(spec)
+	if w := create(t, r, buildBody(spec, "b2")); w.Code != http.StatusConflict {
+		t.Fatalf("build while a message is on its way: %d %s", w.Code, w.Body)
+	}
+	done()
+	if se := row(t, r, spec); se.BuiltBy != nil {
+		t.Fatalf("built by %v", *se.BuiltBy)
+	}
+	if w := create(t, r, buildBody(spec, "b3")); w.Code != http.StatusCreated {
+		t.Errorf("build once the spec is quiet: %d %s", w.Code, w.Body)
+	}
+}
+
 // Two creates from one spec at the same moment make one build.
 func TestBuild_onePerSpecAtOnce(t *testing.T) {
 	r := newRig(t)
