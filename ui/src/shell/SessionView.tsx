@@ -84,7 +84,9 @@ import { Icon } from "./Icon";
 import { now as nowOf, stationed } from "../course/model";
 import { RefusalCard } from "../course/RefusalCard";
 import { Stations } from "../course/Stations";
-import { BuildChoice, BuiltFrom, buildTrail } from "../course/BuildChoice";
+import { BuildChoice, buildTrail, type BuildWay } from "../course/BuildChoice";
+import { FrozenBar, SpecMark } from "./SpecBar";
+import { specFrozen, type SpecLinks } from "./specs";
 import {
   openPlanOf,
   useSay,
@@ -876,6 +878,7 @@ function ChildView({
 }
 
 const noSessions: readonly SessionSummary[] = [];
+const NO_LINKS: SpecLinks = { superseded: false };
 
 // MainView is a main session: header, timeline, composer, terminal drawer.
 function MainView({
@@ -901,14 +904,17 @@ function MainView({
   firstPending = false,
   previewAsk,
   onPreviewAskDone,
-  builds = noSessions,
+  links = NO_LINKS,
   onBuild,
+  onRevise,
 }: {
-  // builds: the sessions started from this one as their spec (a spec
-  // session's Build station lists them).
-  builds?: readonly SessionSummary[];
-  // onBuild opens the new session page to build from this spec session.
-  onBuild?: (specId: string) => void;
+  // links: the specs and builds around the session (specLinks).
+  links?: SpecLinks;
+  // onBuild opens the new session page to build from this spec session, the
+  // way picked on its Build station.
+  onBuild?: (specId: string, way: BuildWay) => void;
+  // onRevise opens the new session page for a revision of this built spec.
+  onRevise?: (specId: string) => void;
   // archiveAsk is an archive from the sidebar that waits for the owner's
   // confirm here (what it would lose, null: not checked); undefined: none.
   // onConfirmArchive and onCancelArchive answer it.
@@ -1182,41 +1188,38 @@ function MainView({
   const busy = status === "working" || status === "queued";
   // A spec session's Build station: what builds the approved plan.
   const { t: tc } = useTranslation("course");
-  const trail = useMemo(() => {
-    const more = builds.length - 1;
-    return buildTrail(
-      { kind: session.kind, specApprovedAt: session.specApprovedAt, status },
-      {
-        name: tc("build.name"),
-        waitFact: tc("build.wait"),
-        builtFact: (b, state) => {
-          const fact = tc(
-            state === "run"
-              ? "build.building"
-              : state === "failed"
-                ? "build.failedIn"
-                : "build.builtIn",
-            { title: titleOf(b) },
-          );
-          return more > 0
-            ? tc("build.more", { fact, n: formatNumber(more) })
-            : fact;
+  const frozen = specFrozen(session);
+  const buildTitle = links.build && titleOf(links.build);
+  const trail = useMemo(
+    () =>
+      buildTrail(
+        {
+          kind: session.kind,
+          status,
+          specApprovedAt: session.specApprovedAt,
+          builtBy: session.builtBy,
+          revisionOf: session.revisionOf,
+          revisionSentAt: session.revisionSentAt,
         },
-        builds,
-        list: <BuiltFrom sessions={builds} />,
-        choice: <BuildChoice onStart={() => onBuild?.(sessionId)} />,
-      },
-    );
-  }, [
-    session.kind,
-    session.specApprovedAt,
-    status,
-    titleOf,
-    tc,
-    builds,
-    sessionId,
-    onBuild,
-  ]);
+        tc,
+        {
+          buildTitle,
+          choice: <BuildChoice onStart={(way) => onBuild?.(sessionId, way)} />,
+        },
+      ),
+    [
+      session.kind,
+      session.specApprovedAt,
+      session.builtBy,
+      session.revisionOf,
+      session.revisionSentAt,
+      status,
+      tc,
+      buildTitle,
+      sessionId,
+      onBuild,
+    ],
+  );
   const renderStations = useMemo(
     () =>
       course &&
@@ -1320,7 +1323,7 @@ function MainView({
             title={renaming ?? session.title}
             titlePending={renaming === null && session.titlePending}
             onRename={renaming === null ? rename : undefined}
-            spec={spec && builds.length === 0}
+            spec={<SpecMark session={session} links={links} />}
             branch={session.branch}
             repos={diff.repos}
             onOpenRepo={diff.openRepo}
@@ -1462,69 +1465,81 @@ function MainView({
                         <ScheduleBar items={schedule} />
                       </div>
                     )}
-                    <Composer
-                      sessionId={session.id}
-                      project={{ id: session.projectId, name: projectName }}
-                      provider={session.provider}
-                      role={session.role}
-                      kind={session.kind}
-                      composition={session.composition}
-                      model={session.model}
-                      effort={session.effort}
-                      mode={session.mode}
-                      modeCap={session.modeCap}
-                      catalog={catalog}
-                      queue={folded.queue}
-                      toolSince={oldestCommandStart(folded.runningTools)}
-                      questionId={pendingQuestion?.request.requestId}
-                      waiting={
-                        status === "approval" ||
-                        status === "question" ||
-                        status === "plan"
-                      }
-                      inputRef={composerInput}
-                      onUpdated={onUpdated}
-                      onSend={send}
-                      onSending={() => setSent((n) => n + 1)}
-                      failedSend={
-                        failedSend?.failed && {
-                          messageId: failedSend.messageId,
-                          text: failedSend.text,
-                          error: failedSend.failed,
+                    {frozen ? (
+                      <FrozenBar
+                        links={links}
+                        onRevise={
+                          onRevise && links.buildId
+                            ? () => onRevise(sessionId)
+                            : undefined
                         }
-                      }
-                      initialDraft={draft}
-                      onDraftTaken={onDraftTaken}
-                      firstPending={firstPending}
-                      onFailedTaken={(id) => takeFailed(session.id, id)}
-                      status={
-                        // An approved spec at rest waits on the Build
-                        // station's choice, which says so itself: "nobody"
-                        // here would contradict it.
-                        (session.role === "orchestrator" ||
-                          (spec && !(session.specApprovedAt && !courseNow))) &&
-                        session.course ? (
-                          <WaitingOn now={courseNow} />
-                        ) : undefined
-                      }
-                      running={running}
-                      background={!down && folded.lateWork}
-                      shellRunning={shown.shellRunning}
-                      context={folded.context}
-                      compactions={folded.compactions}
-                      compactedNow={folded.compactedNow}
-                      backgroundTasks={backgroundTasks}
-                      runningChildren={runningChildren}
-                      turnOpen={liveTurnOpen}
-                      turnOrigin={liveTurnOrigin}
-                      turnFrom={down ? undefined : folded.turnFrom}
-                      usageTurn={{
-                        open: folded.turnOpen,
-                        startedAt: folded.turnStartedAt,
-                        // No running turn shows while the host is gone.
-                        work: down ? undefined : folded.turnWork,
-                      }}
-                    />
+                      />
+                    ) : (
+                      <Composer
+                        sessionId={session.id}
+                        project={{ id: session.projectId, name: projectName }}
+                        provider={session.provider}
+                        role={session.role}
+                        kind={session.kind}
+                        composition={session.composition}
+                        model={session.model}
+                        effort={session.effort}
+                        mode={session.mode}
+                        modeCap={session.modeCap}
+                        catalog={catalog}
+                        queue={folded.queue}
+                        toolSince={oldestCommandStart(folded.runningTools)}
+                        questionId={pendingQuestion?.request.requestId}
+                        waiting={
+                          status === "approval" ||
+                          status === "question" ||
+                          status === "plan"
+                        }
+                        inputRef={composerInput}
+                        onUpdated={onUpdated}
+                        onSend={send}
+                        onSending={() => setSent((n) => n + 1)}
+                        failedSend={
+                          failedSend?.failed && {
+                            messageId: failedSend.messageId,
+                            text: failedSend.text,
+                            error: failedSend.failed,
+                          }
+                        }
+                        initialDraft={draft}
+                        onDraftTaken={onDraftTaken}
+                        firstPending={firstPending}
+                        onFailedTaken={(id) => takeFailed(session.id, id)}
+                        status={
+                          // An approved spec at rest waits on the Build
+                          // station's choice, which says so itself: "nobody"
+                          // here would contradict it.
+                          (session.role === "orchestrator" ||
+                            (spec &&
+                              !(session.specApprovedAt && !courseNow))) &&
+                          session.course ? (
+                            <WaitingOn now={courseNow} />
+                          ) : undefined
+                        }
+                        running={running}
+                        background={!down && folded.lateWork}
+                        shellRunning={shown.shellRunning}
+                        context={folded.context}
+                        compactions={folded.compactions}
+                        compactedNow={folded.compactedNow}
+                        backgroundTasks={backgroundTasks}
+                        runningChildren={runningChildren}
+                        turnOpen={liveTurnOpen}
+                        turnOrigin={liveTurnOrigin}
+                        turnFrom={down ? undefined : folded.turnFrom}
+                        usageTurn={{
+                          open: folded.turnOpen,
+                          startedAt: folded.turnStartedAt,
+                          // No running turn shows while the host is gone.
+                          work: down ? undefined : folded.turnWork,
+                        }}
+                      />
+                    )}
                   </>
                 }
               />

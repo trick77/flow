@@ -202,6 +202,37 @@ describe("UserMessage", () => {
       expect(screen.queryByRole("heading", { name: "Steps" })).toBeNull();
     });
 
+    it("shows a revision sent to the build as a card of its own", () => {
+      const { container } = render(
+        <UserMessage
+          item={user({
+            spec: { ...spec, version: 4, revision: "approved" },
+            text: "",
+          })}
+          sessionId="s1"
+        />,
+      );
+      const parts = Array.from(
+        container.querySelector(".u-msg")?.children ?? [],
+      ).map((el) => el.classList[1] ?? el.className);
+      expect(parts).toEqual(["u-spec", "u-meta"]);
+      expect(container.querySelector(".u-spec-t")?.textContent).toBe(
+        `${tl.specCardRevised}${tl.separator}Rate limits${tl.separator}v4`,
+      );
+    });
+
+    it("shows a revision's start as the spec it starts from", () => {
+      const { container } = render(
+        <UserMessage
+          item={user({ spec: { ...spec, revision: "base" } })}
+          sessionId="s1"
+        />,
+      );
+      expect(container.querySelector(".u-spec-k")?.textContent).toBe(
+        tl.specCardBase,
+      );
+    });
+
     it("leaves the version out while unknown", () => {
       render(
         <UserMessage

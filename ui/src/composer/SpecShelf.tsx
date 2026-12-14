@@ -1,52 +1,8 @@
 import { useTranslation } from "react-i18next";
 
 import type { SessionSummary } from "../api/types.gen";
-import { formatDate } from "../i18n/format";
 import { Icon } from "../shell/Icon";
-
-// readySpecs are the project's spec sessions a build can start from: the
-// owner approved their plan, and they are not archived (the server would
-// take an archived one, but the owner put it away). Newest approval first.
-export function readySpecs(
-  sessions: readonly SessionSummary[],
-  projectId: string | undefined,
-): SessionSummary[] {
-  return sessions
-    .filter(
-      (s) =>
-        s.projectId === projectId &&
-        s.kind === "spec" &&
-        !!s.specApprovedAt &&
-        !s.archivedAt,
-    )
-    .sort(
-      (a, b) =>
-        Date.parse(b.specApprovedAt ?? "") -
-          Date.parse(a.specApprovedAt ?? "") || a.id.localeCompare(b.id),
-    );
-}
-
-// specVersion is the plan's version as the spec session's course counts it;
-// undefined while the course has not said.
-export function specVersion(s: SessionSummary): number | undefined {
-  const v = s.course?.steps.find((st) => st.id === "plan")?.version;
-  return v !== undefined && v > 0 ? v : undefined;
-}
-
-// specFacts is a ready spec's line under its title: "v3 · approved
-// 12.12.2026", the version left out while unknown.
-export function useSpecFacts(): (s: SessionSummary) => string {
-  const { t } = useTranslation("composer");
-  return (s) => {
-    const v = specVersion(s);
-    const approved = t("specApprovedOn", {
-      date: s.specApprovedAt ? formatDate(new Date(s.specApprovedAt)) : "",
-    });
-    return v === undefined
-      ? approved
-      : `${t("specVersion", { n: v })}${t("specSeparator")}${approved}`;
-  };
-}
+import { useSpecFacts } from "../shell/specs";
 
 // SpecShelf lists the project's ready specs under the new session's box,
 // above its ideas: "Build from this" puts one into the box as the session's
@@ -80,7 +36,7 @@ export function SpecShelf({
               key={s.id}
               className={on ? "idea-row spec-row on" : "idea-row spec-row"}
             >
-              <Icon name="map" className="spec-row-ic" />
+              <Icon name="sheet" className="spec-row-ic" />
               <span className="spec-row-tx">
                 <span className="spec-row-t">{s.title}</span>
                 <span className="spec-row-d">{facts(s)}</span>
@@ -103,30 +59,36 @@ export function SpecShelf({
   );
 }
 
-// SpecChip is the picked spec at the top of the box, with its remove button.
+// SpecChip is the picked spec at the top of the box, with its remove button:
+// the one a build starts from, or (revise) the built one a revision is for.
 export function SpecChip({
   spec,
+  revise = false,
   disabled,
   onRemove,
 }: {
   spec: SessionSummary;
+  revise?: boolean;
   disabled: boolean;
   onRemove: () => void;
 }) {
   const { t } = useTranslation("composer");
   const facts = useSpecFacts();
+  const remove = t(revise ? "reviseRemove" : "fromSpecRemove", {
+    title: spec.title,
+  });
   return (
     <div className="spec-attach">
-      <Icon name="map" />
+      <Icon name="sheet" />
       <span className="spec-attach-t" title={spec.title}>
-        {t("fromSpecChip", { title: spec.title })}
+        {t(revise ? "reviseChip" : "fromSpecChip", { title: spec.title })}
       </span>
       <span className="spec-attach-v">{facts(spec)}</span>
       <button
         type="button"
         className="spec-attach-x"
-        aria-label={t("fromSpecRemove", { title: spec.title })}
-        title={t("fromSpecRemove", { title: spec.title })}
+        aria-label={remove}
+        title={remove}
         disabled={disabled}
         onClick={onRemove}
       >

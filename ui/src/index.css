@@ -464,23 +464,47 @@ svg.i {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* A spec session's mark: a fixed size, never shrunk, in the blue of an
-   informational accent (never the accent, never sun). */
-.spec-pill {
-  display: inline-grid;
+/* What kind a session is, an icon before its title: a sheet for a spec, in
+   the blue of an informational accent (never the accent, never sun); a
+   hammer for a session an orchestrated build started, quiet. */
+.k-ico {
+  display: inline-block;
+  margin-right: 7px;
+  vertical-align: -2px;
+}
+.k-ico svg.i {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+.k-ico.spec svg.i {
+  color: var(--color-rain);
+}
+.k-ico.build svg.i {
+  color: var(--color-muted);
+}
+/* A spec session's header: the sheet and where its plan stands. */
+.spec-mark {
+  display: inline-flex;
   flex: 0 0 auto;
-  place-items: center;
-  height: 15px;
-  min-width: 20px;
-  padding: 0 3px 1px;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 7px 2px;
   border: 1px solid var(--color-rain-line);
-  border-radius: 4px;
+  border-radius: 5px;
   background: var(--color-rain-tint);
   color: var(--color-rain);
   font-family: var(--font-mono);
-  font-size: 0.5625rem;
-  letter-spacing: 0.04em;
-  line-height: 1;
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  white-space: nowrap;
+}
+.spec-mark svg.i {
+  width: 12px;
+  height: 12px;
+}
+a.spec-mark:hover {
+  border-color: var(--color-rain);
 }
 /* A spec session's kind before its model under the composer: quiet, with
    the pickers' own separator after it, up to the model picker's text. */

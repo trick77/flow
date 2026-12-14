@@ -802,7 +802,7 @@
    its button at the foot, so the buttons line up whatever the text. */
 .bc {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 .bc-card {
@@ -829,44 +829,6 @@
 }
 .bc-a .btn {
   height: 28px;
-}
-/* The sessions built from the spec: a quiet list under the cards. */
-.bc-built {
-  margin-top: 16px;
-}
-.bc-built ul {
-  margin: 6px 0 0;
-  padding: 0;
-  list-style: none;
-}
-.bc-built li {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  min-width: 0;
-  font-size: 0.8125rem;
-  line-height: 1.5rem;
-}
-.bc-link {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--color-ink-dim);
-  text-decoration: underline;
-  text-decoration-color: var(--color-border-strong);
-  text-overflow: ellipsis;
-  text-underline-offset: 0.18em;
-  white-space: nowrap;
-}
-.bc-link:hover {
-  color: var(--color-ink-bright);
-}
-.bc-st {
-  flex: 0 0 auto;
-  color: var(--color-faint);
-  font-size: 0.75rem;
-}
-.st-b > .bc-built:first-child {
-  margin-top: 0;
 }
 @media (max-width: 720px) {
   .bc {

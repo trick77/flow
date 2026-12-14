@@ -1,11 +1,9 @@
 import type { Project, SessionStatus, SessionSummary } from "../api/types.gen";
 import { SESSION_STATUS_VALUES } from "../api/types.gen";
 import {
-  buildRow,
   busyChild,
   byLastUse,
   cutRows,
-  family,
   layoutByProject,
   layoutByStatus,
   nest,
@@ -131,89 +129,57 @@ describe("nest", () => {
     expect(ids(got)).toEqual([["p", ["c2", "c1"]]]);
   });
 
-  describe("builds from a spec", () => {
+  describe("a build and its specs", () => {
     const at = "2026-11-26T08:00:00Z";
-    const spec = (extra: Partial<SessionSummary> = {}) => ({
-      ...s("sp", "idle", at),
+    const spec = (id: string, extra: Partial<SessionSummary> = {}) => ({
+      ...s(id, "idle", at),
       kind: "spec" as const,
       specApprovedAt: at,
       ...extra,
     });
     const build = (extra: Partial<SessionSummary> = {}) => ({
-      ...s("b", "idle", "2026-11-26T09:00:00Z"),
-      specId: "sp",
+      ...s("b", "working", "2026-11-26T09:00:00Z"),
+      specId: "v3",
       ...extra,
     });
-
-    it("nests a build under its listed spec", () => {
-      expect(ids(nest([build(), spec()]))).toEqual([["sp", ["b"]]]);
+    const orchestrated = (extra: Partial<SessionSummary> = {}) =>
+      build({ role: "orchestrator", ...extra });
+    const started = (status: SessionStatus, id = "c") =>
+      s(id, status, "2026-11-26T10:00:00Z", { parentId: "b" });
+    // The original, built, and a revision being written.
+    const v3 = spec("v3", { builtBy: "b" });
+    const v4 = spec("v4", {
+      revisionOf: "b",
+      specApprovedAt: undefined,
+      createdAt: "2026-11-26T11:00:00Z",
     });
 
-    it.each([
-      ["its spec is not listed", [build()]],
-      ["its spec is archived", [build(), spec({ archivedAt: at })]],
-      ["it is pinned alone", [build({ pinned: true }), spec()]],
-      ["it is set aside alone", [build({ settled: true }), spec()]],
-      ["its spec is set aside alone", [build(), spec({ settled: true })]],
-    ])("keeps a build a row of its own when %s", (_, list) => {
-      expect(ids(nest(list)).find(([id]) => id === "b")).toEqual(["b", []]);
+    it("puts an orchestrated build's specs first, then what it started", () => {
+      const list = [started("working"), v3, orchestrated(), v4];
+      expect(ids(nest(list))).toEqual([["b", ["v4", "v3", "c"]]]);
     });
 
-    it("goes with a pinned spec", () => {
-      expect(ids(nest([build(), spec({ pinned: true })]))).toEqual([
-        ["sp", ["b"]],
+    it("leaves a simple build plain, its spec a row of its own", () => {
+      expect(ids(nest([build(), v3]))).toEqual([
+        ["b", []],
+        ["v3", []],
       ]);
     });
 
-    it("raises its spec's section, by how it ended too", () => {
-      const rowOf = (b: SessionSummary) => nest([spec(), b])[0];
-      expect(rowSection(rowOf(build({ status: "approval" })))).toBe("needs");
-      expect(rowSection(rowOf(build({ status: "done", unseen: true })))).toBe(
-        "done",
-      );
-      expect(rowSection(rowOf(build({ status: "done" })))).toBe("idle");
+    it("rests a built spec in Seen, whatever it shows", () => {
+      const [, row] = nest([build(), { ...v3, status: "done", unseen: true }]);
+      expect(rowSection(row)).toBe("idle");
     });
 
-    it("shelves a nested build with its spec", () => {
-      const list = [spec({ settled: true }), build({ settled: true })];
-      const onShelf = shelved(list);
-      expect(onShelf(list[1])).toBe(true);
+    it("raises the build by a revision that waits for the owner", () => {
+      const [row] = nest([orchestrated(), v3, { ...v4, status: "plan" }]);
+      expect(rowSection(row)).toBe("needs");
+      expect(rowStatus(row)).toBe("plan");
     });
 
-    // A session the build started (an implementer, a reviewer).
-    const started = (status: SessionStatus, id = "c") =>
-      s(id, status, "2026-11-26T10:00:00Z", { parentId: "b" });
-
-    it("keeps the sessions a nested build started under it", () => {
-      const [row] = nest([started("idle"), build(), spec()]);
-      expect(ids([row])).toEqual([["sp", ["b"]]]);
-      const b = buildRow(row, row.children[0]);
-      expect(ids([b])).toEqual([["b", ["c"]]]);
-      expect(family(row).map((x) => x.id)).toEqual(["b", "c"]);
-    });
-
-    it("keeps a top-level build's started sessions as its children", () => {
-      expect(ids(nest([started("idle"), build()]))).toEqual([["b", ["c"]]]);
-    });
-
-    it("raises its spec's row by what a nested build started", () => {
-      const rowOf = (c: SessionSummary) => nest([spec(), build(), c])[0];
-      expect(rowSection(rowOf(started("approval")))).toBe("needs");
-      expect(rowSection(rowOf(started("working")))).toBe("working");
-      expect(rowSection(rowOf(started("done")))).toBe("idle");
-      // Folded, the spec's row shows the one that waits for the owner.
-      const row = rowOf(started("question"));
-      expect(rowStatus(row)).toBe("question");
-      expect(busyChild(row)?.child.id).toBe("c");
-    });
-
-    it("keeps a spec off the shelf while a nested build's session runs", () => {
-      const list = [
-        spec({ settled: true }),
-        build({ settled: true }),
-        started("working"),
-      ];
-      expect(shelved(list)(list[0])).toBe(false);
+    it("shelves a build's specs with it", () => {
+      const list = [orchestrated({ status: "idle", settled: true }), v3];
+      expect(shelved(list)(v3)).toBe(true);
     });
   });
 });

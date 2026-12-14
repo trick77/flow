@@ -56,8 +56,29 @@ import { useStartProfile } from "./identity";
 import { useSessionOptions } from "./sessionOptions";
 import { loadPrefs, savePrefs } from "./prefs";
 import { RepoChoice } from "./RepoChoice";
-import { readySpecs, SpecChip, SpecShelf, specVersion } from "./SpecShelf";
+import { SpecChip, SpecShelf } from "./SpecShelf";
 import { useShiftTabToggle } from "./useShiftTabToggle";
+import type { BuildWay } from "../course/BuildChoice";
+import { readySpecs, specFrozen, specVersion } from "../shell/specs";
+
+// SpecPick is a spec session New session is asked to start from: a build
+// (as: the way picked on its Build station), or a revision of a built spec
+// (as revise); a new seq is a new ask.
+export interface SpecPick {
+  id: string;
+  seq: number;
+  as?: BuildWay | "revise";
+}
+
+// firstComposition is the first available composition of an available
+// provider: an orchestrated build's default when none is stored.
+function firstComposition(catalog: AgentCatalog): Choice | undefined {
+  for (const p of catalog.providers) {
+    const c = p.available && p.compositions?.find((x) => x.available);
+    if (c) return findModel(catalog, c.id, p.provider);
+  }
+  return undefined;
+}
 
 // The form's notice slots: a new start or another set of images takes the
 // old failure down.
@@ -77,11 +98,16 @@ const ATTACH_SLOT = "new-session-attach";
 // (the kind switch) runs on a model that can write a spec, in plan, and never
 // becomes the remembered model. A build may start from a ready spec of the
 // project (the shelf under the box, or specPick): its plan goes in front of
-// the first message, so the start defaults to auto. Orchestrating starts
-// only from one: without it the compositions are listed disabled and a
-// composition picked or remembered gives way to the first other model, the
-// pick and the remembered one kept for when a spec comes back. onCreated
-// gets the session the moment the server has made it.
+// the first message, so the start defaults to auto, and on the spec's own
+// model unless picked otherwise (a simple build on it forks the spec
+// session); a pick for an orchestrated build begins on a composition.
+// Orchestrating starts only from one: without it the compositions are listed
+// disabled and a composition picked or remembered gives way to the first
+// other model, the pick and the remembered one kept for when a spec comes
+// back. A revision (specPick as revise) is a spec session on the built
+// spec's project, its kind fixed; the server puts the spec it revises in
+// front of the owner's text. onCreated gets the session the moment the
+// server has made it.
 //
 // The app keeps it mounted while another view shows (hidden): the draft and
 // a start under way survive a look elsewhere.
@@ -113,9 +139,10 @@ export function NewSession({
   pick?: { projectId: string; seq: number };
   // The app's session list: the project's ready specs come from it.
   sessions?: readonly SessionSummary[];
-  // The spec session a link asked to build from (/new?spec=<id>): Build, on
-  // its project, with it in the box; a new seq is a new ask.
-  specPick?: { id: string; seq: number };
+  // The spec session a link asked to build from (/new?spec=<id>) or the
+  // Build station picked: Build, on its project, with it in the box; or a
+  // built spec to revise.
+  specPick?: SpecPick;
   hidden?: boolean;
   // Counts the app stream's profile.updated frames: the profile (git
   // identity notice, owner's default model) is read again on each.
@@ -154,8 +181,11 @@ export function NewSession({
   const [left, setLeft] = useState<Record<string, string[]>>({});
   // The picked model, as choiceKey(provider, model id).
   const [model, setModel] = useState<string>();
-  // Each new form begins as Build: a spec session is asked for each time.
-  const [kind, setKind] = useState<SessionKind>("build");
+  // Each new form begins as Build: a spec session is asked for each time
+  // (a revision is one).
+  const [kind, setKind] = useState<SessionKind>(
+    specPick?.as === "revise" ? "spec" : "build",
+  );
   const spec = kind === "spec";
   const [mode, setMode] = useState<PermissionMode>();
   const [auth, setAuth] = useState<ClaudeAuth>();
@@ -217,25 +247,43 @@ export function NewSession({
   const [picks, setPicks] = useState(0);
   // The spec the build starts from, as picked: it counts while it is a ready
   // spec of the project shown (fromSpec below).
-  const [specId, setSpecId] = useState<string | undefined>(specPick?.id);
+  const revising = specPick?.as === "revise";
+  const [specId, setSpecId] = useState<string | undefined>(
+    revising ? undefined : specPick?.id,
+  );
+  // The way the Build station picked: its default model.
+  const [way, setWay] = useState<BuildWay | undefined>(
+    specPick?.as === "revise" ? undefined : specPick?.as,
+  );
+  // The built spec a revision is started for.
+  const [revises, setRevises] = useState<string | undefined>(
+    revising ? specPick?.id : undefined,
+  );
   const [specPickSeen, setSpecPickSeen] = useState(specPick?.seq);
   if (pick && pick.seq !== pickSeen) {
     setPickSeen(pick.seq);
     if (!busy) {
       setProjectId(pick.projectId);
       setSpecId(undefined);
+      setRevises(undefined);
       setLost(false);
       setPicks((n) => n + 1);
     }
   }
-  // A link to build from a spec: Build, on the spec's project. Not yet
-  // listed (the list still loading), the project follows the spec once it
-  // is (project below).
+  // A link to build from a spec: Build, on the spec's project; a revise: a
+  // spec session there. Not yet listed (the list still loading), the
+  // project follows the spec once it is (project below). The way's model
+  // stands in for one picked before.
   if (specPick && specPick.seq !== specPickSeen) {
     setSpecPickSeen(specPick.seq);
     if (!busy) {
-      setSpecId(specPick.id);
-      setKind("build");
+      const as = specPick.as;
+      const revise = as === "revise";
+      setSpecId(revise ? undefined : specPick.id);
+      setRevises(revise ? specPick.id : undefined);
+      setWay(as === "revise" ? undefined : as);
+      setKind(revise ? "spec" : "build");
+      setModel(undefined);
       setProjectId(sessions.find((s) => s.id === specPick.id)?.projectId);
       setLost(false);
       setPicks((n) => n + 1);
@@ -256,10 +304,11 @@ export function NewSession({
     shown.current = !hidden;
   }, [hidden]);
 
+  const pickedId = revises ?? specId;
   const specProject =
-    specId === undefined
+    pickedId === undefined
       ? undefined
-      : sessions.find((s) => s.id === specId)?.projectId;
+      : sessions.find((s) => s.id === pickedId)?.projectId;
   const project =
     projects.find((p) => p.id === projectId) ??
     projects.find((p) => p.id === specProject) ??
@@ -267,6 +316,12 @@ export function NewSession({
   const specs = readySpecs(sessions, project?.id);
   // The spec a build starts from: none for a spec session.
   const fromSpec = spec ? undefined : specs.find((s) => s.id === specId);
+  // The built spec a revision is for: a spec session of the project shown.
+  const revised = spec
+    ? sessions.find(
+        (s) => s.id === revises && s.projectId === project?.id && specFrozen(s),
+      )
+    : undefined;
   // A build from a spec starts without text: the plan is the task. Not with
   // images, which go in a later message that needs text.
   const bareStart = !!fromSpec && attach.items.length === 0;
@@ -304,16 +359,38 @@ export function NewSession({
   // spec_required): without one a composition is no choice for a build.
   const buildable = (c: Choice) => !!fromSpec || !c.composition;
   const buildPick = byHand && buildable(byHand) ? byHand : undefined;
+  // A spec's own model, for a build from it or a revision of it.
+  const startsFrom = fromSpec ?? revised;
+  const ownModel =
+    catalog && startsFrom
+      ? findModel(catalog, startsFrom.model, startsFrom.provider)
+      : undefined;
+  const wayChoice =
+    catalog && fromSpec
+      ? way === "orchestrated"
+        ? (defaultChoice(
+            catalog,
+            prefs,
+            storedDefaults,
+            (c) => !!c.composition,
+          ) ?? firstComposition(catalog))
+        : ownModel
+      : undefined;
   const buildChoice = catalog
-    ? (buildPick ?? defaultChoice(catalog, prefs, storedDefaults, buildable))
+    ? (buildPick ??
+      wayChoice ??
+      defaultChoice(catalog, prefs, storedDefaults, buildable))
     : undefined;
-  // A spec session runs on a spec-capable model alone: the pick, else the
-  // first of the usual defaults that qualifies. The pick stays as it is, so
-  // Build gets it back (a composition included).
+  // A spec session runs on a spec-capable model alone: the pick, else (a
+  // revision) the spec's own, else the first of the usual defaults that
+  // qualifies. The pick stays as it is, so Build gets it back (a composition
+  // included).
   const specChoice = catalog
     ? byHand && specCapable(byHand)
       ? byHand
-      : defaultChoice(catalog, prefs, storedDefaults, specCapable)
+      : ownModel && revised && specCapable(ownModel)
+        ? ownModel
+        : defaultChoice(catalog, prefs, storedDefaults, specCapable)
     : undefined;
   const choice = spec ? specChoice : buildChoice;
   // Only a model picked by hand, or the one the browser would begin on
@@ -477,16 +554,19 @@ export function NewSession({
             })),
           }
         : {}),
-      // Its card at once; the plan comes with the logged message.
-      ...(fromSpec
+      // Its card at once; the plan comes with the logged message. A
+      // revision's is the spec it revises (the server attaches the one the
+      // build works by now: the same, or a later revision).
+      ...(startsFrom
         ? {
             spec: {
-              sessionId: fromSpec.id,
-              title: fromSpec.title,
+              sessionId: startsFrom.id,
+              title: startsFrom.title,
               plan: "",
-              ...(specVersion(fromSpec) !== undefined
-                ? { version: specVersion(fromSpec) }
+              ...(specVersion(startsFrom) !== undefined
+                ? { version: specVersion(startsFrom) }
                 : {}),
+              ...(revised ? { revision: "base" as const } : {}),
             },
           }
         : {}),
@@ -508,6 +588,7 @@ export function NewSession({
       mode: sentMode,
       ...(spec ? { kind: "spec" as const } : {}),
       ...(fromSpec ? { specId: fromSpec.id } : {}),
+      ...(revised ? { revises: revised.id } : {}),
       message: { clientId, text: body },
       ...(draft ? { holdMessage: true } : {}),
     }).then(
@@ -559,7 +640,8 @@ export function NewSession({
     setKind(next);
   };
   const toggleKind = () => {
-    if (busy) return false;
+    // A revision is a spec session: its kind is fixed.
+    if (busy || revised) return false;
     changeKind(spec ? "build" : "spec");
     return true;
   };
@@ -702,7 +784,7 @@ export function NewSession({
       </div>
     );
   } else {
-    ideaList = (
+    ideaList = !revised && (
       <IdeaList
         project={project.name}
         ideas={ideas}
@@ -720,18 +802,21 @@ export function NewSession({
       />
     );
     const placeholder = t(
-      spec
-        ? "specPlaceholder"
-        : bareStart
-          ? "fromSpecPlaceholder"
-          : fromSpec
-            ? "fromSpecImagesPlaceholder"
-            : "startPlaceholder",
+      revised
+        ? "revisePlaceholder"
+        : spec
+          ? "specPlaceholder"
+          : bareStart
+            ? "fromSpecPlaceholder"
+            : fromSpec
+              ? "fromSpecImagesPlaceholder"
+              : "startPlaceholder",
     );
     dock = (
       <>
-        {/* Docked with the first message, the kind is decided. */}
-        {!pending && (
+        {/* Docked with the first message, the kind is decided; a
+            revision's is fixed. */}
+        {!pending && !revised && (
           <KindSwitch kind={kind} disabled={busy} onChange={changeKind} />
         )}
         {noIdentity && (
@@ -748,11 +833,14 @@ export function NewSession({
           aria-label={t("newTitle")}
           {...drop.dropHandlers}
         >
-          {fromSpec && !pending && (
+          {startsFrom && !pending && (
             <SpecChip
-              spec={fromSpec}
+              spec={startsFrom}
+              revise={!!revised}
               disabled={busy}
-              onRemove={() => pickSpec(undefined)}
+              onRemove={() =>
+                revised ? setRevises(undefined) : pickSpec(undefined)
+              }
             />
           )}
           <label className="sr" htmlFor={inputId}>
@@ -816,7 +904,9 @@ export function NewSession({
                   ? t("ideaSave")
                   : busy
                     ? t("starting")
-                    : t(spec ? "specIn" : "startIn", { project: project.name })}
+                    : t(revised ? "reviseIn" : spec ? "specIn" : "startIn", {
+                        project: project.name,
+                      })}
               </span>
               <Icon name="arrowUp" />
             </button>
@@ -967,8 +1057,17 @@ export function NewSession({
                 <p className="big">
                   <Trans
                     t={t}
-                    i18nKey={spec ? "specQuestion" : "startQuestion"}
-                    values={{ project: project.name }}
+                    i18nKey={
+                      revised
+                        ? "reviseQuestion"
+                        : spec
+                          ? "specQuestion"
+                          : "startQuestion"
+                    }
+                    values={{
+                      project: project.name,
+                      title: revised?.title ?? "",
+                    }}
                     components={{
                       name: <span className="empty-start__name" />,
                     }}

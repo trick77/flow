@@ -335,38 +335,10 @@
   grid-column: 1;
   font-size: 0.8125rem;
 }
-/* A build started from the spec above: a full row of its own (title and
-   status, then its last line), indented under the spec as a child is. */
-.srow-wrap.child.build > .srow {
-  grid-template-rows: 20px 16px;
-  align-items: stretch;
-  /* Top and bottom only: the room a touch screen keeps for the actions
-     button on the right (has-acts) stays. */
-  padding-top: 6px;
-  padding-bottom: 6px;
-}
-/* The sessions a nested build started: one level deeper, under the build.
-   Padding, not margin: the spec's guide line beside them stays inside the
-   box the roll clips while it runs. */
-.kids-roll.deep {
-  position: relative;
-  padding-left: 22px;
-}
-/* The spec's guide line runs on past them while a sibling follows. */
-.kids-roll.deep:not(:last-child)::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 11px;
-  width: 1px;
-  background: var(--color-border-strong);
-}
-.s-branch .s-from-spec {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 0;
+/* A built spec under its build: its plan's facts, quiet. */
+.srow-wrap.child .s-title.quiet {
+  color: var(--color-muted);
+  font-weight: 400;
 }
 .srow-wrap.child::before {
   content: "";
@@ -638,6 +610,11 @@ button.sb-prow:hover {
   color: var(--color-faint);
   font-variant-numeric: tabular-nums;
 }
+/* An approved spec not built yet, in place of the time. */
+.st-ready {
+  color: var(--color-rain);
+  font-weight: 500;
+}
 
 /* The rail: the collapsed sidebar's column of icons (mock: .rail-*). */
 .app.rail .sb-top {
@@ -851,9 +828,8 @@ button.sb-prow:hover {
   font-style: italic;
 }
 
-/* The marks (schedule clocks, a spec session's pill): at the right end of
-   the last line, under the status, never cut. The pill keeps its own size,
-   not the line's mono text. */
+/* The marks (schedule clocks): at the right end of the last line, under the
+   status, never cut. */
 .s-branch .s-marks {
   display: inline-flex;
   flex: 0 0 auto;
@@ -861,10 +837,6 @@ button.sb-prow:hover {
   gap: 6px;
   margin-left: auto;
   overflow: visible;
-}
-.s-branch .spec-pill {
-  overflow: visible;
-  font-size: 0.5625rem;
 }
 
 /* The clock of a session with prompts scheduled to run later. */

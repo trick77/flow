@@ -1375,7 +1375,7 @@ describe("NewSession", () => {
       });
     });
 
-    it("takes the remembered composition once a spec is picked", async () => {
+    it("builds a picked spec on its own model, a remembered composition aside", async () => {
       window.localStorage.setItem(
         PREFS_KEY,
         JSON.stringify({ provider: "claude", model: "orchestrated" }),
@@ -1385,8 +1385,100 @@ describe("NewSession", () => {
       await shelf();
       fireEvent.click(buildFrom("Rate limits"));
       expect(modelButton()).toHaveAccessibleName(
-        `Model: ${orchestrated}, Claude Code`,
+        "Model: Opus 5.5, Claude Code",
       );
+    });
+
+    it("starts the way the Build station picked", async () => {
+      serve(compCatalog);
+      const props = view({
+        sessions,
+        specPick: { id: "limits", seq: 1, as: "orchestrated" },
+      });
+      await waitFor(() =>
+        expect(modelButton()).toHaveAccessibleName(
+          `Model: ${orchestrated}, Claude Code`,
+        ),
+      );
+      fireEvent.click(startButton());
+      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+      expect(posted()).toMatchObject({
+        model: "orchestrated",
+        specId: "limits",
+        message: { text: "" },
+      });
+    });
+
+    it("starts a simple build on the spec's model", async () => {
+      serve(compCatalog);
+      const props = view({
+        sessions: sessions.map((x) =>
+          x.id === "limits" ? { ...x, model: "claude-haiku-5-5" } : x,
+        ),
+        specPick: { id: "limits", seq: 1, as: "simple" },
+      });
+      await waitFor(() =>
+        expect(modelButton()).toHaveAccessibleName(
+          "Model: Haiku 5.5, Claude Code",
+        ),
+      );
+      fireEvent.click(startButton());
+      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+      expect(posted()).toMatchObject({
+        provider: "claude",
+        model: "claude-haiku-5-5",
+        specId: "limits",
+      });
+      expect(posted()).not.toHaveProperty("kind");
+    });
+
+    it("writes a revision of a built spec: a spec session naming it", async () => {
+      serve({
+        ...compCatalog,
+        providers: [
+          {
+            ...compCatalog.providers[0],
+            models: [
+              {
+                id: "claude-opus-5-5",
+                label: "Opus 5.5",
+                spec: true,
+                specReviewer: "DeepSeek Flash",
+              },
+            ],
+          },
+          compCatalog.providers[1],
+        ],
+      });
+      const built = sessions.map((x) =>
+        x.id === "limits" ? { ...x, builtBy: "bld" } : x,
+      );
+      const props = view({
+        sessions: built,
+        specPick: { id: "limits", seq: 1, as: "revise" },
+      });
+      expect(
+        await screen.findByText(
+          c.reviseChip.replace("{{title}}", "Rate limits"),
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("tab", { name: c.kindBuild })).toBeNull();
+      expect(screen.queryByRole("region", { name: c.readySpecs })).toBeNull();
+      fireEvent.change(screen.getByLabelText(c.revisePlaceholder), {
+        target: { value: "Cover merge queues too" },
+      });
+      const write = screen.getByRole("button", { name: c.reviseIn });
+      await waitFor(() => expect(write).toBeEnabled());
+      fireEvent.click(write);
+      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+      expect(posted()).toMatchObject({
+        kind: "spec",
+        revises: "limits",
+        model: "claude-opus-5-5",
+        mode: "plan",
+        message: { text: "Cover merge queues too" },
+      });
+      expect(posted()).not.toHaveProperty("specId");
     });
 
     it("preselects the spec a link names, on its project, in Build", async () => {

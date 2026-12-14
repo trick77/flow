@@ -208,6 +208,20 @@ const paths = {
       <path d="M4 12l8 4 8-4M4 16l8 4 8-4" />
     </>
   ),
+  // A spec session.
+  sheet: (
+    <>
+      <path d="M6 2.7h7.8L18 6.9v14.4H6z" />
+      <path d="M13.5 3v4.5H18M9 12h6M9 15.9h6" />
+    </>
+  ),
+  // A session an orchestrated build started.
+  hammer: (
+    <>
+      <path d="M12.3 3.3l8.4 8.4-3 3-8.4-8.4z" />
+      <path d="M12.6 9.6l-8.7 8.7a1.5 1.5 0 0 0 0 2.1l.3.3a1.5 1.5 0 0 0 2.1 0L15 12" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof paths;

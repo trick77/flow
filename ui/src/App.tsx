@@ -4,6 +4,9 @@ import { useTranslation } from "react-i18next";
 import { errorCode, sendMessage, type EventSourceCtor } from "./api";
 import type { Session, SessionStatus } from "./api/types.gen";
 import { NewSession, useKnownCatalog } from "./composer";
+import type { SpecPick } from "./composer/NewSession";
+import type { BuildWay } from "./course/BuildChoice";
+import { specLinks } from "./shell/specs";
 import {
   AskBanner,
   focusAskBanner,
@@ -175,10 +178,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     newSeqRef.current = newFor?.seq;
   });
   // newSpec: the spec session an address (/new?spec=<id>) or startNew asked
-  // New session to build from; seq as newFor's.
-  const [newSpec, setNewSpec] = useState<
-    { id: string; seq: number } | undefined
-  >(() => {
+  // New session to build from (as: the way picked on its Build station) or
+  // to revise; seq as newFor's.
+  const [newSpec, setNewSpec] = useState<SpecPick | undefined>(() => {
     const id =
       initialRoute?.view === "new"
         ? specFromSearch(location.search)
@@ -359,18 +361,10 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
         ),
     [sessions, selectedId],
   );
-  // The listed sessions built from the selected one as their spec, the
-  // oldest first.
-  const builds = useMemo(
-    () =>
-      sessions
-        .filter((s) => selectedId !== undefined && s.specId === selectedId)
-        .sort(
-          (a, b) =>
-            Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
-            a.id.localeCompare(b.id),
-        ),
-    [sessions, selectedId],
+  // The specs and builds around the selected session.
+  const links = useMemo(
+    () => (selected ? specLinks(selected, sessions) : undefined),
+    [selected, sessions],
   );
   const selectedRef = useRef(selectedId);
   useEffect(() => {
@@ -470,20 +464,27 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // The one sandbox's state: a notice in the stack.
   useSandboxNotice(sandbox, () => navigate("settings"), view === "settings");
   // A launcher pick or a project's "+" (projectId) switches New session to
-  // that project, a spec session to build from (specId) to that spec;
-  // plain New session keeps what it shows.
-  const startNew = useCallback((projectId?: string, specId?: string) => {
-    cancelTarget.current();
-    if (projectId) setNewFor((f) => ({ projectId, seq: (f?.seq ?? 0) + 1 }));
-    if (specId) setNewSpec((f) => ({ id: specId, seq: (f?.seq ?? 0) + 1 }));
-    setNewOpened(true);
-    setView("new");
-  }, []);
-  // A spec session's Build station: New session on its project, this spec
-  // picked.
+  // that project, a spec session to build from or revise (spec) to that
+  // spec; plain New session keeps what it shows.
+  const startNew = useCallback(
+    (projectId?: string, spec?: Omit<SpecPick, "seq">) => {
+      cancelTarget.current();
+      if (projectId) setNewFor((f) => ({ projectId, seq: (f?.seq ?? 0) + 1 }));
+      if (spec) setNewSpec((f) => ({ ...spec, seq: (f?.seq ?? 0) + 1 }));
+      setNewOpened(true);
+      setView("new");
+    },
+    [],
+  );
+  // A spec session's Build station, and a built spec's revise: New session
+  // on its project, this spec picked.
   const selectedProject = selected?.projectId;
   const onBuild = useCallback(
-    (specId: string) => startNew(selectedProject, specId),
+    (id: string, way: BuildWay) => startNew(selectedProject, { id, as: way }),
+    [startNew, selectedProject],
+  );
+  const onRevise = useCallback(
+    (id: string) => startNew(selectedProject, { id, as: "revise" }),
     [startNew, selectedProject],
   );
   // A new empty project, with New session on it. The project is listed in
@@ -913,7 +914,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                 initialQuery={archivedOpen.query}
                 focusId={archivedOpen.id}
                 projects={projects}
-                sessions={sessions}
                 rev={removedRev + flushedRev}
                 onBack={back}
               />
@@ -998,8 +998,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                         session={selected}
                         main={isChild(selected) ? main : undefined}
                         started={started}
-                        builds={builds}
+                        links={links}
                         onBuild={onBuild}
+                        onRevise={onRevise}
                         sandbox={sandbox}
                         projectName={project?.name}
                         projectScratch={

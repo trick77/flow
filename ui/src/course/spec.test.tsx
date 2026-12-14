@@ -131,30 +131,7 @@ describe("a trail station", () => {
     text("check text", 4),
   ];
 
-  it("runs a Build station whose build is another session, open with its body", () => {
-    render(
-      <Stations
-        course={frozen}
-        items={items}
-        renderItem={renderItem}
-        trail={{
-          key: "build",
-          name: "Build",
-          fact: "Building in Rate limits",
-          state: "run",
-          body: <p>the builds</p>,
-        }}
-      />,
-    );
-    const build = station("Build");
-    expect(build).toHaveAttribute("aria-expanded", "true");
-    expect(build.closest("li")).toHaveClass("running");
-    expect(build.closest("li")).not.toHaveClass("st-wait");
-    expect(screen.getByText("the builds")).toBeInTheDocument();
-    expect(station("Plan check")).toHaveAttribute("aria-expanded", "false");
-  });
-
-  it("leaves a done Build station of another session's build closed", () => {
+  it("shows a done Build station of another session's build as a fact", () => {
     render(
       <Stations
         course={frozen}
@@ -165,12 +142,28 @@ describe("a trail station", () => {
           name: "Build",
           fact: "Built in Rate limits",
           state: "done",
-          body: <p>the builds</p>,
         }}
       />,
     );
-    expect(station("Build")).toHaveAttribute("aria-expanded", "false");
+    expect(station("Build")).toBeDisabled();
     expect(station("Build").closest("li")).toHaveClass("done");
+  });
+
+  it("shows a revision's station not due yet as pending", () => {
+    render(
+      <Stations
+        course={frozen}
+        items={items}
+        renderItem={renderItem}
+        trail={{
+          key: "build",
+          name: "Build",
+          fact: "Will be sent to the build session when approved",
+          state: "pending",
+        }}
+      />,
+    );
+    expect(station("Build").closest("li")).toHaveClass("pending");
   });
 
   it("opens a waiting trail station by default with its body", () => {

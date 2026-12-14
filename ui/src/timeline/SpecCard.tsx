@@ -6,10 +6,12 @@ import { Icon } from "../shell/Icon";
 import { Markdown } from "./Markdown";
 import { SessionLink } from "./SessionLink";
 
-// SpecCard is the approved spec a session was started from, over its first
-// message: one line (spec, title, version), the plan as the plan card
-// renders it once unfolded, and a link to the spec session. Folded at
-// first: the plan is long and the agent has read it already.
+// SpecCard is an approved spec a message carries: the one a build was
+// started from, or a revision's start (base), over the first message; a
+// revision's plan sent to the build later (approved), as a message of its
+// own. One line (kind, title, version), the plan as the plan card renders
+// it once unfolded, and a link to the spec session. Folded at first: the
+// plan is long and the agent has read it already.
 export function SpecCard({ spec }: { spec: MessageSpec }) {
   const { t } = useTranslation("timeline");
   const [open, setOpen] = useState(false);
@@ -21,15 +23,23 @@ export function SpecCard({ spec }: { spec: MessageSpec }) {
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
       >
-        <Icon name="map" className="u-spec-ic" />
+        <Icon name="sheet" className="u-spec-ic" />
         <span className="u-spec-t">
-          <span className="u-spec-k">{t("specCardKind")}</span>
+          <span className="u-spec-k">
+            {t(
+              spec.revision === "approved"
+                ? "specCardRevised"
+                : spec.revision === "base"
+                  ? "specCardBase"
+                  : "specCardKind",
+            )}
+          </span>
           {t("separator")}
           <span className="u-spec-title">{spec.title}</span>
           {spec.version !== undefined && spec.version > 0 && (
             <span className="u-spec-v">
               {t("separator")}
-              {t("specCardVersion", { n: spec.version })}
+              {t("specVersion", { ns: "common", n: spec.version })}
             </span>
           )}
         </span>

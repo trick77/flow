@@ -154,6 +154,10 @@ export const sidebar = {
   noticeSettled: "Marked done",
   noticeUnsettled: "Reopened",
   noticeArchived: "Archived",
+  // An archive that takes a build's group along: its specs and the
+  // sessions they started.
+  noticeArchivedGroup_one: "{{title}} with {{n}} session",
+  noticeArchivedGroup_other: "{{title}} with {{n}} sessions",
   // The sidebar's last entry, opening the archived sessions' page (its
   // strings: projects namespace).
   archived: "Archived sessions",
@@ -165,8 +169,6 @@ export const sidebar = {
   schedulesAttention_other: "{{n}} schedule runs to look at",
   // A session a schedule started (not "scheduled": its own timers).
   fromSchedule: "Started by a schedule",
-  // A build started from a spec session, on its last line.
-  fromSpec: "From spec",
   // The rail's icons for the projects page and the server's log page.
   projects: "Projects",
   log: "Log",

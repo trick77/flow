@@ -114,9 +114,11 @@ export const timeline = {
   fromPeer: "From another session",
   // The owner's message without text that starts a build from a spec.
   buildStarted: "Started building the approved spec",
-  // The approved spec a session was started from, over its first message.
+  // The approved spec a session was started from, over its first message;
+  // a revision's start; a revision sent to the build.
   specCardKind: "Spec",
-  specCardVersion: "v{{n}}",
+  specCardBase: "Starts from spec",
+  specCardRevised: "Revised spec",
   specCardApproved: "approved",
   specCardOpen: "Open spec session",
   // Cards for sessions this one started and the reports they sent back.
