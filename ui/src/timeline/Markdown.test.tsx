@@ -62,13 +62,17 @@ describe("Markdown", () => {
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
     try {
       html("Prompt:\n\n```text\nline one\n\nline two\n```\n\nDone.");
+      // An icon alone: no word in the button, its name is also its tooltip.
+      const idle = screen.getByRole("button", { name: tl.codeCopyLabel });
+      expect(idle).toHaveTextContent("");
+      expect(idle).toHaveAttribute("title", tl.codeCopyLabel);
       await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: tl.codeCopyLabel }));
+        fireEvent.click(idle);
       });
       expect(writeText).toHaveBeenCalledWith("line one\n\nline two");
-      expect(
-        screen.getByRole("button", { name: tl.codeCopied }),
-      ).toBeInTheDocument();
+      const done = screen.getByRole("button", { name: tl.codeCopied });
+      expect(done).toHaveTextContent("");
+      expect(done).toHaveAttribute("title", tl.codeCopied);
     } finally {
       vi.unstubAllGlobals();
     }
