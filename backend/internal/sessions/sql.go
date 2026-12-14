@@ -166,6 +166,25 @@ func (s SQL) Children(ctx context.Context, parentID string) ([]Session, error) {
 	return out, rows.Err()
 }
 
+// Linked implements Store.
+func (s SQL) Linked(ctx context.Context, id string) ([]Session, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions WHERE spec_id = ? AND archived_at IS NULL
+		ORDER BY created_at, id`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Session
+	for rows.Next() {
+		se, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, se)
+	}
+	return out, rows.Err()
+}
+
 // Branches implements Store.
 func (s SQL) Branches(ctx context.Context, projectID string) ([]string, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT branch FROM sessions WHERE project_id = ?

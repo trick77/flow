@@ -237,11 +237,12 @@ func TestArchive_startedGoAlong(t *testing.T) {
 		t.Fatal(err)
 	}
 	removed := slices.DeleteFunc(slices.Clone(stops), func(s string) bool { return s[0] != '-' })
-	if want := []string{"-" + main.ID, "-" + a.ID, "-" + b.ID}; !slices.Equal(stops[:2], []string{a.ID, b.ID}) ||
+	spec := *main.SpecID // its spec session goes with it, last
+	if want := []string{"-" + main.ID, "-" + a.ID, "-" + b.ID, "-" + spec}; !slices.Equal(stops[:2], []string{a.ID, b.ID}) ||
 		!slices.Equal(removed, want) {
 		t.Errorf("stops %v", stops)
 	}
-	for _, id := range []string{main.ID, a.ID, b.ID} {
+	for _, id := range []string{main.ID, a.ID, b.ID, spec} {
 		if se := row(t, r, id); se.ArchivedAt == nil || se.CleanupPending {
 			t.Errorf("%+v", se)
 		}

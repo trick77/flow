@@ -87,6 +87,9 @@ type Store interface {
 	ByClientID(ctx context.Context, clientID string) (Session, error)
 	// Children lists the sessions not archived that this session started (parent_id), oldest first.
 	Children(ctx context.Context, parentID string) ([]Session, error)
+	// Linked lists the sessions not archived that go with id as its group (groupOf): those started from spec session
+	// id (spec_id), oldest first.
+	Linked(ctx context.Context, id string) ([]Session, error)
 	// Create inserts the session and its worktrees; ErrClientIDTaken when a session holds its ClientID.
 	Create(ctx context.Context, s Session, worktrees []Worktree) error
 	// Update writes only the patch's fields, so it cannot undo a mirror written meanwhile. Settled true on a session

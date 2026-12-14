@@ -537,6 +537,34 @@ func TestAPI_RemoveProjectRepo_archivedSessions(t *testing.T) {
 	}
 }
 
+// A build forked from a spec session works in that one's worktree with none of its own: archived, it goes with the
+// spec's; live, it keeps the repository in use, so it is never left working in no directory.
+func TestAPI_RemoveProjectRepo_fork(t *testing.T) {
+	a, s, _, _ := removeRepoAPI(t)
+	addSession(t, s, "spec", "p1", "r2", true)
+	addSession(t, s, "fork", "p1", "r2", false)
+	if _, err := s.DB.ExecContext(t.Context(), `DELETE FROM session_worktrees WHERE session_id = 'fork'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.ExecContext(t.Context(), `UPDATE sessions SET works_in = 'spec', spec_id = 'spec'
+		WHERE id = 'fork'`); err != nil {
+		t.Fatal(err)
+	}
+	if w := removeRepo(t, a, "p1", "r2"); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "repo_in_use") {
+		t.Errorf("live fork: %d %s", w.Code, w.Body)
+	}
+	if _, err := s.DB.ExecContext(t.Context(), `UPDATE sessions SET archived_at = '2026-11-27T10:00:00.000Z'
+		WHERE id = 'fork'`); err != nil {
+		t.Fatal(err)
+	}
+	if w := removeRepo(t, a, "p1", "r2"); w.Code != http.StatusNoContent {
+		t.Fatalf("remove: %d %s", w.Code, w.Body)
+	}
+	if n := countRows(t, s, `SELECT count(*) FROM sessions WHERE id IN ('spec', 'fork')`); n != 0 {
+		t.Errorf("%d of spec and fork left", n)
+	}
+}
+
 // cancelOnUpdate is the SQL store that cancels the request's context once the project's update is written.
 type cancelOnUpdate struct {
 	SQL
