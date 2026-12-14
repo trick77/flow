@@ -166,6 +166,21 @@ describe("nest", () => {
       ]);
     });
 
+    it("marks a simple build's own-row spec superseded once a revision is sent", () => {
+      const sent = { ...v4, specApprovedAt: at, revisionSentAt: at };
+      const rows = nest([build(), v3, sent]);
+      expect(rows.map((r) => [r.session.id, r.superseded])).toEqual([
+        ["b", false],
+        ["v3", true],
+        ["v4", false],
+      ]);
+      expect(nest([build(), v3, v4]).map((r) => r.superseded)).toEqual([
+        false,
+        false,
+        false,
+      ]);
+    });
+
     it("rests a built spec in Seen, whatever it shows", () => {
       const [, row] = nest([build(), { ...v3, status: "done", unseen: true }]);
       expect(rowSection(row)).toBe("idle");

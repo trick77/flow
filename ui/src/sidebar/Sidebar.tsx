@@ -479,7 +479,7 @@ function LineLead({ lead, active }: { lead: LineTwo; active: boolean }) {
       );
     }
     case "spec": {
-      const text = facts(lead.spec);
+      const text = facts(lead.spec, lead.superseded);
       return (
         <span className="s-lead recap" title={text}>
           {text}

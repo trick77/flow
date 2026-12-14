@@ -59,7 +59,16 @@ describe("lineTwo", () => {
   it("shows a spec's plan facts once approved, never its course", () => {
     expect(lineTwo(row({ course, kind: "spec" }), false).kind).toBe("branch");
     const r = row({ course, kind: "spec", specApprovedAt: at, builtBy: "b" });
-    expect(lineTwo(r, false)).toEqual({ kind: "spec", spec: r.session });
+    expect(lineTwo(r, false)).toEqual({
+      kind: "spec",
+      spec: r.session,
+      superseded: false,
+    });
+    expect(lineTwo({ ...r, superseded: true }, false)).toEqual({
+      kind: "spec",
+      spec: r.session,
+      superseded: true,
+    });
   });
 
   it("names the running child only while folded", () => {

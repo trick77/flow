@@ -8,10 +8,6 @@ import { OpenSession, SessionLink } from "../timeline/SessionLink";
 import { Icon } from "./Icon";
 import { specFrozen, specVersion, type SpecLinks } from "./specs";
 
-// EN is an en space, as a literal one trips eslint: a middot in a title
-// takes one each side.
-const SEP = `${String.fromCharCode(0x2002)}·${String.fromCharCode(0x2002)}`;
-
 // SpecMark follows the title in the header. A spec session's: the sheet, its
 // kind and version, where it stands (approved, read-only, superseded). A
 // build's: a link to the spec it works by now (links.current), "From spec
@@ -48,7 +44,7 @@ export function SpecMark({
   return (
     <span className="spec-mark" title={t("specSession")}>
       <Icon name="sheet" />
-      <span>{state ? `${kind}${SEP}${state}` : kind}</span>
+      <span>{state ? `${kind}${t("specHeadSeparator")}${state}` : kind}</span>
     </span>
   );
 }

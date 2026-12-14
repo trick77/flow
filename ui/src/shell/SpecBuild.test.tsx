@@ -206,6 +206,11 @@ describe("a spec session's Build station", () => {
     expect(container.querySelector(".hdr .spec-mark")).toHaveTextContent(
       /^Spec v2\s·\sapproved$/,
     );
+    // A middot beside the title takes an en space each side.
+    const en = String.fromCharCode(0x2002);
+    expect(container.querySelector(".hdr .spec-mark")?.textContent).toBe(
+      `Spec v2${en}·${en}approved`,
+    );
     expect(
       screen.queryByRole("button", { name: /^Permission mode/ }),
     ).toBeNull();

@@ -11,7 +11,7 @@ export type LineTwo =
   | { kind: "waiting"; status: Waiting; text?: string }
   | { kind: "course"; course: Course }
   | { kind: "busy"; child: SessionSummary; more: number }
-  | { kind: "spec"; spec: SessionSummary }
+  | { kind: "spec"; spec: SessionSummary; superseded: boolean }
   | { kind: "live"; turnStartedAt?: string; queued: number; bg: number }
   | { kind: "recap"; text: string }
   | { kind: "branch"; branch: string; more: number }
@@ -34,7 +34,8 @@ export function firstSentence(text: string): string {
 // sentence of its recap, its branch; a session without any of these works
 // in no repository. A wait the server knows no text for (from before it
 // stored one) still leads, in a word per status. A spec never shows its
-// course: segments are a build's.
+// course: segments are a build's. A spec a sent revision replaced says so
+// (row.superseded), as its header does.
 export function lineTwo(row: Row, open: boolean): LineTwo {
   const s = row.session;
   if (waits(s.status)) {
@@ -45,7 +46,9 @@ export function lineTwo(row: Row, open: boolean): LineTwo {
     };
   }
   if (isSpec(s)) {
-    if (s.specApprovedAt) return { kind: "spec", spec: s };
+    if (s.specApprovedAt) {
+      return { kind: "spec", spec: s, superseded: row.superseded === true };
+    }
   } else if (s.course) return { kind: "course", course: s.course };
   const busy = open ? undefined : busyChild(row);
   if (busy) return { kind: "busy", ...busy };
