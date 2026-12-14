@@ -2,6 +2,7 @@ package supervisor
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,6 +15,7 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host"
 	"github.com/trick77/flow/internal/layout"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // workIn is the spec of session id that works in session other.
@@ -72,10 +74,16 @@ func TestWorkIn_fork(t *testing.T) {
 	if err := r.api.StopSession(ctx, "s1", false); err != nil {
 		t.Fatal(err)
 	}
-	w, _, err := eventlog.Open(filepath.Join(r.root, layout.EventLog("s1")))
-	if err != nil {
-		t.Fatal(err)
-	}
+	// The stopped host lets go of its log a moment after the stop returns.
+	var w *eventlog.Writer
+	waittest.For(t, "the spec session's log free", func() bool {
+		var err error
+		w, _, err = eventlog.Open(filepath.Join(r.root, layout.EventLog("s1")))
+		if err != nil && !errors.Is(err, eventlog.ErrLocked) {
+			t.Fatal(err)
+		}
+		return err == nil
+	})
 	cost := 0.5
 	for _, e := range []struct {
 		kind event.EventKind
