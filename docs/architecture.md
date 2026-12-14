@@ -316,8 +316,10 @@ against targeted escapes.
   spec. Cost: the SDK's totals of a forked session continue from the transcript's (sdk.d.ts, `total_cost_usd`; not
   measured), so flowd reads what the spec session had spent from its log at the fork's first start
   (`host.Spec.forkBase`, kept), and the host adds it to the fork's prior cost on every start (its model totals until
-  the fork logged its own); the fork's turns report only their own. Archiving: the spec's archive removes the
-  directory the fork works in (its next start fails, `sharedCwd`); the fork's archive removes only its own directory.
+  the fork logged its own); the fork's turns report only their own. Archiving: a build and its spec are one group
+  ("Session" in "Lifecycles"); the fork is stopped and archived before the spec's directory goes, and its own archive
+  removes only its own directory. A repository's removal deletes an archived fork with its spec and counts a live one
+  working in an archived spec's worktree as in use: a fork never works in no directory.
   **Built.** One spec session, one build (owner's rule): a create naming a spec that some session's `spec_id` names,
   archived or not, is `conflict` (field `specId`); a deleted build (a failed create's undo) frees it. Decided under the
   spec session's lock from the look to the insert, so of two creates at once one makes it. No unique index: rows
@@ -1757,7 +1759,15 @@ then publishes `session.removed` and ends the session's follower. The owner arch
 archives like a main session, nothing else would. The archive takes every session the main session
 started along, with worktrees of its own or not: it waits for a `create_session` under way (one that waited for the
 archive is `session_archived`), stops them all, removes the main session's directory, archives each of them, then the
-main session. A failure up to that removal archives nothing, one after it fails the archive. Archive is the owner's drop (confirmed in the UI):
+main session. A failure up to that removal archives nothing, one after it fails the archive. A build session and the
+spec session it was started from (`spec_id`, both ways, every build of a spec from before the rule of one) are one
+group (`groupOf`): archiving either archives all of it not archived yet, each with the sessions it started, builds
+first (a fork works in its spec's directory). Locks: `children-<member>` of each, their sessions, the members, by id.
+Without `drop` every one is stopped, then the check sums them all (`groupLoss`; a fork's is empty, its worktrees are
+the spec's), so the group goes as a whole or, with work to lose, not at all; `archive-check` reports the same sum.
+A failure after the first member's removal leaves the rest live: archiving any member again, an archived one too,
+archives what is left. Each member and started session is announced `session.removed`. A spec not built archives
+alone. Archive is the owner's drop (confirmed in the UI):
 worktrees go dirty or not, branches with commits of their own or not, then the session directory and its claim, and
 the agent's state, best effort (a failure is logged, never the archive's): Claude's `projects/<cwd>/<id>.jsonl`,
 `projects/<cwd>/<id>/` and `session-env/<id>` (an emptied `projects/<cwd>` too; links on the way are not
@@ -2188,9 +2198,10 @@ OpenCode reports none.
   without that repository, read before any lock is asked for; `sandbox_busy` while a bring-up or a setup of the
   project holds a lock (a repository cleanup holding the project's lock, the pass after an earlier removal, is waited
   for instead, bounded by the request and two minutes; a project delete waits the same way); `repo_in_use` while a
-  session that is not archived has a worktree of it (decided in the transaction, which checks `not_found` again).
+  session that is not archived has a worktree of it, or works in an archived one's that has (a fork, `works_in`;
+  decided in the transaction, which checks `not_found` again).
   Then, in one transaction under both locks, the archived sessions with a worktree of it (their worktree rows
-  cascade) and the archived ones those started, a `repo_cleanups` record (`<project-dir>`, owner/name, those session
+  cascade) and the archived ones those started or forked from them, a `repo_cleanups` record (`<project-dir>`, owner/name, those session
   ids) and the repository's row; a session made after the count fails the worktree's `ON DELETE RESTRICT`
   and rolls all of it back as `repo_in_use`. A failed setup of the repository goes with it: the project is no longer blocked. After the commit, `session.removed`
   for each deleted archived session (another client's archived list drops them), then `project.updated` (it re-pushes

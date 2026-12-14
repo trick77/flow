@@ -2543,8 +2543,9 @@ func cleanupIncomplete(err error) bool {
 // (flowdproto.ErrCleanupIncomplete, and no other failure) archives the session with its cleanup pending too.
 // Every session it started goes along, in its worktrees or their own: stopped before anything of it is removed and
 // archived right after, before it is; one that fails fails the archive. A started session itself is conflict while
-// the one that started it is live: it goes with that one, or that one ends it. Archiving an archived session again
-// changes nothing.
+// the one that started it is live: it goes with that one, or that one ends it. A build and its spec are archived
+// together (groupOf), each with the sessions it started. Archiving an archived session again archives what is left of
+// its group, else changes nothing.
 func (s *Service) Archive(ctx context.Context, id string) error {
 	return s.archive(ctx, id, true, nil)
 }
@@ -2570,12 +2571,12 @@ func (s *Service) ArchiveUnlessLossIf(ctx context.Context, id string, may func(R
 	return s.archive(ctx, id, false, may)
 }
 
-// archive is Archive (drop) or ArchiveUnlessLoss, with may ArchiveUnlessLossIf. The sessions this one started are
-// locked with it, and no new one starts meanwhile (childCreate holds the same lock and looks again after it): it waits
-// for a create_session under way.
-// Locks are always taken in this order: children-<id>, its sessions, the session. The started sessions' reports are held
-// meanwhile; refused or failed, the turns its stops cut off count as told (cutOff): a report would start this session's
-// host again.
+// archive is Archive (drop) or ArchiveUnlessLoss, with may ArchiveUnlessLossIf, of the session's group (groupOf). The
+// sessions each member started are locked with it, and no new one starts meanwhile (childCreate holds the same lock
+// and looks again after it): it waits for a create_session under way.
+// Locks are always taken in this order: children-<member> of each member, their sessions, the members; members and
+// sessions by id, so two archives of one group take them alike. The started sessions' reports are held meanwhile;
+// refused or failed, the turns its stops cut off count as told (cutOff): a report would start a member's host again.
 func (s *Service) archive(ctx context.Context, id string, drop bool, may func(RunState) bool) error {
 	se, err := s.Store.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) {
@@ -2584,23 +2585,43 @@ func (s *Service) archive(ctx context.Context, id string, drop bool, may func(Ru
 	if err != nil {
 		return err
 	}
-	if se.ArchivedAt != nil {
-		return nil
+	if se.ArchivedAt == nil {
+		if err := s.ownerArchives(ctx, se); err != nil {
+			return err
+		}
 	}
-	if err := s.ownerArchives(ctx, se); err != nil {
-		return err
+	group, err := s.groupOf(ctx, se)
+	if err != nil || len(group) == 0 {
+		return err // archived, and the rest of its group too
 	}
-	defer s.Lock("children-" + id)()
-	started, err := s.Store.Children(ctx, id)
-	if err != nil {
-		return err
+	byID := make([]string, 0, len(group))
+	for _, m := range group {
+		byID = append(byID, m.ID)
+	}
+	slices.Sort(byID)
+	for _, m := range byID {
+		defer s.Lock("children-" + m)()
+	}
+	members := make([]groupMember, len(group))
+	var started []Session
+	for i, m := range group {
+		c, err := s.Store.Children(ctx, m.ID)
+		if err != nil {
+			return err
+		}
+		members[i] = groupMember{id: m.ID, started: c}
+		started = append(started, c...)
 	}
 	ids := make([]string, 0, len(started))
 	for _, c := range started {
-		defer s.Lock(c.ID)()
 		ids = append(ids, c.ID)
 	}
-	defer s.Lock(id)()
+	for _, c := range slices.Sorted(slices.Values(ids)) {
+		defer s.Lock(c)()
+	}
+	for _, m := range byID {
+		defer s.Lock(m)()
+	}
 	if may != nil {
 		st, err := s.RunState(ctx, id)
 		if errors.Is(err, ErrNotFound) {
@@ -2617,14 +2638,113 @@ func (s *Service) archive(ctx context.Context, id string, drop bool, may func(Ru
 	s.holdReports(ids)
 	defer func() { s.releaseReports(ctx, ids, told) }()
 	// Read again under the locks and the holds: the state the stops meet.
-	for i := range started {
-		if started[i], err = s.Store.Get(ctx, ids[i]); err != nil {
-			return err
+	started = started[:0]
+	for i := range members {
+		for j, c := range members[i].started {
+			if members[i].started[j], err = s.Store.Get(ctx, c.ID); err != nil {
+				return err
+			}
 		}
+		started = append(started, members[i].started...)
 	}
-	if err := s.archiveLocked(ctx, id, started, drop); err != nil {
+	if err := s.archiveGroupLocked(ctx, members, drop); err != nil {
 		told = s.cutOff(ctx, started)
 		return err
+	}
+	return nil
+}
+
+// groupMember is a session archived with its group, and the sessions it started that go along.
+type groupMember struct {
+	id      string
+	started []Session
+}
+
+// groupOf is the group of sessions archived as one with se, those not archived: a build session with the spec
+// session it was started from (spec_id), a spec session with the build sessions started from it (Store.Linked). So
+// archiving one archives all, as a session's archive takes the sessions it started. Builds come first: a fork works
+// in its spec session's directory and is stopped and archived before that goes. A session of no group is alone in
+// it; se archived is not in it.
+func (s *Service) groupOf(ctx context.Context, se Session) ([]Session, error) {
+	seen := map[string]bool{se.ID: true}
+	all := []Session{se}
+	for i := 0; i < len(all); i++ {
+		m := all[i]
+		next, err := s.Store.Linked(ctx, m.ID)
+		if err != nil {
+			return nil, err
+		}
+		if m.SpecID != nil {
+			spec, err := s.Store.Get(ctx, *m.SpecID)
+			switch {
+			case err == nil:
+				next = append(next, spec)
+			case !errors.Is(err, ErrNotFound):
+				return nil, err
+			}
+		}
+		for _, n := range next {
+			if !seen[n.ID] && n.ArchivedAt == nil {
+				seen[n.ID] = true
+				all = append(all, n)
+			}
+		}
+	}
+	all = slices.DeleteFunc(all, func(m Session) bool { return m.ArchivedAt != nil })
+	specLast := func(m Session) int {
+		if rowKind(m) == apitypes.SessionKindSpec {
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(all, func(a, b Session) int { return cmp.Compare(specLast(a), specLast(b)) })
+	return all, nil
+}
+
+// archiveGroupLocked is archive with the locks held, of a group's members in order. One member is archiveLocked.
+// Several are archived as a whole or not at all: without drop every one of them and of the sessions they started is
+// stopped first, then the check covers them all (lossOf each; a fork's is empty, its worktrees are its spec's), and
+// anything to lose refuses the whole group, all left stopped; then each member is archived as dropped. A failure after
+// that fails the archive, the members archived so far stay archived: a retry archives the rest (archive).
+func (s *Service) archiveGroupLocked(ctx context.Context, members []groupMember, drop bool) error {
+	if len(members) == 1 {
+		return s.archiveLocked(ctx, members[0].id, members[0].started, drop)
+	}
+	if !drop {
+		api, err := s.Sandboxes.Warm(ctx)
+		switch {
+		case errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound):
+			check := unchecked()
+			return &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, ArchiveCheck: &check}
+		case errors.Is(err, sandboxes.ErrMayRun):
+			return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+		case err != nil:
+			return err
+		}
+		for _, m := range members {
+			for _, c := range m.started {
+				if err := s.stop(ctx, api, c.ID, false); err != nil {
+					return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+				}
+			}
+		}
+		for _, m := range members {
+			if err := s.stop(ctx, api, m.id, false); err != nil {
+				return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+			}
+		}
+		check, err := groupLoss(ctx, api, members)
+		if err != nil {
+			return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+		}
+		if losesWork(check) {
+			return &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, ArchiveCheck: &check}
+		}
+	}
+	for _, m := range members {
+		if err := s.archiveLocked(ctx, m.id, m.started, true); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -2795,8 +2915,8 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 	return nil
 }
 
-// CheckArchive reports what archiving the session, and with it those it started, would lose now (checkLoss). An archived
-// session is session_archived, one a live session started conflict (ownerArchives).
+// CheckArchive reports what archiving the session, and with it its group and the sessions each member started, would
+// lose now (checkLoss). An archived session is session_archived, one a live session started conflict (ownerArchives).
 func (s *Service) CheckArchive(ctx context.Context, id string) (apitypes.ArchiveCheck, error) {
 	se, err := s.Store.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) {
@@ -2811,16 +2931,24 @@ func (s *Service) CheckArchive(ctx context.Context, id string) (apitypes.Archive
 	if err := s.ownerArchives(ctx, se); err != nil {
 		return apitypes.ArchiveCheck{}, err
 	}
-	started, err := s.Store.Children(ctx, id)
+	group, err := s.groupOf(ctx, se)
 	if err != nil {
 		return apitypes.ArchiveCheck{}, err
 	}
-	return s.checkLoss(ctx, id, started)
+	members := make([]groupMember, len(group))
+	for i, m := range group {
+		started, err := s.Store.Children(ctx, m.ID)
+		if err != nil {
+			return apitypes.ArchiveCheck{}, err
+		}
+		members[i] = groupMember{id: m.ID, started: started}
+	}
+	return s.checkLoss(ctx, members)
 }
 
-// checkLoss is lossOf in the sandbox as it is. One that does not run is never started for it: reachable false, nothing
-// listed. One that may run but is not reachable, or a failing check, is sandbox_unavailable.
-func (s *Service) checkLoss(ctx context.Context, id string, started []Session) (apitypes.ArchiveCheck, error) {
+// checkLoss is groupLoss in the sandbox as it is. One that does not run is never started for it: reachable false,
+// nothing listed. One that may run but is not reachable, or a failing check, is sandbox_unavailable.
+func (s *Service) checkLoss(ctx context.Context, members []groupMember) (apitypes.ArchiveCheck, error) {
 	api, err := s.Sandboxes.Warm(ctx)
 	if errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound) {
 		return unchecked(), nil
@@ -2831,9 +2959,22 @@ func (s *Service) checkLoss(ctx context.Context, id string, started []Session) (
 	if err != nil {
 		return apitypes.ArchiveCheck{}, err
 	}
-	check, err := lossOf(ctx, api, id, started)
+	check, err := groupLoss(ctx, api, members)
 	if err != nil {
 		return apitypes.ArchiveCheck{}, apitypes.OrSandboxUnavailable(err)
+	}
+	return check, nil
+}
+
+// groupLoss sums lossOf over the members, a repository in several of them once (addLoss).
+func groupLoss(ctx context.Context, api flowdproto.API, members []groupMember) (apitypes.ArchiveCheck, error) {
+	check := apitypes.ArchiveCheck{Reachable: true, Repos: []apitypes.RepoLoss{}}
+	for _, m := range members {
+		l, err := lossOf(ctx, api, m.id, m.started)
+		if err != nil {
+			return apitypes.ArchiveCheck{}, err
+		}
+		addLoss(&check, l)
 	}
 	return check, nil
 }

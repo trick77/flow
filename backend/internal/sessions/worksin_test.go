@@ -387,17 +387,18 @@ func (l stopLog) StopSession(ctx context.Context, id string, remove bool) error 
 }
 
 // Archiving an orchestrator stops the sessions working in its worktrees before any of it is removed, then archives
-// them. Refused for work that would be lost, it leaves all of them stopped, not archived.
+// them, and its spec session last. Refused for work that would be lost, it leaves all of them stopped, not archived.
 func TestArchive_workersFirst(t *testing.T) {
 	r, lead := leadRig(t, "orchestrated-opencode")
 	a, b := worker(t, r, "a", lead), worker(t, r, "b", lead)
+	spec := *lead.SpecID
 	var stops []string
 	r.svc.Sandboxes = &fakeSandboxesAPI{api: stopLog{API: r.sb.api, stops: &stops}}
 	r.sb.api.SetArchiveLoss(lead.ID, flowdproto.ArchiveLoss{Repos: []flowdproto.RepoLoss{{Repo: "trick77/ship",
 		ChangedFiles: 1}}})
 	failsWith(t, "work in the worktree", r.svc.ArchiveUnlessLoss(t.Context(), lead.ID),
 		apitypes.ErrorCodeWorkWouldBeLost)
-	if want := []string{a.ID, b.ID, lead.ID}; !slices.Equal(stops, want) {
+	if want := []string{a.ID, b.ID, lead.ID, spec}; !slices.Equal(stops, want) {
 		t.Errorf("stops %v, want %v", stops, want)
 	}
 	for _, id := range []string{a.ID, b.ID, lead.ID} {
@@ -405,8 +406,12 @@ func TestArchive_workersFirst(t *testing.T) {
 			t.Errorf("%s after a refused archive: %+v", id, row(t, r, id))
 		}
 	}
+	if row(t, r, spec).ArchivedAt != nil {
+		t.Error("spec archived after a refused archive")
+	}
 	r, lead = leadRig(t, "orchestrated-opencode")
 	a, b = worker(t, r, "a", lead), worker(t, r, "b", lead)
+	spec = *lead.SpecID
 	stops = nil
 	r.svc.Sandboxes = &fakeSandboxesAPI{api: stopLog{API: r.sb.api, stops: &stops}}
 	if err := r.svc.Archive(t.Context(), lead.ID); err != nil {
@@ -416,10 +421,10 @@ func TestArchive_workersFirst(t *testing.T) {
 	if !slices.Equal(stops[:2], []string{a.ID, b.ID}) {
 		t.Errorf("stops %v, want the implementers' first", stops)
 	}
-	if want := []string{"-" + lead.ID, "-" + a.ID, "-" + b.ID}; !slices.Equal(removed, want) {
+	if want := []string{"-" + lead.ID, "-" + a.ID, "-" + b.ID, "-" + spec}; !slices.Equal(removed, want) {
 		t.Errorf("removed %v, want %v", removed, want)
 	}
-	for _, id := range []string{a.ID, b.ID, lead.ID} {
+	for _, id := range []string{a.ID, b.ID, lead.ID, spec} {
 		if row(t, r, id).ArchivedAt == nil {
 			t.Errorf("%s not archived", id)
 		}

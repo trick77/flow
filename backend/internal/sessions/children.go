@@ -1427,7 +1427,7 @@ func (s *Service) childEnd(ctx context.Context, reqID string, caller Session, in
 // checks before the stop: a session with work to lose goes on working. stopped: it failed with the host stopped, be it
 // for work that appeared after that check or any other failure; err says so to the agent.
 func (s *Service) endUnlessLoss(ctx context.Context, id string) (stopped bool, err error) {
-	check, err := s.checkLoss(ctx, id, nil)
+	check, err := s.checkLoss(ctx, []groupMember{{id: id}})
 	if err != nil {
 		return false, err
 	}
