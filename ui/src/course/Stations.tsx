@@ -8,7 +8,6 @@ import {
   assign,
   cycleOf,
   firstCycle,
-  threadFrom,
   type Pieces,
   type Station,
 } from "./assign";
@@ -117,8 +116,7 @@ const NONE: ReadonlySet<string> = new Set();
 // Trail is a station after the course's, kept by the view rather than the
 // course (a spec session's Build): its row as the others', its body the
 // view's. It waits on the owner, runs (what it stands for is under way),
-// failed or is done. Past the course (Stations' from) it holds the thread
-// below it.
+// failed or is done.
 export interface Trail {
   key: string;
   name: string;
@@ -140,13 +138,12 @@ type Said = TimelineItem | { type: "decided"; key: string; text: string };
 // station the course stands at (once through, the last with items), and
 // every station with a card that waits on the owner, which stays open. The
 // owner's toggles hold until the course moves on. A finished earlier cycle
-// is one folded block above. A trail station follows the course's last; once
-// the session went on past its course (from), what came after is its thread
-// (a plain thread below them all without one), and no station of the course
-// opens by itself.
+// is one folded block above. A trail station follows the course's last;
+// while it is open by default and the agent does not work, no station of the
+// course opens by itself.
 export function Stations({
   course,
-  items: all,
+  items,
   renderItem,
   now,
   waiting = NONE,
@@ -155,15 +152,11 @@ export function Stations({
   wait,
   inResult,
   trail,
-  from,
 }: {
   course: Course;
   items: TimelineItem[];
   // A station after the course's (Trail).
   trail?: Trail;
-  // The moment the session went on past its course (a spec session continued
-  // into building): the items from then on are the thread below.
-  from?: string;
   renderItem: (item: TimelineItem) => ReactNode;
   // The timeline's working indicator (null when none shows): at the end of
   // the followed station, above its follow marker.
@@ -186,11 +179,6 @@ export function Stations({
   const id = useId();
   const [pieces] = useState<Pieces>(() => new Map());
   const [olderPieces] = useState<Pieces>(() => new Map());
-  const [threadPieces] = useState<Pieces>(() => new Map());
-  const { before: items, after: below } = useMemo(
-    () => threadFrom(all, from, threadPieces),
-    [all, from, threadPieces],
-  );
   // Only the steps the list shows file items: a hidden one began nothing.
   const { earlier, stations } = useMemo(
     () =>
@@ -269,23 +257,12 @@ export function Stations({
     const st = [...list].reverse().find(openable);
     return st && stepKey(st.step);
   };
-  // Past the course the trail station holds the thread (and the working
-  // row): that is where the session goes on.
-  const holds = trail !== undefined && from !== undefined;
-  const trailBody =
-    trail !== undefined &&
-    (trail.body !== undefined ||
-      (holds && (below.length > 0 || shows(working))));
-  // Open by default: a trail station waiting or running with a body, and one
-  // holding the thread.
-  const trailOpenByDefault = trailBody && (trail.state !== "done" || holds);
-  // Past the course (gone on below it, its thread empty yet or not), or a
-  // trail station open while the agent does not work: that is where the
+  const trailBody = trail?.body !== undefined;
+  // Open by default: a trail station waiting or running with a body.
+  const trailOpenByDefault = trailBody && trail?.state !== "done";
+  // A trail station open while the agent does not work: that is where the
   // owner looks, no station of the course opens by itself.
-  const past =
-    from !== undefined ||
-    below.length > 0 ||
-    (trailOpenByDefault && now?.mode !== "work");
+  const past = trailOpenByDefault && now?.mode !== "work";
   const anchor = past
     ? undefined
     : here === undefined
@@ -302,16 +279,14 @@ export function Stations({
     stepKey(st.step) === anchor || held(st) || (looked(st) && openable(st));
   // The station following keeps in view: the one holding the newest item;
   // without one, the last open by default, else the current one's header.
-  // Past the course the end of it all is followed: the thread's, else the
-  // trail station's.
+  // With the trail station where the owner looks, the end of it all.
   const opened = [...stations].reverse().find(byDefault);
   const followed = past
     ? undefined
     : (holder ?? (opened && stepKey(opened.step)) ?? here);
   // The trail station turned (waiting to running to done): its default
-  // applies again. One holding the thread stays open by default whatever
-  // its turns do: the owner's toggle holds across them.
-  const trailTurn = holds && trail.state !== "wait" ? "held" : trail?.state;
+  // applies again.
+  const trailTurn = trail?.state;
   const [trailChoice, setTrailChoice] = useState<{
     turn?: string;
     open?: boolean;
@@ -598,8 +573,7 @@ export function Stations({
     });
   };
 
-  // The trail station's row: as a station's, its body the view's, then
-  // past the course the thread and the working row.
+  // The trail station's row: as a station's, its body the view's.
   const trailRow = (tr: Trail) => {
     const body = `${id}-trail-${tr.key}`;
     const can = trailBody;
@@ -641,10 +615,6 @@ export function Stations({
         {trailOpen && (
           <div className="st-b" id={body}>
             {tr.body}
-            {holds && below.length > 0 && (
-              <div className="st-thr">{below.map(renderItem)}</div>
-            )}
-            {holds && working}
           </div>
         )}
       </li>
@@ -723,14 +693,8 @@ export function Stations({
           {trail && trailRow(trail)}
         </ul>
       )}
-      {!holds && below.length > 0 && (
-        <div className="st-thread">{below.map(renderItem)}</div>
-      )}
-      {/* No station followed (none open, the course through): at the end;
-          the trail station's own while it is open. */}
-      {!stations.some((s) => stepKey(s.step) === followed) &&
-        !(holds && trailOpen) &&
-        working}
+      {/* No station followed (none open, the course through): at the end. */}
+      {!stations.some((s) => stepKey(s.step) === followed) && working}
       {past && <i className="st-end" data-follow-end="" />}
     </div>
   );

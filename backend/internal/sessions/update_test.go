@@ -127,6 +127,17 @@ func TestUpdate_specSession(t *testing.T) {
 		!strings.Contains(w.Body.String(), "mode_above_cap") {
 		t.Errorf("mode auto: %d %s", w.Code, w.Body)
 	}
+	// Its approval changes nothing of that: the spec stays a spec, capped at plan.
+	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{SpecApproved: &noteNow}); err != nil {
+		t.Fatal(err)
+	}
+	if w := patch(t, r, id, `{"mode":"auto"}`); w.Code != http.StatusBadRequest ||
+		!strings.Contains(w.Body.String(), "mode_above_cap") {
+		t.Errorf("mode auto, approved: %d %s", w.Code, w.Body)
+	}
+	if se := row(t, r, id); se.Kind != "spec" || se.ModeCap != "plan" || se.Mode != "plan" {
+		t.Errorf("approved spec session: kind %s, mode %s, cap %s", se.Kind, se.Mode, se.ModeCap)
+	}
 	if got := settingsOf(t, r, id); len(got) != 0 {
 		t.Errorf("a refused change reached the agent: %+v", got)
 	}

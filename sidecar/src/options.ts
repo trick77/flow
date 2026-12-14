@@ -25,7 +25,7 @@ import {
 } from "./contract/events.gen.js";
 import type { Admission } from "./admit.js";
 import type { BashCwds } from "./cwds.js";
-import { continueNoteHook, guardMatcher, specGuardMatcher } from "./guard.js";
+import { guardMatcher, specGuardMatcher } from "./guard.js";
 import { toSDKMode } from "./modes.js";
 import { toolKind } from "./tools.js";
 
@@ -98,9 +98,7 @@ export interface StartSpec {
   // command that may merge (guard.ts). Absent: no guard.
   guardSocket?: string;
   // specSession: a spec session, which never commits; its shell commands
-  // that would are denied (guard.ts, specGuardMatcher) until the owner
-  // continues it into building (its cap lifted above plan). The host sends
-  // none for a session continued before this start.
+  // that would are denied (guard.ts, specGuardMatcher).
   specSession?: boolean;
 }
 
@@ -322,12 +320,6 @@ export interface QueryState {
   admission?: Admission;
   // cwds notes where each Bash call runs (cwds.ts).
   cwds?: BashCwds;
-  // specGuarded: a spec session's guard holds now, read at every Bash call;
-  // absent: always (a continue lifts it while the query runs).
-  specGuarded?: () => boolean;
-  // continueNoteDue: the ExitPlanMode call ending now was approved with the
-  // session's continue and its result still lacks the note; read once.
-  continueNoteDue?: () => boolean;
   // mockWriter: a spec session's mock-writer runs (mockWriterHook).
   mockWriter?: MockWriterWindow;
 }
@@ -604,17 +596,6 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
     window !== undefined
       ? [{ matcher: MOCK_WINDOW_ASKS, hooks: [mockWindowScopeHook(window)] }]
       : [];
-  const post: HookCallbackMatcher[] = [
-    ...(spec.specSession === true && st.continueNoteDue !== undefined
-      ? [
-          {
-            matcher: "ExitPlanMode",
-            hooks: [continueNoteHook(st.continueNoteDue)],
-          },
-        ]
-      : []),
-    ...mockWriter,
-  ];
   const o: Options = {
     cwd: spec.cwd,
     pathToClaudeCodeExecutable: spec.claudeExecutable,
@@ -642,14 +623,12 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
             ...(spec.guardSocket !== undefined
               ? [guardMatcher(spec.guardSocket)]
               : []),
-            ...(spec.specSession === true
-              ? [specGuardMatcher(st.specGuarded)]
-              : []),
+            ...(spec.specSession === true ? [specGuardMatcher()] : []),
             subagentMatcher(spec, st.lostAgents),
             ...mockWriter,
             ...mockScope,
           ],
-          ...(post.length > 0 && { PostToolUse: post }),
+          ...(mockWriter.length > 0 && { PostToolUse: mockWriter }),
           ...(mockWriter.length > 0 && { PostToolUseFailure: mockWriter }),
           Stop: [{ hooks: [stopHook(st.sessionCrons)] }],
         },

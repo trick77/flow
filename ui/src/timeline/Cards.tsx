@@ -48,7 +48,7 @@ export function UserMessage({
         : item.origin === "peer_session"
           ? t("fromPeer")
           : null;
-  // A build from a spec, or Continue here, may send no text: no bubble, the
+  // A build from a spec may send no text: no bubble, the
   // spec card (or a line saying the building started) stands for it.
   const bare = from === null && item.text === "";
   return (

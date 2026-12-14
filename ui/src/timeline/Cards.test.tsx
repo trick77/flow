@@ -137,7 +137,7 @@ describe("UserMessage", () => {
     expect(container.querySelector("code")).toBeNull();
   });
 
-  it("shows a line, no bubble, for the start of a continued spec's building", () => {
+  it("shows a line, no bubble, for a build's start with no text and no spec", () => {
     const { container } = render(
       <UserMessage item={user({ text: "" })} sessionId="s1" />,
     );

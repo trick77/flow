@@ -1653,7 +1653,6 @@
           "kind": { "$ref": "#/components/schemas/SessionKind", "description": "Absent reads as build; the server always sends it." },
           "specApprovedAt": { "type": "string", "format": "date-time", "description": "When the owner approved a spec session's plan. Absent: not yet, or a build session." },
           "specId": { "type": "string", "description": "The approved spec session this build session was started from. Absent: none, or that session is deleted." },
-          "specContinuedAt": { "type": "string", "format": "date-time", "description": "When the owner continued this spec session into building. Absent: not continued, or a build session." },
           "composition": { "type": "string", "description": "The id of the composition the session was created with. Absent (empty): a standard session." },
           "worksIn": { "type": "string", "description": "The id of the session whose worktrees this one works in; repos and branch are then that session's. Absent (empty): a session with its own worktrees." },
           "reviewRole": { "$ref": "#/components/schemas/ReviewRole", "description": "Absent: not a review session." },
@@ -1911,8 +1910,7 @@
           "effort": { "$ref": "#/components/schemas/Effort" },
           "mode": { "$ref": "#/components/schemas/PermissionMode" },
           "pinned": { "type": "boolean", "description": "True is conflict for a session another one started." },
-          "settled": { "type": "boolean", "description": "True is conflict for a session another one started, and while the session or one it started is busy." },
-          "build": { "type": "boolean", "description": "With a mode that continues an approved spec session: its building starts at once, with a message of the owner's that holds no text. Ignored on any other change." }
+          "settled": { "type": "boolean", "description": "True is conflict for a session another one started, and while the session or one it started is busy." }
         }
       },
       "SeenMark": { "type": "object", "required": ["seq"], "properties": { "seq": { "type": "integer", "format": "int64" } } },

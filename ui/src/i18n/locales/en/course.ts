@@ -152,14 +152,10 @@ export const course = {
     spec: "Spec",
   },
   // A spec session's last station, kept in the UI (the course has no such
-  // step): what builds the approved plan. An en space each side of a middot.
+  // step): what builds the approved plan.
   build: {
     name: "Build",
     wait: "Choose what builds it",
-    here: "In this session · {{model}}",
-    hereText:
-      "{{model}} goes on right here. It already knows the code and the spec, so nothing is read twice.",
-    continue: "Continue here",
     simple: "New session, simple",
     simpleText:
       "One model builds from the spec in a fresh session. No stations: you ask for release or deploy when you want them.",
@@ -169,7 +165,6 @@ export const course = {
     start: "Start",
     // The choices, for a screen reader.
     choices: "Ways to build it",
-    failed: "The session did not continue.",
     built: "Built from this spec",
     // The station's fact once a session builds the spec: the one under way,
     // else the newest; more: the other builds.

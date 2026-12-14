@@ -798,7 +798,7 @@
   line-height: 1.5;
 }
 
-/* A spec session's Build station: three ways side by side, each a card with
+/* A spec session's Build station: the ways side by side, each a card with
    its button at the foot, so the buttons line up whatever the text. */
 .bc {
   display: grid;
@@ -829,12 +829,6 @@
 }
 .bc-a .btn {
   height: 28px;
-}
-.bc-err {
-  margin: 8px 0 0;
-  color: var(--color-danger);
-  font-size: 0.75rem;
-  line-height: 1.1rem;
 }
 /* The sessions built from the spec: a quiet list under the cards. */
 .bc-built {
@@ -873,16 +867,6 @@
 }
 .st-b > .bc-built:first-child {
   margin-top: 0;
-}
-/* The session went on past its course: a plain thread below the stations. */
-.st-thread {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  margin-top: 8px;
-}
-.st-thread > * {
-  min-width: 0;
 }
 @media (max-width: 720px) {
   .bc {

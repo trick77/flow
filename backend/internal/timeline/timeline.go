@@ -750,7 +750,6 @@ const maxReplyText = 64 << 10
 
 // ReplyPlan implements httpapi.Timeline: approve (optionally with the mode to go on in: the session's mode changes,
 // held to its cap by the host, which names one when the owner did not) or reject with feedback, which the agent reads as the reason to keep planning.
-// On a spec session an approval with a build mode also continues it here (sessions.SpecContinues).
 func (a *API) ReplyPlan(w http.ResponseWriter, r *http.Request) {
 	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
@@ -773,9 +772,7 @@ func (a *API) ReplyPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rank := sessions.ModeRank
-	// A spec session's approval in a build mode is the owner's "continue here": its cap of plan is lifted with it.
-	if mode != "" && se.ModeCap != "" && rank(mode) > rank(event.PermissionMode(se.ModeCap)) &&
-		!sessions.SpecContinues(se, mode) {
+	if mode != "" && se.ModeCap != "" && rank(mode) > rank(event.PermissionMode(se.ModeCap)) {
 		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeModeAboveCap, ""))
 		return
 	}

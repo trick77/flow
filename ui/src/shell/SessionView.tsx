@@ -85,7 +85,6 @@ import { now as nowOf, stationed } from "../course/model";
 import { RefusalCard } from "../course/RefusalCard";
 import { Stations } from "../course/Stations";
 import { BuildChoice, BuiltFrom, buildTrail } from "../course/BuildChoice";
-import { modelLabel } from "../composer/catalog";
 import {
   openPlanOf,
   useSay,
@@ -1171,11 +1170,6 @@ function MainView({
   const modes = catalog?.modes;
   const modeCap = session.modeCap;
   const spec = session.kind === "spec";
-  // A spec session continued into building is a build session from then on:
-  // its composer, its status line, a header without the pill (as one with a
-  // build started from it).
-  const continued = spec && !!session.specContinuedAt;
-  const specLive = spec && !continued;
   // The model that reads a spec session's plan, as the catalog names it for
   // the session's model.
   const reviewer = spec
@@ -1186,21 +1180,13 @@ function MainView({
   const busy = status === "working" || status === "queued";
   // A spec session's Build station: what builds the approved plan.
   const { t: tc } = useTranslation("course");
-  const specModel = modelLabel(catalog, session.provider, session.model);
   const trail = useMemo(() => {
     const more = builds.length - 1;
     return buildTrail(
-      {
-        kind: session.kind,
-        specApprovedAt: session.specApprovedAt,
-        specContinuedAt: session.specContinuedAt,
-        status,
-        backgroundTasks: session.backgroundTasks,
-      },
+      { kind: session.kind, specApprovedAt: session.specApprovedAt, status },
       {
         name: tc("build.name"),
         waitFact: tc("build.wait"),
-        hereFact: tc("build.here", { model: specModel }),
         builtFact: (b, state) => {
           const fact = tc(
             state === "run"
@@ -1216,28 +1202,17 @@ function MainView({
         },
         builds,
         list: <BuiltFrom sessions={builds} />,
-        choice: (
-          <BuildChoice
-            sessionId={sessionId}
-            model={specModel}
-            onContinued={onUpdated}
-            onStart={() => onBuild?.(sessionId)}
-          />
-        ),
+        choice: <BuildChoice onStart={() => onBuild?.(sessionId)} />,
       },
     );
   }, [
     session.kind,
     session.specApprovedAt,
-    session.specContinuedAt,
-    session.backgroundTasks,
     status,
     titleOf,
     tc,
-    specModel,
     builds,
     sessionId,
-    onUpdated,
     onBuild,
   ]);
   const renderStations = useMemo(
@@ -1288,12 +1263,10 @@ function MainView({
           }}
           inResult={inResult}
           trail={trail}
-          from={session.specContinuedAt}
         />
       )),
     [
       trail,
-      session.specContinuedAt,
       course,
       courseNow,
       sessionId,
@@ -1345,7 +1318,7 @@ function MainView({
             title={renaming ?? session.title}
             titlePending={renaming === null && session.titlePending}
             onRename={renaming === null ? rename : undefined}
-            spec={spec && !continued && builds.length === 0}
+            spec={spec && builds.length === 0}
             branch={session.branch}
             repos={diff.repos}
             onOpenRepo={diff.openRepo}
@@ -1492,7 +1465,7 @@ function MainView({
                       project={{ id: session.projectId, name: projectName }}
                       provider={session.provider}
                       role={session.role}
-                      kind={continued ? "build" : session.kind}
+                      kind={session.kind}
                       composition={session.composition}
                       model={session.model}
                       effort={session.effort}
@@ -1527,8 +1500,7 @@ function MainView({
                         // station's choice, which says so itself: "nobody"
                         // here would contradict it.
                         (session.role === "orchestrator" ||
-                          (specLive &&
-                            !(session.specApprovedAt && !courseNow))) &&
+                          (spec && !(session.specApprovedAt && !courseNow))) &&
                         session.course ? (
                           <WaitingOn now={courseNow} />
                         ) : undefined

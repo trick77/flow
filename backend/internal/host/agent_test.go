@@ -227,18 +227,23 @@ func TestSettings_heldChangeAtStart(t *testing.T) {
 }
 
 // A plan approved without a mode reaches the agent with one, held to the cap: the mode it entered plan from, else
-// auto. Never none: Claude Code would leave plan for its own default, which Flow has no mode for.
+// auto. Never none: Claude Code would leave plan for its own default, which Flow has no mode for. A spec session
+// stays under its cap of plan whatever mode its approval names.
 func TestPlanReply_namesAMode(t *testing.T) {
 	for name, tc := range map[string]struct {
 		mode, modeCap event.PermissionMode
+		spec          bool
+		reply         event.PermissionMode
 		want          event.PermissionMode
 	}{
-		"started in plan": {event.PermissionModePlan, "", event.PermissionModeAuto},
-		"a cap of plan":   {event.PermissionModePlan, event.PermissionModePlan, event.PermissionModePlan},
+		"started in plan": {event.PermissionModePlan, "", false, "", event.PermissionModeAuto},
+		"a cap of plan":   {event.PermissionModePlan, event.PermissionModePlan, false, "", event.PermissionModePlan},
+		"a spec session, a build mode named": {event.PermissionModePlan, event.PermissionModePlan, true,
+			event.PermissionModeAuto, event.PermissionModePlan},
 	} {
 		t.Run(name, func(t *testing.T) {
 			sp := spec()
-			sp.Session.Mode, sp.Session.ModeCap = tc.mode, tc.modeCap
+			sp.Session.Mode, sp.Session.ModeCap, sp.Session.Spec = tc.mode, tc.modeCap, tc.spec
 			f := newFake()
 			r := startCfg(t, Config{LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f, Spec: sp})
 			if _, err := r.h.Command(send(t, "m1", "go")); err != nil {
@@ -248,7 +253,7 @@ func TestPlanReply_namesAMode(t *testing.T) {
 			f.out <- draft(event.KindPlanProposed, event.PlanProposed{RequestID: "pl", Plan: "x"})
 			r.waitKind(event.KindPlanProposed, 1)
 			if _, err := r.h.Command(cmd(t, "pl", event.CmdPlanReply, event.PlanReply{RequestID: "pl",
-				Decision: event.PlanReplyDecisionApproved})); err != nil {
+				Decision: event.PlanReplyDecisionApproved, Mode: tc.reply})); err != nil {
 				t.Fatal(err)
 			}
 			c := waittest.Recv(t, "the plan reply", f.got)
@@ -261,6 +266,9 @@ func TestPlanReply_namesAMode(t *testing.T) {
 			_ = json.Unmarshal(resolved.Data, &logged)
 			if got.Mode != tc.want || logged.Mode != tc.want {
 				t.Errorf("adapter got mode %q, log %q, want %q", got.Mode, logged.Mode, tc.want)
+			}
+			if st := r.h.AgentState(); st.ModeCap != tc.modeCap {
+				t.Errorf("cap %q after the approval, want %q", st.ModeCap, tc.modeCap)
 			}
 		})
 	}

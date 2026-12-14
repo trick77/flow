@@ -1044,8 +1044,6 @@ export interface SessionSummary {
    * deleted.
    */
   specId?: string;
-  /** When the owner continued this spec session into building. Absent: not continued, or a build session. */
-  specContinuedAt?: string;
   /** The id of the composition the session was created with. Absent (empty): a standard session. */
   composition?: string;
   /**
@@ -1378,11 +1376,6 @@ export interface SessionUpdate {
   pinned?: boolean;
   /** True is conflict for a session another one started, and while the session or one it started is busy. */
   settled?: boolean;
-  /**
-   * With a mode that continues an approved spec session: its building starts at once, with a message of
-   * the owner's that holds no text. Ignored on any other change.
-   */
-  build?: boolean;
 }
 
 export interface SeenMark {

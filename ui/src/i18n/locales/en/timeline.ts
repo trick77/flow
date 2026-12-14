@@ -112,7 +112,7 @@ export const timeline = {
   fromParent: "From parent session",
   fromChild: "Report from a started session",
   fromPeer: "From another session",
-  // The owner's message without text that starts a continued spec's building.
+  // The owner's message without text that starts a build from a spec.
   buildStarted: "Started building the approved spec",
   // The approved spec a session was started from, over its first message.
   specCardKind: "Spec",

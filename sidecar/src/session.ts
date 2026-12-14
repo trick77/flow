@@ -334,12 +334,6 @@ export class Session {
   private readonly now: () => number;
   private mode: PermissionMode;
   private modeCap: PermissionMode | undefined;
-  // continueAt: the plan request shown when a settings.set lifted this spec
-  // session's cap, the approval that continues it; continueNote: that
-  // approval was allowed and its ExitPlanMode result still lacks the note
-  // (guard.ts, continueNoteHook).
-  private continueAt: string | undefined;
-  private continueNote = false;
   private model: string | undefined;
   // effort: default (Claude Code's own) when the start named none.
   private effort: Effort;
@@ -532,45 +526,19 @@ export class Session {
           if (c.data.decision === "approved" && c.data.mode !== undefined) {
             this.mode = c.data.mode;
           }
-          const r = planResult(req, c.data);
-          if (r.behavior === "allow" && req.requestId === this.continueAt)
-            this.continueNote = true;
-          this.continueAt = undefined;
-          return r;
+          return planResult(req, c.data);
         });
         return;
-      case "settings.set": {
-        const guarded = this.specGuarded();
+      case "settings.set":
         if (c.data.modeCap !== undefined) this.modeCap = c.data.modeCap;
-        // The host lifts the cap right before the approval that continues:
-        // the plan it answers is the one shown now, so only that approval's
-        // ExitPlanMode carries the note. A lift with no plan shown is a
-        // continue by mode change (or a restart's held lift): the host heads
-        // the owner's next message with the sentence, so a later plan's
-        // approval must not repeat it.
-        if (guarded && !this.specGuarded()) {
-          const p = this.active;
-          this.continueAt =
-            p?.kind === "plan" && p.shown ? p.req.requestId : undefined;
-        }
         this.settings(c.id, c.data.mode, c.data.model, c.data.effort);
         return;
-      }
       default:
         void this.emit(
           notice("sidecar_command_skipped", "warning", { kind: c.kind }),
           c.id,
         );
     }
-  }
-
-  // specGuarded: a spec session is guarded until the owner continues it,
-  // which lifts its cap above plan (settings.set, or the start's cap).
-  private specGuarded(): boolean {
-    return (
-      this.spec.specSession === true &&
-      (this.modeCap === undefined || this.modeCap === "plan")
-    );
   }
 
   private emit(d: EventDraft, cmd?: string): Promise<boolean> {
@@ -1063,12 +1031,6 @@ export class Session {
       effort: this.effort,
       canUseTool,
       lostAgents: () => this.lostAgents,
-      specGuarded: () => this.specGuarded(),
-      continueNoteDue: () => {
-        const due = this.continueNote;
-        this.continueNote = false;
-        return due;
-      },
       sessionCrons: (crons) => this.sessionCrons(crons),
       mockWriter: {
         start: (id) => this.mockWriterStart(id),
@@ -1788,12 +1750,11 @@ export class Session {
   // mockWriterStart opens a window for a spec session's mock-writer run: the
   // SDK goes to acceptEdits while it runs, since Claude Code runs a subagent
   // of a session in plan in plan, whatever its definition says
-  // (mockWriterHook). Flow's mode stays plan, the owner sees no change. Only
-  // while the spec guard holds and the session is in plan: a continued
-  // session writes anyway. The launch waits for the mode, not for a failure.
+  // (mockWriterHook). Flow's mode stays plan, the owner sees no change. The
+  // launch waits for the mode, not for a failure.
   private mockWriterStart(id: string): Promise<void> {
     const q = this.q;
-    if (q === undefined || this.mode !== "plan" || !this.specGuarded()) {
+    if (q === undefined || this.mode !== "plan") {
       return Promise.resolve();
     }
     this.mockWriting.add(id);
@@ -1819,7 +1780,7 @@ export class Session {
   }
 
   // mockWriterEnd closes a run's window with its result; the last one puts
-  // Flow's mode back on the SDK (an owner's continue meanwhile stands).
+  // Flow's mode back on the SDK.
   private mockWriterEnd(id: string): Promise<void> {
     if (!this.mockWriting.delete(id) || this.mockWriting.size > 0) {
       return Promise.resolve();

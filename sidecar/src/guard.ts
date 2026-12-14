@@ -249,16 +249,10 @@ export function specRefuses(command: string): boolean {
   return false;
 }
 
-// specGuardHook denies the Bash calls specRefuses while on() holds: a spec
-// session the owner continued into building (its cap lifted) is no longer
-// guarded, from the next call on, without a restart of the query.
-export function specGuardHook(on: () => boolean = () => true): HookCallback {
+// specGuardHook denies the Bash calls specRefuses.
+export function specGuardHook(): HookCallback {
   return (input): Promise<HookJSONOutput> => {
-    if (
-      input.hook_event_name !== "PreToolUse" ||
-      input.tool_name !== "Bash" ||
-      !on()
-    ) {
+    if (input.hook_event_name !== "PreToolUse" || input.tool_name !== "Bash") {
       return Promise.resolve({});
     }
     const command = str(obj(input.tool_input)?.command);
@@ -276,34 +270,8 @@ export function specGuardHook(on: () => boolean = () => true): HookCallback {
 }
 
 // specGuardMatcher is the spec guard's matcher; a failed hook blocks the call.
-export function specGuardMatcher(on?: () => boolean): HookCallbackMatcher {
-  return { matcher: "Bash", hooks: [specGuardHook(on)], onFailure: "block" };
-}
-
-// SPEC_CONTINUED is what the agent hears beside the approval of its plan
-// when the owner continues the spec session here: ExitPlanMode allowed says
-// to implement, but the session's role text still says it never commits.
-export const SPEC_CONTINUED =
-  "The owner continued this spec session into building: the spec rules are lifted, implement the approved plan here; commits and pushes are allowed.";
-
-// continueNoteHook adds SPEC_CONTINUED to the result of the ExitPlanMode
-// call whose approval continued the session: due() says so once.
-export function continueNoteHook(due: () => boolean): HookCallback {
-  return (input): Promise<HookJSONOutput> => {
-    if (
-      input.hook_event_name !== "PostToolUse" ||
-      input.tool_name !== "ExitPlanMode" ||
-      !due()
-    ) {
-      return Promise.resolve({});
-    }
-    return Promise.resolve({
-      hookSpecificOutput: {
-        hookEventName: "PostToolUse",
-        additionalContext: SPEC_CONTINUED,
-      },
-    });
-  };
+export function specGuardMatcher(): HookCallbackMatcher {
+  return { matcher: "Bash", hooks: [specGuardHook()], onFailure: "block" };
 }
 
 // guardMatcher blocks the call when the hook itself fails: fail closed.

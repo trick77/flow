@@ -246,7 +246,7 @@ against targeted escapes.
   plan-mode reminder and wrote a plan, not the mock). So the sidecar opens a window per mock-writer call
   (`mockWriterHook`): its PreToolUse sets the SDK to `acceptEdits` before the launch, its result (PostToolUse,
   PostToolUseFailure, awaited; a refused launch's result message) puts Flow's mode back after the last open run, the
-  turn's end at the latest; only while the spec guard holds and Flow's mode is plan. The mode is the session's, so in
+  turn's end at the latest; only while Flow's mode is plan. The mode is the session's, so in
   the window a Write, Edit, MultiEdit, NotebookEdit or Bash of anyone but the mock-writer (the lead, a subagent
   launched beside it) is asked of the owner (`mockWindowScopeHook`). Flow's mode stays plan, no `session.settings`; the SDK's `acceptEdits` reports
   meanwhile are no drift. The definition keeps `permissionMode: acceptEdits` (`StartAgent.permissionMode`, only that
@@ -254,8 +254,9 @@ against targeted escapes.
   subagent's too, in every mode, unasked, whose simple command runs `git` commit, push, pull, merge, rebase, reset,
   stash, tag, cherry-pick, revert, am or update-ref, or `gh pr`/`gh release`, the implementer's git denies in spirit
   ("Implementer sessions"); a slip guard, no boundary (`sh -c`, a variable, `gh api` pass). Its tool server is a
-  standard session's with no `deploy` (`SessionSpec.deploy` false, control request `deploy` refused `forbidden`) and no
-  `end_session`. Its review session: "Review sessions" (6).
+  standard session's, `deploy` and its rule included, for the prompt cache alone: a build forked from it must start
+  with the same tool list and system prompt, one tool less loses the whole cache (measured). The control request
+  `deploy` is refused `forbidden`. Its review session: "Review sessions" (6).
   **From a spec.** The owner starts a build session from an approved spec session (`SessionCreate.specId`, row
   `sessions.spec_id`): same project, kind spec, `spec_approved_at` set, archived or not; anything else is
   `invalid_request` (field `specId`), an unknown id and another project's alike. A spec session, a started session and
@@ -273,29 +274,8 @@ against targeted escapes.
   the mocks are there. That worktree's base may be newer: a changed file is copied only where upstream left it as it
   was at the spec's base, a new one only where upstream has none; the rest keep upstream's version and are logged by
   name, for the builder to redo from the spec. A resume and a works-in session get nothing, a spec whose directory is gone neither.
-  **Continue here.** The owner lets the spec session build its plan itself, same model, warm context: an approval
-  naming a mode above plan (`PlanAnswer.mode`; the cap does not refuse it there), or later, on an approved spec, a
-  mode change above plan (`PATCH` session `mode`; unapproved stays `mode_above_cap`). The host lifts the cap at such an
-  approval before it logs it; a mode change goes as `settings.set` with `modeCap`; both under command id
-  `spec-continue` (`flowdproto.SpecContinueCmd`), the cap `auto`, as none. A session.settings lifting a spec session's
-  cap is the continue: the mirror stamps `sessions.spec_continued_at` (once, API `specContinuedAt`), the mode change
-  writes it and `mode_cap` at once too, for a host that is down; every later start sends `SessionSpec.specContinued`
-  and the lift as a held setting the log then skips. Kind and `spec_approved_at` stay (a build session from it is
-  still allowed); a plan the continued session proposes later is its own, neither clearing nor stamping the spec's
-  approval. From then on it is a standard session: deploy, any model, any started session, no plan reviewer. The
-  agent: the sidecar's spec guard reads the cap at every call and goes with the lift; the approval that continues is
-  allowed like a build session's, its `ExitPlanMode` result carries one sentence that the spec rules are lifted
-  (PostToolUse); a continue after the approval heads the owner's next message with that sentence (host,
-  `continueNote`, from the log). Continue here (`PATCH … build`) sends that next message itself: an owner's message
-  with no text under the fixed id `spec-build` (a repeat is the host's duplicate), which the agent gets as the
-  sentence alone; the timeline shows it as a line, no bubble. A plain mode change sends none. The role text stays
-  until the host restarts; a restarted one starts the standard
-  role, no mock-writer (`claude.Session.Spec` off), since the spec text forbids what it now does. The course keeps the
-  spec's steps as they were at the continue and its approval: the host folds nothing after (`courseFrozen`), since
-  the spec fold would count the build's pages as mock rounds and its next plan as the spec's.
   The first message carries the plan: the server (`withSpec`, under the session's lock as the send goes out) reads
-  the spec session's log for the last `plan.proposed` whose `plan.resolved` was approved, none proposed after a
-  `session.settings` lifting its cap (a continued spec's later plans are its own build work), its version from the
+  the spec session's log for the last `plan.proposed` whose `plan.resolved` was approved, its version from the
   course logged after it, and sends it as `MessageSend.spec`; the host folds it into the agent's text under
   "Approved spec (from the spec session …)" and "The owner's message:", and logs `message.user` with the owner's text
   and `spec` beside it, which the timeline shows as a card. The owner may send no text (the plan is the task, so a

@@ -1,18 +1,11 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { Course, CourseStep } from "../api/types.gen";
-import type {
-  FoldItem,
-  TextItem,
-  TimelineItem,
-  ToolRow,
-  UserItem,
-} from "../timeline/fold";
-import { threadFrom } from "./assign";
+import type { TextItem, TimelineItem, UserItem } from "../timeline/fold";
 import { CourseLine } from "./CourseLine";
 import { doneCount, problem, shownCurrent, stationed } from "./model";
 import { resultOf } from "./results";
-import { Stations, type Trail } from "./Stations";
+import { Stations } from "./Stations";
 
 const SEP = " · ";
 
@@ -37,27 +30,6 @@ const text = (key: string, seq: number): TextItem => ({
   text: key,
   live: false,
   seq,
-});
-
-const tool = (key: string, seq: number, startedAt: string): ToolRow => ({
-  type: "tool",
-  key,
-  toolId: key,
-  name: "Read",
-  kind: "read",
-  path: `${key}.go`,
-  nested: false,
-  seq,
-  startedAt,
-});
-
-const fold = (key: string, rows: ToolRow[]): FoldItem => ({
-  type: "fold",
-  key,
-  running: false,
-  latest: false,
-  rows,
-  seq: rows[0]?.seq,
 });
 
 const renderItem = (item: TimelineItem) => (
@@ -135,42 +107,7 @@ describe("the spec step", () => {
   });
 });
 
-describe("threadFrom", () => {
-  const at = "2026-12-12T15:00:00Z";
-  const early = "2026-12-12T14:50:00Z";
-  const late = "2026-12-12T15:01:00Z";
-
-  it("keeps everything before without a moment", () => {
-    const items = [text("a", 1)];
-    expect(threadFrom(items, undefined)).toEqual({
-      before: items,
-      after: [],
-    });
-  });
-
-  it("opens the thread at the first message stamped from the moment on", () => {
-    const items = [
-      user("ask", 1, early),
-      text("answer", 2),
-      user("go", 3, late),
-      text("building", 4),
-    ];
-    const t = threadFrom(items, at);
-    expect(t.before.map((i) => i.key)).toEqual(["ask", "answer"]);
-    expect(t.after.map((i) => i.key)).toEqual(["go", "building"]);
-  });
-
-  it("splits a work group whose rows cross the moment", () => {
-    const group = fold("g", [tool("r1", 5, early), tool("r2", 7, late)]);
-    const t = threadFrom([text("plan", 4), group, text("after", 8)], at);
-    expect(t.before.map((i) => i.key)).toEqual(["plan", "g"]);
-    expect(t.after.map((i) => i.key)).toEqual(["g@7", "after"]);
-    expect((t.before[1] as FoldItem).rows.map((r) => r.key)).toEqual(["r1"]);
-    expect((t.after[0] as FoldItem).rows.map((r) => r.key)).toEqual(["r2"]);
-  });
-});
-
-describe("a trail station and the thread past the course", () => {
+describe("a trail station", () => {
   const frozen: Course = {
     steps: [step("plan", "done"), step("plan_check", "done")],
     spans: [
@@ -192,91 +129,13 @@ describe("a trail station and the thread past the course", () => {
     user("ask", 1, "2026-12-12T14:00:00Z"),
     text("plan text", 2),
     text("check text", 4),
-    user("go on", 5, "2026-12-12T15:01:00Z"),
-    text("building", 6),
   ];
-
-  const continued = (state: Trail["state"]): Trail => ({
-    key: "build",
-    name: "Build",
-    fact: "In this session",
-    state,
-    at: "2026-12-12T15:00:00Z",
-  });
-
-  it("holds the items after the continue in the running Build station, the working row last", () => {
-    const { container } = render(
-      <Stations
-        course={frozen}
-        items={items}
-        renderItem={renderItem}
-        trail={continued("run")}
-        from="2026-12-12T15:00:00Z"
-        working={<p>working row</p>}
-      />,
-    );
-    const build = station("Build");
-    expect(build).toHaveAttribute("aria-expanded", "true");
-    const li = build.closest("li") as HTMLElement;
-    expect(li).toHaveClass("running");
-    expect(li).not.toHaveClass("st-wait");
-    expect(li.querySelector(".st-run")).not.toBeNull();
-    expect(within(li).getByText("go on")).toBeInTheDocument();
-    expect(within(li).getByText("building")).toBeInTheDocument();
-    expect(within(li).getByText("working row")).toBeInTheDocument();
-    expect(container.querySelector(".st-thread")).toBeNull();
-    // The course's stations stay closed.
-    expect(station("Plan check")).toHaveAttribute("aria-expanded", "false");
-    // The follow marker ends it all.
-    expect(
-      container.querySelector(".st-acc")?.nextElementSibling,
-    ).toHaveAttribute("data-follow-end");
-    // Closed by the owner, the working row still shows, below.
-    fireEvent.click(build);
-    expect(screen.queryByText("building")).toBeNull();
-    expect(screen.getByText("working row")).toBeInTheDocument();
-  });
-
-  it("keeps the owner's toggle of the station holding the thread across its turns", () => {
-    const at = (state: Trail["state"]) => (
-      <Stations
-        course={frozen}
-        items={items}
-        renderItem={renderItem}
-        trail={continued(state)}
-        from="2026-12-12T15:00:00Z"
-      />
-    );
-    const { rerender } = render(at("run"));
-    fireEvent.click(station("Build"));
-    expect(station("Build")).toHaveAttribute("aria-expanded", "false");
-    rerender(at("done"));
-    expect(station("Build")).toHaveAttribute("aria-expanded", "false");
-    rerender(at("run"));
-    expect(station("Build")).toHaveAttribute("aria-expanded", "false");
-  });
-
-  it("keeps a done Build station holding the thread open", () => {
-    render(
-      <Stations
-        course={frozen}
-        items={items}
-        renderItem={renderItem}
-        trail={continued("done")}
-        from="2026-12-12T15:00:00Z"
-      />,
-    );
-    const build = station("Build");
-    expect(build).toHaveAttribute("aria-expanded", "true");
-    expect(build.closest("li")).toHaveClass("done");
-    expect(screen.getByText("building")).toBeInTheDocument();
-  });
 
   it("runs a Build station whose build is another session, open with its body", () => {
     render(
       <Stations
         course={frozen}
-        items={items.slice(0, 3)}
+        items={items}
         renderItem={renderItem}
         trail={{
           key: "build",
@@ -299,7 +158,7 @@ describe("a trail station and the thread past the course", () => {
     render(
       <Stations
         course={frozen}
-        items={items.slice(0, 3)}
+        items={items}
         renderItem={renderItem}
         trail={{
           key: "build",
@@ -318,7 +177,7 @@ describe("a trail station and the thread past the course", () => {
     render(
       <Stations
         course={frozen}
-        items={items.slice(0, 3)}
+        items={items}
         renderItem={renderItem}
         trail={{
           key: "build",

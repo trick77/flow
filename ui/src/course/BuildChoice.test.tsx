@@ -19,7 +19,6 @@ const build = (
 const o = (builds: SessionSummary[] = []) => ({
   name: "Build",
   waitFact: "wait",
-  hereFact: "here",
   builtFact: (b: SessionSummary, state: string) => `${state} ${b.title}`,
   choice: <p>choice</p>,
   list: <p>list</p>,
@@ -94,22 +93,5 @@ describe("buildTrail", () => {
         o([build("a", "working", "2026-12-13T11:00:00Z")]),
       ),
     ).toBeUndefined();
-  });
-
-  it("is the continued session's own state", () => {
-    const here = { ...spec, specContinuedAt: "2026-12-13T11:00:00Z" };
-    expect(buildTrail({ ...here, status: "working" }, o())?.state).toBe("run");
-    expect(buildTrail({ ...here, status: "queued" }, o())?.state).toBe("run");
-    expect(buildTrail({ ...here, status: "question" }, o())?.state).toBe("run");
-    expect(buildTrail({ ...here, status: "failed" }, o())?.state).toBe(
-      "failed",
-    );
-    const done = buildTrail(here, o());
-    expect(done?.state).toBe("done");
-    expect(done?.fact).toBe("here");
-    expect(done?.body).toBeUndefined();
-    expect(
-      buildTrail({ ...here, status: "idle", backgroundTasks: 1 }, o())?.state,
-    ).toBe("run");
   });
 });

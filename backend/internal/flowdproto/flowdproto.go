@@ -391,10 +391,6 @@ type SessionSpec struct {
 	// Spec is set for a spec session (kind spec): it writes a checked plan and mocks, never commits. A row fact,
 	// sent on every start; an older flowd ignores it and the session runs as a plain one under its plan cap.
 	Spec bool `json:"spec,omitempty"`
-	// SpecContinued is set, beside Spec, once the owner let the spec session build its approved plan itself (its row's
-	// spec_continued_at): from then on the agent runs as a build session, no spec guard, no spec role. Sent on every
-	// start; the cap's lift reaches the log as Settings entry SpecContinueCmd.
-	SpecContinued bool `json:"specContinued,omitempty"`
 	// FromSpec is set for a build session started from an approved spec session (its row's from_spec, which
 	// outlives the spec's delete); sent on every start. Its first message carries the plan (event.MessageSpec), whatever flowd does with this.
 	FromSpec bool `json:"fromSpec,omitempty"`
@@ -435,15 +431,6 @@ type SessionSpec struct {
 	// commands, as it does after a start for a host that could not log them.
 	Settings []HeldSettings `json:"settings,omitempty"`
 }
-
-// SpecContinueCmd is the command id a continued spec session's cap lift is logged under, once: the host's own lift at
-// an approval that continues (plan.reply), or the held entry Flow sends at every start of a continued session, which
-// a host whose log holds the id skips.
-const SpecContinueCmd = "spec-continue"
-
-// SpecContinueCap is the cap a continued spec session gets: the most permissive mode, which holds nothing back, as no
-// cap (a session.settings cannot clear a field).
-const SpecContinueCap = event.PermissionModeAuto
 
 // HeldSettings is a settings change waiting for the host's start, under the command id it is logged with.
 type HeldSettings struct {

@@ -47,23 +47,20 @@ export function showsTime(
 // left to do but be built: where a row would show the time it says so. One
 // being built (specBuilt) is no longer waiting for that.
 export function specReady(
-  s: Pick<SessionSummary, "kind" | "specApprovedAt" | "specContinuedAt">,
+  s: Pick<SessionSummary, "kind" | "specApprovedAt">,
   built = false,
 ): boolean {
-  return (
-    s.kind === "spec" && !!s.specApprovedAt && !s.specContinuedAt && !built
-  );
+  return s.kind === "spec" && !!s.specApprovedAt && !built;
 }
 
-// specBuilt: a spec session that is being built, continued into building in
-// itself or with a build started from it (builds: the ids of the spec
-// sessions the listed sessions were started from). It is a spec no more:
-// no pill, no course line, no Ready.
+// specBuilt: a spec session that is being built, with a build started from
+// it (builds: the ids of the spec sessions the listed sessions were started
+// from): no pill, no course line, no Ready.
 export function specBuilt(
-  s: Pick<SessionSummary, "id" | "kind" | "specContinuedAt">,
+  s: Pick<SessionSummary, "id" | "kind">,
   builds: ReadonlySet<string>,
 ): boolean {
-  return s.kind === "spec" && (!!s.specContinuedAt || builds.has(s.id));
+  return s.kind === "spec" && builds.has(s.id);
 }
 
 // specsBuilt is the ids of the spec sessions the given sessions were started

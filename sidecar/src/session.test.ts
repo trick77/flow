@@ -25,7 +25,6 @@ import type {
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { EventDraft, TypedCommand } from "./contract/events.gen.js";
-import { SPEC_CONTINUED } from "./guard.js";
 import { parseStartSpec } from "./options.js";
 import type { QueryFn } from "./session.js";
 import { messageUUID, Session } from "./session.js";
@@ -2549,7 +2548,7 @@ describe("lead calls", () => {
   });
 });
 
-describe("a spec session continued here", () => {
+describe("a spec session's commit guard", () => {
   const COMMIT = {
     session_id: SID,
     transcript_path: "/t",
@@ -2559,25 +2558,11 @@ describe("a spec session continued here", () => {
     tool_input: { command: "git commit -am build" },
     tool_use_id: "toolu_b",
   } as HookInput;
-  const EXITED = {
-    session_id: SID,
-    transcript_path: "/t",
-    cwd: CWD,
-    hook_event_name: "PostToolUse",
-    tool_name: "ExitPlanMode",
-    tool_input: {},
-    tool_response: {},
-    tool_use_id: "toolu_p",
-  } as HookInput;
+  const DENIED = { hookSpecificOutput: { permissionDecision: "deny" } };
 
-  // run plays one turn: the guard asked, a plan proposed and answered, the
-  // guard and the plan's note asked again. first runs before the message,
-  // between once the plan waits.
-  async function run(
-    over: Record<string, unknown>,
-    between: (h: ReturnType<typeof harness>) => void,
-    first?: (h: ReturnType<typeof harness>) => void,
-  ) {
+  // One turn: the guard asked, a plan proposed and approved, the guard asked
+  // again.
+  it("holds past the plan's approval, which keeps the session in plan", async () => {
     const signal = new AbortController().signal;
     const got: Record<string, unknown> = {};
     const sdk = fakeSDK([
@@ -2587,11 +2572,7 @@ describe("a spec session continued here", () => {
         const bash = ctx.options.hooks?.PreToolUse?.find(
           (m) => m.matcher === "Bash",
         );
-        const exit = ctx.options.hooks?.PostToolUse?.find(
-          (m) => m.matcher === "ExitPlanMode",
-        );
-        if (bash === undefined || exit === undefined)
-          throw new Error("no spec hooks");
+        if (bash === undefined) throw new Error("no spec guard");
         got.before = await bash.hooks[0](COMMIT, "toolu_b", { signal });
         ctx.emit(
           assistant("msg_p", [
@@ -2609,91 +2590,24 @@ describe("a spec session continued here", () => {
           { toolUseID: "toolu_p", requestId: "req_p" },
         );
         got.after = await bash.hooks[0](COMMIT, "toolu_b", { signal });
-        got.note = await exit.hooks[0](EXITED, "toolu_p", { signal });
-        got.again = await exit.hooks[0](EXITED, "toolu_p", { signal });
         ctx.emit(result(u));
         await ctx.next();
       },
     ]);
     const h = harness(sdk.query);
-    h.start({ specSession: true, mode: "plan", modeCap: "plan", ...over });
-    first?.(h);
+    h.start({ specSession: true, mode: "plan", modeCap: "plan" });
     h.send("message.send", { messageId: "m", text: "spec it", origin: "user" });
     await h.kind("plan.proposed");
-    between(h);
+    h.send("plan.reply", {
+      requestId: "req_p",
+      decision: "approved",
+      mode: "plan",
+    });
     await h.kind("turn.ended");
     await h.close();
-    return got;
-  }
-  const DENIED = { hookSpecificOutput: { permissionDecision: "deny" } };
-
-  it("drops the guard with the lift and notes the approval that continues, once", async () => {
-    const got = await run({}, (h) => {
-      h.send("settings.set", { modeCap: "auto" });
-      h.send("plan.reply", {
-        requestId: "req_p",
-        decision: "approved",
-        mode: "auto",
-      });
-    });
     expect(got.before).toMatchObject(DENIED);
-    expect(got.plan).toMatchObject({
-      behavior: "allow",
-      updatedPermissions: [
-        { type: "setMode", mode: "auto", destination: "session" },
-      ],
-    });
-    expect(got.after).toEqual({});
-    expect(got.note).toEqual({
-      hookSpecificOutput: {
-        hookEventName: "PostToolUse",
-        additionalContext: SPEC_CONTINUED,
-      },
-    });
-    expect(got.again).toEqual({});
-  });
-
-  it("keeps the guard under a cap of plan: the approval stays a spec's, no note", async () => {
-    const got = await run({}, (h) => {
-      h.send("plan.reply", {
-        requestId: "req_p",
-        decision: "approved",
-        mode: "plan",
-      });
-    });
-    expect(got.before).toMatchObject(DENIED);
-    expect(got.after).toMatchObject(DENIED);
     expect(got.plan).toMatchObject({ behavior: "deny" });
-    expect(got.note).toEqual({});
-  });
-
-  it("notes no later plan after a continue by mode change", async () => {
-    const got = await run(
-      {},
-      (h) => {
-        h.send("plan.reply", {
-          requestId: "req_p",
-          decision: "approved",
-          mode: "auto",
-        });
-      },
-      (h) => h.send("settings.set", { mode: "auto", modeCap: "auto" }),
-    );
-    expect(got.before).toEqual({});
-    expect(got.plan).toMatchObject({ behavior: "allow" });
-    expect(got.note).toEqual({});
-  });
-
-  it("starts unguarded with its cap lifted", async () => {
-    const got = await run({ modeCap: "auto" }, (h) => {
-      h.send("plan.reply", {
-        requestId: "req_p",
-        decision: "approved",
-        mode: "auto",
-      });
-    });
-    expect(got.before).toEqual({});
-    expect(got.note).toEqual({});
+    expect(got.after).toMatchObject(DENIED);
   });
 });
 
@@ -2911,7 +2825,6 @@ describe("a spec session's mock-writer", () => {
 
   it.each([
     ["another subagent", {}, "Explore"],
-    ["a continued session", { modeCap: "auto" }, "mock-writer"],
     ["a session with no spec", { specSession: false }, "mock-writer"],
   ])("leaves the mode alone for %s", async (_, over, type) => {
     const t = await turn(over, [
