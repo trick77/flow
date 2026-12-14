@@ -605,8 +605,7 @@ export function Stations({
               {tr.fact}
             </span>
           </span>
-          <span className="st-du" />
-          <span className="st-tm">{timeOf(tr.at)}</span>
+          <span className="st-tm wide">{timeOf(tr.at)}</span>
           <i className={can ? "st-chev" : "st-nochev"} aria-hidden="true" />
         </button>
         {trailOpen && (
