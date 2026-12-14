@@ -245,6 +245,11 @@ export interface MessageSpec {
    * sent to the build session as a message of its own after its first.
    */
   revision?: SpecRevision;
+  /**
+   * With revision approved: the revision's uncommitted files (its mocks) could not be copied into the
+   * build's worktrees before the send; the host tells the agent.
+   */
+  filesNotCopied?: boolean;
 }
 
 export type SpecRevision = "base" | "approved";

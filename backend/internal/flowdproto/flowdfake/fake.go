@@ -139,6 +139,9 @@ type Fake struct {
 	RenameErr    error
 	KeepBranches map[string]bool
 	renames      []flowdproto.BranchRename
+	// SpecFilesErr fails CopySpecFiles; specFiles records every call as "<session> <spec>", in order.
+	SpecFilesErr error
+	specFiles    []string
 	// Egress answers EgressStatus (Wanted and Engaged follow the last Env's Egress unless EgressFixed); EgressErr
 	// fails it; egressChecks counts calls.
 	Egress      flowdproto.EgressStatus

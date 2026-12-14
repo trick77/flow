@@ -79,6 +79,7 @@ const (
 	RouteSessionLogDrop = "DELETE /v1/sessions/{id}/log"
 	RouteTaskOutput     = "GET /v1/sessions/{id}/tasks/{task}/output"
 	RouteBranchRename   = "POST /v1/sessions/{id}/branch"
+	RouteSpecFiles      = "POST /v1/sessions/{id}/spec-files"
 	RouteEgress         = "GET /v1/egress"
 )
 
@@ -348,6 +349,11 @@ type WorktreeState struct {
 type BranchRename struct {
 	From string `json:"from"`
 	To   string `json:"to"`
+}
+
+// SpecFilesCopy names the spec session whose uncommitted files a session takes over (API.CopySpecFiles).
+type SpecFilesCopy struct {
+	Spec string `json:"spec"`
 }
 
 // BranchRenamed is the branch each worktree of the session is on after a RenameBranch, renamed or not.
@@ -1205,6 +1211,13 @@ type API interface {
 	// starts a host; a running one logs worktree.added with the new branch. ErrNotFound for a session without a spec.
 	// On the wire: POST /v1/sessions/{id}/branch.
 	RenameBranch(ctx context.Context, sessionID string, r BranchRename) (BranchRenamed, error)
+	// CopySpecFiles copies spec session c.Spec's uncommitted files (its mocks) into the worktrees the session works in
+	// (its own, or for one that works in another session that one's), by the rules of a build's first start
+	// (SessionSpec.SpecID): a file the target changed is kept. A revision's delivery to its build runs it. Never
+	// starts a host. An error when any file could not be copied or the session has no spec; a spec session without
+	// that repository or whose directory is gone copies nothing, no error. On the wire: POST
+	// /v1/sessions/{id}/spec-files.
+	CopySpecFiles(ctx context.Context, sessionID string, c SpecFilesCopy) error
 	// EgressStatus reports flowd's side of the sandbox's way out, with a direct connection attempt past Flow's proxy
 	// (a few seconds at most) to direct, an IPv4 address:port Flow resolved (empty or not one: flowd's
 	// DefaultDirectTarget). ErrNotImplemented from a flowd without egress; the client's ErrUnsupported from one older

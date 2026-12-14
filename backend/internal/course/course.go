@@ -172,7 +172,8 @@ type Fold struct {
 	// fromSpec: an orchestrator's course from an approved spec (NewFromSpec): the spec step, done from the start, in
 	// place of mock, mock review, plan and plan check. The spec is its approved plan: no proposal, approval or plan
 	// check counts (the role text forbids them), so none can open a cycle or take the approval back; a unit after the
-	// merge opens the next one (nextRound). specRef: the spec as the first owner message named it (nil: not yet).
+	// merge opens the next one (nextRound). specRef: the spec as the first owner message named it, replaced by each
+	// approved revision delivered since (nil: not yet).
 	fromSpec bool
 	specRef  *event.CourseSpec
 	steps    map[event.CourseStepId]*step
@@ -671,10 +672,13 @@ func (f *Fold) Apply(e event.Event) {
 		case *event.PlanProposed, *event.PlanResolved:
 			return // the spec is the plan: a proposal anyway changes nothing
 		case *event.UserMessage:
-			// The first message carries the spec (the host drops it on any later one).
-			if p.Spec != nil && f.specRef == nil {
+			// The first message carries the spec (the host drops it on any later one but an approved revision's,
+			// which replaces it: the build works by that one now).
+			if p.Spec != nil && (f.specRef == nil || p.Spec.Revision == event.SpecRevisionApproved) {
+				if f.specRef == nil {
+					f.steps[event.CourseStepIdSpec].at = at
+				}
 				f.specRef = &event.CourseSpec{SessionID: p.Spec.SessionID, Title: p.Spec.Title, Version: p.Spec.Version}
-				f.steps[event.CourseStepIdSpec].at = at
 			}
 			return
 		}

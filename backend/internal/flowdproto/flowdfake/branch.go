@@ -42,6 +42,22 @@ func (f *Fake) RenameBranch(_ context.Context, sessionID string, r flowdproto.Br
 	return out, nil
 }
 
+// CopySpecFiles implements flowdproto.API: it copies nothing, records the call (SpecFileCopies) and answers
+// SpecFilesErr.
+func (f *Fake) CopySpecFiles(_ context.Context, sessionID string, c flowdproto.SpecFilesCopy) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.specFiles = append(f.specFiles, sessionID+" "+c.Spec)
+	return f.SpecFilesErr
+}
+
+// SpecFileCopies lists every CopySpecFiles call as "<session> <spec>", in order.
+func (f *Fake) SpecFileCopies() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.specFiles...)
+}
+
 // Renames lists every RenameBranch call's request, in order.
 func (f *Fake) Renames() []flowdproto.BranchRename {
 	f.mu.Lock()
