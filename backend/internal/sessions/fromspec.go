@@ -10,6 +10,69 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 )
 
+// frozen reports whether se is a built spec: a spec session a build session was started from (BuiltBy). From then
+// on the owner talks to the build session; the spec session takes nothing that would change it (refuseFrozen).
+func frozen(se Session) bool {
+	return rowKind(se) == apitypes.SessionKindSpec && se.BuiltBy != nil
+}
+
+// errFrozen refuses what would change a built spec.
+func errFrozen() error {
+	return apitypes.Fail(apitypes.ErrorCodeConflict, "the spec is built: write to its build session")
+}
+
+// changesSpec reports whether a command would start or steer a turn of the session or change how it runs: a message
+// (the owner's, another session's, a report), a queued one sent now, a shell command, a plan reply, a settings
+// change. What only ends something (an interrupt, a queued message's removal, a permission or question reply) does
+// not.
+func changesSpec(k event.CommandKind) bool {
+	switch k {
+	case event.CmdMessageSend, event.CmdMessageSendNow, event.CmdShellRun, event.CmdPlanReply, event.CmdSettingsSet,
+		event.CmdChildReport:
+		return true
+	}
+	return false
+}
+
+// refuseFrozen is errFrozen for a command of kind that would change id, a built spec not archived (an archived one
+// answers session_archived where it is read next). Callers hold id's lock, which a build's create takes while it
+// decides: a build made meanwhile is seen. A row that cannot be read is the caller's own read to answer.
+func (s *Service) refuseFrozen(ctx context.Context, id string, kind event.CommandKind) error {
+	if !changesSpec(kind) {
+		return nil
+	}
+	se, err := s.Store.Get(ctx, id)
+	if err == nil && se.ArchivedAt == nil && frozen(se) {
+		return errFrozen()
+	}
+	return nil
+}
+
+// stopFrozen stops the host of spec session id, built just now, unless a turn of it runs (the owner's message sent
+// just before the build; it ends as it would have). A stopped host runs nothing it scheduled itself (a cron, a
+// wake-up), and every start that takes a message is refused (refuseFrozen). Its terminals stay. A stopped sandbox is
+// not started for it; a failure is logged.
+func (s *Service) stopFrozen(ctx context.Context, id string) {
+	defer s.Lock(id)()
+	se, err := s.Store.Get(ctx, id)
+	if err != nil || se.ArchivedAt != nil || se.TurnStartedAt != nil {
+		return
+	}
+	api, err := s.Sandboxes.Warm(ctx)
+	if err != nil {
+		return
+	}
+	running, err := hostRunning(ctx, api, id)
+	if err != nil || !running {
+		return
+	}
+	if err := api.StopSession(ctx, id, false); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
+		s.Log.Warn("stopping a built spec session's host", "session", id, "err", err)
+		return
+	}
+	s.hostStopped(ctx, api, id)
+}
+
 // errNoSpec is approvedSpec's answer when the plan is not to be had, however often the send is tried: the spec
 // session or its log is gone, it holds no approved plan, or the plan is too long to send along.
 var errNoSpec = errors.New("from spec: the approved plan is not available")

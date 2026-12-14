@@ -1044,6 +1044,12 @@ export interface SessionSummary {
    * deleted.
    */
   specId?: string;
+  /**
+   * The build session started from this spec session. Set: the spec is built and frozen, it takes no
+   * message, plan reply or settings change of the owner's (conflict); the owner talks to the build
+   * session. Absent: not built, or a build session.
+   */
+  builtBy?: string;
   /** The id of the composition the session was created with. Absent (empty): a standard session. */
   composition?: string;
   /**
@@ -1354,8 +1360,10 @@ export interface SessionCreate {
    * unused, no branch of its own) and its first message tells the agent to build the plan above. The
    * text may be blank either way (sent as none; the title is the spec's, without holdMessage only). A
    * session that is not one (unknown, another project's, not a spec, not approved), a spec session and a
-   * session another one or a schedule starts are invalid_request (field specId). A composition (model is
-   * a composition's id) needs it, else spec_required; it then starts in mode as given.
+   * session another one or a schedule starts are invalid_request (field specId). One spec session, one
+   * build: a spec that has a build session (builtBy), archived or not, is conflict (field specId); a
+   * deleted build frees it. A composition (model is a composition's id) needs it, else spec_required; it
+   * then starts in mode as given.
    */
   specId?: string;
   /** Else derived from the first message. */

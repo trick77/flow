@@ -304,8 +304,9 @@ func (s *Service) sendReplies(ctx context.Context) {
 	}
 }
 
-// reply takes a request's reply to its sender; a sender gone or archived is told nothing, and the reply counts as
-// delivered. False: the request stays due and the next try sends the same command again.
+// reply takes a request's reply to its sender; a sender gone, archived or a built spec (frozen: it starts no turn) is
+// told nothing, and the reply counts as delivered. False: the request stays due and the next try sends the same
+// command again.
 func (s *Service) reply(ctx context.Context, r Request) bool {
 	defer s.Lock("reply-" + r.ID)()
 	warn := func(what string, err error) bool {
@@ -318,7 +319,7 @@ func (s *Service) reply(ctx context.Context, r Request) bool {
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return warn("reading the sender", err)
 	}
-	if err == nil && sender.ArchivedAt == nil {
+	if err == nil && sender.ArchivedAt == nil && !frozen(sender) {
 		target, err := s.Store.Get(ctx, r.ToSession)
 		if err != nil && !errors.Is(err, ErrNotFound) {
 			return warn("reading the session that replies", err)
