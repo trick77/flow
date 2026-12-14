@@ -107,7 +107,10 @@ func (s *Service) refuseRevisionRemoval(ctx context.Context, id string, c event.
 		return nil
 	}
 	var p event.MessageRemove
-	if json.Unmarshal(c.Data, &p) != nil || !strings.HasPrefix(p.MessageID, "revision-") {
+	if err := json.Unmarshal(c.Data, &p); err != nil {
+		return nil //nolint:nilerr // an unreadable command is the host's to refuse
+	}
+	if !strings.HasPrefix(p.MessageID, "revision-") {
 		return nil
 	}
 	linked, err := s.Store.Linked(ctx, id)
