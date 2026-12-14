@@ -42,6 +42,14 @@ func TestFromSpec_specStep(t *testing.T) {
 		s.At == nil || !s.At.Equal(at) {
 		t.Fatalf("spec %+v", s)
 	}
+	// An approved revision delivered later replaces it: the build works by that one now. The step keeps its time.
+	l.owner("revision-rev1-1", &event.MessageSpec{SessionID: "rev1", Title: "Dark mode, scoped", Version: 4,
+		Plan: "p4", Revision: event.SpecRevisionApproved})
+	s = want(t, l.f.Steps(nil), event.CourseStepIdSpec, event.CourseStateDone, 1)
+	if s.Spec == nil || *s.Spec != (event.CourseSpec{SessionID: "rev1", Title: "Dark mode, scoped", Version: 4}) ||
+		s.At == nil || !s.At.Equal(at) {
+		t.Fatalf("spec after the revision %+v", s)
+	}
 	// Any other course shows no spec step.
 	if _, ok := stepOf(New().Steps(nil), event.CourseStepIdSpec); ok {
 		t.Fatal("spec step in a planned course")

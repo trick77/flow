@@ -50,11 +50,13 @@ func (s *Supervisor) worktreeMade(projectDir, session, repo string) bool {
 
 // copyFromSpec copies the spec session's (sp.SpecID) uncommitted work in repo into the new worktree st, as plain
 // uncommitted files: the builder starts with the mocks the spec session wrote. Never fails the start: a spec session
-// that is gone, of another project or without that repository copies nothing, and a failure is logged.
-func (s *Supervisor) copyFromSpec(ctx context.Context, sp flowdproto.SessionSpec, st flowdproto.WorktreeState, b *copyBudget) {
+// that is gone, of another project or without that repository copies nothing, and a failure is logged (and returned,
+// for CopySpecFiles).
+func (s *Supervisor) copyFromSpec(ctx context.Context, sp flowdproto.SessionSpec, st flowdproto.WorktreeState,
+	b *copyBudget) error {
 	src, base, ok := s.specWorktree(sp, st.Repo)
 	if !ok {
-		return
+		return nil
 	}
 	copied, kept, skipped, err := s.copyChanged(ctx, s.p(src), s.p(st.Path), base, b)
 	if err != nil {
@@ -73,7 +75,49 @@ func (s *Supervisor) copyFromSpec(ctx context.Context, sp flowdproto.SessionSpec
 	if skipped > 0 {
 		s.o.Log.Warn("spec session's files not copied", "session", sp.ID, "spec", sp.SpecID, "repo", st.Repo,
 			"skipped", skipped)
+		if err == nil {
+			err = fmt.Errorf("%s: %d files not copied", st.Repo, skipped)
+		}
 	}
+	return err
+}
+
+// CopySpecFiles implements flowdproto.API: copyFromSpec from spec session c.Spec into every worktree session id works
+// in, its own or, for one that works in another session (a build forked from its spec session), that one's while it
+// still holds its directory. Under id's unit lock, as a start that makes worktrees.
+func (s *Supervisor) CopySpecFiles(ctx context.Context, id string, c flowdproto.SpecFilesCopy) error {
+	if !layout.ValidName(id) || !layout.ValidName(c.Spec) {
+		return invalid("session id %q or spec %q", id, c.Spec)
+	}
+	defer s.lock(layout.HostUnit(id))()
+	sp, err := s.readSpec(id)
+	if err != nil {
+		return err
+	}
+	owner, wts := id, sp.Worktrees
+	if sp.Session.WorkIn != "" {
+		other, err := s.readSpec(sp.Session.WorkIn)
+		if err != nil {
+			return err
+		}
+		owner, wts = sp.Session.WorkIn, other.Worktrees
+		sp = other
+	}
+	// Worktrees in a directory another session claims by now are not this session's to write into.
+	b, err := os.ReadFile(s.p(layout.SessionClaim(sp.Session.ProjectDir, sp.Session.Name))) //nolint:gosec // layout path
+	if err != nil || strings.TrimSpace(string(b)) != owner {
+		return fmt.Errorf("session %s: its working directory is not held by %s", id, owner)
+	}
+	in := sp.Session
+	in.ID, in.SpecID = id, c.Spec
+	budget := specCopyBudget()
+	var errs []error
+	for _, w := range wts {
+		if err := s.copyFromSpec(ctx, in, w, budget); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // specWorktree is the spec session's worktree of repo (root-relative) and its base commit, from the spec flowd stored

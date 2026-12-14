@@ -414,3 +414,53 @@ func TestFacts_providerTurnStartsWhereTheLastEnded(t *testing.T) {
 		t.Errorf("provider turn's facts %v", second)
 	}
 }
+
+// A build forked from its spec session has no worktree of its own: its turn facts are read in the spec session's
+// (Spec.Shared). A worker that works in another session reads none, its starter does.
+func TestFacts_forkReadsSharedWorktrees(t *testing.T) {
+	dir := "/home/flow/work/.sessions/login/toolkit"
+	shared := []flowdproto.WorktreeState{{Repo: "trick77/toolkit", Branch: "flow/login", Path: dir,
+		BaseRef: "origin/master", BaseSHA: "abc"}}
+	ran := event.CheckRan{Repo: "trick77/toolkit", Head: "h1", Result: event.CheckResultPass}
+	ff := newFakeFacts()
+	ff.runs = map[string][]turnfacts.CheckRun{dir: {{Event: ran, Path: "/g/1.json"}}}
+	f := newFake()
+	sp := forkSpec()
+	sp.Shared = shared
+	r := startFacts(t, sp, f, ff)
+	_, _ = r.h.Command(send(t, "m1", "go"))
+	if got := <-ff.taking; got != dir {
+		t.Fatalf("Take on %q", got)
+	}
+	if c := <-f.got; c.Kind != event.CmdMessageSend {
+		t.Fatalf("adapter got %s", c.Kind)
+	}
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	want := []string{"files.changed=trick77/toolkit", "commits.added=trick77/toolkit"}
+	if got := repoOfNames(t, evs); !slices.Equal(got, want) {
+		t.Errorf("events %v, want %v", got, want)
+	}
+	if !slices.Contains(kinds(evs), event.KindCheckRan) {
+		t.Errorf("no check.ran in %v", kinds(evs))
+	}
+
+	ff = newFakeFacts()
+	f = newFake()
+	sp = forkSpec()
+	sp.Session.ForkOf, sp.Session.ParentID = "", "spec1"
+	sp.Shared = shared
+	r = startFacts(t, sp, f, ff)
+	_, _ = r.h.Command(send(t, "m1", "go"))
+	if c := <-f.got; c.Kind != event.CmdMessageSend {
+		t.Fatalf("worker's adapter got %s", c.Kind)
+	}
+	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	evs = r.waitKind(event.KindTurnEnded, 1)
+	if got := repoOfNames(t, evs); len(got) != 0 {
+		t.Errorf("worker logged %v", got)
+	}
+	if took, asked := ff.calls(); len(took)+len(asked) != 0 {
+		t.Errorf("worker read git: %v %v", took, asked)
+	}
+}

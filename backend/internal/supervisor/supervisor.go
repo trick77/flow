@@ -1191,7 +1191,7 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 			return flowdproto.SessionState{}, err
 		}
 		if fresh {
-			s.copyFromSpec(ctx, sp, st, budget)
+			_ = s.copyFromSpec(ctx, sp, st, budget) // logged there; never fails the start
 		}
 		spec.Worktrees = append(spec.Worktrees, st)
 		if err := s.writeSpec(spec); err != nil {

@@ -157,6 +157,46 @@ func TestSpecFiles_upstreamMoved(t *testing.T) {
 	}
 }
 
+// CopySpecFiles brings a revision's files into a running build's worktrees by the same rules (a file the build changed
+// stays its own), and a forked build's into the spec session's worktree it works in. Nothing to copy is no error, a
+// session flowd does not know is.
+func TestSpecFiles_copyOnRequest(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	ctx := context.Background()
+	ensure(t, r, sessionSpec("sp1", "mock", "trick77/toolkit"), sessionSpec("rv1", "rev", "trick77/toolkit"))
+	ensure(t, r, fromSpecSession("b1", "build", "sp1", "trick77/toolkit"))
+	fork := workIn("f1", "fork", "sp1")
+	fork.SpecID, fork.ForkOf = "sp1", "sp1"
+	ensure(t, r, fork)
+	rev := filepath.Join(r.root, layout.Worktree(testPD, "rev", "toolkit"))
+	writeFile(t, filepath.Join(rev, "mock2.html"), "revised")
+	writeFile(t, filepath.Join(rev, "own.html"), "revision's")
+	build := filepath.Join(r.root, layout.Worktree(testPD, "build", "toolkit"))
+	writeFile(t, filepath.Join(build, "own.html"), "build's")
+	if err := r.api.CopySpecFiles(ctx, "b1", flowdproto.SpecFilesCopy{Spec: "rv1"}); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"mock2.html": "revised", "own.html": "build's"} {
+		if b, err := os.ReadFile(filepath.Join(build, name)); err != nil || string(b) != want { //nolint:gosec // test file
+			t.Errorf("build's %s: %q %v, want %q", name, b, err, want)
+		}
+	}
+	if err := r.api.CopySpecFiles(ctx, "f1", flowdproto.SpecFilesCopy{Spec: "rv1"}); err != nil {
+		t.Fatal(err)
+	}
+	spec := filepath.Join(r.root, layout.Worktree(testPD, "mock", "toolkit"))
+	if b, err := os.ReadFile(filepath.Join(spec, "mock2.html")); err != nil || string(b) != "revised" { //nolint:gosec // test file
+		t.Errorf("fork's workplace: %q %v", b, err)
+	}
+	if err := r.api.CopySpecFiles(ctx, "b1", flowdproto.SpecFilesCopy{Spec: "nope"}); err != nil {
+		t.Errorf("unknown spec: %v", err)
+	}
+	if err := r.api.CopySpecFiles(ctx, "nobody", flowdproto.SpecFilesCopy{Spec: "rv1"}); err == nil {
+		t.Error("unknown session copied")
+	}
+}
+
 // Only a worktree this start makes takes the files: a later start of the same session copies nothing.
 func TestSpecFiles_onlyOnce(t *testing.T) {
 	t.Parallel()

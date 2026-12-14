@@ -70,13 +70,24 @@ type turnEnding struct {
 // factWorktrees is the worktrees turn facts are still read in, in their order: every one whose start snapshot did not
 // run into the deadline. Callers hold mu.
 func (h *Host) factWorktrees() []event.WorktreeAdded {
-	out := make([]event.WorktreeAdded, 0, len(h.worktrees))
-	for _, wt := range h.worktrees {
+	all := h.factSource()
+	out := make([]event.WorktreeAdded, 0, len(all))
+	for _, wt := range all {
 		if !h.factsOff[wt.Repo] {
 			out = append(out, wt)
 		}
 	}
 	return out
+}
+
+// factSource is every worktree a turn's facts are read in: the host's own, or for a build forked from its spec
+// session, which has none and works in that one's, the shared ones (Spec.Shared). A worker's facts stay with the
+// session that started it, which reads the same worktrees. Callers hold mu.
+func (h *Host) factSource() []event.WorktreeAdded {
+	if s := h.cfg.Spec.Session; s.ForkOf != "" && !s.Worker() {
+		return sharedWorktrees(h.cfg.Spec.Shared)
+	}
+	return h.worktrees
 }
 
 // snapshots is the step startTurn puts before the turn's message.send (startProviderTurn queues it as a step with no
@@ -160,7 +171,7 @@ func (h *Host) withFacts(ctx context.Context, d event.EventDraft) {
 		return
 	}
 	// Gate runs are read in every worktree, the facts only where they are still on (factWorktrees).
-	turn, wts := h.turn, slices.Clone(h.worktrees)
+	turn, wts := h.turn, slices.Clone(h.factSource())
 	on := map[string]bool{}
 	for _, wt := range h.factWorktrees() {
 		on[wt.Repo] = true

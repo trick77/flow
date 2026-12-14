@@ -571,6 +571,12 @@ func (c *Client) RenameBranch(ctx context.Context, sessionID string,
 	return out, previewLogErr(err, flowdproto.RouteBranchRename)
 }
 
+// CopySpecFiles implements flowdproto.API; a flowd that predates the route (404) is ErrUnsupported.
+func (c *Client) CopySpecFiles(ctx context.Context, sessionID string, in flowdproto.SpecFilesCopy) error {
+	err := c.call(ctx, http.MethodPost, "/v1/sessions/"+url.PathEscape(sessionID)+"/spec-files", in, nil)
+	return previewLogErr(err, flowdproto.RouteSpecFiles)
+}
+
 func attachmentPath(sessionID, attachmentID string) string {
 	return "/v1/sessions/" + url.PathEscape(sessionID) + "/attachments/" + url.PathEscape(attachmentID)
 }
