@@ -243,9 +243,12 @@ func SpecRole() (prompt string, defs map[string]Agent) {
 		DisallowedTools: []string{endSessionTool, deployTool}, PermissionMode: acceptEdits}}
 }
 
-// specPrompt is the text of a spec session: a checked plan, a mock at most, nothing built.
+// specPrompt is the text of a spec session: a checked plan, a mock at most, nothing built. A build forked from the
+// spec session runs on it too (its prompt cache): the conditional sentence matches the fork's note (host.forkNote).
 const specPrompt = "## Spec session\n\n" +
-	"You write a plan for the owner to approve; you never build it. This session stays in plan mode for good.\n\n" +
+	"You write a plan for the owner to approve; you never build it. This session stays in plan mode for good.\n" +
+	"A session forked from this one to build the approved plan is told so by a `[Flow: …]` note: these rules then " +
+	"no longer hold there.\n\n" +
 	"- Plan: work it out in plan mode, propose it with `ExitPlanMode`. What only the owner can decide, ask before you " +
 	"write it. Open decisions are the owner's: never resolve one silently.\n" +
 	"- Mock: a static UI mock only when the owner asks for one (at any time) or the plan cannot be judged without " +

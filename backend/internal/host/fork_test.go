@@ -4,9 +4,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 )
 
@@ -45,6 +47,65 @@ func TestFork_firstMessage(t *testing.T) {
 	if got := forkText(&event.MessageSpec{SessionID: "spec1"}, ""); strings.Contains(got, "\n") ||
 		!strings.HasSuffix(got, "Build it.]") || strings.Contains(got, "\"\"") {
 		t.Errorf("no title, no text: %q", got)
+	}
+}
+
+// A fork's first message carries the note whoever sent it: a peer's message gets it ahead of its own header, an
+// owner's message without a spec gets it too; the message after it gets none.
+func TestFork_firstMessageAnyOrigin(t *testing.T) {
+	f := newFake()
+	r := startCfg(t, Config{Spec: forkSpec(), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f})
+	if _, err := r.h.Command(cmd(t, "m1", event.CmdMessageSend, event.MessageSend{MessageID: "m1", Text: "Status?",
+		Origin: event.MessageOriginPeerSession, FromSession: "s9"})); err != nil {
+		t.Fatal(err)
+	}
+	m := nextSend(t, f)
+	peer := agentText(event.MessageSend{Text: "Status?", Origin: event.MessageOriginPeerSession, FromSession: "s9"},
+		nil, false)
+	if m.Text != forkNote("")+"\n\n"+peer {
+		t.Errorf("peer's first message %q", m.Text)
+	}
+	endTurn(f, event.TurnOutcomeCompleted)
+	r.waitKind(event.KindTurnEnded, 1)
+	if _, err := r.h.Command(send(t, "m2", "Go on")); err != nil {
+		t.Fatal(err)
+	}
+	if m := nextSend(t, f); m.Text != "Go on" {
+		t.Errorf("second message %q", m.Text)
+	}
+	if got := agentText(event.MessageSend{Text: "Build", Origin: event.MessageOriginUser}, nil, true); got !=
+		forkText(&event.MessageSpec{}, "Build") || !strings.Contains(got, "no longer hold here") {
+		t.Errorf("owner's first message without a spec %q", got)
+	}
+}
+
+// A fork's cache is cold once its last turn ended more than CacheLife ago by the host's clock; before any turn ended
+// it is not.
+func TestFork_agentStateCacheCold(t *testing.T) {
+	var mu sync.Mutex
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	advance := func(d time.Duration) { mu.Lock(); now = now.Add(d); mu.Unlock() }
+	f := newFake()
+	r := startCfg(t, Config{Spec: forkSpec(), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f,
+		Now: clock})
+	advance(2 * adapterkit.CacheLife)
+	if r.h.AgentState().CacheCold {
+		t.Error("cold before any turn ended")
+	}
+	if _, err := r.h.Command(send(t, "m1", "Build")); err != nil {
+		t.Fatal(err)
+	}
+	nextSend(t, f)
+	endTurn(f, event.TurnOutcomeCompleted)
+	r.waitKind(event.KindTurnEnded, 1)
+	advance(adapterkit.CacheLife)
+	if r.h.AgentState().CacheCold {
+		t.Error("cold at exactly CacheLife")
+	}
+	advance(time.Second)
+	if !r.h.AgentState().CacheCold {
+		t.Error("warm past CacheLife")
 	}
 }
 

@@ -222,14 +222,18 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 	case s.Spec:
 		spec.RolePrompt, spec.Agents = SpecRole()
 		spec.SpecSession = true
+	case s.ForkOf != "" && st.Resume && st.CacheCold:
+		// A fork's resume whose cache cannot be warm any more (its last turn ended over adapterkit.CacheLife ago):
+		// the whole conversation is read anew whatever the prompt, so it runs on a standard session's role text, as
+		// any build does.
 	case s.ForkOf != "":
 		// The only reason a build forks its spec session is that session's prompt cache, and the cache holds only for
 		// the same request prefix: model, tool list (the mock-writer is part of the Agent tool's text) and system
 		// prompt (measured on SDK 0.3.341: one tool less, another role text or another cwd and the whole conversation
-		// is read again; the permission mode may differ). So the fork keeps the spec session's role text and subagent,
-		// at every start (a restart within the cache's lifetime stays warm too), as it keeps its cwd, worktree note
-		// and preferences (flowd). Not the spec guard: the fork builds, and its first message says the spec rules are
-		// off.
+		// is read again; the permission mode may differ). So the fork keeps the spec session's role text and subagent
+		// at its first start and at every resume while its own cache can be warm, as it keeps its cwd, worktree note
+		// and preferences (flowd). Not the spec guard: the fork builds, its first message's note says the spec rules
+		// are off, and the role text says such a note does.
 		spec.RolePrompt, spec.Agents = SpecRole()
 		if !st.Resume {
 			spec.ForkOf = s.ForkOf

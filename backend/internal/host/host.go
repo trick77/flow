@@ -203,6 +203,9 @@ type Host struct {
 	ending       *turnEnding
 	turns        int
 	turnStart    time.Time
+	// turnEnd is when the log's last turn.ended was written (zero: none), rebuilt from the log on start: whether the
+	// provider's prompt cache can still be warm (AgentState.CacheCold).
+	turnEnd time.Time
 	interruptCmd string
 	pendingID    string
 	pendingKind  event.EventKind
@@ -485,6 +488,7 @@ func (h *Host) recover(events []event.Event) {
 			}
 		case *event.TurnEnded:
 			h.turn, h.providerTurn, h.turnFrom = "", false, ""
+			h.turnEnd = e.TS
 			h.pendingID, h.pendingKind, h.pendingPerm = "", "", nil
 		case *event.PermissionRequested:
 			h.pendingID, h.pendingKind, h.pendingPerm = p.RequestID, e.Kind, p
@@ -593,6 +597,9 @@ func (h *Host) tryWrite(e event.Event) error {
 	o.Data = orig
 	if p, err := o.Payload(); err == nil {
 		h.observe(e.Turn, p)
+	}
+	if e.Kind == event.KindTurnEnded {
+		h.turnEnd = e.TS
 	}
 	h.courseApply(o)
 	h.broadcast(hostproto.Frame{Appended: e.Seq})
@@ -727,7 +734,8 @@ func (h *Host) AgentState() AgentState {
 	}
 	return AgentState{Resume: h.provider, PriorCostUSD: math.Round(cost*1e9) / 1e9,
 		PriorModelUsage: slices.Clone(totals), Model: h.model, Effort: h.effort,
-		Mode: capped(h.mode, h.modeCap), ModeCap: h.modeCap, Worktrees: slices.Clone(h.worktrees)}
+		Mode: capped(h.mode, h.modeCap), ModeCap: h.modeCap, Worktrees: slices.Clone(h.worktrees),
+		CacheCold: !h.turnEnd.IsZero() && h.cfg.Now().Sub(h.turnEnd) > adapterkit.CacheLife}
 }
 
 func (h *Host) broadcast(f hostproto.Frame) {
@@ -1427,9 +1435,25 @@ const (
 var errReportInQueue = &CommandError{Code: hostproto.CodeInvalid, Detail: "a report cannot be removed or sent now"}
 
 // agentText is the text the adapter gets for m: another session's message and a report carry a first line naming the
-// sender; the owner's own text is unchanged. reports are the reports a child_report message delivers. fork: the session
-// is a build forked from its spec session (forkText for the first message).
-func agentText(m event.MessageSend, reports []event.ChildReport, fork bool) string {
+// sender; the owner's own text is unchanged. reports are the reports a child_report message delivers. forkFirst: m is
+// the first message of a build forked from its spec session, whoever sent it and with a spec or none: the agent runs on
+// the spec session's role text, so the note that its rules no longer hold heads it (forkText, forkNote).
+func agentText(m event.MessageSend, reports []event.ChildReport, forkFirst bool) string {
+	if forkFirst && m.Origin == event.MessageOriginUser && (m.Spec == nil || m.Spec.Revision == "") {
+		if m.Spec == nil {
+			return forkText(&event.MessageSpec{}, m.Text)
+		}
+		return forkText(m.Spec, m.Text)
+	}
+	text := originText(m, reports)
+	if forkFirst {
+		return forkNote("") + "\n\n" + text
+	}
+	return text
+}
+
+// originText is agentText of a message that is not a fork's first.
+func originText(m event.MessageSend, reports []event.ChildReport) string {
 	switch m.Origin {
 	case event.MessageOriginParentSession:
 		return fromParent + "\n" + m.Text
@@ -1462,8 +1486,6 @@ func agentText(m event.MessageSend, reports []event.ChildReport, fork bool) stri
 		return revisedText(m.Spec, m.Text)
 	case m.Spec != nil && m.Spec.Revision == event.SpecRevisionBase:
 		return reviseText(m.Spec, m.Text)
-	case m.Spec != nil && fork:
-		return forkText(m.Spec, m.Text)
 	case m.Spec != nil:
 		return specText(m.Spec, m.Text)
 	}
@@ -1553,6 +1575,8 @@ func (h *Host) deliverReports(cmd string, batch []event.MessageSend, fromQueue b
 // and a refused report, sent again, makes no second card. A card logged before its message (an older log, the turn
 // never written) is not logged again.
 func (h *Host) startTurn(cmd string, m event.MessageSend, reports []event.MessageSend) error {
+	// A fork's first turn: whatever message starts it carries the fork's note (agentText).
+	forkFirst := h.cfg.Spec.Session.ForkOf != "" && h.turns == 0
 	turn := "t-" + strconv.Itoa(h.turns+1)
 	if err := h.tryAppend(event.KindMessageUser, cmd, turn, loggedMessage(m)); err != nil {
 		return &CommandError{Code: hostproto.CodeInvalid, Detail: err.Error()}
@@ -1575,7 +1599,7 @@ func (h *Host) startTurn(cmd string, m event.MessageSend, reports []event.Messag
 		id = m.MessageID
 	}
 	m.WhenBusy, m.Report = "", nil
-	m.Text = agentText(m, delivered, h.cfg.Spec.Session.ForkOf != "")
+	m.Text = agentText(m, delivered, forkFirst)
 	m.Spec = nil // in the text now
 	if c, err := event.NewCommand(id, h.cfg.Spec.Session.ID, event.CmdMessageSend, m); err == nil {
 		// The snapshot is taken before the adapter gets the message (facts.go): the turn's change begins where the
@@ -1710,7 +1734,7 @@ func (h *Host) steers(m event.MessageSend) bool {
 // adapter says what became of it: steeredRead, steeredStart or steeredBack.
 func (h *Host) steer(cmd string, m event.MessageSend) error {
 	out := m
-	out.Text = agentText(m, nil, h.cfg.Spec.Session.ForkOf != "")
+	out.Text = agentText(m, nil, false) // steered into an open turn of the owner's: never a fork's first message
 	c, err := event.NewCommand(cmd, h.cfg.Spec.Session.ID, event.CmdMessageSend, out)
 	if err != nil {
 		return &CommandError{Code: hostproto.CodeInvalid, Detail: err.Error()}

@@ -5,9 +5,15 @@ package adapterkit
 import (
 	"encoding/json"
 	"sync"
+	"time"
 
 	"github.com/trick77/flow/internal/event"
 )
+
+// CacheLife is how long the provider's prompt cache of a conversation lives after its last request (the API's 1-hour
+// cache): a build forks its spec session only while the spec's cache can be warm (the server), and a fork keeps the spec
+// session's role text, for that cache alone, only while its own can be (AgentState.CacheCold).
+const CacheLife = time.Hour
 
 // Error codes of turns the adapter ends itself (docs/ownership.md lists them as the host's, not the provider's).
 const (
@@ -37,6 +43,9 @@ type AgentState struct {
 	ModeCap event.PermissionMode
 	// Worktrees are the session's worktrees as logged (worktree.added), in the order they were added.
 	Worktrees []event.WorktreeAdded
+	// CacheCold: the session's last turn ended more than CacheLife ago by the host's clock, so the provider's prompt
+	// cache of its conversation cannot be warm any more. False while no turn ended.
+	CacheCold bool
 }
 
 // Queue holds the commands an adapter was sent and its Run has not taken yet.

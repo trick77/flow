@@ -69,7 +69,9 @@ func TestSpecRole(t *testing.T) {
 	for _, want := range []string{"## Spec session", "never build it", "Never commit, push, merge, tag or open a pull request",
 		"`role: plan-reviewer`", "`wait_for_sessions`", "the owner's request and answers word for word, the whole plan",
 		"Flow ends it once the owner approves", "`send_message` to the SAME session", "Start no other session",
-		"`mock-writer`", "Approved: end your turn"} {
+		"`mock-writer`", "Approved: end your turn",
+		"A session forked from this one to build the approved plan is told so by a `[Flow: …]` note: these rules " +
+			"then no longer hold there."} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("prompt lacks %q", want)
 		}
@@ -186,6 +188,21 @@ func TestNewStartSpec_forkSharesTheSpecPrefix(t *testing.T) {
 	later := NewStartSpec(fork, adapterkit.AgentState{Resume: true, Model: model, Mode: event.PermissionModeAuto})
 	if later.ForkOf != "" || later.RolePrompt != s.RolePrompt || later.AppendSystemPrompt != s.AppendSystemPrompt {
 		t.Errorf("fork's later start: forkOf %q, role or note differs", later.ForkOf)
+	}
+	// A resume whose cache cannot be warm any more runs on a standard session's role: no spec text, no mock-writer.
+	cold := NewStartSpec(fork, adapterkit.AgentState{Resume: true, CacheCold: true, Model: model,
+		Mode: event.PermissionModeAuto})
+	standard := common
+	standard.ID, standard.MCPToken, standard.FromSpec = "b1", "token-b", true
+	want := NewStartSpec(standard, adapterkit.AgentState{Resume: true, Model: model, Mode: event.PermissionModeAuto})
+	if cold.ForkOf != "" || cold.RolePrompt != want.RolePrompt || !reflect.DeepEqual(cold.Agents, want.Agents) ||
+		cold.SubagentPolicy != nil || cold.SpecSession {
+		t.Errorf("fork's cold resume: role %q, agents %v", cold.RolePrompt, cold.Agents)
+	}
+	// CacheCold alone does nothing on a first start: forking is all it is for.
+	if first := NewStartSpec(fork, adapterkit.AgentState{CacheCold: true, Model: model}); first.ForkOf != "spec1" ||
+		first.RolePrompt != s.RolePrompt {
+		t.Errorf("fork's first start with CacheCold: forkOf %q", first.ForkOf)
 	}
 }
 

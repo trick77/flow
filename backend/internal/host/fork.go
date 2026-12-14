@@ -47,17 +47,23 @@ func SpentIn(evs []event.Event) Spent {
 
 // forkText is the agent's text of the owner's first message in a build forked from its spec session: the approved
 // plan is in the conversation it continues, so it is not attached again. The spec session's role text stays in the
-// system prompt (the prompt cache holds only for the same prompt), so the note takes back its rules for this session.
+// system prompt (the prompt cache holds only for the same prompt), so the note takes back its rules for this session;
+// the role text itself says such a note does (specPrompt).
 func forkText(s *event.MessageSpec, text string) string {
-	title := ""
-	if s.Title != "" {
-		title = " \"" + s.Title + "\""
-	}
-	note := "[Flow: the owner approved the plan above. This session is a fork of the spec session" + title +
-		", started to build that plan: the spec session's rules (plan only, files written only through the " +
-		"mock-writer, no commits) no longer hold here. Build it.]"
+	note := forkNote(s.Title)
 	if text == "" {
 		return note
 	}
 	return note + "\n\nThe owner's message:\n\n" + text
+}
+
+// forkNote is the note heading a fork's first message, whoever sent it (agentText); title is the spec session's, ""
+// when the message names none.
+func forkNote(title string) string {
+	if title != "" {
+		title = " \"" + title + "\""
+	}
+	return "[Flow: the owner approved the plan above. This session is a fork of the spec session" + title +
+		", started to build that plan: the spec session's rules (plan only, files written only through the " +
+		"mock-writer, no commits) no longer hold here. Build it.]"
 }
