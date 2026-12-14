@@ -246,8 +246,8 @@ export interface MessageSpec {
    */
   revision?: SpecRevision;
   /**
-   * With revision approved: the revision's uncommitted files (its mocks) could not be copied into the
-   * build's worktrees before the send; the host tells the agent.
+   * With revision approved: the files of the revision's scratch directory (its mocks) could not be
+   * copied into the build's before the send; the host tells the agent.
    */
   filesNotCopied?: boolean;
 }
@@ -1199,9 +1199,9 @@ export interface CourseMockFile {
   /** The path as the tool gave it. */
   file: string;
   /**
-   * The path below the session directory with a leading slash (/<worktree dir>/<path in the worktree>),
-   * as the session's files preview serves it; absent when the file lies outside the session directory or
-   * the directory is unknown.
+   * The path below the session directory with a leading slash (/.scratch/<path> in its scratch
+   * directory, /<worktree dir>/<path in the worktree> in a worktree), as the session's files preview
+   * serves it; absent when the file lies outside the session directory or the directory is unknown.
    */
   to?: string;
   /**

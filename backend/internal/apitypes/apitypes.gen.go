@@ -65,7 +65,7 @@ type ArchiveCheck struct {
 	Reachable bool `json:"reachable"`
 	// Worktrees with something to lose.
 	Repos []RepoLoss `json:"repos"`
-	// Entries in the session directory that are not a worktree.
+	// Entries in the session directory that are neither a worktree nor its scratch directory.
 	StrayFiles int `json:"strayFiles"`
 }
 

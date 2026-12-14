@@ -940,7 +940,7 @@
         "properties": {
           "reachable": { "type": "boolean", "description": "The sandbox ran and was checked; false: stopped, nothing could be checked." },
           "repos": { "type": "array", "items": { "$ref": "#/components/schemas/RepoLoss" }, "description": "Worktrees with something to lose." },
-          "strayFiles": { "type": "integer", "description": "Entries in the session directory that are not a worktree." }
+          "strayFiles": { "type": "integer", "description": "Entries in the session directory that are neither a worktree nor its scratch directory." }
         }
       },
       "RepoLoss": {

@@ -23,7 +23,7 @@ export interface ArchiveCheck {
   reachable: boolean;
   /** Worktrees with something to lose. */
   repos: RepoLoss[];
-  /** Entries in the session directory that are not a worktree. */
+  /** Entries in the session directory that are neither a worktree nor its scratch directory. */
   strayFiles: number;
 }
 
