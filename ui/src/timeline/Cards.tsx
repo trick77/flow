@@ -48,8 +48,12 @@ export function UserMessage({
         : item.origin === "peer_session"
           ? t("fromPeer")
           : null;
+  // A build from a spec, or Continue here, may send no text: no bubble, the
+  // spec card (or a line saying the building started) stands for it.
+  const bare = from === null && item.text === "";
   return (
     <div className="u-msg">
+      {bare && !item.spec && <div className="u-from">{t("buildStarted")}</div>}
       {from && (
         <div className="u-from">
           {item.fromSession !== undefined ? (
@@ -65,7 +69,7 @@ export function UserMessage({
           <Markdown text={item.text} />
         </div>
       ) : (
-        <div className="bubble">{item.text}</div>
+        !bare && <div className="bubble">{item.text}</div>
       )}
       {item.attachments && item.attachments.length > 0 && (
         <AttachmentThumbs

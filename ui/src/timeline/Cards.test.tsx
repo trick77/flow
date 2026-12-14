@@ -137,6 +137,17 @@ describe("UserMessage", () => {
     expect(container.querySelector("code")).toBeNull();
   });
 
+  it("shows a line, no bubble, for the start of a continued spec's building", () => {
+    const { container } = render(
+      <UserMessage item={user({ text: "" })} sessionId="s1" />,
+    );
+    const parts = Array.from(
+      container.querySelector(".u-msg")?.children ?? [],
+    ).map((el) => el.className);
+    expect(parts).toEqual(["u-from", "u-meta"]);
+    expect(screen.getByText(en.timeline.buildStarted)).toBeInTheDocument();
+  });
+
   describe("from a spec", () => {
     const tl = en.timeline;
     const spec = {
@@ -145,6 +156,16 @@ describe("UserMessage", () => {
       version: 3,
       plan: "## Steps\n\n- add the `limits` table",
     };
+
+    it("shows the spec alone when the owner added no text", () => {
+      const { container } = render(
+        <UserMessage item={user({ spec, text: "" })} sessionId="s1" />,
+      );
+      const parts = Array.from(
+        container.querySelector(".u-msg")?.children ?? [],
+      ).map((el) => el.classList[1] ?? el.className);
+      expect(parts).toEqual(["u-spec", "u-meta"]);
+    });
 
     it("shows the spec over the bubble, folded, its plan and link once unfolded", () => {
       const open = vi.fn<(id: string) => void>();

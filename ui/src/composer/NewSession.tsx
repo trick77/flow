@@ -56,7 +56,7 @@ import { useStartProfile } from "./identity";
 import { useSessionOptions } from "./sessionOptions";
 import { loadPrefs, savePrefs } from "./prefs";
 import { RepoChoice } from "./RepoChoice";
-import { readySpecs, SpecChip, SpecShelf } from "./SpecShelf";
+import { readySpecs, SpecChip, SpecShelf, specVersion } from "./SpecShelf";
 import { useShiftTabToggle } from "./useShiftTabToggle";
 
 // The form's notice slots: a new start or another set of images takes the
@@ -267,6 +267,9 @@ export function NewSession({
   const specs = readySpecs(sessions, project?.id);
   // The spec a build starts from: none for a spec session.
   const fromSpec = spec ? undefined : specs.find((s) => s.id === specId);
+  // A build from a spec starts without text: the plan is the task. Not with
+  // images, which go in a later message that needs text.
+  const bareStart = !!fromSpec && attach.items.length === 0;
   // The project's ideas, listed under the box; read again each time the view
   // shows.
   const ideas = useIdeas(project?.id, !hidden);
@@ -436,7 +439,8 @@ export function NewSession({
       return;
     }
     const body = text.trim();
-    if (!ready || !project || !choice || !sentMode || body === "") return;
+    if (!ready || !project || !choice || !sentMode) return;
+    if (body === "" && !bareStart) return;
     setSavedIdea(null);
     clear(START_SLOT);
     setBusy(true);
@@ -471,6 +475,19 @@ export function NewSession({
               mediaType: blob.type,
               size: blob.size,
             })),
+          }
+        : {}),
+      // Its card at once; the plan comes with the logged message.
+      ...(fromSpec
+        ? {
+            spec: {
+              sessionId: fromSpec.id,
+              title: fromSpec.title,
+              plan: "",
+              ...(specVersion(fromSpec) !== undefined
+                ? { version: specVersion(fromSpec) }
+                : {}),
+            },
           }
         : {}),
     };
@@ -705,9 +722,11 @@ export function NewSession({
     const placeholder = t(
       spec
         ? "specPlaceholder"
-        : fromSpec
+        : bareStart
           ? "fromSpecPlaceholder"
-          : "startPlaceholder",
+          : fromSpec
+            ? "fromSpecImagesPlaceholder"
+            : "startPlaceholder",
     );
     dock = (
       <>
@@ -789,7 +808,7 @@ export function NewSession({
               disabled={
                 idea
                   ? busy || keeping || ideaText(text) === null
-                  : !ready || text.trim() === ""
+                  : !ready || (text.trim() === "" && !bareStart)
               }
             >
               <span className="send-t">

@@ -197,8 +197,10 @@ export const composer = {
   specSeparator: " · ",
   fromSpecChip: "From spec: {{title}}",
   fromSpecRemove: "Take out the spec {{title}}",
-  // A message is still needed: the server takes no empty first message.
-  fromSpecPlaceholder: "Say what to build first",
+  // The plan is the task: a message only adds to it.
+  fromSpecPlaceholder: "Anything to add? (optional)",
+  // With images: they go in a message, which needs text.
+  fromSpecImagesPlaceholder: "Say what the images are for",
   // The model menu's note while no spec is picked: its compositions are
   // disabled.
   compositionsNeedSpec: "Orchestrating starts from a ready spec",

@@ -97,7 +97,8 @@ export function buildTrail(
 
 // BuildChoice is the waiting Build station's body: three cards, each a way
 // to build the approved spec. Continue here lifts the session's cap (a mode
-// change to auto, the server's continue); the two others open the new
+// change to auto, the server's continue) and starts the building at once
+// (build: no message to type); the two others open the new
 // session page on this spec. Only Continue here is the accent: the one way
 // that acts at once.
 export function BuildChoice({
@@ -118,7 +119,7 @@ export function BuildChoice({
   const go = () => {
     setBusy(true);
     setError(null);
-    updateSession(sessionId, { mode: "auto" }).then(
+    updateSession(sessionId, { mode: "auto", build: true }).then(
       (s) => {
         setBusy(false);
         const { mode, modeCap, specContinuedAt } = s.summary;

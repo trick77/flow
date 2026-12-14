@@ -132,7 +132,11 @@ export function QueueBar({
                 {q.origin === "peer_session" && (
                   <span className="q-from">{t("queuedFromPeer")}</span>
                 )}
-                <span className="q-txt">{q.text}</span>
+                <span className="q-txt">
+                  {q.text === "" && q.origin === "user"
+                    ? t("buildStarted", { ns: "timeline" })
+                    : q.text}
+                </span>
               </div>
               <div className="q-meta">
                 <span>
