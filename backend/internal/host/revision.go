@@ -43,10 +43,11 @@ func revisedText(s *event.MessageSpec, text string) string {
 		return withOwner("[Flow: the owner approved a revision of the spec you build, but it could not be attached; "+
 			"ask the owner for it before you go on.]", text)
 	}
-	files := " Mock files it names are in `.scratch/mock/` beside your worktree (Flow copied them over the earlier ones)."
+	files := " Mock files it names are in `.scratch/mock/` in the worktree's parent directory (Flow copied them " +
+		"over the earlier ones; one it no longer names may still lie there)."
 	if s.FilesNotCopied {
-		files = " Its mock files could not be copied into `.scratch/mock/` beside your worktree: if it names any, ask the " +
-			"owner for them."
+		files = " Its mock files could not be copied into `.scratch/mock/` in the worktree's parent directory: if it " +
+			"names any, ask the owner for them."
 	}
 	return withOwner("[Flow: the owner approved a revision of the spec you build"+versionOf(s)+". It replaces the "+
 		"spec you were started from. Compare it with what is built, then go on by the revised spec."+files+"]\n\n"+

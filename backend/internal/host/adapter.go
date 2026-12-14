@@ -152,7 +152,7 @@ func noteDirs(projectDir, cwd string) []string {
 	}
 	var out []string
 	for _, d := range dirs {
-		if fi, err := os.Lstat(d); err == nil && fi.IsDir() {
+		if fi, err := os.Stat(d); err == nil && fi.IsDir() {
 			out = append(out, d)
 		}
 	}

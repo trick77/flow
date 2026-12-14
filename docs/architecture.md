@@ -149,7 +149,7 @@ against targeted escapes.
   **Provisional:** what Claude Code does with `sessionId` for a session it has (an init with no transcript written yet)
   and with `resume` for one it lacks is not verified.
 - **Scratch directory.** Every session directory has `.scratch` (`layout.SessionScratch`; no repository directory
-  starts with a dot), made by flowd at each start, also the one of the session a works-in session works in: the place
+  starts with a dot), made by flowd at each start of the session that owns the directory: the place
   for files that belong in no repository (mocks, screenshots, check scripts). Why: in a worktree such a file is
   untracked, and a push gate that tests the working tree refuses the push until it is moved away (mocks were written
   into the spec session's worktree and copied into the build's: every build lost a push to it). The flow note names
@@ -157,8 +157,10 @@ against targeted escapes.
   `scratchBeside`), else a write there asks the owner; the files preview serves it as any file of the session
   directory (`/.scratch/…`); the archive check counts nothing in it (nobody's work: an unbuilt spec session's mock goes
   with the archive unasked); the Review panel and `files.changed` do not show it (they read worktrees). A file or link the agent
-  put at that name fails no start, the session then has none. Only the leaf is made, in a session directory that is
-  there: a works-in session's start holds no lock of the session it works in, which may be archived meanwhile.
+  put at that name fails no start, the session then has none. A works-in session's start makes none in the
+  directory it shares: it holds no lock of that session, and a mkdir in a directory being archived keeps it from
+  being removed. The texts say "in the worktrees' parent directory", not "beside": the bare `.scratch/` reads as
+  relative to a single-repo agent's working directory, the worktree.
 - **Agent working directory** (owner decision, deviates from the spec's "cwd = session directory"). A session made
   with one repository works in that worktree, one made with several or with none in the session directory (one with
   none has no branch, `branch` is empty): in the session directory a single-repo agent wrote files beside its
@@ -286,7 +288,7 @@ against targeted escapes.
   with step `spec` in place of mock, mock review, plan and plan check (`docs/events.md` "Course").
   `SessionSpec.specId` names the spec session: flowd copies its mocks (`layout.SessionMocks`, `.scratch/mock`, where
   the role text sends the mock-writer; links only inside the tree, no `.git`; 1000 files / 64 MiB) into the build
-  session's at the start that makes its scratch directory, so the mocks are there and no worktree holds an untracked
+  session's, once (`host.Spec.specFiles`; a copy that failed is tried again at the next start), so the mocks are there and no worktree holds an untracked
   file. Only that directory, not the whole scratch directory: a dependency tree an agent left there would use up the
   caps before the mocks, and a revision's copy would write over the builder's own scratch files. What a spec session
   left uncommitted in a worktree is not copied. A later start and a works-in session get nothing, a spec whose directory is gone neither.
@@ -383,7 +385,8 @@ against targeted escapes.
   sent now but never removed (the removal is `conflict`: stamped sent, it would be lost). Before the send flowd copies
   the revision's mocks into the build's, a fork's are its spec session's
   (`CopySpecFiles`, `POST /v1/sessions/{id}/spec-files` `{spec}`, as a build's first start, over a file of the same
-  name: the revision replaces the spec; a `.git` or a link out of the tree left behind is no failure); a copy that fails is logged and the plan goes anyway with `filesNotCopied`, the agent told
+  name: the revision replaces the spec, but a mock it dropped stays, since a revision without mocks of its own must
+  not empty the build's; a `.git` or a link out of the tree left behind is no failure); a copy that fails is logged and the plan goes anyway with `filesNotCopied`, the agent told
   to ask the owner for them. Sent: `revision_sent_at` (`Session.revisionSentAt`), and the
   revision is frozen as a built spec. The send waits while the revision works (`specBusy` under its lock, then marked
   freezing in memory so no send to it passes before the stamp; the send to the build goes after that lock, which an

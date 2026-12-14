@@ -147,7 +147,8 @@ func TestSpecFiles_copyOnRequest(t *testing.T) {
 	}
 }
 
-// Only the start that makes the scratch directory takes the mocks: a later start of the same session copies nothing.
+// The mocks are taken over once: a later start of the same session copies nothing, also after the agent removed its
+// scratch directory, which the start only makes again.
 func TestSpecFiles_onlyOnce(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -170,6 +171,16 @@ func TestSpecFiles_onlyOnce(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(dst, name)); !os.IsNotExist(err) {
 			t.Errorf("%s copied on the second start (%v)", name, err)
 		}
+	}
+	if err := r.api.StopSession(ctx, "b1", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(scratchOf(r, "build")); err != nil {
+		t.Fatal(err)
+	}
+	ensure(t, r, b1)
+	if entries, err := os.ReadDir(scratchOf(r, "build")); err != nil || len(entries) != 0 {
+		t.Errorf("after the agent removed it: %v %v, want made again and empty", entries, err)
 	}
 }
 

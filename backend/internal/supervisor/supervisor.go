@@ -1097,9 +1097,9 @@ func agentPreferences(sp flowdproto.SessionSpec, logged bool) *flowdproto.Prefer
 
 // EnsureSession implements flowdproto.API: worktrees are created as needed, the spec is written beside the log and
 // the host unit is started unless it runs. A session that works in another one (WorkIn) gets that one's working
-// directory (sharedCwd) and no worktrees; its own directory and claim are made as for any other. The session
-// directory the agent works in gets its scratch directory (layout.SessionScratch), filled once from the spec
-// session's for a build started from one.
+// directory (sharedCwd) and no worktrees; its own directory and claim are made as for any other. Any other
+// session's directory gets its scratch directory (layout.SessionScratch), and a build started from a spec session
+// that one's mocks, once.
 func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpec) (flowdproto.SessionState, error) {
 	if !layout.ValidName(sp.ID) || !layout.ValidName(sp.Name) || !layout.ValidProjectDir(sp.ProjectDir) {
 		return flowdproto.SessionState{}, invalid("session id %q, name %q or project dir %q", sp.ID, sp.Name,
@@ -1150,6 +1150,7 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	switch old, err := s.keptSpec(sp, shared); {
 	case err == nil: // a spec from before the preferences were kept has none: chosen below
 		spec.Worktrees, spec.Cwd, spec.Preferences, spec.ForkBase = old.Worktrees, old.Cwd, old.Preferences, old.ForkBase
+		spec.SpecFiles = old.SpecFiles
 	case errors.Is(err, flowdproto.ErrNotFound): // none stored yet: a first start
 	case errors.Is(err, errBadSpec):
 		if err := s.setSpecAside(sp.ID, err); err != nil {
@@ -1175,20 +1176,22 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	if err := s.claim(sp.ProjectDir, sp.Name, sp.ID); err != nil {
 		return flowdproto.SessionState{}, err
 	}
-	// The scratch directory of the session directory the agent works in, its own or the one it shares. Only the start
-	// that makes it takes over the spec session's mocks, so nothing is copied twice or over a mock the builder changed;
-	// an agent that removes the directory gets them again. The agent owns the session directory: a file or a link it
-	// put at that name fails no start, it only has no scratch directory then. Only the leaf is made, in a directory
-	// that is there and the agent's: the one a works-in session shares may be archived by now (its lock is not held),
-	// and must not come back.
-	scratch := layout.SessionScratch(sp.ProjectDir, sp.Name)
-	if sp.WorkIn != "" {
-		scratch = layout.SessionScratch(other.Session.ProjectDir, other.Session.Name)
-	}
-	if made, err := mkdirOwnedIn(s.p(path.Dir(scratch)), path.Base(scratch)); err != nil {
-		s.o.Log.Warn("scratch directory not made", "session", sp.ID, "dir", scratch, "err", err)
-	} else if made && sp.WorkIn == "" {
-		_ = s.copyFromSpec(sp, sp.ProjectDir, sp.Name) // logged there; never fails the start
+	// The session's scratch directory. The agent owns the session directory: a file or a link it put at that name
+	// fails no start, it only has no scratch directory then. A session that works in another one gets none and makes
+	// none: it uses that session's, made at that one's start, and this start does not hold that session's lock (a
+	// mkdir in a directory being archived would keep it from being removed). The spec session's mocks are taken over
+	// once, kept in the spec as Cwd is: not again after a revision replaced them, or over a mock the builder changed;
+	// a copy that failed is tried again at the next start.
+	if sp.WorkIn == "" {
+		scratch := layout.SessionScratch(sp.ProjectDir, sp.Name)
+		if _, err := mkdirOwnedIn(s.p(path.Dir(scratch)), path.Base(scratch)); err != nil {
+			s.o.Log.Warn("scratch directory not made", "session", sp.ID, "dir", scratch, "err", err)
+		} else if sp.SpecID != "" && !spec.SpecFiles && s.copyFromSpec(sp, sp.ProjectDir, sp.Name) == nil {
+			spec.SpecFiles = true
+			if err := s.writeSpec(spec); err != nil {
+				return flowdproto.SessionState{}, err
+			}
+		}
 	}
 	// A host that resumes an existing log logs no worktree.added for its spec (only a first start does): worktrees
 	// added while it was down get theirs as commands once it runs.
