@@ -223,12 +223,16 @@ func TestMocks_previewPath(t *testing.T) {
 		edit("m1", "e2", "/work/s1/flow/docs/b.html", 1, 0).
 		edit("m1", "e3", "/tmp/c.html", 1, 0).
 		edit("m1", "e4", "../../x/d.html", 1, 0).
+		edit("m1", "e5", "/work/s1/.scratch/mock/e.html", 1, 0).
+		edit("m1", "e6", "../.scratch/f.html", 1, 0).
 		done("m1")
 	var to []string
 	for _, m := range l.f.Mocks() {
 		to = append(to, m.To)
 	}
-	if want := []string{"/flow/docs/a.html", "/flow/docs/b.html", "", ""}; !reflect.DeepEqual(to, want) {
+	// The scratch directory beside the worktree is in the session directory too: where a mock goes.
+	if want := []string{"/flow/docs/a.html", "/flow/docs/b.html", "", "", "/.scratch/mock/e.html",
+		"/.scratch/f.html"}; !reflect.DeepEqual(to, want) {
 		t.Fatalf("to %q, want %q", to, want)
 	}
 }

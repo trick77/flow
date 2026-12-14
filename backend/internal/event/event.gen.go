@@ -346,8 +346,8 @@ type MessageSpec struct {
 	// message of a revision spec session, which revises it. approved: a revision's approved plan, sent to the build
 	// session as a message of its own after its first.
 	Revision SpecRevision `json:"revision,omitempty"`
-	// With revision approved: the revision's uncommitted files (its mocks) could not be copied into the build's
-	// worktrees before the send; the host tells the agent.
+	// With revision approved: the files of the revision's scratch directory (its mocks) could not be copied into the
+	// build's before the send; the host tells the agent.
 	FilesNotCopied bool `json:"filesNotCopied,omitempty"`
 }
 
@@ -1482,9 +1482,9 @@ type CourseMockFile struct {
 	Round int `json:"round"`
 	// The path as the tool gave it.
 	File string `json:"file"`
-	// The path below the session directory with a leading slash (/<worktree dir>/<path in the worktree>), as the
-	// session's files preview serves it; absent when the file lies outside the session directory or the directory is
-	// unknown.
+	// The path below the session directory with a leading slash (/.scratch/<path> in its scratch directory,
+	// /<worktree dir>/<path in the worktree> in a worktree), as the session's files preview serves it; absent when
+	// the file lies outside the session directory or the directory is unknown.
 	To string `json:"to,omitempty"`
 	// Lines added by the writes of this round; absent while a run or write call that writes it has not ended, and
 	// when they added none.

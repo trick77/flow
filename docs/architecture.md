@@ -148,6 +148,16 @@ against targeted escapes.
   a spec whose change the log already holds (flowd's kept one) is not applied again, it would undo a later change.
   **Provisional:** what Claude Code does with `sessionId` for a session it has (an init with no transcript written yet)
   and with `resume` for one it lacks is not verified.
+- **Scratch directory.** Every session directory has `.scratch` (`layout.SessionScratch`; no repository directory
+  starts with a dot), made by flowd at each start, also the one of the session a works-in session works in: the place
+  for files that belong in no repository (mocks, screenshots, check scripts). Why: in a worktree such a file is
+  untracked, and a push gate that tests the working tree refuses the push until it is moved away (mocks were written
+  into the spec session's worktree and copied into the build's: every build lost a push to it). The flow note names
+  it; an agent whose working directory is a worktree gets it as an additional directory (`noteDirs`,
+  `scratchBeside`), else a write there asks the owner; the files preview serves it as any file of the session
+  directory (`/.scratch/…`); the archive check counts nothing in it (nobody's work: an unbuilt spec session's mock goes
+  with the archive unasked); the Review panel and `files.changed` do not show it (they read worktrees). A file or link the agent
+  put at that name fails no start, the session then has none.
 - **Agent working directory** (owner decision, deviates from the spec's "cwd = session directory"). A session made
   with one repository works in that worktree, one made with several or with none in the session directory (one with
   none has no branch, `branch` is empty): in the session directory a single-repo agent wrote files beside its
@@ -254,7 +264,7 @@ against targeted escapes.
   the window a Write, Edit, MultiEdit, NotebookEdit or Bash of anyone but the mock-writer (the lead, a subagent
   launched beside it) is asked of the owner (`mockWindowScopeHook`). Flow's mode stays plan, no `session.settings`; the SDK's `acceptEdits` reports
   meanwhile are no drift. The definition keeps `permissionMode: acceptEdits` (`StartAgent.permissionMode`, only that
-  value taken). A write outside the session's directories still asks the owner. Enforced: the sidecar's spec guard (`guard.ts`, `specSession`) denies a Bash call, a
+  value taken). A write outside the session's directories still asks the owner; the role text sends the mock to the scratch directory, which is one of them. Enforced: the sidecar's spec guard (`guard.ts`, `specSession`) denies a Bash call, a
   subagent's too, in every mode, unasked, whose simple command runs `git` commit, push, pull, merge, rebase, reset,
   stash, tag, cherry-pick, revert, am or update-ref, or `gh pr`/`gh release`, the implementer's git denies in spirit
   ("Implementer sessions"); a slip guard, no boundary (`sh -c`, a variable, `gh api` pass). Its tool server is a
@@ -273,11 +283,10 @@ against targeted escapes.
   orchestrator's role text then has no planning or plan check (the spec is its plan; a small correction the owner gives
   in the build is followed, a change of scope goes back to the owner as a revision, see **Revision**) and defines no plan-reviewer subagent, and its course begins
   with step `spec` in place of mock, mock review, plan and plan check (`docs/events.md` "Course").
-  `SessionSpec.specId` names the spec session: flowd copies its uncommitted files (new or changed, not ignored, links
-  only inside the tree; 1000 files / 64 MiB per start) into each worktree it newly makes for the build session, so
-  the mocks are there. That worktree's base may be newer: a changed file is copied only where upstream left it as it
-  was at the spec's base, a new one only where upstream has none; the rest keep upstream's version and are logged by
-  name, for the builder to redo from the spec. A resume and a works-in session get nothing, a spec whose directory is gone neither.
+  `SessionSpec.specId` names the spec session: flowd copies the files of its scratch directory (links only inside
+  the tree, no `.git`; 1000 files / 64 MiB) into the build session's at the start that makes that directory, so the
+  mocks are there and no worktree holds an untracked file. What a spec session left uncommitted in a worktree is not
+  copied. A later start and a works-in session get nothing, a spec whose directory is gone neither.
   The first message carries the plan: the server (`withSpec`, under the session's lock as the send goes out) reads
   the spec session's log for the last `plan.proposed` whose `plan.resolved` was approved, its version from the
   course logged after it, and sends it as `MessageSend.spec`; the host folds it into the agent's text under
@@ -306,7 +315,7 @@ against targeted escapes.
   system prompt; one tool less, another role text or another cwd and it is all read again; plan → acceptEdits keeps
   the hit). The cache is keyed by the prefix, not by process or session id. No column of its own: the row has
   `works_in` = `spec_id` and no `parent_id`, no worktrees, no branch (the create's `repoIds` are not used); it works in
-  the spec session's directory as a started session does (`sharedCwd`), diff, repos and branch are the spec's, no
+  the spec session's directory as a started session does (`sharedCwd`), diff, repos, branch and scratch directory are the spec's, no
   mock copy; its turn facts (`files.changed`, `commits.added`, `check.ran`) are read in those worktrees
   (`host.Spec.shared`; a worker's stay with its starter), and a session it starts with no repository named gets the
   spec session's repositories (`childRepos`, by `workplaceID`). It is no worker (`isWorker`: works in the session that started it): no plan check against the spec's
@@ -369,9 +378,9 @@ against targeted escapes.
   duplicate): a busy build queues it, a stopped one is started; the host keeps `spec` on it however late and tells
   the agent it replaces the spec it was started from. Queued, it shows as "Revised spec" with its title and version,
   sent now but never removed (the removal is `conflict`: stamped sent, it would be lost). Before the send flowd copies
-  the revision's uncommitted files (its mocks) into the build's worktrees, a fork's are its spec session's
-  (`CopySpecFiles`, `POST /v1/sessions/{id}/spec-files` `{spec}`, the rules of a build's first start: a file the build
-  changed stays its own); a copy that fails is logged and the plan goes anyway with `filesNotCopied`, the agent told
+  the files of the revision's scratch directory (its mocks) into the build's, a fork's is its spec session's
+  (`CopySpecFiles`, `POST /v1/sessions/{id}/spec-files` `{spec}`, as a build's first start, over a file of the same
+  name: the revision replaces the spec); a copy that fails is logged and the plan goes anyway with `filesNotCopied`, the agent told
   to ask the owner for them. Sent: `revision_sent_at` (`Session.revisionSentAt`), and the
   revision is frozen as a built spec. The send waits while the revision works (`specBusy` under its lock, then marked
   freezing in memory so no send to it passes before the stamp; the send to the build goes after that lock, which an
@@ -1177,7 +1186,7 @@ against targeted escapes.
 - **Claude**: the SDK's `mcpServers: {flow: {type: "stdio", command, args, env}}`
   ([typescript](https://code.claude.com/docs/en/agent-sdk/typescript)), set by the host's start spec. Claude Code
   defers MCP tools until the model searches for them, so the host also appends a short note naming the server,
-  `list_projects`, `request_secret` and `preview` to the system prompt; it depends on nothing per session (only the
+  `list_projects`, `request_secret`, `preview` and the scratch directory to the system prompt; it depends on nothing per session (only the
   server's `env` does): no preview domain, no short id, no address in it, the tool reads those at call time.
 - **OpenCode**: the session's adapter registers the server at runtime, `PUT
   /api/experimental/mcp/flow?location[directory]=<session dir>` with `{config: {type: "local", command:
@@ -1336,7 +1345,7 @@ write the address there.
   of its own is ended only when nothing would be lost, else `work_would_be_lost` and it goes on working (the check runs
   again after the stop: work written in between refuses too, and leaves it stopped, which the refusal says; the turn
   that stop ended counts as reported, up to the log's end at the stop). The refusal names the repositories with work,
-  or with none the number of stray files in the session directory. Any other failure
+  or with none the number of stray files in the session directory (its scratch directory is none). Any other failure
   after the stop says so too and counts the turn as reported. The caller is read again under the locks: one archived
   meanwhile ends nothing. No subagent Flow defines may call it
   (`disallowedTools`, or no tools at all), and the sidecar denies every subagent's call unasked, in every mode: only the lead ends

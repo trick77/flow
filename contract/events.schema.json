@@ -295,7 +295,7 @@
         "version": { "type": "integer", "description": "The plan's version in the spec session's cycle, from 1; absent when not known." },
         "plan": { "type": "string", "description": "Markdown: the approved plan as proposed." },
         "revision": { "$ref": "#/$defs/SpecRevision", "description": "Absent: the plan a build session was started from. base: the plan in force of a built spec, on the first message of a revision spec session, which revises it. approved: a revision's approved plan, sent to the build session as a message of its own after its first." },
-        "filesNotCopied": { "type": "boolean", "description": "With revision approved: the revision's uncommitted files (its mocks) could not be copied into the build's worktrees before the send; the host tells the agent." }
+        "filesNotCopied": { "type": "boolean", "description": "With revision approved: the files of the revision's scratch directory (its mocks) could not be copied into the build's before the send; the host tells the agent." }
       }
     },
     "SpecRevision": { "type": "string", "enum": ["base", "approved"] },
@@ -1071,7 +1071,7 @@
       "properties": {
         "round": { "type": "integer", "description": "The mock round it was written in, from 1 (the mock step's round then)." },
         "file": { "type": "string", "description": "The path as the tool gave it." },
-        "to": { "type": "string", "description": "The path below the session directory with a leading slash (/<worktree dir>/<path in the worktree>), as the session's files preview serves it; absent when the file lies outside the session directory or the directory is unknown." },
+        "to": { "type": "string", "description": "The path below the session directory with a leading slash (/.scratch/<path> in its scratch directory, /<worktree dir>/<path in the worktree> in a worktree), as the session's files preview serves it; absent when the file lies outside the session directory or the directory is unknown." },
         "added": { "type": "integer", "description": "Lines added by the writes of this round; absent while a run or write call that writes it has not ended, and when they added none." },
         "removed": { "type": "integer", "description": "Lines removed by the writes of this round; absent while a run or write call that writes it has not ended, and when they removed none." },
         "open": { "type": "boolean", "description": "True while the run or call writing it has not ended; absent otherwise." }
