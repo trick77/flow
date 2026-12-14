@@ -42,11 +42,47 @@ func (s *Service) refuseFrozen(ctx context.Context, id string, kind event.Comman
 	if !changesSpec(kind) {
 		return nil
 	}
+	if s.isFreezing(id) {
+		return errFrozen()
+	}
 	se, err := s.Store.Get(ctx, id)
 	if err == nil && se.ArchivedAt == nil && frozen(se) {
 		return errFrozen()
 	}
 	return nil
+}
+
+// errSpecBusy refuses a freeze (a build's create) while the spec session works.
+func errSpecBusy() error {
+	return apitypes.Fail(apitypes.ErrorCodeConflict, "the spec session is still working")
+}
+
+// specBusy reports whether spec session id has a turn open (its host's live status: one may have started since the
+// row's mirror) or a command on its way to its host (sending): frozen now, that turn would run on a built spec, and a
+// plan it proposed again would take the approval back while plan replies are refused. Queued messages wait only
+// behind an open turn. Callers hold id's lock, which every send takes from its freeze check until it is on its way
+// (hostForCommand), so no send passes between this look and the freeze. A sandbox not warm runs no host: only a send
+// on its way counts then. A host from before the status in its hello: the row's open turn.
+func (s *Service) specBusy(ctx context.Context, se Session) bool {
+	if s.isSending(se.ID) {
+		return true
+	}
+	api, err := s.Sandboxes.Warm(ctx)
+	if err != nil {
+		return false
+	}
+	st, err := api.Session(ctx, se.ID)
+	if err != nil || st.Unit != flowdproto.UnitActive && st.Unit != flowdproto.UnitActivating {
+		return false
+	}
+	if !st.Hello {
+		return se.TurnStartedAt != nil
+	}
+	switch st.Status {
+	case event.SessionStatusIdle, event.SessionStatusDone, event.SessionStatusFailed, "":
+		return false
+	}
+	return true
 }
 
 // stopFrozen stops the host of spec session id, built just now, unless a turn of it runs (the owner's message sent

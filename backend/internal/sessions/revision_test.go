@@ -2,6 +2,7 @@ package sessions
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -139,6 +140,99 @@ func TestRevision_delivered(t *testing.T) {
 	}
 	if got := userMessages(t, r, next.ID); len(got) != 1 || got[0].Spec == nil || got[0].Spec.SessionID != rev.ID {
 		t.Errorf("next revision's base %+v", got)
+	}
+}
+
+// The revision's files are copied into the build's worktrees before its plan is sent; a copy that fails is logged and
+// the plan goes anyway, marked so the agent is told.
+func TestRevision_filesCopied(t *testing.T) {
+	r := newRig(t)
+	spec, build := builtSpec(t, r)
+	rev := revision(t, r, spec, "v1")
+	approve(t, r, rev.ID)
+	if got := r.sb.api.SpecFileCopies(); !slices.Equal(got, []string{build + " " + rev.ID}) {
+		t.Errorf("copies %v", got)
+	}
+	if got := userMessages(t, r, build); len(got) != 2 || got[1].Spec == nil || got[1].Spec.FilesNotCopied {
+		t.Fatalf("build's messages %+v", got)
+	}
+
+	r = newRig(t)
+	r.sb.api.SpecFilesErr = errors.New("disk full")
+	spec, build = builtSpec(t, r)
+	rev = revision(t, r, spec, "v1")
+	approve(t, r, rev.ID)
+	if got := userMessages(t, r, build); len(got) != 2 || got[1].Spec == nil || !got[1].Spec.FilesNotCopied {
+		t.Fatalf("build's messages after a failed copy %+v", got)
+	}
+	if row(t, r, rev.ID).RevisionSentAt == nil {
+		t.Error("not stamped sent")
+	}
+}
+
+// A revision approved while it still works (its turn open, a message on its way to it) is sent once that is over:
+// at its turn's end. Messages to it meanwhile go through, the freeze comes after them.
+func TestRevision_waitsForItsTurn(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	r.sb.api.Script = holdScript(t)
+	spec, build := builtSpec(t, r)
+	rev := revision(t, r, spec, "v1")
+	seedSpecLog(t, r, rev.ID)
+	if _, err := r.svc.Command(ctx, rev.ID, "h1", event.CmdMessageSend, event.MessageSend{MessageID: "h1",
+		Text: "hold on", Origin: event.MessageOriginUser}); err != nil {
+		t.Fatal(err)
+	}
+	se := row(t, r, rev.ID)
+	e := ev(t, se.LastSeq+1, 0, event.KindPlanResolved, event.PlanResolved{RequestID: "q2",
+		Decision: event.PlanDecisionApproved, Mode: event.PermissionModePlan})
+	r.svc.mirror(ctx, scripted{API: r.sb.api, evs: []event.Event{e}}, se, map[string]bool{}, map[string]toolInfo{})
+	r.svc.reviewing.Wait()
+	if row(t, r, rev.ID).SpecApprovedAt == nil {
+		t.Fatal("not approved")
+	}
+	if got := userMessages(t, r, build); len(got) != 1 {
+		t.Fatalf("sent while the revision works: %+v", got)
+	}
+	if row(t, r, rev.ID).RevisionSentAt != nil {
+		t.Fatal("stamped sent while the revision works")
+	}
+	if err := r.sb.api.StopSession(ctx, rev.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	done := r.svc.markSending(rev.ID)
+	r.svc.deliverRevision(ctx, rev.ID)
+	if row(t, r, rev.ID).RevisionSentAt != nil {
+		t.Fatal("stamped sent while a message is on its way to the revision")
+	}
+	done()
+	se = row(t, r, rev.ID)
+	e = ev(t, se.LastSeq+1, 0, event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
+	r.svc.mirror(ctx, scripted{API: r.sb.api, evs: []event.Event{e}}, se, map[string]bool{}, map[string]toolInfo{})
+	r.svc.reviewing.Wait()
+	if got := userMessages(t, r, build); len(got) != 2 || got[1].Spec == nil || got[1].Spec.SessionID != rev.ID {
+		t.Fatalf("build's messages after the turn's end %+v", got)
+	}
+}
+
+// A queued revision delivery is not the owner's to remove: it is stamped sent and would be lost. Another message's
+// removal goes to the host.
+func TestRevision_notRemoved(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	spec, build := builtSpec(t, r)
+	rev := revision(t, r, spec, "v1")
+	approve(t, r, rev.ID)
+	msg := revisionMessageID(rev.ID, *row(t, r, rev.ID).SpecApprovedAt)
+	if _, _, err := r.svc.CommandHeld(ctx, build, "remove-"+msg, event.CmdMessageRemove,
+		event.MessageRemove{MessageID: msg}, false, true); !isConflict(err, "") {
+		t.Errorf("removing the revision's delivery: %v", err)
+	}
+	for _, other := range []string{"m1", "revision-" + spec + "-1"} {
+		if _, _, err := r.svc.CommandHeld(ctx, build, "remove-"+other, event.CmdMessageRemove,
+			event.MessageRemove{MessageID: other}, false, true); isConflict(err, "") {
+			t.Errorf("removing %s: %v", other, err)
+		}
 	}
 }
 

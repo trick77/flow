@@ -22,7 +22,8 @@ const cols = `id, project_id, parent_id, name, title, title_source, title_pendin
 	recap_at, recap_pending_at, recap_closed, last_text, turn_prompt, waiting_for, background_tasks, course, turn_started_at, last_activity_at, archived_at, cleanup_pending, log_dropped,
 	pinned, settled_at, unsettled_at, client_id, schedule_target_id, owner_wrote, created_at, updated_at,
 	(SELECT t.schedule_id FROM schedule_run_targets t WHERE t.id = sessions.schedule_target_id),
-	(SELECT b.id FROM sessions b WHERE b.spec_id = sessions.id ORDER BY b.created_at, b.id LIMIT 1)`
+	(SELECT b.id FROM sessions b WHERE b.spec_id = sessions.id
+		AND (b.archived_at IS NULL OR sessions.archived_at IS NOT NULL) ORDER BY b.created_at, b.id LIMIT 1)`
 
 func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	var s Session

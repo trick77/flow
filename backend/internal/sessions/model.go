@@ -38,7 +38,9 @@ type Session struct {
 	FromSpec bool
 	// BuiltBy is the build session started from this spec session (the oldest, should there be several from before
 	// the rule of one), read with the row from the build's spec_id, no column of its own; nil: none, the spec is not
-	// built. A built spec is frozen (frozen).
+	// built. A build archived while the spec is not does not count (a row from before a build and its spec were
+	// archived together): that spec is neither frozen nor built, a build may be made from it. The one definition the
+	// freeze, the one-build check and a revision's look all read. A built spec is frozen (frozen).
 	BuiltBy *string
 	// RevisionOf is the build session whose spec this spec session revises, fixed at creation; nil: no revision, or
 	// that build is deleted.

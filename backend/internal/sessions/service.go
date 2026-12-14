@@ -231,6 +231,13 @@ type Service struct {
 	// the archive. In memory only: after Flow's restart the project's freshness marks are gone too, so that start
 	// fetches anyway.
 	worktreesUnsure map[string]bool
+	// sending counts, per session, the commands that passed refuseFrozen under the session's lock and are on their way
+	// to its host after it (hostForCommand to its answer): a build's create, under that lock too, refuses a spec
+	// session with one (specBusy), which its host cannot show yet.
+	sending map[string]int
+	// freezing holds the revisions on their way to their build (sendRevision), between its look under the revision's
+	// lock and the stamp: frozen already for refuseFrozen.
+	freezing map[string]bool
 	// flushing: FlushTitles began, no title call starts any more (guarded by mu, as titling.Go is).
 	flushing bool
 	// renames holds, per session, the helper title whose branch rename waits for the running turn's end
@@ -537,12 +544,20 @@ func (s *Service) specSession(ctx context.Context, projectID, id string) (Sessio
 // role text or another working directory and the whole conversation is read again). So only a build on the spec
 // session's model, of one Claude session (a composition's orchestrator has its own role text and subagents), from a
 // spec session whose agent ran (its provider session is known and a turn ended) and whose directory is still there
-// (not archived, its log not dropped). Any other build starts cold, in worktrees of its own.
-func forks(st settings, provider apitypes.Provider, spec Session) bool {
+// (not archived, its log not dropped), while the cache can still be warm: its last turn ended less than
+// forkCacheLife before now. Any other build starts cold, in worktrees of its own.
+func forks(st settings, provider apitypes.Provider, spec Session, now time.Time) bool {
 	return st.composition == "" && provider == apitypes.ProviderClaude && spec.Provider == string(apitypes.ProviderClaude) &&
 		st.model == spec.Model && spec.ProviderSessionID != "" && spec.TurnEndSeq > 0 && spec.ArchivedAt == nil &&
-		!spec.LogDropped
+		!spec.LogDropped && spec.TurnStartedAt == nil && now.Sub(spec.StatusAt) < forkCacheLife
 }
+
+// forkCacheLife is how long a spec session's prompt cache lives after its last request (the API's 1-hour cache), the
+// only reason a build forks: later the fork reads the whole conversation anew, at full price, and leans on a
+// transcript Claude Code may have cleaned up meanwhile (its default cleanup: 30 days), so it starts cold. The spec
+// session's last turn end is its row's status_at: the turn's end sets done or failed with its event's time, and
+// nothing changes it before the next turn.
+const forkCacheLife = time.Hour
 
 // forkOf is the spec session a build forked from (forks): its works_in is its spec_id and nobody started it. "": none.
 func forkOf(se Session) string {
@@ -624,7 +639,10 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 			return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "specId",
 				Detail: "the spec has a build session already"}
 		}
-		specTitle, fork = spec.Title, forks(st, in.Provider, spec)
+		if s.specBusy(ctx, spec) {
+			return apitypes.Session{}, errSpecBusy()
+		}
+		specTitle, fork = spec.Title, forks(st, in.Provider, spec, s.now())
 	}
 	revisionOf := ""
 	if in.Revises != "" {
@@ -2471,6 +2489,9 @@ func (s *Service) commandHeldLocked(ctx context.Context, id string, c event.Comm
 	if err := s.refuseFrozen(ctx, id, kind); err != nil {
 		return flowdproto.CommandResult{}, false, err
 	}
+	if err := s.refuseRevisionRemoval(ctx, id, c); err != nil {
+		return flowdproto.CommandResult{}, false, err
+	}
 	if kind == event.CmdMessageSendNow { // the one held command that starts a turn
 		se, err := s.Store.Get(ctx, id)
 		if err == nil {
@@ -3349,10 +3370,10 @@ func sessionBranch(b string) bool {
 // row there too (ownerWrites), for the archive that asks before it stops the host (ArchiveUnlessLossIf), and the
 // first one of a session from a spec gets the approved plan (withSpec), which changes c, or fails while the plan
 // cannot be read.
-func (s *Service) hostForCommand(ctx context.Context, id string, c *event.Command) (flowdproto.API, error) {
+func (s *Service) hostForCommand(ctx context.Context, id string, c *event.Command) (flowdproto.API, func(), error) {
 	defer s.Lock(id)()
 	if err := s.refuseFrozen(ctx, id, c.Kind); err != nil {
-		return nil, err // before the host: a built spec's is not started for it
+		return nil, func() {}, err // before the host: a built spec's is not started for it
 	}
 	api, _, err := s.ensureHost(ctx, id, "", true)
 	if err == nil {
@@ -3362,7 +3383,56 @@ func (s *Service) hostForCommand(ctx context.Context, id string, c *event.Comman
 	if err == nil {
 		err = s.withSpec(ctx, api, id, c)
 	}
-	return api, err
+	if err != nil || !changesSpec(c.Kind) {
+		return api, func() {}, err
+	}
+	return api, s.markSending(id), nil
+}
+
+// markSending counts a command of id on its way to the host (sending) until the returned func is called.
+func (s *Service) markSending(id string) func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sending == nil {
+		s.sending = map[string]int{}
+	}
+	s.sending[id]++
+	return sync.OnceFunc(func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.sending[id]--; s.sending[id] <= 0 {
+			delete(s.sending, id)
+		}
+	})
+}
+
+// markFreezing marks revision id as being sent to its build (freezing) until the returned func is called.
+func (s *Service) markFreezing(id string) func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.freezing == nil {
+		s.freezing = map[string]bool{}
+	}
+	s.freezing[id] = true
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.freezing, id)
+	}
+}
+
+// isFreezing reports whether revision id is being sent to its build (freezing).
+func (s *Service) isFreezing(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.freezing[id]
+}
+
+// isSending reports whether a command of id is on its way to its host (sending).
+func (s *Service) isSending(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sending[id] > 0
 }
 
 // ownerWrites records, with the session's lock held and before the host has the command, that the owner wrote: c is
@@ -3390,7 +3460,8 @@ func (s *Service) Command(ctx context.Context, id, cmdID string, kind event.Comm
 		return flowdproto.CommandResult{}, err
 	}
 	s.Touch(id) // before Host's lock: an idle stop waiting for it then sees the command
-	api, err := s.hostForCommand(ctx, id, &c)
+	api, sent, err := s.hostForCommand(ctx, id, &c)
+	defer sent()
 	if err != nil {
 		return flowdproto.CommandResult{}, err
 	}
@@ -3983,6 +4054,10 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 		}
 		if m.TurnEnded {
 			s.armRename(se.ID, ns)
+			if se.RevisionOf != nil {
+				// An approval waits for its turn's end (deliverRevision); beside the mirror, as below.
+				s.reviewing.Go(func() { s.deliverRevision(ctx, se.ID) })
+			}
 		}
 		if m.SpecApproved != nil {
 			// Beside the mirror: the archive stops a host and waits for the children lock, which a create holds across a

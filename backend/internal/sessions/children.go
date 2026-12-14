@@ -1068,10 +1068,11 @@ func unfinishedReviews(children []Session) int {
 }
 
 // childRepos resolves the repositories a create names, by id, full name (owner/name) or bare name, against the
-// caller's project; none named: the repositories of the caller's worktrees.
+// caller's project; none named: the repositories of the worktrees the caller works in (a forked build's are its spec
+// session's).
 func (s *Service) childRepos(ctx context.Context, caller Session, names []string) ([]string, error) {
 	if len(names) == 0 {
-		wts, err := s.Store.Worktrees(ctx, caller.ID)
+		wts, err := s.Store.Worktrees(ctx, workplaceID(caller))
 		if err != nil {
 			return nil, err
 		}
@@ -1264,7 +1265,8 @@ func (s *Service) commandSent(ctx context.Context, id, cmdID string, kind event.
 		return false, err
 	}
 	s.Touch(id) // as Command
-	api, err := s.hostForCommand(ctx, id, &c)
+	api, done, err := s.hostForCommand(ctx, id, &c)
+	defer done()
 	if err != nil {
 		return false, err
 	}

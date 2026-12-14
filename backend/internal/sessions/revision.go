@@ -2,12 +2,15 @@ package sessions
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
 )
 
 // A revision is a spec session that changes the scope of a built spec: it starts from the spec its build works by
@@ -96,33 +99,92 @@ func revisionMessageID(id string, approved time.Time) string {
 	return fmt.Sprintf("revision-%s-%d", id, approved.UnixMilli())
 }
 
+// refuseRevisionRemoval is conflict for c when it removes a queued message of build id that delivers one of its
+// revisions (revisionMessageID): the revision is stamped sent when it is queued, so removed it would never reach the
+// build. Callers hold id's lock.
+func (s *Service) refuseRevisionRemoval(ctx context.Context, id string, c event.Command) error {
+	if c.Kind != event.CmdMessageRemove {
+		return nil
+	}
+	var p event.MessageRemove
+	if json.Unmarshal(c.Data, &p) != nil || !strings.HasPrefix(p.MessageID, "revision-") {
+		return nil
+	}
+	linked, err := s.Store.Linked(ctx, id)
+	if err != nil {
+		return err
+	}
+	for _, r := range linked {
+		if r.RevisionOf != nil && *r.RevisionOf == id && strings.HasPrefix(p.MessageID, "revision-"+r.ID+"-") {
+			return apitypes.Fail(apitypes.ErrorCodeConflict,
+				"a revised spec cannot be removed: the build works by it once it runs")
+		}
+	}
+	return nil
+}
+
 // deliverRevision sends revision id's approved plan to its build session as a message (MessageSend.spec, revision
 // approved), through the path of any message: a busy build queues it, one whose host is down is started for it. Once,
 // stamped revision_sent_at: the mirror calls it at the approval, RunIdle again for one not sent (a sandbox away, a
-// restart in between). A build archived or deleted takes none: the revision stays approved and not sent. A plan that
-// cannot be had is sent as none, so the build is told to ask the owner.
+// restart in between), and at each of its turn ends. A build archived or deleted takes none: the revision stays
+// approved and not sent. A plan that cannot be had is sent as none, so the build is told to ask the owner.
+//
+// The send freezes the revision, so it waits while the revision works (specBusy, under its lock as a build's create
+// decides): the turn of the approval ends first, a message queued or on its way behind it runs first (a plan it
+// proposes again takes the approval back, and nothing is sent). Before the send the revision's files (its mocks) are
+// copied into the build's worktrees; a copy that fails is logged and the message goes anyway, telling the agent.
 func (s *Service) deliverRevision(ctx context.Context, id string) {
 	defer s.Lock("deliver-" + id)()
+	if !s.sendRevision(ctx, id) {
+		return
+	}
+	s.Publish(ctx, id)
+	s.stopFrozen(ctx, id)
+}
+
+// sendRevision is deliverRevision's send and stamp; whether it was sent. Under the revision's lock it looks whether
+// the revision works and, if not, marks it freezing (refuseFrozen refuses from then on, as for one sent); the send
+// to the build goes after that lock: holding it there would wait for the build's lock, which an archive of the
+// group takes in id order.
+func (s *Service) sendRevision(ctx context.Context, id string) bool {
+	unlock := s.Lock(id)
 	se, err := s.Store.Get(ctx, id)
 	if err != nil || se.RevisionOf == nil || se.RevisionSentAt != nil || se.SpecApprovedAt == nil || se.ArchivedAt != nil {
-		return
+		unlock()
+		return false
 	}
 	build, err := s.Store.Get(ctx, *se.RevisionOf)
 	if err != nil || build.ArchivedAt != nil {
-		return
+		unlock()
+		return false
 	}
 	api, err := s.Sandboxes.Warm(ctx)
 	if err != nil {
-		return // RunIdle tries again while the sandbox runs
+		unlock()
+		return false // RunIdle tries again while the sandbox runs
 	}
+	if s.specBusy(ctx, se) {
+		unlock()
+		return false // its turn's end tries again
+	}
+	defer s.markFreezing(id)()
+	unlock()
 	spec, err := s.approvedSpec(ctx, api, id)
 	switch {
 	case errors.Is(err, errNoSpec):
 		spec = &event.MessageSpec{SessionID: id, Title: se.Title}
 	case err != nil:
-		return // logged by approvedSpec
+		return false // logged by approvedSpec
 	}
 	spec.Revision = event.SpecRevisionApproved
+	if err := api.CopySpecFiles(ctx, build.ID, flowdproto.SpecFilesCopy{Spec: id}); err != nil {
+		if ctx.Err() != nil {
+			return false
+		}
+		s.Log.Warn("revision: copying its files into the build session's worktrees", "session", id,
+			"build", build.ID, "err", err)
+		spec.FilesNotCopied = true
+	}
 	msg := revisionMessageID(id, *se.SpecApprovedAt)
 	if _, err := s.Command(ctx, build.ID, msg, event.CmdMessageSend, event.MessageSend{MessageID: msg,
 		Origin: event.MessageOriginUser, Spec: spec}); err != nil {
@@ -130,15 +192,14 @@ func (s *Service) deliverRevision(ctx context.Context, id string) {
 			s.Log.Warn("revision: sending the approved plan to the build session", "session", id, "build", build.ID,
 				"err", err)
 		}
-		return
+		return false
 	}
 	if err := s.Store.RevisionSent(ctx, id, s.now()); err != nil {
 		s.Log.Warn("revision: stamping it sent", "session", id, "err", err)
-		return
+		return false
 	}
 	s.Log.Info("revision sent to its build session", "session", id, "build", build.ID)
-	s.Publish(ctx, id)
-	s.stopFrozen(ctx, id)
+	return true
 }
 
 // deliverRevisions runs deliverRevision for every revision approved and not sent, while the sandbox is warm: it
