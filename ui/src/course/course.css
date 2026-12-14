@@ -157,6 +157,12 @@
 .st-h > .st-tm {
   grid-area: tm;
 }
+/* No duration: the time may take its column too (a date of another day). */
+.st-h > .st-tm.wide {
+  grid-area: auto;
+  grid-row: 1;
+  grid-column: du-start / tm-end;
+}
 .st-h > .st-chev,
 .st-h > .st-nochev {
   grid-area: ch;
@@ -905,6 +911,9 @@
   }
   .st-du {
     display: none;
+  }
+  .st-h > .st-tm.wide {
+    grid-area: tm;
   }
   .st-sm {
     flex-wrap: wrap;
