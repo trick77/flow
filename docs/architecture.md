@@ -268,8 +268,8 @@ against targeted escapes.
   the build session along nor is refused for it. The fact is kept apart from the reference (`sessions.from_spec`,
   written with `spec_id`, never cleared): `SessionSpec.fromSpec` is set from it on every start, also after the
   spec's delete (an orchestrator would otherwise restart in the planned shape and role text): an
-  orchestrator's role text then has no planning or plan check (the spec is its plan; a spec that does not hold goes
-  back to the owner, who changes it in the spec session) and defines no plan-reviewer subagent, and its course begins
+  orchestrator's role text then has no planning or plan check (the spec is its plan; a small correction the owner gives
+  in the build is followed, a change of scope goes back to the owner as a revision, see **Revision**) and defines no plan-reviewer subagent, and its course begins
   with step `spec` in place of mock, mock review, plan and plan check (`docs/events.md` "Course").
   `SessionSpec.specId` names the spec session: flowd copies its uncommitted files (new or changed, not ignored, links
   only inside the tree; 1000 files / 64 MiB per start) into each worktree it newly makes for the build session, so
@@ -335,6 +335,21 @@ against targeted escapes.
   the agent scheduled dies with it (the idle stop keeps a host with scheduled work). Its review session is reached
   only from a turn of its own. Not closed: a message sent just before the build's create passes the check (the send
   goes out after the lock): its turn runs, and queued messages behind it drain, as before the freeze.
+  **Revision.** A change of scope to a built spec is a new spec session (`SessionCreate.revises`, kind spec only,
+  else `invalid_request`): it names a spec session of the project, the original or a revision sent, whose build is
+  not archived (`conflict` field `revises`: not built, build archived, or the build has a revision neither sent nor
+  archived: one at a time, decided under a per-build lock to the insert). Its row's `revision_of` is the build
+  (`Session.revisionOf`), `ON DELETE SET NULL`; no build is made from it (`specId` naming one is `conflict`). Its
+  first message carries the spec the build works by now (the revision sent last, else `spec_id`'s) as
+  `MessageSpec.revision` `base`: the host tells the agent to write the revised spec as a full plan; its course
+  counts on from that plan's version. The owner's approval sends the approved plan to the build as a message
+  (`MessageSpec.revision` `approved`, origin user, no text, id `revision-<id>-<approved ms>`, so a retry is a
+  duplicate): a busy build queues it, a stopped one is started; the host keeps `spec` on it however late and tells
+  the agent it replaces the spec it was started from. Sent: `revision_sent_at` (`Session.revisionSentAt`), and the
+  revision is frozen as a built spec. Sent from the mirror at the approval, else from `RunIdle` while the sandbox is
+  warm (a restart, a sandbox away); a revision or build archived is never sent. A revision not approved yet changes
+  nothing: the build goes on by the spec it has. Group: every revision goes with the build's archive; an open
+  one's own archive takes only itself, a sent one's the whole group.
 - **Owner preferences** (profile: `claudeAttribution`, `agentLanguage`, `agentInstructions`). Flow sends the current ones with every `SessionSpec`
   (`preferences`, read synchronously from the profile, so a session made right after a change gets it; a failed read
   fails a first start, while a session that has run, `last_seq` > 0, goes on without them with a warning, since
@@ -1760,8 +1775,8 @@ archives like a main session, nothing else would. The archive takes every sessio
 started along, with worktrees of its own or not: it waits for a `create_session` under way (one that waited for the
 archive is `session_archived`), stops them all, removes the main session's directory, archives each of them, then the
 main session. A failure up to that removal archives nothing, one after it fails the archive. A build session and the
-spec session it was started from (`spec_id`, both ways, every build of a spec from before the rule of one) are one
-group (`groupOf`): archiving either archives all of it not archived yet, each with the sessions it started, builds
+spec session it was started from (`spec_id`, both ways, every build of a spec from before the rule of one) and
+the build's revisions (`revision_of`; an open one's link counts only from the build's side) are one group (`groupOf`): archiving either archives all of it not archived yet, each with the sessions it started, builds
 first (a fork works in its spec's directory). Locks: `children-<member>` of each, their sessions, the members, by id.
 Without `drop` every one is stopped, then the check sums them all (`groupLoss`; a fork's is empty, its worktrees are
 the spec's), so the group goes as a whole or, with work to lose, not at all; `archive-check` reports the same sum.

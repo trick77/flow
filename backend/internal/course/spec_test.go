@@ -370,3 +370,34 @@ func TestOrchestrator_proposalAfterTheCheckIsNotStale(t *testing.T) {
 	l2.approved()
 	want(t, l2.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 1)
 }
+
+// planVersionOf is the plan step's version in steps, 0 without one.
+func planVersionOf(steps []event.CourseStep) int {
+	for _, s := range steps {
+		if s.ID == event.CourseStepIdPlan {
+			return s.Version
+		}
+	}
+	return 0
+}
+
+// A revision spec session's first message carries the spec in force (revision base): its first proposal continues
+// that spec's numbering. Any other first message, and the base on a later message, number from 1.
+func TestSpec_revisionContinuesTheVersion(t *testing.T) {
+	msg := func(rev event.SpecRevision) event.UserMessage {
+		return event.UserMessage{MessageID: "m", Text: "change it", Origin: event.MessageOriginUser,
+			Spec: &event.MessageSpec{SessionID: "s0", Title: "t", Version: 3, Plan: "p", Revision: rev}}
+	}
+	l := newSpecLog(t).add(event.KindMessageUser, msg(event.SpecRevisionBase)).proposed()
+	if v := planVersionOf(l.f.Steps(nil)); v != 4 {
+		t.Errorf("revision: version %d, want 4", v)
+	}
+	l = newSpecLog(t).add(event.KindMessageUser, msg("")).proposed()
+	if v := planVersionOf(l.f.Steps(nil)); v != 1 {
+		t.Errorf("no revision: version %d, want 1", v)
+	}
+	l = newSpecLog(t).proposed().add(event.KindMessageUser, msg(event.SpecRevisionBase)).proposed()
+	if v := planVersionOf(l.f.Steps(nil)); v != 2 {
+		t.Errorf("base after a proposal: version %d, want 2", v)
+	}
+}

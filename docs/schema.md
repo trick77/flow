@@ -1157,9 +1157,12 @@ Go types:
 | `spec_id` | TEXT | yes |  |  |
 | `from_spec` | INTEGER | no | `0` |  |
 | `waiting_for` | TEXT | no | `''` |  |
+| `revision_of` | TEXT | yes |  |  |
+| `revision_sent_at` | TEXT | yes |  |  |
 
 Foreign keys:
 
+- `revision_of` → `sessions` (`id`), on delete SET NULL
 - `spec_id` → `sessions` (`id`), on delete SET NULL
 - `works_in` → `sessions` (`id`), on delete SET NULL
 - `parent_id` → `sessions` (`id`), on delete SET NULL
@@ -1169,6 +1172,7 @@ Indexes:
 
 - `sessions_client_id` (`client_id`) unique where `client_id IS NOT NULL`
 - `sessions_parent` (`parent_id`)
+- `sessions_revision` (`revision_of`)
 - `sessions_schedule_target` (`schedule_target_id`) where `schedule_target_id IS NOT NULL`
 - `sessions_sidebar` (`archived_at`, `last_activity_at`)
 - `sessions_spec` (`spec_id`)
@@ -1761,6 +1765,8 @@ erDiagram
         TEXT spec_id FK
         INTEGER from_spec
         TEXT waiting_for
+        TEXT revision_of FK
+        TEXT revision_sent_at
     }
     system_samples {
         TEXT at PK
@@ -1789,6 +1795,7 @@ erDiagram
     session_requests }o--|| sessions : "from_session"
     session_worktrees }o--|| project_repos : "repo_id"
     session_worktrees }o--|| sessions : "session_id"
+    sessions }o--o| sessions : "revision_of"
     sessions }o--o| sessions : "spec_id"
     sessions }o--o| sessions : "works_in"
     sessions }o--o| sessions : "parent_id"

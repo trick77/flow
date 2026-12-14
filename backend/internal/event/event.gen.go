@@ -331,7 +331,8 @@ type Attachment struct {
 }
 
 // MessageSpec: The approved plan of the spec session a build session was started from, sent with that session's
-// first message: the agent reads it in front of the text, the timeline shows it as a card of the message.
+// first message: the agent reads it in front of the text, the timeline shows it as a card of the message. With
+// revision, a revision's: see there.
 type MessageSpec struct {
 	// The spec session.
 	SessionID string `json:"sessionId"`
@@ -341,7 +342,23 @@ type MessageSpec struct {
 	Version int `json:"version,omitempty"`
 	// Markdown: the approved plan as proposed.
 	Plan string `json:"plan"`
+	// Absent: the plan a build session was started from. base: the plan in force of a built spec, on the first
+	// message of a revision spec session, which revises it. approved: a revision's approved plan, sent to the build
+	// session as a message of its own after its first.
+	Revision SpecRevision `json:"revision,omitempty"`
 }
+
+// SpecRevision is part of the contract.
+type SpecRevision string
+
+// SpecRevision values.
+const (
+	SpecRevisionBase     SpecRevision = "base"
+	SpecRevisionApproved SpecRevision = "approved"
+)
+
+// SpecRevisionValues lists every SpecRevision.
+var SpecRevisionValues = []SpecRevision{SpecRevisionBase, SpecRevisionApproved}
 
 // UserMessage is part of the contract.
 type UserMessage struct {

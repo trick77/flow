@@ -111,13 +111,15 @@ const (
 		"- Plan: you write and revise it yourself from what `Explore` found, never the `Plan` subagent. What only the " +
 		"owner can decide, ask before you write it. Open decisions are the owner's: never resolve one silently.\n"
 	// orchestratorSpecIntro is a session from an approved spec's: planned, checked and approved in the spec session,
-	// so no plan or plan check here. A spec that does not hold goes back to the owner, who changes it there.
+	// so no plan or plan check here. A small correction the owner gives here is followed; a change of scope is a
+	// revision of the spec, which reaches this session as a message.
 	orchestratorSpecIntro = orchestratorHead + "brief, check and commit. " + orchestratorContext +
 		"- Spec: the approved spec in the owner's first message IS the plan, checked and approved in its spec session. " +
 		"Never plan again: no `ExitPlanMode`, no plan proposal, no plan check. Brief its units from it at once. Mock " +
 		"files it names are in your worktree (Flow copied them).\n" +
-		"- Spec wrong or incomplete while you build: stop and tell the owner, who changes it in the spec session; never " +
-		"re-plan on your own. Open decisions are the owner's: never resolve one silently.\n"
+		"- Spec wrong or incomplete while you build: a small correction the owner gives here, follow it. A change of " +
+		"scope: stop and tell the owner to revise the spec; the revision reaches you as a message with the revised " +
+		"spec. Never re-plan on your own. Open decisions are the owner's: never resolve one silently.\n"
 	planCheckRules = "Its brief, all it knows since it has no tools: the owner's request and answers word for word, " +
 		"the whole plan, what `Explore` reported. Judge each objection yourself and work in what holds: no new search " +
 		"for it, no second check, none for a plan revised within the same request.\n"

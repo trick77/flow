@@ -10,10 +10,11 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 )
 
-// frozen reports whether se is a built spec: a spec session a build session was started from (BuiltBy). From then
-// on the owner talks to the build session; the spec session takes nothing that would change it (refuseFrozen).
+// frozen reports whether se is a built spec: a spec session a build session was started from (BuiltBy), or a
+// revision whose approved plan was sent to its build (RevisionSentAt). From then on the owner talks to the build
+// session; the spec session takes nothing that would change it (refuseFrozen).
 func frozen(se Session) bool {
-	return rowKind(se) == apitypes.SessionKindSpec && se.BuiltBy != nil
+	return rowKind(se) == apitypes.SessionKindSpec && (se.BuiltBy != nil || se.RevisionSentAt != nil)
 }
 
 // errFrozen refuses what would change a built spec.
@@ -78,7 +79,8 @@ func (s *Service) stopFrozen(ctx context.Context, id string) {
 var errNoSpec = errors.New("from spec: the approved plan is not available")
 
 // withSpec puts the approved plan of the spec session id was started from on c, when c is the owner's message.send
-// and id has had no turn yet; callers hold id's lock. The row is the mirror and may lag behind the log, so a message
+// and id has had no turn yet; callers hold id's lock. A revision gets the plan its build works by now (currentSpec),
+// marked revision base. The row is the mirror and may lag behind the log, so a message
 // sent before the first one is mirrored gets the plan too: the host keeps it only on the session's first message
 // (Host.messaged), which also holds across server restarts and retries. The host never attaches it later, and the
 // agent's role text (an orchestrator's: the spec in the first message is its plan) counts on it, so a plan that
@@ -97,21 +99,37 @@ func (s *Service) withSpec(ctx context.Context, api flowdproto.API, id string, c
 	if err != nil {
 		return err
 	}
-	if !se.FromSpec || se.TurnStartedAt != nil || se.TurnEndSeq != 0 {
+	revision := se.RevisionOf != nil && rowKind(se) == apitypes.SessionKindSpec
+	if !se.FromSpec && !revision || se.TurnStartedAt != nil || se.TurnEndSeq != 0 {
 		return nil
 	}
+	// A revision starts from the spec its build works by now (currentSpec).
+	from := se.SpecID
+	if revision {
+		cur, err := s.currentSpec(ctx, *se.RevisionOf)
+		if err != nil {
+			return err
+		}
+		from = nil
+		if cur != "" {
+			from = &cur
+		}
+	}
 	spec := &event.MessageSpec{}
-	if se.SpecID == nil {
+	if from == nil {
 		s.Log.Warn("from spec: the spec session is deleted, the first message goes without its plan", "session", id)
 		err = errNoSpec
 	} else {
-		spec, err = s.approvedSpec(ctx, api, *se.SpecID)
+		spec, err = s.approvedSpec(ctx, api, *from)
 	}
 	switch {
 	case errors.Is(err, errNoSpec):
 		spec = &event.MessageSpec{SessionID: spec.SessionID, Title: spec.Title}
 	case err != nil:
 		return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, "the approved spec could not be read: "+err.Error())
+	}
+	if revision {
+		spec.Revision = event.SpecRevisionBase
 	}
 	m.Spec = spec
 	out, err := event.NewCommand(c.ID, c.Session, c.Kind, m)

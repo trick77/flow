@@ -40,6 +40,12 @@ type Session struct {
 	// the rule of one), read with the row from the build's spec_id, no column of its own; nil: none, the spec is not
 	// built. A built spec is frozen (frozen).
 	BuiltBy *string
+	// RevisionOf is the build session whose spec this spec session revises, fixed at creation; nil: no revision, or
+	// that build is deleted.
+	RevisionOf *string
+	// RevisionSentAt is when this revision's approved plan was sent to its build session (deliverRevision); nil: not
+	// yet. A revision sent is frozen as a built spec is.
+	RevisionSentAt *time.Time
 	// WorksIn is the session in whose worktrees (or plain directory, when that one has no repository) this one works,
 	// always its parent; it has no worktree rows. nil: a session in its own directory, which may have none either.
 	WorksIn *string

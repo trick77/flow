@@ -287,15 +287,17 @@
     },
     "MessageSpec": {
       "type": "object",
-      "description": "The approved plan of the spec session a build session was started from, sent with that session's first message: the agent reads it in front of the text, the timeline shows it as a card of the message.",
+      "description": "The approved plan of the spec session a build session was started from, sent with that session's first message: the agent reads it in front of the text, the timeline shows it as a card of the message. With revision, a revision's: see there.",
       "required": ["sessionId", "title", "plan"],
       "properties": {
         "sessionId": { "type": "string", "description": "The spec session." },
         "title": { "type": "string", "description": "The spec session's title when the message was sent." },
         "version": { "type": "integer", "description": "The plan's version in the spec session's cycle, from 1; absent when not known." },
-        "plan": { "type": "string", "description": "Markdown: the approved plan as proposed." }
+        "plan": { "type": "string", "description": "Markdown: the approved plan as proposed." },
+        "revision": { "$ref": "#/$defs/SpecRevision", "description": "Absent: the plan a build session was started from. base: the plan in force of a built spec, on the first message of a revision spec session, which revises it. approved: a revision's approved plan, sent to the build session as a message of its own after its first." }
       }
     },
+    "SpecRevision": { "type": "string", "enum": ["base", "approved"] },
     "UserMessage": {
       "type": "object",
       "required": ["messageId", "text", "origin"],

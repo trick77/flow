@@ -228,7 +228,7 @@ export interface Attachment {
 /**
  * The approved plan of the spec session a build session was started from, sent with that session's
  * first message: the agent reads it in front of the text, the timeline shows it as a card of the
- * message.
+ * message. With revision, a revision's: see there.
  */
 export interface MessageSpec {
   /** The spec session. */
@@ -239,7 +239,16 @@ export interface MessageSpec {
   version?: number;
   /** Markdown: the approved plan as proposed. */
   plan: string;
+  /**
+   * Absent: the plan a build session was started from. base: the plan in force of a built spec, on the
+   * first message of a revision spec session, which revises it. approved: a revision's approved plan,
+   * sent to the build session as a message of its own after its first.
+   */
+  revision?: SpecRevision;
 }
+
+export type SpecRevision = "base" | "approved";
+export const SPEC_REVISION_VALUES: readonly SpecRevision[] = ["base", "approved"];
 
 export interface UserMessage {
   messageId: string;

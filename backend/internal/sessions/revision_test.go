@@ -1,0 +1,200 @@
+package sessions
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
+)
+
+// revisionBody is a create of a spec session revising spec, with its first message's clientId.
+func revisionBody(spec, clientID string) string {
+	return `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"claude-opus-5-5","mode":"plan","kind":"spec",` +
+		`"revises":"` + spec + `","message":{"clientId":"` + clientID + `","text":"Change the scope"}}`
+}
+
+// builtSpec is an approved spec session of p1 with a plan in its log and its cold build session: their ids.
+func builtSpec(t *testing.T, r *rig) (spec, build string) {
+	t.Helper()
+	spec = approvedSpec(t, r, "p1")
+	seedSpecLog(t, r, spec)
+	w := create(t, r, buildBody(spec, "b-"+spec))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("build: %d %s", w.Code, w.Body)
+	}
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	return spec, s.Summary.ID
+}
+
+// revision creates a revision of spec and returns its row.
+func revision(t *testing.T, r *rig, spec, clientID string) Session {
+	t.Helper()
+	w := create(t, r, revisionBody(spec, clientID))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("revision: %d %s", w.Code, w.Body)
+	}
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	return row(t, r, s.Summary.ID)
+}
+
+// approve gives revision id an approved plan ("Plan two") and mirrors the owner's approval, which sends it.
+func approve(t *testing.T, r *rig, id string) {
+	t.Helper()
+	seedSpecLog(t, r, id)
+	se := row(t, r, id)
+	e := ev(t, se.LastSeq+1, 0, event.KindPlanResolved, event.PlanResolved{RequestID: "q2",
+		Decision: event.PlanDecisionApproved, Mode: event.PermissionModePlan})
+	r.svc.mirror(t.Context(), scripted{API: r.sb.api, evs: []event.Event{e}}, se, map[string]bool{},
+		map[string]toolInfo{})
+	r.svc.reviewing.Wait()
+}
+
+// A revision is a spec session naming a built spec, the original or a revision sent: its row belongs to the build,
+// and its first message carries the spec the build works by now, marked as the base. Refused: revises without kind
+// spec, an unknown id or no spec session, a spec not built, a second open revision; a build from a revision.
+func TestRevision_create(t *testing.T) {
+	r := newRig(t)
+	spec, build := builtSpec(t, r)
+	for name, c := range map[string]struct {
+		body string
+		code int
+	}{
+		"a build session": {`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"claude-sonnet-5-5",` +
+			`"mode":"auto","revises":"` + spec + `","message":{"clientId":"x1","text":"go"}}`, http.StatusBadRequest},
+		"unknown":   {revisionBody("nope", "x2"), http.StatusBadRequest},
+		"the build": {revisionBody(build, "x3"), http.StatusBadRequest},
+		"not built": {revisionBody(approvedSpec(t, r, "p1"), "x4"), http.StatusConflict},
+	} {
+		if w := create(t, r, c.body); w.Code != c.code || !strings.Contains(w.Body.String(), `"field":"revises"`) {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+	}
+	rev := revision(t, r, spec, "v1")
+	if rev.RevisionOf == nil || *rev.RevisionOf != build || rev.RevisionSentAt != nil || rowKind(rev) != "spec" {
+		t.Fatalf("revision row %+v", rev)
+	}
+	want := event.MessageSpec{SessionID: spec, Title: "The spec", Version: 2, Plan: "Plan two",
+		Revision: event.SpecRevisionBase}
+	if got := userMessages(t, r, rev.ID); len(got) != 1 || got[0].Text != "Change the scope" || got[0].Spec == nil ||
+		*got[0].Spec != want {
+		t.Errorf("first message %+v", got)
+	}
+	if w := create(t, r, revisionBody(spec, "v2")); w.Code != http.StatusConflict ||
+		!strings.Contains(w.Body.String(), "open revision") {
+		t.Errorf("second open revision: %d %s", w.Code, w.Body)
+	}
+	if err := r.svc.Store.ApplyMirror(t.Context(), rev.ID, Mirror{SpecApproved: &noteNow}); err != nil {
+		t.Fatal(err)
+	}
+	if w := create(t, r, buildBody(rev.ID, "b2")); w.Code != http.StatusConflict ||
+		!strings.Contains(w.Body.String(), `"field":"specId"`) {
+		t.Errorf("a build from the revision: %d %s", w.Code, w.Body)
+	}
+}
+
+// The approval sends the revision's plan to its build once, as a message with the plan marked approved; the
+// revision is frozen then, and the next revision starts from it. A build whose host is down is started for it.
+func TestRevision_delivered(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	spec, build := builtSpec(t, r)
+	rev := revision(t, r, spec, "v1")
+	if err := r.sb.api.StopSession(ctx, build, false); err != nil {
+		t.Fatal(err)
+	}
+	approve(t, r, rev.ID)
+	want := event.MessageSpec{SessionID: rev.ID, Title: rev.Title, Version: 2, Plan: "Plan two",
+		Revision: event.SpecRevisionApproved}
+	got := userMessages(t, r, build)
+	if len(got) != 2 || got[1].Text != "" || got[1].Spec == nil || *got[1].Spec != want {
+		t.Fatalf("build's messages %+v", got)
+	}
+	if u := hostUnit(t, r, build); u != flowdproto.UnitActive {
+		t.Errorf("build's host %s", u)
+	}
+	se := row(t, r, rev.ID)
+	if se.RevisionSentAt == nil || !frozen(se) {
+		t.Errorf("revision sent at %v", se.RevisionSentAt)
+	}
+	// Tried again (the idle tick, a repeat of the approval's send): nothing more.
+	r.svc.deliverRevision(ctx, rev.ID)
+	r.svc.deliverRevisions(ctx)
+	if got := userMessages(t, r, build); len(got) != 2 {
+		t.Errorf("sent again: %d messages", len(got))
+	}
+	if _, err := r.svc.Command(ctx, rev.ID, "m1", event.CmdMessageSend, event.MessageSend{MessageID: "m1",
+		Text: "more", Origin: event.MessageOriginUser}); !isConflict(err, "") {
+		t.Errorf("message to the sent revision: %v", err)
+	}
+	next := revision(t, r, rev.ID, "v2")
+	if next.RevisionOf == nil || *next.RevisionOf != build {
+		t.Fatalf("next revision of %v", next.RevisionOf)
+	}
+	if got := userMessages(t, r, next.ID); len(got) != 1 || got[0].Spec == nil || got[0].Spec.SessionID != rev.ID {
+		t.Errorf("next revision's base %+v", got)
+	}
+}
+
+// An approval the mirror's send missed goes out on the idle tick's look; an archived revision never.
+func TestRevision_due(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	spec, build := builtSpec(t, r)
+	rev := revision(t, r, spec, "v1")
+	seedSpecLog(t, r, rev.ID)
+	if err := r.svc.Store.ApplyMirror(ctx, rev.ID, Mirror{SpecApproved: &noteNow}); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.deliverRevisions(ctx)
+	if got := userMessages(t, r, build); len(got) != 2 || got[1].Spec == nil || got[1].Spec.SessionID != rev.ID {
+		t.Fatalf("build's messages %+v", got)
+	}
+
+	gone := revision(t, r, spec, "v2")
+	if err := r.svc.Archive(ctx, gone.ID); err != nil {
+		t.Fatal(err)
+	}
+	seedSpecLog(t, r, gone.ID)
+	if err := r.svc.Store.ApplyMirror(ctx, gone.ID, Mirror{SpecApproved: &noteNow}); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.deliverRevisions(ctx)
+	r.svc.deliverRevision(ctx, gone.ID)
+	if got := userMessages(t, r, build); len(got) != 2 {
+		t.Errorf("an archived revision was sent: %d messages", len(got))
+	}
+}
+
+// An open revision is archived alone; the build's archive takes the spec and every revision along, open or sent.
+func TestRevision_archiveGroup(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	spec, build := builtSpec(t, r)
+	alone := revision(t, r, spec, "v1")
+	if err := r.svc.Archive(ctx, alone.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := archived(t, r, alone.ID, spec, build); !slices.Equal(got, []bool{true, false, false}) {
+		t.Errorf("open revision's archive: %v", got)
+	}
+	sent := revision(t, r, spec, "v2")
+	approve(t, r, sent.ID)
+	open := revision(t, r, sent.ID, "v3")
+	if err := r.svc.Archive(ctx, build); err != nil {
+		t.Fatal(err)
+	}
+	if got := archived(t, r, build, spec, sent.ID, open.ID); slices.Contains(got, false) {
+		t.Errorf("build's archive: %v", got)
+	}
+	if w := create(t, r, revisionBody(spec, "v4")); w.Code != http.StatusConflict ||
+		!strings.Contains(w.Body.String(), "archived") {
+		t.Errorf("revision of an archived build: %d %s", w.Code, w.Body)
+	}
+}
