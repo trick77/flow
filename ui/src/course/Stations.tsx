@@ -264,9 +264,10 @@ export function Stations({
   // Open by default: the station the course stands at; once through, the
   // last with items. One standing empty gives way to the station holding
   // the newest item, else the last with items before it. And those holding
-  // a waiting card.
-  const holder = holderOf(stations, items);
-  const upTo = stations.findIndex((s) => stepKey(s.step) === here);
+  // a waiting card. Last and before: as the list shows them (listed).
+  const listed = inOrder(stations);
+  const holder = holderOf(listed, items);
+  const upTo = listed.findIndex((s) => stepKey(s.step) === here);
   const last = (list: Station[]) => {
     const st = [...list].reverse().find(openable);
     return st && stepKey(st.step);
@@ -280,28 +281,32 @@ export function Stations({
   const anchor = past
     ? undefined
     : here === undefined
-      ? last(stations)
-      : upTo >= 0 && openable(stations[upTo])
+      ? last(listed)
+      : upTo >= 0 && openable(listed[upTo])
         ? here
-        : (holder ?? last(stations.slice(0, upTo + 1)));
+        : (holder ?? last(listed.slice(0, upTo + 1)));
   const held = (st: Station) => st.items.some((it) => waiting.has(it.key));
   // A stale plan check asks the owner whether to check again, at the plan
-  // station: open too.
+  // station: open too, and marked as waiting while the course waits on the
+  // owner (not while the agent revises the plan).
   const stale = staleCheck(course);
-  const looked = (st: Station) => stale !== undefined && st.step.id === "plan";
+  const looked = (st: Station) =>
+    stale !== undefined && now?.mode === "you" && st.step.id === "plan";
   const byDefault = (st: Station) =>
     stepKey(st.step) === anchor || held(st) || (looked(st) && openable(st));
-  // The station following keeps in view: the one whose line waits on the
-  // owner, the line at its end; else the one holding the newest item;
+  // The station following keeps in view: the one the course waits on the
+  // owner at, its line at its end; else the one holding the newest item;
   // without one, the last open by default, else the current one's header.
   // With the trail station where the owner looks, the end of it all.
   const asking =
-    now?.mode === "you"
-      ? [...stations]
-          .reverse()
-          .find((st) => shows(slots.get(stepKey(st.step))?.wait))
+    now?.mode === "you" && now.step !== undefined
+      ? listed.find(
+          (st) =>
+            stepKey(st.step) === stepKey(now.step as CourseStep) &&
+            shows(slots.get(stepKey(st.step))?.wait),
+        )
       : undefined;
-  const opened = [...stations].reverse().find(byDefault);
+  const opened = [...listed].reverse().find(byDefault);
   const followed = past
     ? undefined
     : ((asking && stepKey(asking.step)) ??
@@ -711,7 +716,7 @@ export function Stations({
       )}
       {(stations.length > 0 || trail) && (
         <ul className="st-acc">
-          {byRepo(inOrder(stations), stationRow, repoHead("now"))}
+          {byRepo(listed, stationRow, repoHead("now"))}
           {trail && trailRow(trail)}
         </ul>
       )}
