@@ -237,3 +237,40 @@ func TestContinue_courseStays(t *testing.T) {
 		t.Errorf("%d course.updated after the restart, want %d", n, updates)
 	}
 }
+
+// Continue here starts the building with an owner's message that holds no text: the agent gets the continue's note
+// alone, and a later one with no text (the note given) the plain order to build.
+func TestContinue_startWithNoText(t *testing.T) {
+	f := newFake()
+	r := startCfg(t, Config{Spec: specSession(), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f})
+	if _, err := r.h.Command(send(t, "m1", "Spec it")); err != nil {
+		t.Fatal(err)
+	}
+	nextSend(t, f)
+	proposed(t, r, f, 1)
+	if _, err := r.h.Command(cmd(t, "pl", event.CmdPlanReply, event.PlanReply{RequestID: "pl",
+		Decision: event.PlanReplyDecisionApproved})); err != nil {
+		t.Fatal(err)
+	}
+	endTurn(f, event.TurnOutcomeCompleted)
+	r.waitKind(event.KindTurnEnded, 1)
+	if _, err := r.h.Command(cmd(t, flowdproto.SpecContinueCmd, event.CmdSettingsSet, event.SettingsSet{
+		Mode: event.PermissionModeAuto, ModeCap: event.PermissionModeAuto})); err != nil {
+		t.Fatal(err)
+	}
+	r.waitKind(event.KindSessionSettings, 1)
+	if _, err := r.h.Command(send(t, "b1", "")); err != nil {
+		t.Fatal(err)
+	}
+	if m := nextSend(t, f); m.Text != continueNoteText {
+		t.Errorf("adapter got %q", m.Text)
+	}
+	endTurn(f, event.TurnOutcomeCompleted)
+	r.waitKind(event.KindTurnEnded, 2)
+	if _, err := r.h.Command(send(t, "b2", "")); err != nil {
+		t.Fatal(err)
+	}
+	if m := nextSend(t, f); m.Text != emptyText {
+		t.Errorf("adapter got %q, want the plain order", m.Text)
+	}
+}

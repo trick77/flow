@@ -1348,10 +1348,11 @@ export interface SessionCreate {
   kind?: SessionKind;
   /**
    * Start this build session from an approved spec session of the same project: its plan goes in front
-   * of the first message. A session that is not one (unknown, another project's, not a spec, not
-   * approved), a spec session and a session another one or a schedule starts are invalid_request (field
-   * specId). A composition (model is a composition's id) needs it, else spec_required; it then starts in
-   * mode as given.
+   * of the first message, whose text may then be blank (sent as none; the title is the spec's, without
+   * holdMessage only). A session that is not one (unknown, another project's, not a spec, not approved),
+   * a spec session and a session another one or a schedule starts are invalid_request (field specId). A
+   * composition (model is a composition's id) needs it, else spec_required; it then starts in mode as
+   * given.
    */
   specId?: string;
   /** Else derived from the first message. */
@@ -1377,6 +1378,11 @@ export interface SessionUpdate {
   pinned?: boolean;
   /** True is conflict for a session another one started, and while the session or one it started is busy. */
   settled?: boolean;
+  /**
+   * With a mode that continues an approved spec session: its building starts at once, with a message of
+   * the owner's that holds no text. Ignored on any other change.
+   */
+  build?: boolean;
 }
 
 export interface SeenMark {
