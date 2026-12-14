@@ -102,6 +102,9 @@ type state struct {
 	// implementers are the open implementer runs, by tool id.
 	implementers map[string]*run
 	pending      []pend
+	// seq is the last event taken in: the follower hands an event on again after a failed pass, and one taken twice
+	// would act on the decision it asked itself.
+	seq int64
 }
 
 // pend is an asked decision waiting for what the agent does.
@@ -113,7 +116,9 @@ type pend struct {
 
 // snapshot is the course at the ask, to tell what moved since.
 type snapshot struct {
-	units     int
+	// units are the course's unit ids: a new one is a unit started (the list keeps 64 and a cycle clears it, so its
+	// length says nothing).
+	units     map[string]bool
 	mockRound int
 	planState event.CourseState
 	planRound int
@@ -139,6 +144,15 @@ func (o *Observer) init() {
 	o.once.Do(func() {
 		o.queue = make(chan job, queueLen)
 		o.live = map[string]*state{}
+		// Before this process asks anything, every pending row is an earlier one's: its queue and its calls ended
+		// with it, so no answer will come.
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if n, err := o.Store.Interrupt(ctx, o.now()); err != nil {
+			o.logger().Warn("decisions: closing an earlier run's pending questions", "err", err)
+		} else if n > 0 {
+			o.logger().Info("decisions: an earlier run's pending questions closed", "count", n)
+		}
 	})
 }
 
@@ -233,13 +247,19 @@ func (o *Observer) Observe(ctx context.Context, se metering.Session, e event.Eve
 		return nil //nolint:nilerr // an unknown or broken payload asks nothing
 	}
 	o.init()
-	st, created := o.state(ctx, se.ID)
+	st := o.state(ctx, se.ID)
 	if st == nil {
 		return nil
 	}
 	o.mu.Lock()
-	if created && st.info.RevisionOf != "" {
-		// A revision of the build's spec began: the build's open scope question was a change of scope.
+	if e.Seq <= st.seq {
+		o.mu.Unlock()
+		return nil
+	}
+	st.seq = e.Seq
+	if e.Seq == 1 && st.info.RevisionOf != "" {
+		// A revision of the build's spec began (its first event, seen once): the build's open scope question was a
+		// change of scope.
 		if b := o.live[st.info.RevisionOf]; b != nil {
 			o.act(b, e, coursemachine.ScopeChange, coursemachine.Revision)
 		}
@@ -252,21 +272,21 @@ func (o *Observer) Observe(ctx context.Context, se metering.Session, e event.Eve
 	return nil
 }
 
-// state is the session's, looked up on its first event (created true then); nil when its row cannot be read now
-// (asked again at its next event).
-func (o *Observer) state(ctx context.Context, id string) (*state, bool) {
+// state is the session's, looked up on its first event; nil when its row cannot be read now (asked again at its next
+// event).
+func (o *Observer) state(ctx context.Context, id string) *state {
 	o.mu.Lock()
 	st, ok := o.live[id]
 	o.mu.Unlock()
 	if ok {
-		return st, false
+		return st
 	}
 	info, err := o.Lookup(ctx, id)
 	if err != nil {
 		if ctx.Err() == nil {
 			o.logger().Debug("decisions: reading the session", "session", id, "err", err)
 		}
-		return nil, false
+		return nil
 	}
 	st = &state{info: info, implementers: map[string]*run{}}
 	if info.Course != "" {
@@ -278,10 +298,10 @@ func (o *Observer) state(ctx context.Context, id string) (*state, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if cur, ok := o.live[id]; ok {
-		return cur, false
+		return cur
 	}
 	o.live[id] = st
-	return st, true
+	return st
 }
 
 // run is an open implementer run.
@@ -338,7 +358,8 @@ func (o *Observer) apply(st *state, e event.Event, p any) []askNow {
 	case *event.TurnStarted:
 		st.text = ""
 	case *event.AssistantText:
-		if t := strings.TrimSpace(p.Text); t != "" {
+		// A subagent's text (parentTool set) is not the session's reply.
+		if t := strings.TrimSpace(p.Text); t != "" && e.ParentTool == "" {
 			st.text = t
 		}
 	case *event.CommitsAdded:
@@ -465,12 +486,22 @@ func (o *Observer) actCourse(st *state, e event.Event) {
 			switch {
 			case now.reviewRound > p.base.reviewRound:
 				return coursemachine.ToCodeReview, true
-			case now.units > p.base.units:
+			case newUnit(p.base.units, now.units):
 				return coursemachine.ToUnits, true
 			}
 		}
 		return "", false
 	})
+}
+
+// newUnit reports whether now holds a unit id before did not.
+func newUnit(before, now map[string]bool) bool {
+	for id := range now {
+		if !before[id] {
+			return true
+		}
+	}
+	return false
 }
 
 // actIf records the act match finds for each pending decision and keeps the rest. Under o.mu: the store calls are
@@ -541,7 +572,10 @@ func (st *state) snapshot() snapshot {
 	if st.course == nil {
 		return s
 	}
-	s.units = len(st.course.Units)
+	s.units = make(map[string]bool, len(st.course.Units))
+	for _, u := range st.course.Units {
+		s.units[u.ID] = true
+	}
 	if m := st.step(event.CourseStepIdMock); m != nil {
 		s.mockRound = m.Round
 	}

@@ -80,6 +80,18 @@ func (m *memStore) Forget(_ context.Context, before time.Time) (int64, error) {
 	return 0, nil
 }
 
+func (m *memStore) Interrupt(context.Context, time.Time) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var n int64
+	for _, r := range m.rows {
+		if r.State == StatePending {
+			r.State, r.ErrorClass, n = StateFailed, "interrupted", n+1
+		}
+	}
+	return n, nil
+}
+
 // forgotten is the cutoffs Forget was called with.
 func (m *memStore) forgotten() []time.Time {
 	m.mu.Lock()
@@ -238,6 +250,14 @@ func TestMockReviewReply(t *testing.T) {
 	d := f.answered(seq, coursemachine.MockReviewReply)
 	if d.Choice != "change" || d.Expected != string(coursemachine.ToMock) || d.Kind != "spec" {
 		t.Errorf("decision = %+v", d)
+	}
+	// The follower hands the message on again (a failed pass): it must not act as the owner writing again.
+	e, _ := event.New("s1", event.KindMessageUser, time.Unix(seq, 0), event.UserMessage{MessageID: "m",
+		Origin: event.MessageOriginUser, Text: "the button should be blue"})
+	e.Seq = seq
+	_ = f.o.Observe(context.Background(), f.se, e)
+	if d, _ := f.store.get(seq, coursemachine.MockReviewReply); d.Actual != "" {
+		t.Fatalf("the replay acted %q on its own question", d.Actual)
 	}
 	// The agent builds the next mock round: the act is "mock", a later course change does not move it.
 	f.send(event.KindCourseUpdated, course(
@@ -429,6 +449,60 @@ func TestNotObserved(t *testing.T) {
 }
 
 // A replayed event asks nothing twice.
+// The final reply is the lead's: a subagent's text logged after it is not.
+func TestOpenDecisionIgnoresSubagentText(t *testing.T) {
+	f := newFixture(t, Info{Kind: "build", FromSpec: true}, &asker{answers: map[string]decide.Answer{
+		"open_decision": {Probability: 0.1}}})
+	f.send(event.KindTurnStarted, event.TurnStarted{})
+	f.send(event.KindAssistantText, event.AssistantText{Text: "Shall I use A or B?"})
+	f.sendIn("t1", event.KindAssistantText, event.AssistantText{Text: "Done, tests green"})
+	end := f.send(event.KindTurnEnded, event.TurnEnded{})
+	f.answered(end, coursemachine.OpenDecision)
+	if in := f.ask.input("open_decision"); in != "Shall I use A or B?" {
+		t.Errorf("asked about %q", in)
+	}
+}
+
+// A unit started when the course's list is full (its length stays) is still a unit started.
+func TestUnitReportNewUnitByID(t *testing.T) {
+	f := newFixture(t, Info{Kind: "build", FromSpec: true}, &asker{answers: map[string]decide.Answer{
+		"unit_report": sure("partial")}})
+	f.send(event.KindCourseUpdated, unitsCourse(nil, []string{"a", "c"}))
+	seq := f.send(event.KindChildReported, event.ChildReported{Session: "c", Outcome: event.ReportOutcomeDone,
+		Summary: "half of it"})
+	f.answered(seq, coursemachine.UnitReport)
+	f.send(event.KindCourseUpdated, unitsCourse(nil, []string{"c", "d"})) // a dropped, d added: same length
+	if d, _ := f.store.get(seq, coursemachine.UnitReport); d.Actual != string(coursemachine.ToUnits) {
+		t.Errorf("actual = %q", d.Actual)
+	}
+}
+
+// A revision session's later event (seen first after a restart) is no revision beginning.
+func TestRevisionOnlyAtItsStart(t *testing.T) {
+	f := newFixture(t, Info{Kind: "build", FromSpec: true}, &asker{answers: map[string]decide.Answer{
+		"scope_change": sure("correction")}})
+	seq := f.send(event.KindMessageUser, event.UserMessage{Origin: event.MessageOriginUser, Text: "rename it"})
+	f.answered(seq, coursemachine.ScopeChange)
+	f.others["rev"] = Info{Kind: "spec", RevisionOf: "s1"}
+	e, _ := event.New("rev", event.KindTurnStarted, time.Unix(100, 0), event.TurnStarted{})
+	e.Seq = 40
+	_ = f.o.Observe(context.Background(), metering.Session{ID: "rev", ProjectID: "p1"}, e)
+	if d, _ := f.store.get(seq, coursemachine.ScopeChange); d.Actual != "" {
+		t.Errorf("actual = %q", d.Actual)
+	}
+}
+
+// Pending rows when the observer starts are an earlier process's: closed as interrupted before anything is asked.
+func TestEarlierPendingInterrupted(t *testing.T) {
+	m := newMem()
+	id, _, _ := m.Ask(context.Background(), Decision{SessionID: "old", Seq: 1, Question: "unit_report"})
+	o := &Observer{Store: m, Asker: &asker{}, Lookup: func(context.Context, string) (Info, error) { return Info{}, nil }}
+	o.init()
+	if r := m.rows[id]; r.State != StateFailed || r.ErrorClass != "interrupted" {
+		t.Errorf("row = %+v", r)
+	}
+}
+
 func TestReplay(t *testing.T) {
 	f := newFixture(t, Info{Kind: "build", FromSpec: true}, &asker{answers: map[string]decide.Answer{
 		"scope_change": sure("correction")}})

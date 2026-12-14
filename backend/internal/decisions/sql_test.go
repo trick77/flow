@@ -75,6 +75,16 @@ func TestSQL(t *testing.T) {
 	if got.Input != "parser done" {
 		t.Errorf("input = %q", got.Input)
 	}
+	// Interrupt closes only the pending ones.
+	id3, _, _ := s.Ask(ctx, Decision{ProjectID: "p1", SessionID: "s1", Seq: 12, Question: "scope_change",
+		Kind: "build", AskedAt: at.Add(2 * time.Minute)})
+	if n, err := s.Interrupt(ctx, at.Add(time.Hour)); err != nil || n != 1 {
+		t.Fatalf("Interrupt: %d, %v", n, err)
+	}
+	if all, _ := s.List(ctx, "scope_change", 10); len(all) != 1 || all[0].ID != id3 ||
+		all[0].State != StateFailed || all[0].ErrorClass != "interrupted" {
+		t.Errorf("after Interrupt = %+v", all)
+	}
 	// Forget blanks the texts asked before its cutoff, only those, and once.
 	if n, err := s.Forget(ctx, at.Add(30*time.Second)); err != nil || n != 1 {
 		t.Fatalf("Forget: %d, %v", n, err)
@@ -82,8 +92,9 @@ func TestSQL(t *testing.T) {
 	if n, _ := s.Forget(ctx, at.Add(30*time.Second)); n != 0 {
 		t.Errorf("second Forget blanked %d", n)
 	}
-	all, _ = s.List(ctx, "", 10)
-	if all[1].Input != "" || all[0].Input != "A or B?" || all[1].Choice != "partial" {
-		t.Errorf("after Forget: old %q, new %q", all[1].Input, all[0].Input)
+	old, _ := s.List(ctx, "unit_report", 10)
+	newer, _ := s.List(ctx, "open_decision", 10)
+	if old[0].Input != "" || newer[0].Input != "A or B?" || old[0].Choice != "partial" {
+		t.Errorf("after Forget: old %q, new %q", old[0].Input, newer[0].Input)
 	}
 }

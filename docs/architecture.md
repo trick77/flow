@@ -2715,7 +2715,9 @@ the thresholds before Flow takes a transition itself (then the course-wide guard
   labelled or checked. The observer blanks it 90 days after the ask (`TextDays`, at start and daily), so session
   text does not outlive the calibration; the pair itself stays.
 - In memory per session (dropped at `Forget`): the course, the turn's last text, its open implementer runs, the
-  pending decisions. A server restart loses the pending ones' acts: their `actual` stays empty.
+  pending decisions. A server restart loses the pending ones' acts: their `actual` stays empty. Questions still
+  unanswered then are closed `failed` `interrupted` when the next process starts, before it asks anything. An event
+  the follower hands on again is taken once (per session, by seq).
 - `GET /api/course-decisions` (token-readable) lists the pairs for calibration.
 
 ## Where state lives
