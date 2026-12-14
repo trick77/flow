@@ -69,7 +69,7 @@ func TestSpecRole(t *testing.T) {
 	for _, want := range []string{"## Spec session", "never build it", "Never commit, push, merge, tag or open a pull request",
 		"`role: plan-reviewer`", "`wait_for_sessions`", "the owner's request and answers word for word, the whole plan",
 		"Flow ends it once the owner approves", "`send_message` to the SAME session", "Start no other session",
-		"`mock-writer`", "Approved: end your turn",
+		"`mock-writer`", "in `.scratch/` beside the worktrees, never in a worktree", "Approved: end your turn",
 		"A session forked from this one to build the approved plan is told so by a `[Flow: …]` note: these rules " +
 			"then no longer hold there."} {
 		if !strings.Contains(prompt, want) {
@@ -261,7 +261,7 @@ func TestRole_fromSpec(t *testing.T) {
 	implementer := flowdproto.AgentSpec{Name: "implementer", Model: "i"}
 	planOnly := []string{"- Plan: you write and revise it", "- Plan check:", "the whole plan", "you plan, brief"}
 	specOnly := []string{"IS the plan", "Never plan again: no `ExitPlanMode`, no plan proposal, no plan check",
-		"Mock files it names are in your worktree", "A change of scope: stop and tell the owner to revise the spec",
+		"Mock files it names are in `.scratch/` beside your worktree", "A change of scope: stop and tell the owner to revise the spec",
 		"never resolve one silently"}
 	for _, tc := range []struct {
 		agents      []flowdproto.AgentSpec
