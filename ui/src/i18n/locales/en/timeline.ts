@@ -344,8 +344,7 @@ export const timeline = {
   previewMore: "+{{n}} more",
   previewCopy: "Copy address",
   previewCopied: "Copied",
-  // A code block's copy button: the visible text, then its accessible name.
-  codeCopy: "Copy",
+  // A code block's copy button, an icon alone: its accessible names.
   codeCopied: "Copied",
   codeCopyFailed: "Copy failed",
   codeCopyLabel: "Copy code",

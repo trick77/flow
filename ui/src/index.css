@@ -1407,17 +1407,14 @@ a.spec-mark:hover {
 .code-copy {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  width: 28px;
   height: 28px;
-  padding: 0 8px;
+  padding: 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--color-ink-icon);
-  font-family: var(--font-sans);
-  font-size: 0.75rem;
-  font-weight: 500;
-  line-height: 1;
   cursor: pointer;
 }
 .code-copy svg {
@@ -1438,11 +1435,6 @@ a.spec-mark:hover {
 }
 .code-copy.failed {
   color: var(--color-danger);
-}
-@media (max-width: 480px) {
-  .code-copy-text {
-    display: none;
-  }
 }
 .answer .code-wrap pre {
   padding-top: 2.375rem;

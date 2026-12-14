@@ -143,7 +143,7 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
       ? t("codeCopied")
       : copy === "failed"
         ? t("codeCopyFailed")
-        : t("codeCopy");
+        : t("codeCopyLabel");
   return (
     <div className="code-wrap">
       <div className="code-bar">
@@ -151,8 +151,8 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
         <button
           type="button"
           className={`code-copy ${copy}`}
-          aria-label={copy === "idle" ? t("codeCopyLabel") : label}
-          title={t("codeCopyLabel")}
+          aria-label={label}
+          title={label}
           onClick={() =>
             void copyText(code).then((ok) => setCopy(ok ? "copied" : "failed"))
           }
@@ -164,9 +164,6 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
               copy === "copied" ? "check" : copy === "failed" ? "x" : "copy"
             }
           />
-          <span className="code-copy-text" aria-hidden="true">
-            {label}
-          </span>
         </button>
       </div>
       <pre>
