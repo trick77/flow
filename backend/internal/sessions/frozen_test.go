@@ -142,6 +142,30 @@ func TestBuild_specWorking(t *testing.T) {
 	}
 }
 
+// A message left queued in the spec session's log, its host down, counts as work: no build, the spec stays unbuilt;
+// once the message left the queue the build is made.
+func TestBuild_specQueued(t *testing.T) {
+	r := newRig(t)
+	spec := approvedSpec(t, r, "p1")
+	l := &specLog{t: t, id: spec}
+	l.add(event.KindPlanProposed, event.PlanProposed{RequestID: "q1", Plan: "Plan"})
+	l.add(event.KindPlanResolved, event.PlanResolved{RequestID: "q1", Decision: event.PlanDecisionApproved})
+	l.add(event.KindMessageQueued, event.MessageQueued{MessageID: "m9", Text: "one more", Origin: event.MessageOriginUser})
+	r.sb.api.Seed(spec, l.log, int64(len(l.log)))
+	if w := create(t, r, buildBody(spec, "b1")); w.Code != http.StatusConflict ||
+		!strings.Contains(w.Body.String(), "still working") {
+		t.Fatalf("build with a queued message: %d %s", w.Code, w.Body)
+	}
+	if se := row(t, r, spec); se.BuiltBy != nil {
+		t.Fatalf("built by %v", *se.BuiltBy)
+	}
+	l.add(event.KindMessageDequeued, event.MessageDequeued{MessageID: "m9", Reason: event.DequeueReasonRemoved})
+	r.sb.api.Seed(spec, l.log, int64(len(l.log)))
+	if w := create(t, r, buildBody(spec, "b2")); w.Code != http.StatusCreated {
+		t.Errorf("build once the queue is empty: %d %s", w.Code, w.Body)
+	}
+}
+
 // Two creates from one spec at the same moment make one build.
 func TestBuild_onePerSpecAtOnce(t *testing.T) {
 	r := newRig(t)

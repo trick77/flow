@@ -18,6 +18,7 @@ import (
 
 	"github.com/trick77/ship/kit/sse"
 
+	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdclient"
@@ -189,6 +190,9 @@ type Service struct {
 	// RunReports' goroutine (replyPass), as requestsSweptAt, the last sweepRequests (zero: none yet).
 	replyBackoff    map[string]reportBackoff
 	requestsSweptAt time.Time
+	// revisionBackoff is the back-off of each approved revision whose send failed, by its id, in memory only; owned by
+	// RunIdle's goroutine (deliverRevisions).
+	revisionBackoff map[string]reportBackoff
 	// titling holds the background title calls (FlushTitles and tests wait for them).
 	titling sync.WaitGroup
 	// recovering holds the read-backs of the sessions' schedules after Start (tests wait for them); recoverOne lets
@@ -556,8 +560,9 @@ func forks(st settings, provider apitypes.Provider, spec Session, now time.Time)
 // only reason a build forks: later the fork reads the whole conversation anew, at full price, and leans on a
 // transcript Claude Code may have cleaned up meanwhile (its default cleanup: 30 days), so it starts cold. The spec
 // session's last turn end is its row's status_at: the turn's end sets done or failed with its event's time, and
-// nothing changes it before the next turn.
-const forkCacheLife = time.Hour
+// nothing changes it before the next turn. The same life by which a fork's host drops the spec role text at a cold
+// resume (adapterkit.AgentState.CacheCold).
+const forkCacheLife = adapterkit.CacheLife
 
 // forkOf is the spec session a build forked from (forks): its works_in is its spec_id and nobody started it. "": none.
 func forkOf(se Session) string {

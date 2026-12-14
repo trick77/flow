@@ -59,10 +59,12 @@ func errSpecBusy() error {
 
 // specBusy reports whether spec session id has a turn open (its host's live status: one may have started since the
 // row's mirror) or a command on its way to its host (sending): frozen now, that turn would run on a built spec, and a
-// plan it proposed again would take the approval back while plan replies are refused. Queued messages wait only
-// behind an open turn. Callers hold id's lock, which every send takes from its freeze check until it is on its way
-// (hostForCommand), so no send passes between this look and the freeze. A sandbox not warm runs no host: only a send
-// on its way counts then. A host from before the status in its hello: the row's open turn.
+// plan it proposed again would take the approval back while plan replies are refused. A message left queued in its
+// log counts too, its host down or idle (a host stopped mid-turn, one started held): frozen, it would wait unseen
+// until some later start of the host ran it on the built spec; a log that cannot be read counts as busy, the owner
+// tries again. Callers hold id's lock, which every send takes from its freeze check until it is on its way
+// (hostForCommand), so no send passes between this look and the freeze. A sandbox not warm runs no host and its log
+// is not read: only a send on its way counts then. A host from before the status in its hello: the row's open turn.
 func (s *Service) specBusy(ctx context.Context, se Session) bool {
 	if s.isSending(se.ID) {
 		return true
@@ -71,6 +73,18 @@ func (s *Service) specBusy(ctx context.Context, se Session) bool {
 	if err != nil {
 		return false
 	}
+	if hostBusy(ctx, api, se) {
+		return true
+	}
+	queued, err := hasQueued(ctx, api, se.ID)
+	if err != nil && ctx.Err() == nil {
+		s.Log.Warn("spec session: reading its queue", "session", se.ID, "err", err)
+	}
+	return queued || err != nil
+}
+
+// hostBusy is specBusy's look at the host's live status.
+func hostBusy(ctx context.Context, api flowdproto.API, se Session) bool {
 	st, err := api.Session(ctx, se.ID)
 	if err != nil || st.Unit != flowdproto.UnitActive && st.Unit != flowdproto.UnitActivating {
 		return false
