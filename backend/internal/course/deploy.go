@@ -20,6 +20,10 @@ var deployLine = regexp.MustCompile(`^deploy (\S+) (done|failed|running) (.+) (\
 // the state as the agent sent it (spaces kept).
 var listedRun = regexp.MustCompile(` last deploy (\S+)`)
 
+// listedTarget is one line of the list of targets with a last run: <server> <project>/<service> <image>
+// version=<version> <state>[...] last deploy <id> <state>, the version the target runs now.
+var listedTarget = regexp.MustCompile(`^(.+) (\S*)/(\S*) \S+ version=(\S+) .* last deploy (\S+) (.+)$`)
+
 // lostAnswer is in the deploy tool's answer when flowd dropped the call unanswered (mcp's childUnreachable): the
 // start may have started a run all the same. A refusal (busy, not deployable, …) started none.
 const lostAnswer = "(flowd_unreachable)"
@@ -83,6 +87,23 @@ func (f *Fold) claims(c deployCall, r runLine) bool {
 		strings.TrimPrefix(c.version, "v") == strings.TrimPrefix(r.after, "v")
 }
 
+// listedClaim finds in a list of targets the last run the lost start claims, ended done, its target now running the
+// version the start asked for: after a self deploy the agent cannot know the run's id, the list is all it reads. A
+// failed or rolled back run keeps the old version and claims nothing here.
+func (f *Fold) listedClaim(output string) (runLine, bool) {
+	for _, l := range strings.Split(output, "\n") {
+		m := listedTarget.FindStringSubmatch(strings.TrimRight(l, "\r"))
+		if m == nil || m[6] != deployDone {
+			continue
+		}
+		r := runLine{id: m[5], state: m[6], server: m[1], project: m[2], service: m[3], after: m[4]}
+		if f.claims(*f.lostStart, r) {
+			return r, true
+		}
+	}
+	return runLine{}, false
+}
+
 // seeRuns records the runs answer names, in its first line or as targets' last runs, at the begin of the call that
 // had them (they were there by then).
 func (f *Fold) seeRuns(output string, at time.Time) {
@@ -114,7 +135,12 @@ func (f *Fold) deployFinished(c deployCall, ok bool, output string, m mark, at t
 	if c.stale {
 		return
 	}
+	// A call begun before the lost start names only runs that were there before it.
+	claiming := f.lostStart != nil && !c.at.Before(f.lostStart.at)
 	r, found := deployRun(output)
+	if !found && !c.start && claiming {
+		r, found = f.listedClaim(output)
+	}
 	if !found {
 		if c.start && strings.Contains(output, lostAnswer) {
 			f.lostStart = &c
@@ -129,7 +155,7 @@ func (f *Fold) deployFinished(c deployCall, ok bool, output string, m mark, at t
 			f.deployRuns[id] = c.at
 		}
 		f.lostStart = nil // a later start answered: the lost one is not looked for any more
-	case !known && f.lostStart != nil && f.claims(*f.lostStart, r):
+	case !known && claiming && f.claims(*f.lostStart, r):
 		f.deployRuns[id] = f.lostStart.at
 		f.lostStart = nil
 	}
