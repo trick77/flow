@@ -382,7 +382,8 @@ func roleOf(f SessionFact, ok, ledgerParent bool) apitypes.UsageRoleKind {
 		return apitypes.UsageRoleKindPlanReviewer
 	case f.ReviewRole == "reviewer":
 		return apitypes.UsageRoleKindReviewer
-	case f.WorksIn != nil:
+	case f.WorksIn != nil && f.ParentID != nil:
+		// A build forked from its spec session works in that one's worktrees too, started by the owner: standard.
 		return apitypes.UsageRoleKindImplementer
 	case f.ParentID != nil || ledgerParent:
 		return apitypes.UsageRoleKindStarted

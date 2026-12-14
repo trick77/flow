@@ -100,6 +100,11 @@ export interface StartSpec {
   // specSession: a spec session, which never commits; its shell commands
   // that would are denied (guard.ts, specGuardMatcher).
   specSession?: boolean;
+  // forkOf: a build forked from this spec session, on its first start only
+  // (resume false). The query forks the spec session's conversation under
+  // sessionId (buildOptions), and priorCostUsd/priorModelUsage are the spec
+  // session's: the SDK's totals continue from the forked transcript's.
+  forkOf?: string;
 }
 
 // StartAgent is one subagent definition; effort is never default (the SDK
@@ -295,6 +300,12 @@ export function parseStartSpec(v: unknown): StartSpec | string {
     return "guardSocket";
   if (s.specSession !== undefined && typeof s.specSession !== "boolean")
     return "specSession";
+  if (
+    s.forkOf !== undefined &&
+    (typeof s.forkOf !== "string" || s.forkOf === "" || s.resume === true)
+  ) {
+    return "forkOf";
+  }
   return s as unknown as StartSpec;
 }
 
@@ -738,8 +749,15 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
     };
   }
   // sessionId on the first start, resume afterwards: the SDK refuses both
-  // together (without forkSession).
+  // together (without forkSession). A fork's first start resumes the spec
+  // session with forkSession, which takes sessionId as the new session's id:
+  // the Flow session id stays the SDK's. Once its init came (st.resume) it
+  // resumes its own.
   if (st.resume) o.resume = spec.sessionId;
-  else o.sessionId = spec.sessionId;
+  else if (spec.forkOf !== undefined) {
+    o.resume = spec.forkOf;
+    o.forkSession = true;
+    o.sessionId = spec.sessionId;
+  } else o.sessionId = spec.sessionId;
   return o;
 }

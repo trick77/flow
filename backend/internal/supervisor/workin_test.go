@@ -4,9 +4,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/eventlog"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host"
 	"github.com/trick77/flow/internal/layout"
@@ -52,6 +56,71 @@ func TestWorkIn_runsInTheOthersDir(t *testing.T) {
 				t.Errorf("own directory: %v, %v; want it empty", ents, err)
 			}
 		})
+	}
+}
+
+// A build forked from a spec session starts as that one does: its directory, the preferences it kept (not the
+// profile's now), its worktrees for the note, and what it had spent (counted as the host counts a resume). A session
+// working in another one without forking it gets the profile's and no spent base.
+func TestWorkIn_fork(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	ctx := context.Background()
+	lead := sessionSpec("s1", "lead", "trick77/toolkit", "trick77/ship")
+	lead.Spec, lead.Preferences = true, flowdproto.Preferences{Language: "de-CH", Instructions: "Be terse."}
+	ensure(t, r, lead)
+	if err := r.api.StopSession(ctx, "s1", false); err != nil {
+		t.Fatal(err)
+	}
+	w, _, err := eventlog.Open(filepath.Join(r.root, layout.EventLog("s1")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cost := 0.5
+	for _, e := range []struct {
+		kind event.EventKind
+		p    any
+	}{
+		{event.KindNotice, event.Notice{Code: host.NoticeProviderSession, Level: event.NoticeLevelInfo}},
+		{event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted, CostUSD: &cost,
+			ModelTotals: []event.ModelUsage{{Model: "m", InputTokens: 7, OutputTokens: 3}}}},
+	} {
+		ev, err := event.New("s1", e.kind, time.Now(), e.p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ev.Turn = "t-1"
+		if _, err := w.Append(ev); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = w.Close()
+	fork := workIn("s2", "build", "s1")
+	fork.ForkOf, fork.SpecID, fork.FromSpec = "s1", "s1", true
+	fork.Preferences = flowdproto.Preferences{Language: "en"}
+	plain := workIn("s3", "impl", "s1")
+	plain.ParentID, plain.Preferences = "s1", flowdproto.Preferences{Language: "en"}
+	ensure(t, r, fork, plain)
+
+	kept := sessionSpecOf(t, r, "s1")
+	got := sessionSpecOf(t, r, "s2")
+	if got.Cwd != layout.SessionDir(testPD, "lead") || got.Cwd != kept.Cwd || len(got.Worktrees) != 0 {
+		t.Errorf("fork cwd %q, worktrees %+v; spec session's cwd %q", got.Cwd, got.Worktrees, kept.Cwd)
+	}
+	if got.Preferences == nil || *got.Preferences != *kept.Preferences || got.Preferences.Language != "de-CH" {
+		t.Errorf("fork preferences %+v, spec session's %+v", got.Preferences, kept.Preferences)
+	}
+	if !reflect.DeepEqual(got.Shared, kept.Worktrees) || len(got.Shared) != 2 {
+		t.Errorf("fork shared %+v, spec session's worktrees %+v", got.Shared, kept.Worktrees)
+	}
+	if got.ForkBase == nil || got.ForkBase.CostUSD != 0.5 || len(got.ForkBase.ModelTotals) != 1 {
+		t.Errorf("fork base %+v", got.ForkBase)
+	}
+	other := sessionSpecOf(t, r, "s3")
+	if other.Preferences == nil || other.Preferences.Language != "en" || other.ForkBase != nil ||
+		len(other.Shared) != 2 {
+		t.Errorf("plain worker's spec: preferences %+v, base %+v, shared %d", other.Preferences, other.ForkBase,
+			len(other.Shared))
 	}
 }
 

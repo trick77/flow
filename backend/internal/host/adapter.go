@@ -9,6 +9,7 @@ import (
 	"strconv"
 
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/mcp"
@@ -67,7 +68,7 @@ func newClaudeAdapter(spec Spec, paths Paths, logPath, version string, environ [
 			ProjectID: s.ProjectID, Attribution: prefs.Attribution, OwnerPrompt: OwnerPrompt(prefs), Role: s.Role,
 			Composition: s.Composition, Agents: s.Agents, Spec: s.Spec, FromSpec: s.FromSpec, ScheduleRun: s.ScheduleRun,
 			Deploy: s.Deploy, Child: s.ParentID != "", AttachmentsDir: attachmentsDir(logPath), AdmitSocket: layout.FlowdSocket,
-			NoteDirs: noteDirs(s.ProjectDir)},
+			NoteDirs: noteDirs(s.ProjectDir), ForkOf: s.ForkOf, Shared: sharedWorktrees(spec.Shared)},
 		State: state,
 		Log:   log,
 	}
@@ -101,7 +102,7 @@ func newOpenCodeAdapter(spec Spec, logPath string, environ []string, state func(
 		Mode:        s.Mode,
 		ModeCap:     s.ModeCap,
 		OwnerPrompt: OwnerPrompt(prefs),
-		Implementer: s.WorkIn != "" && s.ReviewRole == "",
+		Implementer: s.Worker() && s.ReviewRole == "",
 		Reviewer:    s.ReviewRole,
 		// BinDir's symlink, not this host's resolved binary: serve outlives the host, and old releases are pruned.
 		MCPCommand: []string{layout.BinDir + "/flowd", "mcp"},
@@ -117,6 +118,16 @@ func newOpenCodeAdapter(spec Spec, logPath string, environ []string, state func(
 		},
 		Log: log,
 	}), nil
+}
+
+// sharedWorktrees are the worktrees of the session this one works in (Spec.Shared), as that one's log names them.
+func sharedWorktrees(wts []flowdproto.WorktreeState) []event.WorktreeAdded {
+	var out []event.WorktreeAdded
+	for _, w := range wts {
+		out = append(out, event.WorktreeAdded{Repo: w.Repo, Branch: w.Branch, Path: w.Path, BaseRef: w.BaseRef,
+			BaseSHA: w.BaseSHA})
+	}
+	return out
 }
 
 // attachmentsDir is the session's attachments directory beside its event log (layout.AttachmentsDir for the default

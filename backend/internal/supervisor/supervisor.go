@@ -959,46 +959,63 @@ func cwdIn(cwd, dir string) bool {
 }
 
 // sharedCwd is the working directory of a session that works in another one (sp.WorkIn): the other's, from the spec
-// flowd stored for it, never from the request. An error when the other cannot lend one: unknown here, of another
-// project, itself working in a third session, its directory not chosen yet, no longer its own (archived: the claim is
-// gone or another session's) or missing. Never the session's own empty directory instead.
-func (s *Supervisor) sharedCwd(sp flowdproto.SessionSpec) (string, error) {
+// flowd stored for it, never from the request, with that stored spec. An error when the other cannot lend one:
+// unknown here, of another project, itself working in a third session, its directory not chosen yet, no longer its
+// own (archived: the claim is gone or another session's) or missing. Never the session's own empty directory instead.
+func (s *Supervisor) sharedCwd(sp flowdproto.SessionSpec) (string, host.Spec, error) {
 	if sp.WorkIn == sp.ID || len(sp.Worktrees) > 0 {
-		return "", invalid("session %s: works in session %q with worktrees %d", sp.ID, sp.WorkIn, len(sp.Worktrees))
+		return "", host.Spec{}, invalid("session %s: works in session %q with worktrees %d", sp.ID, sp.WorkIn,
+			len(sp.Worktrees))
 	}
 	other, err := s.readSpec(sp.WorkIn)
 	if errors.Is(err, flowdproto.ErrNotFound) {
 		// Not ErrNotFound: that would read as this session being unknown.
-		return "", invalid("session %s works in session %s, which flowd does not know", sp.ID, sp.WorkIn)
+		return "", host.Spec{}, invalid("session %s works in session %s, which flowd does not know", sp.ID, sp.WorkIn)
 	}
 	if err != nil {
-		return "", fmt.Errorf("session %s works in session %s: %w", sp.ID, sp.WorkIn, err)
+		return "", host.Spec{}, fmt.Errorf("session %s works in session %s: %w", sp.ID, sp.WorkIn, err)
 	}
 	if other.Session.ProjectDir != sp.ProjectDir {
-		return "", invalid("session %s works in session %s of another project", sp.ID, sp.WorkIn)
+		return "", host.Spec{}, invalid("session %s works in session %s of another project", sp.ID, sp.WorkIn)
 	}
 	if other.Session.WorkIn != "" {
-		return "", invalid("session %s works in session %s, which has no working directory of its own", sp.ID, sp.WorkIn)
+		return "", host.Spec{}, invalid("session %s works in session %s, which has no working directory of its own",
+			sp.ID, sp.WorkIn)
 	}
 	if other.Cwd == "" {
-		return "", invalid("session %s works in session %s, which has no working directory yet", sp.ID, sp.WorkIn)
+		return "", host.Spec{}, invalid("session %s works in session %s, which has no working directory yet", sp.ID,
+			sp.WorkIn)
 	}
 	b, err := os.ReadFile(s.p(layout.SessionClaim(other.Session.ProjectDir, other.Session.Name))) //nolint:gosec // layout path
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
+		return "", host.Spec{}, err
 	}
 	if err != nil || strings.TrimSpace(string(b)) != sp.WorkIn {
-		return "", invalid("session %s works in session %s, which no longer holds its directory", sp.ID, sp.WorkIn)
+		return "", host.Spec{}, invalid("session %s works in session %s, which no longer holds its directory", sp.ID,
+			sp.WorkIn)
 	}
 	dir := other.AgentDir()
 	fi, err := os.Stat(s.p(dir))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
+		return "", host.Spec{}, err
 	}
 	if err != nil || !fi.IsDir() {
-		return "", invalid("session %s works in session %s, whose directory %s is gone", sp.ID, sp.WorkIn, dir)
+		return "", host.Spec{}, invalid("session %s works in session %s, whose directory %s is gone", sp.ID, sp.WorkIn,
+			dir)
 	}
-	return dir, nil
+	return dir, other, nil
+}
+
+// forkBase is what spec session id had spent by the end of its log (host.SpentIn), for a build forked from it at
+// its first start (host.Spec.ForkBase). A log that cannot be read fails the start: the fork's totals would hold the
+// spec session's.
+func (s *Supervisor) forkBase(id string) (*host.Spent, error) {
+	evs, err := s.eventLogReader(id).Read(0, 0)
+	if err != nil {
+		return nil, fmt.Errorf("reading the log of spec session %s: %w", id, err)
+	}
+	b := host.SpentIn(evs)
+	return &b, nil
 }
 
 // keptSpec is the spec stored for the session, as readSpec, held against what Flow asks for now: a working directory
@@ -1103,12 +1120,13 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	if err := s.envReady(); err != nil {
 		return flowdproto.SessionState{}, err
 	}
-	shared := ""
+	shared, other := "", host.Spec{}
 	if sp.WorkIn != "" {
-		if shared, err = s.sharedCwd(sp); err != nil {
+		if shared, other, err = s.sharedCwd(sp); err != nil {
 			return flowdproto.SessionState{}, err
 		}
 	}
+	fork := sp.ForkOf != "" && sp.ForkOf == sp.WorkIn
 	// Before anything is written or started: an OpenCode host connects to opencode serve at once, so the session must
 	// learn here, not from a first failed turn, whether its provider can run. A host started only to close a turn a
 	// sandbox stop cut (resume reason sandbox_start) logs that turn lost without running an agent: it needs neither a
@@ -1129,7 +1147,7 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	spec := host.Spec{Session: sp, Dir: layout.SessionDir(sp.ProjectDir, sp.Name)}
 	switch old, err := s.keptSpec(sp, shared); {
 	case err == nil: // a spec from before the preferences were kept has none: chosen below
-		spec.Worktrees, spec.Cwd, spec.Preferences = old.Worktrees, old.Cwd, old.Preferences
+		spec.Worktrees, spec.Cwd, spec.Preferences, spec.ForkBase = old.Worktrees, old.Cwd, old.Preferences, old.ForkBase
 	case errors.Is(err, flowdproto.ErrNotFound): // none stored yet: a first start
 	case errors.Is(err, errBadSpec):
 		if err := s.setSpecAside(sp.ID, err); err != nil {
@@ -1139,7 +1157,7 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 		return flowdproto.SessionState{}, err
 	}
 	if sp.WorkIn != "" {
-		spec.Worktrees, spec.Cwd = nil, shared
+		spec.Worktrees, spec.Cwd, spec.Shared = nil, shared, other.Worktrees
 	}
 	for _, dir := range []string{s.p(layout.SessionDir(sp.ProjectDir, sp.Name)), filepath.Dir(s.p(layout.EventLog(sp.ID))),
 		filepath.Dir(s.p(layout.HostSocket(sp.ID)))} {
@@ -1186,6 +1204,17 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	}
 	if spec.Preferences == nil {
 		spec.Preferences, dirty = agentPreferences(sp, resumed), true
+		if fork && !resumed {
+			// The spec session's, not the profile's: they shape the system prompt the fork must share with it.
+			p := other.AgentPreferences()
+			spec.Preferences = &p
+		}
+	}
+	if fork && spec.ForkBase == nil && !resumed {
+		if spec.ForkBase, err = s.forkBase(sp.ForkOf); err != nil {
+			return flowdproto.SessionState{}, err
+		}
+		dirty = true
 	}
 	if dirty {
 		if err := s.writeSpec(spec); err != nil {

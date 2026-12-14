@@ -886,7 +886,7 @@ func childText(se Session) string {
 // (stuckReview). A spec session's is used again, but no create of its archives it (childCreate).
 func (s *Service) finishedWorker(se Session) bool {
 	mayGoOn := se.ReviewRole == "" && (se.TurnInterrupted || se.StatusSeq == 0)
-	if se.WorksIn == nil || se.ArchivedAt != nil || mayGoOn || se.ReportedSeq < se.StatusSeq ||
+	if !isWorker(se) || se.ArchivedAt != nil || mayGoOn || se.ReportedSeq < se.StatusSeq ||
 		se.Status != string(event.SessionStatusDone) && se.Status != string(event.SessionStatusFailed) && !stuckReview(se) {
 		return false
 	}
@@ -996,7 +996,7 @@ func (s *Service) keepWorkersStopped(ctx, pass context.Context, id string) {
 // checkPlan refuses work for an implementer whose worktrees' owner is in plan: no host start, no message. What its
 // queue holds stays there. A review session, in plan itself, works on.
 func (s *Service) checkPlan(ctx context.Context, se Session) error {
-	if se.WorksIn == nil || se.ReviewRole != "" {
+	if !isWorker(se) || se.ReviewRole != "" {
 		return nil
 	}
 	lead, err := s.Store.Get(ctx, *se.WorksIn)
@@ -1022,13 +1022,22 @@ func (s *Service) stopWorker(ctx context.Context, api flowdproto.API, id string)
 	return nil
 }
 
-// worksIn lists the sessions not archived that work in the session's worktrees; only its own started ones can.
+// worksIn lists the workers (isWorker) of the session not archived: the sessions it started that work in its
+// worktrees. A build forked from it works there too and is none of them.
 func (s *Service) worksIn(ctx context.Context, id string) ([]Session, error) {
 	list, err := s.Store.Children(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(list, func(c Session) bool { return c.WorksIn == nil || *c.WorksIn != id }), nil
+	return slices.DeleteFunc(list, func(c Session) bool { return !isWorker(c) || *c.WorksIn != id }), nil
+}
+
+// isWorker reports whether the session works in the worktrees of the session that started it: an implementer or a
+// review session, whose work, plan check, stop for plan, auto-archive and messaging follow from its starter. A build
+// forked from its spec session works in that one's worktrees as well (forkOf), but the owner started it: it shares
+// the workplace (directory, diff, branch shown) and nothing else.
+func isWorker(se Session) bool {
+	return se.WorksIn != nil && se.ParentID != nil && *se.ParentID == *se.WorksIn
 }
 
 // unfinished counts the started sessions that hold a place under MaxChildren: all but done and failed ones (idle,
@@ -1139,7 +1148,7 @@ func (s *Service) peerSend(ctx context.Context, reqID string, caller, target Ses
 		return none, refuse("session %s is this session", target.ID)
 	case target.ArchivedAt != nil:
 		return none, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "session "+target.ID+" is archived")
-	case target.WorksIn != nil:
+	case isWorker(target):
 		return none, apitypes.Fail(apitypes.ErrorCodeForbidden, "session "+target.ID+
 			" works in another session's worktrees: message that session")
 	case target.ParentID != nil:
@@ -1307,7 +1316,7 @@ func (s *Service) startedSend(ctx context.Context, reqID string, caller Session,
 	if field, ok := ValidMessage(reqID, in.Text); !ok {
 		return nil, refuse("the message's %s is blank or too long", field)
 	}
-	if target.WorksIn != nil {
+	if isWorker(target) {
 		// Held until the message is sent: a change of the caller to plan stops the session after it (stopWorkers).
 		defer s.Lock("children-" + caller.ID)()
 		if caller, err = s.childCaller(ctx, caller.ID); err != nil {
@@ -1386,7 +1395,7 @@ func (s *Service) childEnd(ctx context.Context, reqID string, caller Session, in
 	ids := []string{target.ID}
 	s.holdReports(ids)
 	defer func() { s.releaseReports(ctx, ids, told) }()
-	if target.WorksIn != nil {
+	if isWorker(target) {
 		err = s.archiveLocked(ctx, target.ID, nil, true)
 	} else {
 		var stopped bool

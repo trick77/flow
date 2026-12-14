@@ -458,15 +458,19 @@ export class Session {
     this.model = spec.model;
     this.effort = spec.effort ?? "default";
     this.resumeNext = spec.resume;
+    // A fork's first start continues a conversation, and the SDK its totals
+    // (sdk.d.ts, total_cost_usd: "a resumed or forked session continues from
+    // the total its transcript saved"): the spec session's are its baseline.
+    const continues = spec.resume || spec.forkOf !== undefined;
     this.translator = new Translator({
       cwd: spec.cwd,
       ...(spec.claudeAuth !== undefined && { claudeAuth: spec.claudeAuth }),
       modeCap: () => this.modeCap,
-      resumed: spec.resume,
+      resumed: continues,
       mode: () => this.mode,
       contextLimit: () => this.contextLimit,
       bashCwd: (id) => this.cwds.take(id),
-      ...(spec.resume
+      ...(continues
         ? spec.priorCostUsd !== undefined && { priorCostUsd: spec.priorCostUsd }
         : { priorCostUsd: 0 }),
       ...(spec.priorModelUsage !== undefined && {

@@ -1048,7 +1048,9 @@ export interface SessionSummary {
   composition?: string;
   /**
    * The id of the session whose worktrees this one works in; repos and branch are then that session's.
-   * Absent (empty): a session with its own worktrees.
+   * With parentId the same session: one it started (an implementer or review session). Without parentId:
+   * a build forked from its spec session (specId), the owner's like any other. Absent (empty): a session
+   * with its own worktrees.
    */
   worksIn?: string;
   /** Absent: not a review session. */
@@ -1346,11 +1348,14 @@ export interface SessionCreate {
   kind?: SessionKind;
   /**
    * Start this build session from an approved spec session of the same project: its plan goes in front
-   * of the first message, whose text may then be blank (sent as none; the title is the spec's, without
-   * holdMessage only). A session that is not one (unknown, another project's, not a spec, not approved),
-   * a spec session and a session another one or a schedule starts are invalid_request (field specId). A
-   * composition (model is a composition's id) needs it, else spec_required; it then starts in mode as
-   * given.
+   * of the first message, whose text may then be blank. A Claude build on the spec session's model, not
+   * a composition, from a spec session whose agent ran and that is not archived forks that session's
+   * conversation instead (its prompt cache): it works in the spec session's worktrees (worksIn, repoIds
+   * unused, no branch of its own) and its first message tells the agent to build the plan above. The
+   * text may be blank either way (sent as none; the title is the spec's, without holdMessage only). A
+   * session that is not one (unknown, another project's, not a spec, not approved), a spec session and a
+   * session another one or a schedule starts are invalid_request (field specId). A composition (model is
+   * a composition's id) needs it, else spec_required; it then starts in mode as given.
    */
   specId?: string;
   /** Else derived from the first message. */

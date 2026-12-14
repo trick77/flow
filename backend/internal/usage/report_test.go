@@ -143,17 +143,19 @@ func TestUsageReport_roles(t *testing.T) {
 	for _, x := range []struct{ id, set string }{
 		{"standard", ""},
 		{"orc", `role = 'orchestrator'`},
-		{"impl", `works_in = 'parent'`},
+		{"impl", `works_in = 'parent', parent_id = 'parent'`},
 		{"plan", `review_role = 'plan-reviewer', works_in = 'parent'`},
 		{"rev", `review_role = 'reviewer', works_in = 'parent'`},
 		{"started", `parent_id = 'parent'`},
+		// A build forked from its spec session: works in it, nobody started it.
+		{"fork", `works_in = 'parent', spec_id = 'parent', from_spec = 1`},
 	} {
 		r.session(t, x.id, "claude", "api_key")
 		if x.set != "" {
 			r.exec(t, `UPDATE sessions SET `+x.set+` WHERE id = ?`, x.id)
 		}
 	}
-	for i, id := range []string{"standard", "orc", "impl", "plan", "rev", "started"} {
+	for i, id := range []string{"standard", "orc", "impl", "plan", "rev", "started", "fork"} {
 		r.turnIn(t, metering.Turn{SessionID: id, Seq: 1, Turn: "t1", Provider: "claude", InputTokens: 1}, "p1",
 			t0.Add(time.Duration(i)*time.Minute))
 	}

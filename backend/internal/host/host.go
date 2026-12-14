@@ -51,6 +51,14 @@ type Spec struct {
 	// gets the zero value, not the current ones: attribution off from then on, no language, no instructions. nil
 	// only before flowd chose.
 	Preferences *flowdproto.Preferences `json:"preferences,omitempty"`
+	// Shared are the worktrees of the session this one works in (Session.WorkIn), as flowd keeps them at this start:
+	// the agent's worktree note names them as that session's own note does. Empty for any other session.
+	Shared []flowdproto.WorktreeState `json:"shared,omitempty"`
+	// ForkBase is what the spec session had spent when a build forked from it (Session.ForkOf) first started, read
+	// from its log and kept as Cwd is. The SDK's totals of a forked session continue from the transcript's: its first
+	// result carries the spec session's cost and usage, so the agent is started with them as its prior ones and the
+	// fork's own turns count from there. nil for any other session.
+	ForkBase *Spent `json:"forkBase,omitempty"`
 }
 
 // AgentPreferences are the preferences the agent runs with: the kept ones, the defaults without (attribution off).
@@ -708,8 +716,17 @@ type AgentState = adapterkit.AgentState
 func (h *Host) AgentState() AgentState {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return AgentState{Resume: h.provider, PriorCostUSD: math.Round(h.costUSD*1e9) / 1e9,
-		PriorModelUsage: slices.Clone(h.modelTotals), Model: h.model, Effort: h.effort,
+	// A fork's SDK totals hold its spec session's too (Spec.ForkBase): its own turns' modelTotals do already, its
+	// reported costs are only its own.
+	cost, totals := h.costUSD, h.modelTotals
+	if b := h.cfg.Spec.ForkBase; b != nil {
+		cost += b.CostUSD
+		if len(totals) == 0 {
+			totals = b.ModelTotals
+		}
+	}
+	return AgentState{Resume: h.provider, PriorCostUSD: math.Round(cost*1e9) / 1e9,
+		PriorModelUsage: slices.Clone(totals), Model: h.model, Effort: h.effort,
 		Mode: capped(h.mode, h.modeCap), ModeCap: h.modeCap, Worktrees: slices.Clone(h.worktrees)}
 }
 
@@ -1408,8 +1425,9 @@ const (
 var errReportInQueue = &CommandError{Code: hostproto.CodeInvalid, Detail: "a report cannot be removed or sent now"}
 
 // agentText is the text the adapter gets for m: another session's message and a report carry a first line naming the
-// sender; the owner's own text is unchanged. reports are the reports a child_report message delivers.
-func agentText(m event.MessageSend, reports []event.ChildReport) string {
+// sender; the owner's own text is unchanged. reports are the reports a child_report message delivers. fork: the session
+// is a build forked from its spec session (forkText for the first message).
+func agentText(m event.MessageSend, reports []event.ChildReport, fork bool) string {
 	switch m.Origin {
 	case event.MessageOriginParentSession:
 		return fromParent + "\n" + m.Text
@@ -1437,7 +1455,10 @@ func agentText(m event.MessageSend, reports []event.ChildReport) string {
 		}
 		return strings.Join(blocks, "\n\n")
 	}
-	if m.Spec != nil {
+	switch {
+	case m.Spec != nil && fork:
+		return forkText(m.Spec, m.Text)
+	case m.Spec != nil:
 		return specText(m.Spec, m.Text)
 	}
 	return m.Text
@@ -1548,7 +1569,7 @@ func (h *Host) startTurn(cmd string, m event.MessageSend, reports []event.Messag
 		id = m.MessageID
 	}
 	m.WhenBusy, m.Report = "", nil
-	m.Text = agentText(m, delivered)
+	m.Text = agentText(m, delivered, h.cfg.Spec.Session.ForkOf != "")
 	m.Spec = nil // in the text now
 	if c, err := event.NewCommand(id, h.cfg.Spec.Session.ID, event.CmdMessageSend, m); err == nil {
 		// The snapshot is taken before the adapter gets the message (facts.go): the turn's change begins where the
@@ -1683,7 +1704,7 @@ func (h *Host) steers(m event.MessageSend) bool {
 // adapter says what became of it: steeredRead, steeredStart or steeredBack.
 func (h *Host) steer(cmd string, m event.MessageSend) error {
 	out := m
-	out.Text = agentText(m, nil)
+	out.Text = agentText(m, nil, h.cfg.Spec.Session.ForkOf != "")
 	c, err := event.NewCommand(cmd, h.cfg.Spec.Session.ID, event.CmdMessageSend, out)
 	if err != nil {
 		return &CommandError{Code: hostproto.CodeInvalid, Detail: err.Error()}

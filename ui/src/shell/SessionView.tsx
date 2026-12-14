@@ -1117,7 +1117,9 @@ function MainView({
   const liveTurnOrigin = down ? undefined : folded.turnOrigin;
   const warm = sandbox?.state === "warm";
   const diff = useDiffPanel({
-    sessionId: session.id,
+    // A build forked from its spec session works in that one's worktrees
+    // (worksIn): the panel reads those.
+    sessionId: session.worksIn || session.id,
     sessionRepos: session.repos,
     turnOpen: folded.turnOpen,
     // Its own calls and tasks, and the sessions working in its worktrees

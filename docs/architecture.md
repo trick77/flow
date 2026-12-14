@@ -135,7 +135,8 @@ against targeted escapes.
   which an existing sandbox's image may hold, exit at startup; argv puts the token on the command line, which counts
   as readable inside the sandbox anyway) and its note in `appendSystemPrompt`, `version` (the sidecar sets
   `CLAUDE_AGENT_SDK_CLIENT_APP=flow/<version>` from it; `CLAUDE_CODE_ENTRYPOINT=sdk-ts` it always sets itself),
-  `priorCostUsd` and `priorModelUsage` on a resume. All of it is read from the log at each sidecar start, never from
+  `priorCostUsd` and `priorModelUsage` on a resume, `forkOf` on a fork's first start (with the prior ones: "From a
+  spec", "Fork"). All of it is read from the log at each sidecar start, never from
   the sidecar. `resume`: the first `session.started` draft (the SDK's `system/init`) inside a turn is logged once as
   `notice {provider_session}`, the only evidence the provider has the session (the host's own `session.started` proves
   nothing; the replay, also in logs from before the marker, never reports an init). `priorCostUsd` = sum of the
@@ -165,7 +166,8 @@ against targeted escapes.
   different append on a later start (sdk.d.ts, `systemPrompt`). **Provisional:** that a resumed session already
   recorded honours the new append is not verified. Single-repo sessions now read project settings and `.mcp.json`
   from the worktree. Exception: an implementer or review session (see 6) has no worktree and works in the directory of the
-  session that started it (its worktree, or its session directory with several or none), resolved again at each start.
+  session that started it (its worktree, or its session directory with several or none), resolved again at each start;
+  a build forked from its spec session likewise in the spec session's ("From a spec", "Fork").
 - **Session role** (`sessions.role`: `standard`, `orchestrator`). Set at creation and fixed: a Claude session whose
   model is a composition's id becomes an `orchestrator` session on the model and effort it resolves to; the row
   records the id (`sessions.composition`; an orchestrator row without a known one counts as `orchestrated`). Three
@@ -291,11 +293,37 @@ against targeted escapes.
   `spec` with no `plan` (id and title as far as known): the host heads the agent's text with one sentence that the
   approved spec could not be attached and to ask the owner for it before building (`specText`), and logs
   `message.user` without `spec`, so neither the timeline nor the course shows an empty spec.
+  **Fork.** A build from a spec on the spec session's current model, provider Claude, no composition, from a spec
+  session whose agent ran (`provider_session_id` known, a turn ended), not archived, its log not dropped, forks the
+  spec session's conversation; any other build from a spec starts cold as above. Why, the only reason: the spec
+  session's prompt cache. Measured on SDK 0.3.341 against the API: a query with `resume` = the spec's id and
+  `forkSession` reads the whole cached conversation exactly when the request prefix is the same (model, tool list,
+  system prompt; one tool less, another role text or another cwd and it is all read again; plan → acceptEdits keeps
+  the hit). The cache is keyed by the prefix, not by process or session id. No column of its own: the row has
+  `works_in` = `spec_id` and no `parent_id`, no worktrees, no branch (the create's `repoIds` are not used); it works in
+  the spec session's directory as a started session does (`sharedCwd`), diff, repos and branch are the spec's, no
+  mock copy. It is no worker (`isWorker`: works in the session that started it): no plan check against the spec's
+  plan mode, no auto-archive as finished, not stopped by `stopWorkers`, messaged as any owner's session, usage role
+  `standard`. `SessionSpec.forkOf` → `claude.Session.ForkOf` → start line `forkOf` on the first start only (no
+  `notice {provider_session}` yet); the sidecar then passes `resume` = forkOf, `forkSession`, `sessionId` = the
+  fork's own (the SDK takes `sessionId` with `resume` only with `forkSession`), later starts resume the fork's own id.
+  Same prefix on every start: the spec session's role text and `mock-writer` (`SpecRole`), the worktree note of its
+  worktrees (flowd hands a works-in session the other's in `host.Spec.shared`), flow note, deploy tool and rule, the
+  spec session's kept preferences (flowd, at the fork's first start, not the profile's), model. Not: `specSession`
+  (the guard), mode and cap, the id. Its first message carries no plan to the agent (`forkText`: the owner approved
+  the plan above, this fork builds it, the spec rules of the role text no longer hold, then the owner's text); the
+  server still sends `spec` with the plan, so `message.user` and the timeline's card are as for any build from a
+  spec. Cost: the SDK's totals of a forked session continue from the transcript's (sdk.d.ts, `total_cost_usd`; not
+  measured), so flowd reads what the spec session had spent from its log at the fork's first start
+  (`host.Spec.forkBase`, kept), and the host adds it to the fork's prior cost on every start (its model totals until
+  the fork logged its own); the fork's turns report only their own. Archiving: the spec's archive removes the
+  directory the fork works in (its next start fails, `sharedCwd`); the fork's archive removes only its own directory.
 - **Owner preferences** (profile: `claudeAttribution`, `agentLanguage`, `agentInstructions`). Flow sends the current ones with every `SessionSpec`
   (`preferences`, read synchronously from the profile, so a session made right after a change gets it; a failed read
   fails a first start, while a session that has run, `last_seq` > 0, goes on without them with a warning, since
   flowd ignores them there and a send or stop must not fail for them); flowd keeps
-  the ones of the session's first start in `host.Spec.preferences`, as it keeps `cwd`, and ignores later ones. Rule:
+  the ones of the session's first start in `host.Spec.preferences` (a fork: its spec session's kept ones), as it keeps
+  `cwd`, and ignores later ones. Rule:
   **a session keeps the preferences it started with**, through sidecar restarts, host restarts and resumes; a change
   reaches new sessions only (the Settings page says so). Why: they shape the system prompt and settings layer, and the
   SDK records the first request's prompt by default; whether a resumed, recorded session honours a different append is
