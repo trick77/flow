@@ -294,15 +294,20 @@ against targeted escapes.
   approved spec could not be attached and to ask the owner for it before building (`specText`), and logs
   `message.user` without `spec`, so neither the timeline nor the course shows an empty spec.
   **Fork.** A build from a spec on the spec session's current model, provider Claude, no composition, from a spec
-  session whose agent ran (`provider_session_id` known, a turn ended), not archived, its log not dropped, forks the
+  session whose agent ran (`provider_session_id` known, a turn ended), not archived, its log not dropped, whose last
+  turn ended less than an hour ago (`forkCacheLife`, the prompt cache's life; the row's `status_at`, which the turn's
+  end sets to done or failed and nothing moves before the next turn), forks the
   spec session's conversation; any other build from a spec starts cold as above. Why, the only reason: the spec
-  session's prompt cache. Measured on SDK 0.3.341 against the API: a query with `resume` = the spec's id and
+  session's prompt cache. Later the fork would read the whole conversation at full price and lean on a transcript
+  Claude Code may have cleaned up (its default: 30 days), and a fork that cannot resume fails every start. Measured on SDK 0.3.341 against the API: a query with `resume` = the spec's id and
   `forkSession` reads the whole cached conversation exactly when the request prefix is the same (model, tool list,
   system prompt; one tool less, another role text or another cwd and it is all read again; plan → acceptEdits keeps
   the hit). The cache is keyed by the prefix, not by process or session id. No column of its own: the row has
   `works_in` = `spec_id` and no `parent_id`, no worktrees, no branch (the create's `repoIds` are not used); it works in
   the spec session's directory as a started session does (`sharedCwd`), diff, repos and branch are the spec's, no
-  mock copy. It is no worker (`isWorker`: works in the session that started it): no plan check against the spec's
+  mock copy; its turn facts (`files.changed`, `commits.added`, `check.ran`) are read in those worktrees
+  (`host.Spec.shared`; a worker's stay with its starter), and a session it starts with no repository named gets the
+  spec session's repositories (`childRepos`, by `workplaceID`). It is no worker (`isWorker`: works in the session that started it): no plan check against the spec's
   plan mode, no auto-archive as finished, not stopped by `stopWorkers`, messaged as any owner's session, usage role
   `standard`. `SessionSpec.forkOf` → `claude.Session.ForkOf` → start line `forkOf` on the first start only (no
   `notice {provider_session}` yet); the sidecar then passes `resume` = forkOf, `forkSession`, `sessionId` = the
@@ -320,12 +325,19 @@ against targeted escapes.
   ("Session" in "Lifecycles"); the fork is stopped and archived before the spec's directory goes, and its own archive
   removes only its own directory. A repository's removal deletes an archived fork with its spec and counts a live one
   working in an archived spec's worktree as in use: a fork never works in no directory.
-  **Built.** One spec session, one build (owner's rule): a create naming a spec that some session's `spec_id` names,
-  archived or not, is `conflict` (field `specId`); a deleted build (a failed create's undo) frees it. Decided under the
+  **Built.** One spec session, one build (owner's rule): a create naming a spec that some session's `spec_id` names
+  is `conflict` (field `specId`); a deleted build (a failed create's undo) frees it, and so does a build archived
+  while the spec is not (rows from before a build and its spec were archived together: such a spec would stay frozen
+  for good). Decided under the
   spec session's lock from the look to the insert, so of two creates at once one makes it. No unique index: rows
   from before may hold several builds of one spec. `Session.builtBy` is the build (the oldest), read with the row
-  (`BuiltBy`, a subquery on `sessions_spec`, no column; a list costs no query per row); the create publishes the spec
-  session, and the undo of a failed one again. A built spec is frozen: the owner talks to the build session. Refused
+  (`BuiltBy`, a subquery on `sessions_spec`, no column; a list costs no query per row), the one definition the
+  freeze, this check and a revision's look read; the create publishes the spec
+  session, and the undo of a failed one again. Refused `conflict` ("the spec session is still working") while the
+  spec session works (`specBusy`): its host's live status shows a turn (queued messages wait only behind one), or a
+  send passed the freeze check under its lock and has not had the host's answer yet (`Service.sending`, counted from
+  inside the lock): frozen then, that turn would run on a built spec, and a plan it proposed again would clear the
+  approval while plan replies are refused. The Build station's buttons are off with that sentence while a turn runs. A built spec is frozen: the owner talks to the build session. Refused
   `conflict` ("the spec is built: write to its build session"), under the spec session's lock as the build's create,
   before any host start: `message.send` of any origin (the owner's, a peer's `send_message`, a report), `send_now`,
   `shell.run`, `plan.reply`, `settings.set` (`Update`'s model, effort, mode; `changeSettings` again under the lock,
@@ -333,8 +345,8 @@ against targeted escapes.
   permission and question replies (they end what runs), archive. A peer's reply to it counts as delivered, a report
   to it as told, unsent. The create also stops the spec session's host unless a turn of it runs: a cron or wake-up
   the agent scheduled dies with it (the idle stop keeps a host with scheduled work). Its review session is reached
-  only from a turn of its own. Not closed: a message sent just before the build's create passes the check (the send
-  goes out after the lock): its turn runs, and queued messages behind it drain, as before the freeze.
+  only from a turn of its own. A turn still open on a built spec (one that began before the freeze, a host from
+  before the status in its hello) keeps Stop on the read-only bar.
   **Revision.** A change of scope to a built spec is a new spec session (`SessionCreate.revises`, kind spec only,
   else `invalid_request`): it names a spec session of the project, the original or a revision sent, whose build is
   not archived (`conflict` field `revises`: not built, build archived, or the build has a revision neither sent nor
@@ -345,11 +357,22 @@ against targeted escapes.
   counts on from that plan's version. The owner's approval sends the approved plan to the build as a message
   (`MessageSpec.revision` `approved`, origin user, no text, id `revision-<id>-<approved ms>`, so a retry is a
   duplicate): a busy build queues it, a stopped one is started; the host keeps `spec` on it however late and tells
-  the agent it replaces the spec it was started from. Sent: `revision_sent_at` (`Session.revisionSentAt`), and the
-  revision is frozen as a built spec. Sent from the mirror at the approval, else from `RunIdle` while the sandbox is
-  warm (a restart, a sandbox away); a revision or build archived is never sent. A revision not approved yet changes
+  the agent it replaces the spec it was started from. Queued, it shows as "Revised spec" with its title and version,
+  sent now but never removed (the removal is `conflict`: stamped sent, it would be lost). Before the send flowd copies
+  the revision's uncommitted files (its mocks) into the build's worktrees, a fork's are its spec session's
+  (`CopySpecFiles`, `POST /v1/sessions/{id}/spec-files` `{spec}`, the rules of a build's first start: a file the build
+  changed stays its own); a copy that fails is logged and the plan goes anyway with `filesNotCopied`, the agent told
+  to ask the owner for them. Sent: `revision_sent_at` (`Session.revisionSentAt`), and the
+  revision is frozen as a built spec. The send waits while the revision works (`specBusy` under its lock, then marked
+  freezing in memory so no send to it passes before the stamp; the send to the build goes after that lock, which an
+  archive of the group would otherwise wait on in id order): the approval's own turn ends first, a message behind it
+  runs first (a plan it proposes again takes the approval back, nothing is sent). Sent from the mirror at the approval
+  and at each of the revision's turn ends, else from `RunIdle` while the sandbox is
+  warm (a restart, a sandbox away); a revision or build archived is never sent. The build's course shows the revision
+  as its spec from then on (`specRef`). A revision not approved yet changes
   nothing: the build goes on by the spec it has. Group: every revision goes with the build's archive; an open
-  one's own archive takes only itself, a sent one's the whole group.
+  one's own archive takes only itself (its line under the build has the one action Archive), a sent one's the whole
+  group.
 - **Owner preferences** (profile: `claudeAttribution`, `agentLanguage`, `agentInstructions`). Flow sends the current ones with every `SessionSpec`
   (`preferences`, read synchronously from the profile, so a session made right after a change gets it; a failed read
   fails a first start, while a session that has run, `last_seq` > 0, goes on without them with a warning, since
