@@ -407,13 +407,10 @@ document.getElementById("steps").innerHTML = [
       `<div class="card"><h4>Plan v4</h4><ul><li>2 API: PR states and the override <i>(changed)</i></li><li>4 Tests <i>(changed)</i></li><li>5 Merge queues as a second entry point <i>(new)</i></li></ul><p style="margin:8px 0 0">Checked by the plan reviewer.</p><div class="acts"><span class="btn primary">Approve</span><span class="btn">Ask for changes</span></div></div>`,
       composer("Message the spec session")) }),
   step({ n: 6, title: "Approved, v4 goes to the running build", who: "the revision's spec session",
-    cap: "The approved revision's Build station names the build it was written for first. This is the piece missing today: a plan reaches a build only in its first message.",
+    cap: "The approval sends the revision to the build it was written for, with no further step. From then on the revision is read-only too.",
     side: guard({ kids: kid({ pre: SHEET, title: "v4 · approved 15.12.2026", quiet: true, ready: true }) + v3 + unitA + unitB + unitC }) + other,
     pane: pane(`${SHEET}${GUARD}${chip("v4 · approved")}`,
-      `<div class="card"><h4>Build</h4><p>This revision was written for a running build.</p><div class="ways" style="grid-template-columns:1.4fr 1fr">
-        <div><b>Send v4 to ${GUARD}</b><span class="btn primary">Send to the build</span></div>
-        <div><b>Start a new build from v4</b><span class="btn">Start</span></div></div></div>`,
-      composer("Message the spec session")) }),
+      `<div class="card"><h4>Build</h4><p>Sent to the build session.</p><div class="acts"><span class="btn primary">Open the build</span><span class="btn">Revise as a new spec</span></div></div>`, "") }),
   step({ n: 7, title: "The orchestrator builds on v4", who: "the orchestrator",
     cap: "The build gets what changed since v3 as a card on its timeline, and from then on both specs are read-only: v4 the one that holds, v3 superseded.",
     side: guard({ kids: specKid(4, "15.12.2026") + kid({ pre: SHEET, title: "v3 · superseded", quiet: true }) + unitA + unitB + unitC +
