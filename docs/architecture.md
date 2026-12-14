@@ -285,7 +285,10 @@ against targeted escapes.
   agent: the sidecar's spec guard reads the cap at every call and goes with the lift; the approval that continues is
   allowed like a build session's, its `ExitPlanMode` result carries one sentence that the spec rules are lifted
   (PostToolUse); a continue after the approval heads the owner's next message with that sentence (host,
-  `continueNote`, from the log). The role text stays until the host restarts; a restarted one starts the standard
+  `continueNote`, from the log). Continue here (`PATCH … build`) sends that next message itself: an owner's message
+  with no text under the fixed id `spec-build` (a repeat is the host's duplicate), which the agent gets as the
+  sentence alone; the timeline shows it as a line, no bubble. A plain mode change sends none. The role text stays
+  until the host restarts; a restarted one starts the standard
   role, no mock-writer (`claude.Session.Spec` off), since the spec text forbids what it now does. OpenCode drops the
   spec rules and agent with the cap and swaps the `flow-spec` entry for the lifting sentence. The course keeps the
   spec's steps as they were at the continue and its approval: the host folds nothing after (`courseFrozen`), since
@@ -295,7 +298,10 @@ against targeted escapes.
   `session.settings` lifting its cap (a continued spec's later plans are its own build work), its version from the
   course logged after it, and sends it as `MessageSend.spec`; the host folds it into the agent's text under
   "Approved spec (from the spec session …)" and "The owner's message:", and logs `message.user` with the owner's text
-  and `spec` beside it, which the timeline shows as a card. Only the first: the server asks while its row shows no
+  and `spec` beside it, which the timeline shows as a card. The owner may send no text (the plan is the task, so a
+  forced "build it" would only become the title): the create takes a blank text with `specId` (not with
+  `holdMessage`, whose later send needs text), sends it as "", titles the session after the spec with no helper
+  title, and the host ends the agent's text with an order to build instead of "The owner's message:". Only the first: the server asks while its row shows no
   turn (a mirror, it may lag), the host keeps it only while its log holds no `message.user` or `message.queued`
   (`Host.messaged`, rebuilt from the log at every start; a retried command is a duplicate by id), so it attaches
   once and never twice. Since it never attaches later and an orchestrator's role text counts on the plan, a plan

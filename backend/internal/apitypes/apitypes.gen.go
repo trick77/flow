@@ -1626,9 +1626,10 @@ type SessionCreate struct {
 	// and is invalid_request (field kind) for a session another one or a schedule starts.
 	Kind SessionKind `json:"kind,omitempty"`
 	// Start this build session from an approved spec session of the same project: its plan goes in front of the
-	// first message. A session that is not one (unknown, another project's, not a spec, not approved), a spec
-	// session and a session another one or a schedule starts are invalid_request (field specId). A composition
-	// (model is a composition's id) needs it, else spec_required; it then starts in mode as given.
+	// first message, whose text may then be blank (sent as none; the title is the spec's, without holdMessage only).
+	// A session that is not one (unknown, another project's, not a spec, not approved), a spec session and a session
+	// another one or a schedule starts are invalid_request (field specId). A composition (model is a composition's
+	// id) needs it, else spec_required; it then starts in mode as given.
 	SpecID string `json:"specId,omitempty"`
 	// Else derived from the first message.
 	Title   string         `json:"title,omitempty"`
@@ -1649,6 +1650,9 @@ type SessionUpdate struct {
 	Pinned bool `json:"pinned,omitempty"`
 	// True is conflict for a session another one started, and while the session or one it started is busy.
 	Settled bool `json:"settled,omitempty"`
+	// With a mode that continues an approved spec session: its building starts at once, with a message of the
+	// owner's that holds no text. Ignored on any other change.
+	Build bool `json:"build,omitempty"`
 }
 
 // SeenMark is part of the contract.

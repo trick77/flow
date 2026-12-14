@@ -100,13 +100,14 @@ func (a *API) UpdateSession(w http.ResponseWriter, r *http.Request) {
 		Mode    apitypes.PermissionMode `json:"mode"`
 		Pinned  *bool                   `json:"pinned"`
 		Settled *bool                   `json:"settled"`
+		Build   bool                    `json:"build"`
 	}
 	if err := httpapi.Decode(r, &in); err != nil {
 		httpapi.WriteError(w, err)
 		return
 	}
 	out, err := a.Service.Update(r.Context(), r.PathValue("sessionId"),
-		apitypes.SessionUpdate{Title: in.Title, Model: in.Model, Effort: in.Effort, Mode: in.Mode},
+		apitypes.SessionUpdate{Title: in.Title, Model: in.Model, Effort: in.Effort, Mode: in.Mode, Build: in.Build},
 		Flags{Pinned: in.Pinned, Settled: in.Settled})
 	if err != nil {
 		httpapi.WriteError(w, err)

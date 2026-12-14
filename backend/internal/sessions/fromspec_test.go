@@ -321,3 +321,53 @@ func TestCreate_fromSpecRefusals(t *testing.T) {
 		t.Errorf("summary %+v", s.Summary)
 	}
 }
+
+// A build from a spec needs no text: the first message goes out without one, the session takes the spec's title and
+// asks the helper for none. Without a spec, or with held images, a blank text stays invalid.
+func TestFromSpec_noText(t *testing.T) {
+	r := newRig(t)
+	spec := approvedSpec(t, r, "p1")
+	seedSpecLog(t, r, spec)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","specId":"`+
+		spec+`","message":{"clientId":"m1","text":"  "}}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	if s.Summary.Title != "The spec" || s.Summary.TitlePending {
+		t.Errorf("summary %+v", s.Summary)
+	}
+	got := userMessages(t, r, s.Summary.ID)
+	if len(got) != 1 || got[0].Text != "" || got[0].Spec == nil || got[0].Spec.Plan != "Plan two" {
+		t.Fatalf("first message %+v", got)
+	}
+	for what, body := range map[string]string{
+		"no spec": `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto",` +
+			`"message":{"clientId":"m2","text":""}}`,
+		"held images": `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","specId":"` +
+			spec + `","holdMessage":true,"message":{"clientId":"m3","text":""}}`,
+	} {
+		if w := create(t, r, body); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"message"`) {
+			t.Errorf("%s: %d %s", what, w.Code, w.Body)
+		}
+	}
+}
+
+// A message with no text stands for the build it starts as the session's task and in the recap.
+func TestMessageText(t *testing.T) {
+	for _, tc := range []struct {
+		m    event.UserMessage
+		want string
+	}{
+		{event.UserMessage{Text: "Go", Origin: event.MessageOriginUser}, "Go"},
+		{event.UserMessage{Origin: event.MessageOriginUser, Spec: &event.MessageSpec{Title: "Limits"}},
+			"Build the approved spec Limits"},
+		{event.UserMessage{Origin: event.MessageOriginUser}, "Build the approved spec"},
+		{event.UserMessage{Origin: event.MessageOriginParentSession}, ""},
+	} {
+		if got := messageText(&tc.m); got != tc.want {
+			t.Errorf("%+v: %q, want %q", tc.m, got, tc.want)
+		}
+	}
+}

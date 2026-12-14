@@ -1529,16 +1529,40 @@ func (h *Host) noted(m event.MessageSend) string {
 	return continueNoteText + "\n"
 }
 
+// joinNote is the agent's text of an owner's message: note (noted) in front of text. The continue's own start sends
+// no text of the owner's: then the note alone, or emptyText when the note was given already.
+func joinNote(note, text string) string {
+	if text != "" {
+		return note + text
+	}
+	if note != "" {
+		return strings.TrimSuffix(note, "\n")
+	}
+	return emptyText
+}
+
+// emptyText is the agent's text of an owner's message with no text, which only a continue sends.
+const emptyText = "[Flow: the owner continued into building: implement the approved plan.]"
+
 // specText is the agent's text of the owner's first message in a session started from an approved spec: the plan,
 // then the owner's text, each under a heading, so the agent tells the two apart. A spec without a plan is Flow's
 // mark that the plan could not be had (the spec deleted, its log gone, a plan too long to send): the agent's role
 // text says the first message holds its plan, so it is told it does not instead of building with none.
+//
+// The owner may send no text at all: the approved plan is then the whole task.
 func specText(s *event.MessageSpec, text string) string {
 	if s.Plan == "" {
-		return specMissingText + "\n" + text
+		return strings.TrimSuffix(specMissingText+"\n"+text, "\n")
 	}
-	return "Approved spec (from the spec session \"" + s.Title + "\"):\n\n" + s.Plan + "\n\nThe owner's message:\n\n" + text
+	head := "Approved spec (from the spec session \"" + s.Title + "\"):\n\n" + s.Plan + "\n\n"
+	if text == "" {
+		return head + specBuildText
+	}
+	return head + "The owner's message:\n\n" + text
 }
+
+// specBuildText ends the plan of a first message the owner sent without text of their own.
+const specBuildText = "[Flow: the owner started this session from the approved spec with no further words: build it.]"
 
 // specMissingText heads the owner's first message when the approved spec could not be attached.
 const specMissingText = "[Flow: the approved spec this session was started from could not be attached; ask the " +
@@ -1626,7 +1650,7 @@ func (h *Host) startTurn(cmd string, m event.MessageSend, reports []event.Messag
 		id = m.MessageID
 	}
 	m.WhenBusy, m.Report = "", nil
-	m.Text = note + agentText(m, delivered)
+	m.Text = joinNote(note, agentText(m, delivered))
 	m.Spec = nil // in the text now
 	if c, err := event.NewCommand(id, h.cfg.Spec.Session.ID, event.CmdMessageSend, m); err == nil {
 		// The snapshot is taken before the adapter gets the message (facts.go): the turn's change begins where the
@@ -1761,7 +1785,7 @@ func (h *Host) steers(m event.MessageSend) bool {
 // adapter says what became of it: steeredRead, steeredStart or steeredBack.
 func (h *Host) steer(cmd string, m event.MessageSend) error {
 	out := m
-	out.Text = h.noted(m) + agentText(m, nil)
+	out.Text = joinNote(h.noted(m), agentText(m, nil))
 	c, err := event.NewCommand(cmd, h.cfg.Spec.Session.ID, event.CmdMessageSend, out)
 	if err != nil {
 		return &CommandError{Code: hostproto.CodeInvalid, Detail: err.Error()}

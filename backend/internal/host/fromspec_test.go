@@ -95,3 +95,24 @@ func TestSpec_notFromAnotherSession(t *testing.T) {
 		t.Errorf("message.user %+v", u[0])
 	}
 }
+
+// The owner may start from a spec with no text: the agent gets the plan and the order to build it, the log keeps the
+// empty text with the spec beside it. Without a plan the missing line alone, no dangling newline.
+func TestSpec_noText(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	if _, err := r.h.Command(sendSpec(t, "m1", "")); err != nil {
+		t.Fatal(err)
+	}
+	want := "Approved spec (from the spec session \"Login\"):\n\n1. Do it\n\n" + specBuildText
+	if m := nextSend(t, f); m.Text != want {
+		t.Errorf("adapter got %q", m.Text)
+	}
+	u := payloads[event.UserMessage](t, r.waitKind(event.KindMessageUser, 1), event.KindMessageUser)
+	if u[0].Text != "" || u[0].Spec == nil {
+		t.Errorf("message.user %+v", u[0])
+	}
+	if got := specText(&event.MessageSpec{Title: "Login"}, ""); got != specMissingText {
+		t.Errorf("no plan, no text: %q", got)
+	}
+}

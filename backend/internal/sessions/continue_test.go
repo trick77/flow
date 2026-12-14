@@ -81,7 +81,7 @@ func TestContinue_atTheApproval(t *testing.T) {
 		t.Errorf("its approval moved the spec's to %v", se.SpecApprovedAt)
 	}
 	// A build session from the spec is still allowed.
-	if err := r.svc.specSession(t.Context(), "p1", spec.ID); err != nil {
+	if _, err := r.svc.specSession(t.Context(), "p1", spec.ID); err != nil {
 		t.Errorf("from the continued spec: %v", err)
 	}
 }
@@ -209,5 +209,44 @@ func stampApproval(t *testing.T, r *rig, id string) {
 	m := Mirror{SpecApproved: &noteNow}
 	if err := r.svc.Store.ApplyMirror(t.Context(), id, m); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Continue here (build) starts the building with a message of the owner's that holds no text, once: the same build
+// again is a duplicate, never a second message. A plain mode change continues without one.
+func TestContinue_build(t *testing.T) {
+	for _, build := range []bool{true, false} {
+		r, spec := specRig(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		if err := r.svc.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		stampApproval(t, r, spec.ID)
+		body := `{"mode":"auto"}`
+		if build {
+			body = `{"mode":"auto","build":true}`
+		}
+		if w := patch(t, r, spec.ID, body); w.Code != http.StatusOK {
+			t.Fatalf("build %v: %d %s", build, w.Code, w.Body)
+		}
+		var sent []event.UserMessage
+		for _, m := range userMessages(t, r, spec.ID) {
+			if m.MessageID == specBuildCmd {
+				sent = append(sent, m)
+			}
+		}
+		if build && (len(sent) != 1 || sent[0].Text != "" || sent[0].Origin != event.MessageOriginUser) {
+			t.Errorf("build: messages %+v", sent)
+		}
+		if !build && len(sent) != 0 {
+			t.Errorf("mode change: messages %+v", sent)
+		}
+		if build {
+			r.svc.startBuild(t.Context(), spec.ID)
+			if n := len(userMessages(t, r, spec.ID)); n != 1 {
+				t.Errorf("%d messages after a repeat", n)
+			}
+		}
+		cancel()
 	}
 }

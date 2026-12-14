@@ -575,7 +575,7 @@ func (f *recapFolder) add(e event.Event) {
 	case *event.UserMessage:
 		switch p.Origin {
 		case event.MessageOriginUser, event.MessageOriginParentSession, event.MessageOriginPeerSession:
-			f.cur = append(f.cur, recapItem(helper.RecapOwner, p.Text))
+			f.cur = append(f.cur, recapItem(helper.RecapOwner, messageText(p)))
 		}
 	case *event.AssistantText:
 		f.agent = firstRunes(p.Text, helper.RecapItemRunes)

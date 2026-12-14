@@ -1897,7 +1897,7 @@
           "effort": { "$ref": "#/components/schemas/Effort", "description": "Absent: default." },
           "mode": { "$ref": "#/components/schemas/PermissionMode", "description": "Validated as given; a spec session starts in plan and stays capped at it." },
           "kind": { "$ref": "#/components/schemas/SessionKind", "description": "Absent: build. spec needs a model whose catalog entry has spec (a composition is invalid_request, field model) and is invalid_request (field kind) for a session another one or a schedule starts." },
-          "specId": { "type": "string", "description": "Start this build session from an approved spec session of the same project: its plan goes in front of the first message. A session that is not one (unknown, another project's, not a spec, not approved), a spec session and a session another one or a schedule starts are invalid_request (field specId). A composition (model is a composition's id) needs it, else spec_required; it then starts in mode as given." },
+          "specId": { "type": "string", "description": "Start this build session from an approved spec session of the same project: its plan goes in front of the first message, whose text may then be blank (sent as none; the title is the spec's, without holdMessage only). A session that is not one (unknown, another project's, not a spec, not approved), a spec session and a session another one or a schedule starts are invalid_request (field specId). A composition (model is a composition's id) needs it, else spec_required; it then starts in mode as given." },
           "title": { "type": "string", "description": "Else derived from the first message." },
           "message": { "$ref": "#/components/schemas/MessageCreate" },
           "holdMessage": { "type": "boolean", "description": "Make the session from `message` (title, clientId idempotency) but do not send it: the browser sends it with sendMessage under the same clientId once its images are uploaded. Only with `message`." }
@@ -1911,7 +1911,8 @@
           "effort": { "$ref": "#/components/schemas/Effort" },
           "mode": { "$ref": "#/components/schemas/PermissionMode" },
           "pinned": { "type": "boolean", "description": "True is conflict for a session another one started." },
-          "settled": { "type": "boolean", "description": "True is conflict for a session another one started, and while the session or one it started is busy." }
+          "settled": { "type": "boolean", "description": "True is conflict for a session another one started, and while the session or one it started is busy." },
+          "build": { "type": "boolean", "description": "With a mode that continues an approved spec session: its building starts at once, with a message of the owner's that holds no text. Ignored on any other change." }
         }
       },
       "SeenMark": { "type": "object", "required": ["seq"], "properties": { "seq": { "type": "integer", "format": "int64" } } },

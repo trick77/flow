@@ -510,19 +510,19 @@ func (s *Service) settings(in apitypes.SessionCreate, single bool, keyed map[str
 
 // specSession checks that id names a spec session of the project whose plan the owner approved, archived or not: a
 // build session starts from it. Anything else is invalid_request (field specId), an unknown id and another project's
-// session alike, so the answer tells nothing of sessions outside the project.
-func (s *Service) specSession(ctx context.Context, projectID, id string) error {
+// session alike, so the answer tells nothing of sessions outside the project. title is the spec session's.
+func (s *Service) specSession(ctx context.Context, projectID, id string) (title string, err error) {
 	spec, err := s.Store.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) {
-		return apitypes.Invalid("specId")
+		return "", apitypes.Invalid("specId")
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	if spec.ProjectID != projectID || rowKind(spec) != apitypes.SessionKindSpec || spec.SpecApprovedAt == nil {
-		return apitypes.Invalid("specId")
+		return "", apitypes.Invalid("specId")
 	}
-	return nil
+	return spec.Title, nil
 }
 
 // createFor is create, for a schedule's run target when targetID is not "" (CreateForSchedule): the row holds it.
@@ -551,10 +551,20 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 	if in.HoldMessage && in.Message == nil {
 		return apitypes.Session{}, apitypes.Invalid("holdMessage")
 	}
+	// A build from a spec needs no text of the owner's: the approved plan is the task. Not with held images: their
+	// later sendMessage takes no blank text.
+	bare := in.Message != nil && in.SpecID != "" && !in.HoldMessage && strings.TrimSpace(in.Message.Text) == ""
+	if bare {
+		in.Message.Text = ""
+	}
 	if in.Message != nil {
 		// Images go with a later sendMessage, after their upload: a session has no sandbox to upload into before it is
 		// made.
-		if _, ok := ValidMessage(in.Message.ClientID, in.Message.Text); !ok || len(in.Message.Attachments) > 0 {
+		text := in.Message.Text
+		if bare {
+			text = "-" // only the clientId is to check
+		}
+		if _, ok := ValidMessage(in.Message.ClientID, text); !ok || len(in.Message.Attachments) > 0 {
 			return apitypes.Session{}, apitypes.Invalid("message")
 		}
 	}
@@ -572,8 +582,9 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 		}
 	}
 	// After the retry's answer: a spec planned anew since the first call does not refuse its repeat.
+	specTitle := ""
 	if in.SpecID != "" {
-		if err := s.specSession(ctx, in.ProjectID, in.SpecID); err != nil {
+		if specTitle, err = s.specSession(ctx, in.ProjectID, in.SpecID); err != nil {
 			return apitypes.Session{}, err
 		}
 	}
@@ -611,7 +622,10 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 	case title != "":
 		source = "owner"
 	}
-	if title == "" && in.Message != nil {
+	if title == "" && bare {
+		// The spec's own title: no text of the owner's to derive one from.
+		title = cutTitle(specTitle)
+	} else if title == "" && in.Message != nil {
 		// Derived from the message's first line, which may hold a tab or a CR: never refused for it.
 		title, _, _ = strings.Cut(strings.TrimSpace(in.Message.Text), "\n")
 		title = cutTitle(title)
@@ -632,7 +646,7 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 	}
 	// The helper's title comes seconds later (retitle): browsers show a placeholder meanwhile, not the derived line,
 	// which stays the fallback.
-	se.TitlePending = source == "derived" && in.Message != nil && s.Titles != nil
+	se.TitlePending = source == "derived" && in.Message != nil && !bare && s.Titles != nil
 	if in.Message != nil {
 		se.ClientID = in.Message.ClientID
 	}
@@ -1888,6 +1902,9 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 		if err := s.continueSpec(ctx, id, set); err != nil {
 			return apitypes.Session{}, err
 		}
+		if in.Build {
+			s.startBuild(ctx, id)
+		}
 	case set.Model != "" || set.Effort != "" || set.Mode != "":
 		if err := s.changeSettings(ctx, id, set); err != nil {
 			return apitypes.Session{}, err
@@ -1972,6 +1989,19 @@ func (s *Service) continueSpec(ctx context.Context, id string, set event.Setting
 	s.Publish(ctx, id)
 	return nil
 }
+
+// startBuild starts a continued spec session's building (Update's build): an owner's message with no text, which the
+// host hands the agent as the continue's note. Its id is fixed, so a repeat is the host's duplicate, never a second
+// turn. The continue stands without it: a send that fails is logged, the owner's next message starts the building.
+func (s *Service) startBuild(ctx context.Context, id string) {
+	if _, err := s.Command(context.WithoutCancel(ctx), id, specBuildCmd, event.CmdMessageSend, event.MessageSend{
+		MessageID: specBuildCmd, Origin: event.MessageOriginUser, WhenBusy: event.WhenBusyQueue}); err != nil {
+		s.Log.Warn("starting a continued spec's building", "session", id, "err", err)
+	}
+}
+
+// specBuildCmd is the command and message id of startBuild's message.
+const specBuildCmd = "spec-build"
 
 // changeSettingsAs is changeSettings under the command id cmdID.
 func (s *Service) changeSettingsAs(ctx context.Context, id, cmdID string, set event.SettingsSet) error {
@@ -3679,7 +3709,7 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			if p, err := e.Payload(); err == nil {
 				um := p.(*event.UserMessage)
 				if um.Origin != event.MessageOriginChildReport && (!turnOpen || e.Turn == "") {
-					m.TurnPrompt, m.SetTurnPrompt = turnPrompt(um.Text), true
+					m.TurnPrompt, m.SetTurnPrompt = turnPrompt(messageText(um)), true
 				}
 				// Steered or not: any message of the owner's after the one the session was created with.
 				m.OwnerWrote = um.Origin == event.MessageOriginUser && um.MessageID != se.ClientID
@@ -4029,6 +4059,20 @@ const turnPromptMax = 300
 
 // turnPrompt is a message's text as stored in turn_prompt: on one line, whitespace runs collapsed to a space, at most
 // turnPromptMax bytes, cut at a rune boundary.
+// messageText is what a message stands for as a task: its text, or for one the owner sent with none (a build from a
+// spec, Continue here) the build of the spec it carries or of the approved plan.
+func messageText(um *event.UserMessage) string {
+	switch {
+	case um.Text != "":
+		return um.Text
+	case um.Spec != nil && um.Spec.Title != "":
+		return "Build the approved spec " + um.Spec.Title
+	case um.Origin == event.MessageOriginUser:
+		return "Build the approved spec"
+	}
+	return ""
+}
+
 func turnPrompt(text string) string {
 	return apitypes.CutBytes(strings.Join(strings.Fields(text), " "), turnPromptMax)
 }
