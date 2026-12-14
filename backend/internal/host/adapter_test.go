@@ -17,6 +17,28 @@ import (
 	"github.com/trick77/flow/internal/opencode"
 )
 
+// The scratch directory is an additional one only for an agent that works in a worktree: beside it, in the session
+// directory it is a worktree of (its own or the one it works in). In the session directory itself it lies below the
+// working directory; any other path has none.
+func TestScratchBeside(t *testing.T) {
+	t.Parallel()
+	dir := layout.SessionDir("web-4c5d", "login")
+	for cwd, want := range map[string]string{
+		layout.Worktree("web-4c5d", "login", "web"):       layout.SessionScratch("web-4c5d", "login"),
+		layout.Worktree("web-4c5d", "login", "web") + "/": layout.SessionScratch("web-4c5d", "login"),
+		dir:                             "",
+		dir + "/web/src":                "",
+		layout.SessionsRoot("web-4c5d"): "",
+		layout.Worktree("other-1a2b", "login", "web"): "",
+		"/tmp/x": "",
+		"":       "",
+	} {
+		if got := scratchBeside("web-4c5d", cwd); got != want {
+			t.Errorf("scratchBeside(%q) = %q, want %q", cwd, got, want)
+		}
+	}
+}
+
 // The spec picks the adapter: replay on request, the sidecar for claude, the bridge for opencode.
 func TestNewAdapter_selection(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "s", "events.jsonl")

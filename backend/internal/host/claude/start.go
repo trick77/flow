@@ -126,8 +126,9 @@ type Session struct {
 	AttachmentsDir string
 	// AdmitSocket is layout.FlowdSocket, where the sidecar's Bash hook asks for the sandbox's load admission.
 	AdmitSocket string
-	// NoteDirs are the project's directories the flow note points at (layout.HistoryDir, layout.ChecksDir), those
-	// that exist: additional directories, so the read or grep the note suggests runs without a permission request.
+	// NoteDirs are the directories the flow note points at (layout.HistoryDir, layout.ChecksDir, and the scratch
+	// directory beside the worktree the agent works in), those that exist: additional directories, so the read or
+	// grep the note suggests, and a write of a mock, runs without a permission request.
 	NoteDirs []string
 	// GuardSocket is the host's own socket for the merge guard (StartSpec.GuardSocket); empty: none.
 	GuardSocket string

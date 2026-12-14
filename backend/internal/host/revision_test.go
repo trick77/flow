@@ -38,7 +38,7 @@ func TestRevision_approvedReachesTheBuild(t *testing.T) {
 		}
 		for _, want := range []string{"[Flow: the owner approved a revision of the spec you build (version 3).",
 			"It replaces the spec you were started from.", "go on by the revised spec. Mock files it names are in " +
-				"your worktree", "1. Do it again"} {
+				"`.scratch/` beside your worktree", "1. Do it again"} {
 			if !strings.Contains(m.Text, want) {
 				t.Errorf("%s: text lacks %q: %q", name, want, m.Text)
 			}
@@ -51,13 +51,13 @@ func TestRevision_approvedReachesTheBuild(t *testing.T) {
 	}
 }
 
-// A revision whose mock files could not be copied into the build's worktree tells the agent so, in place of where
-// they are.
+// A revision whose mock files could not be copied into the build's scratch directory tells the agent so, in place of
+// where they are.
 func TestRevision_filesNotCopied(t *testing.T) {
 	s := *revised
 	s.FilesNotCopied = true
 	got := revisedText(&s, "")
-	if !strings.Contains(got, "mock files could not be copied into your worktree") ||
+	if !strings.Contains(got, "mock files could not be copied into `.scratch/` beside your worktree") ||
 		strings.Contains(got, "Flow copied them") || !strings.Contains(got, "Revised spec:\n\n1. Do it again") {
 		t.Errorf("text %q", got)
 	}

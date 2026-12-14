@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 
@@ -68,7 +69,7 @@ func newClaudeAdapter(spec Spec, paths Paths, logPath, version string, environ [
 			ProjectID: s.ProjectID, Attribution: prefs.Attribution, OwnerPrompt: OwnerPrompt(prefs), Role: s.Role,
 			Composition: s.Composition, Agents: s.Agents, Spec: s.Spec, FromSpec: s.FromSpec, ScheduleRun: s.ScheduleRun,
 			Deploy: s.Deploy, Child: s.ParentID != "", AttachmentsDir: attachmentsDir(logPath), AdmitSocket: layout.FlowdSocket,
-			NoteDirs: noteDirs(s.ProjectDir), ForkOf: s.ForkOf, Shared: sharedWorktrees(spec.Shared)},
+			NoteDirs: noteDirs(s.ProjectDir, spec.AgentDir()), ForkOf: s.ForkOf, Shared: sharedWorktrees(spec.Shared)},
 		State: state,
 		Log:   log,
 	}
@@ -136,21 +137,37 @@ func attachmentsDir(logPath string) string {
 	return filepath.Join(filepath.Dir(logPath), filepath.Base(layout.AttachmentsDir("")))
 }
 
-// noteDirs are the project's directories the flow note names (layout.HistoryDir, layout.ChecksDir) that are
-// directories now: Claude Code is not handed a directory that is not there. The first archive makes the one, the
-// first gate run the other; a host started later gets it. OpenCode needs none: Flow's rules leave reads outside the
-// working directory allowed.
-func noteDirs(projectDir string) []string {
+// noteDirs are the directories the flow note names that are directories now: the project's (layout.HistoryDir,
+// layout.ChecksDir) and the scratch directory beside the agent's worktree (scratchBeside). Claude Code is not handed
+// a directory that is not there. The first archive makes the one, the first gate run the other; a host started later
+// gets it. OpenCode needs none: Flow's rules leave reads and writes outside the working directory allowed.
+func noteDirs(projectDir, cwd string) []string {
 	if !layout.ValidProjectDir(projectDir) {
 		return nil
 	}
+	dirs := []string{layout.HistoryDir(projectDir), layout.ChecksDir(projectDir)}
+	if d := scratchBeside(projectDir, cwd); d != "" {
+		dirs = append(dirs, d)
+	}
 	var out []string
-	for _, d := range []string{layout.HistoryDir(projectDir), layout.ChecksDir(projectDir)} {
-		if fi, err := os.Stat(d); err == nil && fi.IsDir() {
+	for _, d := range dirs {
+		if fi, err := os.Lstat(d); err == nil && fi.IsDir() {
 			out = append(out, d)
 		}
 	}
 	return out
+}
+
+// scratchBeside is the scratch directory (layout.SessionScratch) of the session directory cwd is a worktree of, the
+// session's own or the one it works in: a write there is outside the working directory, so it must be an additional
+// one or every mock would ask the owner. "" for an agent that works in the session directory itself, which has it
+// below its working directory, and for any other path.
+func scratchBeside(projectDir, cwd string) string {
+	dir := path.Dir(path.Clean(cwd))
+	if path.Dir(dir) != layout.SessionsRoot(projectDir) || !layout.ValidName(path.Base(dir)) {
+		return ""
+	}
+	return layout.SessionScratch(projectDir, path.Base(dir))
 }
 
 // mcpSwitches are what of the session's spec turns tools of an OpenCode session's tool server on or off.
