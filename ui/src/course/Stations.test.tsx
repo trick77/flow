@@ -1028,6 +1028,21 @@ describe("Stations of a spec session", () => {
     );
   });
 
+  it("marks no wait at the plan while the agent revises it against a stale check", () => {
+    const c: Course = {
+      steps: [
+        step("plan", "running", { version: 3 }),
+        step("plan_check", "stale", { read: 2, count: 1 }),
+      ],
+      spans: [span("plan", 10), span("plan_check", 20), span("plan", 30)],
+    };
+    show(c, [user("go", 5), text("p", 11), text("c", 21), text("p2", 31)], {
+      now: { mode: "work", why: "working", step: c.steps[0] },
+    });
+    expect(rowOf("Plan")).not.toHaveClass("st-wait");
+    expect(rowOf("Plan check")).not.toHaveClass("st-wait");
+  });
+
   it("waits for nobody on a stale check once the plan is approved", () => {
     const c: Course = {
       steps: [
