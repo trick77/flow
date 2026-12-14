@@ -89,7 +89,9 @@ func (f *Fold) claims(c deployCall, r runLine) bool {
 
 // listedClaim finds in a list of targets the last run the lost start claims, ended done, its target now running the
 // version the start asked for: after a self deploy the agent cannot know the run's id, the list is all it reads. A
-// failed or rolled back run keeps the old version and claims nothing here.
+// failed or rolled back run keeps the old version and claims nothing here. The version is the target's, not the
+// run's: a done run of the same version by someone else, never named to this session, is taken too. Accepted: the
+// step stands for the released version running on the target, and it does.
 func (f *Fold) listedClaim(output string) (runLine, bool) {
 	for _, l := range strings.Split(output, "\n") {
 		m := listedTarget.FindStringSubmatch(strings.TrimRight(l, "\r"))

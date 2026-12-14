@@ -203,8 +203,9 @@ func (s *Service) deployTargets(ctx context.Context, projectID string) (string, 
 	lines := make([]string, 0, len(targets)+len(failed))
 	for _, pt := range targets {
 		t := pt.Target
-		l := fmt.Sprintf("%s %s/%s %s version=%s %s", pt.Server.Name, word(t.Project), word(t.Service), word(t.Image),
-			cmp.Or(word(t.Version), "?"), word(t.State))
+		// Image, version and run id stay one word each: the course reads the line (course's listedTarget).
+		l := fmt.Sprintf("%s %s/%s %s version=%s %s", pt.Server.Name, word(t.Project), word(t.Service), field(t.Image),
+			field(t.Version), word(t.State))
 		if t.Health != "" {
 			l += "/" + word(t.Health)
 		}
@@ -212,7 +213,7 @@ func (s *Service) deployTargets(ctx context.Context, projectID string) (string, 
 			l += " not deployable: " + word(t.Reason)
 		}
 		if t.LastDeploy != nil {
-			l += " last deploy " + word(t.LastDeploy.ID) + " " + word(t.LastDeploy.State)
+			l += " last deploy " + field(t.LastDeploy.ID) + " " + word(t.LastDeploy.State)
 		}
 		lines = append(lines, l)
 	}
