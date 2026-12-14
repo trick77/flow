@@ -135,7 +135,7 @@ func (s *Service) refuseRevisionRemoval(ctx context.Context, id string, c event.
 // The send freezes the revision, so it waits while the revision works (specBusy, under its lock as a build's create
 // decides): the turn of the approval ends first, a message queued or on its way behind it runs first (a plan it
 // proposes again takes the approval back, and nothing is sent). Before the send the revision's files (its mocks) are
-// copied into the build's worktrees; a copy that fails is logged and the message goes anyway, telling the agent.
+// copied into the build's scratch directory; a copy that fails is logged and the message goes anyway, telling the agent.
 // Whether it was sent now.
 func (s *Service) deliverRevision(ctx context.Context, id string) bool {
 	defer s.Lock("deliver-" + id)()
@@ -186,7 +186,7 @@ func (s *Service) sendRevision(ctx context.Context, id string) bool {
 		if ctx.Err() != nil {
 			return false
 		}
-		s.Log.Warn("revision: copying its files into the build session's worktrees", "session", id,
+		s.Log.Warn("revision: copying its files into the build session's scratch directory", "session", id,
 			"build", build.ID, "err", err)
 		spec.FilesNotCopied = true
 	}

@@ -328,6 +328,13 @@ func SessionsRoot(projectDir string) string { return path.Join(ProjectWork(proje
 // none (host.Spec.Cwd says which).
 func SessionDir(projectDir, name string) string { return path.Join(SessionsRoot(projectDir), name) }
 
+// SessionScratch is a session directory's place for files that belong in no repository (mocks, screenshots, check
+// scripts), beside the worktrees: a file in a worktree is untracked there, which a push gate refuses. No repository
+// directory has its name (ValidName: no leading dot). A build session's is filled from its spec session's.
+func SessionScratch(projectDir, name string) string {
+	return path.Join(SessionDir(projectDir, name), ".scratch")
+}
+
 // Worktree is a repository's worktree in a session.
 func Worktree(projectDir, session, repo string) string {
 	return path.Join(SessionsRoot(projectDir), session, repo)

@@ -25,7 +25,7 @@ const archiveCheckOutput = 4 << 20
 // HEAD no remote holds that git cherry finds no equivalent of in the base (BaseRef, else BaseSHA, else none: all of
 // them count), so a branch rebased onto the base upstream and pruned there counts none. Stray is the number of
 // entries in the session directory that are no worktree: a multi-repository session works there, and remove drops
-// them with the directory.
+// them with the directory. Its scratch directory (layout.SessionScratch) is not one of them.
 func (s *Supervisor) ArchiveCheck(ctx context.Context, id string) (flowdproto.ArchiveLoss, error) {
 	loss := flowdproto.ArchiveLoss{Repos: []flowdproto.RepoLoss{}}
 	sp, err := s.readSpec(id)
@@ -71,8 +71,10 @@ func (s *Supervisor) ArchiveCheck(ctx context.Context, id string) (flowdproto.Ar
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return flowdproto.ArchiveLoss{}, err
 	}
+	// The scratch directory is nobody's work: mocks, screenshots, a copy of the spec session's.
+	scratch := path.Base(layout.SessionScratch(sp.Session.ProjectDir, sp.Session.Name))
 	for _, e := range entries {
-		if !worktrees[e.Name()] {
+		if !worktrees[e.Name()] && e.Name() != scratch {
 			loss.Stray++
 		}
 	}

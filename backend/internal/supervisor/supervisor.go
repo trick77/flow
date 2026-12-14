@@ -1097,7 +1097,9 @@ func agentPreferences(sp flowdproto.SessionSpec, logged bool) *flowdproto.Prefer
 
 // EnsureSession implements flowdproto.API: worktrees are created as needed, the spec is written beside the log and
 // the host unit is started unless it runs. A session that works in another one (WorkIn) gets that one's working
-// directory (sharedCwd) and no worktrees; its own directory and claim are made as for any other.
+// directory (sharedCwd) and no worktrees; its own directory and claim are made as for any other. The session
+// directory the agent works in gets its scratch directory (layout.SessionScratch), filled once from the spec
+// session's for a build started from one.
 func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpec) (flowdproto.SessionState, error) {
 	if !layout.ValidName(sp.ID) || !layout.ValidName(sp.Name) || !layout.ValidProjectDir(sp.ProjectDir) {
 		return flowdproto.SessionState{}, invalid("session id %q, name %q or project dir %q", sp.ID, sp.Name,
@@ -1173,6 +1175,20 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	if err := s.claim(sp.ProjectDir, sp.Name, sp.ID); err != nil {
 		return flowdproto.SessionState{}, err
 	}
+	// The scratch directory of the session directory the agent works in, its own or the one it shares. Only the start
+	// that makes it takes over the spec session's files, so nothing is copied twice or over the builder's own.
+	scratch := layout.SessionScratch(sp.ProjectDir, sp.Name)
+	if sp.WorkIn != "" {
+		scratch = layout.SessionScratch(other.Session.ProjectDir, other.Session.Name)
+	}
+	// The agent owns the session directory: a file or a link it put at that name fails no start, it only has no
+	// scratch directory then.
+	_, serr := os.Lstat(s.p(scratch))
+	if err := s.mkdirAgent(s.p(scratch)); err != nil {
+		s.o.Log.Warn("scratch directory not made", "session", sp.ID, "dir", scratch, "err", err)
+	} else if errors.Is(serr, os.ErrNotExist) && sp.WorkIn == "" {
+		_ = s.copyFromSpec(sp, scratch, specCopyBudget()) // logged there; never fails the start
+	}
 	// A host that resumes an existing log logs no worktree.added for its spec (only a first start does): worktrees
 	// added while it was down get theirs as commands once it runs.
 	// Judged through the anchored open the later read uses: a log it refuses fails the start here, before the unit.
@@ -1180,18 +1196,13 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	if err != nil {
 		return flowdproto.SessionState{}, err
 	}
-	budget := specCopyBudget()
 	for _, w := range sp.Worktrees {
 		if hasWorktree(spec.Worktrees, w.Repo) {
 			continue
 		}
-		fresh := sp.SpecID != "" && !s.worktreeMade(sp.ProjectDir, sp.Name, w.Repo)
 		st, err := s.addWorktree(ctx, sp.ProjectDir, sp.Name, w)
 		if err != nil {
 			return flowdproto.SessionState{}, err
-		}
-		if fresh {
-			_ = s.copyFromSpec(ctx, sp, st, budget) // logged there; never fails the start
 		}
 		spec.Worktrees = append(spec.Worktrees, st)
 		if err := s.writeSpec(spec); err != nil {
