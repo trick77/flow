@@ -92,33 +92,30 @@ func TestProviderSpecs(t *testing.T) {
 	}
 }
 
-// A spec is read by an OpenCode model, never its writer: a Claude model's by OpenCode's keyed default, DeepSeek Flash's
-// by MiMo, MiMo's by DeepSeek Flash; none while that model's key is missing.
+// A spec is read by OpenCode's keyed default, none while no key of its models is stored; Haiku and the OpenCode models
+// write none.
 func TestSpecReviewer(t *testing.T) {
 	const deepseek, mimo = opencodeDefaultModel, opencodeMimoModel
-	both := map[string]bool{"deepseek": true, "xiaomi": true}
 	for _, tc := range []struct {
-		provider apitypes.Provider
-		model    string
-		keyed    map[string]bool
-		want     string // "": none can read it
+		keyed map[string]bool
+		want  string // "": none can read it
 	}{
-		{apitypes.ProviderClaude, apitypes.ModelOpus, both, deepseek},
-		{apitypes.ProviderClaude, apitypes.ModelFable, map[string]bool{"xiaomi": true}, mimo},
-		{apitypes.ProviderClaude, apitypes.ModelOpus, map[string]bool{}, ""},
-		{apitypes.ProviderOpencode, deepseek, both, mimo},
-		{apitypes.ProviderOpencode, deepseek, map[string]bool{"deepseek": true}, ""},
-		{apitypes.ProviderOpencode, mimo, both, deepseek},
-		{apitypes.ProviderOpencode, mimo, map[string]bool{"xiaomi": true}, ""},
-		{"nope", "m", both, ""},
+		{map[string]bool{"deepseek": true, "xiaomi": true}, deepseek},
+		{map[string]bool{"xiaomi": true}, mimo},
+		{map[string]bool{}, ""},
 	} {
-		r, ok := providerSpecs.specReviewer(tc.provider, tc.model, tc.keyed)
+		r, ok := providerSpecs.specReviewer(tc.keyed)
 		if r.ID != tc.want || ok != (tc.want != "") {
-			t.Errorf("%s %s with %v: %q %v, want %q", tc.provider, tc.model, tc.keyed, r.ID, ok, tc.want)
+			t.Errorf("with %v: %q %v, want %q", tc.keyed, r.ID, ok, tc.want)
 		}
 	}
-	if providerSpecs.writesSpec(apitypes.ProviderClaude, apitypes.ModelHaiku) {
-		t.Error("Haiku writes specs")
+	for p, models := range map[apitypes.Provider][]string{apitypes.ProviderClaude: {apitypes.ModelHaiku},
+		apitypes.ProviderOpencode: {deepseek, mimo}} {
+		for _, m := range models {
+			if providerSpecs.writesSpec(p, m) {
+				t.Errorf("%s writes specs", m)
+			}
+		}
 	}
 }
 
@@ -140,13 +137,25 @@ func TestCatalog_spec(t *testing.T) {
 	}
 	want := map[string]string{apitypes.ModelFable: "DeepSeek Flash", apitypes.ModelOpus: "DeepSeek Flash",
 		apitypes.ModelSonnet: "DeepSeek Flash", apitypes.ModelHaiku: "", opencodeDefaultModel: "",
-		opencodeMimoModel: "DeepSeek Flash"}
+		opencodeMimoModel: ""}
 	for id, w := range want {
 		if got[id] != w {
 			t.Errorf("%s: reviewer %q, want %q", id, got[id], w)
 		}
 	}
-	if m, _ := providerSpecs[apitypes.ProviderOpencode].model(opencodeDefaultModel); !m.Spec {
+	// No key: nobody reads a spec, so no model offers it, and the table keeps its flag.
+	cat, err = providerSpecs.catalog(t.Context(), keyList{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range cat.Providers {
+		for _, m := range p.Models {
+			if m.Spec || m.SpecReviewer != "" {
+				t.Errorf("%s without a key: spec %v, reviewer %q", m.ID, m.Spec, m.SpecReviewer)
+			}
+		}
+	}
+	if m, _ := providerSpecs[apitypes.ProviderClaude].model(apitypes.ModelOpus); !m.Spec {
 		t.Error("the catalog wrote into the table")
 	}
 }

@@ -620,6 +620,8 @@ func TestCreate_spec(t *testing.T) {
 		{"composition", `"provider":"claude","model":"orchestrated","mode":"plan","kind":"spec"`, "model"},
 		{"haiku", `"provider":"claude","model":"claude-haiku-5-5","mode":"plan","kind":"spec"`, "model"},
 		{"unlisted model", `"provider":"claude","model":"m","mode":"plan","kind":"spec"`, "model"},
+		{"opencode", `"provider":"opencode","model":"` + opencodeDefaultModel + `","mode":"plan","kind":"spec"`, "model"},
+		{"opencode mimo", `"provider":"opencode","model":"` + opencodeMimoModel + `","mode":"plan","kind":"spec"`, "model"},
 		{"unknown kind", `"provider":"claude","model":"claude-opus-5-5","mode":"plan","kind":"draft"`, "kind"},
 	} {
 		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],`+tc.body+`}`)

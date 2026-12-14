@@ -113,14 +113,6 @@ type Config struct {
 	// refuses any role but "plan-reviewer"), rules that leave it no tools (reviewerRules) and no flow tool server, like
 	// an implementer.
 	Reviewer string
-	// Spec: a spec session (SessionSpec.Spec), never set together with Implementer or Reviewer. It writes a plan and
-	// at most a mock under a cap of plan, on agent build all the same (specAgent), with the git denies (specRulesFor)
-	// and its standing rules (specInstruction); it keeps the flow tool server, propose_plan included.
-	Spec bool
-	// SpecContinued: the owner let this spec session build its plan (SessionSpec.SpecContinued). A cap lifted above
-	// plan says the same while the run lives (a settings.set, the host's state at the start): from then on it runs as
-	// a standard session, and its instruction entry says the spec rules are lifted (specOn).
-	SpecContinued bool
 	// MCPCommand is the flow tool server's command, registered with serve for Dir on every connect; nil registers none.
 	MCPCommand []string
 	// MCPEnv is the environment of the flow tool server's process (the session, its project and the session's MCP
@@ -3860,18 +3852,6 @@ func (r *run) settings(c event.Command) {
 		r.a.cfg.Log.Error("opencode settings.set unreadable", "err", err)
 		return
 	}
-	// A spec session's cap lifted above plan is the owner's continue: the spec rules fall before a mode sent with it
-	// is applied, so that mode runs as a standard session's (an approval that continues comes as plan.reply right
-	// after), and the instruction entry says they are lifted.
-	if r.specOn() && slices.Index(event.PermissionModeValues, s.ModeCap) >
-		slices.Index(event.PermissionModeValues, event.PermissionModePlan) {
-		r.cap = s.ModeCap
-		if r.exists() {
-			if err := r.a.cfg.Client.SetInstruction(r.ctx, r.sid, specInstructionKey, r.specText()); err != nil {
-				r.a.cfg.Log.Warn("opencode spec instruction not lifted", "err", err)
-			}
-		}
-	}
 	// The host caps the mode before it sends it, so a cap needs no call of its own: it holds once the mode it pulled
 	// down does.
 	if s.Mode != "" && s.Mode != r.mode {
@@ -4724,12 +4704,6 @@ func (r *run) adopt() error {
 			implementerInstruction); err != nil {
 			return err
 		}
-	} else if r.a.cfg.Spec {
-		// Mandatory too: on agent build, nothing else tells it that it writes no code and has its plan checked. Once
-		// continued, the same entry says those rules are lifted: an earlier life's spec text must not stay.
-		if err := r.a.cfg.Client.SetInstruction(r.ctx, r.sid, specInstructionKey, r.specText()); err != nil {
-			return err
-		}
 	}
 	// What an earlier life left of the plan entry is unknown here: syncPlan sets or removes it.
 	r.planHint = hintUnknown
@@ -4756,25 +4730,7 @@ func (r *run) rules(mode event.PermissionMode) []Rule {
 	if r.a.cfg.Implementer {
 		return implementerRulesFor(mode)
 	}
-	if r.specOn() {
-		return specRulesFor(mode)
-	}
 	return rulesFor(mode)
-}
-
-// specOn reports whether the session runs as a spec session now: a spec session (Config.Spec) the owner has not
-// continued (Config.SpecContinued, or a cap lifted above plan since: only the continue lifts a spec session's cap).
-func (r *run) specOn() bool {
-	return r.a.cfg.Spec && !r.a.cfg.SpecContinued &&
-		slices.Index(event.PermissionModeValues, r.cap) <= slices.Index(event.PermissionModeValues, event.PermissionModePlan)
-}
-
-// specText is the spec session's instruction entry: its standing rules, or once continued the note that lifts them.
-func (r *run) specText() string {
-	if r.specOn() {
-		return specInstruction
-	}
-	return specContinuedInstruction
 }
 
 // childRules are the rules a subagent's session gets for a mode.
@@ -4785,17 +4741,11 @@ func (r *run) childRules(mode event.PermissionMode) []Rule {
 	if r.a.cfg.Implementer {
 		return implementerRulesFor(mode)
 	}
-	if r.specOn() {
-		return specChildRules()
-	}
 	return childRulesFor(mode)
 }
 
 // agent is the OpenCode agent this session runs a mode on: every call that sets the agent takes it from here.
 func (r *run) agent(mode event.PermissionMode) string {
-	if r.specOn() {
-		return specAgent(r.a.cfg.Agent)
-	}
 	return agentFor(mode, r.a.cfg.Agent)
 }
 
@@ -4863,28 +4813,6 @@ CHANGED: <files>
 CHECK: <command> -> pass | fail (<why>)
 OPEN: <points or none>`
 
-// specInstructionKey is the key of the session instruction entry carrying a spec session's standing rules.
-const specInstructionKey = "flow-spec"
-
-// specInstruction are the standing rules of a spec session (Config.Spec), beside toolsInstruction and planInstruction:
-// it runs agent build, whose own prompt says to implement, and the plan check is only this text.
-const specInstruction = "You write a spec, never code.\n" +
-	"- Write files only for a static UI mock, and only when the owner asks for one or the plan cannot be judged " +
-	"without it.\n" +
-	"- Never git commit, push, merge, tag, stash or reset; never `gh pr` or `gh release`.\n" +
-	"- Before you first propose a plan, start a review: `create_session` with `role: plan-reviewer`. It has no tools: " +
-	"give it the owner's request and answers word for word and the whole plan. Then `wait_for_sessions`. Work in the " +
-	"objections that hold, with no further check for that.\n" +
-	"- Propose the plan with `propose_plan`.\n" +
-	"- Check again only when the owner asks: `send_message` to the same review session with what changed, then " +
-	"`wait_for_sessions`.\n" +
-	"- Once the owner approved the plan, stop."
-
-// specContinuedInstruction replaces specInstruction once the owner continued the spec session into building: the
-// agent keeps its context, so it is told in one sentence that the rules above no longer hold.
-const specContinuedInstruction = "The owner approved your spec and let this session build it: the spec rules no " +
-	"longer hold; implement the approved plan here, commits and pushes are allowed."
-
 // reviewerInstructionKey is the key of the session instruction entry carrying a reviewer's role.
 const reviewerInstructionKey = "flow-reviewer"
 
@@ -4906,22 +4834,17 @@ func (r *run) exists() bool { return r.ensured || r.turn != nil }
 // the rules come first, since they already narrow what the agent then allows, and two modes outside plan run the same
 // agent. A second call that fails undoes the first, best effort, so the session matches the mode Flow keeps reporting.
 // Both calls go to this session: a child inherits the rules at its creation, and the known ones get the change once it
-// took (modeToChildren). A spec session's agent is the same in every mode (specAgent): it gets the rules alone.
+// took (modeToChildren).
 func (r *run) applyMode(old, mode event.PermissionMode) error {
 	if !r.exists() {
 		return nil
 	}
-	spec := r.specOn()
 	if mode == event.PermissionModePlan {
-		if !spec {
-			if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, r.agent(mode)); err != nil {
-				return err
-			}
+		if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, r.agent(mode)); err != nil {
+			return err
 		}
 		if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, r.rules(mode)); err != nil {
-			if !spec {
-				r.undoAgent(old)
-			}
+			r.undoAgent(old)
 			return err
 		}
 		return nil
@@ -4929,7 +4852,7 @@ func (r *run) applyMode(old, mode event.PermissionMode) error {
 	if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, r.rules(mode)); err != nil {
 		return err
 	}
-	if old != event.PermissionModePlan || spec {
+	if old != event.PermissionModePlan {
 		return nil
 	}
 	if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, r.agent(mode)); err != nil {

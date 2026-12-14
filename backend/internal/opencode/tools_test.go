@@ -277,24 +277,6 @@ func TestImplementerInstructionSize(t *testing.T) {
 	}
 }
 
-// specInstruction is paid on every request of a spec session, beside planInstruction.
-func TestSpecInstructionSize(t *testing.T) {
-	t.Parallel()
-	const ceiling = 750
-	if n := len(specInstruction); n > ceiling {
-		t.Errorf("specInstruction %d bytes, ceiling %d", n, ceiling)
-	}
-}
-
-// specContinuedInstruction replaces it once the owner continued the spec session: paid on every request from then.
-func TestSpecContinuedInstructionSize(t *testing.T) {
-	t.Parallel()
-	const ceiling = 160
-	if n := len(specContinuedInstruction); n > ceiling {
-		t.Errorf("specContinuedInstruction %d bytes, ceiling %d", n, ceiling)
-	}
-}
-
 // planInstruction is paid on every request in plan mode.
 func TestPlanInstructionSize(t *testing.T) {
 	t.Parallel()

@@ -647,7 +647,7 @@ func TestSpec_deploy(t *testing.T) {
 	}
 	specSession := row(plain)
 	specSession.Kind = "spec"
-	if sp := specOf(specSession); sp.Deploy || !sp.Spec || sp.SpecContinued {
+	if sp := specOf(specSession); !sp.Deploy || !sp.Spec || sp.SpecContinued {
 		t.Errorf("spec session: deploy %v, spec %v, continued %v", sp.Deploy, sp.Spec, sp.SpecContinued)
 	}
 	specSession.SpecContinuedAt = &noteNow

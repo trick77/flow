@@ -125,21 +125,6 @@ func TestNewAdapter_selection(t *testing.T) {
 		t.Errorf("implementer %v, tool server %v with %v, want an implementer without one", cfg.Implementer,
 			cfg.MCPCommand, cfg.MCPEnv)
 	}
-
-	// A spec session is one, with the tool server a plan session has: propose_plan and the session tools.
-	oa, err = mkIn(withPassword, func(s *Spec) {
-		s.Session.Provider = event.ProviderOpencode
-		s.Session.Spec = true
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sc := oa.(*opencode.Adapter).Config()
-	want := map[string]string{"BACKEND_SESSION_ID": sid, "BACKEND_MCP_TOKEN": "mcp", "BACKEND_MCP_PLAN": "1"}
-	if !sc.Spec || sc.Implementer || sc.MCPCommand == nil || !reflect.DeepEqual(sc.MCPEnv, want) {
-		t.Errorf("spec %v, implementer %v, tool server %v with %v; want a spec session with %v", sc.Spec,
-			sc.Implementer, sc.MCPCommand, sc.MCPEnv, want)
-	}
 }
 
 // A resumed session starts with the same owner text and settings layer as its first start, whatever Flow sends now:

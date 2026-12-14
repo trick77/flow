@@ -465,11 +465,12 @@ func (s *Service) settings(in apitypes.SessionCreate, single bool, keyed map[str
 	st := settings{model: in.Model, effort: string(in.Effort), role: string(apitypes.SessionRoleStandard),
 		mode: string(in.Mode), kind: string(kind)}
 	if kind == apitypes.SessionKindSpec {
-		// One model writes the spec, a listed one that writes specs: never a composition.
+		// One model writes the spec, a listed one that writes specs (a Claude one: the table gives no other the flag):
+		// never a composition.
 		if composed || !s.providers().writesSpec(in.Provider, in.Model) {
 			return settings{}, apitypes.Invalid("model")
 		}
-		if _, ok := s.providers().specReviewer(in.Provider, in.Model, keyed); keyed != nil && !ok {
+		if _, ok := s.providers().specReviewer(keyed); keyed != nil && !ok {
 			return settings{}, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,
 				"the model that reads a spec of "+in.Model+" has no stored key")
 		}
@@ -1829,13 +1830,11 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 	// A build mode on a spec session whose plan the owner approved continues it here (continueSpec): the cap of plan
 	// is lifted. Before the approval it stays above the cap, as for any session.
 	continuing := specWriting(se) && se.SpecApprovedAt != nil && ModeRank(mode) > ModeRank(event.PermissionModePlan)
-	// A spec session keeps to models that write specs and whose reviewer can run, as at its creation; a continued one
-	// builds, on any model. Its mode needs nothing here: its cap is plan. reviewer is the model that reads its plan
-	// after the change ("": none known).
-	reviewer := ""
+	// A spec session keeps to models that write specs while the reviewer can run, as at its creation; a continued one
+	// builds, on any model. Its mode needs nothing here: its cap is plan. The model that reads its plan does not follow
+	// its own, so an open review session stays.
 	if specWriting(se) && !continuing && model != "" && model != se.Model {
-		p := apitypes.Provider(se.Provider)
-		if !s.providers().writesSpec(p, model) {
+		if !s.providers().writesSpec(apitypes.Provider(se.Provider), model) {
 			return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "model"}
 		}
 		if s.Keys != nil {
@@ -1843,12 +1842,10 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 			if err != nil {
 				return apitypes.Session{}, err
 			}
-			r, ok := s.providers().specReviewer(p, model, keyed)
-			if !ok {
+			if _, ok := s.providers().specReviewer(keyed); !ok {
 				return apitypes.Session{}, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,
 					"the model that reads a spec of "+model+" has no stored key")
 			}
-			reviewer = r.ID
 		}
 	}
 	// An effort the session's model (the one asked for with it, if any) does not take names something the session cannot
@@ -1909,14 +1906,6 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 		if err := s.changeSettings(ctx, id, set); err != nil {
 			return apitypes.Session{}, err
 		}
-	}
-	// The open review session was started on the old model's reviewer, and no second one starts while it is open
-	// (childCreate): kept, a "Check again" would go to a model that may be the new writer itself. One on the new
-	// reviewer stays warm. Only once the change went out, so a refused or failed change ends nothing; best effort as
-	// at the approval, since the change has reached the agent and can no longer be refused; nor cut off by a client
-	// that hangs up now.
-	if set.Model != "" && reviewer != "" {
-		s.endSpecReview(context.WithoutCancel(ctx), id, reviewer)
 	}
 	se, err = s.Store.Get(ctx, id)
 	if err != nil {
@@ -2181,9 +2170,11 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 			spec.Agents = append(spec.Agents, flowdproto.AgentSpec{Name: a.Name, Model: a.Model, Effort: event.Effort(a.Effort)})
 		}
 	}
-	// A started session and a spec session deploy nothing (controlDeploy), so only another one is offered deploy; a
-	// continued spec session builds, as a standard one, and is offered it from its next start.
-	spec.Deploy = se.ParentID == nil && !specWriting(se) && s.deployOffered(ctx)
+	// A started session deploys nothing (controlDeploy), so it is not offered deploy. A spec session deploys nothing
+	// either and is offered it all the same, for one reason only: the prompt cache. A build forked from the spec
+	// session reads the spec session's cache only while its request starts with the very same tool list, and one
+	// tool more or less loses all of it. controlDeploy keeps refusing the call.
+	spec.Deploy = se.ParentID == nil && s.deployOffered(ctx)
 	// The preferences count only at a session's first start: flowd keeps those and ignores later ones. A session
 	// that has run goes on without them when the profile cannot be read, so a send, stop or command does not fail
 	// for a value flowd throws away; flowd then falls back to what it kept (or, its spec and log lost, the defaults).
@@ -3843,7 +3834,7 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 		if m.SpecApproved != nil {
 			// Beside the mirror: the archive stops a host and waits for the children lock, which a create holds across a
 			// sandbox start.
-			s.reviewing.Go(func() { s.endSpecReview(ctx, se.ID, "") })
+			s.reviewing.Go(func() { s.endSpecReview(ctx, se.ID) })
 		}
 		if publish {
 			s.Publish(ctx, se.ID)

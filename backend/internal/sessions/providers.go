@@ -11,7 +11,8 @@ import (
 type providerSpec struct {
 	// Models are the models the composer offers, kept by hand: a provider accepts any model id, and Flow asks no API for
 	// a list. Via names the key that runs a model; a model without one runs on the provider's own sign-in. Spec: the
-	// model writes specs (a spec session may run on it); the catalog clears it while its specReviewer cannot run.
+	// model writes specs (a spec session may run on it), Claude models only; the catalog clears it while the
+	// specReviewer cannot run.
 	Models []apitypes.ModelInfo
 	// DefaultModel is the model a new session gets unless the owner picks another; one of Models.
 	DefaultModel string
@@ -96,12 +97,13 @@ var providerSpecs = providerTable{
 		// it runs on (its env var: xiaomi → XIAOMI_API_KEY), not always the id's providerID (xiaomi-token-plan-sgp). A
 		// key of a provider no model names runs nothing. A model's efforts are its variants in OpenCode: the adapter's variants
 		// table (backend/internal/opencode/modes.go) must name each; OpenCode has none for every model. deepseek-flash's
-		// default runs at high. MiMo has no variants in OpenCode: no efforts, it runs at the provider's default.
+		// default runs at high. MiMo has no variants in OpenCode: no efforts, it runs at the provider's default. None
+		// writes a spec, by decision: a spec session runs on Claude.
 		Models: []apitypes.ModelInfo{
 			{ID: opencodeDefaultModel, Label: "DeepSeek Flash", Via: "deepseek",
 				Efforts:       []apitypes.Effort{apitypes.EffortLow, apitypes.EffortHigh, apitypes.EffortMax},
-				DefaultEffort: apitypes.EffortDefault, Spec: true},
-			{ID: opencodeMimoModel, Label: "MiMo-V2.6-Pro", Via: "xiaomi", Spec: true},
+				DefaultEffort: apitypes.EffortDefault},
+			{ID: opencodeMimoModel, Label: "MiMo-V2.6-Pro", Via: "xiaomi"},
 		},
 		DefaultModel: opencodeDefaultModel,
 		// The adapter stops a background job by id, but drops that stop during the owner's turn

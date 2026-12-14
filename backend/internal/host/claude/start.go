@@ -107,7 +107,7 @@ type Session struct {
 	Role        string
 	Composition string
 	Agents      []flowdproto.AgentSpec
-	// Spec: a spec session (SessionSpec.Spec): its role text and mock-writer (SpecRole), no deploy, no commits. Not for
+	// Spec: a spec session (SessionSpec.Spec): its role text and mock-writer (SpecRole), no commits. Not for
 	// one the owner continued (SessionSpec.SpecContinued): that one starts as a standard session.
 	Spec bool
 	// FromSpec: a session from an approved spec (SessionSpec.FromSpec): an orchestrator's text without planning.
@@ -231,8 +231,9 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 		case s.ScheduleRun:
 			srv.Env[mcp.ReportVar] = "1"
 		}
-		// A spec session builds nothing, so it deploys nothing either (the server sends no Deploy for one).
-		if s.Deploy && !s.Child && !s.Spec {
+		// A spec session has the tool and the rule too, only so that a build forked from it reads its prompt cache:
+		// the cache holds for the same tool list and system prompt alone. The server refuses a spec session's deploy.
+		if s.Deploy && !s.Child {
 			srv.Env[mcp.DeployVar] = "1"
 		}
 		spec.MCPServers = map[string]MCPServer{"flow": srv}
