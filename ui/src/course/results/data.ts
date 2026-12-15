@@ -128,9 +128,9 @@ export function resultData(
 
 // resultPrint is what makes a step's result new, as a string to compare;
 // undefined while it has none. Only what happens counts: a new mock round
-// or file, a unit or run started or ended, a check or review pass started
-// or ended. What changes on the way (a file opened, a unit's figures,
-// findings coming in) updates the newest result where it stands.
+// or file, a unit or run started or ended, a review pass started or ended,
+// a check pass answered. What changes on the way (a file opened, a unit's
+// figures, findings coming in) updates the newest result where it stands.
 export function resultPrint(c: Course, step: CourseStep): string | undefined {
   const d = resultData(c, step);
   if (!d) return undefined;
@@ -142,8 +142,20 @@ export function resultPrint(c: Course, step: CourseStep): string | undefined {
       return JSON.stringify(finished(d.units));
     case "fixes":
       return JSON.stringify(finished(d.runs));
-    case "plan_check":
-      return JSON.stringify([d.passes, d.running]);
+    case "plan_check": {
+      // The passes answered: a pass ended, or its objections came. A further
+      // pass is new at its answer, not at its start; one whose objections
+      // came is answered, though an older host ends a review session's
+      // check only with the approval, after the plan they went into (there a
+      // further pass without objections shows only then). The cycle, told
+      // by the newest earlier one's seq, keeps a new cycle's first pass from
+      // reading as the old one's.
+      const objected = Math.max(0, ...d.objections.map((o) => o.pass ?? 0));
+      return JSON.stringify([
+        c.earlier?.[c.earlier.length - 1]?.seq ?? 0,
+        Math.max(objected, d.running ? d.passes - 1 : d.passes),
+      ]);
+    }
     case "code_review":
       return JSON.stringify(d.passes.map((p) => p.end !== undefined));
   }
