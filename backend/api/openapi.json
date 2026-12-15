@@ -24,7 +24,6 @@
     { "name": "system", "description": "What the server and the sandbox use: now, over time, and the operations behind it." },
     { "name": "logs", "description": "The server's own log: stored records and the raw stderr lines." },
     { "name": "tokens", "description": "Read-only API tokens for clients without the session cookie." },
-    { "name": "secrets", "description": "The owner's stored secrets, a file each in every sandbox." },
     { "name": "ideas", "description": "Thoughts the owner keeps for a project, never sent to an agent." },
     { "name": "checks", "description": "ship's gate runs in a project's sessions and the flaky tests they show." },
     { "name": "decisions", "description": "The decision model's readings at the course's transitions (shadow phase)." },
@@ -718,27 +717,6 @@
         "responses": { "204": { "description": "Deleted." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
-    "/api/secrets": {
-      "get": {
-        "tags": ["secrets"], "operationId": "listOwnerSecrets", "x-flow-area": "secrets",
-        "summary": "Stored secrets", "description": "Every stored secret by name; never a value.",
-        "responses": { "200": { "description": "The secrets.", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/OwnerSecret" } } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
-      }
-    },
-    "/api/secrets/{secretName}": {
-      "parameters": [{ "$ref": "#/components/parameters/SecretName" }],
-      "put": {
-        "tags": ["secrets"], "operationId": "putOwnerSecret", "x-flow-area": "secrets",
-        "summary": "Store or replace a secret", "description": "Stored encrypted, never returned; every sandbox gets it as the file /run/flow/credentials/secrets/<name> on tmpfs, within a push. invalid_request (field name) for a name that is not lower case letters, digits, '.', '_' or '-' (up to 63, starting with a letter or digit), (field value) for a value empty after the trim or over 64 KiB, or one that would take all stored values together over 128 KiB, (field secrets) for a 65th secret.",
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OwnerSecretValue" } } } },
-        "responses": { "200": { "description": "Stored.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OwnerSecret" } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
-      },
-      "delete": {
-        "tags": ["secrets"], "operationId": "deleteOwnerSecret", "x-flow-area": "secrets",
-        "summary": "Delete a secret", "description": "Deletes it; sandboxes remove its file with the next push.",
-        "responses": { "204": { "description": "Deleted." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
-      }
-    },
     "/api/projects/{projectId}/ideas": {
       "parameters": [{ "$ref": "#/components/parameters/ProjectID" }],
       "get": {
@@ -928,7 +906,6 @@
       "TerminalID": { "name": "terminalId", "in": "path", "required": true, "description": "Terminal id.", "schema": { "type": "string" } },
       "KeyID": { "name": "keyId", "in": "path", "required": true, "description": "API key id.", "schema": { "type": "string" } },
       "TokenID": { "name": "tokenId", "in": "path", "required": true, "description": "API token id.", "schema": { "type": "string" } },
-      "SecretName": { "name": "secretName", "in": "path", "required": true, "description": "A stored secret's name, its file's name in the sandbox.", "schema": { "type": "string" } },
       "IdeaID": { "name": "ideaId", "in": "path", "required": true, "description": "Idea id.", "schema": { "type": "string" } },
       "DeployServerID": { "name": "serverId", "in": "path", "required": true, "description": "Deploy server id.", "schema": { "type": "string" } },
       "Port": { "name": "port", "in": "path", "required": true, "description": "Port in the sandbox; 0 is the files of the session's directory.", "schema": { "type": "integer" } },
@@ -1146,20 +1123,6 @@
         "properties": {
           "token": { "$ref": "#/components/schemas/ApiToken" },
           "secret": { "type": "string", "description": "The token itself, flow_ and 52 characters; shown in this answer only." }
-        }
-      },
-      "OwnerSecret": {
-        "type": "object", "required": ["name", "createdAt", "updatedAt"],
-        "properties": {
-          "name": { "type": "string" },
-          "createdAt": { "type": "string", "format": "date-time" },
-          "updatedAt": { "type": "string", "format": "date-time", "description": "When the current value was stored." }
-        }
-      },
-      "OwnerSecretValue": {
-        "type": "object", "required": ["value"],
-        "properties": {
-          "value": { "type": "string", "description": "The secret as typed, at most 64 KiB once white space at both ends (Unicode White_Space and U+FEFF) is dropped; may span lines, and a value of several lines then ends in one newline. Write-only." }
         }
       },
       "Idea": {

@@ -124,7 +124,6 @@ function serve(
       // The API tokens, deploy servers, harnesses and notifications sections
       // read on their own; left out of calls.
       if (method === "GET" && url === "/api/tokens") return json(200, []);
-      if (method === "GET" && url === "/api/secrets") return json(200, []);
       if (method === "GET" && url === "/api/deploy/servers") {
         return json(200, { servers: [] });
       }

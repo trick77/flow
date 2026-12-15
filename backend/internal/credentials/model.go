@@ -19,15 +19,3 @@ type Credential struct {
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 }
-
-// OwnerSecret is one of the owner's stored secrets, by the name its file in a sandbox has (layout.OwnerSecretFile).
-// Sealed holds the value encrypted by a Sealer.
-//
-// Table: owner_secrets
-type OwnerSecret struct {
-	ID        string
-	Name      string
-	Sealed    []byte
-	CreatedAt time.Time
-	UpdatedAt time.Time
-}

@@ -156,13 +156,6 @@ type Tokens interface {
 	DeleteAPIToken(w http.ResponseWriter, r *http.Request)
 }
 
-// Secrets is the secrets area: the owner's stored secrets, a file each in every sandbox.
-type Secrets interface {
-	ListOwnerSecrets(w http.ResponseWriter, r *http.Request)
-	PutOwnerSecret(w http.ResponseWriter, r *http.Request)
-	DeleteOwnerSecret(w http.ResponseWriter, r *http.Request)
-}
-
 // Ideas is the ideas area: the thoughts the owner keeps for a project.
 type Ideas interface {
 	ListProjectIdeas(w http.ResponseWriter, r *http.Request)
@@ -228,7 +221,6 @@ type Areas struct {
 	System        System
 	Logs          Logs
 	Tokens        Tokens
-	Secrets       Secrets
 	Ideas         Ideas
 	Checks        Checks
 	Decisions     Decisions
@@ -509,15 +501,6 @@ func (n NotImplemented) CreateAPIToken(w http.ResponseWriter, _ *http.Request) {
 
 // DeleteAPIToken answers not_implemented.
 func (n NotImplemented) DeleteAPIToken(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
-
-// ListOwnerSecrets answers not_implemented.
-func (n NotImplemented) ListOwnerSecrets(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
-
-// PutOwnerSecret answers not_implemented.
-func (n NotImplemented) PutOwnerSecret(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
-
-// DeleteOwnerSecret answers not_implemented.
-func (n NotImplemented) DeleteOwnerSecret(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // ListProjectIdeas answers not_implemented.
 func (n NotImplemented) ListProjectIdeas(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

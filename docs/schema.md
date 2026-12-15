@@ -2,7 +2,7 @@
 
 # Database schema
 
-44 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+43 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -728,24 +728,6 @@ Checks:
 - `CHECK (notify_turn_failed IN (0, 1))`
 - `CHECK (notify_system IN (0, 1))`
 - `CHECK (egress_mode IN ('off', 'ask', 'strict'))`
-
-## owner_secrets
-
-Go types:
-
-- `credentials.OwnerSecret` (internal/credentials): OwnerSecret is one of the owner's stored secrets, by the name its file in a sandbox has (layout.OwnerSecretFile). Sealed holds the value encrypted by a Sealer.
-
-| Column | Type | Null | Default | PK |
-| --- | --- | --- | --- | --- |
-| `id` | TEXT | yes |  | 1 |
-| `name` | TEXT | no |  |  |
-| `sealed` | BLOB | no |  |  |
-| `created_at` | TEXT | no |  |  |
-| `updated_at` | TEXT | no |  |  |
-
-Indexes:
-
-- `sqlite_autoindex_owner_secrets_2` (`name`) unique
 
 ## project_cleanups
 
@@ -1625,13 +1607,6 @@ erDiagram
         INTEGER notify_turn_failed
         INTEGER notify_system
         TEXT egress_mode
-    }
-    owner_secrets {
-        TEXT id PK
-        TEXT name
-        BLOB sealed
-        TEXT created_at
-        TEXT updated_at
     }
     project_cleanups {
         TEXT project_dir PK

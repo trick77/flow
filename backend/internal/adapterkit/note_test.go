@@ -10,7 +10,7 @@ import (
 func TestFlowNote(t *testing.T) {
 	t.Parallel()
 	const want = "`flow` MCP: `list_projects` when a task spans other repositories. " +
-		"Never ask for secrets in chat: `request_secret`; stored: `/run/flow/credentials/secrets/`. " +
+		"Never ask for secrets in chat: `request_secret`. " +
 		"Nobody outside this sandbox reaches its localhost: for a dev server or an HTML file, call `preview` and share " +
 		"its address. Scratch (mocks, screenshots, scripts): `.scratch/` in the worktrees' parent directory: an " +
 		"untracked file in a worktree blocks the push. Beside `.sessions/`: `.history/*.md`, archived sessions to grep for past work; " +
@@ -25,7 +25,7 @@ func TestFlowNote(t *testing.T) {
 // No slack: every character costs on every request, so any change in length needs the approved number moved.
 func TestFlowNoteBudget(t *testing.T) {
 	t.Parallel()
-	const approved = 646
+	const approved = 604
 	switch n := len(adapterkit.FlowNote); {
 	case n > approved:
 		t.Errorf("FlowNote %d chars, approved %d: a longer note needs the owner's word", n, approved)
