@@ -34,7 +34,7 @@ is added before code imports it.
 |---|---|---|---|
 | auth | `internal/auth`, `docs/auth.md` | `httpapi.Auth`, `httpapi.Guard` | kit/auth |
 | profile and settings (backend) | `internal/profile` | `httpapi.Profile`, `profile.Store` | flowdproto (config sync) |
-| GitHub App and credentials | `internal/github`, `internal/credentials` | `httpapi.Connections`, `credentials.Store`, `Sealer`, `GitHub` (github implements it) | profile |
+| GitHub App and credentials | `internal/github`, `internal/credentials` | `httpapi.Connections`, `httpapi.Secrets` (API area `secrets`, table `owner_secrets`), `credentials.Store`, `SecretStore`, `Sealer`, `GitHub` (github implements it) | profile |
 | projects | `internal/projects` | `httpapi.Projects`, `projects.Store` | sandboxes |
 | ideas | `internal/ideas` | `httpapi.Ideas`, `ideas.Store` (a project's kept thoughts; reads `projects`) | imports no area |
 | checks | `internal/checks` | `httpapi.Checks`, `checks.Store`, `checks.Recorder` (a `sessions.Meter`: ship's gate runs from `check.ran`, a project's flaky tests, written to the sandbox's `.checks/flaky-tests.md`; reads `projects`) | metering (its `Session`), flowdproto, flowdclient (`ErrUnsupported`) |
