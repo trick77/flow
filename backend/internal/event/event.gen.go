@@ -1045,6 +1045,31 @@ type CheckRan struct {
 	Failed []CheckFailure `json:"failed,omitempty"`
 }
 
+// WorkUpdated: Where the work of a session without a course stands, per worktree, whole: written by the host
+// when it changes. From git, the session's own gh pr create and merge calls and its gate runs; never from
+// GitHub.
+type WorkUpdated struct {
+	Repos []WorkRepo `json:"repos"`
+}
+
+// WorkRepo is part of the contract.
+type WorkRepo struct {
+	// owner/name, as in worktree.added.
+	Repo string `json:"repo"`
+	// Commits of HEAD not in its base; 0 also when the base holds their changes (merged by rebase).
+	Ahead int `json:"ahead"`
+	// origin's branch is at HEAD.
+	Pushed bool `json:"pushed"`
+	// The pull request the session created in it last; absent: none.
+	Pull int `json:"pull,omitempty"`
+	// The session merged its work (gh pr merge, a push to the default branch), and committed nothing since.
+	Merged bool `json:"merged,omitempty"`
+	// The last gate run on HEAD failed.
+	GateFailed bool `json:"gateFailed,omitempty"`
+	// The step that run failed in; absent when not known.
+	GateStep string `json:"gateStep,omitempty"`
+}
+
 // PullRequestState is part of the contract.
 type PullRequestState string
 
@@ -1818,6 +1843,7 @@ const (
 	KindPullRequestsUpdated EventKind = "pull_requests.updated"
 	KindGateQueued          EventKind = "gate.queued"
 	KindGateStarted         EventKind = "gate.started"
+	KindWorkUpdated         EventKind = "work.updated"
 	KindCourseUpdated       EventKind = "course.updated"
 	KindCourseRefused       EventKind = "course.refused"
 	KindCourseOverridden    EventKind = "course.overridden"
@@ -1881,6 +1907,7 @@ var EventKindInfos = []EventKindInfo{
 	{Kind: KindPullRequestsUpdated, Ephemeral: false, Sidecar: false, New: func() any { return new(PullRequestsUpdated) }},
 	{Kind: KindGateQueued, Ephemeral: false, Sidecar: false, New: func() any { return new(GateQueued) }},
 	{Kind: KindGateStarted, Ephemeral: false, Sidecar: false, New: func() any { return new(GateStarted) }},
+	{Kind: KindWorkUpdated, Ephemeral: false, Sidecar: false, New: func() any { return new(WorkUpdated) }},
 	{Kind: KindCourseUpdated, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseUpdated) }},
 	{Kind: KindCourseRefused, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseRefused) }},
 	{Kind: KindCourseOverridden, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseOverridden) }},

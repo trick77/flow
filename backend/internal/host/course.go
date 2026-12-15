@@ -272,8 +272,12 @@ func gitTop(roots []string, dir string) string {
 	}
 }
 
-// gitDirs are the directories whose push state the course reads: the worktrees, then the clones found.
+// gitDirs are the directories whose push state the course reads: the worktrees, then the clones found; the work's
+// (workDirs) for a session without a course.
 func (h *Host) gitDirs() []event.WorktreeAdded {
+	if h.work != nil {
+		return h.workDirs()
+	}
 	return append(append([]event.WorktreeAdded(nil), h.worktrees...), h.clones...)
 }
 
@@ -377,10 +381,10 @@ func (h *Host) courseAfter(e event.Event) {
 	}
 }
 
-// courseReadGit reads the worktrees' push state off the lock and logs the course again with it. One read at a time;
-// a trigger while one runs reads again after it. Callers hold mu.
+// courseReadGit reads the worktrees' push state off the lock and logs the course (or the work) again with it. One
+// read at a time; a trigger while one runs reads again after it. Callers hold mu.
 func (h *Host) courseReadGit() {
-	if h.course == nil || h.course.Spec() || h.cfg.Push == nil || h.stopped {
+	if (h.work == nil && (h.course == nil || h.course.Spec())) || h.cfg.Push == nil || h.stopped {
 		return
 	}
 	if h.courseReading {
@@ -395,6 +399,11 @@ func (h *Host) courseReadGit() {
 			git := h.readGit(wts)
 			h.mu.Lock()
 			switch {
+			case h.work != nil:
+				if git != nil {
+					h.work.sawGit(git)
+				}
+				h.workWrite()
 			case h.course == nil:
 			case git != nil:
 				h.courseGit = git

@@ -459,6 +459,12 @@ func ghPlain(words []string) []string {
 	return out
 }
 
+// MovesGit reports whether a command line may have moved HEAD or a remote-tracking ref: a git command that does
+// (commit, rebase, reset, push), or a push or merge through a wrapper (make push, a script).
+func MovesGit(command string) bool {
+	return runsGit(command) || strings.Contains(command, "push") || strings.Contains(command, "merge")
+}
+
 // runsGit reports whether a command line runs a git command that can move HEAD or a ref in one of its segments: not
 // a reading one (status, log, diff), not a word that only contains "git" (.gitignore, github.com).
 func runsGit(command string) bool {

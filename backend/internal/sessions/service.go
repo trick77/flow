@@ -1243,10 +1243,11 @@ func (s *Service) dropChecked(id string) {
 
 // noActivity are the event kinds that do not refresh the idle clock: a session waiting for the owner is idle, and
 // the requests an idle stop expires must not restart the clock. A schedule snapshot is no work either, nor is a
-// context window value (an adapter may report a limit it learned between turns).
+// context window value (an adapter may report a limit it learned between turns), nor the course or work state the
+// host logs after reading git.
 var noActivity = []event.EventKind{event.KindPermissionRequested, event.KindQuestionAsked, event.KindPlanProposed,
 	event.KindPermissionResolved, event.KindQuestionResolved, event.KindPlanResolved, event.KindSessionStatus,
-	event.KindScheduleUpdated, event.KindContextUpdated, event.KindCourseUpdated}
+	event.KindScheduleUpdated, event.KindContextUpdated, event.KindCourseUpdated, event.KindWorkUpdated}
 
 // IdleStop stops the host of every session without activity for IdleStopAfter (Touch, mirrored events); the
 // sandbox stays up and the next message resumes the session. A turn at work keeps its host (busy), and so does work
@@ -3618,6 +3619,12 @@ func summary(se Session, branch string, wts []Worktree) apitypes.SessionSummary 
 			sum.Course = &c
 		}
 	}
+	if se.Work != "" {
+		var w apitypes.Work
+		if json.Unmarshal([]byte(se.Work), &w) == nil && w.Repos != nil {
+			sum.Work = &w
+		}
+	}
 	return sum
 }
 
@@ -4016,6 +4023,10 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 		case event.KindCourseUpdated:
 			if _, err := e.Payload(); err == nil {
 				m.Course, publish = string(e.Data), true
+			}
+		case event.KindWorkUpdated:
+			if _, err := e.Payload(); err == nil {
+				m.Work, publish = string(e.Data), true
 			}
 		case event.KindPlanResolved:
 			if p, err := e.Payload(); err == nil {
