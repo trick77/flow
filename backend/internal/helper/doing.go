@@ -24,8 +24,8 @@ const (
 
 const doingPrompt = "A coding agent is at work. What follows is what it wrote since it was last summed up: its " +
 	"comments to the person and the tasks it handed to helpers. Say in three or four words what it is doing now, " +
-	"as a phrase starting with a verb (\"Fixing the merge guard\", \"Reviewing the sidebar change\"), in the language " +
-	"of the text, starting with a capital letter. Name the subject, never a file name, path, function or code " +
+	"as a phrase starting with a verb (\"Fixing the merge guard\", \"Reviewing the sidebar change\"), always in " +
+	"English whatever the text's language, starting with a capital letter. Name the subject, never a file name, path, function or code " +
 	"identifier. Reply with the phrase only, on one line, without quotes and without trailing punctuation."
 
 // fileish is a word that names a file or path: one starting with / ./ ~/, one of three segments or more
