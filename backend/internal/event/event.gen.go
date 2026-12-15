@@ -1647,8 +1647,9 @@ type CourseDeploy struct {
 	At time.Time `json:"at"`
 }
 
-// CourseUpdated: An orchestrated session's course as the host sees it now, whole: written when a stamp changes.
-// Built from the log and git only, never from what the agent says.
+// CourseUpdated: A session's course as the host sees it now, whole (an orchestrator's, a spec's, or an owner's
+// own session's with ship): written when a stamp changes. Built from the log and git only, never from what the
+// agent says.
 type CourseUpdated struct {
 	Steps []CourseStep `json:"steps"`
 	// The ways back taken so far, in course order; absent while there is none.
@@ -1689,9 +1690,11 @@ type CourseUpdated struct {
 	// HEAD of the session's first worktree when the course was last read.
 	Head string `json:"head,omitempty"`
 	// The course of a session without steps of its own (a standard session): only its gate, merge, release and
-	// deploy count, new commits after a merge open the next cycle; no merge guard.
+	// deploy count, new commits after a merge, or in a later turn after a release or deploy without one, open the
+	// next cycle; no merge guard.
 	Ship bool `json:"ship,omitempty"`
-	// Each worktree and clone as the last git read found it, with its gate runs; absent before the first read.
+	// Each worktree and clone as the last git read found it, with its gate runs, the course's first repository
+	// first; absent before the first read.
 	Work []CourseWork `json:"work,omitempty"`
 	// The last deploy run this session started in the cycle, while its release is the current one; absent when none.
 	Deploy *CourseDeploy `json:"deploy,omitempty"`

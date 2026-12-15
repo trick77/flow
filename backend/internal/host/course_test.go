@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/turnfacts"
@@ -252,4 +253,29 @@ func TestCourse_shipSession(t *testing.T) {
 	if slices.ContainsFunc(r.events(), func(e event.Event) bool { return e.Kind == event.KindCourseRefused }) {
 		t.Fatal("a ship course logged a refusal")
 	}
+}
+
+// A build forked from its spec session logs no worktree.added: its ship course takes the spec's worktrees, so a push
+// to their default branch is its merge and git is read in them.
+func TestCourse_shipForkSharedWorktrees(t *testing.T) {
+	s := forkSpec()
+	s.Session.Replay, s.Session.ProjectID = false, "p1"
+	s.Shared = []flowdproto.WorktreeState{{Repo: "trick77/toolkit", Branch: "flow/x", Path: "/w/toolkit",
+		BaseRef: "origin/master"}}
+	g := &fakeGit{}
+	g.set(turnfacts.PushState{Head: "c1", Pushed: "c1", Ahead: 1})
+	f := newFake()
+	r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f, Push: g.read})
+	waittest.For(t, "the spec's worktree in the ship course", func() bool {
+		c := lastCourse(t, r.events())
+		return c.Ship && len(c.Work) == 1 && c.Work[0].Repo == "trick77/toolkit"
+	})
+	f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "p", Name: "Bash", Kind: event.ToolKindBash,
+		Command: "git push origin HEAD:master"})
+	f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "p", Status: event.ToolStatusOk})
+	waittest.For(t, "the push to the default branch as the merge", func() bool {
+		c := lastCourse(t, r.events())
+		i := slices.IndexFunc(c.Steps, func(s event.CourseStep) bool { return s.ID == event.CourseStepIdMerge })
+		return i >= 0 && c.Steps[i].State == event.CourseStateDone
+	})
 }

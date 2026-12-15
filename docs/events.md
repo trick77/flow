@@ -630,9 +630,11 @@ asks first. A write that fails is logged; the next run writes the file whole aga
 An owner's own session (not a spec, not one another session started, not a replay) keeps a ship course: the same
 fold with only `gate`, `merge`, `release` and `deploy` (`ship: true`), and no guard: its merges are never refused,
 nothing to override. It feeds the sidebar's second line only, never stations, a wait line or the archive's segments.
-A commit after the cycle's merge (`commits.added` of a turn other than the merge's, or a HEAD other than the merged
-one) opens the next cycle, as a review would in a build. Every `course.updated` with a git read carries `work`, per
-worktree (clones included): `ahead` and `pushed` from git, `gateFailed`/`gateStep` from the last `check.ran` on that
+A commit after the cycle's merge (`commits.added` of a turn other than the merge's with a HEAD other than the merged
+one), or in a later turn after a release or deploy without a merge, opens the next cycle, as a unit after the merge
+would in a build. A build forked from its spec session takes the spec's worktrees, as its turn facts do. Git is read
+again at every turn's end. Every `course.updated` with a git read carries `work`, per worktree (clones included,
+the course's first repository first): `ahead` and `pushed` from git, `gateFailed`/`gateStep` from the last `check.ran` on that
 HEAD. `deploy` is the session's last deploy (`state`, `version`, `server`, `target` as `<project>/<service>`), until
 the next merge, release or cycle; a build's course carries it too. Nothing comes from GitHub: a merge or close there
 is not seen.

@@ -1720,7 +1720,7 @@
           "archivedAt": { "type": "string", "format": "date-time", "description": "Only on an archived session." },
           "recap": { "type": "string", "description": "What was done in the session, in a few sentences, derived from its recap entries. Absent until the first one." },
           "recapAt": { "type": "string", "format": "date-time", "description": "When recap was last written." },
-          "course": { "$ref": "#/components/schemas/Course", "description": "An orchestrator session's stamps, as its last course.updated had them; kept after archive. Absent: no course logged." }
+          "course": { "$ref": "#/components/schemas/Course", "description": "The session's stamps (an orchestrator's, a spec's, or with ship an owner's own session's), as its last course.updated had them; kept after archive. Absent: no course logged." }
         }
       },
       "CourseStepId": { "type": "string", "enum": ["spec", "mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release", "deploy"] },
