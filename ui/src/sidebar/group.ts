@@ -3,13 +3,7 @@ import type {
   SessionSummary,
   SidebarGrouping,
 } from "../api/types.gen";
-import {
-  buildOf,
-  isOrchestrated,
-  isSpec,
-  specFrozen,
-  specLinks,
-} from "../shell/specs";
+import { buildOf, isSpec, specFrozen, specLinks } from "../shell/specs";
 import { shownStatus, type Shown } from "./status";
 
 export type SectionId = "needs" | "working" | "done" | "idle";
@@ -74,36 +68,38 @@ export const isSettled = (s: Pick<SessionSummary, "settled">) =>
 export const isPinned = (s: Pick<SessionSummary, "pinned">) =>
   s.pinned === true;
 
-// specHost is the orchestrated build a spec stands under: the one built from
-// it or the one a revision is for, while that is listed as a main session. A
-// simple build hosts nothing: its spec is a row of its own.
-function specHost(
+// hostOf is the id of the main row a session stands under: a started
+// session's parent, a spec's build (the one built from it or the one a
+// revision is for) while that is listed; undefined for a main row. The build
+// being no child is a guard only: the server makes a build from a spec as the
+// owner's session, without a parent, so groups never nest.
+function hostOf(
   s: SessionSummary,
   byId: ReadonlyMap<string, SessionSummary>,
-): SessionSummary | undefined {
-  if (isChild(s)) return undefined;
+): string | undefined {
+  if (isChild(s)) return s.parentId;
   const build = byId.get(buildOf(s) ?? "");
-  return build && isOrchestrated(build) && !isChild(build) ? build : undefined;
+  return build && !isChild(build) ? build.id : undefined;
 }
 
-// Row is a main session with its children: for an orchestrated build its
-// specs first, then the sessions it started.
+// Row is a main session with its children: a build's specs first, then the
+// sessions it started.
 export interface Row {
   session: SessionSummary;
   children: SessionSummary[];
-  // superseded: the main session is a spec of a simple build that a revision
-  // sent later replaced (specLinks, by currentSpecId, as a nested spec row).
+  // superseded: the main session is a spec on its own row (its build not
+  // listed) that a revision sent later replaced (specLinks).
   superseded?: boolean;
 }
 
 // nest makes a row of every main session, in the input's order, its children
-// newest first (not by activity: their lines must not jump), the specs
-// before the started sessions. A started session whose parent is not a row
-// here is shown nowhere.
+// (a build's specs, then the sessions it started) newest first (not by
+// activity: their lines must not jump). A started session whose parent is not
+// a row here is shown nowhere; a spec whose build is not listed is a row.
 export function nest(sessions: readonly SessionSummary[]): Row[] {
   const all = new Map(sessions.map((s) => [s.id, s]));
   const rows: Row[] = sessions
-    .filter((s) => !isChild(s) && !specHost(s, all))
+    .filter((s) => hostOf(s, all) === undefined)
     .map((session) => ({
       session,
       children: [],
@@ -111,8 +107,8 @@ export function nest(sessions: readonly SessionSummary[]): Row[] {
     }));
   const byId = new Map(rows.map((r) => [r.session.id, r]));
   for (const s of sessions) {
-    const host = isChild(s) ? s.parentId : specHost(s, all)?.id;
-    byId.get(host ?? "")?.children.push(s);
+    const host = hostOf(s, all);
+    if (host !== undefined) byId.get(host)?.children.push(s);
   }
   for (const r of rows) {
     r.children.sort(

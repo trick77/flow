@@ -14,8 +14,9 @@ type S = SessionSummary;
 
 export const isSpec = (s: Pick<S, "kind">) => s.kind === "spec";
 
-// isOrchestrated: a build an orchestrator runs; its specs and the sessions
-// it started are its children in the sidebar.
+// isOrchestrated: a build an orchestrator runs; the sessions it started carry
+// the build mark. It decides nothing about where specs stand: every build
+// holds its specs.
 export const isOrchestrated = (s: Pick<S, "role">) => s.role === "orchestrator";
 
 // specFrozen: built, or a revision sent to its build. Read-only: the owner
