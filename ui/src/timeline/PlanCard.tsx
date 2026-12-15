@@ -88,9 +88,12 @@ export function PlanCard({
   sessionId,
   modes = DEFAULT_MODES,
   modeCap,
+  bare = false,
 }: {
   item: PlanItem;
   sessionId: string;
+  // Decided elsewhere (the course's wait line under it): no buttons.
+  bare?: boolean;
   // The catalog's modes, least to most permissive; the cap bounds them.
   modes?: readonly PermissionMode[];
   modeCap?: PermissionMode;
@@ -138,7 +141,7 @@ export function PlanCard({
           {t(error, { ns: "errors" })}
         </p>
       )}
-      {rejecting ? (
+      {bare ? null : rejecting ? (
         <div className="card-foot plan-feedback">
           <textarea
             className="plan-fb"

@@ -1,17 +1,10 @@
-import type { ReactNode } from "react";
-
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 
 import type { TypedEvent } from "../contract/events.gen";
 import { resources } from "../i18n/resources";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { fixtureEvents, fixtureLines, mk } from "../test/flowEvents";
-import {
-  foldEvents,
-  type Folded,
-  type TimelineItem,
-  withPreviews,
-} from "./fold";
+import { foldEvents, type Folded, withPreviews } from "./fold";
 import { emptyStream, reduceStream, type StreamState } from "./state";
 import { Timeline } from "./Timeline";
 import { clearSessionStreamCache, useSessionStream } from "./useSessionStream";
@@ -1030,7 +1023,7 @@ describe("Timeline with a preview of the log's end", () => {
   });
 });
 
-describe("Timeline with items its parent lays out", () => {
+describe("Timeline after slot", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
@@ -1054,306 +1047,27 @@ describe("Timeline with items its parent lays out", () => {
       configurable: true,
     });
   }
-  const scrollTo = (el: HTMLElement, top: number) => {
-    el.scrollTop = top;
-    fireEvent.scroll(el);
-  };
-  // Places in the scroll content, in px: the follow-end marker's bottom edge,
-  // the dock's height, cards' tops by test id. Screen positions follow the
-  // scroller's scroll, as rendered ones would. Changed in place by a test.
-  interface Geo {
-    mark?: number;
-    dock?: number;
-    cards?: Record<string, number>;
-  }
-  function place(geo: Geo) {
+  // Cards' tops in the scroll content by test id, in px. Screen positions
+  // follow the scroller's scroll, as rendered ones would.
+  function place(cards: Record<string, number>) {
     const original = HTMLElement.prototype.getBoundingClientRect;
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
       function (this: HTMLElement) {
         const rect = original.call(this);
         const scrolled = this.closest<HTMLElement>(".timeline")?.scrollTop ?? 0;
-        if (this.hasAttribute("data-follow-end") && geo.mark !== undefined) {
-          return {
-            ...rect,
-            top: geo.mark - 100 - scrolled,
-            bottom: geo.mark - scrolled,
-          } as DOMRect;
-        }
-        if (this.classList.contains("dock")) {
-          return { ...rect, height: geo.dock ?? 0 } as DOMRect;
-        }
         const card =
           this.dataset.testid !== undefined
-            ? geo.cards?.[this.dataset.testid]
+            ? cards[this.dataset.testid]
             : undefined;
-        if (card !== undefined) {
-          return { ...rect, top: card - scrolled } as DOMRect;
-        }
-        return rect;
+        return card !== undefined
+          ? ({ ...rect, top: card - scrolled } as DOMRect)
+          : rect;
       },
     );
   }
-  // The items in a station marked as the follow end, a later one below it.
-  const stations =
-    (marked = true) =>
-    (
-      items: TimelineItem[],
-      renderItem: (item: TimelineItem) => ReactNode,
-    ): ReactNode => (
-      <>
-        <section
-          className="station"
-          {...(marked ? { "data-follow-end": "" } : {})}
-        >
-          {items.map(renderItem)}
-        </section>
-        <section className="later">Later station</section>
-      </>
-    );
   const composer = <textarea aria-label="Message" />;
 
-  it("hands its items to the parent, each rendered as in the list", () => {
-    const folded = running(3);
-    const seen: TimelineItem[][] = [];
-    render(
-      <Timeline
-        sessionId="s1"
-        folded={folded}
-        working
-        renderItems={(items, renderItem) => {
-          seen.push(items);
-          return stations()(items, renderItem);
-        }}
-      />,
-    );
-    expect(seen[seen.length - 1]).toEqual(folded.items);
-    const station = document.querySelector(".station") as HTMLElement;
-    expect(within(station).getByTestId("turn:t")).toBeInTheDocument();
-    expect(
-      within(station).getByText("Note before step 1."),
-    ).toBeInTheDocument();
-    expect(
-      within(station).getByRole("button", { name: /^Working for / }),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Later station")).toBeInTheDocument();
-  });
-
-  it("follows with the marker's end above the dock, the rest below reachable", () => {
-    const geo: Geo = { mark: 1200, dock: 100 };
-    place(geo);
-    const view = (n: number) => (
-      <Timeline
-        sessionId="s1"
-        folded={running(n)}
-        working
-        dock={composer}
-        renderItems={stations()}
-      />
-    );
-    const { container, rerender } = render(view(2));
-    const el = container.querySelector(".timeline") as HTMLElement;
-    const height = { scroll: 2000 };
-    layout(el, height);
-    // The marker's bottom (1200) sits at the dock's top: 500 - 100 above
-    // the view's bottom.
-    rerender(view(3));
-    expect(el.scrollTop).toBe(800);
-    geo.mark = 1500;
-    height.scroll = 2400;
-    rerender(view(4));
-    expect(el.scrollTop).toBe(1100);
-
-    // A wheel down past it reads the later content, before its scroll event.
-    fireEvent.wheel(el, { deltaY: 120 });
-    el.scrollTop = 1200;
-    rerender(view(5));
-    expect(el.scrollTop).toBe(1200);
-    // Further down: still reading, nothing pulls the view back up.
-    scrollTo(el, 1500);
-    geo.mark = 1600;
-    rerender(view(6));
-    expect(el.scrollTop).toBe(1500);
-
-    // Back at the marker: following again.
-    scrollTo(el, 1200);
-    geo.mark = 1700;
-    rerender(view(7));
-    expect(el.scrollTop).toBe(1300);
-  });
-
-  it("follows the content's end without a marker, as without renderItems", () => {
-    const { container, rerender } = render(
-      <Timeline
-        sessionId="s1"
-        folded={running(2)}
-        working
-        renderItems={stations(false)}
-      />,
-    );
-    const el = container.querySelector(".timeline") as HTMLElement;
-    const height = { scroll: 2000 };
-    layout(el, height);
-    rerender(
-      <Timeline
-        sessionId="s1"
-        folded={running(3)}
-        working
-        renderItems={stations(false)}
-      />,
-    );
-    expect(el.scrollTop).toBe(1500);
-    // A wheel down at the end leaves nothing: there is nothing below.
-    fireEvent.wheel(el, { deltaY: 120 });
-    height.scroll = 2400;
-    rerender(
-      <Timeline
-        sessionId="s1"
-        folded={running(4)}
-        working
-        renderItems={stations(false)}
-      />,
-    );
-    expect(el.scrollTop).toBe(1900);
-  });
-
-  it("goes back to the marker and follows it on the owner's send", () => {
-    const geo: Geo = { mark: 1200, dock: 100 };
-    place(geo);
-    const view = (n: number, pinAt: number) => (
-      <Timeline
-        sessionId="s1"
-        folded={running(n)}
-        working
-        dock={composer}
-        pinAt={pinAt}
-        renderItems={stations()}
-      />
-    );
-    const { container, rerender } = render(view(2, 0));
-    const el = container.querySelector(".timeline") as HTMLElement;
-    const height = { scroll: 2000 };
-    layout(el, height);
-    rerender(view(3, 0));
-    expect(el.scrollTop).toBe(800);
-    fireEvent.wheel(el, { deltaY: -120 });
-    scrollTo(el, 400);
-    rerender(view(4, 0));
-    expect(el.scrollTop).toBe(400);
-    // A send: to the marker, and following it from there.
-    rerender(view(4, 1));
-    expect(el.scrollTop).toBe(800);
-    geo.mark = 1300;
-    rerender(view(5, 1));
-    expect(el.scrollTop).toBe(900);
-  });
-
-  it("follows again after a wheel down in steps that jump over the marker, the rest still reachable", () => {
-    const geo: Geo = { mark: 1200, dock: 100 };
-    place(geo);
-    const view = (n: number) => (
-      <Timeline
-        sessionId="s1"
-        folded={running(n)}
-        working
-        dock={composer}
-        renderItems={stations()}
-      />
-    );
-    const { container, rerender } = render(view(2));
-    const el = container.querySelector(".timeline") as HTMLElement;
-    const height = { scroll: 2400 };
-    layout(el, height);
-    rerender(view(3));
-    expect(el.scrollTop).toBe(800);
-    fireEvent.wheel(el, { deltaY: -120 });
-    scrollTo(el, 350);
-    rerender(view(4));
-    expect(el.scrollTop).toBe(350);
-    // 100 px a step: 750, then 850, never the target (800) itself.
-    for (const top of [450, 550, 650, 750, 850]) {
-      fireEvent.wheel(el, { deltaY: 100 });
-      scrollTo(el, top);
-    }
-    geo.mark = 1300;
-    rerender(view(5));
-    expect(el.scrollTop).toBe(900);
-    // Below the target, a scroll from there reads on: nothing pulls back.
-    fireEvent.wheel(el, { deltaY: 100 });
-    scrollTo(el, 1000);
-    rerender(view(6));
-    expect(el.scrollTop).toBe(1000);
-    fireEvent.wheel(el, { deltaY: 100 });
-    scrollTo(el, 1500);
-    rerender(view(7));
-    expect(el.scrollTop).toBe(1500);
-  });
-
-  it("hands the working row to the parent's layout and shows it only there", () => {
-    const geo: Geo = { mark: 1200, dock: 100 };
-    place(geo);
-    // The turn runs, its last item is text: the working row shows, placed
-    // by the parent inside its station.
-    const text = (n: number) =>
-      running(2, [
-        mk(
-          "assistant.text",
-          { blockId: `after${n}`, text: `After ${n}.` },
-          { seq: 100 + n, turn: "t" },
-        ),
-      ]);
-    const handed: ReactNode[] = [];
-    const placed = (
-      items: TimelineItem[],
-      renderItem: (item: TimelineItem) => ReactNode,
-      _waiting: ReadonlySet<string>,
-      working: ReactNode,
-    ): ReactNode => {
-      handed.push(working);
-      return (
-        <>
-          <section className="station">
-            {items.map(renderItem)}
-            {working}
-            <i data-follow-end="" />
-          </section>
-          <section className="later">Later station</section>
-        </>
-      );
-    };
-    const view = (n: number) => (
-      <Timeline
-        sessionId="s1"
-        folded={text(n)}
-        working
-        dock={composer}
-        renderItems={placed}
-      />
-    );
-    const { container, rerender } = render(view(1));
-    const el = container.querySelector(".timeline") as HTMLElement;
-    expect(handed[handed.length - 1]).not.toBeNull();
-    expect(el.querySelectorAll(".working")).toHaveLength(1);
-    expect(el.querySelector(".station > .working")).not.toBeNull();
-    const height = { scroll: 2400 };
-    layout(el, height);
-    rerender(view(2));
-    // Following keeps the marker's bottom (1200) at the dock's top.
-    expect(el.scrollTop).toBe(800);
-    // Not working: the parent gets none.
-    rerender(
-      <Timeline
-        sessionId="s1"
-        folded={text(3)}
-        working={false}
-        dock={composer}
-        renderItems={placed}
-      />,
-    );
-    expect(handed[handed.length - 1]).toBeNull();
-    expect(el.querySelector(".working")).toBeNull();
-  });
-
-  it("rests at a waiting card the after slot shows below the marker", () => {
+  it("rests at a waiting card the after slot shows", () => {
     // The after slot changes without a render of the timeline: its
     // ResizeObserver sees it.
     const resized: (() => void)[] = [];
@@ -1368,8 +1082,7 @@ describe("Timeline with items its parent lays out", () => {
       },
     );
     const resize = () => act(() => resized.forEach((cb) => cb()));
-    const geo: Geo = { mark: 1200, dock: 100, cards: { asks: 1600 } };
-    place(geo);
+    place({ asks: 1600 });
     const card = (
       <div data-waits="c1" data-testid="asks">
         A started session asks
@@ -1381,7 +1094,6 @@ describe("Timeline with items its parent lays out", () => {
         folded={running(n)}
         working
         dock={composer}
-        renderItems={stations()}
         after={waits ? card : undefined}
       />
     );
@@ -1390,223 +1102,137 @@ describe("Timeline with items its parent lays out", () => {
     const height = { scroll: 2400 };
     layout(el, height);
     rerender(view(3, false));
-    expect(el.scrollTop).toBe(800);
-    // The card's start at the view's top, below the marker's target.
+    expect(el.scrollTop).toBe(1900);
+    // The card's start at the view's top.
     rerender(view(4, true));
     resize();
     expect(el.scrollTop).toBe(1560);
     rerender(view(5, true));
     resize();
     expect(el.scrollTop).toBe(1560);
-    // Answered: back to following the marker.
+    // Answered: back to following the end.
     rerender(view(6, false));
     resize();
-    expect(el.scrollTop).toBe(800);
+    expect(el.scrollTop).toBe(1900);
   });
+});
 
-  it("measures the marker once between two renders, however often the view scrolls, and not at all without a parent's layout", () => {
-    const spy = vi.spyOn(Element.prototype, "querySelectorAll");
-    const scans = () =>
-      spy.mock.calls.filter(([sel]) => sel === "[data-follow-end]").length;
-    const style = vi.spyOn(window, "getComputedStyle");
-    const fades = () =>
-      style.mock.calls.filter(([, pseudo]) => pseudo === "::before").length;
-    const plain = render(
-      <Timeline sessionId="s1" folded={running(3)} working />,
-    );
-    const el = plain.container.querySelector(".timeline") as HTMLElement;
-    layout(el, { scroll: 2000 });
-    spy.mockClear();
-    scrollTo(el, 400);
-    expect(scans()).toBe(0);
-    plain.unmount();
-
-    const geo: Geo = { mark: 1200, dock: 100 };
-    place(geo);
-    const view = (n: number) => (
-      <Timeline
-        sessionId="s1"
-        folded={running(n)}
-        working
-        dock={composer}
-        renderItems={stations()}
-      />
-    );
-    const laid = render(view(2));
-    const el2 = laid.container.querySelector(".timeline") as HTMLElement;
-    layout(el2, { scroll: 2000 });
-    laid.rerender(view(3));
-    expect(el2.scrollTop).toBe(800);
-    spy.mockClear();
-    style.mockClear();
-    // Scrolls, wheels and keys between two renders: the render's measure.
-    for (const top of [700, 600, 500, 600, 700, 900, 1000, 800]) {
-      fireEvent.wheel(el2, { deltaY: top > el2.scrollTop ? 100 : -100 });
-      scrollTo(el2, top);
-      if (top === 600) fireEvent.keyDown(el2, { key: "ArrowDown" });
-    }
-    expect(scans()).toBe(0);
-    expect(fades()).toBe(0);
-    // Back at the marker, following: the next render measures again, once.
-    laid.rerender(view(4));
-    expect(el2.scrollTop).toBe(800);
-    expect(scans()).toBe(1);
-    expect(fades()).toBe(1);
+describe("Timeline in time", () => {
+  const T = "2026-12-15T06:00:00Z";
+  const go = { messageId: "m1", text: "Build it", origin: "user" as const };
+  const units = (state: "running" | "done") => ({
+    steps: [{ id: "units", state: "running", round: 1 }],
+    spans: [{ step: "units", seq: 1, at: T }],
+    units: [{ id: "u1", step: "units", title: "Bern", state, at: T }],
   });
-
-  it("keeps the marker's end clear of the dock's fade, its height read from the style", () => {
-    const geo: Geo = { mark: 1200, dock: 100 };
-    place(geo);
-    const original = window.getComputedStyle.bind(window);
-    vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) =>
-      pseudo === "::before" && el.classList.contains("dock")
-        ? ({ height: "32px" } as CSSStyleDeclaration)
-        : original(el, pseudo),
-    );
-    const view = (n: number) => (
-      <Timeline
-        sessionId="s1"
-        folded={running(n)}
-        working
-        dock={composer}
-        renderItems={stations()}
-      />
-    );
-    const { container, rerender } = render(view(2));
-    const el = container.querySelector(".timeline") as HTMLElement;
-    const height = { scroll: 2000 };
-    layout(el, height);
-    // The marker's bottom (1200) sits above the dock (100) and its fade
-    // (32): 500 - 132 above the view's bottom.
-    rerender(view(3));
-    expect(el.scrollTop).toBe(832);
-    geo.mark = 1500;
-    height.scroll = 2400;
-    rerender(view(4));
-    expect(el.scrollTop).toBe(1132);
-  });
-
-  it("shows the live line on the running group's last piece the parent split off", () => {
-    // The parent splits the running group in two: the first piece ends,
-    // the last keeps the group's state and its key with "@".
-    const split = (
-      items: TimelineItem[],
-      renderItem: (item: TimelineItem) => ReactNode,
-    ): ReactNode =>
-      items.flatMap((item): ReactNode[] => {
-        if (item.type !== "fold" || !item.running) return [renderItem(item)];
-        const head = {
-          ...item,
-          running: false,
-          latest: false,
-          rows: item.rows.slice(0, 1),
-        };
-        const rest = {
-          ...item,
-          key: `${item.key}@9`,
-          rows: item.rows.slice(1),
-        };
-        return [
-          <section key="a" className="first">
-            {renderItem(head)}
-          </section>,
-          <section key="b" className="last">
-            {renderItem(rest)}
-          </section>,
-        ];
-      });
-    render(
-      <Timeline
-        sessionId="s1"
-        folded={running(3)}
-        working
-        renderItems={split}
-      />,
-    );
-    const first = document.querySelector(".first") as HTMLElement;
-    const last = document.querySelector(".last") as HTMLElement;
-    expect(
-      within(last).getByRole("button", { name: /^Working for / }),
-    ).toBeInTheDocument();
-    expect(
-      within(first).queryByRole("button", { name: /^Working for / }),
-    ).toBeNull();
-    // One live indication: none at the bottom besides.
-    expect(
-      screen.getAllByRole("button", { name: /^Working for / }),
-    ).toHaveLength(1);
-  });
-
-  describe("at a waiting card inside the parent's markup", () => {
-    const events = (cards: TypedEvent[]) => [
-      mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t" }),
-      ...Array.from({ length: 12 }, (_, i) =>
-        mk(
-          "assistant.text",
-          { blockId: `x${i}`, text: `Text ${i}` },
-          { seq: 2 + i, turn: "t" },
-        ),
+  const order = (container: HTMLElement) =>
+    [
+      ...container.querySelectorAll(
+        ".mk, .u-msg, .res, .trace, [data-testid], .after",
       ),
-      ...cards,
-      mk("session.status", { status: "question" }, { seq: 30, turn: "t" }),
-    ];
-    const question = mk(
-      "question.asked",
-      {
-        requestId: "q",
-        questions: [
-          { id: "a", text: "Which?", multiSelect: false, options: [] },
-        ],
-      },
-      { seq: 20, turn: "t" },
+    ].map((el) =>
+      el.classList.contains("mk")
+        ? "marker"
+        : el.classList.contains("res-old")
+          ? "result-line"
+          : el.classList.contains("res")
+            ? "result"
+            : el.classList.contains("trace")
+              ? "trace"
+              : el.classList.contains("after")
+                ? "after"
+                : el.classList.contains("u-msg")
+                  ? "user"
+                  : (el.getAttribute("data-testid") ?? ""),
     );
-    const hidden = (cards: TypedEvent[]) =>
-      foldEvents({ ...stateOf(events(cards)), replayTo: 999 });
-    const revealed = (cards: TypedEvent[]) => {
-      const s = stateOf(events(cards));
-      return foldEvents(
-        reduceStream(
-          { ...s, replayTo: 999 },
-          { type: "event", event: mk("stream.caught_up", { seq: s.lastSeq }) },
-        ),
-      );
+
+  it("lays the course out in time: a marker, the newest result in full, an older one as one line", () => {
+    const folded = foldEvents(
+      stateOf([
+        mk("message.user", go, { seq: 1 }),
+        mk("course.updated", units("running") as never, { seq: 2 }),
+        mk("assistant.text", { blockId: "b", text: "Bern runs." }, { seq: 3 }),
+        mk("course.updated", units("done") as never, { seq: 4 }),
+      ]),
+    );
+    const { container } = show(folded);
+    expect(order(container)).toEqual([
+      "marker",
+      "user",
+      "result-line",
+      "result",
+    ]);
+    expect(screen.getByText("Bern runs.")).toBeInTheDocument();
+  });
+
+  it("folds a section that finished before the owner's last word, the owner's click opens it", () => {
+    const plan = {
+      steps: [
+        { id: "plan", state: "done", round: 1 },
+        { id: "units", state: "running", round: 1 },
+      ],
+      spans: [
+        { step: "plan", seq: 1, at: T, end: T },
+        { step: "units", seq: 4, at: T },
+      ],
     };
-    // Every item in a wrapper of its own, inside a station.
-    const nested = (
-      items: TimelineItem[],
-      renderItem: (item: TimelineItem) => ReactNode,
-    ) => (
-      <section className="station">
-        {items.map((item) => (
-          <div key={item.key} className="wrap">
-            {renderItem(item)}
-          </div>
-        ))}
-      </section>
+    const folded = foldEvents(
+      stateOf([
+        mk("message.user", go, { seq: 1 }),
+        mk("assistant.text", { blockId: "a", text: "The plan." }, { seq: 2 }),
+        mk("message.user", { ...go, messageId: "m2" }, { seq: 3 }),
+        mk("assistant.text", { blockId: "b", text: "Units." }, { seq: 4 }),
+        mk("course.updated", plan as never, { seq: 5 }),
+      ]),
     );
-    const view = (folded: Folded) => (
+    show(folded);
+    const [first, second] = screen.getAllByRole("button", {
+      expanded: false,
+    }) as HTMLElement[];
+    expect(second).toBeUndefined();
+    expect(screen.queryByText("The plan.")).toBeNull();
+    expect(screen.getByText("Units.")).toBeInTheDocument();
+    fireEvent.click(first);
+    expect(screen.getByText("The plan.")).toBeInTheDocument();
+  });
+
+  it("shows what waits on the owner last, a trace where it came, then the after slot", () => {
+    const folded = foldEvents(
+      stateOf([
+        mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t" }),
+        mk(
+          "permission.requested",
+          {
+            requestId: "r",
+            tool: "Bash",
+            kind: "command",
+            command: "npm i",
+            mode: "auto",
+            canAlwaysAllow: false,
+          },
+          { seq: 2, turn: "t" },
+        ),
+        mk("assistant.text", { blockId: "b", text: "Later." }, { seq: 3 }),
+        mk("session.status", { status: "approval" }, { seq: 4 }),
+      ]),
+    );
+    const { container } = render(
       <Timeline
         sessionId="s1"
         folded={folded}
         working={false}
-        renderItems={nested}
-      />
+        after={<p className="after">Waiting on you</p>}
+      />,
     );
-
-    it("opens at the card's start and holds it until it is answered", () => {
-      place({ cards: { "question:q": 600 } });
-      const { container, rerender } = render(view(hidden([question])));
-      const el = container.querySelector(".timeline") as HTMLElement;
-      const height = { scroll: 2000 };
-      layout(el, height);
-      rerender(view(revealed([question])));
-      expect(screen.getByTestId("question:q").closest(".wrap")).not.toBeNull();
-      expect(el.scrollTop).toBe(560);
-      height.scroll = 2600;
-      rerender(view(revealed([question])));
-      expect(el.scrollTop).toBe(560);
-      rerender(view(revealed([])));
-      expect(el.scrollTop).toBe(2100);
-    });
+    expect(order(container).filter((k) => k !== "turn:t")).toEqual([
+      "trace",
+      "perm:r",
+      "after",
+    ]);
+    expect(
+      screen
+        .getByText("Later.")
+        .compareDocumentPosition(screen.getByTestId("perm:r")),
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 });

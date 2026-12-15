@@ -2,8 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import type { Course, CourseStep } from "../api/types.gen";
 import { json, routeFetch } from "../test/routeFetch";
-import type { PlanItem, TimelineItem } from "../timeline/fold";
-import type { Station } from "./assign";
+import type { PlanItem } from "../timeline/fold";
 import type { Now } from "./model";
 import { useSay, WaitingOn, WaitLine, waitOf } from "./WaitLine";
 
@@ -16,15 +15,6 @@ const step = (
 const course = (steps: CourseStep[], more: Partial<Course> = {}): Course => ({
   steps,
   ...more,
-});
-
-const station = (s: CourseStep, items: TimelineItem[] = []): Station => ({
-  step: s,
-  spans: [],
-  items,
-  talk: items,
-  work: [],
-  passes: [],
 });
 
 const looking = course([
@@ -61,23 +51,21 @@ const you = (s: CourseStep, why: Now["why"] = "stopped"): Now => ({
   step: s,
 });
 
-// Line shows the station's wait line as the session view does: what it
-// asks from waitOf, the sends through useSay.
+// Line shows the course's wait line as the session view does: what it asks
+// from waitOf, the sends through useSay.
 function Line({
   c,
-  st,
+  p,
   now,
   idle = true,
   sending = false,
   spec = false,
   busy = false,
   reviewer,
-  open,
 }: {
-  // The plan waiting elsewhere in the course (a recheck's station has none).
-  open?: PlanItem;
   c: Course;
-  st: Station;
+  // The session's newest plan.
+  p?: PlanItem;
   now?: Now;
   idle?: boolean;
   sending?: boolean;
@@ -86,13 +74,14 @@ function Line({
   reviewer?: string;
 }) {
   const say = useSay("s1", c, idle);
-  const kind = waitOf(st, c, now, { idle, sending });
-  return kind ? (
+  const wait = waitOf(c, now, p, { idle, sending });
+  return wait ? (
     <WaitLine
-      kind={kind}
+      kind={wait.kind}
+      repo={wait.repo}
       sessionId="s1"
       course={c}
-      plan={open ?? st.items.find((i): i is PlanItem => i.type === "plan")}
+      plan={p?.open ? p : undefined}
       modes={["plan", "auto"]}
       say={say}
       spec={spec}
@@ -104,7 +93,7 @@ function Line({
 
 const show = (c: Course, id: CourseStep["id"], more = {}) => {
   const s = c.steps.find((x) => x.id === id) as CourseStep;
-  return render(<Line c={c} st={station(s)} now={you(s)} {...more} />);
+  return render(<Line c={c} now={you(s)} {...more} />);
 };
 
 const buttons = () =>
@@ -150,11 +139,7 @@ describe("WaitLine", () => {
     // The course does not wait on the owner: nothing.
     const s = gated.steps[2];
     const w = render(
-      <Line
-        c={gated}
-        st={station(s)}
-        now={{ mode: "work", why: "working", step: s }}
-      />,
+      <Line c={gated} now={{ mode: "work", why: "working", step: s }} />,
     );
     expect(w.container).toBeEmptyDOMElement();
   });
@@ -164,9 +149,7 @@ describe("WaitLine", () => {
       "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
     });
     const s = gated.steps[2];
-    const { rerender } = render(
-      <Line c={gated} st={station(s)} now={you(s)} />,
-    );
+    const { rerender } = render(<Line c={gated} now={you(s)} />);
     fireEvent.click(screen.getByRole("button", { name: "Merge #20" }));
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Merge #20" })).toBeDisabled(),
@@ -187,7 +170,7 @@ describe("WaitLine", () => {
       step("merge", "done", { pr: 20 }),
       step("release", "pending"),
     ]);
-    rerender(<Line c={on} st={station(on.steps[2])} now={you(on.steps[2])} />);
+    rerender(<Line c={on} now={you(on.steps[2])} />);
     expect(screen.getByRole("button", { name: "Release" })).toBeEnabled();
   });
 
@@ -210,12 +193,11 @@ describe("WaitLine", () => {
   });
 
   describe("the plan", () => {
-    const st = station(planning.steps[0], [plan()]);
     const at = you(planning.steps[0], "plan");
 
     it("asks for the decision while the plan is open, inside its turn", () => {
       const { unmount } = render(
-        <Line c={planning} st={st} now={at} idle={false} />,
+        <Line c={planning} p={plan()} now={at} idle={false} />,
       );
       expect(screen.getByText(/^Waiting on you\s·\sapprove the plan$/));
       expect(buttons()).toEqual([
@@ -224,8 +206,7 @@ describe("WaitLine", () => {
       ]);
       unmount();
       // Decided: nothing.
-      const done = station(planning.steps[0], [plan(false)]);
-      const r = render(<Line c={planning} st={done} now={at} />);
+      const r = render(<Line c={planning} p={plan(false)} now={at} />);
       expect(r.container).toBeEmptyDOMElement();
     });
 
@@ -233,7 +214,7 @@ describe("WaitLine", () => {
       const calls = routeFetch({
         "POST /api/sessions/s1/plans/p-1": new Response(null, { status: 204 }),
       });
-      render(<Line c={planning} st={st} now={at} idle={false} />);
+      render(<Line c={planning} p={plan()} now={at} idle={false} />);
       fireEvent.click(screen.getByRole("button", { name: "Approve" }));
       await waitFor(() => expect(calls).toHaveLength(1));
       expect(calls[0].body).toEqual({ decision: "approved", mode: "auto" });
@@ -244,7 +225,7 @@ describe("WaitLine", () => {
       const calls = routeFetch({
         "POST /api/sessions/s1/plans/p-1": new Response(null, { status: 204 }),
       });
-      render(<Line c={planning} st={st} now={at} idle={false} />);
+      render(<Line c={planning} p={plan()} now={at} idle={false} />);
       fireEvent.click(screen.getByRole("button", { name: "Ask for changes" }));
       fireEvent.change(
         screen.getByRole("textbox", { name: "What should the agent change?" }),
@@ -262,7 +243,7 @@ describe("WaitLine", () => {
       const calls = routeFetch({
         "POST /api/sessions/s1/plans/p-1": new Response(null, { status: 204 }),
       });
-      render(<Line c={planning} st={st} now={at} idle={false} spec />);
+      render(<Line c={planning} p={plan()} now={at} idle={false} spec />);
       fireEvent.click(screen.getByRole("button", { name: "Approve" }));
       await waitFor(() => expect(calls).toHaveLength(1));
       expect(calls[0].body).toEqual({ decision: "approved" });
@@ -274,16 +255,13 @@ describe("WaitLine", () => {
       step("plan", "running", { version: 3 }),
       step("plan_check", "stale", { read: 2 }),
     ]);
-    // The plan station: the ask is the plan's, not the check's.
-    const at = station(stale.steps[0]);
-    const holding = (p: PlanItem) => station(stale.steps[0], [p]);
     const waiting = you(stale.steps[0], "plan");
 
     it("offers the further pass beside Approve while the plan waits, naming the reviewer and the versions", () => {
       render(
         <Line
           c={stale}
-          st={holding(plan())}
+          p={plan()}
           now={waiting}
           idle={false}
           reviewer="DeepSeek Flash"
@@ -305,15 +283,8 @@ describe("WaitLine", () => {
       ]);
     });
 
-    it("asks nothing at the plan check's own station", () => {
-      const { container } = render(
-        <Line c={stale} st={station(stale.steps[1])} now={waiting} />,
-      );
-      expect(container).toBeEmptyDOMElement();
-    });
-
     it("says the check without a reviewer's name, and stays off while the session works", () => {
-      render(<Line c={stale} st={at} now={waiting} busy />);
+      render(<Line c={stale} now={waiting} busy />);
       expect(
         screen.getByText(/^The check read v2\s·\sv3 is not checked$/),
       ).toBeInTheDocument();
@@ -326,9 +297,7 @@ describe("WaitLine", () => {
       const calls = routeFetch({
         "POST /api/sessions/s1/plans/p-1": new Response(null, { status: 204 }),
       });
-      render(
-        <Line c={stale} st={holding(plan())} now={waiting} idle={false} />,
-      );
+      render(<Line c={stale} p={plan()} now={waiting} idle={false} />);
       fireEvent.click(screen.getByRole("button", { name: "Check again" }));
       await waitFor(() => expect(calls).toHaveLength(1));
       expect(calls[0].body).toEqual({
@@ -347,7 +316,7 @@ describe("WaitLine", () => {
         "POST /api/sessions/s1/plans/p-1": new Response(null, { status: 204 }),
       });
       const { rerender } = render(
-        <Line c={stale} st={holding(plan())} now={waiting} idle={false} />,
+        <Line c={stale} p={plan()} now={waiting} idle={false} />,
       );
       fireEvent.click(screen.getByRole("button", { name: "Check again" }));
       await waitFor(() => expect(calls).toHaveLength(1));
@@ -356,9 +325,7 @@ describe("WaitLine", () => {
         key: "plan:p-2",
         request: { requestId: "p-2", plan: "# v4" },
       };
-      rerender(
-        <Line c={stale} st={holding(next)} now={waiting} idle={false} />,
-      );
+      rerender(<Line c={stale} p={next} now={waiting} idle={false} />);
       expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled();
     });
 
@@ -367,18 +334,18 @@ describe("WaitLine", () => {
         "POST /api/sessions/s1/plans/p-1": new Response(null, { status: 204 }),
       });
       const { rerender } = render(
-        <Line c={stale} st={holding(plan())} now={waiting} idle={false} />,
+        <Line c={stale} p={plan()} now={waiting} idle={false} />,
       );
       fireEvent.click(screen.getByRole("button", { name: "Check again" }));
       await waitFor(() => expect(calls).toHaveLength(1));
       // The plan resolved, the turn it starts not shown yet: no second ask.
-      rerender(<Line c={stale} st={at} now={waiting} idle />);
+      rerender(<Line c={stale} now={waiting} idle />);
       expect(
         screen.getByRole("button", { name: "Check again" }),
       ).toBeDisabled();
       // The turn ran and ended without a plan: free again.
-      rerender(<Line c={stale} st={at} now={waiting} idle={false} busy />);
-      rerender(<Line c={stale} st={at} now={waiting} idle />);
+      rerender(<Line c={stale} now={waiting} idle={false} busy />);
+      rerender(<Line c={stale} now={waiting} idle />);
       expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled();
       expect(calls).toHaveLength(1);
     });
@@ -387,7 +354,7 @@ describe("WaitLine", () => {
       const calls = routeFetch({
         "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
       });
-      render(<Line c={stale} st={at} now={waiting} idle={false} />);
+      render(<Line c={stale} now={waiting} idle={false} />);
       expect(buttons()).toEqual([["Check again", "btn"]]);
       fireEvent.click(screen.getByRole("button", { name: "Check again" }));
       await waitFor(() => expect(calls).toHaveLength(1));
@@ -399,9 +366,7 @@ describe("WaitLine", () => {
         step("plan", "done", { version: 3 }),
         step("plan_check", "stale", { read: 2 }),
       ]);
-      const { container } = render(
-        <Line c={approved} st={station(approved.steps[0])} />,
-      );
+      const { container } = render(<Line c={approved} />);
       expect(container).toBeEmptyDOMElement();
     });
   });

@@ -3,31 +3,18 @@
 export const course = {
   label: "Course",
   stamped: "{{done}} of {{total}}",
-  // The station list: a row per station, the session's items inside.
+  // A station's marker in the stream and its entry in the strip.
+  mark: {
+    // A step of one repository; an en space each side of the middot.
+    inRepo: "{{name}} · {{repo}}",
+  },
   st: {
-    earlier: "Earlier",
-    earlierFact: "Before this cycle",
-    earlierMerged: "merged #{{pr}}",
-    earlierReleased: "released {{version}}",
-    label: "{{name}}: {{fact}}",
-    // A station of one repository's gate, merge or release.
+    // A station of one repository's gate, merge or release (CourseLine).
     inRepo: "{{name}} {{repo}}",
-    // Over one repository's stations.
-    repo: "Repository {{repo}}",
-    round: "round {{n}}",
-    passes: "{{n}} passes",
-    // The plan station's note: the version of the newest plan.
+    // A plan pass's note in the strip: its version.
     version: "v{{n}}",
-    // The divider before a station's later pass, inside its body.
-    roundN: "Round {{n}}",
-    passN: "Pass {{n}}",
-    // Over the owner's messages, the agent's texts and the cards.
-    talk: "Conversation",
-    // The first station while the agent works before any step is stamped.
-    working: "working",
-    // The station's work line; en spaces around the middot.
-    work_one: "Work · {{count}} step",
-    work_other: "Work · {{count}} steps",
+    // A units pass's note in the strip.
+    units: "{{done}}/{{total}}",
   },
   // What a station produced, after its talk. An en space each side of
   // a middot.
@@ -37,16 +24,6 @@ export const course = {
     accepted: "Accepted with the plan",
     rounds_one: "{{count}} round",
     rounds_other: "{{count}} rounds",
-    planTitle: "Plan",
-    awaiting: "Awaiting your approval",
-    approved: "Approved {{at}}",
-    rejected: "Changes asked",
-    expired: "Not decided",
-    // The plan's versions in the cycle, one tab each; an older one is
-    // shown as it was, replaced by the newest.
-    versions: "Plan versions",
-    version: "v{{n}}",
-    replaced: "Replaced by v{{n}}",
     // The plan check's passes, one tab each.
     checkPasses: "Plan check passes",
     checkPass: "Pass {{n}}",
@@ -70,7 +47,6 @@ export const course = {
     passClean: "Pass {{n}} · clean",
     passRunning: "Pass {{n}} · running",
     passCut: "Pass {{n}} · cut",
-    passPlain: "Pass {{n}}",
     noFindings: "No findings.",
     noFindingsAt: "The pass at level {{level}} reported none.",
     noFindingsPlain: "The pass reported none.",
@@ -156,6 +132,8 @@ export const course = {
   build: {
     name: "Build",
     wait: "Choose what builds it",
+    // Before the spec's plan is approved.
+    later: "Once the plan is approved",
     simple: "New session, simple",
     simpleText:
       "One model builds from the spec. On the spec's model, within an hour of this session's last turn, it goes on from its warm context. No stations: you ask for release or deploy when you want them.",

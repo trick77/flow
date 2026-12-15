@@ -4,15 +4,26 @@ import { useTranslation } from "react-i18next";
 
 import type { SessionSummary } from "../api/types.gen";
 import { isSpec, specReady } from "../shell/specs";
-import type { Trail } from "./Stations";
-
 export type BuildWay = "simple" | "orchestrated";
 
-// buildTrail is a spec session's Build station: the ways to build it while
+// Trail is a step after the course's, kept by the view rather than the
+// course (a spec session's Build): it waits on the owner (its body shows
+// above the composer), is not due yet (pending), or is done.
+export interface Trail {
+  key: string;
+  name: string;
+  fact: string;
+  state: "wait" | "pending" | "done";
+  at?: string;
+  body?: ReactNode;
+}
+
+// buildTrail is a spec session's Build step: the ways to build it while
 // it is ready (choice), the build it went to once built (buildTitle, when
 // listed). A revision is never built on its own: its approved plan goes to
 // the build it was written for, the station says whether it went yet.
-// Undefined while a plan waits or nothing is approved.
+// Still to come while a plan waits or nothing is approved; undefined in a
+// session that is no spec.
 export function buildTrail(
   s: Pick<
     SessionSummary,
@@ -42,7 +53,8 @@ export function buildTrail(
       state: "done",
     };
   }
-  if (!specReady(s) || s.status === "plan") return undefined;
+  if (!specReady(s) || s.status === "plan")
+    return { ...base, fact: t("build.later"), state: "pending" };
   return {
     ...base,
     fact: t("build.wait"),

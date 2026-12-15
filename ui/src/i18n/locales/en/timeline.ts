@@ -8,6 +8,13 @@ export const timeline = {
   label: "Conversation",
   // Above a long session's last turns, shown while the rest loads.
   previewEarlier: "Loading earlier turns…",
+  // Where a request that waits on the owner came: the card itself shows
+  // last, above the composer.
+  trace: {
+    plan: "Plan · waiting on you, below",
+    question: "Question · waiting on you, below",
+    permission: "Permission request · waiting on you, below",
+  },
   worked: "Worked for {{duration}}",
   working: "Working for {{duration}}",
   activity: "Activity",

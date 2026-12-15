@@ -7,7 +7,6 @@ import type { SendOutcome } from "../composer/Composer";
 import type { PermissionMode } from "../contract/events.gen";
 import type { PlanItem } from "../timeline/fold";
 import { continueMode, DEFAULT_MODES } from "../timeline/PlanCard";
-import type { Station } from "./assign";
 import { Mark } from "./Dot";
 import {
   planVersion,
@@ -22,62 +21,58 @@ import {
 } from "./model";
 import "./course.css";
 
-// WaitKind is what the owner is asked at a station: look at the mock,
-// decide the plan, merge, release, or have a plan check that read an older
-// plan read the newest (recheck, optional). Both plan asks belong to the plan
-// station: a plan waiting with a stale check offers the further pass beside
-// Approve, one line at the station's end.
+// WaitKind is what the owner is asked: look at the mock, decide the plan,
+// merge, release, or have a plan check that read an older plan read the
+// newest (recheck, optional). A plan waiting with a stale check offers the
+// further pass beside Approve, one line.
 export type WaitKind = "mockReview" | "plan" | "merge" | "release" | "recheck";
 
-// openPlanOf is the station's newest plan item while it waits for a
-// decision.
-export function openPlanOf(st: Station): PlanItem | undefined {
-  if (st.step.id !== "plan") return undefined;
-  const plan = [...st.items]
-    .reverse()
-    .find((it): it is PlanItem => it.type === "plan");
-  return plan?.open ? plan : undefined;
+// Wait is the course's ask and the repository it is for (merge, release
+// with more than one in the cycle).
+export interface Wait {
+  kind: WaitKind;
+  repo?: string;
 }
 
-// waitOf is what the station asks the owner now; undefined when it asks
+// waitOf is what the course asks the owner now; undefined when it asks
 // nothing. Only while the course waits on the owner, no merge is refused
 // (the refusal card carries its buttons) and no message goes out. The plan
-// waits inside the turn that proposed it; the other steps wait for the
-// owner's next message once no turn runs. A repo without a pre-push hook has
-// no gate to pass (off): the merge waits on nothing else. A stale plan check
-// (staleCheck) offers its further pass at the plan station whatever the
-// course waits on, with the waiting plan's decision when one waits: its
-// button stays off while the session works (WaitLine's busy).
+// (plan: the newest, while open) waits inside the turn that proposed it; the
+// other steps wait for the owner's next message once no turn runs. A repo
+// without a pre-push hook has no gate to pass (off): the merge waits on
+// nothing else. A stale plan check (staleCheck) offers its further pass
+// whatever the course waits on: its button stays off while the session works
+// (WaitLine's busy).
 export function waitOf(
-  st: Station,
   course: Course,
   now: Now | undefined,
+  plan: PlanItem | undefined,
   o: { idle: boolean; sending: boolean },
-): WaitKind | undefined {
+): Wait | undefined {
   const asks =
     now?.mode === "you" && !refused(course) && !o.sending ? now : undefined;
-  if (asks?.why === "plan" && openPlanOf(st)) return "plan";
-  if (st.step.id === "plan" && staleCheck(course)) return "recheck";
-  if (!asks) return undefined;
-  if (!o.idle || !asks.step || stepKey(asks.step) !== stepKey(st.step))
-    return undefined;
+  const planned = stepOf(course, "plan") !== undefined;
+  if (asks?.why === "plan" && planned && plan?.open) return { kind: "plan" };
+  if (planned && staleCheck(course)) return { kind: "recheck" };
+  if (!asks || !o.idle || !asks.step) return undefined;
   const at = asks.step;
-  if (at.id === "mock_review" && at.state === "running") return "mockReview";
-  // With several repositories: the gate and merge of the station's own.
+  if (at.id === "mock_review" && at.state === "running")
+    return { kind: "mockReview" };
+  // With several repositories: the gate and merge of the step's own.
   const gate = stepOf(course, "gate", at.repo)?.state;
   if (
     at.id === "merge" &&
     at.state === "pending" &&
     (gate === "done" || gate === "off")
   )
-    return "merge";
+    return { kind: "merge", repo: at.repo };
   // A release the repository's CI cuts (ci) is never the owner's.
   if (
     at.id === "release" &&
     at.state === "pending" &&
     stepOf(course, "merge", at.repo)?.state === "done"
   )
-    return "release";
+    return { kind: "release", repo: at.repo };
   return undefined;
 }
 
@@ -151,7 +146,7 @@ export function useSay(
   return useMemo(() => ({ say, held, failed }), [say, held, failed]);
 }
 
-// WaitLine is the line in the open station where the course waits on the
+// WaitLine is the line above the composer where the course waits on the
 // owner: what it waits for and the buttons that answer, one click each.
 // The plan is decided here (approve, or ask for changes with a note); the
 // other buttons send their label to the orchestrator.
@@ -178,7 +173,7 @@ export function WaitLine({
   reviewer?: string;
   // The session works: a message-sending button stays off (recheck).
   busy?: boolean;
-  // The station's repository (owner/name), with more than one in the cycle:
+  // The step's repository (owner/name), with more than one in the cycle:
   // the merge and release buttons name it.
   repo?: string;
   // The plan waiting for a decision (kind plan; kind recheck while one

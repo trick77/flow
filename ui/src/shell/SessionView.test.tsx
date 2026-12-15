@@ -244,7 +244,7 @@ describe("SessionView", () => {
         status: "working",
         course,
       }) as SessionSummary;
-    const run = (s: SessionSummary, tool = true) => {
+    const run = (s: SessionSummary, tool = true, more: TypedEvent[] = []) => {
       const { container } = render(
         <SessionView
           session={s}
@@ -276,82 +276,52 @@ describe("SessionView", () => {
               { seq: 3, turn: "t1" },
             ),
           );
+        for (const e of more) es.emit("flow", e);
         es.caughtUp();
       });
       return container;
     };
 
-    it("files a fresh course's conversation in its first station", async () => {
-      const container = run(lead({ steps }));
-      // Nothing stamped while the agent works: the first station stands for
-      // it, running.
-      const plan = await screen.findByRole("button", {
-        name: "Plan: working",
-      });
-      expect(plan).toHaveAttribute("aria-expanded", "true");
-      expect(plan.closest("li")).toHaveClass("running");
-      expect(
-        screen.getByRole("button", { name: "Units: not yet" }),
-      ).toBeDisabled();
-      const body = plan.closest("li")?.querySelector(".st-b") as HTMLElement;
-      expect(within(body).getByText("Build it")).toBeInTheDocument();
-      // The running group's live line, inside the station.
-      expect(within(body).getByText(/b\.go/)).toBeInTheDocument();
-      expect(container.querySelector(".st")).not.toBeNull();
-    });
-
-    it("shows the working row inside the first station, not after the last", async () => {
-      const container = run(lead({ steps }, "thinking"), false);
-      const plan = await screen.findByRole("button", {
-        name: "Plan: working",
-      });
-      const body = plan.closest("li")?.querySelector(".st-b") as HTMLElement;
-      expect(within(body).getByText("Build it")).toBeInTheDocument();
-      expect(container.querySelectorAll(".working")).toHaveLength(1);
-      const working = body.querySelector(".working");
-      expect(working).not.toBeNull();
-      expect(working?.nextElementSibling).toHaveAttribute("data-follow-end");
-    });
-
-    it("shows what a station produced after its conversation", async () => {
-      run(
-        lead(
+    it("lays the course out in the stream: its marker, the result after the talk, the strip", async () => {
+      const units: Course = {
+        steps: [
+          { id: "plan", state: "done", round: 1 },
+          { id: "units", state: "running", round: 1 },
+          pending("merge"),
+        ],
+        spans: [{ step: "units", seq: 1, at: "2026-12-12T08:00:00Z" }],
+        units: [
           {
-            steps: [
-              { id: "plan", state: "done", round: 1 },
-              { id: "units", state: "running", round: 1 },
-              pending("merge"),
-            ],
-            spans: [{ step: "units", seq: 1, at: "2026-12-12T08:00:00Z" }],
-            units: [
-              {
-                id: "u1",
-                step: "units",
-                title: "ZH: Zurich",
-                state: "running",
-                at: "2026-12-12T08:00:00Z",
-              },
-            ],
+            id: "u1",
+            step: "units",
+            title: "ZH: Zurich",
+            state: "running",
+            at: "2026-12-12T08:00:00Z",
           },
-          "result",
-        ),
-      );
-      const units = await screen.findByRole("button", {
-        name: "Units: 1 running",
-      });
-      const body = units.closest("li")?.querySelector(".st-b") as HTMLElement;
-      const table = within(body).getByRole("table");
+        ],
+      };
+      const container = run(lead(units, "result"), true, [
+        mk("course.updated", units as never, { seq: 4 }),
+      ]);
+      const table = await screen.findByRole("table");
       expect(within(table).getByText("Zurich")).toBeInTheDocument();
-      // The result comes after the conversation that led to it.
-      const ask = within(body).getByText("Build it");
+      const marker = container.querySelector(".tl .mk") as HTMLElement;
+      const ask = screen.getByText("Build it");
+      expect(marker.compareDocumentPosition(ask)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
       expect(ask.compareDocumentPosition(table)).toBe(
         Node.DOCUMENT_POSITION_FOLLOWING,
       );
+      const strip = screen.getByRole("navigation", { name: "Course" });
+      expect(
+        [...strip.querySelectorAll(".stn")].map((e) => e.textContent),
+      ).toEqual(["Units0/1", "Merge"]);
     });
 
     it("says in the composer's bar that the agents work, with no status box", async () => {
       const container = run(lead({ steps }, "bar-working"));
-      await screen.findByRole("button", { name: "Plan: working" });
+      await screen.findByText("Build it");
       const bar = container.querySelector(".comp-bar") as HTMLElement;
       expect(within(bar).getByText("working")).toHaveClass("who", "who-work");
       expect(
@@ -360,7 +330,7 @@ describe("SessionView", () => {
       expect(container.querySelector(".sb")).toBeNull();
     });
 
-    it("puts the merge's wait line in its station and says the course waits on the owner", async () => {
+    it("puts the merge's wait line last and says the course waits on the owner", async () => {
       const gated: Course = {
         steps: [
           { id: "units", state: "done", round: 1 },
@@ -412,27 +382,14 @@ describe("SessionView", () => {
         es.caughtUp();
       });
       const merge = await screen.findByRole("button", { name: "Merge #20" });
-      expect(merge.closest("li")).toContainElement(
-        screen.getByRole("button", { name: /^Merge: waiting on you/ }),
+      expect(screen.getByText("Build it").compareDocumentPosition(merge)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
       );
       const bar = container.querySelector(".comp-bar") as HTMLElement;
       expect(within(bar).getByText("waiting on: you")).toHaveClass(
         "who",
         "who-you",
       );
-    });
-
-    it("keeps the flat timeline for a begun course without spans", async () => {
-      const container = run(
-        lead({
-          steps: [{ ...steps[0], state: "done" }, ...steps.slice(1)],
-        }),
-      );
-      expect(await screen.findByText("Build it")).toBeInTheDocument();
-      expect(container.querySelector(".st")).toBeNull();
-      expect(
-        screen.queryByRole("button", { name: /^Plan: / }),
-      ).not.toBeInTheDocument();
     });
   });
 

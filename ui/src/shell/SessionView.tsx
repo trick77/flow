@@ -5,7 +5,6 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type ReactNode,
   type RefObject,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -71,7 +70,6 @@ import {
   shownSchedule,
   withPreviews,
   type Folded,
-  type TimelineItem,
   type UserItem,
 } from "../timeline/fold";
 import { OpenDiff } from "../timeline/OpenDiff";
@@ -81,20 +79,13 @@ import { ChildRequests } from "./ChildRequests";
 import { useDiffPanel } from "./diffPanel";
 import { Header } from "./Header";
 import { Icon } from "./Icon";
-import { now as nowOf, stationed } from "../course/model";
+import { now as nowOf, stepKey } from "../course/model";
 import { RefusalCard } from "../course/RefusalCard";
-import { Stations } from "../course/Stations";
+import { CourseStrip } from "../course/CourseStrip";
 import { BuildChoice, buildTrail, type BuildWay } from "../course/BuildChoice";
 import { FrozenBar, SpecMark } from "./SpecBar";
 import { specFrozen, type SpecLinks } from "./specs";
-import {
-  openPlanOf,
-  useSay,
-  waitOf,
-  WaitingOn,
-  WaitLine,
-} from "../course/WaitLine";
-import { inResult, resultOf } from "../course/results";
+import { useSay, waitOf, WaitingOn, WaitLine } from "../course/WaitLine";
 import { RecapBar } from "./Recap";
 import { useSessionTitle } from "./sessionTitle";
 import { useMarkSeen } from "./useMarkSeen";
@@ -1165,9 +1156,7 @@ function MainView({
       down,
     ],
   );
-  // A course that can file the items is the content: them in its stations.
-  const course =
-    session.course && stationed(session.course) ? session.course : undefined;
+  const course = session.course;
   const sessionId = session.id;
   // The wait line's messages: shown at once, as the composer's are.
   const say = useSay(sessionId, session.course, !running, (e, outcome) => {
@@ -1226,72 +1215,18 @@ function MainView({
       onBuild,
     ],
   );
-  const renderStations = useMemo(
-    () =>
-      course &&
-      ((
-        items: TimelineItem[],
-        renderItem: (i: TimelineItem) => ReactNode,
-        waiting: ReadonlySet<string>,
-        working: ReactNode,
-      ) => (
-        <Stations
-          course={course}
-          items={items}
-          renderItem={renderItem}
-          now={courseNow}
-          waiting={waiting}
-          working={working}
-          result={(st) => resultOf(st, { sessionId, course })}
-          wait={(st) => {
-            const kind = waitOf(st, course, courseNow, {
-              idle: !running && !sending,
-              sending,
-            });
-            return (
-              kind && (
-                <WaitLine
-                  kind={kind}
-                  sessionId={sessionId}
-                  course={course}
-                  repo={st.step.repo}
-                  plan={
-                    kind === "plan"
-                      ? openPlanOf(st)
-                      : kind === "recheck" && plan?.open
-                        ? plan
-                        : undefined
-                  }
-                  modes={modes}
-                  modeCap={modeCap}
-                  say={say}
-                  spec={spec}
-                  reviewer={reviewer}
-                  busy={busy || sending}
-                />
-              )
-            );
-          }}
-          inResult={inResult}
-          trail={trail}
-        />
-      )),
-    [
-      trail,
-      course,
-      courseNow,
-      sessionId,
-      running,
+  // What the course asks the owner now: its line shows last, after the
+  // cards that wait, right above the composer.
+  const wait =
+    course &&
+    waitOf(course, courseNow, plan, {
+      idle: !running && !sending,
       sending,
-      modes,
-      modeCap,
-      say,
-      spec,
-      reviewer,
-      busy,
-      plan,
-    ],
-  );
+    });
+  const waitsAt =
+    courseNow?.mode === "you" && courseNow.step
+      ? stepKey(courseNow.step)
+      : undefined;
   // One poll of the session's ports for the header, the cards and the
   // links (PreviewProvider); phones list them in the More menu.
   const previewsOn = warm && !hidden;
@@ -1394,6 +1329,12 @@ function MainView({
               </>
             }
           />
+          <CourseStrip
+            items={shown.items}
+            course={course}
+            waitsAt={waitsAt}
+            tail={trail}
+          />
           <PreviewAskNotice sessionId={session.id} shown={!hidden} />
           <PreviewRequestsDialog sessionId={session.id} />
           <RecapBar
@@ -1432,7 +1373,8 @@ function MainView({
                 modeCap={session.modeCap}
                 pinAt={sent}
                 preview={previewShown}
-                renderItems={renderStations}
+                waitsAt={waitsAt}
+                planBelow={wait?.kind === "plan"}
                 onAnswerInComposer={(requestId) => {
                   // The box takes the focus; text already typed in it is
                   // the answer, sent as the composer would send it. Only
@@ -1448,13 +1390,31 @@ function MainView({
                     box.form?.requestSubmit();
                 }}
                 after={
-                  !down && (
-                    <ChildRequests
-                      sessions={started}
-                      catalog={catalog}
-                      EventSource={EventSource}
-                    />
-                  )
+                  <>
+                    {course && wait && (
+                      <WaitLine
+                        kind={wait.kind}
+                        sessionId={sessionId}
+                        course={course}
+                        repo={wait.repo}
+                        plan={plan?.open ? plan : undefined}
+                        modes={modes}
+                        modeCap={modeCap}
+                        say={say}
+                        spec={spec}
+                        reviewer={reviewer}
+                        busy={busy || sending}
+                      />
+                    )}
+                    {trail?.state === "wait" && trail.body}
+                    {!down && (
+                      <ChildRequests
+                        sessions={started}
+                        catalog={catalog}
+                        EventSource={EventSource}
+                      />
+                    )}
+                  </>
                 }
                 dock={
                   <>

@@ -732,6 +732,15 @@ a.spec-mark:hover {
   font-size: 13px;
   color: var(--color-muted);
 }
+/* Where a request that waits on the owner came; the card shows last. */
+.trace {
+  margin: 0;
+  padding: 10px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+}
 
 /* user bubble */
 .u-msg {
