@@ -40,6 +40,8 @@ import {
   type LogPage,
   type MessageAccepted,
   type MessageCreate,
+  type OwnerSecret,
+  type OwnerSecretValue,
   type PlanAnswer,
   type Preview,
   type PreviewCreate,
@@ -730,6 +732,25 @@ export function createApiToken(
 // deleteApiToken revokes a token: a request with it is refused from then on.
 export function deleteApiToken(id: string): Promise<void> {
   return request<void>("DELETE", `/api/tokens/${seg(id)}`);
+}
+
+// listOwnerSecrets is every stored secret by name; never a value.
+export function listOwnerSecrets(): Promise<OwnerSecret[]> {
+  return request<OwnerSecret[]>("GET", "/api/secrets");
+}
+
+// putOwnerSecret stores or replaces secret name; the answer never carries it.
+export function putOwnerSecret(
+  name: string,
+  value: string,
+): Promise<OwnerSecret> {
+  const body: OwnerSecretValue = { value };
+  return request<OwnerSecret>("PUT", `/api/secrets/${seg(name)}`, body);
+}
+
+// deleteOwnerSecret removes secret name; sandboxes drop its file.
+export function deleteOwnerSecret(name: string): Promise<void> {
+  return request<void>("DELETE", `/api/secrets/${seg(name)}`);
 }
 
 // listDeployServers is every deploy server with what its agent says runs
