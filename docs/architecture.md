@@ -1925,7 +1925,9 @@ revision sent to its build is set aside so too (`settleSent`), the send kept on 
 the sidebar's list and come from `GET /api/sessions?archived=true`, each with its `archivedAt`, children left out.
 
 **Session title (helper model).** Without an owner's title it is the first message's first line (`title_source`
-derived), and name, branch and worktree directories are made from it at creation. With a helper model
+derived), and name, branch and worktree directories are made from it at creation. A build from a spec takes the
+spec's title instead, with or without a text of the owner's, and the helper is not asked: the plan is the task, the
+text a note to it. With a helper model
 (`BACKEND_HELPER_MODEL`, the key in llmwire's own `LLMWIRE_<PROVIDER>_API_KEY`, read by llmwire and checked at
 start; `internal/helper` over llmwire, never Anthropic) Flow then asks it once in the background for a
 short title from the message's first 2000 characters (20 s, no retry); the answer passes the owner's title rule and

@@ -1766,7 +1766,8 @@ type SessionCreate struct {
 	// Unknown, another project's or not a spec, or with another kind: invalid_request (field revises). Not built,
 	// its build archived, or a revision of that build neither sent nor archived exists: conflict (field revises).
 	Revises string `json:"revises,omitempty"`
-	// Else derived from the first message.
+	// Else the spec's title for a build from a spec (specId), with or without a text; else derived from the first
+	// message.
 	Title   string         `json:"title,omitempty"`
 	Message *MessageCreate `json:"message,omitempty"`
 	// Make the session from `message` (title, clientId idempotency) but do not send it: the browser sends it with
