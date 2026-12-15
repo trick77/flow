@@ -23,11 +23,13 @@ function readFolds(): Folds {
 // useFolds is which sidebar sections, project heads and groups of started
 // sessions are folded, kept per browser. Keys: section:<SectionId>,
 // project:<projectId>, project:other, settled, idle, children:<sessionId>.
-// byDefault is a key's state until the owner toggles it; forget puts keys
-// back to it; keys are those the owner toggled.
+// byDefault is a key's state until the owner toggles it; unfold opens a key
+// whatever it was; forget puts keys back to their default; keys are those
+// with a state of their own.
 export function useFolds(): {
   isFolded: (key: string, byDefault?: boolean) => boolean;
   toggle: (key: string, byDefault?: boolean) => void;
+  unfold: (key: string) => void;
   forget: (keys: string[]) => void;
   keys: string[];
 } {
@@ -43,6 +45,14 @@ export function useFolds(): {
       return next;
     });
   }, []);
+  const unfold = useCallback((key: string) => {
+    setFolds((prev) => {
+      if (prev[key] === false) return prev;
+      const next = { ...prev, [key]: false };
+      writeStored(STORAGE_KEYS.folds, JSON.stringify(next));
+      return next;
+    });
+  }, []);
   const forget = useCallback((keys: string[]) => {
     setFolds((prev) => {
       if (!keys.some((k) => k in prev)) return prev;
@@ -54,5 +64,5 @@ export function useFolds(): {
     });
   }, []);
   const keys = useMemo(() => Object.keys(folds), [folds]);
-  return { isFolded, toggle, forget, keys };
+  return { isFolded, toggle, unfold, forget, keys };
 }

@@ -466,7 +466,8 @@ svg.i {
 }
 /* What kind a session is, an icon before its title: a sheet for a spec, in
    the blue of an informational accent (never the accent, never sun); a
-   hammer for a session an orchestrated build started, quiet. */
+   hammer for what builds (a started session, a unit run as a subagent) and
+   a lens for a review session, both quiet. */
 .k-ico {
   display: inline-block;
   margin-right: 7px;
@@ -480,7 +481,8 @@ svg.i {
 .k-ico.spec svg.i {
   color: var(--color-rain);
 }
-.k-ico.build svg.i {
+.k-ico.build svg.i,
+.k-ico.review svg.i {
   color: var(--color-muted);
 }
 /* A spec session's header: the sheet and where its plan stands. */

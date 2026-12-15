@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 
-import type { Project, SessionSummary } from "../api/types.gen";
+import type { CourseUnit, Project, SessionSummary } from "../api/types.gen";
 import { schedule } from "../test/schedules";
 import { resources } from "../i18n/resources";
 import { AccountContext } from "../shell/AuthGate";
@@ -344,7 +344,7 @@ describe("Sidebar", () => {
     document.querySelector('[data-session="lead"] > .srow') as HTMLElement;
   const chevron = () =>
     within(leadRow().parentElement as HTMLElement).getByRole("button", {
-      name: /specs and sessions$/,
+      name: /specs, sessions and units$/,
     });
   const kids = () =>
     [...document.querySelectorAll(".srow-wrap.child > .srow")].map(
@@ -733,10 +733,10 @@ describe("Sidebar", () => {
         "v4 · approved 27.11.2026",
         "Implement unit",
       ]);
-      // The superseded spec folds behind a line between specs and sessions.
+      // The superseded spec folds behind a line above the current one.
       expect(lines("bld")).toEqual([
-        "v4 · approved 27.11.2026",
         "Show 1 older spec",
+        "v4 · approved 27.11.2026",
         "Implement unit",
       ]);
       expect(wrap("rev").querySelector(".k-ico.spec")).not.toBeNull();
@@ -747,8 +747,8 @@ describe("Sidebar", () => {
         screen.getByRole("button", { name: "Show 1 older spec" }),
       );
       expect(kidsOf("bld")).toEqual([
-        "v4 · approved 27.11.2026",
         "v3 · superseded",
+        "v4 · approved 27.11.2026",
         "Implement unit",
       ]);
       // A built spec under its build rests: quiet, no status.
@@ -940,24 +940,24 @@ describe("Sidebar", () => {
         selectedId: "v4",
       });
       expect(lines("bld")).toEqual([
-        "v4 · being written",
-        "v3 · approved 27.11.2026",
         "Show 2 older specs",
+        "v3 · approved 27.11.2026",
+        "v4 · being written",
       ]);
       expect(olderBtn()).toHaveAttribute("aria-expanded", "false");
       fireEvent.click(olderBtn());
       expect(lines("bld")).toEqual([
-        "v4 · being written",
-        "v3 · approved 27.11.2026",
-        "v2 · superseded",
-        "v1 · superseded",
         en.hideOlderSpecs,
+        "v1 · superseded",
+        "v2 · superseded",
+        "v3 · approved 27.11.2026",
+        "v4 · being written",
       ]);
       expect(olderBtn()).toHaveAttribute("aria-expanded", "true");
       fireEvent.click(olderBtn());
       expect(kidsOf("bld")).toEqual([
-        "v4 · being written",
         "v3 · approved 27.11.2026",
+        "v4 · being written",
       ]);
       expect(olderBtn()).toHaveAttribute("aria-expanded", "false");
     });
@@ -968,22 +968,22 @@ describe("Sidebar", () => {
         selectedId: "v1",
       });
       expect(lines("bld")).toEqual([
-        "v4 · being written",
-        "v3 · approved 27.11.2026",
-        "v1 · superseded",
         "Show 1 older spec",
+        "v1 · superseded",
+        "v3 · approved 27.11.2026",
+        "v4 · being written",
       ]);
       fireEvent.click(olderBtn());
       expect(lines("bld")).toEqual([
-        "v4 · being written",
-        "v3 · approved 27.11.2026",
-        "v2 · superseded",
-        "v1 · superseded",
         en.hideOlderSpecs,
+        "v1 · superseded",
+        "v2 · superseded",
+        "v3 · approved 27.11.2026",
+        "v4 · being written",
       ]);
     });
 
-    it("puts the older-specs line between the specs and the started sessions", () => {
+    it("puts the older-specs line above the specs, the started sessions below them", () => {
       renderSidebar({
         sessions: [
           ...revisions(),
@@ -993,18 +993,18 @@ describe("Sidebar", () => {
         selectedId: "impl",
       });
       expect(lines("bld")).toEqual([
-        "v4 · being written",
-        "v3 · approved 27.11.2026",
         "Show 2 older specs",
+        "v3 · approved 27.11.2026",
+        "v4 · being written",
         "Implement unit",
       ]);
       fireEvent.click(olderBtn());
       expect(lines("bld")).toEqual([
-        "v4 · being written",
-        "v3 · approved 27.11.2026",
-        "v2 · superseded",
-        "v1 · superseded",
         en.hideOlderSpecs,
+        "v1 · superseded",
+        "v2 · superseded",
+        "v3 · approved 27.11.2026",
+        "v4 · being written",
         "Implement unit",
       ]);
     });
@@ -1031,6 +1031,177 @@ describe("Sidebar", () => {
       ]);
       expect(screen.queryByRole("button", { name: /older spec/ })).toBeNull();
     });
+
+    // Units of the build's course: two it ran as subagents, one as the
+    // session "impl".
+    const unit = (id: string, over: Partial<CourseUnit> = {}): CourseUnit => ({
+      id,
+      step: "units",
+      state: "done",
+      at: ago(50),
+      ...over,
+    });
+    const units = [
+      unit("u1", { title: "Remove segments", files: 15, ms: 304_000 }),
+      unit("impl", { title: "Implement unit", session: true, at: ago(30) }),
+      unit("u2", { title: "Fix ids", state: "running", at: ago(10) }),
+    ];
+    const withUnits = (over: Partial<SessionSummary> = {}) =>
+      build({
+        role: "orchestrator",
+        status: "working",
+        course: {
+          steps: [{ id: "units", state: "running", round: 1 }],
+          units,
+        },
+        ...over,
+      });
+    const unitLine = (id: string) =>
+      document.querySelector(`[data-unit="${id}"]`) as HTMLElement;
+
+    it("gives a unit run as a subagent a line among what the build started, oldest first", () => {
+      const onUnit = vi.fn();
+      const { props } = renderSidebar({
+        sessions: [spec(), withUnits(), impl({ createdAt: ago(30) })],
+        onUnit,
+      });
+      fireEvent.click(
+        within(wrap("bld")).getByRole("button", { name: /and units$/ }),
+      );
+      // The unit run as a session is its session's line, once.
+      expect(lines("bld")).toEqual([
+        "v3 · approved 27.11.2026",
+        "Remove segments",
+        "Implement unit",
+        "Fix ids",
+      ]);
+      expect(unitLine("u1").querySelector(".k-ico.build")).not.toBeNull();
+      expect(unitLine("u1").querySelector(".s-title")).toHaveClass("quiet");
+      expect(unitLine("u1").querySelector(".s-right")).toHaveTextContent(
+        "15 files · 5m",
+      );
+      expect(unitLine("u2").querySelector(".s-right")).toHaveTextContent(
+        en.statusWorking,
+      );
+      fireEvent.click(within(unitLine("u1")).getByRole("button"));
+      expect(onUnit).toHaveBeenCalledWith("bld", "u1");
+      expect(props.onSelect).not.toHaveBeenCalled();
+    });
+
+    it("says a failed unit failed and a done one without figures nothing", () => {
+      renderSidebar({
+        sessions: [
+          withUnits({
+            specId: undefined,
+            course: {
+              steps: [{ id: "units", state: "running", round: 1 }],
+              units: [
+                unit("u1", { state: "failed" }),
+                unit("u2", { at: ago(10) }),
+              ],
+            },
+          }),
+        ],
+        selectedId: "bld",
+        unitId: "u1",
+      });
+      // A unit without a title has the word for one.
+      expect(lines("bld")).toEqual([en.unitUntitled, en.unitUntitled]);
+      expect(unitLine("u1").querySelector(".s-right")).toHaveTextContent(
+        en.statusFailed,
+      );
+      expect(unitLine("u2").querySelector(".s-right")).toBeEmptyDOMElement();
+    });
+
+    it("unfolds a build shown at a unit, whose line is the current one; folding shows the build", () => {
+      const { props } = renderSidebar({
+        sessions: [withUnits({ specId: undefined })],
+        selectedId: "bld",
+        unitId: "u2",
+      });
+      // Units alone give the row its chevron and its lines.
+      expect(lines("bld")).toEqual(["Remove segments", "Fix ids"]);
+      expect(within(unitLine("u2")).getByRole("button")).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+      expect(row("bld")).not.toHaveAttribute("aria-current");
+      fireEvent.click(
+        within(wrap("bld")).getByRole("button", { name: /and units$/ }),
+      );
+      expect(props.onSelect).toHaveBeenCalledWith("bld");
+    });
+
+    it("lets a unit left running rest under a build that works no more", () => {
+      renderSidebar({
+        sessions: [withUnits({ specId: undefined, status: "done" })],
+        selectedId: "bld",
+        unitId: "u1",
+      });
+      expect(unitLine("u2").querySelector(".s-title")).toHaveClass("quiet");
+      expect(unitLine("u2").querySelector(".s-right")).toBeEmptyDOMElement();
+    });
+
+    it("keeps the build's row current on the shelf while its unit's line is folded away", () => {
+      renderSidebar({
+        sessions: [
+          withUnits({ specId: undefined, status: "done", settled: true }),
+        ],
+        selectedId: "bld",
+        unitId: "u1",
+      });
+      fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
+      expect(unitLine("u1")).toBeNull();
+      expect(row("bld")).toHaveAttribute("aria-current", "true");
+      fireEvent.click(
+        within(wrap("bld")).getByRole("button", { name: /and units$/ }),
+      );
+      expect(within(unitLine("u1")).getByRole("button")).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+      expect(row("bld")).not.toHaveAttribute("aria-current");
+    });
+
+    it("shows the build for a unit's line when nothing takes the unit", () => {
+      const { props } = renderSidebar({
+        sessions: [withUnits({ specId: undefined })],
+      });
+      fireEvent.click(
+        within(wrap("bld")).getByRole("button", { name: /and units$/ }),
+      );
+      fireEvent.click(within(unitLine("u1")).getByRole("button"));
+      expect(props.onSelect).toHaveBeenCalledWith("bld");
+    });
+  });
+
+  it("marks what a line does under every kind of main session: a hammer builds, a lens checks", () => {
+    renderSidebar({
+      sessions: [lead(), kid("a"), kid("r", { reviewRole: "plan-reviewer" })],
+      selectedId: "a",
+    });
+    const line = (id: string) =>
+      document.querySelector(`[data-session="${id}"]`) as HTMLElement;
+    expect(line("a").querySelector(".k-ico.build")).not.toBeNull();
+    expect(line("r").querySelector(".k-ico.review")).not.toBeNull();
+    expect(line("r").querySelector(".k-ico.build")).toBeNull();
+  });
+
+  it("unfolds the group asked for once its session is listed, and lets the owner fold it", () => {
+    const onUnfolded = vi.fn();
+    const { update } = renderSidebar({
+      sessions: [s({ id: "plain", title: "Plain" })],
+      unfoldId: "lead",
+      onUnfolded,
+    });
+    expect(kids()).toEqual([]);
+    expect(onUnfolded).not.toHaveBeenCalled();
+    update({ sessions: [lead(), kid("a")], unfoldId: "lead", onUnfolded });
+    expect(kids()).toEqual(["Kid a"]);
+    // Told once, so the asker forgets it and a later listing unfolds nothing.
+    expect(onUnfolded).toHaveBeenCalledTimes(1);
+    fireEvent.click(chevron());
+    expect(kids()).toEqual([]);
   });
 
   it("opens the group of the selected child; folding it selects the main session", () => {

@@ -35,6 +35,7 @@ import {
   type ToolTask,
 } from "./fold";
 import { Markdown } from "./Markdown";
+import { revealKey, useRevealAsk } from "./reveal";
 import {
   formatWhen,
   scheduleFacts,
@@ -1703,6 +1704,16 @@ export function ActivityFold({
   thinking?: Thinking;
 }) {
   const [open, setOpen] = useState(false);
+  // One of its rows is asked for (a unit's line in the sidebar): it opens,
+  // once per ask, and the owner may fold it again.
+  const ask = useRevealAsk();
+  const askKey = ask ? revealKey(ask) : undefined;
+  const asked = askKey !== undefined && fold.rows.some((r) => r.key === askKey);
+  const [askSeen, setAskSeen] = useState<number | undefined>(undefined);
+  if (asked && ask !== undefined && askSeen !== ask.n) {
+    setAskSeen(ask.n);
+    setOpen(true);
+  }
   const stopIn = taskStop ? sessionId : undefined;
   // The owner's own command: on the user's side, never folded away.
   const shell = fold.rows.length === 1 ? fold.rows[0] : undefined;

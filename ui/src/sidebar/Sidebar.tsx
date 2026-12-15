@@ -14,13 +14,14 @@ import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import type {
+  CourseUnit,
   ErrorCode,
   Project,
   Schedule,
   SessionSummary,
   SidebarGrouping,
 } from "../api/types.gen";
-import { formatDuration, formatNumber } from "../i18n/format";
+import { formatDuration, formatNumber, formatTimeSpan } from "../i18n/format";
 import { Roll } from "../Roll";
 import { knownSchedule, scheduleAttention } from "../schedules/parts";
 import { ProjectBadge } from "../shell/ProjectBadge";
@@ -32,7 +33,6 @@ import { KindIcon } from "../shell/KindIcon";
 import { useSessionTitle } from "../shell/sessionTitle";
 import {
   currentSpecId,
-  isOrchestrated,
   isSpec,
   specFrozen,
   specReady,
@@ -44,8 +44,8 @@ import {
   byLastUse,
   childBusy,
   cutRows,
+  hasLines,
   isBusy,
-  isChild,
   isSettled,
   layoutByProject,
   layoutByStatus,
@@ -58,6 +58,8 @@ import {
   SECTION_ORDER,
   sectionOf,
   shelved,
+  startedLines,
+  subagentUnits,
   type Row,
   type SectionId,
 } from "./group";
@@ -619,7 +621,7 @@ function SessionRow({
   const rest = onShelf || specFrozen(session);
   const unseen = session.unseen && !rest;
   const scheduled = session.scheduled === true;
-  const hasKids = row.children.length > 0;
+  const hasKids = hasLines(row);
   const busy = isBusy(session) || row.children.some(childBusy);
   const kidsLabel = t(open ? "hideChildren" : "showChildren");
   const status = (
@@ -750,10 +752,77 @@ function SessionRow({
   );
 }
 
+// UnitRow is the line of a unit its build ran as a subagent: a started
+// session's line (ChildRow) for what is no session. It works or failed; a
+// done one rests with what it left. Picking it shows the build at the unit's
+// call (onSelect).
+function UnitRow({
+  unit,
+  live,
+  selected,
+  onShelf,
+  onSelect,
+}: {
+  unit: CourseUnit;
+  // Its build works or waits: only then a unit still runs. A turn that broke
+  // off leaves the course's unit running, with nobody behind it.
+  live: boolean;
+  selected: boolean;
+  onShelf: boolean;
+  onSelect: () => void;
+}) {
+  const { t } = useTranslation("sidebar");
+  const rest = unit.state === "done" || (unit.state === "running" && !live);
+  const files =
+    unit.files === undefined
+      ? undefined
+      : t("unitFiles", { count: unit.files, n: formatNumber(unit.files) });
+  // As the rows' times read ("5m"); under a minute in seconds, never "0m".
+  const time =
+    unit.ms === undefined
+      ? undefined
+      : unit.ms < 60_000
+        ? formatTimeSpan(unit.ms)
+        : formatDuration(unit.ms);
+  const left =
+    files !== undefined && time !== undefined
+      ? t("unitDone", { files, time })
+      : (files ?? time);
+  const status = unit.state === "failed" ? "failed" : "working";
+  return (
+    <div
+      className={"srow-wrap child" + (selected ? " is-current" : "")}
+      data-unit={unit.id}
+    >
+      <button
+        className={"srow" + (onShelf ? " settled" : "")}
+        type="button"
+        aria-current={selected ? "true" : undefined}
+        onClick={onSelect}
+      >
+        <span className={rest ? "s-title quiet" : "s-title"}>
+          <KindIcon kind="build" />
+          {unit.title || t("unitUntitled")}
+        </span>
+        <span className="s-right">
+          {rest ? (
+            left !== undefined && <span className="s-time">{left}</span>
+          ) : (
+            <span className={`status ${statusClass(status)}`}>
+              {t(statusKey(status))}
+            </span>
+          )}
+        </span>
+      </button>
+    </div>
+  );
+}
+
 // ChildRow is one line under its main session's row, which holds everything
 // else. A started session that waits for the owner reads as working here:
 // the main session asks; whether the owner has seen it counts for nothing.
-// One an orchestrated build started has a hammer before its title (build).
+// Before its title an icon says what it does, under every kind of main
+// session: a hammer builds, a lens checks (a review session).
 // A build's spec (spec) has a sheet and its plan's facts for
 // a title (the build's title is its own); a built one rests, quiet, no
 // status; a revision being written shows its own status, the owner answers
@@ -764,7 +833,6 @@ function ChildRow({
   selected,
   onShelf,
   onSelect,
-  build = false,
   superseded = false,
   handlers,
   actsOpen = false,
@@ -774,7 +842,6 @@ function ChildRow({
   selected: boolean;
   onShelf: boolean;
   onSelect: (id: string) => void;
-  build?: boolean;
   superseded?: boolean;
   handlers?: RowActionHandlers;
   actsOpen?: boolean;
@@ -813,7 +880,7 @@ function ChildRow({
             </>
           ) : (
             <>
-              {build && <KindIcon kind="build" />}
+              <KindIcon kind={session.reviewRole ? "review" : "build"} />
               {titleOf(session)}
             </>
           )}
@@ -852,14 +919,18 @@ function ChildRow({
 // children's lines. On the Done shelf whether it is open is the group's own
 // state, folded whenever it comes there; elsewhere the sidebar's (open,
 // onToggle). A build's specs come first, its superseded ones folded behind a
-// line below them unless selected, then the sessions it started.
+// line above them unless selected, then the sessions it started and the units
+// it ran as subagents (startedLines). Every part stands oldest first: a new
+// line comes in below and moves none.
 function RowGroup({
   row,
   onShelf,
   open,
   onToggle,
   selectedId,
+  unitId,
   onSelect,
+  onUnit,
   main,
   handlers,
   actsFor,
@@ -870,7 +941,10 @@ function RowGroup({
   open: boolean;
   onToggle: () => void;
   selectedId?: string;
+  // The unit shown of the selected main session, when one is.
+  unitId?: string;
   onSelect: (id: string) => void;
+  onUnit: (sessionId: string, unitId: string) => void;
   main: (open: boolean, onToggle: () => void) => ReactNode;
   // The row actions, for the children that have any (ChildRow).
   handlers?: RowActionHandlers;
@@ -879,13 +953,11 @@ function RowGroup({
 }) {
   const { t } = useTranslation("sidebar");
   const [shelfOpen, setShelfOpen] = useState(false);
-  const shown = row.children.length > 0 && (onShelf ? shelfOpen : open);
-  const orchestrated = isOrchestrated(row.session);
+  const shown = hasLines(row) && (onShelf ? shelfOpen : open);
   const current = currentSpecId(row.session, row.children);
   const [older, setOlder] = useState(false);
   const isOlder = (c: SessionSummary) => specFrozen(c) && c.id !== current;
   const specs = row.children.filter(isSpec);
-  const started = row.children.filter((c) => !isSpec(c));
   const hiddenCount = specs.filter(
     (c) => isOlder(c) && c.id !== selectedId,
   ).length;
@@ -899,20 +971,19 @@ function RowGroup({
       selected={c.id === selectedId}
       onShelf={onShelf}
       onSelect={onSelect}
-      build={orchestrated && isChild(c)}
       superseded={isOlder(c)}
       handlers={handlers}
       actsOpen={actsFor === c.id}
       onOpenActs={onOpenActs}
     />
   );
+  const mine = row.session.id === selectedId ? unitId : undefined;
   return (
     <>
       {main(shown, onShelf ? () => setShelfOpen(!shelfOpen) : onToggle)}
       <Roll open={shown} className="kids-roll">
         {() => (
           <>
-            {shownSpecs.map(child)}
             {hiddenCount > 0 && (
               <button
                 type="button"
@@ -928,7 +999,21 @@ function RowGroup({
                     })}
               </button>
             )}
-            {started.map(child)}
+            {shownSpecs.map(child)}
+            {startedLines(row).map((l) =>
+              l.kind === "session" ? (
+                child(l.session)
+              ) : (
+                <UnitRow
+                  key={l.unit.id}
+                  unit={l.unit}
+                  live={isBusy(row.session)}
+                  selected={l.unit.id === mine}
+                  onShelf={onShelf}
+                  onSelect={() => onUnit(row.session.id, l.unit.id)}
+                />
+              ),
+            )}
           </>
         )}
       </Roll>
@@ -1305,7 +1390,11 @@ export function Sidebar({
   hidden = noSessions,
   projects,
   selectedId,
+  unitId,
   onSelect,
+  onUnit,
+  unfoldId,
+  onUnfolded,
   onNewSession,
   onNewScratch,
   newSessionOpen = false,
@@ -1347,6 +1436,17 @@ export function Sidebar({
   projects: Project[];
   selectedId?: string;
   onSelect: (id: string) => void;
+  // A unit a build ran as a subagent has a line and no session: picking it
+  // shows the build at the unit's call (onUnit, with the build's id and the
+  // unit's); unitId is the one shown of the selected session. Without onUnit
+  // the line shows the build.
+  unitId?: string;
+  onUnit?: (sessionId: string, unitId: string) => void;
+  // A main session whose lines unfold once it is listed: a build just
+  // started from a spec.
+  unfoldId?: string;
+  // The unfold asked for happened: the asker forgets it.
+  onUnfolded?: () => void;
   // projectId: the project to start in (a project's "+"); without one the
   // new session's own default.
   onNewSession?: (projectId?: string) => void;
@@ -1426,7 +1526,17 @@ export function Sidebar({
   // A group on the Done shelf is folded when it comes back from there: its
   // stored fold goes, and that of a session neither listed nor hidden. No
   // session at all may be a list that has not loaded.
-  const { keys: foldKeys, forget } = folds;
+  const { keys: foldKeys, forget, unfold } = folds;
+  // Only once the session is listed: the clean-up below forgets the fold of
+  // one that is not.
+  const unfoldListed =
+    unfoldId !== undefined && sessions.some((s) => s.id === unfoldId);
+  useEffect(() => {
+    if (!unfoldListed || unfoldId === undefined) return;
+    unfold(childrenKey(unfoldId));
+    // Once: the owner's fold afterwards stands.
+    onUnfolded?.();
+  }, [unfoldListed, unfoldId, unfold, onUnfolded]);
   useEffect(() => {
     const all = [...sessions, ...hidden];
     if (all.length === 0) return;
@@ -1508,6 +1618,19 @@ export function Sidebar({
     show(id);
     if (narrow) onCloseDrawer?.();
   };
+  // selectUnit shows a build at the unit it ran as a subagent.
+  const selectUnit = (sessionId: string, unit: string) => {
+    card.hide();
+    if (onUnit) onUnit(sessionId, unit);
+    else onSelect(sessionId);
+    if (narrow) onCloseDrawer?.();
+  };
+  // unitShown: the selected session is this row's, shown at one of its units;
+  // that unit's line is the current one, not the row.
+  const unitShown = (row: Row) =>
+    unitId !== undefined &&
+    row.session.id === selectedId &&
+    subagentUnits(row.session).some((u) => u.id === unitId);
   // leaveChild shows the main session while one of its children is
   // selected: the group folds, or goes to the shelf. The drawer stays open.
   const leaveChild = (id: string) => {
@@ -1725,9 +1848,12 @@ export function Sidebar({
     const s = row.session;
     const key = childrenKey(s.id);
     const unfolded = !folds.isFolded(key, true);
-    const reading = row.children.some((c) => c.id === selectedId);
+    const atUnit = unitShown(row);
+    const reading = atUnit || row.children.some((c) => c.id === selectedId);
     const toggle = () => {
-      if (reading) leaveChild(s.id);
+      // Back to the main session itself: its unit's line folds away.
+      if (atUnit) show(s.id);
+      else if (reading) leaveChild(s.id);
       if (unfolded || !reading) folds.toggle(key, true);
     };
     return (
@@ -1738,7 +1864,9 @@ export function Sidebar({
         open={unfolded || reading}
         onToggle={toggle}
         selectedId={selectedId}
+        unitId={unitId}
         onSelect={select}
+        onUnit={selectUnit}
         main={(open, onToggle) =>
           sessionRow(row, { open, onToggle, inProject, onShelf })
         }
@@ -1773,7 +1901,9 @@ export function Sidebar({
         onShelf={onShelf}
         fromSchedule={knownSchedule(schedules, s) !== undefined}
         project={projectOf.get(s.projectId)}
-        selected={s.id === selectedId}
+        // Shown at a unit, the unit's line is the current one, while it
+        // shows: a folded group on the shelf leaves the row current.
+        selected={s.id === selectedId && !(open && unitShown(row))}
         onSelect={select}
         handlers={handlers}
         actsOpen={actsFor === s.id}

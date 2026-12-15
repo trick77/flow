@@ -77,9 +77,16 @@ export const sidebar = {
   // A project head's count, as its tooltip.
   sessionCount_one: "{{n}} session",
   sessionCount_other: "{{n}} sessions",
-  // The chevron of a row with children: a build's specs, started sessions.
-  showChildren: "Show specs and sessions",
-  hideChildren: "Hide specs and sessions",
+  // The chevron of a row with lines under it: a build's specs, started
+  // sessions, units run as subagents.
+  showChildren: "Show specs, sessions and units",
+  hideChildren: "Hide specs, sessions and units",
+  // A unit run as a subagent, on its line under its build: what a done one
+  // left (its files, how long it ran), and its title when it has none.
+  unitFiles_one: "{{n}} file",
+  unitFiles_other: "{{n}} files",
+  unitDone: "{{files}} · {{time}}",
+  unitUntitled: "Unit",
   // Below a build's specs: its superseded ones, folded.
   olderSpecs_one: "Show {{n}} older spec",
   olderSpecs_other: "Show {{n}} older specs",

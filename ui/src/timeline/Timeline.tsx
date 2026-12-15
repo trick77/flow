@@ -47,6 +47,7 @@ import { PermissionCard } from "./PermissionCard";
 import { PlanCard } from "./PlanCard";
 import { PreviewCard } from "./PreviewCard";
 import { QuestionCard } from "./QuestionCard";
+import { RevealContext, revealKey, useRevealAsk } from "./reveal";
 import { SecretCard } from "./SecretCard";
 
 // What the question and plan cards need of the session besides its id.
@@ -183,6 +184,11 @@ const BOTTOM_PX = 4;
 const CARD_TOP_PX = 40;
 
 const OPENS = '.fold-btn[aria-expanded="false"], .mk[aria-expanded="false"]';
+
+// How many frames a row asked for (reveal.ts) is waited for once its group
+// opens: it mounts with the next render, a roll takes ROLL_MS. A hang guard,
+// well beyond both.
+const REVEAL_FRAMES = 600;
 
 function atBottom(el: HTMLElement): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_PX;
@@ -393,6 +399,26 @@ function useFollow(
     }
     pin();
   }, [pin, rest, waiting]);
+  // show puts a row the owner asked for at the view's top and leaves the view
+  // there, as their own scroll would: nothing holds it, it follows again only
+  // from the bottom. False without layout (hidden under a page).
+  const show = useCallback((el: HTMLElement): boolean => {
+    const sc = scroller.current;
+    if (!sc || sc.clientHeight === 0) return false;
+    const top =
+      el.getBoundingClientRect().top -
+      sc.getBoundingClientRect().top +
+      sc.scrollTop;
+    const max = sc.scrollHeight - sc.clientHeight;
+    sc.scrollTop = Math.min(Math.max(0, top - CARD_TOP_PX), max);
+    lastTop.current = sc.scrollTop;
+    stick.current = atBottom(sc);
+    held.current = false;
+    heldCardRef.current = undefined;
+    untouched.current = false;
+    pending.current = false;
+    return true;
+  }, []);
   const following = useCallback(() => stick.current, []);
   const heldCard = useCallback(() => heldCardRef.current, []);
   const untouchedSinceRest = useCallback(() => untouched.current, []);
@@ -562,6 +588,7 @@ function useFollow(
     dock,
     pin,
     rest,
+    show,
     keepFromEnd,
     following,
     heldCard,
@@ -659,6 +686,7 @@ export function Timeline({
     dock: dockRef,
     pin,
     rest,
+    show,
     keepFromEnd,
     following,
     heldCard,
@@ -683,6 +711,57 @@ export function Timeline({
   const items = readOnly
     ? view.items.filter((item) => !waits(item))
     : view.items;
+  // A call asked for from outside (a unit's line in the sidebar): once the
+  // log holds its row, the station section and the group around it open (the
+  // group by itself, ActivityFold), and the row comes to the view's top when
+  // they have rolled open. A call the log does not hold moves nothing.
+  const ask = useRevealAsk();
+  const askKey = ask ? revealKey(ask) : undefined;
+  let askFound = false;
+  let askSection: string | undefined;
+  if (askKey !== undefined) {
+    let at: string | undefined;
+    for (const it of items) {
+      if (it.type === "station") at = it.key;
+      else if (it.type === "fold" && it.rows.some((r) => r.key === askKey)) {
+        askFound = true;
+        askSection = at;
+        break;
+      }
+    }
+  }
+  const [askOpened, setAskOpened] = useState<number | undefined>(undefined);
+  if (ask !== undefined && askFound && askOpened !== ask.n) {
+    setAskOpened(ask.n);
+    if (askSection !== undefined) {
+      const key = askSection;
+      setOpened((o) => ({ ...o, [key]: true }));
+    }
+  }
+  // The ask answered (or given up on): the groups below hear of it no more,
+  // so one the owner folded since does not open again when it mounts anew.
+  const [askDone, setAskDone] = useState<number | undefined>(undefined);
+  const askN = ask?.n;
+  const askReady =
+    askFound && visible && askOpened === askN && askDone !== askN;
+  useEffect(() => {
+    if (!askReady || askKey === undefined) return;
+    let frame = 0;
+    let tries = 0;
+    const step = () => {
+      const box = content.current;
+      const el = cardAt(box, askKey);
+      if (el && box?.querySelector("[data-rolling]") == null && show(el)) {
+        setAskDone(askN);
+        return;
+      }
+      if (++tries < REVEAL_FRAMES) frame = requestAnimationFrame(step);
+      else setAskDone(askN);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [askReady, askKey, askN, content, show]);
+  const askBelow = ask !== undefined && askDone !== ask.n ? ask : undefined;
   // The first request of the turn that waits now: its card opens at the view's
   // top; a second card arriving moves nothing while the first holds. A request
   // from a turn that went on (an undecided permission) is no wait of ours.
@@ -990,11 +1069,13 @@ export function Timeline({
         ref={content}
       >
         {previewing && <div className="tl-preview">{t("previewEarlier")}</div>}
-        <SandboxWarm.Provider value={sandboxWarm}>
-          {stream}
-          {indicator}
-          {asks.map((it) => renderItem(it))}
-        </SandboxWarm.Provider>
+        <RevealContext.Provider value={askBelow}>
+          <SandboxWarm.Provider value={sandboxWarm}>
+            {stream}
+            {indicator}
+            {asks.map((it) => renderItem(it))}
+          </SandboxWarm.Provider>
+        </RevealContext.Provider>
         {!previewing && after}
       </div>
       {/* The state of work for screen readers, once per change: the steps

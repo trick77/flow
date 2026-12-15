@@ -1,10 +1,17 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 
 import type { TypedEvent } from "../contract/events.gen";
 import { resources } from "../i18n/resources";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { fixtureEvents, fixtureLines, mk } from "../test/flowEvents";
 import { foldEvents, type Folded, withPreviews } from "./fold";
+import { RevealContext, type Reveal } from "./reveal";
 import { emptyStream, reduceStream, type StreamState } from "./state";
 import { Timeline } from "./Timeline";
 import { clearSessionStreamCache, useSessionStream } from "./useSessionStream";
@@ -1114,6 +1121,68 @@ describe("Timeline after slot", () => {
     rerender(view(6, false));
     resize();
     expect(el.scrollTop).toBe(1900);
+  });
+
+  it("brings a call asked for into view: its section and group open, the view rests at it", async () => {
+    const T = "2026-12-15T06:00:00Z";
+    const go = { messageId: "m1", text: "Build it", origin: "user" as const };
+    const course = {
+      steps: [
+        { id: "plan", state: "done", round: 1 },
+        { id: "units", state: "running", round: 1 },
+      ],
+      spans: [
+        { step: "plan", seq: 1, at: T, end: T },
+        { step: "units", seq: 5, at: T },
+      ],
+    };
+    // The call stands in the plan's section, folded: the owner's last word
+    // came after it.
+    const folded = foldEvents(
+      stateOf([
+        mk("message.user", go, { seq: 1 }),
+        mk("turn.started", { messageId: "m1" }, { seq: 2, turn: "t" }),
+        mk(
+          "tool.started",
+          {
+            toolId: "u1",
+            name: "Agent",
+            kind: "subagent",
+            description: "Bern",
+          },
+          { seq: 3, turn: "t" },
+        ),
+        mk(
+          "message.user",
+          { ...go, text: "Next", messageId: "m2" },
+          { seq: 5 },
+        ),
+        mk("assistant.text", { blockId: "b", text: "Units." }, { seq: 6 }),
+        mk("course.updated", course as never, { seq: 7 }),
+      ]),
+    );
+    place({ "tool:u1": 700 });
+    const view = (ask?: Reveal) => (
+      <RevealContext.Provider value={ask}>
+        <Timeline sessionId="s1" folded={folded} working dock={composer} />
+      </RevealContext.Provider>
+    );
+    const { container, rerender } = render(view());
+    const el = container.querySelector(".timeline") as HTMLElement;
+    layout(el, { scroll: 2400 });
+    rerender(view());
+    expect(el.scrollTop).toBe(1900);
+    expect(screen.queryByTestId("tool:u1")).toBeNull();
+    // A call the log does not hold moves nothing.
+    rerender(view({ toolId: "gone", n: 1 }));
+    expect(screen.queryByTestId("tool:u1")).toBeNull();
+    expect(el.scrollTop).toBe(1900);
+    rerender(view({ toolId: "u1", n: 2 }));
+    expect(row("tool:u1")).toBeInTheDocument();
+    // Its start below the top fade, and the view stays there.
+    await waitFor(() => expect(el.scrollTop).toBe(660));
+    rerender(view({ toolId: "u1", n: 2 }));
+    expect(el.scrollTop).toBe(660);
   });
 });
 
