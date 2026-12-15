@@ -29,7 +29,7 @@ export const course = {
     work_one: "Work · {{count}} step",
     work_other: "Work · {{count}} steps",
   },
-  // What a station produced, on top of its body. An en space each side of
+  // What a station produced, after its talk. An en space each side of
   // a middot.
   res: {
     round: "Round {{n}}",

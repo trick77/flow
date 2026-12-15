@@ -313,7 +313,7 @@ describe("SessionView", () => {
       expect(working?.nextElementSibling).toHaveAttribute("data-follow-end");
     });
 
-    it("shows what a station produced on top of its body", async () => {
+    it("shows what a station produced after its conversation", async () => {
       run(
         lead(
           {
@@ -342,9 +342,11 @@ describe("SessionView", () => {
       const body = units.closest("li")?.querySelector(".st-b") as HTMLElement;
       const table = within(body).getByRole("table");
       expect(within(table).getByText("Zurich")).toBeInTheDocument();
-      // The result comes before the conversation.
-      expect(body.firstElementChild).toContainElement(table);
-      expect(within(body).getByText("Build it")).toBeInTheDocument();
+      // The result comes after the conversation that led to it.
+      const ask = within(body).getByText("Build it");
+      expect(ask.compareDocumentPosition(table)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
     });
 
     it("says in the composer's bar that the agents work, with no status box", async () => {

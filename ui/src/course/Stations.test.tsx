@@ -460,30 +460,54 @@ describe("Stations", () => {
     expect(body.querySelector(".st-thr")).toBeNull();
   });
 
-  it("orders a body: result, conversation, work, then the wait at its end", () => {
+  it("orders a body in time: conversation, work, result, wait", () => {
     const { container } = show(building, buildingItems, {
       result: (st) =>
-        st.step.id === "units" ? <div data-testid="result" /> : null,
+        st.step.id === "plan" ? <div data-testid="result" /> : null,
       wait: (st) =>
-        st.step.id === "units" ? <div data-testid="wait" /> : undefined,
+        st.step.id === "plan" ? <div data-testid="wait" /> : undefined,
+    });
+    const parts = (el: Element) =>
+      [...el.children].map((c) =>
+        c.querySelector("[data-testid=result]")
+          ? "result"
+          : c.querySelector("[data-testid=wait]")
+            ? "wait"
+            : c.className,
+      );
+    fireEvent.click(station("Plan"));
+    expect(parts(bodyOf("Plan") as HTMLElement)).toEqual([
+      "st-thr",
+      "st-work",
+      "result",
+      "wait",
+    ]);
+    // Nothing given: no slot.
+    expect(parts(bodyOf("Units") as HTMLElement)).toEqual([
+      "st-thr",
+      "st-work",
+      "st-end",
+    ]);
+    expect(container.querySelectorAll(".st-part")).toHaveLength(1);
+    expect(container.querySelectorAll(".st-line")).toHaveLength(1);
+  });
+
+  it("keeps a running station's live work at its end, the result before it", () => {
+    show(building, buildingItems, {
+      result: (st) =>
+        st.step.id === "units" ? <div data-testid="result" /> : null,
+      working: <div data-testid="working" />,
     });
     const body = bodyOf("Units") as HTMLElement;
     expect(
       [...body.children].map((c) =>
         c.querySelector("[data-testid=result]")
           ? "result"
-          : c.querySelector("[data-testid=wait]")
-            ? "wait"
+          : c.getAttribute("data-testid") === "working"
+            ? "working"
             : c.className,
       ),
-    ).toEqual(["result", "st-thr", "st-work", "wait", "st-end"]);
-    // Nothing given: no slot.
-    fireEvent.click(station("Plan"));
-    expect(
-      [...(bodyOf("Plan") as HTMLElement).children].map((c) => c.className),
-    ).toEqual(["st-thr", "st-work"]);
-    expect(container.querySelectorAll(".st-part")).toHaveLength(1);
-    expect(container.querySelectorAll(".st-line")).toHaveLength(1);
+    ).toEqual(["st-thr", "result", "st-work", "working", "st-end"]);
   });
 
   it("answers a decided plan with the owner's bubble after it", () => {

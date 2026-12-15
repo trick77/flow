@@ -327,7 +327,13 @@
 .st-part + .st-part {
   margin-top: 16px;
 }
-/* The line waiting on the owner ends the station, after its talk and work. */
+.st-thr + .st-part,
+.st-work + .st-part,
+.st-part + .st-work {
+  margin-top: 24px;
+}
+/* The line waiting on the owner ends the station, after its talk, work and
+   result. */
 .st-line {
   margin-top: 24px;
 }
@@ -499,7 +505,7 @@
 .st-work-b > .fold.headless:not(:last-child) > .trow:last-child {
   padding-bottom: 10px;
 }
-/* What a station produced (results/), on top of its body. Marks are 12px. */
+/* What a station produced (results/), after its talk. Marks are 12px. */
 .rs-line {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) auto;
