@@ -278,7 +278,8 @@ const list = (shut) =>
       kids: specKid(3, "12.12.2026") +
             kid({ pre: HAMMER, title: "Guard API and migration", st: "working" }) +
             kid({ pre: HAMMER, title: "Banner in the session view", st: "working" }) }) +
-    // Its units run as subagents: no sessions, so no rows; the course says it.
+    // Its units run as subagents: no sessions, so no rows in this mock
+    // (spec-to-build-sidebar.html gives each a line).
     row({ title: "Archive search", st: "working", shut, line: course(3, 6, "Units: running"),
       kids: specKid(2, "11.12.2026") }) +
     row({ title: "Fix flaky TestFlood", st: "working", line: live("working 12 min · 1 bg task") })) +
@@ -293,7 +294,7 @@ const OPTIONS = [
     notes: [
       ["pro", "Every row is a session with its own status; two levels at most."],
       ["pro", "The spec's row is one quiet line: version and approval, its title is the build's."],
-      ["pro", "One build session per spec. Units it runs as sessions are rows under it; units it runs as subagents are no sessions and show only in its segments."],
+      ["pro", "One build session per spec. Units it runs as sessions are rows under it; units it runs as subagents are no sessions; since spec-to-build-sidebar.html they have a line each all the same."],
       ["con", "A simple build's spec lies in Seen as a row at rest, away from its build."],
     ] },
   { name: "Folded", html: list(true),

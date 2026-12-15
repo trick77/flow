@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flow mock: from the spec into its build, in the sidebar</title>
+<style>
+@font-face { font-family: "Flow Sans"; src: url("../../../ui/src/fonts/SansWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 800; }
+@font-face { font-family: "Flow Serif"; src: url("../../../ui/src/fonts/SerifWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 800; }
+@font-face { font-family: "Flow Mono"; src: url("../../../ui/src/fonts/MonoVariableVariable-Regular.woff2") format("woff2"); font-weight: 400; }
+:root {
+  --color-bg: #1f1f1e; --color-panel: #1b1b1a; --color-active: #2c2c2a; --color-border: #323230;
+  --color-ink: #faf9f5; --color-muted: #9c9a92; --color-muted-2: #8f8b82; --color-accent: #c6613f;
+  --color-accent-strong: #d97757; --color-success: #5fa97a; --color-danger: #d9534f; --color-card: #242422;
+  --color-raised: #2a2a28; --color-border-strong: #4b4a46; --color-border-side: #343432;
+  --color-ink-bright: #f3f0e8; --color-ink-warm: #d5d2c9; --color-ink-dim: #c7c5bd; --color-sun: #e0b46a;
+  --color-rain: #7fb0de; --color-cold: #8fb4d9; --color-faint: #6f6d66; --color-sel: #10100f;
+  --color-rain-tint: rgba(127, 176, 222, 0.1); --color-rain-line: rgba(127, 176, 222, 0.4);
+  --color-badge-clay: #d97757;
+  --font-sans: "Flow Sans", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-serif: "Flow Serif", Georgia, "Times New Roman", serif;
+  --font-mono: "Flow Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; background: var(--color-bg); color: var(--color-ink); font: 16px/1.5 var(--font-sans); -webkit-font-smoothing: antialiased; }
+
+/* mock frame: not part of the product */
+.page { max-width: 1180px; padding: 22px 24px 80px; }
+h1 { margin: 0 0 6px; font: 500 1.5rem/1.3 var(--font-serif); color: var(--color-ink-bright); }
+h2 { margin: 40px 0 6px; font: 500 1.25rem/1.3 var(--font-serif); color: var(--color-ink-bright); }
+.page > p { max-width: 900px; margin: 0 0 10px; color: var(--color-ink-dim); font-size: .875rem; }
+.pair { display: flex; flex-wrap: wrap; gap: 22px; margin-top: 14px; }
+.pair > div { flex: 0 0 320px; }
+.pair h3, .variant h3 { margin: 0 0 8px; font: 600 .9375rem/1.4 var(--font-sans); color: var(--color-ink-bright); }
+.tag { margin-left: 8px; padding: 1px 7px 2px; border-radius: 5px; font: 500 .6875rem var(--font-sans); }
+.tag.bad { background: rgba(217, 83, 79, .15); color: var(--color-danger); }
+.tag.good { background: rgba(95, 169, 122, .15); color: var(--color-success); }
+.note { margin: 8px 0 0; padding: 0; list-style: none; color: var(--color-ink-dim); font-size: .8125rem; line-height: 1.3rem; }
+.note li { position: relative; margin-top: 4px; padding-left: 16px; }
+.note li::before { position: absolute; left: 0; font-weight: 700; }
+.note li.pro::before { content: "+"; color: var(--color-success); }
+.note li.con::before { content: "\2212"; color: var(--color-danger); }
+.step { margin-top: 30px; }
+.step header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
+.step .no { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--color-active); color: var(--color-ink-dim); font-size: .75rem; font-weight: 600; transform: translateY(-1px); }
+.step h3 { margin: 0; font: 600 1rem/1.4 var(--font-sans); color: var(--color-ink-bright); }
+.step .who { margin-left: auto; color: var(--color-muted); font-size: .75rem; }
+.step .who b { color: var(--color-ink-dim); font-weight: 560; }
+.step .cap { max-width: 860px; margin: 2px 0 10px 32px; color: var(--color-muted); font-size: .8125rem; }
+.variants { display: grid; grid-template-columns: minmax(0, 900px); gap: 30px; margin-top: 14px; }
+
+/* the sidebar, as in the app, by project */
+.sidebar { border: 1px solid var(--color-border-side); border-radius: 10px; background: var(--color-panel); color: var(--color-ink-dim); font-size: .875rem; line-height: 1.25rem; padding: 10px 10px 12px; }
+.sb-proj-head { display: flex; align-items: center; gap: 7px; height: 24px; margin-bottom: 2px; padding: 0 6px 0 2px; color: var(--color-muted-2); font-size: .75rem; }
+.sb-proj-head svg.i { width: 14px; height: 14px; transform: rotate(90deg); }
+.sb-proj-head .n { display: inline-grid; place-items: center; min-width: 18px; height: 16px; padding: 0 5px; border-radius: 8px; background: var(--color-active); color: var(--color-muted); font-size: .6875rem; line-height: 1; }
+.mono-badge { display: grid; place-items: center; width: 16px; height: 16px; flex: 0 0 auto; border-radius: 4px; background: var(--color-badge-clay); color: var(--color-sel); font-size: .5625rem; font-weight: 650; line-height: 1; }
+.srow-wrap { position: relative; }
+.srow-wrap + .srow-wrap, .srow-wrap + .kids, .item + .item { margin-top: 2px; }
+.srow { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 20px 16px; row-gap: 2px; column-gap: 10px; width: 100%; padding: 8px; border-radius: 8px; }
+.srow.is-current { background: var(--color-active); }
+.s-title { grid-column: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-ink-dim); font-size: .875rem; line-height: 20px; }
+.srow.is-current .s-title, .srow.unseen .s-title { color: var(--color-ink-bright); font-weight: 530; }
+.s-title.quiet { color: var(--color-muted); font-weight: 400; }
+.s-right { display: flex; align-items: center; justify-content: flex-end; gap: 6px; font-size: .75rem; line-height: 20px; white-space: nowrap; }
+.s-line { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-muted); font-size: .75rem; line-height: 16px; }
+.has-kids > .srow .s-line { padding-left: 18px; }
+.status { display: inline-flex; align-items: center; gap: 5px; font-weight: 500; }
+.status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.st-working { color: var(--color-ink-warm); } .st-working::before { animation: status-pulse 1.4s ease-in-out infinite; }
+.st-plan { color: var(--color-cold); } .st-done { color: var(--color-success); }
+.s-time { color: var(--color-faint); font-variant-numeric: tabular-nums; }
+.st-ready { color: var(--color-rain); font-weight: 500; }
+@keyframes status-pulse { 0%, 100% { opacity: .25; transform: scale(.8); } 50% { opacity: 1; transform: scale(1); } }
+svg.i { flex: 0 0 auto; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--color-faint); }
+.kids { margin-left: 11px; padding-left: 11px; border-left: 1px solid var(--color-border-strong); }
+.kids .srow { grid-template-rows: 20px; align-items: center; padding: 5px 8px; }
+.kids .srow .s-title { font-size: .8125rem; }
+.kids-btn { position: absolute; bottom: 4px; left: 0; display: grid; place-items: center; width: 24px; height: 24px; color: var(--color-muted-2); }
+.kids-btn svg.i { width: 14px; height: 14px; color: inherit; transform: rotate(90deg); }
+.k-ico { display: inline-block; margin-right: 7px; vertical-align: -2px; }
+.k-ico svg.i { display: block; width: 14px; height: 14px; }
+.k-ico.spec svg.i { color: var(--color-rain); }
+.k-ico.build svg.i, .k-ico.review svg.i { color: var(--color-muted); }
+.case { margin-top: 26px; }
+.case > h3 { margin: 0 0 2px; font: 600 1rem/1.4 var(--font-sans); color: var(--color-ink-bright); }
+.case > p { max-width: 860px; margin: 0 0 4px; color: var(--color-muted); font-size: .8125rem; }
+.new { outline: 1px dashed var(--color-success); outline-offset: -1px; }
+
+/* a sidebar excerpt beside the session shown */
+.frame { display: flex; overflow: hidden; border: 1px solid var(--color-border-side); border-radius: 10px; background: var(--color-bg); }
+.frame .sidebar { flex: 0 0 320px; border: 0; border-right: 1px solid var(--color-border-side); border-radius: 0; }
+.pane { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.pane-h { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px; border-bottom: 1px solid var(--color-border); color: var(--color-ink-bright); font-size: .875rem; font-weight: 560; }
+.pane-h .k-ico { margin-right: 0; }
+.chip { padding: 1px 7px 2px; border: 1px solid var(--color-border-strong); border-radius: 5px; color: var(--color-muted); font: 400 .6875rem var(--font-mono); white-space: nowrap; }
+.chip.ro { border-color: var(--color-rain-line); background: var(--color-rain-tint); color: var(--color-rain); }
+.pane-b { display: flex; flex: 1; flex-direction: column; gap: 12px; padding: 16px 18px; }
+.msg.user { align-self: flex-end; max-width: 70%; padding: 8px 12px; border-radius: 12px; background: #111110; color: var(--color-ink-bright); font-size: .875rem; }
+.msg.agent { max-width: 84%; color: var(--color-ink-dim); font: .9375rem/1.5 var(--font-serif); }
+.card { max-width: 640px; padding: 12px 14px; border: 1px solid var(--color-border-strong); border-radius: 10px; background: var(--color-card); color: var(--color-ink-dim); font-size: .8125rem; }
+.card.hit { border-color: var(--color-rain); box-shadow: 0 0 0 3px var(--color-rain-tint); }
+.card h4 { display: flex; align-items: center; gap: 7px; margin: 0 0 4px; color: var(--color-ink-bright); font: 600 .875rem var(--font-sans); }
+.card h4 .k-ico { margin-right: 0; }
+.card h4 .sp { flex: 1; }
+.card p { margin: 0; color: var(--color-muted); }
+.card .acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 10px; }
+.btn { padding: 4px 12px 5px; border: 1px solid var(--color-border-strong); border-radius: 7px; color: var(--color-ink-dim); font-size: .8125rem; white-space: nowrap; }
+.btn.primary { border-color: var(--color-accent); background: var(--color-accent); color: #fff; }
+.field { flex: 1; min-width: 160px; padding: 4px 10px 5px; border: 1px solid var(--color-border-strong); border-radius: 7px; background: var(--color-bg); color: var(--color-ink-bright); font-size: .8125rem; }
+.composer { display: flex; align-items: center; justify-content: space-between; margin: 0 18px 16px; padding: 10px 12px; border: 1px solid var(--color-border-strong); border-radius: 12px; background: var(--color-card); color: var(--color-faint); font-size: .875rem; }
+.composer .send { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--color-accent); color: #fff; font-size: .8125rem; }
+@media (max-width: 760px) { .frame { flex-direction: column; } .frame .sidebar { flex: none; border-right: 0; border-bottom: 1px solid var(--color-border-side); } }
+@media (prefers-reduced-motion: reduce) { .st-working::before { animation: none; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>From the spec into its build, in the sidebar</h1>
+  <p>The owner plans in a spec session, approves the plan and starts an orchestrated build from it. From then on the row in the sidebar is the build: the orchestrator's session, the one the owner talks to. It carries the task's title. Under it stand the plan and whoever writes the code.</p>
+  <p>The example is a real one: the spec "Segmentanzeige im Sidebar entfernen", built with the note "deploy at the end".</p>
+
+  <div class="pair">
+    <div><h3>Today<span class="tag bad">wrong</span></h3><div class="sidebar" id="today"></div>
+      <ul class="note">
+        <li class="con">The build is named after the owner's note, not after the task.</li>
+        <li class="con">Nothing shows who writes the code: the unit ran as a subagent, and only sessions get a line.</li>
+      </ul></div>
+    <div><h3>Proposed<span class="tag good">this mock</span></h3><div class="sidebar" id="proposed"></div>
+      <ul class="note">
+        <li class="pro">The build keeps the spec's title, with or without a note.</li>
+        <li class="pro">Plan first, then one line per unit, with its status.</li>
+      </ul></div>
+  </div>
+
+  <h2>The walk</h2>
+  <p>A dashed green outline marks what is new against today.</p>
+  <div id="steps"></div>
+
+  <h2>What the child line is: two ways</h2>
+  <p>In the sidebar both look the same. They differ in what a click opens and in what the orchestrator does.</p>
+  <div class="variants" id="variants"></div>
+
+  <h2>One look for all child lines</h2>
+  <p>Every kind of session can have lines under it. Today how a line looks depends on its parent. Proposed: a line shows what the child does, under every parent. A sheet plans, a hammer builds, a lens checks. Specs first, then everything started, oldest on top.</p>
+  <div id="uniform"></div>
+</div>
+
+<script>
+const ICON = {
+  chev: '<svg class="i" viewBox="0 0 16 16"><path d="M6 4l4 4-4 4"/></svg>',
+  doc: '<svg class="i" viewBox="0 0 16 16"><path d="M4 1.8h5.2L12 4.6v9.6H4z"/><path d="M9 2v3h3M6 8h4M6 10.6h4"/></svg>',
+  hammer: '<svg class="i" viewBox="0 0 16 16"><path d="M8.2 2.2l5.6 5.6-2 2-5.6-5.6z"/><path d="M8.4 6.4L2.6 12.2a1 1 0 0 0 0 1.4l.2.2a1 1 0 0 0 1.4 0L10 8"/></svg>',
+};
+const STATUS = { working: ["Working", "st-working"], plan: ["Plan", "st-plan"], done: ["Done", "st-done"] };
+const SHEET = `<span class="k-ico spec">${ICON.doc}</span>`;
+const HAMMER = `<span class="k-ico build">${ICON.hammer}</span>`;
+const TASK = "Segmentanzeige im Sidebar entfernen";
+const UNIT = "Remove course segments UI";
+
+function right(o) {
+  if (o.st) return `<span class="status ${STATUS[o.st][1]}">${STATUS[o.st][0]}</span>`;
+  if (o.ready) return `<span class="st-ready">Ready</span>`;
+  return `<span class="s-time">${o.time ?? ""}</span>`;
+}
+// row: a main session, two lines; o.kids its children's lines.
+function row(o) {
+  return `<div class="item"><div class="srow-wrap${o.kids ? " has-kids" : ""}">
+    <div class="srow${o.cur ? " is-current" : ""}${o.fresh ? " new" : ""}">
+      <span class="s-title">${o.pre ?? ""}${o.title}</span><span class="s-right">${right(o)}</span>
+      <span class="s-line">${o.line}</span>
+    </div>${o.kids ? `<span class="kids-btn">${ICON.chev}</span>` : ""}
+  </div>${o.kids ? `<div class="kids">${o.kids}</div>` : ""}</div>`;
+}
+// kid: one line under a main session.
+function kid(o) {
+  return `<div class="srow-wrap"><div class="srow${o.cur ? " is-current" : ""}${o.fresh ? " new" : ""}">
+    <span class="s-title${o.quiet ? " quiet" : ""}">${o.pre ?? ""}${o.title}</span><span class="s-right">${right(o)}</span>
+  </div></div>`;
+}
+const project = (rows) => {
+  const n = (rows.match(/class="item"/g) ?? []).length;
+  return `<div class="sb-proj-head">${ICON.chev}<span class="mono-badge">F</span><span>flow</span><span class="n">${n}</span></div>${rows}`;
+};
+const planLine = kid({ pre: SHEET, title: "v1 · approved 15.12.2026", quiet: true });
+const other = row({ title: "Abgeschnittene Phasen-Texte klären", st: "working", line: "Reviewing the screenshots · 5m" }) ;
+const last = row({ title: "Log API Zugriff auf dem Server prüfen", st: "done", line: "Deployed 0.1.238" });
+const unit = (o = {}) => kid({ pre: HAMMER, title: UNIT, ...o });
+const build = (o) => row({ title: TASK, cur: true, ...o });
+
+document.getElementById("today").innerHTML = project(
+  other + row({ title: "Deploy at the End", cur: true, st: "working", line: "Units: running", kids: planLine }) + last);
+document.getElementById("proposed").innerHTML = project(
+  other + build({ fresh: true, st: "working", line: "Units: running", kids: planLine + unit({ st: "working", fresh: true }) }) + last);
+
+const chip = (t, cls = "") => `<span class="chip ${cls}">${t}</span>`;
+const user = (t) => `<div class="msg user">${t}</div>`;
+const agent = (t) => `<div class="msg agent">${t}</div>`;
+const composer = (t) => `<div class="composer"><span>${t}</span><span class="send">↑</span></div>`;
+const pane = (head, body, foot = "") => `<div class="pane"><div class="pane-h">${head}</div><div class="pane-b">${body}</div>${foot}</div>`;
+const step = (o) => `<section class="step">
+  <header><span class="no">${o.n}</span><h3>${o.title}</h3><span class="who">The owner talks to <b>${o.who}</b></span></header>
+  <p class="cap">${o.cap}</p>
+  <div class="frame"><div class="sidebar">${project(o.side)}</div>${o.pane}</div>
+</section>`;
+const buildHead = `${TASK}${chip("orchestrated")}${chip("from spec v1")}`;
+const specCard = `<div class="card"><h4>${SHEET}Spec<span class="sp"></span>${chip("v1 · approved")}</h4><p>${TASK}. Planned and approved in its spec session.</p></div>`;
+const noteMsg = user("deploy at the end");
+const unitCard = (state, hit = "") => `<div class="card${hit}"><h4>${HAMMER}${UNIT}<span class="sp"></span>${state}</h4><p>Implementer, briefed by the orchestrator.</p></div>`;
+const running = `<span class="status st-working">Working</span>`;
+const done = `<span class="s-time">15 files · 5m</span>`;
+
+document.getElementById("steps").innerHTML = [
+  step({ n: 1, title: "The plan is approved in the spec session", who: "the spec session",
+    cap: "As today. The spec is a row of its own while nothing builds it. Its Build card takes an optional note for the build.",
+    side: other + row({ pre: SHEET, title: TASK, cur: true, ready: true, line: "v1 · approved 15.12.2026" }) + last,
+    pane: pane(`${SHEET}${TASK}${chip("v1 · approved")}`,
+      `<div class="card"><h4>Build</h4><p>Choose what builds it.</p>
+        <div class="acts"><span class="field">deploy at the end</span><span class="btn">Simple</span><span class="btn primary">Orchestrated</span></div></div>`,
+      composer("Message the spec session")) }),
+  step({ n: 2, title: "Build: the owner lands in the orchestrator's session", who: "the orchestrator",
+    cap: "The spec's row becomes the build's row, in the same place, with the same title. The group is open, the plan is its first line. The note is the build's first message and stays there; it names nothing.",
+    side: other + build({ fresh: true, st: "working", line: "Reading the plan", kids: planLine }) + last,
+    pane: pane(buildHead, specCard + noteMsg + agent("One unit covers the plan. I brief the implementer now and deploy once the gate has passed."),
+      composer("Message the orchestrator")) }),
+  step({ n: 3, title: "A unit runs: it gets a line", who: "the orchestrator",
+    cap: "Under the plan, one line per unit, with a hammer and its status. The owner sees that someone is writing code, and what.",
+    side: other + build({ st: "working", line: "Units: running", kids: planLine + unit({ st: "working", fresh: true }) }) + last,
+    pane: pane(buildHead, specCard + noteMsg + unitCard(running), composer("Message the orchestrator")) }),
+  step({ n: 4, title: "The unit is done, the review runs", who: "the orchestrator",
+    cap: "The unit's line rests: no status, what it left instead. The build's own line says what happens now.",
+    side: other + build({ st: "working", line: "Code review: running", kids: planLine + unit({ quiet: true, time: "15 files · 5m", fresh: true }) }) + last,
+    pane: pane(buildHead, specCard + noteMsg + unitCard(done) + agent("The unit is in. I run the code review."),
+      composer("Message the orchestrator")) }),
+  step({ n: 5, title: "A fix after the review, or several units", who: "the orchestrator",
+    cap: "Each further run is a further line below the last: oldest on top, by when it started, everywhere under a build (sessions it started too, which today stand newest first). A new line never moves the ones above it.",
+    side: other + build({ st: "working", line: "Fixes: running", kids: planLine + unit({ quiet: true, time: "15 files · 5m" }) +
+      kid({ pre: HAMMER, title: "Fix: keep the strip's test ids", st: "working", fresh: true }) }) + last,
+    pane: pane(buildHead, unitCard(done) + agent("The review found two things. I hand them to the implementer.") +
+      `<div class="card"><h4>${HAMMER}Fix: keep the strip's test ids<span class="sp"></span>${running}</h4><p>Implementer, briefed by the orchestrator.</p></div>`,
+      composer("Message the orchestrator")) }),
+].join("");
+
+const variant = (o) => `<div class="variant"><h3>${o.name}</h3>
+  <div class="frame"><div class="sidebar">${project(o.side)}</div>${o.pane}</div>
+  <ul class="note">${o.notes.map(([k, t]) => `<li class="${k}">${t}</li>`).join("")}</ul></div>`;
+document.getElementById("variants").innerHTML = [
+  variant({ name: "A · A line per unit, the unit stays a subagent",
+    side: build({ cur: false, st: "working", line: "Units: running", kids: planLine + unit({ st: "working", cur: true }) }),
+    pane: pane(buildHead, noteMsg + unitCard(running, " hit") + agent("…"), composer("Message the orchestrator")),
+    notes: [
+      ["pro", "A click opens the build at this unit's card: the owner stays where he talks."],
+      ["pro", "UI only. The server already sends each unit's title, state, files and time with the build."],
+      ["pro", "The orchestrator works as today: one subagent, one worktree."],
+      ["con", "The unit has no session of its own: no own transcript page, nothing to message."],
+    ] }),
+  variant({ name: "B · The unit is a session the orchestrator starts",
+    side: build({ cur: false, st: "working", line: "Units: running", kids: planLine + unit({ st: "working", cur: true }) }),
+    pane: pane(`${HAMMER}${UNIT}${chip("started by the build")}${chip("read-only", "ro")}`,
+      agent("Brief: remove the course segments from the sidebar rows, keep the station strip in the session view.") +
+      agent("I start with the row component and its tests."), ""),
+    notes: [
+      ["pro", "A click opens the unit's own session, with its full transcript."],
+      ["con", "Changes how the Claude orchestrator works: today it implements through a subagent on purpose."],
+      ["con", "Each unit costs a host of its own; the code it read is not in the orchestrator's context."],
+    ] }),
+].join("");
+
+// One look for all: each parent kind as today and as proposed.
+const LENS = `<span class="k-ico review"><svg class="i" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2l3.4 3.4"/></svg></span>`;
+const spec = (v, date) => kid({ pre: SHEET, title: `v${v} · approved ${date}`, quiet: true });
+const pairOf = (today, proposed, bad, good) => `<div class="pair">
+  <div><h3>Today</h3><div class="sidebar">${project(today)}</div><ul class="note">${bad.map((t) => `<li class="con">${t}</li>`).join("")}</ul></div>
+  <div><h3>Proposed</h3><div class="sidebar">${project(proposed)}</div><ul class="note">${good.map((t) => `<li class="pro">${t}</li>`).join("")}</ul></div>
+</div>`;
+const caseOf = (o) => `<section class="case"><h3>${o.title}</h3><p>${o.cap}</p>${pairOf(o.today, o.proposed, o.bad, o.good)}</section>`;
+const orch = (kids) => row({ title: "Merge guard for stacked PRs", st: "working", line: "Units: running", kids });
+const plain = (kids) => row({ title: "Usage export as CSV", st: "working", line: "working 12 min", kids });
+const specRow = (kids) => row({ pre: SHEET, title: "Schedules: pause all", st: "working", line: "Checking the plan", kids });
+
+document.getElementById("uniform").innerHTML = [
+  caseOf({ title: "Orchestrated build",
+    cap: "Its spec, a unit it ran as a subagent (done), a session it started for a second unit, and its plan check. Started in that order.",
+    today: orch(spec(3, "12.12.2026") +
+      kid({ pre: HAMMER, title: "Plan check", st: "done" }) +
+      kid({ pre: HAMMER, title: "Banner in the session view", st: "working" })),
+    proposed: orch(spec(3, "12.12.2026") +
+      kid({ pre: HAMMER, title: "Guard API and migration", quiet: true, time: "9 files · 4m", fresh: true }) +
+      kid({ pre: HAMMER, title: "Banner in the session view", st: "working" }) +
+      kid({ pre: LENS, title: "Plan check", st: "done", fresh: true })),
+    bad: ["The subagent unit has no line.", "The plan check carries a hammer: it builds nothing.", "Newest first."],
+    good: ["A line per unit, subagent or session, the same look.", "The plan check has its own icon.", "Oldest on top: a new line comes in at the bottom."] }),
+  caseOf({ title: "Simple build or standard session",
+    cap: "Not orchestrated. A simple build from a spec has its spec under it; any session may start sessions of its own.",
+    today: plain(spec(2, "10.12.2026") +
+      kid({ title: "Stream the rows", st: "working" }) +
+      kid({ title: "CSV writer and its tests", st: "done" })),
+    proposed: plain(spec(2, "10.12.2026") +
+      kid({ pre: HAMMER, title: "CSV writer and its tests", st: "done", fresh: true }) +
+      kid({ pre: HAMMER, title: "Stream the rows", st: "working", fresh: true })),
+    bad: ["A started session has no icon here, a hammer under an orchestrator.", "Newest first."],
+    good: ["The same hammer as under an orchestrator.", "Oldest on top."] }),
+  caseOf({ title: "Spec session",
+    cap: "While a plan is written, its plan check runs as a session the spec session started.",
+    today: specRow(kid({ title: "Plan check", st: "working" })),
+    proposed: specRow(kid({ pre: LENS, title: "Plan check", st: "working", fresh: true })),
+    bad: ["No icon: the line does not say what it is."],
+    good: ["The lens, as under a build."] }),
+].join("");
+</script>
+</body>
+</html>
