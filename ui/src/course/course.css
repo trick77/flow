@@ -195,13 +195,13 @@
   margin-top: 10px;
 }
 /* The strip under the session's title: where the course stands. Fixed
-   height (the column shrinks the stream, never the strip); a pill's mark
-   lines up with the title, 16px in. */
+   height (the column shrinks the stream, never the strip); the first
+   pill's edge lines up with the header's crumb, 16px in. */
 .strip {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  padding: 0 16px 10px 7px;
+  padding: 0 16px 10px;
   overflow-x: auto;
   scrollbar-width: none;
   font-size: 0.8125rem;
