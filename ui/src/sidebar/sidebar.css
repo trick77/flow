@@ -542,7 +542,7 @@
   padding: 0;
 }
 /* A session under its project's head: title and status on one line, the
-   course or schedule marks below; no project line. */
+   lead or schedule marks below; no project line. */
 .srow.in-proj {
   grid-template-rows: 20px 16px;
 }

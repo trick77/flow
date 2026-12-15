@@ -20,7 +20,6 @@ import type {
   SessionSummary,
   SidebarGrouping,
 } from "../api/types.gen";
-import { CourseLine } from "../course/CourseLine";
 import { formatDuration, formatNumber } from "../i18n/format";
 import { Roll } from "../Roll";
 import { knownSchedule, scheduleAttention } from "../schedules/parts";
@@ -448,20 +447,8 @@ function LiveLead({ lead }: { lead: Extract<LineTwo, { kind: "live" }> }) {
 }
 
 // LineLead is the lead of a row's last line (lineTwo), one line, cut with an
-// ellipsis. Active: the row works or waits, the session or one it started
-// (an orchestrator's step runs in its children), so its course's running
-// step pulses; a stamp left running in a row at rest or set aside does not.
-// turn: the session's own turn runs (between two stamps its step in work
-// pulses), not a child's or a background task's.
-function LineLead({
-  lead,
-  active,
-  turn,
-}: {
-  lead: LineTwo;
-  active: boolean;
-  turn: boolean;
-}) {
+// ellipsis.
+function LineLead({ lead }: { lead: LineTwo }) {
   const { t } = useTranslation("sidebar");
   const titleOf = useSessionTitle();
   const facts = useSpecFacts({ lead: true });
@@ -481,8 +468,6 @@ function LineLead({
         </span>
       );
     }
-    case "course":
-      return <CourseLine course={lead.course} live={active} turn={turn} />;
     case "busy": {
       // What the child's running turn does, once the helper model said it;
       // its title while it waits for the owner.
@@ -733,11 +718,7 @@ function SessionRow({
           </>
         )}
         <span className="s-branch">
-          <LineLead
-            lead={lineTwo(row, open)}
-            active={busy && !onShelf}
-            turn={session.status === "working"}
-          />
+          <LineLead lead={lineTwo(row, open)} />
           {(fromSchedule || scheduled) && (
             <span className="s-marks">{meta}</span>
           )}

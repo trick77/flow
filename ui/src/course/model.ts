@@ -57,15 +57,6 @@ function looks(c: Pick<Course, "steps">, s: CourseStep): boolean {
   );
 }
 
-// problem is the step the sidebar names: the first that wants a look, the
-// merge only when nothing before it does.
-export function problem(c: Course): CourseStep | undefined {
-  return (
-    c.steps.find((s) => looks(c, s) && s.id !== "merge") ??
-    c.steps.find((s) => looks(c, s))
-  );
-}
-
 // planVersion is the version of the newest plan proposed in the cycle;
 // undefined from a host that does not count them.
 export function planVersion(c: Pick<Course, "steps">): number | undefined {
@@ -87,10 +78,6 @@ export function objectionsOf(
   pass: number,
 ): CourseObjection[] {
   return (c.objections ?? []).filter((o) => (o.pass ?? pass) === pass);
-}
-
-export function doneCount(c: Course): number {
-  return c.steps.filter((s) => s.state === "done").length;
 }
 
 // refused: the agent's merge waits for a stamp or the owner's pass.
@@ -116,28 +103,6 @@ export function stepOf(
 // repository the id alone, as before.
 export function stepKey(s: Pick<CourseStep, "id" | "repo">): string {
   return s.repo ? `${s.id}@${s.repo}` : s.id;
-}
-
-// spanKey is the key of the step a span is a pass of.
-export function spanKey(sp: Pick<CourseSpan, "step" | "repo">): string {
-  return stepKey({ id: sp.step, repo: sp.repo });
-}
-
-// betweenKey is the key of the step the orchestrator works on between two
-// stamps, while no step runs: its last pass (the newest span), else the step
-// the course stands at. Undefined while a step runs or none is left to come.
-export function betweenKey(c: Course): string | undefined {
-  if (c.steps.some((s) => s.state === "running" || s.state === "ci")) {
-    return undefined;
-  }
-  if (!c.steps.some((s) => s.state === "pending")) return undefined;
-  const last = (c.spans ?? []).reduce<CourseSpan | undefined>(
-    (a, sp) => (a === undefined || sp.seq > a.seq ? sp : a),
-    undefined,
-  );
-  if (last) return spanKey(last);
-  const at = shownCurrent(c);
-  return at ? stepKey(at) : undefined;
 }
 
 // repoName is a repository's name as shown: the part after owner/.

@@ -644,7 +644,8 @@ asks first. A write that fails is logged; the next run writes the file whole aga
 
 An owner's own session (not a spec, not one another session started, not a replay) keeps a ship course: the same
 fold with only `gate`, `merge`, `release` and `deploy` (`ship: true`), and no guard: its merges are never refused,
-nothing to override. It feeds the sidebar's second line only, never stations, a wait line or the archive's segments.
+nothing to override. It feeds the sidebar's second line only, never stations or a wait line.
+The sidebar's second-line lead reads the `work`/`deploy` state of every course, a build's like a ship session's.
 A commit after the cycle's merge (`commits.added` of a turn other than the merge's with a HEAD other than the merged
 one), or in a later turn after a release or deploy without a merge, opens the next cycle, as a unit after the merge
 would in a build. A build forked from its spec session takes the spec's worktrees, as its turn facts do. Git is read

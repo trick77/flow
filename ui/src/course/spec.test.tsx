@@ -3,10 +3,9 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import type { Course, CourseSpan, CourseStep } from "../api/types.gen";
 import i18n from "../i18n";
 import type { StationItem } from "../timeline/fold";
-import { CourseLine } from "./CourseLine";
 import { CourseStrip } from "./CourseStrip";
 import { StationMarker } from "./Marks";
-import { doneCount, problem, shownCurrent, summary } from "./model";
+import { shownCurrent, summary } from "./model";
 
 const T = "2026-12-12T14:00:00Z";
 
@@ -38,14 +37,10 @@ describe("the spec step", () => {
     ],
   };
 
-  it("reads title, version and approved, counts as done, never as a problem", () => {
+  it("reads title, version and approved; the course stands past it", () => {
     const t = i18n.getFixedT(null, "course");
     expect(summary(t, course.steps[0])).toMatch(/^Limits\s·\sv3\s·\sapproved$/);
     expect(shownCurrent(course)?.id).toBe("units");
-    expect(problem(course)).toBeUndefined();
-    expect(doneCount(course)).toBe(1);
-    render(<CourseLine course={course} />);
-    expect(screen.getByText("1 of 4")).toBeInTheDocument();
   });
 });
 

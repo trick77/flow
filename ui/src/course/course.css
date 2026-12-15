@@ -1,8 +1,7 @@
 /* An orchestrator session's course: its markers and results in the stream
    and its strip (Marks.tsx, CourseStrip.tsx), the line that waits on the
    owner (WaitLine.tsx),
-   the composer's word on whom it waits, the sidebar's bars (CourseLine.tsx)
-   and the refusal card (RefusalCard.tsx). Colours: done green, stale and
+   the composer's word on whom it waits and the refusal card (RefusalCard.tsx). Colours: done green, stale and
    overridden sun, missing and refused red, running rain. */
 
 .cs-dot {
@@ -829,113 +828,6 @@ button.stn:hover {
     gap: 8px;
     align-items: flex-start;
   }
-}
-
-.c-done {
-  color: var(--color-success);
-}
-.c-stale,
-.c-overridden {
-  color: var(--color-sun);
-}
-.c-missing,
-.c-refused {
-  color: var(--color-danger);
-}
-.c-running {
-  color: var(--color-rain);
-}
-.c-pending,
-.c-off {
-  color: var(--color-faint);
-}
-
-/* The sidebar row's line. */
-.cs-line {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  overflow: hidden;
-  font-size: 0.75rem;
-  white-space: nowrap;
-}
-.cs-line > span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.cs-minis {
-  display: inline-flex;
-  flex: 0 0 auto;
-  gap: 2px;
-}
-.cs-minis i {
-  width: 8px;
-  height: 4px;
-  border-radius: 1px;
-  background: var(--color-track);
-}
-.cs-minis i.done {
-  background: var(--color-success);
-  opacity: 0.75;
-}
-.cs-minis i.running,
-.cs-minis i.ci {
-  background: var(--color-rain);
-}
-/* The step a live session stands in glows: fully opaque, so it never reads
-   paler than its neighbours (cs-breathe fades to 0.35). */
-.cs-minis.live i.running,
-.cs-minis.live i.ci {
-  animation: cs-mini-pulse 1.4s ease-in-out infinite;
-}
-/* The glow lies outside the 4px bar: the row's line clips its spans
-   (.s-branch span) and would cut it off. */
-.cs-line > .cs-minis.live {
-  overflow: visible;
-}
-@keyframes cs-mini-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 transparent;
-  }
-  50% {
-    box-shadow: 0 0 4px 1px var(--color-rain);
-  }
-}
-/* Between two stamps only the orchestrator works: the step in work glows
-   neutral, its bar keeps its stamp's colour, fully opaque (done fades it). */
-.cs-minis.live i.orch {
-  opacity: 1;
-  animation: cs-mini-pulse-between 1.4s ease-in-out infinite;
-}
-@keyframes cs-mini-pulse-between {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 transparent;
-  }
-  50% {
-    box-shadow: 0 0 4px 1px var(--color-ink-dim);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .cs-minis.live i.running,
-  .cs-minis.live i.ci {
-    animation: none;
-    box-shadow: 0 0 3px 0 var(--color-rain);
-  }
-  .cs-minis.live i.orch {
-    animation: none;
-    box-shadow: 0 0 3px 0 var(--color-ink-dim);
-  }
-}
-.cs-minis i.stale,
-.cs-minis i.overridden {
-  background: var(--color-sun);
-}
-.cs-minis i.missing,
-.cs-minis i.refused {
-  background: var(--color-danger);
 }
 
 /* The refusal card, above the composer. */

@@ -52,8 +52,40 @@ describe("lineTwo", () => {
     });
   });
 
-  it("shows the course", () => {
-    expect(lineTwo(row({ course }), false)).toEqual({ kind: "course", course });
+  it("leads a build like any session: its turn, a busy child, its work", () => {
+    const build: Course = {
+      ...course,
+      work: [{ repo: "o/a", ahead: 1, pushed: true }],
+      pull: { number: 9 },
+    };
+    expect(lineTwo(row({ course: build }), false)).toEqual({
+      kind: "work",
+      work: { state: "pullOpen", pull: 9 },
+      where: "o/a",
+      more: 0,
+    });
+    expect(
+      lineTwo(
+        row({
+          course: build,
+          status: "working",
+          turnStartedAt: at,
+          doing: "Writing tests",
+        }),
+        false,
+      ),
+    ).toEqual({
+      kind: "live",
+      turnStartedAt: at,
+      doing: "Writing tests",
+      queued: 0,
+      bg: 0,
+    });
+    expect(lineTwo(row({ course: build }, [kid]), false)).toEqual({
+      kind: "busy",
+      child: kid,
+      more: 0,
+    });
   });
 
   it("shows a spec's plan facts once approved, never its course", () => {
@@ -197,7 +229,7 @@ describe("lineTwo", () => {
     });
   });
 
-  it("shows a ship course's facts, never its segments; nothing before git is read", () => {
+  it("shows nothing of a course before git is read", () => {
     expect(
       lineTwo(row({ course: { steps: [], ship: true } }), false).kind,
     ).toBe("none");
@@ -223,7 +255,7 @@ describe("lineTwo", () => {
       ).kind,
     ).toBe("waiting");
     expect(lineTwo(row({ ...all, status: "working" }, [kid]), false).kind).toBe(
-      "course",
+      "busy",
     );
     const noCourse = { ...all, course: undefined, status: "working" as const };
     expect(lineTwo(row(noCourse, [kid]), false).kind).toBe("busy");
