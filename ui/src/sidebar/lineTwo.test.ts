@@ -112,6 +112,25 @@ describe("lineTwo", () => {
     expect(lineTwo(row({}, [kid]), true).kind).toBe("none");
   });
 
+  it("names an open revision that ended unseen only while folded", () => {
+    const rev = s({
+      id: "v",
+      kind: "spec",
+      revisionOf: "s",
+      status: "failed",
+      unseen: true,
+    });
+    expect(lineTwo(row({}, [rev]), false)).toEqual({
+      kind: "busy",
+      child: rev,
+      more: 0,
+    });
+    expect(lineTwo(row({}, [rev]), true).kind).toBe("none");
+    expect(lineTwo(row({}, [{ ...rev, unseen: false }]), false).kind).toBe(
+      "none",
+    );
+  });
+
   it("shows a working turn, what is queued and background tasks", () => {
     expect(
       lineTwo(
