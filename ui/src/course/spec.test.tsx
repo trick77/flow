@@ -63,7 +63,7 @@ describe("CourseStrip", () => {
     pass({ step: "plan", seq: 9, at: T }, c),
   ];
 
-  it("lists the passes in time, the step again for each, then what is to come", () => {
+  it("lists each step once in the course's order, its passes counted, then what is to come", () => {
     const { container } = render(
       <CourseStrip
         items={items}
@@ -78,28 +78,27 @@ describe("CourseStrip", () => {
         e.className,
       ]),
     ).toEqual([
-      ["Planv2", "stn done"],
+      ["Plan×2v2waiting on you", "stn wait"],
       ["Plan check", "stn done"],
-      ["Planv2", "stn wait"],
       ["Units", "stn pending"],
-      ["Build", "stn pending"],
+      ["Build", "stn trail pending"],
     ]);
   });
 
-  it("opens a pass's folded marker on a click", () => {
+  it("opens the newest pass's folded marker on a click", () => {
     const onToggle = vi.fn();
     render(
       <>
         <CourseStrip items={items} course={c} />
         <StationMarker
-          item={items[0]}
+          item={items[2]}
           open={false}
           wait={false}
           onToggle={onToggle}
         />
       </>,
     );
-    fireEvent.click(screen.getAllByRole("button", { name: /^Plan/ })[0]);
+    fireEvent.click(screen.getByRole("button", { name: /^Plan×2/ }));
     expect(onToggle).toHaveBeenCalledTimes(1);
   });
 });

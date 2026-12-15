@@ -17,7 +17,7 @@ export function keyOf(item: StationItem): string {
   return stepKey({ id: item.span.step, repo: item.span.repo });
 }
 
-// MarkState is how a marker or strip entry reads: done once its pass ended,
+// MarkState is how a marker reads: done once its pass ended,
 // waiting on the owner, or running.
 export type MarkState = "done" | "wait" | "run";
 
