@@ -154,8 +154,13 @@ type Host struct {
 	// before the message came first. A retry of such a report logs no second card.
 	reported map[string]bool
 	// secrets are the values masked in content events (maskedKind): Config.Secrets, the session's secrets moved in,
-	// and those the owner provides while the host runs.
+	// those the owner provides while the host runs, and the owner's stored secrets (masked reads them in).
 	secrets redact.Values
+	// ownerMu guards ownerSeen, the mtime of layout.OwnerSecretsDir when its files were last read in full, and
+	// ownerAdded, the owner secrets' values already in secrets.
+	ownerMu    sync.Mutex
+	ownerSeen  time.Time
+	ownerAdded map[string]bool
 
 	status event.SessionStatus
 	// background is the last session.background count in the log (observe): the host writes a new one only when the
@@ -409,6 +414,7 @@ func (h *Host) loadSecrets() {
 	for _, s := range h.cfg.Secrets {
 		h.secrets.Add(s)
 	}
+	h.loadOwnerSecrets()
 	dir := h.path(path.Dir(layout.SecretFile(h.cfg.Spec.Session.ID, "x")))
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -430,6 +436,60 @@ func (h *Host) loadSecrets() {
 		h.secrets.Add(b)
 	}
 }
+
+// masked is the masked set, with the owner's stored secrets as they are now: flowd rewrites them on a push while the
+// host runs, and a value stored then must be masked from then on, not only after the host's next start.
+func (h *Host) masked() *redact.Values {
+	h.loadOwnerSecrets()
+	return &h.secrets
+}
+
+// loadOwnerSecrets adds the files of layout.OwnerSecretsDir to the masked set when the directory changed since they
+// were last read in full: one stat per call otherwise. flowd replaces a file by rename and removes one by name, both
+// of which change the directory's mtime. A read that failed leaves the mtime unrecorded, so the next call tries again;
+// so does an mtime under ownerSettle old: the kernel stamps it from a coarse clock (a tick, milliseconds), and a
+// second rename within the tick of the read would keep the same mtime and go unseen. A value removed stays masked,
+// harmless.
+func (h *Host) loadOwnerSecrets() {
+	h.ownerMu.Lock()
+	defer h.ownerMu.Unlock()
+	if h.ownerAdded == nil {
+		h.ownerAdded = map[string]bool{}
+	}
+	dir := h.path(layout.OwnerSecretsDir)
+	fi, err := os.Stat(dir)
+	if err != nil || fi.ModTime().Equal(h.ownerSeen) {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	complete := true
+	for _, de := range entries {
+		if !de.Type().IsRegular() || strings.HasPrefix(de.Name(), ".") {
+			continue // flowd's temporary file of a write in progress
+		}
+		b, err := os.ReadFile(filepath.Join(dir, de.Name())) //nolint:gosec // flowd's directory, names from ReadDir
+		if err != nil {
+			complete = false
+			continue
+		}
+		// Add rebuilds the masked set's index: only for a value not added yet, since the rereads while the
+		// mtime settles meet the same values on every event.
+		if v := string(b); !h.ownerAdded[v] {
+			h.secrets.Add(b)
+			h.ownerAdded[v] = true
+		}
+	}
+	if complete && time.Since(fi.ModTime()) > ownerSettle {
+		h.ownerSeen = fi.ModTime()
+	}
+}
+
+// ownerSettle is how old the owner secrets directory's mtime must be before loadOwnerSecrets trusts it: well past
+// a kernel tick, short enough that the rereads after a push end soon.
+const ownerSettle = 2 * time.Second
 
 // maskedKind reports whether the host masks secrets in events of kind k. The host rebuilds its queue, settings and
 // worktrees from the log (recover, observe), and a queued message is delivered from it after a restart: those kinds
@@ -595,7 +655,7 @@ func (h *Host) write(e event.Event) {
 func (h *Host) tryWrite(e event.Event) error {
 	orig := e.Data
 	if maskedKind(e.Kind) {
-		e.Data = h.secrets.MaskFields(e.Data, idKey)
+		e.Data = h.masked().MaskFields(e.Data, idKey)
 	}
 	e, err := h.w.Append(e)
 	if err != nil {
@@ -785,7 +845,7 @@ func (h *Host) Subscribe() (<-chan hostproto.Frame, func()) {
 	}
 	if e, err := event.New(h.cfg.Spec.Session.ID, event.KindLiveSnapshot, h.cfg.Now(), snap); err == nil {
 		e.Turn = h.turn
-		e.Data = h.secrets.MaskFields(e.Data, idKey)
+		e.Data = h.masked().MaskFields(e.Data, idKey)
 		c <- hostproto.Frame{Live: &e}
 	}
 	h.subs[c] = struct{}{}
@@ -1551,7 +1611,7 @@ func (h *Host) maskString(s string) string {
 		return s
 	}
 	var out string
-	if json.Unmarshal(h.secrets.Mask(b), &out) != nil {
+	if json.Unmarshal(h.masked().Mask(b), &out) != nil {
 		return s
 	}
 	return out
@@ -2273,7 +2333,7 @@ func (h *Host) withdraw(d event.EventDraft) bool {
 
 func (h *Host) live(d event.EventDraft) {
 	if maskedKind(d.Kind) {
-		d.Data = h.secrets.MaskFields(d.Data, idKey)
+		d.Data = h.masked().MaskFields(d.Data, idKey)
 	}
 	h.liveAs(d)
 }
@@ -2294,6 +2354,7 @@ func (h *Host) liveDelta(d event.EventDraft, p event.AssistantTextDelta) {
 		s = h.secrets.Stream()
 		h.streams[key] = s
 	}
+	h.loadOwnerSecrets() // the stream masks with the set as it is at each write
 	out := s.Write(p.Text)
 	if d.ParentTool == "" {
 		h.shown[p.BlockID] += out
