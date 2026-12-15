@@ -1643,7 +1643,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		}
 		// A git command may have moved HEAD (commit, rebase, reset) or the remote-tracking ref; a push or merge through
 		// a wrapper (make push, a script) too.
-		if ok && (runsGit(cmd) || strings.Contains(cmd, "push") || strings.Contains(cmd, "merge")) {
+		if ok && MovesGit(cmd) {
 			f.gitMoved = true
 		}
 		if !ok || p.Status != event.ToolStatusOk {

@@ -299,6 +299,8 @@ type Host struct {
 	courseLive  bool
 	liveSince   time.Time       // when the host began to serve: a merge since gets its pin read (coursePin)
 	pinning     map[string]bool // merges whose pin is read or logged, by repo and merge time
+	// work is the work state of a session without a course (work.go), nil for every other.
+	work *work
 }
 
 // beginReply marks a command reply as in flight; call the result once it is written.
@@ -351,6 +353,9 @@ func New(cfg Config) (*Host, error) {
 			h.tags = newStamper(cfg.Repos, h.courseTagged, cfg.Log)
 			go h.tags.run(h.jobsCtx)
 		}
+	}
+	if workOn(cfg.Spec) {
+		h.work = newWork()
 	}
 	h.recover(events)
 	if h.course != nil {
@@ -468,6 +473,9 @@ func (h *Host) recover(events []event.Event) {
 			delete(h.reported, e.Cmd)
 		}
 		h.courseApply(e)
+		if h.work != nil {
+			h.workApply(e, h.workDirs(), h.cfg.Spec.AgentDir())
+		}
 		p, err := e.Payload()
 		if err != nil {
 			continue
@@ -533,7 +541,7 @@ func (h *Host) Close() error {
 	h.endForward()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.course = nil // a git read still running finds no course to log
+	h.course, h.work = nil, nil // a git read still running finds nothing to log
 	for c := range h.subs {
 		close(c)
 		delete(h.subs, c)
@@ -605,8 +613,13 @@ func (h *Host) tryWrite(e event.Event) error {
 		h.turnEnd = e.TS
 	}
 	h.courseApply(o)
+	var moved, changed bool
+	if h.work != nil {
+		moved, changed = h.workApply(o, h.workDirs(), h.cfg.Spec.AgentDir())
+	}
 	h.broadcast(hostproto.Frame{Appended: e.Seq})
 	h.courseAfter(o) // after the broadcast: a course.updated it logs comes after the event it follows
+	h.workAfter(o, moved, changed)
 	return nil
 }
 

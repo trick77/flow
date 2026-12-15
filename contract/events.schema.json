@@ -48,6 +48,7 @@
         { "kind": "pull_requests.updated", "payload": "PullRequestsUpdated" },
         { "kind": "gate.queued", "payload": "GateQueued" },
         { "kind": "gate.started", "payload": "GateStarted" },
+        { "kind": "work.updated", "payload": "WorkUpdated" },
         { "kind": "course.updated", "payload": "CourseUpdated" },
         { "kind": "course.refused", "payload": "CourseRefused" },
         { "kind": "course.overridden", "payload": "CourseOverridden" },
@@ -764,6 +765,27 @@
         "result": { "$ref": "#/$defs/CheckResult" },
         "steps": { "type": "array", "description": "The steps reached, in order: one after the failing step is not there.", "items": { "$ref": "#/$defs/CheckStep" } },
         "failed": { "type": "array", "items": { "$ref": "#/$defs/CheckFailure" } }
+      }
+    },
+    "WorkUpdated": {
+      "type": "object",
+      "description": "Where the work of a session without a course stands, per worktree, whole: written by the host when it changes. From git, the session's own gh pr create and merge calls and its gate runs; never from GitHub.",
+      "required": ["repos"],
+      "properties": {
+        "repos": { "type": "array", "items": { "$ref": "#/$defs/WorkRepo" } }
+      }
+    },
+    "WorkRepo": {
+      "type": "object",
+      "required": ["repo", "ahead", "pushed"],
+      "properties": {
+        "repo": { "type": "string", "description": "owner/name, as in worktree.added." },
+        "ahead": { "type": "integer", "description": "Commits of HEAD not in its base; 0 also when the base holds their changes (merged by rebase)." },
+        "pushed": { "type": "boolean", "description": "origin's branch is at HEAD." },
+        "pull": { "type": "integer", "description": "The pull request the session created in it last; absent: none." },
+        "merged": { "type": "boolean", "description": "The session merged its work (gh pr merge, a push to the default branch), and committed nothing since." },
+        "gateFailed": { "type": "boolean", "description": "The last gate run on HEAD failed." },
+        "gateStep": { "type": "string", "description": "The step that run failed in; absent when not known." }
       }
     },
     "PullRequestState": { "type": "string", "enum": ["not_opened", "draft", "open", "merged", "closed"] },

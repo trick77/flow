@@ -86,6 +86,9 @@ type Session struct {
 	// Course is the data of the last course.updated (an orchestrator's stamps), "" before any: kept for the sidebar
 	// and for after archive, when the log is dropped.
 	Course string
+	// Work is the data of the last work.updated (where a session without a course stands), "" before any: kept for
+	// the sidebar as Course is.
+	Work string
 	// Pinned: the owner put the session at the top of the sidebar.
 	Pinned bool
 	// SettledAt is when the session was set aside (nil: it is not): out of the sidebar's main list, not archived.

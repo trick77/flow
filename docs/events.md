@@ -624,6 +624,13 @@ flow note names: an agent told to fix the flaky tests reads it there, with no to
 a file beside `.sessions/`: Claude Code gets it as an additional directory (like `.history/`); a read outside those
 asks first. A write that fails is logged; the next run writes the file whole again.
 
+`work.updated` has no timeline row: where the work of an owner's session without a course stands, per worktree, for
+the sidebar's second line. The host logs it whole when it changes: `ahead` and `pushed` from git (`turnfacts.Push`,
+read at start, after `commits.added`, `worktree.added`, a turn's end and a shell call that may move git), `pull` from a
+`gh pr create` it ran (`result.pullRequest`), `merged` from its own `gh pr merge` or push to the default branch (gone
+once HEAD moves), `gateFailed`/`gateStep` from the last `check.ran` on HEAD. Nothing comes from GitHub: a merge or
+close there is not seen. Flow keeps the last one on the session row (`sessions.work`), the summary carries it.
+
 A `tool.started` of kind `subagent` carries the type the call asked for (`agentType`: general-purpose, Explore, cut to
 100 bytes; the adapter reads it from the uncut `input`) and, where the provider reports one, `background` for a call
 that returns at once and whose task runs on: that call's `tool.finished` then says the launch worked, not how the task

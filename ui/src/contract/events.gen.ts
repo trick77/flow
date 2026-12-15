@@ -818,6 +818,35 @@ export interface CheckRan {
   failed?: CheckFailure[];
 }
 
+/**
+ * Where the work of a session without a course stands, per worktree, whole: written by the host when
+ * it changes. From git, the session's own gh pr create and merge calls and its gate runs; never from
+ * GitHub.
+ */
+export interface WorkUpdated {
+  repos: WorkRepo[];
+}
+
+export interface WorkRepo {
+  /** owner/name, as in worktree.added. */
+  repo: string;
+  /** Commits of HEAD not in its base; 0 also when the base holds their changes (merged by rebase). */
+  ahead: number;
+  /** origin's branch is at HEAD. */
+  pushed: boolean;
+  /** The pull request the session created in it last; absent: none. */
+  pull?: number;
+  /**
+   * The session merged its work (gh pr merge, a push to the default branch), and committed nothing
+   * since.
+   */
+  merged?: boolean;
+  /** The last gate run on HEAD failed. */
+  gateFailed?: boolean;
+  /** The step that run failed in; absent when not known. */
+  gateStep?: string;
+}
+
 export type PullRequestState = "not_opened" | "draft" | "open" | "merged" | "closed";
 export const PULL_REQUEST_STATE_VALUES: readonly PullRequestState[] = ["not_opened", "draft", "open", "merged", "closed"];
 
@@ -1579,6 +1608,7 @@ export interface EventPayloads {
   "pull_requests.updated": PullRequestsUpdated;
   "gate.queued": GateQueued;
   "gate.started": GateStarted;
+  "work.updated": WorkUpdated;
   "course.updated": CourseUpdated;
   "course.refused": CourseRefused;
   "course.overridden": CourseOverridden;
@@ -1640,6 +1670,7 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "pull_requests.updated",
   "gate.queued",
   "gate.started",
+  "work.updated",
   "course.updated",
   "course.refused",
   "course.overridden",

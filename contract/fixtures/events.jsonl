@@ -70,3 +70,4 @@
 {"v":1,"seq":60,"ts":"2026-11-26T14:45:30Z","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"course.repo","data":{"path":"/home/flow/work/.sessions/demo/ship","repo":"dev/ship","default":"main"}}
 {"v":1,"seq":61,"ts":"2026-11-26T14:46:00Z","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"course.pinned","data":{"repo":"dev/riptide","commit":"5c1e0b2"}}
 {"v":1,"seq":62,"ts":"2026-11-26T14:52:00Z","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"course.tagged","data":{"repo":"dev/riptide","tag":"v0.4.2"}}
+{"v":1,"seq":63,"ts":"2026-11-26T14:53:00Z","session":"0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d","kind":"work.updated","data":{"repos":[{"repo":"dev/riptide","ahead":2,"pushed":true,"pull":241,"gateFailed":true,"gateStep":"go test"},{"repo":"dev/ship","ahead":0,"pushed":false,"merged":true}]}}
