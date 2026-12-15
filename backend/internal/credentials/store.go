@@ -70,3 +70,12 @@ type Store interface {
 	Put(ctx context.Context, c Credential) error
 	Delete(ctx context.Context, id string) error
 }
+
+// SecretStore keeps the owner's stored secrets, sealed by the caller.
+type SecretStore interface {
+	ListSecrets(ctx context.Context) ([]OwnerSecret, error)
+	// PutSecret stores or replaces the secret of s.Name; a replaced one keeps its id and creation time.
+	PutSecret(ctx context.Context, s OwnerSecret) (OwnerSecret, error)
+	// DeleteSecret removes one by name; ErrNotFound for none.
+	DeleteSecret(ctx context.Context, name string) error
+}

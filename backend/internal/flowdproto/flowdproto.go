@@ -23,7 +23,9 @@ import (
 	"io"
 	"iter"
 	"net/http"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
@@ -210,6 +212,9 @@ type Env struct {
 	// ProviderKeys maps OpenCode provider environment variable names (OPENROUTER_API_KEY, ...) to values, for the
 	// opencode serve unit.
 	ProviderKeys map[string]string `json:"providerKeys,omitempty"`
+	// Secrets maps the owner's stored secrets' names (layout.ValidName) to their values, as NormaliseSecret made
+	// them; flowd keeps exactly these as files in layout.OwnerSecretsDir. Empty: none, flowd removes every file there.
+	Secrets map[string]string `json:"secrets,omitempty"`
 	// ConfigRepo is owner/name of the agent config repository flowd syncs into the home volume.
 	ConfigRepo string `json:"configRepo,omitempty"`
 	// Projects is every project of this Flow installation with its repositories, for the flow tool server's
@@ -1028,8 +1033,25 @@ type JournalQuery struct {
 // JournalMaxLines bounds the lines one Journal call returns.
 const JournalMaxLines = 2000
 
-// MaxSecret bounds one secret's value (PutSecret).
+// MaxSecret bounds one secret's value (PutSecret, and each of Env.Secrets).
 const MaxSecret = 64 << 10
+
+// secretEdge is what is trimmed off both ends of a secret: Unicode White_Space (unicode.IsSpace, U+0085 included)
+// and U+FEFF, a byte order mark pasted from a file. It mirrors instructionEdge in internal/profile/api.go; the
+// secret card tests the same set for "only white space" (ui/src/timeline/SecretCard.tsx).
+func secretEdge(r rune) bool { return unicode.IsSpace(r) || r == 0xFEFF }
+
+// NormaliseSecret is a secret as staged or stored: secretEdge trimmed off both ends, everything between as typed (a
+// \r\n inside included). A value still holding a line break after that ends in exactly one \n: a pasted token often
+// carries its line's newline or a space, which `$(cat file)` would hide and a file argument would not, while
+// OpenSSH (measured on 10.5) refuses a private key file without its final newline ("invalid format").
+func NormaliseSecret(s string) string {
+	s = strings.TrimFunc(s, secretEdge)
+	if strings.Contains(s, "\n") {
+		s += "\n"
+	}
+	return s
+}
 
 // Attachment limits. MaxAttachment bounds one image (PutAttachment): 3.7 MB stays under the model API's 5 MB per
 // image once base64-encoded; the UI and the sidecar use the same number. MaxAttachments bounds the attachments of

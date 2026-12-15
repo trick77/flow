@@ -348,6 +348,21 @@ type ApiTokenCreated struct {
 	Secret string `json:"secret"`
 }
 
+// OwnerSecret is part of the contract.
+type OwnerSecret struct {
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"createdAt"`
+	// When the current value was stored.
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// OwnerSecretValue is part of the contract.
+type OwnerSecretValue struct {
+	// The secret as typed, at most 64 KiB once white space at both ends (Unicode White_Space and U+FEFF) is dropped;
+	// may span lines, and a value of several lines then ends in one newline. Write-only.
+	Value string `json:"value"`
+}
+
 // Idea is part of the contract.
 type Idea struct {
 	ID        string    `json:"id"`
