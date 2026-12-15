@@ -12,12 +12,16 @@ export function runId(run: string): string {
 
 // ReleaseResult is the cycle's release: the version large when the command
 // named one, that the release command ended ok, when it started and the
-// Actions run it printed.
+// Actions run it printed. A release the host found by its tag on origin
+// (tagged) says so instead: no command of the session ran.
 export function ReleaseResult({ release }: { release: CourseRelease }) {
   const { t } = useTranslation("course");
+  const ok = release.tagged ? t("res.releaseTag") : t("res.releaseOk");
   const meta = (
     <>
-      {t("res.started", { at: timeOf(release.at) })}
+      {t(release.tagged ? "res.found" : "res.started", {
+        at: timeOf(release.at),
+      })}
       {release.run && (
         <>
           {t("res.sep")}
@@ -33,7 +37,7 @@ export function ReleaseResult({ release }: { release: CourseRelease }) {
       <div className="rs-release">
         <span className="rs-ver">{release.version}</span>
         <span className="rs-meta">
-          <span className="rs-ok">{t("res.releaseOk")}</span>
+          <span className="rs-ok">{ok}</span>
           <br />
           {meta}
         </span>
@@ -42,7 +46,7 @@ export function ReleaseResult({ release }: { release: CourseRelease }) {
   return (
     <div className="rs-line stack">
       <Mark kind="done" size={12} />
-      <span className="rs-txt rs-ok">{t("res.releaseOk")}</span>
+      <span className="rs-txt rs-ok">{ok}</span>
       <span className="rs-tail rs-meta-tail">{meta}</span>
     </div>
   );
