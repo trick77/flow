@@ -852,7 +852,8 @@ function ChildRow({
 // RowGroup is a main session's row (main) and, rolled open below it, its
 // children's lines. On the Done shelf whether it is open is the group's own
 // state, folded whenever it comes there; elsewhere the sidebar's (open,
-// onToggle).
+// onToggle). A build's specs come first, its superseded ones folded behind a
+// line below them unless selected, then the sessions it started.
 function RowGroup({
   row,
   onShelf,
@@ -877,30 +878,60 @@ function RowGroup({
   actsFor?: string | null;
   onOpenActs?: (id: string, open: boolean) => void;
 }) {
+  const { t } = useTranslation("sidebar");
   const [shelfOpen, setShelfOpen] = useState(false);
   const shown = row.children.length > 0 && (onShelf ? shelfOpen : open);
   const orchestrated = isOrchestrated(row.session);
   const current = currentSpecId(row.session, row.children);
+  const [older, setOlder] = useState(false);
+  const isOlder = (c: SessionSummary) => specFrozen(c) && c.id !== current;
+  const specs = row.children.filter(isSpec);
+  const started = row.children.filter((c) => !isSpec(c));
+  const hiddenCount = specs.filter(
+    (c) => isOlder(c) && c.id !== selectedId,
+  ).length;
+  const shownSpecs = older
+    ? specs
+    : specs.filter((c) => !isOlder(c) || c.id === selectedId);
+  const child = (c: SessionSummary) => (
+    <ChildRow
+      key={c.id}
+      session={c}
+      selected={c.id === selectedId}
+      onShelf={onShelf}
+      onSelect={onSelect}
+      build={orchestrated && isChild(c)}
+      superseded={isOlder(c)}
+      handlers={handlers}
+      actsOpen={actsFor === c.id}
+      onOpenActs={onOpenActs}
+    />
+  );
   return (
     <>
       {main(shown, onShelf ? () => setShelfOpen(!shelfOpen) : onToggle)}
       <Roll open={shown} className="kids-roll">
-        {() =>
-          row.children.map((c) => (
-            <ChildRow
-              key={c.id}
-              session={c}
-              selected={c.id === selectedId}
-              onShelf={onShelf}
-              onSelect={onSelect}
-              build={orchestrated && isChild(c)}
-              superseded={specFrozen(c) && c.id !== current}
-              handlers={handlers}
-              actsOpen={actsFor === c.id}
-              onOpenActs={onOpenActs}
-            />
-          ))
-        }
+        {() => (
+          <>
+            {shownSpecs.map(child)}
+            {hiddenCount > 0 && (
+              <button
+                type="button"
+                className="sb-more kid"
+                aria-expanded={older}
+                onClick={() => setOlder(!older)}
+              >
+                {older
+                  ? t("hideOlderSpecs")
+                  : t("olderSpecs", {
+                      count: hiddenCount,
+                      n: formatNumber(hiddenCount),
+                    })}
+              </button>
+            )}
+            {started.map(child)}
+          </>
+        )}
       </Roll>
     </>
   );

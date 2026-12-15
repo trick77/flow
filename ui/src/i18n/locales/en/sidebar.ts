@@ -77,9 +77,13 @@ export const sidebar = {
   // A project head's count, as its tooltip.
   sessionCount_one: "{{n}} session",
   sessionCount_other: "{{n}} sessions",
-  // The chevron of a session that started others.
-  showChildren: "Show started sessions",
-  hideChildren: "Hide started sessions",
+  // The chevron of a row with children: a build's specs, started sessions.
+  showChildren: "Show specs and sessions",
+  hideChildren: "Hide specs and sessions",
+  // Below a build's specs: its superseded ones, folded.
+  olderSpecs_one: "Show {{n}} older spec",
+  olderSpecs_other: "Show {{n}} older specs",
+  hideOlderSpecs: "Hide older specs",
   // On a row's last line while they are folded: the most urgent one
   // running (what its turn does, else its title), and how many others run.
   busyChild: "↳ {{title}}",

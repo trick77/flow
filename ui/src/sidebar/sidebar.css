@@ -340,7 +340,13 @@
   color: var(--color-muted);
   font-weight: 400;
 }
-.srow-wrap.child::before {
+/* Below a build's specs, indented like them, their guide line beside it. */
+.sb-more.kid {
+  position: relative;
+  margin-left: 22px;
+}
+.srow-wrap.child::before,
+.sb-more.kid::before {
   content: "";
   position: absolute;
   top: -2px;
