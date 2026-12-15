@@ -3,7 +3,6 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Course, CourseSpan, CourseStep } from "../api/types.gen";
 import i18n from "../i18n";
 import { json, routeFetch } from "../test/routeFetch";
-import { CourseLine } from "./CourseLine";
 import { current, now, shownSteps, stepOf, summary } from "./model";
 import { RefusalCard } from "./RefusalCard";
 import { useSay, WaitLine, waitOf } from "./WaitLine";
@@ -160,25 +159,6 @@ describe("a course over two repositories", () => {
     expect(shownSteps(c).map((s) => s.state)).toEqual(
       c.steps.map((s) => s.state),
     );
-  });
-
-  it("names the repository in the sidebar line and keeps a bar per step", () => {
-    const c = twoRepos("done");
-    c.steps[5] = step("gate", "stale", { repo: S });
-    const { container } = render(<CourseLine course={c} />);
-    expect(container).toHaveTextContent("Gate ship: stale");
-    expect(container.querySelectorAll(".cs-minis i")).toHaveLength(9);
-  });
-
-  it("marks the step bars live only for a live session", () => {
-    const c = twoRepos("done");
-    const archived = render(<CourseLine course={c} />);
-    expect(archived.container.querySelector(".cs-minis")).not.toHaveClass(
-      "live",
-    );
-    archived.unmount();
-    const { container } = render(<CourseLine course={c} live />);
-    expect(container.querySelector(".cs-minis")).toHaveClass("live");
   });
 
   it("lets ship's refused HEAD through, not flow's", async () => {

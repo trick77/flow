@@ -16,7 +16,6 @@ type Waiting = "approval" | "question" | "plan";
 // session has, by a fixed order (lineTwo).
 export type LineTwo =
   | { kind: "waiting"; status: Waiting; text?: string }
-  | { kind: "course"; course: Course }
   | { kind: "busy"; child: SessionSummary; more: number }
   | { kind: "spec"; spec: SessionSummary; superseded: boolean }
   | {
@@ -119,17 +118,16 @@ const waits = (s: string): s is Waiting =>
   s === "approval" || s === "question" || s === "plan";
 
 // lineTwo picks the lead of a row's second line: what the session waits
-// for, an approved spec's plan facts or a build's course, the running child
-// while folded (open: unfolded), its running turn (in the helper model's few
-// words once there are some), where its work stands as its ship course says
-// (the deploy, else the repository that tells most, how many others have
-// work); a session without a repository says so, one whose course has not
-// read git yet leads with nothing. Never
-// the recap (the hover card shows it) nor the branch: both mostly repeat the
-// title. A wait the server knows no text for (from before it stored one)
-// still leads, in a word per status. A spec never shows its course: segments
-// are a build's. A spec a sent revision replaced says so (row.superseded), as
-// its header does.
+// for, an approved spec's plan facts, the running child while folded (open:
+// unfolded), its running turn (in the helper model's few words once there
+// are some), where its work stands as its course says (the deploy, else the
+// repository that tells most, how many others have work); a session without
+// a repository says so, one whose course has not read git yet leads with
+// nothing. Never the recap (the hover card shows it) nor the branch: both
+// mostly repeat the title. A wait the server knows no text for (from before
+// it stored one) still leads, in a word per status. A spec never shows its
+// course's work. A spec a sent revision replaced says so (row.superseded),
+// as its header does.
 export function lineTwo(row: Row, open: boolean): LineTwo {
   const s = row.session;
   if (waits(s.status)) {
@@ -139,12 +137,8 @@ export function lineTwo(row: Row, open: boolean): LineTwo {
       text: s.waitingFor || undefined,
     };
   }
-  if (isSpec(s)) {
-    if (s.specApprovedAt) {
-      return { kind: "spec", spec: s, superseded: row.superseded === true };
-    }
-  } else if (s.course && !s.course.ship) {
-    return { kind: "course", course: s.course };
+  if (isSpec(s) && s.specApprovedAt) {
+    return { kind: "spec", spec: s, superseded: row.superseded === true };
   }
   const busy = open ? undefined : busyChild(row);
   if (busy) return { kind: "busy", ...busy };
@@ -165,7 +159,7 @@ export function lineTwo(row: Row, open: boolean): LineTwo {
     }
   }
   if (s.repos.length === 0) return { kind: "noRepo" };
-  const c = s.course?.ship ? s.course : undefined;
+  const c = isSpec(s) ? undefined : s.course;
   if (!c?.work) return { kind: "none" };
   const works: { where?: string; work: Work }[] = c.work.map((w) => ({
     where: w.repo,

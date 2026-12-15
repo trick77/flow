@@ -413,7 +413,7 @@ describe("Sidebar", () => {
       "title",
       "o/plain: 3 commits not pushed",
     );
-    expect(row("crs").querySelector(".s-branch .cs-line")).not.toBeNull();
+    expect(row("crs").querySelector(".s-branch")).toBeEmptyDOMElement();
     expect(row("crs")).not.toHaveTextContent("flow/crs");
     expect(leadRow().querySelector(".s-branch")).toHaveTextContent(
       en.busyChild.replace("{{title}}", "Kid a"),
@@ -534,7 +534,6 @@ describe("Sidebar", () => {
       "title",
       "flow/flow: Deployed 0.1.232",
     );
-    expect(last("shipped").querySelector(".cs-line")).toBeNull();
     expect(last("broke")).toHaveTextContent(/^Deploy 0\.1\.233 failed$/);
     expect(last("broke").firstElementChild).toHaveClass("work", "warn");
   });
@@ -583,92 +582,32 @@ describe("Sidebar", () => {
     );
   });
 
-  it("pulses the running course step only in a row that works or waits", () => {
+  it("leads a build like any session: its running turn, at rest its work", () => {
+    const started = new Date(Date.now() - 5 * 60_000).toISOString();
     const course = {
       steps: [{ id: "units" as const, state: "running" as const, round: 1 }],
+      work: [{ repo: "o/a", ahead: 2, pushed: false }],
     };
     renderSidebar({
       sessions: [
-        s({ id: "run", title: "Run", status: "working", course }),
-        s({ id: "cut", title: "Cut", status: "failed", course }),
-      ],
-    });
-    const minis = (id: string) =>
-      document.querySelector(`[data-session="${id}"] .cs-minis`);
-    expect(minis("run")).toHaveClass("live");
-    expect(minis("cut")).not.toHaveClass("live");
-  });
-
-  it("pulses the step in work between two stamps while the row works", () => {
-    const steps = [
-      { id: "spec" as const, state: "done" as const, round: 1 },
-      { id: "units" as const, state: "done" as const, round: 2 },
-      { id: "code_review" as const, state: "pending" as const, round: 1 },
-    ];
-    const spans = [
-      { step: "units" as const, seq: 149, at: "2026-12-14T15:54:04Z" },
-      { step: "units" as const, seq: 404, at: "2026-12-14T16:28:02Z" },
-    ];
-    renderSidebar({
-      sessions: [
-        s({
-          id: "gap",
-          title: "Gap",
-          status: "working",
-          course: { steps, spans },
-        }),
-        s({
-          id: "fresh",
-          title: "Fresh",
-          status: "working",
-          course: { steps },
-        }),
         s({
           id: "run",
           title: "Run",
           status: "working",
-          course: {
-            steps: [
-              steps[0],
-              steps[1],
-              { ...steps[2], state: "running" as const },
-            ],
-            spans,
-          },
+          turnStartedAt: started,
+          doing: "Writing the tests",
+          course,
         }),
-        s({ id: "rest", title: "Rest", course: { steps, spans } }),
-        s({
-          id: "bg",
-          title: "Background",
-          status: "idle",
-          backgroundTasks: 1,
-          course: { steps, spans },
-        }),
-        s({
-          id: "through",
-          title: "Through",
-          status: "working",
-          course: {
-            steps: [
-              steps[0],
-              steps[1],
-              { ...steps[2], state: "done" as const },
-            ],
-            spans,
-          },
-        }),
+        s({ id: "rest", title: "Rest", course }),
       ],
     });
-    const orch = (id: string) =>
-      [...document.querySelectorAll(`[data-session="${id}"] .cs-minis i`)].map(
-        (i) => i.classList.contains("orch"),
-      );
-    expect(orch("gap")).toEqual([false, true, false]);
-    expect(orch("fresh")).toEqual([false, false, true]);
-    expect(orch("bg")).toEqual([false, false, false]);
-    expect(orch("through")).toEqual([false, false, false]);
-    expect(orch("run")).toEqual([false, false, false]);
-    expect(orch("rest")).toEqual([false, false, false]);
+    const last = (id: string) =>
+      document.querySelector(
+        `[data-session="${id}"] > .srow .s-branch`,
+      ) as HTMLElement;
+    expect(last("run")).toHaveTextContent(/^Writing the tests · 5m$/);
+    expect(last("rest")).toHaveTextContent(/^2 commits not pushed$/);
+    expect(last("rest").querySelector(".s-lead.work")).not.toBeNull();
   });
 
   it("marks a spec with a sheet, no course on its line, Ready once approved", () => {
@@ -705,7 +644,6 @@ describe("Sidebar", () => {
     expect(sheet("fresh")).not.toBeNull();
     expect(sheet("ready")).not.toBeNull();
     expect(row("plain").querySelector(".k-ico")).toBeNull();
-    expect(document.querySelector(".cs-line")).toBeNull();
     expect(row("fresh").querySelector(".s-branch")).toBeEmptyDOMElement();
     expect(row("ready").querySelector(".s-branch")).toHaveTextContent(
       "v3 · approved 27.11.2026",
@@ -816,12 +754,14 @@ describe("Sidebar", () => {
       // A built spec under its build rests: quiet, no status.
       expect(row("spec").querySelector(".s-title")).toHaveClass("quiet");
       expect(row("spec").querySelector(".s-right")).toBeNull();
-      // The build keeps its course; folded, one row.
-      expect(row("bld").querySelector(".cs-line")).not.toBeNull();
+      // Folded, one row, led by its running session.
       fireEvent.click(
         within(wrap("bld")).getByRole("button", { name: en.hideChildren }),
       );
       expect(kidsOf("bld")).toEqual([]);
+      expect(row("bld").querySelector(".s-branch")).toHaveTextContent(
+        en.busyChild.replace("{{title}}", "Implement unit"),
+      );
       expect(row("bld")).toHaveAttribute("aria-current", "true");
     });
 

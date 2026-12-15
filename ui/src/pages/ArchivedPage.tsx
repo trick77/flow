@@ -10,7 +10,6 @@ import { useTranslation } from "react-i18next";
 
 import { errorCode, listArchivedSessions } from "../api";
 import type { ErrorCode, Project, SessionSummary } from "../api/types.gen";
-import { CourseLine } from "../course/CourseLine";
 import { formatDateTime, formatNumber } from "../i18n/format";
 import { shortBranch } from "../shell/branch";
 import { Icon } from "../shell/Icon";
@@ -19,7 +18,6 @@ import { useSessionTitle } from "../shell/sessionTitle";
 import { contains, highlight, terms } from "../sidebar/search";
 import { isScratch } from "../sidebar/scratch";
 import { Marked } from "../sidebar/SearchPalette";
-import { isSpec } from "../shell/specs";
 import { Page } from "./Page";
 
 // A row's archive time, in milliseconds; none (an older server) sorts last.
@@ -247,13 +245,6 @@ export function ArchivedPage({
                         </>
                       )}
                     </span>
-                    {/* Segments are a build's course, never a spec's, as
-                        in the sidebar; a ship course has none. */}
-                    {s.course && !s.course.ship && !isSpec(s) && (
-                      <span className="arch-course">
-                        <CourseLine course={s.course} />
-                      </span>
-                    )}
                     <span className="arch-at">
                       {s.archivedAt
                         ? t("archivedAt", {

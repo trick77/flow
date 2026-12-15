@@ -1,5 +1,5 @@
 import type { Course, CourseStep } from "../api/types.gen";
-import { now, problem } from "./model";
+import { now } from "./model";
 import { waitOf } from "./WaitLine";
 
 const step = (
@@ -111,20 +111,22 @@ describe("a spec session's stale plan check", () => {
     );
 
   it("is named while the plan waits, and waits for nobody once approved", () => {
-    expect(problem(stale("running"))?.id).toBe("plan_check");
     expect(now(session("plan", stale("running")), [])).toMatchObject({
       mode: "you",
       why: "plan",
       step: { id: "plan" },
     });
-    expect(problem(stale("done"))).toBeUndefined();
     expect(now(session("idle", stale("done")), [])).toBeUndefined();
   });
 
   it("names a check nobody read while the plan waits, not once approved", () => {
     const unread = (plan: CourseStep["state"]) =>
       course(step("plan", plan, { version: 1 }), step("plan_check", "missing"));
-    expect(problem(unread("running"))?.id).toBe("plan_check");
-    expect(problem(unread("done"))).toBeUndefined();
+    expect(now(session("plan", unread("running")), [])).toMatchObject({
+      mode: "you",
+      why: "plan",
+      step: { id: "plan" },
+    });
+    expect(now(session("idle", unread("done")), [])).toBeUndefined();
   });
 });

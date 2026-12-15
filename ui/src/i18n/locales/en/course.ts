@@ -2,15 +2,12 @@
 // and the merge guard. Owned by the course area.
 export const course = {
   label: "Course",
-  stamped: "{{done}} of {{total}}",
   // A station's marker in the stream and its entry in the strip.
   mark: {
     // A step of one repository; an en space each side of the middot.
     inRepo: "{{name}} · {{repo}}",
   },
   st: {
-    // A station of one repository's gate, merge or release (CourseLine).
-    inRepo: "{{name}} {{repo}}",
     // A plan pass's note in the strip: its version.
     version: "v{{n}}",
     // A units pass's note in the strip.

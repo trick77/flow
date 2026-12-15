@@ -1431,12 +1431,6 @@ button.set-row-head:focus-visible {
 .arch-branch .mono {
   font-size: 0.6875rem;
 }
-/* An orchestrated session's stamps as they stood at archive. */
-.arch-course {
-  grid-column: 1 / -1;
-  display: flex;
-  min-width: 0;
-}
 
 /* Above the archived list: a filter over title, project, branch and recap,
    with how many rows it leaves. */
