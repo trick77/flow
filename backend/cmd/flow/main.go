@@ -433,6 +433,7 @@ func attachHelper(svc *sessions.Service, sched *schedules.Service, hosts *egress
 	}
 	svc.Titles = titles
 	svc.Recaps = titles
+	svc.Doings = titles
 	if sched != nil {
 		sched.Gate = titles.ParseSchedule
 		sched.Namer = titles.ScheduleName

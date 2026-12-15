@@ -156,6 +156,8 @@ type Service struct {
 	// Recaps, when set, writes the recap entries of sessions whose finished turns no entry covers (RunRecap,
 	// internal/helper); nil: no recaps.
 	Recaps Recapper
+	// Doings sums up a running turn in a few words for the sidebar (doing.go); nil sums up none.
+	Doings Doer
 	// RecapQuiet is how long a session stays quiet before its turns are recapped (0: DefaultRecapQuiet); RecapTick is
 	// how often RunRecap looks (0: DefaultRecapTick).
 	RecapQuiet, RecapTick time.Duration
@@ -193,8 +195,11 @@ type Service struct {
 	// revisionBackoff is the back-off of each approved revision whose send failed, by its id, in memory only; owned by
 	// RunIdle's goroutine (deliverRevisions).
 	revisionBackoff map[string]reportBackoff
-	// titling holds the background title calls (FlushTitles and tests wait for them).
+	// titling holds the background title calls and the running turns' words (FlushTitles and tests wait for them).
 	titling sync.WaitGroup
+	// doings are the running turns' words by session (doing.go), guarded by doingMu; never held while taking mu.
+	doingMu sync.Mutex
+	doings  map[string]*doing
 	// recovering holds the read-backs of the sessions' schedules after Start (tests wait for them); recoverOne lets
 	// one read a log at a time.
 	recovering sync.WaitGroup
@@ -3628,9 +3633,11 @@ func summary(se Session, branch string, wts []Worktree) apitypes.SessionSummary 
 	return sum
 }
 
-// withScheduled sets the summary's clock from the session's scheduled work in memory; an archived session has none.
+// withScheduled sets what the summary has from memory: the clock from the session's scheduled work (an archived
+// session has none) and its running turn's words.
 func (s *Service) withScheduled(sum apitypes.SessionSummary) apitypes.SessionSummary {
 	sum.Scheduled = sum.ArchivedAt == nil && s.isScheduled(sum.ID)
+	sum.Doing = s.doingOf(sum.ID)
 	return sum
 }
 
@@ -3711,6 +3718,7 @@ func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSch
 		}
 		s.mu.Unlock()
 		s.dropScheduled(id) // archived or gone; read from the log again should it come back
+		s.doingEnd(id)      // its running turn's words, and a call waiting for its minute
 		s.toolSetsMu.Lock()
 		delete(s.toolSets, id)
 		s.toolSetsMu.Unlock()
@@ -3924,6 +3932,7 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 		if !slices.Contains(noActivity, e.Kind) {
 			s.Touch(se.ID)
 		}
+		s.doingSaw(se, e)
 		if pending, ok := scheduleChange(e); ok {
 			s.applySchedule(ctx, se.ID, schedState{pending: pending, at: e.TS}, e.Seq)
 		}

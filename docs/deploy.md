@@ -253,6 +253,10 @@ What leaves the server, always with Flow's fixed instruction, to that provider (
   "Session secrets"). A recap call runs once a session with a finished turn has been quiet for 15 minutes, or once its
   finished turns have waited 15 minutes in a session that stays busy (an archived one at once), checked every minute
   while the sandbox is warm.
+- Doing: while a turn runs, what the main agent wrote since the last call (its text to the owner and the short
+  descriptions of the subagent calls it starts), the newest 3000 characters; at once for a turn's first text, then at
+  most once a minute per session and only when there is new text. Never tool output, thinking or subagent text. The
+  agent's text may quote code, paths or command output: those go with it.
 - Schedule: the first 200 characters of a schedule's "When" text, on each preview while the owner types it (after
   a pause) and on "Another slot". Never the schedule's name or projects.
 - Schedule name: the first 2000 characters of a schedule's prompt, when it is saved without a name of the owner's:
@@ -261,7 +265,7 @@ What leaves the server, always with Flow's fixed instruction, to that provider (
   the built-in list), 20 per call, once per host; never ports, projects or sessions.
 
 No repository content, no credential, nothing else of the session. One attempt per call, 20 s. Every call is a row in
-`metering_helper_calls` with its task (`title`, `recap`, `schedule`, `schedule_name`, `egress_hosts`; tokens; cost at llmwire's list rate where it has one),
+`metering_helper_calls` with its task (`title`, `recap`, `doing`, `schedule`, `schedule_name`, `egress_hosts`; tokens; cost at llmwire's list rate where it has one),
 except one still running when the server shuts down: Flow ends it, waits up to 5 s, and writes no row for it.
 
 Push notifications: with push on (`BACKEND_SEAL_KEY` set), the server posts to the push service of each subscribed
