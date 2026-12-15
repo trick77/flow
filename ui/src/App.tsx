@@ -73,6 +73,7 @@ import {
   MainSession,
   OpenSession,
 } from "./timeline/SessionLink";
+import { RevealContext, type Reveal } from "./timeline/reveal";
 
 // The notice slot of a scratch project that could not be made.
 const SCRATCH_SLOT = "scratch-create";
@@ -149,6 +150,16 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const [picked, setPicked] = useState<string | null>(
     initialRoute?.view === "session" ? initialRoute.id : null,
   );
+  // The unit of a build picked on its line in the sidebar: the build's
+  // timeline shows its call (RevealContext) and the line is the current one,
+  // until the owner picks a session.
+  const [unitAsk, setUnitAsk] = useState<
+    { sessionId: string; ask: Reveal } | undefined
+  >(undefined);
+  const askN = useRef(0);
+  // A build just started from a spec: its lines unfold in the sidebar.
+  const [unfoldId, setUnfoldId] = useState<string | undefined>(undefined);
+  const forgetUnfold = useCallback(() => setUnfoldId(undefined), []);
   // Counts archives flushed on the way to the archived page: it reads its
   // list again when one has been sent.
   const [flushedRev, setFlushedRev] = useState(0);
@@ -346,6 +357,16 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   if (selected && picked !== selected.id) setPicked(selected.id);
 
   const selectedId = selected?.id;
+  // Another session is selected, however it came (the address, a
+  // notification): the ask is over, coming back shows the build as it stands.
+  if (unitAsk && selectedId !== undefined && unitAsk.sessionId !== selectedId) {
+    setUnitAsk(undefined);
+  }
+  // The unit asked for, while its build is the session shown.
+  const shownAsk =
+    view === "session" && unitAsk?.sessionId === selectedId
+      ? unitAsk?.ask
+      : undefined;
   // Whose address shows: a child's is its main session's.
   const addressId = selected && (selected.parentId || selected.id);
   // The main session's children, the oldest first: a card must not move while
@@ -444,12 +465,22 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // Picking a session in the sidebar shows it, from any page.
   const onSelect = useCallback((id: string) => {
     cancelTarget.current();
+    setUnitAsk(undefined);
     // The first message's echo is for the handover right after creating:
     // a later visit mounts the session from its stream like any other.
     setEchoFor((e) => (e === undefined || e.sessionId === id ? e : undefined));
     setPicked(id);
     setView("session");
   }, []);
+  // A unit's line in the sidebar shows its build at the unit's call.
+  const onUnit = useCallback(
+    (sessionId: string, toolId: string) => {
+      onSelect(sessionId);
+      askN.current += 1;
+      setUnitAsk({ sessionId, ask: { toolId, n: askN.current } });
+    },
+    [onSelect],
+  );
   // The header's and the sidebar's own page buttons.
   const navigate = useCallback((v: View) => {
     cancelTarget.current();
@@ -704,6 +735,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
       if (echo) setEchoFor({ sessionId: s.summary.id, echo });
       if (draft) sendFirst(s.summary.id, draft);
       if (viewRef.current === "new") onSelect(s.summary.id);
+      if (s.summary.specId) setUnfoldId(s.summary.id);
       // The next one begins empty, on its own default project.
       setNewFor(undefined);
       setNewSpec(undefined);
@@ -796,7 +828,11 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             hidden={hidden}
             projects={projects}
             selectedId={view === "session" ? selectedId : undefined}
+            unitId={shownAsk?.toolId}
             onSelect={onSelect}
+            onUnit={onUnit}
+            unfoldId={unfoldId}
+            onUnfolded={forgetUnfold}
             onNewSession={startNew}
             onNewScratch={newScratch}
             newSessionOpen={view === "new"}
@@ -989,55 +1025,57 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                 )
               }
             >
-              <OpenSession.Provider value={onSelect}>
-                <MainSession.Provider value={mainOf}>
-                  <SessionByShort.Provider value={byShort}>
-                    <ListedSession.Provider value={listedSession}>
-                      <SessionView
-                        key={selected.id}
-                        session={selected}
-                        main={isChild(selected) ? main : undefined}
-                        started={started}
-                        links={links}
-                        onBuild={onBuild}
-                        onRevise={onRevise}
-                        sandbox={sandbox}
-                        projectName={project?.name}
-                        projectScratch={
-                          project !== undefined && isScratch(project)
-                        }
-                        catalog={catalog}
-                        EventSource={EventSource}
-                        onStatus={onStatus}
-                        onSeen={onSeen}
-                        onUpdated={onUpdated}
-                        archiveAsk={
-                          actions.asking?.sessionId === selected.id
-                            ? actions.asking.check
-                            : undefined
-                        }
-                        onConfirmArchive={actions.confirmArchive}
-                        onCancelArchive={actions.cancelArchive}
-                        hidden={view !== "session"}
-                        echo={
-                          echoFor?.sessionId === selected.id
-                            ? echoFor.echo
-                            : undefined
-                        }
-                        draft={drafts[selected.id]}
-                        onDraftTaken={() => dropDraft(selected.id)}
-                        firstPending={firstPending.has(selected.id)}
-                        previewAsk={
-                          previewAsk?.sessionId === selected.id
-                            ? previewAsk.ask
-                            : undefined
-                        }
-                        onPreviewAskDone={onPreviewAskDone}
-                      />
-                    </ListedSession.Provider>
-                  </SessionByShort.Provider>
-                </MainSession.Provider>
-              </OpenSession.Provider>
+              <RevealContext.Provider value={shownAsk}>
+                <OpenSession.Provider value={onSelect}>
+                  <MainSession.Provider value={mainOf}>
+                    <SessionByShort.Provider value={byShort}>
+                      <ListedSession.Provider value={listedSession}>
+                        <SessionView
+                          key={selected.id}
+                          session={selected}
+                          main={isChild(selected) ? main : undefined}
+                          started={started}
+                          links={links}
+                          onBuild={onBuild}
+                          onRevise={onRevise}
+                          sandbox={sandbox}
+                          projectName={project?.name}
+                          projectScratch={
+                            project !== undefined && isScratch(project)
+                          }
+                          catalog={catalog}
+                          EventSource={EventSource}
+                          onStatus={onStatus}
+                          onSeen={onSeen}
+                          onUpdated={onUpdated}
+                          archiveAsk={
+                            actions.asking?.sessionId === selected.id
+                              ? actions.asking.check
+                              : undefined
+                          }
+                          onConfirmArchive={actions.confirmArchive}
+                          onCancelArchive={actions.cancelArchive}
+                          hidden={view !== "session"}
+                          echo={
+                            echoFor?.sessionId === selected.id
+                              ? echoFor.echo
+                              : undefined
+                          }
+                          draft={drafts[selected.id]}
+                          onDraftTaken={() => dropDraft(selected.id)}
+                          firstPending={firstPending.has(selected.id)}
+                          previewAsk={
+                            previewAsk?.sessionId === selected.id
+                              ? previewAsk.ask
+                              : undefined
+                          }
+                          onPreviewAskDone={onPreviewAskDone}
+                        />
+                      </ListedSession.Provider>
+                    </SessionByShort.Provider>
+                  </MainSession.Provider>
+                </OpenSession.Provider>
+              </RevealContext.Provider>
             </ViewBoundary>
           ) : view !== "session" ? null : (
             <section className="view" aria-label={t("session")}>

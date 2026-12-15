@@ -1,20 +1,34 @@
 import { useTranslation } from "react-i18next";
 
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
 
-// KindIcon goes before a title: a sheet for a spec session, a hammer for a
-// session an orchestrated build started.
-export function KindIcon({ kind }: { kind: "spec" | "build" }) {
+export type Kind = "spec" | "build" | "review";
+
+const ICON: Record<Kind, IconName> = {
+  spec: "sheet",
+  build: "hammer",
+  review: "search",
+};
+
+const HINT = {
+  spec: "specSession",
+  build: "buildSession",
+  review: "reviewSession",
+} as const satisfies Record<Kind, string>;
+
+// KindIcon goes before a title and says what the session or unit does: a
+// sheet plans (a spec session), a hammer builds (a session another one
+// started, a unit run as a subagent), a lens checks (a review session).
+export function KindIcon({ kind }: { kind: Kind }) {
   const { t } = useTranslation("common");
-  const spec = kind === "spec";
   return (
     <span
       className={`k-ico ${kind}`}
       role="img"
-      aria-label={t(spec ? "spec" : "build")}
-      title={t(spec ? "specSession" : "buildSession")}
+      aria-label={t(kind)}
+      title={t(HINT[kind])}
     >
-      <Icon name={spec ? "sheet" : "hammer"} />
+      <Icon name={ICON[kind]} />
     </span>
   );
 }

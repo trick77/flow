@@ -119,14 +119,14 @@ describe("sidebar grouping", () => {
 });
 
 describe("nest", () => {
-  it("nests children under their main session, newest first; orphans nowhere", () => {
+  it("nests children under their main session, oldest first; orphans nowhere", () => {
     const got = nest([
       s("c1", "idle", "2026-11-26T09:00:00Z", { parentId: "p" }),
       s("p", "idle", "2026-11-26T08:00:00Z"),
       s("c2", "idle", "2026-11-26T10:00:00Z", { parentId: "p" }),
       s("o", "question", "2026-11-26T09:00:00Z", { parentId: "elsewhere" }),
     ]);
-    expect(ids(got)).toEqual([["p", ["c2", "c1"]]]);
+    expect(ids(got)).toEqual([["p", ["c1", "c2"]]]);
   });
 
   describe("a build and its specs", () => {
@@ -156,14 +156,14 @@ describe("nest", () => {
 
     it("puts an orchestrated build's specs first, then what it started", () => {
       const list = [started("working"), v3, orchestrated(), v4];
-      expect(ids(nest(list))).toEqual([["b", ["v4", "v3", "c"]]]);
+      expect(ids(nest(list))).toEqual([["b", ["v3", "v4", "c"]]]);
     });
 
     it("nests a simple build's specs under it like an orchestrated one's", () => {
       const sent = { ...v4, specApprovedAt: at, revisionSentAt: at };
       expect(ids(nest([build(), v3]))).toEqual([["b", ["v3"]]]);
-      expect(ids(nest([v3, build(), v4]))).toEqual([["b", ["v4", "v3"]]]);
-      expect(ids(nest([build(), v3, sent]))).toEqual([["b", ["v4", "v3"]]]);
+      expect(ids(nest([v3, build(), v4]))).toEqual([["b", ["v3", "v4"]]]);
+      expect(ids(nest([build(), v3, sent]))).toEqual([["b", ["v3", "v4"]]]);
       expect(ids(nest([started("idle"), v3, build()]))).toEqual([
         ["b", ["v3", "c"]],
       ]);
@@ -214,7 +214,7 @@ describe("nest", () => {
           { ...sent, status },
         ];
         const [row] = nest([build({ status: "idle" }), ...kids]);
-        expect(ids([row])).toEqual([["b", ["v4", "v3"]]]);
+        expect(ids([row])).toEqual([["b", ["v3", "v4"]]]);
         expect(rowSection(row)).toBe("idle");
         expect(busyChild(row)).toBeUndefined();
         expect(rowStatus(row)).toBe("idle");

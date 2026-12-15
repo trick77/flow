@@ -37,7 +37,11 @@ export const common = {
   specReadOnly: "read-only",
   // A build's header: the spec it works by now.
   fromSpec: "From spec",
-  // A session an orchestrated build started: the hammer's word and tooltip.
+  // A session another one started to build, or a unit it ran as a subagent:
+  // the hammer's word and tooltip.
   build: "Build",
-  buildSession: "Started by the build",
+  buildSession: "Builds for this session",
+  // A review session (a plan check): the lens's word and tooltip.
+  review: "Review",
+  reviewSession: "Review session: checks, never builds",
 };

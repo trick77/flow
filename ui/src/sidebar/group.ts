@@ -1,4 +1,5 @@
 import type {
+  CourseUnit,
   Project,
   SessionSummary,
   SidebarGrouping,
@@ -43,9 +44,9 @@ export const byActivity = (a: SessionSummary, b: SessionSummary) =>
   Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt) ||
   a.id.localeCompare(b.id);
 
-// byCreation: newest first, the id breaking ties.
+// byCreation: oldest first, the id breaking ties.
 const byCreation = (a: SessionSummary, b: SessionSummary) =>
-  Date.parse(b.createdAt) - Date.parse(a.createdAt) || a.id.localeCompare(b.id);
+  Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id);
 
 // isChild: another session started it; any other is a main session. Pin,
 // done, archive and status belong to the main session.
@@ -92,10 +93,44 @@ export interface Row {
   superseded?: boolean;
 }
 
+// subagentUnits are the units a session ran as subagents, as its course counts
+// them: no sessions, so no children. A unit run as a started session is a
+// child already.
+export const subagentUnits = (
+  s: Pick<SessionSummary, "course">,
+): CourseUnit[] => (s.course?.units ?? []).filter((u) => !u.session);
+
+// Line is one line under a main row.
+export type Line =
+  | { kind: "session"; session: SessionSummary }
+  | { kind: "unit"; unit: CourseUnit };
+
+const startOf = (l: Line) =>
+  Date.parse(l.kind === "unit" ? l.unit.at : l.session.createdAt);
+
+// startedLines are the lines under a row after its specs: the sessions it
+// started and the units it ran as subagents, in one list, oldest first by
+// when each started.
+export function startedLines(row: Row): Line[] {
+  const lines: Line[] = [
+    ...row.children
+      .filter((c) => !isSpec(c))
+      .map((session): Line => ({ kind: "session", session })),
+    ...subagentUnits(row.session).map((unit): Line => ({ kind: "unit", unit })),
+  ];
+  // The sort is stable: lines that started together keep this order.
+  return lines.sort((a, b) => startOf(a) - startOf(b));
+}
+
+// hasLines: the row has something to unfold.
+export const hasLines = (row: Row) =>
+  row.children.length > 0 || subagentUnits(row.session).length > 0;
+
 // nest makes a row of every main session, in the input's order, its children
-// (a build's specs, then the sessions it started) newest first (not by
-// activity: their lines must not jump). A started session whose parent is not
-// a row here is shown nowhere; a spec whose build is not listed is a row.
+// (a build's specs, then the sessions it started) oldest first (not by
+// activity: their lines must not jump, and a new one comes in below). A
+// started session whose parent is not a row here is shown nowhere; a spec
+// whose build is not listed is a row.
 export function nest(sessions: readonly SessionSummary[]): Row[] {
   const all = new Map(sessions.map((s) => [s.id, s]));
   const rows: Row[] = sessions
@@ -143,7 +178,7 @@ export function rowSection(row: Row): SectionId {
 export function busyChild(
   row: Row,
 ): { child: SessionSummary; more: number } | undefined {
-  const busy = row.children.filter(childBusy).sort(byCreation);
+  const busy = row.children.filter(childBusy).sort(byCreation).reverse();
   if (busy.length === 0) return undefined;
   const child = busy.find((c) => sectionOf(c) === "needs") ?? busy[0];
   return { child, more: busy.length - 1 };
