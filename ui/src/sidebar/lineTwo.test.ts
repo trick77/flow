@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { Course, SessionSummary, WorkRepo } from "../api/types.gen";
+import type { Course, CourseWork, SessionSummary } from "../api/types.gen";
 import type { Row } from "./group";
 import { lineTwo, workOf } from "./lineTwo";
 
@@ -138,9 +138,15 @@ describe("lineTwo", () => {
   });
 
   it("shows where the work stands, the repository that tells most", () => {
-    const work = {
-      repos: [
-        { repo: "o/a", ahead: 2, pushed: true, pull: 7 },
+    const course: Course = {
+      steps: [
+        { id: "merge", state: "pending", round: 1, repo: "o/a" },
+        { id: "merge", state: "pending", round: 1, repo: "o/b" },
+      ],
+      pulls: [{ number: 7, repo: "o/a" }],
+      ship: true,
+      work: [
+        { repo: "o/a", ahead: 2, pushed: true },
         {
           repo: "o/b",
           ahead: 1,
@@ -151,12 +157,50 @@ describe("lineTwo", () => {
         { repo: "o/c", ahead: 0, pushed: false },
       ],
     };
-    expect(lineTwo(row({ repos: ["a", "b", "c"], work }), false)).toEqual({
+    expect(lineTwo(row({ repos: ["a", "b", "c"], course }), false)).toEqual({
       kind: "work",
       work: { state: "gateFailed", step: "go test" },
-      repo: "o/b",
+      where: "o/b",
       more: 1,
     });
+  });
+
+  it("leads with the deploy, a failed one above a red gate", () => {
+    const work = [{ repo: "o/a", ahead: 1, pushed: true, gateFailed: true }];
+    const deploy = { state: "done" as const, version: "0.1.2", at };
+    const ship = (d: Course["deploy"]): Course => ({
+      steps: [],
+      ship: true,
+      work,
+      deploy: d,
+    });
+    expect(lineTwo(row({ course: ship(deploy) }), false)).toMatchObject({
+      work: { state: "gateFailed" },
+    });
+    expect(
+      lineTwo(
+        row({ course: ship({ ...deploy, state: "failed", target: "p/s" }) }),
+        false,
+      ),
+    ).toEqual({
+      kind: "work",
+      work: { state: "deployFailed", version: "0.1.2" },
+      where: "p/s",
+      more: 0,
+    });
+    const green = {
+      ...ship(deploy),
+      work: [{ ...work[0], gateFailed: false }],
+    };
+    expect(lineTwo(row({ course: green }), false)).toMatchObject({
+      work: { state: "deployed", version: "0.1.2" },
+    });
+  });
+
+  it("shows a ship course's facts, never its segments; nothing before git is read", () => {
+    expect(
+      lineTwo(row({ course: { steps: [], ship: true } }), false).kind,
+    ).toBe("none");
   });
 
   it("says no repository when nothing else is there", () => {
@@ -184,44 +228,93 @@ describe("lineTwo", () => {
     const noCourse = { ...all, course: undefined, status: "working" as const };
     expect(lineTwo(row(noCourse, [kid]), false).kind).toBe("busy");
     expect(lineTwo(row(noCourse), false).kind).toBe("live");
-    const work = { repos: [{ repo: "o/a", ahead: 1, pushed: false }] };
-    expect(lineTwo(row({ recap: "Did it.", work }), false).kind).toBe("work");
+    const ship: Course = {
+      steps: [],
+      ship: true,
+      work: [{ repo: "o/a", ahead: 1, pushed: false }],
+    };
+    expect(lineTwo(row({ recap: "Did it.", course: ship }), false).kind).toBe(
+      "work",
+    );
   });
 });
 
 describe("workOf", () => {
-  const r = (over: Partial<WorkRepo>): WorkRepo => ({
+  const w = (over: Partial<CourseWork> = {}): CourseWork => ({
     repo: "o/a",
     ahead: 0,
     pushed: false,
     ...over,
   });
-  it("ranks a red gate, the merge, the pull request, then commits", () => {
-    expect(workOf(r({ gateFailed: true, merged: true, pull: 3 }))).toEqual({
-      state: "gateFailed",
-      step: undefined,
+  const c = (
+    merge: "pending" | "done",
+    release: "pending" | "done" = "pending",
+    over: Partial<Course> = {},
+  ): Course => ({
+    steps: [
+      { id: "merge", state: merge, round: 1 },
+      { id: "release", state: release, round: 1 },
+    ],
+    ship: true,
+    ...over,
+  });
+  it("ranks a red gate, the release, the merge, the pull request, then commits", () => {
+    const pull = { number: 3 };
+    expect(
+      workOf(c("done", "done", { pull }), w({ gateFailed: true })),
+    ).toEqual({ state: "gateFailed", step: undefined });
+    expect(
+      workOf(
+        c("done", "done", { release: { at, version: "1.2.0" } }),
+        w({ ahead: 2 }),
+      ),
+    ).toEqual({ state: "released", version: "1.2.0" });
+    expect(workOf(c("done", "done"), w())).toEqual({
+      state: "released",
+      version: undefined,
     });
-    expect(workOf(r({ merged: true, pull: 3, ahead: 2 }))).toEqual({
+    expect(workOf(c("done", "pending", { pull }), w({ ahead: 2 }))).toEqual({
       state: "merged",
       pull: 3,
     });
-    expect(workOf(r({ merged: true }))).toEqual({
+    expect(workOf(c("done"), w())).toEqual({
       state: "merged",
       pull: undefined,
     });
-    expect(workOf(r({ pull: 3, ahead: 2 }))).toEqual({
+    expect(workOf(c("pending", "pending", { pull }), w({ ahead: 2 }))).toEqual({
       state: "pullUnpushed",
       pull: 3,
     });
-    expect(workOf(r({ pull: 3, ahead: 2, pushed: true }))).toEqual({
-      state: "pullOpen",
-      pull: 3,
+    expect(
+      workOf(c("pending", "pending", { pull }), w({ ahead: 2, pushed: true })),
+    ).toEqual({ state: "pullOpen", pull: 3 });
+    expect(workOf(c("pending"), w({ ahead: 2 }))).toEqual({
+      state: "unpushed",
+      ahead: 2,
     });
-    expect(workOf(r({ ahead: 2 }))).toEqual({ state: "unpushed", ahead: 2 });
-    expect(workOf(r({ ahead: 2, pushed: true }))).toEqual({
+    expect(workOf(c("pending"), w({ ahead: 2, pushed: true }))).toEqual({
       state: "pushed",
       ahead: 2,
     });
-    expect(workOf(r({}))).toEqual({ state: "clean" });
+    expect(workOf(c("pending"), w())).toEqual({ state: "clean" });
+  });
+
+  it("reads each repository's own steps and pull request", () => {
+    const course: Course = {
+      steps: [
+        { id: "merge", state: "done", round: 1, repo: "o/a", pr: 4 },
+        { id: "merge", state: "pending", round: 1, repo: "o/b" },
+      ],
+      pulls: [
+        { number: 4, repo: "o/a" },
+        { number: 5, repo: "o/b" },
+      ],
+      ship: true,
+    };
+    expect(workOf(course, w())).toEqual({ state: "merged", pull: 4 });
+    expect(workOf(course, w({ repo: "o/b", ahead: 1, pushed: true }))).toEqual({
+      state: "pullOpen",
+      pull: 5,
+    });
   });
 });

@@ -40,16 +40,27 @@ func pushFor(spec Spec) PushReader {
 	return turnfacts.Push
 }
 
-// courseOn reports whether the session keeps a course: an orchestrator session's host does, and a spec session's
-// (its plan and mock part only).
+// courseOn reports whether the session keeps a course with steps of its own, a merge guard and a tag watch: an
+// orchestrator session's host does, and a spec session's (its plan and mock part only).
 func courseOn(spec Spec) bool {
 	return spec.Session.Role == claude.RoleOrchestrator || spec.Session.Spec
 }
 
+// shipOn reports whether the session keeps a course of shape ship (course.NewShip): an owner's session without a
+// course of its own, not a replay; one another session started is shown inside its parent's row. Its course has no
+// guard, no override and no tag watch: only its gate, merge, release and deploy, for the sidebar.
+func shipOn(spec Spec) bool {
+	s := spec.Session
+	return !courseOn(spec) && !s.Replay && s.ParentID == ""
+}
+
 // newCourse is the session's empty course, in its shape: a spec session's ends at the plan check, an orchestrator's
-// from an approved spec begins with it. A session logged before FromSpec existed has no flag: the shape it had.
+// from an approved spec begins with it, a session without a course of its own keeps ship's (a build forked from its
+// spec session too). A session logged before FromSpec existed has no flag: the shape it had.
 func newCourse(spec Spec) *course.Fold {
 	switch {
+	case !courseOn(spec):
+		return course.NewShip()
 	case spec.Session.Spec && spec.Session.Role != claude.RoleOrchestrator:
 		return course.NewSpec()
 	case spec.Session.FromSpec:
@@ -272,13 +283,15 @@ func gitTop(roots []string, dir string) string {
 	}
 }
 
-// gitDirs are the directories whose push state the course reads: the worktrees, then the clones found; the work's
-// (workDirs) for a session without a course.
+// gitDirs are the directories whose push state the course reads: the worktrees, then the clones found. A ship
+// course reads the turn facts' worktrees (factSource): for a build forked from its spec session, which has none of
+// its own, that session's.
 func (h *Host) gitDirs() []event.WorktreeAdded {
-	if h.work != nil {
-		return h.workDirs()
+	wts := h.worktrees
+	if h.course != nil && h.course.Ship() {
+		wts = h.factSource()
 	}
-	return append(append([]event.WorktreeAdded(nil), h.worktrees...), h.clones...)
+	return append(slices.Clone(wts), h.clones...)
 }
 
 // courseTags hands the tag watch the repositories waiting for a tag now. Callers hold mu.
@@ -351,7 +364,8 @@ func (h *Host) courseWrite() {
 		Head: h.course.Head(h.courseGit), Spans: h.course.Spans(), Units: h.course.Units(), Mocks: h.course.Mocks(),
 		Objections: h.course.Objections(), Passes: h.course.Passes(), GateLine: h.course.GateLine(h.courseGit),
 		Pull: h.course.Pull(), Release: h.course.Release(), Pulls: h.course.Pulls(), Releases: h.course.Releases(),
-		Earlier: h.course.Earlier()}
+		Earlier: h.course.Earlier(), Ship: h.course.Ship(), Work: h.course.Work(h.courseGit),
+		Deploy: h.course.Deploy()}
 	b, err := json.Marshal(c)
 	if err != nil || bytes.Equal(b, h.courseLast) {
 		return
@@ -381,10 +395,10 @@ func (h *Host) courseAfter(e event.Event) {
 	}
 }
 
-// courseReadGit reads the worktrees' push state off the lock and logs the course (or the work) again with it. One
-// read at a time; a trigger while one runs reads again after it. Callers hold mu.
+// courseReadGit reads the worktrees' push state off the lock and logs the course again with it. One read at a time;
+// a trigger while one runs reads again after it. Callers hold mu.
 func (h *Host) courseReadGit() {
-	if (h.work == nil && (h.course == nil || h.course.Spec())) || h.cfg.Push == nil || h.stopped {
+	if h.course == nil || h.course.Spec() || h.cfg.Push == nil || h.stopped {
 		return
 	}
 	if h.courseReading {
@@ -399,11 +413,6 @@ func (h *Host) courseReadGit() {
 			git := h.readGit(wts)
 			h.mu.Lock()
 			switch {
-			case h.work != nil:
-				if git != nil {
-					h.work.sawGit(git)
-				}
-				h.workWrite()
 			case h.course == nil:
 			case git != nil:
 				h.courseGit = git
@@ -455,13 +464,12 @@ func (h *Host) CourseCheck(command string) hostproto.CourseVerdict {
 }
 
 // CourseCheckIn is the merge guard: whether the agent may run command, started in cwd ("": unknown), now. A command
-// that merges nothing, a session without a course and a spec session (no review or gate in its course) pass at
-// once; a merge reads git
-// fresh and is refused while a stamp is missing for HEAD, logging course.refused: the session's code review, the gate
+// that merges nothing, a session without a course, a spec session (no review or gate in its course) and a ship
+// course (no guard) pass at once; a merge reads git fresh and is refused while a stamp is missing for HEAD, logging course.refused: the session's code review, the gate
 // of the repository it merges in. The owner's override for HEAD lets it through.
 func (h *Host) CourseCheckIn(command, cwd string) hostproto.CourseVerdict {
 	h.mu.Lock()
-	if h.course == nil || h.course.Spec() {
+	if h.course == nil || h.course.Spec() || h.course.Ship() {
 		h.mu.Unlock()
 		return hostproto.CourseVerdict{}
 	}

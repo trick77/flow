@@ -248,8 +248,8 @@ export function ArchivedPage({
                       )}
                     </span>
                     {/* Segments are a build's course, never a spec's, as
-                        in the sidebar. */}
-                    {s.course && !isSpec(s) && (
+                        in the sidebar; a ship course has none. */}
+                    {s.course && !s.course.ship && !isSpec(s) && (
                       <span className="arch-course">
                         <CourseLine course={s.course} />
                       </span>

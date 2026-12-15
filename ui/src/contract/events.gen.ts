@@ -818,35 +818,6 @@ export interface CheckRan {
   failed?: CheckFailure[];
 }
 
-/**
- * Where the work of a session without a course stands, per worktree, whole: written by the host when
- * it changes. From git, the session's own gh pr create and merge calls and its gate runs; never from
- * GitHub.
- */
-export interface WorkUpdated {
-  repos: WorkRepo[];
-}
-
-export interface WorkRepo {
-  /** owner/name, as in worktree.added. */
-  repo: string;
-  /** Commits of HEAD not in its base; 0 also when the base holds their changes (merged by rebase). */
-  ahead: number;
-  /** origin's branch is at HEAD. */
-  pushed: boolean;
-  /** The pull request the session created in it last; absent: none. */
-  pull?: number;
-  /**
-   * The session merged its work (gh pr merge, a push to the default branch), and committed nothing
-   * since.
-   */
-  merged?: boolean;
-  /** The last gate run on HEAD failed. */
-  gateFailed?: boolean;
-  /** The step that run failed in; absent when not known. */
-  gateStep?: string;
-}
-
 export type PullRequestState = "not_opened" | "draft" | "open" | "merged" | "closed";
 export const PULL_REQUEST_STATE_VALUES: readonly PullRequestState[] = ["not_opened", "draft", "open", "merged", "closed"];
 
@@ -1375,6 +1346,35 @@ export interface CourseEarlier {
   spans?: CourseSpan[];
 }
 
+/** One worktree or clone of the session as the last git read found it. */
+export interface CourseWork {
+  /** owner/name. */
+  repo: string;
+  /** Commits of HEAD not in its base; 0 also when the base holds their changes (merged by rebase). */
+  ahead: number;
+  /** origin's branch is at HEAD. */
+  pushed: boolean;
+  /** The last gate run (check.ran) on HEAD failed. */
+  gateFailed?: boolean;
+  /** The step that run failed in; absent when not known. */
+  gateStep?: string;
+}
+
+export type CourseDeployState = "running" | "done" | "failed";
+export const COURSE_DEPLOY_STATE_VALUES: readonly CourseDeployState[] = ["running", "done", "failed"];
+
+/** A deploy run the session started, as the deploy tool's last answer about it said. */
+export interface CourseDeploy {
+  state: CourseDeployState;
+  /** The version the target runs after it; absent when the answer named none. */
+  version?: string;
+  server?: string;
+  /** <project>/<service>. */
+  target?: string;
+  /** When that answer came. */
+  at: string;
+}
+
 /**
  * An orchestrated session's course as the host sees it now, whole: written when a stamp changes. Built
  * from the log and git only, never from what the agent says.
@@ -1437,6 +1437,21 @@ export interface CourseUpdated {
   earlier?: CourseEarlier[];
   /** HEAD of the session's first worktree when the course was last read. */
   head?: string;
+  /**
+   * The course of a session without steps of its own (a standard session): only its gate, merge, release
+   * and deploy count, new commits after a merge open the next cycle; no merge guard.
+   */
+  ship?: boolean;
+  /**
+   * Each worktree and clone as the last git read found it, with its gate runs; absent before the first
+   * read.
+   */
+  work?: CourseWork[];
+  /**
+   * The last deploy run this session started in the cycle, while its release is the current one; absent
+   * when none.
+   */
+  deploy?: CourseDeploy;
 }
 
 /** The merge guard stopped a command: the steps it lacked for head. */
@@ -1608,7 +1623,6 @@ export interface EventPayloads {
   "pull_requests.updated": PullRequestsUpdated;
   "gate.queued": GateQueued;
   "gate.started": GateStarted;
-  "work.updated": WorkUpdated;
   "course.updated": CourseUpdated;
   "course.refused": CourseRefused;
   "course.overridden": CourseOverridden;
@@ -1670,7 +1684,6 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "pull_requests.updated",
   "gate.queued",
   "gate.started",
-  "work.updated",
   "course.updated",
   "course.refused",
   "course.overridden",

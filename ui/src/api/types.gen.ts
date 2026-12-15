@@ -1181,33 +1181,6 @@ export interface SessionSummary {
    * no course logged.
    */
   course?: Course;
-  /**
-   * Where the work of a session without a course stands, as its last work.updated had it; kept after
-   * archive. Absent: not read yet.
-   */
-  work?: Work;
-}
-
-/** A session's work per worktree, as work.updated logs it (contract/events.schema.json, WorkUpdated). */
-export interface Work {
-  repos: WorkRepo[];
-}
-
-export interface WorkRepo {
-  /** owner/name. */
-  repo: string;
-  /** Commits of HEAD not in its base. */
-  ahead: number;
-  /** origin's branch is at HEAD. */
-  pushed: boolean;
-  /** The pull request the session created in it last; absent: none. */
-  pull?: number;
-  /** The session merged its work and committed nothing since. */
-  merged?: boolean;
-  /** The last gate run on HEAD failed. */
-  gateFailed?: boolean;
-  /** The step that run failed in; absent when not known. */
-  gateStep?: string;
 }
 
 export type CourseStepId = "spec" | "mock" | "mock_review" | "plan" | "plan_check" | "units" | "code_review" | "fixes" | "gate" | "merge" | "release" | "deploy";
@@ -1343,6 +1316,27 @@ export interface CoursePull {
   repo?: string;
 }
 
+/** A worktree as course.updated logs it (contract/events.schema.json, CourseWork). */
+export interface CourseWork {
+  repo: string;
+  ahead: number;
+  pushed: boolean;
+  gateFailed?: boolean;
+  gateStep?: string;
+}
+
+export type CourseDeployState = "running" | "done" | "failed";
+export const COURSE_DEPLOY_STATE_VALUES: readonly CourseDeployState[] = ["running", "done", "failed"];
+
+/** A deploy run as course.updated logs it (contract/events.schema.json, CourseDeploy). */
+export interface CourseDeploy {
+  state: CourseDeployState;
+  version?: string;
+  server?: string;
+  target?: string;
+  at: string;
+}
+
 /** The cycle's release, as course.updated logs it (contract/events.schema.json, CourseRelease). */
 export interface CourseRelease {
   at: string;
@@ -1379,6 +1373,9 @@ export interface Course {
   pulls?: CoursePull[];
   releases?: CourseRelease[];
   earlier?: CourseEarlier[];
+  ship?: boolean;
+  work?: CourseWork[];
+  deploy?: CourseDeploy;
   head?: string;
 }
 

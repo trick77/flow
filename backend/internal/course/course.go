@@ -176,6 +176,19 @@ type Fold struct {
 	// approved revision delivered since (nil: not yet).
 	fromSpec bool
 	specRef  *event.CourseSpec
+	// ship: the course of a session without steps of its own (NewShip), a standard session's: no plan, mock, unit,
+	// code review or plan check counts, only its gate, merge, release and deploy; new commits after a merge open the
+	// next cycle (a unit does in an orchestrator's), and the guard never stops it. mergeTurn: the turn the cycle's
+	// merge ended in, which tells the merged commit's commits.added from a new one's while git never said what the
+	// merge took.
+	ship      bool
+	mergeTurn string
+	// gates is the last gate run (check.ran) per repository: the commit it checked, whether it failed and in which
+	// step.
+	gates map[string]gateRun
+	// deployed is the last run of the session's deploy starts the deploy tool reported on (Deploy), dropped with them
+	// (forgetDeploys).
+	deployed *event.CourseDeploy
 	steps    map[event.CourseStepId]*step
 	// planVersion: the plans proposed in this cycle; planWaiting: the last one waits for the owner's answer.
 	planVersion int
@@ -480,7 +493,7 @@ func New() *Fold {
 		bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
 		pushing: map[string]time.Time{}, backs: map[way]int{}, bgPushes: map[string]bool{},
 		mergedHeads: map[string]string{}, checked: map[string]string{}, pushRepos: map[string]string{},
-		pushMarks: map[string]mark{}, pins: map[string]pin{}, defs: map[string]string{}}
+		pushMarks: map[string]mark{}, pins: map[string]pin{}, defs: map[string]string{}, gates: map[string]gateRun{}}
 	for _, id := range event.CourseStepIdValues {
 		f.steps[id] = &step{state: event.CourseStatePending}
 	}
@@ -504,8 +517,29 @@ func NewFromSpec() *Fold {
 	return f
 }
 
+// NewShip is an empty course of a session without steps of its own: its gate, merge, release and deploy.
+func NewShip() *Fold {
+	f := New()
+	f.ship = true
+	return f
+}
+
 // Spec reports whether this is a spec session's course: no git, no repositories, no merge guard.
 func (f *Fold) Spec() bool { return f.spec }
+
+// Ship reports whether this is a ship course (NewShip): no merge guard, no override, no tag watch.
+func (f *Fold) Ship() bool { return f.ship }
+
+// shipSteps are the steps a ship course has.
+var shipSteps = []event.CourseStepId{event.CourseStepIdGate, event.CourseStepIdMerge, event.CourseStepIdRelease,
+	event.CourseStepIdDeploy}
+
+// gateRun is a repository's last gate run (check.ran).
+type gateRun struct {
+	head   string
+	failed bool
+	step   string // the step it failed in ("": passed, or not known)
+}
 
 // begin moves a step to running, counting a round when it was not running already.
 func (f *Fold) begin(id event.CourseStepId, at time.Time) *step {
@@ -667,6 +701,12 @@ func (f *Fold) Apply(e event.Event) {
 		return
 	}
 	at := e.TS
+	if f.ship {
+		switch p.(type) {
+		case *event.PlanProposed, *event.PlanResolved:
+			return // a standard session's plan mode is no step of a ship course
+		}
+	}
 	if f.fromSpec {
 		switch p := p.(type) {
 		case *event.PlanProposed, *event.PlanResolved:
@@ -773,7 +813,11 @@ func (f *Fold) Apply(e event.Event) {
 		f.toolStarted(e, p)
 	case *event.ToolFinished:
 		cmd := f.bash[p.ToolID]
+		merged := f.anyMerged()
 		f.toolFinished(at, p)
+		if !merged && f.anyMerged() {
+			f.mergeTurn = e.Turn
+		}
 		if path.IsAbs(p.Cwd) {
 			// Where the shell stands after the call: its cwd, moved by the call's own cd segments.
 			f.lastCwd = cwdAfter(p.Cwd, cmd)
@@ -802,6 +846,10 @@ func (f *Fold) Apply(e event.Event) {
 			f.unitEnded(at)
 		}
 	case *event.CommitsAdded:
+		// A ship course's next cycle is new commits after the merge (an orchestrator's is a unit after it).
+		if f.ship && f.roundOver() && !f.mergedCommit(p.Repo, p.Head, e.Turn) {
+			f.openCycle(mark{f.seq, at}, false)
+		}
 		if _, ok := f.heads[p.Repo]; !ok && !slices.Contains(f.repos, p.Repo) {
 			f.repos = append(f.repos, p.Repo)
 		}
@@ -841,6 +889,16 @@ func (f *Fold) Apply(e event.Event) {
 		for _, id := range p.Missing {
 			f.back(event.CourseStepIdMerge, id)
 		}
+	case *event.CheckRan:
+		g := gateRun{head: p.Head, failed: p.Result == event.CheckResultFail}
+		for _, s := range p.Steps {
+			if s.Status == event.CheckStatusFail {
+				g.step = s.Name
+			}
+		}
+		if p.Repo != "" {
+			f.gates[p.Repo] = g
+		}
 	case *event.CourseOverridden:
 		f.overrides[p.Head] = true
 	case *event.CourseRepo:
@@ -874,6 +932,9 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 	f.remember(p.ToolID, here)
 	switch p.Name {
 	case toolAgent, toolTask:
+		if f.ship {
+			break // no unit, check or mock in a ship course
+		}
 		switch p.AgentType {
 		case agentImplementer:
 			if f.spec {
@@ -911,6 +972,9 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			}
 		}
 	case toolCreate:
+		if f.ship {
+			break
+		}
 		var in struct {
 			Role string `json:"role"`
 		}
@@ -935,6 +999,9 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		f.creates = append(f.creates, create{tool: p.ToolID, unit: true, begun: f.unitStarted(here), fixed: fixed,
 			at: at})
 	case toolSend:
+		if f.ship {
+			break
+		}
 		// An orchestrator hands an implementer session that reported done its next unit by message, not a new
 		// session: it runs again until its next done or failed report. A message to one still running steers it.
 		var in struct {
@@ -976,6 +1043,9 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		f.deploys[p.ToolID] = deployStarted(p.Input, at)
 		f.deploySeen = true
 	case toolSkill:
+		if f.ship {
+			break // no code review step in a ship course
+		}
 		var in struct {
 			Skill string `json:"skill"`
 			Args  string `json:"args"`
@@ -997,6 +1067,9 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 	default:
 		switch p.Kind {
 		case event.ToolKindEdit, event.ToolKindWrite:
+			if f.ship {
+				break // a page written is no mock in a ship course
+			}
 			// A mock is also an HTML page the orchestrator writes itself before the plan is approved; writes of one
 			// turn are one round, built when the turn ends.
 			// A spec session's mock may bring its assets along: they write a round too, only its pages are listed. It
@@ -1774,7 +1847,7 @@ func (f *Fold) mainSteps(all []Git) []event.CourseStep {
 			s.rounds == 0 {
 			continue
 		}
-		if f.spec && !slices.Contains(specSteps, id) {
+		if f.spec && !slices.Contains(specSteps, id) || f.ship && !slices.Contains(shipSteps, id) {
 			continue
 		}
 		// The spec step is a course from a spec's alone, and stands for the spec session's steps.
@@ -2065,4 +2138,41 @@ func (f *Fold) multi() bool {
 	main := f.mainRepo()
 	return len(f.others) > 0 || slices.ContainsFunc(f.trees, func(t tree) bool { return t.repo != main }) ||
 		slices.ContainsFunc(f.clones, func(c clone) bool { return c.repo != main })
+}
+
+// mergedCommit reports whether commits.added of repo at head in turn tells the commit the cycle's merge took, not a
+// new one: what the merge took when git said it (mergedHeadOf), else whether it came in the merge's turn (a commit
+// and a push to the default branch in one call report it at that turn's end).
+func (f *Fold) mergedCommit(repo, head, turn string) bool {
+	if h := f.mergedHeads[cmp.Or(repo, f.mainRepo())]; h != "" {
+		return h == head
+	}
+	return turn != "" && turn == f.mergeTurn
+}
+
+// Work is each worktree and clone as git last said, with its last gate run when that checked HEAD; nil before the
+// first read.
+func (f *Fold) Work(git []Git) []event.CourseWork {
+	if git == nil {
+		return nil
+	}
+	out := make([]event.CourseWork, 0, len(git))
+	for _, g := range git {
+		w := event.CourseWork{Repo: g.Repo, Ahead: g.Ahead, Pushed: g.Head != "" && g.Pushed == g.Head}
+		if r, ok := f.gates[g.Repo]; ok && r.failed && r.head != "" && r.head == g.Head {
+			w.GateFailed, w.GateStep = true, r.step
+		}
+		out = append(out, w)
+	}
+	return out
+}
+
+// Deploy is the last run of the session's deploy starts the tool reported on (nil: none, or a release, merge or cycle
+// since).
+func (f *Fold) Deploy() *event.CourseDeploy {
+	if f.deployed == nil {
+		return nil
+	}
+	d := *f.deployed
+	return &d
 }

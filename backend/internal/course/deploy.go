@@ -162,6 +162,10 @@ func (f *Fold) deployFinished(c deployCall, ok bool, output string, m mark, at t
 		f.lostStart = nil
 	}
 	began, mine := f.deployRuns[id]
+	if mine {
+		f.deployed = &event.CourseDeploy{State: event.CourseDeployState(state), Version: r.after, Server: r.server,
+			Target: r.project + "/" + r.service, At: at}
+	}
 	if !ok || !mine || state != deployDone || f.anyUnreleased() {
 		return
 	}
@@ -186,4 +190,5 @@ func (f *Fold) forgetDeploys() {
 	}
 	f.deployRuns = map[string]time.Time{}
 	f.lostStart = nil
+	f.deployed = nil
 }

@@ -514,13 +514,14 @@ function LineLead({
       return <LiveLead lead={lead} />;
     case "work": {
       const text = workText(t, lead.work);
-      const title = t("workTitle", { repo: lead.repo, text });
+      const title = lead.where
+        ? t("workTitle", { repo: lead.where, text })
+        : text;
+      const warn =
+        lead.work.state === "gateFailed" || lead.work.state === "deployFailed";
       return (
         <>
-          <span
-            className={`s-lead work${lead.work.state === "gateFailed" ? " warn" : ""}`}
-            title={title}
-          >
+          <span className={`s-lead work${warn ? " warn" : ""}`} title={title}>
             {text}
           </span>
           {lead.more > 0 && (
@@ -542,6 +543,22 @@ function LineLead({
 // request's number is never grouped: it is a name, not an amount.
 function workText(t: TFunction<"sidebar">, w: Work): string {
   switch (w.state) {
+    case "deployFailed":
+      return w.version
+        ? t("workDeployFailed", { v: w.version })
+        : t("workDeployFailedBare");
+    case "deploying":
+      return w.version
+        ? t("workDeploying", { v: w.version })
+        : t("workDeployingBare");
+    case "deployed":
+      return w.version
+        ? t("workDeployed", { v: w.version })
+        : t("workDeployedBare");
+    case "released":
+      return w.version
+        ? t("workReleased", { v: w.version })
+        : t("workReleasedBare");
     case "gateFailed":
       return w.step
         ? t("workGateFailed", { step: w.step })

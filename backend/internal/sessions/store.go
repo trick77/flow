@@ -63,8 +63,6 @@ type Mirror struct {
 	Background *int
 	// Course is written as course when not empty (a course.updated's data).
 	Course string
-	// Work is written as work when not empty (a work.updated's data).
-	Work string
 	// OwnerWrote sets owner_wrote: the event is a message of the owner's other than the session's first.
 	OwnerWrote bool
 	// SpecApproved writes spec_approved_at (the approval's time); SpecProposed clears it (a new plan of a spec

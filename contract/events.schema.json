@@ -48,7 +48,6 @@
         { "kind": "pull_requests.updated", "payload": "PullRequestsUpdated" },
         { "kind": "gate.queued", "payload": "GateQueued" },
         { "kind": "gate.started", "payload": "GateStarted" },
-        { "kind": "work.updated", "payload": "WorkUpdated" },
         { "kind": "course.updated", "payload": "CourseUpdated" },
         { "kind": "course.refused", "payload": "CourseRefused" },
         { "kind": "course.overridden", "payload": "CourseOverridden" },
@@ -767,27 +766,6 @@
         "failed": { "type": "array", "items": { "$ref": "#/$defs/CheckFailure" } }
       }
     },
-    "WorkUpdated": {
-      "type": "object",
-      "description": "Where the work of a session without a course stands, per worktree, whole: written by the host when it changes. From git, the session's own gh pr create and merge calls and its gate runs; never from GitHub.",
-      "required": ["repos"],
-      "properties": {
-        "repos": { "type": "array", "items": { "$ref": "#/$defs/WorkRepo" } }
-      }
-    },
-    "WorkRepo": {
-      "type": "object",
-      "required": ["repo", "ahead", "pushed"],
-      "properties": {
-        "repo": { "type": "string", "description": "owner/name, as in worktree.added." },
-        "ahead": { "type": "integer", "description": "Commits of HEAD not in its base; 0 also when the base holds their changes (merged by rebase)." },
-        "pushed": { "type": "boolean", "description": "origin's branch is at HEAD." },
-        "pull": { "type": "integer", "description": "The pull request the session created in it last; absent: none." },
-        "merged": { "type": "boolean", "description": "The session merged its work (gh pr merge, a push to the default branch), and committed nothing since." },
-        "gateFailed": { "type": "boolean", "description": "The last gate run on HEAD failed." },
-        "gateStep": { "type": "string", "description": "The step that run failed in; absent when not known." }
-      }
-    },
     "PullRequestState": { "type": "string", "enum": ["not_opened", "draft", "open", "merged", "closed"] },
     "PullRequestItem": {
       "type": "object",
@@ -1178,6 +1156,31 @@
         "spans": { "type": "array", "items": { "$ref": "#/$defs/CourseSpan" }, "description": "Where its passes began; only on the newest entry, at most 32, the oldest dropped." }
       }
     },
+    "CourseWork": {
+      "type": "object",
+      "description": "One worktree or clone of the session as the last git read found it.",
+      "required": ["repo", "ahead", "pushed"],
+      "properties": {
+        "repo": { "type": "string", "description": "owner/name." },
+        "ahead": { "type": "integer", "description": "Commits of HEAD not in its base; 0 also when the base holds their changes (merged by rebase)." },
+        "pushed": { "type": "boolean", "description": "origin's branch is at HEAD." },
+        "gateFailed": { "type": "boolean", "description": "The last gate run (check.ran) on HEAD failed." },
+        "gateStep": { "type": "string", "description": "The step that run failed in; absent when not known." }
+      }
+    },
+    "CourseDeployState": { "type": "string", "enum": ["running", "done", "failed"] },
+    "CourseDeploy": {
+      "type": "object",
+      "description": "A deploy run the session started, as the deploy tool's last answer about it said.",
+      "required": ["state", "at"],
+      "properties": {
+        "state": { "$ref": "#/$defs/CourseDeployState" },
+        "version": { "type": "string", "description": "The version the target runs after it; absent when the answer named none." },
+        "server": { "type": "string" },
+        "target": { "type": "string", "description": "<project>/<service>." },
+        "at": { "type": "string", "format": "date-time", "description": "When that answer came." }
+      }
+    },
     "CourseUpdated": {
       "type": "object",
       "description": "An orchestrated session's course as the host sees it now, whole: written when a stamp changes. Built from the log and git only, never from what the agent says.",
@@ -1196,7 +1199,10 @@
         "pulls": { "type": "array", "items": { "$ref": "#/$defs/CoursePull" }, "description": "The cycle's pull request per repository, each with its repo, in step order; only while more than one repository is in the cycle (pull is then the first repository's)." },
         "releases": { "type": "array", "items": { "$ref": "#/$defs/CourseRelease" }, "description": "The cycle's release per repository, each with its repo, in step order; only while more than one repository is in the cycle (release is then the first repository's)." },
         "earlier": { "type": "array", "items": { "$ref": "#/$defs/CourseEarlier" }, "description": "The finished cycles before the current one, oldest first; at most 8, the oldest dropped; absent while there is none." },
-        "head": { "type": "string", "description": "HEAD of the session's first worktree when the course was last read." }
+        "head": { "type": "string", "description": "HEAD of the session's first worktree when the course was last read." },
+        "ship": { "type": "boolean", "description": "The course of a session without steps of its own (a standard session): only its gate, merge, release and deploy count, new commits after a merge open the next cycle; no merge guard." },
+        "work": { "type": "array", "items": { "$ref": "#/$defs/CourseWork" }, "description": "Each worktree and clone as the last git read found it, with its gate runs; absent before the first read." },
+        "deploy": { "$ref": "#/$defs/CourseDeploy", "description": "The last deploy run this session started in the cycle, while its release is the current one; absent when none." }
       }
     },
     "CourseRefused": {

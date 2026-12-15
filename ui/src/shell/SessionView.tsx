@@ -1135,6 +1135,10 @@ function MainView({
   const overlay = useMediaQuery(OVERLAY);
   const narrow = useMediaQuery(NARROW);
   const compact = useMediaQuery(COMPACT);
+  // A ship course (a standard session's merge, release and deploy) feeds the
+  // sidebar's line only: no stations, no wait line, no refusal.
+  const steered =
+    session.course && !session.course.ship ? session.course : undefined;
   // Where the course stands, from the status the view shows.
   const courseNow = useMemo(
     () =>
@@ -1143,7 +1147,7 @@ function MainView({
           status,
           turnStartedAt: session.turnStartedAt,
           lastActivityAt: session.lastActivityAt,
-          course: session.course,
+          course: steered,
         },
         down ? [] : started,
       ),
@@ -1151,15 +1155,15 @@ function MainView({
       status,
       session.turnStartedAt,
       session.lastActivityAt,
-      session.course,
+      steered,
       started,
       down,
     ],
   );
-  const course = session.course;
+  const course = steered;
   const sessionId = session.id;
   // The wait line's messages: shown at once, as the composer's are.
-  const say = useSay(sessionId, session.course, !running, (e, outcome) => {
+  const say = useSay(sessionId, steered, !running, (e, outcome) => {
     setSent((n) => n + 1);
     send(e, outcome);
   });
@@ -1426,12 +1430,9 @@ function MainView({
                 }
                 dock={
                   <>
-                    {session.course && (
+                    {steered && (
                       <div className="dock-in">
-                        <RefusalCard
-                          sessionId={session.id}
-                          course={session.course}
-                        />
+                        <RefusalCard sessionId={session.id} course={steered} />
                       </div>
                     )}
                     {schedule && (
@@ -1493,7 +1494,7 @@ function MainView({
                           (session.role === "orchestrator" ||
                             (spec &&
                               !(session.specApprovedAt && !courseNow))) &&
-                          session.course ? (
+                          steered ? (
                             <WaitingOn now={courseNow} />
                           ) : undefined
                         }

@@ -212,3 +212,44 @@ func TestCourse_recoveredAfterRestart(t *testing.T) {
 		t.Fatal("the commit before the restart did not count")
 	}
 }
+
+// A standard session keeps a ship course: its merge, release and deploy, git's word per worktree; no guard stops its
+// merge and no override is taken. One another session started and a replay keep none.
+func TestCourse_shipSession(t *testing.T) {
+	s := spec()
+	s.Session.Replay, s.Session.ProjectID = false, "p1"
+	if !shipOn(s) || courseOn(s) {
+		t.Fatal("a standard session keeps no ship course")
+	}
+	kid := s
+	kid.Session.ParentID = "p"
+	if shipOn(kid) || shipOn(spec()) || shipOn(orchestrator()) {
+		t.Fatal("ship course for a started session, a replay or an orchestrator")
+	}
+	g := &fakeGit{}
+	g.set(turnfacts.PushState{Head: "c1", Pushed: "c1", Ahead: 1})
+	f := newFake()
+	r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f, Push: g.read})
+	r.waitKind(event.KindCourseUpdated, 1)
+	waittest.For(t, "git's word in the ship course", func() bool {
+		c := lastCourse(t, r.events())
+		return c.Ship && len(c.Work) == 1 && c.Work[0] == event.CourseWork{Repo: "trick77/toolkit", Ahead: 1, Pushed: true}
+	})
+	if v := r.h.CourseCheck("gh pr merge 12 --rebase"); v.Deny {
+		t.Fatalf("a ship course's merge refused: %+v", v)
+	}
+	if _, err := r.h.Command(cmd(t, "o1", event.CmdCourseOverride, event.CourseOverride{Head: "c1"})); err == nil {
+		t.Fatal("an override taken by a ship course")
+	}
+	f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "m", Name: "Bash", Kind: event.ToolKindBash,
+		Command: "gh pr merge 12 --rebase"})
+	f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "m", Status: event.ToolStatusOk})
+	waittest.For(t, "the merge in the ship course", func() bool {
+		c := lastCourse(t, r.events())
+		i := slices.IndexFunc(c.Steps, func(s event.CourseStep) bool { return s.ID == event.CourseStepIdMerge })
+		return i >= 0 && c.Steps[i].State == event.CourseStateDone && c.Ship
+	})
+	if slices.ContainsFunc(r.events(), func(e event.Event) bool { return e.Kind == event.KindCourseRefused }) {
+		t.Fatal("a ship course logged a refusal")
+	}
+}

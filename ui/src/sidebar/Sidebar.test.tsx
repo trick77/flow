@@ -393,7 +393,11 @@ describe("Sidebar", () => {
           id: "plain",
           title: "Plain",
           branch: "flow/plain-branch",
-          work: { repos: [{ repo: "o/plain", ahead: 3, pushed: false }] },
+          course: {
+            steps: [],
+            ship: true,
+            work: [{ repo: "o/plain", ahead: 3, pushed: false }],
+          },
         }),
         s({ id: "crs", title: "Coursed", branch: "flow/crs", course }),
         lead(),
@@ -433,13 +437,20 @@ describe("Sidebar", () => {
           id: "rest",
           title: "Rest",
           recap: "Raised the timeout. PR open.",
-          work: { repos: [{ repo: "o/a", ahead: 1, pushed: true, pull: 241 }] },
+          course: {
+            steps: [{ id: "merge", state: "pending", round: 1 }],
+            pull: { number: 241 },
+            ship: true,
+            work: [{ repo: "o/a", ahead: 1, pushed: true }],
+          },
         }),
         s({
           id: "red",
           title: "Red",
-          work: {
-            repos: [
+          course: {
+            steps: [],
+            ship: true,
+            work: [
               {
                 repo: "o/a",
                 ahead: 1,
@@ -467,6 +478,65 @@ describe("Sidebar", () => {
     expect(last("unread")).toBeEmptyDOMElement();
     expect(last("none")).toHaveTextContent(en.noRepo);
     expect(document.querySelector(".srow.one")).toBeNull();
+  });
+
+  it("leads the last line with a ship course's deploy, a failed one in red", () => {
+    renderSidebar({
+      sessions: [
+        s({
+          id: "shipped",
+          title: "Shipped",
+          course: {
+            steps: [
+              { id: "merge", state: "done", round: 1, pr: 371 },
+              { id: "release", state: "done", round: 1 },
+            ],
+            release: { at: NOW.toISOString(), version: "0.1.232" },
+            deploy: {
+              state: "done",
+              version: "0.1.232",
+              target: "flow/flow",
+              at: NOW.toISOString(),
+            },
+            ship: true,
+            work: [{ repo: "o/a", ahead: 0, pushed: false }],
+          },
+        }),
+        s({
+          id: "broke",
+          title: "Broke",
+          course: {
+            steps: [],
+            deploy: {
+              state: "failed",
+              version: "0.1.233",
+              at: NOW.toISOString(),
+            },
+            ship: true,
+            work: [
+              {
+                repo: "o/a",
+                ahead: 1,
+                pushed: true,
+                gateFailed: true,
+              },
+            ],
+          },
+        }),
+      ],
+    });
+    const last = (id: string) =>
+      document.querySelector(
+        `[data-session="${id}"] > .srow .s-branch`,
+      ) as HTMLElement;
+    expect(last("shipped")).toHaveTextContent(/^Deployed 0\.1\.232$/);
+    expect(last("shipped").firstElementChild).toHaveAttribute(
+      "title",
+      "flow/flow: Deployed 0.1.232",
+    );
+    expect(last("shipped").querySelector(".cs-line")).toBeNull();
+    expect(last("broke")).toHaveTextContent(/^Deploy 0\.1\.233 failed$/);
+    expect(last("broke").firstElementChild).toHaveClass("work", "warn");
   });
 
   it("leads a running turn with what it does, then how long it runs; a folded child's too", () => {

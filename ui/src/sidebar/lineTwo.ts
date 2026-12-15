@@ -1,4 +1,11 @@
-import type { Course, SessionSummary, WorkRepo } from "../api/types.gen";
+import type {
+  Course,
+  CourseDeploy,
+  CourseStepId,
+  CourseWork,
+  SessionSummary,
+} from "../api/types.gen";
+import { firstRepo, pullOf, releaseOf } from "../course/model";
 import { isSpec } from "../shell/specs";
 import { busyChild, type Row } from "./group";
 import { shownStatus } from "./status";
@@ -19,14 +26,19 @@ export type LineTwo =
       queued: number;
       bg: number;
     }
-  | { kind: "work"; work: Work; repo: string; more: number }
+  | { kind: "work"; work: Work; where?: string; more: number }
   | { kind: "noRepo" }
   | { kind: "none" };
 
-// Work is where a session's work stands in one repository, the most telling
-// fact first (workOf).
+// Work is where a session's work stands, the most telling fact first: the
+// deploy's failure, a red gate on HEAD, the deploy, the release, the merge,
+// then one repository's state (workOf).
 export type Work =
+  | { state: "deployFailed"; version?: string }
   | { state: "gateFailed"; step?: string }
+  | { state: "deploying"; version?: string }
+  | { state: "deployed"; version?: string }
+  | { state: "released"; version?: string }
   | { state: "merged"; pull?: number }
   | { state: "pullUnpushed"; pull: number }
   | { state: "pullOpen"; pull: number }
@@ -35,7 +47,11 @@ export type Work =
   | { state: "clean" };
 
 const ranks: Work["state"][] = [
+  "deployFailed",
   "gateFailed",
+  "deploying",
+  "deployed",
+  "released",
   "merged",
   "pullUnpushed",
   "pullOpen",
@@ -44,19 +60,49 @@ const ranks: Work["state"][] = [
   "clean",
 ];
 
-// workOf is one repository's state: a red gate on HEAD, the merge, an open
-// pull request (with commits beyond what is pushed), commits not pushed,
-// pushed without a pull request, nothing ahead of the base.
-export function workOf(r: WorkRepo): Work {
-  if (r.gateFailed)
-    return { state: "gateFailed", step: r.gateStep || undefined };
-  if (r.merged) return { state: "merged", pull: r.pull || undefined };
-  if (r.pull && r.ahead > 0 && !r.pushed)
-    return { state: "pullUnpushed", pull: r.pull };
-  if (r.pull) return { state: "pullOpen", pull: r.pull };
-  if (r.ahead > 0)
-    return { state: r.pushed ? "pushed" : "unpushed", ahead: r.ahead };
+// workOf is one repository's state in a ship course: a red gate on HEAD, its
+// release, its merge, an open pull request (with commits beyond what is
+// pushed), commits not pushed, pushed without a pull request, nothing ahead
+// of the base. With one repository the course's steps carry no repository.
+export function workOf(c: Course, w: CourseWork): Work {
+  if (w.gateFailed)
+    return { state: "gateFailed", step: w.gateStep || undefined };
+  const one = firstRepo(c) === undefined ? undefined : w.repo;
+  const step = (id: CourseStepId) =>
+    c.steps.find(
+      (s) => s.id === id && (s.repo === undefined || s.repo === one),
+    );
+  if (step("release")?.state === "done")
+    return {
+      state: "released",
+      version: releaseOf(c, one)?.version || undefined,
+    };
+  const pull = pullOf(c, one);
+  const merge = step("merge");
+  if (merge?.state === "done")
+    return { state: "merged", pull: merge.pr || pull?.number || undefined };
+  if (pull && !pull.mergedAt) {
+    if (w.ahead > 0 && !w.pushed)
+      return { state: "pullUnpushed", pull: pull.number };
+    return { state: "pullOpen", pull: pull.number };
+  }
+  if (w.ahead > 0)
+    return { state: w.pushed ? "pushed" : "unpushed", ahead: w.ahead };
   return { state: "clean" };
+}
+
+// deployOf is the course's last deploy as a work state: the session's, so
+// beside any repository's.
+function deployOf(d: CourseDeploy): Work {
+  const version = d.version || undefined;
+  switch (d.state) {
+    case "failed":
+      return { state: "deployFailed", version };
+    case "running":
+      return { state: "deploying", version };
+    case "done":
+      return { state: "deployed", version };
+  }
 }
 
 const waits = (s: string): s is Waiting =>
@@ -65,9 +111,10 @@ const waits = (s: string): s is Waiting =>
 // lineTwo picks the lead of a row's second line: what the session waits
 // for, an approved spec's plan facts or a build's course, the running child
 // while folded (open: unfolded), its running turn (in the helper model's few
-// words once there are some), where its work stands (the
-// repository that tells most, how many others have work); a session without a
-// repository says so, one whose work was not read yet leads with nothing. Never
+// words once there are some), where its work stands as its ship course says
+// (the deploy, else the repository that tells most, how many others have
+// work); a session without a repository says so, one whose course has not
+// read git yet leads with nothing. Never
 // the recap (the hover card shows it) nor the branch: both mostly repeat the
 // title. A wait the server knows no text for (from before it stored one)
 // still leads, in a word per status. A spec never shows its course: segments
@@ -86,7 +133,9 @@ export function lineTwo(row: Row, open: boolean): LineTwo {
     if (s.specApprovedAt) {
       return { kind: "spec", spec: s, superseded: row.superseded === true };
     }
-  } else if (s.course) return { kind: "course", course: s.course };
+  } else if (s.course && !s.course.ship) {
+    return { kind: "course", course: s.course };
+  }
   const busy = open ? undefined : busyChild(row);
   if (busy) return { kind: "busy", ...busy };
   const live = shownStatus(s);
@@ -106,13 +155,21 @@ export function lineTwo(row: Row, open: boolean): LineTwo {
     }
   }
   if (s.repos.length === 0) return { kind: "noRepo" };
-  const repos = s.work?.repos ?? [];
-  if (repos.length === 0) return { kind: "none" };
-  const works = repos.map((r) => ({ repo: r.repo, work: workOf(r) }));
+  const c = s.course?.ship ? s.course : undefined;
+  if (!c?.work) return { kind: "none" };
+  const works: { where?: string; work: Work }[] = c.work.map((w) => ({
+    where: w.repo,
+    work: workOf(c, w),
+  }));
   const rank = (w: Work) => ranks.indexOf(w.state);
-  const top = works.reduce((a, b) => (rank(b.work) < rank(a.work) ? b : a));
-  const more = works.filter(
-    (w) => w !== top && w.work.state !== "clean",
-  ).length;
-  return { kind: "work", work: top.work, repo: top.repo, more };
+  const all = c.deploy
+    ? [{ where: c.deploy.target, work: deployOf(c.deploy) }, ...works]
+    : works;
+  if (all.length === 0) return { kind: "none" };
+  const top = all.reduce((a, b) => (rank(b.work) < rank(a.work) ? b : a));
+  // The deploy speaks for the session: no repository beside it.
+  const more = works.includes(top)
+    ? works.filter((w) => w !== top && w.work.state !== "clean").length
+    : 0;
+  return { kind: "work", work: top.work, where: top.where, more };
 }
