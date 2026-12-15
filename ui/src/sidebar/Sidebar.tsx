@@ -59,6 +59,7 @@ import {
   SECTION_ORDER,
   sectionOf,
   shelved,
+  shownEnded,
   startedLines,
   subagentUnits,
   type Row,
@@ -134,7 +135,8 @@ const MENU_GAP = 4;
 // resize closes it, never one elsewhere (the timeline following a streaming
 // turn). open: the Sidebar's one row whose menu is
 // open. Rename asks for the title first (onRename). busy: the session or one
-// it started waits for the owner or works.
+// it started waits for the owner or works, or an open revision's end is
+// unseen.
 function RowMenu({
   session,
   busy,
@@ -620,18 +622,22 @@ function SessionRow({
   const { session } = row;
   const name = project?.name ?? "";
   const rest = onShelf || specFrozen(session);
-  // An open revision's unseen end counts as the build's own.
-  const ended = session.unseen || endedSpec(row) !== undefined;
+  // An open revision's unseen end counts as the build's own; its status is
+  // news only where the row shows it.
+  const revEnded = endedSpec(row) !== undefined;
+  const ended = session.unseen || revEnded;
   const unseen = ended && !rest;
+  const news = session.unseen || shownEnded(row) !== undefined;
   const scheduled = session.scheduled === true;
   const hasKids = hasLines(row);
-  const busy = isBusy(session) || row.children.some(childBusy);
+  // Mark done would not shelve a row an open revision's unseen end holds.
+  const busy = isBusy(session) || row.children.some(childBusy) || revEnded;
   const kidsLabel = t(open ? "hideChildren" : "showChildren");
   const status = (
     <span className="s-right s-stat">
       <RowStatus
         status={rowStatus(row, open)}
-        unseen={ended}
+        unseen={news}
         at={session.lastActivityAt}
         onShelf={rest}
         ready={specReady(session)}
@@ -1335,7 +1341,10 @@ function RailList({
         const s = r.session;
         const name = projects.get(s.projectId)?.name ?? "";
         const status = rowStatus(r);
-        const idle = showsTime({ status, unseen: s.unseen });
+        const idle = showsTime({
+          status,
+          unseen: s.unseen || shownEnded(r) !== undefined,
+        });
         return (
           <button
             key={s.id}

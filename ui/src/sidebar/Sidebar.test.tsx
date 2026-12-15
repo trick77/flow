@@ -934,6 +934,39 @@ describe("Sidebar", () => {
       );
     });
 
+    // An idle build whose open revision ended done, unseen.
+    const doneRevision = () => [
+      spec(),
+      spec({
+        id: "rev",
+        builtBy: undefined,
+        specApprovedAt: undefined,
+        revisionOf: "bld",
+        status: "done",
+        unseen: true,
+        course: v(4),
+      }),
+      build({ status: "idle" }),
+    ];
+
+    it("gives a rail tile the status of an open revision that ended unseen", () => {
+      renderSidebar({ sessions: doneRevision(), rail: true });
+      const rail = screen.getByRole("navigation", { name: en.railLabel });
+      const tile = within(rail).getByRole("button", {
+        name: `alpha: Build rate limits (${en.statusDone})`,
+      });
+      expect(tile.querySelector(".rail-dot")).not.toBeNull();
+    });
+
+    it("offers no Mark done while an open revision's end is unseen", () => {
+      renderSidebar({ sessions: doneRevision(), ...acts() });
+      fireEvent.click(
+        within(wrap("bld")).getByRole("button", { name: en.rowActions }),
+      );
+      const items = screen.getAllByRole("menuitem").map((i) => i.textContent);
+      expect(items).toEqual([en.pin, en.rename, en.archiveRow]);
+    });
+
     it("groups the same way by project", () => {
       renderSidebar({
         grouping: "project",

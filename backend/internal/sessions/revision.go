@@ -153,7 +153,7 @@ func (s *Service) deliverRevision(ctx context.Context, id string) bool {
 // the revision's turn's end, whose turn.ended the host logs right before its done status: the row may still say
 // working, and the settle is refused. Then it stays owed, and the mirror's next status of the revision that does not
 // block a settle tries again (mirrorPass): after the turn's unseen mark, which would bring it back. The note is taken
-// before each try: one try at a time, and none after one that landed or was kept, so a revision the owner brings back
+// before each try: one try at a time, and none after one that landed, so a revision the owner brings back
 // (Reopen) stays. In memory only: a restart between the send and that status leaves the revision in the list.
 func (s *Service) settleSent(ctx context.Context, id string) {
 	// Twice at most: a status mirrored between a refusal and the note owed again found no note, so the row is read
