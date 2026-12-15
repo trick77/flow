@@ -1158,9 +1158,9 @@ export interface SessionSummary {
   pinned?: boolean;
   /**
    * Set aside by the owner, by the idle rule, as a schedule's changed run or as a spec once the owner's
-   * build is created from it or, a revision, once it is sent to its build (a pinned spec is kept; a
-   * refusal is logged, the build starts or the revision goes anyway): out of the sidebar's main list,
-   * not archived. A session another one started cannot be.
+   * build is created from it or, a revision, once it is sent to its build (a pinned spec too, its pin
+   * cleared; a refusal is logged, the build starts or the revision goes anyway): out of the sidebar's
+   * main list, not archived. A session another one started cannot be.
    */
   settled?: boolean;
   /** The session's host has prompts scheduled to run later: its last schedule.updated had items. */

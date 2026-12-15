@@ -393,8 +393,8 @@ func TestFromSpec_buildSettlesTheSpec(t *testing.T) {
 	}
 }
 
-// A pinned spec stays pinned and in the list; the build is made.
-func TestFromSpec_buildKeepsAPinnedSpec(t *testing.T) {
+// A pinned spec is set aside all the same, which clears its pin; the build is made.
+func TestFromSpec_buildUnpinsThePinnedSpec(t *testing.T) {
 	r := newRig(t)
 	spec := approvedSpec(t, r, "p1")
 	seedSpecLog(t, r, spec)
@@ -403,7 +403,7 @@ func TestFromSpec_buildKeepsAPinnedSpec(t *testing.T) {
 		t.Fatal(err)
 	}
 	ownersBuild(t, r, spec, "b1")
-	if se := row(t, r, spec); !se.Pinned || se.SettledAt != nil {
+	if se := row(t, r, spec); se.Pinned || se.SettledAt == nil {
 		t.Errorf("pinned spec: pinned %v, settled at %v", se.Pinned, se.SettledAt)
 	}
 }

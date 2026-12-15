@@ -134,7 +134,8 @@ func (s *Service) settleBuilt(ctx context.Context, id string) {
 
 // setAside sets spec session id, built or a revision sent to its build (settleSent), aside (the Done shelf), as the
 // owner's "mark done" does: the owner works on in its build session, the spec is finished work in the list. A pinned
-// spec is kept, settling would clear its pin. Set aside, it is marked seen, as a schedule's settled run is: a turn end
+// spec too, which clears its pin: frozen, it is a line under its build, with no action to unpin it. Set aside, it is
+// marked seen, as a schedule's settled run is: a turn end
 // the owner has not looked at would count on the tab's badge while no row of the main list shows it. Callers hold none
 // of id's locks (SettleIf takes it). Not on the request's context: the build is made, a client gone now must not leave
 // the spec in the list (its retry answers early, settling nothing). A failure is logged; a spec archived or gone is no
@@ -142,14 +143,13 @@ func (s *Service) settleBuilt(ctx context.Context, id string) {
 // settled), not logged here.
 func (s *Service) setAside(ctx context.Context, id string) (busy bool) {
 	ctx = context.WithoutCancel(ctx)
-	err := s.SettleIf(ctx, id, func(st RunState) bool { return !st.Pinned })
+	err := s.SettleIf(ctx, id, func(RunState) bool { return true })
 	var ae *apitypes.Error
 	switch {
 	case err == nil:
 		if err := s.MarkAllSeen(ctx, id); err != nil {
 			s.Log.Warn("marking a spec session set aside seen", "session", id, "err", err)
 		}
-	case errors.Is(err, ErrKept):
 	case errors.As(err, &ae) && (ae.Code == apitypes.ErrorCodeNotFound || ae.Code == apitypes.ErrorCodeSessionArchived):
 	case errors.As(err, &ae) && ae.Code == apitypes.ErrorCodeConflict && ae.Field == "settled":
 		return true

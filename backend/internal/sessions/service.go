@@ -2020,11 +2020,10 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 // writeRow is Store.Update for Update. The pin of a schedule's session is written with the session's lock held: a
 // later run of the schedule archives the session unless it is pinned, which it reads under that lock
 // (ArchiveUnlessLossIf). So the pin either keeps the session or finds it archived (session_archived), never lands on
-// one being archived. A spec session's pin likewise: its build's create sets it aside unless pinned, read under that
-// lock (settleBuilt), and the settle clears the pin. Only those pins: the lock is held across a host's start, and no
-// other session is archived or set aside unasked with a pin read first.
+// one being archived. Only those pins: the lock is held across a host's start, and no other session is archived or
+// set aside unasked with a pin read first (a spec's build sets it aside pinned or not, clearing the pin).
 func (s *Service) writeRow(ctx context.Context, se Session, p Patch) error {
-	if p.Pinned != nil && *p.Pinned && (se.ScheduleTargetID != nil || rowKind(se) == apitypes.SessionKindSpec) {
+	if p.Pinned != nil && *p.Pinned && se.ScheduleTargetID != nil {
 		defer s.Lock(se.ID)()
 		cur, err := s.Store.Get(ctx, se.ID)
 		if errors.Is(err, ErrNotFound) {
