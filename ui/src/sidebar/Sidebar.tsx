@@ -410,9 +410,9 @@ function RenameDialog({
 // window switch, after a click): only that arms the recap card.
 const keyFocus = (el: HTMLElement) => el.matches(":focus-visible");
 
-// LiveLead is a running session's last line: how long its turn has run (on
-// the sidebar's minute clock), what is queued behind it, its background
-// tasks.
+// LiveLead is a running session's last line: what its turn does (the helper
+// model's few words, once there are some) and how long it has run (on the
+// sidebar's minute clock), what is queued behind it, its background tasks.
 function LiveLead({ lead }: { lead: Extract<LineTwo, { kind: "live" }> }) {
   const { t } = useTranslation("sidebar");
   const clock = useMinuteClock();
@@ -420,11 +420,17 @@ function LiveLead({ lead }: { lead: Extract<LineTwo, { kind: "live" }> }) {
   if (lead.turnStartedAt) {
     // Under a minute (or ahead of the clock's last tick) it just started.
     const span = clock - Date.parse(lead.turnStartedAt);
-    parts.push(
-      span >= 60_000
-        ? t("liveTurn", { time: formatDuration(span) })
-        : t("liveTurnNew"),
-    );
+    if (lead.doing) {
+      // What it does leads; how long it runs follows, from a minute on.
+      parts.push(lead.doing);
+      if (span >= 60_000) parts.push(formatDuration(span));
+    } else {
+      parts.push(
+        span >= 60_000
+          ? t("liveTurn", { time: formatDuration(span) })
+          : t("liveTurnNew"),
+      );
+    }
   }
   if (lead.queued > 0) {
     parts.push(t("liveQueued", { n: formatNumber(lead.queued) }));
@@ -477,7 +483,13 @@ function LineLead({
     case "course":
       return <CourseLine course={lead.course} live={active} turn={turn} />;
     case "busy": {
-      const title = t("busyChild", { title: titleOf(lead.child) });
+      // What the child's running turn does, once the helper model said it;
+      // its title while it waits for the owner.
+      const working =
+        lead.child.status === "working" || lead.child.status === "queued";
+      const title = t("busyChild", {
+        title: (working && lead.child.doing) || titleOf(lead.child),
+      });
       return (
         <>
           <span title={title}>{title}</span>

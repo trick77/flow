@@ -12,7 +12,13 @@ export type LineTwo =
   | { kind: "course"; course: Course }
   | { kind: "busy"; child: SessionSummary; more: number }
   | { kind: "spec"; spec: SessionSummary; superseded: boolean }
-  | { kind: "live"; turnStartedAt?: string; queued: number; bg: number }
+  | {
+      kind: "live";
+      turnStartedAt?: string;
+      doing?: string;
+      queued: number;
+      bg: number;
+    }
   | { kind: "work"; work: Work; repo: string; more: number }
   | { kind: "noRepo" }
   | { kind: "none" };
@@ -58,7 +64,8 @@ const waits = (s: string): s is Waiting =>
 
 // lineTwo picks the lead of a row's second line: what the session waits
 // for, an approved spec's plan facts or a build's course, the running child
-// while folded (open: unfolded), its running turn, where its work stands (the
+// while folded (open: unfolded), its running turn (in the helper model's few
+// words once there are some), where its work stands (the
 // repository that tells most, how many others have work); a session without a
 // repository says so, one whose work was not read yet leads with nothing. Never
 // the recap (the hover card shows it) nor the branch: both mostly repeat the
@@ -92,8 +99,10 @@ export function lineTwo(row: Row, open: boolean): LineTwo {
         : undefined;
     const queued = s.queued ?? 0;
     const bg = s.backgroundTasks;
+    // What the running turn does, in the helper model's few words.
+    const doing = turnStartedAt ? s.doing || undefined : undefined;
     if (turnStartedAt || queued > 0 || bg > 0) {
-      return { kind: "live", turnStartedAt, queued, bg };
+      return { kind: "live", turnStartedAt, doing, queued, bg };
     }
   }
   if (s.repos.length === 0) return { kind: "noRepo" };

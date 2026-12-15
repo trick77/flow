@@ -81,18 +81,19 @@ export const sidebar = {
   showChildren: "Show started sessions",
   hideChildren: "Hide started sessions",
   // On a row's last line while they are folded: the most urgent one
-  // running, and how many others run.
+  // running (what its turn does, else its title), and how many others run.
   busyChild: "↳ {{title}}",
   busyMore: "+{{n}}",
-  // A row's second line (lineTwo): what the
-  // session waits for, or a word per status when the text is not known.
+  // A row's second line (lineTwo): what the session waits for, or a word
+  // per status when the text is not known.
   waitsQuestion: "Asks: {{text}}",
   waitsPlan: "Plan: {{text}}",
   waitsApproval: "Allow: {{text}}",
   waitsQuestionBare: "Asks a question",
   waitsPlanBare: "Plan ready",
   waitsApprovalBare: "Needs approval",
-  // Its running turn: how long it runs, messages queued behind it,
+  // Its running turn: how long it runs (after what it does, in the helper
+  // model's few words, once there are some), messages queued behind it,
   // background tasks running.
   liveTurn: "Working {{time}}",
   liveTurnNew: "Just started",
