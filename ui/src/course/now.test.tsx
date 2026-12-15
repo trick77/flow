@@ -1,5 +1,5 @@
 import type { Course, CourseStep } from "../api/types.gen";
-import { now } from "./model";
+import { current, now, staleCheck } from "./model";
 import { waitOf } from "./WaitLine";
 
 const step = (
@@ -103,30 +103,42 @@ describe("now", () => {
   });
 });
 
+// While the plan waits it runs, and the running step leads: the check's state
+// shows in what the plan waits on (staleCheck), not in where the course
+// stands. Once approved the check holds up no step to come.
 describe("a spec session's stale plan check", () => {
-  const stale = (plan: CourseStep["state"]) =>
+  const stale = (plan: CourseStep["state"], ...more: CourseStep[]) =>
     course(
       step("plan", plan, { version: 3 }),
       step("plan_check", "stale", { read: 2 }),
+      ...more,
     );
 
-  it("is named while the plan waits, and waits for nobody once approved", () => {
+  it("stays beside the waiting plan, and waits for nobody once approved", () => {
     expect(now(session("plan", stale("running")), [])).toMatchObject({
       mode: "you",
       why: "plan",
       step: { id: "plan" },
     });
+    expect(staleCheck(stale("running"))?.id).toBe("plan_check");
+    expect(staleCheck(stale("done"))).toBeUndefined();
     expect(now(session("idle", stale("done")), [])).toBeUndefined();
+    expect(current(stale("done", step("units", "pending")))?.id).toBe("units");
   });
 
-  it("names a check nobody read while the plan waits, not once approved", () => {
-    const unread = (plan: CourseStep["state"]) =>
-      course(step("plan", plan, { version: 1 }), step("plan_check", "missing"));
+  it("leaves a check nobody read behind once the plan is approved", () => {
+    const unread = (plan: CourseStep["state"], ...more: CourseStep[]) =>
+      course(
+        step("plan", plan, { version: 1 }),
+        step("plan_check", "missing"),
+        ...more,
+      );
     expect(now(session("plan", unread("running")), [])).toMatchObject({
       mode: "you",
       why: "plan",
       step: { id: "plan" },
     });
     expect(now(session("idle", unread("done")), [])).toBeUndefined();
+    expect(current(unread("done", step("units", "pending")))?.id).toBe("units");
   });
 });

@@ -59,10 +59,10 @@ const ranks: Work["state"][] = [
   "clean",
 ];
 
-// workOf is one repository's state in a ship course: a red gate on HEAD, its
-// release, its merge, an open pull request (with commits beyond what is
-// pushed), commits not pushed, pushed without a pull request, nothing ahead
-// of the base. With one repository in the cycle the course's steps carry
+// workOf is one repository's state in a course, a build's or a ship
+// session's: a red gate on HEAD, its release, its merge, an open pull request
+// (with commits beyond what is pushed), commits not pushed, pushed without a
+// pull request, nothing ahead of the base. With one repository in the cycle the course's steps carry
 // none: they are the first work entry's (the course's repository), another
 // repository's worktree has only git's word.
 export function workOf(c: Course, w: CourseWork): Work {
