@@ -34,6 +34,9 @@ var (
 // tagReadWait bounds one repository's read (origin over the network): a hung remote is read again next tick.
 var tagReadWait = 2 * time.Minute
 
+// tagFreshWait bounds the read ahead of a message (fresh): a slow origin holds the message back no longer.
+var tagFreshWait = 5 * time.Second
+
 // tagBatch bounds the version tags one read fetches and checks: the rest wait for the next tick.
 const tagBatch = 10
 
@@ -116,6 +119,18 @@ func (s *stamper) poke() {
 	select {
 	case s.kick <- struct{}{}:
 	default:
+	}
+}
+
+// fresh reads once for every watch and returns when it is done or ctx ends: ahead of a message, so a release made
+// while the session rested (long after the clocked window) is in the course the agent is told with it. A read the
+// loop runs at the same time only reads twice: found is told a tag once (the host drops the second).
+func (s *stamper) fresh(ctx context.Context) {
+	s.mu.Lock()
+	n := len(s.watches)
+	s.mu.Unlock()
+	if n > 0 {
+		s.round(ctx, true)
 	}
 }
 

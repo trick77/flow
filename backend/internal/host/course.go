@@ -355,17 +355,48 @@ func (h *Host) courseTagged(repo, tag string) {
 	h.append(event.KindCourseTagged, "", event.CourseTagged{Repo: repo, Tag: tag})
 }
 
-// courseWrite logs course.updated when the steps differ from the last one logged. Callers hold mu.
-func (h *Host) courseWrite() {
-	if h.course == nil || h.stopped {
-		return
-	}
-	c := event.CourseUpdated{Steps: h.course.Steps(h.courseGit), Backs: h.course.Backs(h.courseGit),
+// noticeCompacted is the Claude sidecar's notice that the provider compacted the conversation: what the agent was
+// told before it may be gone. The OpenCode adapter reports no compaction.
+const noticeCompacted = "context_compacted"
+
+// clears reports whether an owner's text is the command that empties the provider's conversation.
+func clears(text string) bool {
+	cmd, _, _ := strings.Cut(strings.TrimSpace(text), " ")
+	return cmd == "/clear"
+}
+
+// courseNow is the course as it stands, the payload of course.updated. Callers hold mu; h.course is not nil.
+func (h *Host) courseNow() event.CourseUpdated {
+	return event.CourseUpdated{Steps: h.course.Steps(h.courseGit), Backs: h.course.Backs(h.courseGit),
 		Head: h.course.Head(h.courseGit), Spans: h.course.Spans(), Units: h.course.Units(), Mocks: h.course.Mocks(),
 		Objections: h.course.Objections(), Passes: h.course.Passes(), GateLine: h.course.GateLine(h.courseGit),
 		Pull: h.course.Pull(), Release: h.course.Release(), Pulls: h.course.Pulls(), Releases: h.course.Releases(),
 		Earlier: h.course.Earlier(), Ship: h.course.Ship(), Work: h.course.Work(h.courseGit),
 		Deploy: h.course.Deploy()}
+}
+
+// courseNote is the course the agent is told ahead of a turn's message whose text for the agent is text: what
+// course.Note makes of it, when that differs from what the agent was told last. The agent answers from its own
+// context otherwise, and the host closes steps the agent never saw close (a tag found on origin between two turns).
+// It goes ahead of the newest message only, so everything the provider cached before it still holds; a command (a
+// text beginning with "/") takes none, as the provider would no longer read it as one. Callers hold mu.
+func (h *Host) courseNote(text string) string {
+	if h.course == nil || h.stopped || strings.HasPrefix(text, "/") {
+		return ""
+	}
+	n := course.Note(h.courseNow(), h.course.MainRepo())
+	if n == h.courseTold {
+		return ""
+	}
+	return n
+}
+
+// courseWrite logs course.updated when the steps differ from the last one logged. Callers hold mu.
+func (h *Host) courseWrite() {
+	if h.course == nil || h.stopped {
+		return
+	}
+	c := h.courseNow()
 	b, err := json.Marshal(c)
 	if err != nil || bytes.Equal(b, h.courseLast) {
 		return

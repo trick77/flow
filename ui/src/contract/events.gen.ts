@@ -331,6 +331,11 @@ export interface TurnStarted {
   trigger?: TurnTrigger;
   /** Only with trigger: when the schedule was due, as the provider reports it. */
   scheduledFor?: string;
+  /**
+   * The course as the host told it to the agent ahead of the turn's message; absent when the agent was
+   * told nothing new. Never part of message.user.
+   */
+  courseNote?: string;
 }
 
 /** lost: the agent process ended mid-turn (crash, sandbox stop); the host writes it on its next start. */
@@ -1306,8 +1311,13 @@ export interface CoursePull {
 
 /** The cycle's release: the last release command of the session that ended ok. */
 export interface CourseRelease {
-  /** When the release command started. */
+  /** When the release command started; with tagged, when the host found the tag. */
   at: string;
+  /**
+   * No release command of the session closed the step: a version tag on origin that holds the merge did
+   * (course.tagged).
+   */
+  tagged?: boolean;
   /**
    * The first GitHub Actions run address (https://github.com/<owner>/<repo>/actions/runs/<id>) the
    * command printed; absent when it printed none.

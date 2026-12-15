@@ -1340,6 +1340,7 @@ export interface CourseDeploy {
 /** The cycle's release, as course.updated logs it (contract/events.schema.json, CourseRelease). */
 export interface CourseRelease {
   at: string;
+  tagged?: boolean;
   run?: string;
   version?: string;
   repo?: string;

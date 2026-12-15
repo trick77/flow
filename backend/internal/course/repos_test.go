@@ -172,7 +172,7 @@ func TestCourse_aPushToAnotherRepositoryKeepsTheRelease(t *testing.T) {
 	if r := want(t, l.f.Steps(git), event.CourseStepIdRelease, event.CourseStateDone, 0); r.At == nil || !r.At.Equal(l.at) {
 		t.Fatalf("release %+v", r)
 	}
-	if rel := l.f.Release(); rel == nil || rel.Version != "0.1.210" || l.f.AwaitingTag() != nil {
+	if rel := l.f.Release(); rel == nil || rel.Version != "0.1.210" || !rel.Tagged || l.f.AwaitingTag() != nil {
 		t.Fatalf("release %+v, awaiting %+v", rel, l.f.AwaitingTag())
 	}
 }

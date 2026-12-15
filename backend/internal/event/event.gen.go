@@ -456,6 +456,9 @@ type TurnStarted struct {
 	Trigger TurnTrigger `json:"trigger,omitempty"`
 	// Only with trigger: when the schedule was due, as the provider reports it.
 	ScheduledFor *time.Time `json:"scheduledFor,omitempty"`
+	// The course as the host told it to the agent ahead of the turn's message; absent when the agent was told
+	// nothing new. Never part of message.user.
+	CourseNote string `json:"courseNote,omitempty"`
 }
 
 // TurnOutcome: lost: the agent process ended mid-turn (crash, sandbox stop); the host writes it on its next
@@ -1577,8 +1580,11 @@ type CoursePull struct {
 
 // CourseRelease: The cycle's release: the last release command of the session that ended ok.
 type CourseRelease struct {
-	// When the release command started.
+	// When the release command started; with tagged, when the host found the tag.
 	At time.Time `json:"at"`
+	// No release command of the session closed the step: a version tag on origin that holds the merge did
+	// (course.tagged).
+	Tagged bool `json:"tagged,omitempty"`
 	// The first GitHub Actions run address (https://github.com/<owner>/<repo>/actions/runs/<id>) the command
 	// printed; absent when it printed none.
 	Run string `json:"run,omitempty"`

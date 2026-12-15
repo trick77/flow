@@ -284,6 +284,9 @@ type Host struct {
 	courseLast    []byte
 	courseReading bool
 	courseAgain   bool
+	// courseTold is the course as the agent was told it last (courseNote), from the log's turn.started; "" once
+	// the provider compacted its context, so the next turn tells it again.
+	courseTold string
 	// clones are the repositories found below the session directory (discover), read with the worktrees; tops the
 	// toplevels looked at already; repoDirs each repository's directory and default branch (worktrees first), where
 	// tags waits for its tag.
@@ -628,11 +631,23 @@ const NoticeProviderSession = "provider_session"
 // worktrees.
 func (h *Host) observe(turn string, p any) {
 	switch p := p.(type) {
-	case *event.UserMessage, *event.MessageQueued:
+	case *event.UserMessage:
+		h.messaged = true
+		if clears(p.Text) {
+			h.courseTold = "" // the provider's conversation starts over: what the agent was told is gone
+		}
+	case *event.MessageQueued:
 		h.messaged = true
 	case *event.Notice:
 		if p.Code == NoticeProviderSession && turn != "" {
 			h.provider = true
+		}
+		if p.Code == noticeCompacted {
+			h.courseTold = ""
+		}
+	case *event.TurnStarted:
+		if p.CourseNote != "" {
+			h.courseTold = p.CourseNote
 		}
 	case *event.SessionStarted:
 		if p.Mode != "" {
@@ -667,6 +682,9 @@ func (h *Host) observe(turn string, p any) {
 	case *event.SessionBackground:
 		h.background = p.Count
 	case *event.TurnEnded:
+		if p.Outcome == event.TurnOutcomeError || p.Outcome == event.TurnOutcomeLost {
+			h.courseTold = "" // its message may never have reached the provider: told again
+		}
 		if !h.provider {
 			break
 		}
@@ -809,6 +827,12 @@ func (e *CommandError) Error() string { return e.Code + ": " + e.Detail }
 
 // Command applies one command; duplicate is true when its id was seen before (nothing is applied again).
 func (h *Host) Command(c event.Command) (duplicate bool, err error) {
+	if c.Kind == event.CmdMessageSend && h.tags != nil {
+		// Off the lock: origin's tags for a merge still waiting, so the course told with the message is today's.
+		ctx, cancel := context.WithTimeout(h.jobsCtx, tagFreshWait)
+		h.tags.fresh(ctx)
+		cancel()
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if c.ID == "" || c.Session != h.cfg.Spec.Session.ID {
@@ -1602,13 +1626,23 @@ func (h *Host) startTurn(cmd string, m event.MessageSend, reports []event.Messag
 			h.cfg.Log.Error("child.reported", "message", r.MessageID, "err", err)
 		}
 	}
-	h.openTurn(turn, cmd, m)
+	text := agentText(m, delivered, forkFirst)
+	note := h.courseNote(text)
+	h.openTurn(turn, cmd, m, note)
 	id := cmd
 	if id == "" {
 		id = m.MessageID
 	}
 	m.WhenBusy, m.Report = "", nil
-	m.Text = agentText(m, delivered, forkFirst)
+	m.Text = text
+	switch {
+	case note == "":
+	case m.Origin == event.MessageOriginUser && !forkFirst && m.Spec == nil:
+		m.Text = note + "\n\n" + text
+	default:
+		// A text that opens with Flow's own line (who speaks, a fork's note, a spec) keeps it first.
+		m.Text = text + "\n\n" + note
+	}
 	m.Spec = nil // in the text now
 	if c, err := event.NewCommand(id, h.cfg.Spec.Session.ID, event.CmdMessageSend, m); err == nil {
 		// The snapshot is taken before the adapter gets the message (facts.go): the turn's change begins where the
@@ -1627,13 +1661,14 @@ func (h *Host) startTurn(cmd string, m event.MessageSend, reports []event.Messag
 	return nil
 }
 
-// openTurn opens the turn of a user message already logged; callers hold mu.
-func (h *Host) openTurn(turn, cmd string, m event.MessageSend) {
+// openTurn opens the turn of a user message already logged; callers hold mu. note is the course the agent is told
+// ahead of the message (courseNote), "" for none.
+func (h *Host) openTurn(turn, cmd string, m event.MessageSend, note string) {
 	h.turns++
 	h.turn, h.providerTurn, h.turnFrom = turn, false, m.Origin
 	h.turnStart = h.cfg.Now()
 	h.append(event.KindTurnStarted, cmd, event.TurnStarted{MessageID: m.MessageID, Provider: h.cfg.Spec.Session.Provider,
-		Model: h.model, Effort: h.effort})
+		Model: h.model, Effort: h.effort, CourseNote: note})
 	h.setStatus(event.SessionStatusWorking)
 }
 
@@ -1845,7 +1880,7 @@ func (h *Host) steeredStart(id string) {
 		h.drain()
 		return
 	}
-	h.openTurn(turn, "", m)
+	h.openTurn(turn, "", m, "") // the adapter has its text already
 	h.carrySnapshots()
 }
 

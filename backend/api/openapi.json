@@ -1878,6 +1878,7 @@
         "description": "The cycle's release, as course.updated logs it (contract/events.schema.json, CourseRelease).",
         "properties": {
           "at": { "type": "string", "format": "date-time" },
+          "tagged": { "type": "boolean" },
           "run": { "type": "string" },
           "version": { "type": "string" },
           "repo": { "type": "string" }

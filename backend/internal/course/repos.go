@@ -879,7 +879,7 @@ func (f *Fold) Tagged(repo, tag string, at time.Time) bool {
 	if repo == "" {
 		return false
 	}
-	rel := &event.CourseRelease{At: at, Version: tag}
+	rel := &event.CourseRelease{At: at, Version: tag, Tagged: true}
 	m := mark{f.seq, at}
 	if repo == f.mainRepo() {
 		if f.steps[event.CourseStepIdMerge].state != event.CourseStateDone ||
