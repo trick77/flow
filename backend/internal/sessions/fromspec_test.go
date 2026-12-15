@@ -307,6 +307,43 @@ func TestFromSpec_noText(t *testing.T) {
 	}
 }
 
+// A build from a spec keeps the spec's title when the owner sends a note along: the plan is the task, so the note
+// names nothing and the helper is not asked. A title the owner gives wins.
+func TestFromSpec_title(t *testing.T) {
+	r := newRig(t)
+	titles := &fakeTitler{title: "Deploy at the End", ok: true}
+	r.svc.Titles = titles
+	build := func(clientID, extra string) apitypes.SessionSummary {
+		t.Helper()
+		spec := approvedSpec(t, r, "p1")
+		seedSpecLog(t, r, spec)
+		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","specId":"`+
+			spec+`",`+extra+`"message":{"clientId":"`+clientID+`","text":"deploy at the end"}}`)
+		if w.Code != http.StatusCreated {
+			t.Fatalf("create: %d %s", w.Code, w.Body)
+		}
+		var s apitypes.Session
+		_ = json.Unmarshal(w.Body.Bytes(), &s)
+		return s.Summary
+	}
+	s := build("m1", "")
+	if s.Title != "The spec" || s.TitlePending {
+		t.Errorf("with a note: title %q, pending %v", s.Title, s.TitlePending)
+	}
+	if se := row(t, r, s.ID); se.Title != "The spec" || se.TitleSource != "derived" || se.TitlePending {
+		t.Errorf("row: title %q, source %q, pending %v", se.Title, se.TitleSource, se.TitlePending)
+	}
+	if got := userMessages(t, r, s.ID); len(got) != 1 || got[0].Text != "deploy at the end" {
+		t.Errorf("first message %+v", got)
+	}
+	if s := build("m2", `"title":"My own name",`); s.Title != "My own name" || s.TitlePending {
+		t.Errorf("with an owner's title: title %q, pending %v", s.Title, s.TitlePending)
+	}
+	if n := titles.count(); n != 0 {
+		t.Errorf("the helper was asked %d times", n)
+	}
+}
+
 // A message with no text stands for the build it starts as the session's task and in the recap.
 func TestMessageText(t *testing.T) {
 	for _, tc := range []struct {

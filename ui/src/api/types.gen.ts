@@ -1470,7 +1470,10 @@ export interface SessionCreate {
    * sent nor archived exists: conflict (field revises).
    */
   revises?: string;
-  /** Else derived from the first message. */
+  /**
+   * Else the spec's title for a build from a spec (specId), with or without a text; else derived from
+   * the first message.
+   */
   title?: string;
   message?: MessageCreate;
   /**

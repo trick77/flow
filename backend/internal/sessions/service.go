@@ -705,8 +705,10 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 	case title != "":
 		source = "owner"
 	}
-	if title == "" && bare {
-		// The spec's own title: no text of the owner's to derive one from.
+	// A build from a spec is named after the spec: the plan is the task, the owner's text a note to it, and nothing
+	// for the helper to name the session after.
+	named := title == "" && in.SpecID != "" && cutTitle(specTitle) != ""
+	if named {
 		title = cutTitle(specTitle)
 	} else if title == "" && in.Message != nil {
 		// Derived from the message's first line, which may hold a tab or a CR: never refused for it.
@@ -735,7 +737,7 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 	}
 	// The helper's title comes seconds later (retitle): browsers show a placeholder meanwhile, not the derived line,
 	// which stays the fallback.
-	se.TitlePending = source == "derived" && in.Message != nil && !bare && s.Titles != nil
+	se.TitlePending = source == "derived" && in.Message != nil && !bare && !named && s.Titles != nil
 	if in.Message != nil {
 		se.ClientID = in.Message.ClientID
 	}
