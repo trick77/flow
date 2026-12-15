@@ -33,6 +33,9 @@ import type {
   TurnTrigger,
   TypedEvent,
 } from "../contract/events.gen";
+import type { Course, CourseSpan, CourseStepId } from "../api/types.gen";
+import { stepKey } from "../course/model";
+import { resultPrint } from "../course/results/data";
 import { fileLabel, findUrls, parsePreviewLink } from "../preview/previewLink";
 import { sameLine, type StreamState } from "./state";
 
@@ -367,6 +370,29 @@ export interface PlanItem extends Placed {
   open: boolean;
 }
 
+// A station's marker: where a pass of a course step began (its span's seq,
+// often before the course.updated that named it). course is the snapshot as
+// of the pass's last change while it was its step's newest.
+export interface StationItem extends Placed {
+  type: "station";
+  key: string;
+  seq: number;
+  span: CourseSpan;
+  course: Course;
+}
+
+// A step's result as one course.updated changed it (resultPrint), at that
+// event's seq; the snapshot holds what it showed then.
+export interface ResultItem extends Placed {
+  type: "result";
+  key: string;
+  seq: number;
+  step: CourseStepId;
+  repo?: string;
+  at: string;
+  course: Course;
+}
+
 // A message waiting in the session's queue (message.queued until its
 // message.dequeued).
 export interface QueuedMessage {
@@ -438,7 +464,9 @@ export type TimelineItem =
   | ResumedItem
   | NoticeItem
   | ChildStartedItem
-  | ChildReportedItem;
+  | ChildReportedItem
+  | StationItem
+  | ResultItem;
 
 // The agent thinks right now: the open turn's latest activity is a thinking
 // estimate (a pass-through with display thinking). A marker without data.
@@ -545,6 +573,8 @@ export interface Folded {
   // finished: each may have changed the worktree, so an open diff panel
   // reads again when it grows. No file event exists before turn end.
   fileTouches: number;
+  // The last course.updated snapshot; absent in a session without a course.
+  course?: Course;
 }
 
 // open: a request of this turn that has no resolution yet. A request whose
@@ -1104,6 +1134,13 @@ function createFolder(): Folder {
   let compactions: Compaction[] = [];
   let compactedNow: Compaction | undefined;
   let fileTouches = 0;
+  // The course: its last snapshot, the station markers and results in seq
+  // order, kept apart from items and merged in by seq (snapshot). Markers
+  // stay once seen: the host's span list drops its oldest.
+  let course: Course | undefined;
+  let marks: (StationItem | ResultItem)[] = [];
+  const stationSig = new Map<string, string>();
+  const prints = new Map<string, string>();
   // The last seq seen: an item or row an event without one creates takes it.
   let seqNow: number | undefined;
   // stamp gives a new item or row its place in the log (Placed).
@@ -1490,6 +1527,72 @@ function createFolder(): Folder {
   const userShell = (e: TypedEvent): boolean =>
     (e.kind === "tool.started" && e.data.origin === "user") ||
     (e.kind === "tool.finished" && tools.get(e.data.toolId)?.origin === "user");
+
+  // place puts a marker or result in seq order, a new one after those of
+  // its seq, a changed one in its old place.
+  const place = (m: StationItem | ResultItem) => {
+    const at = marks.findIndex((x) => x.key === m.key);
+    marks = [...marks];
+    if (at >= 0) {
+      marks[at] = m;
+      return;
+    }
+    const i = marks.findIndex((x) => x.seq > m.seq);
+    marks.splice(i < 0 ? marks.length : i, 0, m);
+  };
+
+  // foldCourse takes a course snapshot: a marker for each pass not seen
+  // before, the newest pass of a step kept up with its step, and a result
+  // for each step whose result changed. Something new closes the turn's
+  // open group: what the agent does next shows below it.
+  const foldCourse = (c: Course, seq: number, ts: string) => {
+    let added = false;
+    const newest = new Map<string, CourseSpan>();
+    for (const sp of c.spans ?? []) {
+      const k = stepKey({ id: sp.step, repo: sp.repo });
+      if ((newest.get(k)?.seq ?? -1) < sp.seq) newest.set(k, sp);
+    }
+    for (const sp of c.spans ?? []) {
+      const k = stepKey({ id: sp.step, repo: sp.repo });
+      const key = `station:${k}:${sp.seq}`;
+      const step = c.steps.find((s) => stepKey(s) === k);
+      const latest = newest.get(k) === sp;
+      const sig = latest
+        ? JSON.stringify([sp, step, step && resultPrint(c, step)])
+        : JSON.stringify(sp);
+      const had = marks.find((m) => m.key === key) as StationItem | undefined;
+      if (had !== undefined && stationSig.get(key) === sig) continue;
+      if (had !== undefined && !latest && had.span.end === sp.end) continue;
+      stationSig.set(key, sig);
+      place({
+        type: "station",
+        key,
+        seq: sp.seq,
+        span: sp,
+        course: latest || had === undefined ? c : had.course,
+      });
+      if (had === undefined) added = true;
+    }
+    for (const s of c.steps) {
+      const k = stepKey(s);
+      const print = resultPrint(c, s);
+      if (print === undefined || print === prints.get(k)) continue;
+      prints.set(k, print);
+      const r: ResultItem = {
+        type: "result",
+        key: `result:${k}:${seq}`,
+        seq,
+        step: s.id,
+        at: ts,
+        course: c,
+      };
+      if (s.repo !== undefined) r.repo = s.repo;
+      place(r);
+      added = true;
+    }
+    if (added) closeTurnFold(openTurn);
+    course = c;
+  };
 
   const apply = (e: TypedEvent) => {
     // The owner's own command is not the agent doing something.
@@ -2170,6 +2273,9 @@ function createFolder(): Folder {
         items.push(stamp(r));
         break;
       }
+      case "course.updated":
+        foldCourse(e.data, e.seq ?? seqNow ?? 0, e.ts);
+        break;
       default:
         // No row: settings, worktrees, the started session's own
         // session.reported, pull requests (later areas).
@@ -2250,6 +2356,19 @@ function createFolder(): Folder {
     }
     liveSnaps = nextLive;
     dirty.clear();
+    if (course !== undefined) out.course = course;
+    // The course's markers and results stand before the first item of their
+    // seq or later.
+    if (marks.length > 0) {
+      const merged: TimelineItem[] = [];
+      let j = 0;
+      for (const it of out.items) {
+        const seq = it.seq ?? -Infinity;
+        while (j < marks.length && marks[j].seq <= seq) merged.push(marks[j++]);
+        merged.push(it);
+      }
+      out.items = merged.concat(marks.slice(j));
+    }
 
     for (const q of questions.values()) {
       if (q.open) out.pendingQuestion = snaps.get(q) as QuestionItem;
