@@ -1045,31 +1045,6 @@ type CheckRan struct {
 	Failed []CheckFailure `json:"failed,omitempty"`
 }
 
-// WorkUpdated: Where the work of a session without a course stands, per worktree, whole: written by the host
-// when it changes. From git, the session's own gh pr create and merge calls and its gate runs; never from
-// GitHub.
-type WorkUpdated struct {
-	Repos []WorkRepo `json:"repos"`
-}
-
-// WorkRepo is part of the contract.
-type WorkRepo struct {
-	// owner/name, as in worktree.added.
-	Repo string `json:"repo"`
-	// Commits of HEAD not in its base; 0 also when the base holds their changes (merged by rebase).
-	Ahead int `json:"ahead"`
-	// origin's branch is at HEAD.
-	Pushed bool `json:"pushed"`
-	// The pull request the session created in it last; absent: none.
-	Pull int `json:"pull,omitempty"`
-	// The session merged its work (gh pr merge, a push to the default branch), and committed nothing since.
-	Merged bool `json:"merged,omitempty"`
-	// The last gate run on HEAD failed.
-	GateFailed bool `json:"gateFailed,omitempty"`
-	// The step that run failed in; absent when not known.
-	GateStep string `json:"gateStep,omitempty"`
-}
-
 // PullRequestState is part of the contract.
 type PullRequestState string
 
@@ -1633,6 +1608,45 @@ type CourseEarlier struct {
 	Spans []CourseSpan `json:"spans,omitempty"`
 }
 
+// CourseWork: One worktree or clone of the session as the last git read found it.
+type CourseWork struct {
+	// owner/name.
+	Repo string `json:"repo"`
+	// Commits of HEAD not in its base; 0 also when the base holds their changes (merged by rebase).
+	Ahead int `json:"ahead"`
+	// origin's branch is at HEAD.
+	Pushed bool `json:"pushed"`
+	// The last gate run (check.ran) on HEAD failed.
+	GateFailed bool `json:"gateFailed,omitempty"`
+	// The step that run failed in; absent when not known.
+	GateStep string `json:"gateStep,omitempty"`
+}
+
+// CourseDeployState is part of the contract.
+type CourseDeployState string
+
+// CourseDeployState values.
+const (
+	CourseDeployStateRunning CourseDeployState = "running"
+	CourseDeployStateDone    CourseDeployState = "done"
+	CourseDeployStateFailed  CourseDeployState = "failed"
+)
+
+// CourseDeployStateValues lists every CourseDeployState.
+var CourseDeployStateValues = []CourseDeployState{CourseDeployStateRunning, CourseDeployStateDone, CourseDeployStateFailed}
+
+// CourseDeploy: A deploy run the session started, as the deploy tool's last answer about it said.
+type CourseDeploy struct {
+	State CourseDeployState `json:"state"`
+	// The version the target runs after it; absent when the answer named none.
+	Version string `json:"version,omitempty"`
+	Server  string `json:"server,omitempty"`
+	// <project>/<service>.
+	Target string `json:"target,omitempty"`
+	// When that answer came.
+	At time.Time `json:"at"`
+}
+
 // CourseUpdated: An orchestrated session's course as the host sees it now, whole: written when a stamp changes.
 // Built from the log and git only, never from what the agent says.
 type CourseUpdated struct {
@@ -1674,6 +1688,13 @@ type CourseUpdated struct {
 	Earlier []CourseEarlier `json:"earlier,omitempty"`
 	// HEAD of the session's first worktree when the course was last read.
 	Head string `json:"head,omitempty"`
+	// The course of a session without steps of its own (a standard session): only its gate, merge, release and
+	// deploy count, new commits after a merge open the next cycle; no merge guard.
+	Ship bool `json:"ship,omitempty"`
+	// Each worktree and clone as the last git read found it, with its gate runs; absent before the first read.
+	Work []CourseWork `json:"work,omitempty"`
+	// The last deploy run this session started in the cycle, while its release is the current one; absent when none.
+	Deploy *CourseDeploy `json:"deploy,omitempty"`
 }
 
 // CourseRefused: The merge guard stopped a command: the steps it lacked for head.
@@ -1843,7 +1864,6 @@ const (
 	KindPullRequestsUpdated EventKind = "pull_requests.updated"
 	KindGateQueued          EventKind = "gate.queued"
 	KindGateStarted         EventKind = "gate.started"
-	KindWorkUpdated         EventKind = "work.updated"
 	KindCourseUpdated       EventKind = "course.updated"
 	KindCourseRefused       EventKind = "course.refused"
 	KindCourseOverridden    EventKind = "course.overridden"
@@ -1907,7 +1927,6 @@ var EventKindInfos = []EventKindInfo{
 	{Kind: KindPullRequestsUpdated, Ephemeral: false, Sidecar: false, New: func() any { return new(PullRequestsUpdated) }},
 	{Kind: KindGateQueued, Ephemeral: false, Sidecar: false, New: func() any { return new(GateQueued) }},
 	{Kind: KindGateStarted, Ephemeral: false, Sidecar: false, New: func() any { return new(GateStarted) }},
-	{Kind: KindWorkUpdated, Ephemeral: false, Sidecar: false, New: func() any { return new(WorkUpdated) }},
 	{Kind: KindCourseUpdated, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseUpdated) }},
 	{Kind: KindCourseRefused, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseRefused) }},
 	{Kind: KindCourseOverridden, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseOverridden) }},

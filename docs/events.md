@@ -331,7 +331,7 @@ logged before it) keeps the planned shape.
 
 | Event | Written | Carries |
 |---|---|---|
-| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `units` (the cycle's implementer runs), `mocks` (the mock rounds' pages), `objections` (the cycle's plan check passes', by `pass`), `passes` (the code review passes and their findings), `gateLine` (the passing push hook's last line), `pull` (the cycle's pull request), `release` (the cycle's release), `pulls`/`releases` (per repository, with `repo`, only while more than one is in the cycle), `earlier` (the finished cycles before it), `head`; Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
+| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `units` (the cycle's implementer runs), `mocks` (the mock rounds' pages), `objections` (the cycle's plan check passes', by `pass`), `passes` (the code review passes and their findings), `gateLine` (the passing push hook's last line), `pull` (the cycle's pull request), `release` (the cycle's release), `pulls`/`releases` (per repository, with `repo`, only while more than one is in the cycle), `earlier` (the finished cycles before it), `head`, `ship`/`work`/`deploy` (an owner's own session, below); Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
 | `course.refused` | by the host when its guard denies a merge command | `command`, `missing` (step ids), `head`, `repo` (the repository it merges in, when known); a recap item |
 | `course.overridden` | by the host for the owner's `course.override` | `head`; holds for that commit, never used up; a recap item |
 | `course.repo` | by the host when a shell command names a directory below the session directory whose git toplevel no worktree holds | `path` (the toplevel), `repo` (owner/name from origin's URL), `default` (origin/HEAD, else master, else main); from here on commands there count for it, a push to its default merges |
@@ -627,12 +627,15 @@ flow note names: an agent told to fix the flaky tests reads it there, with no to
 a file beside `.sessions/`: Claude Code gets it as an additional directory (like `.history/`); a read outside those
 asks first. A write that fails is logged; the next run writes the file whole again.
 
-`work.updated` has no timeline row: where the work of an owner's session without a course stands, per worktree, for
-the sidebar's second line. The host logs it whole when it changes: `ahead` and `pushed` from git (`turnfacts.Push`,
-read at start, after `commits.added`, `worktree.added`, a turn's end and a shell call that may move git), `pull` from a
-`gh pr create` it ran (`result.pullRequest`), `merged` from its own `gh pr merge` or push to the default branch (gone
-once HEAD moves), `gateFailed`/`gateStep` from the last `check.ran` on HEAD. Nothing comes from GitHub: a merge or
-close there is not seen. Flow keeps the last one on the session row (`sessions.work`), the summary carries it.
+An owner's own session (not a spec, not one another session started, not a replay) keeps a ship course: the same
+fold with only `gate`, `merge`, `release` and `deploy` (`ship: true`), and no guard: its merges are never refused,
+nothing to override. It feeds the sidebar's second line only, never stations, a wait line or the archive's segments.
+A commit after the cycle's merge (`commits.added` of a turn other than the merge's, or a HEAD other than the merged
+one) opens the next cycle, as a review would in a build. Every `course.updated` with a git read carries `work`, per
+worktree (clones included): `ahead` and `pushed` from git, `gateFailed`/`gateStep` from the last `check.ran` on that
+HEAD. `deploy` is the session's last deploy (`state`, `version`, `server`, `target` as `<project>/<service>`), until
+the next merge, release or cycle; a build's course carries it too. Nothing comes from GitHub: a merge or close there
+is not seen.
 
 A `tool.started` of kind `subagent` carries the type the call asked for (`agentType`: general-purpose, Explore, cut to
 100 bytes; the adapter reads it from the uncut `input`) and, where the provider reports one, `background` for a call

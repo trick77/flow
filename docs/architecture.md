@@ -1955,7 +1955,8 @@ does, in three or four words (`Doing`, task `doing`), then how long the turn run
 text and the descriptions of the subagent calls it starts (a subagent's own text does not count), at once for a turn's
 first text, then at most once a minute and only when it wrote something since. The words live in memory and go with
 the turn; text a follower reads more than two minutes late is skipped (a restart's catch-up). No file names: the prompt
-asks for none and an answer with a path or a file extension is dropped. A folded row shows its running child's words.
+asks for none and an answer with a path or a file extension is dropped. Always English, whatever the session's language: the
+sidebar's copy is. A folded row shows its running child's words.
 
 **Session recap (helper model).** A session's recap is append-only entries, one per stage, never rewritten, plus a
 recap text the model rebuilds from all entries on every call: a bad answer costs at most that call's recap, never an

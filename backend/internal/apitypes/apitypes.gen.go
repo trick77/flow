@@ -1416,32 +1416,6 @@ type SessionSummary struct {
 	// An orchestrator session's stamps, as its last course.updated had them; kept after archive. Absent: no course
 	// logged.
 	Course *Course `json:"course,omitempty"`
-	// Where the work of a session without a course stands, as its last work.updated had it; kept after archive.
-	// Absent: not read yet.
-	Work *Work `json:"work,omitempty"`
-}
-
-// Work: A session's work per worktree, as work.updated logs it (contract/events.schema.json, WorkUpdated).
-type Work struct {
-	Repos []WorkRepo `json:"repos"`
-}
-
-// WorkRepo is part of the contract.
-type WorkRepo struct {
-	// owner/name.
-	Repo string `json:"repo"`
-	// Commits of HEAD not in its base.
-	Ahead int `json:"ahead"`
-	// origin's branch is at HEAD.
-	Pushed bool `json:"pushed"`
-	// The pull request the session created in it last; absent: none.
-	Pull int `json:"pull,omitempty"`
-	// The session merged its work and committed nothing since.
-	Merged bool `json:"merged,omitempty"`
-	// The last gate run on HEAD failed.
-	GateFailed bool `json:"gateFailed,omitempty"`
-	// The step that run failed in; absent when not known.
-	GateStep string `json:"gateStep,omitempty"`
 }
 
 // CourseStepId is part of the contract.
@@ -1621,6 +1595,37 @@ type CoursePull struct {
 	Repo     string            `json:"repo,omitempty"`
 }
 
+// CourseWork: A worktree as course.updated logs it (contract/events.schema.json, CourseWork).
+type CourseWork struct {
+	Repo       string `json:"repo"`
+	Ahead      int    `json:"ahead"`
+	Pushed     bool   `json:"pushed"`
+	GateFailed bool   `json:"gateFailed,omitempty"`
+	GateStep   string `json:"gateStep,omitempty"`
+}
+
+// CourseDeployState is part of the contract.
+type CourseDeployState string
+
+// CourseDeployState values.
+const (
+	CourseDeployStateRunning CourseDeployState = "running"
+	CourseDeployStateDone    CourseDeployState = "done"
+	CourseDeployStateFailed  CourseDeployState = "failed"
+)
+
+// CourseDeployStateValues lists every CourseDeployState.
+var CourseDeployStateValues = []CourseDeployState{CourseDeployStateRunning, CourseDeployStateDone, CourseDeployStateFailed}
+
+// CourseDeploy: A deploy run as course.updated logs it (contract/events.schema.json, CourseDeploy).
+type CourseDeploy struct {
+	State   CourseDeployState `json:"state"`
+	Version string            `json:"version,omitempty"`
+	Server  string            `json:"server,omitempty"`
+	Target  string            `json:"target,omitempty"`
+	At      time.Time         `json:"at"`
+}
+
 // CourseRelease: The cycle's release, as course.updated logs it (contract/events.schema.json, CourseRelease).
 type CourseRelease struct {
 	At      time.Time `json:"at"`
@@ -1656,6 +1661,9 @@ type Course struct {
 	Pulls      []CoursePull      `json:"pulls,omitempty"`
 	Releases   []CourseRelease   `json:"releases,omitempty"`
 	Earlier    []CourseEarlier   `json:"earlier,omitempty"`
+	Ship       bool              `json:"ship,omitempty"`
+	Work       []CourseWork      `json:"work,omitempty"`
+	Deploy     *CourseDeploy     `json:"deploy,omitempty"`
 	Head       string            `json:"head,omitempty"`
 }
 

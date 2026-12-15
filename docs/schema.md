@@ -1203,7 +1203,6 @@ Go types:
 | `waiting_for` | TEXT | no | `''` |  |
 | `revision_of` | TEXT | yes |  |  |
 | `revision_sent_at` | TEXT | yes |  |  |
-| `work` | TEXT | no | `''` |  |
 
 Foreign keys:
 
@@ -1833,7 +1832,6 @@ erDiagram
         TEXT waiting_for
         TEXT revision_of FK
         TEXT revision_sent_at
-        TEXT work
     }
     system_samples {
         TEXT at PK

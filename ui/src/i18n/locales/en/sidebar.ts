@@ -105,9 +105,18 @@ export const sidebar = {
   liveQueued: "{{n}} queued",
   liveBg_one: "{{n}} bg task",
   liveBg_other: "{{n}} bg tasks",
-  // Where the work stands, in the repository that tells most: a red gate on
-  // HEAD, the merge, the pull request, commits not pushed or pushed without
-  // one, nothing ahead. The tooltip names the repository.
+  // Where the work stands: the last deploy, else the repository that tells
+  // most: a red gate on HEAD, the release, the merge, the pull request,
+  // commits not pushed or pushed without one, nothing ahead. The tooltip
+  // names the deploy's target or the repository.
+  workDeployFailed: "Deploy {{v}} failed",
+  workDeployFailedBare: "Deploy failed",
+  workDeploying: "Deploying {{v}}",
+  workDeployingBare: "Deploying",
+  workDeployed: "Deployed {{v}}",
+  workDeployedBare: "Deployed",
+  workReleased: "Released {{v}}",
+  workReleasedBare: "Released",
   workGateFailed: "Gate failed: {{step}}",
   workGateFailedBare: "Gate failed",
   workMerged: "PR #{{pr}} merged",

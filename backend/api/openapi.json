@@ -1720,27 +1720,7 @@
           "archivedAt": { "type": "string", "format": "date-time", "description": "Only on an archived session." },
           "recap": { "type": "string", "description": "What was done in the session, in a few sentences, derived from its recap entries. Absent until the first one." },
           "recapAt": { "type": "string", "format": "date-time", "description": "When recap was last written." },
-          "course": { "$ref": "#/components/schemas/Course", "description": "An orchestrator session's stamps, as its last course.updated had them; kept after archive. Absent: no course logged." },
-          "work": { "$ref": "#/components/schemas/Work", "description": "Where the work of a session without a course stands, as its last work.updated had it; kept after archive. Absent: not read yet." }
-        }
-      },
-      "Work": {
-        "type": "object", "required": ["repos"],
-        "description": "A session's work per worktree, as work.updated logs it (contract/events.schema.json, WorkUpdated).",
-        "properties": {
-          "repos": { "type": "array", "items": { "$ref": "#/components/schemas/WorkRepo" } }
-        }
-      },
-      "WorkRepo": {
-        "type": "object", "required": ["repo", "ahead", "pushed"],
-        "properties": {
-          "repo": { "type": "string", "description": "owner/name." },
-          "ahead": { "type": "integer", "description": "Commits of HEAD not in its base." },
-          "pushed": { "type": "boolean", "description": "origin's branch is at HEAD." },
-          "pull": { "type": "integer", "description": "The pull request the session created in it last; absent: none." },
-          "merged": { "type": "boolean", "description": "The session merged its work and committed nothing since." },
-          "gateFailed": { "type": "boolean", "description": "The last gate run on HEAD failed." },
-          "gateStep": { "type": "string", "description": "The step that run failed in; absent when not known." }
+          "course": { "$ref": "#/components/schemas/Course", "description": "An orchestrator session's stamps, as its last course.updated had them; kept after archive. Absent: no course logged." }
         }
       },
       "CourseStepId": { "type": "string", "enum": ["spec", "mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release", "deploy"] },
@@ -1870,6 +1850,29 @@
           "repo": { "type": "string" }
         }
       },
+      "CourseWork": {
+        "type": "object", "required": ["repo", "ahead", "pushed"],
+        "description": "A worktree as course.updated logs it (contract/events.schema.json, CourseWork).",
+        "properties": {
+          "repo": { "type": "string" },
+          "ahead": { "type": "integer" },
+          "pushed": { "type": "boolean" },
+          "gateFailed": { "type": "boolean" },
+          "gateStep": { "type": "string" }
+        }
+      },
+      "CourseDeployState": { "type": "string", "enum": ["running", "done", "failed"] },
+      "CourseDeploy": {
+        "type": "object", "required": ["state", "at"],
+        "description": "A deploy run as course.updated logs it (contract/events.schema.json, CourseDeploy).",
+        "properties": {
+          "state": { "$ref": "#/components/schemas/CourseDeployState" },
+          "version": { "type": "string" },
+          "server": { "type": "string" },
+          "target": { "type": "string" },
+          "at": { "type": "string", "format": "date-time" }
+        }
+      },
       "CourseRelease": {
         "type": "object", "required": ["at"],
         "description": "The cycle's release, as course.updated logs it (contract/events.schema.json, CourseRelease).",
@@ -1909,6 +1912,9 @@
           "pulls": { "type": "array", "items": { "$ref": "#/components/schemas/CoursePull" } },
           "releases": { "type": "array", "items": { "$ref": "#/components/schemas/CourseRelease" } },
           "earlier":{ "type": "array", "items": { "$ref": "#/components/schemas/CourseEarlier" } },
+          "ship": { "type": "boolean" },
+          "work": { "type": "array", "items": { "$ref": "#/components/schemas/CourseWork" } },
+          "deploy": { "$ref": "#/components/schemas/CourseDeploy" },
           "head": { "type": "string" }
         }
       },
