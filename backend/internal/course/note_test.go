@@ -41,7 +41,7 @@ func TestNote(t *testing.T) {
 			Steps: []event.CourseStep{gate, merge, step(event.CourseStepIdRelease, event.CourseStateDone),
 				step(event.CourseStepIdDeploy, event.CourseStateDone)}},
 			"trick77/flow: #376 merged by rebase · released 0.1.237 (this session's release command ended ok)\n" +
-				"deploy done, flow/flow on flow, runs 0.1.237"},
+				"deployed 0.1.237 to flow/flow on flow"},
 		{"the merge refused", event.CourseUpdated{Steps: []event.CourseStep{
 			step(event.CourseStepIdGate, event.CourseStateStale), step(event.CourseStepIdMerge, event.CourseStateRefused)}},
 			""},
@@ -70,6 +70,36 @@ func TestNote(t *testing.T) {
 		if strings.Contains(got, "pending") || strings.Contains(got, "gate") {
 			t.Errorf("%s: a pending step or the gate in the note: %q", tc.name, got)
 		}
+	}
+}
+
+// A deploy reads as what its answer said then, never as what the server runs now; a part it lacks leaves no word behind.
+func TestDeployNote(t *testing.T) {
+	for _, tc := range []struct {
+		d    event.CourseDeploy
+		want string
+	}{
+		{event.CourseDeploy{State: event.CourseDeployStateDone, Version: "0.1.233", Target: "flow/flow", Server: "flow"},
+			"deployed 0.1.233 to flow/flow on flow"},
+		{event.CourseDeploy{State: event.CourseDeployStateDone, Target: "flow/flow", Server: "flow"},
+			"deployed to flow/flow on flow"},
+		{event.CourseDeploy{State: event.CourseDeployStateDone, Version: "0.1.233", Server: "flow"}, "deployed 0.1.233 on flow"},
+		{event.CourseDeploy{State: event.CourseDeployStateDone, Version: "0.1.233", Target: "flow/flow"},
+			"deployed 0.1.233 to flow/flow"},
+		{event.CourseDeploy{State: event.CourseDeployStateDone}, "deployed"},
+		{event.CourseDeploy{State: event.CourseDeployStateRunning, Target: "flow/flow", Server: "flow"},
+			"deploy running, flow/flow on flow"},
+		{event.CourseDeploy{State: event.CourseDeployStateFailed, Version: "0.1.233", Target: "flow/flow", Server: "flow"},
+			"deploy failed, flow/flow on flow"},
+		{event.CourseDeploy{State: event.CourseDeployStateRunning, Server: "flow"}, "deploy running on flow"},
+		{event.CourseDeploy{State: event.CourseDeployStateFailed}, "deploy failed"},
+	} {
+		if got := deployNote(&tc.d); got != tc.want {
+			t.Errorf("%+v:\n got %q\nwant %q", tc.d, got, tc.want)
+		}
+	}
+	if got := deployNote(nil); got != "" {
+		t.Errorf("no deploy: %q", got)
 	}
 }
 
