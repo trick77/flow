@@ -159,35 +159,44 @@ describe("nest", () => {
       expect(ids(nest(list))).toEqual([["b", ["v4", "v3", "c"]]]);
     });
 
-    it("leaves a simple build plain, its spec a row of its own", () => {
-      expect(ids(nest([build(), v3]))).toEqual([
-        ["b", []],
-        ["v3", []],
+    it("nests a simple build's specs under it like an orchestrated one's", () => {
+      const sent = { ...v4, specApprovedAt: at, revisionSentAt: at };
+      expect(ids(nest([build(), v3]))).toEqual([["b", ["v3"]]]);
+      expect(ids(nest([v3, build(), v4]))).toEqual([["b", ["v4", "v3"]]]);
+      expect(ids(nest([build(), v3, sent]))).toEqual([["b", ["v4", "v3"]]]);
+      expect(ids(nest([started("idle"), v3, build()]))).toEqual([
+        ["b", ["v3", "c"]],
       ]);
     });
 
-    it("marks a simple build's own-row spec superseded once a revision is sent", () => {
+    it("marks an own-row spec superseded while its build is not listed", () => {
       const sent = { ...v4, specApprovedAt: at, revisionSentAt: at };
-      const rows = nest([build(), v3, sent]);
+      const rows = nest([v3, sent]);
       expect(rows.map((r) => [r.session.id, r.superseded])).toEqual([
-        ["b", false],
         ["v3", true],
         ["v4", false],
       ]);
-      expect(nest([build(), v3, v4]).map((r) => r.superseded)).toEqual([
-        false,
-        false,
-        false,
-      ]);
+      expect(nest([v3, v4]).map((r) => r.superseded)).toEqual([false, false]);
     });
 
     it("rests a built spec in Seen, whatever it shows", () => {
-      const [, row] = nest([build(), { ...v3, status: "done", unseen: true }]);
+      const shows = { ...v3, status: "done" as const, unseen: true };
+      const [own] = nest([shows]);
+      expect(own.session.id).toBe("v3");
+      expect(rowSection(own)).toBe("idle");
+      const [row] = nest([build({ status: "idle" }), shows]);
+      expect(ids([row])).toEqual([["b", ["v3"]]]);
       expect(rowSection(row)).toBe("idle");
     });
 
     it("raises the build by a revision that waits for the owner", () => {
       const [row] = nest([orchestrated(), v3, { ...v4, status: "plan" }]);
+      expect(rowSection(row)).toBe("needs");
+      expect(rowStatus(row)).toBe("plan");
+    });
+
+    it("raises a simple build by a revision that waits for the owner", () => {
+      const [row] = nest([build(), v3, { ...v4, status: "plan" }]);
       expect(rowSection(row)).toBe("needs");
       expect(rowStatus(row)).toBe("plan");
     });

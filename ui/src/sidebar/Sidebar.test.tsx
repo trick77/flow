@@ -796,22 +796,47 @@ describe("Sidebar", () => {
       expect(handlers.onArchive).toHaveBeenCalledWith("rev");
     });
 
-    it("leaves a simple build plain, its spec a row at rest in Seen", () => {
+    it("rolls a simple build's specs under it", () => {
       renderSidebar({
         sessions: [
-          spec({ status: "done", unseen: true, course: v(2) }),
+          spec({ status: "done", unseen: true }),
           build({ status: "question", worksIn: "spec" }),
         ],
+        selectedId: "spec",
       });
-      expect(wrap("bld").querySelector(".kids-btn")).toBeNull();
+      expect(wrap("bld").querySelector(".kids-btn")).not.toBeNull();
       expect(row("bld").querySelector(".k-ico")).toBeNull();
+      expect(kidsOf("bld")).toEqual(["v3 · approved 27.11.2026"]);
+      // A built spec under its build rests: quiet, no status.
+      expect(row("spec").querySelector(".s-title")).toHaveClass("quiet");
+      expect(row("spec").querySelector(".s-right")).toBeNull();
+      // Not a row of its own in Seen.
       const idle = screen.getByRole("region", { name: en.sectionIdle });
-      expect(within(idle).getByText("Rate limits")).toBeInTheDocument();
-      expect(row("spec")).not.toHaveClass("unseen");
-      expect(row("spec").querySelector(".s-time")).not.toBeNull();
-      expect(row("spec")).not.toHaveTextContent(en.statusReady);
-      expect(row("spec").querySelector(".s-branch")).toHaveTextContent(
-        "v2 · approved",
+      expect(within(idle).queryByText("Rate limits")).toBeNull();
+      expect(screen.queryByText("Rate limits")).toBeNull();
+    });
+
+    it("lifts a simple build by a revision that waits for the owner", () => {
+      renderSidebar({
+        sessions: [
+          spec(),
+          spec({
+            id: "rev",
+            builtBy: undefined,
+            specApprovedAt: undefined,
+            revisionOf: "bld",
+            status: "plan",
+            unseen: true,
+            course: v(4),
+          }),
+          build({ status: "working" }),
+        ],
+        selectedId: "rev",
+      });
+      const needs = screen.getByRole("region", { name: en.sectionNeeds });
+      expect(within(needs).getByText("Build rate limits")).toBeInTheDocument();
+      expect(row("bld").querySelector(".s-stat")).toHaveTextContent(
+        en.statusPlan,
       );
     });
 

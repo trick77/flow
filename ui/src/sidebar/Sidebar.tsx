@@ -568,9 +568,10 @@ function workText(t: TFunction<"sidebar">, w: Work): string {
 // title. Its last line leads with the most useful fact the session has
 // (lineTwo), its schedule marks at the right; one with children has a
 // chevron there that folds them (open, onToggle). A row on the Done shelf
-// (onShelf) is quiet and shows its time, as a built spec does: it rests,
-// the owner talks to its build. The row is one button; the chevron and its
-// actions (handlers) sit beside it in the wrapper, not inside.
+// (onShelf) is quiet and shows its time, as a built spec whose build is not
+// listed does: it rests, the owner talks to its build. A spec is a main row
+// only while not built or its build is not listed. The row is one button; the
+// chevron and its actions (handlers) sit beside it in the wrapper, not inside.
 function SessionRow({
   row,
   open,
@@ -754,7 +755,7 @@ function SessionRow({
 // else. A started session that waits for the owner reads as working here:
 // the main session asks; whether the owner has seen it counts for nothing.
 // One an orchestrated build started has a hammer before its title (build).
-// An orchestrated build's spec (spec) has a sheet and its plan's facts for
+// A build's spec (spec) has a sheet and its plan's facts for
 // a title (the build's title is its own); a built one rests, quiet, no
 // status; a revision being written shows its own status, the owner answers
 // it there, and has the one action Archive (handlers): it goes alone, the
