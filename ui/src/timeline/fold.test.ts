@@ -1874,6 +1874,23 @@ describe("the course in the stream", () => {
     ]);
   });
 
+  it("keeps a result in its pass's section when the same snapshot begins another step", () => {
+    const f = foldGrown([
+      mk("message.user", go, { seq: 1 }),
+      upd(
+        2,
+        course(
+          [
+            { step: "units", seq: 1, end: TS },
+            { step: "gate", seq: 2 },
+          ],
+          { units: [{ id: "u1", step: "units", state: "done", at: TS }] },
+        ),
+      ),
+    ]);
+    expect(kinds(f)).toEqual(["station@1", "user@1", "result@2", "station@2"]);
+  });
+
   it("closes the turn's open group: the next steps show below a result", () => {
     const f = foldGrown([
       mk("turn.started", { messageId: "m1" }, { seq: 1, turn: t }),
