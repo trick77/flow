@@ -87,6 +87,10 @@ type Supervisor struct {
 	// so the next push retries it, newer or not.
 	previewMu   sync.Mutex
 	previewOwed bool
+	// secretsMu serializes writing the owner's secrets (writeOwnerSecrets); secretsOwed says the last write failed
+	// (mu), so the next push retries it, newer or not.
+	secretsMu   sync.Mutex
+	secretsOwed bool
 	// ocMu serializes the work on the sandbox's opencode serve unit; ocSkipped is the provider key names last left out
 	// of providers.env (guarded by ocMu). ocWorker starts the worker goroutine once, without ocMu, so a kick never waits
 	// for a running sync. ocNoWorker keeps the worker from running, so the tests drive the sync themselves. The restart
@@ -378,7 +382,8 @@ func (s *Supervisor) envReady() error {
 // are rewritten (writeGitIdentity), which every git of every running session reads; one that failed is retried at
 // the next push, newer or not. The project list is written when a newer push carries one (writeProjects); a push
 // without a list keeps the one held, and a failed write is retried at the next push, newer or not. Every newer push
-// writes the preview settings or, carrying none, removes them (writePreview), retried the same way. The OpenCode
+// writes the preview settings or, carrying none, removes them (writePreview), and the owner's secrets
+// (writeOwnerSecrets), both retried the same way. The OpenCode
 // provider keys take effect right after the push as well: the sandbox's opencode serve unit is started, stopped or
 // restarted in line with them once the push has returned (kickOpenCode).
 // Every push also makes the home and work volumes' directories: Flow pushes at every bring-up, so a volume attached
@@ -401,6 +406,7 @@ func (s *Supervisor) PutEnv(ctx context.Context, e flowdproto.Env) error {
 	owed := s.gitIdentityOwed
 	projectsOwed := s.projectsOwed
 	previewOwed := s.previewOwed
+	secretsOwed := s.secretsOwed
 	s.mu.Unlock()
 	if newer {
 		if err := s.writeGitHub(); err != nil {
@@ -410,6 +416,11 @@ func (s *Supervisor) PutEnv(ctx context.Context, e flowdproto.Env) error {
 	if newer || previewOwed {
 		if err := s.writePreview(); err != nil {
 			s.o.Log.Error("writing the preview settings", "err", err)
+		}
+	}
+	if newer || secretsOwed {
+		if err := s.writeOwnerSecrets(); err != nil {
+			s.o.Log.Error("writing the owner's secrets", "err", err)
 		}
 	}
 	if listed || projectsOwed {
