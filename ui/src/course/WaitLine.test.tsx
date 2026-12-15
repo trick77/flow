@@ -362,6 +362,27 @@ describe("WaitLine", () => {
       expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled();
     });
 
+    it("holds Check again once answered, after the plan resolved, until its turn shows", async () => {
+      const calls = routeFetch({
+        "POST /api/sessions/s1/plans/p-1": new Response(null, { status: 204 }),
+      });
+      const { rerender } = render(
+        <Line c={stale} st={holding(plan())} now={waiting} idle={false} />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+      await waitFor(() => expect(calls).toHaveLength(1));
+      // The plan resolved, the turn it starts not shown yet: no second ask.
+      rerender(<Line c={stale} st={at} now={waiting} idle />);
+      expect(
+        screen.getByRole("button", { name: "Check again" }),
+      ).toBeDisabled();
+      // The turn ran and ended without a plan: free again.
+      rerender(<Line c={stale} st={at} now={waiting} idle={false} busy />);
+      rerender(<Line c={stale} st={at} now={waiting} idle />);
+      expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled();
+      expect(calls).toHaveLength(1);
+    });
+
     it("sends Check again as the owner's message when no plan waits", async () => {
       const calls = routeFetch({
         "POST /api/sessions/s1/messages": json(202, { id: "m1" }),

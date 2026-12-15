@@ -194,11 +194,16 @@ export function WaitLine({
   const [asking, setAsking] = useState(false);
   const [feedback, setFeedback] = useState("");
   // The request answered here. A recheck line outlives the plan it answered
-  // (the check can stay stale against the next one): only that plan's
-  // answer holds the buttons.
+  // (the check can stay stale against the next one): that plan's answer
+  // holds the buttons, and so does an answered plan gone (resolved) until
+  // the turn it starts shows (busy), or a Check again would go out twice.
+  // The next plan's line is free.
   const [answered, setAnswered] = useState<string | null>(null);
   const [error, setError] = useState<ErrorCode | null>(null);
-  const decided = answered !== null && answered === plan?.request.requestId;
+  if (busy && answered !== null && plan === undefined) setAnswered(null);
+  const decided =
+    answered !== null &&
+    (plan === undefined || answered === plan.request.requestId);
 
   const reply = (answer: PlanAnswer) => {
     if (!plan) return;
