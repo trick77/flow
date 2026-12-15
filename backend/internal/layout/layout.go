@@ -176,6 +176,10 @@ const (
 	// restart would cut short. Empty, its existence is the record, on tmpfs like the unit itself, so a restarted flowd
 	// finds the restart it still owes; flowd removes the marker when the unit starts.
 	OpenCodeRestart = Credentials + "/opencode.restart"
+	// OwnerSecretsDir (root 0755, so an agent lists the names) holds the owner's stored secrets (OwnerSecretFile),
+	// one agent-owned 0600 file each, rewritten from every push of Env.Secrets: on tmpfs, so a value never reaches
+	// the sandbox's disk, and back after a reboot without the owner typing it again. Every session reads every one.
+	OwnerSecretsDir = Credentials + "/secrets"
 	// SessionEnvDir (root 0700, so not below Credentials, which is the agent user's) holds one EnvironmentFile per
 	// session host unit (SessionEnvFile), root 0600, rewritten on every host start: the one Claude credential of the
 	// session's mode, the MCP token (the git identity is in SystemGitConfig). systemd reads it as root.
@@ -207,6 +211,9 @@ func PreviewLogFile(sessionID string) string { return path.Join(PreviewLogDir, s
 // reply to the request, replacing an earlier one of that name only then; it goes with the directory when the session
 // stops.
 func SecretFile(sessionID, name string) string { return path.Join(SecretsDir, sessionID, name) }
+
+// OwnerSecretFile is one of the owner's stored secrets (OwnerSecretsDir), by its ValidName.
+func OwnerSecretFile(name string) string { return path.Join(OwnerSecretsDir, name) }
 
 // SecretPendingDir (agent-owned 0700) holds a session's staged values: flowd writes the owner's value for an open
 // secret request there before the reply goes to the host. Its name cannot collide with a secret's: ValidName wants
