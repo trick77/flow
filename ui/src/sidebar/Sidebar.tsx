@@ -919,17 +919,19 @@ function ChildRow({
 }
 
 // RowGroup is a main session's row (main) and, rolled open below it, its
-// children's lines. On the Done shelf whether it is open is the group's own
-// state, folded whenever it comes there; elsewhere the sidebar's (open,
-// onToggle). A build's specs come first, its superseded ones folded behind a
-// line above them unless selected, then the sessions it started and the units
-// it ran as subagents (startedLines). Every part stands oldest first: a new
-// line comes in below and moves none.
+// children's lines. On the Done shelf it is open while the group's own state
+// unfolded it, folded whenever it comes there, or one of its children is
+// selected; folding it then leaves that child (onLeave). Elsewhere it is the
+// sidebar's (open, onToggle). A build's specs come first, its superseded ones
+// folded behind a line above them unless selected, then the sessions it
+// started and the units it ran as subagents (startedLines). Every part stands
+// oldest first: a new line comes in below and moves none.
 function RowGroup({
   row,
   onShelf,
   open,
   onToggle,
+  onLeave,
   selectedId,
   unitId,
   onSelect,
@@ -943,6 +945,7 @@ function RowGroup({
   onShelf: boolean;
   open: boolean;
   onToggle: () => void;
+  onLeave: () => void;
   selectedId?: string;
   // The unit shown of the selected main session, when one is.
   unitId?: string;
@@ -956,7 +959,12 @@ function RowGroup({
 }) {
   const { t } = useTranslation("sidebar");
   const [shelfOpen, setShelfOpen] = useState(false);
-  const shown = hasLines(row) && (onShelf ? shelfOpen : open);
+  const reading = row.children.some((c) => c.id === selectedId);
+  const shown = hasLines(row) && (onShelf ? shelfOpen || reading : open);
+  const shelfToggle = () => {
+    if (reading) onLeave();
+    setShelfOpen(!shelfOpen && !reading);
+  };
   const current = currentSpecId(row.session, row.children);
   const [older, setOlder] = useState(false);
   const isOlder = (c: SessionSummary) => specFrozen(c) && c.id !== current;
@@ -983,7 +991,7 @@ function RowGroup({
   const mine = row.session.id === selectedId ? unitId : undefined;
   return (
     <>
-      {main(shown, onShelf ? () => setShelfOpen(!shelfOpen) : onToggle)}
+      {main(shown, onShelf ? shelfToggle : onToggle)}
       <Roll open={shown} className="kids-roll">
         {() => (
           <>
@@ -1840,9 +1848,9 @@ export function Sidebar({
       ?.querySelector<HTMLElement>(".row-menu-btn")
       ?.focus();
   };
-  // A row: its main session, then its children's lines. Off the shelf the
-  // group is open while the owner unfolded it or reads one of its children;
-  // folding it then leaves that child.
+  // A row: its main session, then its children's lines. The group is open
+  // while the owner unfolded it or reads one of its children; folding it then
+  // leaves that child. Off the shelf the unfolding is kept, on it RowGroup's.
   const rowView = (
     row: Row,
     inProject: boolean,
@@ -1866,6 +1874,7 @@ export function Sidebar({
         onShelf={onShelf}
         open={unfolded || reading}
         onToggle={toggle}
+        onLeave={() => leaveChild(s.id)}
         selectedId={selectedId}
         unitId={unitId}
         onSelect={select}

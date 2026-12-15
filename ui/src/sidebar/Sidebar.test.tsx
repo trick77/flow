@@ -765,6 +765,29 @@ describe("Sidebar", () => {
       expect(row("bld")).toHaveAttribute("aria-current", "true");
     });
 
+    it("opens a shelved build's group while its spec is selected; folding it selects the build", () => {
+      render(<Owned list={[spec(), build({ settled: true })]} start="spec" />);
+      fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
+      const shelf = screen.getByRole("region", { name: en.sectionSettled });
+      expect(within(shelf).getByText("Build rate limits")).toBeInTheDocument();
+      expect(kidsOf("bld")).toEqual(["v3 · approved 27.11.2026"]);
+      expect(row("spec")).toHaveAttribute("aria-current", "true");
+      fireEvent.click(
+        within(wrap("bld")).getByRole("button", { name: en.hideChildren }),
+      );
+      expect(kidsOf("bld")).toEqual([]);
+      expect(row("bld")).toHaveAttribute("aria-current", "true");
+      // Nothing selected in it, the chevron opens and folds it.
+      fireEvent.click(
+        within(wrap("bld")).getByRole("button", { name: en.showChildren }),
+      );
+      expect(kidsOf("bld")).toEqual(["v3 · approved 27.11.2026"]);
+      fireEvent.click(
+        within(wrap("bld")).getByRole("button", { name: en.hideChildren }),
+      );
+      expect(kidsOf("bld")).toEqual([]);
+    });
+
     it("lifts the build by a revision that waits for the owner", () => {
       renderSidebar({
         sessions: [
