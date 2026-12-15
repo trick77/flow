@@ -1629,6 +1629,7 @@ type CourseDeploy struct {
 // CourseRelease: The cycle's release, as course.updated logs it (contract/events.schema.json, CourseRelease).
 type CourseRelease struct {
 	At      time.Time `json:"at"`
+	Tagged  bool      `json:"tagged,omitempty"`
 	Run     string    `json:"run,omitempty"`
 	Version string    `json:"version,omitempty"`
 	Repo    string    `json:"repo,omitempty"`

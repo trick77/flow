@@ -568,6 +568,18 @@ saw closes it at once, a tag that holds the pin closes it too (a release the fol
 the session; a later merge the fold took for this repository's that origin already released). Read right after the
 pin and at each turn end, then every 60 s for 30 min after it (a release workflow the turn started tags minutes after
 the turn ended); never given up: a release by hand may come hours later, and the Release button's message ends a turn.
+A release a tag closed carries `tagged`, `at` when the host found the tag: no release command of the session ran.
+
+The agent reads the same course. Ahead of the message that starts a turn the host puts a `[Flow: …]` block with the
+merge, release and deploy as they stand (only what is established, never a pending step; not the gate, which reads
+differently before a restarted host's first git read), when that text differs from the one it sent last; `turn.started` carries it as `courseNote`, `message.user` never does. A message
+that begins with `/` (a command) and one steered into an open turn carry none: the next turn's message does. The
+block stands ahead of the owner's plain text, and after a text that opens with a line of Flow's own (another
+session's message, a report, a spec, a fork's note). It goes again after a `notice {context_compacted}` (Claude
+only: OpenCode reports no compaction), after `/clear`, and after a turn that ended `error` or `lost`. Ahead of every
+`message.send` the host reads origin's tags once for a merge still waiting (at most 5 s), so a release made while
+the session rested is in the block. It is only ever part of the newest message, so the provider's prompt cache of
+everything before it holds.
 
 ## Mock elements
 

@@ -350,7 +350,8 @@
         "model": { "type": "string", "description": "The model the session is set to as the turn starts, written by the host. A session can change model between turns." },
         "effort": { "$ref": "#/$defs/Effort", "description": "The effort the session is set to as the turn starts, written by the host (default included), as model." },
         "trigger": { "$ref": "#/$defs/TurnTrigger", "description": "Only with origin provider: the schedule that fired the turn, announced by the adapter; absent when the turn has another cause (a background task ended) or the adapter cannot tell." },
-        "scheduledFor": { "type": "string", "format": "date-time", "description": "Only with trigger: when the schedule was due, as the provider reports it." }
+        "scheduledFor": { "type": "string", "format": "date-time", "description": "Only with trigger: when the schedule was due, as the provider reports it." },
+        "courseNote": { "type": "string", "description": "The course as the host told it to the agent ahead of the turn's message; absent when the agent was told nothing new. Never part of message.user." }
       }
     },
     "TurnOutcome": {
@@ -1136,7 +1137,8 @@
       "description": "The cycle's release: the last release command of the session that ended ok.",
       "required": ["at"],
       "properties": {
-        "at": { "type": "string", "format": "date-time", "description": "When the release command started." },
+        "at": { "type": "string", "format": "date-time", "description": "When the release command started; with tagged, when the host found the tag." },
+        "tagged": { "type": "boolean", "description": "No release command of the session closed the step: a version tag on origin that holds the merge did (course.tagged)." },
         "run": { "type": "string", "description": "The first GitHub Actions run address (https://github.com/<owner>/<repo>/actions/runs/<id>) the command printed; absent when it printed none." },
         "version": { "type": "string", "description": "The tag the command named (gh release create <tag>, a pushed tag), or the version tag on origin that first held the merge when no release command closed the step; absent when it named none." },
         "repo": { "type": "string", "description": "Its repository (owner/name); set only in course.updated releases." }
