@@ -812,9 +812,9 @@ button.sb-prow:hover {
 }
 
 /* The last line runs under the status too. Its lead in prose (lineTwo):
-   what the session waits for in its status's colour, a running turn, the
-   recap and "no repository" quiet; one line each, cut with an ellipsis. A
-   branch stays in the line's mono text. */
+   what the session waits for in its status's colour, a running turn, where
+   the work stands (a red gate in danger) and "no repository" quiet; one line
+   each, cut with an ellipsis. */
 .srow .s-branch {
   grid-column: 1 / -1;
 }
@@ -832,8 +832,12 @@ button.sb-prow:hover {
 .s-branch .s-lead.live {
   color: var(--color-ink-dim);
 }
-.s-branch .s-lead.recap {
+.s-branch .s-lead.recap,
+.s-branch .s-lead.work {
   color: var(--color-muted);
+}
+.s-branch .s-lead.work.warn {
+  color: var(--color-danger);
 }
 .s-branch .s-lead.quiet {
   color: var(--color-faint);

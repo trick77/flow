@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { Course, SessionSummary } from "../api/types.gen";
+import type { Course, SessionSummary, WorkRepo } from "../api/types.gen";
 import type { Row } from "./group";
-import { firstSentence, lineTwo } from "./lineTwo";
+import { lineTwo, workOf } from "./lineTwo";
 
 const at = "2026-12-13T10:00:00Z";
 
@@ -57,7 +57,7 @@ describe("lineTwo", () => {
   });
 
   it("shows a spec's plan facts once approved, never its course", () => {
-    expect(lineTwo(row({ course, kind: "spec" }), false).kind).toBe("branch");
+    expect(lineTwo(row({ course, kind: "spec" }), false).kind).toBe("none");
     const r = row({ course, kind: "spec", specApprovedAt: at, builtBy: "b" });
     expect(lineTwo(r, false)).toEqual({
       kind: "spec",
@@ -77,7 +77,7 @@ describe("lineTwo", () => {
       child: kid,
       more: 0,
     });
-    expect(lineTwo(row({}, [kid]), true).kind).toBe("branch");
+    expect(lineTwo(row({}, [kid]), true).kind).toBe("none");
   });
 
   it("shows a working turn, what is queued and background tasks", () => {
@@ -109,17 +109,33 @@ describe("lineTwo", () => {
     ).toEqual({ kind: "live", turnStartedAt: undefined, queued: 0, bg: 2 });
   });
 
-  it("shows the recap's first sentence", () => {
-    expect(
-      lineTwo(row({ recap: "Raised the timeout. PR #241 open." }), false),
-    ).toEqual({ kind: "recap", text: "Raised the timeout." });
+  it("never shows the recap or the branch", () => {
+    const r = lineTwo(
+      row({ recap: "Raised the timeout. PR #241 open." }),
+      false,
+    );
+    expect(r).toEqual({ kind: "none" });
   });
 
-  it("shows the branch, and how many more repositories", () => {
-    expect(lineTwo(row({ repos: ["a", "b", "c"] }), false)).toEqual({
-      kind: "branch",
-      branch: "flow/b",
-      more: 2,
+  it("shows where the work stands, the repository that tells most", () => {
+    const work = {
+      repos: [
+        { repo: "o/a", ahead: 2, pushed: true, pull: 7 },
+        {
+          repo: "o/b",
+          ahead: 1,
+          pushed: false,
+          gateFailed: true,
+          gateStep: "go test",
+        },
+        { repo: "o/c", ahead: 0, pushed: false },
+      ],
+    };
+    expect(lineTwo(row({ repos: ["a", "b", "c"], work }), false)).toEqual({
+      kind: "work",
+      work: { state: "gateFailed", step: "go test" },
+      repo: "o/b",
+      more: 1,
     });
   });
 
@@ -148,17 +164,44 @@ describe("lineTwo", () => {
     const noCourse = { ...all, course: undefined, status: "working" as const };
     expect(lineTwo(row(noCourse, [kid]), false).kind).toBe("busy");
     expect(lineTwo(row(noCourse), false).kind).toBe("live");
-    expect(lineTwo(row({ recap: "Did it." }), false).kind).toBe("recap");
+    const work = { repos: [{ repo: "o/a", ahead: 1, pushed: false }] };
+    expect(lineTwo(row({ recap: "Did it.", work }), false).kind).toBe("work");
   });
 });
 
-describe("firstSentence", () => {
-  it("ends at the first sentence's end or line's end", () => {
-    expect(firstSentence("One. Two.")).toBe("One.");
-    expect(firstSentence("Is it? Yes.")).toBe("Is it?");
-    expect(firstSentence("v1.2 shipped\nmore")).toBe("v1.2 shipped");
-    expect(firstSentence("Used the API (e.g. for retries). Done.")).toBe(
-      "Used the API (e.g. for retries).",
-    );
+describe("workOf", () => {
+  const r = (over: Partial<WorkRepo>): WorkRepo => ({
+    repo: "o/a",
+    ahead: 0,
+    pushed: false,
+    ...over,
+  });
+  it("ranks a red gate, the merge, the pull request, then commits", () => {
+    expect(workOf(r({ gateFailed: true, merged: true, pull: 3 }))).toEqual({
+      state: "gateFailed",
+      step: undefined,
+    });
+    expect(workOf(r({ merged: true, pull: 3, ahead: 2 }))).toEqual({
+      state: "merged",
+      pull: 3,
+    });
+    expect(workOf(r({ merged: true }))).toEqual({
+      state: "merged",
+      pull: undefined,
+    });
+    expect(workOf(r({ pull: 3, ahead: 2 }))).toEqual({
+      state: "pullUnpushed",
+      pull: 3,
+    });
+    expect(workOf(r({ pull: 3, ahead: 2, pushed: true }))).toEqual({
+      state: "pullOpen",
+      pull: 3,
+    });
+    expect(workOf(r({ ahead: 2 }))).toEqual({ state: "unpushed", ahead: 2 });
+    expect(workOf(r({ ahead: 2, pushed: true }))).toEqual({
+      state: "pushed",
+      ahead: 2,
+    });
+    expect(workOf(r({}))).toEqual({ state: "clean" });
   });
 });

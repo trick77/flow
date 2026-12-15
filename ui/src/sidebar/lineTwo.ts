@@ -1,4 +1,4 @@
-import type { Course, SessionSummary } from "../api/types.gen";
+import type { Course, SessionSummary, WorkRepo } from "../api/types.gen";
 import { isSpec } from "../shell/specs";
 import { busyChild, type Row } from "./group";
 import { shownStatus } from "./status";
@@ -13,29 +13,59 @@ export type LineTwo =
   | { kind: "busy"; child: SessionSummary; more: number }
   | { kind: "spec"; spec: SessionSummary; superseded: boolean }
   | { kind: "live"; turnStartedAt?: string; queued: number; bg: number }
-  | { kind: "recap"; text: string }
-  | { kind: "branch"; branch: string; more: number }
-  | { kind: "noRepo" };
+  | { kind: "work"; work: Work; repo: string; more: number }
+  | { kind: "noRepo" }
+  | { kind: "none" };
+
+// Work is where a session's work stands in one repository, the most telling
+// fact first (workOf).
+export type Work =
+  | { state: "gateFailed"; step?: string }
+  | { state: "merged"; pull?: number }
+  | { state: "pullUnpushed"; pull: number }
+  | { state: "pullOpen"; pull: number }
+  | { state: "unpushed"; ahead: number }
+  | { state: "pushed"; ahead: number }
+  | { state: "clean" };
+
+const ranks: Work["state"][] = [
+  "gateFailed",
+  "merged",
+  "pullUnpushed",
+  "pullOpen",
+  "unpushed",
+  "pushed",
+  "clean",
+];
+
+// workOf is one repository's state: a red gate on HEAD, the merge, an open
+// pull request (with commits beyond what is pushed), commits not pushed,
+// pushed without a pull request, nothing ahead of the base.
+export function workOf(r: WorkRepo): Work {
+  if (r.gateFailed)
+    return { state: "gateFailed", step: r.gateStep || undefined };
+  if (r.merged) return { state: "merged", pull: r.pull || undefined };
+  if (r.pull && r.ahead > 0 && !r.pushed)
+    return { state: "pullUnpushed", pull: r.pull };
+  if (r.pull) return { state: "pullOpen", pull: r.pull };
+  if (r.ahead > 0)
+    return { state: r.pushed ? "pushed" : "unpushed", ahead: r.ahead };
+  return { state: "clean" };
+}
 
 const waits = (s: string): s is Waiting =>
   s === "approval" || s === "question" || s === "plan";
 
-// firstSentence is a recap's first sentence, its first line at most. A
-// sentence ends where the next one starts with a capital, so "e.g. for"
-// runs on.
-export function firstSentence(text: string): string {
-  const line = text.trim().split("\n")[0].trim();
-  return line.match(/^.*?[.!?](?=\s+[A-Z])/)?.[0] ?? line;
-}
-
-// lineTwo picks the lead of a row's second line, never none: what the
-// session waits for, an approved spec's plan facts or a build's course, the
-// running child while folded (open: unfolded), its running turn, the first
-// sentence of its recap, its branch; a session without any of these works
-// in no repository. A wait the server knows no text for (from before it
-// stored one) still leads, in a word per status. A spec never shows its
-// course: segments are a build's. A spec a sent revision replaced says so
-// (row.superseded), as its header does.
+// lineTwo picks the lead of a row's second line: what the session waits
+// for, an approved spec's plan facts or a build's course, the running child
+// while folded (open: unfolded), its running turn, where its work stands (the
+// repository that tells most, how many others have work); a session without a
+// repository says so, one whose work was not read yet leads with nothing. Never
+// the recap (the hover card shows it) nor the branch: both mostly repeat the
+// title. A wait the server knows no text for (from before it stored one)
+// still leads, in a word per status. A spec never shows its course: segments
+// are a build's. A spec a sent revision replaced says so (row.superseded), as
+// its header does.
 export function lineTwo(row: Row, open: boolean): LineTwo {
   const s = row.session;
   if (waits(s.status)) {
@@ -66,14 +96,14 @@ export function lineTwo(row: Row, open: boolean): LineTwo {
       return { kind: "live", turnStartedAt, queued, bg };
     }
   }
-  const recap = s.recap ? firstSentence(s.recap) : "";
-  if (recap) return { kind: "recap", text: recap };
-  if (s.branch) {
-    return {
-      kind: "branch",
-      branch: s.branch,
-      more: Math.max(s.repos.length - 1, 0),
-    };
-  }
-  return { kind: "noRepo" };
+  if (s.repos.length === 0) return { kind: "noRepo" };
+  const repos = s.work?.repos ?? [];
+  if (repos.length === 0) return { kind: "none" };
+  const works = repos.map((r) => ({ repo: r.repo, work: workOf(r) }));
+  const rank = (w: Work) => ranks.indexOf(w.state);
+  const top = works.reduce((a, b) => (rank(b.work) < rank(a.work) ? b : a));
+  const more = works.filter(
+    (w) => w !== top && w.work.state !== "clean",
+  ).length;
+  return { kind: "work", work: top.work, repo: top.repo, more };
 }

@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -60,7 +61,7 @@ import {
   type Row,
   type SectionId,
 } from "./group";
-import { lineTwo, type LineTwo } from "./lineTwo";
+import { lineTwo, type LineTwo, type Work } from "./lineTwo";
 import { RelativeTime, useMinuteClock } from "./RelativeTime";
 import { ProjectLauncher } from "./ProjectLauncher";
 import { isScratch } from "./scratch";
@@ -498,16 +499,17 @@ function LineLead({
     }
     case "live":
       return <LiveLead lead={lead} />;
-    case "recap":
-      return (
-        <span className="s-lead recap" title={lead.text}>
-          {lead.text}
-        </span>
-      );
-    case "branch":
+    case "work": {
+      const text = workText(t, lead.work);
+      const title = t("workTitle", { repo: lead.repo, text });
       return (
         <>
-          <span title={lead.branch}>{lead.branch}</span>
+          <span
+            className={`s-lead work${lead.work.state === "gateFailed" ? " warn" : ""}`}
+            title={title}
+          >
+            {text}
+          </span>
           {lead.more > 0 && (
             <span className="s-more">
               {t("moreRepos", { count: lead.more, n: formatNumber(lead.more) })}
@@ -515,8 +517,36 @@ function LineLead({
           )}
         </>
       );
+    }
     case "noRepo":
       return <span className="s-lead quiet">{t("noRepo")}</span>;
+    case "none":
+      return null;
+  }
+}
+
+// workText is a work state in words, each beginning with a capital. A pull
+// request's number is never grouped: it is a name, not an amount.
+function workText(t: TFunction<"sidebar">, w: Work): string {
+  switch (w.state) {
+    case "gateFailed":
+      return w.step
+        ? t("workGateFailed", { step: w.step })
+        : t("workGateFailedBare");
+    case "merged":
+      return w.pull
+        ? t("workMerged", { pr: String(w.pull) })
+        : t("workMergedBare");
+    case "pullUnpushed":
+      return t("workPullUnpushed", { pr: String(w.pull) });
+    case "pullOpen":
+      return t("workPullOpen", { pr: String(w.pull) });
+    case "unpushed":
+      return t("workUnpushed", { count: w.ahead, n: formatNumber(w.ahead) });
+    case "pushed":
+      return t("workPushed", { count: w.ahead, n: formatNumber(w.ahead) });
+    case "clean":
+      return t("workClean");
   }
 }
 
