@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { Course } from "../api/types.gen";
+import type { Course, CourseState, CourseStep } from "../api/types.gen";
 import type { StationItem, TimelineItem } from "../timeline/fold";
 import type { Trail } from "./BuildChoice";
 import { keyOf, markerId, markState, useStepName } from "./Marks";
@@ -66,11 +66,29 @@ export function CourseStrip({
         : undefined;
     return version !== undefined ? t("st.version", { n: version }) : "";
   };
-  const coming = course
-    ? shownSteps(course).filter((s) => s.state === "pending")
-    : [];
+  // Before the passes the steps begun with no pass seen (a course known only
+  // from git, an older host's without spans), after them the steps to come;
+  // each as its state says.
+  const steps = course ? shownSteps(course) : [];
+  const unseen = steps.filter(
+    (s) => s.state !== "pending" && !newest.has(stepKey(s)),
+  );
+  const coming = steps.filter((s) => s.state === "pending");
+  const stateOf = (s: CourseState) =>
+    s === "running" || s === "ci"
+      ? "run"
+      : s === "pending" || s === "off" || s === "none"
+        ? "pending"
+        : "done";
+  const plain = (s: CourseStep) => (
+    <span key={`step-${stepKey(s)}`} className={`stn ${stateOf(s.state)}`}>
+      <span className="stn-d" aria-hidden="true" />
+      {name(s.id, s.repo)}
+    </span>
+  );
   return (
     <nav ref={nav} className="strip" aria-label={t("label")}>
+      {unseen.map(plain)}
       {passes.map((p) => {
         const state = markState(
           p,
@@ -90,12 +108,7 @@ export function CourseStrip({
           </button>
         );
       })}
-      {coming.map((s) => (
-        <span key={`next-${stepKey(s)}`} className="stn pending">
-          <span className="stn-d" aria-hidden="true" />
-          {name(s.id, s.repo)}
-        </span>
-      ))}
+      {coming.map(plain)}
       {tail && (
         <span className={`stn ${tail.state}`} title={tail.fact}>
           <span className="stn-d" aria-hidden="true" />

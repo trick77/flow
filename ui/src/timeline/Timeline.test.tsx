@@ -1165,7 +1165,7 @@ describe("Timeline in time", () => {
     expect(screen.getByText("Bern runs.")).toBeInTheDocument();
   });
 
-  it("folds a section that finished before the owner's last word, the owner's click opens it", () => {
+  it("folds a section older than the owner's last word, keeps the one holding it open, a click opens", () => {
     const plan = {
       steps: [
         { id: "plan", state: "done", round: 1 },
@@ -1176,24 +1176,56 @@ describe("Timeline in time", () => {
         { step: "units", seq: 4, at: T },
       ],
     };
-    const folded = foldEvents(
-      stateOf([
-        mk("message.user", go, { seq: 1 }),
-        mk("assistant.text", { blockId: "a", text: "The plan." }, { seq: 2 }),
-        mk("message.user", { ...go, messageId: "m2" }, { seq: 3 }),
-        mk("assistant.text", { blockId: "b", text: "Units." }, { seq: 4 }),
-        mk("course.updated", plan as never, { seq: 5 }),
-      ]),
-    );
-    show(folded);
+    // The owner's last word at seq: in the plan's section (3) or the
+    // units' (5).
+    const at = (seq: number) =>
+      foldEvents(
+        stateOf([
+          mk("message.user", go, { seq: 1 }),
+          mk("assistant.text", { blockId: "a", text: "The plan." }, { seq: 2 }),
+          mk("message.user", { ...go, text: "Next", messageId: "m2" }, { seq }),
+          mk("assistant.text", { blockId: "b", text: "Units." }, { seq: 4 }),
+          mk("course.updated", plan as never, { seq: 6 }),
+        ]),
+      );
+    const { unmount } = show(at(3));
+    expect(screen.getByText("Next")).toBeInTheDocument();
+    expect(screen.getByText("The plan.")).toBeInTheDocument();
+    unmount();
+    show(at(5));
     const [first, second] = screen.getAllByRole("button", {
       expanded: false,
     }) as HTMLElement[];
     expect(second).toBeUndefined();
     expect(screen.queryByText("The plan.")).toBeNull();
-    expect(screen.getByText("Units.")).toBeInTheDocument();
+    expect(screen.getByText("Next")).toBeInTheDocument();
     fireEvent.click(first);
     expect(screen.getByText("The plan.")).toBeInTheDocument();
+  });
+
+  it("never folds away the running group", () => {
+    const units = {
+      steps: [{ id: "units", state: "running", round: 1 }],
+      spans: [{ step: "units", seq: 1, at: T }],
+    };
+    const folded = foldEvents(
+      stateOf([
+        mk("course.updated", units as never, { seq: 1 }),
+        mk("turn.started", { messageId: "m" }, { seq: 2, turn: "t" }),
+        mk(
+          "tool.started",
+          { toolId: "a", name: "Read", kind: "read", path: "x.ts" },
+          { seq: 3, turn: "t" },
+        ),
+      ]),
+    );
+    const { container } = show(folded, true);
+    const live = () => container.querySelectorAll(".fold, .working");
+    expect(live()).toHaveLength(1);
+    const marker = container.querySelector(".mk") as HTMLElement;
+    fireEvent.click(marker);
+    expect(marker).toHaveAttribute("aria-expanded", "false");
+    expect(live()).toHaveLength(1);
   });
 
   it("shows what waits on the owner last, a trace where it came, then the after slot", () => {

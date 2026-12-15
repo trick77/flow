@@ -917,9 +917,9 @@ export function Timeline({
     );
   };
   // The stream, in time: a station's marker folds its section (the items up
-  // to the next marker), open by default while its pass runs, for the
-  // newest marker and for what began since the owner's last word (a
-  // message, an answered request). A result shows in full only as its
+  // to the next marker), open by default for the newest marker and while it
+  // holds something from the owner's last word (a message, an answered
+  // request) on. A result shows in full only as its
   // step's newest. What waits on the owner leaves a trace where it came and
   // shows last.
   const newest = new Map<string, TimelineItem>();
@@ -945,14 +945,19 @@ export function Timeline({
     newest.get(`result:${stepKey({ id: it.step, repo: it.repo })}`) === it;
   const waitMark =
     waitsAt !== undefined ? newest.get(`station:${waitsAt}`) : undefined;
+  // The sections holding something from the owner's last word on.
+  const recent = new Set<StationItem>();
+  let section: StationItem | undefined;
+  for (const it of items) {
+    if (it.type === "station") section = it;
+    else if (section && (it.seq ?? spoke) >= spoke) recent.add(section);
+  }
   const stream: ReactNode[] = [];
   const asks: TimelineItem[] = [];
   let hidden = false;
   for (const it of items) {
     if (it.type === "station") {
-      const open =
-        opened[it.key] ??
-        (it.span.end === undefined || it === lastMark || it.seq >= spoke);
+      const open = opened[it.key] ?? (it === lastMark || recent.has(it));
       hidden = !open;
       stream.push(
         <StationMarker
@@ -966,7 +971,8 @@ export function Timeline({
     } else if (waitingSet.has(it.key)) {
       asks.push(it);
       if (!hidden) stream.push(<WaitTrace key={`trace:${it.key}`} item={it} />);
-    } else if (!hidden) {
+    } else if (!hidden || it === tail) {
+      // The running group is the live line: a fold never hides it.
       stream.push(renderItem(it, isFull(it)));
     }
   }

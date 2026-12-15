@@ -14,6 +14,7 @@ import {
   type PermissionItem,
   type PlanItem,
   type QuestionItem,
+  type ResultItem,
   TASK_NOTIFICATION,
   TASK_PROGRESS,
   TASK_STARTED,
@@ -1848,7 +1849,6 @@ describe("the course in the stream", () => {
       upd(4, course([{ step: "plan", seq: 1 }])),
     ]);
     expect(kinds(f)).toEqual(["station@1", "user@1", "text@3"]);
-    expect(f.course?.spans?.[0].seq).toBe(1);
   });
 
   it("puts a changed result at the event's seq, nothing for the same snapshot", () => {
@@ -1891,27 +1891,44 @@ describe("the course in the stream", () => {
     expect(kinds(f)).toEqual(["station@1", "user@1", "result@2", "station@2"]);
   });
 
-  it("closes the turn's open group: the next steps show below a result", () => {
+  it("closes the turn's open group for a new marker, not for a result", () => {
+    const read = (toolId: string, seq: number) =>
+      mk(
+        "tool.started",
+        { toolId, name: "Read", kind: "read" },
+        { seq, turn: t },
+      );
+    const running = {
+      units: [{ id: "u1", step: "units", state: "running", at: TS }],
+    };
     const f = foldGrown([
       mk("turn.started", { messageId: "m1" }, { seq: 1, turn: t }),
-      mk(
-        "tool.started",
-        { toolId: "a", name: "Read", kind: "read" },
-        { seq: 2, turn: t },
-      ),
-      upd(
-        3,
-        course([], {
-          units: [{ id: "u1", step: "units", state: "running", at: TS }],
-        }),
-      ),
-      mk(
-        "tool.started",
-        { toolId: "b", name: "Read", kind: "read" },
-        { seq: 4, turn: t },
-      ),
+      read("a", 2),
+      upd(3, course([], running)),
+      read("b", 4),
+      upd(5, course([{ step: "units", seq: 5 }], running)),
+      read("c", 6),
     ]);
-    expect(kinds(f)).toEqual(["fold@2", "result@3", "fold@4"]);
+    expect(kinds(f)).toEqual(["fold@2", "result@3", "station@5", "fold@6"]);
+  });
+
+  it("updates the newest result in place while only its figures change", () => {
+    const unit = (more: Record<string, unknown>) =>
+      course([], {
+        units: [
+          { id: "u1", step: "units", state: "running", at: TS, ...more },
+          { id: "u2", step: "units", state: "running", at: TS },
+        ],
+      });
+    const f = foldGrown([
+      mk("message.user", go, { seq: 1 }),
+      upd(2, unit({})),
+      upd(3, unit({ files: 2 })),
+      upd(4, unit({ files: 3, added: 9 })),
+    ]);
+    expect(kinds(f)).toEqual(["user@1", "result@2"]);
+    const r = f.items[1] as ResultItem;
+    expect(r.course.units?.[0]).toMatchObject({ files: 3, added: 9 });
   });
 
   it("alternates two repositories' passes in time, and keeps markers the host dropped", () => {

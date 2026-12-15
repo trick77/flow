@@ -126,9 +126,26 @@ export function resultData(
   return undefined;
 }
 
-// resultPrint is the step's result as a string to compare; undefined while
-// it has none.
+// resultPrint is what makes a step's result new, as a string to compare;
+// undefined while it has none. Only what happens counts: a new mock round
+// or file, a unit or run started or ended, a check or review pass started
+// or ended. What changes on the way (a file opened, a unit's figures,
+// findings coming in) updates the newest result where it stands.
 export function resultPrint(c: Course, step: CourseStep): string | undefined {
   const d = resultData(c, step);
-  return d && JSON.stringify(d);
+  if (!d) return undefined;
+  const finished = (us: CourseUnit[]) => us.map((u) => [u.id, u.state]);
+  switch (d.id) {
+    case "mock":
+      return JSON.stringify(d.mocks.map((m) => [m.round, m.file]));
+    case "units":
+      return JSON.stringify(finished(d.units));
+    case "fixes":
+      return JSON.stringify(finished(d.runs));
+    case "plan_check":
+      return JSON.stringify([d.passes, d.running]);
+    case "code_review":
+      return JSON.stringify(d.passes.map((p) => p.end !== undefined));
+  }
+  return JSON.stringify(d);
 }
