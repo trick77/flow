@@ -21,13 +21,13 @@ const (
 )
 
 // reviews is what the fold keeps for Objections and Passes: what the plan check and the code review answered. Nothing
-// here changes a step but a spec session's check pass, which ends with its review session's answer.
+// here changes a step but a check pass, which ends with its review session's answer.
 type reviews struct {
 	objections []event.CourseObjection // the cycle's check passes', oldest pass first
 	passes     []event.CoursePass      // the cycle's code review passes, in order
 	sessions   []checkWait             // plan review sessions whose answer is due (Fold.checkChild)
 	// unread: a review session at rest gave the current pass no answer Flow could read (it failed, it is not done,
-	// no OBJECTIONS: line): a spec session's pass then ends missing, never reviewed.
+	// no OBJECTIONS: line): the pass then ends missing, never reviewed.
 	unread bool
 	// reviewers are the plan review sessions the session started, oldest first: a message to one is a further check
 	// pass. Kept across cycles: the session is a reviewer whatever plan it checks.
@@ -107,10 +107,17 @@ func (f *Fold) checkAnswered(answer string, pass int) (ok bool) {
 	return true
 }
 
+// checkEnded forgets a plan review session the session ends (end_session): its answer will not come. A hung reviewer
+// is ended before a new one checks again; still waited for, it would hold the next pass open until the approval.
+func (f *Fold) checkEnded(id string) {
+	f.rv.sessions = slices.DeleteFunc(f.rv.sessions, func(w checkWait) bool { return w.id == id })
+}
+
 // checkWaited reads the answers of the plan review sessions a wait_for_sessions answer tells at rest: each one's last
-// text follows its head line, indented by two spaces. In a spec session the answer ends the check's pass (at), once
-// no other answer or reviewer call is due: a further pass goes to the same session, so its end is in this answer, not
-// in the approval. Only a session at status done whose answer has an OBJECTIONS: block reviewed the plan: one that
+// text follows its head line, indented by two spaces. The answer ends the check's pass (at), once no other answer or
+// reviewer call is due: the check is over before the plan it checked is proposed. A reviewer still waited for, or
+// one whose create_session has no child.started yet, leaves the pass running (at the latest, the approval ends it).
+// Only a session at status done whose answer has an OBJECTIONS: block reviewed the plan: one that
 // failed, sits idle or answered otherwise ends the pass all the same (it waits no longer), but missing.
 func (f *Fold) checkWaited(output string, at time.Time) {
 	if len(f.rv.sessions) == 0 {
@@ -141,7 +148,11 @@ func (f *Fold) checkWaited(output string, at time.Time) {
 		}
 		answered = true
 	}
-	if !answered || !f.spec || len(f.rv.sessions) > 0 || f.checkTool != "" ||
+	if !answered || len(f.rv.sessions) > 0 || f.checkTool != "" ||
+		slices.ContainsFunc(f.creates, func(c create) bool {
+			// A reviewer of this pass still starting; one of an earlier pass whose child.started never came holds none.
+			return !c.unit && !c.none && c.pass == f.steps[event.CourseStepIdPlanCheck].count
+		}) ||
 		f.steps[event.CourseStepIdPlanCheck].state != event.CourseStateRunning {
 		return
 	}

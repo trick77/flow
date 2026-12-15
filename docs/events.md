@@ -365,8 +365,11 @@ counted as one (way back plan check → plan as for any check), answered by its 
 answer; such a call, the `create_session` too, that does not end `ok` (refused while a reviewer is open, not
 delivered) counts nothing, the check stays as it was before it. `read` = the version the cycle's latest check read: the first plan proposed after its start (a check runs
 before the proposal it belongs to; one while a plan waits reads the re-proposal that works its objections in); until
-one follows, the plan waiting for the owner, else the one the next proposal gets (1 after an approval). A spec
-session's review session's report ends the pass (`done`; an orchestrator's ends with the approval, as before): `done`
+one follows, the plan waiting for the owner, else the one the next proposal gets (1 after an approval). A review
+session's report ends the pass, before the plan it checked is proposed, once no other reviewer of it is due (one
+still waited for or whose `create_session` for this pass has no `child.started` yet; one an `end_session` that
+ended `ok` ended is
+due no more; else the approval ends it): `done`
 only when every session the pass waited for is at status `done` with an `OBJECTIONS:` block Flow can read, else
 `missing` (failed, idle, an answer without the block: the plan was not reviewed; an approval leaves it so, the next
 pass is a retry, no way back), and a
@@ -517,7 +520,7 @@ the latest: a pass present is complete, one below the lowest `pass` present may 
 A further pass keeps the earlier passes'; the cycle's first check (count 1 again) clears them; an answer replaces its
 own pass's, one without an `OBJECTIONS:` line adds none. A new cycle keeps them exactly when it keeps the plan check
 step. This is the
-reviewer's word, relayed: no stamp depends on what it says, only a spec session's check on whether it could be read.
+reviewer's word, relayed: no stamp depends on what it says, only a review session's check on whether it could be read.
 
 Passes (`passes`) list the cycle's code review passes in order, one per `code-review` Skill call that counts for the
 step: `level` (its args' first word), `at` its start, `end`, `count` and `cut` once it ended `ok` (`count`/`cut` as the

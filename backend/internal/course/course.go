@@ -34,6 +34,7 @@ const (
 	toolCreate       = "mcp__flow__create_session"
 	toolSend         = "mcp__flow__send_message"
 	toolWait         = "mcp__flow__wait_for_sessions"
+	toolEnd          = "mcp__flow__end_session"
 	toolDeploy       = "mcp__flow__deploy"
 	agentImplementer = "implementer"
 	agentPlanReview  = "plan-reviewer"
@@ -214,6 +215,7 @@ type Fold struct {
 	sends      map[string]send       // send_message calls that started a unit, by tool id
 	checkSends map[string]checkWas   // send_message calls to a plan review session, by tool id
 	waits      map[string]bool       // wait_for_sessions calls running, by tool id
+	ends       map[string]string     // end_session calls running, by tool id: the session each ends
 	deploys    map[string]deployCall // deploy calls running, by tool id
 	deployRuns map[string]time.Time  // runs a start call of this session answered first, by run id: the call's begin
 	lostStart  *deployCall           // the last start whose answer named no run (Flow restarted under it), unclaimed
@@ -488,7 +490,7 @@ func (f *Fold) work(git []Git) bool {
 // New is an empty course.
 func New() *Fold {
 	f := &Fold{steps: map[event.CourseStepId]*step{}, unitsOpen: map[string]bool{}, children: map[string]bool{},
-		implement: map[string]bool{}, sends: map[string]send{}, checkSends: map[string]checkWas{}, waits: map[string]bool{}, deploys: map[string]deployCall{},
+		implement: map[string]bool{}, sends: map[string]send{}, checkSends: map[string]checkWas{}, waits: map[string]bool{}, ends: map[string]string{}, deploys: map[string]deployCall{},
 		deployRuns: map[string]time.Time{}, runsSeen: map[string]time.Time{},
 		bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
 		pushing: map[string]time.Time{}, backs: map[way]int{}, bgPushes: map[string]bool{},
@@ -1047,6 +1049,12 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			fixed: fixed}
 	case toolWait:
 		f.waits[p.ToolID] = true
+	case toolEnd:
+		var in struct {
+			Session string `json:"session"`
+		}
+		_ = json.Unmarshal(p.Input, &in)
+		f.ends[p.ToolID] = in.Session // the session is ended once the call ends ok
 	case toolDeploy:
 		if f.spec {
 			break
@@ -1640,6 +1648,12 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 			f.fixed = s.fixed || f.fixRuns()
 			f.unstarted(s.begun.mended)
 			f.unitEnded(at)
+		}
+	case f.ends[p.ToolID] != "":
+		id := f.ends[p.ToolID]
+		delete(f.ends, p.ToolID)
+		if p.Status == event.ToolStatusOk {
+			f.checkEnded(id)
 		}
 	case f.waits[p.ToolID]:
 		delete(f.waits, p.ToolID)
