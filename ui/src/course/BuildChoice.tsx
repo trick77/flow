@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import { useId, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { SessionSummary } from "../api/types.gen";
@@ -35,7 +35,8 @@ export function buildTrail(
     | "revisionSentAt"
   >,
   t: TFunction<"course">,
-  o: { buildTitle?: string; choice: ReactNode },
+  // running: the spec session runs a turn.
+  o: { buildTitle?: string; choice: ReactNode; running?: boolean },
 ): Trail | undefined {
   if (!isSpec(s)) return undefined;
   const base = { key: "build", name: t("build.name") };
@@ -55,6 +56,10 @@ export function buildTrail(
   }
   if (!specReady(s) || s.status === "plan")
     return { ...base, fact: t("build.later"), state: "pending" };
+  // The approval comes within the spec session's turn, which the server
+  // lets no build interrupt: the choice shows once it can be clicked.
+  if (o.running)
+    return { ...base, fact: t("build.finishing"), state: "pending" };
   return {
     ...base,
     fact: t("build.wait"),
@@ -65,18 +70,14 @@ export function buildTrail(
 }
 
 // BuildChoice is the waiting Build station's body: two cards, each a way to
-// build the approved spec, opening the new session page on this spec. While
-// the spec session works (busy: a turn sent after the approval) the server
-// refuses a build; the buttons are off and say why, as its refusal does.
+// build the approved spec, opening the new session page on this spec. It
+// shows only while the spec session runs no turn (buildTrail).
 export function BuildChoice({
   onStart,
-  busy = false,
 }: {
   onStart?: (way: BuildWay) => void;
-  busy?: boolean;
 }) {
   const { t } = useTranslation("course");
-  const note = useId();
   const card = (way: BuildWay) => (
     <div className="bc-card">
       <div className="bc-h">{t(`build.${way}`)}</div>
@@ -86,8 +87,6 @@ export function BuildChoice({
           type="button"
           className={way === "simple" ? "btn primary" : "btn"}
           aria-label={`${t("build.start")}: ${t(`build.${way}`)}`}
-          aria-describedby={busy ? note : undefined}
-          disabled={busy}
           onClick={() => onStart?.(way)}
         >
           {t("build.start")}
@@ -99,11 +98,6 @@ export function BuildChoice({
     <div className="bc" role="group" aria-label={t("build.choices")}>
       {card("simple")}
       {card("orchestrated")}
-      {busy && (
-        <p className="bc-busy" id={note} role="status">
-          {t("build.busy")}
-        </p>
-      )}
     </div>
   );
 }
