@@ -229,6 +229,45 @@ describe("nest", () => {
       expect(shelved(list)(open)).toBe(false);
       expect(rowSection(nest(list)[0])).toBe("working");
     });
+
+    it("raises an idle build to Unseen by an open revision that ended unseen", () => {
+      for (const status of ["done", "failed"] as const) {
+        const ended = { ...v4, status, unseen: true };
+        const [row] = nest([build({ status: "idle" }), v3, ended]);
+        expect(rowSection(row)).toBe("done");
+        expect(rowStatus(row)).toBe(status);
+        const seen = { ...ended, unseen: false };
+        const [quiet] = nest([build({ status: "idle" }), v3, seen]);
+        expect(rowSection(quiet)).toBe("idle");
+        expect(rowStatus(quiet)).toBe("idle");
+        const [busy] = nest([
+          build({ status: "idle" }),
+          v3,
+          ended,
+          started("working"),
+        ]);
+        expect(rowSection(busy)).toBe("working");
+        expect(rowStatus(busy)).toBe("working");
+      }
+    });
+
+    it("keeps a settled build off the shelf while a revision's end is unseen", () => {
+      const ended = { ...v4, status: "done" as const, unseen: true };
+      const list = [build({ status: "idle", settled: true }), v3, ended];
+      expect(shelved(list)(ended)).toBe(false);
+      const seen = [list[0], v3, { ...ended, unseen: false }];
+      expect(seen.every(shelved(seen))).toBe(true);
+    });
+
+    it("is not raised by a frozen spec's or a started session's end", () => {
+      const frozen = { ...v3, status: "done" as const, unseen: true };
+      for (const status of ["done", "failed"] as const) {
+        const kid = { ...started(status), unseen: true };
+        const [row] = nest([build({ status: "idle" }), frozen, kid]);
+        expect(rowSection(row)).toBe("idle");
+        expect(rowStatus(row)).toBe("idle");
+      }
+    });
   });
 });
 

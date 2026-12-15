@@ -305,8 +305,9 @@ never a row of its own: it is a line folded under its main session, and shown no
 main session's status and flags place the group; a child in Needs you or Working raises it to that section and keeps it
 off the `settled` one. A child's `unseen`, `pinned`, `settled`, done and failed count for nothing. A spec stands the
 same way under its build while that is listed (the one built from it, or the one a revision is for), a row of its own
-otherwise; an open revision raises the build's group like a started session, a built spec or sent revision rests
-whatever its status says.
+otherwise; an open revision raises the build's group like a started session, and its unseen done or failed raises
+the build's row to Unseen and keeps it off the `settled` one; a built spec or sent revision rests whatever its status
+says.
 
 ## Course
 

@@ -887,6 +887,30 @@ describe("Sidebar", () => {
       );
     });
 
+    it("lifts an idle build to Unseen by an open revision that ended unseen", () => {
+      renderSidebar({
+        sessions: [
+          spec(),
+          spec({
+            id: "rev",
+            builtBy: undefined,
+            specApprovedAt: undefined,
+            revisionOf: "bld",
+            status: "failed",
+            unseen: true,
+            course: v(4),
+          }),
+          build({ status: "idle" }),
+        ],
+      });
+      const unseen = screen.getByRole("region", { name: en.sectionDone });
+      expect(within(unseen).getByText("Build rate limits")).toBeInTheDocument();
+      expect(row("bld")).toHaveClass("unseen");
+      expect(row("bld").querySelector(".s-stat")).toHaveTextContent(
+        en.statusFailed,
+      );
+    });
+
     it("groups the same way by project", () => {
       renderSidebar({
         grouping: "project",

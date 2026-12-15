@@ -7,7 +7,7 @@ import type {
 } from "../api/types.gen";
 import { firstRepo, pullOf, releaseOf } from "../course/model";
 import { isSpec } from "../shell/specs";
-import { busyChild, type Row } from "./group";
+import { busyChild, endedSpec, type Row } from "./group";
 import { shownStatus } from "./status";
 
 type Waiting = "approval" | "question" | "plan";
@@ -120,7 +120,8 @@ const waits = (s: string): s is Waiting =>
 // lineTwo picks the lead of a row's second line: what the session waits
 // for, an approved spec's plan facts, the running child while folded (open:
 // unfolded), its running turn (in the helper model's few words once there
-// are some), where its work stands as its course says (the deploy, else the
+// are some), an open revision that ended unseen while folded, where its
+// work stands as its course says (the deploy, else the
 // repository that tells most, how many others have work); a session without
 // a repository says so, one whose course has not read git yet leads with
 // nothing. Never the recap (the hover card shows it) nor the branch: both
@@ -158,6 +159,8 @@ export function lineTwo(row: Row, open: boolean): LineTwo {
       return { kind: "live", turnStartedAt, doing, queued, bg };
     }
   }
+  const ended = open ? undefined : endedSpec(row);
+  if (ended) return { kind: "busy", child: ended, more: 0 };
   if (s.repos.length === 0) return { kind: "noRepo" };
   const c = isSpec(s) ? undefined : s.course;
   if (!c?.work) return { kind: "none" };

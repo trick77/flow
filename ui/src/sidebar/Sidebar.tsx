@@ -44,6 +44,7 @@ import {
   byLastUse,
   childBusy,
   cutRows,
+  endedSpec,
   hasLines,
   isBusy,
   isSettled,
@@ -619,7 +620,9 @@ function SessionRow({
   const { session } = row;
   const name = project?.name ?? "";
   const rest = onShelf || specFrozen(session);
-  const unseen = session.unseen && !rest;
+  // An open revision's unseen end counts as the build's own.
+  const ended = session.unseen || endedSpec(row) !== undefined;
+  const unseen = ended && !rest;
   const scheduled = session.scheduled === true;
   const hasKids = hasLines(row);
   const busy = isBusy(session) || row.children.some(childBusy);
@@ -628,7 +631,7 @@ function SessionRow({
     <span className="s-right s-stat">
       <RowStatus
         status={rowStatus(row, open)}
-        unseen={session.unseen}
+        unseen={ended}
         at={session.lastActivityAt}
         onShelf={rest}
         ready={specReady(session)}
