@@ -1931,6 +1931,119 @@ describe("the course in the stream", () => {
     expect(r.course.units?.[0]).toMatchObject({ files: 3, added: 9 });
   });
 
+  // A plan check's result stands where its answer came, before the plan it
+  // checked, however late the course calls the check done: a review
+  // session's check ends with the approval on older hosts.
+  it.each([
+    ["ends with the approval", false],
+    ["ends with its answer", true],
+  ])("keeps a plan check before its plan when it %s", (_, early) => {
+    const objections = [{ claim: "c", why: "w", change: "x", pass: 1 }];
+    const snap = (
+      check: string,
+      plan: string,
+      spans: { step: "plan" | "plan_check"; seq: number; end?: string }[],
+    ) => ({
+      steps: [
+        { id: "plan", state: plan, round: 1 },
+        { id: "plan_check", state: check, round: 1, count: 1 },
+      ],
+      spans: spans.map((sp) => ({ at: TS, ...sp })),
+      objections,
+    });
+    const f = foldGrown([
+      mk("message.user", go, { seq: 1 }),
+      mk("turn.started", { messageId: "m1" }, { seq: 2, turn: t }),
+      upd(4, snap("running", "pending", [{ step: "plan_check", seq: 3 }])),
+      upd(
+        5,
+        snap(early ? "done" : "running", "pending", [
+          { step: "plan_check", seq: 3, ...(early ? { end: TS } : {}) },
+        ]),
+      ),
+      mk(
+        "plan.proposed",
+        { requestId: "p1", plan: "1. Do it" },
+        { seq: 6, turn: t },
+      ),
+      upd(
+        7,
+        snap(early ? "done" : "running", "running", [
+          { step: "plan_check", seq: 3, ...(early ? { end: TS } : {}) },
+          { step: "plan", seq: 6 },
+        ]),
+      ),
+      mk(
+        "plan.resolved",
+        { requestId: "p1", decision: "approved" },
+        { seq: 8, turn: t },
+      ),
+      upd(
+        9,
+        snap("done", "done", [
+          { step: "plan_check", seq: 3, end: TS },
+          { step: "plan", seq: 6, end: TS },
+        ]),
+      ),
+    ]);
+    const order = f.items
+      .filter((i) => i.type === "station" || i.type === "result")
+      .map((i) =>
+        i.type === "station" ? `station:${i.span.step}` : `result:${i.step}`,
+      );
+    expect(order).toEqual([
+      "station:plan_check",
+      "result:plan_check",
+      "station:plan",
+    ]);
+  });
+
+  it("shows a further check pass at its answer, not at its start", () => {
+    const o1 = { claim: "a", why: "w", change: "x", pass: 1 };
+    const o2 = { claim: "b", why: "w", change: "x", pass: 2 };
+    const snap = (state: string, count: number, objections: unknown[]) => ({
+      steps: [{ id: "plan_check", state, round: 1, count }],
+      spans: [{ step: "plan_check", seq: 2, at: TS }],
+      objections,
+    });
+    const f = foldGrown([
+      mk("message.user", go, { seq: 1 }),
+      upd(3, snap("done", 1, [o1])),
+      mk("assistant.text", { blockId: "b1", text: "again" }, { seq: 4 }),
+      upd(5, snap("running", 2, [o1])),
+      mk("assistant.text", { blockId: "b2", text: "waiting" }, { seq: 6 }),
+      upd(7, snap("done", 2, [o1, o2])),
+    ]);
+    expect(kinds(f).filter((k) => !k.startsWith("station"))).toEqual([
+      "user@1",
+      "result@3",
+      "text@4",
+      "text@6",
+      "result@7",
+    ]);
+  });
+
+  it("shows a new cycle's first check as a result of its own", () => {
+    const snap = (claim: string, earlier?: { seq: number }[]) => ({
+      steps: [{ id: "plan_check", state: "done", round: 1, count: 1 }],
+      spans: [{ step: "plan_check", seq: 2, at: TS }],
+      objections: [{ claim, why: "w", change: "x", pass: 1 }],
+      ...(earlier ? { earlier } : {}),
+    });
+    const f = foldGrown([
+      mk("message.user", go, { seq: 1 }),
+      upd(3, snap("a")),
+      mk("assistant.text", { blockId: "b1", text: "merged" }, { seq: 4 }),
+      upd(5, snap("b", [{ seq: 5 }])),
+    ]);
+    expect(kinds(f).filter((k) => !k.startsWith("station"))).toEqual([
+      "user@1",
+      "result@3",
+      "text@4",
+      "result@5",
+    ]);
+  });
+
   it("alternates two repositories' passes in time, and keeps markers the host dropped", () => {
     const f = foldGrown([
       mk("message.user", go, { seq: 1 }),
