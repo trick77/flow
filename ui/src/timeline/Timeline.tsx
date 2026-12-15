@@ -40,7 +40,9 @@ import {
   UserMessage,
   WorkingIndicator,
 } from "./Cards";
-import type { FoldItem, Folded, Thinking, TimelineItem } from "./fold";
+import { keyOf, ResultRow, StationMarker } from "../course/Marks";
+import { stepKey } from "../course/model";
+import type { Folded, StationItem, Thinking, TimelineItem } from "./fold";
 import { PermissionCard } from "./PermissionCard";
 import { PlanCard } from "./PlanCard";
 import { PreviewCard } from "./PreviewCard";
@@ -55,6 +57,8 @@ export interface CardContext {
   modeCap?: PermissionMode;
   // Hands a question, by its request id, over to the composer.
   onAnswerInComposer?: (requestId: string) => void;
+  // The course's wait line decides the open plan: its card has no buttons.
+  planBelow?: boolean;
 }
 
 // waits: the item is a request the owner has not answered yet.
@@ -83,8 +87,12 @@ export const Item = memo(function Item({
   modes,
   modeCap,
   onAnswerInComposer,
+  planBelow,
+  full = false,
 }: {
   item: TimelineItem;
+  // A result: the newest of its step, shown in full.
+  full?: boolean;
   sessionId: string;
   provider?: Provider;
   // A background task's stop is offered (taskStoppable).
@@ -112,6 +120,7 @@ export const Item = memo(function Item({
           sessionId={sessionId}
           modes={modes}
           modeCap={modeCap}
+          bare={planBelow}
         />
       );
     case "user":
@@ -150,8 +159,21 @@ export const Item = memo(function Item({
       return <ChildStartedCard item={item} />;
     case "child-reported":
       return <ChildReportedCard item={item} />;
+    case "result":
+      return <ResultRow item={item} full={full} sessionId={sessionId} />;
+    case "station":
+      return null;
   }
 });
+
+// WaitTrace is where a request that waits on the owner came: one line, the
+// card itself shows last.
+function WaitTrace({ item }: { item: TimelineItem }) {
+  const { t } = useTranslation("timeline");
+  const what =
+    item.type === "plan" || item.type === "question" ? item.type : "permission";
+  return <p className="trace">{t(`trace.${what}`)}</p>;
+}
 
 // At the bottom, give or take rounding (fractional pixels, zoom).
 const BOTTOM_PX = 4;
@@ -160,33 +182,10 @@ const BOTTOM_PX = 4;
 // 32px top fade; a waiting card starts below it, not under it.
 const CARD_TOP_PX = 40;
 
-const OPENS = '.fold-btn[aria-expanded="false"]';
+const OPENS = '.fold-btn[aria-expanded="false"], .mk[aria-expanded="false"]';
 
 function atBottom(el: HTMLElement): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_PX;
-}
-
-// An element in the content marked so is what following keeps in view instead
-// of the content's end: its bottom edge just above the dock and the fade the
-// dock lays over the content above it. The last one in document order counts.
-// Content below it stays reachable by scrolling.
-const FOLLOW_END = "[data-follow-end]";
-
-// fadeOf is the height of the fade above the dock: its ::before (index.css),
-// read from the style so the CSS stays its only source.
-function fadeOf(dock: HTMLElement | null): number {
-  if (!dock) return 0;
-  const h = parseFloat(getComputedStyle(dock, "::before").height);
-  return Number.isFinite(h) ? h : 0;
-}
-
-// liveOf: the item shows the running turn's live line. A parent that splits
-// the running group (renderItems) hands out its last piece, keyed by the
-// group's key and "@": the piece still running is the live one.
-function liveOf(item: TimelineItem, tail: FoldItem | undefined): boolean {
-  if (tail === undefined || item.type !== "fold") return false;
-  if (item === tail) return true;
-  return item.running && item.latest && item.key.startsWith(`${tail.key}@`);
 }
 
 // quoted: a value as a quoted CSS attribute selector string.
@@ -319,29 +318,14 @@ function useReveal(folded: Folded): boolean {
 // than the view, it would show only its end. That hold lasts until the card
 // is answered (then the next waiting card's start) or the owner scrolls; until
 // then size changes keep the start on top.
-//
-// With a follow-end marker (only a parent's layout, renderItems, sets one)
-// following keeps the marker in view (the parent's layout places the working
-// row above it). Back to following: a scroll that ends at that
-// target, or one going down that reaches or crosses it and stops within a
-// view's height below it or at the content's end (a wheel's steps jump over
-// the target). A scroll that begins below the target reads there: it stops
-// following, and nothing pulls the view back up while the owner reads.
 function useFollow(
   hasDock: boolean,
-  marked: boolean,
   waiting: { current: WaitingEntry | undefined },
   evaluate: { current: (reveal: boolean) => void },
 ) {
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const dock = useRef<HTMLDivElement>(null);
-  // Read by the callbacks below, which stay the same across renders; set
-  // before the render's follow (effects run in order).
-  const markedRef = useRef(marked);
-  useLayoutEffect(() => {
-    markedRef.current = marked;
-  }, [marked]);
   const stick = useRef(true);
   // The view rests at a card's start: a following view would pull it down.
   const held = useRef(false);
@@ -353,82 +337,12 @@ function useFollow(
   const pending = useRef(false);
   const lastTop = useRef(0);
 
-  // lastMark is the follow-end marker, the last one in document order;
-  // undefined without one. No scan without a parent's layout.
-  const lastMark = useCallback((): HTMLElement | undefined => {
-    if (!markedRef.current) return undefined;
-    const marks = content.current?.querySelectorAll<HTMLElement>(FOLLOW_END);
-    return marks !== undefined && marks.length > 0
-      ? marks[marks.length - 1]
-      : undefined;
-  }, []);
-  // bottomOf is an element's bottom edge in the scroll content.
-  const bottomOf = useCallback((el: HTMLElement): number => {
-    const sc = scroller.current;
-    if (!sc) return 0;
-    return (
-      el.getBoundingClientRect().bottom -
-      sc.getBoundingClientRect().top +
-      sc.scrollTop
-    );
-  }, []);
-  // markCache is markTop's last answer and the scroller's sizes it was
-  // measured at. A render and a resize the observer sees drop it; a scroll
-  // moves none of what it measures (places in the content, the dock), so
-  // every scroll event between them reads it.
-  const markCache = useRef<
-    { top: number | undefined; client: number; scroll: number } | undefined
-  >(undefined);
-  const forgetMark = useCallback(() => {
-    markCache.current = undefined;
-  }, []);
-  // markTop is the scroll position that puts the follow-end marker's bottom
-  // edge just above the dock's fade; undefined without a marker (the
-  // content's end). It scans and measures once per render or resize, not per
-  // scroll (markCache).
-  const markTop = useCallback((): number | undefined => {
-    const sc = scroller.current;
-    if (!sc || !markedRef.current) return undefined;
-    const c = markCache.current;
-    if (
-      c !== undefined &&
-      c.client === sc.clientHeight &&
-      c.scroll === sc.scrollHeight
-    )
-      return c.top;
-    const mark = lastMark();
-    let top: number | undefined;
-    if (mark !== undefined) {
-      const bottom = bottomOf(mark);
-      const dockHeight =
-        (dock.current?.getBoundingClientRect().height ?? 0) +
-        fadeOf(dock.current);
-      const max = sc.scrollHeight - sc.clientHeight;
-      top = Math.max(0, Math.min(bottom + dockHeight - sc.clientHeight, max));
-    }
-    markCache.current = {
-      top,
-      client: sc.clientHeight,
-      scroll: sc.scrollHeight,
-    };
-    return top;
-  }, [lastMark, bottomOf]);
-  // atEnd: the view is where following keeps it, give or take rounding;
-  // mark is markTop's answer for this event.
-  const atEnd = useCallback(
-    (el: HTMLElement, mark: number | undefined): boolean => {
-      if (mark === undefined) return atBottom(el);
-      return Math.abs(el.scrollTop - mark) <= BOTTOM_PX;
-    },
-    [],
-  );
-
   const follow = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
-    if (stick.current) el.scrollTop = markTop() ?? el.scrollHeight;
+    if (stick.current) el.scrollTop = el.scrollHeight;
     lastTop.current = el.scrollTop;
-  }, [markTop]);
+  }, []);
   // pin follows again from the bottom, whatever input came before.
   const pin = useCallback(() => {
     stick.current = true;
@@ -439,44 +353,34 @@ function useFollow(
   }, [follow]);
   // rest puts a card's start at the view's top, but never below the end: a
   // card that fits leaves the view at the bottom and keeps following.
-  const rest = useCallback(
-    (el: HTMLElement, entry: WaitingEntry) => {
-      const sc = scroller.current;
-      if (!sc) return;
-      // No layout (hidden under a page): rest once the view shows again.
-      if (sc.clientHeight === 0) {
-        pending.current = true;
-        return;
-      }
-      const top =
-        el.getBoundingClientRect().top -
-        sc.getBoundingClientRect().top +
-        sc.scrollTop;
-      // Following keeps the view at the marker, or the content's end. A card
-      // below the marker (the after slot's) rests at its start all the same,
-      // as far down as the content goes; one above it no further than there.
-      const max = sc.scrollHeight - sc.clientHeight;
-      const followAt = markTop() ?? max;
-      const mark = lastMark();
-      const below = mark !== undefined && top >= bottomOf(mark);
-      const end = below ? max : followAt;
-      const target = Math.min(Math.max(0, top - CARD_TOP_PX), end);
-      sc.scrollTop = target;
-      lastTop.current = sc.scrollTop;
-      pending.current = false;
-      untouched.current = true;
-      if (Math.abs(followAt - target) > BOTTOM_PX) {
-        stick.current = false;
-        held.current = true;
-        heldCardRef.current = entry;
-      } else {
-        stick.current = true;
-        held.current = false;
-        heldCardRef.current = undefined;
-      }
-    },
-    [markTop, lastMark, bottomOf],
-  );
+  const rest = useCallback((el: HTMLElement, entry: WaitingEntry) => {
+    const sc = scroller.current;
+    if (!sc) return;
+    // No layout (hidden under a page): rest once the view shows again.
+    if (sc.clientHeight === 0) {
+      pending.current = true;
+      return;
+    }
+    const top =
+      el.getBoundingClientRect().top -
+      sc.getBoundingClientRect().top +
+      sc.scrollTop;
+    const max = sc.scrollHeight - sc.clientHeight;
+    const target = Math.min(Math.max(0, top - CARD_TOP_PX), max);
+    sc.scrollTop = target;
+    lastTop.current = sc.scrollTop;
+    pending.current = false;
+    untouched.current = true;
+    if (Math.abs(max - target) > BOTTOM_PX) {
+      stick.current = false;
+      held.current = true;
+      heldCardRef.current = entry;
+    } else {
+      stick.current = true;
+      held.current = false;
+      heldCardRef.current = undefined;
+    }
+  }, []);
   // restore applies a rest asked for without layout once there is one: the
   // first waiting card's start (or the end when no card waits).
   const restore = useCallback(() => {
@@ -493,10 +397,8 @@ function useFollow(
   const heldCard = useCallback(() => heldCardRef.current, []);
   const untouchedSinceRest = useCallback(() => untouched.current, []);
 
-  // Every render: new events, live text. What the render put in the content
-  // is measured anew.
+  // Every render: new events, live text.
   useLayoutEffect(() => {
-    forgetMark();
     follow();
   });
   // Size changes no render of this component sees: a row's own state,
@@ -513,12 +415,11 @@ function useFollow(
       if (!sc) return;
       // Hidden under a page: no sizes to measure. The show sees them again.
       if (sc.clientHeight === 0) return;
-      forgetMark();
       if (pending.current) restore();
       // Waiting groups in the after slot change without a render; a held,
       // untouched card re-aligns here too.
       evaluate.current(false);
-      if (atEnd(sc, markTop()) && !rollingDown()) {
+      if (atBottom(sc) && !rollingDown()) {
         stick.current = true;
         held.current = false;
         heldCardRef.current = undefined;
@@ -528,35 +429,19 @@ function useFollow(
     ro.observe(el);
     if (hasDock && dock.current) ro.observe(dock.current);
     return () => ro.disconnect();
-  }, [follow, hasDock, restore, evaluate, atEnd, markTop, forgetMark]);
+  }, [follow, hasDock, restore, evaluate]);
 
-  const onScroll = useCallback(
-    (e: UIEvent<HTMLDivElement>) => {
-      const el = e.currentTarget;
-      const mark = markTop();
-      const top = el.scrollTop;
-      // Down onto or across the marker's target, from above it, ending near
-      // it or at the content's end: back to following (useFollow).
-      const crossed =
-        mark !== undefined &&
-        lastTop.current < mark - BOTTOM_PX &&
-        top >= mark - BOTTOM_PX &&
-        (top <= mark + el.clientHeight || atBottom(el));
-      if (atEnd(el, mark) || crossed) {
-        stick.current = true;
-        held.current = false;
-        heldCardRef.current = undefined;
-      } else if (
-        el.scrollTop < lastTop.current ||
-        // Below the marker: reading what comes after it.
-        (mark !== undefined && el.scrollTop > mark + BOTTOM_PX)
-      ) {
-        stick.current = false;
-      }
-      lastTop.current = top;
-    },
-    [atEnd, markTop],
-  );
+  const onScroll = useCallback((e: UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    if (atBottom(el)) {
+      stick.current = true;
+      held.current = false;
+      heldCardRef.current = undefined;
+    } else if (el.scrollTop < lastTop.current) {
+      stick.current = false;
+    }
+    lastTop.current = el.scrollTop;
+  }, []);
 
   const onClickCapture = useCallback((e: MouseEvent<HTMLDivElement>) => {
     const target = e.target as Element;
@@ -580,23 +465,6 @@ function useFollow(
     held.current = false;
     heldCardRef.current = undefined;
   }, []);
-  // leaveDown stops following for input that scrolls down past the follow-end
-  // marker, when there is content below it to read. Without a marker the
-  // view follows at the content's end: there is nothing below.
-  const leaveDown = useCallback(
-    (target?: EventTarget | null) => {
-      const el = scroller.current;
-      if (!el) return;
-      const mark = markTop();
-      if (mark === undefined || el.scrollTop < mark - BOTTOM_PX) return;
-      if (el.scrollHeight - el.clientHeight - el.scrollTop <= BOTTOM_PX) return;
-      if (target !== undefined && nestedScrolls(target, el, false)) return;
-      stick.current = false;
-      held.current = false;
-      heldCardRef.current = undefined;
-    },
-    [markTop],
-  );
   // touch: the owner's own scroll input, either way; a rest no longer realigns.
   const touch = useCallback(() => {
     untouched.current = false;
@@ -610,9 +478,8 @@ function useFollow(
       if (nestedScrolls(e.target, el, up)) return;
       touch();
       if (up) leave();
-      else if (e.deltaY > 0) leaveDown();
     },
-    [leave, leaveDown, touch],
+    [leave, touch],
   );
   const onTouchStart = useCallback((e: TouchEvent<HTMLDivElement>) => {
     touchY.current = e.touches[0]?.clientY;
@@ -627,12 +494,11 @@ function useFollow(
         if (el && !nestedScrolls(e.target, el, up)) {
           touch();
           if (up) leave();
-          else if (y !== touchY.current) leaveDown();
         }
       }
       touchY.current = y;
     },
-    [leave, leaveDown, touch],
+    [leave, touch],
   );
   const onKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDivElement>) => {
@@ -640,9 +506,8 @@ function useFollow(
       if (!SCROLL_KEYS.has(e.key)) return;
       touch();
       if (UP_KEYS.has(e.key) || (e.key === " " && e.shiftKey)) leave();
-      else leaveDown();
     },
-    [leave, leaveDown, touch],
+    [leave, touch],
   );
   // A press on the scroller itself, not its content or the composer: its
   // scrollbar. A release at the bottom (a drag back down, a click that moved nothing)
@@ -671,7 +536,7 @@ function useFollow(
           untouched.current = wasUntouched;
           return;
         }
-        if (atEnd(sc, markTop())) {
+        if (atBottom(sc)) {
           stick.current = true;
           held.current = false;
           heldCardRef.current = undefined;
@@ -680,7 +545,7 @@ function useFollow(
       window.addEventListener("pointerup", up);
       window.addEventListener("pointercancel", up);
     },
-    [leave, touch, atEnd, markTop],
+    [leave, touch],
   );
 
   // keepFromEnd puts the view this far above the content's end, following
@@ -750,7 +615,7 @@ export function Timeline({
   dock,
   pinAt,
   preview,
-  renderItems,
+  waitsAt,
   ...ctx
 }: {
   sessionId: string;
@@ -770,28 +635,20 @@ export function Timeline({
   sandboxWarm?: boolean;
   // Only looked at: no request that waits, no stop of a task or command.
   readOnly?: boolean;
-  // Shown after the last item, followed like one. An element in it marked
-  // data-waits is a waiting card (the value identifies it): the view rests at
-  // its start by the same rules as the session's own waiting cards.
+  // Shown last, after the waiting cards, followed like them. An element in
+  // it marked data-waits is a waiting card (the value identifies it): the
+  // view rests at its start by the same rules as the session's own waiting
+  // cards.
   after?: ReactNode;
+  // The step key (stepKey) the course waits on the owner at: its newest
+  // marker says so.
+  waitsAt?: string;
   // The composer, pinned to the scroller's bottom: the scrollbar runs the
   // full height behind it.
   dock?: ReactNode;
   // A change is the owner's own send: the view goes to the end and follows
   // again, wherever they read, unless a waiting card holds it.
   pinAt?: number;
-  // Renders the items in place of a plain list, so the parent can wrap groups
-  // of them in its own markup; renderItem gives each item's element as the
-  // list would; waiting holds the keys of the cards that wait on the owner
-  // now (the rest of the timeline's waiting cards rule); working is the
-  // working indicator (null when none shows), placed by the parent's layout:
-  // the timeline then shows none of its own.
-  renderItems?: (
-    items: TimelineItem[],
-    renderItem: (item: TimelineItem) => ReactNode,
-    waiting: ReadonlySet<string>,
-    working: ReactNode,
-  ) => ReactNode;
 } & CardContext) {
   const { t } = useTranslation("timeline");
   const waitingRef = useRef<WaitingEntry | undefined>(undefined);
@@ -807,13 +664,10 @@ export function Timeline({
     heldCard,
     untouchedSinceRest,
     handlers,
-  } = useFollow(
-    dock != null,
-    renderItems !== undefined,
-    waitingRef,
-    evaluateRef,
-  );
+  } = useFollow(dock != null, waitingRef, evaluateRef);
   const shown = useReveal(folded);
+  // The owner's own folding of station markers, by key.
+  const [opened, setOpened] = useState<Partial<Record<string, boolean>>>({});
   // The preview shows until the read-back holds all of it (useLogPreview
   // drops it then), whatever the reveal's timers say: they may show the
   // read-back while it still stands at the log's start. Once shown, the view
@@ -1040,8 +894,8 @@ export function Timeline({
       turnOpen ?? folded.turnOpen,
       turnOpen === undefined ? folded.turnOrigin : turnOrigin,
     );
-  const renderItem = (item: TimelineItem) => {
-    const isLive = liveOf(item, tail);
+  const renderItem = (item: TimelineItem, full = false) => {
+    const isLive = item === tail;
     return (
       <Item
         key={item.key}
@@ -1057,9 +911,65 @@ export function Timeline({
         modes={ctx.modes}
         modeCap={ctx.modeCap}
         onAnswerInComposer={onAnswerInComposer}
+        planBelow={ctx.planBelow}
+        full={full}
       />
     );
   };
+  // The stream, in time: a station's marker folds its section (the items up
+  // to the next marker), open by default while its pass runs, for the
+  // newest marker and for what began since the owner's last word (a
+  // message, an answered request). A result shows in full only as its
+  // step's newest. What waits on the owner leaves a trace where it came and
+  // shows last.
+  const newest = new Map<string, TimelineItem>();
+  let lastMark: StationItem | undefined;
+  let spoke = -Infinity;
+  for (const it of items) {
+    if (it.type === "result")
+      newest.set(`result:${stepKey({ id: it.step, repo: it.repo })}`, it);
+    if (it.type === "station") {
+      newest.set(`station:${keyOf(it)}`, it);
+      lastMark = it;
+    }
+    const answered =
+      (it.type === "plan" ||
+        it.type === "question" ||
+        it.type === "permission") &&
+      !waits(it);
+    if ((it.type === "user" || answered) && it.seq !== undefined)
+      spoke = Math.max(spoke, it.seq);
+  }
+  const isFull = (it: TimelineItem) =>
+    it.type === "result" &&
+    newest.get(`result:${stepKey({ id: it.step, repo: it.repo })}`) === it;
+  const waitMark =
+    waitsAt !== undefined ? newest.get(`station:${waitsAt}`) : undefined;
+  const stream: ReactNode[] = [];
+  const asks: TimelineItem[] = [];
+  let hidden = false;
+  for (const it of items) {
+    if (it.type === "station") {
+      const open =
+        opened[it.key] ??
+        (it.span.end === undefined || it === lastMark || it.seq >= spoke);
+      hidden = !open;
+      stream.push(
+        <StationMarker
+          key={it.key}
+          item={it}
+          open={open}
+          wait={it === waitMark}
+          onToggle={() => setOpened((o) => ({ ...o, [it.key]: !open }))}
+        />,
+      );
+    } else if (waitingSet.has(it.key)) {
+      asks.push(it);
+      if (!hidden) stream.push(<WaitTrace key={`trace:${it.key}`} item={it} />);
+    } else if (!hidden) {
+      stream.push(renderItem(it, isFull(it)));
+    }
+  }
   return (
     <div
       className={visible ? "timeline" : "timeline timeline-pending"}
@@ -1075,11 +985,10 @@ export function Timeline({
       >
         {previewing && <div className="tl-preview">{t("previewEarlier")}</div>}
         <SandboxWarm.Provider value={sandboxWarm}>
-          {renderItems
-            ? renderItems(items, renderItem, waitingSet, indicator)
-            : items.map(renderItem)}
+          {stream}
+          {indicator}
+          {asks.map((it) => renderItem(it))}
         </SandboxWarm.Provider>
-        {!renderItems && indicator}
         {!previewing && after}
       </div>
       {/* The state of work for screen readers, once per change: the steps

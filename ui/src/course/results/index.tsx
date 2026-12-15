@@ -1,134 +1,48 @@
 import type { ReactNode } from "react";
 
-import type { Course, CourseStep } from "../../api/types.gen";
-import type { PlanItem, TimelineItem } from "../../timeline/fold";
-import type { Station } from "../assign";
-import {
-  checkPass,
-  firstRepo,
-  pullOf,
-  releaseOf,
-  stepOf,
-  took,
-  unitsOf,
-} from "../model";
+import type { ResultData } from "./data";
 import { CheckResult } from "./CheckResult";
 import { FixesResult } from "./FixesResult";
 import { GateResult } from "./GateResult";
 import { MergeResult } from "./MergeResult";
 import { MockResult } from "./MockResult";
 import { MockReviewResult } from "./MockReviewResult";
-import { PlanResult } from "./PlanResult";
 import { ReleaseResult } from "./ReleaseResult";
 import { ReviewResult } from "./ReviewResult";
 import { SpecResult } from "./SpecResult";
 import { UnitsResult } from "./UnitsResult";
 
-// What a result needs besides its station: the session (a mock page opens
-// in its files preview) and the course with the cycle's results.
-export interface ResultCtx {
-  sessionId: string;
-  course: Course;
-}
+export { resultData, resultPrint, type ResultData } from "./data";
 
-// plansShown are the plan items the plan station's document shows: every
-// plan proposed in its cycle, in stream order, the newest (open or decided)
-// first in view, the older ones behind its version tabs. An open one is
-// decided in the wait line under it.
-function plansShown(st: Station): PlanItem[] {
-  if (st.step.id !== "plan") return [];
-  return st.items.filter((it): it is PlanItem => it.type === "plan");
-}
-
-// first: the step is the first repository's, or the only one's.
-function first(c: Course, step: CourseStep): boolean {
-  return step.repo === undefined || step.repo === firstRepo(c);
-}
-
-// inResult: the item shows in the station's result, so its conversation
-// leaves it out.
-export function inResult(st: Station, item: TimelineItem): boolean {
-  return item.type === "plan" && plansShown(st).includes(item);
-}
-
-// resultOf is what a station of the current cycle produced, from the
-// course's results; nothing when the course carries none for it (a host on
-// an older release).
-export function resultOf(st: Station, ctx: ResultCtx): ReactNode {
-  const c = ctx.course;
-  const step = st.step;
-  switch (step.id) {
+// resultOf is a step's result as its component shows it (resultData); the
+// session's id opens a mock page in its files preview.
+export function resultOf(d: ResultData, sessionId: string): ReactNode {
+  switch (d.id) {
     case "spec":
-      return step.spec ? <SpecResult spec={step.spec} /> : null;
+      return <SpecResult spec={d.spec} />;
     case "mock":
-      return c.mocks?.length ? (
-        <MockResult sessionId={ctx.sessionId} mocks={c.mocks} />
-      ) : null;
-    case "mock_review": {
-      const rounds =
-        new Set((c.mocks ?? []).map((m) => m.round)).size ||
-        (stepOf(c, "mock")?.round ?? 0);
-      return step.state === "done" ? (
-        <MockReviewResult step={step} rounds={rounds} />
-      ) : null;
-    }
-    case "plan": {
-      const plans = plansShown(st);
-      return plans.length > 0 ? (
-        <PlanResult plans={plans} version={step.version} at={step.at} />
-      ) : null;
-    }
+      return <MockResult sessionId={sessionId} mocks={d.mocks} />;
+    case "mock_review":
+      return <MockReviewResult step={d.step} rounds={d.rounds} />;
     case "plan_check":
-      return c.objections?.length ? (
+      return (
         <CheckResult
-          objections={c.objections}
-          passes={checkPass(c)}
-          running={step.state === "running"}
+          objections={d.objections}
+          passes={d.passes}
+          running={d.running}
         />
-      ) : null;
-    case "units": {
-      const units = unitsOf(c, "units");
-      return units.length ? (
-        <UnitsResult
-          units={units}
-          total={step.state === "done" ? took(st.spans) : undefined}
-        />
-      ) : null;
-    }
+      );
+    case "units":
+      return <UnitsResult units={d.units} total={d.total} />;
     case "code_review":
-      return c.passes?.length ? (
-        <ReviewResult passes={c.passes} level={step.level} />
-      ) : null;
-    case "fixes": {
-      const runs = unitsOf(c, "fixes");
-      return runs.length ? <FixesResult runs={runs} /> : null;
-    }
-    // With several repositories each gate, merge and release reads its own
-    // repository's results; the gate's line is the course's, under the first
-    // repository's.
+      return <ReviewResult passes={d.passes} level={d.level} />;
+    case "fixes":
+      return <FixesResult runs={d.runs} />;
     case "gate":
-      return step.state === "done" && step.commit ? (
-        <GateResult
-          step={step}
-          line={first(c, step) ? c.gateLine : undefined}
-          ms={took(st.spans)}
-        />
-      ) : null;
-    case "merge": {
-      const pull = pullOf(c, step.repo);
-      return pull ? (
-        <MergeResult
-          pull={pull}
-          gated={stepOf(c, "gate", step.repo)?.state === "done"}
-        />
-      ) : null;
-    }
-    case "release": {
-      const release = releaseOf(c, step.repo);
-      return release && step.state === "done" ? (
-        <ReleaseResult release={release} />
-      ) : null;
-    }
+      return <GateResult step={d.step} line={d.line} ms={d.ms} />;
+    case "merge":
+      return <MergeResult pull={d.pull} gated={d.gated} />;
+    case "release":
+      return <ReleaseResult release={d.release} />;
   }
-  return null;
 }

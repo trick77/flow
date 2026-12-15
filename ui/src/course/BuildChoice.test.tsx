@@ -22,11 +22,15 @@ describe("buildTrail", () => {
     expect(screen.getByText("choice")).toBeInTheDocument();
   });
 
-  it("hides behind a plan that waits, and before the approval", () => {
-    expect(buildTrail({ ...spec, status: "plan" }, t, choice)).toBeUndefined();
-    expect(
-      buildTrail({ ...spec, specApprovedAt: undefined }, t, choice),
-    ).toBeUndefined();
+  it("is still to come while a plan waits, and before the approval", () => {
+    for (const s of [
+      { ...spec, status: "plan" as const },
+      { ...spec, specApprovedAt: undefined },
+    ]) {
+      const tr = buildTrail(s, t, choice);
+      expect(tr).toMatchObject({ state: "pending", fact: en.build.later });
+      expect(tr?.body).toBeUndefined();
+    }
   });
 
   it("names the build once built, no choice", () => {

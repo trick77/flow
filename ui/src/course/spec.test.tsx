@@ -1,13 +1,14 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 
-import type { Course, CourseStep } from "../api/types.gen";
-import type { TextItem, TimelineItem, UserItem } from "../timeline/fold";
+import type { Course, CourseSpan, CourseStep } from "../api/types.gen";
+import i18n from "../i18n";
+import type { StationItem } from "../timeline/fold";
 import { CourseLine } from "./CourseLine";
-import { doneCount, problem, shownCurrent, stationed } from "./model";
-import { resultOf } from "./results";
-import { Stations } from "./Stations";
+import { CourseStrip } from "./CourseStrip";
+import { StationMarker } from "./Marks";
+import { doneCount, problem, shownCurrent, summary } from "./model";
 
-const SEP = " · ";
+const T = "2026-12-12T14:00:00Z";
 
 const step = (
   id: CourseStep["id"],
@@ -15,90 +16,31 @@ const step = (
   more: Partial<CourseStep> = {},
 ): CourseStep => ({ id, state, round: 1, ...more });
 
-const user = (key: string, seq: number, ts: string): UserItem => ({
-  type: "user",
-  key,
-  text: key,
-  ts,
-  origin: "user",
-  seq,
+const pass = (span: CourseSpan, course: Course): StationItem => ({
+  type: "station",
+  key: `station:${span.step}${span.repo ? `@${span.repo}` : ""}:${span.seq}`,
+  seq: span.seq,
+  span,
+  course,
 });
-
-const text = (key: string, seq: number): TextItem => ({
-  type: "text",
-  key,
-  text: key,
-  live: false,
-  seq,
-});
-
-const renderItem = (item: TimelineItem) => (
-  <div key={item.key} data-testid={item.key}>
-    {item.key}
-  </div>
-);
-
-// A build started from a spec: the spec step done from the start, no span.
-const fromSpec = (spec?: CourseStep["spec"]): Course => ({
-  steps: [
-    step("spec", "done", { at: "2026-12-12T14:35:00Z", spec }),
-    step("units", "pending"),
-    step("code_review", "pending"),
-    step("merge", "pending"),
-  ],
-});
-
-const station = (name: string) =>
-  screen.getByRole("button", { name: new RegExp(`^${name}: `) });
 
 describe("the spec step", () => {
-  const limits = { sessionId: "spec1", title: "Limits", version: 3 };
+  // A build started from a spec: the spec step done from the start.
+  const course: Course = {
+    steps: [
+      step("spec", "done", {
+        at: T,
+        spec: { sessionId: "spec1", title: "Limits", version: 3 },
+      }),
+      step("units", "pending"),
+      step("code_review", "pending"),
+      step("merge", "pending"),
+    ],
+  };
 
-  it("reads title, version and approved", () => {
-    render(
-      <Stations course={fromSpec(limits)} items={[]} renderItem={renderItem} />,
-    );
-    expect(station("Spec")).toHaveAccessibleName(
-      `Spec: Limits${SEP}v3${SEP}approved`,
-    );
-  });
-
-  it("says approved alone while the course names no spec", () => {
-    render(<Stations course={fromSpec()} items={[]} renderItem={renderItem} />);
-    expect(station("Spec")).toHaveAccessibleName("Spec: approved");
-    // Nothing to show without the spec: it does not open.
-    expect(station("Spec")).toBeDisabled();
-  });
-
-  it("opens to a link to the spec session and is never the current station", () => {
-    const course = fromSpec(limits);
-    render(
-      <Stations
-        course={course}
-        items={[user("Build it", 1, "2026-12-12T14:36:00Z")]}
-        renderItem={renderItem}
-        now={{ mode: "work", why: "working", step: shownCurrent(course) }}
-        result={(st) => resultOf(st, { sessionId: "b1", course })}
-      />,
-    );
-    const spec = station("Spec");
-    expect(spec.closest("li")).not.toHaveAttribute("aria-current");
-    // The build's first message is the first station's that runs here.
-    const units = station("Units");
-    expect(units.closest("li")).toHaveAttribute("aria-current", "step");
-    expect(
-      within(units.closest("li") as HTMLElement).getByText("Build it"),
-    ).toBeInTheDocument();
-    fireEvent.click(spec);
-    const link = within(spec.closest("li") as HTMLElement).getByRole("link", {
-      name: "Open spec session",
-    });
-    expect(link).toHaveAttribute("href", "/session/spec1");
-  });
-
-  it("counts as a done station, never as a problem, and leaves the course stationed", () => {
-    const course = fromSpec(limits);
-    expect(stationed(course)).toBe(true);
+  it("reads title, version and approved, counts as done, never as a problem", () => {
+    const t = i18n.getFixedT(null, "course");
+    expect(summary(t, course.steps[0])).toMatch(/^Limits\s·\sv3\s·\sapproved$/);
     expect(shownCurrent(course)?.id).toBe("units");
     expect(problem(course)).toBeUndefined();
     expect(doneCount(course)).toBe(1);
@@ -107,86 +49,57 @@ describe("the spec step", () => {
   });
 });
 
-describe("a trail station", () => {
-  const frozen: Course = {
-    steps: [step("plan", "done"), step("plan_check", "done")],
-    spans: [
-      {
-        step: "plan",
-        seq: 1,
-        at: "2026-12-12T14:00:00Z",
-        end: "2026-12-12T14:30:00Z",
-      },
-      {
-        step: "plan_check",
-        seq: 3,
-        at: "2026-12-12T14:20:00Z",
-        end: "2026-12-12T14:30:00Z",
-      },
+describe("CourseStrip", () => {
+  const c: Course = {
+    steps: [
+      step("plan", "running", { version: 2 }),
+      step("plan_check", "done"),
+      step("units", "pending"),
     ],
   };
   const items = [
-    user("ask", 1, "2026-12-12T14:00:00Z"),
-    text("plan text", 2),
-    text("check text", 4),
+    pass({ step: "plan", seq: 1, at: T, end: T }, c),
+    pass({ step: "plan_check", seq: 5, at: T, end: T }, c),
+    pass({ step: "plan", seq: 9, at: T }, c),
   ];
 
-  it("shows a done Build station of another session's build as a fact", () => {
-    render(
-      <Stations
-        course={frozen}
+  it("lists the passes in time, the step again for each, then what is to come", () => {
+    const { container } = render(
+      <CourseStrip
         items={items}
-        renderItem={renderItem}
-        trail={{
-          key: "build",
-          name: "Build",
-          fact: "Built in Rate limits",
-          state: "done",
-        }}
+        course={c}
+        waitsAt="plan"
+        tail={{ key: "build", name: "Build", fact: "", state: "pending" }}
       />,
     );
-    expect(station("Build")).toBeDisabled();
-    expect(station("Build").closest("li")).toHaveClass("done");
+    expect(
+      [...container.querySelectorAll(".stn")].map((e) => [
+        e.textContent,
+        e.className,
+      ]),
+    ).toEqual([
+      ["Planv2", "stn done"],
+      ["Plan check", "stn done"],
+      ["Planv2", "stn wait"],
+      ["Units", "stn pending"],
+      ["Build", "stn pending"],
+    ]);
   });
 
-  it("shows a revision's station not due yet as pending", () => {
+  it("opens a pass's folded marker on a click", () => {
+    const onToggle = vi.fn();
     render(
-      <Stations
-        course={frozen}
-        items={items}
-        renderItem={renderItem}
-        trail={{
-          key: "build",
-          name: "Build",
-          fact: "Will be sent to the build session when approved",
-          state: "pending",
-        }}
-      />,
+      <>
+        <CourseStrip items={items} course={c} />
+        <StationMarker
+          item={items[0]}
+          open={false}
+          wait={false}
+          onToggle={onToggle}
+        />
+      </>,
     );
-    expect(station("Build").closest("li")).toHaveClass("pending");
-  });
-
-  it("opens a waiting trail station by default with its body", () => {
-    render(
-      <Stations
-        course={frozen}
-        items={items}
-        renderItem={renderItem}
-        trail={{
-          key: "build",
-          name: "Build",
-          fact: "Choose what builds it",
-          state: "wait",
-          body: <p>three ways</p>,
-        }}
-      />,
-    );
-    const build = station("Build");
-    expect(build).toHaveAttribute("aria-expanded", "true");
-    expect(build.closest("li")).toHaveClass("st-wait");
-    expect(screen.getByText("three ways")).toBeInTheDocument();
-    expect(station("Plan check")).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(build);
-    expect(screen.queryByText("three ways")).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: /^Plan/ })[0]);
+    expect(onToggle).toHaveBeenCalledTimes(1);
   });
 });

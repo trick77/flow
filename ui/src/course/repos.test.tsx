@@ -1,13 +1,11 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import type { Course, CourseSpan, CourseStep } from "../api/types.gen";
+import i18n from "../i18n";
 import { json, routeFetch } from "../test/routeFetch";
-import type { TimelineItem } from "../timeline/fold";
 import { CourseLine } from "./CourseLine";
-import { current, now, shownSteps, stepOf } from "./model";
+import { current, now, shownSteps, stepOf, summary } from "./model";
 import { RefusalCard } from "./RefusalCard";
-import { resultOf } from "./results";
-import { Stations } from "./Stations";
 import { useSay, WaitLine, waitOf } from "./WaitLine";
 
 // A session that worked in trick77/flow (its worktree) and in a clone of
@@ -61,80 +59,50 @@ const twoRepos = (flowRelease: CourseStep["state"]): Course => ({
   }),
 });
 
-const nothing = (item: TimelineItem) => <div key={item.key}>{item.key}</div>;
-
-// View shows the course as the session view does: stations, results, the
-// wait line from waitOf, its sends through useSay; the session idle.
+// View shows the course's wait line as the session view does: what it asks
+// from waitOf, its sends through useSay; the session idle.
 function View({ c }: { c: Course }) {
   const at = now(
     { status: "idle", course: c, lastActivityAt: "2026-12-12T09:00:00Z" },
     [],
   );
   const say = useSay("s1", c, true);
-  return (
-    <Stations
+  const wait = waitOf(c, at, undefined, { idle: true, sending: false });
+  return wait ? (
+    <WaitLine
+      kind={wait.kind}
+      sessionId="s1"
       course={c}
-      items={[]}
-      renderItem={nothing}
-      now={at}
-      result={(st) => resultOf(st, { sessionId: "s1", course: c })}
-      wait={(st) => {
-        const kind = waitOf(st, c, at, { idle: true, sending: false });
-        return (
-          kind && (
-            <WaitLine
-              kind={kind}
-              sessionId="s1"
-              course={c}
-              repo={st.step.repo}
-              say={say}
-            />
-          )
-        );
-      }}
+      repo={wait.repo}
+      say={say}
     />
-  );
+  ) : null;
 }
 
-const station = (name: string) =>
-  screen.getByRole("button", { name: new RegExp(`^${name}: `) });
+// The fact a step's marker shows.
+const t = i18n.getFixedT(null, "course");
+const fact = (c: Course, id: CourseStep["id"], repo?: string) =>
+  summary(t, stepOf(c, id, repo)!, { course: c });
 
 describe("a course over two repositories", () => {
   it("offers no release once flow is released and ship releases in its CI", () => {
     const c = twoRepos("done");
     expect(current(c)?.id).toBe("deploy");
     const { container } = render(<View c={c} />);
-    // No wait line, no release button (the station rows aside).
+    // No wait line, no release button.
     expect(container.querySelector(".wl")).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: /^Release\b[^:]*$/ }),
-    ).toBeNull();
-    // Grouped under each repository's name.
-    expect(
-      [...container.querySelectorAll(".st-repo")].map((n) => n.textContent),
-    ).toEqual(["flow", "ship"]);
-    expect(station("Release ship")).toHaveAccessibleName(
-      "Release ship: releasing in CI",
-    );
-    expect(station("Release ship").closest("li")).toHaveClass("ci");
+    expect(fact(c, "release", S)).toBe("releasing in CI");
     // The deploy waits on ship's CI, not on the owner.
-    expect(station("Deploy").closest("li")).not.toHaveClass("st-wait");
     expect(
       now(
         { status: "idle", course: c, lastActivityAt: "2026-12-12T09:00:00Z" },
         [],
       ),
     ).toMatchObject({ mode: "machine", why: "ci", step: { id: "deploy" } });
-    expect(station("Release flow")).toHaveAccessibleName(
-      /^Release flow: v0\.9\.1\s·\srelease command ok$/,
-    );
+    expect(fact(c, "release", F)).toMatch(/^v0\.9\.1\s·\srelease command ok$/);
     // Each merge reads its own repository's pull request.
-    expect(station("Merge flow")).toHaveAccessibleName(
-      "Merge flow: #300 merged",
-    );
-    expect(station("Merge ship")).toHaveAccessibleName(
-      "Merge ship: #130 merged",
-    );
+    expect(fact(c, "merge", F)).toBe("#300 merged");
+    expect(fact(c, "merge", S)).toBe("#130 merged");
   });
 
   it("offers flow's release, named, while ship releases in its CI", async () => {
@@ -145,7 +113,7 @@ describe("a course over two repositories", () => {
     expect(current(c)).toBe(stepOf(c, "release", F));
     render(<View c={c} />);
     const btn = screen.getByRole("button", { name: "Release flow" });
-    expect(screen.getAllByRole("button", { name: /^Release/ })).toHaveLength(3); // the button and the two station rows
+    expect(screen.getAllByRole("button", { name: /^Release/ })).toHaveLength(1);
     fireEvent.click(btn);
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].body).toMatchObject({ text: "Release flow" });
@@ -280,9 +248,7 @@ describe("a course over one repository", () => {
         step("release", "pending"),
       ],
     };
-    const { container } = render(<View c={c} />);
-    expect(container.querySelector(".st-repo")).toBeNull();
+    render(<View c={c} />);
     expect(screen.getByRole("button", { name: "Release" })).toBeEnabled();
-    expect(station("Release")).toHaveAccessibleName(/^Release: /);
   });
 });

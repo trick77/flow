@@ -143,7 +143,8 @@ function mount(
   return { ...view, es };
 }
 
-const build = () => screen.queryByRole("button", { name: /^Build: / });
+// The Build step in the course strip, its fact as its title.
+const build = () => document.querySelector(".strip .stn[title]");
 
 describe("a spec session's Build station", () => {
   beforeEach(() => {
@@ -156,16 +157,10 @@ describe("a spec session's Build station", () => {
     vi.mocked(api.listPreviews).mockReset();
   });
 
-  it("is not there before the approval", async () => {
-    mount(spec({ specApprovedAt: undefined }));
-    await screen.findByRole("button", { name: /^Plan check: / });
-    expect(build()).toBeNull();
-  });
-
-  it("is not there while a plan waits", async () => {
+  it("is still to come while a plan waits, no choice yet", async () => {
     mount(spec({ status: "plan" }));
-    await screen.findByRole("button", { name: /^Plan: / });
-    expect(build()).toBeNull();
+    await screen.findByText("Here is the plan.");
+    expect(build()).toHaveClass("pending");
     expect(
       screen.queryByRole("group", { name: "Ways to build it" }),
     ).toBeNull();
@@ -173,11 +168,9 @@ describe("a spec session's Build station", () => {
 
   it("offers two ways once approved, each a new session", async () => {
     mount(spec());
-    const row = (await screen.findByRole("button", {
-      name: "Build: Choose what builds it",
-    })) as HTMLElement;
-    expect(row).toHaveAttribute("aria-expanded", "true");
-    const ways = screen.getByRole("group", { name: "Ways to build it" });
+    const ways = await screen.findByRole("group", { name: "Ways to build it" });
+    expect(build()).toHaveAttribute("title", "Choose what builds it");
+    expect(build()).toHaveClass("wait");
     expect(within(ways).getByText("New session, simple")).toBeVisible();
     expect(within(ways).getByText("New session, orchestrated")).toBeVisible();
     expect(within(ways).getAllByRole("button")).toHaveLength(2);
@@ -201,7 +194,7 @@ describe("a spec session's Build station", () => {
 
   it("keeps a spec composer once approved, the header naming its version", async () => {
     const { container } = mount(spec());
-    await screen.findByRole("button", { name: /^Build: / });
+    await screen.findByRole("group", { name: "Ways to build it" });
     expect(container.querySelector(".pick-kind")).toHaveTextContent("Spec");
     expect(container.querySelector(".hdr .spec-mark")).toHaveTextContent(
       /^Spec v2\s·\sapproved$/,
@@ -245,9 +238,7 @@ describe("a built spec", () => {
       { links: { buildId: "b1", build: builder, superseded: false }, onRevise },
       open,
     );
-    await screen.findByRole("button", {
-      name: "Build: Built in Build the limits",
-    });
+    await screen.findByTitle("Built in Build the limits");
     expect(
       screen.queryByRole("group", { name: "Ways to build it" }),
     ).toBeNull();
@@ -356,10 +347,10 @@ describe("a revision", () => {
     const { container } = mount(spec({ revisionOf: "b1" }), {
       links: { buildId: "b1", superseded: false },
     });
-    const row = await screen.findByRole("button", {
-      name: "Build: Will be sent to the build session when approved",
-    });
-    expect(row.closest("li")).toHaveClass("pending");
+    const row = await screen.findByTitle(
+      "Will be sent to the build session when approved",
+    );
+    expect(row).toHaveClass("pending");
     expect(
       screen.queryByRole("group", { name: "Ways to build it" }),
     ).toBeNull();
@@ -374,10 +365,8 @@ describe("a revision", () => {
       spec({ revisionOf: "b1", revisionSentAt: "2026-12-12T14:40:00Z" }),
       { links: { buildId: "b1", superseded: false } },
     );
-    const row = await screen.findByRole("button", {
-      name: "Build: Sent to the build session",
-    });
-    expect(row.closest("li")).toHaveClass("done");
+    const row = await screen.findByTitle("Sent to the build session");
+    expect(row).toHaveClass("done");
     expect(container.querySelector("textarea")).toBeNull();
     expect(
       screen.getByRole("button", { name: "Open the build" }),

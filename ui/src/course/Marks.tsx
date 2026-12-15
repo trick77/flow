@@ -1,0 +1,112 @@
+import { useTranslation } from "react-i18next";
+
+import type { CourseStepId } from "../api/types.gen";
+import type { ResultItem, StationItem } from "../timeline/fold";
+import { useFormatDuration } from "../timeline/time";
+import { repoName, stepKey, stepOf, summary, timeOf, took } from "./model";
+import { resultData, resultOf } from "./results";
+import "./course.css";
+
+// markerId is the element id of a station's marker: the strip scrolls to it.
+export function markerId(key: string): string {
+  return `mk-${key}`;
+}
+
+// keyOf is the step key (stepKey) of a station's pass.
+export function keyOf(item: StationItem): string {
+  return stepKey({ id: item.span.step, repo: item.span.repo });
+}
+
+// MarkState is how a marker or strip entry reads: done once its pass ended,
+// waiting on the owner, or running.
+export type MarkState = "done" | "wait" | "run";
+
+export function markState(item: StationItem, wait: boolean): MarkState {
+  if (wait) return "wait";
+  return item.span.end !== undefined ? "done" : "run";
+}
+
+// useStepName is a step's name, with its repository when it names one.
+export function useStepName() {
+  const { t } = useTranslation("course");
+  return (id: CourseStepId, repo?: string) => {
+    const name: string = t(`step.${id}`);
+    return repo === undefined
+      ? name
+      : t("mark.inRepo", { name, repo: repoName(repo) });
+  };
+}
+
+// StationMarker is where a pass of a step began: a divider in the stream
+// with the step's fact as of that pass, when it began and what it took. It
+// folds its section, the items up to the next marker.
+export function StationMarker({
+  item,
+  open,
+  wait,
+  onToggle,
+}: {
+  item: StationItem;
+  open: boolean;
+  // The course waits on the owner at this pass.
+  wait: boolean;
+  onToggle: () => void;
+}) {
+  const { t } = useTranslation("course");
+  const duration = useFormatDuration();
+  const name = useStepName();
+  const sp = item.span;
+  const step = stepOf(item.course, sp.step, sp.repo);
+  const fact = step ? summary(t, step, { course: item.course, wait }) : "";
+  const ms = sp.end !== undefined ? took([sp]) : undefined;
+  const time = [timeOf(sp.at), ms !== undefined ? duration(ms) : ""]
+    .filter((s) => s !== "")
+    .join(t("res.sep"));
+  return (
+    <button
+      type="button"
+      id={markerId(item.key)}
+      className={`mk ${markState(item, wait)}`}
+      aria-expanded={open}
+      onClick={onToggle}
+    >
+      <span className="mk-d" aria-hidden="true" />
+      <b>{name(sp.step, sp.repo)}</b>
+      <span className="mk-f">{fact}</span>
+      <span className="mk-t">{time}</span>
+      <i className="mk-chev" aria-hidden="true" />
+    </button>
+  );
+}
+
+// ResultRow is a step's result as one course change left it: the newest of
+// its step in full, an earlier one as one line with the fact it had then.
+export function ResultRow({
+  item,
+  full,
+  sessionId,
+}: {
+  item: ResultItem;
+  full: boolean;
+  sessionId: string;
+}) {
+  const { t } = useTranslation("course");
+  const name = useStepName();
+  const step = stepOf(item.course, item.step, item.repo);
+  if (!step) return null;
+  const fact = summary(t, step, { course: item.course });
+  const data = full ? resultData(item.course, step) : undefined;
+  return (
+    <section
+      className={data ? "res" : "res res-old"}
+      aria-label={name(step.id, step.repo)}
+    >
+      <header className="res-h">
+        <b>{name(step.id, step.repo)}</b>
+        <span className="res-f">{fact}</span>
+        {!data && <span className="res-t">{timeOf(item.at)}</span>}
+      </header>
+      {data && <div className="res-b">{resultOf(data, sessionId)}</div>}
+    </section>
+  );
+}

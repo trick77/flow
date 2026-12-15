@@ -1,5 +1,6 @@
-/* An orchestrator session's course: the station list that holds the session's
-   items (Stations.tsx) with the line that waits on the owner (WaitLine.tsx),
+/* An orchestrator session's course: its markers and results in the stream
+   and its strip (Marks.tsx, CourseStrip.tsx), the line that waits on the
+   owner (WaitLine.tsx),
    the composer's word on whom it waits, the sidebar's bars (CourseLine.tsx)
    and the refusal card (RefusalCard.tsx). Colours: done green, stale and
    overridden sun, missing and refused red, running rain. */
@@ -73,105 +74,189 @@
   }
 }
 
-/* The station list: the session's content. Rows between hairlines, no frame
-   of their own: a frame around them took the plan's width twice over. A row
-   opens to the station's result, its wait, its conversation and its work
-   line, marked by a rail at the left in the station's colour. */
-.st {
+/* The course in the stream: a station's marker is a divider where its pass
+   began, folding its section; dot done green, running clay, waiting sun. */
+.mk {
   display: flex;
-  flex-direction: column;
-  gap: 16px;
-  min-width: 0;
-}
-/* A thread of stations is as wide as the composer below it. */
-.tl:has(> .st) {
-  max-width: 776px;
-}
-.st-acc {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  border-top: 1px solid var(--color-border);
-  border-bottom: 1px solid var(--color-border);
-}
-.st-row {
-  border-top: 1px solid var(--color-border);
-}
-.st-row:first-child {
-  border-top: 0;
-}
-.st-row.open {
-  position: relative;
-}
-.st-row.open::before {
-  content: "";
-  position: absolute;
-  top: 10px;
-  bottom: 16px;
-  left: 0;
-  width: 2px;
-  border-radius: 2px;
-  background: var(--color-border-strong);
-}
-.st-row.open.done::before {
-  background: var(--color-success);
-}
-.st-row.open.running::before {
-  background: var(--color-rain);
-}
-.st-row.open.missing::before,
-.st-row.open.refused::before,
-.st-row.open.failed::before {
-  background: var(--color-danger);
-}
-.st-row.open.stale::before,
-.st-row.open.overridden::before,
-.st-row.open.st-wait::before {
-  background: var(--color-sun);
-}
-/* A row's header: mark, name, fact, duration, time, chevron. */
-.st-h {
-  display: grid;
-  grid-template-columns: 16px 104px minmax(0, 1fr) 64px 44px 10px;
-  grid-template-areas: "mk nm sm du tm ch";
-  column-gap: 12px;
   align-items: center;
+  gap: 10px;
   width: 100%;
-  min-height: 48px;
-  padding: 12px 0 12px 12px;
+  margin-top: 12px;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  letter-spacing: 0.02em;
   text-align: left;
 }
-.st-h > .st-mk,
-.st-h > .cs-dot {
-  grid-area: mk;
+.mk-d {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-success);
 }
-.st-h > .st-nm {
-  grid-area: nm;
+.mk.run .mk-d {
+  background: var(--color-accent-strong);
+  animation: cs-breathe 1.6s infinite;
 }
-.st-h > .st-sm {
-  grid-area: sm;
+.mk.wait .mk-d {
+  background: var(--color-sun);
 }
-.st-h > .st-du {
-  grid-area: du;
+.mk b {
+  flex: 0 0 auto;
+  color: var(--color-ink-dim);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
-.st-h > .st-tm {
-  grid-area: tm;
+.mk.wait b {
+  color: var(--color-sun);
 }
-/* No duration: the time may take its column too (a date of another day). */
-.st-h > .st-tm.wide {
-  grid-area: auto;
-  grid-row: 1;
-  grid-column: du-start / tm-end;
+.mk-f {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-faint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.st-h > .st-chev,
-.st-h > .st-nochev {
-  grid-area: ch;
+.mk::after {
+  content: "";
+  flex: 1 1 24px;
+  order: 5;
+  height: 1px;
+  background: var(--color-border);
 }
-.st-h:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.018);
+.mk-t {
+  flex: 0 0 auto;
+  order: 6;
+  color: var(--color-faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.st-h:disabled {
-  cursor: default;
+.mk-chev {
+  flex: 0 0 auto;
+  order: 7;
+  width: 7px;
+  height: 7px;
+  margin: 0 4px 3px;
+  border: solid var(--color-faint);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  transition: transform 0.15s;
+}
+.mk[aria-expanded="false"] .mk-chev {
+  margin-bottom: 0;
+  transform: rotate(-45deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mk.run .mk-d {
+    animation: none;
+  }
+}
+/* A step's result: the newest in full as a card, an earlier one a line. */
+.res {
+  padding: 16px 20px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-card);
+}
+.res-old {
+  padding: 10px 16px;
+}
+.res-h {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.res-h b {
+  color: var(--color-ink-bright);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+.res-old .res-h b {
+  color: var(--color-muted);
+  font-weight: 500;
+}
+.res-f {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--color-faint);
+  font-size: 0.8125rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.res-t {
+  flex: 0 0 auto;
+  color: var(--color-faint);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+.res-b {
+  margin-top: 10px;
+}
+/* The strip under the session's title: where the course stands. */
+.strip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 24px 10px;
+  overflow-x: auto;
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+.stn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px 3px 8px;
+  border-radius: 999px;
+  color: var(--color-muted);
+}
+button.stn:hover {
+  background: var(--color-raised);
+  color: var(--color-ink-dim);
+}
+.stn-d {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--color-faint);
+  border-radius: 50%;
+}
+.stn.done .stn-d {
+  border-color: var(--color-success);
+  background: var(--color-success);
+}
+.stn.run {
+  color: var(--color-ink);
+}
+.stn.run .stn-d {
+  border-color: var(--color-accent-strong);
+  background: var(--color-accent-strong);
+}
+.stn.wait {
+  background: var(--color-sun-tint);
+  color: var(--color-sun);
+}
+.stn.wait .stn-d {
+  border-color: var(--color-sun);
+  background: var(--color-sun);
+}
+.stn.pending {
+  color: var(--color-faint);
+}
+.stn-n {
+  color: var(--color-faint);
+  font-variant-numeric: tabular-nums;
+}
+.stn.wait .stn-n {
+  color: var(--color-sun);
+}
+@media (max-width: 600px) {
+  .strip {
+    padding: 0 14px 10px;
+  }
 }
 .st-mk {
   display: block;
@@ -210,132 +295,6 @@
   .st-mk.st-run::after {
     animation: none;
   }
-}
-.st-nm {
-  color: var(--color-ink-bright);
-  font-size: 0.875rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.st-sm {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-  color: var(--color-muted);
-  font-size: 0.8125rem;
-  white-space: nowrap;
-}
-.st-fact {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-/* The pass count: a quiet pill after the fact. */
-.st-note {
-  flex: 0 0 auto;
-  padding: 0 6px;
-  border-radius: 5px;
-  background: var(--color-active);
-  color: var(--color-muted-2);
-  font-size: 0.6875rem;
-  line-height: 1.125rem;
-}
-.st-du,
-.st-tm {
-  color: var(--color-faint);
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  white-space: nowrap;
-}
-/* Points right when closed, down when open. */
-.st-chev {
-  display: inline-block;
-  flex: 0 0 auto;
-  justify-self: center;
-  width: 7px;
-  height: 7px;
-  border: solid currentColor;
-  border-width: 0 1.5px 1.5px 0;
-  color: var(--color-faint);
-  transform: rotate(-45deg);
-  transition: transform 0.16s ease;
-}
-[aria-expanded="true"] > .st-chev {
-  transform: rotate(45deg);
-}
-.st-row.running .st-fact {
-  color: var(--color-ink-warm);
-}
-.st-row.pending .st-nm,
-.st-row.off .st-nm,
-.st-row.none .st-nm {
-  color: var(--color-muted);
-  font-weight: 450;
-}
-.st-row.pending .st-fact,
-.st-row.off .st-fact,
-.st-row.none .st-fact {
-  color: var(--color-faint);
-}
-/* Waiting on the owner, a station still to come too (the merge): it reads
-   as the one the course is at. */
-.st-row.st-wait .st-fact {
-  color: var(--color-sun);
-}
-.st-row.st-wait .st-nm {
-  color: var(--color-ink-bright);
-  font-weight: 600;
-}
-/* Released by the repository's own CI: it runs, nobody waits on it. */
-.st-row.ci .st-fact {
-  color: var(--color-ink-warm);
-}
-/* With several repositories: a head line over each one's gate, merge and
-   release, the name in line with the rows' names; its rows follow without a
-   line between. */
-.st-repo {
-  padding: 10px 0 0 40px;
-  border-top: 1px solid var(--color-border);
-  overflow: hidden;
-  color: var(--color-muted);
-  font: 600 0.6875rem/1.4 var(--font-mono);
-  letter-spacing: 0.02em;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.st-repo + .st-row {
-  border-top: 0;
-}
-/* The earlier block open: its cycle's rows below a firmer line. */
-.st-row.st-erl.open {
-  border-bottom: 1px solid var(--color-border-strong);
-}
-.st-row.st-erl.open + .st-row {
-  border-top: 0;
-}
-.st-b {
-  padding: 4px 0 24px 40px;
-}
-.st-b > :first-child {
-  margin-top: 0;
-}
-.st-b > :last-child {
-  margin-bottom: 0;
-}
-.st-part + .st-part {
-  margin-top: 16px;
-}
-.st-thr + .st-part,
-.st-work + .st-part,
-.st-part + .st-work {
-  margin-top: 24px;
-}
-/* The line waiting on the owner ends the station, after its talk, work and
-   result. */
-.st-line {
-  margin-top: 24px;
 }
 /* The line where the course waits on the owner: sun-tinted, its words, its
    buttons at the right. */
@@ -433,77 +392,6 @@
   .who-work::before {
     animation: none;
   }
-}
-.st-thr {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 24px;
-}
-.st-thr > * {
-  min-width: 0;
-}
-.st-sub {
-  margin: 0;
-  color: var(--color-faint);
-  font-size: 0.6875rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.st-end {
-  display: block;
-}
-/* A later pass of the station: its number and time before a quiet rule. */
-.st-div {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 12px 0 0;
-  color: var(--color-faint);
-  font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.st-div::after {
-  content: "";
-  flex: 1 1 auto;
-  height: 1px;
-  background: var(--color-border);
-}
-/* The work line: the station's tool rows behind one quiet line. */
-.st-work {
-  margin-top: 16px;
-  color: var(--color-trace);
-  font-size: 0.8125rem;
-  line-height: 1.45rem;
-}
-.st-thr + .st-work {
-  margin-top: 24px;
-}
-.st-work-h {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 2px 0;
-  color: var(--color-trace);
-}
-.st-work-h:hover {
-  color: var(--color-trace-hover);
-}
-.st-work-h > .st-chev {
-  color: inherit;
-}
-.st-work-live {
-  margin-top: 2px;
-}
-.st-work-b {
-  display: flex;
-  flex-direction: column;
-  padding: 8px 0 2px;
-}
-.st-work-b > .fold.headless:not(:last-child) > .trow:last-child {
-  padding-bottom: 10px;
 }
 /* What a station produced (results/), after its talk. Marks are 12px. */
 .rs-line {
@@ -674,54 +562,6 @@
 }
 .rs-link:hover {
   color: #e48a6c;
-}
-/* The plan as a document. */
-.rs-card {
-  border: 1px solid var(--color-border);
-  border-radius: 10px;
-  background: var(--color-card);
-}
-.rs-doc {
-  padding: 16px 18px;
-}
-.rs-doc-h {
-  display: flex;
-  gap: 12px;
-  align-items: baseline;
-  margin-bottom: 8px;
-}
-.rs-doc-h h4 {
-  min-width: 0;
-  margin: 0;
-  color: var(--color-ink-bright);
-  font: 600 0.9375rem/1.4 var(--font-sans);
-}
-.rs-st {
-  flex: 0 0 auto;
-  margin-left: auto;
-  color: var(--color-success);
-  font-size: 0.75rem;
-  white-space: nowrap;
-}
-.rs-st.sun {
-  color: var(--color-sun);
-  font-weight: 560;
-}
-.rs-st.muted {
-  color: var(--color-muted);
-}
-/* An older version of the plan: the newest replaced it. */
-.rs-st.dim {
-  color: var(--color-faint);
-}
-/* The body reads as the plan card's (.plan-body): its headings keep their
-   steps. */
-.answer.rs-doc-b ul,
-.answer.rs-doc-b ol {
-  padding-left: 1.2rem;
-}
-.answer.rs-doc-b li + li {
-  margin-top: 2px;
 }
 /* The units' table: a grid whose rows are only for reading order. */
 .rs-units {
@@ -915,45 +755,6 @@
     flex-direction: column;
     gap: 8px;
     align-items: flex-start;
-  }
-  .rs-doc {
-    padding: 12px 16px;
-  }
-  .rs-doc-h {
-    flex-wrap: wrap;
-    row-gap: 2px;
-  }
-  .rs-st {
-    flex-basis: 100%;
-    margin-left: 0;
-  }
-  .st-h {
-    grid-template-columns: 16px minmax(0, 1fr) auto 10px;
-    grid-template-areas:
-      "mk nm tm ch"
-      ". sm sm sm";
-    row-gap: 2px;
-    padding: 12px 0 12px 8px;
-  }
-  .st-du {
-    display: none;
-  }
-  .st-h > .st-tm.wide {
-    grid-area: tm;
-  }
-  .st-sm {
-    flex-wrap: wrap;
-    row-gap: 2px;
-    white-space: normal;
-  }
-  .st-fact {
-    overflow: visible;
-  }
-  .st-b {
-    padding: 4px 0 24px 36px;
-  }
-  .st-repo {
-    padding-left: 36px;
   }
 }
 

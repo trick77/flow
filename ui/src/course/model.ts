@@ -192,19 +192,6 @@ export function begins(s: Pick<CourseStep, "id" | "state">): boolean {
   );
 }
 
-// stationed: the course's stations are the session's content. With spans the
-// items sort into them by where each station began. A fresh course, no step
-// begun yet (begins), shows them from its first moment, the conversation in
-// the first station that holds items. A begun step without spans (a course
-// known only from git) has nothing to sort the items by: the flat timeline.
-// A host on an older release logs no spans: it flips once its plan begins
-// (accepted).
-export function stationed(c: Course | undefined): boolean {
-  if (!c) return false;
-  if (c.spans?.length) return true;
-  return c.steps.length > 0 && !c.steps.some(begins);
-}
-
 // reach is how far the course got: the index of the furthest step no longer
 // to come. The gate's state is git's, and an earlier push leaves it done or
 // stale while steps before it are still to come: it counts only once they
