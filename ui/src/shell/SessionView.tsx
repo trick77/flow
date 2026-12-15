@@ -1197,16 +1197,16 @@ function MainView({
         tc,
         {
           buildTitle,
-          choice: (
-            <BuildChoice
-              busy={running}
-              onStart={(way) => onBuild?.(sessionId, way)}
-            />
-          ),
+          // A message queued or on its way, too, keeps the server from
+          // building.
+          running: running || busy || sending,
+          choice: <BuildChoice onStart={(way) => onBuild?.(sessionId, way)} />,
         },
       ),
     [
       running,
+      busy,
+      sending,
       session.kind,
       session.specApprovedAt,
       session.builtBy,

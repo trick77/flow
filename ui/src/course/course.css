@@ -694,14 +694,6 @@ button.stn:hover {
 .bc-a .btn {
   height: 28px;
 }
-/* Why the buttons are off: under both cards. */
-.bc-busy {
-  grid-column: 1 / -1;
-  margin: 0;
-  color: var(--color-muted);
-  font-size: 0.75rem;
-  line-height: 1.1rem;
-}
 @media (max-width: 720px) {
   .bc {
     grid-template-columns: minmax(0, 1fr);

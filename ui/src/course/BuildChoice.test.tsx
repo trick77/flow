@@ -22,6 +22,12 @@ describe("buildTrail", () => {
     expect(screen.getByText("choice")).toBeInTheDocument();
   });
 
+  it("offers no choice while the approval's turn runs", () => {
+    const tr = buildTrail(spec, t, { ...choice, running: true });
+    expect(tr).toMatchObject({ state: "pending", fact: en.build.finishing });
+    expect(tr?.body).toBeUndefined();
+  });
+
   it("is still to come while a plan waits, and before the approval", () => {
     for (const s of [
       { ...spec, status: "plan" as const },
@@ -71,19 +77,5 @@ describe("BuildChoice", () => {
       }),
     );
     expect(onStart.mock.calls).toEqual([["simple"], ["orchestrated"]]);
-  });
-
-  it("starts nothing while the spec session works, and says why", () => {
-    const onStart = vi.fn();
-    render(<BuildChoice onStart={onStart} busy />);
-    const buttons = screen.getAllByRole("button");
-    expect(buttons).toHaveLength(2);
-    for (const b of buttons) {
-      expect(b).toBeDisabled();
-      expect(b).toHaveAccessibleDescription(en.build.busy);
-    }
-    fireEvent.click(buttons[0]);
-    expect(onStart).not.toHaveBeenCalled();
-    expect(screen.getByRole("status")).toHaveTextContent(en.build.busy);
   });
 });

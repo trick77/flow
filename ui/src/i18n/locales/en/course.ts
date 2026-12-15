@@ -134,6 +134,9 @@ export const course = {
     wait: "Choose what builds it",
     // Before the spec's plan is approved.
     later: "Once the plan is approved",
+    // Approved, the spec session still busy: a turn runs, or a message is
+    // queued or on its way.
+    finishing: "Once the spec session is idle",
     simple: "New session, simple",
     simpleText:
       "One model builds from the spec. On the spec's model, within an hour of this session's last turn, it goes on from its warm context. No stations: you ask for release or deploy when you want them.",
@@ -141,8 +144,6 @@ export const course = {
     orchestratedText:
       "An orchestrator briefs units, has them reviewed and takes them to the merge. Worth it for larger work.",
     start: "Start",
-    // While the spec session runs a turn: the server refuses a build then.
-    busy: "The spec session is still working: build it once its turn ends.",
     // The choices, for a screen reader.
     choices: "Ways to build it",
     // The station's fact once a session builds the spec.
