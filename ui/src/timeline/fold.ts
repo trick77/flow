@@ -1529,7 +1529,9 @@ function createFolder(): Folder {
     (e.kind === "tool.finished" && tools.get(e.data.toolId)?.origin === "user");
 
   // place puts a marker or result in seq order, a new one after those of
-  // its seq, a changed one in its old place.
+  // its seq, a changed one in its old place. A result stays in the section
+  // of the pass that made it: before another step's marker of its seq (the
+  // snapshot that ends a check begins the plan again).
   const place = (m: StationItem | ResultItem) => {
     const at = marks.findIndex((x) => x.key === m.key);
     marks = [...marks];
@@ -1537,7 +1539,15 @@ function createFolder(): Folder {
       marks[at] = m;
       return;
     }
-    const i = marks.findIndex((x) => x.seq > m.seq);
+    const own = m.type === "result" && stepKey({ id: m.step, repo: m.repo });
+    const i = marks.findIndex(
+      (x) =>
+        x.seq > m.seq ||
+        (own !== false &&
+          x.seq === m.seq &&
+          x.type === "station" &&
+          stepKey({ id: x.span.step, repo: x.span.repo }) !== own),
+    );
     marks.splice(i < 0 ? marks.length : i, 0, m);
   };
 
