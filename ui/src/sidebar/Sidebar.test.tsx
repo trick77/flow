@@ -380,7 +380,7 @@ describe("Sidebar", () => {
     expect(kids()).toEqual(["Kid a"]);
   });
 
-  it("gives every row its last line, the branch where nothing else leads it; no agent", () => {
+  it("gives every row its last line, where its work stands when nothing else leads it; no agent", () => {
     const course = {
       steps: [
         { id: "mock" as const, state: "done" as const, round: 1 },
@@ -389,7 +389,12 @@ describe("Sidebar", () => {
     };
     renderSidebar({
       sessions: [
-        s({ id: "plain", title: "Plain", branch: "flow/plain-branch" }),
+        s({
+          id: "plain",
+          title: "Plain",
+          branch: "flow/plain-branch",
+          work: { repos: [{ repo: "o/plain", ahead: 3, pushed: false }] },
+        }),
         s({ id: "crs", title: "Coursed", branch: "flow/crs", course }),
         lead(),
         kid("a", { status: "working" }),
@@ -398,7 +403,11 @@ describe("Sidebar", () => {
     const row = (id: string) =>
       document.querySelector(`[data-session="${id}"] > .srow`) as HTMLElement;
     expect(row("plain").querySelector(".s-branch")).toHaveTextContent(
-      "flow/plain-branch",
+      /^3 commits not pushed$/,
+    );
+    expect(row("plain").querySelector(".s-lead")).toHaveAttribute(
+      "title",
+      "o/plain: 3 commits not pushed",
     );
     expect(row("crs").querySelector(".s-branch .cs-line")).not.toBeNull();
     expect(row("crs")).not.toHaveTextContent("flow/crs");
@@ -409,7 +418,7 @@ describe("Sidebar", () => {
     expect(document.querySelector(".prov")).toBeNull();
   });
 
-  it("leads the last line with what a session waits for, its recap, or no repository", () => {
+  it("leads the last line with what a session waits for, its work, never its recap, or no repository", () => {
     renderSidebar({
       sessions: [
         s({
@@ -424,7 +433,24 @@ describe("Sidebar", () => {
           id: "rest",
           title: "Rest",
           recap: "Raised the timeout. PR open.",
+          work: { repos: [{ repo: "o/a", ahead: 1, pushed: true, pull: 241 }] },
         }),
+        s({
+          id: "red",
+          title: "Red",
+          work: {
+            repos: [
+              {
+                repo: "o/a",
+                ahead: 1,
+                pushed: true,
+                gateFailed: true,
+                gateStep: "go test",
+              },
+            ],
+          },
+        }),
+        s({ id: "unread", title: "Unread", recap: "Did it." }),
         s({ id: "none", title: "None", repos: [], branch: "" }),
       ],
     });
@@ -435,8 +461,10 @@ describe("Sidebar", () => {
     expect(last("ask")).toHaveTextContent("Asks: Keep the old index?");
     expect(last("ask").firstElementChild).toHaveClass("waiting", "question");
     expect(last("old")).toHaveTextContent(en.waitsPlanBare);
-    expect(last("rest")).toHaveTextContent("Raised the timeout.");
-    expect(last("rest")).not.toHaveTextContent("PR open");
+    expect(last("rest")).toHaveTextContent(/^PR #241 open$/);
+    expect(last("red")).toHaveTextContent(/^Gate failed: go test$/);
+    expect(last("red").firstElementChild).toHaveClass("work", "warn");
+    expect(last("unread")).toBeEmptyDOMElement();
     expect(last("none")).toHaveTextContent(en.noRepo);
     expect(document.querySelector(".srow.one")).toBeNull();
   });
@@ -564,7 +592,7 @@ describe("Sidebar", () => {
     expect(sheet("ready")).not.toBeNull();
     expect(row("plain").querySelector(".k-ico")).toBeNull();
     expect(document.querySelector(".cs-line")).toBeNull();
-    expect(row("fresh").querySelector(".s-branch")).toHaveTextContent("b");
+    expect(row("fresh").querySelector(".s-branch")).toBeEmptyDOMElement();
     expect(row("ready").querySelector(".s-branch")).toHaveTextContent(
       "v3 · approved 27.11.2026",
     );

@@ -84,7 +84,7 @@ export const sidebar = {
   // running, and how many others run.
   busyChild: "↳ {{title}}",
   busyMore: "+{{n}}",
-  // A row's second line when nothing above leads it (lineTwo): what the
+  // A row's second line (lineTwo): what the
   // session waits for, or a word per status when the text is not known.
   waitsQuestion: "Asks: {{text}}",
   waitsPlan: "Plan: {{text}}",
@@ -100,7 +100,22 @@ export const sidebar = {
   liveQueued: "{{n}} queued",
   liveBg_one: "{{n}} bg task",
   liveBg_other: "{{n}} bg tasks",
-  // A branch in several repositories: how many more.
+  // Where the work stands, in the repository that tells most: a red gate on
+  // HEAD, the merge, the pull request, commits not pushed or pushed without
+  // one, nothing ahead. The tooltip names the repository.
+  workGateFailed: "Gate failed: {{step}}",
+  workGateFailedBare: "Gate failed",
+  workMerged: "PR #{{pr}} merged",
+  workMergedBare: "Merged",
+  workPullUnpushed: "PR #{{pr}} · commits not pushed",
+  workPullOpen: "PR #{{pr}} open",
+  workUnpushed_one: "{{n}} commit not pushed",
+  workUnpushed_other: "{{n}} commits not pushed",
+  workPushed_one: "{{n}} commit pushed, no PR",
+  workPushed_other: "{{n}} commits pushed, no PR",
+  workClean: "No changes",
+  workTitle: "{{repo}}: {{text}}",
+  // Work in several repositories: how many more have some.
   moreRepos_one: "+{{n}} repo",
   moreRepos_other: "+{{n}} repos",
   noRepo: "No repository",
