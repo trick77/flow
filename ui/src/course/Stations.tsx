@@ -145,10 +145,12 @@ type Said = TimelineItem | { type: "decided"; key: string; text: string };
 
 // Stations is an orchestrator session's content: the course's stations as one
 // accordion, a row per station in course order, the plan check before the
-// plan (inOrder). A station's body holds, top to bottom, its result, the
+// plan (inOrder). A station's body reads in time, top to bottom: the
 // conversation (the owner's messages, the agent's texts, the cards; a divider
-// before every later pass), one folded work line with everything else, and
-// last the line that waits on the owner: where the view follows. Open: the
+// before every later pass), one folded work line with everything else, its
+// result, and last the line that waits on the owner: where the view follows.
+// A running station's result comes before its work line: the live work is
+// the newest. Open: the
 // station the course stands at (once through, the last with items), and
 // every station with a card that waits on the owner, which stays open. The
 // owner's toggles hold until the course moves on. A finished earlier cycle
@@ -180,7 +182,7 @@ export function Stations({
   // The keys of the cards that wait on the owner now, as the timeline counts
   // them (a request of a turn that went on does not).
   waiting?: ReadonlySet<string>;
-  // What the station produced, first in its body; nothing shows when it
+  // What the station produced, after its talk and work; nothing shows when it
   // gives nothing (the row's fact already says the stamp).
   result?: (st: Station) => ReactNode;
   // The line that waits on the owner, at the station's end.
@@ -530,15 +532,22 @@ export function Stations({
         {!o.open && o.mark}
         {o.open && (
           <div className="st-b" id={body}>
-            {shows(o.result) && <div className="st-part">{o.result}</div>}
             {said(st, st.talk, o.older === true).length > 0 && (
               <div className="st-thr">
                 <p className="st-sub">{t("st.talk")}</p>
                 {thread(st, o.older === true)}
               </div>
             )}
+            {/* Running, the newest is the work: its live row stays next to
+                the working row, the result before it. */}
+            {running && shows(o.result) && (
+              <div className="st-part">{o.result}</div>
+            )}
             {st.work.length > 0 && (
               <Work items={st.work} renderItem={renderItem} live={o.live} />
+            )}
+            {!running && shows(o.result) && (
+              <div className="st-part">{o.result}</div>
             )}
             {shows(o.line) && <div className="st-line">{o.line}</div>}
             {o.mark}
