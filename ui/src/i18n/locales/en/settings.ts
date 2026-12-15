@@ -211,34 +211,6 @@ export const settings = {
   tokenRevoke: "Revoke",
   tokenRevoking: "Revoking…",
   confirmRevoke: 'Revoke "{{name}}"? Anything using it gets 401 from now on.',
-  // Stored secrets.
-  secrets: "Stored secrets",
-  secretsHint:
-    "Values every session can read as a file in the sandbox, back after a restart without typing them again.",
-  secretNew: "New secret",
-  secretNewValue: "Stored encrypted, never shown again",
-  secretNewHint:
-    "Every sandbox gets it as /run/flow/credentials/secrets/<name>, in memory only. Every session of every project can read it. A name in use replaces that secret.",
-  secretName: "Name",
-  secretNamePlaceholder: "e.g. flow-api-token",
-  secretValueLabel: "Value",
-  secretShow: "Show",
-  secretHide: "Hide",
-  secretStore: "Store secret",
-  secretStoring: "Storing…",
-  invalidSecretName:
-    "Lower case letters, digits, '.', '_' and '-', starting with a letter or digit, up to 63.",
-  invalidSecretValue:
-    "Empty, or too large: one secret takes up to 64 KiB, all together 128 KiB.",
-  invalidSecretCount: "Flow keeps at most 64 secrets.",
-  secretsLoadFailed: "The secrets could not be loaded.",
-  secretsEmpty: "No secrets yet.",
-  secretPath: "/run/flow/credentials/secrets/{{name}}",
-  secretMeta: "Stored {{created}} · Updated {{updated}}",
-  secretDelete: "Delete",
-  secretDeleting: "Deleting…",
-  confirmSecretDelete:
-    'Delete "{{name}}"? Sandboxes drop its file with the next push.',
   // Deploy servers.
   deploy: "Deploy servers",
   deployHint:

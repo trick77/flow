@@ -550,8 +550,8 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	if err := projectStore.FillDirs(ctx); err != nil {
 		return nil, nil, nil, nil, err
 	}
-	creds := &credentials.Service{Store: credentials.SQL{DB: db}, Secrets: credentials.SQL{DB: db}, Sealer: sealer,
-		Log: areaLog("credentials"), Profile: profile.SQL{DB: db}}
+	creds := &credentials.Service{Store: credentials.SQL{DB: db}, Sealer: sealer, Log: areaLog("credentials"),
+		Profile: profile.SQL{DB: db}}
 	manager := sandboxManager(cfg, db, projectStore, runtime, sealer, hub)
 	manager.Env = creds.Env
 	manager.Preview = previewEnv(cfg)
@@ -674,7 +674,6 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	areas.Profile = &profile.API{Store: profile.SQL{DB: db}, Changed: creds.Changed, Publish: publish,
 		Sync: func(ctx context.Context) (profile.ConfigSync, bool, error) { return cs.Start(ctx, nil) }}
 	areas.Connections = &credentials.API{Service: creds, GitHub: gh}
-	areas.Secrets = &credentials.SecretsAPI{Service: creds}
 	areas.Deploy = &deploy.API{Service: deploySvc}
 	projectsAPI := &projects.API{Store: projectStore, Sandboxes: manager, DefaultBranch: gh.DefaultBranch,
 		ActiveSessions: active, Retry: manager.RetrySetup, Publish: func(e apitypes.AppEvent) {

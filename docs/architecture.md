@@ -809,7 +809,7 @@ then sets the spec aside (the Done shelf; marked seen; a pinned spec is kept, a 
 | root fs `/opt/flow/releases/<v>/`, `/etc/flow/` | flowd, sidecar, config, Claude settings layer | versioned, root-owned |
 | home volume `/srv/flow-home/` | `claude/` (`CLAUDE_CONFIG_DIR`), `config/` + `data/` (XDG for OpenCode), `agent-config/` (config sync), `cache/{go-mod,go-build,golangci-lint,npm}` | one volume, kept apart from the root filesystem so it outlives a rebuild; the build and lint caches live there so a gate in a rebuilt sandbox starts warm (measured: a per-container GOCACHE left every new sandbox compiling ship, the project and the lint analysis cold), both are safe for concurrent use and Go trims unused build-cache entries itself |
 | image `/opt/ms-playwright` | Playwright's browsers | the volume is not mounted when the image is built |
-| tmpfs `/run/flow/` | sockets, `credentials/` (gh hosts.yml, provider env, `secrets/<name>`: the owner's stored secrets, agent 0600 in root 0755, see 5), `session-env/<id>.env` (root 0700: each host unit's EnvironmentFile), `secrets/<id>/<name>` and `secrets/<id>/.pending/<key>` (agent 0600 in agent 0700 directories, root 0711 above: a session's secrets and the values staged for its open secret requests, see 5), `projects.json` (the project list for `list_projects`), `preview.json` (root 0644: scheme, domain, port of preview addresses for `preview`; absent while previews are off, see 6), `preview-log/<id>.json` (root 0644 in root 0711: a session's preview request log for `preview`'s `requests`, see 6) | gone at reboot, never on disk |
+| tmpfs `/run/flow/` | sockets, `credentials/` (gh hosts.yml, provider env), `session-env/<id>.env` (root 0700: each host unit's EnvironmentFile), `secrets/<id>/<name>` and `secrets/<id>/.pending/<key>` (agent 0600 in agent 0700 directories, root 0711 above: a session's secrets and the values staged for its open secret requests, see 5), `projects.json` (the project list for `list_projects`), `preview.json` (root 0644: scheme, domain, port of preview addresses for `preview`; absent while previews are off, see 6), `preview-log/<id>.json` (root 0644 in root 0711: a session's preview request log for `preview`'s `requests`, see 6) | gone at reboot, never on disk |
 
 - **Attachments.** `PUT /v1/sessions/{id}/attachments/{att}` stores an image (PNG, JPEG, GIF or WebP by its bytes,
   `flowdproto.AttachmentType`; at most 3.7 MB, which base64 keeps under the model API's 5 MB per image) as
@@ -956,18 +956,6 @@ then sets the spec aside (the Done shelf; marked seen; a pinned spec is kept, a 
   prices the Xiaomi token plan's models, every region, at the pay-as-you-go API price (models.dev lists them at 0):
   Flow always shows API cost, whatever plan or region a key is on. serve reads the config and the plugin only at its
   start and the unit outlives flowd: a flowd start that finds either changed owes the unit a restart.
-- **Stored secrets** (the owner's, API area `secrets`, table `owner_secrets`): named values typed once in Settings,
-  sealed like the API keys, trimmed like a session secret (below). Every environment push carries all of them
-  (`Env.Secrets`); flowd keeps exactly those as files in `/run/flow/credentials/secrets/<name>` (agent 0600, the
-  directory root 0755 so an agent lists the names), judged against the disk: a file a session changed or removed is
-  put back, one no longer stored goes, an unchanged push leaves the directory's mtime alone. A failed write is owed
-  and retried at the next push. Why not `request_secret`: its file lives as long as the session, and a sandbox
-  restart meant typing the value again; why tmpfs: the value never reaches the sandbox's disk or its backups. Bounds:
-  64 secrets, 64 KiB each, 128 KiB together, so a push stays under flowd's 1 MiB body (JSON-escaped at worst six
-  bytes per byte). Every session of every project reads every one: they all run as the same user. The session host
-  masks them like session secrets, read again whenever the directory's mtime changes, so a value stored while a
-  session runs is masked from then on; an mtime under 2 s old is not trusted, since the kernel stamps it from a coarse
-  clock and a second rename within one tick would keep it. The FlowNote names the directory.
 - **Session secrets**: a value the owner typed for one secret request of one session. The server trims white space
   (Unicode White_Space and U+FEFF) off both ends and keeps the rest as typed; a value still holding a line break then
   ends in one `\n` (OpenSSH 10.5 refuses a private key file without its final newline). Its body bound applies

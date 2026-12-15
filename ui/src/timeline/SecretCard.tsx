@@ -74,7 +74,7 @@ function Resolved({ item }: { item: PermissionItem }) {
 }
 
 // blank reports a value the server would refuse as empty: nothing but the
-// white space its secretEdge (backend/internal/flowdproto/flowdproto.go) trims,
+// white space its secretEdge (backend/internal/timeline/timeline.go) trims,
 // Unicode White_Space and U+FEFF. JavaScript's \s is that set without U+0085,
 // so it is added; trim() alone strips U+FEFF but keeps U+0085, Go's TrimSpace
 // does the opposite.

@@ -8,12 +8,10 @@ package adapterkit
 // archived sessions' threads are text files (layout.HistoryDir) in the directory that holds .sessions, a grep away,
 // instead of a search tool whose description would cost on every request; the project's flaky tests lie there too
 // (layout.FlakyTestsFile, written by the checks area), read when the owner asks to fix them, again without a tool.
-// The secrets sentence names, beside request_secret, the owner's stored secrets (layout.OwnerSecretsDir), a file each
-// that an agent lists and reads by reference instead of asking for them again.
 // The egress sentence: Flow's proxy refuses a host no rule names with a 403 (or a reset on the intercepted path); the agent
 // should say so instead of working around it.
 const FlowNote = "`flow` MCP: `list_projects` when a task spans other repositories. Never ask for secrets in chat: " +
-	"`request_secret`; stored: `/run/flow/credentials/secrets/`. Nobody outside this sandbox reaches its localhost: for a dev server or an HTML file, call " +
+	"`request_secret`. Nobody outside this sandbox reaches its localhost: for a dev server or an HTML file, call " +
 	"`preview` and share its address. Scratch (mocks, screenshots, scripts): `.scratch/` in the worktrees' " +
 	"parent directory: an untracked file in a worktree blocks the push. Beside `.sessions/`: `.history/*.md`, archived sessions to grep for past " +
 	"work; `.checks/flaky-tests.md`, the gate's flaky tests." +

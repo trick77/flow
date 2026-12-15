@@ -256,21 +256,6 @@ export interface ApiTokenCreated {
   secret: string;
 }
 
-export interface OwnerSecret {
-  name: string;
-  createdAt: string;
-  /** When the current value was stored. */
-  updatedAt: string;
-}
-
-export interface OwnerSecretValue {
-  /**
-   * The secret as typed, at most 64 KiB once white space at both ends (Unicode White_Space and U+FEFF)
-   * is dropped; may span lines, and a value of several lines then ends in one newline. Write-only.
-   */
-  value: string;
-}
-
 export interface Idea {
   id: string;
   projectId: string;

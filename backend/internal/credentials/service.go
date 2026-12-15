@@ -35,11 +35,9 @@ var providerRE = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
 // builds the set flowd gets (Env). A subscription login (Claude's third mode) stores nothing: it lives in the home
 // volume. Secrets never reach a log, an error or a response.
 type Service struct {
-	Store Store
-	// Secrets keeps the owner's stored secrets (Env.Secrets); nil: none, and storing one is not_implemented.
-	Secrets SecretStore
-	Sealer  Sealer
-	Log     *slog.Logger
+	Store  Store
+	Sealer Sealer
+	Log    *slog.Logger
 	// Changed is called after a credential was stored or deleted (Flow pushes the new set to running sandboxes).
 	Changed func()
 	// Now is the clock; time.Now when nil.
@@ -51,8 +49,6 @@ type Service struct {
 
 	mu  sync.Mutex
 	rev int64
-	// secretsMu serializes SetSecret: its bounds are checked against the list it writes into.
-	secretsMu sync.Mutex
 }
 
 // ProfileReader is what Env reads of the profile (profile.Store has it).
@@ -212,9 +208,6 @@ func (s *Service) current(ctx context.Context) (flowdproto.Env, error) {
 			}
 			e.ProviderKeys[c.EnvName] = string(plain)
 		}
-	}
-	if e.Secrets, err = s.openSecrets(ctx); err != nil {
-		return flowdproto.Env{}, err
 	}
 	if s.GitHub != nil {
 		t := s.GitHub.Token(ctx)

@@ -33,7 +33,6 @@ import { NotificationsSection } from "../notifications/NotificationsSection";
 import { clear, notify, show } from "../notify";
 import { Icon, type IconName } from "../shell";
 import { ApiTokens } from "./ApiTokens";
-import { OwnerSecrets } from "./OwnerSecrets";
 import { DeployServers } from "./DeployServers";
 import {
   CompositionList,
@@ -316,13 +315,6 @@ export function SettingsPage({
               <p className="sec-hint">{t("tokensHint")}</p>
             </div>
             <ApiTokens />
-          </section>
-          <section className="set-sec" aria-labelledby="set-secrets">
-            <div>
-              <h2 id="set-secrets">{t("secrets")}</h2>
-              <p className="sec-hint">{t("secretsHint")}</p>
-            </div>
-            <OwnerSecrets />
           </section>
         </>
       )}

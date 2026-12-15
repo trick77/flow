@@ -118,10 +118,6 @@ var Routes = []Route{
 	{"POST", "/api/tokens", "createApiToken", "tokens", false, false, func(a *Areas) http.HandlerFunc { return a.Tokens.CreateAPIToken }},
 	{"DELETE", "/api/tokens/{tokenId}", "deleteApiToken", "tokens", false, false, func(a *Areas) http.HandlerFunc { return a.Tokens.DeleteAPIToken }},
 
-	{"GET", "/api/secrets", "listOwnerSecrets", "secrets", false, false, func(a *Areas) http.HandlerFunc { return a.Secrets.ListOwnerSecrets }},
-	{"PUT", "/api/secrets/{secretName}", "putOwnerSecret", "secrets", false, false, func(a *Areas) http.HandlerFunc { return a.Secrets.PutOwnerSecret }},
-	{"DELETE", "/api/secrets/{secretName}", "deleteOwnerSecret", "secrets", false, false, func(a *Areas) http.HandlerFunc { return a.Secrets.DeleteOwnerSecret }},
-
 	{"GET", "/api/projects/{projectId}/ideas", "listProjectIdeas", "ideas", false, false, func(a *Areas) http.HandlerFunc { return a.Ideas.ListProjectIdeas }},
 	{"POST", "/api/projects/{projectId}/ideas", "createProjectIdea", "ideas", false, false, func(a *Areas) http.HandlerFunc { return a.Ideas.CreateProjectIdea }},
 	{"PATCH", "/api/ideas/{ideaId}", "updateIdea", "ideas", false, false, func(a *Areas) http.HandlerFunc { return a.Ideas.UpdateIdea }},
@@ -201,9 +197,6 @@ func withDefaults(a Areas) *Areas {
 	}
 	if a.Tokens == nil {
 		a.Tokens = n
-	}
-	if a.Secrets == nil {
-		a.Secrets = n
 	}
 	if a.Ideas == nil {
 		a.Ideas = n
