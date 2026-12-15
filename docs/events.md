@@ -303,7 +303,10 @@ Sidebar sections (UI derivation, mock): Needs you = approval, question, plan; Wo
 their own section, `settled` ones (set aside, not archived) sit in a folded section below it. A child (`parentId`) is
 never a row of its own: it is a line folded under its main session, and shown nowhere while that is not listed. The
 main session's status and flags place the group; a child in Needs you or Working raises it to that section and keeps it
-off the `settled` one. A child's `unseen`, `pinned`, `settled`, done and failed count for nothing.
+off the `settled` one. A child's `unseen`, `pinned`, `settled`, done and failed count for nothing. A spec stands the
+same way under its build while that is listed (the one built from it, or the one a revision is for), a row of its own
+otherwise; an open revision raises the build's group like a started session, a built spec or sent revision rests
+whatever its status says.
 
 ## Course
 

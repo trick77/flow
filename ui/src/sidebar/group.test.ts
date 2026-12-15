@@ -205,6 +205,30 @@ describe("nest", () => {
       const list = [orchestrated({ status: "idle", settled: true }), v3];
       expect(shelved(list)(v3)).toBe(true);
     });
+
+    it("rests a built spec or sent revision under its build, whatever its status", () => {
+      const sent = { ...v4, specApprovedAt: at, revisionSentAt: at };
+      for (const status of ["working", "question"] as const) {
+        const kids = [
+          { ...v3, status },
+          { ...sent, status },
+        ];
+        const [row] = nest([build({ status: "idle" }), ...kids]);
+        expect(ids([row])).toEqual([["b", ["v4", "v3"]]]);
+        expect(rowSection(row)).toBe("idle");
+        expect(busyChild(row)).toBeUndefined();
+        expect(rowStatus(row)).toBe("idle");
+        const list = [build({ status: "idle", settled: true }), ...kids];
+        expect(list.every(shelved(list))).toBe(true);
+      }
+    });
+
+    it("keeps a settled build off the shelf while a revision is open", () => {
+      const open = { ...v4, status: "working" as const };
+      const list = [build({ status: "idle", settled: true }), v3, open];
+      expect(shelved(list)(open)).toBe(false);
+      expect(rowSection(nest(list)[0])).toBe("working");
+    });
   });
 });
 

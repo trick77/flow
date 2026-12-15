@@ -43,6 +43,7 @@ import { UserMenu } from "../shell/UserMenu";
 import { useRecapCard } from "./RecapCard";
 import {
   byLastUse,
+  childBusy,
   cutRows,
   isBusy,
   isChild,
@@ -617,7 +618,7 @@ function SessionRow({
   const unseen = session.unseen && !rest;
   const scheduled = session.scheduled === true;
   const hasKids = row.children.length > 0;
-  const busy = isBusy(session) || row.children.some(isBusy);
+  const busy = isBusy(session) || row.children.some(childBusy);
   const kidsLabel = t(open ? "hideChildren" : "showChildren");
   const status = (
     <span className="s-right s-stat">

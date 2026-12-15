@@ -111,6 +111,24 @@ describe("ProjectLauncher", () => {
     expect(activeName()).toBe("bravo");
   });
 
+  it("counts a build with its specs as one open session", () => {
+    renderLauncher({
+      sessions: [
+        s({ id: "bld", specId: "spec" }),
+        s({ id: "spec", kind: "spec", specApprovedAt: at(19), builtBy: "bld" }),
+        s({
+          id: "rev",
+          kind: "spec",
+          revisionOf: "bld",
+          revisionSentAt: at(20),
+        }),
+      ],
+    });
+    expect(screen.getAllByRole("option")[0]).toHaveTextContent(
+      "1 open session",
+    );
+  });
+
   it("filters by name in order of last use and picks with Enter", () => {
     const props = renderLauncher();
     fireEvent.change(input(), { target: { value: "L" } });
