@@ -1816,3 +1816,96 @@ describe("each item's place in the log", () => {
     expect(gone.items[0].seq).toBe(2);
   });
 });
+
+describe("the course in the stream", () => {
+  const t = "t1";
+  const go = { messageId: "m1", text: "go", origin: "user" as const };
+  const course = (
+    spans: {
+      step: "plan" | "plan_check" | "units" | "gate";
+      seq: number;
+      repo?: string;
+      end?: string;
+    }[],
+    more: Record<string, unknown> = {},
+  ) => ({
+    steps: [
+      { id: "plan", state: "done", round: 1 },
+      { id: "units", state: "running", round: 1 },
+    ],
+    spans: spans.map((sp) => ({ at: TS, ...sp })),
+    ...more,
+  });
+  const upd = (seq: number, data: unknown) =>
+    mk("course.updated", data as never, { seq });
+  const kinds = (f: Folded) => f.items.map((i) => `${i.type}@${i.seq ?? "-"}`);
+
+  it("puts a new pass's marker at its span's seq, before the item it began with", () => {
+    const f = foldGrown([
+      mk("message.user", go, { seq: 1 }),
+      mk("turn.started", { messageId: "m1" }, { seq: 2, turn: t }),
+      mk("assistant.text", { blockId: "b", text: "ok" }, { seq: 3, turn: t }),
+      upd(4, course([{ step: "plan", seq: 1 }])),
+    ]);
+    expect(kinds(f)).toEqual(["station@1", "user@1", "text@3"]);
+    expect(f.course?.spans?.[0].seq).toBe(1);
+  });
+
+  it("puts a changed result at the event's seq, nothing for the same snapshot", () => {
+    const one = course([{ step: "units", seq: 1 }], {
+      units: [{ id: "u1", step: "units", state: "running", at: TS }],
+    });
+    const two = course([{ step: "units", seq: 1 }], {
+      units: [{ id: "u1", step: "units", state: "done", at: TS, ms: 9 }],
+    });
+    const f = foldGrown([
+      mk("message.user", go, { seq: 1 }),
+      upd(2, one),
+      mk("assistant.text", { blockId: "b", text: "a" }, { seq: 3 }),
+      upd(4, one),
+      upd(5, two),
+    ]);
+    expect(kinds(f)).toEqual([
+      "station@1",
+      "user@1",
+      "result@2",
+      "text@3",
+      "result@5",
+    ]);
+  });
+
+  it("closes the turn's open group: the next steps show below a result", () => {
+    const f = foldGrown([
+      mk("turn.started", { messageId: "m1" }, { seq: 1, turn: t }),
+      mk(
+        "tool.started",
+        { toolId: "a", name: "Read", kind: "read" },
+        { seq: 2, turn: t },
+      ),
+      upd(
+        3,
+        course([], {
+          units: [{ id: "u1", step: "units", state: "running", at: TS }],
+        }),
+      ),
+      mk(
+        "tool.started",
+        { toolId: "b", name: "Read", kind: "read" },
+        { seq: 4, turn: t },
+      ),
+    ]);
+    expect(kinds(f)).toEqual(["fold@2", "result@3", "fold@4"]);
+  });
+
+  it("alternates two repositories' passes in time, and keeps markers the host dropped", () => {
+    const f = foldGrown([
+      mk("message.user", go, { seq: 1 }),
+      upd(2, course([{ step: "gate", seq: 2, repo: "o/ship" }])),
+      mk("assistant.text", { blockId: "b", text: "a" }, { seq: 3 }),
+      upd(4, course([{ step: "gate", seq: 4, repo: "o/flow" }])),
+    ]);
+    expect(
+      f.items.filter((i) => i.type === "station").map((i) => i.key),
+    ).toEqual(["station:gate@o/ship:2", "station:gate@o/flow:4"]);
+  });
+});
