@@ -187,6 +187,15 @@ describe("summary", () => {
         course: { ...course, release: { at } },
       }),
     ).toBe("release command ok");
+    // A tag on origin closed it: no command of the session is called ok.
+    expect(
+      summary(t, step("release", "done"), {
+        course: {
+          ...course,
+          release: { at, version: "0.1.237", tagged: true },
+        },
+      }),
+    ).toBe(dot("0.1.237", "tag on origin"));
     // A host that sends no release: the step's own fact, with its time.
     expect(
       summary(t, step("release", "done", { at }), {

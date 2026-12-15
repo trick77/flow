@@ -76,6 +76,9 @@ export const course = {
     mergedBy: "merged by {{method}} {{at}}",
     merged: "merged {{at}}",
     releaseOk: "release command ok",
+    // A release no command of the session made: a tag on origin holds the merge.
+    releaseTag: "tag found on origin",
+    found: "found {{at}}",
     started: "started {{at}}",
     runLink: "run {{id}}",
     // The spec station of a build started from a spec.
@@ -214,6 +217,7 @@ export const course = {
     afterMerge: "after the merge",
     released: "{{version}} · release command ok",
     releaseOk: "release command ok",
+    releasedTag: "{{version}} · tag on origin",
     planDone: "approved {{at}}",
     planRunning: "being drafted",
     mockRunning: "being built",

@@ -599,6 +599,9 @@ function richer(t: T, s: CourseStep, o: FactOf): string | undefined {
     case "release:done": {
       const r = releaseOf(c, s.repo);
       if (!r) return undefined;
+      // A tag on origin closed it: no command of the session to call ok.
+      if (r.tagged && r.version)
+        return t("sm.releasedTag", { version: r.version });
       return r.version
         ? t("sm.released", { version: r.version })
         : t("sm.releaseOk");

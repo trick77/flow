@@ -38,6 +38,23 @@ describe("ReleaseResult", () => {
     ).toBeInTheDocument();
   });
 
+  it("says a tag on origin made the release, not a command", () => {
+    const { container } = render(
+      <ReleaseResult
+        release={{
+          at: "2026-12-12T21:12:00Z",
+          version: "0.1.237",
+          tagged: true,
+        }}
+      />,
+    );
+    expect(container.querySelector(".rs-ver")).toHaveTextContent("0.1.237");
+    expect(screen.getByText("tag found on origin")).toBeInTheDocument();
+    expect(container).toHaveTextContent(/found \d\d:\d\d/);
+    expect(container).not.toHaveTextContent("release command ok");
+    expect(container).not.toHaveTextContent("started");
+  });
+
   it("has no link without a run", () => {
     render(<ReleaseResult release={{ at: "2026-12-12T21:12:00Z" }} />);
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
