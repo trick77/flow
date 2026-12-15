@@ -278,7 +278,8 @@
 .srow-wrap {
   position: relative;
 }
-.srow-wrap + .srow-wrap {
+.srow-wrap + .srow-wrap,
+.sb-more.kid + .srow-wrap {
   margin-top: 2px;
 }
 /* The same gap around a row's children, which roll in a wrapper of their own;

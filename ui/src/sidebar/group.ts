@@ -123,12 +123,16 @@ export function nest(sessions: readonly SessionSummary[]): Row[] {
 const ownSection = (s: SessionSummary): SectionId =>
   specFrozen(s) ? "idle" : sectionOf(s);
 
+// childBusy: a child waits for the owner or works; a built spec or sent
+// revision rests whatever its status says.
+export const childBusy = (c: SessionSummary) => isBusy(c) && !specFrozen(c);
+
 // rowSection is the main session's section, raised by a child that waits for
 // the owner or works; how a child ended counts for nothing.
 export function rowSection(row: Row): SectionId {
   let best = SECTION_ORDER.indexOf(ownSection(row.session));
   for (const c of row.children) {
-    if (!isBusy(c)) continue;
+    if (!childBusy(c)) continue;
     best = Math.min(best, SECTION_ORDER.indexOf(sectionOf(c)));
   }
   return SECTION_ORDER[best];
@@ -139,7 +143,7 @@ export function rowSection(row: Row): SectionId {
 export function busyChild(
   row: Row,
 ): { child: SessionSummary; more: number } | undefined {
-  const busy = row.children.filter(isBusy).sort(byCreation);
+  const busy = row.children.filter(childBusy).sort(byCreation);
   if (busy.length === 0) return undefined;
   const child = busy.find((c) => sectionOf(c) === "needs") ?? busy[0];
   return { child, more: busy.length - 1 };
@@ -161,7 +165,7 @@ export function rowStatus(row: Row, open = false): SessionSummary["status"] {
 // rowShelved: the row stands on the Done shelf, its main session settled and
 // no child waiting or working.
 const rowShelved = (row: Row) =>
-  isSettled(row.session) && !row.children.some(isBusy);
+  isSettled(row.session) && !row.children.some(childBusy);
 
 // shelved tells which sessions stand on the Done shelf: the shelved rows'
 // main sessions and their children.

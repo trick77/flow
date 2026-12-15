@@ -839,6 +839,20 @@ describe("Sidebar", () => {
       expect(screen.queryByText("Rate limits")).toBeNull();
     });
 
+    it("rests a built spec whose build is not listed on a row of its own in Seen", () => {
+      renderSidebar({
+        sessions: [spec({ status: "done", unseen: true, course: v(2) })],
+      });
+      const idle = screen.getByRole("region", { name: en.sectionIdle });
+      expect(within(idle).getByText("Rate limits")).toBeInTheDocument();
+      expect(row("spec")).not.toHaveClass("unseen");
+      expect(row("spec").querySelector(".s-time")).not.toBeNull();
+      expect(row("spec")).not.toHaveTextContent(en.statusReady);
+      expect(row("spec").querySelector(".s-branch")).toHaveTextContent(
+        "v2 · approved",
+      );
+    });
+
     it("lifts a simple build by a revision that waits for the owner", () => {
       renderSidebar({
         sessions: [
