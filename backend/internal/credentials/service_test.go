@@ -24,7 +24,7 @@ func newService(t *testing.T) (*Service, *int, *bytes.Buffer) {
 	sealer, _ := NewAESSealer(bytes.Repeat([]byte{3}, 32))
 	changes := 0
 	var logged bytes.Buffer
-	s := &Service{Store: SQL{DB: db}, Sealer: sealer, Changed: func() { changes++ },
+	s := &Service{Store: SQL{DB: db}, Secrets: SQL{DB: db}, Sealer: sealer, Changed: func() { changes++ },
 		Log: slog.New(slog.NewTextHandler(&logged, nil))}
 	return s, &changes, &logged
 }
