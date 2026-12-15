@@ -469,6 +469,50 @@ describe("Sidebar", () => {
     expect(document.querySelector(".srow.one")).toBeNull();
   });
 
+  it("leads a running turn with what it does, then how long it runs; a folded child's too", () => {
+    const started = new Date(Date.now() - 17 * 60_000).toISOString();
+    renderSidebar({
+      sessions: [
+        s({
+          id: "run",
+          title: "Run",
+          status: "working",
+          turnStartedAt: started,
+          doing: "Fixing the merge guard",
+        }),
+        s({
+          id: "plain",
+          title: "Plain",
+          status: "working",
+          turnStartedAt: started,
+        }),
+        lead(),
+        kid("a", { status: "working", doing: "Reviewing the diff" }),
+      ],
+    });
+    const last = (id: string) =>
+      document.querySelector(
+        `[data-session="${id}"] > .srow .s-branch`,
+      ) as HTMLElement;
+    expect(last("run")).toHaveTextContent(/^Fixing the merge guard · 17m$/);
+    expect(last("plain")).toHaveTextContent(/^Working 17m$/);
+    expect(leadRow().querySelector(".s-branch")).toHaveTextContent(
+      en.busyChild.replace("{{title}}", "Reviewing the diff"),
+    );
+  });
+
+  it("names a folded child that waits for the owner by its title, not its words", () => {
+    renderSidebar({
+      sessions: [
+        lead(),
+        kid("a", { status: "approval", doing: "Reviewing the diff" }),
+      ],
+    });
+    expect(leadRow().querySelector(".s-branch")).toHaveTextContent(
+      en.busyChild.replace("{{title}}", "Kid a"),
+    );
+  });
+
   it("pulses the running course step only in a row that works or waits", () => {
     const course = {
       steps: [{ id: "units" as const, state: "running" as const, round: 1 }],

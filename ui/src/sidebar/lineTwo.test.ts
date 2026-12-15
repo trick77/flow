@@ -94,6 +94,26 @@ describe("lineTwo", () => {
     ).toEqual({ kind: "live", turnStartedAt: at, queued: 2, bg: 1 });
   });
 
+  it("carries what the running turn does, only while one runs", () => {
+    expect(
+      lineTwo(
+        row({ status: "working", turnStartedAt: at, doing: "Fixing it" }),
+        false,
+      ),
+    ).toEqual({
+      kind: "live",
+      turnStartedAt: at,
+      doing: "Fixing it",
+      queued: 0,
+      bg: 0,
+    });
+    const r = lineTwo(
+      row({ status: "idle", backgroundTasks: 1, doing: "Fixing it" }),
+      false,
+    );
+    expect(r).toEqual({ kind: "live", queued: 0, bg: 1 });
+  });
+
   it("keeps the turn time of a queued call: its turn runs on", () => {
     expect(
       lineTwo(row({ status: "queued", turnStartedAt: at }), false),
