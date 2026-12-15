@@ -299,6 +299,21 @@ describe("workOf", () => {
     expect(workOf(c("pending"), w())).toEqual({ state: "clean" });
   });
 
+  it("gives a single-repository cycle's steps to its repository only", () => {
+    const course: Course = {
+      ...c("done", "pending", { pull: { number: 7 } }),
+      work: [w({ repo: "o/a" }), w({ repo: "o/b", ahead: 3 })],
+    };
+    expect(workOf(course, course.work![0])).toEqual({
+      state: "merged",
+      pull: 7,
+    });
+    expect(workOf(course, course.work![1])).toEqual({
+      state: "unpushed",
+      ahead: 3,
+    });
+  });
+
   it("reads each repository's own steps and pull request", () => {
     const course: Course = {
       steps: [

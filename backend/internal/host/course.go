@@ -48,7 +48,7 @@ func courseOn(spec Spec) bool {
 
 // shipOn reports whether the session keeps a course of shape ship (course.NewShip): an owner's session without a
 // course of its own, not a replay; one another session started is shown inside its parent's row. Its course has no
-// guard, no override and no tag watch: only its gate, merge, release and deploy, for the sidebar.
+// guard and no override: only its gate, merge, release and deploy, for the sidebar.
 func shipOn(spec Spec) bool {
 	s := spec.Session
 	return !courseOn(spec) && !s.Replay && s.ParentID == ""
@@ -383,6 +383,12 @@ func (h *Host) courseAfter(e event.Event) {
 	switch e.Kind {
 	case event.KindCommitsAdded, event.KindWorktreeAdded, event.KindCourseOverridden:
 		h.courseReadGit()
+	case event.KindTurnEnded:
+		// A ship course runs no units whose end would read: a subagent's push or anything git did in the turn shows
+		// at its end.
+		if moved := h.course.GitMoved(); moved || h.course.Ship() {
+			h.courseReadGit()
+		}
 	default:
 		if h.course.GitMoved() { // a push, a merge, a unit's end, a review waiting for its commit
 			h.courseReadGit()

@@ -1177,8 +1177,8 @@ export interface SessionSummary {
   /** When recap was last written. */
   recapAt?: string;
   /**
-   * An orchestrator session's stamps, as its last course.updated had them; kept after archive. Absent:
-   * no course logged.
+   * The session's stamps (an orchestrator's, a spec's, or with ship an owner's own session's), as its
+   * last course.updated had them; kept after archive. Absent: no course logged.
    */
   course?: Course;
 }

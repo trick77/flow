@@ -39,7 +39,7 @@ func TestShip_onlyShipping(t *testing.T) {
 }
 
 // Merged, released and deployed; the deploy's run says its version. New commits after the merge open the next
-// cycle; the merged commit reported at the turn's end does not.
+// cycle; the merged commit reported at the turn's end, or later, does not.
 func TestShip_cycleByNewCommits(t *testing.T) {
 	l := newShipLog(t)
 	l.commit("c3").created("c", "gh pr create --fill", 7).bash("p", "git push origin x", event.ToolStatusOk)
@@ -56,6 +56,9 @@ func TestShip_cycleByNewCommits(t *testing.T) {
 		t.Fatalf("deploy %+v", d)
 	}
 	l.commit("c3") // the merged commit, at the turn's end
+	want(t, l.f.Steps(pushed), event.CourseStepIdMerge, event.CourseStateDone, 1)
+	l.turn = "t2"
+	l.commit("c3") // git's word on what the merge took holds in a later turn
 	want(t, l.f.Steps(pushed), event.CourseStepIdMerge, event.CourseStateDone, 1)
 	l.commit("c4")
 	want(t, l.f.Steps(pushed), event.CourseStepIdMerge, event.CourseStatePending, 0)
@@ -122,7 +125,46 @@ func TestShip_deployLostAndFailed(t *testing.T) {
 		t.Fatalf("claimed deploy %+v", d)
 	}
 	l.deploy("d2", event.ToolStatusOk, "deploy r10 failed prod app/web 0.2.0 -> ?")
-	if d := l.f.Deploy(); d == nil || d.State != event.CourseDeployStateFailed {
-		t.Fatalf("failed deploy %+v", d)
+	if d := l.f.Deploy(); d == nil || d.State != event.CourseDeployStateFailed || d.Version != "" {
+		t.Fatalf("failed deploy with no version known %+v", d)
+	}
+}
+
+// Git last said the HEAD before a commit and push to the default branch in one call: the commit the turn's end
+// reports is the merged one, not the next cycle.
+func TestShip_mergeTurnBeatsStaleHead(t *testing.T) {
+	l := newShipLog(t)
+	l.commit("c1")
+	l.saw([]Git{{Repo: "o/r", Head: "c1", Ahead: 1}})
+	l.bash("m", "git commit -am fix && git push origin HEAD:master", event.ToolStatusOk)
+	l.commit("c2")
+	want(t, l.f.Steps(nil), event.CourseStepIdMerge, event.CourseStateDone, 1)
+	l.turn = "t2"
+	l.commit("c3")
+	want(t, l.f.Steps(nil), event.CourseStepIdMerge, event.CourseStatePending, 0)
+}
+
+// A deploy without a merge (a redeploy) holds until new commits in a later turn open the next cycle.
+func TestShip_cycleAfterDeployWithoutMerge(t *testing.T) {
+	l := newShipLog(t)
+	l.deploy("d", event.ToolStatusOk, "deploy r1 done prod app/web 0.1.1 -> 0.1.2")
+	l.commit("c1") // the deploy's own turn
+	if l.f.Deploy() == nil {
+		t.Fatal("the deploy's turn dropped it")
+	}
+	l.turn = "t2"
+	l.commit("c2")
+	if d := l.f.Deploy(); d != nil {
+		t.Fatalf("deploy %+v kept past new work", d)
+	}
+}
+
+// The course's first repository leads Work, whatever order git was read in.
+func TestWork_mainFirst(t *testing.T) {
+	l := newShipLog(t)
+	l.commit("c1") // o/r is the course's repository
+	got := l.f.Work([]Git{{Repo: "o/b", Head: "b1", Ahead: 3}, {Repo: "o/r", Head: "c1", Ahead: 1}})
+	if len(got) != 2 || got[0].Repo != "o/r" || got[1].Repo != "o/b" {
+		t.Fatalf("work %+v", got)
 	}
 }

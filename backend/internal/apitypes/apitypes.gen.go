@@ -1413,8 +1413,8 @@ type SessionSummary struct {
 	Recap string `json:"recap,omitempty"`
 	// When recap was last written.
 	RecapAt *time.Time `json:"recapAt,omitempty"`
-	// An orchestrator session's stamps, as its last course.updated had them; kept after archive. Absent: no course
-	// logged.
+	// The session's stamps (an orchestrator's, a spec's, or with ship an owner's own session's), as its last
+	// course.updated had them; kept after archive. Absent: no course logged.
 	Course *Course `json:"course,omitempty"`
 }
 

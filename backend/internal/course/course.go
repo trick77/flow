@@ -178,11 +178,11 @@ type Fold struct {
 	specRef  *event.CourseSpec
 	// ship: the course of a session without steps of its own (NewShip), a standard session's: no plan, mock, unit,
 	// code review or plan check counts, only its gate, merge, release and deploy; new commits after a merge open the
-	// next cycle (a unit does in an orchestrator's), and the guard never stops it. mergeTurn: the turn the cycle's
-	// merge ended in, which tells the merged commit's commits.added from a new one's while git never said what the
-	// merge took.
-	ship      bool
-	mergeTurn string
+	// next cycle (a unit does in an orchestrator's), as do new commits after a release or deploy without a merge, and
+	// the guard never stops it. mergeTurn: the turn the cycle's merge ended in, which tells the merged commit's
+	// commits.added from a new one's; shipTurn: the turn of the cycle's last release or deploy.
+	ship                bool
+	mergeTurn, shipTurn string
 	// gates is the last gate run (check.ran) per repository: the commit it checked, whether it failed and in which
 	// step.
 	gates map[string]gateRun
@@ -813,10 +813,13 @@ func (f *Fold) Apply(e event.Event) {
 		f.toolStarted(e, p)
 	case *event.ToolFinished:
 		cmd := f.bash[p.ToolID]
-		merged := f.anyMerged()
+		merged, shipped := f.anyMerged(), f.shipped()
 		f.toolFinished(at, p)
 		if !merged && f.anyMerged() {
 			f.mergeTurn = e.Turn
+		}
+		if f.shipped() != shipped {
+			f.shipTurn = e.Turn
 		}
 		if path.IsAbs(p.Cwd) {
 			// Where the shell stands after the call: its cwd, moved by the call's own cd segments.
@@ -847,8 +850,10 @@ func (f *Fold) Apply(e event.Event) {
 		}
 	case *event.CommitsAdded:
 		// A ship course's next cycle is new commits after the merge (an orchestrator's is a unit after it).
-		if f.ship && f.roundOver() && !f.mergedCommit(p.Repo, p.Head, e.Turn) {
+		if f.ship && f.nextShip(p.Repo, p.Head, e.Turn) {
 			f.openCycle(mark{f.seq, at}, false)
+			clear(f.mergedHeads) // the closed cycle's: a later merge takes its own
+			f.mergeTurn, f.shipTurn = "", ""
 		}
 		if _, ok := f.heads[p.Repo]; !ok && !slices.Contains(f.repos, p.Repo) {
 			f.repos = append(f.repos, p.Repo)
@@ -910,19 +915,25 @@ func (f *Fold) Apply(e event.Event) {
 	case *event.SessionStarted:
 		f.sawCwd(p.Cwd)
 	case *event.WorktreeAdded:
-		f.sawWorktree(p.Path)
-		f.worktreeAdded(p)
-		if path.IsAbs(p.Path) && p.Repo != "" && len(f.trees) < maxDirs &&
-			!slices.Contains(f.trees, tree{path.Clean(p.Path), p.Repo}) {
-			f.trees = append(f.trees, tree{path.Clean(p.Path), p.Repo})
-		}
-		if !slices.Contains(f.repos, p.Repo) {
-			f.repos = append(f.repos, p.Repo)
-		}
-		// A worktree is cut from origin/<default>: that branch is what a push must not land on unguarded.
-		if b, ok := strings.CutPrefix(p.BaseRef, "origin/"); ok && b != "" {
-			f.sawDefault(p.Repo, b)
-		}
+		f.Worktree(p)
+	}
+}
+
+// Worktree takes a worktree the session works in: from its worktree.added, or for a build forked from its spec
+// session (which logs none) the spec's, handed in at the host's start.
+func (f *Fold) Worktree(p *event.WorktreeAdded) {
+	f.sawWorktree(p.Path)
+	f.worktreeAdded(p)
+	if path.IsAbs(p.Path) && p.Repo != "" && len(f.trees) < maxDirs &&
+		!slices.Contains(f.trees, tree{path.Clean(p.Path), p.Repo}) {
+		f.trees = append(f.trees, tree{path.Clean(p.Path), p.Repo})
+	}
+	if !slices.Contains(f.repos, p.Repo) {
+		f.repos = append(f.repos, p.Repo)
+	}
+	// A worktree is cut from origin/<default>: that branch is what a push must not land on unguarded.
+	if b, ok := strings.CutPrefix(p.BaseRef, "origin/"); ok && b != "" {
+		f.sawDefault(p.Repo, b)
 	}
 }
 
@@ -2141,17 +2152,39 @@ func (f *Fold) multi() bool {
 }
 
 // mergedCommit reports whether commits.added of repo at head in turn tells the commit the cycle's merge took, not a
-// new one: what the merge took when git said it (mergedHeadOf), else whether it came in the merge's turn (a commit
-// and a push to the default branch in one call report it at that turn's end).
+// new one: one of the merge's turn (a commit and a push to the default branch in one call report it at that turn's
+// end, while git last said the HEAD before it), else what the merge took when git said it (mergedHeadOf).
 func (f *Fold) mergedCommit(repo, head, turn string) bool {
-	if h := f.mergedHeads[cmp.Or(repo, f.mainRepo())]; h != "" {
-		return h == head
+	if turn != "" && turn == f.mergeTurn {
+		return true
 	}
-	return turn != "" && turn == f.mergeTurn
+	h := f.mergedHeads[cmp.Or(repo, f.mainRepo())]
+	return h != "" && h == head
 }
 
-// Work is each worktree and clone as git last said, with its last gate run when that checked HEAD; nil before the
-// first read.
+// shipped is what the cycle shipped past its merge, as a ship course tells a change of: the release done, the last
+// deploy and its state.
+func (f *Fold) shipped() string {
+	s := string(f.steps[event.CourseStepIdRelease].state)
+	if f.deployed != nil {
+		s += " " + f.deployed.Version + " " + string(f.deployed.State)
+	}
+	return s
+}
+
+// nextShip reports whether commits.added of repo at head in turn opens a ship course's next cycle: new commits after
+// the merge, or after a release or deploy without one (a redeploy, a release by hand) in a later turn; the turn that
+// shipped may commit what it then released.
+func (f *Fold) nextShip(repo, head, turn string) bool {
+	if f.roundOver() {
+		return !f.mergedCommit(repo, head, turn)
+	}
+	done := f.steps[event.CourseStepIdRelease].state == event.CourseStateDone || f.deployed != nil
+	return done && !f.anyMerged() && turn != f.shipTurn
+}
+
+// Work is each worktree and clone as git last said, the course's first repository's first, with its last gate run
+// when that checked HEAD; nil before the first read.
 func (f *Fold) Work(git []Git) []event.CourseWork {
 	if git == nil {
 		return nil
@@ -2164,7 +2197,20 @@ func (f *Fold) Work(git []Git) []event.CourseWork {
 		}
 		out = append(out, w)
 	}
+	// The course's first repository leads: with one repository in the cycle its steps name none, and the line reads
+	// them for the first entry's repository only.
+	main := f.mainRepo()
+	slices.SortStableFunc(out, func(a, b event.CourseWork) int {
+		return cmp.Compare(boolRank(a.Repo != main), boolRank(b.Repo != main))
+	})
 	return out
+}
+
+func boolRank(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // Deploy is the last run of the session's deploy starts the tool reported on (nil: none, or a release, merge or cycle

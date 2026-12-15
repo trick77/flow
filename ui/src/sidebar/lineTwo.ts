@@ -63,11 +63,15 @@ const ranks: Work["state"][] = [
 // workOf is one repository's state in a ship course: a red gate on HEAD, its
 // release, its merge, an open pull request (with commits beyond what is
 // pushed), commits not pushed, pushed without a pull request, nothing ahead
-// of the base. With one repository the course's steps carry no repository.
+// of the base. With one repository in the cycle the course's steps carry
+// none: they are the first work entry's (the course's repository), another
+// repository's worktree has only git's word.
 export function workOf(c: Course, w: CourseWork): Work {
   if (w.gateFailed)
     return { state: "gateFailed", step: w.gateStep || undefined };
-  const one = firstRepo(c) === undefined ? undefined : w.repo;
+  const single = firstRepo(c) === undefined;
+  if (single && c.work?.[0] && c.work[0].repo !== w.repo) return gitOf(w);
+  const one = single ? undefined : w.repo;
   const step = (id: CourseStepId) =>
     c.steps.find(
       (s) => s.id === id && (s.repo === undefined || s.repo === one),
@@ -86,6 +90,12 @@ export function workOf(c: Course, w: CourseWork): Work {
       return { state: "pullUnpushed", pull: pull.number };
     return { state: "pullOpen", pull: pull.number };
   }
+  return gitOf(w);
+}
+
+// gitOf is what git alone says of a worktree: commits not pushed, pushed
+// without a pull request, nothing ahead of the base.
+function gitOf(w: CourseWork): Work {
   if (w.ahead > 0)
     return { state: w.pushed ? "pushed" : "unpushed", ahead: w.ahead };
   return { state: "clean" };

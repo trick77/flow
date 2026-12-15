@@ -163,7 +163,12 @@ func (f *Fold) deployFinished(c deployCall, ok bool, output string, m mark, at t
 	}
 	began, mine := f.deployRuns[id]
 	if mine {
-		f.deployed = &event.CourseDeploy{State: event.CourseDeployState(state), Version: r.after, Server: r.server,
+		// The tool writes a version it does not know as "?": the event leaves it out.
+		version := r.after
+		if version == "?" {
+			version = ""
+		}
+		f.deployed = &event.CourseDeploy{State: event.CourseDeployState(state), Version: version, Server: r.server,
 			Target: r.project + "/" + r.service, At: at}
 	}
 	if !ok || !mine || state != deployDone || f.anyUnreleased() {
