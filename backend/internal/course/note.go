@@ -90,19 +90,25 @@ func releaseNote(r *event.CourseRelease) string {
 	return t + " (this session's release command ended ok)"
 }
 
+// deployNote is what that deploy's answer said, in the past: the server may run something newer since.
 func deployNote(d *event.CourseDeploy) string {
 	if d == nil {
 		return ""
 	}
-	t := "deploy " + string(d.State)
+	var t, sep string
+	if d.State == event.CourseDeployStateDone {
+		t, sep = "deployed", " to "
+		if d.Version != "" {
+			t += " " + d.Version
+		}
+	} else {
+		t, sep = "deploy "+string(d.State), ", "
+	}
 	if d.Target != "" {
-		t += ", " + d.Target
+		t += sep + d.Target
 	}
 	if d.Server != "" {
 		t += " on " + d.Server
-	}
-	if d.Version != "" {
-		t += ", runs " + d.Version
 	}
 	return t
 }
