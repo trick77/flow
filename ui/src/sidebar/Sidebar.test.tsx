@@ -344,7 +344,7 @@ describe("Sidebar", () => {
     document.querySelector('[data-session="lead"] > .srow') as HTMLElement;
   const chevron = () =>
     within(leadRow().parentElement as HTMLElement).getByRole("button", {
-      name: /started sessions$/,
+      name: /specs and sessions$/,
     });
   const kids = () =>
     [...document.querySelectorAll(".srow-wrap.child > .srow")].map(
@@ -692,6 +692,15 @@ describe("Sidebar", () => {
             ),
           ].map((t) => t.textContent)
         : [];
+    // The roll's direct lines in order: a row's title or the older-specs line.
+    const lines = (id: string) =>
+      [...(wrap(id).nextElementSibling as HTMLElement).children]
+        .filter((e) => e.matches(".srow-wrap, .sb-more"))
+        .map((e) =>
+          e.matches(".sb-more")
+            ? e.textContent
+            : e.querySelector(":scope > .srow .s-title")?.textContent,
+        );
 
     it("rolls an orchestrated build's specs, then its sessions, under it", () => {
       const course = {
@@ -714,19 +723,33 @@ describe("Sidebar", () => {
       render(<Owned list={list} start="impl" />);
       expect(kidsOf("bld")).toEqual([
         "v4 · approved 27.11.2026",
-        "v3 · superseded",
+        "Implement unit",
+      ]);
+      // The superseded spec folds behind a line between specs and sessions.
+      expect(lines("bld")).toEqual([
+        "v4 · approved 27.11.2026",
+        "Show 1 older spec",
         "Implement unit",
       ]);
       expect(wrap("rev").querySelector(".k-ico.spec")).not.toBeNull();
       expect(wrap("impl").querySelector(".k-ico.build")).not.toBeNull();
       expect(row("bld").querySelector(".k-ico")).toBeNull();
+      expect(row("spec")).toBeNull();
+      fireEvent.click(
+        screen.getByRole("button", { name: "Show 1 older spec" }),
+      );
+      expect(kidsOf("bld")).toEqual([
+        "v4 · approved 27.11.2026",
+        "v3 · superseded",
+        "Implement unit",
+      ]);
       // A built spec under its build rests: quiet, no status.
       expect(row("spec").querySelector(".s-title")).toHaveClass("quiet");
       expect(row("spec").querySelector(".s-right")).toBeNull();
       // The build keeps its course; folded, one row.
       expect(row("bld").querySelector(".cs-line")).not.toBeNull();
       fireEvent.click(
-        within(wrap("bld")).getByRole("button", { name: /started sessions$/ }),
+        within(wrap("bld")).getByRole("button", { name: en.hideChildren }),
       );
       expect(kidsOf("bld")).toEqual([]);
       expect(row("bld")).toHaveAttribute("aria-current", "true");
@@ -852,6 +875,137 @@ describe("Sidebar", () => {
       });
       expect(kidsOf("bld")).toEqual(["v3 · approved 27.11.2026"]);
       expect(row("alone").querySelector(".st-ready")).not.toBeNull();
+    });
+
+    // A revision sent at ago(sent), version n.
+    const sent = (n: number, sentAgo: number) =>
+      spec({
+        id: `v${n}`,
+        builtBy: undefined,
+        revisionOf: "bld",
+        revisionSentAt: ago(sentAgo),
+        specApprovedAt: `2026-11-27T1${n}:00:00Z`,
+        createdAt: ago(sentAgo + 5),
+        course: v(n),
+      });
+    // v1 built and superseded, v2 sent and superseded, v3 sent later
+    // (current), v4 being written.
+    const revisions = () => [
+      spec({ id: "v1", course: v(1) }),
+      sent(2, 60),
+      sent(3, 20),
+      spec({
+        id: "v4",
+        builtBy: undefined,
+        specApprovedAt: undefined,
+        revisionOf: "bld",
+        status: "plan",
+        createdAt: ago(5),
+        course: v(4),
+      }),
+    ];
+    const olderBtn = () =>
+      within(wrap("bld").nextElementSibling as HTMLElement).getByRole(
+        "button",
+        { name: /older spec/ },
+      );
+
+    it("folds a build's superseded specs behind one line", () => {
+      renderSidebar({
+        sessions: [...revisions(), build({ specId: "v1", status: "working" })],
+        selectedId: "v4",
+      });
+      expect(lines("bld")).toEqual([
+        "v4 · being written",
+        "v3 · approved 27.11.2026",
+        "Show 2 older specs",
+      ]);
+      expect(olderBtn()).toHaveAttribute("aria-expanded", "false");
+      fireEvent.click(olderBtn());
+      expect(lines("bld")).toEqual([
+        "v4 · being written",
+        "v3 · approved 27.11.2026",
+        "v2 · superseded",
+        "v1 · superseded",
+        en.hideOlderSpecs,
+      ]);
+      expect(olderBtn()).toHaveAttribute("aria-expanded", "true");
+      fireEvent.click(olderBtn());
+      expect(kidsOf("bld")).toEqual([
+        "v4 · being written",
+        "v3 · approved 27.11.2026",
+      ]);
+      expect(olderBtn()).toHaveAttribute("aria-expanded", "false");
+    });
+
+    it("keeps a selected superseded spec in sight while the rest folds", () => {
+      renderSidebar({
+        sessions: [...revisions(), build({ specId: "v1", status: "working" })],
+        selectedId: "v1",
+      });
+      expect(lines("bld")).toEqual([
+        "v4 · being written",
+        "v3 · approved 27.11.2026",
+        "v1 · superseded",
+        "Show 1 older spec",
+      ]);
+      fireEvent.click(olderBtn());
+      expect(lines("bld")).toEqual([
+        "v4 · being written",
+        "v3 · approved 27.11.2026",
+        "v2 · superseded",
+        "v1 · superseded",
+        en.hideOlderSpecs,
+      ]);
+    });
+
+    it("puts the older-specs line between the specs and the started sessions", () => {
+      renderSidebar({
+        sessions: [
+          ...revisions(),
+          build({ specId: "v1", role: "orchestrator", status: "working" }),
+          impl({ status: "working" }),
+        ],
+        selectedId: "impl",
+      });
+      expect(lines("bld")).toEqual([
+        "v4 · being written",
+        "v3 · approved 27.11.2026",
+        "Show 2 older specs",
+        "Implement unit",
+      ]);
+      fireEvent.click(olderBtn());
+      expect(lines("bld")).toEqual([
+        "v4 · being written",
+        "v3 · approved 27.11.2026",
+        "v2 · superseded",
+        "v1 · superseded",
+        en.hideOlderSpecs,
+        "Implement unit",
+      ]);
+    });
+
+    it("has no older-specs line without superseded specs", () => {
+      renderSidebar({
+        sessions: [
+          spec(),
+          spec({
+            id: "rev",
+            builtBy: undefined,
+            specApprovedAt: undefined,
+            revisionOf: "bld",
+            status: "plan",
+            course: v(4),
+          }),
+          build({ status: "working" }),
+        ],
+        selectedId: "rev",
+      });
+      expect(lines("bld")).toEqual([
+        "v4 · being written",
+        "v3 · approved 27.11.2026",
+      ]);
+      expect(screen.queryByRole("button", { name: /older spec/ })).toBeNull();
     });
   });
 
