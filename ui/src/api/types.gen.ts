@@ -1137,6 +1137,11 @@ export interface SessionSummary {
   backgroundTasks: number;
   turnStartedAt?: string;
   /**
+   * While a turn runs: what the agent does, in a few words the helper model made of its latest text (at
+   * most once a minute). Absent before the first, after the turn, and without a helper model.
+   */
+  doing?: string;
+  /**
    * While the status is approval, question or plan: what the session waits for, on one line and cut (the
    * permission's tool and command or path, a secret's name only, the first question, the plan's first
    * line). Absent at any other status, or when not known (a wait from before Flow stored it).

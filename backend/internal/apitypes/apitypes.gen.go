@@ -1384,6 +1384,9 @@ type SessionSummary struct {
 	// Background tasks of the session that run now; 0 when none or unknown. Never negative.
 	BackgroundTasks int        `json:"backgroundTasks"`
 	TurnStartedAt   *time.Time `json:"turnStartedAt,omitempty"`
+	// While a turn runs: what the agent does, in a few words the helper model made of its latest text (at most once
+	// a minute). Absent before the first, after the turn, and without a helper model.
+	Doing string `json:"doing,omitempty"`
 	// While the status is approval, question or plan: what the session waits for, on one line and cut (the
 	// permission's tool and command or path, a secret's name only, the first question, the plan's first line).
 	// Absent at any other status, or when not known (a wait from before Flow stored it).
