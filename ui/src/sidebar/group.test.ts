@@ -263,7 +263,7 @@ describe("layouts", () => {
   });
 
   it("lays out by project: empty project kept, unknown project last", () => {
-    const got = layoutByProject(list, [proj("pb"), proj("p"), proj("pc")]);
+    const got = layoutByProject(list, [proj("p"), proj("pc"), proj("pb")]);
     expect(
       got.projects.map((g) => [g.projectId, ids(g.sessions), g.open]),
     ).toEqual([
@@ -272,6 +272,46 @@ describe("layouts", () => {
       ["pc", [], 0],
       [null, [["lost", []]], 1],
     ]);
+  });
+
+  it("orders projects by their last started session, not by activity", () => {
+    const at = (
+      id: string,
+      created: string,
+      active: string,
+      projectId: string,
+    ) => ({
+      ...s(id, "working", active, { projectId }),
+      createdAt: created,
+    });
+    const got = layoutByProject(
+      [
+        // Started long ago, still busy: activity must not lift it.
+        at("old", "2026-11-20T09:00:00Z", "2026-11-26T12:00:00Z", "pa"),
+        at("new", "2026-11-26T08:00:00Z", "2026-11-26T08:05:00Z", "pb"),
+        // A child started later does not count: the owner started the main.
+        {
+          ...s("kid", "idle", "2026-11-26T11:00:00Z", {
+            parentId: "old",
+            projectId: "pa",
+          }),
+          createdAt: "2026-11-26T11:00:00Z",
+        },
+        // A schedule's run is not the owner's start either.
+        {
+          ...at("cron", "2026-11-26T10:00:00Z", "2026-11-26T10:00:00Z", "pa"),
+          scheduleId: "sch",
+        },
+        // The shelf does not move a project: a shelved start still counts.
+        {
+          ...at("shelf", "2026-11-26T09:00:00Z", "2026-11-26T09:00:00Z", "pc"),
+          status: "idle" as const,
+          settled: true,
+        },
+      ],
+      [proj("pa"), proj("pb"), proj("pc")],
+    );
+    expect(got.projects.map((g) => g.projectId)).toEqual(["pc", "pb", "pa"]);
   });
 });
 

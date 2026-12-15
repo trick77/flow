@@ -253,9 +253,12 @@ export interface ProjectLayout {
 }
 
 // layoutByProject is the "By project" layout: pinned rows, one section per
-// project in the project list's order (an empty one too), the rows of
-// unknown projects last and only when they have open sessions, settled rows
-// apart.
+// project (an empty one too), the rows of unknown projects last and only when
+// they have open sessions, settled rows apart. Projects lead with the one the
+// owner last started a main session in, shelved or not: only the owner moves
+// a section, never an agent's work, a schedule's run or the shelf, so the list
+// stays calm while sessions run. Projects without such a session follow in
+// the list's order.
 export function layoutByProject(
   sessions: readonly SessionSummary[],
   projects: readonly Project[],
@@ -271,7 +274,20 @@ export function layoutByProject(
   const of = (projectId: string) => known.get(projectId) ?? other;
   for (const r of [...pinned, ...open]) of(r.session.projectId).open++;
   for (const r of open) of(r.session.projectId).sessions.push(r);
-  const out = [...known.values(), other]
+  const started = new Map<ProjectRows, number>();
+  for (const s of sessions) {
+    if (isChild(s) || s.scheduleId) continue;
+    const sec = of(s.projectId);
+    const at = Date.parse(s.createdAt);
+    if (!Number.isNaN(at) && at > (started.get(sec) ?? -Infinity)) {
+      started.set(sec, at);
+    }
+  }
+  const byStart = [...known.values()]
+    .map((sec, i) => ({ sec, i, at: started.get(sec) ?? -Infinity }))
+    .sort((a, b) => b.at - a.at || a.i - b.i)
+    .map((x) => x.sec);
+  const out = [...byStart, other]
     .filter((sec) => sec.projectId !== null || sec.open > 0)
     .map((sec) => ({ ...sec, sessions: sec.sessions.sort(byRowActivity) }));
   return { pinned, projects: out, settled };
