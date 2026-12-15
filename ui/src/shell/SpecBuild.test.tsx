@@ -144,7 +144,7 @@ function mount(
 }
 
 // The Build step in the course strip, its fact as its title.
-const build = () => document.querySelector(".strip .stn[title]");
+const build = () => document.querySelector(".strip .stn.trail");
 
 describe("a spec session's Build station", () => {
   beforeEach(() => {

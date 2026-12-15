@@ -15,6 +15,16 @@ export const course = {
     version: "v{{n}}",
     // A units pass's note in the strip.
     units: "{{done}}/{{total}}",
+    // A step's passes in the strip, when more than one.
+    times: "×{{n}}",
+    // After the step the course waits on the owner at.
+    waiting: "waiting on you",
+  },
+  // A phase folded into one strip entry.
+  phase: {
+    plan: "Plan",
+    code: "Code",
+    ship: "Ship",
   },
   // What a station produced, after its talk. An en space each side of
   // a middot.

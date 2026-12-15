@@ -167,6 +167,29 @@ export function releaseOf(c: Course, repo?: string): CourseRelease | undefined {
   return repo === firstRepo(c) ? c.release : undefined;
 }
 
+// Phase is how the strip groups the steps: planning it, coding it, shipping
+// it. A phase done or still to come folds into one entry there.
+export type Phase = "plan" | "code" | "ship";
+
+const PHASES: Record<CourseStepId, Phase> = {
+  spec: "plan",
+  mock: "plan",
+  mock_review: "plan",
+  plan: "plan",
+  plan_check: "plan",
+  units: "code",
+  code_review: "code",
+  fixes: "code",
+  gate: "ship",
+  merge: "ship",
+  release: "ship",
+  deploy: "ship",
+};
+
+export function phaseOf(id: CourseStepId): Phase {
+  return PHASES[id];
+}
+
 // lane is the course as one repository sees it: the steps of the session and
 // those of s's repository. A step of the session sees them all; with one
 // repository that is every step.
