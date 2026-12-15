@@ -35,7 +35,7 @@ import type {
 } from "../contract/events.gen";
 import type { Course, CourseSpan, CourseStepId } from "../api/types.gen";
 import { stepKey } from "../course/model";
-import { resultPrint } from "../course/results/data";
+import { resultData, resultPrint } from "../course/results/data";
 import { fileLabel, findUrls, parsePreviewLink } from "../preview/previewLink";
 import { sameLine, type StreamState } from "./state";
 
@@ -573,8 +573,6 @@ export interface Folded {
   // finished: each may have changed the worktree, so an open diff panel
   // reads again when it grows. No file event exists before turn end.
   fileTouches: number;
-  // The last course.updated snapshot; absent in a session without a course.
-  course?: Course;
 }
 
 // open: a request of this turn that has no resolution yet. A request whose
@@ -1134,13 +1132,15 @@ function createFolder(): Folder {
   let compactions: Compaction[] = [];
   let compactedNow: Compaction | undefined;
   let fileTouches = 0;
-  // The course: its last snapshot, the station markers and results in seq
-  // order, kept apart from items and merged in by seq (snapshot). Markers
-  // stay once seen: the host's span list drops its oldest.
-  let course: Course | undefined;
+  // The course's station markers and results in seq order, kept apart from
+  // items and merged in by seq (snapshot). Markers stay once seen: the
+  // host's span list drops its oldest. Per step: its result's print, the
+  // data its newest result shows and that result.
   let marks: (StationItem | ResultItem)[] = [];
   const stationSig = new Map<string, string>();
   const prints = new Map<string, string>();
+  const datas = new Map<string, string>();
+  const results = new Map<string, ResultItem>();
   // The last seq seen: an item or row an event without one creates takes it.
   let seqNow: number | undefined;
   // stamp gives a new item or row its place in the log (Placed).
@@ -1553,8 +1553,7 @@ function createFolder(): Folder {
 
   // foldCourse takes a course snapshot: a marker for each pass not seen
   // before, the newest pass of a step kept up with its step, and a result
-  // for each step whose result changed. Something new closes the turn's
-  // open group: what the agent does next shows below it.
+  // for each step whose result changed (resultPrint).
   const foldCourse = (c: Course, seq: number, ts: string) => {
     let added = false;
     const newest = new Map<string, CourseSpan>();
@@ -1568,7 +1567,7 @@ function createFolder(): Folder {
       const step = c.steps.find((s) => stepKey(s) === k);
       const latest = newest.get(k) === sp;
       const sig = latest
-        ? JSON.stringify([sp, step, step && resultPrint(c, step)])
+        ? JSON.stringify([sp, step, step && resultData(c, step)])
         : JSON.stringify(sp);
       const had = marks.find((m) => m.key === key) as StationItem | undefined;
       if (had !== undefined && stationSig.get(key) === sig) continue;
@@ -1586,8 +1585,21 @@ function createFolder(): Folder {
     for (const s of c.steps) {
       const k = stepKey(s);
       const print = resultPrint(c, s);
-      if (print === undefined || print === prints.get(k)) continue;
+      if (print === undefined) continue;
+      const had = results.get(k);
+      if (print === prints.get(k)) {
+        // The same result, changed on the way: its newest place shows it.
+        const data = JSON.stringify(resultData(c, s));
+        if (had !== undefined && data !== datas.get(k)) {
+          datas.set(k, data);
+          const r = { ...had, course: c };
+          results.set(k, r);
+          place(r);
+        }
+        continue;
+      }
       prints.set(k, print);
+      datas.set(k, JSON.stringify(resultData(c, s)));
       const r: ResultItem = {
         type: "result",
         key: `result:${k}:${seq}`,
@@ -1597,11 +1609,12 @@ function createFolder(): Folder {
         course: c,
       };
       if (s.repo !== undefined) r.repo = s.repo;
+      results.set(k, r);
       place(r);
-      added = true;
     }
+    // A new station closes the turn's open group: what the agent does next
+    // shows below its marker.
     if (added) closeTurnFold(openTurn);
-    course = c;
   };
 
   const apply = (e: TypedEvent) => {
@@ -2366,7 +2379,6 @@ function createFolder(): Folder {
     }
     liveSnaps = nextLive;
     dirty.clear();
-    if (course !== undefined) out.course = course;
     // The course's markers and results stand before the first item of their
     // seq or later.
     if (marks.length > 0) {

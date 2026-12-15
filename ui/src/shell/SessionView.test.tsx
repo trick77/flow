@@ -316,7 +316,7 @@ describe("SessionView", () => {
       const strip = screen.getByRole("navigation", { name: "Course" });
       expect(
         [...strip.querySelectorAll(".stn")].map((e) => e.textContent),
-      ).toEqual(["Units0/1", "Merge"]);
+      ).toEqual(["Plan", "Units0/1", "Merge"]);
     });
 
     it("says in the composer's bar that the agents work, with no status box", async () => {

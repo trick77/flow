@@ -1223,6 +1223,14 @@ function MainView({
       idle: !running && !sending,
       sending,
     });
+  // The open plan the wait line decides: its card then shows no buttons.
+  // Not while the preview shows: the timeline holds its after slot back.
+  const planBelow =
+    !previewing &&
+    (wait?.kind === "plan" || wait?.kind === "recheck") &&
+    plan?.open
+      ? plan
+      : undefined;
   const waitsAt =
     courseNow?.mode === "you" && courseNow.step
       ? stepKey(courseNow.step)
@@ -1374,7 +1382,7 @@ function MainView({
                 pinAt={sent}
                 preview={previewShown}
                 waitsAt={waitsAt}
-                planBelow={wait?.kind === "plan"}
+                planBelow={planBelow !== undefined}
                 onAnswerInComposer={(requestId) => {
                   // The box takes the focus; text already typed in it is
                   // the answer, sent as the composer would send it. Only
@@ -1397,7 +1405,7 @@ function MainView({
                         sessionId={sessionId}
                         course={course}
                         repo={wait.repo}
-                        plan={plan?.open ? plan : undefined}
+                        plan={planBelow}
                         modes={modes}
                         modeCap={modeCap}
                         say={say}
