@@ -364,11 +364,101 @@ func TestOrchestrator_proposalAfterTheCheckIsNotStale(t *testing.T) {
 	if p := want(t, steps, event.CourseStepIdPlan, event.CourseStateRunning, 1); p.Version != 2 {
 		t.Fatalf("plan %+v", p)
 	}
-	// Its review session's answer does not end the check either: the approval does, as before.
-	l2 := newLog(t).session("c1", "rv1", "plan-reviewer").waited("w1", "rv1", "OBJECTIONS: 0").proposed()
-	want(t, l2.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 1)
-	l2.approved()
+	// Its review session's answer ends the check before the plan is proposed; the proposal leaves it as it was.
+	l2 := newLog(t).session("c1", "rv1", "plan-reviewer").waited("w1", "rv1", "OBJECTIONS: 0")
 	want(t, l2.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 1)
+	l2.proposed().rejected().proposed()
+	if c := want(t, l2.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 1); c.Read != 1 {
+		t.Fatalf("check %+v", c)
+	}
+}
+
+// An orchestrator's review session ends its check pass with its answer: the pass's span ends there, before the
+// plan's begins.
+func TestOrchestrator_reviewSessionAnswerEndsTheCheck(t *testing.T) {
+	l := newLog(t).session("c1", "rv1", "plan-reviewer").waited("w1", "rv1", "OBJECTIONS: 0").proposed()
+	var check, plan *event.CourseSpan
+	for _, sp := range l.f.Spans() {
+		switch sp.Step {
+		case event.CourseStepIdPlanCheck:
+			check = &sp
+		case event.CourseStepIdPlan:
+			plan = &sp
+		}
+	}
+	if check == nil || plan == nil || check.End == nil || check.Seq >= plan.Seq {
+		t.Fatalf("check %+v plan %+v", check, plan)
+	}
+	l.approved()
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 1)
+}
+
+// An answer Flow cannot read leaves the plan unreviewed: missing, and the retry is no way back.
+func TestOrchestrator_unreadableAnswerIsMissing(t *testing.T) {
+	l := newLog(t).session("c1", "rv1", "plan-reviewer").waitedAt("w1", "rv1", "failed", "no answer")
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateMissing, 1)
+	l.session("c2", "rv2", "plan-reviewer").waited("w2", "rv2", "OBJECTIONS: 0")
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 2)
+	wantBacks(t, l.f.Backs(nil))
+}
+
+// A further pass of the same review session after a done one went back from the check.
+func TestOrchestrator_furtherPassGoesBack(t *testing.T) {
+	l := newLog(t).session("c1", "rv1", "plan-reviewer").waited("w1", "rv1", "OBJECTIONS: 0").
+		send("m1", "rv1").waited("w2", "rv1", "OBJECTIONS: 0")
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 2)
+	wantBacks(t, l.f.Backs(nil), back(event.CourseStepIdPlanCheck, event.CourseStepIdPlan, 1))
+}
+
+// A hung reviewer the orchestrator ends before a new one checks again is waited for no more: the new one's answer
+// ends the check.
+func TestOrchestrator_endedReviewerIsNotWaitedFor(t *testing.T) {
+	l := newLog(t).session("c1", "rv1", "plan-reviewer")
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "e1", Name: "mcp__flow__end_session", Kind: event.ToolKindMCP,
+		Input: raw(map[string]string{"session": "rv1"})})
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "e1", Status: event.ToolStatusOk})
+	l.session("c2", "rv2", "plan-reviewer").waited("w1", "rv2", "OBJECTIONS: 0")
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 1)
+	// An end_session call that failed ended nothing: the reviewer is still waited for.
+	l2 := newLog(t).session("c1", "rv1", "plan-reviewer")
+	l2.add(event.KindToolStarted, event.ToolStarted{ToolID: "e1", Name: "mcp__flow__end_session", Kind: event.ToolKindMCP,
+		Input: raw(map[string]string{"session": "rv1"})})
+	l2.add(event.KindToolFinished, event.ToolFinished{ToolID: "e1", Status: event.ToolStatusError})
+	l2.session("c2", "rv2", "plan-reviewer").waited("w1", "rv2", "OBJECTIONS: 0")
+	want(t, l2.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 1)
+}
+
+// A reviewer create of an earlier pass whose child.started never came holds no later pass open.
+func TestOrchestrator_lostChildHoldsNoLaterPass(t *testing.T) {
+	l := newLog(t).session("c1", "rv1", "plan-reviewer").waited("w1", "rv1", "OBJECTIONS: 0")
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "c2", Name: "mcp__flow__create_session", Kind: event.ToolKindMCP,
+		Input: raw(map[string]string{"prompt": "check", "role": "plan-reviewer"})})
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "c2", Status: event.ToolStatusOk})
+	l.send("m1", "rv1").waited("w2", "rv1", "OBJECTIONS: 0")
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 2)
+}
+
+// A reviewer whose create_session has no child.started yet holds the pass open: another's answer does not end it,
+// its own does.
+func TestOrchestrator_reviewerStillStartingHoldsTheCheck(t *testing.T) {
+	l := newLog(t).session("c1", "rv1", "plan-reviewer").waited("w1", "rv1", "OBJECTIONS: 0").send("m1", "rv1")
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "c2", Name: "mcp__flow__create_session", Kind: event.ToolKindMCP,
+		Input: raw(map[string]string{"prompt": "check", "role": "plan-reviewer"})})
+	l.waited("w2", "rv1", "OBJECTIONS: 0")
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 2)
+	l.add(event.KindChildStarted, event.ChildStarted{Session: "rv2"})
+	l.waited("w3", "rv2", "OBJECTIONS: 0")
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 2)
+}
+
+// A reviewer the fold still waits for keeps the pass running: the approval ends it, as for a check whose answer
+// never came.
+func TestOrchestrator_unansweredReviewerEndsWithTheApproval(t *testing.T) {
+	l := newLog(t).session("c1", "rv1", "plan-reviewer").session("c2", "rv2", "plan-reviewer").
+		waited("w1", "rv2", "OBJECTIONS: 0").proposed()
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 1)
+	l.approved()
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 1)
 }
 
 // planVersionOf is the plan step's version in steps, 0 without one.
