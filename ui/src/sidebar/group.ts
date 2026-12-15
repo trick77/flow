@@ -163,10 +163,17 @@ const ownSection = (s: SessionSummary): SectionId =>
 export const childBusy = (c: SessionSummary) => isBusy(c) && !specFrozen(c);
 
 // endedSpec is a row's newest open revision whose end (done, failed) the
-// owner has not seen: the build's row tells of it, the revision stopped.
+// owner has not seen: the build's row tells of it, the revision stopped. One
+// done and approved is being delivered to its build, frozen once sent.
 export function endedSpec(row: Row): SessionSummary | undefined {
   return row.children
-    .filter((c) => isSpec(c) && !specFrozen(c) && sectionOf(c) === "done")
+    .filter(
+      (c) =>
+        isSpec(c) &&
+        !specFrozen(c) &&
+        sectionOf(c) === "done" &&
+        !(c.status === "done" && c.specApprovedAt),
+    )
     .sort(byCreation)[0];
 }
 
@@ -196,19 +203,30 @@ export function busyChild(
 
 // rowStatus is the status a main row shows: its own, unless a child's is more
 // urgent. Open, a working child says so on its own line; one that waits for
-// the owner shows on the main row all the same: the main session asks. An
-// idle row with no child busy shows how an open revision ended unseen.
+// the owner shows on the main row all the same: the main session asks. A row
+// with nothing more to say (shownEnded) shows how an open revision ended.
 export function rowStatus(row: Row, open = false): SessionSummary["status"] {
   const own = shownStatus(row.session);
   const busy = busyChild(row)?.child;
   if (busy === undefined) {
-    const ended = sectionOf(row.session) === "idle" && endedSpec(row);
+    const ended = shownEnded(row);
     return ended ? shownStatus(ended) : own;
   }
   const mine = sectionOf(row.session);
   if (mine === "needs") return own;
   if (sectionOf(busy) === "needs") return busy.status;
   return open || mine === "working" ? own : shownStatus(busy);
+}
+
+// shownEnded is the ended revision (endedSpec) whose status the main row
+// shows: no child busy, and the main session's own says no more than idle or
+// a seen done.
+export function shownEnded(row: Row): SessionSummary | undefined {
+  if (busyChild(row) !== undefined) return undefined;
+  const own = shownStatus(row.session);
+  const quiet =
+    sectionOf(row.session) === "idle" && (own === "idle" || own === "done");
+  return quiet ? endedSpec(row) : undefined;
 }
 
 // rowShelved: the row stands on the Done shelf, its main session settled and

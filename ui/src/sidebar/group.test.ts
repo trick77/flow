@@ -4,6 +4,7 @@ import {
   busyChild,
   byLastUse,
   cutRows,
+  endedSpec,
   layoutByProject,
   layoutByStatus,
   nest,
@@ -12,6 +13,7 @@ import {
   rowStatus,
   sectionOf,
   shelved,
+  shownEnded,
   type Row,
 } from "./group";
 import { applyAnswer, applyAppEvent } from "./useSessions";
@@ -267,6 +269,37 @@ describe("nest", () => {
         expect(rowSection(row)).toBe("idle");
         expect(rowStatus(row)).toBe("idle");
       }
+    });
+
+    it("is not raised by an approved revision's done end, being delivered", () => {
+      const ended = { ...v4, status: "done" as const, unseen: true };
+      const sending = { ...ended, specApprovedAt: at };
+      const [row] = nest([build({ status: "idle" }), v3, sending]);
+      expect(endedSpec(row)).toBeUndefined();
+      expect(rowSection(row)).toBe("idle");
+      const failed = { ...sending, status: "failed" as const };
+      const [raised] = nest([build({ status: "idle" }), v3, failed]);
+      expect(endedSpec(raised)?.id).toBe("v4");
+      expect(rowSection(raised)).toBe("done");
+    });
+
+    it("keeps a seen failed build's own status over a revision's done end", () => {
+      const ended = { ...v4, status: "done" as const, unseen: true };
+      const [row] = nest([build({ status: "failed" }), v3, ended]);
+      expect(rowStatus(row)).toBe("failed");
+      expect(rowSection(row)).toBe("done");
+      expect(shownEnded(row)).toBeUndefined();
+    });
+
+    it("tells whether the row shows the revision's status", () => {
+      const ended = { ...v4, status: "failed" as const, unseen: true };
+      const list = [build({ status: "done" }), v3, ended, started("working")];
+      const [row] = nest(list);
+      expect(rowStatus(row, true)).toBe("done");
+      expect(shownEnded(row)).toBeUndefined();
+      const [quiet] = nest([build({ status: "done" }), v3, ended]);
+      expect(rowStatus(quiet)).toBe("failed");
+      expect(shownEnded(quiet)?.id).toBe("v4");
     });
   });
 });

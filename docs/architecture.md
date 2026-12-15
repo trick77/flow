@@ -392,7 +392,7 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
   to ask the owner for them. Sent: `revision_sent_at` (`Session.revisionSentAt`), and the
   revision is frozen and set aside as a built spec (its pin cleared). Sent at its turn's end, the row may still say
   working (the host logs `done` right after `turn.ended`): the refused settle stays owed in memory and the mirror's
-  next status that allows it tries again, until a try lands or is kept, never after (a revision brought back stays; a Flow restart in
+  next status that allows it tries again, until a try lands, never after (a revision brought back stays; a Flow restart in
   between leaves it in the list). The send waits while the revision works (`specBusy` under its lock, then marked
   freezing in memory so no send to it passes before the stamp; the send to the build goes after that lock, which an
   archive of the group would otherwise wait on in id order): the approval's own turn ends first, a message behind it
