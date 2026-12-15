@@ -136,7 +136,7 @@ func (s *Service) refuseRevisionRemoval(ctx context.Context, id string, c event.
 // decides): the turn of the approval ends first, a message queued or on its way behind it runs first (a plan it
 // proposes again takes the approval back, and nothing is sent). Before the send the revision's files (its mocks) are
 // copied into the build's scratch directory; a copy that fails is logged and the message goes anyway, telling the agent.
-// A revision sent is set aside as a built spec is, a pinned one kept (settleSent). Whether it was sent now.
+// A revision sent is set aside as a built spec is, a pin cleared (settleSent). Whether it was sent now.
 func (s *Service) deliverRevision(ctx context.Context, id string) bool {
 	defer s.Lock("deliver-" + id)()
 	if !s.sendRevision(ctx, id) {

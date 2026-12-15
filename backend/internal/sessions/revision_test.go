@@ -281,7 +281,7 @@ func TestRevision_setAside(t *testing.T) {
 			t.Fatal(err)
 		}
 		approve(t, r, rev.ID)
-		if se := row(t, r, rev.ID); se.RevisionSentAt == nil || !se.Pinned || se.SettledAt != nil {
+		if se := row(t, r, rev.ID); se.RevisionSentAt == nil || se.Pinned || se.SettledAt == nil {
 			t.Errorf("pinned revision: sent at %v, pinned %v, settled at %v", se.RevisionSentAt, se.Pinned,
 				se.SettledAt)
 		}
