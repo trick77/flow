@@ -62,7 +62,7 @@ func TestSpec_shape(t *testing.T) {
 	// The mock-writer's run is a mock round, whatever it writes; only its pages are listed.
 	l.agent("m1", "mock-writer").wrote("m1", "w1", "mocks/x.html").wrote("m1", "w2", "mocks/x.css")
 	want(t, l.f.Steps(nil), event.CourseStepIdMock, event.CourseStateRunning, 1)
-	l.done("m1")
+	l.done("m1").turnEnded()
 	steps := l.f.Steps(nil)
 	wantIDs(t, steps, event.CourseStepIdMock, event.CourseStepIdMockReview, event.CourseStepIdPlan,
 		event.CourseStepIdPlanCheck)
@@ -118,7 +118,7 @@ func TestSpec_mockAfterTheApproval(t *testing.T) {
 				Path: "m/x.html"})
 			l.turnEnded()
 		} else {
-			l.agent("m1", "mock-writer").wrote("m1", "w1", "m/x.html").done("m1")
+			l.agent("m1", "mock-writer").wrote("m1", "w1", "m/x.html").done("m1").turnEnded()
 		}
 		steps := l.f.Steps(nil)
 		if p := want(t, steps, event.CourseStepIdPlan, event.CourseStateDone, 1); p.Version != 1 {
@@ -145,6 +145,139 @@ func TestSpec_mockAfterTheApproval(t *testing.T) {
 		want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 1)
 		want(t, steps, event.CourseStepIdMockReview, event.CourseStateDone, 1)
 	}
+}
+
+// noLook fails when the owner's look at the mock has begun.
+func noLook(t *testing.T, steps []event.CourseStep) {
+	t.Helper()
+	if s, ok := stepOf(steps, event.CourseStepIdMockReview); ok && s.State != event.CourseStatePending {
+		t.Fatalf("mock review %+v, want none yet", s)
+	}
+}
+
+// specReplay folds l's log again, as a restart does.
+func specReplay(l *log) *Fold {
+	f := NewSpec()
+	f.Defaults = []string{"master"}
+	for _, e := range l.events {
+		f.Apply(e)
+	}
+	f.Recovered()
+	return f
+}
+
+// The lead renders and links the mock after its mock-writer ended: the owner's look begins with the turn's end. The
+// mock-writer runs of one turn are one round, each turn's runs the next.
+func TestSpec_mockReviewWithTheTurn(t *testing.T) {
+	l := newSpecLog(t)
+	l.agent("m1", "mock-writer").wrote("m1", "w1", "m/x.html").done("m1")
+	want(t, l.f.Steps(nil), event.CourseStepIdMock, event.CourseStateRunning, 1)
+	noLook(t, l.f.Steps(nil))
+	if r := specReplay(l); !reflect.DeepEqual(r.Steps(nil), l.f.Steps(nil)) || !reflect.DeepEqual(r.Spans(), l.f.Spans()) {
+		t.Fatalf("replay steps %+v spans %+v, want %+v %+v", r.Steps(nil), r.Spans(), l.f.Steps(nil), l.f.Spans())
+	}
+	l.agent("m2", "mock-writer").wrote("m2", "w2", "m/y.html").done("m2")
+	want(t, l.f.Steps(nil), event.CourseStepIdMock, event.CourseStateRunning, 1)
+	noLook(t, l.f.Steps(nil))
+	l.turnEnded()
+	steps := l.f.Steps(nil)
+	want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 1)
+	want(t, steps, event.CourseStepIdMockReview, event.CourseStateRunning, 1)
+	wantSpans(t, l.f.Spans(), sp{event.CourseStepIdMock, 1, true}, sp{event.CourseStepIdMockReview, 7, false})
+	if m := l.f.Mocks(); len(m) != 2 || m[0].Round != 1 || m[1].Round != 1 {
+		t.Fatalf("mocks %+v", m)
+	}
+
+	// The owner's change: the next turn's run is the next round, back from the look; built with that turn's end.
+	l.turn = "t2"
+	l.agent("m3", "mock-writer").wrote("m3", "w3", "m/x.html").done("m3")
+	steps = l.f.Steps(nil)
+	want(t, steps, event.CourseStepIdMock, event.CourseStateRunning, 2)
+	want(t, steps, event.CourseStepIdMockReview, event.CourseStateDone, 1)
+	l.turnEnded()
+	steps = l.f.Steps(nil)
+	want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 2)
+	want(t, steps, event.CourseStepIdMockReview, event.CourseStateRunning, 2)
+	wantBacks(t, l.f.Backs(nil), back(event.CourseStepIdMockReview, event.CourseStepIdMock, 1))
+	wantSpans(t, l.f.Spans(),
+		sp{event.CourseStepIdMock, 1, true}, sp{event.CourseStepIdMockReview, 7, true},
+		sp{event.CourseStepIdMock, 8, true}, sp{event.CourseStepIdMockReview, 11, false})
+
+	r := specReplay(l)
+	if !reflect.DeepEqual(r.Steps(nil), l.f.Steps(nil)) || !reflect.DeepEqual(r.Spans(), l.f.Spans()) {
+		t.Fatalf("replay steps %+v spans %+v, want %+v %+v", r.Steps(nil), r.Spans(), l.f.Steps(nil), l.f.Spans())
+	}
+}
+
+// A plan proposed in the mock's turn shows the mock with it: the look runs until the plan's approval, the turn's end
+// begins no second one.
+func TestSpec_mockWithThePlan(t *testing.T) {
+	l := newSpecLog(t)
+	l.agent("m1", "mock-writer").wrote("m1", "w1", "m/x.html").done("m1").proposed()
+	steps := l.f.Steps(nil)
+	want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 1)
+	want(t, steps, event.CourseStepIdMockReview, event.CourseStateRunning, 1)
+	want(t, steps, event.CourseStepIdPlan, event.CourseStateRunning, 1)
+	l.turnEnded()
+	want(t, l.f.Steps(nil), event.CourseStepIdMockReview, event.CourseStateRunning, 1)
+	wantSpans(t, l.f.Spans(),
+		sp{event.CourseStepIdMock, 1, true}, sp{event.CourseStepIdMockReview, 4, false}, sp{event.CourseStepIdPlan, 4, false})
+	l.turn = "t2"
+	l.approved()
+	steps = l.f.Steps(nil)
+	want(t, steps, event.CourseStepIdMockReview, event.CourseStateDone, 1)
+	want(t, steps, event.CourseStepIdPlan, event.CourseStateDone, 1)
+
+	// The owner saw the mock with the plan and rejected it: a further run in that turn is the next round, back from the
+	// look, as the session's own write after a rejection is.
+	for _, own := range []bool{false, true} {
+		l = newSpecLog(t)
+		mock := func(id string) {
+			if own {
+				l.add(event.KindToolStarted, event.ToolStarted{ToolID: id, Name: "Write", Kind: event.ToolKindWrite,
+					Path: "m/x.html"})
+				return
+			}
+			l.agent(id, "mock-writer").done(id)
+		}
+		mock("m1")
+		l.proposed().add(event.KindPlanResolved, event.PlanResolved{RequestID: "p", Decision: event.PlanDecisionRejected})
+		mock("m2")
+		steps = l.f.Steps(nil)
+		want(t, steps, event.CourseStepIdMock, event.CourseStateRunning, 2)
+		want(t, steps, event.CourseStepIdMockReview, event.CourseStateDone, 1)
+		wantBacks(t, l.f.Backs(nil), back(event.CourseStepIdMockReview, event.CourseStepIdMock, 1))
+		l.turnEnded()
+		steps = l.f.Steps(nil)
+		want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 2)
+		want(t, steps, event.CourseStepIdMockReview, event.CourseStateRunning, 2)
+	}
+}
+
+// A turn that ends by interrupt or error ends the round too: the owner looks at what is there. A run whose end comes
+// after its turn's (in the background) builds it at that end.
+func TestSpec_mockTurnCutOff(t *testing.T) {
+	for _, out := range []event.TurnOutcome{event.TurnOutcomeInterrupted, event.TurnOutcomeError} {
+		l := newSpecLog(t)
+		l.agent("m1", "mock-writer").wrote("m1", "w1", "m/x.html")
+		l.add(event.KindToolFinished, event.ToolFinished{ToolID: "m1", Status: event.ToolStatusInterrupted})
+		want(t, l.f.Steps(nil), event.CourseStepIdMock, event.CourseStateRunning, 1)
+		l.add(event.KindTurnEnded, event.TurnEnded{Outcome: out})
+		steps := l.f.Steps(nil)
+		want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 1)
+		want(t, steps, event.CourseStepIdMockReview, event.CourseStateRunning, 1)
+	}
+
+	l := newSpecLog(t)
+	l.agent("m1", "mock-writer").wrote("m1", "w1", "m/x.html").turnEnded()
+	want(t, l.f.Steps(nil), event.CourseStepIdMock, event.CourseStateRunning, 1)
+	noLook(t, l.f.Steps(nil))
+	l.turn = "t2"
+	l.done("m1")
+	steps := l.f.Steps(nil)
+	want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 1)
+	want(t, steps, event.CourseStepIdMockReview, event.CourseStateRunning, 1)
+	wantSpans(t, l.f.Spans(), sp{event.CourseStepIdMock, 1, true}, sp{event.CourseStepIdMockReview, 4, false})
 }
 
 // An orchestrator's course does not know the mock-writer: its run changes nothing.

@@ -253,7 +253,9 @@ const specPrompt = "## Spec session\n\n" +
 	"write it. Open decisions are the owner's: never resolve one silently.\n" +
 	"- Mock: a static UI mock only when the owner asks for one (at any time) or the plan cannot be judged without " +
 	"seeing it. The `" + MockWriter + "` subagent writes it: brief it with the directory to write under (in " +
-	"`.scratch/mock/` of the worktrees' parent directory, never in a worktree) and what to show; name the files it reports in the plan.\n" +
+	"`.scratch/mock/` of the worktrees' parent directory, never in a worktree) and what to show; name the files it reports in the plan. " +
+	"A mock needs no plan and no `ExitPlanMode`: brief the `" + MockWriter + "` straight from plan mode. A change to " +
+	"a mock is a new `" + MockWriter + "` run, never `SendMessage` to the last one.\n" +
 	"- Never commit, push, merge, tag or open a pull request: the owner builds the plan in another session.\n" +
 	"- Plan check: before a plan's FIRST `ExitPlanMode`, in a message of its own, `create_session` with " +
 	"`role: plan-reviewer` (allowed in plan mode), then `wait_for_sessions` (`timeout_seconds: 600`). " +
