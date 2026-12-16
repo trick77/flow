@@ -29,14 +29,16 @@ type S = SessionSummary;
 
 // Member is how the session stands to the order's lead: the lead itself, a
 // session the lead (or its spec) started, or the lead's built spec. Anything
-// but lead is read-only: the owner talks to the lead.
+// but lead is read-only: the owner talks to the lead (a spec built simply,
+// its own lead, is frozen too: specFrozen).
 export type Member = "lead" | "child" | "spec";
 
 // The order a session belongs to: whose course the slip shows, which session
 // one talks to, where this session stands on it.
 export interface Order {
-  // The session the owner talks to: the build; a spec before it is built;
-  // the session itself when alone.
+  // Whose course the slip shows: a steered build; a spec before it is built
+  // or one built simply (then the owner talks to its build); the session
+  // itself when alone.
   lead: S;
   // The order's course, the lead's.
   course: Course;
@@ -160,6 +162,12 @@ function make(
 const hasCourse = (s: S | undefined): s is S & { course: Course } =>
   s?.course !== undefined;
 
+// steered: a build whose course leads its spec's order. A simple build has
+// none, or only the ship course every owner session carries (gate, merge,
+// release): its spec keeps its own plan steps.
+const steered = (s: S | undefined): s is S & { course: Course } =>
+  hasCourse(s) && !s.course.ship;
+
 // orderOf is the order session belongs to; undefined when no course applies
 // (a plain session, a child of a session without one). shownUnit: a unit's
 // id revealed in the lead's own page.
@@ -171,16 +179,16 @@ export function orderOf(
   if (session.parentId) {
     const parent = find(sessions, session.parentId);
     if (!parent) return undefined;
-    // A check the spec started belongs to the build once the spec is built.
+    // A check the spec started belongs to the build once a steered build
+    // built the spec.
     const build = builtInto(parent, sessions);
-    const lead = hasCourse(build) ? build : parent;
+    const lead = steered(build) ? build : parent;
     if (!hasCourse(lead)) return undefined;
     return make(lead, sessions, "child", childHere(session, lead.course));
   }
   const build = builtInto(session, sessions);
-  // A spec built by a session without a course (a simple build) keeps its
-  // own: there is no order to show beyond it.
-  if (hasCourse(build))
+  // A spec built simply keeps its own: there is no order to show beyond it.
+  if (steered(build))
     return make(build, sessions, "spec", { station: "planning" });
   if (!hasCourse(session)) return undefined;
   const r =
@@ -363,7 +371,7 @@ export function slipOf(order: Order, o: SlipStatus): Slip {
   if (mark) mark.here = true;
 
   // A spec before its build shows the stations to come empty: the order
-  // starts there. A built one whose build shows no course does not.
+  // starts there. One built simply, its build steering none, does not.
   const keepEmpty =
     !c.ship && lead.kind === "spec" && !lead.builtBy && !lead.revisionSentAt;
   const stations: SlipStation[] = [];
