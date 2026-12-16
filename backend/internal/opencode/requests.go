@@ -299,8 +299,6 @@ const (
 	planExpired     = "The plan request expired: propose the plan again."
 	planModeFailed  = "The mode change failed: propose the plan again."
 	planStays       = "The owner approved the plan. This session stays in plan mode: do not implement it, end your turn."
-	planKeep        = "The owner wants you to keep planning."
-	planSentBack    = "The owner sent the plan back: "
 	planNotShown    = "Flow could not show the plan to the owner. End your turn and say so."
 	planSubagent    = "Only the session itself proposes a plan, not a subagent: hand your result back."
 	planNoTurn      = "No turn is open for a plan request. End your turn."
@@ -362,8 +360,10 @@ func planInput(input json.RawMessage) string {
 
 // pendingPlan answers a pending prompt of the session sid that is a propose_plan prompt not to be shown: one answered
 // before, whose answer did not arrive, gets it again. expire: the caller knows that an earlier host may have shown the
-// plan, whose log expired it, and an id already resolved cannot be shown again; it is rejected, and the agent proposes
-// the plan anew. handled when the prompt was one; err when it still waits for the answer.
+// plan. The host that died with it kept it open for the owner, and closes it when this life's turn starts (expired, or
+// answered when the owner's answer started the turn), and an id already resolved cannot be shown again; it is
+// rejected, and the agent proposes the plan anew: after an approval into a session that has left plan mode, where
+// planAsked tells it to implement. handled when the prompt was one; err when it still waits for the answer.
 func (q *requests) pendingPlan(ctx context.Context, sid string, data json.RawMessage, expire bool) (handled bool, err error) {
 	var d struct {
 		ID     string `json:"id"`
@@ -413,10 +413,7 @@ func planRejection(c event.Command, p event.PlanReply) string {
 	if own, err := adapterkit.Refusal(c.Session, event.KindPlanProposed, p.RequestID); err == nil && c.ID == own.ID {
 		return planNotShown
 	}
-	if p.Feedback == "" {
-		return planKeep
-	}
-	return planSentBack + p.Feedback
+	return adapterkit.PlanRejection(p.Feedback)
 }
 
 // takePlan removes the plan with that id, nil when it is not held: the caller settles it with answerPrompt.
