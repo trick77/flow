@@ -83,7 +83,7 @@ export function UserMessage({
       <div className="u-meta">
         <span>{formatTime(new Date(item.ts))}</span>
         {item.text !== "" && (
-          <CopyButton text={item.text} label={t("copyMessage")} />
+          <CopyButton text={item.text} label={t("copyMessage")} message />
         )}
       </div>
     </div>
@@ -175,7 +175,7 @@ export function AssistantText({ item }: { item: TextItem }) {
     <div className="a-msg">
       {answer}
       <div className="a-meta">
-        <CopyButton text={item.text} label={t("copyAnswer")} />
+        <CopyButton text={item.text} label={t("copyAnswer")} message />
         <SpeakButton text={markdownToSpeech(item.text)} />
         <span>{formatTime(new Date(item.ts))}</span>
       </div>

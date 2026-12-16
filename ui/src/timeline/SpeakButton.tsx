@@ -67,7 +67,7 @@ export function SpeakButton({ text }: { text: string }) {
       title={label}
       onClick={toggle}
     >
-      <Icon name="volume" />
+      <Icon name="msg-volume" />
     </button>
   );
 }
