@@ -192,18 +192,24 @@ func (c Client) Status(ctx context.Context, baseURL, token, id string) (Run, err
 		return Run{}, ErrNotFound
 	}
 	var r Run
-	_, err := c.do(ctx, http.MethodGet, baseURL, token, nil, &r, "v1", "deploys", url.PathEscape(id))
+	_, err := c.do(ctx, http.MethodGet, baseURL, token, nil, &r, "v1", "deploys", id)
 	return r, err
 }
 
-// do sends one request and reads its 2xx answer into out; the code is the answer's (0: none read).
+// do sends one request and reads its 2xx answer into out; the code is the answer's (0: none read). Each element of
+// path is one segment, escaped here: a "/" in it stays inside its segment.
 func (c Client) do(ctx context.Context, method, baseURL, token string, body []byte, out any, path ...string) (int,
 	error) {
 	u, err := url.Parse(baseURL)
 	if err != nil || u.Host == "" {
 		return 0, errors.New("deploy: invalid server URL")
 	}
-	u = u.JoinPath(path...)
+	for _, seg := range path {
+		if seg == "" || seg == "." || seg == ".." {
+			return 0, fmt.Errorf("deploy: invalid path segment %q", seg)
+		}
+		u = u.JoinPath(url.PathEscape(seg))
+	}
 	var rd io.Reader
 	if body != nil {
 		rd = bytes.NewReader(body)

@@ -116,7 +116,9 @@ func NewManager(o Options) *Manager {
 	}
 	if o.ListenIntercept == nil {
 		o.ListenIntercept = func() (net.Listener, error) {
-			return net.Listen("tcp4", ":"+strconv.Itoa(InterceptPort))
+			// redir rewrites the destination to the receiving interface's address: loopback from nat output, a
+			// container bridge's from nat prerouting.
+			return net.Listen("tcp4", ":"+strconv.Itoa(InterceptPort)) //nolint:gosec // redirected TCP arrives on every interface's address
 		}
 	}
 	if o.OrigDst == nil {
