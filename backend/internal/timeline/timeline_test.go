@@ -636,6 +636,57 @@ func TestOverrideCourse(t *testing.T) {
 	}
 }
 
+// specStore reads every session as a spec session.
+type specStore struct{ sessions.SQL }
+
+func (s specStore) Get(ctx context.Context, id string) (sessions.Session, error) {
+	se, err := s.SQL.Get(ctx, id)
+	se.Kind = string(apitypes.SessionKindSpec)
+	return se, err
+}
+
+// The owner's go goes to the host with the message, without the time the course stamps; a malformed one, one with a
+// shell command and one for a spec session (no merge in its course) are refused and sent nowhere.
+func TestSendMessage_go(t *testing.T) {
+	const head = "5c1e0b2a9f3d4e8b7c6a5d4e3f2a1b0c9d8e7f6a"
+	r := newRig(t)
+	body := `{"clientId":"g1","text":"ship it","go":{"through":"release","repo":"o/r","head":"` + head +
+		`","at":"2026-12-16T10:00:00Z"}}`
+	if c := r.post(t, "/s/"+r.id+"/messages", body); c != http.StatusAccepted {
+		t.Fatalf("message: %d", c)
+	}
+	var m event.MessageSend
+	if c := r.fake.last(); c.Kind != event.CmdMessageSend || json.Unmarshal(c.Data, &m) != nil || m.Go == nil ||
+		*m.Go != (event.CourseGo{Through: event.CourseGoThroughRelease, Repo: "o/r", Head: head}) {
+		t.Errorf("sent %s %s", c.Kind, c.Data)
+	}
+	for name, b := range map[string]string{
+		"unknown through": `{"clientId":"b1","text":"x","go":{"through":"tag"}}`,
+		"short head":      `{"clientId":"b2","text":"x","go":{"through":"merge","head":"5c1e0b2"}}`,
+		"with shell":      `{"clientId":"b3","text":"ls","shell":true,"go":{"through":"merge"}}`,
+	} {
+		code, out := r.do(t, "POST", "/s/"+r.id+"/messages", b)
+		var e apitypes.Error
+		if code != http.StatusBadRequest || json.Unmarshal(out, &e) != nil || e.Field != "go" {
+			t.Errorf("%s: %d %s", name, code, out)
+		}
+		if c := r.fake.last(); c.ID != "g1" {
+			t.Errorf("%s: sent %s %s", name, c.ID, c.Kind)
+		}
+	}
+	// No deploy server registered: the host refuses through deploy, answered as invalid_request.
+	code, out := r.do(t, "POST", "/s/"+r.id+"/messages", `{"clientId":"d1","text":"x","go":{"through":"deploy"}}`)
+	var e apitypes.Error
+	if code != http.StatusBadRequest || json.Unmarshal(out, &e) != nil || e.Code != apitypes.ErrorCodeInvalidRequest {
+		t.Errorf("through deploy undeployable: %d %s", code, out)
+	}
+	sp := newRig(t)
+	sp.api.Sessions.Store = specStore{sp.api.Sessions.Store.(sessions.SQL)}
+	if c := sp.post(t, "/s/"+sp.id+"/messages", `{"clientId":"s1","text":"x","go":{"through":"merge"}}`); c != http.StatusConflict {
+		t.Errorf("spec session: %d, want conflict", c)
+	}
+}
+
 // A log flowd does not know ends the stream of an archived session (its log was dropped); a live session's stream
 // keeps dialling.
 func TestStream_droppedLogEnds(t *testing.T) {

@@ -264,6 +264,11 @@ export interface UserMessage {
   attachments?: Attachment[];
   /** The approved spec the agent read in front of text; only on a session's first message. */
   spec?: MessageSpec;
+  /**
+   * The owner's word to go through a step (origin user only; at absent): the course keeps it
+   * (CourseUpdated.go).
+   */
+  go?: CourseGo;
 }
 
 export interface MessageQueued {
@@ -284,6 +289,8 @@ export interface MessageQueued {
   report?: ChildReport;
   /** The approved spec the message carries (UserMessage). */
   spec?: MessageSpec;
+  /** The owner's word the message carries (UserMessage). */
+  go?: CourseGo;
 }
 
 export type DequeueReason = "sent" | "removed";
@@ -914,6 +921,11 @@ export interface MessageSend {
    * one. The sidecar gets it folded into text.
    */
   spec?: MessageSpec;
+  /**
+   * To the host only: the owner's word to go through a step, kept on the owner's message alone and
+   * recorded on the course; never sent to the sidecar, the agent reads only text.
+   */
+  go?: CourseGo;
 }
 
 export interface MessageSendNow {
@@ -1464,6 +1476,42 @@ export interface CourseUpdated {
    * when none.
    */
   deploy?: CourseDeploy;
+  /**
+   * The owner's last word to go through a step, stamped with its message's time, while it holds: gone
+   * once the target step is done, a covered step fails (merge refused, deploy failed), commits come in
+   * before the merge whose head is not go.head, a later owner's message carries none, a turn that began
+   * at or after it ends, or a new cycle opens. For the UI only: the agent's note and the merge guard do
+   * not read it.
+   */
+  go?: CourseGo;
+  /**
+   * The session is offered the deploy tool, so a go through deploy is taken; absent otherwise. The
+   * deploy step itself shows only once the session called the tool.
+   */
+  deployable?: boolean;
+}
+
+export type CourseGoThrough = "merge" | "release" | "deploy";
+export const COURSE_GO_THROUGH_VALUES: readonly CourseGoThrough[] = ["merge", "release", "deploy"];
+
+/**
+ * The owner's word to go through a step: the covered steps still open are next (merge; release: merge
+ * and release; deploy: all three).
+ */
+export interface CourseGo {
+  through: CourseGoThrough;
+  /**
+   * The repository (owner/name) it is for; absent: every repository in the cycle, head then the first
+   * one's (CourseUpdated.head).
+   */
+  repo?: string;
+  /**
+   * The full commit id HEAD was when the owner gave it; commits with another head before the merge end
+   * it. Absent: not known.
+   */
+  head?: string;
+  /** When its message was logged; set by the course, absent on a message. */
+  at?: string;
 }
 
 /** The merge guard stopped a command: the steps it lacked for head. */

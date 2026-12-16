@@ -689,6 +689,13 @@ func (f *Fake) hostCommand(h *host, c event.Command) (flowdproto.CommandResult, 
 	}) {
 		return flowdproto.CommandResult{}, fmt.Errorf("%w: a report cannot be removed or sent now", flowdproto.ErrInvalid)
 	}
+	// As the host: the owner's go through deploy only where the agent is offered the deploy tool.
+	if m, ok := p.(*event.MessageSend); ok && m.Go != nil && m.Go.Through == event.CourseGoThroughDeploy &&
+		m.Origin == event.MessageOriginUser && !h.spec.Replay &&
+		(!h.spec.Deploy || h.spec.ParentID != "" || (h.spec.Spec && h.spec.Role != "orchestrator")) {
+		return flowdproto.CommandResult{}, fmt.Errorf("%w: go through deploy: the session is not offered deploy",
+			flowdproto.ErrInvalid)
+	}
 	h.cmds[c.ID] = true
 	f.apply(h, c.ID, p)
 	f.notify()
@@ -737,16 +744,21 @@ func steered(h *host, c event.Command) bool {
 func (f *Fake) apply(h *host, cmd string, p any) {
 	switch p := p.(type) {
 	case *event.MessageSend:
+		if p.Go != nil && p.Origin != event.MessageOriginUser {
+			m := *p
+			m.Go = nil // the owner's word alone, as the host keeps it
+			p = &m
+		}
 		if h.turn != "" && p.WhenBusy != event.WhenBusyInterrupt {
 			m := *p
-			if h.waitFor != "" || m.Origin != event.MessageOriginUser || len(m.Attachments) > 0 ||
+			if h.waitFor != "" || m.Origin != event.MessageOriginUser || len(m.Attachments) > 0 || m.Go != nil ||
 				h.spec.Provider != event.ProviderClaude && h.spec.Provider != event.ProviderOpencode {
 				m.WhenBusy = event.WhenBusyQueue
 			}
 			h.queue = append(h.queue, m)
 			f.append(h, event.KindMessageQueued, cmd, event.MessageQueued{MessageID: p.MessageID, Text: p.Text,
 				Origin: p.Origin, FromSession: p.FromSession, Steer: m.WhenBusy == event.WhenBusySteer,
-				Attachments: p.Attachments})
+				Attachments: p.Attachments, Go: p.Go})
 			return
 		}
 		if h.turn != "" {
@@ -865,7 +877,7 @@ func (f *Fake) startTurn(h *host, cmd string, m event.MessageSend, reports []eve
 	h.turn = turn
 	h.started = f.Now()
 	f.append(h, event.KindMessageUser, cmd, event.UserMessage{MessageID: m.MessageID, Text: m.Text,
-		Origin: m.Origin, FromSession: m.FromSession, Attachments: m.Attachments, Spec: m.Spec})
+		Origin: m.Origin, FromSession: m.FromSession, Attachments: m.Attachments, Spec: m.Spec, Go: m.Go})
 	h.turn = ""
 	for _, r := range reports {
 		f.append(h, event.KindChildReported, cmd, event.ChildReported(r))

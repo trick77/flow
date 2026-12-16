@@ -1378,6 +1378,22 @@ export interface Course {
   work?: CourseWork[];
   deploy?: CourseDeploy;
   head?: string;
+  go?: CourseGo;
+  deployable?: boolean;
+}
+
+export type CourseGoThrough = "merge" | "release" | "deploy";
+export const COURSE_GO_THROUGH_VALUES: readonly CourseGoThrough[] = ["merge", "release", "deploy"];
+
+/**
+ * The owner's word to go through a step, as a message carried it and course.updated logs it
+ * (contract/events.schema.json, CourseGo).
+ */
+export interface CourseGo {
+  through: CourseGoThrough;
+  repo?: string;
+  head?: string;
+  at?: string;
 }
 
 export interface CourseOverride {
@@ -2378,6 +2394,13 @@ export interface MessageCreate {
   shell?: boolean;
   /** Images uploaded before with uploadAttachment, at most 10 and 20 MiB together. Not with shell. */
   attachments?: Attachment[];
+  /**
+   * The owner's word to go through merge, release or deploy, recorded on the course for the UI
+   * (Course.go); the agent reads only text. Only for a session whose course has a merge (not a spec
+   * session: conflict); head, when given, a full commit id; through deploy only while the course is
+   * deployable (else invalid_request); at is ignored. Not with shell.
+   */
+  go?: CourseGo;
 }
 
 /** A reference to an image stored with the session; the bytes never travel in a command or an event. */

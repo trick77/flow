@@ -372,7 +372,14 @@ func (h *Host) courseNow() event.CourseUpdated {
 		Objections: h.course.Objections(), Passes: h.course.Passes(), GateLine: h.course.GateLine(h.courseGit),
 		Pull: h.course.Pull(), Release: h.course.Release(), Pulls: h.course.Pulls(), Releases: h.course.Releases(),
 		Earlier: h.course.Earlier(), Ship: h.course.Ship(), Work: h.course.Work(h.courseGit),
-		Deploy: h.course.Deploy()}
+		Deploy: h.course.Deploy(), Go: h.course.Go(), Deployable: h.deployable()}
+}
+
+// deployable reports whether the agent is offered the deploy tool (adapter.go's condition) and its course has a
+// deploy step: a spec session is offered it for its prompt cache alone, and Flow refuses the call. Callers hold mu.
+func (h *Host) deployable() bool {
+	s := h.cfg.Spec.Session
+	return s.Deploy && s.ParentID == "" && h.course != nil && !h.course.Spec()
 }
 
 // courseNote is the course the agent is told ahead of a turn's message whose text for the agent is text: what

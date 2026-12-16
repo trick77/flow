@@ -308,7 +308,8 @@
         "origin": { "$ref": "#/$defs/MessageOrigin" },
         "fromSession": { "type": "string", "description": "The sending session for origin parent_session, child_report and peer_session." },
         "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } },
-        "spec": { "$ref": "#/$defs/MessageSpec", "description": "The approved spec the agent read in front of text; only on a session's first message." }
+        "spec": { "$ref": "#/$defs/MessageSpec", "description": "The approved spec the agent read in front of text; only on a session's first message." },
+        "go": { "$ref": "#/$defs/CourseGo", "description": "The owner's word to go through a step (origin user only; at absent): the course keeps it (CourseUpdated.go)." }
       }
     },
     "MessageQueued": {
@@ -323,7 +324,8 @@
         "steer": { "type": "boolean", "description": "Handed to the agent, not read yet." },
         "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } },
         "report": { "$ref": "#/$defs/ChildReport", "description": "Set for origin child_report: the report this message delivers." },
-        "spec": { "$ref": "#/$defs/MessageSpec", "description": "The approved spec the message carries (UserMessage)." }
+        "spec": { "$ref": "#/$defs/MessageSpec", "description": "The approved spec the message carries (UserMessage)." },
+        "go": { "$ref": "#/$defs/CourseGo", "description": "The owner's word the message carries (UserMessage)." }
       }
     },
     "DequeueReason": { "type": "string", "enum": ["sent", "removed"] },
@@ -852,7 +854,8 @@
         "whenBusy": { "$ref": "#/$defs/WhenBusy" },
         "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } },
         "report": { "$ref": "#/$defs/ChildReport", "description": "Set for origin child_report: the report this message delivers." },
-        "spec": { "$ref": "#/$defs/MessageSpec", "description": "To the host only: the approved spec for a session's first message, which the host drops on any later one. The sidecar gets it folded into text." }
+        "spec": { "$ref": "#/$defs/MessageSpec", "description": "To the host only: the approved spec for a session's first message, which the host drops on any later one. The sidecar gets it folded into text." },
+        "go": { "$ref": "#/$defs/CourseGo", "description": "To the host only: the owner's word to go through a step, kept on the owner's message alone and recorded on the course; never sent to the sidecar, the agent reads only text." }
       }
     },
     "MessageSendNow": {
@@ -1204,7 +1207,21 @@
         "head": { "type": "string", "description": "HEAD of the session's first worktree when the course was last read." },
         "ship": { "type": "boolean", "description": "The course of a session without steps of its own (a standard session): only its gate, merge, release and deploy count, new commits after a merge, or in a later turn after a release or deploy without one, open the next cycle; no merge guard." },
         "work": { "type": "array", "items": { "$ref": "#/$defs/CourseWork" }, "description": "Each worktree and clone as the last git read found it, with its gate runs, the course's first repository first; absent before the first read." },
-        "deploy": { "$ref": "#/$defs/CourseDeploy", "description": "The last deploy run this session started in the cycle, while its release is the current one; absent when none." }
+        "deploy": { "$ref": "#/$defs/CourseDeploy", "description": "The last deploy run this session started in the cycle, while its release is the current one; absent when none." },
+        "go": { "$ref": "#/$defs/CourseGo", "description": "The owner's last word to go through a step, stamped with its message's time, while it holds: gone once the target step is done, a covered step fails (merge refused, deploy failed), commits come in before the merge whose head is not go.head, a later owner's message carries none, a turn that began at or after it ends, or a new cycle opens. For the UI only: the agent's note and the merge guard do not read it." },
+        "deployable": { "type": "boolean", "description": "The session is offered the deploy tool, so a go through deploy is taken; absent otherwise. The deploy step itself shows only once the session called the tool." }
+      }
+    },
+    "CourseGoThrough": { "type": "string", "enum": ["merge", "release", "deploy"] },
+    "CourseGo": {
+      "type": "object",
+      "description": "The owner's word to go through a step: the covered steps still open are next (merge; release: merge and release; deploy: all three).",
+      "required": ["through"],
+      "properties": {
+        "through": { "$ref": "#/$defs/CourseGoThrough" },
+        "repo": { "type": "string", "description": "The repository (owner/name) it is for; absent: every repository in the cycle, head then the first one's (CourseUpdated.head)." },
+        "head": { "type": "string", "description": "The full commit id HEAD was when the owner gave it; commits with another head before the merge end it. Absent: not known." },
+        "at": { "type": "string", "format": "date-time", "description": "When its message was logged; set by the course, absent on a message." }
       }
     },
     "CourseRefused": {

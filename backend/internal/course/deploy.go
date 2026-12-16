@@ -12,6 +12,9 @@ import (
 // deployDone is the state of a run the server's agent reported done.
 const deployDone = "done"
 
+// deployFailed is the state of a run the server's agent reported failed.
+const deployFailed = "failed"
+
 // deployLine is the first line of a deploy answer about one run, as sessions' runText writes it:
 // deploy <id> <state> <server> <project>/<service>[ <before> -> <after>].
 var deployLine = regexp.MustCompile(`^deploy (\S+) (done|failed|running) (.+) (\S*)/(\S*)(?: \S+ -> (\S+))?$`)
@@ -168,6 +171,11 @@ func (f *Fold) deployFinished(c deployCall, ok bool, output string, m mark, at t
 		if version == "?" {
 			version = ""
 		}
+		if state == deployFailed && (f.deployedRun != id || f.deployed == nil ||
+			f.deployed.State != event.CourseDeployStateFailed) {
+			f.deployFails++ // a run found failed now, not a later answer on one that was already
+		}
+		f.deployedRun = id
 		f.deployed = &event.CourseDeploy{State: event.CourseDeployState(state), Version: version, Server: r.server,
 			Target: r.project + "/" + r.service, At: at}
 	}
@@ -195,5 +203,5 @@ func (f *Fold) forgetDeploys() {
 	}
 	f.deployRuns = map[string]time.Time{}
 	f.lostStart = nil
-	f.deployed = nil
+	f.deployed, f.deployedRun = nil, ""
 }

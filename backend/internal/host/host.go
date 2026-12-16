@@ -524,7 +524,7 @@ func (h *Host) recover(events []event.Event) {
 			// it unread ended with the host before, and the new one does not inherit Claude Code's queue.
 			h.queue = slices.DeleteFunc(h.queue, func(m event.MessageSend) bool { return m.MessageID == p.MessageID })
 			m := event.MessageSend{MessageID: p.MessageID, Text: p.Text, Origin: p.Origin, FromSession: p.FromSession,
-				Attachments: p.Attachments, Report: p.Report, Spec: p.Spec}
+				Attachments: p.Attachments, Report: p.Report, Spec: p.Spec, Go: p.Go}
 			if p.Front {
 				h.queue = slices.Insert(h.queue, 0, m)
 			} else {
@@ -918,6 +918,16 @@ func (h *Host) apply(c event.Command, p any) error {
 			m := *p
 			m.Spec = nil
 			p = &m
+		}
+		if p.Go != nil && (p.Origin != event.MessageOriginUser || h.course == nil || h.course.Spec()) {
+			// The owner's word alone, and only where a course has a merge to go through.
+			m := *p
+			m.Go = nil
+			p = &m
+		}
+		if p.Go != nil && p.Go.Through == event.CourseGoThroughDeploy && !h.deployable() {
+			// Here, not at the server: only the host's spec says whether the agent is offered the deploy tool.
+			return &CommandError{Code: hostproto.CodeInvalid, Detail: "go through deploy: the session is not offered deploy"}
 		}
 		return h.message(cmd, p)
 	case *event.MessageSendNow:
@@ -1644,6 +1654,7 @@ func (h *Host) startTurn(cmd string, m event.MessageSend, reports []event.Messag
 		m.Text = text + "\n\n" + note
 	}
 	m.Spec = nil // in the text now
+	m.Go = nil   // the course's record; the agent reads only the owner's text
 	if c, err := event.NewCommand(id, h.cfg.Spec.Session.ID, event.CmdMessageSend, m); err == nil {
 		// The snapshot is taken before the adapter gets the message (facts.go): the turn's change begins where the
 		// agent's work begins, and an interrupt queued now still reaches the adapter behind the message. A worktree
@@ -1676,7 +1687,7 @@ func (h *Host) openTurn(turn, cmd string, m event.MessageSend, note string) {
 // of the course: only the agent's text carries it.
 func loggedMessage(m event.MessageSend) event.UserMessage {
 	u := event.UserMessage{MessageID: m.MessageID, Text: m.Text, Origin: m.Origin, FromSession: m.FromSession,
-		Attachments: m.Attachments}
+		Attachments: m.Attachments, Go: m.Go}
 	if m.Spec != nil && m.Spec.Plan != "" {
 		u.Spec = m.Spec
 	}
@@ -1758,18 +1769,19 @@ func (h *Host) enqueue(cmd string, m event.MessageSend, front bool) error {
 
 func queued(m event.MessageSend, front bool) event.MessageQueued {
 	return event.MessageQueued{MessageID: m.MessageID, Text: m.Text, Origin: m.Origin, FromSession: m.FromSession,
-		Front: front, Attachments: m.Attachments, Report: m.Report, Spec: m.Spec}
+		Front: front, Attachments: m.Attachments, Report: m.Report, Spec: m.Spec, Go: m.Go}
 }
 
 // steers reports whether m is handed into the open turn rather than queued behind it; callers hold mu. Not while the
 // turn waits for the owner or has ended at the adapter (its end facts are being read). Only
 // into a turn the owner's own message started: what a turn of another session's message or report says last is that
 // session's answer, and an adapter hands a message back that meets a turn the provider started. The replay plays a
-// turn for every message.
+// turn for every message. Nor one with the owner's go: the course ends a go with the turn begun after its message,
+// and a steered one is logged inside a turn begun before it.
 func (h *Host) steers(m event.MessageSend) bool {
 	s := h.cfg.Spec.Session
 	return m.WhenBusy == event.WhenBusySteer && m.Origin == event.MessageOriginUser && len(m.Attachments) == 0 &&
-		m.Spec == nil &&
+		m.Spec == nil && m.Go == nil &&
 		(s.Provider == event.ProviderClaude || s.Provider == event.ProviderOpencode) && !s.Replay && h.turn != "" &&
 		!h.providerTurn && h.turnFrom == event.MessageOriginUser && h.ending == nil && h.pendingID == ""
 }
