@@ -30,20 +30,24 @@ function Meta({ at }: { at?: string }) {
   );
 }
 
-// The lines the closed note shows: .recap-text.clamp's line-clamp.
+// The lines the closed note shows: --recap-lines, .recap-text.clamp's
+// line-clamp (4; 1 in a short column); this where the style does not say.
 const RECAP_LINES = 4;
 
-// clamped says whether the recap's text runs past its four lines: clamped,
-// the paragraph's full height over the height it shows; open, its height over
-// four lines. Zero height is a hidden note (a narrow pane, a hidden view):
-// that says nothing, nor does a line height that is not known.
+// clamped says whether the recap's text runs past the closed note's lines:
+// clamped, the paragraph's full height over the height it shows; open, its
+// height over those lines. Zero height is a hidden note (a narrow pane, a
+// hidden view): that says nothing, nor does a line height that is not known.
 export function clamped(el: HTMLElement): boolean | undefined {
   if (el.clientHeight === 0) return undefined;
   if (el.classList.contains("clamp"))
     return el.scrollHeight > el.clientHeight + 1;
-  const line = parseFloat(getComputedStyle(el).lineHeight);
+  const style = getComputedStyle(el);
+  const line = parseFloat(style.lineHeight);
   if (!(line > 0)) return undefined;
-  return el.clientHeight > line * RECAP_LINES + 1;
+  const lines =
+    parseInt(style.getPropertyValue("--recap-lines")) || RECAP_LINES;
+  return el.clientHeight > line * lines + 1;
 }
 
 // RecapNote is the recap on top of the column beside the stream, on a pane
@@ -59,22 +63,43 @@ export function RecapNote({ recap }: { recap: Recap }) {
     setWasPinned(pinned);
     if (pinned) setOpen(true);
   }
+  // A new text closes the note again: the owner opened the old one, and a
+  // new one that fits four lines takes the button away with the note still
+  // open. Pinned, it stays open.
+  const [wasText, setWasText] = useState(recap.text);
+  if (recap.text !== wasText) {
+    setWasText(recap.text);
+    setOpen(pinned);
+  }
   const [more, setMore] = useState(false);
   const text = useRef<HTMLParagraphElement>(null);
   const textId = useId();
-  // Measured again when the text, its width or the open state changes.
+  // Measured again when the text, its box or the open state changes, and
+  // when web fonts finish loading: a clamped paragraph keeps its height when
+  // a font swap rewraps it, the ResizeObserver does not see that.
   useLayoutEffect(() => {
     const el = text.current;
     if (!el) return;
+    let live = true;
     const measure = () => {
+      if (!live) return;
       const c = clamped(el);
       if (c !== undefined) setMore(c);
     };
     measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
+    const ro =
+      typeof ResizeObserver === "undefined"
+        ? undefined
+        : new ResizeObserver(measure);
+    ro?.observe(el);
+    const fonts = "fonts" in document ? document.fonts : undefined;
+    fonts?.ready.then(measure, () => {});
+    fonts?.addEventListener?.("loadingdone", measure);
+    return () => {
+      live = false;
+      ro?.disconnect();
+      fonts?.removeEventListener?.("loadingdone", measure);
+    };
   }, [recap.text, open]);
   if (!recap.text) return null;
   const foot = more || recap.at;

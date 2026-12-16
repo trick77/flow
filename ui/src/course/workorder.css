@@ -4,9 +4,10 @@
    stream holds the recap and the slip under it; else the stations row and
    the recap line stand above the stream. The container sits below the
    header: the header's phone menu is position: fixed, and a container is the
-   containing block of its fixed descendants. */
+   containing block of its fixed descendants. Named: the column is a
+   container too (wo-col), an unnamed query from inside it would ask it. */
 .wo-host {
-  container-type: inline-size;
+  container: wo-host / inline-size;
 }
 /* The frame: the band above the stream, the column and the stage; the
    terminal drawer stays below it. The column's box: top to bottom of the pane
@@ -428,15 +429,24 @@ button.wo-row:hover {
 /* ---- the column: the recap, 12px, the slip ---------------------------- */
 /* 184px wide, from under the header (12px) to 12px above the pane's foot.
    Its box is that whole height, so the slip's share is known; the empty
-   rest of it lets clicks and the wheel through to the stream. Closed, the
-   recap keeps its four lines and the slip takes the rest, scrolling inside.
-   Open, both scroll inside: the recap takes at most what leaves the slip
-   160px, the slip the rest; a slip shorter than that keeps its own height. */
-@container (min-width: 1022px) {
+   rest of it lets clicks and the wheel through to the stream. The slip comes
+   first: the recap, closed or open, takes at most what leaves the slip 160px
+   (its text scrolls inside, label and foot stay), the slip the rest,
+   scrolling inside; a slip shorter than that keeps its own height. The
+   recap never goes below its label, one line and its foot (--recap-floor).
+   The column is a size container (its box is fixed by width and height, so
+   that changes nothing of its layout): too short for the closed recap and a
+   160px slip, the recap shrinks to a head; shorter still, it gives way
+   (below). So nothing of it leaves its box; no overflow: hidden, it would
+   cut the focus ring of the recap's scroller, flush with the column. */
+@container wo-host (min-width: 1022px) {
   .wo-top {
     display: none;
   }
   .wo-col {
+    /* Label 34.5px, a line 20px, the open foot ("Show less", the time)
+       59px. */
+    --recap-floor: 114px;
     display: flex;
     position: absolute;
     top: 12px;
@@ -445,6 +455,7 @@ button.wo-row:hover {
     gap: 12px;
     width: 184px;
     height: calc(100% - 24px);
+    container: wo-col / size;
     pointer-events: none;
   }
   .wo-col > * {
@@ -452,12 +463,28 @@ button.wo-row:hover {
   }
   .wo-col > .recap-note {
     flex: 0 0 auto;
+    max-height: 100%;
   }
-  .wo-col > .recap-note.open {
-    flex: 0 1 auto;
+  .wo-col > .recap-note:not(:only-child) {
+    max-height: max(var(--recap-floor), calc(100% - 12px - 160px));
   }
-  .wo-col > .recap-note.open:not(:only-child) {
-    max-height: calc(100% - 12px - 160px);
+}
+/* The head: the closed recap's 173.5px, 12px and a 160px slip do not fit.
+   One line and "Show more" (92px); the time waits for the open note. */
+@container wo-col (max-height: 345.98px) {
+  .recap-note:not(:only-child) {
+    --recap-lines: 1;
+  }
+  .recap-note:not(.open):not(:only-child) .recap-meta {
+    display: none;
+  }
+}
+/* Shorter still, the head would leave the slip less than its label, a
+   station, two rows and its foot (92 + 12 + 136px): the closed recap gives
+   way. Open (the owner's click, the sandbox down) it stays, at its floor. */
+@container wo-col (max-height: 239.98px) {
+  .recap-note:not(.open):not(:only-child) {
+    display: none;
   }
 }
 
@@ -469,7 +496,7 @@ button.wo-row:hover {
    a classic scrollbar.
    From 15 + 216 + 760 + 16 + 15 = 1022px (gutters at 15px); a column without
    room beside the pane-centred stream at a 32px gap. */
-@container (min-width: 1022px) and (max-width: 1253.98px) {
+@container wo-host (min-width: 1022px) and (max-width: 1253.98px) {
   .wo-col {
     left: 16px;
   }
@@ -493,7 +520,7 @@ button.wo-row:hover {
    32px to 80px; the right margin stays empty. From 792 + 2 * (15 + 184 +
    32) = 1254px: there the column stands 16px in from the gutter at the
    32px gap. */
-@container (min-width: 1254px) {
+@container wo-host (min-width: 1254px) {
   .wo-frame {
     --wo-gap: clamp(32px, ((100cqw - 792px) / 2 - 15px - 184px) / 2, 80px);
   }
@@ -512,7 +539,7 @@ button.wo-row:hover {
 }
 /* A phone's pane: only the current station keeps its name (.wo-sn-x marks
    the others, StationsRow); this session's keeps its mark. */
-@container (max-width: 520px) {
+@container wo-host (max-width: 520px) {
   .wo-sn-x {
     display: none;
   }
