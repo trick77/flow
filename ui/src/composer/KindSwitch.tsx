@@ -39,11 +39,22 @@ export function KindSwitch({
   const [open, setOpen, wrap] = usePopup({
     portal: sheet ? layer : undefined,
   });
-  // Every close puts the focus back on the (i).
+  // Every close puts the focus back on the (i). A click outside closes on
+  // its mousedown, whose own focus change comes after: a click on nothing
+  // focusable drops the focus to the page, so it goes back to the (i) once
+  // more; a click on a field keeps it.
   const wasOpen = useRef(false);
   useEffect(() => {
-    if (wasOpen.current && !open) info.current?.focus();
+    const closed = wasOpen.current && !open;
     wasOpen.current = open;
+    if (!closed) return;
+    const button = info.current;
+    button?.focus();
+    const later = setTimeout(() => {
+      const at = document.activeElement;
+      if (at === null || at === document.body) button?.focus();
+    });
+    return () => clearTimeout(later);
   }, [open]);
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const at = KINDS.findIndex((k) => k.kind === kind);
