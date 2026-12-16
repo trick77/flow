@@ -23,11 +23,12 @@ import type { Order, Slip, SlipRow, Stamp } from "./order";
 import "./workorder.css";
 
 // The work order around the stream (docs/ideas/mocks/work-order.html,
-// work-order-column.html variant E): on a pane wide enough one column right of
-// the stream, the session's recap on top and the slip under it; on a narrow
-// one the four stations in a row with the recap line under it, above the
-// stream. Which shows is the container query's, on the pane (.wo-host): both
-// are in the page.
+// work-order-margin.html variant 3): on a pane wide enough a margin right
+// beside the stream, no cards, the session's recap on top and the slip under
+// it, stream and margin centred in the pane as one block; on a narrow one the
+// four stations in a row with the recap line under it, above the stream.
+// Which shows is the container query's, on the pane (.wo-host): both are in
+// the page.
 
 export interface WorkOrderProps {
   // The order and its slip; absent for a session without a course: the
@@ -354,11 +355,12 @@ function StationsRow({
   );
 }
 
-// workorder.css: the six-line closed recap (213.5px) and .wo-col's gap (12px).
-const RECAP6_PX = 213.5;
-const COL_GAP_PX = 12;
+// workorder.css: the six-line closed recap (label 24.5px, six lines 120px,
+// foot 48px: 192.5px) and .wo-col-in's gap (16px).
+const RECAP6_PX = 192.5;
+const COL_GAP_PX = 16;
 // workorder.css: the share .recap-note's max-height leaves the slip
-// (calc(100% - 12px - 160px)), whatever height the slip's own content has.
+// (calc(100cqh - 16px - 160px)), whatever height the slip's own content has.
 // The six lines fit only beside that share: a slip shorter than it still
 // counts for these 160px, or the note would get its lines and be clipped.
 const SLIP_MIN_PX = 160;
@@ -440,16 +442,18 @@ export function WorkOrder({
       </div>
       {column && (
         <div ref={col} className={shows && roomy ? "wo-col roomy" : "wo-col"}>
-          <RecapNote recap={recap} />
-          {shows && (
-            <SlipView
-              order={order}
-              slip={slip}
-              onStep={onStep}
-              canStep={canStep}
-              foot={foot}
-            />
-          )}
+          <div className="wo-col-in">
+            <RecapNote recap={recap} />
+            {shows && (
+              <SlipView
+                order={order}
+                slip={slip}
+                onStep={onStep}
+                canStep={canStep}
+                foot={foot}
+              />
+            )}
+          </div>
         </div>
       )}
     </div>

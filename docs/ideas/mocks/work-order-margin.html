@@ -1,0 +1,704 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flow mock: where the recap and the work order stand in the session view</title>
+<style>
+@font-face { font-family: "Flow Sans"; src: url("../../../ui/src/fonts/SansWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 800; font-display: swap; }
+@font-face { font-family: "Flow Serif"; src: url("../../../ui/src/fonts/SerifWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 800; font-display: swap; }
+@font-face { font-family: "Flow Serif"; src: url("../../../ui/src/fonts/SerifWebVariable-TextRegularItalic.woff2") format("woff2"); font-weight: 300 800; font-style: italic; font-display: swap; }
+@font-face { font-family: "Flow Mono"; src: url("../../../ui/src/fonts/MonoVariableVariable-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+
+:root {
+  --color-bg: #1f1f1e; --color-panel: #1b1b1a; --color-active: #2c2c2a; --color-border: #323230;
+  --color-ink: #faf9f5; --color-muted: #9c9a92; --color-muted-2: #8f8b82;
+  --color-accent: #c6613f; --color-accent-strong: #d97757; --color-success: #5fa97a; --color-danger: #d9534f;
+  --color-card: #242422; --color-raised: #2a2a28; --color-border-strong: #4b4a46; --color-track: #3a3a37;
+  --color-popover: #2f2f2c; --color-ink-bright: #f3f0e8; --color-ink-soft: #e8e6dc; --color-ink-warm: #d5d2c9;
+  --color-ink-dim: #c7c5bd; --color-sun: #e0b46a; --color-rain: #7fb0de; --color-cold: #8fb4d9;
+  --color-faint: #6f6d66; --color-border-side: #343432; --color-border-faint: #252523;
+  --color-sel: #10100f; --color-bubble: #111110; --color-ink-btn: #eeeae2; --color-ink-icon: #aaa79e;
+  --color-badge-ink: #d5d2c9; --color-badge-clay: #d97757; --color-badge-teal: #5fb3a8;
+  --color-badge-blue: #7fb0de; --color-badge-olive: #b5c46a;
+  --color-sun-tint: rgba(224, 180, 106, 0.1); --color-rain-tint: rgba(127, 176, 222, 0.1);
+  --color-rain-line: rgba(127, 176, 222, 0.4); --color-scrollbar: #383837;
+  --font-sans: "Flow Sans", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-serif: "Flow Serif", Georgia, "Times New Roman", Times, serif;
+  --font-mono: "Flow Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --bar-h: 32px;
+}
+* { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--color-scrollbar) transparent; }
+html { color-scheme: dark; }
+html, body { height: 100%; margin: 0; }
+body { overflow: hidden; background: var(--color-bg); color: var(--color-ink); font: 16px/1.5 var(--font-sans); -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: inherit; }
+p, ul, ol { margin: 0; }
+:focus-visible { outline: 2px solid var(--color-accent-strong); outline-offset: 2px; border-radius: 6px; }
+svg.i { width: 16px; height: 16px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.mono { font-family: var(--font-mono); }
+.grow { flex: 1 1 auto; min-width: 0; }
+.chev { display: inline-block; flex: 0 0 auto; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transition: transform 0.14s ease; }
+.chev.down { transform: translateY(-2px) rotate(45deg); }
+.chev.up { transform: translateY(1px) rotate(-135deg); }
+@keyframes breathe { 50% { opacity: 0.35; } }
+@keyframes status-pulse { 0%, 100% { opacity: 0.25; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1); } }
+
+/* ---- mock chrome: not part of the app ----------------------------------- */
+.mockbar { position: fixed; top: 0; left: 0; right: 0; z-index: 100; display: flex; align-items: center; gap: 12px; height: var(--bar-h); padding: 0 12px; border-bottom: 1px dashed var(--color-rain-line); background: #0d1218; color: #8fa3b7; font: 400 11px/1 var(--font-mono); white-space: nowrap; }
+.mb-tag { padding: 3px 6px; border-radius: 4px; background: rgba(127, 176, 222, 0.16); color: var(--color-rain); letter-spacing: 0.08em; text-transform: uppercase; }
+.mb-seg { display: inline-flex; flex: 0 0 auto; gap: 4px; }
+.mb-seg button { height: 20px; padding: 0 8px; border: 1px solid #22303e; border-radius: 5px; color: #b9c7d6; transition: background-color 0.12s, border-color 0.12s, color 0.12s; }
+.mb-seg button:hover { border-color: #3a5068; }
+.mb-seg button[aria-pressed="true"] { border-color: var(--color-rain); background: rgba(127, 176, 222, 0.16); color: #e6eef6; }
+.mb-seg kbd { margin-right: 6px; color: #6f8396; font: inherit; }
+.mb-seg button[aria-pressed="true"] kbd { color: var(--color-rain); }
+.mb-cap { flex: 1 1 auto; min-width: 0; overflow: hidden; color: #dfe7ef; text-overflow: ellipsis; }
+
+/* ---- the shell ----------------------------------------------------------- */
+.app { --sidebar-w: 362px; position: fixed; inset: var(--bar-h) 0 0 0; display: grid; grid-template-columns: var(--sidebar-w) minmax(0, 1fr); min-height: 0; overflow: hidden; }
+@media (max-width: 1180px) { .app { --sidebar-w: 320px; } }
+@media (max-width: 900px) { .app { grid-template-columns: minmax(0, 1fr); } .sidebar { display: none !important; } }
+
+.sidebar { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border-right: 1px solid var(--color-border-side); background: var(--color-panel); color: var(--color-ink-dim); font-size: 0.875rem; line-height: 1.25rem; }
+.sb-top { display: flex; align-items: center; height: 44px; padding: 0 12px 0 14px; flex: 0 0 auto; }
+.wordmark { font-family: var(--font-serif); font-weight: 500; font-size: 1.3125rem; line-height: 1.75rem; color: var(--color-ink-bright); letter-spacing: 0.005em; }
+.hbtn { display: grid; place-items: center; width: 28px; height: 28px; flex: 0 0 auto; border-radius: 6px; color: var(--color-ink-icon); transition: background-color 0.12s, color 0.12s; }
+.hbtn:hover { background: var(--color-raised); color: var(--color-ink-btn); }
+.sb-new { display: flex; align-items: center; gap: 10px; margin: 4px 10px 0; padding: 8px; border-radius: 8px; color: var(--color-ink-bright); transition: background-color 0.12s; }
+.sb-new:hover { background: var(--color-raised); }
+.sb-new i { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--color-accent); color: var(--color-ink); }
+.sb-new svg.i { width: 12px; height: 12px; stroke-width: 2.4; }
+.sb-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px 10px 14px; }
+.sb-section { margin-top: 16px; }
+.sb-section-h { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; padding: 0 6px; color: var(--color-muted-2); font-size: 0.75rem; line-height: 1rem; }
+.sb-section-h .n { display: inline-grid; place-items: center; min-width: 18px; height: 16px; padding: 0 5px; border-radius: 8px; background: var(--color-active); color: var(--color-muted); font-size: 0.6875rem; line-height: 1; font-variant-numeric: tabular-nums; }
+.srow { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 16px 20px 16px; row-gap: 2px; column-gap: 10px; width: 100%; padding: 8px; border-radius: 8px; color: var(--color-ink-dim); transition: background-color 0.12s; }
+.srow + .srow { margin-top: 2px; }
+.srow:hover { background: var(--color-raised); }
+.srow[aria-current="true"] { background: var(--color-sel); }
+.s-proj { display: flex; align-items: center; gap: 7px; min-width: 0; color: var(--color-muted-2); font-size: 0.75rem; line-height: 16px; }
+.mono-badge { display: grid; place-items: center; width: 16px; height: 16px; flex: 0 0 auto; border-radius: 4px; background: var(--color-track); color: var(--color-sel); font-size: 0.5625rem; font-weight: 650; letter-spacing: 0.02em; line-height: 1; }
+.bc-clay { background: var(--color-badge-clay); } .bc-teal { background: var(--color-badge-teal); }
+.bc-blue { background: var(--color-badge-blue); } .bc-olive { background: var(--color-badge-olive); }
+.s-title { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.875rem; line-height: 20px; }
+.srow[aria-current="true"] .s-title { color: var(--color-ink); }
+.s-line { grid-column: 1 / -1; overflow: hidden; color: var(--color-muted-2); font-size: 0.75rem; line-height: 16px; text-overflow: ellipsis; white-space: nowrap; }
+.s-right { display: flex; align-items: center; justify-content: flex-end; font-size: 0.75rem; line-height: 16px; white-space: nowrap; }
+.status { display: inline-flex; align-items: center; gap: 5px; font-weight: 500; }
+.status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.st-approval { color: var(--color-sun); } .st-done { color: var(--color-success); } .st-idle { color: var(--color-faint); }
+.st-working { color: var(--color-ink-warm); }
+.st-working::before { animation: status-pulse 1.4s ease-in-out infinite; }
+.sb-user { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; margin: 0 10px; padding: 10px 6px 12px; border-top: 1px solid var(--color-border-side); }
+.sb-user i { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--color-active); color: var(--color-ink-dim); font-style: normal; font-size: 0.75rem; }
+
+.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; background: var(--color-bg); }
+.hdr { display: flex; align-items: center; gap: 10px; height: 48px; flex: 0 0 auto; padding: 0 12px 0 16px; border-bottom: 1px solid var(--color-border-faint); min-width: 0; }
+.crumb { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 0.875rem; line-height: 1.25rem; }
+.crumb .proj { color: var(--color-muted); white-space: nowrap; }
+.crumb .sep { color: var(--color-faint); }
+.crumb .ttl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-ink-bright); font-weight: 500; }
+.spec-mark { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; padding: 1px 7px 2px; border: 1px solid var(--color-rain-line); border-radius: 5px; background: var(--color-rain-tint); color: var(--color-rain); font-family: var(--font-mono); font-size: 0.6875rem; line-height: 1rem; white-space: nowrap; }
+.spec-mark svg.i { width: 12px; height: 12px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; flex: 0 1 auto; min-width: 0; border: 1px solid var(--color-border); border-radius: 6px; color: var(--color-muted); font-size: 0.75rem; white-space: nowrap; }
+.chip svg.i { width: 13px; height: 13px; }
+.chip .mono { overflow: hidden; font-size: 0.6875rem; color: var(--color-ink-warm); text-overflow: ellipsis; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; flex: 0 0 auto; border: 1px solid var(--color-border-strong); border-radius: 8px; color: var(--color-ink-soft); font-size: 0.8125rem; white-space: nowrap; transition: background-color 0.12s, color 0.12s; }
+.btn:hover { background: var(--color-raised); color: var(--color-ink); }
+.btn svg.i { width: 14px; height: 14px; }
+
+/* ---- the pane under the header ------------------------------------------ */
+.center-body { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; container: pane / inline-size; }
+.timeline { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable both-edges; padding: 0 16px; }
+.timeline::before { content: ""; position: sticky; top: 0; z-index: 1; flex: none; height: 32px; margin: 0 -16px -32px; background: linear-gradient(to bottom, var(--color-bg), transparent); pointer-events: none; }
+.stream { display: flex; flex: 1 0 auto; align-items: flex-start; justify-content: center; min-width: 0; }
+.tl { flex: 0 1 760px; min-width: 0; padding: 40px 0 32px; display: flex; flex-direction: column; gap: 18px; }
+.tl > * { min-width: 0; }
+
+.u-msg { display: flex; flex-direction: column; align-items: flex-end; }
+.bubble { max-width: min(85%, 600px); padding: 12px 16px; border-radius: 12px; background: var(--color-bubble); color: var(--color-ink-bright); font-size: 1rem; line-height: 1.4; overflow-wrap: anywhere; }
+.u-meta, .a-meta { margin-top: 6px; color: var(--color-faint); font-size: 0.75rem; }
+
+.answer { font-family: var(--font-serif); font-weight: 360; font-size: 1rem; line-height: 1.55; color: var(--color-ink-bright); min-width: 0; overflow-wrap: anywhere; }
+.answer p, .answer ul, .answer ol { margin: 0.75rem 0; }
+.answer > :first-child { margin-top: 0; }
+.answer > :last-child { margin-bottom: 0; }
+.answer strong { color: var(--color-ink); font-weight: 560; }
+.answer ul, .answer ol { padding-left: 1.35rem; }
+.answer li + li { margin-top: 0.25rem; }
+.answer code, .card code { padding: 0.1rem 0.28rem; border-radius: 0.25rem; background: var(--color-raised); color: var(--color-ink-bright); font-family: var(--font-mono); font-size: 0.85em; }
+
+.card { border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-card); font-size: 0.875rem; line-height: 1.25rem; min-width: 0; }
+.card-h { display: flex; align-items: center; gap: 10px; padding: 10px 12px; min-width: 0; }
+.card-h svg.i { width: 15px; height: 15px; color: var(--color-muted); }
+.card-h svg.i.rain { color: var(--color-rain); }
+.card-title { color: var(--color-ink-bright); font-weight: 500; }
+.card-sub { color: var(--color-muted); font-size: 0.75rem; line-height: 1rem; white-space: nowrap; }
+.u-list { margin: 0; padding: 0 12px 8px; list-style: none; }
+.u-list li { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid var(--color-border); color: var(--color-ink-warm); }
+.u-list .u-st { display: grid; place-items: center; width: 15px; height: 15px; flex: 0 0 auto; color: var(--color-success); }
+.u-list .u-st svg.i { width: 13px; height: 13px; stroke-width: 2.2; }
+.u-list .u-st.run::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--color-accent-strong); animation: breathe 1.6s infinite; }
+.u-list .u-n { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.u-list .u-f { color: var(--color-faint); font-family: var(--font-mono); font-size: 0.6875rem; white-space: nowrap; }
+.u-list li.run .u-n { color: var(--color-ink-bright); }
+
+/* The course in the stream (course.css). */
+.mk { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 12px; color: var(--color-muted); font-size: 0.75rem; letter-spacing: 0.02em; scroll-margin-top: 24px; }
+.mk-d { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--color-success); }
+.mk.run .mk-d { background: var(--color-accent-strong); animation: breathe 1.6s infinite; }
+.mk.stale .mk-d { background: var(--color-success); }
+.mk b { flex: 0 0 auto; color: var(--color-ink-dim); font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; transition: color 0.16s; }
+.mk-f { min-width: 0; overflow: hidden; color: var(--color-faint); text-overflow: ellipsis; white-space: nowrap; }
+.mk::after { content: ""; flex: 1 1 24px; order: 5; height: 1px; background: var(--color-border); transition: background-color 0.16s; }
+.mk-t { display: inline-flex; flex: 0 0 auto; order: 6; align-items: center; gap: 8px; color: var(--color-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mk-chev { flex: 0 0 auto; order: 7; width: 7px; height: 7px; margin: 0 4px 3px; border: solid var(--color-faint); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.mk.flash b { color: var(--color-ink); }
+.mk.flash::after { background: var(--color-border-strong); }
+/* Today the marker ends in plain time; the proposals print the slip's stamp. */
+.mk-stamped { display: none; align-items: center; gap: 8px; }
+body:not(.v1) .mk-stamped { display: inline-flex; }
+body:not(.v1) .mk-plain.swap { display: none; }
+
+/* ---- the stamp, the lamp, the slip (workorder.css) ----------------------- */
+.wo-stamp { display: inline-grid; flex: 0 0 auto; place-items: center; min-width: 38px; height: 15px; padding: 0 4px; border: 1px solid color-mix(in srgb, var(--color-success) 60%, transparent); border-radius: 3px; color: var(--color-success); font: 400 0.625rem/13px var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: 0; white-space: nowrap; transform: rotate(-3deg); }
+.wo-stamp.s-pending { border-style: dashed; border-color: var(--color-border-strong); transform: none; }
+.wo-stamp.s-stale { border: 1px dashed color-mix(in srgb, var(--color-sun) 70%, transparent); color: var(--color-sun); transform: none; }
+.wo-live { display: inline-grid; flex: 0 0 auto; place-items: center; width: 15px; height: 15px; }
+.wo-live::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--color-accent-strong); animation: breathe 1.6s infinite; }
+.wo-d { flex: 0 0 auto; width: 7px; height: 7px; box-sizing: border-box; border: 1.25px solid var(--color-faint); border-radius: 50%; }
+.s-done > .wo-d, .s-done > .wo-stat-h > .wo-d { border: 0; background: var(--color-success); }
+.s-running > .wo-d, .s-running > .wo-stat-h > .wo-d { border: 0; background: var(--color-accent-strong); animation: breathe 1.6s infinite; }
+.s-stale > .wo-d, .s-stale > .wo-stat-h > .wo-d { border-color: var(--color-sun); }
+
+.wo-slip { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-card); font-family: var(--font-sans); }
+.wo-slip-in { min-height: 0; overflow-y: auto; padding: 10px 10px 11px; }
+.wo-lbl, .recap-lbl { display: block; color: var(--color-muted-2); font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.08em; line-height: 1rem; text-transform: uppercase; }
+.wo-stat { margin-top: 9px; padding-top: 8px; border-top: 1px dashed var(--color-border-strong); }
+.wo-stat-h { display: flex; align-items: center; gap: 7px; color: var(--color-muted); font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.08em; line-height: 1rem; text-transform: uppercase; }
+.wo-stat.s-pending .wo-stat-h { color: var(--color-faint); }
+.wo-stat.current .wo-stat-h { color: var(--color-ink-bright); }
+.wo-stat.s-stale .wo-stat-h { color: var(--color-sun); }
+.wo-rows { margin: 0; padding: 0; list-style: none; }
+.wo-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; width: calc(100% + 4px); margin: 5px -4px 0 0; padding: 1px 4px 1px 6px; border-radius: 5px; color: var(--color-ink-dim); font-size: 0.8125rem; line-height: 1.1875rem; text-align: left; white-space: nowrap; transition: background-color 0.12s; }
+button.wo-row:hover { background: var(--color-raised); }
+.wo-nm { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; transition: color 0.14s; }
+.wo-n { margin-left: 4px; color: var(--color-faint); font-size: 0.75rem; font-weight: 400; font-variant-numeric: tabular-nums; }
+.wo-row.s-pending .wo-nm { color: var(--color-faint); }
+.wo-row.at .wo-nm { color: var(--color-ink-bright); font-weight: 600; }
+
+/* The recap note (shell.css). */
+.recap-note { display: flex; flex-direction: column; min-height: 0; border-radius: 8px; background: var(--color-card); font-family: var(--font-sans); }
+.recap-note .recap-lbl { flex: 0 0 auto; padding: 10px 10px 0; margin-bottom: 8px; }
+.recap-note-in { min-height: 0; overflow-y: auto; padding: 0 10px; }
+.recap-text { margin: 0; color: var(--color-ink-bright); overflow-wrap: anywhere; }
+.recap-note .recap-text { color: var(--color-ink-dim); font-size: 0.8125rem; line-height: 1.25rem; }
+.recap-text.clamp { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; }
+.recap-open .recap-text.clamp { display: block; -webkit-line-clamp: none; line-clamp: none; }
+.recap-foot { flex: 0 0 auto; padding: 0 10px 11px; }
+.recap-more { display: inline-flex; align-items: center; gap: 7px; margin-top: 6px; color: var(--color-faint); font-size: 0.8125rem; transition: color 0.16s; }
+.recap-more:hover, .recap-more:focus-visible { color: var(--color-ink-dim); }
+.recap-more .less, .recap-open .recap-more .more { display: none; }
+.recap-open .recap-more .less { display: inline; }
+.recap-more .chev { transform: translateY(-2px) rotate(45deg); }
+.recap-open .recap-more .chev { transform: translateY(1px) rotate(-135deg); }
+.recap-meta { margin: 6px 0 0; color: var(--color-faint); font-size: 0.75rem; line-height: 1rem; font-variant-numeric: tabular-nums; }
+
+/* ---- variant 1, today: the column at the right, or the band above -------- */
+.wo-col, .wo-top, .margin { display: none; }
+.wo-top { position: relative; z-index: 3; flex: 0 0 auto; padding: 8px 16px 9px; border-bottom: 1px solid var(--color-border-faint); }
+.wo-top-in { max-width: 760px; margin: 0 auto; }
+.wo-strow { display: flex; align-items: center; gap: 8px; height: 28px; color: var(--color-muted); font-size: 0.8125rem; white-space: nowrap; }
+.wo-stc { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; }
+.wo-stc.s-pending { color: var(--color-faint); }
+.wo-stc.current { color: var(--color-ink-bright); font-weight: 560; }
+.wo-stc.s-stale { color: var(--color-sun); }
+.wo-cs { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; opacity: 0.85; }
+.wo-ln { flex: 1 1 10px; min-width: 6px; height: 1px; background: var(--color-border-strong); }
+.recap-btn { display: flex; align-items: center; gap: 10px; margin-top: 6px; padding: 8px 0 2px; border-top: 1px solid var(--color-border-faint); color: var(--color-ink-dim); font-size: 0.8125rem; line-height: 1.25rem; }
+.recap-clamp { display: -webkit-box; flex: 1 1 auto; min-width: 0; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.recap-clamp .recap-lbl { display: inline; margin-right: 10px; }
+.recap-at { flex: 0 0 auto; align-self: flex-start; color: var(--color-faint); font-size: 0.6875rem; line-height: 1.25rem; font-variant-numeric: tabular-nums; }
+.recap-btn > .chev { align-self: flex-start; margin: 5px 2px 0 0; color: var(--color-faint); }
+@container pane (max-width: 1021.98px) {
+  .v1 .wo-top { display: block; }
+}
+@container pane (min-width: 1022px) {
+  .v1 .wo-col { display: flex; position: absolute; top: 12px; z-index: 2; flex-direction: column; gap: 12px; width: 184px; max-height: calc(100% - 24px); }
+  .v1 .wo-col > .recap-note { flex: 0 0 auto; }
+  .v1 .wo-col > .wo-slip { flex: 0 1 auto; }
+}
+@container pane (min-width: 1022px) and (max-width: 1253.98px) {
+  .v1 .wo-col { right: 16px; }
+  .v1 .timeline { padding-right: 216px; }
+}
+@container pane (min-width: 1254px) {
+  .v1 .wo-col { left: calc(50% + 380px + clamp(32px, ((100cqw - 792px) / 2 - 15px - 184px) / 2, 80px)); }
+}
+
+/* ---- variant 3, margin: the slip as marginalia of the stream ------------- */
+.margin { position: sticky; top: 40px; flex: 0 0 190px; align-self: flex-start; max-height: calc(100vh - var(--bar-h) - 48px - 40px - 176px); margin: 40px 0 0 24px; overflow-y: auto; padding: 0 4px 0 16px; border-left: 1px solid var(--color-border); scrollbar-width: none; }
+.v3 .margin { display: block; }
+.v3 .dock-in { max-width: 990px; padding-right: 214px; }
+.margin .recap-lbl { margin-top: -2px; }
+.mg-text { margin-top: 8px; color: var(--color-ink-dim); font: 360 0.8125rem/1.25rem var(--font-serif); overflow-wrap: anywhere; }
+.mg-meta { margin-top: 6px; color: var(--color-faint); font: 400 0.625rem/1rem var(--font-mono); font-variant-numeric: tabular-nums; }
+.margin .wo-lbl { margin-top: 16px; }
+.margin .wo-row.spy .wo-nm { color: var(--color-ink-bright); }
+.margin .wo-row::before { content: ""; position: absolute; left: -15px; top: 50%; margin-top: -4px; border: solid transparent; border-width: 4px 0 4px 5px; border-left-color: var(--color-ink-dim); opacity: 0; transition: opacity 0.14s; }
+.margin .wo-row.spy::before { opacity: 1; }
+/* Narrow: today's band above the stream. */
+@container pane (max-width: 879.98px) {
+  .v3 .margin { display: none; }
+  .v3 .wo-top { display: block; }
+  .v3 .dock-in { max-width: 776px; padding-right: 0; }
+}
+
+/* ---- composer ------------------------------------------------------------ */
+.dock { position: sticky; bottom: 0; z-index: 3; flex: 0 0 auto; margin: 0 -16px; padding: 0 16px 10px; background: var(--color-bg); }
+.dock::before { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 32px; background: linear-gradient(to top, var(--color-bg), transparent); pointer-events: none; }
+.dock-in { position: relative; max-width: 776px; margin: 0 auto; }
+.composer { position: relative; display: flex; flex-direction: column; border: 1px solid var(--color-border-strong); border-radius: 20px; background: var(--color-raised); box-shadow: 0 14px 24px rgba(0, 0, 0, 0.22); }
+.composer textarea { display: block; width: 100%; min-height: 56px; padding: 18px 22px 10px; border: 0; outline: none; resize: none; background: transparent; color: var(--color-ink-bright); font: inherit; font-size: 1rem; line-height: 1.4rem; }
+.composer textarea::placeholder { color: var(--color-ink-icon); }
+.comp-bar { display: flex; align-items: center; gap: 6px; min-height: 44px; padding: 4px 12px 8px 14px; color: var(--color-ink-warm); }
+.comp-bar .hbtn { border-radius: 8px; color: var(--color-ink-warm); }
+.comp-bar .hbtn:hover { background: var(--color-track); }
+.comp-wait { color: var(--color-muted); font-size: 0.75rem; white-space: nowrap; }
+.comp-wait b { color: var(--color-muted); font-weight: 400; }
+.st-running .comp-wait b { color: var(--color-ink-warm); font-weight: 500; }
+.send { display: grid; place-items: center; width: 30px; height: 30px; margin-left: 4px; border-radius: 8px; background: var(--color-accent); color: var(--color-ink-btn); transition: background-color 0.12s; }
+.send:hover { background: var(--color-accent-strong); }
+.send svg.i { stroke-width: 2.4; }
+.pickers { display: flex; align-items: center; gap: 6px; height: 28px; margin-top: 4px; padding: 0 14px; color: var(--color-muted); font-size: 0.75rem; white-space: nowrap; }
+.pickers svg.i { width: 13px; height: 13px; }
+.pickers .sepd { color: var(--color-faint); }
+.pickers .pk { color: var(--color-ink-warm); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+</style>
+</head>
+<body class="v3 st-done">
+
+<div class="mockbar" role="toolbar" aria-label="Mock controls">
+  <span class="mb-tag">Mock</span>
+  <span class="mb-seg" id="mb-variants">
+    <button type="button" data-v="1" aria-pressed="false"><kbd>1</kbd>Today</button>
+    <button type="button" data-v="3" aria-pressed="true"><kbd>3</kbd>Margin</button>
+  </span>
+  <span class="mb-seg" id="mb-state">
+    <button type="button" data-state="done" aria-pressed="true">Done</button>
+    <button type="button" data-state="running" aria-pressed="false"><kbd>R</kbd>Running</button>
+  </span>
+  <span class="mb-cap" id="mb-cap"></span>
+</div>
+
+<div class="app">
+  <aside class="sidebar">
+    <div class="sb-top">
+      <span class="wordmark">Flow</span>
+      <span class="grow"></span>
+      <button type="button" class="hbtn" aria-label="Collapse sidebar"><svg class="i" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6 3v10"/></svg></button>
+    </div>
+    <button type="button" class="sb-new"><i><svg class="i" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></i>New session</button>
+    <div class="sb-list">
+      <div class="sb-section">
+        <div class="sb-section-h">Today <span class="n">4</span></div>
+        <button type="button" class="srow" aria-current="true">
+          <span class="s-proj"><span class="mono-badge bc-clay">FL</span><span>flow</span></span>
+          <span class="s-right" id="sb-status"></span>
+          <span class="s-title">Info-Tooltip für Spec- und Build-Optionen</span>
+          <span class="s-line" id="sb-line"></span>
+        </button>
+        <button type="button" class="srow">
+          <span class="s-proj"><span class="mono-badge bc-clay">FL</span><span>flow</span></span>
+          <span class="s-right"><span class="status st-working">Working</span></span>
+          <span class="s-title">Composer: Bilder per Drag-and-drop</span>
+          <span class="s-line">Workshop · Units 5 of 7</span>
+        </button>
+        <button type="button" class="srow">
+          <span class="s-proj"><span class="mono-badge bc-teal">SH</span><span>ship</span></span>
+          <span class="s-right"><span class="status st-approval">Waiting</span></span>
+          <span class="s-title">Gate-Läufe parallel starten</span>
+          <span class="s-line">Shipping · Merge #131 waits on you</span>
+        </button>
+        <button type="button" class="srow">
+          <span class="s-proj"><span class="mono-badge bc-blue">TK</span><span>toolkit</span></span>
+          <span class="s-right"><span class="status st-done">Done</span></span>
+          <span class="s-title">llmwire: Retry bei 529</span>
+          <span class="s-line">Released 0.4.2</span>
+        </button>
+      </div>
+      <div class="sb-section">
+        <div class="sb-section-h">Earlier <span class="n">2</span></div>
+        <button type="button" class="srow">
+          <span class="s-proj"><span class="mono-badge bc-clay">FL</span><span>flow</span></span>
+          <span class="s-right"><span class="status st-idle">Idle</span></span>
+          <span class="s-title">Sidebar: zweite Statuszeile</span>
+          <span class="s-line">Deployed 0.1.251</span>
+        </button>
+        <button type="button" class="srow">
+          <span class="s-proj"><span class="mono-badge bc-olive">TR</span><span>trakk</span></span>
+          <span class="s-right"><span class="status st-idle">Idle</span></span>
+          <span class="s-title">Wochenansicht druckbar machen</span>
+          <span class="s-line">Planning · Plan v1</span>
+        </button>
+      </div>
+    </div>
+    <div class="sb-user"><i>O</i><span>Owner</span></div>
+  </aside>
+
+  <main class="main">
+    <header class="hdr">
+      <div class="crumb">
+        <span class="proj">flow</span><span class="sep">/</span>
+        <span class="ttl">Info-Tooltip für Spec- und Build-Optionen</span>
+      </div>
+      <span class="spec-mark"><svg class="i" viewBox="0 0 16 16"><path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3M6 8h4M6 11h4"/></svg>From spec v2</span>
+      <span class="chip"><svg class="i" viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5.5" r="1.5"/><path d="M4.5 5v6M11.5 7c0 2.5-3 2.5-7 3.5"/></svg><span class="mono">info-tooltip-fuer-spec-und-build-2</span></span>
+      <span class="grow"></span>
+      <button type="button" class="btn"><svg class="i" viewBox="0 0 16 16"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.8"/></svg>Preview</button>
+      <button type="button" class="hbtn" aria-label="Terminal"><svg class="i" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M5 6.5 7 8 5 9.5M8.5 10H11"/></svg></button>
+      <button type="button" class="hbtn" aria-label="Changes"><svg class="i" viewBox="0 0 16 16"><path d="M4 2h5l3 3v9H4z"/><path d="M8 6.5v3M6.5 8h3M6.5 11.5h3"/></svg></button>
+      <button type="button" class="hbtn" aria-label="More"><svg class="i" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/></svg></button>
+    </header>
+
+    <div class="center-body" id="pane">
+      <div class="wo-top" id="wo-top"></div>
+      <div class="timeline" id="scroller">
+        <div class="stream">
+          <div class="tl" id="tl"></div>
+          <aside class="margin" id="margin" aria-label="Recap and work order"></aside>
+        </div>
+        <div class="dock">
+          <div class="dock-in">
+            <div class="composer">
+              <textarea rows="1" placeholder="Describe a task or ask a question" aria-label="Message"></textarea>
+              <div class="comp-bar">
+                <button type="button" class="hbtn" aria-label="Attach"><svg class="i" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
+                <span class="grow"></span>
+                <span class="comp-wait">waiting on: <b id="comp-wait"></b></span>
+                <button type="button" class="send" aria-label="Send"><svg class="i" viewBox="0 0 16 16"><path d="M8 13V3M4 7l4-4 4 4"/></svg></button>
+              </div>
+            </div>
+            <div class="pickers"><svg class="i" viewBox="0 0 16 16"><circle cx="4" cy="4" r="1.6"/><circle cx="12" cy="4" r="1.6"/><circle cx="8" cy="12" r="1.6"/><path d="M4 5.6v1.6c0 1 .8 1.8 1.8 1.8h4.4c1 0 1.8-.8 1.8-1.8V5.6M8 9v1.4"/></svg><span class="pk">Orchestrated</span><span class="sepd">·</span><span>Claude only</span></div>
+          </div>
+        </div>
+      </div>
+      <aside class="wo-col" id="col" aria-label="Recap and work order"></aside>
+    </div>
+  </main>
+</div>
+
+<script>
+(() => {
+  "use strict";
+
+  // ---- shared data -------------------------------------------------------
+  const RECAP = {
+    done: {
+      text: "Ein (i)-Knopf am Spec/Build-Schalter im New-Session-Composer soll ein Popover (am Handy ein Bottom Sheet) öffnen, das erklärt, was Spec und Build tun und wie die Fabrik dahinter arbeitet. Der Plan ist gebaut, geprüft, gemergt, als 0.1.255 released und auf flow/flow deployt.",
+      at: "22:10",
+    },
+    running: {
+      text: "Ein (i)-Knopf am Spec/Build-Schalter im New-Session-Composer soll ein Popover (am Handy ein Bottom Sheet) öffnen, das erklärt, was Spec und Build tun und wie die Fabrik dahinter arbeitet. Plan v2 ist freigegeben; in der Werkstatt sind drei von vier Units fertig, die vierte baut noch.",
+      at: "21:40",
+    },
+  };
+
+  const ORDER = [
+    { id: "planning", name: "Planning", steps: [
+      { id: "mock", name: "Mock", n: "×3", at: "20:56" },
+      { id: "mock-review", name: "Mock review", n: "×3", at: "20:57" },
+      { id: "plan", name: "Plan", n: "v2", at: "21:09" },
+      { id: "plan-check", name: "Plan check", stamp: "stale" },
+    ] },
+    { id: "workshop", name: "Workshop", steps: [
+      { id: "units", name: "Units", n: "×4", c: "4/4", at: "21:45" },
+      { id: "fixes", name: "Fixes", c: "1/1", at: "22:06" },
+    ] },
+    { id: "inspection", name: "Inspection", steps: [
+      { id: "code-review", name: "Code review", at: "21:55" },
+      { id: "gate", name: "Gate", n: "×2", at: "22:14" },
+    ] },
+    { id: "shipping", name: "Shipping", steps: [
+      { id: "merge", name: "Merge", at: "22:16" },
+      { id: "release", name: "Release", n: "×2", at: "22:20" },
+      { id: "deploy", name: "Deploy", at: "22:21" },
+    ] },
+  ];
+
+  const CHECK = `<svg class="i" viewBox="0 0 16 16"><path d="M3.5 8.5 6.5 11.5 12.5 4.5"/></svg>`;
+  const unit = (name, files, run) =>
+    `<li${run ? ` class="run"` : ""}><span class="u-st${run ? " run" : ""}">${run ? "" : CHECK}</span><span class="u-n">${name}</span><span class="u-f">${files}</span></li>`;
+  const unitsCard = (run) => `<div class="card"><div class="card-h"><svg class="i" viewBox="0 0 16 16"><path d="M9.5 2.5 13.5 6.5 6 14H2v-4z"/><path d="M8 4l4 4"/></svg><span class="card-title grow">Units</span><span class="card-sub">${run ? "3 of 4 done" : "4 of 4 done"}</span></div>
+    <ul class="u-list">${unit("U1&ensp;Knopf am Spec/Build-Schalter", "2 files")}${unit("U2&ensp;Popover: Inhalt und Platzierung", "3 files")}${unit("U3&ensp;Bottom Sheet am Handy", "2 files")}${unit("U4&ensp;Texte über i18next", run ? "running" : "2 files", run)}</ul></div>`;
+
+  // One section per work-order step, in the slip's order.
+  const SECTIONS = [
+    { id: "mock", label: "Mock", fact: "3 rounds", start: "20:41", dur: "15m 12s", body: `
+      <div class="answer"><p>Ich habe den (i)-Knopf in drei Runden gemockt. Die dritte Runde ist die, die du abgenommen hast:</p>
+      <ul><li>Der Knopf sitzt rechts neben dem Spec/Build-Schalter, 16px gross, auf derselben Grundlinie wie die Beschriftung.</li>
+      <li>Das Popover ist 360px breit und öffnet nach oben, weil der Composer am unteren Rand steht.</li>
+      <li>Am Handy wird daraus ein Bottom Sheet mit Griff; es schliesst per Wisch nach unten oder mit einem Tipp daneben.</li></ul>
+      <p>Runde 1 hatte den Knopf im Schalter selbst, das las sich wie ein dritter Modus. Runde 2 zeigte nur einen Tooltip beim Hover, am Handy unerreichbar. Beide sind verworfen.</p></div>` },
+    { id: "mock-review", label: "Mock review", fact: "3 passes · nothing open", start: "20:56", dur: "48s", body: `
+      <div class="answer"><p>Das Mock-Review hat die dritte Runde gegen die Design-Tokens und die bestehenden Popover geprüft. Nach drei Durchgängen ist nichts mehr offen:</p>
+      <ul><li>Die Abstände liegen auf dem 4px-Raster, das Popover nutzt Fläche und Schatten der übrigen Menüs.</li>
+      <li>Der Kontrast des (i) auf dem Composer liegt bei 4.6:1, der Fokusring ist sichtbar.</li>
+      <li>Escape schliesst das Popover, der Fokus kehrt auf den Knopf zurück.</li></ul>
+      <p>Offen blieb nur, wie viel Text das Popover verträgt. Ich schlage drei kurze Absätze vor: Spec, Build, und wie die Fabrik dahinter arbeitet.</p></div>` },
+    { id: "plan", label: "Plan", fact: "v2 approved", start: "21:01", dur: "8m 02s", body: `
+      <div class="answer"><p>Plan v2 ist freigegeben. Er teilt die Arbeit in vier Units, alle im UI, ohne Änderung an der API:</p>
+      <ol><li><strong>Knopf</strong>: der (i)-Knopf am Schalter, mit Fokus und Tastatur.</li>
+      <li><strong>Popover</strong>: Inhalt und Platzierung am Desktop.</li>
+      <li><strong>Bottom Sheet</strong>: dieselben Inhalte am Handy.</li>
+      <li><strong>Texte</strong>: die Erklärungen über i18next, Namespace <code>composer</code>.</li></ol></div>
+      <div class="card"><div class="card-h"><svg class="i rain" viewBox="0 0 16 16"><path d="M4 2h5l3 3v9H4z"/><path d="M9 2v3h3M6 8h4M6 11h4"/></svg><span class="card-title grow">Plan v2&ensp;·&ensp;Info-Tooltip für Spec- und Build-Optionen</span><span class="card-sub">4 units · 9 files · ui only</span></div></div>
+      <div class="answer"><p>Gegenüber v1 neu: das Bottom Sheet ist eine eigene Unit, und die Texte stehen nicht mehr im Popover selbst, sondern in den Locales.</p></div>` },
+    { id: "plan-check", label: "Plan check", fact: "read v1 · 2 objections", start: "21:02", dur: "1m 48s", body: `
+      <div class="answer"><p>Der Plan-Check hat v1 gelesen und zwei Einwände gemacht. Beide sind in v2 eingearbeitet:</p>
+      <ul><li>Das Bottom Sheet braucht eine eigene Unit, sonst wächst die Popover-Unit über drei Dateien hinaus.</li>
+      <li>Die Texte gehören in den Namespace des Composers, nicht in einen neuen.</li></ul>
+      <p>Auf v2 ist der Check nicht noch einmal gelaufen, deshalb steht sein Stempel auf <code>stale</code>. Der Unterschied von v1 zu v2 sind genau diese zwei Einwände; einen zweiten Lauf halte ich nicht für nötig.</p></div>` },
+    { id: "units", label: "Units", fact: "4 done · 9 files", start: "21:14", dur: "31m 20s",
+      runFact: "3 of 4 done · 7 files",
+      body: `
+      <div class="answer"><p>Alle vier Units sind gebaut, jede in ihrem eigenen Worktree, danach auf einen Branch zusammengeführt.</p></div>
+      ${unitsCard(false)}
+      <div class="answer"><p>Die Tests der Units laufen lokal durch. Als Nächstes geht der ganze Diff ins Code-Review.</p></div>`,
+      runBody: `
+      <div class="answer"><p>Die Werkstatt läuft: drei von vier Units sind fertig, die vierte baut noch.</p></div>
+      ${unitsCard(true)}
+      <div class="answer"><p>Sobald die Texte stehen, führe ich die vier Branches zusammen und starte das Code-Review. Von dir brauche ich im Moment nichts.</p></div>` },
+    { id: "fixes", label: "Fixes", fact: "1 run · after 5 findings", start: "21:58", dur: "8m 11s", body: `
+      <div class="answer"><p>Das Code-Review hat fünf Punkte gefunden. Alle sind in einem Fix-Lauf behoben:</p>
+      <ul><li>Das Popover blieb offen, wenn der Composer die Ansicht wechselte; es schliesst jetzt mit ihm.</li>
+      <li>Escape griff nur, wenn der Fokus im Popover lag; jetzt von überall.</li>
+      <li>Der Fokus kehrt nach dem Schliessen auf den (i)-Knopf zurück.</li>
+      <li>Neben der Sidebar ragte das Popover aus dem Fenster; es richtet sich nun am freien Platz aus.</li>
+      <li>Eine Zeichenkette stand noch fest im Code statt in den Locales.</li></ul>
+      <p>Zu jedem Punkt gibt es einen Test, der vorher rot war.</p></div>` },
+    { id: "code-review", label: "Code review", fact: "5 findings", start: "21:47", dur: "7m 40s", body: `
+      <div class="answer"><p>Das Code-Review hat den ganzen Diff gegen master gelesen, neun Dateien, und fünf Punkte gemeldet: drei zum Verhalten des Popovers, einen zur Platzierung, einen zu den Texten.</p></div>
+      <div class="card"><div class="card-h"><svg class="i" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2 13.5 13.5"/></svg><span class="card-title grow">Code review&ensp;·&ensp;high</span><span class="card-sub">5 findings · 0 blocking</span></div></div>
+      <div class="answer"><p>Keiner der Punkte stellt den Plan in Frage. Das Bottom Sheet blieb ohne Befund; dort gab es nur eine Anmerkung zur Höhe auf kleinen Geräten, die ich als Hinweis übernommen habe.</p></div>` },
+    { id: "gate", label: "Gate", fact: "passed on HEAD 7c2e9b1", start: "22:09", dur: "4m 52s", body: `
+      <div class="answer"><p>Das Gate ist grün auf <code>7c2e9b1</code>. Der erste Lauf scheiterte an einem Lint-Fehler in einer Locale-Datei; nach dem Fix lief der zweite durch.</p>
+      <ul><li>Lint und Typen: ok</li><li>Tests: 1'482 bestanden, 0 fehlgeschlagen</li><li>Build: UI eingebettet, Binary gebaut</li></ul>
+      <p>PR #398 ist damit bereit für den Merge.</p></div>` },
+    { id: "merge", label: "Merge", fact: "#398 merged", start: "22:16", dur: "6s", body: `
+      <div class="answer"><p>PR #398 ist per Rebase auf master gemergt. Master hatte sich seit dem Gate in keiner der neun Dateien bewegt, ein weiterer Gate-Lauf war nicht nötig.</p>
+      <p>Der Branch <code>info-tooltip-fuer-spec-und-build-2</code> ist gelöscht, der Worktree aufgeräumt.</p></div>` },
+    { id: "release", label: "Release", fact: "release command ok", start: "22:17", dur: "0s", body: `
+      <div class="answer"><p>Das Release ist durch: Version <strong>0.1.255</strong>. Die Release Notes führen die Änderung unter <code>ui</code>.</p>
+      <p>Der erste Anlauf brach ab, weil der Tag noch nicht auf origin lag; der zweite lief ohne Befund.</p></div>` },
+    { id: "deploy", label: "Deploy", fact: "flow/flow running/healthy", start: "22:20", dur: "48s", body: `
+      <div class="answer"><p>PR #398 ist gemergt, als 0.1.255 released und deployt: flow/flow läuft mit Version 0.1.255 und meldet running/healthy.</p>
+      <ul><li><strong>Merge</strong>: #398 per Rebase auf master, 22:16.</li>
+      <li><strong>Release</strong>: 0.1.255, im zweiten Anlauf, 22:20.</li>
+      <li><strong>Deploy</strong>: flow/flow, running/healthy seit 22:21.</li></ul>
+      <p>Der (i)-Knopf ist damit live. Von meiner Seite ist nichts mehr offen.</p></div>
+      <div class="a-meta">22:21</div>` },
+  ];
+
+  const CAPTIONS = {
+    1: "Today: recap and work order as two cards at the window edge, apart from the stream.",
+    3: "The slip as marginalia right beside the stream: no cards, rows jump to their step.",
+  };
+
+  // ---- state -------------------------------------------------------------
+  let state = "done";
+  let lock = null;
+  let lastSpy = null;
+
+  const $ = (id) => document.getElementById(id);
+  const body = document.body;
+  const scroller = $("scroller"), tl = $("tl");
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+  // The order as it stands: every step with its stamp, every station with its lamp.
+  function view() {
+    const run = state === "running";
+    let after = false;
+    return ORDER.map((st) => {
+      const steps = st.steps.map((s) => {
+        if (!run) return { ...s, stamp: s.stamp || "done" };
+        if (s.id === "units") { after = true; return { ...s, stamp: "running", c: "3/4", at: undefined }; }
+        if (after) return { id: s.id, name: s.name, stamp: "pending" };
+        return { ...s, stamp: s.stamp || "done" };
+      });
+      const has = (k) => steps.some((s) => s.stamp === k);
+      const lamp = has("running") ? "running" : has("stale") ? "stale" : steps.every((s) => s.stamp === "pending") ? "pending" : "done";
+      return { ...st, steps, lamp, current: has("running") };
+    });
+  }
+  // The step the session is at: the running one, else the last one stamped.
+  function currentOf(stations) {
+    let cur = null;
+    for (const st of stations) for (const s of st.steps) {
+      if (s.stamp === "running") return { st, s };
+      if (s.stamp === "done") cur = { st, s };
+    }
+    return cur;
+  }
+
+  // ---- pieces ------------------------------------------------------------
+  const stampHtml = (s) =>
+    s.stamp === "done" ? `<span class="wo-stamp s-done" title="16.12.2026, ${s.at}">${s.at}</span>`
+    : s.stamp === "stale" ? `<span class="wo-stamp s-stale">stale</span>`
+    : s.stamp === "running" ? `<span class="wo-live" aria-label="running"></span>`
+    : `<span class="wo-stamp s-pending" aria-label="pending"></span>`;
+  const counts = (s) => `${s.n ? `<span class="wo-n">${s.n}</span>` : ""}${s.c ? `<span class="wo-n">${s.c}</span>` : ""}`;
+
+  function rowHtml(s) {
+    const cls = `wo-row s-${s.stamp}${s.stamp === "running" ? " at" : ""}`;
+    const inner = `<span class="wo-nm">${s.name}${counts(s)}</span>${stampHtml(s)}`;
+    return s.stamp === "pending"
+      ? `<li><div class="${cls}">${inner}</div></li>`
+      : `<li><button type="button" class="${cls}" data-step="${s.id}">${inner}</button></li>`;
+  }
+  const stationHtml = (st) =>
+    `<section class="wo-stat s-${st.lamp}${st.current ? " current" : ""}" aria-label="${st.name}"><div class="wo-stat-h"><span class="wo-d"></span>${st.name}</div><ul class="wo-rows">${st.steps.map(rowHtml).join("")}</ul></section>`;
+
+  function render() {
+    const stations = view();
+    const rc = RECAP[state];
+    const cur = currentOf(stations);
+    const run = state === "running";
+
+    // Today's column: the recap note, the slip.
+    $("col").innerHTML = `
+      <div class="recap-note"><span class="recap-lbl">Recap</span>
+        <div class="recap-note-in"><p class="recap-text clamp">${rc.text}</p></div>
+        <div class="recap-foot"><button type="button" class="recap-more" data-act="more"><span class="more">Show more</span><span class="less">Show less</span><span class="chev"></span></button>
+        <p class="recap-meta">Updated 16.12.2026, ${rc.at}</p></div></div>
+      <nav class="wo-slip" aria-label="Work order"><div class="wo-slip-in"><span class="wo-lbl">Work order</span>${stations.map(stationHtml).join("")}</div></nav>`;
+
+    // Today on a narrow pane: the stations row and the recap line.
+    $("wo-top").innerHTML = `<div class="wo-top-in"><div class="wo-strow">${stations.map((st, i) =>
+      `${i ? `<span class="wo-ln"></span>` : ""}<span class="wo-stc s-${st.lamp}${st.current ? " current" : ""}"><span class="wo-d"></span><span>${st.name}</span>${st.current ? `<span class="wo-cs">${cur.s.name}${counts({ c: cur.s.c })}${stampHtml(cur.s)}</span>` : ""}</span>`).join("")}</div>
+      <div class="recap-btn"><span class="recap-clamp"><span class="recap-lbl">Recap</span>${rc.text}</span><span class="recap-at">${rc.at}</span><span class="chev down"></span></div></div>`;
+
+    // Margin: recap, then the slip without its frame.
+    $("margin").innerHTML = `
+      <span class="recap-lbl">Recap</span>
+      <p class="mg-text recap-text clamp">${rc.text}</p>
+      <button type="button" class="recap-more" data-act="more"><span class="more">more</span><span class="less">less</span><span class="chev"></span></button>
+      <p class="mg-meta">Updated 16.12.2026, ${rc.at}</p>
+      <span class="wo-lbl">Work order</span>
+      ${stations.map(stationHtml).join("")}`;
+
+    // The stream: one marker per step, up to where the session is.
+    const flat = stations.flatMap((st) => st.steps);
+    const parts = [`<div class="u-msg"><div class="bubble">Beim Spec/Build-Schalter im New-Session-Composer fehlt eine Erklärung. Ich möchte einen (i)-Knopf, der zeigt, was Spec und Build tun und wie die Fabrik dahinter arbeitet. Am Handy als Bottom Sheet.</div><div class="u-meta">20:38</div></div>`];
+    for (const sec of SECTIONS) {
+      const s = flat.find((x) => x.id === sec.id);
+      if (s.stamp === "pending") break;
+      const live = s.stamp === "running";
+      const time = live
+        ? `<span class="mk-plain">${sec.start}</span>`
+        : `<span class="mk-plain swap">${sec.start} · ${sec.dur}</span><span class="mk-stamped">${stampHtml(s)}<span>${sec.dur}</span></span>`;
+      parts.push(`<div class="mk${live ? " run" : ""}" data-mk="${sec.id}"><span class="mk-d"></span><b>${sec.label}</b><span class="mk-f">${live ? sec.runFact : sec.fact}</span><span class="mk-t">${time}</span><span class="mk-chev"></span></div>${live ? sec.runBody : sec.body}`);
+    }
+    tl.innerHTML = parts.join("");
+
+    // Sidebar and composer.
+    $("sb-status").innerHTML = run ? `<span class="status st-working">Working</span>` : `<span class="status st-done">Done</span>`;
+    $("sb-line").textContent = run ? "Workshop · Units 3 of 4" : "Deployed 0.1.255";
+    $("comp-wait").textContent = run ? "1 unit" : "nobody";
+
+    lastSpy = null;
+  }
+
+  // ---- scrolling: go to a step, spy on the one in view --------------------
+  const headOffset = () => 24;
+  const marks = () => [...tl.querySelectorAll("[data-mk]")];
+
+  function setSpy(step) {
+    if (step === lastSpy) return;
+    lastSpy = step;
+    document.querySelectorAll(".spy").forEach((el) => el.classList.remove("spy"));
+    document.querySelectorAll(`.wo-row[data-step="${step}"]`).forEach((el) => el.classList.add("spy"));
+  }
+  function spy() {
+    const list = marks();
+    if (!list.length) return;
+    if (lock) { setSpy(lock); return; }
+    const line = scroller.getBoundingClientRect().top + headOffset() + 12;
+    let cur = list[0];
+    for (const m of list) if (m.getBoundingClientRect().top <= line) cur = m;
+    if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2) cur = list[list.length - 1];
+    setSpy(cur.dataset.mk);
+  }
+  let queued = false;
+  const queueSpy = () => { if (queued) return; queued = true; requestAnimationFrame(() => { queued = false; spy(); }); };
+
+  function goTo(step) {
+    const mk = tl.querySelector(`[data-mk="${step}"]`);
+    if (!mk) return;
+    const top = mk.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - headOffset();
+    lock = step;
+    setSpy(step);
+    scroller.scrollTo({ top: Math.max(0, top), behavior: reduce.matches ? "auto" : "smooth" });
+    mk.classList.add("flash");
+    setTimeout(() => mk.classList.remove("flash"), 1200);
+  }
+  const unlock = () => { if (lock) { lock = null; queueSpy(); } };
+  const toBottom = () => { scroller.scrollTop = scroller.scrollHeight; lock = null; queueSpy(); };
+
+  // ---- mock controls -------------------------------------------------------
+  function setVariant(v) {
+    body.classList.remove("v1", "v3", "recap-open");
+    body.classList.add(`v${v}`);
+    document.querySelectorAll("[data-v]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.v) === v)));
+    const cap = $("mb-cap");
+    cap.textContent = CAPTIONS[v];
+    cap.title = CAPTIONS[v];
+    lock = null;
+    queueSpy();
+  }
+  function setState(s) {
+    state = s;
+    body.classList.remove("st-done", "st-running", "recap-open");
+    body.classList.add(`st-${s}`);
+    document.querySelectorAll("[data-state]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.state === s)));
+    render();
+    toBottom();
+  }
+
+  document.addEventListener("click", (e) => {
+    const t = e.target;
+    const v = t.closest("[data-v]");
+    if (v) return setVariant(Number(v.dataset.v));
+    const s = t.closest("[data-state]");
+    if (s) return setState(s.dataset.state);
+    const act = t.closest("[data-act]");
+    if (act && act.dataset.act === "more") return body.classList.toggle("recap-open");
+    const step = t.closest("[data-step]");
+    if (step && step.dataset.step) return goTo(step.dataset.step);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest("textarea, input")) return;
+    const k = e.key.toLowerCase();
+    if (k === "1" || k === "3") setVariant(Number(k));
+    else if (k === "r") setState(state === "done" ? "running" : "done");
+    else if (["arrowup", "arrowdown", "pageup", "pagedown", "home", "end", " "].includes(k)) unlock();
+  });
+  scroller.addEventListener("scroll", queueSpy, { passive: true });
+  scroller.addEventListener("wheel", unlock, { passive: true });
+  scroller.addEventListener("touchmove", unlock, { passive: true });
+  scroller.addEventListener("pointerdown", (e) => { if (e.target === scroller) unlock(); });
+  window.addEventListener("resize", queueSpy);
+
+  render();
+  setVariant(3);
+  toBottom();
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(toBottom);
+})();
+</script>
+</body>
+</html>

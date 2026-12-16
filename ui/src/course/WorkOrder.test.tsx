@@ -45,7 +45,7 @@ function of(
 
 // The slip in the column (the sheet's opens only on a click).
 const margin = (c: HTMLElement) =>
-  c.querySelector(".wo-col > nav") as HTMLElement;
+  c.querySelector(".wo-col-in > nav") as HTMLElement;
 const station = (nav: HTMLElement, name: string) =>
   within(nav).getByRole("region", { name });
 const rowOf = (nav: HTMLElement, name: RegExp) =>
@@ -462,7 +462,8 @@ describe("WorkOrder", () => {
     expect(note).toHaveTextContent("Moved the effort setting.");
     expect(note).toHaveTextContent(/^RecapMoved the effort setting\.Updated /);
     const col = container.querySelector(".wo-col") as HTMLElement;
-    expect([...col.children]).toEqual([note, margin(container)]);
+    const inner = col.querySelector(":scope > .wo-col-in") as HTMLElement;
+    expect([...inner.children]).toEqual([note, margin(container)]);
     const stage = container.querySelector(".wo-stage") as HTMLElement;
     expect(stage).toHaveClass("columned");
     // The column stands right of the stream: it follows it in reading order.
@@ -494,7 +495,7 @@ describe("WorkOrder", () => {
         <p>stream</p>
       </WorkOrder>,
     );
-    const col = () => container.querySelector(".wo-col");
+    const col = () => container.querySelector(".wo-col > .wo-col-in");
     const stage = () => container.querySelector(".wo-stage");
     expect(screen.queryByRole("navigation")).toBeNull();
     const note = screen.getByRole("complementary", { name: "Recap" });
@@ -558,13 +559,13 @@ describe("WorkOrder", () => {
         <WorkOrder {...of(lead)} recap={{ text: "Gate green." }} />,
       );
       const col = container.querySelector(".wo-col") as HTMLElement;
-      // 213.5px of six lines, the 12px gap and the slip's own 200px: room
-      // from 425.5px, so 426px grants them.
-      size(container, 426, 200);
+      // 192.5px of six lines, the 16px gap and the slip's own 200px: room
+      // from 408.5px, so 409px grants them.
+      size(container, 409, 200);
       resize();
       expect(col).toHaveClass("roomy");
       // One pixel less.
-      size(container, 425, 200);
+      size(container, 408, 200);
       resize();
       expect(col).not.toHaveClass("roomy");
     });
@@ -576,15 +577,15 @@ describe("WorkOrder", () => {
       );
       const col = container.querySelector(".wo-col") as HTMLElement;
       // A slip of 100px: the note's max-height still leaves the slip 160px
-      // (workorder.css), so the six lines (213.5px) take the column's
-      // 385.5px, not the 325.5px the slip's own content would ask for. 330px
+      // (workorder.css), so the six lines (192.5px) take the column's
+      // 368.5px, not the 308.5px the slip's own content would ask for. 330px
       // stands between the two: the note would get its six lines and be
-      // clipped below 213.5px.
+      // clipped below 192.5px.
       size(container, 330, 100);
       resize();
       expect(col).not.toHaveClass("roomy");
-      // From 385.5px the lines stand beside the reserved share.
-      size(container, 386, 100);
+      // From 368.5px the lines stand beside the reserved share.
+      size(container, 369, 100);
       resize();
       expect(col).toHaveClass("roomy");
     });
@@ -595,21 +596,21 @@ describe("WorkOrder", () => {
         <WorkOrder {...of(lead)} recap={{ text: "Gate green." }} />,
       );
       const col = container.querySelector(".wo-col") as HTMLElement;
-      size(container, 426, 200);
+      size(container, 409, 200);
       resize();
       expect(col).toHaveClass("roomy");
       // The column shrinks.
       size(container, 400, 200);
       resize();
       expect(col).not.toHaveClass("roomy");
-      size(container, 426, 200);
+      size(container, 409, 200);
       resize();
       expect(col).toHaveClass("roomy");
       // The slip's content grows past the room.
-      size(container, 426, 226);
+      size(container, 409, 226);
       resize();
       expect(col).not.toHaveClass("roomy");
-      size(container, 426, 200);
+      size(container, 409, 200);
       resize();
       expect(col).toHaveClass("roomy");
     });
@@ -643,7 +644,7 @@ describe("WorkOrder", () => {
       <WorkOrder {...of(lead)} recap={{ text: "Gate green." }} />,
     );
     // Room for six, but nothing measures it without the observer.
-    size(container, 426, 200);
+    size(container, 409, 200);
     rerender(<WorkOrder {...of(lead)} recap={{ text: "Gate green." }} />);
     expect(container.querySelector(".wo-col")).not.toHaveClass("roomy");
   });

@@ -329,7 +329,7 @@ describe("SessionView", () => {
       );
       // The slip in the column: a row with a pass opens its marker, one
       // still to come is no button.
-      const slip = container.querySelector(".wo-col > nav") as HTMLElement;
+      const slip = container.querySelector(".wo-col-in > nav") as HTMLElement;
       expect(slip).toHaveAccessibleName("Work order");
       expect(
         [...slip.querySelectorAll(".wo-row .wo-nm")].map((e) => e.textContent),
@@ -520,7 +520,7 @@ describe("SessionView", () => {
       return container;
     };
     const slipOfPage = (c: HTMLElement) =>
-      c.querySelector(".wo-col > nav") as HTMLElement;
+      c.querySelector(".wo-col-in > nav") as HTMLElement;
     const rowNames = (slip: HTMLElement) =>
       [...slip.querySelectorAll(".wo-row .wo-nm")].map((e) => e.textContent);
     // The order's rows by name, a count beside: the spec's planning, the
