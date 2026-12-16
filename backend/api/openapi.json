@@ -1742,7 +1742,9 @@
           "version": { "type": "integer" },
           "read": { "type": "integer" },
           "spec": { "$ref": "#/components/schemas/CourseSpec" },
-          "selfRelease": { "type": "boolean" }
+          "selfRelease": { "type": "boolean" },
+          "provider": { "$ref": "#/components/schemas/Provider" },
+          "model": { "type": "string" }
         }
       },
       "CourseSpec": {

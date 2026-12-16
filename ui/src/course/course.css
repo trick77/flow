@@ -168,6 +168,7 @@
   gap: 12px;
 }
 .res-h b {
+  flex: none;
   color: var(--color-ink-bright);
   font-size: 0.9375rem;
   font-weight: 600;
@@ -175,6 +176,18 @@
 .res-old .res-h b {
   color: var(--color-muted);
   font-weight: 500;
+}
+/* The plan check's model: right after the title, its separator the gap;
+   short of room it gives way first. */
+.res-m {
+  flex: 0 10 auto;
+  min-width: 0;
+  margin-left: -12px;
+  overflow: hidden;
+  color: var(--color-faint);
+  font-size: 0.8125rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .res-f {
   min-width: 0;

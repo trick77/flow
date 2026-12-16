@@ -1205,6 +1205,8 @@ export interface CourseStep {
   read?: number;
   spec?: CourseSpec;
   selfRelease?: boolean;
+  provider?: Provider;
+  model?: string;
 }
 
 /** The approved spec a course's spec step stands for (contract/events.schema.json, CourseSpec). */

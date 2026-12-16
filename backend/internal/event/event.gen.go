@@ -917,6 +917,10 @@ type ChildStarted struct {
 	Title   string         `json:"title"`
 	Repos   []string       `json:"repos"`
 	Mode    PermissionMode `json:"mode"`
+	// The provider the started session runs on; absent in a log from before it was written.
+	Provider Provider `json:"provider,omitempty"`
+	// The model the started session runs on; absent in a log from before it was written.
+	Model string `json:"model,omitempty"`
 }
 
 // ChildReported is part of the contract.
@@ -1283,6 +1287,10 @@ type ChildStart struct {
 	Title   string         `json:"title"`
 	Repos   []string       `json:"repos"`
 	Mode    PermissionMode `json:"mode"`
+	// The provider the started session runs on; absent in a log from before it was written.
+	Provider Provider `json:"provider,omitempty"`
+	// The model the started session runs on; absent in a log from before it was written.
+	Model string `json:"model,omitempty"`
 }
 
 // ChildReport: To a parent's host: queued until the parent is idle, then logged as child.reported and delivered
@@ -1407,6 +1415,11 @@ type CourseStep struct {
 	// release: the repository's own CI cuts the release on merge, as the host read its workflows; set from the
 	// moment that is known, before the merge too, whatever the state. Absent otherwise.
 	SelfRelease bool `json:"selfRelease,omitempty"`
+	// plan_check: the provider of model.
+	Provider Provider `json:"provider,omitempty"`
+	// plan_check: the model that read the plan in the latest pass (the plan-reviewer subagent's, or its review
+	// session's). Absent before a pass began, or when the host could not tell.
+	Model string `json:"model,omitempty"`
 }
 
 // CourseSpec: The approved spec a course's spec step stands for: MessageSpec without its plan.

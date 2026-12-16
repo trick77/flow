@@ -1476,6 +1476,8 @@ type CourseStep struct {
 	Read        int          `json:"read,omitempty"`
 	Spec        *CourseSpec  `json:"spec,omitempty"`
 	SelfRelease bool         `json:"selfRelease,omitempty"`
+	Provider    Provider     `json:"provider,omitempty"`
+	Model       string       `json:"model,omitempty"`
 }
 
 // CourseSpec: The approved spec a course's spec step stands for (contract/events.schema.json, CourseSpec).

@@ -31,7 +31,13 @@ type reviews struct {
 	unread bool
 	// reviewers are the plan review sessions the session started, oldest first: a message to one is a further check
 	// pass. Kept across cycles: the session is a reviewer whatever plan it checks.
-	reviewers []string
+	reviewers []reviewerSession
+}
+
+// reviewerSession is a plan review session and the model it runs on (zero: its child.started named none).
+type reviewerSession struct {
+	id    string
+	model Checker
 }
 
 // checkWait is a plan review session whose answer to a check pass is due.
@@ -49,17 +55,20 @@ func (f *Fold) checkBegan(pass int) {
 	}
 }
 
-// checkSession notes a started plan review session: its answer to pass comes in a wait_for_sessions answer, and a
-// message to it later asks for a further pass.
-func (f *Fold) checkSession(id string, pass int) {
+// checkSession notes a started plan review session running on model: its answer to pass comes in a wait_for_sessions
+// answer, and a message to it later asks for a further pass. The check names its model while pass is the latest.
+func (f *Fold) checkSession(id string, pass int, model Checker) {
 	if id == "" {
 		return
 	}
-	if !slices.Contains(f.rv.reviewers, id) {
-		f.rv.reviewers = append(f.rv.reviewers, id)
+	if !f.reviewer(id) {
+		f.rv.reviewers = append(f.rv.reviewers, reviewerSession{id, model})
 		if n := len(f.rv.reviewers) - maxCheckSessions; n > 0 {
 			f.rv.reviewers = slices.Delete(f.rv.reviewers, 0, n)
 		}
+	}
+	if s := f.steps[event.CourseStepIdPlanCheck]; s.count == pass {
+		s.model = model
 	}
 	if f.checkChild {
 		f.checkAwait(id, pass)
@@ -67,7 +76,19 @@ func (f *Fold) checkSession(id string, pass int) {
 }
 
 // reviewer: id is a plan review session the session started.
-func (f *Fold) reviewer(id string) bool { return id != "" && slices.Contains(f.rv.reviewers, id) }
+func (f *Fold) reviewer(id string) bool { return id != "" && f.reviewerAt(id) >= 0 }
+
+func (f *Fold) reviewerAt(id string) int {
+	return slices.IndexFunc(f.rv.reviewers, func(r reviewerSession) bool { return r.id == id })
+}
+
+// reviewerModel is the model plan review session id runs on; zero when not known.
+func (f *Fold) reviewerModel(id string) Checker {
+	if i := f.reviewerAt(id); i >= 0 {
+		return f.rv.reviewers[i].model
+	}
+	return Checker{}
+}
 
 // checkAwait waits for a review session's answer to pass; an answer still due from it belongs to the newer pass.
 func (f *Fold) checkAwait(id string, pass int) {
