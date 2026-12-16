@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 
+import * as api from "../api";
 import type { CourseUnit, Project, SessionSummary } from "../api/types.gen";
 import { schedule } from "../test/schedules";
 import { resources } from "../i18n/resources";
@@ -8,6 +9,8 @@ import { AccountContext } from "../shell/AuthGate";
 import { RECAP_CARD_DELAY } from "./RecapCard";
 import { Sidebar } from "./Sidebar";
 import { Notifications, resetNotices, type Notice } from "../notify";
+
+vi.mock("../api", { spy: true });
 
 const en = resources.en.sidebar;
 const enNotify = resources.en.notify;
@@ -958,13 +961,46 @@ describe("Sidebar", () => {
       expect(tile.querySelector(".rail-dot")).not.toBeNull();
     });
 
-    it("offers no Mark done while an open revision's end is unseen", () => {
-      renderSidebar({ sessions: doneRevision(), ...acts() });
+    it("marks an open revision's unseen end seen with Mark done", () => {
+      vi.mocked(api.markSessionSeen).mockResolvedValueOnce(undefined);
+      const handlers = acts();
+      const list = doneRevision().map((x) =>
+        x.id === "rev" ? { ...x, lastSeq: 42 } : x,
+      );
+      renderSidebar({ sessions: list, ...handlers });
       fireEvent.click(
         within(wrap("bld")).getByRole("button", { name: en.rowActions }),
       );
       const items = screen.getAllByRole("menuitem").map((i) => i.textContent);
-      expect(items).toEqual([en.pin, en.rename, en.archiveRow]);
+      expect(items).toEqual([en.settle, en.pin, en.rename, en.archiveRow]);
+      fireEvent.click(screen.getByRole("menuitem", { name: en.settle }));
+      expect(handlers.onSettle).toHaveBeenCalledWith("bld", true);
+      expect(api.markSessionSeen).toHaveBeenCalledWith("rev", 42);
+    });
+
+    it("keeps an unfolded build's own status, the revision's line shows its end", () => {
+      renderSidebar({
+        sessions: [
+          spec(),
+          spec({
+            id: "rev",
+            builtBy: undefined,
+            specApprovedAt: undefined,
+            revisionOf: "bld",
+            status: "failed",
+            unseen: true,
+            course: v(4),
+          }),
+          build({ status: "idle" }),
+        ],
+        selectedId: "rev",
+      });
+      expect(row("bld").querySelector(".s-stat")).not.toHaveTextContent(
+        en.statusFailed,
+      );
+      expect(row("rev").querySelector(".s-right")).toHaveTextContent(
+        en.statusFailed,
+      );
     });
 
     it("groups the same way by project", () => {

@@ -13,6 +13,7 @@ import { createPortal } from "react-dom";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
+import { markSessionSeen } from "../api";
 import type {
   CourseUnit,
   ErrorCode,
@@ -135,8 +136,7 @@ const MENU_GAP = 4;
 // resize closes it, never one elsewhere (the timeline following a streaming
 // turn). open: the Sidebar's one row whose menu is
 // open. Rename asks for the title first (onRename). busy: the session or one
-// it started waits for the owner or works, or an open revision's end is
-// unseen.
+// it started waits for the owner or works.
 function RowMenu({
   session,
   busy,
@@ -492,6 +492,10 @@ function LineLead({ lead }: { lead: LineTwo }) {
         </>
       );
     }
+    case "ended": {
+      const title = t("busyChild", { title: titleOf(lead.child) });
+      return <span title={title}>{title}</span>;
+    }
     case "spec": {
       const text = facts(lead.spec, lead.superseded);
       return (
@@ -624,14 +628,28 @@ function SessionRow({
   const rest = onShelf || specFrozen(session);
   // An open revision's unseen end counts as the build's own; its status is
   // news only where the row shows it.
-  const revEnded = endedSpec(row) !== undefined;
-  const ended = session.unseen || revEnded;
+  const revEnded = endedSpec(row);
+  const ended = session.unseen || revEnded !== undefined;
   const unseen = ended && !rest;
-  const news = session.unseen || shownEnded(row) !== undefined;
+  const news = session.unseen || shownEnded(row, open) !== undefined;
   const scheduled = session.scheduled === true;
   const hasKids = hasLines(row);
-  // Mark done would not shelve a row an open revision's unseen end holds.
-  const busy = isBusy(session) || row.children.some(childBusy) || revEnded;
+  const busy = isBusy(session) || row.children.some(childBusy);
+  // Mark done sees the open revision's unseen end too: else it holds the row
+  // off the shelf. A failed mark leaves the row where it stands.
+  const rowHandlers: RowActionHandlers | undefined =
+    handlers && revEnded
+      ? {
+          ...handlers,
+          onSettle: (id, on) => {
+            if (on)
+              markSessionSeen(revEnded.id, revEnded.lastSeq ?? 0).catch(
+                () => {},
+              );
+            handlers.onSettle(id, on);
+          },
+        }
+      : handlers;
   const kidsLabel = t(open ? "hideChildren" : "showChildren");
   const status = (
     <span className="s-right s-stat">
@@ -747,11 +765,11 @@ function SessionRow({
           <Chevron open={open} />
         </button>
       )}
-      {handlers && (
+      {rowHandlers && (
         <RowMenu
           session={session}
           busy={busy}
-          handlers={handlers}
+          handlers={rowHandlers}
           open={actsOpen}
           onOpen={(o) => onOpenActs?.(session.id, o)}
           onRename={() => onRenameAsk?.(session.id)}
