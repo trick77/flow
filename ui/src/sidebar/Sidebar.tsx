@@ -66,13 +66,19 @@ import {
   type Row,
   type SectionId,
 } from "./group";
-import { lineTwo, type LineTwo, type Work } from "./lineTwo";
+import { lineTwo, type LineTwo, type StationLine, type Work } from "./lineTwo";
 import { RelativeTime, useMinuteClock } from "./RelativeTime";
 import { ProjectLauncher } from "./ProjectLauncher";
 import { isScratch } from "./scratch";
 import { SearchPalette } from "./SearchPalette";
 import { isSearchShortcut, shortcutKey } from "./shortcut";
-import { shownStatus, showsTime, statusClass, statusKey } from "./status";
+import {
+  shownStatus,
+  showsTime,
+  statusClass,
+  statusKey,
+  type RowState,
+} from "./status";
 import { useFolds } from "./useFolds";
 import "./sidebar.css";
 
@@ -93,7 +99,7 @@ function RowStatus({
   onShelf,
   ready = false,
 }: {
-  status: SessionSummary["status"];
+  status: RowState;
   unseen: boolean;
   at: string;
   onShelf: boolean;
@@ -455,10 +461,23 @@ function LiveLead({ lead }: { lead: Extract<LineTwo, { kind: "live" }> }) {
 // ellipsis.
 function LineLead({ lead }: { lead: LineTwo }) {
   const { t } = useTranslation("sidebar");
+  const { t: tc } = useTranslation("course");
   const titleOf = useSessionTitle();
   const facts = useSpecFacts({ lead: true });
   switch (lead.kind) {
+    case "station":
     case "waiting": {
+      if (lead.kind === "station" || lead.status === "course") {
+        const text = stationText(t, tc, lead.line);
+        const look = lead.line.say !== "step" && lead.line.say !== "waits";
+        const cls =
+          lead.kind === "station" ? "s-lead work" : "s-lead waiting course";
+        return (
+          <span className={`${cls}${look ? " warn" : ""}`} title={text}>
+            {text}
+          </span>
+        );
+      }
       const key = {
         question: "waitsQuestion",
         plan: "waitsPlan",
@@ -530,6 +549,35 @@ function LineLead({ lead }: { lead: LineTwo }) {
       return <span className="s-lead quiet">{t("noRepo")}</span>;
     case "none":
       return null;
+  }
+}
+
+// stationText is a station line in the slip's words: the station and step
+// names and the stamps are the course area's.
+function stationText(
+  t: TFunction<"sidebar">,
+  tc: TFunction<"course">,
+  l: StationLine,
+): string {
+  const at = {
+    station: tc(`station.${l.station}`),
+    step: tc(`step.${l.step}`),
+  };
+  switch (l.say) {
+    case "waits":
+      return l.pull
+        ? t("stationWaitsPr", { ...at, pr: String(l.pull) })
+        : t("stationWaits", at);
+    case "step":
+      return l.units
+        ? t("stationUnits", {
+            ...at,
+            done: formatNumber(l.units.done),
+            total: formatNumber(l.units.total),
+          })
+        : t("station", at);
+    default:
+      return t("stationStamp", { ...at, stamp: tc(`stamp.${l.say}`) });
   }
 }
 

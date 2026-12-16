@@ -833,8 +833,13 @@ button.sb-prow:hover {
 .s-branch .s-lead.waiting {
   color: var(--color-cold);
 }
-.s-branch .s-lead.waiting.approval {
+.s-branch .s-lead.waiting.approval,
+.s-branch .s-lead.waiting.course {
   color: var(--color-sun);
+}
+/* A step the steered course stamps refused, missing or stale. */
+.s-branch .s-lead.waiting.course.warn {
+  color: var(--color-danger);
 }
 .s-branch .s-lead.live {
   color: var(--color-ink-dim);

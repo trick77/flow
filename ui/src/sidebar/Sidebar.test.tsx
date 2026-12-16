@@ -416,7 +416,10 @@ describe("Sidebar", () => {
       "title",
       "o/plain: 3 commits not pushed",
     );
-    expect(row("crs").querySelector(".s-branch")).toBeEmptyDOMElement();
+    // A steered course speaks in the slip's words.
+    expect(row("crs").querySelector(".s-branch")).toHaveTextContent(
+      /^Planning · Plan waits on you$/,
+    );
     expect(row("crs")).not.toHaveTextContent("flow/crs");
     expect(leadRow().querySelector(".s-branch")).toHaveTextContent(
       en.busyChild.replace("{{title}}", "Kid a"),
@@ -585,12 +588,29 @@ describe("Sidebar", () => {
     );
   });
 
-  it("leads a build like any session: its running turn, at rest its work", () => {
+  it("says where a steered build stands in the slip's words, its waits as a wait", () => {
     const started = new Date(Date.now() - 5 * 60_000).toISOString();
-    const course = {
+    const work = [{ repo: "o/a", ahead: 2, pushed: false }];
+    const unit = (id: string, state: "running" | "done") => ({
+      id,
+      step: "units" as const,
+      state,
+      at: started,
+    });
+    const units = {
       steps: [{ id: "units" as const, state: "running" as const, round: 1 }],
-      work: [{ repo: "o/a", ahead: 2, pushed: false }],
+      units: [unit("u1", "done"), unit("u2", "running")],
+      work,
     };
+    const ship = (merge: "pending" | "refused") => ({
+      steps: [
+        { id: "units" as const, state: "done" as const, round: 1 },
+        { id: "gate" as const, state: "done" as const, round: 1 },
+        { id: "merge" as const, state: merge, round: 1 },
+      ],
+      pull: { number: 372 },
+      work,
+    });
     renderSidebar({
       sessions: [
         s({
@@ -599,18 +619,32 @@ describe("Sidebar", () => {
           status: "working",
           turnStartedAt: started,
           doing: "Writing the tests",
-          course,
+          course: units,
         }),
-        s({ id: "rest", title: "Rest", course }),
+        s({ id: "rest", title: "Rest", course: units }),
+        s({ id: "merge", title: "Merge", course: ship("pending") }),
+        s({ id: "refused", title: "Refused", course: ship("refused") }),
       ],
     });
     const last = (id: string) =>
       document.querySelector(
         `[data-session="${id}"] > .srow .s-branch`,
       ) as HTMLElement;
-    expect(last("run")).toHaveTextContent(/^Writing the tests · 5m$/);
-    expect(last("rest")).toHaveTextContent(/^2 commits not pushed$/);
-    expect(last("rest").querySelector(".s-lead.work")).not.toBeNull();
+    const stat = (id: string) =>
+      document.querySelector(`[data-session="${id}"] > .srow .s-stat`);
+    expect(last("run")).toHaveTextContent(/^Workshop · Units 1 of 2$/);
+    expect(last("run").querySelector(".s-lead.work")).not.toBeNull();
+    expect(stat("run")).toHaveTextContent(en.statusWorking);
+    expect(last("rest")).toHaveTextContent(/^Workshop · Units waits on you$/);
+    expect(last("merge")).toHaveTextContent(
+      /^Shipping · Merge #372 waits on you$/,
+    );
+    expect(last("merge").querySelector(".s-lead.waiting")).not.toBeNull();
+    expect(stat("merge")).toHaveTextContent(en.statusWaits);
+    expect(stat("merge")?.querySelector(".st-approval")).not.toBeNull();
+    expect(last("refused")).toHaveTextContent(/^Shipping · Merge refused$/);
+    expect(last("refused").querySelector(".s-lead.warn")).not.toBeNull();
+    expect(stat("refused")).toHaveTextContent(en.statusWaits);
   });
 
   it("marks a spec with a sheet, no course on its line, Ready once approved", () => {
@@ -757,13 +791,13 @@ describe("Sidebar", () => {
       // A built spec under its build rests: quiet, no status.
       expect(row("spec").querySelector(".s-title")).toHaveClass("quiet");
       expect(row("spec").querySelector(".s-right")).toBeNull();
-      // Folded, one row, led by its running session.
+      // Folded, one row, led by its course's step: the slip's words.
       fireEvent.click(
         within(wrap("bld")).getByRole("button", { name: en.hideChildren }),
       );
       expect(kidsOf("bld")).toEqual([]);
       expect(row("bld").querySelector(".s-branch")).toHaveTextContent(
-        en.busyChild.replace("{{title}}", "Implement unit"),
+        /^Workshop · Units$/,
       );
       expect(row("bld")).toHaveAttribute("aria-current", "true");
     });

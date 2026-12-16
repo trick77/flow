@@ -103,6 +103,15 @@ export const sidebar = {
   waitsQuestionBare: "Asks a question",
   waitsPlanBare: "Plan ready",
   waitsApprovalBare: "Needs approval",
+  // A steered course's step in the work order slip's words: its station and
+  // step (course namespace), the units done, the wait on the owner (with the
+  // pull request a merge waits on), the slip's stamp for a step that wants a
+  // look. Plain spaces round the middot: rail text.
+  station: "{{station}} · {{step}}",
+  stationUnits: "{{station}} · {{step}} {{done}} of {{total}}",
+  stationWaits: "{{station}} · {{step}} waits on you",
+  stationWaitsPr: "{{station}} · {{step}} #{{pr}} waits on you",
+  stationStamp: "{{station}} · {{step}} {{stamp}}",
   // Its running turn: how long it runs (after what it does, in the helper
   // model's few words, once there are some), messages queued behind it,
   // background tasks running.
@@ -162,6 +171,8 @@ export const sidebar = {
   statusDone: "Done",
   statusFailed: "Failed",
   statusIdle: "Idle",
+  // A steered course waits on the owner while no turn runs.
+  statusWaits: "Waiting",
   // A spec session whose plan the owner approved, in place of the time.
   statusReady: "Ready",
   branch: "Branch",

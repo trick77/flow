@@ -1,5 +1,10 @@
 import type { SessionStatus, SessionSummary } from "../api/types.gen";
 
+// RowState is a status as a row shows it: a session's, or waits: its steered
+// course waits on the owner while no turn runs (rowStatus), which no session
+// status carries.
+export type RowState = SessionStatus | "waits";
+
 const statusKeys = {
   approval: "statusApproval",
   question: "statusQuestion",
@@ -9,9 +14,10 @@ const statusKeys = {
   done: "statusDone",
   failed: "statusFailed",
   idle: "statusIdle",
-} as const satisfies Record<SessionStatus, string>;
+  waits: "statusWaits",
+} as const satisfies Record<RowState, string>;
 
-export type StatusKey = (typeof statusKeys)[SessionStatus];
+export type StatusKey = (typeof statusKeys)[RowState];
 
 // Shown is what the sidebar needs to place and word a session.
 export type Shown = Pick<SessionSummary, "status"> &
@@ -27,7 +33,7 @@ export function shownStatus(s: Shown): SessionStatus {
 
 // statusKey is the sidebar namespace's word for a status; an unknown one
 // (a newer server) reads as idle.
-export function statusKey(status: SessionStatus): StatusKey {
+export function statusKey(status: RowState): StatusKey {
   return (statusKeys as Record<string, StatusKey>)[status] ?? "statusIdle";
 }
 
@@ -35,17 +41,17 @@ export function statusKey(status: SessionStatus): StatusKey {
 // status word only when nothing is left to say: idle, or done and seen (the
 // mock). Seeing a session takes only the bold title away; a failed one keeps
 // its word and colour, in whichever section it sits.
-export function showsTime(
-  s: Pick<SessionSummary, "status" | "unseen">,
-): boolean {
+export function showsTime(s: { status: RowState; unseen: boolean }): boolean {
   return (
     statusKey(s.status) === "statusIdle" || (s.status === "done" && !s.unseen)
   );
 }
 
-// statusClass picks the dot color; plan waits on the owner like a question.
-export function statusClass(status: SessionStatus): string {
+// statusClass picks the dot color; plan waits on the owner like a question,
+// a course's wait like an approval.
+export function statusClass(status: RowState): string {
   if (status === "plan") return "st-question";
   if (status === "queued") return "st-working";
+  if (status === "waits") return "st-approval";
   return status in statusKeys ? `st-${status}` : "st-idle";
 }
