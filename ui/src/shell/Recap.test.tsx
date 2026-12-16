@@ -1,42 +1,28 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 
-import type { SessionSummary } from "../api/types.gen";
-import { RecapBar } from "./Recap";
+import { RecapLine, RecapNote } from "./Recap";
 
-const session = (over: Partial<SessionSummary> = {}): SessionSummary => ({
-  id: "s1",
-  projectId: "p1",
-  title: "Title",
-  titlePending: false,
-  provider: "claude",
-  model: "m",
-  mode: "auto",
-  status: "done",
-  unseen: false,
-  repos: [],
-  branch: "b",
-  backgroundTasks: 0,
-  lastActivityAt: "2026-12-05T08:00:00Z",
-  createdAt: "2026-12-04T08:00:00Z",
-  ...over,
-});
-
-describe("RecapBar", () => {
+describe("the recap", () => {
   it("renders nothing without a recap", () => {
-    const { container } = render(<RecapBar session={session()} />);
+    const { container } = render(
+      <>
+        <RecapLine recap={{}} />
+        <RecapNote recap={{}} />
+      </>,
+    );
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("opens a panel with the recap and closes on Escape", () => {
-    render(
-      <RecapBar session={session({ recap: "Moved the effort setting." })} />,
-    );
-    const button = screen.getByRole("button", { name: /Recap/ });
-    fireEvent.click(button);
-    const panel = screen.getByRole("region", { name: "Recap" });
-    expect(panel).toHaveTextContent("Moved the effort setting.");
-    fireEvent.keyDown(panel, { key: "Escape" });
+  it("opens its panel when the sandbox goes down and keeps it open when it comes back", () => {
+    const { rerender } = render(<RecapLine recap={{ text: "Gate green." }} />);
     expect(screen.queryByRole("region")).toBeNull();
-    expect(button).toHaveFocus();
+    rerender(<RecapLine recap={{ text: "Gate green.", pinned: true }} />);
+    expect(screen.getByRole("region", { name: "Recap" })).toHaveClass("inline");
+    rerender(<RecapLine recap={{ text: "Gate green.", pinned: false }} />);
+    const panel = screen.getByRole("region", { name: "Recap" });
+    expect(panel).not.toHaveClass("inline");
+    // Floating again: a click outside closes it.
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("region")).toBeNull();
   });
 });

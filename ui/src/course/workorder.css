@@ -1,0 +1,422 @@
+/* The work order (WorkOrder.tsx; mock: docs/ideas/mocks/work-order.html).
+   The pane (.wo-host, the session's .center-body) is the container: the
+   slip and the recap stand in the stream's margins once both fit, else the
+   stations row and the recap line stand above the stream. The container
+   sits below the header: the header's phone menu is position: fixed, and a
+   container is the containing block of its fixed descendants. */
+.wo-host {
+  container-type: inline-size;
+}
+/* The stream and its margins; the terminal drawer stays below it. */
+.wo-stage {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* ---- the stamp ------------------------------------------------------- */
+.wo-stamp {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  min-width: 38px;
+  height: 15px;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--color-success) 60%, transparent);
+  border-radius: 3px;
+  color: var(--color-success);
+  font: 400 0.625rem/13px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transform: rotate(-3deg);
+}
+.wo-stamp svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.wo-stamp.s-pending {
+  border-style: dashed;
+  border-color: var(--color-border-strong);
+  transform: none;
+}
+.wo-stamp.s-running,
+.wo-stamp.s-ci {
+  border-color: color-mix(in srgb, var(--color-accent-strong) 60%, transparent);
+  color: var(--color-accent-strong);
+  transform: none;
+}
+.wo-stamp.s-you {
+  border-color: color-mix(in srgb, var(--color-sun) 60%, transparent);
+  background: var(--color-sun-tint);
+  color: var(--color-sun);
+  transform: none;
+}
+.wo-stamp.s-stale {
+  border: 1px dashed color-mix(in srgb, var(--color-sun) 70%, transparent);
+  color: var(--color-sun);
+  transform: none;
+}
+.wo-stamp.s-overridden {
+  border-color: color-mix(in srgb, var(--color-sun) 60%, transparent);
+  color: var(--color-sun);
+}
+.wo-stamp.s-missing {
+  border: 1px dashed color-mix(in srgb, var(--color-danger) 80%, transparent);
+  background: var(--color-danger-tint);
+  color: var(--color-danger);
+  transform: none;
+}
+.wo-stamp.s-refused {
+  border-color: color-mix(in srgb, var(--color-danger) 70%, transparent);
+  color: var(--color-danger);
+  transform: none;
+}
+
+/* A station's lamp: its most urgent stamp. */
+.wo-d {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  box-sizing: border-box;
+  border: 1.25px solid var(--color-faint);
+  border-radius: 50%;
+}
+.s-done > .wo-d,
+.s-done > .wo-stat-h > .wo-d {
+  border: 0;
+  background: var(--color-success);
+}
+.s-running > .wo-d,
+.s-ci > .wo-d,
+.s-running > .wo-stat-h > .wo-d,
+.s-ci > .wo-stat-h > .wo-d {
+  border: 0;
+  background: var(--color-accent-strong);
+}
+.s-you > .wo-d,
+.s-you > .wo-stat-h > .wo-d {
+  border: 0;
+  background: var(--color-sun);
+}
+.s-stale > .wo-d,
+.s-overridden > .wo-d,
+.s-stale > .wo-stat-h > .wo-d,
+.s-overridden > .wo-stat-h > .wo-d {
+  border-color: var(--color-sun);
+}
+.s-missing > .wo-d,
+.s-refused > .wo-d,
+.s-missing > .wo-stat-h > .wo-d,
+.s-refused > .wo-stat-h > .wo-d {
+  border: 0;
+  background: var(--color-danger);
+}
+
+/* The mark where this session works. */
+.wo-hm {
+  flex: 0 0 auto;
+  margin-left: 6px;
+  padding: 0 5px 1px;
+  border-radius: 4px;
+  background: var(--color-rain-tint);
+  color: var(--color-rain);
+  font: 500 0.625rem/1.4 var(--font-sans);
+  letter-spacing: 0.02em;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+/* ---- the slip -------------------------------------------------------- */
+.wo-slip {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-card);
+  font-family: var(--font-sans);
+}
+/* A slip taller than the pane scrolls inside; the foot stays in view. */
+.wo-slip-in {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 10px 11px;
+  scrollbar-width: thin;
+}
+.wo-lbl {
+  display: block;
+  color: var(--color-muted-2);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.wo-stat {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--color-border-strong);
+}
+.wo-stat-h {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--color-muted);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.wo-stat.s-pending .wo-stat-h {
+  color: var(--color-faint);
+}
+.wo-stat.current .wo-stat-h {
+  color: var(--color-ink-bright);
+}
+.wo-stat.current.s-you .wo-stat-h,
+.wo-stat.s-stale .wo-stat-h,
+.wo-stat.s-overridden .wo-stat-h {
+  color: var(--color-sun);
+}
+.wo-stat.s-missing .wo-stat-h,
+.wo-stat.s-refused .wo-stat-h {
+  color: var(--color-danger);
+}
+.wo-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.wo-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 6px;
+  width: calc(100% + 4px);
+  margin: 5px -4px 0 0;
+  padding: 1px 4px 1px 6px;
+  border-radius: 5px;
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+  line-height: 1.1875rem;
+  text-align: left;
+  white-space: nowrap;
+}
+button.wo-row:hover {
+  background: var(--color-raised);
+}
+.wo-row.here {
+  background: var(--color-rain-tint);
+  box-shadow: inset 2px 0 0 var(--color-rain);
+  padding-top: 2px;
+  padding-bottom: 3px;
+}
+.wo-nm {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wo-n {
+  margin-left: 4px;
+  color: var(--color-faint);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.wo-row.s-pending .wo-nm {
+  color: var(--color-faint);
+}
+.wo-row.at .wo-nm {
+  color: var(--color-ink-bright);
+  font-weight: 600;
+}
+.wo-row.s-you .wo-nm,
+.wo-row.s-you .wo-f {
+  color: var(--color-sun);
+}
+.wo-row.s-missing .wo-nm,
+.wo-row.s-refused .wo-nm,
+.wo-row.s-missing .wo-f,
+.wo-row.s-refused .wo-f {
+  color: var(--color-danger);
+}
+/* The current row's fact and the mark's line, under the row. */
+.wo-f {
+  flex: 0 0 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-faint);
+  font-size: 0.6875rem;
+  line-height: 0.9375rem;
+  white-space: normal;
+}
+.wo-f.me {
+  color: var(--color-rain);
+}
+.wo-foot {
+  flex: 0 0 auto;
+  margin: 0 10px;
+  padding: 8px 0 10px;
+  border-top: 1px dashed var(--color-border-strong);
+  color: var(--color-faint);
+  font-size: 0.6875rem;
+}
+
+/* ---- narrow: the stations row and the recap line, above the stream ---- */
+.wo-top {
+  position: relative;
+  z-index: 3;
+  flex: 0 0 auto;
+  padding: 8px 16px 9px;
+  border-bottom: 1px solid var(--color-border-faint);
+}
+/* The sheet opens under the recap line too, not over it. */
+.wo-top-in {
+  position: relative;
+  max-width: 760px;
+  margin: 0 auto;
+}
+.wo-strow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 28px;
+  margin: 0 -6px;
+  padding: 0 6px;
+  box-sizing: content-box;
+  border-radius: 6px;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+  text-align: left;
+  white-space: nowrap;
+}
+.wo-strow:hover {
+  background: var(--color-raised);
+}
+.wo-stc {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.wo-stc.s-pending {
+  color: var(--color-faint);
+}
+.wo-stc.current {
+  flex-shrink: 1;
+  color: var(--color-ink-bright);
+  font-weight: 560;
+}
+.wo-stc.current.s-you,
+.wo-stc.s-stale,
+.wo-stc.s-overridden {
+  color: var(--color-sun);
+}
+.wo-stc.s-missing,
+.wo-stc.s-refused {
+  color: var(--color-danger);
+}
+.wo-sn {
+  flex: 0 0 auto;
+}
+.wo-cs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 400;
+}
+.wo-cs-nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.85;
+}
+.wo-stc .wo-hm {
+  margin-left: 0;
+}
+.wo-ln {
+  flex: 1 1 10px;
+  min-width: 6px;
+  height: 1px;
+  background: var(--color-border-strong);
+}
+.wo-sheet {
+  position: absolute;
+  top: calc(100% + 15px);
+  left: -4px;
+  z-index: 30;
+  width: min(calc(100% + 8px), 380px);
+  display: flex;
+  max-height: min(70vh, 560px);
+}
+.wo-slip.in-sheet {
+  flex: 1 1 auto;
+  border-color: var(--color-border-strong);
+  background: var(--color-popover);
+  box-shadow: 0 18px 32px rgba(0, 0, 0, 0.38);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wo-sheet {
+    animation: pop-in var(--dur-fast) var(--ease-settle);
+  }
+}
+.wo-top .recap-line {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--color-border-faint);
+}
+.wo-top.bare .recap-line {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+/* ---- wide: the margins ----------------------------------------------- */
+/* The stream's column is 760px, centred in the pane: scrollbar-gutter
+   both-edges keeps it there with classic scrollbars. The gap to the column
+   halves what the margin leaves beside the 184px, 12px at least. */
+.wo-slip.in-margin,
+.wo-stage > .recap-note {
+  display: none;
+}
+@container (min-width: 1238px) {
+  .wo-top {
+    display: none;
+  }
+  .wo-stage {
+    --wo-gap: clamp(12px, ((100cqw - 792px) / 2 - 15px - 184px) / 2, 32px);
+  }
+  .wo-slip.in-margin {
+    display: flex;
+    position: absolute;
+    top: 12px;
+    right: calc(50% + 380px + var(--wo-gap));
+    z-index: 2;
+    width: 184px;
+    max-height: calc(100% - 24px);
+  }
+  .wo-stage > .recap-note {
+    display: flex;
+    position: absolute;
+    top: 22px;
+    left: calc(50% + 380px + var(--wo-gap));
+    z-index: 2;
+    width: 184px;
+    max-height: calc(100% - 44px);
+  }
+}
+/* A phone's pane: only the current station and this session's keep their
+   names; with none current (all through, a release in CI) all keep them. */
+@container (max-width: 520px) {
+  .wo-strow.lit .wo-stc:not(.current):not(.here) .wo-sn {
+    display: none;
+  }
+}

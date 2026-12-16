@@ -1,0 +1,335 @@
+import {
+  Fragment,
+  useId,
+  useRef,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { useTranslation } from "react-i18next";
+
+import { formatDateTime, formatDayShort, formatTime } from "../i18n/format";
+import { RecapLine, RecapNote, type Recap } from "../shell/Recap";
+import { usePopup } from "../shell/useMenu";
+import { useStepName } from "./Marks";
+import { shownCurrent, stepKey, summary } from "./model";
+import type { Order, Slip, SlipRow, Stamp } from "./order";
+import "./workorder.css";
+
+// The work order around the stream (docs/ideas/mocks/work-order.html): the
+// slip in the stream's left margin and the session's recap in its right one
+// on a wide pane; on a narrow one the four stations in a row with the recap
+// under it, above the stream. Which shows is the container query's, on the
+// pane (.wo-host): both are in the page.
+
+export interface WorkOrderProps {
+  // The order and its slip; absent for a session without a course: the
+  // recap alone stands where it always does.
+  order?: Order;
+  slip?: Slip;
+  recap: Recap;
+  // A row's click: where the step happened. canStep: the row has
+  // something to show; a row without is no button.
+  onStep?: (row: SlipRow) => void;
+  canStep?: (row: SlipRow) => boolean;
+  // The stream: the margins lie beside it.
+  children?: ReactNode;
+}
+
+// dayOf is a time's calendar day in the browser's zone, as formatDayShort
+// reads it.
+const dayOf = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+// StampMark is a row's stamp. Done prints its time, the day instead when it
+// is not today (a stamp from yesterday must not read as today's), the whole
+// date and time on hover.
+export function StampMark({ stamp, at }: { stamp: Stamp; at?: string }) {
+  const { t } = useTranslation("course");
+  if (stamp === "done") {
+    if (!at)
+      return (
+        <span
+          className="wo-stamp s-done"
+          role="img"
+          aria-label={t("stamp.done")}
+        >
+          <svg viewBox="0 0 10 10" aria-hidden="true">
+            <path d="M2 5.3 4.1 7.3 8 2.8" />
+          </svg>
+        </span>
+      );
+    const d = new Date(at);
+    const today = d.toDateString() === new Date().toDateString();
+    return (
+      <span className="wo-stamp s-done" title={formatDateTime(d)}>
+        {today ? formatTime(d) : formatDayShort(dayOf(d))}
+      </span>
+    );
+  }
+  // Not reached yet: an empty box, its word for a screen reader only.
+  if (stamp === "pending")
+    return (
+      <span className="wo-stamp s-pending">
+        <span className="sr">{t("stamp.pending")}</span>
+      </span>
+    );
+  return <span className={`wo-stamp s-${stamp}`}>{t(`stamp.${stamp}`)}</span>;
+}
+
+// useMark is the line on the row where this session works: a unit shown
+// in the lead's own stream, or a session of the order other than the lead.
+function useMark(order: Order): string | undefined {
+  const { t } = useTranslation("course");
+  const here = order.here;
+  if (!here) return undefined;
+  const unit =
+    here.unit && (here.unit.code ?? t("res.unit", { n: here.unit.n }));
+  if (here.shown && unit) return t("wo.shown", { unit });
+  return unit ? t("wo.hereUnit", { unit }) : t("wo.here");
+}
+
+// useFact is the current step's fact, as its marker in the stream says it.
+function useFact(order: Order, slip: Slip): string | undefined {
+  const { t } = useTranslation("course");
+  const row = slip.at?.row;
+  const cur = shownCurrent(order.course);
+  if (!row || !cur || stepKey(cur) !== stepKey(row)) return undefined;
+  return summary(t, cur, {
+    course: order.course,
+    wait: row.stamp === "you",
+  });
+}
+
+// SlipView is the slip: the order's stations top to bottom, a stamp per
+// step. The same in the margin and in the narrow pane's sheet.
+function SlipView({
+  order,
+  slip,
+  onStep,
+  canStep,
+  className,
+}: {
+  order: Order;
+  slip: Slip;
+  onStep?: (row: SlipRow) => void;
+  canStep?: (row: SlipRow) => boolean;
+  className: string;
+}) {
+  const { t } = useTranslation("course");
+  const name = useStepName();
+  const mark = useMark(order);
+  const fact = useFact(order, slip);
+  const earlier = slip.earlier;
+  return (
+    <nav className={`wo-slip ${className}`} aria-label={t("wo.label")}>
+      <div className="wo-slip-in">
+        <span className="wo-lbl" aria-hidden="true">
+          {t("wo.label")}
+        </span>
+        {slip.stations.map((st) => {
+          const marked = st.here && !st.rows.some((r) => r.here);
+          return (
+            <section
+              key={st.station}
+              className={`wo-stat s-${st.stamp}${st.current ? " current" : ""}`}
+              aria-label={t(`station.${st.station}`)}
+            >
+              <div className="wo-stat-h">
+                <span className="wo-d" aria-hidden="true" />
+                {t(`station.${st.station}`)}
+                {marked && <span className="wo-hm">{t("wo.here")}</span>}
+              </div>
+              {st.rows.length > 0 && (
+                <ul className="wo-rows">
+                  {st.rows.map((r) => {
+                    const at = slip.at?.row === r;
+                    const body = (
+                      <>
+                        <span className="wo-nm">
+                          {name(r.id, r.repo)}
+                          {r.passes > 1 && (
+                            <span className="wo-n">
+                              {t("st.times", { n: r.passes })}
+                            </span>
+                          )}
+                          {r.version !== undefined && (
+                            <span className="wo-n">
+                              {t("st.version", { n: r.version })}
+                            </span>
+                          )}
+                        </span>
+                        <StampMark stamp={r.stamp} at={r.at} />
+                        {at && fact && <span className="wo-f">{fact}</span>}
+                        {r.here && mark && (
+                          <span className="wo-f me">{mark}</span>
+                        )}
+                      </>
+                    );
+                    const cls = `wo-row s-${r.stamp}${r.here ? " here" : ""}${at ? " at" : ""}`;
+                    return (
+                      <li key={stepKey(r)}>
+                        {onStep && canStep?.(r) ? (
+                          <button
+                            type="button"
+                            className={cls}
+                            onClick={() => onStep(r)}
+                          >
+                            {body}
+                          </button>
+                        ) : (
+                          <div className={cls}>{body}</div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          );
+        })}
+      </div>
+      {earlier && (
+        <p className="wo-foot">
+          {earlier.version
+            ? t("wo.earlierReleased", {
+                count: earlier.cycles,
+                version: earlier.version,
+              })
+            : t("wo.earlier", { count: earlier.cycles })}
+        </p>
+      )}
+    </nav>
+  );
+}
+
+// StationsRow is the order on a narrow pane: the four stations in one row,
+// the one holding the current step naming it; a click opens the slip as a
+// sheet. Escape and a click outside close it, the focus goes back.
+function StationsRow({
+  order,
+  slip,
+  onStep,
+  canStep,
+}: {
+  order: Order;
+  slip: Slip;
+  onStep?: (row: SlipRow) => void;
+  canStep?: (row: SlipRow) => boolean;
+}) {
+  const { t } = useTranslation("course");
+  const name = useStepName();
+  const [open, setOpen, wrap] = usePopup();
+  const button = useRef<HTMLButtonElement>(null);
+  const sheetId = useId();
+  const at = slip.at;
+  const label = at
+    ? t("wo.row", {
+        station: t(`station.${at.station}`),
+        step: name(at.row.id, at.row.repo),
+      })
+    : t("wo.rowPlain");
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (!open || e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    setOpen(false);
+    button.current?.focus();
+  };
+  // A row's click goes where the step happened: the sheet gives way.
+  const step =
+    onStep &&
+    ((r: SlipRow) => {
+      setOpen(false);
+      onStep(r);
+    });
+  return (
+    <div className="wo-stations" ref={wrap} onKeyDown={onKeyDown}>
+      <button
+        ref={button}
+        type="button"
+        className={at ? "wo-strow lit" : "wo-strow"}
+        aria-label={label}
+        aria-expanded={open}
+        aria-controls={open ? sheetId : undefined}
+        onClick={() => setOpen((o) => !o)}
+      >
+        {slip.stations.map((st, i) => (
+          <Fragment key={st.station}>
+            {i > 0 && <span className="wo-ln" aria-hidden="true" />}
+            <span
+              className={`wo-stc s-${st.stamp}${st.current ? " current" : ""}${st.here ? " here" : ""}`}
+            >
+              <span className="wo-d" />
+              <span className="wo-sn">{t(`station.${st.station}`)}</span>
+              {st.current && at && (
+                <span className="wo-cs">
+                  <span className="wo-cs-nm">
+                    {name(at.row.id, at.row.repo)}
+                  </span>
+                  <StampMark stamp={at.row.stamp} at={at.row.at} />
+                </span>
+              )}
+              {st.here && <span className="wo-hm">{t("wo.hereShort")}</span>}
+            </span>
+          </Fragment>
+        ))}
+      </button>
+      {open && (
+        <div className="wo-sheet" id={sheetId}>
+          <SlipView
+            order={order}
+            slip={slip}
+            onStep={step}
+            canStep={canStep}
+            className="in-sheet"
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// WorkOrder is the order and the recap around the stream (children).
+export function WorkOrder({
+  order,
+  slip,
+  recap,
+  onStep,
+  canStep,
+  children,
+}: WorkOrderProps) {
+  const shows = order !== undefined && slip !== undefined;
+  const top = shows || Boolean(recap.text);
+  return (
+    <>
+      {top && (
+        <div className={shows ? "wo-top" : "wo-top bare"}>
+          <div className="wo-top-in">
+            {shows && (
+              <StationsRow
+                order={order}
+                slip={slip}
+                onStep={onStep}
+                canStep={canStep}
+              />
+            )}
+            <RecapLine recap={recap} />
+          </div>
+        </div>
+      )}
+      <div className="wo-stage">
+        {shows && (
+          <SlipView
+            order={order}
+            slip={slip}
+            onStep={onStep}
+            canStep={canStep}
+            className="in-margin"
+          />
+        )}
+        <RecapNote recap={recap} />
+        {children}
+      </div>
+    </>
+  );
+}

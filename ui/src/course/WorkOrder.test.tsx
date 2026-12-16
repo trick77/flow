@@ -1,0 +1,331 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+
+import type { Course, CourseStep, SessionSummary } from "../api/types.gen";
+import { formatTime } from "../i18n/format";
+import { orderOf, slipOf, type Order, type Slip } from "./order";
+import { WorkOrder } from "./WorkOrder";
+
+const step = (
+  id: CourseStep["id"],
+  state: CourseStep["state"],
+  more: Partial<CourseStep> = {},
+): CourseStep => ({ id, state, round: 1, ...more });
+
+const ses = (
+  over: Partial<SessionSummary> & { id: string },
+): SessionSummary => ({
+  projectId: "p",
+  title: over.id,
+  titlePending: false,
+  provider: "claude",
+  model: "m",
+  mode: "auto",
+  status: "idle",
+  unseen: false,
+  repos: ["flow"],
+  branch: "b",
+  backgroundTasks: 0,
+  lastActivityAt: "2026-12-15T08:00:00Z",
+  createdAt: "2026-12-15T06:00:00Z",
+  ...over,
+});
+
+const IDLE = { started: [] };
+
+// of is a session's order and slip, as the session view reads them.
+function of(
+  s: SessionSummary,
+  sessions: readonly SessionSummary[] = [s],
+  shownUnit?: string,
+): { order: Order; slip: Slip } {
+  const order = orderOf(s, sessions, shownUnit);
+  if (!order) throw new Error("no order");
+  return { order, slip: slipOf(order, IDLE) };
+}
+
+// The slip in the margin (the sheet's opens only on a click).
+const margin = (c: HTMLElement) =>
+  c.querySelector(".wo-stage > nav") as HTMLElement;
+const station = (nav: HTMLElement, name: string) =>
+  within(nav).getByRole("region", { name });
+const rowOf = (nav: HTMLElement, name: RegExp) =>
+  [...nav.querySelectorAll<HTMLElement>(".wo-row")].find((r) =>
+    name.test(r.textContent ?? ""),
+  ) as HTMLElement;
+
+const now = new Date();
+const today = new Date(
+  now.getFullYear(),
+  now.getMonth(),
+  now.getDate(),
+  7,
+  31,
+).toISOString();
+
+// The merge waits on the owner: two review passes, an earlier cycle.
+const mergeCourse = (): Course => ({
+  steps: [
+    step("units", "done", { at: today }),
+    step("code_review", "done", { at: today }),
+    step("gate", "done", { at: today }),
+    step("merge", "pending"),
+    step("release", "pending"),
+  ],
+  spans: [
+    { step: "units", seq: 1, at: today, end: today },
+    { step: "code_review", seq: 2, at: today, end: today },
+    { step: "code_review", seq: 3, at: today, end: today },
+  ],
+  pull: { number: 372 },
+  earlier: [{ seq: 1, version: "0.1.232" }],
+});
+
+describe("WorkOrder", () => {
+  it("prints each stamp, a done one by its time or a check mark", () => {
+    const course: Course = {
+      steps: [
+        step("plan", "done"),
+        step("plan_check", "done", { at: today }),
+        step("units", "done"),
+        step("code_review", "missing"),
+        step("fixes", "done"),
+        step("gate", "stale"),
+        step("merge", "refused"),
+        step("release", "running"),
+        step("deploy", "pending"),
+      ],
+      units: [{ id: "f1", step: "fixes", state: "done", at: today }],
+    };
+    const lead = ses({ id: "b", course, status: "working" });
+    const { container } = render(<WorkOrder {...of(lead)} recap={{}} />);
+    const nav = margin(container);
+    const stamp = (name: RegExp) =>
+      rowOf(nav, name).querySelector(".wo-stamp") as HTMLElement;
+    expect(stamp(/^Plan(?! check)/)).toHaveAttribute("role", "img");
+    expect(stamp(/^Plan(?! check)/)).toHaveAccessibleName("done");
+    expect(stamp(/^Plan check/)).toHaveTextContent(formatTime(new Date(today)));
+    expect(stamp(/^Code review/)).toHaveTextContent("missing");
+    expect(stamp(/^Gate/)).toHaveTextContent("stale");
+    expect(stamp(/^Merge/)).toHaveTextContent("refused");
+    expect(stamp(/^Release/)).toHaveTextContent("running");
+    // Not reached: an empty box, the word for a screen reader.
+    expect(stamp(/^Deploy/)).toHaveClass("s-pending");
+    expect(within(stamp(/^Deploy/)).getByText("not yet")).toHaveClass("sr");
+    // The most urgent stamp lights its station.
+    expect(station(nav, "Shipping")).toHaveClass("s-refused");
+  });
+
+  it("says you where the course waits on the owner, and your pass", () => {
+    const waits = ses({
+      id: "b",
+      status: "done",
+      course: { steps: [step("units", "done"), step("merge", "pending")] },
+    });
+    const first = render(<WorkOrder {...of(waits)} recap={{}} />);
+    expect(rowOf(margin(first.container), /^Merge/)).toHaveTextContent(
+      /^Mergeyouwaiting on you/,
+    );
+    first.unmount();
+    const passed = ses({
+      id: "b",
+      course: { steps: [step("code_review", "overridden")] },
+    });
+    const second = render(<WorkOrder {...of(passed)} recap={{}} />);
+    expect(rowOf(margin(second.container), /^Code review/)).toHaveTextContent(
+      "your pass",
+    );
+  });
+
+  it("puts the current step's fact under its row, counts passes, names the earlier cycles", () => {
+    const lead = ses({ id: "b", course: mergeCourse(), status: "done" });
+    const { container } = render(<WorkOrder {...of(lead)} recap={{}} />);
+    const nav = margin(container);
+    expect(station(nav, "Shipping")).toHaveClass("current");
+    const merge = rowOf(nav, /^Merge/);
+    expect(merge.querySelector(".wo-f")).toHaveTextContent(
+      /^waiting on you\s·\s#372 ready$/,
+    );
+    expect(rowOf(nav, /^Code review/)).toHaveTextContent(/^Code review×2/);
+    expect(nav.querySelectorAll(".wo-f")).toHaveLength(1);
+    expect(nav.querySelector(".wo-foot")).toHaveTextContent(
+      "Earlier: 1 cycle, released 0.1.232",
+    );
+  });
+
+  it("marks the unit shown in the lead's stream, and a unit's own session", () => {
+    const course: Course = {
+      steps: [step("units", "running"), step("merge", "pending")],
+      units: [
+        { id: "u1", step: "units", state: "done", at: today },
+        { id: "u2", step: "units", state: "running", session: true, at: today },
+      ],
+    };
+    const lead = ses({ id: "b", course });
+    const shown = render(<WorkOrder {...of(lead, [lead], "u1")} recap={{}} />);
+    const units = rowOf(margin(shown.container), /^Units/);
+    expect(units).toHaveClass("here");
+    expect(units.querySelector(".wo-f.me")).toHaveTextContent("shown: U1");
+    shown.unmount();
+
+    const child = ses({ id: "u2", parentId: "b" });
+    const own = render(<WorkOrder {...of(child, [lead, child])} recap={{}} />);
+    expect(
+      rowOf(margin(own.container), /^Units/).querySelector(".wo-f.me"),
+    ).toHaveTextContent("this session: U2");
+  });
+
+  it("marks the station of a built spec", () => {
+    const spec = ses({
+      id: "spec",
+      kind: "spec",
+      builtBy: "b",
+      course: { steps: [step("plan", "done", { version: 3 })] },
+    });
+    const lead = ses({
+      id: "b",
+      course: {
+        steps: [
+          step("spec", "done", {
+            spec: { sessionId: "spec", title: "Target", version: 3 },
+          }),
+          step("units", "running"),
+        ],
+      },
+    });
+    const { container } = render(
+      <WorkOrder {...of(spec, [spec, lead])} recap={{}} />,
+    );
+    const nav = margin(container);
+    expect(
+      within(station(nav, "Planning")).getByText("this session"),
+    ).toBeInTheDocument();
+    expect(rowOf(nav, /^Plan/)).toHaveTextContent(/^Planv3/);
+  });
+
+  it("sends a row's click where its step happened; a row with nothing to show is no button", () => {
+    const lead = ses({ id: "b", course: mergeCourse(), status: "done" });
+    const onStep = vi.fn();
+    const { container } = render(
+      <WorkOrder
+        {...of(lead)}
+        recap={{}}
+        onStep={onStep}
+        canStep={(r) => r.stamp !== "pending"}
+      />,
+    );
+    const nav = margin(container);
+    fireEvent.click(within(nav).getByRole("button", { name: /^Gate/ }));
+    expect(onStep).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "gate", stamp: "done" }),
+    );
+    expect(within(nav).queryByRole("button", { name: /^Release/ })).toBeNull();
+    expect(rowOf(nav, /^Release/).tagName).toBe("DIV");
+  });
+
+  it("rows the stations on a narrow pane and opens the slip from there", () => {
+    const lead = ses({ id: "b", course: mergeCourse(), status: "done" });
+    const onStep = vi.fn();
+    const { container } = render(
+      <WorkOrder
+        {...of(lead)}
+        recap={{}}
+        onStep={onStep}
+        canStep={() => true}
+      />,
+    );
+    const row = screen.getByRole("button", {
+      name: "Work order: Shipping, Merge",
+    });
+    expect(
+      [...row.querySelectorAll(".wo-stc")].map((s) => s.textContent),
+    ).toEqual(["Workshop", "Inspection", "ShippingMergeyou"]);
+    expect(row.querySelector(".wo-stc.current")).toHaveClass("s-you");
+
+    fireEvent.click(row);
+    expect(row).toHaveAttribute("aria-expanded", "true");
+    const sheet = container.querySelector(".wo-sheet") as HTMLElement;
+    const nav = within(sheet).getByRole("navigation", { name: "Work order" });
+    fireEvent.keyDown(nav, { key: "Escape" });
+    expect(container.querySelector(".wo-sheet")).toBeNull();
+    expect(row).toHaveFocus();
+
+    // A click outside closes it; a row's click goes on and closes it.
+    fireEvent.click(row);
+    fireEvent.mouseDown(document.body);
+    expect(container.querySelector(".wo-sheet")).toBeNull();
+    fireEvent.click(row);
+    const inSheet = container.querySelector(".wo-sheet") as HTMLElement;
+    fireEvent.click(within(inSheet).getByRole("button", { name: /^Gate/ }));
+    expect(onStep).toHaveBeenCalledTimes(1);
+    expect(container.querySelector(".wo-sheet")).toBeNull();
+  });
+
+  it("shows a ship course by its Shipping station alone", () => {
+    const course: Course = {
+      ship: true,
+      steps: [
+        step("gate", "done", { at: today }),
+        step("merge", "done", { at: today, pr: 371 }),
+        step("release", "ci"),
+      ],
+    };
+    const lead = ses({ id: "s", course });
+    const { container } = render(<WorkOrder {...of(lead)} recap={{}} />);
+    const nav = margin(container);
+    expect(
+      [...nav.querySelectorAll(".wo-stat")].map((s) =>
+        s.getAttribute("aria-label"),
+      ),
+    ).toEqual(["Shipping"]);
+    expect(rowOf(nav, /^Release/)).toHaveTextContent("in CI");
+  });
+
+  it("puts the recap in the margin and in a line above the stream", () => {
+    const at = "2026-12-15T07:31:00Z";
+    const lead = ses({ id: "b", course: mergeCourse() });
+    render(
+      <WorkOrder
+        {...of(lead)}
+        recap={{ text: "Moved the effort setting.", at }}
+      />,
+    );
+    const note = screen.getByRole("complementary", { name: "Recap" });
+    expect(note).toHaveTextContent("Moved the effort setting.");
+    expect(note).toHaveTextContent(/^RecapMoved the effort setting\.Updated /);
+    const line = screen.getByRole("button", { name: /^Recap/ });
+    fireEvent.click(line);
+    const panel = screen.getByRole("region", { name: "Recap" });
+    expect(panel).toHaveTextContent("Moved the effort setting.");
+    fireEvent.keyDown(panel, { key: "Escape" });
+    expect(screen.queryByRole("region", { name: "Recap" })).toBeNull();
+    expect(line).toHaveFocus();
+  });
+
+  it("pins the recap's panel open while the sandbox is down", () => {
+    render(<WorkOrder recap={{ text: "Gate green.", pinned: true }} />);
+    const panel = screen.getByRole("region", { name: "Recap" });
+    expect(panel).toHaveClass("inline");
+    fireEvent.keyDown(panel, { key: "Escape" });
+    fireEvent.mouseDown(document.body);
+    expect(screen.getByRole("region", { name: "Recap" })).toBeInTheDocument();
+  });
+
+  it("shows the recap alone without a course, nothing without either", () => {
+    const { container, rerender } = render(
+      <WorkOrder recap={{ text: "Gate green." }}>
+        <p>stream</p>
+      </WorkOrder>,
+    );
+    expect(screen.queryByRole("navigation")).toBeNull();
+    expect(screen.getByRole("complementary", { name: "Recap" })).toBeVisible();
+    expect(container.querySelector(".wo-top")).toHaveClass("bare");
+    rerender(
+      <WorkOrder recap={{}}>
+        <p>stream</p>
+      </WorkOrder>,
+    );
+    expect(container.querySelector(".wo-top")).toBeNull();
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(screen.getByText("stream")).toBeInTheDocument();
+  });
+});
