@@ -370,7 +370,7 @@ export const composer = {
   kindInfoOrchReadySpecWhat:
     "An orchestrated build starts only from a ready spec. The spec is its plan: no planning and no plan check again. Its mocks come along.",
   kindInfoOrchReadySpecYou:
-    "Pick it under the composer (Build from this) and staff the factory: {{claude}}, {{deepseek}} or {{mimo}}.",
+    "Pick it under the composer (Build from this) and staff the factory: Orchestrated · Claude only, Mixed (DeepSeek) or Mixed (MiMo).",
   kindInfoOrchBriefName: "Brief a unit",
   kindInfoOrchBriefWho:
     "The orchestrator: Claude, with one context for the whole build.",

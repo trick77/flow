@@ -11,12 +11,6 @@ import { createPortal } from "react-dom";
 import { Trans, useTranslation } from "react-i18next";
 
 import type { composer } from "../i18n/locales/en/composer";
-import {
-  ORCHESTRATED,
-  ORCHESTRATED_MIMO,
-  ORCHESTRATED_OPENCODE,
-  useCompositionName,
-} from "../shell/agents";
 import { Icon } from "../shell/Icon";
 import {
   KIND_NODES,
@@ -84,10 +78,10 @@ function focusables(root: HTMLElement): (HTMLElement | SVGElement)[] {
 
 // KindInfo explains Spec and Build: a tab per diagram, and under it the
 // tab's general sentences or the selected box's detail. A popover beside the
-// switch from 760px width, a modal bottom sheet below. All three tabs and all
-// details are stacked in one grid cell each, only the current one visible:
-// the panel is as tall as its tallest content and neither jumps nor scrolls
-// on a tab change or a selection.
+// switch from 760px width, a modal bottom sheet below. The panel is as tall
+// as the current tab; the popover's top is set for the tallest tab, so its
+// top edge stays put on a tab change. Within a tab all details share one
+// grid cell: a selection changes no height.
 export function KindInfo({
   id,
   sheet,
@@ -105,7 +99,6 @@ export function KindInfo({
 }) {
   const { t } = useTranslation("composer");
   const { t: tc } = useTranslation("course");
-  const compositionName = useCompositionName();
   const base = useId();
   const titleId = `${base}-title`;
   const tabId = (k: KindTab) => `${base}-tab-${k}`;
@@ -121,9 +114,6 @@ export function KindInfo({
   const values = {
     plan: t("modePlan"),
     auto: t("modeAuto"),
-    claude: compositionName(ORCHESTRATED),
-    deepseek: compositionName(ORCHESTRATED_OPENCODE),
-    mimo: compositionName(ORCHESTRATED_MIMO),
   };
 
   const box = (k: KindTab, node: string) =>
@@ -153,9 +143,9 @@ export function KindInfo({
       });
   }, [sheet, portal]);
 
-  // The popover: under the switch when the panel fits there, else moved up,
-  // as far as 12px under the view's header; centred on the composer column
-  // and kept 16px inside the main area.
+  // The popover: under the switch when its tallest tab fits there, else
+  // moved up, as far as 12px under the view's header; centred on the
+  // composer column and kept 16px inside the main area.
   useLayoutEffect(() => {
     if (sheet) return;
     const el = panel.current;
@@ -179,7 +169,14 @@ export function KindInfo({
       el.style.width = `${width}px`;
       el.style.left = `${left}px`;
       el.style.maxHeight = "";
-      const height = el.offsetHeight;
+      // The hidden tabs lie at the current one's width: the panel's height
+      // with the tallest of them in place of the current one.
+      const heights = Object.values(panes.current).map(
+        (p) => p?.offsetHeight ?? 0,
+      );
+      const current = el.querySelector<HTMLElement>(".kpanes")?.offsetHeight;
+      const height =
+        el.offsetHeight - (current ?? 0) + Math.max(current ?? 0, ...heights);
       const header = row
         .closest("section.view")
         ?.querySelector(".hdr")
