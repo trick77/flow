@@ -86,6 +86,7 @@ const standard: SessionUsage = {
   subagents: [],
   helpers: { calls: 0, inputTokens: 0, outputTokens: 0 },
   started: [],
+  linked: [],
 };
 // One more turn than standard.
 const later: SessionUsage = {
@@ -210,6 +211,40 @@ describe("UsageButton", () => {
       ].join(en.usageSep),
     );
     expect(dialog.querySelector(".prov")).toBeNull();
+  });
+
+  it("counts the spec and build group, its members before the sessions started", async () => {
+    const other = (sessionId: string, costUsd: number) => ({
+      sessionId,
+      title: sessionId,
+      provider: "claude",
+      archived: false,
+      totals: { ...totals, costUsd },
+      models: [],
+    });
+    show(
+      json(200, {
+        ...standard,
+        started: [other("Reviewer", 0.5)],
+        linked: [
+          { ...other("The spec", 2), link: "spec" },
+          other("Spec reviewer", 1),
+        ],
+      } satisfies SessionUsage),
+    );
+    const dialog = open();
+    expect(await screen.findByText("$16.00")).toBeInTheDocument();
+    expect(screen.getByText(/tokens with spec and build$/)).toBeInTheDocument();
+    const rows = [...dialog.querySelectorAll(".usage-xrow .t")];
+    expect(rows.map((r) => r.textContent)).toEqual([
+      en.usageThisSession,
+      "The spec",
+      "Reviewer",
+      "Spec reviewer",
+    ]);
+    expect(
+      dialog.querySelectorAll(".usage-xrow")[1].querySelector(".d"),
+    ).toHaveTextContent(new RegExp(`^${en.usageRoleSpec}`));
   });
 
   it("reads again when the turn ends, the old figures staying", async () => {

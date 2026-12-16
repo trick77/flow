@@ -1,8 +1,20 @@
-import type { SessionUsage, TokenUsage, UsageModel } from "../api/types.gen";
+import type {
+  SessionUsage,
+  TokenUsage,
+  UsageModel,
+  UsageStarted,
+} from "../api/types.gen";
 
 // What the usage popover shows, computed from GET
 // /api/sessions/{sessionId}/usage. An absent cost is one the provider did not
-// report, never zero.
+// report, never zero. The figures cover the session and its others: so every
+// session of a spec and build group shows the same total.
+
+// others are the sessions counted with this one: those it started, and the
+// other sessions of its spec and build group with the ones they started.
+export function others(u: SessionUsage): UsageStarted[] {
+  return [...u.started, ...u.linked];
+}
 
 // Under half a cent an amount shows as nothing.
 const HALF_CENT = 0.005;
@@ -35,18 +47,18 @@ export type Money = {
 };
 
 // unreportedTurns counts the turns without a reported cost, of the session
-// and the ones it started.
+// and its others.
 export function unreportedTurns(u: SessionUsage): number {
-  return u.started.reduce(
+  return others(u).reduce(
     (n, s) => n + s.totals.unreportedTurns,
     u.totals.unreportedTurns,
   );
 }
 
-// money adds up the session and the ones it started.
+// money adds up the session and its others.
 export function money(u: SessionUsage): Money {
   let total: number | undefined;
-  for (const { totals } of [u, ...u.started]) {
+  for (const { totals } of [u, ...others(u)]) {
     total = addCost(total, totals.costUsd);
   }
   return { total, lowerBound: unreportedTurns(u) > 0 };
@@ -79,16 +91,16 @@ export function saved(u: SessionUsage): Saved | undefined {
 export type ModelRow = {
   provider: string;
   model: string;
-  // This session's turns on the model; 0: only started sessions used it.
+  // This session's turns on the model; 0: only its others used it.
   ownTurns: number;
-  // Started sessions the model worked in; 0: only this session used it.
+  // Other sessions the model worked in; 0: only this session used it.
   sessions: number;
   usage: TokenUsage;
   costUsd?: number;
 };
 
-// modelRows are the models of the session and of the ones it started, the
-// highest cost first, those without one last.
+// modelRows are the models of the session and of its others, the highest cost
+// first, those without one last.
 export function modelRows(u: SessionUsage): ModelRow[] {
   const rows = new Map<string, ModelRow>();
   const add = (m: UsageModel, ownTurns: number, sessions: number) => {
@@ -104,7 +116,7 @@ export function modelRows(u: SessionUsage): ModelRow[] {
     });
   };
   for (const m of u.models) add(m, m.turns, 0);
-  for (const s of u.started) for (const m of s.models) add(m, 0, 1);
+  for (const s of others(u)) for (const m of s.models) add(m, 0, 1);
   return [...rows.values()].sort(
     (a, b) =>
       (b.costUsd ?? -1) - (a.costUsd ?? -1) || a.model.localeCompare(b.model),
@@ -112,10 +124,10 @@ export function modelRows(u: SessionUsage): ModelRow[] {
 }
 
 // unattributed is what the models leave of the cost, of the session and each
-// one it started; under half a cent it is none.
+// of its others; under half a cent it is none.
 export function unattributed(u: SessionUsage): number {
   let rest = 0;
-  for (const { totals, models } of [u, ...u.started]) {
+  for (const { totals, models } of [u, ...others(u)]) {
     const left = models.reduce(
       (sum, m) => sum - (m.costUsd ?? 0),
       totals.costUsd ?? 0,
@@ -125,9 +137,9 @@ export function unattributed(u: SessionUsage): number {
   return rest < HALF_CENT ? 0 : rest;
 }
 
-// allTokens are the tokens of the session and the ones it started.
+// allTokens are the tokens of the session and its others.
 export function allTokens(u: SessionUsage): TokenUsage {
-  return u.started.reduce(
+  return others(u).reduce(
     (sum, s) => addTokens(sum, s.totals.usage),
     u.totals.usage,
   );

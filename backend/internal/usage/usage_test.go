@@ -276,6 +276,58 @@ func TestUsage_startedSessions(t *testing.T) {
 	})
 }
 
+// Every session of a spec and build group lists the others, archived ones too, then the sessions they started; a
+// spec not built and a session of no group list none.
+func TestUsage_linkedGroup(t *testing.T) {
+	r := newRig(t)
+	for _, id := range []string{"build", "spec", "sent", "open", "reviewer", "lone", "plain"} {
+		r.session(t, id, "claude", "api_key")
+	}
+	// The spec's build is read from the build's spec_id.
+	r.exec(t, `UPDATE sessions SET kind = 'spec' WHERE id = 'spec'`)
+	r.exec(t, `UPDATE sessions SET spec_id = 'spec', works_in = 'spec' WHERE id = 'build'`)
+	r.exec(t, `UPDATE sessions SET kind = 'spec', revision_of = 'build', revision_sent_at = ?, archived_at = ?
+		WHERE id = 'sent'`, store.Format(t0), store.Format(t0))
+	r.exec(t, `UPDATE sessions SET kind = 'spec', revision_of = 'build' WHERE id = 'open'`)
+	r.exec(t, `UPDATE sessions SET kind = 'spec' WHERE id = 'lone'`)
+	r.exec(t, `UPDATE sessions SET parent_id = 'spec', review_role = 'plan-reviewer' WHERE id = 'reviewer'`)
+	spec := "spec"
+	for i, x := range []struct {
+		id     string
+		parent *string
+		cost   float64
+	}{{"spec", nil, 1}, {"reviewer", &spec, 0.5}, {"build", nil, 4}, {"sent", nil, 2}, {"open", nil, 0.25},
+		{"lone", nil, 8}, {"plain", nil, 16}} {
+		r.turn(t, metering.Turn{SessionID: x.id, ParentSessionID: x.parent, Seq: 1, Turn: "t1", Provider: "claude",
+			StartedAt: t0.Add(time.Duration(i) * time.Hour), CostUSD: usd(x.cost)})
+	}
+
+	type row struct {
+		ID   string
+		Link apitypes.UsageLink
+		Cost float64
+	}
+	rows := func(id string) []row {
+		out := []row{}
+		for _, s := range r.get(t, id).Linked {
+			out = append(out, row{s.SessionID, s.Link, *s.Totals.CostUSD})
+		}
+		return out
+	}
+	reviewer := row{"reviewer", "", 0.5}
+	same(t, "build", rows("build"), []row{{"spec", "spec", 1}, {"sent", "revision", 2}, {"open", "revision", 0.25},
+		reviewer})
+	same(t, "open revision", rows("open"), []row{{"spec", "spec", 1}, {"build", "build", 4},
+		{"sent", "revision", 2}, reviewer})
+	same(t, "built spec", rows("spec"), []row{{"build", "build", 4}, {"sent", "revision", 2},
+		{"open", "revision", 0.25}})
+	same(t, "spec not built", rows("lone"), []row{})
+	same(t, "no group", rows("plain"), []row{})
+	if u := r.get(t, "build"); !u.Linked[1].Archived {
+		t.Errorf("sent revision: not archived: %+v", u.Linked[1])
+	}
+}
+
 // fableRates is the baseline model's list rate per lane, in nano-USD per million tokens.
 func fableRates(t *testing.T) (input, read, write, output float64) {
 	t.Helper()

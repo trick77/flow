@@ -2271,10 +2271,27 @@ type UsageTotals struct {
 	CostUSD *float64 `json:"costUsd,omitempty"`
 }
 
-// UsageStarted: A session this one started, with at least one ended turn.
+// UsageLink: A group member's place. spec: the spec session the build was started from. revision: a spec session
+// revising the build's spec. build: the build session.
+type UsageLink string
+
+// UsageLink values.
+const (
+	UsageLinkSpec     UsageLink = "spec"
+	UsageLinkRevision UsageLink = "revision"
+	UsageLinkBuild    UsageLink = "build"
+)
+
+// UsageLinkValues lists every UsageLink.
+var UsageLinkValues = []UsageLink{UsageLinkSpec, UsageLinkRevision, UsageLinkBuild}
+
+// UsageStarted: A session this one started, or one of its spec and build group or one such a session started,
+// with at least one ended turn.
 type UsageStarted struct {
-	// The started session's id.
+	// The session's id.
 	SessionID string `json:"sessionId"`
+	// Set on a member of the spec and build group. Absent: a started session.
+	Link UsageLink `json:"link,omitempty"`
 	// Its title. Absent: none, or the session is deleted.
 	Title string `json:"title,omitempty"`
 	// The provider of its last ended turn.
@@ -2330,6 +2347,10 @@ type SessionUsage struct {
 	Helpers UsageHelpers `json:"helpers"`
 	// The sessions it started, by their first turn's start.
 	Started []UsageStarted `json:"started"`
+	// The other sessions of its spec and build group, archived ones too: the build, the spec it was started from and
+	// its revisions, by their first turn's start; then the sessions those started, by the same order. Empty: a
+	// session of no group, or a spec not built.
+	Linked []UsageStarted `json:"linked"`
 	// The ended turns, in seq order. Present only when asked for with turns=true.
 	Turns []UsageTurn `json:"turns,omitempty"`
 }

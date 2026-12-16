@@ -36,6 +36,9 @@ type Ledger interface {
 	StartedTurns(ctx context.Context, parentID string) ([]metering.Turn, error)
 	// StartedTurnModels are the models of those turns, by session, seq and model.
 	StartedTurnModels(ctx context.Context, parentID string) ([]metering.TurnModel, error)
+	// Group is the build session buildID with the spec it was started from (spec_id) and the specs revising it
+	// (revision_of), archived ones too, oldest first; a row the build no longer names is left out.
+	Group(ctx context.Context, buildID string) ([]GroupMember, error)
 	// WindowTurns are the turns that ended in the half-open window, by end.
 	WindowTurns(ctx context.Context, from, to string) ([]WindowTurn, error)
 	// WindowTurnModels are the model rows of those turns, matched by session and seq.
@@ -143,6 +146,10 @@ func (a *API) usage(ctx context.Context, se sessions.Session, withTurns bool, ta
 	if err != nil {
 		return none, err
 	}
+	linked, err := a.linked(ctx, se)
+	if err != nil {
+		return none, err
+	}
 	ans := answer{SessionUsage: apitypes.SessionUsage{
 		SessionID: se.ID, Provider: se.Provider,
 		Composition: se.Composition,
@@ -151,6 +158,7 @@ func (a *API) usage(ctx context.Context, se sessions.Session, withTurns bool, ta
 		Subagents:   byAgentType(subagents),
 		Helpers:     apitypes.UsageHelpers{Calls: calls, InputTokens: in, OutputTokens: out, CostUSD: cost},
 		Started:     started,
+		Linked:      linked,
 	}}
 	ans.Baseline = baseline(se, slices.Concat(turns, startedTurns), slices.Concat(models, startedModels))
 	if withTurns {
@@ -161,6 +169,63 @@ func (a *API) usage(ctx context.Context, se sessions.Session, withTurns bool, ta
 		ans.Turns = turnList(listed, models, subagents)
 	}
 	return ans, nil
+}
+
+// linked lists the other sessions of se's spec and build group (Ledger.Group), then the sessions they started, each
+// part as started orders it. The group's build is se, or the one a spec was built into or revises; a spec not built
+// has none.
+func (a *API) linked(ctx context.Context, se sessions.Session) ([]apitypes.UsageStarted, error) {
+	build := &se.ID
+	if se.Kind == string(apitypes.SessionKindSpec) {
+		build = cmp.Or(se.BuiltBy, se.RevisionOf)
+	}
+	if build == nil {
+		return []apitypes.UsageStarted{}, nil
+	}
+	members, err := a.Ledger.Group(ctx, *build)
+	if err != nil {
+		return nil, err
+	}
+	link := map[string]apitypes.UsageLink{}
+	var turns, startedTurns []metering.Turn
+	var models, startedModels []metering.TurnModel
+	for _, m := range members {
+		if m.ID == se.ID {
+			continue
+		}
+		link[m.ID] = apitypes.UsageLink(m.Link)
+		for _, read := range []struct {
+			turns  func(context.Context, string) ([]metering.Turn, error)
+			models func(context.Context, string) ([]metering.TurnModel, error)
+			t      *[]metering.Turn
+			m      *[]metering.TurnModel
+		}{
+			{a.Ledger.Turns, a.Ledger.TurnModels, &turns, &models},
+			{a.Ledger.StartedTurns, a.Ledger.StartedTurnModels, &startedTurns, &startedModels},
+		} {
+			t, err := read.turns(ctx, m.ID)
+			if err != nil {
+				return nil, err
+			}
+			ms, err := read.models(ctx, m.ID)
+			if err != nil {
+				return nil, err
+			}
+			*read.t, *read.m = append(*read.t, t...), append(*read.m, ms...)
+		}
+	}
+	own, err := a.started(ctx, turns, models)
+	if err != nil {
+		return nil, err
+	}
+	for i := range own {
+		own[i].Link = link[own[i].SessionID]
+	}
+	theirs, err := a.started(ctx, startedTurns, startedModels)
+	if err != nil {
+		return nil, err
+	}
+	return append(own, theirs...), nil
 }
 
 // turnKey names a turn across sessions.

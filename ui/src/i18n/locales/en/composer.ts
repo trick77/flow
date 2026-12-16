@@ -309,6 +309,8 @@ export const composer = {
   usageTokensFact: "{{n}} tokens",
   // The turns and the time beside it are this session's alone.
   usageTokensFactAll: "{{n}} tokens with started sessions",
+  // The spec and build group is in it: the same figure in each of its sessions.
+  usageTokensFactGroup: "{{n}} tokens with spec and build",
   // What the composition saved against one model for everything: an estimate.
   usageSavedAmount: "≈ {{amount}}",
   usageSavedThan: "less than all on {{model}}",
@@ -339,8 +341,8 @@ export const composer = {
   usageByModel: "By model",
   usageByModelCols: `tokens${EN}·${EN}cost`,
   usageModelTurns: "{{n}} of {{of}} turns",
-  usageModelSessions_one: "{{n}} started session",
-  usageModelSessions_other: "{{n}} started sessions",
+  usageModelSessions_one: "{{n}} other session",
+  usageModelSessions_other: "{{n}} other sessions",
   usageUnattributed: "Not attributed to a model",
   usageTokens: "Tokens",
   usageTokensTotal: "{{n}} in total",
@@ -360,6 +362,9 @@ export const composer = {
   usageRolePlanReviewer: "Plan reviewer",
   usageRoleReviewer: "Reviewer",
   usageRoleStarted: "Started session",
+  usageRoleSpec: "Spec",
+  usageRoleRevision: "Spec revision",
+  usageRoleBuild: "Build",
   usageUntitled: "Untitled session",
   usageNotInTotal: "Not in the total",
   usageHelperCalls: "Flow's own calls",
