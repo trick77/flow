@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Course, CourseStep } from "../api/types.gen";
 import { json, routeFetch } from "../test/routeFetch";
 import type { PlanItem } from "../timeline/fold";
-import type { Now } from "./model";
+import { now, type Now } from "./model";
 import { useSay, WaitingOn, WaitLine, waitOf } from "./WaitLine";
 
 const step = (
@@ -79,6 +79,7 @@ function Line({
     <WaitLine
       kind={wait.kind}
       repo={wait.repo}
+      offer={wait.offer}
       sessionId="s1"
       course={c}
       plan={p?.open ? p : undefined}
@@ -296,7 +297,7 @@ describe("WaitLine", () => {
         "go-seg",
       ]);
       expect(sub(container)).toBe(
-        "merges #20, releases · deploy waits on you again",
+        "merges #20, releases · deploy is offered after",
       );
       fireEvent.click(screen.getByRole("radio", { name: "through Merge" }));
       expect(sub(container)).toBe("merges #20 · release waits on you again");
@@ -443,6 +444,92 @@ describe("WaitLine", () => {
       ]);
       const u = show(unoffered, "deploy");
       expect(u.container).toBeEmptyDOMElement();
+    });
+
+    describe("offered to a session that never deployed", () => {
+      // No deploy step listed: the server lists it only once the session
+      // first called the tool.
+      const released = (
+        more: Partial<Course> = {},
+        rel: CourseStep["state"] = "done",
+        mergeState: CourseStep["state"] = "done",
+      ) =>
+        course(
+          [
+            step("units", "done"),
+            step("gate", "done"),
+            step("merge", mergeState, { pr: 20 }),
+            step("release", rel),
+          ],
+          { deployable: true, head: HEAD, ...more },
+        );
+      // The wait line from the course's real now(), the session idle.
+      const real = (c: Course) => {
+        const n = now(
+          { status: "idle", course: c, lastActivityAt: "2026-12-16T08:00:00Z" },
+          [],
+        );
+        return { n, r: render(<Line c={c} now={n} />) };
+      };
+
+      it("offers Deploy once released though nothing waits, and sends its word", async () => {
+        const calls = routeFetch({
+          "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
+        });
+        const c = released();
+        const { n } = real(c);
+        // Nothing waits: the sidebar and the composer's bar stay quiet.
+        expect(n).toBeUndefined();
+        expect(
+          screen.getByText(/^Released\s·\sdeploy when you want$/),
+        ).toBeInTheDocument();
+        expect(screen.queryByText(/Waiting on you/)).toBeNull();
+        expect(buttons()).toEqual([["Deploy", "btn primary"]]);
+        fireEvent.click(screen.getByRole("button", { name: "Deploy" }));
+        const b = await sent(calls);
+        expect(b).toMatchObject({
+          text: "Deploy. Stay in this turn until the deploy is done.",
+          go: { through: "deploy" },
+        });
+      });
+
+      it("says merged in a cycle without a release", () => {
+        const c = course(
+          [step("gate", "done"), step("merge", "done", { pr: 20 })],
+          { deployable: true },
+        );
+        real(c);
+        expect(
+          screen.getByText(/^Merged\s·\sdeploy when you want$/),
+        ).toBeInTheDocument();
+      });
+
+      it("offers nothing while a release is in CI, a deploy runs, not deployable, or before a merge", () => {
+        const cases: Course[] = [
+          released({}, "ci"),
+          released({
+            deploy: { state: "running", at: "2026-12-16T08:00:00Z" },
+          }),
+          released({ deployable: false }),
+        ];
+        for (const c of cases) {
+          const { r } = real(c);
+          expect(r.container).toBeEmptyDOMElement();
+          r.unmount();
+        }
+        // No merge of the cycle in, though nothing else waits.
+        const r = render(<Line c={released({}, "done", "off")} />);
+        expect(r.container).toBeEmptyDOMElement();
+      });
+
+      it("offers nothing while the session works or a message goes out", () => {
+        const c = released();
+        for (const more of [{ idle: false }, { sending: true }]) {
+          const r = render(<Line c={c} {...more} />);
+          expect(r.container).toBeEmptyDOMElement();
+          r.unmount();
+        }
+      });
     });
   });
 
