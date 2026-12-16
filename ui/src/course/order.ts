@@ -21,6 +21,7 @@ import {
   unitsOf,
   type Station,
 } from "./model";
+import { specFrozen } from "../shell/specs";
 
 // The work order: a task and every session that works on it (its spec, its
 // build, the units and checks they start), shown as one slip with the same
@@ -306,8 +307,11 @@ const STAMP: Partial<Record<CourseState, Stamp>> = {
 };
 
 // stampOf is a step's stamp. "you" covers only a step not through yet: at a
-// refused merge now() waits on the owner too, and the slip says refused.
-function stampOf(s: CourseStep, waits: boolean): Stamp {
+// refused merge now() waits on the owner too, and the slip says refused. A
+// frozen spec's steps rest (rests): one it last stood at runs no more, it
+// stamps as one that never came.
+function stampOf(s: CourseStep, waits: boolean, rests: boolean): Stamp {
+  if (rests && s.state === "running") return "pending";
   if (waits && (s.state === "pending" || s.state === "running")) return "you";
   return STAMP[s.state] ?? "pending";
 }
@@ -338,11 +342,20 @@ export function slipOf(order: Order, o: SlipStatus): Slip {
           turnStartedAt: lead.turnStartedAt,
           lastActivityAt: lead.lastActivityAt,
           course: c,
+          kind: lead.kind,
+          builtBy: lead.builtBy,
+          revisionSentAt: lead.revisionSentAt,
         },
         o.started,
       );
   const waits = n?.mode === "you" && n.step ? stepKey(n.step) : undefined;
-  const cur = shownCurrent(c);
+  // A frozen lead (a spec built simply) rests: no step is current, none runs.
+  const rests = specFrozen(lead);
+  const cur = rests ? undefined : shownCurrent(c);
+  // The planning's steps are a built spec's (a build's spec step names it):
+  // they rest the same way.
+  const planRests =
+    order.planning !== undefined && specFrozen(order.planning.session);
   const curKey = cur && stepKey(cur);
   const here = order.here;
 
@@ -360,7 +373,11 @@ export function slipOf(order: Order, o: SlipStatus): Slip {
       own && (s.id === "units" || s.id === "fixes")
         ? unitCount(c, s.id)
         : undefined;
-    const stamp = stampOf(s, own && waits === stepKey(s));
+    const stamp = stampOf(
+      s,
+      own && waits === stepKey(s),
+      own ? rests : planRests,
+    );
     return {
       id: s.id,
       ...(s.repo !== undefined && { repo: s.repo }),

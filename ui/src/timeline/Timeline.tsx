@@ -643,6 +643,7 @@ export function Timeline({
   pinAt,
   preview,
   waitsAt,
+  rests = false,
   ...ctx
 }: {
   sessionId: string;
@@ -670,6 +671,9 @@ export function Timeline({
   // The step key (stepKey) the course waits on the owner at: its newest
   // marker says so.
   waitsAt?: string;
+  // The session runs no more (a frozen spec): a step's pass that never
+  // ended rests in its marker, neither running nor waiting.
+  rests?: boolean;
   // The composer, pinned to the scroller's bottom: the scrollbar runs the
   // full height behind it.
   dock?: ReactNode;
@@ -1044,6 +1048,7 @@ export function Timeline({
           item={it}
           open={open}
           wait={it === waitMark}
+          rest={rests}
           onToggle={() => setOpened((o) => ({ ...o, [it.key]: !open }))}
         />,
       );

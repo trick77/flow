@@ -13,6 +13,7 @@ import type {
   SessionSummary,
 } from "../api/types.gen";
 import { formatDateTime, formatNumber, formatTime } from "../i18n/format";
+import { specFrozen } from "../shell/specs";
 
 // short is a commit id as git shows it short.
 export function short(sha: string | undefined): string {
@@ -296,16 +297,24 @@ const works = (status: SessionSummary["status"]) =>
 
 // now reads where an orchestrator session's course stands from what Flow
 // already holds: the session's status, its course, the sessions it started.
-// Undefined without a course, and once nothing is left to wait for.
+// Undefined without a course, once nothing is left to wait for, and for a
+// frozen spec (specFrozen): the server takes no message there, its build
+// carries on, so its course waits on nobody whatever step it last stood at.
 export function now(
   session: Pick<
     SessionSummary,
-    "status" | "turnStartedAt" | "lastActivityAt" | "course"
+    | "status"
+    | "turnStartedAt"
+    | "lastActivityAt"
+    | "course"
+    | "kind"
+    | "builtBy"
+    | "revisionSentAt"
   >,
   started: readonly Pick<SessionSummary, "status" | "turnStartedAt">[],
 ): Now | undefined {
   const c = session.course;
-  if (!c) return undefined;
+  if (!c || specFrozen(session)) return undefined;
   const step = shownCurrent(c);
   const idle = session.lastActivityAt;
   if (needs(session.status))
