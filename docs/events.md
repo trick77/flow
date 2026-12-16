@@ -855,8 +855,8 @@ every subagent call (`subagentPolicy`), in both compositions: they are fixed, no
 tool's own `model` and `effort` fields win over a definition's, so a call of a subagent the start defined (`Explore`;
 in `orchestrated` also `implementer` and `plan-reviewer`) loses both and runs on its definition. A defined subagent the start check
 found missing (Notice codes, `agents_missing`) is treated like a type Flow did not define, so a built-in of the same
-name does not run on its own model. `Plan` loses `model`, so it runs on the session's model, and gets effort `medium`. Every other type,
-a call without `subagent_type` included, gets model `opus` and effort `medium`. An owner's own subagent whose definition names another model runs on `opus` too: the hook sees the call, not the
+name does not run on its own model. `Plan` loses `model`, so it runs on the session's model, and loses `effort` too. Every other type,
+a call without `subagent_type` included, gets model `opus` and loses `effort`: both run at Claude Code's own. An owner's own subagent whose definition names another model runs on `opus` too: the hook sees the call, not the
 definition. A call with `subagent_type: "fork"` is refused (deny with a reason): the Agent tool ignores `model` and
 `effort` for a fork, so it would run on the session's model and effort, which the role does not
 allow. Not covered: a forked skill (`code-review`). It starts through the Skill tool, so neither the hook nor the policy
