@@ -26,9 +26,9 @@ NPM_SHA256=fa0711dd513fa1386bbad3962a292cb813461cb57dedf07d6eb7efe76dffe897
 # Claude Code CLI, the native build: its release bucket's <version>/manifest.json. The version the sidecar's
 # Claude Agent SDK names as claudeCodeVersion (sidecar/package-lock.json, the SDK's package.json);
 # sidecar/src/pins.test.ts fails when the two differ.
-CLAUDE_VERSION=2.1.341
-CLAUDE_SHA256_amd64=7ed575937424744e244f16560d71438c1f4e77f3d1487b24d153d2750eb4baaa
-CLAUDE_SHA256_arm64=b406fb810df10643416b6699bcab0c64a4bb6c7a766b5c09a591ae0f7d3f6b91
+CLAUDE_VERSION=2.1.348
+CLAUDE_SHA256_amd64=4b9d91c439fe61367d06c797a894a59838b82b8b381425660361cf04cfcc5257
+CLAUDE_SHA256_arm64=e39ac5dcb574a0bb2055c2e1b192f9ec81e4a2b9d42fd07e7fa119d04f06f8ee
 
 # OpenCode v2: GitHub releases of anomalyco/opencode, SHA256SUMS (v2 is not on npm, whose latest is 1.x).
 OPENCODE_VERSION=2.5.1
