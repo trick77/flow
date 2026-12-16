@@ -184,14 +184,15 @@ against targeted escapes.
 - **Session role** (`sessions.role`: `standard`, `orchestrator`). Set at creation and fixed: a Claude session whose
   model is a composition's id becomes an `orchestrator` session on the model and effort it resolves to; the row
   records the id (`sessions.composition`; an orchestrator row without a known one counts as `orchestrated`). Three
-  compositions, fixed, not configurable. All: the orchestrator runs on `claude-fable-5-2` at `medium` (plans, briefs,
-  checks, commits), subagent `Explore` on `claude-sonnet-5-5` at `medium` (search; tools Read, Grep, Glob, Bash); a
+  compositions, fixed, not configurable. All: the orchestrator runs on `claude-fable-5-2` (plans, briefs, checks,
+  commits), subagent `Explore` on `claude-sonnet-5-5` (search; tools Read, Grep, Glob, Bash); a
   `plan-reviewer` without tools checks the plan once, from its text alone (answers `OBJECTIONS:`); the code review is
   Claude Code's own `code-review` skill. Why: a fresh context per step re-read the code every time (measured: 19.5 min
   to a small request's first plan), so whatever the next step needs again stays in one warm
   context. A row keeps the model and effort it was created with; subagents and role text always come from the current
   composition. `orchestrated`: subagents `implementer` (one brief per call, no further subagents) and `plan-reviewer`,
-  both on `claude-opus-5-5` at `medium`.
+  both on `claude-opus-5-5`. No role names an effort: each runs at its model's own (the orchestrator row at
+  `default`), the owner's decision.
   `orchestrated-opencode` and `orchestrated-mimo`: neither subagent; sessions the orchestrator starts implement, in its
   worktrees, and check the plan (see 6, "Implementer sessions", "Review sessions"), at the model's default effort, on
   `deepseek/deepseek-flash` and `xiaomi-token-plan-sgp/mimo-v2.6-pro`. A composition is available only with the
@@ -566,8 +567,8 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
   efforts the catalog names for it; Flow drops another effort on create and refuses it on a change. After a model
   change the adapter takes an effort the new model has no variant for back to default and logs it
   (`session.settings`). A model runs at the variant its effort names when Flow knows the model's variants
-  (`deepseek/deepseek-flash`: low, high, max; default is high, the owner's decision), every other model at its
-  provider's default. `xiaomi-token-plan-sgp/mimo-v2.6-pro` has no variants in OpenCode: no efforts offered, it runs
+  (`deepseek/deepseek-flash`: low, high, max), every other model at its provider's default. Default sends no
+  variant on any model, so it runs at its provider's default (the owner's decision). `xiaomi-token-plan-sgp/mimo-v2.6-pro` has no variants in OpenCode: no efforts offered, it runs
   at the provider's default (the owner's decision).
 
 ### 2. Event log format
