@@ -251,7 +251,8 @@ What leaves the server, always with Flow's fixed instruction, to that provider (
   recap is added when older entries no longer fit. Never tool output, file contents, thinking, subagent text or attachments. Secrets entered through a
   secret request never reach an event, and the host masks known secrets in content events (docs/architecture.md,
   "Session secrets"). A recap call runs once a session with a finished turn has been quiet for 15 minutes, or once its
-  finished turns have waited 15 minutes in a session that stays busy (an archived one at once), checked every minute
+  finished turns have waited 15 minutes in a session that stays busy (an archived one at once), and every 15 minutes
+  for a turn running longer, on what it logged since (its latest reply instead of a final one), checked every minute
   while the sandbox is warm.
 - Doing: while a turn runs, what the main agent wrote since the last call (its text to the owner and the short
   descriptions of the subagent calls it starts), the newest 3000 characters; at once for a turn's first text, then at

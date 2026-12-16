@@ -476,9 +476,16 @@ func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 			args = append(args, m.LastSeq)
 			// The first turn end no entry covers stamps when the recap is due at the latest. A repeated turn end the
 			// recap already covers must not stamp: the next real turn would inherit an old stamp and be due at once.
-			q += `, recap_pending_at = CASE WHEN archived_at IS NULL AND recap_pending_at IS NULL AND ? > recap_seq
-				THEN ? ELSE recap_pending_at END`
-			args = append(args, m.LastSeq, at)
+			// For that a turn end the recap already covers clears a stamp a look at the running turn left (the look
+			// read its turn.ended before the mirror did).
+			q += `, recap_pending_at = CASE WHEN archived_at IS NOT NULL THEN recap_pending_at
+				WHEN max(turn_end_seq, ?) <= recap_seq THEN NULL
+				WHEN recap_pending_at IS NULL AND ? > recap_seq THEN ? ELSE recap_pending_at END`
+			args = append(args, m.LastSeq, m.LastSeq, at)
+		} else {
+			// A turn a stop cut off leaves no turn to wait for: a look's stamp goes unless finished turns still wait.
+			q += `, recap_pending_at = CASE WHEN archived_at IS NULL AND turn_end_seq <= recap_seq THEN NULL
+				ELSE recap_pending_at END`
 		}
 	}
 	// A set-aside session never hides something that needs the owner: it comes back to the main list. An unseen mark
@@ -713,16 +720,20 @@ func (s SQL) SettleIdle(ctx context.Context, before, now time.Time) ([]string, e
 }
 
 // RecapDue implements Store. A live row is due while a finished turn no entry covers waits: quiet with no turn
-// running, or its pending stamp is not after pendingBefore, also mid-turn; only the turn running now waits for its
-// end. An archived row is due by recap_closed alone: its final pass reads the log to its end, whatever was mirrored,
-// and a turn a sandbox stop cut off keeps turn_started_at.
+// running, or its pending stamp is not after pendingBefore, also mid-turn. A turn running since pendingBefore is due
+// itself while it logged past the cursor and neither an entry nor a look (recap_pending_at) is that recent: the arm
+// recapInTurn repeats. An archived row is due by recap_closed alone: its final pass reads the log to its end,
+// whatever was mirrored, and a turn a sandbox stop cut off keeps turn_started_at.
 func (s SQL) RecapDue(ctx context.Context, quietBefore, pendingBefore time.Time) ([]Session, error) {
+	pending := store.Format(pendingBefore)
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions
 		WHERE parent_id IS NULL AND (
 			(archived_at IS NULL AND turn_end_seq > recap_seq AND
 				((turn_started_at IS NULL AND last_activity_at <= ?) OR recap_pending_at <= ?))
+			OR (archived_at IS NULL AND turn_started_at <= ? AND last_seq > recap_seq AND
+				(recap_at IS NULL OR recap_at <= ?) AND (recap_pending_at IS NULL OR recap_pending_at <= ?))
 			OR (archived_at IS NOT NULL AND recap_closed = 0))
-		ORDER BY last_activity_at, id`, store.Format(quietBefore), store.Format(pendingBefore))
+		ORDER BY last_activity_at, id`, store.Format(quietBefore), pending, pending, pending, pending)
 	if err != nil {
 		return nil, err
 	}
@@ -741,7 +752,9 @@ func (s SQL) RecapDue(ctx context.Context, quietBefore, pendingBefore time.Time)
 // AddRecap implements Store. updated_at and last_activity_at stay: a recap is no activity of the session. recap_at
 // moves with every stored entry, also when the recap text stays: the UI reloads the entries when it changes.
 // recap_pending_at restamps to now when the run covered everything it read (to reached upTo) and a turn ended since;
-// a run that stopped before that keeps the old stamp, so the next pass takes the turns it knew about.
+// a run that stopped before that keeps the old stamp, so the next pass takes the turns it knew about. A cursor moved
+// into the turn still running stamps now, entry or not (a skip writes none): its next look waits an interval. Not
+// after a turn a stop cut off (no turn running, no turn.ended): no turn waits, and the next would inherit the stamp.
 func (s SQL) AddRecap(ctx context.Context, id string, archived bool, after, to, upTo int64, entry, recap string,
 	now time.Time) (bool, error) {
 	if to <= after {
@@ -758,11 +771,13 @@ func (s SQL) AddRecap(ctx context.Context, id string, archived bool, after, to, 
 		recap = CASE WHEN ? = '' THEN recap ELSE ? END,
 		recap_at = CASE WHEN ? = '' AND ? = '' THEN recap_at ELSE ? END,
 		recap_pending_at = CASE
+			WHEN archived_at IS NULL AND turn_started_at IS NOT NULL AND turn_end_seq < ? THEN ?
 			WHEN turn_end_seq <= ? THEN NULL
 			WHEN ? < ? THEN recap_pending_at
 			ELSE ? END
 		WHERE id = ? AND recap_seq = ? AND (archived_at IS NOT NULL) = ?`,
-		to, recap, recap, recap, entry, store.Format(now), to, to, upTo, store.Format(now), id, after, archived)
+		to, recap, recap, recap, entry, store.Format(now), to, store.Format(now), to, to, upTo, store.Format(now), id,
+		after, archived)
 	if err != nil {
 		return false, err
 	}

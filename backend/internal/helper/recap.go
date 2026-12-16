@@ -19,7 +19,7 @@ const TaskRecap = "recap"
 // Kinds of a RecapItem.
 const (
 	RecapOwner       = "person"        // a message of the person (or of the parent session to its child)
-	RecapAgent       = "agent"         // the agent's last reply of a turn
+	RecapAgent       = "agent"         // the agent's last reply of a turn (of a running one: its latest so far)
 	RecapCommit      = "commit"        // commits added
 	RecapPullRequest = "pull_request"  // a pull request opened or changed
 	RecapMergeGuard  = "merge_guard"   // Flow refused a merge, or the person let a commit through
@@ -31,7 +31,7 @@ const (
 const (
 	// RecapItemRunes caps one item's text.
 	RecapItemRunes = 1500
-	// RecapDeltaRunes is the budget a caller keeps one call's Delta under (it splits a larger one at a turn's end).
+	// RecapDeltaRunes is the budget a caller keeps one call's Delta under (it splits a larger one at a turn's end, or where a running turn's slice starts).
 	RecapDeltaRunes = 12000
 	// RecapEntriesRunes bounds the entries of a long session: the newest that fit this many runes are sent, oldest
 	// first, and the current recap stands in for the ones left out.
@@ -57,6 +57,8 @@ type RecapInput struct {
 	Delta   []RecapItem // what happened since the last entry, in log order
 	// Recap is the session's current recap ("" for none), sent only when entries are left out: it stands in for them.
 	Recap string
+	// Running: Delta's last turn is still running, its agent item the latest reply so far.
+	Running bool
 }
 
 // RecapResult holds one call's answer: Entry is never "" when ok; Recap is "" when the answer had no usable recap part (the caller keeps
@@ -74,7 +76,9 @@ const recapPrompt = "You keep the log of a coding session between a person and a
 	"session's title, the log entries written so far, and what happened since the last entry: the person's " +
 	"messages, the agent's final reply of each turn, commits, pull requests, merges Flow's merge guard " +
 	"refused or the person let through, and, when there is one, the start of the approved spec the session " +
-	"builds or of the plan the agent proposed. Answer in plain text without " +
+	"builds or of the plan the agent proposed. When the input says the last turn is still running, its reply " +
+	"is the agent's latest so far and the entry says what is under way and what is done, never that it is " +
+	"finished. Answer in plain text without " +
 	"Markdown, in two parts, each starting on its own line with its label. ENTRY: one to three sentences on what " +
 	"happened since the last entry: what was asked, decided, built, rejected or left open. With no entries so " +
 	"far, the entry opens with what the session is about. RECAP: at most three " +
@@ -182,7 +186,11 @@ func recapMessage(in RecapInput) (string, bool) {
 			fmt.Fprintf(&b, "%d. %s\n", i+1, entries[i])
 		}
 	}
-	b.WriteString("\nSince the last entry:\n")
+	if in.Running {
+		b.WriteString("\nSince the last entry, the last turn still running:\n")
+	} else {
+		b.WriteString("\nSince the last entry:\n")
+	}
 	b.WriteString(delta.String())
 	return strings.TrimRight(b.String(), "\n"), true
 }

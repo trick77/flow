@@ -153,8 +153,8 @@ type Service struct {
 	// IdleStopAfter is how long a running host goes without activity before RunIdle stops it
 	// (BACKEND_SESSION_IDLE_STOP); 0 turns the rule off, not the upgrade stop (upgradeStopOne). IdleTick is how often RunIdle looks (0: DefaultIdleTick).
 	IdleStopAfter, IdleTick time.Duration
-	// Recaps, when set, writes the recap entries of sessions whose finished turns no entry covers (RunRecap,
-	// internal/helper); nil: no recaps.
+	// Recaps, when set, writes the recap entries of sessions whose finished turns no entry covers, and of turns
+	// running for DefaultRecapEvery (RunRecap, internal/helper); nil: no recaps.
 	Recaps Recapper
 	// Doings sums up a running turn in a few words for the sidebar (doing.go); nil sums up none.
 	Doings Doer

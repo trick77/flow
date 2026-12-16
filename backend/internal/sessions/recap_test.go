@@ -848,3 +848,348 @@ func TestRecap_liveRunAtArchive(t *testing.T) {
 		t.Errorf("short: cursor %d, closed %v, entries %v", se.RecapSeq, se.RecapClosed, entryTexts(t, r, short))
 	}
 }
+
+// runningSession makes a session whose turn started at started and whose log is evs, mirrored up to their last seq.
+func runningSession(t *testing.T, r *rig, lg *recapLog, evs []event.Event, started time.Time) string {
+	t.Helper()
+	id := newSession(t, r)
+	lg.mu.Lock()
+	lg.logs[id] = evs
+	lg.mu.Unlock()
+	if err := r.svc.Store.ApplyMirror(t.Context(), id,
+		Mirror{LastSeq: evs[len(evs)-1].Seq, At: started, TurnStarted: true}); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// logMore appends evs to the session's log and mirrors them as the follower would: turnEnded when the last is the
+// turn's end.
+func logMore(t *testing.T, r *rig, lg *recapLog, id string, at time.Time, turnEnded bool, evs ...event.Event) {
+	t.Helper()
+	lg.mu.Lock()
+	lg.logs[id] = append(lg.logs[id], evs...)
+	lg.mu.Unlock()
+	if err := r.svc.Store.ApplyMirror(t.Context(), id,
+		Mirror{LastSeq: evs[len(evs)-1].Seq, At: at, TurnEnded: turnEnded}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// entryRanges is each recap entry's (from, to] as [from, to].
+func entryRanges(t *testing.T, r *rig, id string) [][2]int64 {
+	t.Helper()
+	es, err := r.svc.Store.RecapEntries(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := [][2]int64{}
+	for _, e := range es {
+		out = append(out, [2]int64{e.FromSeq, e.ToSeq})
+	}
+	return out
+}
+
+// A turn still running is recapped once it is RecapEvery old, marked running for the helper, and again every
+// RecapEvery from only what it logged since; once it ends, the ordinary rule recaps the rest. Every event lands in
+// exactly one entry.
+func TestRecap_runningTurn(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	start := *now
+	id := runningSession(t, r, lg, []event.Event{owner(t, 1, "build "+long(300)), agentText(t, 2, "starting "+long(250))},
+		start)
+	at := func(d time.Duration) { *now = start.Add(d) }
+
+	at(14 * time.Minute)
+	if recapPass(t, r); len(rc.inputs()) != 0 || lg.readCount() != 0 {
+		t.Fatalf("14 min: calls %d, reads %d", len(rc.inputs()), lg.readCount())
+	}
+	at(15 * time.Minute)
+	if n := recapPass(t, r); n != 1 {
+		t.Fatalf("15 min: stored %d", n)
+	}
+	in := rc.inputs()
+	want := []helper.RecapItem{{Kind: helper.RecapOwner, Text: "build " + long(300)},
+		{Kind: helper.RecapAgent, Text: "starting " + long(250)}}
+	if len(in) != 1 || !in[0].Running || !slices.Equal(in[0].Delta, want) {
+		t.Fatalf("15 min: inputs %+v", in)
+	}
+	if se := row(t, r, id); se.RecapSeq != 2 || se.Recap != "recap 1" || se.RecapPendingAt == nil ||
+		!se.RecapPendingAt.Equal(now.Truncate(time.Millisecond)) {
+		t.Fatalf("15 min: cursor %d, recap %q, pending %v", se.RecapSeq, se.Recap, se.RecapPendingAt)
+	}
+	reads := lg.readCount()
+	if recapPass(t, r); len(rc.inputs()) != 1 || lg.readCount() != reads {
+		t.Fatalf("looked again at once: calls %d, reads %d", len(rc.inputs()), lg.readCount()-reads)
+	}
+
+	logMore(t, r, lg, id, start.Add(20*time.Minute), false, agentText(t, 3, "phase two "+long(250)),
+		recapEv(t, 4, event.KindCommitsAdded, event.CommitsAdded{Repo: "trick77/toolkit", Count: 1}))
+	at(29 * time.Minute)
+	if recapPass(t, r); len(rc.inputs()) != 1 || lg.readCount() != reads {
+		t.Fatalf("29 min: calls %d", len(rc.inputs()))
+	}
+	at(30 * time.Minute)
+	if n := recapPass(t, r); n != 1 {
+		t.Fatalf("30 min: stored %d", n)
+	}
+	in = rc.inputs()
+	want = []helper.RecapItem{{Kind: helper.RecapCommit, Text: "1 commit(s) in trick77/toolkit"},
+		{Kind: helper.RecapAgent, Text: "phase two " + long(250)}}
+	if len(in) != 2 || !in[1].Running || !slices.Equal(in[1].Delta, want) || !slices.Equal(in[1].Entries, []string{"entry 1"}) {
+		t.Fatalf("30 min: inputs %+v", in)
+	}
+
+	// The turn ends: the rest waits for the ordinary rule, from the last look on.
+	logMore(t, r, lg, id, start.Add(31*time.Minute), true, agentText(t, 5, "all done "+long(250)), turnEnd(t, 6))
+	at(44 * time.Minute)
+	if recapPass(t, r); len(rc.inputs()) != 2 {
+		t.Fatalf("44 min: calls %d", len(rc.inputs()))
+	}
+	at(45 * time.Minute)
+	if n := recapPass(t, r); n != 1 {
+		t.Fatalf("45 min: stored %d", n)
+	}
+	in = rc.inputs()
+	if len(in) != 3 || in[2].Running || !slices.Equal(in[2].Delta,
+		[]helper.RecapItem{{Kind: helper.RecapAgent, Text: "all done " + long(250)}}) {
+		t.Fatalf("45 min: inputs %+v", in)
+	}
+	if got := entryRanges(t, r, id); !slices.Equal(got, [][2]int64{{1, 2}, {3, 4}, {5, 6}}) {
+		t.Errorf("entries %v", got)
+	}
+	if se := row(t, r, id); se.RecapSeq != 6 || se.RecapPendingAt != nil {
+		t.Errorf("cursor %d, pending %v", se.RecapSeq, se.RecapPendingAt)
+	}
+	at(2 * time.Hour)
+	if recapPass(t, r); len(rc.inputs()) != 3 {
+		t.Errorf("recapped again: calls %d", len(rc.inputs()))
+	}
+}
+
+// A running turn that said almost nothing costs no call and writes nothing: its cursor stays, the next look waits an
+// interval, and the slice goes into the next recap with what followed it. So does one whose plan waits for the
+// person's decision, until it is decided.
+func TestRecap_runningTurnSmall(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	start := *now
+	at := func(d time.Duration) { *now = start.Add(d) }
+	small := runningSession(t, r, lg, []event.Event{owner(t, 1, "go"), agentText(t, 2, "ok")}, start)
+	plan := runningSession(t, r, lg, []event.Event{owner(t, 1, "plan it"),
+		recapEv(t, 2, event.KindPlanProposed, event.PlanProposed{RequestID: "a", Plan: "# The plan"})}, start)
+
+	at(15 * time.Minute)
+	if n := recapPass(t, r); n != 0 || len(rc.inputs()) != 0 || lg.readCount() != 2 {
+		t.Fatalf("15 min: stored %d, calls %d, reads %d", n, len(rc.inputs()), lg.readCount())
+	}
+	for _, id := range []string{small, plan} {
+		if se := row(t, r, id); se.RecapSeq != 0 || se.RecapPendingAt == nil || len(entryTexts(t, r, id)) != 0 {
+			t.Fatalf("%s: cursor %d, pending %v", id, se.RecapSeq, se.RecapPendingAt)
+		}
+	}
+	at(16 * time.Minute)
+	if recapPass(t, r); lg.readCount() != 2 {
+		t.Fatalf("16 min: read again %d", lg.readCount()-2)
+	}
+
+	logMore(t, r, lg, small, start.Add(20*time.Minute), false, agentText(t, 3, long(300)))
+	logMore(t, r, lg, plan, start.Add(20*time.Minute), false,
+		recapEv(t, 3, event.KindPlanResolved, event.PlanResolved{RequestID: "a", Decision: event.PlanDecisionApproved}))
+	at(30 * time.Minute)
+	if n := recapPass(t, r); n != 2 {
+		t.Fatalf("30 min: stored %d", n)
+	}
+	byDelta := map[string][]helper.RecapItem{}
+	for _, in := range rc.inputs() {
+		byDelta[in.Delta[0].Text] = in.Delta
+	}
+	if got := byDelta["go"]; !slices.Equal(got, []helper.RecapItem{{Kind: helper.RecapOwner, Text: "go"},
+		{Kind: helper.RecapAgent, Text: long(300)}}) {
+		t.Errorf("small: delta %+v", got)
+	}
+	if got := byDelta["plan it"]; !slices.Equal(got, []helper.RecapItem{{Kind: helper.RecapOwner, Text: "plan it"},
+		{Kind: helper.RecapPlan, Text: "# The plan"}}) {
+		t.Errorf("plan: delta %+v", got)
+	}
+	if got := entryRanges(t, r, small); !slices.Equal(got, [][2]int64{{1, 3}}) {
+		t.Errorf("small: entries %v", got)
+	}
+	if got := entryRanges(t, r, plan); !slices.Equal(got, [][2]int64{{1, 3}}) {
+		t.Errorf("plan: entries %v", got)
+	}
+}
+
+// A helper failure on a running turn's slice, with the cursor already inside the turn, pauses as on a finished turn,
+// and the slice is recapped whole once the pause is over.
+func TestRecap_runningTurnFailure(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	start := *now
+	at := func(d time.Duration) { *now = start.Add(d) }
+	fail := false
+	rc.answer = func(n int, _ helper.RecapInput) (helper.RecapResult, bool) {
+		if fail {
+			return helper.RecapResult{}, false
+		}
+		return helper.RecapResult{Entry: fmt.Sprintf("entry %d", n), Recap: "recap"}, true
+	}
+	id := runningSession(t, r, lg, []event.Event{owner(t, 1, long(300))}, start)
+	at(15 * time.Minute)
+	if n := recapPass(t, r); n != 1 || row(t, r, id).RecapSeq != 1 {
+		t.Fatalf("first slice: stored %d", n)
+	}
+	logMore(t, r, lg, id, start.Add(20*time.Minute), false, agentText(t, 2, long(300)))
+	fail = true
+	for i := range recapPauseAfter {
+		at(30*time.Minute + time.Duration(i)*time.Minute)
+		recapPass(t, r)
+	}
+	at(33 * time.Minute)
+	recapPass(t, r)
+	r.svc.mu.Lock()
+	f := r.svc.recapFails[id]
+	r.svc.mu.Unlock()
+	if len(rc.inputs()) != 1+recapPauseAfter || f.seq != 1 || f.helper != recapPauseAfter || f.input != 0 ||
+		!f.until.Equal(start.Add(32*time.Minute+recapPauses[0])) {
+		t.Fatalf("calls %d, failures %+v", len(rc.inputs()), f)
+	}
+	if se := row(t, r, id); se.RecapSeq != 1 || len(entryTexts(t, r, id)) != 1 {
+		t.Fatalf("stored while failing: cursor %d", se.RecapSeq)
+	}
+	fail = false
+	at(32*time.Minute + recapPauses[0])
+	if n := recapPass(t, r); n != 1 {
+		t.Fatalf("after the pause: stored %d", n)
+	}
+	if got := entryRanges(t, r, id); !slices.Equal(got, [][2]int64{{1, 1}, {2, 2}}) {
+		t.Errorf("entries %v", got)
+	}
+	r.svc.mu.Lock()
+	_, failing := r.svc.recapFails[id]
+	r.svc.mu.Unlock()
+	if failing {
+		t.Error("failures kept after a success")
+	}
+}
+
+// A restart between two looks at a running turn (a new service over the same database) neither repeats the look nor
+// recaps a slice twice: what is due and where the cursor stands are on the row.
+func TestRecap_runningTurnRestart(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	start := *now
+	at := func(d time.Duration) { *now = start.Add(d) }
+	id := runningSession(t, r, lg, []event.Event{owner(t, 1, long(300))}, start)
+	at(15 * time.Minute)
+	if n := recapPass(t, r); n != 1 {
+		t.Fatalf("stored %d", n)
+	}
+	logMore(t, r, lg, id, start.Add(16*time.Minute), false, agentText(t, 2, long(300)))
+	r.svc = &Service{Store: r.svc.Store, Projects: r.svc.Projects, Sandboxes: r.svc.Sandboxes, Hub: r.hub,
+		Log: r.svc.Log, Now: r.svc.Now, Recaps: rc}
+	at(20 * time.Minute)
+	if recapPass(t, r); len(rc.inputs()) != 1 {
+		t.Fatalf("after the restart: calls %d", len(rc.inputs()))
+	}
+	at(30 * time.Minute)
+	if n := recapPass(t, r); n != 1 || len(rc.inputs()) != 2 {
+		t.Fatalf("30 min: stored %d, calls %d", n, len(rc.inputs()))
+	}
+	if got := entryRanges(t, r, id); !slices.Equal(got, [][2]int64{{1, 1}, {2, 2}}) {
+		t.Errorf("entries %v", got)
+	}
+}
+
+// A finished turn waiting and the next turn running for RecapEvery meet in one pass: one call over both, marked
+// running, the entry up to the last seq read, the next look an interval away.
+func TestRecap_runningTurnAfterFinished(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	start := *now
+	id := dueSession(t, r, lg, []event.Event{owner(t, 1, "first "+long(300)), agentText(t, 2, "done"), turnEnd(t, 3)}, 3,
+		start)
+	logMore(t, r, lg, id, start, false, owner(t, 4, "second "+long(300)), agentText(t, 5, "working"))
+	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{LastSeq: 5, At: start, TurnStarted: true}); err != nil {
+		t.Fatal(err)
+	}
+	*now = start.Add(15 * time.Minute)
+	if n := recapPass(t, r); n != 1 {
+		t.Fatalf("stored %d", n)
+	}
+	in := rc.inputs()
+	want := []helper.RecapItem{{Kind: helper.RecapOwner, Text: "first " + long(300)}, {Kind: helper.RecapAgent, Text: "done"},
+		{Kind: helper.RecapOwner, Text: "second " + long(300)}, {Kind: helper.RecapAgent, Text: "working"}}
+	if len(in) != 1 || !in[0].Running || !slices.Equal(in[0].Delta, want) {
+		t.Fatalf("inputs %+v", in)
+	}
+	se := row(t, r, id)
+	if se.RecapSeq != 5 || se.RecapPendingAt == nil || !se.RecapPendingAt.Equal(now.Truncate(time.Millisecond)) ||
+		!slices.Equal(entryRanges(t, r, id), [][2]int64{{1, 5}}) {
+		t.Errorf("cursor %d, pending %v, entries %v", se.RecapSeq, se.RecapPendingAt, entryRanges(t, r, id))
+	}
+}
+
+// A look that read the turn's end before the mirror did leaves no stamp once the mirror has it: the next turn's end
+// must not inherit it and be due at once. Neither does a turn a stop cut off after a look.
+func TestRecap_runningTurnStampCleared(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	start := *now
+	ended := runningSession(t, r, lg, []event.Event{owner(t, 1, long(300)), agentText(t, 2, "working")}, start)
+	lg.mu.Lock()
+	lg.logs[ended] = append(lg.logs[ended], turnEnd(t, 3))
+	lg.mu.Unlock()
+	cut := runningSession(t, r, lg, []event.Event{owner(t, 1, long(300))}, start)
+	*now = start.Add(15 * time.Minute)
+	if n := recapPass(t, r); n != 2 {
+		t.Fatalf("stored %d", n)
+	}
+	if got := entryRanges(t, r, ended); !slices.Equal(got, [][2]int64{{1, 3}}) {
+		t.Errorf("ended: entries %v", got)
+	}
+	for _, in := range rc.inputs() {
+		if in.Running != (len(in.Delta) == 1) { // the ended turn's slice holds its reply too, and is finished
+			t.Errorf("input %+v", in)
+		}
+	}
+	for _, id := range []string{ended, cut} {
+		if se := row(t, r, id); se.RecapPendingAt == nil {
+			t.Fatalf("%s: no stamp after the look", id)
+		}
+	}
+	if err := r.svc.Store.ApplyMirror(t.Context(), ended, Mirror{LastSeq: 3, At: *now, TurnEnded: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.Store.ApplyMirror(t.Context(), cut, Mirror{At: *now, TurnEnded: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{ended, cut} {
+		if se := row(t, r, id); se.RecapPendingAt != nil {
+			t.Errorf("%s: stamp %v kept past the turn", id, se.RecapPendingAt)
+		}
+	}
+}
+
+// An archived session whose cursor stands inside a turn its partial recap covered: the final pass recaps the rest of
+// the turn from the cursor on, not as running, and closes.
+func TestRecap_runningTurnArchived(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	start := *now
+	id := runningSession(t, r, lg, []event.Event{owner(t, 1, long(300))}, start)
+	*now = start.Add(15 * time.Minute)
+	if n := recapPass(t, r); n != 1 {
+		t.Fatalf("stored %d", n)
+	}
+	logMore(t, r, lg, id, start.Add(16*time.Minute), false, agentText(t, 2, "the rest "+long(300)))
+	if err := r.svc.Store.Archive(t.Context(), id, false); err != nil {
+		t.Fatal(err)
+	}
+	if n := recapPass(t, r); n != 1 {
+		t.Fatalf("final pass stored %d", n)
+	}
+	in := rc.inputs()
+	if len(in) != 2 || in[1].Running || !slices.Equal(in[1].Delta,
+		[]helper.RecapItem{{Kind: helper.RecapAgent, Text: "the rest " + long(300)}}) {
+		t.Fatalf("inputs %+v", in)
+	}
+	if se := row(t, r, id); se.RecapSeq != 2 || !se.RecapClosed ||
+		!slices.Equal(entryRanges(t, r, id), [][2]int64{{1, 1}, {2, 2}}) {
+		t.Errorf("cursor %d, closed %v, entries %v", se.RecapSeq, se.RecapClosed, entryRanges(t, r, id))
+	}
+}
