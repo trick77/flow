@@ -1242,6 +1242,290 @@ button.picker[aria-disabled="true"]:hover {
   stroke: var(--color-ink);
   stroke-width: 1.6;
 }
+/* The (i) beside the switch: out of the flow, so the switch stays centred. */
+.kind-row {
+  position: relative;
+  display: inline-flex;
+}
+.kind-i {
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 8px);
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 50%;
+  color: var(--color-muted);
+  transform: translateY(-50%);
+  transition:
+    background-color 0.12s,
+    color 0.12s;
+}
+.kind-i:hover,
+.kind-i[aria-expanded="true"] {
+  background: var(--color-track);
+  color: var(--color-ink);
+}
+.kind-i svg.i {
+  width: 14px;
+  height: 14px;
+}
+/* The panel behind the (i), a popover: KindInfo sets its top, left, width
+   and max-height. Header fixed; the body scrolls only when the viewport is
+   too low for the panel. */
+.kinfo {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-ui);
+  background: var(--color-popover);
+  box-shadow: 0 18px 32px rgba(0, 0, 0, 0.38);
+  text-align: left;
+}
+.kinfo-h {
+  flex: 0 0 auto;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--color-border);
+}
+.kinfo-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 24px;
+}
+.kinfo-h h3 {
+  margin: 0;
+  color: var(--color-ink-bright);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+}
+.kinfo-x {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin-right: -6px;
+  border-radius: 6px;
+  color: var(--color-muted);
+}
+.kinfo-x:hover {
+  background: var(--color-track);
+  color: var(--color-ink);
+}
+.kinfo-x svg.i {
+  width: 14px;
+  height: 14px;
+}
+.kinfo-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 8px 20px;
+  overflow-y: auto;
+}
+/* The tabs under the title, one diagram each; the hint shares their line,
+   right-aligned. */
+.ktab-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 4px;
+}
+.ktabs {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  background: var(--color-panel);
+}
+.ktab {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 7px;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color 0.12s,
+    color 0.12s;
+}
+.ktab:hover {
+  color: var(--color-ink);
+}
+.ktab[aria-selected="true"] {
+  background: var(--color-active);
+  color: var(--color-ink-bright);
+  box-shadow: inset 0 0 0 1px var(--color-border-strong);
+}
+.khint {
+  margin: 0 0 0 auto;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  white-space: nowrap;
+}
+/* The three tabs, and in each the general sentences and every box's detail,
+   stacked in one grid cell, only the current one visible: the panel is as
+   tall as its tallest content at any width, no jump on a tab change or a
+   selection. */
+.kpanes,
+.kdetail {
+  display: grid;
+}
+.kpanes > *,
+.kdetail > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.kd-off {
+  visibility: hidden;
+}
+.kdetail {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--color-border);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+.kd-general p {
+  margin: 0;
+  color: var(--color-ink-dim);
+}
+.kd-general p + p {
+  margin-top: 4px;
+}
+.kd-general b {
+  color: var(--color-ink-bright);
+  font-weight: 600;
+}
+.kd-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+.kd-top h4 {
+  margin: 0;
+  color: var(--color-ink-bright);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.5rem;
+}
+.kd-station {
+  padding: 0 6px;
+  border: 1px solid var(--color-faint);
+  border-radius: 2px;
+  color: var(--color-muted);
+  font-size: 0.625rem;
+  font-weight: 500;
+  line-height: 1rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.kd-top .grow {
+  flex: 1 1 auto;
+}
+.kd-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.kd-back:hover {
+  background: var(--color-track);
+  color: var(--color-ink);
+}
+.kd-back svg.i {
+  width: 12px;
+  height: 12px;
+}
+.kd-rows {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+.kd-rows dt {
+  padding-top: 1px;
+  color: var(--color-muted-2);
+  font-size: 0.6875rem;
+  letter-spacing: 0.02em;
+}
+.kd-rows dd {
+  margin: 0;
+  color: var(--color-ink-warm);
+}
+@media (max-width: 759.98px) {
+  /* The panel as a modal bottom sheet over a scrim, in document.body above
+     the sidebar's drawer and its menus. */
+  .kinfo-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 64;
+    background: rgba(0, 0, 0, 0.5);
+  }
+  .kinfo.kinfo-sheet {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 65;
+    max-height: 82svh;
+    border-width: 1px 0 0;
+    border-radius: 16px 16px 0 0;
+  }
+  .kinfo-h {
+    padding: 12px 12px 10px;
+  }
+  .kinfo-body {
+    padding: 10px 12px 20px;
+  }
+  /* The tabs take the row; the hint wraps under them. */
+  .ktab-row {
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    margin-top: 8px;
+  }
+  .khint {
+    margin-left: 0;
+  }
+  .ktabs {
+    display: flex;
+    flex: 1 1 100%;
+  }
+  .ktab {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0 8px;
+    font-size: 0.75rem;
+  }
+  .kd-rows {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .kd-rows dd + dt {
+    margin-top: 8px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .kinfo-scrim {
+    animation: scrim-in var(--dur-fast) var(--ease-settle);
+  }
+}
 /* A spec session's fixed facts beside its model: muted, cut short of room
    rather than pushing the row wider than the page. */
 .picker.spec-chip {

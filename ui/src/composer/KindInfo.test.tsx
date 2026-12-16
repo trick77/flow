@@ -1,0 +1,178 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+
+import { resources } from "../i18n/resources";
+import { KIND_INFO_SHEET } from "./KindInfo";
+import { KindSwitch } from "./KindSwitch";
+
+const en = resources.en.composer;
+
+const open = () => {
+  fireEvent.click(screen.getByRole("button", { name: en.kindInfoOpen }));
+  return screen.getByRole("dialog", { name: en.kindInfoTitle });
+};
+
+const tab = (name: string) => screen.getByRole("tab", { name });
+
+const panel = () => {
+  const panels = screen.getAllByRole("tabpanel");
+  expect(panels).toHaveLength(1);
+  return panels[0];
+};
+
+const box = (node: string) =>
+  panel().querySelector<SVGElement>(`.knode[data-node="${node}"]`)!;
+
+const detail = (node: string) => box(node).getAttribute("aria-controls")!;
+
+describe("KindInfo", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("opens on the (i) with Work order selected and the focus on it", () => {
+    render(<KindSwitch kind="build" onChange={vi.fn()} />);
+    const info = screen.getByRole("button", { name: en.kindInfoOpen });
+    expect(info).toHaveAttribute("aria-expanded", "false");
+    const dialog = open();
+    expect(info).toHaveAttribute("aria-expanded", "true");
+    expect(dialog).not.toHaveAttribute("aria-modal");
+    const order = within(dialog).getByRole("tab", {
+      name: en.kindInfoTabOrder,
+    });
+    expect(order).toHaveAttribute("aria-selected", "true");
+    expect(order).toHaveFocus();
+    expect(panel()).toHaveTextContent("work order");
+  });
+
+  it("changes tabs by click and by the arrows", () => {
+    render(<KindSwitch kind="build" onChange={vi.fn()} />);
+    open();
+    fireEvent.click(tab(en.kindInfoTabSpec));
+    expect(tab(en.kindInfoTabSpec)).toHaveAttribute("aria-selected", "true");
+    expect(panel()).toHaveAccessibleName(en.kindInfoTabSpec);
+    fireEvent.keyDown(tab(en.kindInfoTabSpec), { key: "ArrowRight" });
+    expect(tab(en.kindInfoTabOrch)).toHaveAttribute("aria-selected", "true");
+    expect(tab(en.kindInfoTabOrch)).toHaveFocus();
+    expect(panel()).toHaveAccessibleName(en.kindInfoTabOrch);
+    fireEvent.keyDown(tab(en.kindInfoTabOrch), { key: "ArrowRight" });
+    expect(tab(en.kindInfoTabOrder)).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(tab(en.kindInfoTabOrder), { key: "ArrowLeft" });
+    expect(tab(en.kindInfoTabOrch)).toHaveAttribute("aria-selected", "true");
+    expect(panel()).toHaveAccessibleName(en.kindInfoTabOrch);
+  });
+
+  it("selects a box, Back and Escape clear it, a second Escape closes", () => {
+    render(<KindSwitch kind="build" onChange={vi.fn()} />);
+    const dialog = open();
+    const area = () => document.getElementById(detail("workshop"))!;
+    const shown = () =>
+      area().querySelector<HTMLElement>(':scope > :not([aria-hidden="true"])')!;
+
+    fireEvent.click(box("workshop"));
+    expect(box("workshop")).toHaveAttribute("aria-pressed", "true");
+    expect(shown()).toHaveTextContent(en.kindInfoOrderWorkshopWho);
+    expect(shown()).toHaveTextContent(
+      "With one model, pick the mode: Plan (read and propose",
+    );
+    fireEvent.click(
+      within(shown()).getByRole("button", { name: en.kindInfoBackLabel }),
+    );
+    expect(box("workshop")).toHaveAttribute("aria-pressed", "false");
+    expect(box("workshop")).toHaveFocus();
+    expect(shown()).toHaveTextContent("Your message becomes a work order");
+
+    fireEvent.keyDown(box("inspection"), { key: "Enter" });
+    expect(box("inspection")).toHaveAttribute("aria-pressed", "true");
+    expect(shown()).toHaveTextContent(en.kindInfoOrderInspectionWhat);
+    expect(shown()).toHaveTextContent(resources.en.course.station.inspection);
+    expect(shown()).not.toHaveTextContent(en.kindInfoYou);
+    fireEvent.keyDown(box("inspection"), { key: "Escape" });
+    expect(box("inspection")).toHaveAttribute("aria-pressed", "false");
+    expect(box("inspection")).toHaveFocus();
+    expect(dialog).toBeInTheDocument();
+
+    fireEvent.keyDown(box("inspection"), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: en.kindInfoOpen })).toHaveFocus();
+  });
+
+  it("clears the selection on a tab change", () => {
+    render(<KindSwitch kind="build" onChange={vi.fn()} />);
+    open();
+    fireEvent.click(box("shipping"));
+    expect(box("shipping")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(tab(en.kindInfoTabSpec));
+    fireEvent.click(tab(en.kindInfoTabOrder));
+    expect(box("shipping")).toHaveAttribute("aria-pressed", "false");
+    expect(
+      panel().querySelectorAll('.knode[aria-pressed="true"]'),
+    ).toHaveLength(0);
+  });
+
+  it("closes on a click outside and puts the focus back on the (i)", () => {
+    render(<KindSwitch kind="build" onChange={vi.fn()} />);
+    open();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const info = screen.getByRole("button", { name: en.kindInfoOpen });
+    expect(info).toHaveFocus();
+    expect(info).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("is a modal bottom sheet on a narrow screen", () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      matches: q === KIND_INFO_SHEET,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    const { container } = render(
+      <KindSwitch kind="build" onChange={vi.fn()} />,
+    );
+    const dialog = open();
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(container).toHaveAttribute("inert");
+    expect(container.contains(dialog)).toBe(false);
+
+    const close = within(dialog).getByRole("button", {
+      name: en.kindInfoClose,
+    });
+    const boxes = panel().querySelectorAll<SVGElement>(".knode");
+    const last = boxes[boxes.length - 1];
+    last.focus();
+    fireEvent.keyDown(last, { key: "Tab" });
+    expect(close).toHaveFocus();
+    fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+    expect(last).toHaveFocus();
+
+    // A pointerdown in the sheet is not outside.
+    fireEvent.pointerDown(dialog);
+    expect(screen.getByRole("dialog")).toBe(dialog);
+
+    fireEvent.click(document.querySelector(".kinfo-scrim")!);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(container).not.toHaveAttribute("inert");
+    expect(screen.getByRole("button", { name: en.kindInfoOpen })).toHaveFocus();
+  });
+
+  it("opens while the kind tabs are disabled", () => {
+    render(<KindSwitch kind="build" disabled onChange={vi.fn()} />);
+    expect(screen.getByRole("tab", { name: en.kindBuild })).toBeDisabled();
+    expect(screen.getByRole("button", { name: en.kindInfoOpen })).toBeEnabled();
+    expect(open()).toBeInTheDocument();
+  });
+
+  it("starts over at Work order without a selection when reopened", () => {
+    render(<KindSwitch kind="spec" onChange={vi.fn()} />);
+    open();
+    fireEvent.click(tab(en.kindInfoTabOrch));
+    fireEvent.click(box("review"));
+    expect(box("review")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: en.kindInfoClose }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    open();
+    expect(tab(en.kindInfoTabOrder)).toHaveAttribute("aria-selected", "true");
+    expect(
+      panel().querySelectorAll('.knode[aria-pressed="true"]'),
+    ).toHaveLength(0);
+  });
+});
