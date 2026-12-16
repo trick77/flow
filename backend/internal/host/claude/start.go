@@ -14,6 +14,7 @@ import (
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/mcp"
 )
 
@@ -55,6 +56,9 @@ type StartSpec struct {
 	// SpecSession: a spec session (Session.Spec); the sidecar denies the shell commands that commit, push, merge,
 	// tag or open a pull request.
 	SpecSession bool `json:"specSession,omitempty"`
+	// Chat: a chat (Session.Chat): the sidecar's canUseTool decides every tool call and lets the agent write only
+	// inside Cwd, so it reaches no note, no tool server and no subagent (NewStartSpec).
+	Chat bool `json:"chat,omitempty"`
 	// ForkOf is the spec session whose conversation a forked build's first start forks (Session.ForkOf); only while
 	// Resume is false. The sidecar resumes it with forkSession and SessionID as the fork's id.
 	ForkOf string `json:"forkOf,omitempty"`
@@ -112,6 +116,9 @@ type Session struct {
 	Agents      []flowdproto.AgentSpec
 	// Spec: a spec session (SessionSpec.Spec): its role text and mock-writer (SpecRole), no commits.
 	Spec bool
+	// Chat: a chat (SessionSpec.Chat): no project, no worktrees, its own directory as Cwd, the work volume's
+	// projects and Flow's docs as its reach (NewStartSpec).
+	Chat bool
 	// FromSpec: a session from an approved spec (SessionSpec.FromSpec): an orchestrator's text without planning.
 	FromSpec bool
 	// ScheduleRun: a schedule started the session (SessionSpec.ScheduleRun), so its tool server offers report_run.
@@ -209,10 +216,27 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 	if mode == "" {
 		mode = event.PermissionModePlan // the sidecar refuses a start without a mode
 	}
+	if s.Chat && mode == event.PermissionModePlan {
+		// A chat writes its diagram's file and nothing else: plan would forbid the write. The sidecar's canUseTool
+		// decides every call the chat makes (sidecar/src/session.ts).
+		mode = event.PermissionModeAuto
+	}
 	spec := StartSpec{SessionID: s.ID, Resume: st.Resume, Cwd: s.Cwd, Mode: mode, ModeCap: st.ModeCap, Model: st.Model,
 		Effort: st.Effort, ClaudeAuth: s.ClaudeAuth, ClaudeExecutable: s.ClaudeExecutable, SettingsPath: s.SettingsPath,
 		Settings: SettingsLayer(s), OwnerPrompt: s.OwnerPrompt, Version: s.Version, AttachmentsDir: s.AttachmentsDir,
 		AdmitSocket: s.AdmitSocket, GuardSocket: s.GuardSocket}
+	if s.Chat {
+		// A chat reads every project and Flow's docs and answers; it changes nothing outside its own directory and
+		// starts nothing (the sidecar's canUseTool decides each call): the work volume's projects and the docs as its
+		// tools' reach, its role text, and no flow tool server (never: no MCPCommand), no worktree note, no deploy
+		// rule, no notes and no subagents.
+		spec.AdditionalDirectories = []string{layout.Work, layout.FlowDocs}
+		spec.RolePrompt, spec.Chat = ChatRole(), true
+		if spec.ModeCap == event.PermissionModePlan {
+			spec.ModeCap = "" // a plan cap would hold the chat in plan
+		}
+		return spec
+	}
 	wts := st.Worktrees
 	if len(wts) == 0 {
 		wts = s.Shared // working in another session's: its note

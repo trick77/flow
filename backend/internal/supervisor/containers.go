@@ -37,8 +37,16 @@ func cleanupIncomplete(errs ...error) error {
 
 // specSessionDir is the session directory a spec names, ok only when it is the one flowd made: spec.json lies in a
 // directory the agent can write, and flowd removes as root, so what it removes must be what flowd would have written.
-// The directory is the sandbox-absolute layout path (without Root).
+// A chat's is layout.ChatDir of its id (a ValidName), with no project; any other session's is layout.SessionDir of
+// its name. The directory is the sandbox-absolute layout path (without Root).
 func specSessionDir(sp host.Spec) (string, bool) {
+	if sp.Session.Chat {
+		dir := path.Clean(layout.ChatDir(sp.Session.ID))
+		if !layout.ValidName(sp.Session.ID) || sp.Session.ProjectDir != "" || path.Clean(sp.Dir) != dir {
+			return "", false
+		}
+		return dir, true
+	}
 	dir := path.Clean(layout.SessionDir(sp.Session.ProjectDir, sp.Session.Name))
 	if !layout.ValidName(sp.Session.Name) || !layout.ValidProjectDir(sp.Session.ProjectDir) || path.Clean(sp.Dir) != dir {
 		return "", false

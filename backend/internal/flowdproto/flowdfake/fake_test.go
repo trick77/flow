@@ -85,6 +85,16 @@ func newSession(t *testing.T) *Fake {
 	return f
 }
 
+// A chat runs in its own directory (layout.ChatDir of its id): no project, no worktrees.
+func TestEnsureSession_chatDir(t *testing.T) {
+	f := New()
+	st, err := f.EnsureSession(context.Background(), flowdproto.SessionSpec{ID: "c1", Name: "c1", Chat: true,
+		Provider: event.ProviderClaude, Model: "m", Mode: event.PermissionModeAuto})
+	if err != nil || st.Dir != layout.ChatDir("c1") || len(st.Worktrees) != 0 {
+		t.Fatalf("EnsureSession = %+v, %v", st, err)
+	}
+}
+
 // As the host: the owner's go through deploy only where the deploy tool is offered and the project has a target.
 func TestGoThroughDeploy(t *testing.T) {
 	for _, c := range []struct {

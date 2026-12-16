@@ -400,6 +400,11 @@ type SessionSpec struct {
 	// FromSpec is set for a build session started from an approved spec session (its row's from_spec, which
 	// outlives the spec's delete); sent on every start. Its first message carries the plan (event.MessageSpec), whatever flowd does with this.
 	FromSpec bool `json:"fromSpec,omitempty"`
+	// Chat is set for a chat: a question-and-answer thread across all projects with no project of its own. It has no
+	// project (ProjectDir stays empty, which only a chat may), no worktrees, no branch, no claim, no .scratch, and
+	// leaves no .history file; its directory is layout.ChatDir(ID), its working directory. A row fact, sent on every
+	// start; an older flowd ignores it and runs it as a session without a project, which its own checks refuse.
+	Chat bool `json:"chat,omitempty"`
 	// SpecID is that spec session's id (empty: none). flowd copies its mocks (layout.SessionMocks, in
 	// its scratch directory) into this session's, once (host.Spec.SpecFiles).
 	SpecID string `json:"specId,omitempty"`

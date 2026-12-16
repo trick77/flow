@@ -1055,3 +1055,36 @@ func TestNewStartSpec_noteDirs(t *testing.T) {
 		t.Fatalf("additional %q, want %q", spec.AdditionalDirectories, want)
 	}
 }
+
+// A chat reaches the work volume's projects and Flow's docs and gets its own role text: no flow tool server even
+// where the host has one, no notes or rules, no subagents, and never plan (that would forbid its diagram's file).
+func TestNewStartSpec_chat(t *testing.T) {
+	t.Parallel()
+	s := claude.Session{ID: "c1", Chat: true, Cwd: layout.ChatDir("c1"), MCPCommand: "/opt/flow/bin/flowd",
+		MCPToken: "token", ProjectID: "p1", NoteDirs: []string{"/work/p-aaaaa1/.history"}, OwnerPrompt: "Be brief.",
+		Deploy: true}
+	spec := claude.NewStartSpec(s, adapterkit.AgentState{Mode: event.PermissionModePlan,
+		ModeCap:   event.PermissionModePlan,
+		Worktrees: []event.WorktreeAdded{{Repo: "a/web", Branch: "flow/x", Path: "/w/web", BaseRef: "origin/main"}}})
+	if !slices.Equal(spec.AdditionalDirectories, []string{layout.Work, layout.FlowDocs}) {
+		t.Errorf("additional %q, want the work and docs directories", spec.AdditionalDirectories)
+	}
+	if spec.MCPServers != nil {
+		t.Errorf("tool servers %v, want none", spec.MCPServers)
+	}
+	if spec.Agents != nil || spec.SubagentPolicy != nil {
+		t.Errorf("subagents %v, policy %v, want none", spec.Agents, spec.SubagentPolicy)
+	}
+	if spec.AppendSystemPrompt != "" || strings.Contains(spec.AppendSystemPrompt, adapterkit.FlowNote) {
+		t.Errorf("note %q, want none (no flow note, no deploy rule, no worktree note)", spec.AppendSystemPrompt)
+	}
+	if spec.RolePrompt != claude.ChatRole() || !spec.Chat || spec.SpecSession {
+		t.Errorf("role %q, chat %v, spec guard %v", spec.RolePrompt, spec.Chat, spec.SpecSession)
+	}
+	if spec.Mode == event.PermissionModePlan || spec.ModeCap == event.PermissionModePlan {
+		t.Errorf("mode %q under cap %q: a chat runs never in plan", spec.Mode, spec.ModeCap)
+	}
+	if spec.OwnerPrompt != "Be brief." || spec.Cwd != layout.ChatDir("c1") {
+		t.Errorf("owner prompt %q, cwd %q", spec.OwnerPrompt, spec.Cwd)
+	}
+}

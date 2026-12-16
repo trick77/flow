@@ -392,6 +392,9 @@ func (f *Fake) EnsureSession(_ context.Context, s flowdproto.SessionSpec) (flowd
 	started := !ok || h.state.Unit != flowdproto.UnitActive
 	if !ok {
 		dir := layout.SessionDir(s.ProjectDir, s.Name)
+		if s.Chat {
+			dir = layout.ChatDir(s.ID)
+		}
 		h = &host{spec: s, cmds: map[string]bool{}, state: flowdproto.SessionState{ID: s.ID, Dir: dir,
 			Status: event.SessionStatusIdle}}
 		f.sessions[s.ID] = h

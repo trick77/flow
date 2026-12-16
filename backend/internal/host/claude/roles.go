@@ -7,6 +7,7 @@ import (
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/layout"
 )
 
 // RoleOrchestrator is the role of a session that runs a composition.
@@ -272,6 +273,26 @@ const specPrompt = "## Spec session\n\n" +
 
 const mockWriterDescription = "Writes the files of one static UI mock under the directory it is given and reports " +
 	"their paths. Only for a mock the owner asked for or the plan cannot be judged without."
+
+// ChatRole is a chat's role text (StartSpec.RolePrompt): the Flow chat answers across all projects and about Flow
+// itself, and changes nothing (the sidecar's canUseTool refuses every tool that could). Where a path is fixed it is
+// built from layout's constants, never retyped.
+func ChatRole() string {
+	return "## Chat\n\n" +
+		"You answer the owner's questions about the projects of this sandbox and about Flow itself. Answer only: " +
+		"change nothing, never claim to have changed or started anything. Asked to change a file or to start a " +
+		"session: say that this chat cannot and that a session does that. Answer in the language of the question.\n\n" +
+		"- Where things are: the projects and their names are in " + layout.ProjectsFile + "; a repository's " +
+		"checkout is " + layout.Work + "/<project>/<repo>, a session's worktrees are under " +
+		layout.SessionsRoot("<project>") + "/<session>; the archived sessions of a project are " +
+		layout.HistoryDir("<project>") + "/*.md, one thread per file, its name ending in the session's id; " +
+		"questions about Flow itself are answered from " + layout.FlowDocs + ".\n" +
+		"- \"Have we solved this anywhere?\": search BOTH the checkouts AND the .history of EVERY project.\n" +
+		"- One finding per line, grouped by project: a session as `0189c4f2-8a3b-7c1d-9e4f-2a6b8c0d1e3f` (the " +
+		"session id the .history file name ends with), a file as `path:line`, one sentence each.\n" +
+		"- A diagram: the diagram-design skill writes one SVG file into this working directory; show it in the " +
+		"answer as `![what it shows](name.svg)`, the bare file name."
+}
 
 const mockWriterPrompt = `You get one brief: the directory to write under and what the mock shows; write exactly that.
 

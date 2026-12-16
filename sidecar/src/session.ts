@@ -31,7 +31,12 @@ import type {
   TypedCommand,
   WhenBusy,
 } from "./contract/events.gen.js";
-import { buildOptions, type StartAgent, type StartSpec } from "./options.js";
+import {
+  buildOptions,
+  chatPermission,
+  type StartAgent,
+  type StartSpec,
+} from "./options.js";
 import { toSDKMode, fromSDKMode } from "./modes.js";
 import {
   BAD_SECRET_REQUEST,
@@ -1019,8 +1024,15 @@ export class Session {
         ? new Admission(this.spec.admitSocket)
         : undefined;
     this.admission = admission;
-    // A call waiting for the owner holds no admission ticket (admit.ts).
+    // A call waiting for the owner holds no admission ticket (admit.ts). A
+    // chat's calls never reach that: chatPermission decides each one here,
+    // before the admission wrapper, which must not be able to bypass it.
     const canUseTool: CanUseTool = (toolName, toolInput, opts) => {
+      if (this.spec.chat === true) {
+        return Promise.resolve(
+          chatPermission(this.spec.cwd, toolName, toolInput),
+        );
+      }
       const ask = () => this.canUseTool(toolName, toolInput, opts);
       if (admission === undefined) return ask();
       return admission.prompted(opts.toolUseID, opts.signal, ask);

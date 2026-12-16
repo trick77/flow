@@ -873,13 +873,24 @@ func (s *Supervisor) readSpec(id string) (host.Spec, error) {
 		return host.Spec{}, badSpec(id, "not JSON")
 	}
 	// The file lies in a directory the agent user owns: flowd (root) removes its Dir and claim by these fields, so
-	// they must be what flowd wrote.
-	if sp.Session.ID != id || !layout.ValidName(sp.Session.Name) || !layout.ValidProjectDir(sp.Session.ProjectDir) ||
-		sp.Dir != layout.SessionDir(sp.Session.ProjectDir, sp.Session.Name) ||
-		!validCwd(sp) {
+	// they must be what flowd wrote. A chat's spec must be the chat shape exactly: its directory is its id's, and it
+	// names no worktrees (StopSession would remove what it names).
+	if sp.Session.ID != id || !validSpecShape(sp) || !validCwd(sp) {
 		return host.Spec{}, badSpec(id, "not this session's spec")
 	}
 	return sp, nil
+}
+
+// validSpecShape is the shape readSpec holds a stored spec to: the one directory flowd would have written for the
+// session (layout.SessionDir of its name), and for a chat exactly the chat shape (layout.ChatDir of its id, no
+// project, no work-in and no worktrees).
+func validSpecShape(sp host.Spec) bool {
+	if sp.Session.Chat {
+		return layout.ValidName(sp.Session.ID) && sp.Session.ProjectDir == "" && sp.Session.WorkIn == "" &&
+			len(sp.Worktrees) == 0 && sp.Dir == layout.ChatDir(sp.Session.ID)
+	}
+	return layout.ValidName(sp.Session.Name) && layout.ValidProjectDir(sp.Session.ProjectDir) &&
+		sp.Dir == layout.SessionDir(sp.Session.ProjectDir, sp.Session.Name)
 }
 
 // maxSpecSize caps a spec read: flowd's own are a few KiB.
@@ -937,12 +948,13 @@ func badSpec(id, class string) error {
 // validCwd: the agent works in its session directory or in one repository's worktree there (a terminal starts in
 // it, so the field must not point anywhere else). One that works in another session (WorkIn) may name any session
 // directory of its project or a worktree in one: which one is EnsureSession's check (sharedCwd), not every read's,
-// since an archive must still read this spec after the other session's is gone.
+// since an archive must still read this spec after the other session's is gone. A chat works in its own directory
+// and nowhere else (cwdOwn).
 func validCwd(sp host.Spec) bool {
-	if sp.Cwd == "" || cwdIn(sp.Cwd, sp.Dir) {
+	if cwdOwn(sp) {
 		return true
 	}
-	if sp.Session.WorkIn == "" || path.Clean(sp.Cwd) != sp.Cwd {
+	if sp.Session.Chat || sp.Session.WorkIn == "" || path.Clean(sp.Cwd) != sp.Cwd {
 		return false
 	}
 	root := layout.SessionsRoot(sp.Session.ProjectDir)
@@ -951,6 +963,19 @@ func validCwd(sp host.Spec) bool {
 		dir = path.Dir(dir)
 	}
 	return path.Dir(dir) == root && layout.ValidName(path.Base(dir)) && cwdIn(sp.Cwd, dir)
+}
+
+// cwdOwn is the working directory a spec with no WorkIn keeps of its own: the session directory itself, or a
+// worktree directly in it (a chat has no worktrees: its directory alone, where its diagram goes). "" is none chosen
+// yet.
+func cwdOwn(sp host.Spec) bool {
+	if sp.Cwd == "" {
+		return true
+	}
+	if sp.Session.Chat {
+		return sp.Cwd == sp.Dir
+	}
+	return cwdIn(sp.Cwd, sp.Dir)
 }
 
 // cwdIn reports whether cwd is the session directory dir or a worktree directly in it.
@@ -1019,15 +1044,19 @@ func (s *Supervisor) forkBase(id string) (*host.Spent, error) {
 }
 
 // keptSpec is the spec stored for the session, as readSpec, held against what Flow asks for now: a working directory
-// that is not valid for it (shared is sharedCwd's, "" without WorkIn) is errBadSpec.
+// that is not valid for it (shared is sharedCwd's, "" without WorkIn) is errBadSpec, and so is one stored for
+// another shape of session (a chat's kept under a session's, or the other way round).
 func (s *Supervisor) keptSpec(sp flowdproto.SessionSpec, shared string) (host.Spec, error) {
 	old, err := s.readSpec(sp.ID)
 	if err != nil {
 		return old, err
 	}
+	if old.Session.Chat != sp.Chat {
+		return host.Spec{}, badSpec(sp.ID, "not this session's shape")
+	}
 	ok := old.Cwd == "" || old.Cwd == shared
 	if sp.WorkIn == "" {
-		ok = old.Cwd == "" || cwdIn(old.Cwd, old.Dir)
+		ok = cwdOwn(old)
 	}
 	if !ok {
 		return host.Spec{}, badSpec(sp.ID, "not this session's working directory")
@@ -1101,7 +1130,15 @@ func agentPreferences(sp flowdproto.SessionSpec, logged bool) *flowdproto.Prefer
 // session's directory gets its scratch directory (layout.SessionScratch), and a build started from a spec session
 // that one's mocks, once.
 func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpec) (flowdproto.SessionState, error) {
-	if !layout.ValidName(sp.ID) || !layout.ValidName(sp.Name) || !layout.ValidProjectDir(sp.ProjectDir) {
+	if sp.Chat {
+		// A chat has no project, no worktrees and works in no other session: its directory is its id's
+		// (layout.ChatDir), nothing else is ever made for it.
+		if sp.ProjectDir != "" || len(sp.Worktrees) > 0 || sp.WorkIn != "" {
+			return flowdproto.SessionState{}, invalid("chat %q: project dir %q, %d worktrees, work-in %q", sp.ID,
+				sp.ProjectDir, len(sp.Worktrees), sp.WorkIn)
+		}
+	}
+	if !layout.ValidName(sp.ID) || !layout.ValidName(sp.Name) || !sp.Chat && !layout.ValidProjectDir(sp.ProjectDir) {
 		return flowdproto.SessionState{}, invalid("session id %q, name %q or project dir %q", sp.ID, sp.Name,
 			sp.ProjectDir)
 	}
@@ -1147,6 +1184,9 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 		}
 	}
 	spec := host.Spec{Session: sp, Dir: layout.SessionDir(sp.ProjectDir, sp.Name)}
+	if sp.Chat {
+		spec.Dir = layout.ChatDir(sp.ID)
+	}
 	switch old, err := s.keptSpec(sp, shared); {
 	case err == nil: // a spec from before the preferences were kept has none: chosen below
 		spec.Worktrees, spec.Cwd, spec.Preferences, spec.ForkBase = old.Worktrees, old.Cwd, old.Preferences, old.ForkBase
@@ -1162,19 +1202,22 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	if sp.WorkIn != "" {
 		spec.Worktrees, spec.Cwd, spec.Shared = nil, shared, other.Worktrees
 	}
-	for _, dir := range []string{s.p(layout.SessionDir(sp.ProjectDir, sp.Name)), filepath.Dir(s.p(layout.EventLog(sp.ID))),
+	for _, dir := range []string{s.p(spec.Dir), filepath.Dir(s.p(layout.EventLog(sp.ID))),
 		filepath.Dir(s.p(layout.HostSocket(sp.ID)))} {
 		if err := s.mkdirAgent(dir); err != nil {
 			return flowdproto.SessionState{}, err
 		}
 	}
 	// The spec is written before the claim and again after every worktree, so whatever this call made is in it when
-	// a later step fails: stop-with-remove works from the spec and undoes it all.
+	// a later step fails: stop-with-remove works from the spec and undoes it all. A chat claims nothing: its
+	// directory is its id's alone.
 	if err := s.writeSpec(spec); err != nil {
 		return flowdproto.SessionState{}, err
 	}
-	if err := s.claim(sp.ProjectDir, sp.Name, sp.ID); err != nil {
-		return flowdproto.SessionState{}, err
+	if !sp.Chat {
+		if err := s.claim(sp.ProjectDir, sp.Name, sp.ID); err != nil {
+			return flowdproto.SessionState{}, err
+		}
 	}
 	// The session's scratch directory. The agent owns the session directory: a file or a link it put at that name
 	// fails no start, it only has no scratch directory then. A session that works in another one gets none and makes
@@ -1182,7 +1225,8 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	// mkdir in a directory being archived would keep it from being removed). The spec session's mocks are taken over
 	// once, kept in the spec as Cwd is: not again after a revision replaced them, or over a mock the builder changed;
 	// a copy that failed is tried again at the next start.
-	if sp.WorkIn == "" {
+	// A chat makes none: no scratch directory, and no mocks (a chat takes over no spec session's).
+	if sp.WorkIn == "" && !sp.Chat {
 		scratch := layout.SessionScratch(sp.ProjectDir, sp.Name)
 		if _, err := mkdirOwnedIn(s.p(path.Dir(scratch)), path.Base(scratch)); err != nil {
 			s.o.Log.Warn("scratch directory not made", "session", sp.ID, "dir", scratch, "err", err)
@@ -1458,17 +1502,21 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 		s.dropByID(ctx, id, sp)
 		return nil
 	}
-	// The directory's claim decides whose work lies there: one another session holds is never touched.
-	claim := s.p(layout.SessionClaim(sp.Session.ProjectDir, sp.Session.Name))
-	if b, err := os.ReadFile(claim); err == nil { //nolint:gosec // layout path
-		if owner := strings.TrimSpace(string(b)); owner != id {
-			s.o.Log.Warn("session directory belongs to another session: only what the session id names removed",
-				"session", id, "dir", sp.Dir, "owner", owner)
-			s.dropByID(ctx, id, sp)
-			return nil
+	// The directory's claim decides whose work lies there: one another session holds is never touched. A chat has
+	// no claim: its directory is named by its id alone.
+	claim := ""
+	if !sp.Session.Chat {
+		claim = s.p(layout.SessionClaim(sp.Session.ProjectDir, sp.Session.Name))
+		if b, err := os.ReadFile(claim); err == nil { //nolint:gosec // layout path
+			if owner := strings.TrimSpace(string(b)); owner != id {
+				s.o.Log.Warn("session directory belongs to another session: only what the session id names removed",
+					"session", id, "dir", sp.Dir, "owner", owner)
+				s.dropByID(ctx, id, sp)
+				return nil
+			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return cleanupIncomplete(err)
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return cleanupIncomplete(err)
 	}
 	// From here the host is stopped: a failure leaves only leftovers, and a retry finds them (ErrCleanupIncomplete).
 	// Every step runs whatever failed before it; the failures come back together at the end.
@@ -1518,8 +1566,8 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 	// The directory is gone: its name may serve another session. The claim is absent or this session's (above). Any
 	// leftover keeps it for the retry: a process or container still on the path would run into the new session's
 	// directory, a worktree git still knows or its branch would stand in its way, and a retry that finds a foreign
-	// claim removes nothing.
-	if len(errs) == 0 {
+	// claim removes nothing. A chat has no claim to free.
+	if len(errs) == 0 && claim != "" {
 		if err := os.Remove(claim); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, fmt.Errorf("session claim: %w", err))
 		}
@@ -1558,14 +1606,26 @@ func (s *Supervisor) DropSessionLog(ctx context.Context, id string, h flowdproto
 	case err == nil:
 		if _, ok := specSessionDir(sp); ok {
 			withSpec = true
-			claim := s.p(layout.SessionClaim(sp.Session.ProjectDir, sp.Session.Name))
-			b, err := os.ReadFile(claim) //nolint:gosec // layout path
 			switch {
-			case err == nil && strings.TrimSpace(string(b)) == id:
-				return cleanupIncomplete(fmt.Errorf("session log of %s: session directory %s still claimed", id,
-					sp.Dir))
-			case err != nil && !errors.Is(err, os.ErrNotExist):
-				return cleanupIncomplete(fmt.Errorf("session log of %s: claim: %w", id, err))
+			case sp.Session.Chat:
+				// A chat has no claim: its directory standing says the archive has not finished (its retry reads
+				// spec.json here), as a claim standing does for a session.
+				if _, err := os.Lstat(s.p(sp.Dir)); err == nil {
+					return cleanupIncomplete(fmt.Errorf("session log of %s: chat directory %s still there", id,
+						sp.Dir))
+				} else if !errors.Is(err, os.ErrNotExist) {
+					return cleanupIncomplete(fmt.Errorf("session log of %s: chat directory: %w", id, err))
+				}
+			default:
+				claim := s.p(layout.SessionClaim(sp.Session.ProjectDir, sp.Session.Name))
+				b, err := os.ReadFile(claim) //nolint:gosec // layout path
+				switch {
+				case err == nil && strings.TrimSpace(string(b)) == id:
+					return cleanupIncomplete(fmt.Errorf("session log of %s: session directory %s still claimed", id,
+						sp.Dir))
+				case err != nil && !errors.Is(err, os.ErrNotExist):
+					return cleanupIncomplete(fmt.Errorf("session log of %s: claim: %w", id, err))
+				}
 			}
 		}
 	case errors.Is(err, flowdproto.ErrNotFound), errors.Is(err, errBadSpec), errors.Is(err, errPlantedPath):
