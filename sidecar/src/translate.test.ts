@@ -528,6 +528,43 @@ describe("tools", () => {
     expect(grep.rawResult).toBeUndefined();
   });
 
+  it("a subagent's edit without structured output counts its lines from the input", () => {
+    const tr = translator();
+    tr.translate(
+      assistant(
+        "msg_SA",
+        [
+          {
+            type: "tool_use",
+            id: "toolu_SE",
+            name: "Edit",
+            input: {
+              file_path: `${CWD}/a.go`,
+              old_string: "a\nb",
+              new_string: "a\nc\nd",
+            },
+          },
+          {
+            type: "tool_use",
+            id: "toolu_SW",
+            name: "Write",
+            input: { file_path: `${CWD}/b.go`, content: "x\ny\nz\n" },
+          },
+        ],
+        "toolu_AGENT",
+      ),
+    );
+    const finished = (id: string, isError = false) => {
+      const m = toolResult(id, "done", { isError });
+      m.parent_tool_use_id = "toolu_AGENT";
+      return valid(tr.translate(m, turn()).drafts)[0].data as {
+        result?: unknown;
+      };
+    };
+    expect(finished("toolu_SE").result).toEqual({ added: 2, removed: 1 });
+    expect(finished("toolu_SW", true).result).toBeUndefined();
+  });
+
   it("[docs only] a server tool and its result inside the assistant message", () => {
     const tr = translator();
     const out = valid(
