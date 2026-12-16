@@ -30,6 +30,7 @@
     { "name": "deploy", "description": "Deploy servers (Docker hosts running the deploy agent) and what runs on each." },
     { "name": "notifications", "description": "Push notifications to the owner's browsers." },
     { "name": "egress", "description": "The sandbox's way out through Flow: mode, host rules, the target log and open questions." },
+    { "name": "chats", "description": "The Flow chat: a question-and-answer thread across all projects." },
     { "name": "meta", "description": "The running build." }
   ],
   "paths": {
@@ -887,6 +888,65 @@
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EgressAnswer" } } } },
         "responses": { "204": { "description": "Answered." }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
+    },
+    "/api/chats": {
+      "get": {
+        "tags": ["chats"], "operationId": "listChats", "x-flow-area": "chats",
+        "summary": "The chats", "description": "At most 5, newest first; a removed chat is not listed.",
+        "responses": { "200": { "description": "The chats.", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Chat" } } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      },
+      "post": {
+        "tags": ["chats"], "operationId": "createChat", "x-flow-area": "chats",
+        "summary": "Start a chat", "description": "Creates the chat, starts it and asks the first question; the answer follows on the chat's event stream.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ChatQuestion" } } } },
+        "responses": { "201": { "description": "Started.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Chat" } } } }, "400": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/chats/{chatId}/messages": {
+      "parameters": [{ "$ref": "#/components/parameters/ChatID" }],
+      "post": {
+        "tags": ["chats"], "operationId": "askChat", "x-flow-area": "chats",
+        "summary": "Ask the chat", "description": "Asks the next question; the answer follows on the chat's event stream. Refused with conflict while an answer is running: wait for it, or interrupt it.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ChatQuestion" } } } },
+        "responses": { "204": { "description": "Asked." }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/chats/{chatId}/events": {
+      "parameters": [{ "$ref": "#/components/parameters/ChatID" }],
+      "get": {
+        "tags": ["chats"], "operationId": "streamChatEvents", "x-flow-area": "chats",
+        "summary": "Chat event stream", "description": "Server-sent events of kind flow (data: a Flow event). Durable events after the position (after, else Last-Event-ID, else 0) in seq order, then stream.caught_up once the log is read to its end (again after every reconnect), then live; SSE id is seq, ephemeral events have no id.",
+        "parameters": [
+          { "name": "after", "in": "query", "required": false, "description": "Last seq seen.", "schema": { "type": "integer", "format": "int64" } },
+          { "name": "Last-Event-ID", "in": "header", "required": false, "description": "Set by EventSource on reconnect.", "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "$ref": "#/components/responses/EventStream" }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/chats/{chatId}/interrupt": {
+      "parameters": [{ "$ref": "#/components/parameters/ChatID" }],
+      "post": {
+        "tags": ["chats"], "operationId": "interruptChat", "x-flow-area": "chats",
+        "summary": "Stop the running answer", "description": "Interrupts the answer being produced; without one running it does nothing.",
+        "responses": { "204": { "description": "Requested." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/chats/{chatId}/seen": {
+      "parameters": [{ "$ref": "#/components/parameters/ChatID" }],
+      "post": {
+        "tags": ["chats"], "operationId": "markChatSeen", "x-flow-area": "chats",
+        "summary": "Mark seen", "description": "The owner has seen the chat's answers up to now: unread clears.",
+        "responses": { "204": { "description": "Marked." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/chats/{chatId}/files/{name}": {
+      "parameters": [{ "$ref": "#/components/parameters/ChatID" }],
+      "get": {
+        "tags": ["chats"], "operationId": "readChatFile", "x-flow-area": "chats",
+        "summary": "Read a file of the chat's directory", "description": "Read only, a bare `.svg` file name from the chat's directory, served with `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'`, `X-Content-Type-Options: nosniff` and `Content-Disposition: attachment`.",
+        "parameters": [{ "name": "name", "in": "path", "required": true, "description": "A bare .svg file name from the chat's directory.", "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "The file.", "content": { "image/svg+xml": { "schema": { "type": "string", "format": "binary" } } } }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
     }
   },
   "components": {
@@ -910,7 +970,8 @@
       "DeployServerID": { "name": "serverId", "in": "path", "required": true, "description": "Deploy server id.", "schema": { "type": "string" } },
       "Port": { "name": "port", "in": "path", "required": true, "description": "Port in the sandbox; 0 is the files of the session's directory.", "schema": { "type": "integer" } },
       "RuleID": { "name": "ruleId", "in": "path", "required": true, "description": "Egress rule id.", "schema": { "type": "string" } },
-      "AskID": { "name": "askId", "in": "path", "required": true, "description": "Egress question id.", "schema": { "type": "string" } }
+      "AskID": { "name": "askId", "in": "path", "required": true, "description": "Egress question id.", "schema": { "type": "string" } },
+      "ChatID": { "name": "chatId", "in": "path", "required": true, "description": "Chat id.", "schema": { "type": "string" } }
     },
     "responses": {
       "Error": { "description": "An error code.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
@@ -2766,6 +2827,24 @@
         "properties": {
           "url": { "type": "string" },
           "expiresAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "Chat": {
+        "type": "object", "required": ["id", "title", "createdAt", "updatedAt", "running", "failed", "unread"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" },
+          "running": { "type": "boolean", "description": "An answer is being produced." },
+          "failed": { "type": "boolean", "description": "The last turn ended with a failure." },
+          "unread": { "type": "boolean", "description": "An answer arrived after the owner last saw the chat." }
+        }
+      },
+      "ChatQuestion": {
+        "type": "object", "required": ["text"],
+        "properties": {
+          "text": { "type": "string", "description": "The question asked." }
         }
       }
     }

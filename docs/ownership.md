@@ -44,6 +44,7 @@ is added before code imports it.
 | schedules | `internal/schedules` | `httpapi.Schedules`, the worker (`RunSchedules`), interval text → drawn cron, the app events `schedule.updated` / `schedule.removed` | sessions (its `Sessions` interface; sessions never imports it: the done/failed note and the report reach it through hooks wired in `cmd/flow`), projects, notify (`ScheduleNote`), usage (`SessionCost`), profile (time zone), helper (`ParseSchedule`, `ScheduleName`), toolkit/cron |
 | deploy | `internal/deploy` (table `deploy_servers`) | `httpapi.Deploy` (API area `deploy`: servers listed, added, removed, with what runs there), the deploy agent's client, which target belongs to a project; its control request `ControlDeploy` is handled in `internal/sessions/deploy.go`, the MCP tool `deploy` lives in the flowd runtime's `internal/mcp` | credentials.Sealer, projects (store, read-only) |
 | timeline API | `internal/timeline` | `httpapi.Timeline` (SSE by seq, log pages, commands) | flowdproto, sessions.Store |
+| chats | `internal/chats` | `httpapi.Chats`, `chats.SQL` (the Flow chat's rows: a question-and-answer thread across all projects, no project and no row in sessions) | imports no area |
 | review | `internal/review` | `httpapi.Review` | flowdproto, github |
 | terminal backend | `internal/terminals` | `httpapi.Terminals` | flowdproto |
 | preview | `internal/preview` | `httpapi.Previews`, `Options.Preview`, `Options.IsPreviewHost` | flowdproto |

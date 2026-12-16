@@ -2,7 +2,7 @@
 
 # Database schema
 
-43 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+44 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -23,6 +23,25 @@ Go types:
 Indexes:
 
 - `sqlite_autoindex_api_tokens_2` (`hash`) unique
+
+## chats
+
+Go types:
+
+- `chats.Chat` (internal/chats): Chat is a question-and-answer thread across all projects: it runs in the sandbox like a session but belongs to no project and has no row in sessions.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | yes |  | 1 |
+| `title` | TEXT | no |  |  |
+| `created_at` | TEXT | no |  |  |
+| `updated_at` | TEXT | no |  |  |
+| `running` | INTEGER | no | `0` |  |
+| `failed` | INTEGER | no | `0` |  |
+| `followed_seq` | INTEGER | no | `0` |  |
+| `answered_seq` | INTEGER | no | `0` |  |
+| `seen_seq` | INTEGER | no | `0` |  |
+| `removed_at` | TEXT | yes |  |  |
 
 ## check_failures
 
@@ -1270,6 +1289,18 @@ erDiagram
         TEXT created_at
         TEXT expires_at
         TEXT last_used_at
+    }
+    chats {
+        TEXT id PK
+        TEXT title
+        TEXT created_at
+        TEXT updated_at
+        INTEGER running
+        INTEGER failed
+        INTEGER followed_seq
+        INTEGER answered_seq
+        INTEGER seen_seq
+        TEXT removed_at
     }
     check_failures {
         INTEGER run_id PK, FK

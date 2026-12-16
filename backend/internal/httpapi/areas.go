@@ -203,6 +203,17 @@ type Egress interface {
 	AnswerEgressAsk(w http.ResponseWriter, r *http.Request)
 }
 
+// Chats is the chats area: the Flow chat, a question-and-answer thread across all projects.
+type Chats interface {
+	ListChats(w http.ResponseWriter, r *http.Request)
+	CreateChat(w http.ResponseWriter, r *http.Request)
+	AskChat(w http.ResponseWriter, r *http.Request)
+	StreamChatEvents(w http.ResponseWriter, r *http.Request)
+	InterruptChat(w http.ResponseWriter, r *http.Request)
+	MarkChatSeen(w http.ResponseWriter, r *http.Request)
+	ReadChatFile(w http.ResponseWriter, r *http.Request)
+}
+
 // Areas holds one implementation per area; a nil one answers not_implemented.
 type Areas struct {
 	Auth          Auth
@@ -227,6 +238,7 @@ type Areas struct {
 	Deploy        Deploy
 	Notifications Notifications
 	Egress        Egress
+	Chats         Chats
 }
 
 // Guard admits the owner: it wraps every route the spec does not mark public (security: []). The auth area
@@ -570,3 +582,24 @@ func (n NotImplemented) ListEgressAsks(w http.ResponseWriter, _ *http.Request) {
 
 // AnswerEgressAsk answers not_implemented.
 func (n NotImplemented) AnswerEgressAsk(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ListChats answers not_implemented.
+func (n NotImplemented) ListChats(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// CreateChat answers not_implemented.
+func (n NotImplemented) CreateChat(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// AskChat answers not_implemented.
+func (n NotImplemented) AskChat(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// StreamChatEvents answers not_implemented.
+func (n NotImplemented) StreamChatEvents(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// InterruptChat answers not_implemented.
+func (n NotImplemented) InterruptChat(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// MarkChatSeen answers not_implemented.
+func (n NotImplemented) MarkChatSeen(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ReadChatFile answers not_implemented.
+func (n NotImplemented) ReadChatFile(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
