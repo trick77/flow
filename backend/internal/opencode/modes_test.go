@@ -139,18 +139,18 @@ func WantImplementerDenies() []Rule {
 	return rules
 }
 
-// DeepSeek Flash runs at the variant the effort names, at high for an effort it has no variant for; every model whose
-// variants are not known here at its provider's default.
+// DeepSeek Flash runs at the variant the effort names, at its provider's default for default and for an effort it has
+// no variant for; every model whose variants are not known here at its provider's default.
 func TestVariantFor(t *testing.T) {
 	t.Parallel()
 	flash := Model{ID: "deepseek-flash", ProviderID: "deepseek"}
 	for effort, want := range map[event.Effort]string{
-		"":                  "high",
-		event.EffortDefault: "high",
+		"":                  "",
+		event.EffortDefault: "",
 		event.EffortLow:     "low",
-		event.EffortMedium:  "high",
+		event.EffortMedium:  "",
 		event.EffortHigh:    "high",
-		event.EffortXhigh:   "high",
+		event.EffortXhigh:   "",
 		event.EffortMax:     "max",
 	} {
 		if got := variantFor(flash, effort); got != want {
