@@ -257,6 +257,158 @@ export const composer = {
   kindDiaOrchFixes2: "no second review",
   kindDiaOrchReview: "Code review",
   kindDiaOrchReviewSub: "once, whole change",
+  // The panel behind the (i) beside the kind switch: a tab per diagram, the
+  // tab's general sentences under it, or the selected box's detail.
+  kindInfoOpen: "What Spec and Build mean",
+  kindInfoTitle: "Spec or Build",
+  kindInfoClose: "Close",
+  kindInfoTabs: "What to show",
+  kindInfoTabOrder: "Work order",
+  kindInfoTabSpec: "Planning",
+  kindInfoTabOrch: "Factory floor",
+  kindInfoHint: "Select a box for more.",
+  kindInfoWho: "Who",
+  kindInfoWhat: "What happens",
+  kindInfoYou: "You",
+  kindInfoBack: "Back",
+  kindInfoBackLabel: "Back to the overview",
+  // The general sentences; <b> marks the bold part.
+  kindInfoOrderGeneral1:
+    "Your message becomes a <b>work order</b>; its slip is stamped as the order passes the stations.",
+  kindInfoOrderGeneral2:
+    "<b>With one model</b>, straight from your message or from a ready spec, the session builds and ships; it passes no code review.",
+  kindInfoOrderGeneral3:
+    "<b>Orchestrated</b>, the factory is staffed: builders build, an inspector reviews the whole change. A spec's mocks come along.",
+  kindInfoSpecGeneral1:
+    "A spec session <b>is the Planning station</b>: it reads the code, asks you, writes the plan and has it checked.",
+  kindInfoSpecGeneral2:
+    "It commits and pushes nothing; mock files are all it writes. You choose the model; the checker follows.",
+  kindInfoSpecGeneral3:
+    "Approved, the plan is a <b>ready spec</b> to build from. Its mocks go along into the build.",
+  kindInfoOrchGeneral1:
+    "Orchestrated, <b>the factory is staffed</b>: an orchestrator runs the floor, builders build, an inspector reviews.",
+  kindInfoOrchGeneral2:
+    "<b>The builders:</b> Claude subagents (Claude only), or separate DeepSeek or MiMo sessions (Mixed), cheaper.",
+  kindInfoOrchGeneral3:
+    "<b>You</b> come in for questions, permissions, a change of scope, and the go. Only the orchestrator commits.",
+  // Work order: the boxes' details.
+  kindInfoOrderMessageName: "Your message",
+  kindInfoOrderMessageWho: "You.",
+  kindInfoOrderMessageWhat:
+    "Your message becomes a work order. Its slip sits beside the session's stream and stamps each step as Flow sees it happen: done, running, not yet, you. Every session on the task shares the one slip.",
+  kindInfoOrderMessageYou:
+    "Pick Spec to plan first, or Build to start in the Workshop straight away. A build with one model goes from the Workshop to Shipping: no code review stands in between.",
+  kindInfoOrderPlanningName: "Planning",
+  kindInfoOrderPlanningWho:
+    "A spec session: one model writes, a second one checks.",
+  kindInfoOrderPlanningWhat:
+    "Reads the code and asks you. Writes a mock when the spec needs one, then the plan; a second model reads the plan once and objects. Commits and pushes nothing.",
+  kindInfoOrderPlanningYou:
+    "Choose the model; the checker follows from it. Review the mock, approve the plan. The Planning tab shows the steps.",
+  kindInfoOrderReadySpecName: "Ready spec",
+  kindInfoOrderReadySpecWho: "You.",
+  kindInfoOrderReadySpecWhat:
+    "The approved plan. It sits under the Build composer as a ready spec: Build from this. Its mocks come along into the build. A change of scope during a build comes back to you as a spec revision.",
+  kindInfoOrderReadySpecYou:
+    "Approve it. Then build it with one model, or orchestrated. Only the orchestrated build passes the code review.",
+  kindInfoOrderWorkshopName: "Workshop",
+  kindInfoOrderWorkshopWho:
+    "With one model: the session's model. Orchestrated: builders, briefed by an orchestrator.",
+  kindInfoOrderWorkshopWhat:
+    "The code is written here, on a new branch in a worktree. Orchestrated, the fixes from the Inspection are built here too. A build with one model goes on to Shipping from here.",
+  kindInfoOrderWorkshopYou:
+    "With one model, pick the mode: {{plan}} (read and propose, no edits or commands) or {{auto}} (safe commands run, risky ones ask). A build from a spec starts in {{auto}}.",
+  kindInfoOrderInspectionName: "Inspection",
+  kindInfoOrderInspectionWho: "An inspector, in an orchestrated build.",
+  kindInfoOrderInspectionWhat:
+    "The code review: it reads the whole change once, when the last unit is committed and the check is green. Its findings go back to the Workshop as fixes and are not reviewed again. A build with one model has no code review, from a ready spec or not: Flow counts only gate, merge, release and deploy for it.",
+  kindInfoOrderShippingName: "Shipping",
+  kindInfoOrderShippingWho: "The repo's checks, Flow's merge guard, and you.",
+  kindInfoOrderShippingWhat:
+    "Gate: the repo's own checks, run on push. Merge: Flow's merge guard looks at the work order first and stops a merge whose steps are missing. Release and deploy run only on your word.",
+  kindInfoOrderShippingYou:
+    "One control gives the go: through merge, release or deploy. Your pass is the way past a stopped merge.",
+  kindInfoOrderShippedName: "Shipped",
+  kindInfoOrderShippedWho: "Flow stamps the last step on the slip.",
+  kindInfoOrderShippedWhat:
+    "The order has passed its stations, as far as your go reached. New work after a merge opens a new cycle.",
+  // Planning: the boxes' details.
+  kindInfoSpecMockName: "Mock",
+  kindInfoSpecMockWho: "The spec session.",
+  kindInfoSpecMockWhat:
+    "A static UI mock. Written when you ask for one, or when the spec cannot be judged without seeing it. Mock files are all a spec session writes.",
+  kindInfoSpecMockYou: "Ask for one if you want to see it first.",
+  kindInfoSpecMockReviewName: "Mock review",
+  kindInfoSpecMockReviewWho: "You.",
+  kindInfoSpecMockReviewWhat:
+    "You look at the mock. It can go back for another round.",
+  kindInfoSpecMockReviewYou: "Ask for changes, or let it go on to the plan.",
+  kindInfoSpecPlanName: "Plan",
+  kindInfoSpecPlanWho: "The session's model.",
+  kindInfoSpecPlanWhat:
+    "Reads the code and asks you, then writes the plan: the spec.",
+  kindInfoSpecPlanYou:
+    "Answer its questions. The model is the one choice you make here.",
+  kindInfoSpecPlanCheckName: "Plan check",
+  kindInfoSpecPlanCheckWho:
+    "A second model. It follows from the writer's model and is not a choice.",
+  kindInfoSpecPlanCheckWhat:
+    "Reads the plan once and objects. The writer works in what holds.",
+  kindInfoSpecPlanCheckYou:
+    "Nothing to do. After a change to the plan you can ask it to check again.",
+  kindInfoSpecReadySpecName: "Ready spec",
+  kindInfoSpecReadySpecWho: "You.",
+  kindInfoSpecReadySpecWhat:
+    "Approved, the plan is a ready spec under the Build composer: Build from this. The session has committed and pushed nothing. A spec can be revised later.",
+  kindInfoSpecReadySpecYou:
+    "Approve. Then build it: with one model, or orchestrated.",
+  // Factory floor: the boxes' details. The compositions' names come from
+  // the common namespace.
+  kindInfoOrchReadySpecName: "Ready spec",
+  kindInfoOrchReadySpecWho:
+    "You approved it; the orchestrator takes it from here.",
+  kindInfoOrchReadySpecWhat:
+    "An orchestrated build starts only from a ready spec. The spec is its plan: no planning and no plan check again. Its mocks come along.",
+  kindInfoOrchReadySpecYou:
+    "Pick it under the composer (Build from this) and staff the factory: {{claude}}, {{deepseek}} or {{mimo}}.",
+  kindInfoOrchBriefName: "Brief a unit",
+  kindInfoOrchBriefWho:
+    "The orchestrator: Claude, with one context for the whole build.",
+  kindInfoOrchBriefWhat:
+    "Cuts the spec into units and writes one brief per unit. A read-only scout searches the code for it. A fix or the next unit on the same code goes to the same builder.",
+  kindInfoOrchBriefYou:
+    "A small correction you give is followed. A change of scope comes back to you as a spec revision.",
+  kindInfoOrchBuildName: "Build the unit",
+  kindInfoOrchBuildWho:
+    "A builder. Claude only: a Claude subagent in the orchestrator's session. Mixed: a separate session on OpenCode with DeepSeek or MiMo, in the orchestrator's worktree, cheaper.",
+  kindInfoOrchBuildWhat:
+    "Writes one unit from its brief, against the spec and its mocks. Never commits.",
+  kindInfoOrchBuildYou: "Answer questions and permissions when they come up.",
+  kindInfoOrchCheckName: "Check, commit",
+  kindInfoOrchCheckWho: "The orchestrator.",
+  kindInfoOrchCheckWhat:
+    "Checks each result and commits it: one brief, one commit. Only the orchestrator commits. Then the next unit, until the last one is in.",
+  kindInfoOrchReviewName: "Code review",
+  kindInfoOrchReviewWho: "The inspector.",
+  kindInfoOrchReviewWhat:
+    "One code review of the whole change, once: when the last unit is committed and the check is green.",
+  kindInfoOrchFixesName: "Fixes",
+  kindInfoOrchFixesWho: "A builder writes them; the orchestrator commits them.",
+  kindInfoOrchFixesWhat:
+    "The findings go to a builder in one brief. No second review.",
+  kindInfoOrchMergeName: "Gate, merge",
+  kindInfoOrchMergeWho:
+    "The repo's checks, the orchestrator, Flow's merge guard.",
+  kindInfoOrchMergeWhat:
+    "Gate: the repo's own checks, run on push. Before a merge runs, Flow's merge guard looks at the work order and stops one whose steps are missing.",
+  kindInfoOrchMergeYou:
+    "Give the go through merge. Your pass is the way past a stopped merge.",
+  kindInfoOrchReleaseName: "Release, deploy",
+  kindInfoOrchReleaseWho: "The orchestrator, on your word.",
+  kindInfoOrchReleaseWhat:
+    "Release and deploy run only on your word. The slip stamps each step as Flow sees it happen.",
+  kindInfoOrchReleaseYou:
+    "Say how far: one control sends go through merge, release or deploy.",
   // A build's ready specs under the box: the project's approved spec
   // sessions, one picked goes into the box as the session's spec.
   readySpecs: "Ready specs",
