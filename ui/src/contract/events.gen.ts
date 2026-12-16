@@ -1167,7 +1167,7 @@ export const COURSE_UNIT_STATE_VALUES: readonly CourseUnitState[] = ["running", 
 export interface CourseUnit {
   /** The Agent call's tool id, or the started session's id. */
   id: string;
-  /** The station the run counted for: units or fixes. */
+  /** The step the run counted for: units or fixes. */
   step: CourseStepId;
   /**
    * What the run was briefed as (the Agent call's description, or the started session's title), cut to

@@ -146,7 +146,7 @@ func (f *Fold) closeCycle(seq int) {
 	} else if rel.state == event.CourseStateDone && !rel.at.IsZero() {
 		e.ReleasedAt = timeAt(rel.at)
 	}
-	// Its stations, as the strip showed them last (the gate as git last said), and where its passes began: only the
+	// Its steps, as the strip showed them last (the gate as git last said), and where its passes began: only the
 	// newest entry carries them, the ones before stay summaries.
 	e.Steps = f.Steps(f.git)
 	spans := f.Spans()

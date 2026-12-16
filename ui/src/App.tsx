@@ -189,7 +189,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     newSeqRef.current = newFor?.seq;
   });
   // newSpec: the spec session an address (/new?spec=<id>) or startNew asked
-  // New session to build from (as: the way picked on its Build station) or
+  // New session to build from (as: the way picked on its Build step) or
   // to revise; seq as newFor's.
   const [newSpec, setNewSpec] = useState<SpecPick | undefined>(() => {
     const id =
@@ -507,7 +507,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     },
     [],
   );
-  // A spec session's Build station, and a built spec's revise: New session
+  // A spec session's Build step, and a built spec's revise: New session
   // on its project, this spec picked.
   const selectedProject = selected?.projectId;
   const onBuild = useCallback(

@@ -7,7 +7,7 @@ import {
   type CourseState,
   type CourseStepId,
 } from "../api/types.gen";
-import type { StationItem, TimelineItem } from "../timeline/fold";
+import type { MarkerItem, TimelineItem } from "../timeline/fold";
 import type { Trail } from "./BuildChoice";
 import { keyOf, markerId, useStepName } from "./Marks";
 import {
@@ -20,7 +20,7 @@ import {
 } from "./model";
 import "./course.css";
 
-// open shows a station's marker: unfolded, in the middle of the view.
+// open shows a step's marker: unfolded, in the middle of the view.
 function open(key: string) {
   const el = document.getElementById(markerId(key));
   if (!el) return;
@@ -38,7 +38,7 @@ interface Entry {
   id: CourseStepId;
   repo?: string;
   look: Look;
-  passes: StationItem[];
+  passes: MarkerItem[];
 }
 
 // stateLook is a step's look by its course state, its passes aside.
@@ -54,7 +54,7 @@ const stateLook = (s: CourseState): Look | undefined =>
           : undefined;
 
 // passLook is the look by a step's newest pass: running until it ended.
-const passLook = (p: StationItem | undefined): Look =>
+const passLook = (p: MarkerItem | undefined): Look =>
   p !== undefined && p.span.end === undefined ? "run" : "done";
 
 const order = (id: CourseStepId) => COURSE_STEP_ID_VALUES.indexOf(id);
@@ -99,8 +99,8 @@ export function CourseStrip({
   const { t } = useTranslation("course");
   const name = useStepName();
   const nav = useRef<HTMLElement>(null);
-  const passes = items.filter((i): i is StationItem => i.type === "station");
-  const byKey = new Map<string, StationItem[]>();
+  const passes = items.filter((i): i is MarkerItem => i.type === "marker");
+  const byKey = new Map<string, MarkerItem[]>();
   for (const p of passes) {
     const k = keyOf(p);
     byKey.set(k, [...(byKey.get(k) ?? []), p]);
@@ -140,7 +140,7 @@ export function CourseStrip({
   }
   // The current entry, at the strip's start: the step running, else the one
   // waiting on the owner, else the newest pass's.
-  const newestPass = passes.reduce<StationItem | undefined>(
+  const newestPass = passes.reduce<MarkerItem | undefined>(
     (a, p) => (a === undefined || p.seq > a.seq ? p : a),
     undefined,
   );
@@ -168,7 +168,7 @@ export function CourseStrip({
   }, [at, sig]);
   if (passes.length === 0 && !course) return null;
   // The plan's version, the units done, as of the pass.
-  const note = (p: StationItem) => {
+  const note = (p: MarkerItem) => {
     if (p.span.step === "units") {
       const units = unitsOf(p.course, "units");
       const done = units.filter((u) => u.state === "done").length;
@@ -239,7 +239,7 @@ export function CourseStrip({
     const current = g.entries.some((e) => e.key === at) || undefined;
     const newest = g.entries
       .flatMap((e) => e.passes)
-      .reduce<StationItem | undefined>(
+      .reduce<MarkerItem | undefined>(
         (a, p) => (a === undefined || p.seq > a.seq ? p : a),
         undefined,
       );

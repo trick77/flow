@@ -1053,7 +1053,7 @@
       "required": ["id", "step", "state", "at"],
       "properties": {
         "id": { "type": "string", "description": "The Agent call's tool id, or the started session's id." },
-        "step": { "$ref": "#/$defs/CourseStepId", "description": "The station the run counted for: units or fixes." },
+        "step": { "$ref": "#/$defs/CourseStepId", "description": "The step the run counted for: units or fixes." },
         "title": { "type": "string", "description": "What the run was briefed as (the Agent call's description, or the started session's title), cut to 200 bytes; absent when empty." },
         "state": { "$ref": "#/$defs/CourseUnitState" },
         "session": { "type": "boolean", "description": "A started session: its files and lines are not seen by this host." },

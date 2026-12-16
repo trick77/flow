@@ -1,19 +1,19 @@
 import { useTranslation } from "react-i18next";
 
 import type { CourseStepId } from "../api/types.gen";
-import type { ResultItem, StationItem } from "../timeline/fold";
+import type { MarkerItem, ResultItem } from "../timeline/fold";
 import { useFormatDuration } from "../timeline/time";
 import { repoName, stepKey, stepOf, summary, timeOf, took } from "./model";
 import { resultData, resultOf } from "./results";
 import "./course.css";
 
-// markerId is the element id of a station's marker: the strip scrolls to it.
+// markerId is the element id of a step's marker: the strip scrolls to it.
 export function markerId(key: string): string {
   return `mk-${key}`;
 }
 
-// keyOf is the step key (stepKey) of a station's pass.
-export function keyOf(item: StationItem): string {
+// keyOf is the step key (stepKey) of a marker's pass.
+export function keyOf(item: MarkerItem): string {
   return stepKey({ id: item.span.step, repo: item.span.repo });
 }
 
@@ -21,7 +21,7 @@ export function keyOf(item: StationItem): string {
 // waiting on the owner, or running.
 export type MarkState = "done" | "wait" | "run";
 
-export function markState(item: StationItem, wait: boolean): MarkState {
+export function markState(item: MarkerItem, wait: boolean): MarkState {
   if (wait) return "wait";
   return item.span.end !== undefined ? "done" : "run";
 }
@@ -37,16 +37,16 @@ export function useStepName() {
   };
 }
 
-// StationMarker is where a pass of a step began: a divider in the stream
+// StepMarker is where a pass of a step began: a divider in the stream
 // with the step's fact as of that pass, when it began and what it took. It
 // folds its section, the items up to the next marker.
-export function StationMarker({
+export function StepMarker({
   item,
   open,
   wait,
   onToggle,
 }: {
-  item: StationItem;
+  item: MarkerItem;
   open: boolean;
   // The course waits on the owner at this pass.
   wait: boolean;

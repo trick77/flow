@@ -4,7 +4,7 @@ import type { CourseSpec } from "../../api/types.gen";
 import { SessionLink } from "../../timeline/SessionLink";
 import { Mark } from "../Dot";
 
-// SpecResult is the spec station's result in a build started from a spec:
+// SpecResult is the spec step's result in a build started from a spec:
 // one quiet line, the way to the spec session that planned it.
 export function SpecResult({ spec }: { spec: CourseSpec }) {
   const { t } = useTranslation("course");

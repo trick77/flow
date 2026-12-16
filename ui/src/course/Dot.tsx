@@ -22,7 +22,7 @@ export function Dot({ state }: { state: CourseStep["state"] }) {
   );
 }
 
-// MarkKind is what a station's or a result line's mark says: done, waits on
+// MarkKind is what a step's or a result line's mark says: done, waits on
 // the owner, runs, does not happen (skip), still to come (pending), a review
 // finding, a run that failed.
 export type MarkKind =

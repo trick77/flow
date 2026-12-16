@@ -21,7 +21,7 @@ export interface Trail {
 // buildTrail is a spec session's Build step: the ways to build it while
 // it is ready (choice), the build it went to once built (buildTitle, when
 // listed). A revision is never built on its own: its approved plan goes to
-// the build it was written for, the station says whether it went yet.
+// the build it was written for, the step says whether it went yet.
 // Still to come while a plan waits or nothing is approved; undefined in a
 // session that is no spec.
 export function buildTrail(
@@ -69,7 +69,7 @@ export function buildTrail(
   };
 }
 
-// BuildChoice is the waiting Build station's body: two cards, each a way to
+// BuildChoice is the waiting Build step's body: two cards, each a way to
 // build the approved spec, opening the new session page on this spec. It
 // shows only while the spec session runs no turn (buildTrail).
 export function BuildChoice({
