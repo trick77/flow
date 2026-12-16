@@ -26,7 +26,8 @@ type Agent struct {
 }
 
 // SubagentPolicy is what a call of a subagent Flow did not define runs on. Inherit: the types that keep the
-// session's model (only their effort is set). Every other type runs on Model at Effort.
+// session's model. Every other type runs on Model. Both at Effort; an empty one takes the call's effort away, so it
+// runs at Claude Code's own.
 type SubagentPolicy struct {
 	Inherit []string     `json:"inherit"`
 	Model   string       `json:"model"`
@@ -95,8 +96,7 @@ func Role(role string, agents []flowdproto.AgentSpec, fromSpec bool) (prompt str
 		defs[a.Name] = Agent{Description: ra.description, Prompt: ra.prompt, Model: a.Model, Effort: effort,
 			Tools: slices.Clone(ra.tools), DisallowedTools: slices.Clone(ra.disallowedTools)}
 	}
-	return prompt, defs, &SubagentPolicy{Inherit: []string{"Plan"}, Model: apitypes.ModelAliasOpus,
-		Effort: event.EffortMedium}
+	return prompt, defs, &SubagentPolicy{Inherit: []string{"Plan"}, Model: apitypes.ModelAliasOpus}
 }
 
 // The parts the orchestrator texts share.

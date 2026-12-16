@@ -55,7 +55,8 @@ var providerSpecs = providerTable{
 		// An orchestrator session, a search subagent, an implementer and a plan reviewer. They differ in the last two:
 		// subagents of the orchestrator's own process, or OpenCode sessions the orchestrator starts, the implementer's
 		// working in its worktrees. The orchestrator plans and runs the loop on Fable; another model checks the plan once,
-		// from its text alone, and writes the code. Fixed by decision, not configurable; read by session creation, the
+		// from its text alone, and writes the code. No role names an effort: each runs at its model's own, the owner's
+		// decision. Fixed by decision, not configurable; read by session creation, the
 		// host's spec and the child-session rules.
 		Compositions: []apitypes.Composition{
 			{
@@ -63,8 +64,8 @@ var providerSpecs = providerTable{
 				Orchestrator: orchestratorRole,
 				Subagents: []apitypes.CompositionRole{
 					exploreRole,
-					{Name: implementerName, Model: apitypes.ModelOpus, Effort: apitypes.EffortMedium},
-					{Name: planReviewerName, Model: apitypes.ModelOpus, Effort: apitypes.EffortMedium},
+					{Name: implementerName, Model: apitypes.ModelOpus},
+					{Name: planReviewerName, Model: apitypes.ModelOpus},
 				},
 			},
 			{
@@ -96,8 +97,8 @@ var providerSpecs = providerTable{
 		// A model's id is "<providerID>/<modelID>" as the OpenCode adapter takes it. Via is the provider of the stored key
 		// it runs on (its env var: xiaomi → XIAOMI_API_KEY), not always the id's providerID (xiaomi-token-plan-sgp). A
 		// key of a provider no model names runs nothing. A model's efforts are its variants in OpenCode: the adapter's variants
-		// table (backend/internal/opencode/modes.go) must name each; OpenCode has none for every model. deepseek-flash's
-		// default runs at high. MiMo has no variants in OpenCode: no efforts, it runs at the provider's default. None
+		// table (backend/internal/opencode/modes.go) must name each; OpenCode has none for every model. Default runs
+		// at the provider's default. MiMo has no variants in OpenCode: no efforts, it runs at the provider's default. None
 		// writes a spec, by decision: a spec session runs on Claude.
 		Models: []apitypes.ModelInfo{
 			{ID: opencodeDefaultModel, Label: "DeepSeek Flash", Via: "deepseek",
@@ -123,8 +124,8 @@ const (
 
 // The roles every composition has.
 var (
-	orchestratorRole = apitypes.CompositionRole{Name: "orchestrator", Model: apitypes.ModelFable, Effort: apitypes.EffortMedium}
-	exploreRole      = apitypes.CompositionRole{Name: "Explore", Model: apitypes.ModelSonnet, Effort: apitypes.EffortMedium}
+	orchestratorRole = apitypes.CompositionRole{Name: "orchestrator", Model: apitypes.ModelFable}
+	exploreRole      = apitypes.CompositionRole{Name: "Explore", Model: apitypes.ModelSonnet}
 )
 
 // The names of a composition's implementer and plan reviewer roles.
