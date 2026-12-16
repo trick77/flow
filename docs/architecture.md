@@ -1981,9 +1981,12 @@ still due. A log the final pass cannot read through every pause closes it too. A
 directory through the same flowd (see "Session" above): the recap and its entries are all that stays. The cursor
 `recap_seq` moves only in the same transaction as the stored entry, guarded by its old value, so two runs on one stage write once; a stage too small to
 be worth an entry moves the cursor without one. Small is measured on everything the agent said at top level, not on
-the one reply that becomes its item, and a turn that ended in an error takes the reply before the last: an
-orchestrator's 29-minute build turn cut by a rate limit ended in the provider's 93-character error line, counted as
-small and got no entry. Failures never reach the owner and are counted per cursor, kept while
+the one reply that becomes its item, and a last reply that is the provider's error line (the adapter's notice with
+the provider's `error` follows it) gives way to the reply before it: an orchestrator's 29-minute build turn cut by a
+rate limit ended in the provider's 93-character error line, counted as small and got no entry. A turn that failed
+any other way keeps its last reply. A revision's spec session starts on the plan in force, an item of its own kind:
+what it is to change, not its subject; a plan rejected or expired is no item. An answer without a recap part keeps
+the old recap. Failures never reach the owner and are counted per cursor, kept while
 the owner works on: after three of a kind in a row a session pauses (10 min, 1 h, 6 h). A stage the model fails on
 for its input (unusable, refused, filtered) is retried smaller and, after all pauses, skipped without an entry; a
 helper outage or a failed log read stays at 6 h and never drops a stage. A log flowd does not know moves the cursor

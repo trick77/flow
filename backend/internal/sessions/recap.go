@@ -468,15 +468,14 @@ func (s *Service) recapStoreFailed(ctx context.Context, id string, err error) {
 }
 
 // nextRecap is the recap to store with res: the model's, or, when it gave none, the entry itself for a session
-// without a recap, else the old one with the entry appended while that fits; "" keeps the old one.
+// without a recap (its first entry names the subject); "" keeps the old one, which says what the session is about,
+// as an entry appended to it would not.
 func nextRecap(old string, res helper.RecapResult) string {
 	switch {
 	case res.Recap != "":
 		return res.Recap
 	case old == "":
 		return res.Entry
-	case len(old)+1+len(res.Entry) <= helper.RecapBytes:
-		return old + " " + res.Entry
 	}
 	return ""
 }
@@ -547,37 +546,34 @@ func (s *Service) recapRead(ctx context.Context, api flowdproto.API, se Session,
 // recapFolder groups events into finished turns as they are read, each ending at its turn.ended, and hands each to
 // the packer; an unfinished turn's events are dropped. Owner messages, the spec one carries and commits keep their
 // place, the plan proposed last, the last pull request snapshot and the agent's last top-level reply close the turn.
-// A turn that ended in an error takes the reply before the last when there is one: the last is the provider's error
-// line ("You've hit your limit"), not the agent's word. A subagent's text and a child's report are left out, and
-// every text is kept only up to helper.RecapItemRunes, as the helper cuts it anyway.
+// A plan the owner rejected or that expired is no item. A last reply that is the provider's error line ("You've hit
+// your limit": the adapter logs a notice with the provider's error right after it) gives way to the reply before it
+// when there is one; a turn that failed any other way keeps its last reply, the agent's own word. A subagent's text
+// and a child's report are left out, and every text is kept only up to helper.RecapItemRunes, as the helper cuts it
+// anyway.
 type recapFolder struct {
-	pack  recapPacker
-	cur   []helper.RecapItem
-	agent string
-	prev  string // the top-level reply before agent
-	said  int
-	plan  string
-	prs   *event.PullRequestsUpdated
+	pack    recapPacker
+	cur     []helper.RecapItem
+	agent   string
+	prev    string // the top-level reply before agent
+	errLine bool   // agent is the provider's error line
+	said    int
+	plan    string
+	prs     *event.PullRequestsUpdated
 }
 
 func (f *recapFolder) add(e event.Event) {
 	switch e.Kind {
 	case event.KindTurnEnded:
-		if p, err := e.Payload(); err == nil {
-			if te, ok := p.(*event.TurnEnded); ok && f.prev != "" &&
-				(te.Outcome == event.TurnOutcomeError || te.ErrorCode != "") {
-				f.agent = f.prev
-			}
-		}
 		f.pack.add(recapTurn{items: f.items(), to: e.Seq, said: f.said})
 		f.reset()
 		return
-	case event.KindAssistantText:
+	case event.KindAssistantText, event.KindNotice:
 		if e.ParentTool != "" {
 			return
 		}
 	case event.KindMessageUser, event.KindCommitsAdded, event.KindPullRequestsUpdated, event.KindCourseRefused,
-		event.KindCourseOverridden, event.KindPlanProposed:
+		event.KindCourseOverridden, event.KindPlanProposed, event.KindPlanResolved:
 	default:
 		return
 	}
@@ -589,24 +585,41 @@ func (f *recapFolder) add(e event.Event) {
 	case *event.UserMessage:
 		switch p.Origin {
 		case event.MessageOriginUser, event.MessageOriginParentSession, event.MessageOriginPeerSession:
-			if p.Spec == nil {
+			spec := ""
+			if p.Spec != nil {
+				spec = strings.TrimSpace(p.Spec.Title + "\n" + p.Spec.Plan)
+			}
+			if spec == "" { // no spec, or one whose plan is not to be had: the message as it reads
 				f.cur = append(f.cur, recapItem(helper.RecapOwner, messageText(p)))
 				break
 			}
 			// The spec says what the session is about; messageText's stand-in for a message without text would
-			// only repeat its title.
-			f.cur = append(f.cur, recapItem(helper.RecapSpec, strings.TrimSpace(p.Spec.Title+"\n"+p.Spec.Plan)))
+			// only repeat its title. A revision's first message carries the plan in force, which the session is
+			// to change: not its subject.
+			kind := helper.RecapSpec
+			if p.Spec.Revision == event.SpecRevisionBase {
+				kind = helper.RecapSpecInForce
+			}
+			f.cur = append(f.cur, recapItem(kind, spec))
 			if p.Text != "" {
 				f.cur = append(f.cur, recapItem(helper.RecapOwner, p.Text))
 			}
 		}
 	case *event.PlanProposed:
-		f.plan = firstRunes(p.Plan, helper.RecapItemRunes)
+		f.plan = strings.TrimSpace(firstRunes(p.Plan, helper.RecapItemRunes))
+	case *event.PlanResolved:
+		if p.Decision != event.PlanDecisionApproved {
+			f.plan = ""
+		}
+	case *event.Notice:
+		if p.Params["error"] != "" && f.agent != "" {
+			f.errLine = true
+		}
 	case *event.AssistantText:
-		if f.agent != "" {
+		if f.agent != "" && !f.errLine {
 			f.prev = f.agent
 		}
-		f.agent = firstRunes(p.Text, helper.RecapItemRunes)
+		f.agent, f.errLine = firstRunes(p.Text, helper.RecapItemRunes), false
 		f.said += utf8.RuneCountInString(strings.TrimSpace(p.Text))
 	case *event.CommitsAdded:
 		f.cur = append(f.cur, recapItem(helper.RecapCommit, fmt.Sprintf("%d commit(s) in %s", p.Count, p.Repo)))
@@ -641,8 +654,12 @@ func (f *recapFolder) items() []helper.RecapItem {
 			}
 		}
 	}
-	if f.agent != "" {
-		items = append(items, recapItem(helper.RecapAgent, f.agent))
+	agent := f.agent
+	if f.errLine && f.prev != "" {
+		agent = f.prev
+	}
+	if agent != "" {
+		items = append(items, recapItem(helper.RecapAgent, agent))
 	}
 	return items
 }
@@ -658,7 +675,7 @@ func (f *recapFolder) tail(to int64) {
 
 // reset starts the next turn.
 func (f *recapFolder) reset() {
-	f.cur, f.agent, f.prev, f.said, f.plan, f.prs = nil, "", "", 0, "", nil
+	f.cur, f.agent, f.prev, f.errLine, f.said, f.plan, f.prs = nil, "", "", false, 0, "", nil
 }
 
 func recapItem(kind, text string) helper.RecapItem {
@@ -727,7 +744,7 @@ func recapSmall(c recapChunk) bool {
 	n := c.said
 	for _, it := range c.items {
 		switch it.Kind {
-		case helper.RecapCommit, helper.RecapPullRequest, helper.RecapSpec, helper.RecapPlan:
+		case helper.RecapCommit, helper.RecapPullRequest, helper.RecapSpec, helper.RecapSpecInForce, helper.RecapPlan:
 			return false
 		case helper.RecapAgent:
 			continue // in said
@@ -737,11 +754,14 @@ func recapSmall(c recapChunk) bool {
 	return n < recapSmallRunes
 }
 
-// recapHasText: at least one owner or agent item with text.
+// recapHasText: at least one owner, agent, spec or plan item with text.
 func recapHasText(items []helper.RecapItem) bool {
 	for _, it := range items {
-		if (it.Kind == helper.RecapOwner || it.Kind == helper.RecapAgent) && strings.TrimSpace(it.Text) != "" {
-			return true
+		switch it.Kind {
+		case helper.RecapOwner, helper.RecapAgent, helper.RecapSpec, helper.RecapSpecInForce, helper.RecapPlan:
+			if strings.TrimSpace(it.Text) != "" {
+				return true
+			}
 		}
 	}
 	return false

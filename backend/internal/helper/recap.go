@@ -18,13 +18,14 @@ const TaskRecap = "recap"
 
 // Kinds of a RecapItem.
 const (
-	RecapOwner       = "person"       // a message of the person (or of the parent session to its child)
-	RecapAgent       = "agent"        // the agent's last reply of a turn
-	RecapCommit      = "commit"       // commits added
-	RecapPullRequest = "pull_request" // a pull request opened or changed
-	RecapMergeGuard  = "merge_guard"  // Flow refused a merge, or the person let a commit through
-	RecapSpec        = "spec"         // the approved spec a message carried: its title and the plan's start
-	RecapPlan        = "plan"         // the plan the agent proposed last in a turn: its start
+	RecapOwner       = "person"        // a message of the person (or of the parent session to its child)
+	RecapAgent       = "agent"         // the agent's last reply of a turn
+	RecapCommit      = "commit"        // commits added
+	RecapPullRequest = "pull_request"  // a pull request opened or changed
+	RecapMergeGuard  = "merge_guard"   // Flow refused a merge, or the person let a commit through
+	RecapSpec        = "spec"          // the approved spec a message carried: its title and the plan's start
+	RecapSpecInForce = "spec_in_force" // the built spec a revision session is to change: its title and the plan's start
+	RecapPlan        = "plan"          // the plan the agent proposed last in a turn, unless refused: its start
 )
 
 const (
@@ -78,7 +79,9 @@ const recapPrompt = "You keep the log of a coding session between a person and a
 	"happened since the last entry: what was asked, decided, built, rejected or left open. With no entries so " +
 	"far, the entry opens with what the session is about. RECAP: at most three " +
 	"short sentences, under 400 characters, that say what the whole session is about: its subject and what it " +
-	"is meant to achieve, taken from the spec or plan when one is given, else from the person's messages. It is " +
+	"is meant to achieve, taken from the spec or plan when one is given, else from the person's messages. A " +
+	"spec in force is what was built before and is to be changed now: the subject is the change asked for, not " +
+	"that spec. It is " +
 	"not an account of what happened: after the subject at most one short sentence on where the work stands, " +
 	"and no deploy, release, check or review tallies unless they are the subject itself. A new entry changes " +
 	"the subject only when the person changed what the session is for. In both " +
