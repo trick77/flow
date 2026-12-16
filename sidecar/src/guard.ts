@@ -1,8 +1,10 @@
 // Merge guard (docs/architecture.md, "Course and merge guard"): before a
 // Bash call that may merge runs, the PreToolUse hook asks the session host
 // over its own socket (op course_check) and denies the call with the host's
-// sentence when a stamp is missing. Only an orchestrator session's host hands
-// the socket in the start spec (guardSocket).
+// sentence when a stamp is missing. Only an orchestrator or spec session's
+// host hands the socket in the start spec (guardSocket); a spec session's
+// course has no review or gate, so its host lets every merge through at once
+// (the spec guard below refuses them).
 //
 // Fail closed, unlike admission: a command that may merge and gets no answer
 // (no socket, host gone, a bad answer, the deadline) is denied; the agent can
@@ -49,51 +51,37 @@ export interface Verdict {
   reason?: string;
 }
 
-// check asks the host at socket; a deny with UNREACHABLE on any failure. cwd
-// is where the command starts: the host checks the gate of the repository
-// it merges in ("": unknown, every repository's).
-export function check(
+// askHost sends one request line to the host at socket and resolves with its
+// answer, or undefined on any failure: no socket, the host gone, a bad or
+// error answer, the abort, the deadline.
+function askHost(
   socket: string,
-  command: string,
+  line: string,
   signal: AbortSignal,
-  deadlineMs = GUARD_DEADLINE_MS,
-  cwd = "",
-): Promise<Verdict> {
-  const unreachable: Verdict = { deny: true, reason: UNREACHABLE };
+  deadlineMs: number,
+): Promise<Record<string, unknown> | undefined> {
   return new Promise((resolve) => {
     if (signal.aborted) {
-      resolve(unreachable);
-      return;
-    }
-    // The whole command goes to the host: a merge after a long heredoc must not
-    // fall off a cut. One past the host's line limit is denied, not cut.
-    const line =
-      JSON.stringify({
-        id: "guard",
-        op: "course_check",
-        check: { command, ...(cwd !== "" && { cwd }) },
-      }) + "\n";
-    if (Buffer.byteLength(line) > MAX_LINE) {
-      resolve({ deny: true, reason: TOO_LONG });
+      resolve(undefined);
       return;
     }
     let done = false;
     let buf = "";
     const conn = createConnection(socket);
-    const finish = (v: Verdict): void => {
+    const finish = (a: Record<string, unknown> | undefined): void => {
       if (done) return;
       done = true;
       clearTimeout(t);
       signal.removeEventListener("abort", onAbort);
       conn.destroy();
-      resolve(v);
+      resolve(a);
     };
-    const onAbort = (): void => finish(unreachable);
-    const t = setTimeout(() => finish(unreachable), deadlineMs);
+    const onAbort = (): void => finish(undefined);
+    const t = setTimeout(() => finish(undefined), deadlineMs);
     t.unref();
     signal.addEventListener("abort", onAbort, { once: true });
-    conn.on("error", () => finish(unreachable));
-    conn.on("close", () => finish(unreachable));
+    conn.on("error", () => finish(undefined));
+    conn.on("close", () => finish(undefined));
     conn.setEncoding("utf8");
     conn.on("connect", () => {
       conn.write(line);
@@ -102,7 +90,7 @@ export function check(
       buf += chunk;
       const i = buf.indexOf("\n");
       if (i < 0) {
-        if (buf.length > MAX_ANSWER) finish(unreachable);
+        if (buf.length > MAX_ANSWER) finish(undefined);
         return;
       }
       let a: Record<string, unknown> | undefined;
@@ -111,18 +99,38 @@ export function check(
       } catch {
         a = undefined;
       }
-      const c = obj(a?.check);
-      if (a === undefined || str(a.error) !== undefined || c === undefined) {
-        finish(unreachable);
-        return;
-      }
-      finish(
-        c.deny === true
-          ? { deny: true, reason: str(c.reason) ?? UNREACHABLE }
-          : { deny: false },
-      );
+      finish(a !== undefined && str(a.error) === undefined ? a : undefined);
     });
   });
+}
+
+// check asks the host at socket; a deny with UNREACHABLE on any failure. cwd
+// is where the command starts: the host checks the gate of the repository
+// it merges in ("": unknown, every repository's).
+export async function check(
+  socket: string,
+  command: string,
+  signal: AbortSignal,
+  deadlineMs = GUARD_DEADLINE_MS,
+  cwd = "",
+): Promise<Verdict> {
+  const unreachable: Verdict = { deny: true, reason: UNREACHABLE };
+  // The whole command goes to the host: a merge after a long heredoc must not
+  // fall off a cut. One past the host's line limit is denied, not cut.
+  const line =
+    JSON.stringify({
+      id: "guard",
+      op: "course_check",
+      check: { command, ...(cwd !== "" && { cwd }) },
+    }) + "\n";
+  if (Buffer.byteLength(line) > MAX_LINE) {
+    return { deny: true, reason: TOO_LONG };
+  }
+  const c = obj((await askHost(socket, line, signal, deadlineMs))?.check);
+  if (c === undefined) return unreachable;
+  return c.deny === true
+    ? { deny: true, reason: str(c.reason) ?? UNREACHABLE }
+    : { deny: false };
 }
 
 // guardHook denies a Bash call the host refuses; subagents' calls too, a
@@ -272,6 +280,99 @@ export function specGuardHook(): HookCallback {
 // specGuardMatcher is the spec guard's matcher; a failed hook blocks the call.
 export function specGuardMatcher(): HookCallbackMatcher {
   return { matcher: "Bash", hooks: [specGuardHook()], onFailure: "block" };
+}
+
+// The spec guard's two course rules (docs/architecture.md, "Course and merge
+// guard"), both broken in production while they were role text only: an
+// ExitPlanMode with no plan check pass in the course's current cycle (a short
+// "plan for the mock" the owner approved, which Flow then offered to build),
+// and Claude Code's SendMessage, which continues a finished subagent: the
+// mock-writer's write window opens only at an Agent launch
+// (options.ts, mockWriterHook), so a continued mock-writer ran in plan, in the
+// background, every edit refused, and no mock round counted. Not
+// disallowedTools: a build forked from the spec session shares its tool list
+// (the prompt cache). Flow's MCP send_message is another tool and stays: it
+// asks the review session to check again.
+
+export const PLAN_UNCHECKED =
+  "Flow refused this ExitPlanMode: no plan check ran for this plan. A mock needs no ExitPlanMode: brief the mock-writer directly. A plan goes to the plan check first (create_session with role plan-reviewer, then wait_for_sessions), then ExitPlanMode.";
+const PLAN_UNREACHABLE =
+  "Flow could not check whether this plan had its plan check (the session host did not answer). Call ExitPlanMode again; if this repeats, tell the owner.";
+export const SPEC_SEND_REFUSED =
+  "A change to the mock is a new mock-writer run: brief it with the directory and the files to change.";
+
+// planChecked asks the host whether a plan check pass began in the course's
+// current cycle (op plan_check); undefined on any failure.
+export async function planChecked(
+  socket: string,
+  signal: AbortSignal,
+  deadlineMs = GUARD_DEADLINE_MS,
+): Promise<boolean | undefined> {
+  const line = JSON.stringify({ id: "plan", op: "plan_check" }) + "\n";
+  const p = obj((await askHost(socket, line, signal, deadlineMs))?.plan);
+  return typeof p?.checked === "boolean" ? p.checked : undefined;
+}
+
+function deny(reason: string): HookJSONOutput {
+  return {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: reason,
+    },
+  };
+}
+
+// specPlanHook denies an ExitPlanMode the host reports no plan check for.
+// Fail closed like the merge guard: no socket, no answer or the deadline
+// deny too. The host answers a fact; a check that failed, hung or was
+// objected to began a pass and lets the plan through (the role text: one
+// retry, then ask the owner), only a cycle with no reviewer call is denied.
+export function specPlanHook(
+  socket: string | undefined,
+  deadlineMs?: number,
+): HookCallback {
+  return async (input, _id, o): Promise<HookJSONOutput> => {
+    if (input.hook_event_name !== "PreToolUse") return {};
+    if (input.tool_name !== "ExitPlanMode") return {};
+    const checked =
+      socket === undefined
+        ? undefined
+        : await planChecked(socket, o.signal, deadlineMs);
+    if (checked === true) return {};
+    return deny(checked === false ? PLAN_UNCHECKED : PLAN_UNREACHABLE);
+  };
+}
+
+// specSendHook denies Claude Code's SendMessage, in every mode, the lead's
+// and a subagent's.
+export function specSendHook(): HookCallback {
+  return (input): Promise<HookJSONOutput> =>
+    Promise.resolve(
+      input.hook_event_name === "PreToolUse" &&
+        input.tool_name === "SendMessage"
+        ? deny(SPEC_SEND_REFUSED)
+        : {},
+    );
+}
+
+// specMatchers are a spec session's PreToolUse guards: its shell, its
+// ExitPlanMode (asking the host at socket) and SendMessage. A failed hook
+// blocks the call.
+export function specMatchers(
+  socket: string | undefined,
+  deadlineMs?: number,
+): HookCallbackMatcher[] {
+  return [
+    specGuardMatcher(),
+    {
+      matcher: "ExitPlanMode",
+      hooks: [specPlanHook(socket, deadlineMs)],
+      timeout: Math.ceil((deadlineMs ?? GUARD_DEADLINE_MS) / 1000) + 30,
+      onFailure: "block",
+    },
+    { matcher: "SendMessage", hooks: [specSendHook()], onFailure: "block" },
+  ];
 }
 
 // guardMatcher blocks the call when the hook itself fails: fail closed.

@@ -7,9 +7,14 @@ import {
   check,
   guardHook,
   mayMerge,
+  PLAN_UNCHECKED,
+  planChecked,
   SPEC_REFUSED,
+  SPEC_SEND_REFUSED,
   specGuardHook,
+  specPlanHook,
   specRefuses,
+  specSendHook,
 } from "./guard.js";
 import { buildOptions, parseStartSpec } from "./options.js";
 import { FakeFlowd } from "./testing/flowd.js";
@@ -221,6 +226,86 @@ describe("specGuardHook", () => {
   });
 });
 
+function tool(name: string, input: object = {}): HookInput {
+  return { ...pre(""), tool_name: name, tool_input: input } as HookInput;
+}
+
+describe("specPlanHook", () => {
+  it("lets ExitPlanMode through once the cycle had a plan check", async () => {
+    const p = specPlanHook(f.path)(tool("ExitPlanMode"), "tu1", opts());
+    const c = await f.next();
+    expect(c.req).toEqual({ id: "plan", op: "plan_check" });
+    c.answer({ id: "plan", plan: { checked: true } });
+    expect(await p).toEqual({});
+  });
+
+  it("denies ExitPlanMode without a plan check", async () => {
+    const p = specPlanHook(f.path)(tool("ExitPlanMode"), "tu1", opts());
+    (await f.next()).answer({ id: "plan", plan: { checked: false } });
+    expect(await p).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: PLAN_UNCHECKED,
+      },
+    });
+  });
+
+  it("fails closed", async () => {
+    const unreachable = {
+      hookSpecificOutput: {
+        permissionDecision: "deny",
+        permissionDecisionReason: expect.stringContaining("did not answer"),
+      },
+    };
+    // No socket handed in, none listening.
+    for (const s of [undefined, "/nonexistent.sock"]) {
+      expect(
+        await specPlanHook(s)(tool("ExitPlanMode"), "t", opts()),
+      ).toMatchObject(unreachable);
+    }
+    // The host stopping, an answer without the fact.
+    for (const a of [
+      { id: "plan", error: "shutting_down" },
+      { id: "plan", plan: {} },
+    ]) {
+      const p = specPlanHook(f.path)(tool("ExitPlanMode"), "t", opts());
+      (await f.next()).answer(a);
+      expect(await p).toMatchObject(unreachable);
+    }
+    // Never answered: the deadline.
+    expect(
+      await specPlanHook(f.path, 1)(tool("ExitPlanMode"), "t", opts()),
+    ).toMatchObject(unreachable);
+    expect(await planChecked(f.path, new AbortController().signal, 1)).toBe(
+      undefined,
+    );
+  });
+
+  it("never asks for another tool", async () => {
+    expect(
+      await specPlanHook("/nonexistent.sock")(tool("Write"), "t", opts()),
+    ).toEqual({});
+  });
+});
+
+describe("specSendHook", () => {
+  it("denies SendMessage and leaves Flow's send_message alone", async () => {
+    expect(
+      await specSendHook()(tool("SendMessage", { to: "a1" }), "t", opts()),
+    ).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: SPEC_SEND_REFUSED,
+      },
+    });
+    expect(
+      await specSendHook()(tool("mcp__flow__send_message"), "t", opts()),
+    ).toEqual({});
+  });
+});
+
 // Only a spec session's start puts the spec guard among the PreToolUse
 // hooks, and a definition's permissionMode reaches the SDK's definition.
 describe("buildOptions for a spec session", () => {
@@ -272,11 +357,51 @@ describe("buildOptions for a spec session", () => {
     ).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
   });
 
-  it("leaves a build session without it", () => {
-    const parsed = parseStartSpec(start);
+  it("guards a spec session's ExitPlanMode and SendMessage", async () => {
+    const parsed = parseStartSpec({
+      ...start,
+      specSession: true,
+      guardSocket: f.path,
+    });
     if (typeof parsed === "string") throw new Error(parsed);
     const o = buildOptions(parsed, state);
-    expect(o.hooks?.PreToolUse?.some((m) => m.matcher === "Bash")).toBe(false);
+    const of = (name: string) =>
+      o.hooks?.PreToolUse?.filter((m) => m.matcher === name) ?? [];
+    expect(of("ExitPlanMode")).toHaveLength(1);
+    expect(of("SendMessage")).toHaveLength(1);
+    const p = of("ExitPlanMode")[0].hooks[0](
+      tool("ExitPlanMode"),
+      "tu1",
+      opts(),
+    );
+    (await f.next()).answer({ id: "plan", plan: { checked: false } });
+    expect(await p).toMatchObject({
+      hookSpecificOutput: { permissionDecisionReason: PLAN_UNCHECKED },
+    });
+    expect(
+      await of("SendMessage")[0].hooks[0](tool("SendMessage"), "t", opts()),
+    ).toMatchObject({
+      hookSpecificOutput: { permissionDecisionReason: SPEC_SEND_REFUSED },
+    });
+  });
+
+  // A build, a build forked from the spec session among them (its start
+  // carries forkOf, no specSession), has none of the spec guards.
+  it.each([
+    ["a build session", {}],
+    ["a forked build", { forkOf: "spec1", guardSocket: "/g.sock" }],
+  ])("leaves %s without them", (_name, extra) => {
+    const parsed = parseStartSpec({ ...start, ...extra });
+    if (typeof parsed === "string") throw new Error(parsed);
+    const o = buildOptions(parsed, state);
+    for (const m of ["ExitPlanMode", "SendMessage"]) {
+      expect(o.hooks?.PreToolUse?.some((h) => h.matcher === m)).toBe(false);
+    }
+    // A guard socket alone brings the merge guard's Bash hook, never the
+    // spec guard's.
+    expect(
+      o.hooks?.PreToolUse?.filter((h) => h.matcher === "Bash").length,
+    ).toBe("guardSocket" in extra ? 1 : 0);
   });
 
   it("refuses another subagent mode and a specSession that is no boolean", () => {

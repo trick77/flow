@@ -18,7 +18,8 @@ import (
 )
 
 // Paths are the files the Claude adapter needs; empty Sidecar means the release's bundle beside this binary.
-// GuardSocket is this host's own socket, which an orchestrator session's sidecar asks before a merge (course.go).
+// GuardSocket is this host's own socket, which an orchestrator or spec session's sidecar asks before a merge, and a
+// spec session's before ExitPlanMode (course.go).
 type Paths struct {
 	Node, Sidecar, Claude, Settings, GuardSocket string
 }

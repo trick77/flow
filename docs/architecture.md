@@ -283,7 +283,8 @@ against targeted escapes.
   value taken). A write outside the session's directories still asks the owner; the role text sends the mock to `.scratch/mock`, in the scratch directory, which is one of them. Enforced: the sidecar's spec guard (`guard.ts`, `specSession`) denies a Bash call, a
   subagent's too, in every mode, unasked, whose simple command runs `git` commit, push, pull, merge, rebase, reset,
   stash, tag, cherry-pick, revert, am or update-ref, or `gh pr`/`gh release`, the implementer's git denies in spirit
-  ("Implementer sessions"); a slip guard, no boundary (`sh -c`, a variable, `gh api` pass). Its tool server is a
+  ("Implementer sessions"); a slip guard, no boundary (`sh -c`, a variable, `gh api` pass). With it an `ExitPlanMode`
+  without a plan check in the cycle and Claude Code's `SendMessage` are denied ("Course and merge guard"). Its tool server is a
   standard session's, `deploy` and its rule included, for the prompt cache alone: a build forked from it must start
   with the same tool list and system prompt, one tool less loses the whole cache (measured). The control request
   `deploy` is refused `forbidden`. Its review session: "Review sessions" (6).
@@ -2701,7 +2702,18 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   are judged on the commits as they are. Claude Code runs matching PreToolUse hooks side by side, so the check runs
   beside load admission, not before it.
 - Fail closed: an unreachable host, a hook past 30 s or a git read that fails denies the merge. Only sessions started
-  with a guard socket (orchestrators) carry the hook; every other command never asks.
+  with a guard socket (orchestrators, spec sessions) carry the hook; every other command never asks. A spec session's
+  host lets every merge through at once (no review or gate in its course): its spec guard refuses them.
+- Spec session, two more hooks with the spec guard (`specSession`; off where it is off, a forked build too), both
+  rules broken in production while they were role text only. `ExitPlanMode` asks the host (`plan_check`, no payload,
+  answer `{plan: {checked}}`): whether a plan check pass began in the current cycle (`Fold.PlanChecked`: a
+  plan-reviewer call or delivered check-again message, however it ended; a refused or undelivered call counts none;
+  an approval ends the cycle's). No pass: denied, the agent told a mock needs no `ExitPlanMode` and a plan goes to the
+  check first; a "plan for the mock" approved without a check was taken for the real plan. Fail closed as the merge
+  guard. Claude Code's `SendMessage` is denied outright: a continued mock-writer runs without its write window
+  (`mockWriterHook` opens one at an `Agent` launch only), in plan, every edit refused, no mock round counted; a
+  change is a new mock-writer run. Flow's `send_message` (check again) is another tool. Hooks, not `disallowedTools`:
+  a forked build shares the spec session's tool list (prompt cache).
 - Per repository: gate, merge and release are kept per repository, every other step once for the session. Sessions
   routinely work in more than one (a flow session also changing trick77/ship, the base all projects build on); with
   all of it on the first repository, another repository's merge reopened a done release and the guard refused a merge

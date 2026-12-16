@@ -103,6 +103,12 @@ func (h *Host) serveConn(ctx context.Context, conn net.Conn) {
 			}
 			v := h.CourseCheckIn(req.Check.Command, req.Check.Cwd)
 			resp.Check = &v
+		case hostproto.OpPlanCheck:
+			if p, ok := h.PlanCheck(); ok {
+				resp.Plan = &p
+			} else {
+				resp.Error = hostproto.CodeShutdown
+			}
 		case hostproto.OpTaskOutput:
 			if req.Task == nil || req.Task.ID == "" || req.Task.Limit <= 0 {
 				resp.Error = hostproto.CodeInvalid
