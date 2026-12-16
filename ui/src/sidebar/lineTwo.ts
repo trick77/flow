@@ -1,22 +1,46 @@
 import type {
   Course,
   CourseDeploy,
+  CourseStep,
   CourseStepId,
   CourseWork,
   SessionSummary,
 } from "../api/types.gen";
-import { firstRepo, pullOf, releaseOf } from "../course/model";
+import {
+  firstRepo,
+  pullOf,
+  releaseOf,
+  stationOf,
+  unitsOf,
+  type Now,
+  type Station,
+} from "../course/model";
 import { isSpec } from "../shell/specs";
-import { busyChild, endedSpec, type Row } from "./group";
+import { busyChild, endedSpec, steeredNow, type Row } from "./group";
 import { shownStatus } from "./status";
 
 type Waiting = "approval" | "question" | "plan";
 
+// StationLine is the step a steered course stands at in the work order
+// slip's words: its station, the step, and what the slip stamps there: the
+// units done so far, the wait on the owner (a merge's pull request), or the
+// stamp of a step that wants a look.
+export interface StationLine {
+  station: Station;
+  step: CourseStepId;
+  say: "step" | "waits" | "refused" | "missing" | "stale";
+  units?: { done: number; total: number };
+  pull?: number;
+}
+
 // LineTwo is what leads a main row's second line: the most useful fact the
 // session has, by a fixed order (lineTwo). busy: a running child; ended: an
-// open revision that ended unseen.
+// open revision that ended unseen; course: its steered course waits on the
+// owner; station: it stands at a step.
 export type LineTwo =
   | { kind: "waiting"; status: Waiting; text?: string }
+  | { kind: "waiting"; status: "course"; line: StationLine }
+  | { kind: "station"; line: StationLine }
   | { kind: "busy"; child: SessionSummary; more: number }
   | { kind: "ended"; child: SessionSummary }
   | { kind: "spec"; spec: SessionSummary; superseded: boolean }
@@ -119,8 +143,33 @@ function deployOf(d: CourseDeploy): Work {
 const waits = (s: string): s is Waiting =>
   s === "approval" || s === "question" || s === "plan";
 
+const LOOKS = ["refused", "missing", "stale"] as const;
+
+// stationLine words now()'s step as the slip stamps it: a step that wants a
+// look by its stamp (a refused merge waits on the owner too, the slip says
+// refused), else the wait on the owner, else the step with its units.
+function stationLine(c: Course, n: Now & { step: CourseStep }): StationLine {
+  const st = n.step;
+  const at = { station: stationOf(st.id), step: st.id };
+  const look = LOOKS.find((l) => l === st.state);
+  if (look) return { ...at, say: look };
+  if (n.mode === "you") {
+    const pull = st.id === "merge" ? pullOf(c, st.repo)?.number : undefined;
+    return pull ? { ...at, say: "waits", pull } : { ...at, say: "waits" };
+  }
+  if (st.id === "units" || st.id === "fixes") {
+    const runs = unitsOf(c, st.id);
+    if (runs.length > 0) {
+      const done = runs.filter((u) => u.state === "done").length;
+      return { ...at, say: "step", units: { done, total: runs.length } };
+    }
+  }
+  return { ...at, say: "step" };
+}
+
 // lineTwo picks the lead of a row's second line: what the session waits
-// for, an approved spec's plan facts, the running child while folded (open:
+// for, an approved spec's plan facts, where its steered course stands
+// (steeredNow) as the slip says it, the running child while folded (open:
 // unfolded), its running turn (in the helper model's few words once there
 // are some), an open revision that ended unseen while folded, where its
 // work stands as its course says (the deploy, else the
@@ -128,12 +177,15 @@ const waits = (s: string): s is Waiting =>
 // a repository says so, one whose course has not read git yet leads with
 // nothing. Never the recap (the hover card shows it) nor the branch: both
 // mostly repeat the title. A wait the server knows no text for (from before
-// it stored one) still leads, in a word per status. A spec never shows its
+// it stored one) still leads, in a word per status; a plan the steered
+// course waits on at its plan step is the slip's. A spec never shows its
 // course's work. A spec a sent revision replaced says so (row.superseded),
 // as its header does.
 export function lineTwo(row: Row, open: boolean): LineTwo {
   const s = row.session;
-  if (waits(s.status)) {
+  const n = steeredNow(row);
+  const atStep = n?.step && { ...n, step: n.step };
+  if (waits(s.status) && !(s.status === "plan" && atStep?.step.id === "plan")) {
     return {
       kind: "waiting",
       status: s.status,
@@ -142,6 +194,14 @@ export function lineTwo(row: Row, open: boolean): LineTwo {
   }
   if (isSpec(s) && s.specApprovedAt) {
     return { kind: "spec", spec: s, superseded: row.superseded === true };
+  }
+  // The steered course speaks for the session while it stands at a step:
+  // the slip says the same. Once all is through its work lines follow.
+  if (s.course && atStep) {
+    const line = stationLine(s.course, atStep);
+    return atStep.mode === "you"
+      ? { kind: "waiting", status: "course", line }
+      : { kind: "station", line };
   }
   const busy = open ? undefined : busyChild(row);
   if (busy) return { kind: "busy", ...busy };

@@ -1,6 +1,7 @@
 # Idea: show an orchestrated session as a factory floor
 
-Status: idea with two mocks. Nothing is built, no plan exists.
+Status: idea with mocks. The stamps, the merge guard and the four stations (as the work order slip) are built;
+the floor itself is not, no plan exists for it.
 
 ## Problem
 
@@ -55,7 +56,7 @@ agent's own word. A step the agent only claims gets no stamp.
 ## Built: course stamps and merge guard
 
 The stamps without the floor are built (`docs/architecture.md` "Course and merge guard", mock
-`mocks/merge-guard.html`): the station list as the session's content, the sidebar's bars, a refusal card.
+`mocks/merge-guard.html`): the station list as the session's content, a refusal card.
 Stamps come from the orchestrator's own log (the `code-review` Skill call, plan approval, implementer runs) and from
 git at check time for the gate; no agent declaration, no MCP budget. Mock round = a cycle's first implementer runs
 that write only HTML; mock accepted = the next plan proposal or approval.
@@ -67,6 +68,13 @@ and any holding a card that waits on the owner. A status box docked on the compo
 on whom it waits (the owner, the gate, or agents at work) and lists the stations as a checklist; while the owner is
 waited on and no turn runs it offers the next step as buttons (mock accepted, merge, release; release asks twice).
 A complete course folds it to one line.
+
+The floor's four stations and its work order are built as the work order slip (`mocks/work-order.html`,
+`docs/architecture.md` "Course and merge guard"): one slip per order, the same on the spec, the build and every
+session they start, its steps under Planning, Workshop, Inspection, Shipping. The four replace the strip's three
+phases (Plan, Code, Ship); a station is one of the four, what the paragraph above calls one is a step's pass. The
+session the owner talks to is the lead, the others read-only. The sidebar row carries no bars or dots: its second line names station and step in the
+slip's words ("Workshop · Units 1 of 2", "Shipping · Merge #372 waits on you").
 
 ## Open before a plan
 

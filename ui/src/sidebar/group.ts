@@ -4,8 +4,9 @@ import type {
   SessionSummary,
   SidebarGrouping,
 } from "../api/types.gen";
+import { now, type Now } from "../course/model";
 import { buildOf, isSpec, specFrozen, specLinks } from "../shell/specs";
-import { shownStatus, type Shown } from "./status";
+import { shownStatus, type RowState, type Shown } from "./status";
 
 export type SectionId = "needs" | "working" | "done" | "idle";
 
@@ -201,12 +202,44 @@ export function busyChild(
   return { child, more: busy.length - 1 };
 }
 
+// steeredNow is where a main row's steered course stands (now), read from
+// the session's status as the row shows it and the sessions it started, as
+// the session's view reads it. Undefined without one: a course that ships is
+// not steered, an approved spec waits only for what builds it (Ready), a
+// built one rests (its build's row speaks).
+export function steeredNow(row: Row): Now | undefined {
+  const s = row.session;
+  if (!s.course || s.course.ship) return undefined;
+  if (isSpec(s) && (s.specApprovedAt || specFrozen(s))) return undefined;
+  return now(
+    {
+      status: shownStatus(s),
+      turnStartedAt: s.turnStartedAt,
+      lastActivityAt: s.lastActivityAt,
+      course: s.course,
+    },
+    row.children.filter(isChild),
+  );
+}
+
+// courseWaits: the row's steered course waits on the owner for a reason no
+// status carries (a refused merge, a stop at a step: now's mode you), while
+// the session runs no turn. A failed turn keeps its word.
+function courseWaits(row: Row): boolean {
+  const own = shownStatus(row.session);
+  if (own !== "idle" && own !== "done") return false;
+  const n = steeredNow(row);
+  return n?.mode === "you" && (n.why === "refused" || n.why === "stopped");
+}
+
 // rowStatus is the status a main row shows: its own, unless a child's is more
 // urgent. Open, a working child says so on its own line; one that waits for
 // the owner shows on the main row all the same: the main session asks. A
 // folded row with nothing more to say (shownEnded) shows how an open revision
-// ended.
-export function rowStatus(row: Row, open = false): SessionSummary["status"] {
+// ended. A steered course that waits on the owner (courseWaits) says so above
+// all of it but a status's own wait, which now() reports too.
+export function rowStatus(row: Row, open = false): RowState {
+  if (courseWaits(row)) return "waits";
   const own = shownStatus(row.session);
   const busy = busyChild(row)?.child;
   if (busy === undefined) {

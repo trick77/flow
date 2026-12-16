@@ -52,44 +52,203 @@ describe("lineTwo", () => {
     });
   });
 
-  it("leads a build like any session: its turn, a busy child, its work", () => {
+  describe("a steered course", () => {
+    const unit = (id: string, state: "running" | "done") => ({
+      id,
+      step: "units" as const,
+      state,
+      at,
+    });
     const build: Course = {
-      ...course,
+      steps: [
+        { id: "units", state: "running", round: 1 },
+        { id: "code_review", state: "pending", round: 1 },
+        { id: "gate", state: "pending", round: 1 },
+        { id: "merge", state: "pending", round: 1 },
+      ],
+      units: [unit("u1", "done"), unit("u2", "running")],
       work: [{ repo: "o/a", ahead: 1, pushed: true }],
       pull: { number: 9 },
     };
-    expect(lineTwo(row({ course: build }), false)).toEqual({
-      kind: "work",
-      work: { state: "pullOpen", pull: 9 },
-      where: "o/a",
-      more: 0,
-    });
-    expect(
-      lineTwo(
-        row({
-          course: build,
-          status: "working",
-          turnStartedAt: at,
-          doing: "Writing tests",
-        }),
-        false,
-      ),
-    ).toEqual({
-      kind: "live",
+    const working = {
+      course: build,
+      status: "working" as const,
       turnStartedAt: at,
       doing: "Writing tests",
-      queued: 0,
-      bg: 0,
+    };
+
+    it("names station and step with its units, above its turn, a busy child and its work", () => {
+      const line = {
+        kind: "station",
+        line: {
+          station: "workshop",
+          step: "units",
+          say: "step",
+          units: { done: 1, total: 2 },
+        },
+      };
+      expect(lineTwo(row(working), false)).toEqual(line);
+      expect(lineTwo(row(working, [kid]), false)).toEqual(line);
+      expect(lineTwo(row({ ...working, backgroundTasks: 1 }), false)).toEqual(
+        line,
+      );
     });
-    expect(lineTwo(row({ course: build }, [kid]), false)).toEqual({
-      kind: "busy",
-      child: kid,
-      more: 0,
+
+    it("names a step without units by its name alone", () => {
+      const review: Course = {
+        ...build,
+        steps: [
+          { id: "units", state: "done", round: 1 },
+          { id: "code_review", state: "running", round: 1 },
+        ],
+      };
+      expect(lineTwo(row({ ...working, course: review }), false)).toEqual({
+        kind: "station",
+        line: { station: "inspection", step: "code_review", say: "step" },
+      });
+    });
+
+    it("says the course waits on the owner as a wait, a merge with its pull request", () => {
+      expect(lineTwo(row({ course: build }), false)).toEqual({
+        kind: "waiting",
+        status: "course",
+        line: { station: "workshop", step: "units", say: "waits" },
+      });
+      const merge: Course = {
+        ...build,
+        steps: [
+          { id: "units", state: "done", round: 1 },
+          { id: "code_review", state: "done", round: 1 },
+          { id: "gate", state: "done", round: 1 },
+          { id: "merge", state: "pending", round: 1 },
+        ],
+        pull: { number: 372 },
+      };
+      expect(lineTwo(row({ course: merge }), false)).toEqual({
+        kind: "waiting",
+        status: "course",
+        line: { station: "shipping", step: "merge", say: "waits", pull: 372 },
+      });
+      // A unit that asks: the course waits on the owner at its step.
+      const asks = s({ id: "k", parentId: "s", status: "question" });
+      expect(lineTwo(row(working, [asks]), false)).toMatchObject({
+        kind: "waiting",
+        status: "course",
+      });
+    });
+
+    it("says a refused, missing or stale step by its stamp", () => {
+      const refused: Course = {
+        ...build,
+        steps: [
+          { id: "units", state: "done", round: 1 },
+          { id: "code_review", state: "missing", round: 1 },
+          { id: "gate", state: "stale", round: 1 },
+          { id: "merge", state: "refused", round: 1 },
+        ],
+      };
+      expect(lineTwo(row({ course: refused }), false)).toEqual({
+        kind: "waiting",
+        status: "course",
+        line: { station: "shipping", step: "merge", say: "refused" },
+      });
+      const missing: Course = {
+        ...refused,
+        steps: refused.steps.slice(0, 3),
+      };
+      expect(lineTwo(row({ course: missing }), false)).toEqual({
+        kind: "waiting",
+        status: "course",
+        line: { station: "inspection", step: "code_review", say: "missing" },
+      });
+      const stale: Course = {
+        ...refused,
+        steps: [
+          { id: "units", state: "done", round: 1 },
+          { id: "code_review", state: "done", round: 1 },
+          { id: "gate", state: "stale", round: 1 },
+          { id: "merge", state: "pending", round: 1 },
+        ],
+      };
+      expect(lineTwo(row({ course: stale }), false)).toMatchObject({
+        line: { station: "shipping", step: "gate", say: "stale" },
+      });
+    });
+
+    it("keeps a question and an approval, takes a plan wait at its plan step", () => {
+      const plan: Course = {
+        steps: [
+          { id: "plan", state: "running", round: 1 },
+          { id: "units", state: "pending", round: 1 },
+        ],
+      };
+      expect(
+        lineTwo(
+          row({ course: plan, status: "question", waitingFor: "x?" }),
+          false,
+        ),
+      ).toEqual({ kind: "waiting", status: "question", text: "x?" });
+      expect(
+        lineTwo(row({ course: plan, status: "plan", waitingFor: "p" }), false),
+      ).toEqual({
+        kind: "waiting",
+        status: "course",
+        line: { station: "planning", step: "plan", say: "waits" },
+      });
+      // A plan wait at another step keeps its own words.
+      expect(
+        lineTwo(row({ course: build, status: "plan", waitingFor: "p" }), false),
+      ).toEqual({ kind: "waiting", status: "plan", text: "p" });
+    });
+
+    it("says a mock to look at and a release next as waits", () => {
+      const mock: Course = {
+        steps: [
+          { id: "mock", state: "done", round: 1 },
+          { id: "mock_review", state: "running", round: 1 },
+          { id: "plan", state: "pending", round: 1 },
+        ],
+      };
+      expect(lineTwo(row({ course: mock }, [kid]), false)).toEqual({
+        kind: "waiting",
+        status: "course",
+        line: { station: "planning", step: "mock_review", say: "waits" },
+      });
+      const release: Course = {
+        steps: [
+          { id: "merge", state: "done", round: 1 },
+          { id: "release", state: "pending", round: 1 },
+        ],
+      };
+      expect(lineTwo(row({ course: release }), false)).toEqual({
+        kind: "waiting",
+        status: "course",
+        line: { station: "shipping", step: "release", say: "waits" },
+      });
+    });
+
+    it("leaves the line to its work once all is through", () => {
+      const through: Course = {
+        steps: [
+          { id: "units", state: "done", round: 1 },
+          { id: "merge", state: "done", round: 1, pr: 9 },
+        ],
+        work: [{ repo: "o/a", ahead: 0, pushed: true }],
+      };
+      expect(lineTwo(row({ course: through }), false)).toEqual({
+        kind: "work",
+        work: { state: "merged", pull: 9 },
+        where: "o/a",
+        more: 0,
+      });
     });
   });
 
-  it("shows a spec's plan facts once approved, never its course", () => {
-    expect(lineTwo(row({ course, kind: "spec" }), false).kind).toBe("none");
+  it("names an open spec's station, shows its plan facts once approved", () => {
+    expect(lineTwo(row({ course, kind: "spec" }), false)).toMatchObject({
+      kind: "waiting",
+      status: "course",
+    });
     const r = row({ course, kind: "spec", specApprovedAt: at, builtBy: "b" });
     expect(lineTwo(r, false)).toEqual({
       kind: "spec",
@@ -273,7 +432,7 @@ describe("lineTwo", () => {
       ).kind,
     ).toBe("waiting");
     expect(lineTwo(row({ ...all, status: "working" }, [kid]), false).kind).toBe(
-      "busy",
+      "station",
     );
     const noCourse = { ...all, course: undefined, status: "working" as const };
     expect(lineTwo(row(noCourse, [kid]), false).kind).toBe("busy");

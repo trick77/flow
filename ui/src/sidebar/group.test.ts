@@ -1,4 +1,9 @@
-import type { Project, SessionStatus, SessionSummary } from "../api/types.gen";
+import type {
+  Course,
+  Project,
+  SessionStatus,
+  SessionSummary,
+} from "../api/types.gen";
 import { SESSION_STATUS_VALUES } from "../api/types.gen";
 import {
   busyChild,
@@ -352,6 +357,72 @@ describe("a row and its children", () => {
     ]).toEqual(["working", "done"]);
     const b = busyChild(row("idle", "working", "approval", "working"));
     expect(b && [b.child.id, b.more]).toEqual(["c1", 2]);
+  });
+});
+
+describe("a steered course's wait", () => {
+  const merge = (state: "pending" | "refused" | "done"): Course => ({
+    steps: [
+      { id: "units", state: "done", round: 1 },
+      { id: "merge", state, round: 1 },
+    ],
+  });
+  const row = (
+    status: SessionStatus,
+    course: Course,
+    kids: SessionStatus[] = [],
+  ): Row => ({
+    session: { ...s("p", status, "2026-11-26T08:00:00Z"), course },
+    children: kids.map((st, i) =>
+      s(`c${i}`, st, "2026-11-26T09:00:00Z", { parentId: "p" }),
+    ),
+  });
+
+  it("shows on a row that runs no turn, a refused merge too", () => {
+    expect(rowStatus(row("idle", merge("pending")))).toBe("waits");
+    expect(rowStatus(row("done", merge("refused")))).toBe("waits");
+    // A refused merge waits on the owner while a unit still works.
+    expect(rowStatus(row("idle", merge("refused"), ["working"]))).toBe("waits");
+  });
+
+  it("leaves a running turn, a status's own wait, a failed turn and a course that is through", () => {
+    expect(rowStatus(row("working", merge("pending")))).toBe("working");
+    expect(rowStatus(row("question", merge("pending")))).toBe("question");
+    expect(rowStatus(row("idle", merge("pending"), ["approval"]))).toBe(
+      "approval",
+    );
+    expect(rowStatus(row("failed", merge("pending")))).toBe("failed");
+    expect(rowStatus(row("idle", merge("done")))).toBe("idle");
+    expect(rowStatus(row("idle", { ...merge("pending"), ship: true }))).toBe(
+      "idle",
+    );
+  });
+
+  it("shows a mock to look at while a child works", () => {
+    const mock: Course = {
+      steps: [
+        { id: "mock", state: "done", round: 1 },
+        { id: "mock_review", state: "running", round: 1 },
+        { id: "plan", state: "pending", round: 1 },
+      ],
+    };
+    expect(rowStatus(row("idle", mock, ["working"]))).toBe("waits");
+  });
+
+  it("leaves an approved spec to its own word, a check still to come aside", () => {
+    const spec: Course = {
+      steps: [
+        { id: "plan", state: "done", round: 1 },
+        { id: "plan_check", state: "pending", round: 1 },
+      ],
+    };
+    const r = row("idle", spec);
+    expect(rowStatus(r)).toBe("waits");
+    const approved = {
+      ...r,
+      session: { ...r.session, kind: "spec" as const, specApprovedAt: "x" },
+    };
+    expect(rowStatus(approved)).toBe("idle");
   });
 });
 

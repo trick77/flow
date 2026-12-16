@@ -1,5 +1,5 @@
 import type { SessionStatus } from "../api/types.gen";
-import { statusClass, statusKey } from "./status";
+import { showsTime, statusClass, statusKey } from "./status";
 
 describe("status", () => {
   it("names each status and picks its dot", () => {
@@ -8,6 +8,9 @@ describe("status", () => {
     expect(statusClass("plan")).toBe("st-question");
     expect(statusClass("queued")).toBe("st-working");
     expect(statusClass("failed")).toBe("st-failed");
+    expect(statusKey("waits")).toBe("statusWaits");
+    expect(statusClass("waits")).toBe("st-approval");
+    expect(showsTime({ status: "waits", unseen: false })).toBe(false);
   });
 
   it("reads an unknown status as idle", () => {
