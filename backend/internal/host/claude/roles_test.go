@@ -70,6 +70,7 @@ func TestSpecRole(t *testing.T) {
 		"`role: plan-reviewer`", "`wait_for_sessions`", "the owner's request and answers word for word, the whole plan",
 		"Flow ends it once the owner approves", "`send_message` to the SAME session", "Start no other session",
 		"`mock-writer`", "in `.scratch/mock/` of the worktrees' parent directory, never in a worktree", "Approved: end your turn",
+		"A mock needs no plan and no `ExitPlanMode`", "a new `mock-writer` run, never `SendMessage` to the last one",
 		"A session forked from this one to build the approved plan is told so by a `[Flow: …]` note: these rules " +
 			"then no longer hold there."} {
 		if !strings.Contains(prompt, want) {

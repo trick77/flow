@@ -223,7 +223,7 @@ type Fold struct {
 	reviewWas  step            // the review step before its open call began: back to it when the call fails
 	checkTool  string          // the open plan-reviewer Agent call
 	checkChild bool            // a plan review session started and not yet waited for
-	mockTurn   string          // the turn of the orchestrator's own mock write while that round runs ("": none)
+	mockTurn   string          // the turn of a round built with its turn's end while it runs ("": none): own write, spec mock-writer
 	runs       []*run          // implementer Agent calls not yet known as unit or mock round, in start order
 	unitSeen   bool            // a unit counted in this cycle: every implementer run is one from its start
 	mockSeq    int             // mock rounds that changed the course (mockWas.seq)
@@ -793,8 +793,9 @@ func (f *Fold) apply(e event.Event) {
 		}
 	case *event.PlanProposed:
 		// The plan after a mock: the owner's look is done, the final plan is on the table. A mock the orchestrator
-		// wrote itself in this turn is built first: the owner sees it only now, with the plan, and the plan's answer
-		// ends that look (PlanResolved; a rejection leaves it open, the next round went back from it).
+		// wrote itself in this turn (a spec session's mock-writer too) is built first: the owner sees it only now,
+		// with the plan, and the plan's answer ends that look (PlanResolved; a rejection leaves it open, the next round
+		// went back from it).
 		withPlan := f.mockTurn != ""
 		if withPlan {
 			f.mockBuilt(at)
@@ -867,7 +868,8 @@ func (f *Fold) apply(e event.Event) {
 		f.closeBgGate(at)
 		clear(f.bgPushes)
 		f.refusedCmd = "" // the refused call ended with its turn
-		// The orchestrator's own mock is built with the turn that wrote it: the owner looks at it now.
+		// The orchestrator's own mock (a spec session's mock-writer round) is built with the turn that wrote it, also
+		// one that ended by interrupt or error: the owner looks at it now.
 		if f.mockTurn != "" {
 			f.mockBuilt(at)
 		}
@@ -1038,12 +1040,14 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			f.checkSessionsGone()
 		case agentMockWriter:
 			// A spec session names its mock: the run is a mock round from its start, whatever it writes. An
-			// orchestrator's runs tell by their writes alone.
+			// orchestrator's runs tell by their writes alone. The round is built with the turn that ran it, as the
+			// session's own write is: the lead renders and links the mock after the run, the owner looks then.
 			if f.spec {
 				f.follow(p.ToolID, p.Description, at)
 				r := &run{tool: p.ToolID, turn: e.Turn, start: here, mock: true}
 				f.runs = append(f.runs, r)
 				f.runMock(r)
+				f.mockTurn = e.Turn
 				f.runRound(p.ToolID)
 			}
 		}
@@ -1352,7 +1356,7 @@ func (f *Fold) mockBuilt(at time.Time) {
 }
 
 // mockRunsOn takes the build of the last round back: a further run of the turn that built it writes a mock too, the
-// same round before the owner has seen it. The mock runs again in its own pass; the owner's look, just begun, begins
+// same round before the owner has seen it (not in a spec session, runMock). The mock runs again in its own pass; the owner's look, just begun, begins
 // when that run ends.
 func (f *Fold) mockRunsOn() {
 	r := f.steps[event.CourseStepIdMockReview]
@@ -1432,9 +1436,10 @@ func (f *Fold) runMock(r *run) {
 	if f.steps[event.CourseStepIdMock].state == event.CourseStateRunning {
 		return // another round is being written: this run is part of it
 	}
-	if sameTurn && f.steps[event.CourseStepIdMockReview].state == event.CourseStateRunning {
+	if sameTurn && !f.spec && f.steps[event.CourseStepIdMockReview].state == event.CourseStateRunning {
 		// The round a run of this turn built, the owner has not seen it yet: this run is part of it too. A take-back
-		// of this run (a unit after all) leaves it built (decide).
+		// of this run (a unit after all) leaves it built (decide). A spec session's round is built only with its turn
+		// or with a plan the owner saw it with: a run after that is the next round.
 		f.mockRunsOn()
 		return
 	}
@@ -1525,7 +1530,8 @@ func (f *Fold) decide(at time.Time) {
 }
 
 // runEnded ends a run not yet known as unit or mock: a mock round is built, the owner looks at it; one that wrote
-// nothing was a unit.
+// nothing was a unit. A spec session's round waits for its turn's end (mockTurn); one whose turn ended first is
+// built now.
 func (f *Fold) runEnded(at time.Time, tool string) {
 	i := slices.IndexFunc(f.runs, func(r *run) bool { return r.tool == tool })
 	if !f.runs[i].mock {
@@ -1536,6 +1542,9 @@ func (f *Fold) runEnded(at time.Time, tool string) {
 	}
 	f.runs = slices.Delete(f.runs, i, i+1)
 	f.gitMoved = true // the mock's commits are its own, in no event of this log
+	if f.spec && f.mockTurn != "" {
+		return
+	}
 	f.mockBuilt(at)
 }
 
