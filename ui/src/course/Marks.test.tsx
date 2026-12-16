@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 
-import type { Course, CourseStep } from "../api/types.gen";
+import type { Course, CourseSpan, CourseStep } from "../api/types.gen";
+import { formatDayShort, formatTime } from "../i18n/format";
 import type { MarkerItem, ResultItem } from "../timeline/fold";
 import { markState, ResultRow, StepMarker } from "./Marks";
 
@@ -83,5 +84,66 @@ describe("ResultRow", () => {
         .getByRole("region", { name: "Plan check" })
         .querySelector(".res-m"),
     ).toBeNull();
+  });
+});
+
+// A local time on today's date, as WorkOrder.test.tsx builds it.
+const now = new Date();
+const todayAt = (h: number, m: number) =>
+  new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m);
+
+const marker = (span: Partial<CourseSpan>): MarkerItem => ({
+  type: "marker",
+  key: "m1",
+  seq: 1,
+  span: {
+    step: "plan_check",
+    seq: 1,
+    at: todayAt(7, 31).toISOString(),
+    ...span,
+  },
+  course: { steps: [{ id: "plan_check", state: "running", round: 1 }] },
+});
+
+const timeOfMarker = (m: MarkerItem, wait = false) => {
+  const { container } = render(
+    <StepMarker item={m} open wait={wait} onToggle={() => {}} />,
+  );
+  return container.querySelector(".mk-t") as HTMLElement;
+};
+
+describe("StepMarker", () => {
+  it("stamps a finished pass with its end, then what it took", () => {
+    const t = timeOfMarker(marker({ end: todayAt(7, 45).toISOString() }));
+    const stamp = t.querySelector(".wo-stamp.s-done");
+    expect(stamp).toHaveTextContent(formatTime(todayAt(7, 45)));
+    expect(stamp?.nextElementSibling).toHaveTextContent("14m 00s");
+    expect(t).not.toHaveTextContent(formatTime(todayAt(7, 31)));
+  });
+
+  it("stamps a pass that ended on another day with that day", () => {
+    const end = new Date(2020, 2, 4, 9, 15);
+    const t = timeOfMarker(
+      marker({
+        at: new Date(2020, 2, 4, 9, 0).toISOString(),
+        end: end.toISOString(),
+      }),
+    );
+    const stamp = t.querySelector(".wo-stamp.s-done");
+    expect(stamp).toHaveTextContent(formatDayShort("2020-03-04"));
+    expect(stamp).not.toHaveTextContent(formatTime(end));
+  });
+
+  it("shows a running pass's bare start time", () => {
+    const t = timeOfMarker(marker({}));
+    expect(t.querySelector(".wo-stamp")).toBeNull();
+    expect(t.textContent).toBe(formatTime(todayAt(7, 31)));
+  });
+
+  it("shows no stamp while the pass waits on the owner", () => {
+    const t = timeOfMarker(marker({ end: todayAt(7, 45).toISOString() }), true);
+    expect(t.querySelector(".wo-stamp")).toBeNull();
+    // toHaveTextContent: the duration's spaces may be non-breaking.
+    expect(t).toHaveTextContent(`${formatTime(todayAt(7, 31))} · 14m 00s`);
   });
 });

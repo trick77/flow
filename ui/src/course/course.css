@@ -1,5 +1,6 @@
 /* An orchestrator session's course: its markers and results in the stream
-   (Marks.tsx; the work order has workorder.css), the line that waits on the
+   (Marks.tsx; the work order has workorder.css), the stamp the slip and a
+   finished marker share (StampMark.tsx), the line that waits on the
    owner (WaitLine.tsx),
    the composer's word on whom it waits and the refusal card (RefusalCard.tsx). Colours: done green, stale and
    overridden sun, missing and refused red, running rain. */
@@ -134,12 +135,21 @@
   height: 1px;
   background: var(--color-border);
 }
+/* When: a finished pass's stamp at its end and what it took, else its
+   start. */
 .mk-t {
+  display: inline-flex;
   flex: 0 0 auto;
   order: 6;
+  align-items: center;
+  gap: 8px;
   color: var(--color-faint);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+/* The marker's letter-spacing must not reach the stamp: as in the slip. */
+.mk-t .wo-stamp {
+  letter-spacing: normal;
 }
 .mk-chev {
   flex: 0 0 auto;
@@ -160,6 +170,77 @@
   .mk.run .mk-d {
     animation: none;
   }
+}
+
+/* ---- the stamp ------------------------------------------------------- */
+.wo-stamp {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  min-width: 38px;
+  height: 15px;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--color-success) 60%, transparent);
+  border-radius: 3px;
+  color: var(--color-success);
+  font: 400 0.625rem/13px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transform: rotate(-3deg);
+}
+.wo-stamp svg {
+  width: 10px;
+  height: 10px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.wo-stamp.s-pending {
+  border-style: dashed;
+  border-color: var(--color-border-strong);
+  transform: none;
+}
+/* Covered by the owner's word, not reached yet. */
+.wo-stamp.s-next {
+  border: 1px dashed
+    color-mix(in srgb, var(--color-accent-strong) 45%, transparent);
+  color: var(--color-accent-strong);
+  transform: none;
+}
+.wo-stamp.s-running,
+.wo-stamp.s-ci {
+  border-color: color-mix(in srgb, var(--color-accent-strong) 60%, transparent);
+  color: var(--color-accent-strong);
+  transform: none;
+}
+.wo-stamp.s-you {
+  border-color: color-mix(in srgb, var(--color-sun) 60%, transparent);
+  background: var(--color-sun-tint);
+  color: var(--color-sun);
+  transform: none;
+}
+.wo-stamp.s-stale {
+  border: 1px dashed color-mix(in srgb, var(--color-sun) 70%, transparent);
+  color: var(--color-sun);
+  transform: none;
+}
+.wo-stamp.s-overridden {
+  border-color: color-mix(in srgb, var(--color-sun) 60%, transparent);
+  color: var(--color-sun);
+}
+.wo-stamp.s-missing {
+  border: 1px dashed color-mix(in srgb, var(--color-danger) 80%, transparent);
+  background: var(--color-danger-tint);
+  color: var(--color-danger);
+  transform: none;
+}
+.wo-stamp.s-refused,
+.wo-stamp.s-failed {
+  border-color: color-mix(in srgb, var(--color-danger) 70%, transparent);
+  color: var(--color-danger);
+  transform: none;
 }
 /* A step's result: the newest in full as a card, an earlier one a line. */
 .res {

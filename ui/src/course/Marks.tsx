@@ -6,6 +6,7 @@ import type { MarkerItem, ResultItem } from "../timeline/fold";
 import { useFormatDuration } from "../timeline/time";
 import { repoName, stepKey, stepOf, summary, timeOf, took } from "./model";
 import { resultData, resultOf } from "./results";
+import { StampMark } from "./StampMark";
 import "./course.css";
 
 // markerId is the element id of a step's marker: the slip scrolls to it.
@@ -53,7 +54,8 @@ export function useStepName() {
 }
 
 // StepMarker is where a pass of a step began: a divider in the stream
-// with the step's fact as of that pass, when it began and what it took. It
+// with the step's fact as of that pass, when it began or, once done, the
+// slip's stamp at its end and what it took. It
 // folds its section, the items up to the next marker.
 export function StepMarker({
   item,
@@ -82,9 +84,18 @@ export function StepMarker({
       ? summary(t, step, { course: item.course, wait })
       : "";
   const ms = sp.end !== undefined ? took([sp]) : undefined;
-  const time = [timeOf(sp.at), ms !== undefined ? duration(ms) : ""]
-    .filter((s) => s !== "")
-    .join(t("res.sep"));
+  // Done: the slip's stamp at the pass's end, then what it took.
+  const time =
+    state === "done" && ms !== undefined ? (
+      <>
+        <StampMark stamp="done" at={sp.end} />
+        <span>{duration(ms)}</span>
+      </>
+    ) : (
+      [timeOf(sp.at), ms !== undefined ? duration(ms) : ""]
+        .filter((s) => s !== "")
+        .join(t("res.sep"))
+    );
   return (
     <button
       type="button"
