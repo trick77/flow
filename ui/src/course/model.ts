@@ -384,6 +384,18 @@ export function unitsOf(
   return (c?.units ?? []).filter((u) => u.step === step);
 }
 
+// unitCount is a units or fixes step's runs done of all, as the slip and the
+// sidebar's line count them; undefined while none ran.
+export function unitCount(
+  c: Course | undefined,
+  step: "units" | "fixes",
+): { done: number; total: number } | undefined {
+  const runs = unitsOf(c, step);
+  if (runs.length === 0) return undefined;
+  const done = runs.filter((u) => u.state === "done").length;
+  return { done, total: runs.length };
+}
+
 // ran: the step began in this cycle (a state past pending, or a span).
 function ran(c: Pick<Course, "steps" | "spans">, id: CourseStepId): boolean {
   const s = c.steps.find((p) => p.id === id);

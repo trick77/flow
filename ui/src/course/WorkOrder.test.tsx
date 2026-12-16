@@ -165,6 +165,10 @@ describe("WorkOrder", () => {
     const units = rowOf(margin(shown.container), /^Units/);
     expect(units).toHaveClass("here");
     expect(units.querySelector(".wo-f.me")).toHaveTextContent("shown: U1");
+    // The lead's own stations row carries no mark.
+    expect(
+      shown.container.querySelector(".wo-stc.here, .wo-stc .wo-hm"),
+    ).toBeNull();
     shown.unmount();
 
     const child = ses({ id: "u2", parentId: "b" });
@@ -258,6 +262,42 @@ describe("WorkOrder", () => {
     fireEvent.click(within(inSheet).getByRole("button", { name: /^Gate/ }));
     expect(onStep).toHaveBeenCalledTimes(1);
     expect(container.querySelector(".wo-sheet")).toBeNull();
+  });
+
+  it("counts a units row's runs on the slip and on the stations row", () => {
+    const course: Course = {
+      steps: [step("units", "running"), step("merge", "pending")],
+      units: [
+        { id: "u1", step: "units", state: "done", at: today },
+        { id: "u2", step: "units", state: "running", at: today },
+      ],
+    };
+    const lead = ses({ id: "b", course, status: "working" });
+    const { container } = render(<WorkOrder {...of(lead)} recap={{}} />);
+    expect(rowOf(margin(container), /^Units/)).toHaveTextContent(/^Units1\/2/);
+    expect(
+      container.querySelector(".wo-stc.current .wo-cs-nm"),
+    ).toHaveTextContent("Units1/2");
+  });
+
+  it("puts this page's foot under the slip, in the sheet too", () => {
+    const lead = ses({ id: "b", course: mergeCourse(), status: "done" });
+    const { container } = render(
+      <WorkOrder {...of(lead)} recap={{}} foot="Sent to the build session" />,
+    );
+    expect(
+      [...margin(container).querySelectorAll(".wo-foot")].map(
+        (f) => f.textContent,
+      ),
+    ).toEqual([
+      "Earlier: 1 cycle, released 0.1.232",
+      "Sent to the build session",
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: /^Work order/ }));
+    const sheet = container.querySelector(".wo-sheet") as HTMLElement;
+    expect(within(sheet).getByText("Sent to the build session")).toHaveClass(
+      "wo-foot",
+    );
   });
 
   it("shows a ship course by its Shipping station alone", () => {

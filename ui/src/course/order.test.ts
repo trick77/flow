@@ -199,7 +199,12 @@ describe("orderOf", () => {
       here: {
         station: "workshop",
         step: "units",
-        unit: { id: "u2", code: "U2", n: 2 },
+        unit: {
+          id: "u2",
+          code: "U2",
+          n: 2,
+          title: "Deploy step reads the target",
+        },
       },
     });
     // A title without a code: the table's number.
@@ -325,6 +330,25 @@ describe("slipOf", () => {
     ]);
     expect(s.at).toEqual({ station: "workshop", row: rowOf(s, "units") });
     expect(s.stations[1]).toMatchObject({ stamp: "running", current: true });
+  });
+
+  it("counts a units or fixes row's runs done of all, as the sidebar does", () => {
+    const s = slipOf(orderOf(build, all)!, IDLE);
+    expect(rowOf(s, "units")?.units).toEqual({ done: 1, total: 3 });
+    const c = buildCourse();
+    c.steps = c.steps.map((x) =>
+      x.id === "fixes" ? { ...x, state: "running" } : x,
+    );
+    c.units = [
+      ...c.units!,
+      { id: "f1", step: "fixes", state: "running", at: "x" },
+    ];
+    const f = slipOf(alone(c), IDLE);
+    expect(rowOf(f, "fixes")?.units).toEqual({ done: 0, total: 1 });
+    // No runs, no count: a step not begun, or one that runs none.
+    expect(rowOf(f, "code_review")?.units).toBeUndefined();
+    const none = slipOf(alone({ steps: [step("units", "running")] }), IDLE);
+    expect(rowOf(none, "units")?.units).toBeUndefined();
   });
 
   it("draws the spec's planning the same in the spec and in the build", () => {

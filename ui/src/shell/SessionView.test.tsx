@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   renderHook,
@@ -14,7 +15,9 @@ import { resources } from "../i18n/resources";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { mk } from "../test/flowEvents";
 import { foldEvents, type Folded } from "../timeline/fold";
+import { RevealContext } from "../timeline/reveal";
 import { OpenSession } from "../timeline/SessionLink";
+import { specLinks } from "./specs";
 import { emptyStream, reduceStream } from "../timeline/state";
 import type { SendOutcome } from "../composer/Composer";
 import {
@@ -224,6 +227,16 @@ describe("SessionView", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Fix flaky test" }));
     expect(openSession).toHaveBeenCalledWith("s1");
+    // Its main session steers no course: no slip, the chip and the bar.
+    expect(screen.queryByRole("navigation", { name: "Work order" })).toBeNull();
+    expect(screen.getByText("read-only")).toBeInTheDocument();
+    expect(
+      screen.getByText("Started by another session. Talk to that session."),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open Fix flaky test" }),
+    );
+    expect(openSession).toHaveBeenCalledTimes(2);
     expect(reads()).toEqual(["/api/sessions/kid"]);
     expect(api.listPreviews).not.toHaveBeenCalled();
   });
@@ -319,7 +332,7 @@ describe("SessionView", () => {
       expect(slip).toHaveAccessibleName("Work order");
       expect(
         [...slip.querySelectorAll(".wo-row .wo-nm")].map((e) => e.textContent),
-      ).toEqual(["Plan", "Units", "Merge"]);
+      ).toEqual(["Plan", "Units0/1", "Merge"]);
       expect(within(slip).queryByRole("button", { name: /^Merge/ })).toBeNull();
       fireEvent.click(within(slip).getByRole("button", { name: /^Units/ }));
       expect(marker).toHaveAttribute("aria-expanded", "true");
@@ -396,6 +409,293 @@ describe("SessionView", () => {
         "who",
         "who-you",
       );
+    });
+  });
+
+  describe("the work order on every page of it", () => {
+    const at = "2026-12-15T07:31:00Z";
+    const step = (
+      id: CourseStep["id"],
+      state: CourseStep["state"],
+      more: Partial<CourseStep> = {},
+    ): CourseStep => ({ id, state, round: 1, ...more });
+    const specCourse: Course = {
+      steps: [
+        step("plan", "done", { at, version: 3 }),
+        step("plan_check", "done", { at }),
+      ],
+      spans: [
+        { step: "plan", seq: 1, at },
+        { step: "plan_check", seq: 2, at },
+      ],
+    };
+    const buildCourse: Course = {
+      steps: [
+        step("spec", "done", {
+          at,
+          spec: { sessionId: "wo-spec", title: "Target", version: 3 },
+        }),
+        step("units", "running", { at }),
+        step("merge", "pending"),
+      ],
+      spans: [{ step: "units", seq: 1, at }],
+      units: [
+        {
+          id: "wo-u1",
+          step: "units",
+          state: "done",
+          title: "U1: Field",
+          at,
+        },
+        {
+          id: "wo-u2",
+          step: "units",
+          state: "running",
+          session: true,
+          title: "U2: Deploy step reads the target",
+          at,
+        },
+      ],
+    };
+    const spec = {
+      ...session,
+      id: "wo-spec",
+      title: "Target spec",
+      kind: "spec",
+      specApprovedAt: at,
+      builtBy: "wo-build",
+      course: specCourse,
+    } as SessionSummary;
+    const build = {
+      ...session,
+      id: "wo-build",
+      title: "Target",
+      kind: "build",
+      role: "orchestrator",
+      specId: "wo-spec",
+      status: "working",
+      course: buildCourse,
+    } as SessionSummary;
+    const unitKid = {
+      ...session,
+      id: "wo-u2",
+      title: "Deploy step reads the target",
+      parentId: "wo-build",
+      status: "working",
+      recap: "The step reads the target now.",
+      recapAt: at,
+    } as SessionSummary;
+    const sessions = [spec, build, unitKid];
+
+    const live = (id: string) => {
+      const es = FakeEventSource.forUrl(`/api/sessions/${id}/events`)[0];
+      act(() => {
+        es.open();
+        es.emit(
+          "flow",
+          mk("assistant.text", { blockId: "b", text: "On it" }, { seq: 1 }),
+        );
+        es.caughtUp();
+      });
+    };
+    const child = (
+      kid: SessionSummary,
+      main: SessionSummary,
+      list: readonly SessionSummary[],
+      openSession = vi.fn(),
+    ) => {
+      const { container } = render(
+        <OpenSession.Provider value={openSession}>
+          <SessionView
+            session={kid}
+            main={main}
+            sessions={list}
+            sandbox={{ state: "warm" }}
+            EventSource={FakeEventSource}
+          />
+        </OpenSession.Provider>,
+      );
+      live(kid.id);
+      return container;
+    };
+    const slipOfPage = (c: HTMLElement) =>
+      c.querySelector(".wo-stage > nav") as HTMLElement;
+    const rowNames = (slip: HTMLElement) =>
+      [...slip.querySelectorAll(".wo-row .wo-nm")].map((e) => e.textContent);
+    // The order's rows by name, a count beside: the spec's planning, the
+    // build's own steps.
+    const ROWS = ["Planv3", "Plan check", "Units1/2", "Merge"];
+
+    it("shows a unit session the build's slip marked at its unit, its own recap and the bar to the build", async () => {
+      const openSession = vi.fn();
+      const container = child(unitKid, build, sessions, openSession);
+      await screen.findByText("On it");
+      const slip = slipOfPage(container);
+      expect(rowNames(slip)).toEqual(ROWS);
+      expect(within(slip).getByText("this session: U2")).toBeInTheDocument();
+      expect(screen.getByText("read-only")).toHaveClass("spec-mark");
+      expect(
+        screen.getAllByText("The step reads the target now.").length,
+      ).toBeGreaterThan(0);
+      expect(screen.queryByRole("textbox")).toBeNull();
+      expect(
+        screen.getByText("Started by the build. Talk to the build session."),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Open the build" }));
+      expect(openSession).toHaveBeenLastCalledWith("wo-build");
+      // A row goes where its step happened: the plan to the spec, Merge
+      // (still to come) nowhere, the child's own row nowhere else.
+      fireEvent.click(within(slip).getByRole("button", { name: /^Plan ?v3/ }));
+      expect(openSession).toHaveBeenLastCalledWith("wo-spec");
+      expect(within(slip).queryByRole("button", { name: /^Units/ })).toBeNull();
+      expect(within(slip).queryByRole("button", { name: /^Merge/ })).toBeNull();
+    });
+
+    it("draws the slip on a child as on its lead's page, but for the mark", async () => {
+      const kid = child(unitKid, build, sessions);
+      await screen.findByText("On it");
+      const onChild = slipOfPage(kid).cloneNode(true) as HTMLElement;
+      cleanup();
+      const { container } = render(
+        <SessionView
+          session={build}
+          sessions={sessions}
+          started={[unitKid]}
+          sandbox={{ state: "warm" }}
+          EventSource={FakeEventSource}
+        />,
+      );
+      live("wo-build");
+      await screen.findByText("On it");
+      const onLead = slipOfPage(container);
+      for (const e of onChild.querySelectorAll(".wo-f.me")) e.remove();
+      for (const e of onChild.querySelectorAll(".here"))
+        e.classList.remove("here");
+      const stamps = (n: HTMLElement) =>
+        [...n.querySelectorAll(".wo-row")].map(
+          (r) => `${r.className}|${r.textContent}`,
+        );
+      expect(stamps(onChild)).toEqual(stamps(onLead));
+    });
+
+    it("leads a plan check of an unbuilt spec to the spec", async () => {
+      const own = {
+        ...spec,
+        id: "wo-spec2",
+        builtBy: undefined,
+      } as SessionSummary;
+      const check = {
+        ...session,
+        id: "wo-check",
+        title: "Plan check",
+        parentId: "wo-spec2",
+        reviewRole: "plan-reviewer",
+      } as SessionSummary;
+      const openSession = vi.fn();
+      const container = child(check, own, [own, check], openSession);
+      await screen.findByText("On it");
+      expect(
+        within(slipOfPage(container)).getByText("this session"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText("Started by the spec. Talk to the spec session."),
+      ).toBeInTheDocument();
+      // No recap of its own: no recap anywhere on the page.
+      expect(screen.queryByText("Recap")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Open the spec" }));
+      expect(openSession).toHaveBeenCalledWith("wo-spec2");
+    });
+
+    it("shows a child the course does not place the slip, unmarked", async () => {
+      const stray = {
+        ...session,
+        id: "wo-stray",
+        title: "Helper",
+        parentId: "wo-build",
+      } as SessionSummary;
+      const container = child(stray, build, [...sessions, stray]);
+      await screen.findByText("On it");
+      const slip = slipOfPage(container);
+      expect(rowNames(slip)).toContain("Units1/2");
+      expect(slip.querySelector(".wo-f.me, .wo-hm")).toBeNull();
+      expect(
+        screen.getByText("Started by the build. Talk to the build session."),
+      ).toBeInTheDocument();
+    });
+
+    it("shows a built spec the build's slip, Planning marked, and where its plan went", async () => {
+      const openSession = vi.fn();
+      const { container } = render(
+        <OpenSession.Provider value={openSession}>
+          <SessionView
+            session={spec}
+            sessions={sessions}
+            links={specLinks(spec, sessions)}
+            sandbox={{ state: "warm" }}
+            EventSource={FakeEventSource}
+          />
+        </OpenSession.Provider>,
+      );
+      live("wo-spec");
+      await screen.findByText("On it");
+      const slip = slipOfPage(container);
+      expect(rowNames(slip)).toEqual(ROWS);
+      const planning = within(slip).getByRole("region", { name: "Planning" });
+      expect(within(planning).getByText("this session")).toBeInTheDocument();
+      expect(within(slip).getByText("Built in Target")).toHaveClass("wo-foot");
+      fireEvent.click(within(slip).getByRole("button", { name: /^Units/ }));
+      expect(openSession).toHaveBeenCalledWith("wo-build");
+      expect(screen.getByText(shellEn.frozenBuilt)).toBeInTheDocument();
+    });
+
+    it("says under an open revision's slip where its plan goes", async () => {
+      const revision = {
+        ...session,
+        id: "wo-rev",
+        title: "Target v4",
+        kind: "spec",
+        revisionOf: "wo-build",
+        status: "plan",
+        course: specCourse,
+      } as SessionSummary;
+      const list = [...sessions, revision];
+      const { container } = render(
+        <SessionView
+          session={revision}
+          sessions={list}
+          links={specLinks(revision, list)}
+          sandbox={{ state: "warm" }}
+          EventSource={FakeEventSource}
+        />,
+      );
+      live("wo-rev");
+      await screen.findByText("On it");
+      expect(
+        within(slipOfPage(container)).getByText(
+          "Will be sent to the build session when approved",
+        ),
+      ).toHaveClass("wo-foot");
+    });
+
+    it("marks the unit the sidebar shows in the build, until the ask ends", async () => {
+      const shown = (ask?: { toolId: string; n: number }) => (
+        <RevealContext.Provider value={ask}>
+          <SessionView
+            session={build}
+            sessions={sessions}
+            started={[unitKid]}
+            sandbox={{ state: "warm" }}
+            EventSource={FakeEventSource}
+          />
+        </RevealContext.Provider>
+      );
+      const { container, rerender } = render(shown({ toolId: "wo-u1", n: 1 }));
+      live("wo-build");
+      await screen.findByText("On it");
+      const slip = slipOfPage(container);
+      expect(within(slip).getByText("shown: U1 · Field")).toBeInTheDocument();
+      rerender(shown(undefined));
+      expect(within(slipOfPage(container)).queryByText(/^shown/)).toBeNull();
     });
   });
 

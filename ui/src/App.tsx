@@ -73,7 +73,7 @@ import {
   MainSession,
   OpenSession,
 } from "./timeline/SessionLink";
-import { RevealContext, type Reveal } from "./timeline/reveal";
+import { OpenUnit, RevealContext, type Reveal } from "./timeline/reveal";
 
 // The notice slot of a scratch project that could not be made.
 const SCRATCH_SLOT = "scratch-create";
@@ -1026,56 +1026,58 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
               }
             >
               <RevealContext.Provider value={shownAsk}>
-                <OpenSession.Provider value={onSelect}>
-                  <MainSession.Provider value={mainOf}>
-                    <SessionByShort.Provider value={byShort}>
-                      <ListedSession.Provider value={listedSession}>
-                        <SessionView
-                          key={selected.id}
-                          session={selected}
-                          main={isChild(selected) ? main : undefined}
-                          sessions={sessions}
-                          started={started}
-                          links={links}
-                          onBuild={onBuild}
-                          onRevise={onRevise}
-                          sandbox={sandbox}
-                          projectName={project?.name}
-                          projectScratch={
-                            project !== undefined && isScratch(project)
-                          }
-                          catalog={catalog}
-                          EventSource={EventSource}
-                          onStatus={onStatus}
-                          onSeen={onSeen}
-                          onUpdated={onUpdated}
-                          archiveAsk={
-                            actions.asking?.sessionId === selected.id
-                              ? actions.asking.check
-                              : undefined
-                          }
-                          onConfirmArchive={actions.confirmArchive}
-                          onCancelArchive={actions.cancelArchive}
-                          hidden={view !== "session"}
-                          echo={
-                            echoFor?.sessionId === selected.id
-                              ? echoFor.echo
-                              : undefined
-                          }
-                          draft={drafts[selected.id]}
-                          onDraftTaken={() => dropDraft(selected.id)}
-                          firstPending={firstPending.has(selected.id)}
-                          previewAsk={
-                            previewAsk?.sessionId === selected.id
-                              ? previewAsk.ask
-                              : undefined
-                          }
-                          onPreviewAskDone={onPreviewAskDone}
-                        />
-                      </ListedSession.Provider>
-                    </SessionByShort.Provider>
-                  </MainSession.Provider>
-                </OpenSession.Provider>
+                <OpenUnit.Provider value={onUnit}>
+                  <OpenSession.Provider value={onSelect}>
+                    <MainSession.Provider value={mainOf}>
+                      <SessionByShort.Provider value={byShort}>
+                        <ListedSession.Provider value={listedSession}>
+                          <SessionView
+                            key={selected.id}
+                            session={selected}
+                            main={isChild(selected) ? main : undefined}
+                            sessions={sessions}
+                            started={started}
+                            links={links}
+                            onBuild={onBuild}
+                            onRevise={onRevise}
+                            sandbox={sandbox}
+                            projectName={project?.name}
+                            projectScratch={
+                              project !== undefined && isScratch(project)
+                            }
+                            catalog={catalog}
+                            EventSource={EventSource}
+                            onStatus={onStatus}
+                            onSeen={onSeen}
+                            onUpdated={onUpdated}
+                            archiveAsk={
+                              actions.asking?.sessionId === selected.id
+                                ? actions.asking.check
+                                : undefined
+                            }
+                            onConfirmArchive={actions.confirmArchive}
+                            onCancelArchive={actions.cancelArchive}
+                            hidden={view !== "session"}
+                            echo={
+                              echoFor?.sessionId === selected.id
+                                ? echoFor.echo
+                                : undefined
+                            }
+                            draft={drafts[selected.id]}
+                            onDraftTaken={() => dropDraft(selected.id)}
+                            firstPending={firstPending.has(selected.id)}
+                            previewAsk={
+                              previewAsk?.sessionId === selected.id
+                                ? previewAsk.ask
+                                : undefined
+                            }
+                            onPreviewAskDone={onPreviewAskDone}
+                          />
+                        </ListedSession.Provider>
+                      </SessionByShort.Provider>
+                    </MainSession.Provider>
+                  </OpenSession.Provider>
+                </OpenUnit.Provider>
               </RevealContext.Provider>
             </ViewBoundary>
           ) : view !== "session" ? null : (

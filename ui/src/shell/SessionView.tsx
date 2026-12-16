@@ -82,10 +82,21 @@ import { Header } from "./Header";
 import { Icon } from "./Icon";
 import { now as nowOf, stepKey } from "../course/model";
 import { keyOf, openMarker } from "../course/Marks";
-import { orderOf, slipOf, type SlipRow } from "../course/order";
+import {
+  orderOf,
+  slipOf,
+  type Order,
+  type Slip,
+  type SlipRow,
+} from "../course/order";
 import { RefusalCard } from "../course/RefusalCard";
 import { WorkOrder } from "../course/WorkOrder";
-import { BuildChoice, buildTrail, type BuildWay } from "../course/BuildChoice";
+import {
+  BuildChoice,
+  buildFoot,
+  buildWaits,
+  type BuildWay,
+} from "../course/BuildChoice";
 import { FrozenBar, SpecMark } from "./SpecBar";
 import { specFrozen, type SpecLinks } from "./specs";
 import { useSay, waitOf, WaitingOn, WaitLine } from "../course/WaitLine";
@@ -736,11 +747,44 @@ export function SessionView({
   return main ? <ChildView main={main} {...props} /> : <MainView {...props} />;
 }
 
-// ChildView is a session another one started: its log, read-only. What it
-// asks is asked in its main session's view (ChildRequests).
+// slipFromAfar is the lead's slip on a page other than the lead's: the
+// lead's summary and the sessions it started, as the lead's own page reads
+// them (down: none runs). The same slip on every page of the order, but
+// for where this session works (order.here).
+function slipFromAfar(
+  order: Order,
+  sessions: readonly SessionSummary[],
+  down: boolean,
+): Slip {
+  const leadId = order.lead.id;
+  return slipOf(order, {
+    started: down ? [] : sessions.filter((s) => s.parentId === leadId),
+  });
+}
+
+// childBarKey words a started session's bar: who started it (its main
+// session, a spec or a build) and the session to talk to (the order's lead,
+// the build once the spec is built).
+function childBarKey(main: SessionSummary, lead: SessionSummary) {
+  const leadKind =
+    lead.kind === "spec"
+      ? "spec"
+      : lead.kind === "build" || lead.course
+        ? "build"
+        : undefined;
+  if (main.kind === "spec")
+    return leadKind === "build" ? "childSpecBuilt" : "childSpec";
+  return leadKind === "build" ? "childBuild" : "childOther";
+}
+
+// ChildView is a session another one started: its log, read-only, inside
+// its order's work order with its own recap; the bar in place of the
+// composer leads to the session to talk to. What it asks is asked in its
+// main session's view (ChildRequests).
 function ChildView({
   session,
   main,
+  sessions = noSessions,
   sandbox,
   projectName,
   projectScratch,
@@ -750,6 +794,7 @@ function ChildView({
 }: {
   session: SessionSummary;
   main: SessionSummary;
+  sessions?: readonly SessionSummary[];
   sandbox?: Sandbox;
   projectName?: string;
   projectScratch?: boolean;
@@ -796,6 +841,27 @@ function ChildView({
   const panelToggle = useRef<HTMLButtonElement>(null);
   const overlay = useMediaQuery(OVERLAY);
   const narrow = useMediaQuery(NARROW);
+  // The order the child works on: the lead's slip, marked where it works.
+  // Without one (its main session steers no course) the main session is
+  // the one to talk to.
+  const order = useMemo(() => orderOf(session, sessions), [session, sessions]);
+  const slip = useMemo(
+    () => order && slipFromAfar(order, sessions, down),
+    [order, sessions, down],
+  );
+  const lead = order?.lead ?? main;
+  const barKey = childBarKey(main, lead);
+  const leadLabel =
+    barKey === "childOther"
+      ? t("openMain", { title: titleOf(lead) })
+      : t(lead.kind === "spec" ? "openSpec" : "openBuild");
+  // Every step happened in another session: a row opens it (the lead for
+  // one without from); the child's own row has nowhere else to go.
+  const canStep = (row: SlipRow) =>
+    !row.here && row.stamp !== "pending" && open !== null;
+  const onStep = (row: SlipRow) => {
+    if (!row.here) open?.(row.from ?? lead.id);
+  };
   return (
     <section
       className={
@@ -811,6 +877,11 @@ function ChildView({
           main={{ title: titleOf(main), onOpen: () => open?.(main.id) }}
           title={session.title}
           titlePending={session.titlePending}
+          spec={
+            <span className="spec-mark">
+              {t("specReadOnly", { ns: "common" })}
+            </span>
+          }
           branch={session.branch}
           repos={diff.repos}
           onOpenRepo={diff.openRepo}
@@ -831,27 +902,45 @@ function ChildView({
             </div>
           }
         />
-        <div className="center-body">
-          {downState && (
-            <SandboxNotice
-              key={`${downState}:${sandboxBusy(sandbox)}`}
-              state={downState}
-              busy={sandboxBusy(sandbox)}
-              step={sandbox}
-            />
-          )}
-          <OpenDiff.Provider value={diff.openDiff}>
-            <Timeline
-              sessionId={session.id}
-              folded={shown}
-              working={status === "working"}
-              provider={session.provider}
-              turnOpen={!down && shown.turnOpen}
-              turnOrigin={down ? undefined : shown.turnOrigin}
-              sandboxWarm={sandbox?.state === "warm"}
-              readOnly
-            />
-          </OpenDiff.Provider>
+        <div className="center-body wo-host">
+          <WorkOrder
+            order={order}
+            slip={slip}
+            recap={{
+              text: session.recap,
+              at: session.recapAt,
+              pinned: Boolean(downState),
+            }}
+            onStep={onStep}
+            canStep={canStep}
+          >
+            {downState && (
+              <SandboxNotice
+                key={`${downState}:${sandboxBusy(sandbox)}`}
+                state={downState}
+                busy={sandboxBusy(sandbox)}
+                step={sandbox}
+              />
+            )}
+            <OpenDiff.Provider value={diff.openDiff}>
+              <Timeline
+                sessionId={session.id}
+                folded={shown}
+                working={status === "working"}
+                provider={session.provider}
+                turnOpen={!down && shown.turnOpen}
+                turnOrigin={down ? undefined : shown.turnOrigin}
+                sandboxWarm={sandbox?.state === "warm"}
+                readOnly
+                dock={
+                  <FrozenBar
+                    text={t(barKey)}
+                    lead={{ id: lead.id, label: leadLabel }}
+                  />
+                }
+              />
+            </OpenDiff.Provider>
+          </WorkOrder>
         </div>
       </div>
       {panelOpen && (
@@ -1190,42 +1279,11 @@ function MainView({
   const { t: tc } = useTranslation("course");
   const frozen = specFrozen(session);
   const buildTitle = links.build && titleOf(links.build);
-  const trail = useMemo(
-    () =>
-      buildTrail(
-        {
-          kind: session.kind,
-          status,
-          specApprovedAt: session.specApprovedAt,
-          builtBy: session.builtBy,
-          revisionOf: session.revisionOf,
-          revisionSentAt: session.revisionSentAt,
-        },
-        tc,
-        {
-          buildTitle,
-          // A message queued or on its way, too, keeps the server from
-          // building.
-          running: running || busy || sending,
-          choice: <BuildChoice onStart={(way) => onBuild?.(sessionId, way)} />,
-        },
-      ),
-    [
-      running,
-      busy,
-      sending,
-      session.kind,
-      session.specApprovedAt,
-      session.builtBy,
-      session.revisionOf,
-      session.revisionSentAt,
-      status,
-      tc,
-      buildTitle,
-      sessionId,
-      onBuild,
-    ],
-  );
+  const specState = { ...session, status };
+  // A message queued or on its way, too, keeps the server from building.
+  const choosing = buildWaits(specState, running || busy || sending);
+  // Where a spec's plan goes, under its slip.
+  const foot = buildFoot(specState, tc, buildTitle);
   // What the course asks the owner now: its line shows last, after the
   // cards that wait, right above the composer.
   const wait =
@@ -1259,10 +1317,7 @@ function MainView({
     if (!order) return undefined;
     if (order.lead.id === session.id)
       return slipOf(order, { status, started: down ? [] : started });
-    const leadId = order.lead.id;
-    return slipOf(order, {
-      started: sessions.filter((s) => s.parentId === leadId),
-    });
+    return slipFromAfar(order, sessions, down);
   }, [order, session.id, status, down, started, sessions]);
   // Each step's newest pass in the stream: a slip row opens its marker.
   const newestPass = useMemo(() => {
@@ -1416,6 +1471,7 @@ function MainView({
               }}
               onStep={onStep}
               canStep={canStep}
+              foot={foot}
             >
               {downState && (
                 <SandboxNotice
@@ -1471,7 +1527,11 @@ function MainView({
                           busy={busy || sending}
                         />
                       )}
-                      {trail?.state === "wait" && trail.body}
+                      {choosing && (
+                        <BuildChoice
+                          onStart={(way) => onBuild?.(sessionId, way)}
+                        />
+                      )}
                       {!down && (
                         <ChildRequests
                           sessions={started}
@@ -1498,7 +1558,17 @@ function MainView({
                       )}
                       {frozen ? (
                         <FrozenBar
-                          links={links}
+                          text={t(
+                            links.superseded
+                              ? "frozenSuperseded"
+                              : "frozenBuilt",
+                          )}
+                          lead={
+                            links.buildId
+                              ? { id: links.buildId, label: t("openBuild") }
+                              : undefined
+                          }
+                          revisionId={links.openRevision?.id}
                           sessionId={session.id}
                           running={running}
                           onRevise={

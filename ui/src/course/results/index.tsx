@@ -33,7 +33,9 @@ export function resultOf(d: ResultData, sessionId: string): ReactNode {
         />
       );
     case "units":
-      return <UnitsResult units={d.units} total={d.total} />;
+      return (
+        <UnitsResult units={d.units} total={d.total} sessionId={sessionId} />
+      );
     case "code_review":
       return <ReviewResult passes={d.passes} level={d.level} />;
     case "fixes":
