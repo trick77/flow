@@ -365,36 +365,27 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-/* The note: the slip's fill and padding, no border. The padding sits on the
-   label, the scroller and the foot, so the scrollbar stays on the fill's
-   edge and the foot ("Show less") never scrolls away; the last of them
-   carries the bottom padding. */
+/* The note: no card, text on the margin (the work order's .wo-col-in, its
+   only place). Label, scroller and foot stack, so the foot ("Show less")
+   never scrolls away. The text in serif, as marginalia beside the stream. */
 .recap-note {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-radius: 8px;
-  background: var(--color-card);
   font-family: var(--font-sans);
 }
 .recap-note .recap-lbl {
   flex: 0 0 auto;
-  padding: 10px 10px 0;
   margin-bottom: 8px;
 }
 .recap-note-in {
   min-height: 0;
   overflow-y: auto;
-  padding: 0 10px;
   scrollbar-width: thin;
-}
-.recap-note-in:last-child {
-  padding-bottom: 11px;
 }
 .recap-note .recap-text {
   color: var(--color-ink-dim);
-  font-size: 0.8125rem;
-  line-height: 1.25rem;
+  font: 360 0.8125rem/1.25rem var(--font-serif);
 }
 /* --recap-lines: the closed note's lines, read by clamped() (Recap.tsx);
    the work order's column lowers it on a short pane and raises it to six
@@ -411,10 +402,11 @@
 }
 .recap-foot {
   flex: 0 0 auto;
-  padding: 0 10px 11px;
 }
 .recap-foot .recap-meta {
   margin-top: 6px;
+  font: 400 0.625rem/1rem var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 /* .thought-more's look; a chevron down to open, up to close. */
 .recap-more {
