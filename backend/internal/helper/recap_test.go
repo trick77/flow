@@ -109,6 +109,18 @@ func TestRecapMessage(t *testing.T) {
 	}
 }
 
+// A slice of a turn still running says so where the delta starts; the prompt tells the model what that means.
+func TestRecapMessage_running(t *testing.T) {
+	msg, ok := recapMessage(RecapInput{Title: "t", Delta: []RecapItem{{RecapAgent, "running the tests"}}, Running: true})
+	want := "Title: t\n\nEntries so far: none\n\nSince the last entry, the last turn still running:\n[agent] running the tests"
+	if !ok || msg != want {
+		t.Errorf("message %q, %v", msg, ok)
+	}
+	if !strings.Contains(recapPrompt, "the last turn is still running") {
+		t.Error("the prompt does not explain a running turn")
+	}
+}
+
 // Entries beyond the budget are left out, the recap stands in for them, the rest keep their real index.
 func TestRecapMessage_entriesBudget(t *testing.T) {
 	var entries []string

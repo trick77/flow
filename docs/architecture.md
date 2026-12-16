@@ -1973,7 +1973,15 @@ while that is stopped, which is when a recap is wanted, and the log has one writ
 state, not a timer: a session is due while `turn_end_seq > recap_seq` and either it has been quiet for 15 minutes with
 no turn running, or its uncovered finished turns have waited (`recap_pending_at`, since the first turn end, a
 postponement or a restarted run) for 15 minutes, also mid-turn; the pass reads that every minute, so a restart, a
-crash or a stopped sandbox only delay it; the pass never starts the sandbox. A
+crash or a stopped sandbox only delay it; the pass never starts the sandbox. A turn still running is due itself
+once it is 15 minutes old, logged past the cursor and neither an entry (`recap_at`) nor a look (`recap_pending_at`)
+is 15 minutes old (owner decision: an orchestrated build runs one turn for 30 minutes and more, which is when a
+recap is wanted; price: more helper calls and an entry on a state between): its run reads to the log's end and the
+turn's slice so far is a stage up to the last seq read, the helper told the turn still runs. A slice small by the
+rule below, or with a plan waiting for the owner's decision, is no call and no cursor move: it waits for what
+follows (`RecapPostpone`), so nothing is skipped. A cursor moved into the turn stamps `recap_pending_at`, so the
+next look is 15 minutes away, also after a restart; the rest of the turn is recapped by the rule above once it
+ends. Several entries per long turn, never one rewritten: each covers its own seqs. A
 child is never due, live or archived: its parent's recap covers the work. Archiving opens one final pass (`recap_closed = 0`)
 that reads the log to its end whatever was mirrored, counts a cut-off last turn with owner or agent text as a stage
 and, for a session without a recap, re-reads from the start and recaps its first stage however short, so a short

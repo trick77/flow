@@ -172,8 +172,10 @@ type Store interface {
 	Delete(ctx context.Context, id string) error
 	// RecapDue lists the live sessions with a finished turn that no recap entry covers yet (turn_end_seq >
 	// recap_seq), either no turn running and their last activity not after quietBefore, or their pending stamp not
-	// after pendingBefore (also mid-turn), and the archived sessions whose final recap pass is open (recap_closed 0),
-	// whatever their seqs. Never a child: it gets no recap. Longest quiet first.
+	// after pendingBefore (also mid-turn); the live sessions whose running turn started not after pendingBefore, with
+	// events past the cursor and neither recap_at nor recap_pending_at after pendingBefore (recapInTurn); and the
+	// archived sessions whose final recap pass is open (recap_closed 0), whatever their seqs. Never a child: it gets
+	// no recap. Longest quiet first.
 	RecapDue(ctx context.Context, quietBefore, pendingBefore time.Time) ([]Session, error)
 	// AddRecap moves a session's recap cursor from after to to and, in the same transaction, appends an entry
 	// covering (after, to] when entry is not "" and replaces the recap when recap is not "" (recap_at = now with either). It
@@ -181,7 +183,8 @@ type Store interface {
 	// delta write once. archived is the state the run saw: it applies only while the row's archived state still is
 	// that, so a live run in flight at the archive cannot move the final pass's cursor. upTo is the turn_end_seq the
 	// run read: recap_pending_at restarts at now when to reached it and a turn ended since, and keeps its old value
-	// when the run stopped before it.
+	// when the run stopped before it. A cursor moved into the running turn (to past turn_end_seq) stamps it now: the
+	// turn's next look waits an interval.
 	AddRecap(ctx context.Context, id string, archived bool, after, to, upTo int64, entry, recap string, now time.Time) (
 		applied bool, err error)
 	// RecapPostpone restamps a live session's recap_pending_at to now while its cursor still is after: a small slice
