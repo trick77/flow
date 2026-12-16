@@ -389,7 +389,9 @@ only when every session the pass waited for is at status `done` with an `OBJECTI
 `missing` (failed, idle, an answer without the block: the plan was not reviewed; an approval leaves it so, the next
 pass is a retry, no way back), and a
 plan proposed with a higher version than a finished check's `read` makes the check `stale` until the next pass; an
-orchestrator's check keeps its state (it does not check twice). Units = implementer runs after
+orchestrator's check keeps its state (it does not check twice). `provider`/`model` = what the latest pass ran on: the
+`plan-reviewer` subagent's from the host's agent specs, a review session's from its `child.started` (none until it
+comes), a further pass by message its session's. Units = implementer runs after
 the approval, a started session's ending only on its done or failed report or a `wait_for_sessions` answer telling
 it at rest (the answer withdraws the report), a delivered `send_message` to an implementer at rest running it again
 (across cycles too); code review = the orchestrator's own

@@ -87,6 +87,13 @@ type step struct {
 	cut    bool
 	level  string
 	pr     int
+	model  Checker // plan_check: what its latest pass ran on
+}
+
+// Checker is the model a plan check pass runs on.
+type Checker struct {
+	Provider event.Provider
+	Model    string
 }
 
 // create is a create_session call whose child.started has not come yet.
@@ -167,6 +174,9 @@ type started struct {
 type Fold struct {
 	// Defaults are the default branches of the session's repositories: a push to one is a merge.
 	Defaults []string
+	// PlanReviewer is the model the plan-reviewer subagent runs on, stamped on the plan check its call begins; zero:
+	// not known, the check names none.
+	PlanReviewer Checker
 	// spec: a spec session's course (NewSpec): mock, mock review, plan and plan check only. Its mock is a mock-writer
 	// run; nothing it runs is a unit, a review, a push, a merge, a release or a deploy, and the guard never stops it.
 	spec bool
@@ -684,6 +694,7 @@ func (f *Fold) reset(ids ...event.CourseStepId) {
 	for _, id := range ids {
 		s := f.steps[id]
 		s.state, s.at, s.commit, s.count, s.cut, s.level, s.pr = event.CourseStatePending, time.Time{}, "", 0, false, "", 0
+		s.model = Checker{}
 	}
 }
 
@@ -853,7 +864,7 @@ func (f *Fold) apply(e event.Event) {
 				f.implement[p.Session] = true
 				f.sessionBegan(p.Session, p.Title, c.begun.step, c.at)
 			default:
-				f.checkSession(p.Session, c.pass)
+				f.checkSession(p.Session, c.pass, Checker{p.Provider, p.Model})
 			}
 		}
 	case *event.ChildReported:
@@ -983,6 +994,7 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 				break // the spec was checked in its spec session: a check anyway counts for nothing
 			}
 			f.checkPass = f.checkStarted(at, e.Turn)
+			f.steps[event.CourseStepIdPlanCheck].model = f.PlanReviewer
 			// From here the calls tell how the check ends (checkOK): the session before it no longer stands for one.
 			f.checkTool, f.checkChild = p.ToolID, false
 			f.checkSessionsGone()
@@ -1013,6 +1025,8 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		}
 		if !unit {
 			was := f.checkCall(at, e.Turn)
+			// Its model comes with its child.started.
+			f.steps[event.CourseStepIdPlanCheck].model = Checker{}
 			f.creates = append(f.creates, create{tool: p.ToolID, pass: was.pass, check: was})
 			f.checkChild = true
 			break
@@ -1039,6 +1053,7 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			// wait_for_sessions answer that tells it at rest. A message not delivered asked for nothing (toolFinished).
 			was := f.checkCall(at, e.Turn)
 			was.session = in.Session
+			f.steps[event.CourseStepIdPlanCheck].model = f.reviewerModel(in.Session)
 			f.checkSends[p.ToolID] = was
 			f.checkChild = true
 			f.checkAwait(in.Session, was.pass)
@@ -1896,7 +1911,7 @@ func (f *Fold) mainSteps(all []Git) []event.CourseStep {
 			continue
 		}
 		cs := event.CourseStep{ID: id, State: s.state, Round: max(s.rounds, 1), Commit: s.commit, Count: s.count,
-			Cut: s.cut, Level: s.level, Pr: s.pr}
+			Cut: s.cut, Level: s.level, Pr: s.pr, Provider: s.model.Provider, Model: s.model.Model}
 		if !s.at.IsZero() {
 			at := s.at
 			cs.At = &at

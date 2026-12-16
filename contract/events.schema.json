@@ -675,7 +675,9 @@
         "session": { "type": "string" },
         "title": { "type": "string" },
         "repos": { "type": "array", "items": { "type": "string" } },
-        "mode": { "$ref": "#/$defs/PermissionMode" }
+        "mode": { "$ref": "#/$defs/PermissionMode" },
+        "provider": { "$ref": "#/$defs/Provider", "description": "The provider the started session runs on; absent in a log from before it was written." },
+        "model": { "type": "string", "description": "The model the started session runs on; absent in a log from before it was written." }
       }
     },
     "ChildReported": {
@@ -937,7 +939,9 @@
         "session": { "type": "string" },
         "title": { "type": "string" },
         "repos": { "type": "array", "items": { "type": "string" } },
-        "mode": { "$ref": "#/$defs/PermissionMode" }
+        "mode": { "$ref": "#/$defs/PermissionMode" },
+        "provider": { "$ref": "#/$defs/Provider", "description": "The provider the started session runs on; absent in a log from before it was written." },
+        "model": { "type": "string", "description": "The model the started session runs on; absent in a log from before it was written." }
       }
     },
     "ChildReport": {
@@ -1011,7 +1015,9 @@
         "version": { "type": "integer", "description": "plan: the plans proposed in the cycle, from 1 (each proposal is the next version); absent before the first." },
         "read": { "type": "integer", "description": "plan_check: the plan version the last check read: the first one proposed after it began; while none has, the version waiting for the owner, else the one the next proposal gets. Absent while no check ran in the cycle." },
         "spec": { "$ref": "#/$defs/CourseSpec", "description": "spec: the spec session, as the session's first message named it; absent until that message is logged." },
-        "selfRelease": { "type": "boolean", "description": "release: the repository's own CI cuts the release on merge, as the host read its workflows; set from the moment that is known, before the merge too, whatever the state. Absent otherwise." }
+        "selfRelease": { "type": "boolean", "description": "release: the repository's own CI cuts the release on merge, as the host read its workflows; set from the moment that is known, before the merge too, whatever the state. Absent otherwise." },
+        "provider": { "$ref": "#/$defs/Provider", "description": "plan_check: the provider of model." },
+        "model": { "type": "string", "description": "plan_check: the model that read the plan in the latest pass (the plan-reviewer subagent's, or its review session's). Absent before a pass began, or when the host could not tell." }
       }
     },
     "CourseSpec": {

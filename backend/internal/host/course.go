@@ -15,6 +15,7 @@ import (
 
 	"github.com/trick77/flow/internal/course"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/hostproto"
 	"github.com/trick77/flow/internal/turnfacts"
@@ -58,15 +59,24 @@ func shipOn(spec Spec) bool {
 // from an approved spec begins with it, a session without a course of its own keeps ship's (a build forked from its
 // spec session too). A session logged before FromSpec existed has no flag: the shape it had.
 func newCourse(spec Spec) *course.Fold {
+	var f *course.Fold
 	switch {
 	case !courseOn(spec):
 		return course.NewShip()
 	case spec.Session.Spec && spec.Session.Role != claude.RoleOrchestrator:
-		return course.NewSpec()
+		f = course.NewSpec()
 	case spec.Session.FromSpec:
-		return course.NewFromSpec()
+		f = course.NewFromSpec()
+	default:
+		f = course.New()
 	}
-	return course.New()
+	// The plan-reviewer subagent runs in the session's process, on its provider.
+	if i := slices.IndexFunc(spec.Session.Agents, func(a flowdproto.AgentSpec) bool {
+		return a.Name == "plan-reviewer"
+	}); i >= 0 {
+		f.PlanReviewer = course.Checker{Provider: spec.Session.Provider, Model: spec.Session.Agents[i].Model}
+	}
+	return f
 }
 
 // reposFor is the host's git for the course's repositories: none for a replay session.

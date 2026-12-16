@@ -715,6 +715,10 @@ export interface ChildStarted {
   title: string;
   repos: string[];
   mode: PermissionMode;
+  /** The provider the started session runs on; absent in a log from before it was written. */
+  provider?: Provider;
+  /** The model the started session runs on; absent in a log from before it was written. */
+  model?: string;
 }
 
 export interface ChildReported {
@@ -1013,6 +1017,10 @@ export interface ChildStart {
   title: string;
   repos: string[];
   mode: PermissionMode;
+  /** The provider the started session runs on; absent in a log from before it was written. */
+  provider?: Provider;
+  /** The model the started session runs on; absent in a log from before it was written. */
+  model?: string;
 }
 
 /**
@@ -1129,6 +1137,13 @@ export interface CourseStep {
    * the moment that is known, before the merge too, whatever the state. Absent otherwise.
    */
   selfRelease?: boolean;
+  /** plan_check: the provider of model. */
+  provider?: Provider;
+  /**
+   * plan_check: the model that read the plan in the latest pass (the plan-reviewer subagent's, or its
+   * review session's). Absent before a pass began, or when the host could not tell.
+   */
+  model?: string;
 }
 
 /** The approved spec a course's spec step stands for: MessageSpec without its plan. */

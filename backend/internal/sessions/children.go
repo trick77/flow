@@ -756,7 +756,8 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	}
 	// The parent's log tells the owner what it started; the create stands without it.
 	if _, err := s.Command(ctx, caller.ID, "child-"+child.ID, event.CmdChildStart, event.ChildStart{
-		Session: child.ID, Title: child.Title, Repos: info.Repos, Mode: event.PermissionMode(child.Mode)}); err != nil {
+		Session: child.ID, Title: child.Title, Repos: info.Repos, Mode: event.PermissionMode(child.Mode),
+		Provider: event.Provider(child.Provider), Model: child.Model}); err != nil {
 		s.Log.Warn("control: telling the parent of its started session", "session", caller.ID, "child", child.ID,
 			"err", err)
 	}

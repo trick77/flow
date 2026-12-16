@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import type { CourseStepId } from "../api/types.gen";
+import { modelLabel, useLoadedCatalog } from "../composer/catalog";
 import type { MarkerItem, ResultItem } from "../timeline/fold";
 import { useFormatDuration } from "../timeline/time";
 import { repoName, stepKey, stepOf, summary, timeOf, took } from "./model";
@@ -100,10 +101,18 @@ export function ResultRow({
 }) {
   const { t } = useTranslation("course");
   const name = useStepName();
+  const catalog = useLoadedCatalog();
   const step = stepOf(item.course, item.step, item.repo);
   if (!step) return null;
   const fact = summary(t, step, { course: item.course });
   const data = full ? resultData(item.course, step) : undefined;
+  // The plan check names the model that read the plan.
+  const model =
+    step.id === "plan_check" && step.model
+      ? step.provider
+        ? modelLabel(catalog, step.provider, step.model)
+        : step.model
+      : undefined;
   return (
     <section
       className={data ? "res" : "res res-old"}
@@ -111,6 +120,12 @@ export function ResultRow({
     >
       <header className="res-h">
         <b>{name(step.id, step.repo)}</b>
+        {model && (
+          <span className="res-m">
+            {t("sm.sep")}
+            {model}
+          </span>
+        )}
         <span className="res-f">{fact}</span>
         {!data && <span className="res-t">{timeOf(item.at)}</span>}
       </header>
