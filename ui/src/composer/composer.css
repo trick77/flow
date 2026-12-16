@@ -1384,15 +1384,26 @@ button.picker[aria-disabled="true"]:hover {
   line-height: 1rem;
   white-space: nowrap;
 }
-/* The three tabs, and in each the general sentences and every box's detail,
-   stacked in one grid cell, only the current one visible: the panel is as
-   tall as its tallest content at any width, no jump on a tab change or a
-   selection. */
-.kpanes,
+/* The panel is as tall as the current tab: the other two lie hidden on top
+   of it, at its width, so KindInfo can measure the tallest and keep the
+   popover's top edge where that one needs it. The vertical clip keeps a
+   taller hidden tab from making the body scroll; sideways the diagram
+   still reaches into the body's padding. */
+.kpanes {
+  position: relative;
+  overflow-x: visible;
+  overflow-y: clip;
+}
+.kpane.kd-off {
+  position: absolute;
+  top: 0;
+  inset-inline: 0;
+}
+/* In a tab the general sentences and every box's detail are stacked in one
+   grid cell, only the current one visible: no jump on a selection. */
 .kdetail {
   display: grid;
 }
-.kpanes > *,
 .kdetail > * {
   grid-area: 1 / 1;
   min-width: 0;
