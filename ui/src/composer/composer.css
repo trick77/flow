@@ -1327,6 +1327,18 @@ button.picker[aria-disabled="true"]:hover {
   min-height: 0;
   padding: 8px 20px;
   overflow-y: auto;
+  container: kinfo-body / inline-size;
+}
+/* A popover up to 40px short of the diagram's width (the main area beside
+   the sidebar at 1280px): the diagram takes what it lacks from the body's
+   side padding, on its own background, rather than scrolling its last box
+   out of view. Narrower (and in the sheet), it scrolls sideways inside
+   the padding. */
+@container kinfo-body (min-width: 840px) {
+  .kdiagram {
+    width: auto;
+    margin-inline: clamp(-20px, (100% - 880px) / 2, 0px);
+  }
 }
 /* The tabs under the title, one diagram each; the hint shares their line,
    right-aligned. */

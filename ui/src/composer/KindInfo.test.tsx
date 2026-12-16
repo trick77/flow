@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import { resources } from "../i18n/resources";
 import { KIND_INFO_SHEET } from "./KindInfo";
@@ -117,6 +117,36 @@ describe("KindInfo", () => {
     const info = screen.getByRole("button", { name: en.kindInfoOpen });
     expect(info).toHaveFocus();
     expect(info).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("keeps the focus on the (i) past the click's own focus change, unless a field takes it", () => {
+    vi.useFakeTimers();
+    try {
+      render(
+        <>
+          <KindSwitch kind="build" onChange={vi.fn()} />
+          <input aria-label="field" />
+        </>,
+      );
+      const info = screen.getByRole("button", { name: en.kindInfoOpen });
+      // A click on nothing focusable: the browser drops the focus to the
+      // page after the mousedown that closed the panel.
+      open();
+      fireEvent.mouseDown(document.body);
+      info.blur();
+      expect(document.activeElement).toBe(document.body);
+      act(() => vi.runAllTimers());
+      expect(info).toHaveFocus();
+      // A click into a field keeps the focus there.
+      open();
+      const field = screen.getByLabelText("field");
+      fireEvent.mouseDown(field);
+      field.focus();
+      act(() => vi.runAllTimers());
+      expect(field).toHaveFocus();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("is a modal bottom sheet on a narrow screen", () => {
