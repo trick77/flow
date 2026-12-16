@@ -25,7 +25,7 @@ import {
 } from "./contract/events.gen.js";
 import type { Admission } from "./admit.js";
 import type { BashCwds } from "./cwds.js";
-import { guardMatcher, specGuardMatcher } from "./guard.js";
+import { guardMatcher, specMatchers } from "./guard.js";
 import { toSDKMode } from "./modes.js";
 import { toolKind } from "./tools.js";
 
@@ -95,10 +95,13 @@ export interface StartSpec {
   // runs (admit.ts). Absent: no hook.
   admitSocket?: string;
   // guardSocket: the session host's socket the merge guard asks before a
-  // command that may merge (guard.ts). Absent: no guard.
+  // command that may merge, and a spec session's ExitPlanMode hook whether
+  // the plan was checked (guard.ts). Absent: no merge guard, a spec
+  // session's ExitPlanMode is denied.
   guardSocket?: string;
   // specSession: a spec session, which never commits; its shell commands
-  // that would are denied (guard.ts, specGuardMatcher).
+  // that would, an unchecked ExitPlanMode and SendMessage are denied
+  // (guard.ts, specMatchers).
   specSession?: boolean;
   // forkOf: a build forked from this spec session, on its first start only
   // (resume false). The query forks the spec session's conversation under
@@ -634,7 +637,9 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
             ...(spec.guardSocket !== undefined
               ? [guardMatcher(spec.guardSocket)]
               : []),
-            ...(spec.specSession === true ? [specGuardMatcher()] : []),
+            ...(spec.specSession === true
+              ? specMatchers(spec.guardSocket)
+              : []),
             subagentMatcher(spec, st.lostAgents),
             ...mockWriter,
             ...mockScope,
@@ -675,7 +680,8 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
     // of the sandbox shares, and nothing documented stops that. Inbound is
     // refused by the settings layer; without ListAgents a session cannot list
     // the others either. SendMessage stays: it continues the session's own
-    // subagents, and one tool serves both.
+    // subagents, and one tool serves both (a spec session's hook denies it:
+    // guard.ts, specSendHook).
     disallowedTools: ["ListAgents"],
     stderr: st.stderr,
     // Without a display the API returns thinking blocks with empty text. Not

@@ -34,6 +34,9 @@ const (
 	// Claude sidecar's Bash hook of the same host's session, never by flowd; the host hands the sidecar this socket
 	// only when it answers the op.
 	OpCourseCheck Op = "course_check"
+	// OpPlanCheck asks whether a plan check pass began in the course's current cycle (Response.Plan): the spec guard's
+	// ExitPlanMode hook of the same host's spec session asks it, never flowd. No request payload.
+	OpPlanCheck Op = "plan_check"
 )
 
 // Request is one line from flowd.
@@ -72,6 +75,13 @@ type Response struct {
 	Steered bool           `json:"steered,omitempty"`
 	Task    *TaskOutput    `json:"task,omitempty"`
 	Check   *CourseVerdict `json:"check,omitempty"`
+	Plan    *PlanFact      `json:"plan,omitempty"`
+}
+
+// PlanFact is the course's answer to OpPlanCheck, a fact the sidecar judges: Checked, a plan check pass began in the
+// current cycle (course.Fold.PlanChecked).
+type PlanFact struct {
+	Checked bool `json:"checked"`
 }
 
 // TaskRead names a read of a background task's output: at most Limit bytes from Offset; a negative Offset is the

@@ -1,9 +1,12 @@
 package host
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,6 +16,7 @@ import (
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host/claude"
+	"github.com/trick77/flow/internal/hostproto"
 	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/turnfacts"
 	"github.com/trick77/ship/kit/waittest"
@@ -134,6 +138,63 @@ func TestCourse_specSession(t *testing.T) {
 	}
 	if !slices.Equal(got, []event.CourseStepId{event.CourseStepIdPlan, event.CourseStepIdPlanCheck}) {
 		t.Fatalf("steps %v", got)
+	}
+}
+
+// The spec guard's plan_check answers from the fold, over the host's socket: no check pass in the cycle, then one a
+// reviewer session's call began.
+func TestCourse_planCheck(t *testing.T) {
+	s := spec()
+	s.Session.Replay, s.Session.ProjectID, s.Session.Spec = false, "p1", true
+	dir, err := os.MkdirTemp("", "host") // unix socket paths are short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	f := newFake()
+	r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(dir, "events.jsonl"), Adapter: f})
+	r.waitKind(event.KindCourseUpdated, 1)
+	l, err := net.Listen("unix", filepath.Join(dir, "h.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go func() { _ = r.h.Serve(ctx, l) }()
+	conn, err := net.Dial("unix", filepath.Join(dir, "h.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	enc, dec := json.NewEncoder(conn), json.NewDecoder(bufio.NewReader(conn))
+	ask := func() hostproto.Response {
+		t.Helper()
+		if err := enc.Encode(hostproto.Request{ID: "plan", Op: hostproto.OpPlanCheck}); err != nil {
+			t.Fatal(err)
+		}
+		var resp hostproto.Response
+		if err := dec.Decode(&resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+	if resp := ask(); resp.Error != "" || resp.Plan == nil || resp.Plan.Checked {
+		t.Fatalf("before a check: %+v", resp)
+	}
+	in, _ := json.Marshal(map[string]string{"prompt": "check", "role": "plan-reviewer"})
+	f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "c1", Name: "mcp__flow__create_session",
+		Kind: event.ToolKindMCP, Input: in})
+	r.waitKind(event.KindToolStarted, 1)
+	if resp := ask(); resp.Error != "" || resp.Plan == nil || !resp.Plan.Checked {
+		t.Fatalf("after the reviewer call: %+v", resp)
+	}
+}
+
+// A host without a course answers plan_check as one stopping: the hook denies.
+func TestCourse_planCheckWithoutACourse(t *testing.T) {
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), replay(t))
+	if _, ok := r.h.PlanCheck(); ok {
+		t.Fatal("a replay session answered plan_check")
 	}
 }
 

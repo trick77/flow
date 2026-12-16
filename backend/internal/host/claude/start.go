@@ -72,8 +72,9 @@ type StartSpec struct {
 	AttachmentsDir string `json:"attachmentsDir,omitempty"`
 	// AdmitSocket is flowd's socket the Bash hook asks before a shell command runs (op admit); absent: no hook.
 	AdmitSocket string `json:"admitSocket,omitempty"`
-	// GuardSocket is the session host's own socket the Bash hook asks before a merge (op course_check); set for an
-	// orchestrator session only, absent: no merge guard.
+	// GuardSocket is the session host's own socket the Bash hook asks before a merge (op course_check), and a spec
+	// session's ExitPlanMode hook whether the plan was checked (op plan_check); set for an orchestrator or spec session
+	// (the host answers a spec session's merge check at once: its course has no review or gate), absent: no merge guard.
 	GuardSocket string `json:"guardSocket,omitempty"`
 }
 

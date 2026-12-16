@@ -23,7 +23,7 @@ import (
 
 // The course of an orchestrator session (internal/course): the host folds every event it logs or recovers, keeps
 // what git says about the worktrees, writes course.updated when a stamp changes and answers the merge guard's
-// course_check. Only an orchestrator session and a spec session have one; every other session's log never carries
+// course_check and the spec guard's plan_check. Only an orchestrator session and a spec session have one; every other session's log never carries
 // a course event.
 
 // PushReader reads a worktree's HEAD, remote-tracking ref, pre-push hook and commits ahead of base (turnfacts.Push);
@@ -543,6 +543,18 @@ func (h *Host) readGit(wts []event.WorktreeAdded) []course.Git {
 // CourseCheck is CourseCheckIn for a command whose directory is not known: every repository's gate counts.
 func (h *Host) CourseCheck(command string) hostproto.CourseVerdict {
 	return h.CourseCheckIn(command, "")
+}
+
+// PlanCheck answers the spec guard's ExitPlanMode hook (op plan_check): whether a plan check pass began in the course's
+// current cycle (course.Fold.PlanChecked), every event logged so far folded. false ok: no course (a session without
+// one, or the host stopping); the hook then denies as it does when the host does not answer.
+func (h *Host) PlanCheck() (hostproto.PlanFact, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.course == nil {
+		return hostproto.PlanFact{}, false
+	}
+	return hostproto.PlanFact{Checked: h.course.PlanChecked()}, true
 }
 
 // CourseCheckIn is the merge guard: whether the agent may run command, started in cwd ("": unknown), now. A command
