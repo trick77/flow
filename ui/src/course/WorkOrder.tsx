@@ -16,6 +16,7 @@ import { useStepName } from "./Marks";
 import { shownCurrent, stepKey, summary } from "./model";
 import type { Order, Slip, SlipRow } from "./order";
 import { StampMark } from "./StampMark";
+import { useStepInView } from "./useStepInView";
 import "./workorder.css";
 
 // The work order around the stream (docs/ideas/mocks/work-order.html,
@@ -24,7 +25,8 @@ import "./workorder.css";
 // it, stream and margin centred in the pane as one block; on a narrow one the
 // four stations in a row with the recap line under it, above the stream.
 // Which shows is the container query's, on the pane (.wo-host): both are in
-// the page.
+// the page. The column's slip marks the step whose section is in view in the
+// stream (useStepInView).
 
 export interface WorkOrderProps {
   // The order and its slip; absent for a session without a course: the
@@ -104,6 +106,7 @@ function SlipView({
   canStep,
   foot,
   className,
+  inView,
 }: {
   order: Order;
   slip: Slip;
@@ -111,6 +114,8 @@ function SlipView({
   canStep?: (row: SlipRow) => boolean;
   foot?: string;
   className?: string;
+  // The step key of the section in view in the stream (the column's only).
+  inView?: string;
 }) {
   const { t } = useTranslation("course");
   const name = useStepName();
@@ -166,9 +171,10 @@ function SlipView({
                         )}
                       </>
                     );
-                    const cls = `wo-row s-${r.stamp}${r.here ? " here" : ""}${at ? " at" : ""}`;
+                    const key = stepKey(r);
+                    const cls = `wo-row s-${r.stamp}${r.here ? " here" : ""}${at ? " at" : ""}${key === inView ? " spy" : ""}`;
                     return (
-                      <li key={stepKey(r)}>
+                      <li key={key}>
                         {onStep && canStep?.(r) ? (
                           <button
                             type="button"
@@ -334,12 +340,14 @@ export function WorkOrder({
   // The column: the recap, the slip, or both; neither, no column, and the
   // stream keeps the whole pane.
   const column = shows || Boolean(recap.text);
+  const stage = useRef<HTMLDivElement>(null);
+  const col = useRef<HTMLDivElement>(null);
+  const inView = useStepInView(stage, col, slip);
   // Roomy: the column holds the closed recap's six lines, the gap and the
   // slip at its full own content height, never below the share the note's
   // max-height reserves for it (SLIP_MIN_PX). Measured from the column and
   // the slip alone, never from the note: the slip's height does not follow
   // the note, so the two cannot chase each other between four lines and six.
-  const col = useRef<HTMLDivElement>(null);
   const [roomy, setRoomy] = useState(false);
   // Measured again on every render: the slip's rows and feet come and go
   // with the order. The ResizeObserver sees what no render brings: the
@@ -392,7 +400,7 @@ export function WorkOrder({
           </div>
         </div>
       )}
-      <div className={column ? "wo-stage columned" : "wo-stage"}>
+      <div ref={stage} className={column ? "wo-stage columned" : "wo-stage"}>
         {children}
       </div>
       {column && (
@@ -406,6 +414,7 @@ export function WorkOrder({
                 onStep={onStep}
                 canStep={canStep}
                 foot={foot}
+                inView={inView}
               />
             )}
           </div>

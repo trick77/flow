@@ -346,6 +346,9 @@ button.wo-row:hover {
   .wo-sheet {
     animation: pop-in var(--dur-fast) var(--ease-settle);
   }
+  .wo-row::before {
+    transition: opacity 0.14s;
+  }
 }
 .wo-top .recap-line {
   margin-top: 6px;
@@ -427,8 +430,34 @@ button.wo-row:hover {
     background: none;
   }
   .wo-col .wo-slip-in {
-    margin-right: -4px;
-    padding: 0 4px 0 0;
+    margin: 0 -4px 0 -16px;
+    padding: 0 4px 0 16px;
+  }
+  /* The step in view in the stream (useStepInView): its name bright, a
+     triangle 1px right of the hairline. The scroller reaches back to the
+     hairline (above) so it does not cut the triangle. */
+  .wo-col .wo-row {
+    position: relative;
+  }
+  .wo-col .wo-row::before {
+    content: "";
+    position: absolute;
+    left: -15px;
+    top: 50%;
+    margin-top: -4px;
+    border: solid transparent;
+    border-width: 4px 0 4px 5px;
+    border-left-color: var(--color-ink-dim);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .wo-col .wo-row.spy::before {
+    opacity: 1;
+  }
+  /* Below the stamps' colours: a row waiting on the owner or failed keeps
+     its colour. */
+  .wo-col :where(.wo-row.spy) .wo-nm {
+    color: var(--color-ink-bright);
   }
   .wo-col button.wo-row:focus-visible {
     outline-offset: -2px;
