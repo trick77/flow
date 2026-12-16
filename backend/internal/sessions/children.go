@@ -1224,8 +1224,10 @@ func (s *Service) ownerTurn(ctx context.Context, se Session) (since time.Time, o
 				ok = false
 				if err == nil {
 					ts := p.(*event.TurnStarted)
+					// The owner's answer to a plan a stop left open starts a turn as their message does.
+					o := origins[ts.MessageID]
 					since, ok = e.TS, ts.Origin != event.TurnOriginProvider && ts.MessageID != "" &&
-						origins[ts.MessageID] == event.MessageOriginUser
+						(o == event.MessageOriginUser || o == event.MessageOriginPlanReply)
 				}
 			}
 		})

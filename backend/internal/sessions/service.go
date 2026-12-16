@@ -1251,7 +1251,9 @@ func (s *Service) dropChecked(id string) {
 }
 
 // noActivity are the event kinds that do not refresh the idle clock: a session waiting for the owner is idle, and
-// the requests an idle stop expires must not restart the clock. A schedule snapshot is no work either, nor is a
+// what an idle stop logs must not restart the clock: the permission or question it expires, the status behind the
+// turn it ends. A plan it does not expire: that one stays open for the owner's answer, which starts the host again
+// (ReplyPlan). A schedule snapshot is no work either, nor is a
 // context window value (an adapter may report a limit it learned between turns), nor the course the host logs after
 // reading git.
 var noActivity = []event.EventKind{event.KindPermissionRequested, event.KindQuestionAsked, event.KindPlanProposed,
@@ -1333,8 +1335,10 @@ func (s *Service) IdleStop(ctx context.Context) (int, error) {
 const upgradeStopAfter = 10 * time.Minute
 
 // upgradeStopOne stops one quiet host that runs an older release than flowd's (rel), under the session's lock, asking
-// the row and the clock again. Stricter than the idle stop: no open turn at all, so a pending approval, question or
-// plan is never expired for an upgrade. Scheduled work and background tasks keep the host as there, and so do the
+// the row and the clock again. Stricter than the idle stop: no open turn at all, so a pending approval or question
+// is never expired and no turn waiting on a plan ended for an upgrade. A host that runs with a plan a stop left
+// open (status plan, no turn: started for a command) is stopped like any quiet one: the plan stays open. Scheduled
+// work and background tasks keep the host as there, and so do the
 // owner's open bash-mode runs (flowd's UserRuns), which the idle stop does not look at. Only the host
 // stops; the session's terminals run on, on their own units. A host found current or not running is remembered
 // against rel (releaseChecked) and not asked again until it starts or stops.
@@ -2507,6 +2511,35 @@ func (s *Service) CommandHeld(ctx context.Context, id, cmdID string, kind event.
 	return s.commandHeldLocked(ctx, id, c, mayStart, stopAfter)
 }
 
+// ReplyPlan sends the owner's answer to plan request req. A session whose row says it waits for a plan answer
+// (status plan) gets it wherever it is: an idle stop or a sandbox stop ends the host but leaves the plan open, so
+// sandbox and host are started as for a message, held (the queued messages stay behind the turn the answer
+// starts), and the host stays up for that turn. Any other status takes CommandIfRunning's way: a stale reply
+// starts nothing (ran false in a stopped sandbox). The row is read under the session's lock, so a stop that waited
+// for it is seen. One reply per request: the command id is the request's.
+//
+// Not marked as the owner writing (ownerWrites): the lock is held until the host has the command, and the row
+// waits for the owner (plan) until the mirror shows the turn the answer started, so nothing takes the session for
+// finished in between; and an answered plan alone does not make a scheduled run's session the owner's to keep.
+func (s *Service) ReplyPlan(ctx context.Context, id, req string, reply event.PlanReply) (bool, error) {
+	c, err := event.NewCommand("reply-"+req, id, event.CmdPlanReply, reply)
+	if err != nil {
+		return false, err
+	}
+	s.Touch(id) // before the lock, as CommandHeld
+	defer s.Lock(id)()
+	se, err := s.Store.Get(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	waits := event.SessionStatus(se.Status) == event.SessionStatusPlan
+	// An approval under a cap of plan only resolves (the agent stays in plan, no turn): a host started for it is
+	// stopped again, as for any held command.
+	resolvesOnly := reply.Decision == event.PlanReplyDecisionApproved && se.ModeCap == string(event.PermissionModePlan)
+	_, ran, err := s.commandHeldLocked(ctx, id, c, waits, !waits || resolvesOnly)
+	return ran, err
+}
+
 // commandHeldLocked is CommandHeld for a caller that holds the session's lock.
 func (s *Service) commandHeldLocked(ctx context.Context, id string, c event.Command, mayStart, stopAfter bool) (
 	flowdproto.CommandResult, bool, error) {
@@ -2517,7 +2550,10 @@ func (s *Service) commandHeldLocked(ctx context.Context, id string, c event.Comm
 	if err := s.refuseRevisionRemoval(ctx, id, c); err != nil {
 		return flowdproto.CommandResult{}, false, err
 	}
-	if kind == event.CmdMessageSendNow { // the one held command that starts a turn
+	// The held commands that start a turn: a queued message sent now, and the answer to a plan (the agent goes on
+	// in the turn that waits, or, for a plan a stop left open, in a turn of its own). ensureHost asks only for a
+	// start with no reason.
+	if kind == event.CmdMessageSendNow || kind == event.CmdPlanReply {
 		se, err := s.Store.Get(ctx, id)
 		if err == nil {
 			err = s.checkPlan(ctx, se)
@@ -2541,7 +2577,9 @@ func (s *Service) commandHeldLocked(ctx context.Context, id string, c event.Comm
 		}
 		s.Log.Info("session command", attrs...)
 	}
-	if started && stopAfter {
+	// A host this call started for a plan reply it did not take (refused, or applied before) has no turn of that
+	// reply's to run: it is stopped again whatever stopAfter says, its queue still held.
+	if started && (stopAfter || kind == event.CmdPlanReply && (err != nil || res.Duplicate)) {
 		if serr := api.StopSession(ctx, id, false); serr != nil && !errors.Is(serr, flowdproto.ErrNotFound) {
 			s.Log.Warn("stopping the host started for a command", "session", id, "err", serr)
 		} else {
@@ -3260,7 +3298,8 @@ const (
 )
 
 // CloseLostTurns starts the hosts of the sessions (every project's) whose log ends in an open turn (the row's
-// turn_started_at: a sandbox stop cut it off, turnCutOff), so each host logs that turn lost now (requests expired,
+// turn_started_at: a sandbox stop cut it off, turnCutOff), so each host logs that turn lost now (a permission or
+// question expired, a plan left open,
 // turn.ended lost, session.resumed sandbox_start) and an open timeline shows it closed without a message first.
 // Such a host leaves queued messages queued (nobody asked for a turn) and is stopped again right after: no idle host
 // stays, and the owner's next message starts one that drains the queue. Every other host starts on demand. Called
@@ -3546,7 +3585,8 @@ func commandError(err error) error {
 // sandbox is not started for it. ran false: the sandbox is stopped or has none, so nothing of the session runs and
 // the command had nothing to act on. In a warm sandbox a host that is down starts held (CommandHeld): it logs the
 // cut-off turn lost, which closes what the owner still sees open, and leaves the queue as it is; it is stopped
-// again right after, as closeLostTurn does. A Stop or a stale reply must not start the queued messages.
+// again right after, as closeLostTurn does. A Stop or a stale reply must not start the queued messages. The answer
+// to a plan the session waits for is the one reply that starts a stopped sandbox (ReplyPlan).
 func (s *Service) CommandIfRunning(ctx context.Context, id, cmdID string, kind event.CommandKind, payload any) (flowdproto.CommandResult, bool, error) {
 	return s.CommandHeld(ctx, id, cmdID, kind, payload, false, true)
 }
@@ -3832,11 +3872,15 @@ func WaitForSandbox(ctx context.Context, changes <-chan apitypes.AppEvent, d tim
 //
 // The stop ended the session's background tasks too, whatever its status (a session with background work is done,
 // not running): its count goes to 0 without touching the session's last activity.
+//
+// A session waiting for a plan answer keeps waiting: a stop leaves a plan open (the host that closes the lost turn
+// logs neither plan.resolved nor failed), and the owner's answer starts sandbox and host (ReplyPlan). Its row stays
+// as it is, status, waiting_for and all.
 func (s *Service) turnCutOff(ctx context.Context, se Session) {
 	cut := true
 	switch event.SessionStatus(se.Status) {
-	case event.SessionStatusFailed:
-		cut = false // cut off already, or the turn failed
+	case event.SessionStatusFailed, event.SessionStatusPlan:
+		cut = false // cut off already, or the turn failed; or its plan stays open
 	case event.SessionStatusIdle, event.SessionStatusDone:
 		cut = se.TurnStartedAt != nil
 	}
@@ -3942,8 +3986,13 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			if p, err := e.Payload(); err == nil {
 				m.Status = string(p.(*event.SessionStatusChanged).Status)
 				publish = true
-				// The request is logged before its status (host.go), so ns holds its excerpt already.
+				// The request is logged before its status (host.go), so ns holds its excerpt already. A status logged
+				// once more for a request still open (a plan outlives the turn a stop ended) may reach a follower
+				// that never saw the request: the row keeps what it waits for.
 				m.WaitingFor, m.SetWaitingFor = ns.waitingFor(m.Status), true
+				if m.Status == status && m.WaitingFor == "" {
+					m.SetWaitingFor = false
+				}
 				// The open turn stopped to wait for the owner: what it said so far is what its parent is told, also
 				// nothing yet (the report then says what it waits for).
 				if m.Status != status && waitsForOwner(m.Status) {
@@ -3957,10 +4006,12 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			}
 		case event.KindMessageUser:
 			// Logged right before its turn.started, which publishes the row. A started session's report is no task: the
-			// one before it stands. Nor is a message of a turn already open: it was steered into it.
+			// one before it stands. Nor is a message of a turn already open: it was steered into it. Nor the line
+			// behind the owner's answer to a plan a stop left open (plan_reply): the agent goes on with the task it had.
 			if p, err := e.Payload(); err == nil {
 				um := p.(*event.UserMessage)
-				if um.Origin != event.MessageOriginChildReport && (!turnOpen || e.Turn == "") {
+				if um.Origin != event.MessageOriginChildReport && um.Origin != event.MessageOriginPlanReply &&
+					(!turnOpen || e.Turn == "") {
 					m.TurnPrompt, m.SetTurnPrompt = turnPrompt(messageText(um)), true
 				}
 				// Steered or not: any message of the owner's after the one the session was created with.

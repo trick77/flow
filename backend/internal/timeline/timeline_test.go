@@ -350,8 +350,10 @@ func TestReplyPlan_specStaysCapped(t *testing.T) {
 		http.StatusBadRequest {
 		t.Errorf("spec session, a build mode: %d, want mode_above_cap", c)
 	}
-	if c := r.post(t, "/s/"+spec.Summary.ID+"/plans/pl", `{"decision":"approved"}`); c != http.StatusNoContent {
-		t.Errorf("spec session, no mode: %d, want the reply sent to the host", c)
+	// No plan is open: the host refuses the reply, which is how the test knows it got there.
+	if c := r.post(t, "/s/"+spec.Summary.ID+"/plans/pl", `{"decision":"approved"}`); c != http.StatusConflict ||
+		r.fake.last().Kind != event.CmdPlanReply {
+		t.Errorf("spec session, no mode: %d, last command %s, want the reply sent to the host", c, r.fake.last().Kind)
 	}
 }
 

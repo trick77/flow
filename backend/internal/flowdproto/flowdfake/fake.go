@@ -201,7 +201,9 @@ type host struct {
 	// waitSecret: the request waited on is a permission request of kind secret, for the secret waitName.
 	waitSecret bool
 	waitName   string
-	started    time.Time
+	// openPlan: the request id of a plan a plain stop left open (keepPlan): no turn is open, the reply still counts.
+	openPlan string
+	started  time.Time
 	// gateWaits: the turn's calls the load admission holds, by tool id (the host's rule).
 	gateWaits map[string]bool
 }
@@ -495,7 +497,9 @@ func (f *Fake) Spec(id string) (flowdproto.SessionSpec, bool) {
 	return h.spec, true
 }
 
-// StopSession implements flowdproto.API: a running turn ends lost, as when the unit dies.
+// StopSession implements flowdproto.API: a running turn ends lost, as when the unit dies. As the host on a plain
+// stop (host.shutdown stop, which flowd sends first): a turn waiting on a plan ends interrupted and the plan stays
+// open (keepPlan). An archive (remove) expires it, and drops one an earlier stop left open.
 func (f *Fake) StopSession(_ context.Context, id string, remove bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -503,8 +507,13 @@ func (f *Fake) StopSession(_ context.Context, id string, remove bool) error {
 	if !ok {
 		return fmt.Errorf("%w: session %s", flowdproto.ErrNotFound, id)
 	}
-	if h.turn != "" {
+	switch {
+	case h.turn != "" && !remove && h.waitKind == event.KindPlanProposed:
+		f.keepPlan(h, "")
+	case h.turn != "":
 		f.endTurn(h, event.TurnOutcomeLost, "")
+	case remove && f.expireOpenPlan(h, ""):
+		f.setStatus(h, event.SessionStatusDone)
 	}
 	h.state.Unit, h.state.Hello, h.state.PeerMessages, h.state.Release = flowdproto.UnitInactive, false, false, ""
 	h.state.UserRuns = 0
@@ -676,6 +685,11 @@ func (f *Fake) hostCommand(h *host, c event.Command) (flowdproto.CommandResult, 
 	if r, ok := p.(*event.PermissionReply); ok && !f.replyTaken(h, r) {
 		return flowdproto.CommandResult{}, fmt.Errorf("%w: %s", flowdproto.ErrNotPending, r.RequestID)
 	}
+	// As the host: with no turn open only the plan a stop left open takes a reply. Inside a turn a reply to a request
+	// the turn does not wait on is taken and ignored, as the fake always did.
+	if r, ok := p.(*event.PlanReply); ok && h.turn == "" && h.openPlan != r.RequestID {
+		return flowdproto.CommandResult{}, fmt.Errorf("%w: %s", flowdproto.ErrNotPending, r.RequestID)
+	}
 	// As the host: a queued report is the started session's, the owner neither removes it nor sends it now.
 	var target string
 	switch p := p.(type) {
@@ -815,6 +829,10 @@ func (f *Fake) apply(h *host, cmd string, p any) {
 			f.resume(h)
 		}
 	case *event.PlanReply:
+		if h.turn == "" && h.openPlan == p.RequestID {
+			f.replyOpenPlan(h, cmd, p)
+			return
+		}
 		if h.waitFor == p.RequestID {
 			f.append(h, event.KindPlanResolved, cmd, event.PlanResolved{RequestID: p.RequestID,
 				Decision: event.PlanDecision(p.Decision), Feedback: p.Feedback, Mode: p.Mode})
@@ -864,10 +882,75 @@ func (f *Fake) apply(h *host, cmd string, p any) {
 	case *event.CourseOverride:
 		f.append(h, event.KindCourseOverridden, cmd, event.CourseOverridden(*p))
 	case *event.HostShutdown:
-		if h.turn != "" {
+		switch {
+		case h.turn != "" && p.Reason == event.ShutdownReasonStop && h.waitKind == event.KindPlanProposed:
+			f.keepPlan(h, cmd)
+		case h.turn != "":
 			f.endTurn(h, event.TurnOutcomeInterrupted, cmd)
+		case p.Reason == event.ShutdownReasonArchive && f.expireOpenPlan(h, cmd):
+			f.setStatus(h, event.SessionStatusDone)
 		}
 	}
+}
+
+// keepPlan ends, as the host on a plain stop, a turn that waits on a plan: no plan.resolved, the turn ends
+// interrupted, and no status follows it: the status stays plan, so the session still waits for the answer with no
+// turn open. Nothing queued starts: the host is going down. Callers hold mu.
+func (f *Fake) keepPlan(h *host, cmd string) {
+	h.openPlan = h.waitFor
+	h.waitFor, h.waitKind, h.waitSecret, h.waitName = "", "", false, ""
+	h.pending = nil
+	f.append(h, event.KindTurnEnded, cmd, event.TurnEnded{Outcome: event.TurnOutcomeInterrupted,
+		DurationMs: f.Now().Sub(h.started).Milliseconds()})
+	h.turn, h.gateWaits = "", nil
+}
+
+// expireOpenPlan closes the plan a stop left open as expired: an archive (the session is done then), or a turn
+// that starts before its reply. It reports whether there was one. Callers hold mu.
+func (f *Fake) expireOpenPlan(h *host, cmd string) bool {
+	if h.openPlan == "" {
+		return false
+	}
+	f.append(h, event.KindPlanResolved, cmd, event.PlanResolved{RequestID: h.openPlan,
+		Decision: event.PlanDecisionExpired})
+	h.openPlan = ""
+	return true
+}
+
+// PlanReplyText is the text of the message.user (origin plan_reply) the fake starts a turn with for an approval of
+// a plan a stop left open; a rejection's is its feedback as given (the host wraps it for the agent).
+const PlanReplyText = "The owner approved the plan. Implement it."
+
+// replyOpenPlan is, as the host, the reply to a plan a stop left open, with no turn open: plan.resolved, then a
+// turn of its own under a message.user of origin plan_reply (the approval's line, or the rejection's feedback),
+// whose id is the command's; an approval's mode that differs from the session's is logged as session.settings
+// first. An approval under a mode cap of plan only resolves: the agent stays in plan, the session is done. Callers
+// hold mu.
+func (f *Fake) replyOpenPlan(h *host, cmd string, p *event.PlanReply) {
+	h.openPlan = ""
+	mode := p.Mode
+	capped := h.spec.ModeCap == event.PermissionModePlan
+	text := p.Feedback
+	if p.Decision == event.PlanReplyDecisionApproved {
+		text = PlanReplyText
+		if mode == "" {
+			mode = event.PermissionModeAuto
+		}
+		if capped {
+			mode = event.PermissionModePlan
+		}
+	}
+	f.append(h, event.KindPlanResolved, cmd, event.PlanResolved{RequestID: p.RequestID,
+		Decision: event.PlanDecision(p.Decision), Feedback: p.Feedback, Mode: mode})
+	if p.Decision == event.PlanReplyDecisionApproved && capped {
+		f.setStatus(h, event.SessionStatusDone)
+		return
+	}
+	if mode != "" && mode != h.spec.Mode {
+		f.append(h, event.KindSessionSettings, cmd, event.SessionSettings{Mode: mode})
+		h.spec.Mode = mode
+	}
+	f.startTurn(h, cmd, event.MessageSend{MessageID: cmd, Text: text, Origin: event.MessageOriginPlanReply}, nil)
 }
 
 // startTurn logs the message and starts its turn; reports, as the host, are logged as child.reported right behind
@@ -880,6 +963,9 @@ func (f *Fake) startTurn(h *host, cmd string, m event.MessageSend, reports []eve
 	f.append(h, event.KindMessageUser, cmd, event.UserMessage{MessageID: m.MessageID, Text: m.Text,
 		Origin: m.Origin, FromSession: m.FromSession, Attachments: m.Attachments, Spec: m.Spec, Go: m.Go})
 	h.turn = ""
+	// As the host: a turn that starts before the reply to a plan a stop left open expires that plan, behind the
+	// turn's message and under no command.
+	f.expireOpenPlan(h, "")
 	for _, r := range reports {
 		f.append(h, event.KindChildReported, cmd, event.ChildReported(r))
 	}
