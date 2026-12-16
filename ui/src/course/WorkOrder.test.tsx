@@ -447,7 +447,10 @@ describe("WorkOrder", () => {
     expect(note).toHaveTextContent(/^RecapMoved the effort setting\.Updated /);
     const col = container.querySelector(".wo-col") as HTMLElement;
     expect([...col.children]).toEqual([note, margin(container)]);
-    expect(container.querySelector(".wo-stage")).toHaveClass("columned");
+    const stage = container.querySelector(".wo-stage") as HTMLElement;
+    expect(stage).toHaveClass("columned");
+    // The column stands right of the stream: it follows it in reading order.
+    expect(stage.nextElementSibling).toBe(col);
     // The recap stands in the column alone, not in a margin of the stream.
     expect(container.querySelectorAll(".recap-note")).toHaveLength(1);
     const line = screen.getByRole("button", { name: /^Recap/ });

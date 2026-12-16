@@ -21,7 +21,7 @@ import type { Order, Slip, SlipRow, Stamp } from "./order";
 import "./workorder.css";
 
 // The work order around the stream (docs/ideas/mocks/work-order.html,
-// work-order-column.html variant E): on a pane wide enough one column left of
+// work-order-column.html variant E): on a pane wide enough one column right of
 // the stream, the session's recap on top and the slip under it; on a narrow
 // one the four stations in a row with the recap line under it, above the
 // stream. Which shows is the container query's, on the pane (.wo-host): both
@@ -367,7 +367,9 @@ export function WorkOrder({
   // stream keeps the whole pane.
   const column = shows || Boolean(recap.text);
   // The column stands in the frame, not the stage: it starts under the
-  // header, the narrow pane's band above the stream gives way to it.
+  // header, the narrow pane's band above the stream gives way to it. It
+  // follows the stage, as it stands right of the stream: reading and tab
+  // order go stream, composer, then recap and slip.
   return (
     <div className="wo-frame">
       {column && (
@@ -386,6 +388,9 @@ export function WorkOrder({
           </div>
         </div>
       )}
+      <div className={column ? "wo-stage columned" : "wo-stage"}>
+        {children}
+      </div>
       {column && (
         <div className="wo-col">
           <RecapNote recap={recap} />
@@ -400,9 +405,6 @@ export function WorkOrder({
           )}
         </div>
       )}
-      <div className={column ? "wo-stage columned" : "wo-stage"}>
-        {children}
-      </div>
     </div>
   );
 }

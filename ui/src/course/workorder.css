@@ -1,6 +1,6 @@
 /* The work order (WorkOrder.tsx; mocks: docs/ideas/mocks/work-order.html,
    work-order-column.html variant E). The pane (.wo-host, the session's
-   .center-body) is the container: with room for it, one column left of the
+   .center-body) is the container: with room for it, one column right of the
    stream holds the recap and the slip under it; else the stations row and
    the recap line stand above the stream. The container sits below the
    header: the header's phone menu is position: fixed, and a container is the
@@ -9,7 +9,7 @@
 .wo-host {
   container: wo-host / inline-size;
 }
-/* The frame: the band above the stream, the column and the stage; the
+/* The frame: the band above the stream, the stage and the column; the
    terminal drawer stays below it. The column's box: top to bottom of the pane
    above the drawer. */
 .wo-frame {
@@ -488,20 +488,22 @@ button.wo-row:hover {
   }
 }
 
-/* ---- column at the left: the stream centred in the rest ---------------- */
-/* The column (16px in, 184px) and a 16px gap take the scroller's left
-   padding: the stream's 760px column centres in what is right of it, the
+/* ---- column at the right: the stream centred in the rest --------------- */
+/* The column (16px in, 184px) and a 16px gap take the scroller's right
+   padding: the stream's 760px column centres in what is left of it, the
    composer's dock and the wait line with it. The gutter stays on both
-   edges, so the stream's centre is (216px + pane - 16px) / 2 with or without
-   a classic scrollbar.
-   From 15 + 216 + 760 + 16 + 15 = 1022px (gutters at 15px); a column without
+   edges, so the stream's centre is (16px + pane - 216px) / 2 with or without
+   a classic scrollbar. The scrollbar keeps the pane's right edge: the column
+   stands over the padding, not over the gutter (up to 15px), so a classic
+   bar stays whole and takes its clicks.
+   From 15 + 16 + 760 + 216 + 15 = 1022px (gutters at 15px); a column without
    room beside the pane-centred stream at a 32px gap. */
 @container wo-host (min-width: 1022px) and (max-width: 1253.98px) {
   .wo-col {
-    left: 16px;
+    right: 16px;
   }
   .wo-stage.columned > .timeline {
-    padding-left: 216px;
+    padding-right: 216px;
   }
   /* The notice stands in the stage above the scroller: on the stream's
      column too, clear of the work order's. */
@@ -509,15 +511,15 @@ button.wo-row:hover {
     align-self: center;
     width: 100%;
     max-width: 760px;
-    margin-left: 216px;
+    margin-right: 216px;
   }
 }
 
 /* ---- column in the margin: the stream centred in the pane -------------- */
 /* The stream's column is 760px, centred in the pane: scrollbar-gutter
    both-edges keeps it there with classic scrollbars. The work order's column
-   stands left of it at half of what the margin leaves beside the 184px,
-   32px to 80px; the right margin stays empty. From 792 + 2 * (15 + 184 +
+   stands right of it at half of what the margin leaves beside the 184px,
+   32px to 80px; the left margin stays empty. From 792 + 2 * (15 + 184 +
    32) = 1254px: there the column stands 16px in from the gutter at the
    32px gap. */
 @container wo-host (min-width: 1254px) {
@@ -534,7 +536,7 @@ button.wo-row:hover {
     margin-left: 0;
   }
   .wo-col {
-    right: calc(50% + 380px + var(--wo-gap));
+    left: calc(50% + 380px + var(--wo-gap));
   }
 }
 /* A phone's pane: only the current station keeps its name (.wo-sn-x marks
