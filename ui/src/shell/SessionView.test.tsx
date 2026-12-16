@@ -5,6 +5,7 @@ import {
   render,
   renderHook,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 
@@ -646,6 +647,151 @@ describe("SessionView", () => {
       fireEvent.click(within(slip).getByRole("button", { name: /^Units/ }));
       expect(openSession).toHaveBeenCalledWith("wo-build");
       expect(screen.getByText(shellEn.frozenBuilt)).toBeInTheDocument();
+    });
+
+    describe("a spec built simply: the build only ships", () => {
+      const simple = {
+        ...session,
+        id: "wo-simple",
+        title: "Simple",
+        kind: "build",
+        specId: "wo-sspec",
+        course: {
+          ship: true,
+          steps: [
+            step("gate", "done", { at }),
+            step("merge", "pending"),
+            step("release", "pending"),
+          ],
+        },
+      } as SessionSummary;
+      const own = {
+        ...spec,
+        id: "wo-sspec",
+        builtBy: "wo-simple",
+      } as SessionSummary;
+
+      it("keeps its own slip, says where its plan went, and stays frozen", async () => {
+        const list = [own, simple];
+        const { container } = render(
+          <SessionView
+            session={own}
+            sessions={list}
+            links={specLinks(own, list)}
+            sandbox={{ state: "warm" }}
+            EventSource={FakeEventSource}
+          />,
+        );
+        live("wo-sspec");
+        await screen.findByText("On it");
+        const slip = slipOfPage(container);
+        expect(rowNames(slip)).toEqual(["Planv3", "Plan check"]);
+        expect(within(slip).getByText("Built in Simple")).toHaveClass(
+          "wo-foot",
+        );
+        expect(screen.getByText(shellEn.frozenBuilt)).toBeInTheDocument();
+      });
+
+      it("leads its plan check to the build to talk to, on the spec's slip", async () => {
+        const check = {
+          ...session,
+          id: "wo-scheck",
+          title: "Plan check",
+          parentId: "wo-sspec",
+          reviewRole: "plan-reviewer",
+        } as SessionSummary;
+        const openSession = vi.fn();
+        const container = child(check, own, [own, simple, check], openSession);
+        await screen.findByText("On it");
+        const slip = slipOfPage(container);
+        expect(rowNames(slip)).toEqual(["Planv3", "Plan check"]);
+        expect(within(slip).getByText("this session")).toBeInTheDocument();
+        expect(screen.getByText(shellEn.childSpecBuilt)).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Open the build" }));
+        expect(openSession).toHaveBeenLastCalledWith("wo-simple");
+      });
+    });
+
+    describe("a Spec row naming a session", () => {
+      const course: Course = {
+        steps: [
+          step("spec", "done", {
+            at,
+            spec: { sessionId: "wo-named", title: "Target", version: 3 },
+          }),
+          step("units", "pending"),
+        ],
+        spans: [{ step: "spec", seq: 1, at }],
+      };
+      // Its own id per test: the stream's state outlives a test's mount.
+      const leadPage = (id: string, more: readonly SessionSummary[]) => {
+        const lead = { ...build, id, course } as SessionSummary;
+        const openSession = vi.fn();
+        const { container } = render(
+          <OpenSession.Provider value={openSession}>
+            <SessionView
+              session={lead}
+              sessions={[lead, ...more]}
+              sandbox={{ state: "warm" }}
+              EventSource={FakeEventSource}
+            />
+          </OpenSession.Provider>,
+        );
+        const es = FakeEventSource.forUrl(`/api/sessions/${id}/events`)[0];
+        act(() => {
+          es.open();
+          es.emit("flow", mk("course.updated", course as never, { seq: 1 }));
+          es.caughtUp();
+        });
+        return { container, openSession, lead };
+      };
+
+      it("opens its marker here when that session is not listed", async () => {
+        const { container, openSession } = leadPage("wo-unlisted", []);
+        const marker = await waitFor(() => {
+          const m = container.querySelector(".tl .mk");
+          expect(m).not.toBeNull();
+          return m as HTMLElement;
+        });
+        fireEvent.click(
+          within(slipOfPage(container)).getByRole("button", { name: /^Spec/ }),
+        );
+        expect(marker).toHaveAttribute("aria-expanded", "true");
+        expect(openSession).not.toHaveBeenCalled();
+      });
+
+      it("opens that session when listed", async () => {
+        // Listed without a course: no planning replaces the Spec row.
+        const named = {
+          ...session,
+          id: "wo-named",
+          title: "Named spec",
+          kind: "spec",
+        } as SessionSummary;
+        const { container, openSession } = leadPage("wo-listed", [named]);
+        const slip = slipOfPage(container);
+        fireEvent.click(
+          await within(slip).findByRole("button", { name: /^Spec/ }),
+        );
+        expect(openSession).toHaveBeenCalledWith("wo-named");
+      });
+
+      it("is no button on a child's page when that session is not listed", async () => {
+        const lead = { ...build, id: "wo-unlisted-lead", course };
+        const kid = {
+          ...session,
+          id: "wo-unlisted-kid",
+          title: "Helper",
+          parentId: "wo-unlisted-lead",
+        } as SessionSummary;
+        const container = child(kid, lead, [lead, kid]);
+        await screen.findByText("On it");
+        const slip = slipOfPage(container);
+        expect(rowNames(slip)).toContain("Specv3");
+        expect(
+          within(slip).queryByRole("button", { name: /^Spec/ }),
+        ).toBeNull();
+      });
     });
 
     it("says under an open revision's slip where its plan goes", async () => {

@@ -74,7 +74,7 @@ import {
   type UserItem,
 } from "../timeline/fold";
 import { OpenDiff } from "../timeline/OpenDiff";
-import { OpenSession } from "../timeline/SessionLink";
+import { MainSession, OpenSession } from "../timeline/SessionLink";
 import { useLogPreview } from "../timeline/useLogPreview";
 import { ChildRequests } from "./ChildRequests";
 import { useDiffPanel } from "./diffPanel";
@@ -98,7 +98,7 @@ import {
   type BuildWay,
 } from "../course/BuildChoice";
 import { FrozenBar, SpecMark } from "./SpecBar";
-import { specFrozen, type SpecLinks } from "./specs";
+import { buildOf, specFrozen, type SpecLinks } from "./specs";
 import { useSay, waitOf, WaitingOn, WaitLine } from "../course/WaitLine";
 import { useRevealAsk } from "../timeline/reveal";
 import { useSessionTitle } from "./sessionTitle";
@@ -762,6 +762,45 @@ function slipFromAfar(
   });
 }
 
+// useSlipStep is where a slip row goes: the session its step ran in (from;
+// the order's lead for a row without one, listed by construction), or, when
+// that is this page, the step's newest pass in this stream (pass, the lead's
+// page only). A from no longer listed would fall to the app's own pick (as
+// SessionLink's listedOnly): on the lead's page the row opens its own pass,
+// elsewhere it is no button. A row marking this session goes nowhere else.
+function useSlipStep(
+  order: Order | undefined,
+  sessionId: string,
+  sessions: readonly SessionSummary[],
+  pass?: { has: (row: SlipRow) => boolean; open: (row: SlipRow) => void },
+) {
+  const openSession = useContext(OpenSession);
+  const mainOf = useContext(MainSession);
+  const listed = (id: string) =>
+    mainOf !== null
+      ? mainOf(id) !== undefined
+      : sessions.some((s) => s.id === id);
+  const leadId = order?.lead.id ?? sessionId;
+  const homeOf = (row: SlipRow): string | undefined => {
+    const home = row.from ?? leadId;
+    if (home === sessionId || home === leadId || listed(home)) return home;
+    return leadId === sessionId ? sessionId : undefined;
+  };
+  const canStep = (row: SlipRow) => {
+    const home = homeOf(row);
+    if (home === undefined) return false;
+    if (home === sessionId) return pass?.has(row) ?? false;
+    return !row.here && row.stamp !== "pending" && openSession !== null;
+  };
+  const onStep = (row: SlipRow) => {
+    if (!canStep(row)) return;
+    const home = homeOf(row);
+    if (home === sessionId) pass?.open(row);
+    else if (home !== undefined) openSession?.(home);
+  };
+  return { canStep, onStep };
+}
+
 // childBarKey words a started session's bar: who started it (its main
 // session, a spec or a build) and the session to talk to (the order's lead,
 // the build once the spec is built).
@@ -849,19 +888,18 @@ function ChildView({
     () => order && slipFromAfar(order, sessions, down),
     [order, sessions, down],
   );
-  const lead = order?.lead ?? main;
+  // The session to talk to: the order's lead, but a spec built simply leads
+  // its own order frozen; its build, when listed, is the one to talk to.
+  const orderLead = order?.lead ?? main;
+  const buildId = specFrozen(orderLead) ? buildOf(orderLead) : undefined;
+  const lead = (buildId && sessions.find((s) => s.id === buildId)) || orderLead;
   const barKey = childBarKey(main, lead);
   const leadLabel =
     barKey === "childOther"
       ? t("openMain", { title: titleOf(lead) })
       : t(lead.kind === "spec" ? "openSpec" : "openBuild");
-  // Every step happened in another session: a row opens it (the lead for
-  // one without from); the child's own row has nowhere else to go.
-  const canStep = (row: SlipRow) =>
-    !row.here && row.stamp !== "pending" && open !== null;
-  const onStep = (row: SlipRow) => {
-    if (!row.here) open?.(row.from ?? lead.id);
-  };
+  // Every step happened in another session: a row opens it.
+  const { canStep, onStep } = useSlipStep(order, session.id, sessions);
   return (
     <section
       className={
@@ -1306,8 +1344,8 @@ function MainView({
       : undefined;
   // The work order: the session's order, with the unit the sidebar asked
   // this page to show. The slip reads the lead as this view shows it when
-  // the session is the lead; a built spec's lead is its build, read from
-  // its summary and its own children.
+  // the session is the lead; the lead of a spec a steered build built is
+  // that build, read from its summary and its own children.
   const shownUnit = useRevealAsk()?.toolId;
   const order = useMemo(
     () => orderOf(session, sessions, shownUnit),
@@ -1330,23 +1368,15 @@ function MainView({
     }
     return m;
   }, [shown.items]);
-  const openSession = useContext(OpenSession);
   // A row goes where its step happened: its marker in this stream, or the
   // session it ran in (the spec's planning, the build seen from its spec).
-  const homeOf = (row: SlipRow) => row.from ?? order?.lead.id ?? session.id;
-  const canStep = (row: SlipRow) =>
-    homeOf(row) === session.id
-      ? newestPass.has(stepKey(row))
-      : row.stamp !== "pending" && openSession !== undefined;
-  const onStep = (row: SlipRow) => {
-    const home = homeOf(row);
-    if (home !== session.id) {
-      openSession?.(home);
-      return;
-    }
-    const pass = newestPass.get(stepKey(row));
-    if (pass) openMarker(pass.key);
-  };
+  const { canStep, onStep } = useSlipStep(order, session.id, sessions, {
+    has: (row) => newestPass.has(stepKey(row)),
+    open: (row) => {
+      const pass = newestPass.get(stepKey(row));
+      if (pass) openMarker(pass.key);
+    },
+  });
   // One poll of the session's ports for the header, the cards and the
   // links (PreviewProvider); phones list them in the More menu.
   const previewsOn = warm && !hidden;

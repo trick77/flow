@@ -268,6 +268,40 @@ describe("orderOf", () => {
     expect(orderOf(b, [b])?.lead.id).toBe("s");
   });
 
+  it("keeps a spec built simply on its own course: the build only ships", () => {
+    const simple = ses({
+      id: "build",
+      specId: "spec",
+      course: {
+        ship: true,
+        steps: [
+          step("gate", "done"),
+          step("merge", "pending"),
+          step("release", "pending"),
+        ],
+      },
+    });
+    const list = [spec, simple, check];
+    const o = orderOf(spec, list)!;
+    expect(o).toMatchObject({ lead: { id: "spec" }, member: "lead" });
+    expect(o.course).toBe(spec.course);
+    expect(o.here).toBeUndefined();
+    // Its plan rows on its own slip, no empty stations to come.
+    expect(stationsOf(slipOf(o, IDLE))).toEqual(["planning"]);
+    expect(ids(slipOf(o, IDLE))).toEqual([
+      "mock",
+      "mock_review",
+      "plan",
+      "plan_check",
+    ]);
+    // Its plan check stays on it.
+    expect(orderOf(check, list)).toMatchObject({
+      lead: { id: "spec" },
+      member: "child",
+      here: { station: "planning", step: "plan_check" },
+    });
+  });
+
   it("marks a subagent unit revealed in the lead's page", () => {
     expect(orderOf(build, all, "toolu_3")?.here).toEqual({
       station: "workshop",
