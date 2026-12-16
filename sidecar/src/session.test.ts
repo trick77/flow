@@ -1894,6 +1894,66 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(good).toMatchObject({ behavior: "deny" });
   });
 
+  it("a chat decides every tool call itself and never asks the owner", async () => {
+    // The chat's directory must stand: the write check looks at its real path.
+    const dir = mkdtempSync(join(tmpdir(), "flow-chat-"));
+    const calls: [string, Record<string, unknown>][] = [
+      ["Bash", { command: "ls" }],
+      ["Edit", { file_path: `${dir}/f`, old_string: "a", new_string: "b" }],
+      ["Agent", { prompt: "go" }],
+      ["mcp__flow__create_session", { prompt: "go" }],
+      ["Write", { file_path: "/elsewhere/evil.svg", content: "x" }],
+      ["Write", { file_path: `${dir}/../evil.svg`, content: "x" }],
+      ["Read", { file_path: `${dir}/f` }],
+      ["Grep", { pattern: "x" }],
+      ["Glob", { pattern: "*" }],
+      ["Skill", { skill: "diagram-design" }],
+      ["Write", { file_path: `${dir}/diagram.svg`, content: "<svg/>" }],
+    ];
+    const got: PermissionResult[] = [];
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        for (const [i, [name, input]] of calls.entries()) {
+          got.push(
+            await ctx.ask(name, input, {
+              toolUseID: `toolu_${i}`,
+              requestId: `req_${i}`,
+            }),
+          );
+        }
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start({ chat: true, cwd: dir });
+    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    await h.kind("turn.ended");
+    // A chat never asks the owner: not one of the calls reaches them.
+    expect(
+      h.drafts.filter((d) => d.kind === "permission.requested"),
+    ).toHaveLength(0);
+    expect(got.map((r) => r.behavior)).toEqual([
+      "deny", // Bash
+      "deny", // Edit
+      "deny", // Agent
+      "deny", // mcp__flow__*
+      "deny", // Write, absolute elsewhere
+      "deny", // Write, .. out of the directory
+      "allow", // Read
+      "allow", // Grep
+      "allow", // Glob
+      "allow", // Skill
+      "allow", // Write in the chat's own directory
+    ]);
+    for (const r of got.slice(0, 6)) {
+      expect(r).toMatchObject({ behavior: "deny" });
+      expect(r).toHaveProperty("message");
+    }
+    await h.close();
+  });
+
   it("ends a turn itself when Claude Code ignores the interrupt", async () => {
     let running = false;
     const sdk = fakeSDK([

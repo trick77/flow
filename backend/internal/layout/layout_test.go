@@ -27,6 +27,7 @@ func TestPaths(t *testing.T) {
 		SessionScratch("web-4c5d", "flaky"):      "/srv/flow-work/work/web-4c5d/.sessions/flaky/.scratch",
 		SessionMocks("web-4c5d", "flaky"):        "/srv/flow-work/work/web-4c5d/.sessions/flaky/.scratch/mock",
 		Worktree("web-4c5d", "flaky", "riptide"): "/srv/flow-work/work/web-4c5d/.sessions/flaky/riptide",
+		ChatDir(id):                              "/srv/flow-work/chats/" + id,
 		EventLog(id):                             "/srv/flow-work/sessions/" + id + "/events.jsonl",
 		HostUnitSession(HostUnit(id)):            id,
 		SecretFile(id, "db-password"):            "/run/flow/secrets/" + id + "/db-password",
@@ -43,7 +44,7 @@ func TestPaths(t *testing.T) {
 	}
 	// The work survives a rebuild; jobs, the OpenCode drop markers and the janitor's Docker state go with the root
 	// filesystem.
-	for _, p := range []string{Work, Logs, SessionClaim("p", "s")} {
+	for _, p := range []string{Work, Logs, Chats, FlowDocs, SessionClaim("p", "s")} {
 		if !strings.HasPrefix(p, WorkVolume+"/") {
 			t.Errorf("%s is not on the work volume", p)
 		}
@@ -56,6 +57,16 @@ func TestPaths(t *testing.T) {
 	if last := WorkDirs[len(WorkDirs)-1]; last.Path != path.Dir(path.Dir(SessionClaim("p", "s"))) || !last.Root ||
 		last.Mode != 0o700 {
 		t.Errorf("claims directory %+v is not root's 0700", last)
+	}
+	// The chats' root is made on the work volume like Work's, agent-owned: a chat makes its own directory under it.
+	found := false
+	for _, d := range WorkDirs {
+		if d.Path == Chats {
+			found = d.Mode == 0o755 && !d.Root
+		}
+	}
+	if !found {
+		t.Errorf("WorkDirs holds no agent-owned 0755 chats root: %+v", WorkDirs)
 	}
 }
 

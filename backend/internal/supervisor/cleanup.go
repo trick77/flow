@@ -195,12 +195,14 @@ func (s *Supervisor) inUseByAnother(ctx context.Context, id string, sp host.Spec
 	if !ok {
 		return true
 	}
-	b, err := os.ReadFile(s.p(layout.SessionClaim(sp.Session.ProjectDir, sp.Session.Name))) //nolint:gosec // layout path
-	if err == nil {
-		return strings.TrimSpace(string(b)) != id
-	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return true
+	if !sp.Session.Chat {
+		b, err := os.ReadFile(s.p(layout.SessionClaim(sp.Session.ProjectDir, sp.Session.Name))) //nolint:gosec // layout path
+		if err == nil {
+			return strings.TrimSpace(string(b)) != id
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return true
+		}
 	}
 	ids, err := s.sessionIDs(ctx)
 	if err != nil {

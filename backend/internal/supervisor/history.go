@@ -26,8 +26,12 @@ const historyMaxBytes = 1 << 20
 // of the spec's project (layout.HistoryFile), headed by h: the owner's and other sessions' messages, the agent's
 // texts, its plans and questions with their answers. No tool calls or output, no thinking, nothing of a subagent: what
 // a grep for a topic should hit. The file is the agent's, written through a temporary name and renamed, no link
-// followed below the work volume. A log that is not there writes nothing.
+// followed below the work volume. A log that is not there writes nothing. A chat gets no history file: it has no
+// project (its empty one would name a .history in layout.Work itself).
 func (s *Supervisor) writeHistory(id string, sp host.Spec, h flowdproto.SessionHistory) error {
+	if sp.Session.Chat {
+		return nil
+	}
 	f, err := s.openEventLog(id, s.p(layout.EventLog(id)))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

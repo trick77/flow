@@ -1,6 +1,9 @@
 // The session specification the host starts the sidecar with, and the SDK
 // options it becomes (docs/architecture.md, "Claude SDK settings").
 
+import { realpathSync } from "node:fs";
+import { dirname, resolve, sep } from "node:path";
+
 import type {
   AgentDefinition,
   CanUseTool,
@@ -9,6 +12,7 @@ import type {
   HookEvent,
   McpStdioServerConfig,
   Options,
+  PermissionResult,
   PreToolUseHookInput,
   Settings,
   StopHookInput,
@@ -28,6 +32,7 @@ import type { BashCwds } from "./cwds.js";
 import { guardMatcher, specMatchers } from "./guard.js";
 import { toSDKMode } from "./modes.js";
 import { toolKind } from "./tools.js";
+import { obj } from "./util.js";
 
 // START_KIND is the sidecar's own first command, written by the host before
 // any contract command: {"v":1,"id":…,"kind":"sidecar.start","data":StartSpec}.
@@ -103,6 +108,11 @@ export interface StartSpec {
   // that would, an unchecked ExitPlanMode and SendMessage are denied
   // (guard.ts, specMatchers).
   specSession?: boolean;
+  // chat: a chat (claude.StartSpec.Chat), which answers across all projects
+  // and changes nothing outside its own directory. The tools that could are
+  // taken from it (buildOptions), and canUseTool (session.ts) decides every
+  // call it may make.
+  chat?: boolean;
   // forkOf: a build forked from this spec session, on its first start only
   // (resume false). The query forks the spec session's conversation under
   // sessionId (buildOptions), and priorCostUsd/priorModelUsage are the spec
@@ -303,6 +313,7 @@ export function parseStartSpec(v: unknown): StartSpec | string {
     return "guardSocket";
   if (s.specSession !== undefined && typeof s.specSession !== "boolean")
     return "specSession";
+  if (s.chat !== undefined && typeof s.chat !== "boolean") return "chat";
   if (
     s.forkOf !== undefined &&
     (typeof s.forkOf !== "string" || s.forkOf === "" || s.resume === true)
@@ -594,6 +605,116 @@ function cwdHooks(
   };
 }
 
+// CHAT_REFUSED is what a chat tells the model when a call is not one it may
+// make: a chat answers and changes nothing, it starts nothing.
+const CHAT_REFUSED =
+  "This chat answers questions only: it writes only in its own directory and starts nothing.";
+
+// chatWrite reports whether target, resolved against the chat's working
+// directory cwd, lies in it: no .. out of it, and no symlink on the way
+// carries it out (the real path of the nearest existing ancestor must stay in
+// the real cwd). What cannot be checked is refused.
+export function chatWrite(cwd: string, target: string): boolean {
+  const base = resolve(cwd);
+  const to = resolve(base, target);
+  if (to !== base && !to.startsWith(base + sep)) return false;
+  let real: string;
+  try {
+    real = realpathSync(base);
+  } catch {
+    return false;
+  }
+  for (let p = to; ; p = dirname(p)) {
+    try {
+      const r = realpathSync(p);
+      return r === real || r.startsWith(real + sep);
+    } catch (err) {
+      // A name that is not there yet is judged by the nearest ancestor that
+      // is: a link there would put the name where the link points.
+      if (
+        (err as NodeJS.ErrnoException).code !== "ENOENT" ||
+        p === dirname(p)
+      ) {
+        return false;
+      }
+    }
+  }
+}
+
+// chatPermission is a chat's tool rule: the read tools and a skill run, a
+// write only inside the chat's own directory; everything else is refused at
+// once. The one rule of the chat: the PreToolUse hook (chatGuardMatcher) and
+// canUseTool (session.ts) both take it, whichever the permission mode consults.
+export function chatPermission(
+  cwd: string,
+  toolName: string,
+  input: Record<string, unknown>,
+): PermissionResult {
+  switch (toolName) {
+    case "Read":
+    case "Grep":
+    case "Glob":
+    case "Skill":
+      return { behavior: "allow", updatedInput: input };
+    case "Write": {
+      const p = input.file_path;
+      return typeof p === "string" && chatWrite(cwd, p)
+        ? { behavior: "allow", updatedInput: input }
+        : { behavior: "deny", message: CHAT_REFUSED };
+    }
+    default:
+      return { behavior: "deny", message: CHAT_REFUSED };
+  }
+}
+
+// chatGuardMatcher is the PreToolUse hook that holds a chat to its rule
+// whatever the permission mode lets through on its own (the SDK's auto-mode
+// classifier decides calls without canUseTool; bypassPermissions approves
+// every one): a hook is the only gate that runs in every mode. It denies by
+// the one rule (chatPermission) and lets the allowed calls pass to the rest of
+// the pipeline; onFailure block, so a hook that fails lets nothing through
+// either.
+export function chatGuardMatcher(cwd: string): HookCallbackMatcher {
+  return {
+    matcher: ".*",
+    onFailure: "block",
+    hooks: [
+      async (input) => {
+        if (input.hook_event_name !== "PreToolUse") return {};
+        const pre = input as PreToolUseHookInput;
+        const r = chatPermission(cwd, pre.tool_name, obj(pre.tool_input) ?? {});
+        if (r.behavior === "deny") {
+          return {
+            hookSpecificOutput: {
+              hookEventName: "PreToolUse",
+              permissionDecision: "deny",
+              permissionDecisionReason: r.message ?? "",
+            },
+          };
+        }
+        return {};
+      },
+    ],
+  };
+}
+
+// CHAT_DISALLOWED are the tools a chat never gets, on top of ListAgents: it
+// changes nothing and starts nothing. The subagent tool is Agent; Claude Code
+// before 2.1.63 named it Task (tools.ts), and MultiEdit is the older
+// multi-file edit. Whatever is left runs only as canUseTool (session.ts) lets
+// it: Read, Grep, Glob, Skill and Write inside the chat's own directory.
+const CHAT_DISALLOWED = [
+  "ListAgents",
+  "Bash",
+  "Edit",
+  "MultiEdit",
+  "NotebookEdit",
+  "Agent",
+  "Task",
+  "WebFetch",
+  "WebSearch",
+];
+
 export function buildOptions(spec: StartSpec, st: QueryState): Options {
   // A spec session's mock-writer runs open a window out of plan.
   const window =
@@ -623,7 +744,13 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
     settings: spec.settings ?? spec.settingsPath,
     // Claude Code's own system prompt: the SDK's default is a minimal one.
     systemPrompt: { type: "preset", preset: "claude_code" },
-    permissionMode: toSDKMode(st.mode),
+    // A chat runs never in plan: that would forbid the one file it writes (its
+    // diagram). Its tool calls are decided by canUseTool below, whatever the
+    // mode lets through on its own.
+    permissionMode:
+      spec.chat === true && toSDKMode(st.mode) === "plan"
+        ? "auto"
+        : toSDKMode(st.mode),
     canUseTool: st.canUseTool,
     // Both names of the subagent tool: Agent, and Task from older Claude
     // Code versions (subagentHook above says why).
@@ -634,6 +761,9 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
       admitHooks(
         {
           PreToolUse: [
+            // A chat's own rule first: it decides every call before anything
+            // else may (chatGuardMatcher).
+            ...(spec.chat === true ? [chatGuardMatcher(spec.cwd)] : []),
             ...(spec.guardSocket !== undefined
               ? [guardMatcher(spec.guardSocket)]
               : []),
@@ -681,8 +811,9 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
     // refused by the settings layer; without ListAgents a session cannot list
     // the others either. SendMessage stays: it continues the session's own
     // subagents, and one tool serves both (a spec session's hook denies it:
-    // guard.ts, specSendHook).
-    disallowedTools: ["ListAgents"],
+    // guard.ts, specSendHook). A chat loses every tool that could change
+    // anything or start anything (CHAT_DISALLOWED).
+    disallowedTools: spec.chat === true ? CHAT_DISALLOWED : ["ListAgents"],
     stderr: st.stderr,
     // Without a display the API returns thinking blocks with empty text. Not
     // the thinking option: it would also force --thinking=adaptive over
@@ -695,7 +826,7 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
   if (st.effort !== undefined && st.effort !== "default") {
     o.effort = st.effort;
   }
-  if (spec.agents !== undefined) {
+  if (spec.agents !== undefined && spec.chat !== true) {
     // No maxTurns: it is a soft stop the main model continues past with
     // SendMessage, which runs in the background (subagentHook does not
     // cover it). No background either: a definition's background wins over
@@ -725,7 +856,8 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
       ),
     );
   }
-  if (spec.mcpServers !== undefined) {
+  // A chat runs with no tool server at all (its spec has none).
+  if (spec.mcpServers !== undefined && spec.chat !== true) {
     o.mcpServers = spec.mcpServers;
     // mcpServersDelivery stated: the SDK (0.3.332) warns
     // CLAUDE_SDK_MCP_SERVERS_ARGV_DEPRECATED while it is unset and will

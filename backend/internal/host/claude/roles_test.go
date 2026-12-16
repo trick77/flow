@@ -9,8 +9,30 @@ import (
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/mcp"
 )
+
+// The chat's role text names where the projects' history lies and where Flow's own docs are, how to search both
+// worlds, and the form its findings reference a session in; never a model name.
+func TestChatRole(t *testing.T) {
+	t.Parallel()
+	text := ChatRole()
+	for _, want := range []string{
+		".history",
+		layout.FlowDocs,
+		layout.ProjectsFile,
+		layout.Work,
+		"in the language of the question",
+		"path:line",
+		"diagram-design",
+		"![what it shows](name.svg)",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("ChatRole lacks %q:\n%s", want, text)
+		}
+	}
+}
 
 // The orchestrator role: its text, one definition per known agent with the spec's model and effort and the role's
 // tools, an unknown agent skipped, and the policy for every other subagent. Any other role adds nothing.

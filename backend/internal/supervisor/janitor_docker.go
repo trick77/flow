@@ -135,7 +135,8 @@ func (s *Supervisor) composeDirGone(c container) bool {
 }
 
 // liveSessionDirs are the session directories that exist (layout.SessionDir of every project directory below
-// layout.Work), each in the forms sessionDirs gives.
+// layout.Work, and every chat's layout.ChatDir below layout.Chats: a chat is a session directory too), each in the
+// forms sessionDirs gives.
 func (s *Supervisor) liveSessionDirs() ([][]string, error) {
 	projects, err := os.ReadDir(s.p(layout.Work))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -160,6 +161,18 @@ func (s *Supervisor) liveSessionDirs() ([][]string, error) {
 			if n.IsDir() {
 				out = append(out, s.sessionDirs(layout.SessionDir(p.Name(), n.Name())))
 			}
+		}
+	}
+	chats, err := os.ReadDir(s.p(layout.Chats))
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range chats {
+		if c.IsDir() {
+			out = append(out, s.sessionDirs(layout.ChatDir(c.Name())))
 		}
 	}
 	return out, nil

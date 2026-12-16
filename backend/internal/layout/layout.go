@@ -3,7 +3,8 @@
 //
 // Four storage classes, never mixed:
 //   - the sandbox's own root filesystem (lost on a rebuild): flowd state, job logs and results; setup reruns;
-//   - the work volume (survives a rebuild): main checkouts, worktrees, event logs and specs, session claims;
+//   - the work volume (survives a rebuild): main checkouts, worktrees, event logs and specs, session claims, the
+//     chats and Flow's own docs (FlowDocs);
 //   - the home volume (survives a rebuild, shared by every project): agent logins and config, shared caches; never
 //     work trees, logs or sockets, which the work volume and /run hold;
 //   - /run (tmpfs, gone at reboot): sockets and the current credentials.
@@ -115,6 +116,11 @@ const (
 	WorkVolume = "/srv/flow-work"
 	Work       = WorkVolume + "/work"     // per project (ProjectWork): main checkouts and session directories
 	Logs       = WorkVolume + "/sessions" // Logs/<session>/events.jsonl
+	// Chats holds the chats' session directories (ChatDir), beside the projects: a chat belongs to no project, its
+	// directory is named by its id.
+	Chats = WorkVolume + "/chats"
+	// FlowDocs is Flow's own documentation, written for the chats to answer questions about Flow itself.
+	FlowDocs = WorkVolume + "/flow-docs"
 	// sessionDirs holds the session claims (SessionClaim): root's, the agent must never forge or free one.
 	sessionDirs = WorkVolume + "/session-dirs"
 )
@@ -126,7 +132,7 @@ var WorkDirs = []struct {
 	Mode uint32
 	Root bool // root-owned; otherwise the agent's
 }{
-	{Work, 0o755, false}, {Logs, 0o755, false}, {sessionDirs, 0o700, true},
+	{Work, 0o755, false}, {Logs, 0o755, false}, {Chats, 0o755, false}, {sessionDirs, 0o700, true},
 }
 
 // Rootless Docker: the agent's own dockerd, a systemd user unit, on images that carry DockerUserUnit.
@@ -327,6 +333,10 @@ func SessionsRoot(projectDir string) string { return path.Join(ProjectWork(proje
 // SessionDir holds one sibling worktree per repository; it is the agent's working directory when there are several or
 // none (host.Spec.Cwd says which).
 func SessionDir(projectDir, name string) string { return path.Join(SessionsRoot(projectDir), name) }
+
+// ChatDir is one chat's session directory (Chats/<id>, named by its id alone: a chat has no project) and its agent's
+// working directory: where its diagram files go.
+func ChatDir(id string) string { return path.Join(Chats, id) }
 
 // SessionScratch is a session directory's place for files that belong in no repository (mocks, screenshots, check
 // scripts), beside the worktrees: a file in a worktree is untracked there, which a push gate refuses. No repository
