@@ -215,6 +215,7 @@ export type Stamp =
   | "stale"
   | "missing"
   | "refused"
+  | "failed"
   | "overridden";
 
 export interface SlipRow {
@@ -263,6 +264,7 @@ export interface SlipStatus {
 // is done only when all its rows are.
 const URGENCY: readonly Stamp[] = [
   "refused",
+  "failed",
   "missing",
   "you",
   "running",
@@ -299,6 +301,7 @@ const STAMP: Partial<Record<CourseState, Stamp>> = {
   stale: "stale",
   missing: "missing",
   refused: "refused",
+  failed: "failed",
   overridden: "overridden",
 };
 

@@ -299,6 +299,27 @@ describe("RefusalCard", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
+  it("counts a gate that failed on HEAD as the stamp the refusal missed", () => {
+    render(
+      <RefusalCard
+        sessionId="s1"
+        course={{
+          ...refusedCourse,
+          steps: refusedCourse.steps.map((s) =>
+            s.id === "code_review"
+              ? { ...s, state: "done" }
+              : s.id === "gate"
+                ? { ...s, state: "failed" }
+                : s,
+          ),
+        }}
+      />,
+    );
+    expect(
+      screen.getByText("Merge refused: 1 stamp missing for 4f2a9c1"),
+    ).toBeInTheDocument();
+  });
+
   it("lists what is missing and asks the orchestrator for it", async () => {
     const calls = routeFetch({
       "POST /api/sessions/s1/messages": json(202, { id: "m1" }),

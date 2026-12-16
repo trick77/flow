@@ -492,6 +492,23 @@ describe("slipOf", () => {
     expect(stationsOf(off)).toEqual(["shipping"]);
   });
 
+  it("stamps a failed gate and a release whose run failed as failed, the station's most urgent", () => {
+    const o = alone({
+      ship: true,
+      steps: [
+        step("gate", "failed", { commit: "7b8941c" }),
+        step("merge", "done", { at: "2026-12-16T20:16:19Z", pr: 394 }),
+        step("release", "failed", { at: "2026-12-16T20:26:10Z" }),
+      ],
+      spans: [span("release", 854)],
+    });
+    const s = slipOf(o, IDLE);
+    expect(rowsOf(s).map((r) => r.stamp)).toEqual(["failed", "done", "failed"]);
+    expect(s.stations.map((st) => st.stamp)).toEqual(["failed", "failed"]);
+    // The failed release is where the course stands, behind its merge too.
+    expect(s.at?.row.id).toBe("release");
+  });
+
   it("lists gate, merge and release once per repository, in course order", () => {
     const F = "trick77/flow";
     const S = "trick77/ship";

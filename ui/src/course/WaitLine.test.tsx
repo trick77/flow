@@ -127,6 +127,20 @@ describe("WaitLine", () => {
     expect(screen.queryByRole("radiogroup")).toBeNull();
   });
 
+  it("offers the release again once its run failed, never while it runs in CI", () => {
+    const of = (state: CourseStep["state"]): Course => ({
+      ...merged,
+      steps: merged.steps.map((s) =>
+        s.id === "release" ? { ...s, state } : s,
+      ),
+    });
+    const { unmount } = show(of("failed"), "release");
+    expect(buttons()).toEqual([["Release", "btn primary"]]);
+    unmount();
+    show(of("ci"), "release");
+    expect(buttons()).toEqual([]);
+  });
+
   it("offers nothing before the gate passed, while busy, sending or refused", () => {
     const early = course([step("gate", "pending"), step("merge", "pending")]);
     const { container, unmount } = show(early, "merge");

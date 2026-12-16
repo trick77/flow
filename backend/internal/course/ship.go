@@ -234,6 +234,16 @@ func (f *Fold) pullMerged(m Merge, at time.Time) {
 	pl.MergedAt, pl.Method = &end, event.CourseMergeMethod(m.Method)
 }
 
+// dispatchedRun is the run a dispatching command's output names: the last address in it. gh workflow run prints its
+// run, and what a call prints before it (gh run view of an earlier, failed run) is another's; "" when it names none.
+func dispatchedRun(output string) string {
+	all := runURL.FindAllString(output, -1)
+	if len(all) == 0 {
+		return ""
+	}
+	return all[len(all)-1]
+}
+
 // released takes a release command that ended ok: when it began, the run it printed, the tag it named.
 func (f *Fold) released(cmd, output string, at time.Time) {
 	f.sh.release = &event.CourseRelease{At: at, Run: runURL.FindString(output), Version: releaseTag(cmd)}

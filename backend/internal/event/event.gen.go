@@ -1363,7 +1363,9 @@ var CourseStepIdValues = []CourseStepId{CourseStepIdSpec, CourseStepIdMock, Cour
 // without it. off: the step does not apply (no pre-push hook, so no gate). none: the step does not happen in
 // this cycle: a round of work that began without a plan (plan, plan_check); it blocks nothing. ci: release of a
 // repository whose own CI releases on every push to its default branch, merged and no version tag on origin
-// holds the merge yet.
+// holds the merge yet; or a release whose workflow a command of the session dispatched, its run still to end.
+// failed: the last gate run on HEAD failed (gate), or the run of a dispatched release workflow ended without
+// success (release).
 type CourseState string
 
 // CourseState values.
@@ -1378,10 +1380,11 @@ const (
 	CourseStateOff        CourseState = "off"
 	CourseStateNone       CourseState = "none"
 	CourseStateCi         CourseState = "ci"
+	CourseStateFailed     CourseState = "failed"
 )
 
 // CourseStateValues lists every CourseState.
-var CourseStateValues = []CourseState{CourseStatePending, CourseStateRunning, CourseStateDone, CourseStateStale, CourseStateMissing, CourseStateRefused, CourseStateOverridden, CourseStateOff, CourseStateNone, CourseStateCi}
+var CourseStateValues = []CourseState{CourseStatePending, CourseStateRunning, CourseStateDone, CourseStateStale, CourseStateMissing, CourseStateRefused, CourseStateOverridden, CourseStateOff, CourseStateNone, CourseStateCi, CourseStateFailed}
 
 // CourseStep is part of the contract.
 type CourseStep struct {
@@ -1601,7 +1604,8 @@ type CoursePull struct {
 	Repo string `json:"repo,omitempty"`
 }
 
-// CourseRelease: The cycle's release: the last release command of the session that ended ok.
+// CourseRelease: The cycle's release: the last release command of the session that ended ok. One that only
+// dispatched a workflow has made no release yet: its step tells (ci, failed, done).
 type CourseRelease struct {
 	// When the release command started; with tagged, when the host found the tag.
 	At time.Time `json:"at"`
@@ -1802,6 +1806,18 @@ type CourseTagged struct {
 	Tag  string `json:"tag"`
 }
 
+// CourseRun: What the host read of the workflow run a release command of the session dispatched, when it changes
+// the release's step: the run ended (success: the release is done; any other conclusion: it failed), or a failed
+// one runs again.
+type CourseRun struct {
+	// The run's address, as the release names it (CourseRelease run).
+	Run string `json:"run"`
+	// How the run ended, as GitHub names it: success, failure, cancelled, timed_out, ...; empty: it runs again (a
+	// rerun), the release waits for it anew. From the host itself: unread (the run could not be read: the command
+	// counts, the release is done), gave_up (not ended after two hours: failed).
+	Conclusion string `json:"conclusion"`
+}
+
 // CourseMoved: A git read found repo's HEAD at head, not the commit the owner's go named, while its merge was
 // not done: the go no longer holds.
 type CourseMoved struct {
@@ -1945,6 +1961,7 @@ const (
 	KindCourseRepo          EventKind = "course.repo"
 	KindCoursePinned        EventKind = "course.pinned"
 	KindCourseTagged        EventKind = "course.tagged"
+	KindCourseRun           EventKind = "course.run"
 	KindCourseMoved         EventKind = "course.moved"
 	KindNotice              EventKind = "notice"
 	KindLiveSnapshot        EventKind = "live.snapshot"
@@ -2009,6 +2026,7 @@ var EventKindInfos = []EventKindInfo{
 	{Kind: KindCourseRepo, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseRepo) }},
 	{Kind: KindCoursePinned, Ephemeral: false, Sidecar: false, New: func() any { return new(CoursePinned) }},
 	{Kind: KindCourseTagged, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseTagged) }},
+	{Kind: KindCourseRun, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseRun) }},
 	{Kind: KindCourseMoved, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseMoved) }},
 	{Kind: KindNotice, Ephemeral: false, Sidecar: false, New: func() any { return new(Notice) }},
 	{Kind: KindLiveSnapshot, Ephemeral: true, Sidecar: false, New: func() any { return new(LiveSnapshot) }},

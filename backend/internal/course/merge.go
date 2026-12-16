@@ -138,9 +138,40 @@ func IsVersion(tag string) bool { return version.MatchString(tag) }
 
 // Releasing reports whether a command line starts a release: gh workflow run of a release workflow, gh release create
 // (not a draft), a push of a named tag (refs/tags/…, a version tag; not --tags or --follow-tags, which send whatever
-// tags exist), make release, goreleaser release (not a snapshot). Seen as the command, not what it led to: a
-// dispatched workflow may still fail on GitHub.
+// tags exist), make release, goreleaser release (not a snapshot). Seen as the command, not what it led to; a
+// workflow it only dispatched (Dispatching) has released nothing yet.
 func Releasing(command string) bool {
+	dispatched, made := releases(command)
+	return dispatched || made
+}
+
+// Dispatching reports whether a command line starts a release by gh workflow run alone: the release is the run's to
+// make, on GitHub, after the command ended.
+func Dispatching(command string) bool {
+	dispatched, made := releases(command)
+	return dispatched && !made
+}
+
+// Rerun is the id of the workflow run a command line starts again (gh run rerun <id>); "" when it names none, or a
+// job in its place (--job <job id>): the host's read of the failed run finds that one.
+func Rerun(command string) string {
+	for _, seg := range adapterkit.Segments(command) {
+		w := launched(strings.Fields(seg))
+		if len(w) < 2 || w[0] != "gh" ||
+			slices.ContainsFunc(w, func(a string) bool { return a == "-j" || strings.HasPrefix(a, "--job") }) {
+			continue
+		}
+		if plain := ghPlain(w[1:]); len(plain) >= 3 && plain[0] == "run" && plain[1] == "rerun" {
+			if _, err := strconv.ParseUint(plain[2], 10, 64); err == nil {
+				return plain[2]
+			}
+		}
+	}
+	return ""
+}
+
+// releases reads a command line for Releasing: dispatched, a release workflow it starts; made, a release of its own.
+func releases(command string) (dispatched, made bool) {
 	for _, seg := range adapterkit.Segments(command) {
 		w := launched(strings.Fields(seg))
 		if len(w) < 2 {
@@ -153,18 +184,18 @@ func Releasing(command string) bool {
 			case len(plain) >= 3 && plain[0] == "workflow" && plain[1] == "run":
 				if name := strings.ToLower(plain[2]); strings.Contains(name, "release") &&
 					!strings.Contains(name, "draft") && !strings.Contains(name, "prerelease") {
-					return true
+					dispatched = true
 				}
 			case len(plain) >= 2 && plain[0] == "release" && plain[1] == "create" && !slices.Contains(w, "--draft"):
-				return true
+				made = true
 			}
 		case "make":
 			if slices.Contains(w[1:], "release") {
-				return true
+				made = true
 			}
 		case "goreleaser":
 			if w[1] == "release" && !slices.Contains(w, "--snapshot") {
-				return true
+				made = true
 			}
 		case "git":
 			args, ok := pushArgs(w[1:])
@@ -183,12 +214,12 @@ func Releasing(command string) bool {
 					dst = strings.TrimPrefix(r, "+")
 				}
 				if strings.HasPrefix(dst, "refs/tags/") || version.MatchString(dst) {
-					return true
+					made = true
 				}
 			}
 		}
 	}
-	return false
+	return dispatched, made
 }
 
 // releaseTag is the tag a release command names: gh release create <tag> (its first argument that is no flag or a

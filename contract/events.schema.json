@@ -54,6 +54,7 @@
         { "kind": "course.repo", "payload": "CourseRepo" },
         { "kind": "course.pinned", "payload": "CoursePinned" },
         { "kind": "course.tagged", "payload": "CourseTagged" },
+        { "kind": "course.run", "payload": "CourseRun" },
         { "kind": "course.moved", "payload": "CourseMoved" },
         { "kind": "notice", "payload": "Notice" },
         { "kind": "live.snapshot", "payload": "LiveSnapshot", "ephemeral": true },
@@ -995,8 +996,8 @@
     },
     "CourseState": {
       "type": "string",
-      "description": "A step's stamp. stale: stamped for a commit HEAD has moved past (gate), or, in a spec session, the last plan check read an older plan version than the one proposed since (plan_check). missing: the merge needs it and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let the merge through without it. off: the step does not apply (no pre-push hook, so no gate). none: the step does not happen in this cycle: a round of work that began without a plan (plan, plan_check); it blocks nothing. ci: release of a repository whose own CI releases on every push to its default branch, merged and no version tag on origin holds the merge yet.",
-      "enum": ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none", "ci"]
+      "description": "A step's stamp. stale: stamped for a commit HEAD has moved past (gate), or, in a spec session, the last plan check read an older plan version than the one proposed since (plan_check). missing: the merge needs it and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let the merge through without it. off: the step does not apply (no pre-push hook, so no gate). none: the step does not happen in this cycle: a round of work that began without a plan (plan, plan_check); it blocks nothing. ci: release of a repository whose own CI releases on every push to its default branch, merged and no version tag on origin holds the merge yet; or a release whose workflow a command of the session dispatched, its run still to end. failed: the last gate run on HEAD failed (gate), or the run of a dispatched release workflow ended without success (release).",
+      "enum": ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none", "ci", "failed"]
     },
     "CourseStep": {
       "type": "object",
@@ -1145,7 +1146,7 @@
     },
     "CourseRelease": {
       "type": "object",
-      "description": "The cycle's release: the last release command of the session that ended ok.",
+      "description": "The cycle's release: the last release command of the session that ended ok. One that only dispatched a workflow has made no release yet: its step tells (ci, failed, done).",
       "required": ["at"],
       "properties": {
         "at": { "type": "string", "format": "date-time", "description": "When the release command started; with tagged, when the host found the tag." },
@@ -1266,6 +1267,15 @@
       "description": "A version tag on origin holds repo's pinned merge: its release is done, by its own CI or by a release the session's commands did not show.",
       "required": ["repo", "tag"],
       "properties": { "repo": { "type": "string" }, "tag": { "type": "string" } }
+    },
+    "CourseRun": {
+      "type": "object",
+      "description": "What the host read of the workflow run a release command of the session dispatched, when it changes the release's step: the run ended (success: the release is done; any other conclusion: it failed), or a failed one runs again.",
+      "required": ["run", "conclusion"],
+      "properties": {
+        "run": { "type": "string", "description": "The run's address, as the release names it (CourseRelease run)." },
+        "conclusion": { "type": "string", "description": "How the run ended, as GitHub names it: success, failure, cancelled, timed_out, ...; empty: it runs again (a rerun), the release waits for it anew. From the host itself: unread (the run could not be read: the command counts, the release is done), gave_up (not ended after two hours: failed)." }
+      }
     },
     "CourseMoved": {
       "type": "object",

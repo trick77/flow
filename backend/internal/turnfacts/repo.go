@@ -1,14 +1,23 @@
 package turnfacts
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
+	"os"
+	"os/exec"
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/trick77/flow/internal/gitdiff"
+	"github.com/trick77/flow/internal/layout"
 )
 
 // What the session host reads of a repository a session works in beside its worktrees (a clone below the session
@@ -34,6 +43,66 @@ type RepoGit interface {
 	Fetch(ctx context.Context, dir string, shas ...string) error
 	// IsAncestor reports whether commit a is an ancestor of b (or b itself).
 	IsAncestor(ctx context.Context, dir, a, b string) (bool, error)
+	// Run reads the GitHub Actions run at url (https://github.com/<owner>/<repo>/actions/runs/<id>).
+	Run(ctx context.Context, url string) (Run, error)
+}
+
+// Run is a GitHub Actions run as its last attempt stands: a rerun is a new attempt of the same run.
+type Run struct {
+	Attempt    int    // from 1
+	Ended      bool   // the attempt is completed
+	Conclusion string // of an ended one, as GitHub names it: success, failure, cancelled, ...
+}
+
+// runAddress reads a run's address: owner/name and the run's id.
+var runAddress = regexp.MustCompile(`^https://github\.com/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/actions/runs/([0-9]+)$`)
+
+// errNoRun: the address names no GitHub Actions run.
+var errNoRun = errors.New("no GitHub Actions run address")
+
+// Run asks GitHub through gh, which reads the token flowd keeps current (layout.GHConfigDir) on every call.
+func (Repos) Run(ctx context.Context, url string) (Run, error) {
+	m := runAddress.FindStringSubmatch(url)
+	if m == nil {
+		return Run{}, errNoRun
+	}
+	// The path is the two matches above, a repository name and digits; the rest are fixed words.
+	cmd := exec.CommandContext(ctx, "gh", "api", "repos/"+m[1]+"/actions/runs/"+m[2], //nolint:gosec // see above
+		"--jq", `[.status, (.conclusion // ""), (.run_attempt // 1 | tostring)] | join(",")`)
+	cmd.Env = os.Environ()
+	if _, ok := os.LookupEnv("GH_CONFIG_DIR"); !ok {
+		cmd.Env = append(cmd.Env, "GH_CONFIG_DIR="+layout.GHConfigDir)
+	}
+	cmd.WaitDelay = time.Second
+	out, errOut := gitdiff.NewCapped(1<<10), gitdiff.NewCapped(4<<10)
+	cmd.Stdout, cmd.Stderr = out, errOut
+	if err := cmd.Run(); err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			err = cerr
+		}
+		return Run{}, fmt.Errorf("gh api run %s: %w: %s", m[2], err, strings.TrimSpace(errOut.String()))
+	}
+	return parseRun(string(out.Bytes()))
+}
+
+// errRunAnswer: gh's answer is not the three fields asked for.
+var errRunAnswer = errors.New("run answer not read")
+
+// parseRun reads "<status>,<conclusion>,<attempt>".
+func parseRun(out string) (Run, error) {
+	f := strings.Split(strings.TrimSpace(out), ",")
+	if len(f) != 3 || f[0] == "" {
+		return Run{}, errRunAnswer
+	}
+	n, err := strconv.Atoi(f[2])
+	if err != nil || n < 1 {
+		return Run{}, errRunAnswer
+	}
+	r := Run{Attempt: n, Ended: f[0] == "completed"}
+	if r.Ended {
+		r.Conclusion = cmp.Or(f[1], "unknown")
+	}
+	return r, nil
 }
 
 // Tag is one tag on origin and the commit it names.

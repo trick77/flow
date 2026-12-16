@@ -29,7 +29,7 @@ type Waiting = "approval" | "question" | "plan";
 export interface StationLine {
   station: Station;
   step: CourseStepId;
-  say: "step" | "waits" | "refused" | "missing" | "stale";
+  say: "step" | "waits" | "refused" | "failed" | "missing" | "stale";
   units?: { done: number; total: number };
   pull?: number;
   // How far the owner's word goes while it stands and the session works.
@@ -146,7 +146,7 @@ function deployOf(d: CourseDeploy): Work {
 const waits = (s: string): s is Waiting =>
   s === "approval" || s === "question" || s === "plan";
 
-const LOOKS = ["refused", "missing", "stale"] as const;
+const LOOKS = ["refused", "failed", "missing", "stale"] as const;
 
 // stationLine words now()'s step as the slip stamps it: a step that wants a
 // look by its stamp (a refused merge waits on the owner too, the slip says

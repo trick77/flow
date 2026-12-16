@@ -1083,10 +1083,12 @@ export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["spec", "mock", "
  * the merge through without it. off: the step does not apply (no pre-push hook, so no gate). none: the
  * step does not happen in this cycle: a round of work that began without a plan (plan, plan_check); it
  * blocks nothing. ci: release of a repository whose own CI releases on every push to its default
- * branch, merged and no version tag on origin holds the merge yet.
+ * branch, merged and no version tag on origin holds the merge yet; or a release whose workflow a
+ * command of the session dispatched, its run still to end. failed: the last gate run on HEAD failed
+ * (gate), or the run of a dispatched release workflow ended without success (release).
  */
-export type CourseState = "pending" | "running" | "done" | "stale" | "missing" | "refused" | "overridden" | "off" | "none" | "ci";
-export const COURSE_STATE_VALUES: readonly CourseState[] = ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none", "ci"];
+export type CourseState = "pending" | "running" | "done" | "stale" | "missing" | "refused" | "overridden" | "off" | "none" | "ci" | "failed";
+export const COURSE_STATE_VALUES: readonly CourseState[] = ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none", "ci", "failed"];
 
 export interface CourseStep {
   id: CourseStepId;
@@ -1341,7 +1343,10 @@ export interface CoursePull {
   repo?: string;
 }
 
-/** The cycle's release: the last release command of the session that ended ok. */
+/**
+ * The cycle's release: the last release command of the session that ended ok. One that only dispatched
+ * a workflow has made no release yet: its step tells (ci, failed, done).
+ */
 export interface CourseRelease {
   /** When the release command started; with tagged, when the host found the tag. */
   at: string;
@@ -1578,6 +1583,22 @@ export interface CourseTagged {
 }
 
 /**
+ * What the host read of the workflow run a release command of the session dispatched, when it changes
+ * the release's step: the run ended (success: the release is done; any other conclusion: it failed),
+ * or a failed one runs again.
+ */
+export interface CourseRun {
+  /** The run's address, as the release names it (CourseRelease run). */
+  run: string;
+  /**
+   * How the run ended, as GitHub names it: success, failure, cancelled, timed_out, ...; empty: it runs
+   * again (a rerun), the release waits for it anew. From the host itself: unread (the run could not be
+   * read: the command counts, the release is done), gave_up (not ended after two hours: failed).
+   */
+  conclusion: string;
+}
+
+/**
  * A git read found repo's HEAD at head, not the commit the owner's go named, while its merge was not
  * done: the go no longer holds.
  */
@@ -1719,6 +1740,7 @@ export interface EventPayloads {
   "course.repo": CourseRepo;
   "course.pinned": CoursePinned;
   "course.tagged": CourseTagged;
+  "course.run": CourseRun;
   "course.moved": CourseMoved;
   "notice": Notice;
   "live.snapshot": LiveSnapshot;
@@ -1781,6 +1803,7 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "course.repo",
   "course.pinned",
   "course.tagged",
+  "course.run",
   "course.moved",
   "notice",
   "live.snapshot",

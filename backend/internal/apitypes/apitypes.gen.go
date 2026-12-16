@@ -1455,10 +1455,11 @@ const (
 	CourseStateOff        CourseState = "off"
 	CourseStateNone       CourseState = "none"
 	CourseStateCi         CourseState = "ci"
+	CourseStateFailed     CourseState = "failed"
 )
 
 // CourseStateValues lists every CourseState.
-var CourseStateValues = []CourseState{CourseStatePending, CourseStateRunning, CourseStateDone, CourseStateStale, CourseStateMissing, CourseStateRefused, CourseStateOverridden, CourseStateOff, CourseStateNone, CourseStateCi}
+var CourseStateValues = []CourseState{CourseStatePending, CourseStateRunning, CourseStateDone, CourseStateStale, CourseStateMissing, CourseStateRefused, CourseStateOverridden, CourseStateOff, CourseStateNone, CourseStateCi, CourseStateFailed}
 
 // CourseStep: One step of the course, as course.updated logs it (contract/events.schema.json, CourseStep).
 type CourseStep struct {

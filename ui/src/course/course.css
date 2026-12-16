@@ -56,7 +56,9 @@
 .missing > button > .cs-dot,
 .missing > .cs-dot,
 .refused > button > .cs-dot,
-.refused > .cs-dot {
+.refused > .cs-dot,
+.failed > button > .cs-dot,
+.failed > .cs-dot {
   border: 1.5px dashed var(--color-danger);
   background: var(--color-danger-tint);
   color: var(--color-danger);

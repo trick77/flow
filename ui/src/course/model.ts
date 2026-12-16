@@ -20,7 +20,13 @@ export function short(sha: string | undefined): string {
 }
 
 // LOOK: the states that want the owner's eye.
-const LOOK: CourseState[] = ["stale", "missing", "refused", "overridden"];
+const LOOK: CourseState[] = [
+  "stale",
+  "missing",
+  "refused",
+  "failed",
+  "overridden",
+];
 
 // offState: the step does not apply (no gate) or does not happen in this
 // cycle (none: a round without a plan).
@@ -219,7 +225,7 @@ export function reach(c: Pick<Course, "steps">): number {
 }
 
 // current is the step the course stands at: the furthest one running, else
-// the refused merge, else the first that wants a look (none once merged: a
+// the refused merge, else a failed release, else the first that wants a look (none once merged: a
 // stamp gone stale behind a merge waits for nobody), else the first still to
 // come after the last one reached. None once all are through. With several
 // repositories each step is read in its lane (the session's steps and its
@@ -248,6 +254,9 @@ export function current(c: Course): CourseStep | undefined {
   return (
     [...c.steps].reverse().find((s) => s.state === "running") ??
     c.steps.find((s) => s.state === "refused") ??
+    // A release whose run failed is where the course stands, merged or not:
+    // nothing ships until it is made.
+    c.steps.find((s) => s.id === "release" && s.state === "failed") ??
     c.steps.find(wants) ??
     c.steps.find(next)
   );

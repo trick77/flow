@@ -41,9 +41,13 @@ export function RefusalCard({
   const review = stepOf(course, "code_review");
   const gate = stepOf(course, "gate", repo);
   // The host marks what the refusal missed (missing; a gate pushed before
-  // HEAD moved stays stale): a step it did not miss is no part of it.
+  // HEAD moved stays stale, one whose last run failed on HEAD failed): a
+  // step it did not miss is no part of it.
   const reviewMissing = review?.state === "missing";
-  const gateMissing = gate?.state === "missing" || gate?.state === "stale";
+  const gateMissing =
+    gate?.state === "missing" ||
+    gate?.state === "stale" ||
+    gate?.state === "failed";
   const missing = [
     ...(reviewMissing ? [t("missingReview")] : []),
     ...(gateMissing

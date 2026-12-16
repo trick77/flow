@@ -358,6 +358,7 @@ func New(cfg Config) (*Host, error) {
 		h.tops, h.repoDirs, h.asked, h.pinning = map[string]bool{}, map[string][2]string{}, map[string]bool{}, map[string]bool{}
 		if cfg.Repos != nil {
 			h.tags = newStamper(cfg.Repos, h.courseTagged, cfg.Log)
+			h.tags.ended = h.courseRan
 			go h.tags.run(h.jobsCtx)
 		}
 	}

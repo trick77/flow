@@ -2,6 +2,7 @@ package turnfacts
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -90,6 +91,33 @@ func TestOwnerName(t *testing.T) {
 	} {
 		if got := OwnerName(url); got != want {
 			t.Errorf("%q: got %q, want %q", url, got, want)
+		}
+	}
+}
+
+// Only a completed run has ended; a rerun is in progress again, whatever its last attempt concluded. An address that
+// is no run's is refused before anything is asked.
+func TestParseRun(t *testing.T) {
+	for out, want := range map[string]Run{
+		"completed,failure,1\n": {Attempt: 1, Ended: true, Conclusion: "failure"},
+		"completed,success,2\n": {Attempt: 2, Ended: true, Conclusion: "success"},
+		"completed,,1\n":        {Attempt: 1, Ended: true, Conclusion: "unknown"},
+		"in_progress,,2\n":      {Attempt: 2},
+		"queued,,1\n":           {Attempt: 1},
+	} {
+		if got, err := parseRun(out); err != nil || got != want {
+			t.Errorf("parseRun(%q) = %+v, %v, want %+v", out, got, err, want)
+		}
+	}
+	for _, out := range []string{"", "completed,failure", "completed,failure,0", ",,1", "{\"message\":\"Not Found\"}"} {
+		if _, err := parseRun(out); !errors.Is(err, errRunAnswer) {
+			t.Errorf("parseRun(%q): %v", out, err)
+		}
+	}
+	for _, url := range []string{"", "https://github.com/o/r/actions/runs/7/job/1", "https://example.com/o/r/actions/runs/7",
+		"https://github.com/o/r/actions/runs/7 --jq x"} {
+		if _, err := (Repos{}).Run(t.Context(), url); !errors.Is(err, errNoRun) {
+			t.Errorf("Run(%q): %v", url, err)
 		}
 	}
 }
