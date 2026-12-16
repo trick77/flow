@@ -1124,6 +1124,11 @@ export interface CourseStep {
    * logged.
    */
   spec?: CourseSpec;
+  /**
+   * release: the repository's own CI cuts the release on merge, as the host read its workflows; set from
+   * the moment that is known, before the merge too, whatever the state. Absent otherwise.
+   */
+  selfRelease?: boolean;
 }
 
 /** The approved spec a course's spec step stands for: MessageSpec without its plan. */
@@ -1485,8 +1490,9 @@ export interface CourseUpdated {
    */
   go?: CourseGo;
   /**
-   * The session is offered the deploy tool, so a go through deploy is taken; absent otherwise. The
-   * deploy step itself shows only once the session called the tool.
+   * The session is offered the deploy tool and its project has a target on a registered deploy server,
+   * as Flow read them when the session's host started; only then is a go through deploy taken. Absent
+   * otherwise. The deploy step itself shows only once the session called the tool.
    */
   deployable?: boolean;
 }
@@ -1554,6 +1560,15 @@ export interface CoursePinned {
 export interface CourseTagged {
   repo: string;
   tag: string;
+}
+
+/**
+ * A git read found repo's HEAD at head, not the commit the owner's go named, while its merge was not
+ * done: the go no longer holds.
+ */
+export interface CourseMoved {
+  repo: string;
+  head: string;
 }
 
 /** To the host: the owner lets a merge of head through without the missing stamps. */
@@ -1689,6 +1704,7 @@ export interface EventPayloads {
   "course.repo": CourseRepo;
   "course.pinned": CoursePinned;
   "course.tagged": CourseTagged;
+  "course.moved": CourseMoved;
   "notice": Notice;
   "live.snapshot": LiveSnapshot;
   "stream.caught_up": StreamCaughtUp;
@@ -1750,6 +1766,7 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "course.repo",
   "course.pinned",
   "course.tagged",
+  "course.moved",
   "notice",
   "live.snapshot",
   "stream.caught_up",

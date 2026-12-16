@@ -337,17 +337,21 @@ without `go` ends it, one with replaces it; other origins leave it alone. It end
 whose `turn.started` came after its message (a queued go is logged after the previous turn's end, so that end is not
 its); its target step done with a stamp it did not have when the go came (release by command or `course.tagged`;
 without `repo`, done in every repository of the cycle); `course.refused` of a covered merge; a deploy run of the
-session's found `failed` (through deploy); a `commits.added` of its repository (none named: the first) whose head is
-not `go.head`, while that merge is not done; a new cycle. Folded from the log alone.
+session's found `failed` (through deploy); a `commits.added` or `course.moved` of its repository (none named: the
+first) whose head is not `go.head`, while that merge is not done; a new cycle. A go whose `head` is not the last
+`commits.added` head of its repository, while that merge is not done, takes no force (a go queued behind a turn that
+committed is logged after that turn's end facts). Folded from the log alone: `commits.added` comes only with a turn's
+end facts, so within the go's own turn it is `course.moved` that tells HEAD moved.
 
 | Event | Written | Carries |
 |---|---|---|
-| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `units` (the cycle's implementer runs), `mocks` (the mock rounds' pages), `objections` (the cycle's plan check passes', by `pass`), `passes` (the code review passes and their findings), `gateLine` (the passing push hook's last line), `pull` (the cycle's pull request), `release` (the cycle's release), `pulls`/`releases` (per repository, with `repo`, only while more than one is in the cycle), `earlier` (the finished cycles before it), `head`, `ship` (an owner's own session, below), `work`/`deploy` (every course, below), `go` (the owner's go in force, below), `deployable` (the agent is offered the deploy tool; not in a spec session's course); Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
+| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `units` (the cycle's implementer runs), `mocks` (the mock rounds' pages), `objections` (the cycle's plan check passes', by `pass`), `passes` (the code review passes and their findings), `gateLine` (the passing push hook's last line), `pull` (the cycle's pull request), `release` (the cycle's release), `pulls`/`releases` (per repository, with `repo`, only while more than one is in the cycle), `earlier` (the finished cycles before it), `head`, `ship` (an owner's own session, below), `work`/`deploy` (every course, below), `go` (the owner's go in force, below), `deployable` (the agent is offered the deploy tool and the session's project has a target on a registered deploy server, as Flow read them when it built the host's spec: a target added or gone later counts from the host's next start; a server that could not be asked counts as none; not in a spec session's course); Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
 | `course.refused` | by the host when its guard denies a merge command | `command`, `missing` (step ids), `head`, `repo` (the repository it merges in, when known); a recap item |
 | `course.overridden` | by the host for the owner's `course.override` | `head`; holds for that commit, never used up; a recap item |
 | `course.repo` | by the host when a shell command names a directory below the session directory whose git toplevel no worktree holds | `path` (the toplevel), `repo` (owner/name from origin's URL), `default` (origin/HEAD, else master, else main); from here on commands there count for it, a push to its default merges |
 | `course.pinned` | by the host right after a merge ended ok | `repo`, `commit` (origin's default branch then); a restart keeps it, never a fresh tip |
 | `course.tagged` | by the host when a version tag on origin holds that pinned commit | `repo`, `tag`; the repository's release is done |
+| `course.moved` | by the host when a git read (after a command that may have moved git, the guard's before a merge, the last one when a go comes) finds the HEAD of the go's repository (as `head` names it) other than `go.head`, while that merge is not done | `repo`, `head`; the go ends |
 
 Facts, never claims: mock = a mock round being built: an implementer Agent run of a cycle with no unit yet whose
 subagent writes (Edit/Write) only `*.html` paths, from its start to its end, or the orchestrator's own `*.html` write
@@ -573,6 +577,8 @@ as the host read it right after the merge (`git ls-remote`, logged as `course.pi
 without touching any ref, `git merge-base --is-ancestor`): then `course.tagged`, the step `done` at its time,
 `version` that tag. Read right after the pin, at turn end and every 60 s while such a repository waits, at most 30
 min per merge; errors are read again on the next tick. A merge with no pin logged (the host went first) stays `ci`.
+Its release step carries `selfRelease` from the moment the host read the workflows (each start, a worktree added, a
+clone found), in every state, before the merge too; the state itself turns `ci` only with the merge.
 
 Every other merged repository waits for the same tag with its release step `pending`: a release command the fold
 saw closes it at once, a tag that holds the pin closes it too (a release the fold missed, misread, or that ran outside

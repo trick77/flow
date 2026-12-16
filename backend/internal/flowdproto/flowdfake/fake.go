@@ -689,11 +689,12 @@ func (f *Fake) hostCommand(h *host, c event.Command) (flowdproto.CommandResult, 
 	}) {
 		return flowdproto.CommandResult{}, fmt.Errorf("%w: a report cannot be removed or sent now", flowdproto.ErrInvalid)
 	}
-	// As the host: the owner's go through deploy only where the agent is offered the deploy tool.
+	// As the host: the owner's go through deploy only where the agent is offered the deploy tool and its project has
+	// a target to deploy.
 	if m, ok := p.(*event.MessageSend); ok && m.Go != nil && m.Go.Through == event.CourseGoThroughDeploy &&
 		m.Origin == event.MessageOriginUser && !h.spec.Replay &&
-		(!h.spec.Deploy || h.spec.ParentID != "" || (h.spec.Spec && h.spec.Role != "orchestrator")) {
-		return flowdproto.CommandResult{}, fmt.Errorf("%w: go through deploy: the session is not offered deploy",
+		(!h.spec.Deploy || !h.spec.DeployTarget || h.spec.ParentID != "" || (h.spec.Spec && h.spec.Role != "orchestrator")) {
+		return flowdproto.CommandResult{}, fmt.Errorf("%w: go through deploy: the session has nothing to deploy",
 			flowdproto.ErrInvalid)
 	}
 	h.cmds[c.ID] = true

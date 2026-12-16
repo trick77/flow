@@ -1404,6 +1404,9 @@ type CourseStep struct {
 	Read int `json:"read,omitempty"`
 	// spec: the spec session, as the session's first message named it; absent until that message is logged.
 	Spec *CourseSpec `json:"spec,omitempty"`
+	// release: the repository's own CI cuts the release on merge, as the host read its workflows; set from the
+	// moment that is known, before the merge too, whatever the state. Absent otherwise.
+	SelfRelease bool `json:"selfRelease,omitempty"`
 }
 
 // CourseSpec: The approved spec a course's spec step stands for: MessageSpec without its plan.
@@ -1716,8 +1719,9 @@ type CourseUpdated struct {
 	// whose head is not go.head, a later owner's message carries none, a turn that began at or after it ends, or a
 	// new cycle opens. For the UI only: the agent's note and the merge guard do not read it.
 	Go *CourseGo `json:"go,omitempty"`
-	// The session is offered the deploy tool, so a go through deploy is taken; absent otherwise. The deploy step
-	// itself shows only once the session called the tool.
+	// The session is offered the deploy tool and its project has a target on a registered deploy server, as Flow
+	// read them when the session's host started; only then is a go through deploy taken. Absent otherwise. The
+	// deploy step itself shows only once the session called the tool.
 	Deployable bool `json:"deployable,omitempty"`
 }
 
@@ -1783,6 +1787,13 @@ type CoursePinned struct {
 type CourseTagged struct {
 	Repo string `json:"repo"`
 	Tag  string `json:"tag"`
+}
+
+// CourseMoved: A git read found repo's HEAD at head, not the commit the owner's go named, while its merge was
+// not done: the go no longer holds.
+type CourseMoved struct {
+	Repo string `json:"repo"`
+	Head string `json:"head"`
 }
 
 // CourseOverride: To the host: the owner lets a merge of head through without the missing stamps.
@@ -1921,6 +1932,7 @@ const (
 	KindCourseRepo          EventKind = "course.repo"
 	KindCoursePinned        EventKind = "course.pinned"
 	KindCourseTagged        EventKind = "course.tagged"
+	KindCourseMoved         EventKind = "course.moved"
 	KindNotice              EventKind = "notice"
 	KindLiveSnapshot        EventKind = "live.snapshot"
 	KindStreamCaughtUp      EventKind = "stream.caught_up"
@@ -1984,6 +1996,7 @@ var EventKindInfos = []EventKindInfo{
 	{Kind: KindCourseRepo, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseRepo) }},
 	{Kind: KindCoursePinned, Ephemeral: false, Sidecar: false, New: func() any { return new(CoursePinned) }},
 	{Kind: KindCourseTagged, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseTagged) }},
+	{Kind: KindCourseMoved, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseMoved) }},
 	{Kind: KindNotice, Ephemeral: false, Sidecar: false, New: func() any { return new(Notice) }},
 	{Kind: KindLiveSnapshot, Ephemeral: true, Sidecar: false, New: func() any { return new(LiveSnapshot) }},
 	{Kind: KindStreamCaughtUp, Ephemeral: true, Sidecar: false, New: func() any { return new(StreamCaughtUp) }},

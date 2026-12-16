@@ -443,6 +443,40 @@ func TestCourse_aPushCountsWhereItEnded(t *testing.T) {
 	}
 }
 
+// A repository whose own CI releases it says so on its release step from the moment the host knows, before the merge
+// too; the step's state still waits for the merge to read ci. Another repository's release says nothing.
+func TestCourse_aSelfReleasingRepositorySaysSoBeforeTheMerge(t *testing.T) {
+	l := newLog(t).add(event.KindWorktreeAdded, event.WorktreeAdded{Repo: "o/r", Branch: "x", Path: "/w/s/r",
+		BaseRef: "origin/master"}).proposed().approved().agent("u1", "implementer").done("u1").commit("c3")
+	if s := want(t, l.f.Steps(nil), event.CourseStepIdRelease, event.CourseStatePending, 0); s.SelfRelease {
+		t.Fatalf("self release before the host knew: %+v", s)
+	}
+	l.f.SelfRelease("o/r", true)
+	if s := want(t, l.f.Steps(nil), event.CourseStepIdRelease, event.CourseStatePending, 0); !s.SelfRelease {
+		t.Fatalf("release before the merge %+v", s)
+	}
+	l.review("r", twoFindings).bash("m", "gh pr merge 12 --rebase", event.ToolStatusOk)
+	if s := want(t, l.f.Steps(nil), event.CourseStepIdRelease, event.CourseStateCi, 0); !s.SelfRelease {
+		t.Fatalf("release after the merge %+v", s)
+	}
+	l.f.SelfRelease("o/r", false)
+	if s := want(t, l.f.Steps(nil), event.CourseStepIdRelease, event.CourseStatePending, 0); s.SelfRelease {
+		t.Fatalf("self release kept after the workflows said otherwise: %+v", s)
+	}
+
+	l = twoTrees(t).proposed().approved().agent("u1", "implementer").done("u1")
+	l.f.SelfRelease("o/b", true)
+	l.bashIn("pb", "git push -u origin x", "/w/s/b", event.ToolStatusOk)
+	l.bashIn("pa", "git push -u origin x", "/w/s/a", event.ToolStatusOk)
+	steps := l.f.Steps(nil)
+	if s := repoStep(t, steps, event.CourseStepIdRelease, "o/b"); !s.SelfRelease || s.State != event.CourseStatePending {
+		t.Fatalf("b's release before its merge %+v", s)
+	}
+	if s := repoStep(t, steps, event.CourseStepIdRelease, "o/a"); s.SelfRelease {
+		t.Fatalf("a's release %+v", s)
+	}
+}
+
 func twoTrees(t *testing.T) *log {
 	return newLog(t).add(event.KindSessionStarted, event.SessionStarted{Cwd: "/w/s/a"}).
 		add(event.KindWorktreeAdded, event.WorktreeAdded{Repo: "o/a", Branch: "x", Path: "/w/s/a", BaseRef: "origin/master"}).

@@ -85,6 +85,25 @@ func newSession(t *testing.T) *Fake {
 	return f
 }
 
+// As the host: the owner's go through deploy only where the deploy tool is offered and the project has a target.
+func TestGoThroughDeploy(t *testing.T) {
+	for _, c := range []struct {
+		deploy, target, ok bool
+	}{{false, false, false}, {true, false, false}, {true, true, true}} {
+		f := New()
+		if _, err := f.EnsureSession(context.Background(), flowdproto.SessionSpec{ID: sid, Name: "s",
+			Provider: event.ProviderClaude, Model: "m", Mode: event.PermissionModeAuto, Deploy: c.deploy,
+			DeployTarget: c.target}); err != nil {
+			t.Fatal(err)
+		}
+		_, err := f.Command(context.Background(), cmd(t, "m1", event.CmdMessageSend, event.MessageSend{MessageID: "m1",
+			Text: "deploy it", Origin: event.MessageOriginUser, Go: &event.CourseGo{Through: event.CourseGoThroughDeploy}}))
+		if c.ok != (err == nil) || (err != nil && !errors.Is(err, flowdproto.ErrInvalid)) {
+			t.Errorf("deploy %v, target %v: %v", c.deploy, c.target, err)
+		}
+	}
+}
+
 func TestTurnWithPermissionAndQueue(t *testing.T) {
 	f := newSession(t)
 	f.Script = func(string) []event.EventDraft {

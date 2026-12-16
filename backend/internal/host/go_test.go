@@ -8,6 +8,7 @@ import (
 
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/hostproto"
+	"github.com/trick77/flow/internal/turnfacts"
 	"github.com/trick77/ship/kit/waittest"
 )
 
@@ -113,6 +114,52 @@ func TestGo_carriedToTheCourse(t *testing.T) {
 	}
 }
 
+// The owner lets HEAD goHead go; the agent commits on and merges in the same turn. The guard reads git before the
+// merge and logs course.moved, before its verdict: the go ends there, not with the turn. A go sent for a HEAD git has
+// left already ends at once.
+func TestGo_endsWhenTheGuardSeesAnotherHEAD(t *testing.T) {
+	const c4 = "fedcba9876543210fedcba9876543210fedcba98"
+	g := &fakeGit{}
+	g.set(turnfacts.PushState{Head: goHead, Pushed: goHead, Hook: true, Ahead: 1})
+	f := newFake()
+	r := startCfg(t, Config{Spec: orchestrator(), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f,
+		Push: g.read})
+	r.waitKind(event.KindCourseUpdated, 1)
+	if _, err := r.h.Command(sendGo(t, "m1", "release it", &event.CourseGo{Through: event.CourseGoThroughRelease,
+		Head: goHead})); err != nil {
+		t.Fatal(err)
+	}
+	nextSend(t, f)
+	waitCourseGo(t, r, event.CourseGoThroughRelease)
+	if slices.ContainsFunc(r.events(), func(e event.Event) bool { return e.Kind == event.KindCourseMoved }) {
+		t.Fatal("course.moved while HEAD is the go's")
+	}
+
+	g.set(turnfacts.PushState{Head: c4, Pushed: c4, Hook: true, Ahead: 2})
+	r.h.CourseCheck("gh pr merge 12 --rebase")
+	evs := r.waitKind(event.KindCourseMoved, 1)
+	if m := payloads[event.CourseMoved](t, evs, event.KindCourseMoved); m[0].Head != c4 || m[0].Repo != "trick77/toolkit" {
+		t.Errorf("course.moved %+v", m[0])
+	}
+	moved := slices.IndexFunc(evs, func(e event.Event) bool { return e.Kind == event.KindCourseMoved })
+	if refused := slices.IndexFunc(evs, func(e event.Event) bool { return e.Kind == event.KindCourseRefused }); refused >= 0 &&
+		refused < moved {
+		t.Error("course.moved after the guard's verdict")
+	}
+	waitCourseGo(t, r, "")
+
+	// The turn over, git last read at c4: a go for goHead takes no force.
+	endTurn(f, event.TurnOutcomeCompleted)
+	r.waitKind(event.KindTurnEnded, 1)
+	if _, err := r.h.Command(sendGo(t, "m2", "release it", &event.CourseGo{Through: event.CourseGoThroughRelease,
+		Head: goHead})); err != nil {
+		t.Fatal(err)
+	}
+	nextSend(t, f)
+	r.waitKind(event.KindCourseMoved, 2)
+	waitCourseGo(t, r, "")
+}
+
 // Another session's message carries no go, and a session without a course to record it keeps none.
 func TestGo_droppedWhereItMeansNothing(t *testing.T) {
 	f := newFake()
@@ -137,22 +184,35 @@ func TestGo_droppedWhereItMeansNothing(t *testing.T) {
 	}
 }
 
-// deployable follows the deploy tool's offer: a session no other started, with a deploy server registered. Only then
-// is a go through deploy taken; otherwise the host refuses the message.
+// deployable is the deploy tool's offer (a session no other started, with a deploy server registered) to a project
+// with a target on one. Only then is a go through deploy taken; otherwise the host refuses the message.
 func TestGo_deployable(t *testing.T) {
-	f := newFake()
-	r := startCfg(t, Config{Spec: shipSpec(), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f})
-	_, err := r.h.Command(sendGo(t, "m1", "deploy it", &event.CourseGo{Through: event.CourseGoThroughDeploy}))
-	var ce *CommandError
-	if !errors.As(err, &ce) || ce.Code != hostproto.CodeInvalid {
-		t.Fatalf("go through deploy undeployable: %v", err)
+	refused := func(s Spec, why string) {
+		t.Helper()
+		f := newFake()
+		r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f})
+		_, err := r.h.Command(sendGo(t, "m1", "deploy it", &event.CourseGo{Through: event.CourseGoThroughDeploy}))
+		var ce *CommandError
+		if !errors.As(err, &ce) || ce.Code != hostproto.CodeInvalid {
+			t.Fatalf("go through deploy, %s: %v", why, err)
+		}
+		if _, err := r.h.Command(sendGo(t, "m2", "x", nil)); err != nil {
+			t.Fatal(err)
+		}
+		nextSend(t, f)
+		if c := waitCourseGo(t, r, ""); c.Deployable {
+			t.Errorf("deployable, %s: %+v", why, c)
+		}
+		r.stop()
 	}
-	r.stop()
-
+	refused(shipSpec(), "no deploy tool")
 	s := shipSpec()
 	s.Session.Deploy = true
-	f = newFake()
-	r = startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f})
+	refused(s, "no target of the project's")
+
+	s.Session.DeployTarget = true
+	f := newFake()
+	r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f})
 	if _, err := r.h.Command(sendGo(t, "m1", "deploy it", &event.CourseGo{Through: event.CourseGoThroughDeploy})); err != nil {
 		t.Fatal(err)
 	}
@@ -168,7 +228,8 @@ func TestGo_deployable(t *testing.T) {
 	}
 	r.stop()
 
-	// A spec session is offered the tool for its prompt cache alone: its course has no deploy.
+	// A spec session is offered the tool for its prompt cache alone: its course has no deploy (Flow never sets the
+	// target for one; the host holds to its course all the same).
 	s.Session.Spec = true
 	f = newFake()
 	r = startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f})
