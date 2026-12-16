@@ -1,6 +1,7 @@
 import type {
   Course,
   CourseDeploy,
+  CourseGoThrough,
   CourseStep,
   CourseStepId,
   CourseWork,
@@ -31,6 +32,8 @@ export interface StationLine {
   say: "step" | "waits" | "refused" | "missing" | "stale";
   units?: { done: number; total: number };
   pull?: number;
+  // How far the owner's word goes while it stands and the session works.
+  through?: CourseGoThrough;
 }
 
 // LineTwo is what leads a main row's second line: the most useful fact the
@@ -147,7 +150,8 @@ const LOOKS = ["refused", "missing", "stale"] as const;
 
 // stationLine words now()'s step as the slip stamps it: a step that wants a
 // look by its stamp (a refused merge waits on the owner too, the slip says
-// refused), else the wait on the owner, else the step with its units.
+// refused), else the wait on the owner, else the step with its units, or
+// with how far the owner's word goes while it stands (go).
 function stationLine(c: Course, n: Now & { step: CourseStep }): StationLine {
   const st = n.step;
   const at = { station: stationOf(st.id), step: st.id };
@@ -161,7 +165,9 @@ function stationLine(c: Course, n: Now & { step: CourseStep }): StationLine {
     const units = unitCount(c, st.id);
     if (units) return { ...at, say: "step", units };
   }
-  return { ...at, say: "step" };
+  return c.go
+    ? { ...at, say: "step", through: c.go.through }
+    : { ...at, say: "step" };
 }
 
 // lineTwo picks the lead of a row's second line: what the session waits

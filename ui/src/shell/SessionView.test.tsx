@@ -792,6 +792,40 @@ describe("SessionView", () => {
           within(slip).queryByRole("button", { name: /^Spec/ }),
         ).toBeNull();
       });
+
+      it("keeps a step next on the owner's word no button on a child's page", async () => {
+        const lead = {
+          ...build,
+          id: "wo-go-lead",
+          status: "working",
+          course: {
+            steps: [
+              step("units", "done", { at }),
+              step("gate", "done", { at }),
+              step("merge", "pending"),
+            ],
+            deployable: true,
+            go: { through: "deploy" },
+          },
+        } as SessionSummary;
+        const kid = {
+          ...session,
+          id: "wo-go-kid",
+          title: "Helper",
+          parentId: "wo-go-lead",
+        } as SessionSummary;
+        const container = child(kid, lead, [lead, kid], vi.fn());
+        await screen.findByText("On it");
+        const slip = slipOfPage(container);
+        expect(rowNames(slip)).toEqual(["Units", "Gate", "Merge", "Deploy"]);
+        expect(within(slip).getAllByText("next")).toHaveLength(2);
+        expect(
+          within(slip).queryByRole("button", { name: /^(Merge|Deploy)/ }),
+        ).toBeNull();
+        expect(
+          within(slip).getByRole("button", { name: /^Units/ }),
+        ).toBeEnabled();
+      });
     });
 
     it("says under an open revision's slip where its plan goes", async () => {

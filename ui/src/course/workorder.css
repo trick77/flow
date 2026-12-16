@@ -48,6 +48,13 @@
   border-color: var(--color-border-strong);
   transform: none;
 }
+/* Covered by the owner's word, not reached yet. */
+.wo-stamp.s-next {
+  border: 1px dashed
+    color-mix(in srgb, var(--color-accent-strong) 45%, transparent);
+  color: var(--color-accent-strong);
+  transform: none;
+}
 .wo-stamp.s-running,
 .wo-stamp.s-ci {
   border-color: color-mix(in srgb, var(--color-accent-strong) 60%, transparent);
@@ -178,6 +185,11 @@
 .wo-stat.s-pending .wo-stat-h {
   color: var(--color-faint);
 }
+.s-next > .wo-d,
+.s-next > .wo-stat-h > .wo-d {
+  border-style: dashed;
+  border-color: var(--color-accent-strong);
+}
 .wo-stat.current .wo-stat-h {
   color: var(--color-ink-bright);
 }
@@ -233,6 +245,9 @@ button.wo-row:hover {
 }
 .wo-row.s-pending .wo-nm {
   color: var(--color-faint);
+}
+.wo-row.s-next .wo-nm {
+  color: var(--color-ink-dim);
 }
 .wo-row.at .wo-nm {
   color: var(--color-ink-bright);

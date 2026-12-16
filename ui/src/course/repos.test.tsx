@@ -110,15 +110,30 @@ describe("a course over two repositories", () => {
     });
     const c = twoRepos("pending");
     expect(current(c)).toBe(stepOf(c, "release", F));
-    render(<View c={c} />);
-    const btn = screen.getByRole("button", { name: "Release flow" });
-    expect(screen.getAllByRole("button", { name: /^Release/ })).toHaveLength(1);
-    fireEvent.click(btn);
+    const { container } = render(<View c={c} />);
+    // The deploy still to come: the chain goes on to it.
+    expect(
+      screen.getAllByRole("radio").map((r) => r.getAttribute("aria-label")),
+    ).toEqual(["through Release", "through Deploy"]);
+    expect(container.querySelector(".wl-sub")).toHaveTextContent(
+      "releases flow, deploys",
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "through Release" }));
+    fireEvent.click(screen.getByRole("button", { name: "Go" }));
     await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toMatchObject({ text: "Release flow" });
+    // The head is no whole id here: none goes.
+    expect(calls[0].body).toMatchObject({
+      text: "Release flow",
+      go: { through: "release", repo: F },
+    });
+    expect(calls[0].body).not.toHaveProperty("go.head");
   });
 
-  it("names the repository on the merge buttons", () => {
+  it("names the repository in the texts and the word, with its merge commit", async () => {
+    const calls = routeFetch({
+      "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
+    });
+    const shipHead = "b".repeat(40);
     const c: Course = {
       steps: [
         step("units", "done"),
@@ -126,7 +141,7 @@ describe("a course over two repositories", () => {
         step("merge", "done", { repo: F, pr: 300 }),
         step("release", "done", { repo: F }),
         step("gate", "done", { repo: S, commit: "bbbbbbb2222" }),
-        step("merge", "pending", { repo: S }),
+        step("merge", "pending", { repo: S, commit: shipHead }),
         step("release", "pending", { repo: S }),
       ],
       pull: { number: 300, repo: F },
@@ -134,15 +149,71 @@ describe("a course over two repositories", () => {
         { number: 300, repo: F },
         { number: 130, repo: S },
       ],
+      head: "a".repeat(40),
+      deployable: true,
     };
     expect(current(c)).toBe(stepOf(c, "merge", S));
+    const { container } = render(<View c={c} />);
+    expect(container.querySelector(".wl-sub")).toHaveTextContent(
+      "merges #130 in ship, releases ship, deploys",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Go" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].body).toMatchObject({
+      text: "Merge #130 in ship, release ship and deploy. Stay in this turn until the deploy is done: wait for the release to finish, then deploy.",
+      go: { through: "deploy", repo: S, head: shipHead },
+    });
+  });
+
+  it("sends today's texts through Merge and Release with several repositories", async () => {
+    const calls = routeFetch({
+      "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
+    });
+    const c: Course = {
+      steps: [
+        step("gate", "done", { repo: F, commit: "a" }),
+        step("merge", "done", { repo: F, pr: 300 }),
+        step("release", "done", { repo: F }),
+        step("gate", "done", { repo: S, commit: "b" }),
+        step("merge", "pending", { repo: S }),
+        step("release", "pending", { repo: S }),
+      ],
+      pulls: [
+        { number: 300, repo: F },
+        { number: 130, repo: S },
+      ],
+    };
+    const { container } = render(<View c={c} />);
+    expect(container.querySelector(".wl-sub")).toHaveTextContent(
+      "merges #130 in ship, releases ship",
+    );
+    fireEvent.click(screen.getByRole("radio", { name: "through Merge" }));
+    expect(container.querySelector(".wl-sub")).toHaveTextContent(
+      "merges #130 in ship · release waits on you again",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Go" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].body).toMatchObject({
+      text: "Merge #130 in ship",
+      go: { through: "merge", repo: S },
+    });
+  });
+
+  it("asks for the deploy once both releases are out, as now() waits there", () => {
+    const c: Course = {
+      ...twoRepos("done"),
+      steps: twoRepos("done").steps.map((s) =>
+        s.id === "release" ? { ...s, state: "done" as const } : s,
+      ),
+    };
+    expect(
+      now(
+        { status: "idle", course: c, lastActivityAt: "2026-12-12T09:00:00Z" },
+        [],
+      ),
+    ).toMatchObject({ mode: "you", why: "stopped", step: { id: "deploy" } });
     render(<View c={c} />);
-    expect(
-      screen.getByRole("button", { name: "Merge #130, then release ship" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Merge #130 in ship" }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Deploy" })).toBeEnabled();
   });
 
   it("leaves a repository's gate as it is while another's merge is still to come", () => {

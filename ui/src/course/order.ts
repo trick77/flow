@@ -8,6 +8,7 @@ import type {
   SessionSummary,
 } from "../api/types.gen";
 import {
+  firstRepo,
   now,
   offState,
   shownCurrent,
@@ -201,11 +202,13 @@ export function orderOf(
   );
 }
 
-// Stamp is what the slip prints for a step: its state, or "you" where the
-// course waits on the owner.
+// Stamp is what the slip prints for a step: its state, "you" where the
+// course waits on the owner, "next" for a step still to come that the
+// owner's word (go) covers.
 export type Stamp =
   | "done"
   | "pending"
+  | "next"
   | "running"
   | "you"
   | "ci"
@@ -266,8 +269,23 @@ const URGENCY: readonly Stamp[] = [
   "ci",
   "stale",
   "overridden",
+  "next",
   "pending",
 ];
+
+// GO_STEPS are the steps the owner's word goes through, in order.
+const GO_STEPS: readonly CourseStepId[] = ["merge", "release", "deploy"];
+
+// covered: the owner's word (go) reaches the row's step: a step up to its
+// through, in its repository (the first one without; a deploy is the
+// session's).
+function covered(c: Course, r: Pick<SlipRow, "id" | "repo">): boolean {
+  const go = c.go;
+  if (!go) return false;
+  const n = GO_STEPS.indexOf(r.id);
+  if (n < 0 || n > GO_STEPS.indexOf(go.through)) return false;
+  return r.repo === undefined || r.repo === (go.repo ?? firstRepo(c));
+}
 
 const STAMP: Partial<Record<CourseState, Stamp>> = {
   done: "done",
@@ -335,10 +353,11 @@ export function slipOf(order: Order, o: SlipStatus): Slip {
       own && (s.id === "units" || s.id === "fixes")
         ? unitCount(c, s.id)
         : undefined;
+    const stamp = stampOf(s, own && waits === stepKey(s));
     return {
       id: s.id,
       ...(s.repo !== undefined && { repo: s.repo }),
-      stamp: stampOf(s, own && waits === stepKey(s)),
+      stamp: own && stamp === "pending" && covered(c, s) ? "next" : stamp,
       ...(s.at !== undefined && { at: s.at }),
       passes: passesOf(s, spans),
       ...(version !== undefined && { version }),
@@ -364,6 +383,15 @@ export function slipOf(order: Order, o: SlipStatus): Slip {
         ),
       ),
   ];
+  // The word goes through a deploy the course lists only once the session
+  // first called its tool: the slip shows where the word reaches. No step
+  // stands behind it: nothing to open.
+  if (
+    c.go?.through === "deploy" &&
+    c.deployable &&
+    !c.steps.some((s) => s.id === "deploy")
+  )
+    all.push({ id: "deploy", stamp: "next", passes: 0, own: true });
   // One mark: a build that plans itself beside its spec's planning lists a
   // plan check twice, and nothing tells whose check the session is; the
   // spec's comes first.

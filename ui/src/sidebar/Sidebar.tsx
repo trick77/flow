@@ -569,6 +569,11 @@ function stationText(
         ? t("stationWaitsPr", { ...at, pr: String(l.pull) })
         : t("stationWaits", at);
     case "step":
+      if (l.through)
+        return t("stationThrough", {
+          ...at,
+          through: tc(`step.${l.through}`),
+        });
       return l.units
         ? t("stationUnits", {
             ...at,

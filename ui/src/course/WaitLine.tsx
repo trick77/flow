@@ -1,14 +1,29 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorCode, replyPlan, sendMessage } from "../api";
-import type { Course, ErrorCode, PlanAnswer } from "../api/types.gen";
+import type {
+  Course,
+  CourseGo,
+  CourseGoThrough,
+  ErrorCode,
+  PlanAnswer,
+} from "../api/types.gen";
 import type { SendOutcome } from "../composer/Composer";
 import type { PermissionMode } from "../contract/events.gen";
 import type { PlanItem } from "../timeline/fold";
 import { continueMode, DEFAULT_MODES } from "../timeline/PlanCard";
 import { Mark } from "./Dot";
 import {
+  firstRepo,
+  offState,
   planVersion,
   pullOf,
   refused,
@@ -22,10 +37,11 @@ import {
 import "./course.css";
 
 // WaitKind is what the owner is asked: look at the mock, decide the plan,
-// merge, release, or have a plan check that read an older plan read the
-// newest (recheck, optional). A plan waiting with a stale check offers the
-// further pass beside Approve, one line.
-export type WaitKind = "mockReview" | "plan" | "merge" | "release" | "recheck";
+// merge, release, deploy, or have a plan check that read an older plan read
+// the newest (recheck, optional). A plan waiting with a stale check offers
+// the further pass beside Approve, one line.
+export type WaitKind =
+  "mockReview" | "plan" | "merge" | "release" | "deploy" | "recheck";
 
 // Wait is the course's ask and the repository it is for (merge, release
 // with more than one in the cycle).
@@ -73,13 +89,66 @@ export function waitOf(
     stepOf(course, "merge", at.repo)?.state === "done"
   )
     return { kind: "release", repo: at.repo };
+  // The deploy once every release is out (one in CI keeps now() on the
+  // machine) and none runs.
+  if (
+    at.id === "deploy" &&
+    at.state === "pending" &&
+    course.deploy?.state !== "running" &&
+    course.steps.every(
+      (s) => s.id !== "release" || s.state === "done" || offState(s.state),
+    )
+  )
+    return { kind: "deploy" };
   return undefined;
 }
 
-// Say is how a wait line's button tells the orchestrator: its label goes out
-// as the owner's message.
+// deployOpen: the deploy is still the session's to go through: it is offered
+// the deploy tool, or its deploy step (listed once it first called the tool)
+// is not through.
+function deployOpen(c: Course): boolean {
+  const d = stepOf(c, "deploy");
+  return (
+    c.deployable === true ||
+    (d !== undefined && d.state !== "done" && !offState(d.state))
+  );
+}
+
+// chainOf is how far the owner's word can go from a wait: the steps still to
+// come of the waiting repository, in order. The release only while it is the
+// owner's to ask (pending, as waitOf asks it; a CI cuts its own), the deploy
+// while open. Empty for a wait that is no merge, release or deploy.
+export function chainOf(
+  c: Course,
+  kind: WaitKind,
+  repo?: string,
+): CourseGoThrough[] {
+  if (kind === "deploy") return ["deploy"];
+  if (kind !== "merge" && kind !== "release") return [];
+  const chain: CourseGoThrough[] = kind === "merge" ? ["merge"] : [];
+  if (kind === "release" || stepOf(c, "release", repo)?.state === "pending")
+    chain.push("release");
+  if (deployOpen(c)) chain.push("deploy");
+  return chain;
+}
+
+const FULL = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+// headOf is the commit the owner's word holds for, as the refusal card
+// names it: the course's head for the first (or only) repository, another
+// one's merge commit; undefined unless a whole id.
+export function headOf(c: Course, repo?: string): string | undefined {
+  const at =
+    repo === undefined || repo === firstRepo(c)
+      ? c.head
+      : stepOf(c, "merge", repo)?.commit;
+  return at !== undefined && FULL.test(at) ? at : undefined;
+}
+
+// Say is how a wait line's button tells the orchestrator: a message as the
+// owner's, with the owner's word on how far it goes (go) when it carries one.
 export interface Say {
-  say: (text: string) => void;
+  say: (text: string, go?: CourseGo) => void;
   // A message is on its way or went out at this step: the buttons stay off.
   held: boolean;
   failed: boolean;
@@ -113,7 +182,7 @@ export function useSay(
     latest.current = { at, onSend };
   });
   const say = useCallback(
-    (text: string) => {
+    (text: string, go?: CourseGo) => {
       if (sending.current) return;
       sending.current = true;
       setBusy(true);
@@ -123,6 +192,7 @@ export function useSay(
       const outcome = sendMessage(sessionId, {
         clientId: messageId,
         text,
+        ...(go && { go }),
       }).then(
         (): SendOutcome => ({ ok: true }),
         (err: unknown): SendOutcome => ({
@@ -148,8 +218,9 @@ export function useSay(
 
 // WaitLine is the line above the composer where the course waits on the
 // owner: what it waits for and the buttons that answer, one click each.
-// The plan is decided here (approve, or ask for changes with a note); the
-// other buttons send their label to the orchestrator.
+// The plan is decided here (approve, or ask for changes with a note); a
+// merge, release or deploy goes as far as the chain is picked (Go), with
+// the owner's word on the message; the other buttons send their label.
 export function WaitLine({
   kind,
   sessionId,
@@ -174,7 +245,7 @@ export function WaitLine({
   // The session works: a message-sending button stays off (recheck).
   busy?: boolean;
   // The step's repository (owner/name), with more than one in the cycle:
-  // the merge and release buttons name it.
+  // the texts name it and the owner's word carries it.
   repo?: string;
   // The plan waiting for a decision (kind plan; kind recheck while one
   // waits: the further check is then asked for in its answer).
@@ -195,6 +266,11 @@ export function WaitLine({
   // The next plan's line is free.
   const [answered, setAnswered] = useState<string | null>(null);
   const [error, setError] = useState<ErrorCode | null>(null);
+  // How far the owner picked on the chain, for the wait it was picked on.
+  const [pick, setPick] = useState<{
+    wait: string;
+    to: CourseGoThrough;
+  } | null>(null);
   if (busy && answered !== null && plan === undefined) setAnswered(null);
   const decided =
     answered !== null &&
@@ -235,7 +311,7 @@ export function WaitLine({
       : pr !== undefined
         ? t("act.mergeIn", { pr, repo: name })
         : t("act.mergePlainIn", { repo: name });
-  const mergeReleaseLabel =
+  const mergeReleaseText =
     name === undefined
       ? t("act.mergeRelease")
       : pr !== undefined
@@ -243,6 +319,108 @@ export function WaitLine({
         : t("act.mergeReleasePlainIn", { repo: name });
   const releaseLabel =
     name === undefined ? t("act.release") : t("act.releaseIn", { repo: name });
+  // Through Deploy from a merge: with the release, after the one a CI cuts,
+  // or with none in the cycle.
+  const mergeDeployText = (chain: readonly CourseGoThrough[]) => {
+    const rel = chain.includes("release");
+    const ci = !rel && stepOf(course, "release", repo)?.state === "ci";
+    if (name === undefined) {
+      if (pr === undefined)
+        return rel
+          ? t("go.mergeReleaseDeployPlain")
+          : ci
+            ? t("go.mergeDeployCiPlain")
+            : t("go.mergeDeployPlain");
+      return rel
+        ? t("go.mergeReleaseDeploy", { pr })
+        : ci
+          ? t("go.mergeDeployCi", { pr })
+          : t("go.mergeDeploy", { pr });
+    }
+    if (pr === undefined)
+      return rel
+        ? t("go.mergeReleaseDeployPlainIn", { repo: name })
+        : ci
+          ? t("go.mergeDeployCiPlainIn", { repo: name })
+          : t("go.mergeDeployPlainIn", { repo: name });
+    return rel
+      ? t("go.mergeReleaseDeployIn", { pr, repo: name })
+      : ci
+        ? t("go.mergeDeployCiIn", { pr, repo: name })
+        : t("go.mergeDeployIn", { pr, repo: name });
+  };
+  // goText is the message Go sends through a step of the chain.
+  const goText = (chain: readonly CourseGoThrough[], to: CourseGoThrough) => {
+    if (to === "merge") return mergeLabel;
+    if (to === "release")
+      return chain[0] === "merge" ? mergeReleaseText : releaseLabel;
+    if (chain[0] === "merge") return mergeDeployText(chain);
+    if (chain[0] === "release")
+      return name === undefined
+        ? t("go.releaseDeploy")
+        : t("go.releaseDeployIn", { repo: name });
+    return t("go.deploy");
+  };
+  // stepLabel names a chain of one step on its button.
+  const stepLabel = (s: CourseGoThrough) =>
+    s === "merge"
+      ? mergeLabel
+      : s === "release"
+        ? releaseLabel
+        : t("act.deploy");
+  // subOf says in words what Go through a step does, and the step the chain
+  // holds past it, which waits on the owner again.
+  const target = course.deploy?.target;
+  const subOf = (chain: readonly CourseGoThrough[], to: CourseGoThrough) => {
+    const n = chain.indexOf(to);
+    const parts = chain
+      .slice(0, n + 1)
+      .map((s) =>
+        s === "merge"
+          ? name === undefined
+            ? pr !== undefined
+              ? t("go.merges", { pr })
+              : t("go.mergesPlain")
+            : pr !== undefined
+              ? t("go.mergesIn", { pr, repo: name })
+              : t("go.mergesPlainIn", { repo: name })
+          : s === "release"
+            ? name === undefined
+              ? t("go.releases")
+              : t("go.releasesIn", { repo: name })
+            : target
+              ? t("go.deploysTo", { target })
+              : t("go.deploys"),
+      );
+    const rest = chain[n + 1];
+    const tail =
+      rest === "release"
+        ? t("go.waitsRelease")
+        : rest === "deploy"
+          ? t("go.waitsDeploy")
+          : undefined;
+    const said = parts.join(t("go.and"));
+    return tail ? `${said}${t("go.sep")}${tail}` : said;
+  };
+  // The owner's word sent with the message: the repository when the wait
+  // names one, the commit it holds for; a deploy is the session's.
+  const goOf = (to: CourseGoThrough): CourseGo => {
+    if (kind === "deploy") return { through: to };
+    const head = headOf(course, repo);
+    return {
+      through: to,
+      ...(repo !== undefined && { repo }),
+      ...(head !== undefined && { head }),
+    };
+  };
+  const chain = chainOf(course, kind, repo);
+  // The chain opens through its last step; a pick holds for its own wait
+  // only, a new one opens through the last again.
+  const waitKey = `${kind}:${repo ?? ""}`;
+  const through: CourseGoThrough =
+    pick?.wait === waitKey && chain.includes(pick.to)
+      ? pick.to
+      : (chain[chain.length - 1] ?? "merge");
   // A message would wait behind the open plan's turn: with a plan waiting,
   // the further check goes as that plan's answer, which the agent gets now.
   const checkAgain = () => {
@@ -264,8 +442,10 @@ export function WaitLine({
       {label}
     </button>
   );
+  // A button whose label is the message it sends.
   const sends = (label: string, primary = false) =>
     button(label, () => say.say(label), primary);
+  const go = (to: CourseGoThrough) => say.say(goText(chain, to), goOf(to));
   const acts =
     kind === "mockReview"
       ? [sends(t("act.lookGood"), true)]
@@ -275,12 +455,21 @@ export function WaitLine({
             ...(stale ? [button(t("act.checkAgain"), checkAgain)] : []),
             button(t("act.approve"), approve, true),
           ]
-        : kind === "merge"
-          ? [sends(mergeReleaseLabel), sends(mergeLabel, true)]
-          : kind === "recheck"
-            ? // Optional: the plan can be approved without it.
-              [button(t("act.checkAgain"), checkAgain)]
-            : [sends(releaseLabel, true)];
+        : kind === "recheck"
+          ? // Optional: the plan can be approved without it.
+            [button(t("act.checkAgain"), checkAgain)]
+          : chain.length === 1
+            ? [button(stepLabel(chain[0]), () => go(chain[0]), true)]
+            : [
+                <GoChain
+                  key="chain"
+                  chain={chain}
+                  through={through}
+                  onPick={(to) => setPick({ wait: waitKey, to })}
+                />,
+                button(t("go.go"), () => go(through), true),
+              ];
+  const sub = chain.length > 1 ? subOf(chain, through) : undefined;
   // A stale check always carries both; "?" only from a host that sends
   // neither, which never marks a check stale.
   const read = stepOf(course, "plan_check")?.read ?? "?";
@@ -297,6 +486,7 @@ export function WaitLine({
         <Mark kind="wait" />
         <span className="wl-txt">{text}</span>
         <span className="wl-acts">{acts}</span>
+        {sub && <span className="wl-sub">{sub}</span>}
       </div>
       {stale && <p className="wl-fine wl-stale">{recheck}</p>}
       {(kind === "recheck" || stale) && (
@@ -359,9 +549,76 @@ export function WaitLine({
   );
 }
 
+// GoChain is how far the owner's word goes: the chain's steps as one radio
+// group, filled up to the one picked. Arrow keys move the pick, as in any
+// radio group; Go beside it sends.
+function GoChain({
+  chain,
+  through,
+  onPick,
+}: {
+  chain: readonly CourseGoThrough[];
+  through: CourseGoThrough;
+  onPick: (to: CourseGoThrough) => void;
+}) {
+  const { t } = useTranslation("course");
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const at = chain.indexOf(through);
+  const onKeyDown = (e: KeyboardEvent<HTMLSpanElement>) => {
+    const n = chain.length;
+    const to =
+      e.key === "ArrowRight" || e.key === "ArrowDown"
+        ? (at + 1) % n
+        : e.key === "ArrowLeft" || e.key === "ArrowUp"
+          ? (at - 1 + n) % n
+          : e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? n - 1
+              : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    onPick(chain[to]);
+    refs.current[to]?.focus();
+  };
+  return (
+    <span
+      className="go-chain"
+      role="radiogroup"
+      aria-label={t("go.how")}
+      onKeyDown={onKeyDown}
+    >
+      {chain.map((s, i) => (
+        <button
+          key={s}
+          ref={(el) => {
+            refs.current[i] = el;
+          }}
+          type="button"
+          role="radio"
+          aria-checked={i === at}
+          aria-label={t("go.through", { step: t(`step.${s}`) })}
+          tabIndex={i === at ? 0 : -1}
+          className={i < at ? "go-seg in" : i === at ? "go-seg end" : "go-seg"}
+          onClick={() => onPick(s)}
+        >
+          {t(`step.${s}`)}
+        </button>
+      ))}
+    </span>
+  );
+}
+
 // WaitingOn is the composer bar's word on whom the course waits: the
-// owner, nobody, or the agents at work.
-export function WaitingOn({ now }: { now: Now | undefined }) {
+// owner, nobody, or the agents at work, and how far the owner's word goes
+// while it stands (go).
+export function WaitingOn({
+  now,
+  go,
+}: {
+  now: Now | undefined;
+  go?: CourseGo;
+}) {
   const { t } = useTranslation("course");
   if (now?.mode === "you")
     return (
@@ -369,12 +626,24 @@ export function WaitingOn({ now }: { now: Now | undefined }) {
         {t("who.you")}
       </span>
     );
-  if (now?.mode === "work" || now?.mode === "machine")
+  if (now?.mode === "work" || now?.mode === "machine") {
+    const step = go && t(`step.${go.through}`);
     return (
       <span className="who who-work" role="status">
-        {t("who.working")}
+        {step ? (
+          // A phone's bar has room for the short one only (course.css).
+          <>
+            <span className="who-long">
+              {t("who.workingThrough", { step })}
+            </span>
+            <span className="who-short">{t("who.through", { step })}</span>
+          </>
+        ) : (
+          t("who.working")
+        )}
       </span>
     );
+  }
   return (
     <span className="who" role="status">
       {t("who.nobody")}
