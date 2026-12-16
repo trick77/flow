@@ -23,6 +23,8 @@ const (
 	RecapCommit      = "commit"       // commits added
 	RecapPullRequest = "pull_request" // a pull request opened or changed
 	RecapMergeGuard  = "merge_guard"  // Flow refused a merge, or the person let a commit through
+	RecapSpec        = "spec"         // the approved spec a message carried: its title and the plan's start
+	RecapPlan        = "plan"         // the plan the agent proposed last in a turn: its start
 )
 
 const (
@@ -69,15 +71,21 @@ type RecapResult struct {
 
 const recapPrompt = "You keep the log of a coding session between a person and a coding agent. You get the " +
 	"session's title, the log entries written so far, and what happened since the last entry: the person's " +
-	"messages, the agent's final reply of each turn, commits, pull requests, and merges Flow's merge guard " +
-	"refused or the person let through. Answer in plain text without " +
+	"messages, the agent's final reply of each turn, commits, pull requests, merges Flow's merge guard " +
+	"refused or the person let through, and, when there is one, the start of the approved spec the session " +
+	"builds or of the plan the agent proposed. Answer in plain text without " +
 	"Markdown, in two parts, each starting on its own line with its label. ENTRY: one to three sentences on what " +
-	"happened since the last entry: what was asked, decided, built, rejected or left open. RECAP: at most three " +
-	"short sentences, under 400 characters, that sum up the whole session from all entries and the new one: what " +
-	"it was about, what came of it, what is still open. Lead with the outcome, not the order of events. In both " +
+	"happened since the last entry: what was asked, decided, built, rejected or left open. With no entries so " +
+	"far, the entry opens with what the session is about. RECAP: at most three " +
+	"short sentences, under 400 characters, that say what the whole session is about: its subject and what it " +
+	"is meant to achieve, taken from the spec or plan when one is given, else from the person's messages. It is " +
+	"not an account of what happened: after the subject at most one short sentence on where the work stands, " +
+	"and no deploy, release, check or review tallies unless they are the subject itself. A new entry changes " +
+	"the subject only when the person changed what the session is for. In both " +
 	"parts leave out how the work was done (tools, agents, test method), never name versions, tags or release " +
 	"numbers, and name at most the one detail that matters instead of listing names or flags. Never open with " +
-	"\"The session\" or \"This session\" or their translation; start with the subject or the outcome itself. " +
+	"\"The session\" or \"This session\" or their translation; start with the subject itself. Never write " +
+	"\"the person\", \"the user\" or \"the agent\" or their translation: say what is wanted or was done. " +
 	"Write only what the material says, no guesses and no filler, in the language the " +
 	"person writes in. The two labels stay exactly ENTRY: and RECAP:, in English and upper case, whatever the " +
 	"language of the text."

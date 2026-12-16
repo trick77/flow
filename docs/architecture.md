@@ -1962,7 +1962,12 @@ sidebar's copy is. A folded row shows its running child's words.
 
 **Session recap (helper model).** A session's recap is append-only entries, one per stage, never rewritten, plus a
 recap text the model rebuilds from all entries on every call: a bad answer costs at most that call's recap, never an
-earlier stage. Both live in Flow's database, not in the session log: the log sits in the sandbox and is unreadable
+earlier stage. The recap says what the session is about, not what happened in it (owner decision); the entries are the account. A build from a spec is about the
+spec, not about what the owner typed with it (a note naming the deploy as the goal once made a deploy report of a
+sidebar change):
+the `spec` a `message.user` carries (the first message, a revision sent later) and the plan a turn proposed last
+(`plan.proposed`, a spec session) are items of their own, title and start of the plan, and the first entry names the
+subject, so every later rebuild from the entries has it without a column for it. Both live in Flow's database, not in the session log: the log sits in the sandbox and is unreadable
 while that is stopped, which is when a recap is wanted, and the log has one writer, the session host. The trigger is
 state, not a timer: a session is due while `turn_end_seq > recap_seq` and either it has been quiet for 15 minutes with
 no turn running, or its uncovered finished turns have waited (`recap_pending_at`, since the first turn end, a
@@ -1975,7 +1980,10 @@ session still gets one; sessions archived before the column existed are closed b
 still due. A log the final pass cannot read through every pause closes it too. A closed pass drops the session's log
 directory through the same flowd (see "Session" above): the recap and its entries are all that stays. The cursor
 `recap_seq` moves only in the same transaction as the stored entry, guarded by its old value, so two runs on one stage write once; a stage too small to
-be worth an entry moves the cursor without one. Failures never reach the owner and are counted per cursor, kept while
+be worth an entry moves the cursor without one. Small is measured on everything the agent said at top level, not on
+the one reply that becomes its item, and a turn that ended in an error takes the reply before the last: an
+orchestrator's 29-minute build turn cut by a rate limit ended in the provider's 93-character error line, counted as
+small and got no entry. Failures never reach the owner and are counted per cursor, kept while
 the owner works on: after three of a kind in a row a session pauses (10 min, 1 h, 6 h). A stage the model fails on
 for its input (unusable, refused, filtered) is retried smaller and, after all pauses, skipped without an entry; a
 helper outage or a failed log read stays at 6 h and never drops a stage. A log flowd does not know moves the cursor
