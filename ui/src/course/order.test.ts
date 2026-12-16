@@ -133,7 +133,7 @@ const alone = (c: Course, over: Partial<SessionSummary> = {}): Order =>
   orderOf(ses({ id: "lone", course: c, ...over }), [])!;
 
 describe("stationOf", () => {
-  it("puts every step on one of the four stations, fixes in the workshop", () => {
+  it("puts every step on one of the four stations, fixes in the workshop, the gate at inspection", () => {
     expect(STATIONS).toEqual([
       "planning",
       "workshop",
@@ -143,6 +143,10 @@ describe("stationOf", () => {
     expect(stationOf("plan_check")).toBe("planning");
     expect(stationOf("fixes")).toBe("workshop");
     expect(stationOf("code_review")).toBe("inspection");
+    expect(stationOf("gate")).toBe("inspection");
+    // Shipping holds what the owner's go carries, and only that.
+    expect(stationOf("merge")).toBe("shipping");
+    expect(stationOf("release")).toBe("shipping");
     expect(stationOf("deploy")).toBe("shipping");
   });
 });
@@ -362,6 +366,12 @@ describe("slipOf", () => {
       "release",
       "deploy",
     ]);
+    // The gate is inspected after the review, as the course orders them;
+    // Shipping holds what the owner's go carries.
+    expect(s.stations.map((st) => st.rows.map((r) => r.id)).slice(2)).toEqual([
+      ["code_review", "gate"],
+      ["merge", "release", "deploy"],
+    ]);
     expect(s.at).toEqual({ station: "workshop", row: rowOf(s, "units") });
     expect(s.stations[1]).toMatchObject({ stamp: "running", current: true });
   });
@@ -457,7 +467,7 @@ describe("slipOf", () => {
     expect(stationsOf(slipOf(o, IDLE))).toEqual(["workshop", "shipping"]);
   });
 
-  it("shows an owner's own session that ships only at Shipping", () => {
+  it("shows an owner's own session that ships only at Inspection and Shipping", () => {
     const o = alone({
       ship: true,
       steps: [
@@ -468,9 +478,18 @@ describe("slipOf", () => {
     });
     const s = slipOf(o, IDLE);
     expect(o.planning).toBeUndefined();
-    expect(stationsOf(s)).toEqual(["shipping"]);
+    expect(stationsOf(s)).toEqual(["inspection", "shipping"]);
     expect(rowsOf(s).map((r) => r.stamp)).toEqual(["done", "done", "ci"]);
-    expect(s.stations[0].stamp).toBe("ci");
+    expect(s.stations.map((st) => st.stamp)).toEqual(["done", "ci"]);
+    // No gate (no pre-push hook): its station drops out, as an empty one does.
+    const off = slipOf(
+      alone({
+        ship: true,
+        steps: [step("gate", "off"), step("merge", "pending")],
+      }),
+      IDLE,
+    );
+    expect(stationsOf(off)).toEqual(["shipping"]);
   });
 
   it("lists gate, merge and release once per repository, in course order", () => {
@@ -489,14 +508,54 @@ describe("slipOf", () => {
       spans: [span("merge", 1, F), span("merge", 2, S), span("merge", 3, S)],
     });
     const s = slipOf(o, IDLE);
-    expect(s.stations[1].rows.map((r) => [r.id, r.repo, r.passes])).toEqual([
+    expect(stationsOf(s)).toEqual(["workshop", "inspection", "shipping"]);
+    // Each repository's gate at Inspection, its merge and release at
+    // Shipping, each station in course order.
+    const rows = (i: number) =>
+      s.stations[i].rows.map((r) => [r.id, r.repo, r.passes]);
+    expect(rows(1)).toEqual([
       ["gate", F, 1],
+      ["gate", S, 1],
+    ]);
+    expect(rows(2)).toEqual([
       ["merge", F, 1],
       ["release", F, 0],
-      ["gate", S, 1],
       ["merge", S, 2],
       ["release", S, 1],
     ]);
+  });
+
+  it("lists the session's review and each repository's gate at Inspection, reopened by one repository's stale gate", () => {
+    const F = "trick77/flow";
+    const S = "trick77/ship";
+    const o = alone({
+      steps: [
+        step("units", "done"),
+        step("code_review", "done"),
+        step("fixes", "done"),
+        step("gate", "done", { repo: F }),
+        step("merge", "pending", { repo: F }),
+        step("release", "pending", { repo: F }),
+        step("gate", "stale", { repo: S }),
+        step("merge", "pending", { repo: S }),
+        step("release", "pending", { repo: S }),
+      ],
+      units: [{ id: "f1", step: "fixes", state: "done", at: "x" }],
+    });
+    const s = slipOf(o, IDLE);
+    const insp = s.stations.find((st) => st.station === "inspection")!;
+    expect(insp.rows.map((r) => [r.id, r.repo, r.stamp])).toEqual([
+      ["code_review", undefined, "done"],
+      ["gate", F, "done"],
+      ["gate", S, "stale"],
+    ]);
+    // The first look in course order: ship's stale gate, at Inspection,
+    // not a merge waiting at Shipping.
+    expect(insp).toMatchObject({ stamp: "stale", current: true });
+    expect(s.at).toEqual({ station: "inspection", row: rowOf(s, "gate", S) });
+    expect(
+      s.stations.find((st) => st.station === "shipping")?.current,
+    ).toBeUndefined();
   });
 
   it("folds earlier cycles into a count and the last version released", () => {
@@ -607,6 +666,55 @@ describe("slipOf", () => {
         "missing",
         "refused",
       ]);
+    });
+
+    it("reopens Inspection when the gate goes stale after a done review, as the Workshop does for fixes", () => {
+      const steps = (fixes: CourseStep["state"], gate: CourseStep["state"]) => [
+        step("units", "done"),
+        step("code_review", "done"),
+        step("fixes", fixes),
+        step("gate", gate),
+        step("merge", "pending"),
+        step("release", "pending"),
+      ];
+      const units: Course["units"] = [
+        { id: "f1", step: "fixes", state: "done", at: "x" },
+      ];
+      const of = (s: Slip, station: string) =>
+        s.stations.find((st) => st.station === station)!;
+      // Merge waiting on you: Inspection is through.
+      const ready = slipOf(
+        alone({ steps: steps("done", "done"), units }),
+        IDLE,
+      );
+      expect(of(ready, "inspection")).toMatchObject({ stamp: "done" });
+      expect(of(ready, "inspection").current).toBeUndefined();
+      expect(ready.at?.station).toBe("shipping");
+      // A fix runs: the Workshop holds the course, the gate's earlier pass
+      // counts for nothing, Inspection is to come again.
+      const fixing = slipOf(
+        alone({ steps: steps("running", "done"), units }),
+        IDLE,
+      );
+      expect(fixing.at?.station).toBe("workshop");
+      expect(of(fixing, "inspection").stamp).toBe("pending");
+      expect(rowOf(fixing, "gate")?.stamp).toBe("pending");
+      // The fix pushed past the gate's commit: Inspection again, by the
+      // gate's stamp, not Shipping's wait on the merge.
+      const stale = slipOf(
+        alone({ steps: steps("done", "stale"), units }),
+        IDLE,
+      );
+      expect(of(stale, "inspection")).toMatchObject({
+        stamp: "stale",
+        current: true,
+      });
+      expect(stale.at).toEqual({
+        station: "inspection",
+        row: rowOf(stale, "gate"),
+      });
+      expect(rowOf(stale, "merge")?.stamp).toBe("pending");
+      expect(of(stale, "shipping").current).toBeUndefined();
     });
 
     it("stamps overridden, and keeps missing apart from pending", () => {
@@ -739,7 +847,9 @@ describe("slipOf", () => {
         step("release", "pending"),
       ];
       const last = (c: Course) => {
-        const rows = slipOf(alone(c), WORKING).stations[0].rows;
+        const rows = slipOf(alone(c), WORKING).stations.find(
+          (st) => st.station === "shipping",
+        )!.rows;
         return rows[rows.length - 1];
       };
       expect(
@@ -779,10 +889,12 @@ describe("slipOf", () => {
       const off = slipOf(alone({ steps }), IDLE);
       const on = slipOf(alone({ steps, deployable: true }), IDLE);
       expect(ids(on)).toEqual(["gate", "merge", "release", "deploy"]);
+      const ship = (s: Slip) =>
+        s.stations.find((st) => st.station === "shipping")!;
       // All listed steps through: the station is done, not pending.
-      expect(on.stations[0].stamp).toBe("done");
-      expect(on.stations[0].stamp).toBe(off.stations[0].stamp);
-      expect(on.stations[0].current).toBe(off.stations[0].current);
+      expect(ship(on).stamp).toBe("done");
+      expect(ship(on).stamp).toBe(ship(off).stamp);
+      expect(ship(on).current).toBe(ship(off).current);
       expect(on.at).toEqual(off.at);
       // Waiting at the merge: the merge stays the current row and the
       // owner's; the Deploy row is no current one.
@@ -796,7 +908,7 @@ describe("slipOf", () => {
       expect(w1.at?.row.id).toBe("merge");
       expect(w1.at?.row.stamp).toBe("you");
       expect(w1.at).toEqual(w0.at);
-      expect(w1.stations[0].stamp).toBe(w0.stations[0].stamp);
+      expect(ship(w1).stamp).toBe(ship(w0).stamp);
       expect(rowOf(w1, "deploy")?.stamp).toBe("pending");
     });
 
@@ -836,10 +948,7 @@ describe("slipOf", () => {
       slipOf(
         alone({
           steps: states.map((st, i) =>
-            step(
-              ["gate", "merge", "release", "deploy"][i] as CourseStep["id"],
-              st,
-            ),
+            step(["merge", "release", "deploy"][i] as CourseStep["id"], st),
           ),
         }),
         { status: "working", started: [] },

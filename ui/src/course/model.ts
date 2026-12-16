@@ -134,7 +134,10 @@ export function releaseOf(c: Course, repo?: string): CourseRelease | undefined {
 
 // Station is where the work order slip puts a step: the order is planned,
 // built in the workshop, inspected, shipped. Fixes stand in the workshop
-// though they come after the inspection: they are built there.
+// though they come after the code review: they are built there. The gate is
+// inspected, not shipped: a machine's check like the review's, and a fix
+// pushed after it opens the inspection again. Shipping holds the steps the
+// owner's go carries (merge, release, deploy).
 export type Station = "planning" | "workshop" | "inspection" | "shipping";
 
 export const STATIONS: readonly Station[] = [
@@ -153,7 +156,7 @@ const STATION_OF: Record<CourseStepId, Station> = {
   units: "workshop",
   fixes: "workshop",
   code_review: "inspection",
-  gate: "shipping",
+  gate: "inspection",
   merge: "shipping",
   release: "shipping",
   deploy: "shipping",
