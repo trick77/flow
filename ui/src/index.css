@@ -203,6 +203,10 @@ svg.i {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+svg.i.glyph {
+  fill: currentColor;
+  stroke: none;
+}
 .mono {
   font-family: var(--font-mono);
 }
@@ -817,10 +821,11 @@ a.spec-mark:hover {
   height: 24px;
   color: var(--color-faint);
 }
+/* loom's glyphs at loom's size. */
 .u-meta .code-copy svg,
 .a-meta .code-copy svg {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
 }
 .u-meta .code-copy:hover,
 .u-meta .code-copy:focus-visible,
