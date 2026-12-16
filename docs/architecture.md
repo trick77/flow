@@ -1977,11 +1977,19 @@ crash or a stopped sandbox only delay it; the pass never starts the sandbox. A t
 once it is 15 minutes old, logged past the cursor and neither an entry (`recap_at`) nor a look (`recap_pending_at`)
 is 15 minutes old (owner decision: an orchestrated build runs one turn for 30 minutes and more, which is when a
 recap is wanted; price: more helper calls and an entry on a state between): its run reads to the log's end and the
-turn's slice so far is a stage up to the last seq read, the helper told the turn still runs. A slice small by the
+turn's slice so far is a stage up to the last seq read, the helper told the turn still runs. A turn a sandbox stop
+cut off is no running one (status `failed` with `turn_started_at` kept, `turnCutOff`; the host writes `failed` only
+at a turn's end): the next bring-up logs its lost `turn.ended`, slowly, and the rule above takes it then. A slice small by the
 rule below, or with a plan waiting for the owner's decision, is no call and no cursor move: it waits for what
 follows (`RecapPostpone`), so nothing is skipped. A cursor moved into the turn stamps `recap_pending_at`, so the
 next look is 15 minutes away, also after a restart; the rest of the turn is recapped by the rule above once it
-ends. Several entries per long turn, never one rewritten: each covers its own seqs. A
+ends, never as small, also in the final pass: the recap would say the turn is under way for good ("Done, merged."
+after a running entry got none). It goes with an item that says how the turn ended. No column tells that rest: the
+read starts at the cursor's own event, no `turn.ended` there (and no `turn.started` after it) puts the cursor inside a
+turn, and the last entry ending inside that same turn says an entry found it running (only a running slice or an
+archived tail ends mid-turn): at the cursor, or before it with no turn boundary between, when the skip below moved
+the cursor on (one more short read); a cursor the skip moved into a turn no entry ends in forces nothing. A good read with nothing to store ends a row of
+failed reads too: a postponed look moves no cursor, so the count would never reset. Several entries per long turn, never one rewritten: each covers its own seqs. A
 child is never due, live or archived: its parent's recap covers the work. Archiving opens one final pass (`recap_closed = 0`)
 that reads the log to its end whatever was mirrored, counts a cut-off last turn with owner or agent text as a stage
 and, for a session without a recap, re-reads from the start and recaps its first stage however short, so a short
