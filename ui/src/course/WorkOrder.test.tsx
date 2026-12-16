@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { Course, CourseStep, SessionSummary } from "../api/types.gen";
 import { formatTime } from "../i18n/format";
@@ -52,6 +52,22 @@ const rowOf = (nav: HTMLElement, name: RegExp) =>
   [...nav.querySelectorAll<HTMLElement>(".wo-row")].find((r) =>
     name.test(r.textContent ?? ""),
   ) as HTMLElement;
+
+// The column's height and the slip's content height, as the room for the
+// recap's six lines is measured: .wo-col's clientHeight, the scroller's
+// scrollHeight. jsdom has no layout.
+const size = (c: HTMLElement, colH: number, slipH: number) => {
+  const col = c.querySelector(".wo-col") as HTMLElement;
+  Object.defineProperty(col, "clientHeight", {
+    value: colH,
+    configurable: true,
+  });
+  const scroller = c.querySelector(".wo-slip-in") as HTMLElement;
+  Object.defineProperty(scroller, "scrollHeight", {
+    value: slipH,
+    configurable: true,
+  });
+};
 
 const now = new Date();
 const today = new Date(
@@ -503,5 +519,112 @@ describe("WorkOrder", () => {
     expect(stage()).not.toHaveClass("columned");
     expect(screen.queryByRole("complementary")).toBeNull();
     expect(screen.getByText("stream")).toBeInTheDocument();
+  });
+
+  // The recap's six lines where the column grants them. jsdom has no layout:
+  // the two heights are set by hand (size), and the ResizeObserver is
+  // stubbed and fired by hand, as Recap.test.tsx does.
+  describe("the recap's six lines in the column", () => {
+    let live: Set<() => void>;
+    beforeEach(() => {
+      live = new Set();
+      vi.stubGlobal(
+        "ResizeObserver",
+        class {
+          private readonly fire: () => void;
+          constructor(cb: () => void) {
+            this.fire = () => cb();
+          }
+          observe() {
+            live.add(this.fire);
+          }
+          disconnect() {
+            live.delete(this.fire);
+          }
+        },
+      );
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+    const resize = () =>
+      act(() => {
+        for (const fire of live) fire();
+      });
+
+    it("grants the six lines where the column has room for the slip's own height", () => {
+      const lead = ses({ id: "b", course: mergeCourse(), status: "done" });
+      const { container } = render(
+        <WorkOrder {...of(lead)} recap={{ text: "Gate green." }} />,
+      );
+      const col = container.querySelector(".wo-col") as HTMLElement;
+      // 213.5px of six lines, the 12px gap and the slip's own 200px: room
+      // from 425.5px, so 426px grants them.
+      size(container, 426, 200);
+      resize();
+      expect(col).toHaveClass("roomy");
+      // One pixel less.
+      size(container, 425, 200);
+      resize();
+      expect(col).not.toHaveClass("roomy");
+    });
+
+    it("takes the six lines back when the column shrinks or the slip grows, and grants them again", () => {
+      const lead = ses({ id: "b", course: mergeCourse(), status: "done" });
+      const { container } = render(
+        <WorkOrder {...of(lead)} recap={{ text: "Gate green." }} />,
+      );
+      const col = container.querySelector(".wo-col") as HTMLElement;
+      size(container, 426, 200);
+      resize();
+      expect(col).toHaveClass("roomy");
+      // The column shrinks.
+      size(container, 400, 200);
+      resize();
+      expect(col).not.toHaveClass("roomy");
+      size(container, 426, 200);
+      resize();
+      expect(col).toHaveClass("roomy");
+      // The slip's content grows past the room.
+      size(container, 426, 226);
+      resize();
+      expect(col).not.toHaveClass("roomy");
+      size(container, 426, 200);
+      resize();
+      expect(col).toHaveClass("roomy");
+    });
+
+    it("grants nothing while the column is hidden", () => {
+      const lead = ses({ id: "b", course: mergeCourse(), status: "done" });
+      const { container } = render(
+        <WorkOrder {...of(lead)} recap={{ text: "Gate green." }} />,
+      );
+      const col = container.querySelector(".wo-col") as HTMLElement;
+      size(container, 0, 0);
+      resize();
+      expect(col).not.toHaveClass("roomy");
+    });
+
+    it("holds the recap alone in the column with no slip to measure", () => {
+      let view: ReturnType<typeof render> | undefined;
+      expect(() => {
+        view = render(<WorkOrder recap={{ text: "Gate green." }} />);
+      }).not.toThrow();
+      // CSS gives the alone note its six lines (:only-child): no slip, and
+      // nothing to measure.
+      expect(view?.container.querySelector(".wo-slip")).toBeNull();
+      expect(view?.container.querySelector(".wo-col")).not.toHaveClass("roomy");
+    });
+  });
+
+  it("renders as today without a ResizeObserver: no room is measured", () => {
+    const lead = ses({ id: "b", course: mergeCourse(), status: "done" });
+    const { container, rerender } = render(
+      <WorkOrder {...of(lead)} recap={{ text: "Gate green." }} />,
+    );
+    // Room for six, but nothing measures it without the observer.
+    size(container, 426, 200);
+    rerender(<WorkOrder {...of(lead)} recap={{ text: "Gate green." }} />);
+    expect(container.querySelector(".wo-col")).not.toHaveClass("roomy");
   });
 });
