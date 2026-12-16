@@ -145,6 +145,14 @@ var Routes = []Route{
 	{"GET", "/api/egress/log", "listEgressLog", "egress", false, true, func(a *Areas) http.HandlerFunc { return a.Egress.ListEgressLog }},
 	{"GET", "/api/egress/asks", "listEgressAsks", "egress", false, false, func(a *Areas) http.HandlerFunc { return a.Egress.ListEgressAsks }},
 	{"POST", "/api/egress/asks/{askId}", "answerEgressAsk", "egress", false, false, func(a *Areas) http.HandlerFunc { return a.Egress.AnswerEgressAsk }},
+
+	{"GET", "/api/chats", "listChats", "chats", false, false, func(a *Areas) http.HandlerFunc { return a.Chats.ListChats }},
+	{"POST", "/api/chats", "createChat", "chats", false, false, func(a *Areas) http.HandlerFunc { return a.Chats.CreateChat }},
+	{"POST", "/api/chats/{chatId}/messages", "askChat", "chats", false, false, func(a *Areas) http.HandlerFunc { return a.Chats.AskChat }},
+	{"GET", "/api/chats/{chatId}/events", "streamChatEvents", "chats", false, false, func(a *Areas) http.HandlerFunc { return a.Chats.StreamChatEvents }},
+	{"POST", "/api/chats/{chatId}/interrupt", "interruptChat", "chats", false, false, func(a *Areas) http.HandlerFunc { return a.Chats.InterruptChat }},
+	{"POST", "/api/chats/{chatId}/seen", "markChatSeen", "chats", false, false, func(a *Areas) http.HandlerFunc { return a.Chats.MarkChatSeen }},
+	{"GET", "/api/chats/{chatId}/files/{name}", "readChatFile", "chats", false, false, func(a *Areas) http.HandlerFunc { return a.Chats.ReadChatFile }},
 }
 
 // withDefaults fills every nil area with NotImplemented.
@@ -215,6 +223,9 @@ func withDefaults(a Areas) *Areas {
 	}
 	if a.Egress == nil {
 		a.Egress = n
+	}
+	if a.Chats == nil {
+		a.Chats = n
 	}
 	return &a
 }

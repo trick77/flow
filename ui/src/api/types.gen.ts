@@ -2671,3 +2671,21 @@ export interface PreviewTicket {
   url: string;
   expiresAt: string;
 }
+
+export interface Chat {
+  id: string;
+  title: string;
+  createdAt: string;
+  updatedAt: string;
+  /** An answer is being produced. */
+  running: boolean;
+  /** The last turn ended with a failure. */
+  failed: boolean;
+  /** An answer arrived after the owner last saw the chat. */
+  unread: boolean;
+}
+
+export interface ChatQuestion {
+  /** The question asked. */
+  text: string;
+}

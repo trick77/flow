@@ -3043,3 +3043,23 @@ type PreviewTicket struct {
 	URL       string    `json:"url"`
 	ExpiresAt time.Time `json:"expiresAt"`
 }
+
+// Chat is part of the contract.
+type Chat struct {
+	ID        string    `json:"id"`
+	Title     string    `json:"title"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+	// An answer is being produced.
+	Running bool `json:"running"`
+	// The last turn ended with a failure.
+	Failed bool `json:"failed"`
+	// An answer arrived after the owner last saw the chat.
+	Unread bool `json:"unread"`
+}
+
+// ChatQuestion is part of the contract.
+type ChatQuestion struct {
+	// The question asked.
+	Text string `json:"text"`
+}
