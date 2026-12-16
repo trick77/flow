@@ -1,4 +1,11 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { timeOf } from "../course/model";
@@ -23,18 +30,86 @@ function Meta({ at }: { at?: string }) {
   );
 }
 
-// RecapNote is the recap in the stream's right margin, whole: on a pane wide
-// enough for the margins.
+// The lines the closed note shows: .recap-text.clamp's line-clamp.
+const RECAP_LINES = 4;
+
+// clamped says whether the recap's text runs past its four lines: clamped,
+// the paragraph's full height over the height it shows; open, its height over
+// four lines. Zero height is a hidden note (a narrow pane, a hidden view):
+// that says nothing, nor does a line height that is not known.
+export function clamped(el: HTMLElement): boolean | undefined {
+  if (el.clientHeight === 0) return undefined;
+  if (el.classList.contains("clamp"))
+    return el.scrollHeight > el.clientHeight + 1;
+  const line = parseFloat(getComputedStyle(el).lineHeight);
+  if (!(line > 0)) return undefined;
+  return el.clientHeight > line * RECAP_LINES + 1;
+}
+
+// RecapNote is the recap on top of the column beside the stream, on a pane
+// wide enough for it: four lines, "Show more" for the rest when there is any.
+// It opens by itself when the sandbox goes down (pinned), as the narrow
+// line's panel does: the stream cannot be read then.
 export function RecapNote({ recap }: { recap: Recap }) {
   const { t } = useTranslation("shell");
+  const pinned = recap.pinned ?? false;
+  const [open, setOpen] = useState(pinned);
+  const [wasPinned, setWasPinned] = useState(pinned);
+  if (pinned !== wasPinned) {
+    setWasPinned(pinned);
+    if (pinned) setOpen(true);
+  }
+  const [more, setMore] = useState(false);
+  const text = useRef<HTMLParagraphElement>(null);
+  const textId = useId();
+  // Measured again when the text, its width or the open state changes.
+  useLayoutEffect(() => {
+    const el = text.current;
+    if (!el) return;
+    const measure = () => {
+      const c = clamped(el);
+      if (c !== undefined) setMore(c);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [recap.text, open]);
   if (!recap.text) return null;
+  const foot = more || recap.at;
   return (
-    <aside className="recap-note" aria-label={t("recap")}>
+    <aside
+      className={open ? "recap-note open" : "recap-note"}
+      aria-label={t("recap")}
+    >
       <span className="recap-lbl">{t("recap")}</span>
       <div className="recap-note-in">
-        <p className="recap-text">{recap.text}</p>
-        <Meta at={recap.at} />
+        <p
+          ref={text}
+          id={textId}
+          className={open ? "recap-text" : "recap-text clamp"}
+        >
+          {recap.text}
+        </p>
       </div>
+      {foot && (
+        <div className="recap-foot">
+          {more && (
+            <button
+              type="button"
+              className="thought-more recap-more"
+              aria-expanded={open}
+              aria-controls={textId}
+              onClick={() => setOpen((o) => !o)}
+            >
+              {open ? t("recapLess") : t("recapMore")}
+              <span className="chev" aria-hidden="true" />
+            </button>
+          )}
+          <Meta at={recap.at} />
+        </div>
+      )}
     </aside>
   );
 }

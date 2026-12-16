@@ -128,6 +128,8 @@ export const shell = {
   // The session's recap under the header and its panel.
   recap: "Recap",
   recapUpdated: "Updated {{at}}",
+  recapMore: "Show more",
+  recapLess: "Show less",
   // In place of a part that failed to render; the button renders it again.
   panelBroken: "The diff could not be shown.",
   viewBroken: "This view could not be shown.",

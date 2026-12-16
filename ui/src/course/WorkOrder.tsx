@@ -20,16 +20,16 @@ import { shownCurrent, stepKey, summary } from "./model";
 import type { Order, Slip, SlipRow, Stamp } from "./order";
 import "./workorder.css";
 
-// The work order around the stream (docs/ideas/mocks/work-order.html): the
-// slip in the stream's left margin and the session's recap in its right one
-// on a wide pane; on a middle one the slip at the left and the recap line
-// above the stream; on a narrow one the four stations in a row with the recap
-// under it, above the stream. Which shows is the container query's, on the
-// pane (.wo-host): all are in the page.
+// The work order around the stream (docs/ideas/mocks/work-order.html,
+// work-order-column.html variant E): on a pane wide enough one column left of
+// the stream, the session's recap on top and the slip under it; on a narrow
+// one the four stations in a row with the recap line under it, above the
+// stream. Which shows is the container query's, on the pane (.wo-host): both
+// are in the page.
 
 export interface WorkOrderProps {
   // The order and its slip; absent for a session without a course: the
-  // recap alone stands where it always does.
+  // recap alone stands where it always does, the column's top.
   order?: Order;
   slip?: Slip;
   recap: Recap;
@@ -40,7 +40,7 @@ export interface WorkOrderProps {
   // foot: a line of this page's own under the slip (a spec's: where its
   // plan goes).
   foot?: string;
-  // The stream: the margins lie beside it.
+  // The stream: the column stands beside it.
   children?: ReactNode;
 }
 
@@ -138,7 +138,7 @@ function useFact(order: Order, slip: Slip): string | undefined {
 }
 
 // SlipView is the slip: the order's stations top to bottom, a stamp per
-// step. The same in the margin and in the narrow pane's sheet.
+// step. The same in the column and in the narrow pane's sheet.
 function SlipView({
   order,
   slip,
@@ -152,7 +152,7 @@ function SlipView({
   onStep?: (row: SlipRow) => void;
   canStep?: (row: SlipRow) => boolean;
   foot?: string;
-  className: string;
+  className?: string;
 }) {
   const { t } = useTranslation("course");
   const name = useStepName();
@@ -160,7 +160,10 @@ function SlipView({
   const fact = useFact(order, slip);
   const earlier = slip.earlier;
   return (
-    <nav className={`wo-slip ${className}`} aria-label={t("wo.label")}>
+    <nav
+      className={className ? `wo-slip ${className}` : "wo-slip"}
+      aria-label={t("wo.label")}
+    >
       <div className="wo-slip-in">
         <span className="wo-lbl" aria-hidden="true">
           {t("wo.label")}
@@ -360,15 +363,15 @@ export function WorkOrder({
   children,
 }: WorkOrderProps) {
   const shows = order !== undefined && slip !== undefined;
-  const top = shows || Boolean(recap.text);
-  // The slip stands in the frame, not the stage: on a middle pane it starts
-  // under the header beside the recap line, as in the wide pane's margin.
+  // The column: the recap, the slip, or both; neither, no column, and the
+  // stream keeps the whole pane.
+  const column = shows || Boolean(recap.text);
+  // The column stands in the frame, not the stage: it starts under the
+  // header, the narrow pane's band above the stream gives way to it.
   return (
     <div className="wo-frame">
-      {top && (
-        <div
-          className={`wo-top${shows ? "" : " bare"}${recap.text ? "" : " no-recap"}`}
-        >
+      {column && (
+        <div className={shows ? "wo-top" : "wo-top bare"}>
           <div className="wo-top-in">
             {shows && (
               <StationsRow
@@ -383,18 +386,21 @@ export function WorkOrder({
           </div>
         </div>
       )}
-      {shows && (
-        <SlipView
-          order={order}
-          slip={slip}
-          onStep={onStep}
-          canStep={canStep}
-          foot={foot}
-          className="in-margin"
-        />
+      {column && (
+        <div className="wo-col">
+          <RecapNote recap={recap} />
+          {shows && (
+            <SlipView
+              order={order}
+              slip={slip}
+              onStep={onStep}
+              canStep={canStep}
+              foot={foot}
+            />
+          )}
+        </div>
       )}
-      <div className={shows ? "wo-stage slipped" : "wo-stage"}>
-        <RecapNote recap={recap} />
+      <div className={column ? "wo-stage columned" : "wo-stage"}>
         {children}
       </div>
     </div>

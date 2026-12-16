@@ -352,10 +352,11 @@
   font-size: 0.75rem;
 }
 
-/* The session's recap (Recap.tsx), placed by the work order: whole in the
-   stream's right margin (.recap-note), or two lines above the stream
-   opening a panel that floats over the timeline, pinned in place while the
-   sandbox does not run (.inline). Sans like the rest of the chrome. */
+/* The session's recap (Recap.tsx), placed by the work order: on top of the
+   column beside the stream (.recap-note), four lines and "Show more", or two
+   lines above the stream opening a panel that floats over the timeline,
+   pinned in place while the sandbox does not run (.inline). Sans like the
+   rest of the chrome. */
 .recap-lbl {
   color: var(--color-muted-2);
   font-size: 0.6875rem;
@@ -363,24 +364,64 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
+/* The note: the slip's fill and padding, no border. The padding sits on the
+   label, the scroller and the foot, so the scrollbar stays on the fill's
+   edge and the foot ("Show less") never scrolls away; the last of them
+   carries the bottom padding. */
 .recap-note {
+  display: flex;
   flex-direction: column;
   min-height: 0;
+  border-radius: 8px;
+  background: var(--color-card);
   font-family: var(--font-sans);
 }
 .recap-note .recap-lbl {
   flex: 0 0 auto;
+  padding: 10px 10px 0;
   margin-bottom: 8px;
 }
 .recap-note-in {
   min-height: 0;
   overflow-y: auto;
+  padding: 0 10px;
   scrollbar-width: thin;
+}
+.recap-note-in:last-child {
+  padding-bottom: 11px;
 }
 .recap-note .recap-text {
   color: var(--color-ink-dim);
   font-size: 0.8125rem;
   line-height: 1.25rem;
+}
+.recap-note .recap-text.clamp {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+.recap-foot {
+  flex: 0 0 auto;
+  padding: 0 10px 11px;
+}
+.recap-foot .recap-meta {
+  margin-top: 6px;
+}
+/* .thought-more's look; a chevron down to open, up to close. */
+.recap-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 6px;
+}
+.recap-more > .chev {
+  padding: 0.15rem;
+  transform: translateY(-2px) rotate(45deg);
+}
+.recap-more[aria-expanded="true"] > .chev {
+  transform: translateY(1px) rotate(-135deg);
 }
 .recap-line {
   position: relative;

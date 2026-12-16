@@ -43,9 +43,9 @@ function of(
   return { order, slip: slipOf(order, IDLE) };
 }
 
-// The slip in the margin (the sheet's opens only on a click).
+// The slip in the column (the sheet's opens only on a click).
 const margin = (c: HTMLElement) =>
-  c.querySelector(".wo-frame > nav") as HTMLElement;
+  c.querySelector(".wo-col > nav") as HTMLElement;
 const station = (nav: HTMLElement, name: string) =>
   within(nav).getByRole("region", { name });
 const rowOf = (nav: HTMLElement, name: RegExp) =>
@@ -433,10 +433,10 @@ describe("WorkOrder", () => {
     expect(rowOf(nav, /^Release/)).toHaveTextContent("in CI");
   });
 
-  it("puts the recap in the margin and in a line above the stream", () => {
+  it("puts the recap on top of the column, the slip under it, and in a line above the stream", () => {
     const at = "2026-12-15T07:31:00Z";
     const lead = ses({ id: "b", course: mergeCourse() });
-    render(
+    const { container } = render(
       <WorkOrder
         {...of(lead)}
         recap={{ text: "Moved the effort setting.", at }}
@@ -445,6 +445,11 @@ describe("WorkOrder", () => {
     const note = screen.getByRole("complementary", { name: "Recap" });
     expect(note).toHaveTextContent("Moved the effort setting.");
     expect(note).toHaveTextContent(/^RecapMoved the effort setting\.Updated /);
+    const col = container.querySelector(".wo-col") as HTMLElement;
+    expect([...col.children]).toEqual([note, margin(container)]);
+    expect(container.querySelector(".wo-stage")).toHaveClass("columned");
+    // The recap stands in the column alone, not in a margin of the stream.
+    expect(container.querySelectorAll(".recap-note")).toHaveLength(1);
     const line = screen.getByRole("button", { name: /^Recap/ });
     fireEvent.click(line);
     const panel = screen.getByRole("region", { name: "Recap" });
@@ -463,21 +468,36 @@ describe("WorkOrder", () => {
     expect(screen.getByRole("region", { name: "Recap" })).toBeInTheDocument();
   });
 
-  it("shows the recap alone without a course, nothing without either", () => {
+  it("holds the recap alone in the column without a course, the slip alone without a recap, no column without either", () => {
+    const lead = ses({ id: "b", course: mergeCourse() });
     const { container, rerender } = render(
       <WorkOrder recap={{ text: "Gate green." }}>
         <p>stream</p>
       </WorkOrder>,
     );
+    const col = () => container.querySelector(".wo-col");
+    const stage = () => container.querySelector(".wo-stage");
     expect(screen.queryByRole("navigation")).toBeNull();
-    expect(screen.getByRole("complementary", { name: "Recap" })).toBeVisible();
+    const note = screen.getByRole("complementary", { name: "Recap" });
+    expect([...(col()?.children ?? [])]).toEqual([note]);
+    expect(stage()).toHaveClass("columned");
     expect(container.querySelector(".wo-top")).toHaveClass("bare");
+    rerender(
+      <WorkOrder {...of(lead)} recap={{}}>
+        <p>stream</p>
+      </WorkOrder>,
+    );
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect([...(col()?.children ?? [])]).toEqual([margin(container)]);
+    expect(stage()).toHaveClass("columned");
     rerender(
       <WorkOrder recap={{}}>
         <p>stream</p>
       </WorkOrder>,
     );
+    expect(col()).toBeNull();
     expect(container.querySelector(".wo-top")).toBeNull();
+    expect(stage()).not.toHaveClass("columned");
     expect(screen.queryByRole("complementary")).toBeNull();
     expect(screen.getByText("stream")).toBeInTheDocument();
   });
