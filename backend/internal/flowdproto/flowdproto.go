@@ -421,6 +421,11 @@ type SessionSpec struct {
 	// Deploy is set for a session no session started while a deploy server is registered: its flow tool server offers
 	// deploy. Read at each start; an older flowd ignores it and the session has no deploy tool.
 	Deploy bool `json:"deploy,omitempty"`
+	// DeployTarget is set with Deploy when the session's project has a target on a registered deploy server and the
+	// session is no spec session: only then does the host take the owner's go through deploy (Course.deployable).
+	// Read when Flow builds the spec, which the host takes at its start: a target added or gone later counts from the
+	// host's next start. An older host ignores it and goes by Deploy alone.
+	DeployTarget bool `json:"deployTarget,omitempty"`
 	// Replay plays the recorded demo turn for every message instead of starting the provider's agent: tests and
 	// demos (BACKEND_SESSION_REPLAY), whichever provider the session names. Provider decides the adapter otherwise:
 	// the Claude sidecar, or the OpenCode adapter over the sandbox's opencode serve.

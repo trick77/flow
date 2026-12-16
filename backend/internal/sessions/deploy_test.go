@@ -653,10 +653,49 @@ func TestSpec_deploy(t *testing.T) {
 	if sp := specOf(specSession); !sp.Deploy || !sp.Spec {
 		t.Errorf("spec session: deploy %v, spec %v", sp.Deploy, sp.Spec)
 	}
+	// The go may reach a deploy only where the project has a target on a server: a server that cannot be asked, or a
+	// failed read, counts as none. Never for a started session or a spec session.
+	if sp := spec(plain); sp.DeployTarget {
+		t.Error("no target: deployable")
+	}
 	f.mu.Lock()
-	f.registered = false
+	f.failed = []deploy.ServerView{{Server: edge, Error: deploy.ErrorUnreachable}}
 	f.mu.Unlock()
-	if sp := spec(lead()); sp.Deploy {
+	if sp := spec(plain); sp.DeployTarget {
+		t.Error("an unreachable server: deployable")
+	}
+	f.mu.Lock()
+	f.failed, f.targets = nil, []deploy.ProjectTarget{{Server: edge, Target: deploy.Target{Project: "app", Service: "web"}}}
+	f.calls = nil
+	f.mu.Unlock()
+	if sp := spec(lead()); !sp.Deploy || !sp.DeployTarget {
+		t.Errorf("orchestrator with a target: deploy %v, target %v", sp.Deploy, sp.DeployTarget)
+	}
+	if sp := spec(plain); !sp.DeployTarget {
+		t.Error("standard session with a target: not deployable")
+	}
+	f.mu.Lock()
+	asked := slices.Contains(f.calls, "targets p1")
+	f.mu.Unlock()
+	if !asked {
+		t.Errorf("the project's targets not asked: %v", f.calls)
+	}
+	if sp := specOf(child); sp.DeployTarget {
+		t.Error("started session: deployable")
+	}
+	if sp := specOf(specSession); sp.DeployTarget {
+		t.Error("spec session: deployable")
+	}
+	f.mu.Lock()
+	f.targetsErr = errors.New("db")
+	f.mu.Unlock()
+	if sp := spec(plain); !sp.Deploy || sp.DeployTarget {
+		t.Errorf("unreadable targets: deploy %v, target %v", sp.Deploy, sp.DeployTarget)
+	}
+	f.mu.Lock()
+	f.registered, f.targetsErr = false, nil
+	f.mu.Unlock()
+	if sp := spec(lead()); sp.Deploy || sp.DeployTarget {
 		t.Error("no server: deploy offered")
 	}
 	f.mu.Lock()

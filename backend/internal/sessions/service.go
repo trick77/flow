@@ -2220,6 +2220,8 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 	// session reads the spec session's cache only while its request starts with the very same tool list, and one
 	// tool more or less loses all of it. controlDeploy keeps refusing the call.
 	spec.Deploy = se.ParentID == nil && s.deployOffered(ctx)
+	// Whether the owner's go may reach a deploy: the tool's offer above stays as it is for the prompt cache.
+	spec.DeployTarget = spec.Deploy && rowKind(se) != apitypes.SessionKindSpec && s.deployTargeted(ctx, se.ProjectID)
 	// The preferences count only at a session's first start: flowd keeps those and ignores later ones. A session
 	// that has run goes on without them when the profile cannot be read, so a send, stop or command does not fail
 	// for a value flowd throws away; flowd then falls back to what it kept (or, its spec and log lost, the defaults).

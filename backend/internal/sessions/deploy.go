@@ -70,6 +70,26 @@ func (s *Service) deployOffered(ctx context.Context) bool {
 	return ok
 }
 
+// deployTargetWait bounds deployTargeted: Spec runs on every message's ensureHost, and a deploy server that does not
+// answer must not hold the send for the inventory's full askTimeout.
+const deployTargetWait = 3 * time.Second
+
+// deployTargeted reports whether a project has a target on a registered deploy server, as the deploy tool's target
+// list reads them (deployTargets): only then may the owner's go reach a deploy (SessionSpec.DeployTarget). A server
+// that cannot be asked counts as none, as does a failed read.
+func (s *Service) deployTargeted(ctx context.Context, projectID string) bool {
+	ctx, cancel := context.WithTimeout(ctx, deployTargetWait)
+	defer cancel()
+	targets, _, err := s.Deploy.Targets(ctx, projectID)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.Log.Warn("deploy: reading the project's targets", "project", projectID, "err", err)
+		}
+		return false
+	}
+	return len(targets) > 0
+}
+
 // controlDeploy decides a deploy request: only a session that no session started deploys (childCaller).
 func (s *Service) controlDeploy(ctx context.Context, r flowdproto.ControlRequest) (any, error) {
 	if s.Deploy == nil {

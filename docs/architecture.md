@@ -2677,7 +2677,9 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   that is unknown, every repository's with commits of its own. A clone without a pre-push hook reads gate `off`: the
   guard then checks only the review.
 - A repository whose own CI releases on a push to its default branch (its workflows: such a trigger plus a release
-  job) shows release `ci` once merged, no release button: no command of the agent's releases it. A version tag on
+  job) shows release `ci` once merged, no release button: no command of the agent's releases it. Its release step
+  says so (`selfRelease`) as soon as the host read the workflows, before the merge too, so the slip's go never
+  promises a release command there. A version tag on
   origin that holds the merged commit stamps it `done`; the host reads tags right after the merge, at turn end and
   every 60 s while one waits, up to 30 min per merge. Every other repository's release closes the same way when no
   release command the fold saw did (one by hand, a misread one): read right after the merge and at each turn end,
@@ -2706,10 +2708,15 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   agent reads the text, the note and the guard never read it. It holds while the turn begun after its message can
   still carry it out and ends with that turn: nothing starts a turn when a tag lands or a deploy ends, so a go left
   standing after it would promise what nobody does. It ends sooner with its target step done, a covered step failed
-  (merge refused, deploy failed), commits before the merge whose head is not the one the owner saw, the owner's next
-  message (with a go: the new one) or a new cycle. All from the log, so a restart folds the same. A message with a
-  go is never steered into a running turn: it waits for its own. Through deploy only where the agent is offered the
-  deploy tool (`deployable`): the deploy step itself shows only once the tool was called.
+  (merge refused, deploy failed), HEAD off the commit the owner saw before the merge, the owner's next message (with
+  a go: the new one) or a new cycle. All from the log, so a restart folds the same. The head binds through what the
+  log shows: a go whose head a `commits.added` already passed takes no force (queued behind a turn that committed);
+  inside its turn `commits.added` comes only with the end facts, so the host holds git against the head itself (each
+  read after a push or merge, the guard's read before a merge, and the last read when the go comes) and logs
+  `course.moved`, which the fold judges again. A message with a go is never steered into a running turn: it waits
+  for its own. Through deploy only where the agent is offered the deploy tool and the project has a target on a
+  deploy server (`deployable`, as Flow read the targets for the host's start: a target added or gone later counts
+  from the host's next start); the deploy step itself shows only once the tool was called.
 - Not a security boundary. The host and the agent run as the same uid, so the agent can reach the host socket, and
   the guard is a lock on the standard paths only: a merge through the terminal, `gh api` or a renamed binary passes.
   It catches the agent forgetting a step, not an agent working around it.

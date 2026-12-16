@@ -375,11 +375,12 @@ func (h *Host) courseNow() event.CourseUpdated {
 		Deploy: h.course.Deploy(), Go: h.course.Go(), Deployable: h.deployable()}
 }
 
-// deployable reports whether the agent is offered the deploy tool (adapter.go's condition) and its course has a
-// deploy step: a spec session is offered it for its prompt cache alone, and Flow refuses the call. Callers hold mu.
+// deployable reports whether the agent is offered the deploy tool (adapter.go's condition), its project has a target
+// on a deploy server (SessionSpec.DeployTarget, as Flow read it for this host's start) and its course has a deploy
+// step: a spec session is offered the tool for its prompt cache alone, and Flow refuses the call. Callers hold mu.
 func (h *Host) deployable() bool {
 	s := h.cfg.Spec.Session
-	return s.Deploy && s.ParentID == "" && h.course != nil && !h.course.Spec()
+	return s.Deploy && s.DeployTarget && s.ParentID == "" && h.course != nil && !h.course.Spec()
 }
 
 // courseNote is the course the agent is told ahead of a turn's message whose text for the agent is text: what
@@ -412,11 +413,26 @@ func (h *Host) courseWrite() {
 	h.append(event.KindCourseUpdated, "", c)
 }
 
+// courseMoved logs course.moved when git, as last read, has the go's repository's HEAD off the go's head before its
+// merge (course.GoMoved); its fold ends the go. Callers hold mu.
+func (h *Host) courseMoved() {
+	if h.course == nil || h.stopped {
+		return
+	}
+	if m, ok := h.course.GoMoved(h.courseGit); ok {
+		h.append(event.KindCourseMoved, "", m)
+	}
+}
+
 // courseAfter is what a logged event means for the course beyond its fold: a new stamp to log, and git to read again
 // when the event may have moved HEAD or the remote-tracking ref. Callers hold mu.
 func (h *Host) courseAfter(e event.Event) {
 	if h.course == nil || e.Kind == event.KindCourseUpdated {
 		return
+	}
+	// A go just taken is held against git as last read: the owner may have sent it for a HEAD git has left already.
+	if e.Kind == event.KindMessageUser {
+		h.courseMoved()
 	}
 	switch e.Kind {
 	case event.KindCommitsAdded, event.KindWorktreeAdded, event.KindCourseOverridden:
@@ -461,6 +477,7 @@ func (h *Host) courseReadGit() {
 			case git != nil:
 				h.courseGit = git
 				h.course.SawGit(git, began)
+				h.courseMoved()
 			case len(wts) > 0:
 				h.course.GitUnread()
 			}
@@ -557,6 +574,9 @@ func (h *Host) CourseCheckIn(command, cwd string) hostproto.CourseVerdict {
 	if git != nil {
 		h.courseGit = git
 		h.course.SawGit(git, began)
+		// Logged before the merge runs: a go for another HEAD than the one this merge takes ends here, whatever the
+		// verdict.
+		h.courseMoved()
 	}
 	v := h.course.CheckIn(command, cwd, h.courseGit)
 	if len(v.Missing) == 0 {

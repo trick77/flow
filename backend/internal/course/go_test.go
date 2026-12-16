@@ -2,6 +2,7 @@ package course
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/trick77/flow/internal/event"
@@ -31,10 +32,30 @@ func wantNoGo(t *testing.T, l *log) {
 	}
 }
 
-// reviewedLog is an orchestrator's course whose unit is reviewed and its turn over: ready to merge.
+// reviewedLog is an orchestrator's course whose unit is reviewed and its turn over: ready to merge. Its commits.added
+// comes with the turn's end facts, right before turn.ended, as the host logs it.
 func reviewedLog(t *testing.T) *log {
-	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3").review("r", twoFindings)
-	return l.turnEnded()
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").review("r", twoFindings)
+	return l.commit("c3").turnEnded()
+}
+
+// read is a git read in the host: the fold takes it, then the host logs course.moved when the fold says (GoMoved).
+func (l *log) read(git []Git) *log {
+	l.saw(git)
+	if m, ok := l.f.GoMoved(git); ok {
+		l.add(event.KindCourseMoved, m)
+	}
+	return l
+}
+
+// replayGo folds the log so far afresh: what a restart rebuilds.
+func replayGo(l *log) *event.CourseGo {
+	f := New()
+	f.Defaults = []string{"master"}
+	for _, e := range l.events {
+		f.Apply(e)
+	}
+	return f.Go()
 }
 
 // The go is stamped with its message's time and kept while its steps run; done target steps end it, in the log of a
@@ -136,24 +157,88 @@ func TestGo_endsWithAFailedStep(t *testing.T) {
 	})
 }
 
-// Commits before the merge whose head is not the one the owner saw end it; the same head, or commits after the merge,
-// do not.
-func TestGo_endsWithNewCommitsBeforeTheMerge(t *testing.T) {
-	l := reviewedLog(t).ownerGo("m1", &event.CourseGo{Through: event.CourseGoThroughRelease, Head: "c3"})
-	l.commit("c3")
+// The owner lets c3 go; in that turn the agent commits c4, pushes and merges. commits.added comes only with the
+// turn's end, so it is git, read after the push or by the guard before the merge, that shows HEAD off c3: the host
+// logs course.moved and the go ends there, before the merge. A replay folds the same.
+func TestGo_endsWhenHEADLeavesItsHeadBeforeTheMerge(t *testing.T) {
+	c4 := []Git{{Repo: "o/r", Head: "c4", Pushed: "c4", Hook: true, Ahead: 2}}
+	l := reviewedLog(t)
+	l.saw(pushed)
+	l.ownerGo("m1", &event.CourseGo{Through: event.CourseGoThroughRelease, Head: "c3"})
+	l.read(pushed) // the read after the message: HEAD is still c3
 	wantGo(t, l, event.CourseGoThroughRelease)
+	l.bash("c", "git commit -qam fix", event.ToolStatusOk)
+	l.run("p", "git push", gateOut, event.ToolStatusOk)
+	l.read(c4)
+	if e := l.events[len(l.events)-1]; e.Kind != event.KindCourseMoved {
+		t.Fatalf("no course.moved after the read, last %s", e.Kind)
+	}
+	wantNoGo(t, l)
+	if g := replayGo(l); g != nil {
+		t.Fatalf("replay keeps %+v", g)
+	}
+	l.bash("m", "gh pr merge 12 --rebase", event.ToolStatusOk).commit("c4").turnEnded()
+	wantNoGo(t, l)
+
+	// The same head, another repository's, or HEAD moved only after the merge: it stands until its turn ends.
+	l = reviewedLog(t)
+	l.saw(pushed)
+	l.ownerGo("m1", &event.CourseGo{Through: event.CourseGoThroughRelease, Head: "c3"})
+	l.read(append(slices.Clone(pushed), Git{Repo: "o/other", Head: "x9", Ahead: 1}))
+	l.bash("m", "gh pr merge 12 --rebase", event.ToolStatusOk)
+	l.read([]Git{{Repo: "o/r", Head: "c5", Pushed: "c5", Hook: true, Ahead: 1}})
+	wantGo(t, l, event.CourseGoThroughRelease)
+	l.add(event.KindCommitsAdded, event.CommitsAdded{Repo: "o/other", Count: 1, Ahead: 1, Head: "x9"}).commit("c5")
+	wantGo(t, l, event.CourseGoThroughRelease) // the turn's end facts, after its merge
+	if g := replayGo(l); !reflect.DeepEqual(g, l.f.Go()) {
+		t.Fatalf("replay %+v, live %+v", g, l.f.Go())
+	}
+	l.turnEnded()
+	wantNoGo(t, l)
+
+	// Without a head nothing to compare.
+	l = reviewedLog(t).ownerGo("m1", through(event.CourseGoThroughMerge)).read(c4)
+	wantGo(t, l, event.CourseGoThroughMerge)
+}
+
+// A go queued behind a turn that committed is logged after that turn's end facts: a head it names that the log has
+// seen pass takes no force; the HEAD the log holds now does.
+func TestGo_queuedBehindATurnThatCommitted(t *testing.T) {
+	queued := func(head string) *log {
+		l := reviewedLog(t).ownerGo("m1", nil)
+		l.add(event.KindMessageQueued, event.MessageQueued{MessageID: "m2", Text: "ship it", Origin: event.MessageOriginUser,
+			Go: &event.CourseGo{Through: event.CourseGoThroughRelease, Head: head}})
+		l.commit("c4").turnEnded()
+		return l.ownerGo("m2", &event.CourseGo{Through: event.CourseGoThroughRelease, Head: head})
+	}
+	l := queued("c3")
+	wantNoGo(t, l)
+	if g := replayGo(l); g != nil {
+		t.Fatalf("replay keeps %+v", g)
+	}
+	wantGo(t, queued("c4"), event.CourseGoThroughRelease)
+
+	// No commits.added in the log yet: nothing to hold it against but git, as the host reads it.
+	l = newLog(t).proposed().approved().agent("u1", "implementer").done("u1").review("r", twoFindings).turnEnded()
+	l.ownerGo("m1", &event.CourseGo{Through: event.CourseGoThroughMerge, Head: "c9"})
+	wantGo(t, l, event.CourseGoThroughMerge)
+
+	// Merged already: the go reaches past its merge, a later HEAD is the next cycle's.
+	l = reviewedLog(t)
+	l.bash("m", "gh pr merge 12 --rebase", event.ToolStatusOk).commit("c4").turnEnded()
+	l.ownerGo("m2", &event.CourseGo{Through: event.CourseGoThroughRelease, Head: "c3"})
+	wantGo(t, l, event.CourseGoThroughRelease)
+}
+
+// The turn's end facts still end it: a commits.added of its repository whose head is not the go's, before the merge,
+// in the turn that carries it out (before its turn.ended clears it anyway).
+func TestGo_endsWithTheTurnsCommitsBeforeTheMerge(t *testing.T) {
+	l := reviewedLog(t).ownerGo("m1", &event.CourseGo{Through: event.CourseGoThroughRelease, Head: "c3"})
+	l.bash("c", "git commit -qam fix", event.ToolStatusOk)
 	l.add(event.KindCommitsAdded, event.CommitsAdded{Repo: "o/other", Count: 1, Ahead: 1, Head: "x9"})
 	wantGo(t, l, event.CourseGoThroughRelease) // another repository's
 	l.commit("c4")
 	wantNoGo(t, l)
-
-	l = reviewedLog(t).ownerGo("m1", &event.CourseGo{Through: event.CourseGoThroughRelease, Head: "c3"})
-	l.bash("m", "gh pr merge 12 --rebase", event.ToolStatusOk).commit("c5")
-	wantGo(t, l, event.CourseGoThroughRelease)
-
-	// Without a head nothing to compare.
-	l = reviewedLog(t).ownerGo("m1", through(event.CourseGoThroughMerge)).commit("c4")
-	wantGo(t, l, event.CourseGoThroughMerge)
 }
 
 // The owner's later message replaces it: without a go it ends it, with one it is the new one. Another session's
@@ -239,17 +324,26 @@ func TestGo_onAShipCourse(t *testing.T) {
 	l.bash("rel", "gh workflow run Release", event.ToolStatusOk)
 	wantNoGo(t, l)
 
-	// Merged in an earlier turn; commits in the go's turn open the next cycle.
+	// Merged in an earlier turn; commits in the go's turn, at its end, open the next cycle.
 	l = newShipLog(t)
 	l.commit("c3").saw(pushed)
 	l.bash("m", "gh pr merge 7 --rebase", event.ToolStatusOk).turnEnded()
 	l.ownerGo("m1", through(event.CourseGoThroughDeploy))
-	l.commit("c3") // the merged commit
+	l.bash("c", "git commit -qam more", event.ToolStatusOk)
 	wantGo(t, l, event.CourseGoThroughDeploy)
 	l.commit("c4")
 	if len(l.f.Earlier()) != 1 {
 		t.Fatalf("no new cycle: %+v", l.f.Earlier())
 	}
+	wantNoGo(t, l)
+
+	// Its head binds before the merge as on any course: git read after the agent's commit and push shows HEAD off it.
+	l = newShipLog(t)
+	l.commit("c3").turnEnded()
+	l.saw(pushed)
+	l.ownerGo("m1", &event.CourseGo{Through: event.CourseGoThroughRelease, Head: "c3"})
+	l.bash("c", "git commit -qam more", event.ToolStatusOk).run("p", "git push", gateOut, event.ToolStatusOk)
+	l.read([]Git{{Repo: "o/r", Head: "c4", Pushed: "c4", Hook: true, Ahead: 2}})
 	wantNoGo(t, l)
 }
 
@@ -263,15 +357,24 @@ func TestGo_twoRepositories(t *testing.T) {
 		return l.turnEnded().ownerGo("m1", g)
 	}
 	l := start(&event.CourseGo{Through: event.CourseGoThroughMerge, Repo: "o/b", Head: "b1"})
-	l.add(event.KindCommitsAdded, event.CommitsAdded{Repo: "o/a", Count: 1, Ahead: 1, Head: "a2"})
-	wantGo(t, l, event.CourseGoThroughMerge) // a's commits: not the repository it named
+	l.read([]Git{{Repo: "o/a", Head: "a2", Pushed: "a2", Hook: true, Ahead: 2}, git[1]})
+	wantGo(t, l, event.CourseGoThroughMerge) // a's HEAD moved: not the repository it named
 	l.bashIn("ma", "gh pr merge 1", "/w/s/a", event.ToolStatusOk)
 	wantGo(t, l, event.CourseGoThroughMerge)
 	l.bashIn("mb", "gh pr merge 2", "/w/s/b", event.ToolStatusOk)
 	wantNoGo(t, l)
 
 	l = start(&event.CourseGo{Through: event.CourseGoThroughMerge, Repo: "o/b", Head: "b1"})
-	l.add(event.KindCommitsAdded, event.CommitsAdded{Repo: "o/b", Count: 1, Ahead: 1, Head: "b2"})
+	l.read([]Git{git[0], {Repo: "o/b", Head: "b2", Pushed: "b2", Hook: true, Ahead: 2}})
+	if m := l.events[len(l.events)-1]; m.Kind != event.KindCourseMoved {
+		t.Fatalf("b's HEAD moved, no course.moved: last %s", m.Kind)
+	}
+	wantNoGo(t, l)
+
+	// Queued behind a turn whose end facts moved b's HEAD: it takes no force.
+	l = twoTrees(t).proposed().approved().agent("u1", "implementer").done("u1").review("r1", twoFindings)
+	l.add(event.KindCommitsAdded, event.CommitsAdded{Repo: "o/b", Count: 1, Ahead: 1, Head: "b2"}).turnEnded()
+	l.ownerGo("m1", &event.CourseGo{Through: event.CourseGoThroughMerge, Repo: "o/b", Head: "b1"})
 	wantNoGo(t, l)
 
 	l = start(through(event.CourseGoThroughMerge))

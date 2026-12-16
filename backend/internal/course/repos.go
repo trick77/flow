@@ -958,8 +958,10 @@ func (f *Fold) AwaitingTag() []Awaiting {
 	return out
 }
 
-// ciRelease shows a self-releasing repository's release, merged and not yet tagged, as ci.
+// ciRelease marks a self-releasing repository's release as such in any state (the UI offers no release command
+// for it before the merge either), and shows it as ci once merged and not yet tagged.
 func (f *Fold) ciRelease(repo string, merge, release *event.CourseStep) {
+	release.SelfRelease = f.self[repo]
 	if f.self[repo] && merge.State == event.CourseStateDone && release.State == event.CourseStatePending {
 		release.State = event.CourseStateCi
 	}

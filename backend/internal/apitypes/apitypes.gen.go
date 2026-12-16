@@ -1462,19 +1462,20 @@ var CourseStateValues = []CourseState{CourseStatePending, CourseStateRunning, Co
 
 // CourseStep: One step of the course, as course.updated logs it (contract/events.schema.json, CourseStep).
 type CourseStep struct {
-	ID      CourseStepId `json:"id"`
-	State   CourseState  `json:"state"`
-	Round   int          `json:"round"`
-	At      *time.Time   `json:"at,omitempty"`
-	Commit  string       `json:"commit,omitempty"`
-	Count   int          `json:"count,omitempty"`
-	Cut     bool         `json:"cut,omitempty"`
-	Level   string       `json:"level,omitempty"`
-	Pr      int          `json:"pr,omitempty"`
-	Repo    string       `json:"repo,omitempty"`
-	Version int          `json:"version,omitempty"`
-	Read    int          `json:"read,omitempty"`
-	Spec    *CourseSpec  `json:"spec,omitempty"`
+	ID          CourseStepId `json:"id"`
+	State       CourseState  `json:"state"`
+	Round       int          `json:"round"`
+	At          *time.Time   `json:"at,omitempty"`
+	Commit      string       `json:"commit,omitempty"`
+	Count       int          `json:"count,omitempty"`
+	Cut         bool         `json:"cut,omitempty"`
+	Level       string       `json:"level,omitempty"`
+	Pr          int          `json:"pr,omitempty"`
+	Repo        string       `json:"repo,omitempty"`
+	Version     int          `json:"version,omitempty"`
+	Read        int          `json:"read,omitempty"`
+	Spec        *CourseSpec  `json:"spec,omitempty"`
+	SelfRelease bool         `json:"selfRelease,omitempty"`
 }
 
 // CourseSpec: The approved spec a course's spec step stands for (contract/events.schema.json, CourseSpec).

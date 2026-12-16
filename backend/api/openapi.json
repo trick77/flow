@@ -1741,7 +1741,8 @@
           "repo": { "type": "string" },
           "version": { "type": "integer" },
           "read": { "type": "integer" },
-          "spec": { "$ref": "#/components/schemas/CourseSpec" }
+          "spec": { "$ref": "#/components/schemas/CourseSpec" },
+          "selfRelease": { "type": "boolean" }
         }
       },
       "CourseSpec": {

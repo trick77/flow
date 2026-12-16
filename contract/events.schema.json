@@ -54,6 +54,7 @@
         { "kind": "course.repo", "payload": "CourseRepo" },
         { "kind": "course.pinned", "payload": "CoursePinned" },
         { "kind": "course.tagged", "payload": "CourseTagged" },
+        { "kind": "course.moved", "payload": "CourseMoved" },
         { "kind": "notice", "payload": "Notice" },
         { "kind": "live.snapshot", "payload": "LiveSnapshot", "ephemeral": true },
         { "kind": "stream.caught_up", "payload": "StreamCaughtUp", "ephemeral": true },
@@ -1009,7 +1010,8 @@
         "repo": { "type": "string", "description": "gate, merge, release: the repository (owner/name) the step is for; only while more than one repository is in the cycle, absent otherwise." },
         "version": { "type": "integer", "description": "plan: the plans proposed in the cycle, from 1 (each proposal is the next version); absent before the first." },
         "read": { "type": "integer", "description": "plan_check: the plan version the last check read: the first one proposed after it began; while none has, the version waiting for the owner, else the one the next proposal gets. Absent while no check ran in the cycle." },
-        "spec": { "$ref": "#/$defs/CourseSpec", "description": "spec: the spec session, as the session's first message named it; absent until that message is logged." }
+        "spec": { "$ref": "#/$defs/CourseSpec", "description": "spec: the spec session, as the session's first message named it; absent until that message is logged." },
+        "selfRelease": { "type": "boolean", "description": "release: the repository's own CI cuts the release on merge, as the host read its workflows; set from the moment that is known, before the merge too, whatever the state. Absent otherwise." }
       }
     },
     "CourseSpec": {
@@ -1209,7 +1211,7 @@
         "work": { "type": "array", "items": { "$ref": "#/$defs/CourseWork" }, "description": "Each worktree and clone as the last git read found it, with its gate runs, the course's first repository first; absent before the first read." },
         "deploy": { "$ref": "#/$defs/CourseDeploy", "description": "The last deploy run this session started in the cycle, while its release is the current one; absent when none." },
         "go": { "$ref": "#/$defs/CourseGo", "description": "The owner's last word to go through a step, stamped with its message's time, while it holds: gone once the target step is done, a covered step fails (merge refused, deploy failed), commits come in before the merge whose head is not go.head, a later owner's message carries none, a turn that began at or after it ends, or a new cycle opens. For the UI only: the agent's note and the merge guard do not read it." },
-        "deployable": { "type": "boolean", "description": "The session is offered the deploy tool, so a go through deploy is taken; absent otherwise. The deploy step itself shows only once the session called the tool." }
+        "deployable": { "type": "boolean", "description": "The session is offered the deploy tool and its project has a target on a registered deploy server, as Flow read them when the session's host started; only then is a go through deploy taken. Absent otherwise. The deploy step itself shows only once the session called the tool." }
       }
     },
     "CourseGoThrough": { "type": "string", "enum": ["merge", "release", "deploy"] },
@@ -1258,6 +1260,12 @@
       "description": "A version tag on origin holds repo's pinned merge: its release is done, by its own CI or by a release the session's commands did not show.",
       "required": ["repo", "tag"],
       "properties": { "repo": { "type": "string" }, "tag": { "type": "string" } }
+    },
+    "CourseMoved": {
+      "type": "object",
+      "description": "A git read found repo's HEAD at head, not the commit the owner's go named, while its merge was not done: the go no longer holds.",
+      "required": ["repo", "head"],
+      "properties": { "repo": { "type": "string" }, "head": { "type": "string" } }
     },
     "CourseOverride": {
       "type": "object",

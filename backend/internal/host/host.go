@@ -926,8 +926,9 @@ func (h *Host) apply(c event.Command, p any) error {
 			p = &m
 		}
 		if p.Go != nil && p.Go.Through == event.CourseGoThroughDeploy && !h.deployable() {
-			// Here, not at the server: only the host's spec says whether the agent is offered the deploy tool.
-			return &CommandError{Code: hostproto.CodeInvalid, Detail: "go through deploy: the session is not offered deploy"}
+			// Here, not at the server: only the host's spec says whether the agent is offered the deploy tool and its
+			// project had a target when the host started.
+			return &CommandError{Code: hostproto.CodeInvalid, Detail: "go through deploy: the session has nothing to deploy"}
 		}
 		return h.message(cmd, p)
 	case *event.MessageSendNow:
