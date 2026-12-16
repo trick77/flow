@@ -355,6 +355,11 @@ export const timeline = {
   codeCopied: "Copied",
   codeCopyFailed: "Copy failed",
   codeCopyLabel: "Copy code",
+  // Under the owner's message and a turn's last answer.
+  copyMessage: "Copy message",
+  copyAnswer: "Copy answer",
+  readAloud: "Read aloud",
+  stopReading: "Stop reading",
   previewStopped: "Not running any more.",
   filesChanged_one: "{{n}} file changed",
   filesChanged_other: "{{n}} files changed",

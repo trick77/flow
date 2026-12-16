@@ -25,9 +25,11 @@ import type {
   ToolRow,
   UserItem,
 } from "./fold";
-import { Markdown } from "./Markdown";
+import { CopyButton, Markdown } from "./Markdown";
 import { OpenDiff } from "./OpenDiff";
 import { SessionLink } from "./SessionLink";
+import { SpeakButton } from "./SpeakButton";
+import { markdownToSpeech } from "./speech";
 import { SpecCard } from "./SpecCard";
 import { WorkingDots } from "./WorkingDots";
 
@@ -78,7 +80,12 @@ export function UserMessage({
           attachments={item.attachments}
         />
       )}
-      <div className="u-meta">{formatTime(new Date(item.ts))}</div>
+      <div className="u-meta">
+        <span>{formatTime(new Date(item.ts))}</span>
+        {item.text !== "" && (
+          <CopyButton text={item.text} label={t("copyMessage")} />
+        )}
+      </div>
     </div>
   );
 }
@@ -157,6 +164,7 @@ export function ChildReportedCard({ item }: { item: ChildReportedItem }) {
 }
 
 export function AssistantText({ item }: { item: TextItem }) {
+  const { t } = useTranslation("timeline");
   const answer = (
     <div className={item.live ? "answer live" : "answer"}>
       <Markdown text={item.text} />
@@ -166,7 +174,11 @@ export function AssistantText({ item }: { item: TextItem }) {
   return (
     <div className="a-msg">
       {answer}
-      <div className="a-meta">{formatTime(new Date(item.ts))}</div>
+      <div className="a-meta">
+        <CopyButton text={item.text} label={t("copyAnswer")} />
+        <SpeakButton text={markdownToSpeech(item.text)} />
+        <span>{formatTime(new Date(item.ts))}</span>
+      </div>
     </div>
   );
 }
