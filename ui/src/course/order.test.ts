@@ -1,0 +1,638 @@
+import type {
+  Course,
+  CourseSpan,
+  CourseStep,
+  SessionSummary,
+} from "../api/types.gen";
+import { STATIONS, stationOf } from "./model";
+import { orderOf, slipOf, type Order, type Slip, type SlipRow } from "./order";
+
+const step = (
+  id: CourseStep["id"],
+  state: CourseStep["state"],
+  more: Partial<CourseStep> = {},
+): CourseStep => ({ id, state, round: 1, ...more });
+
+const span = (s: CourseStep["id"], seq: number, repo?: string): CourseSpan => ({
+  step: s,
+  seq,
+  at: "2026-12-15T07:00:00Z",
+  end: "2026-12-15T07:01:00Z",
+  ...(repo && { repo }),
+});
+
+const ses = (
+  over: Partial<SessionSummary> & { id: string },
+): SessionSummary => ({
+  projectId: "p",
+  title: over.id,
+  titlePending: false,
+  provider: "claude",
+  model: "m",
+  mode: "auto",
+  status: "idle",
+  unseen: false,
+  repos: ["flow"],
+  branch: "b",
+  backgroundTasks: 0,
+  lastActivityAt: "2026-12-15T08:00:00Z",
+  createdAt: "2026-12-15T06:00:00Z",
+  ...over,
+});
+
+const IDLE = { started: [] };
+
+// The spec's planning: two mock rounds, the plan v3 approved, checked.
+const specCourse = (plan: CourseStep["state"] = "done"): Course => ({
+  steps: [
+    step("mock", "done", { at: "2026-12-15T07:02:00Z" }),
+    step("mock_review", "done", { at: "2026-12-15T07:10:00Z" }),
+    step("plan", plan, {
+      version: 3,
+      ...(plan === "done" && { at: "2026-12-15T07:31:00Z" }),
+    }),
+    step("plan_check", "done", { at: "2026-12-15T07:26:00Z", read: 3 }),
+  ],
+  spans: [
+    span("mock", 1),
+    span("mock", 5),
+    span("mock_review", 8),
+    span("plan", 10),
+    span("plan_check", 12),
+  ],
+  mocks: [
+    { round: 1, file: "a.html" },
+    { round: 2, file: "a.html" },
+  ],
+});
+
+// The build: from spec v3, one unit session done, one running, a subagent
+// unit beside them.
+const buildCourse = (): Course => ({
+  steps: [
+    step("spec", "done", {
+      at: "2026-12-15T07:31:00Z",
+      spec: { sessionId: "spec", title: "Target", version: 3 },
+    }),
+    step("plan", "none"),
+    step("units", "running", { at: "2026-12-15T07:44:00Z" }),
+    step("code_review", "pending"),
+    step("fixes", "pending"),
+    step("gate", "pending"),
+    step("merge", "pending"),
+    step("release", "pending"),
+    step("deploy", "pending"),
+  ],
+  spans: [span("units", 20)],
+  units: [
+    { id: "u1", step: "units", state: "done", session: true, at: "x" },
+    {
+      id: "u2",
+      step: "units",
+      state: "running",
+      session: true,
+      title: "U2: Deploy step reads the target",
+      at: "x",
+    },
+    { id: "toolu_3", step: "units", state: "running", at: "x" },
+  ],
+});
+
+const spec = ses({
+  id: "spec",
+  kind: "spec",
+  builtBy: "build",
+  course: specCourse(),
+});
+const build = ses({
+  id: "build",
+  role: "orchestrator",
+  specId: "spec",
+  status: "working",
+  course: buildCourse(),
+});
+const u1 = ses({ id: "u1", parentId: "build" });
+const u2 = ses({ id: "u2", parentId: "build" });
+const check = ses({
+  id: "check",
+  parentId: "spec",
+  reviewRole: "plan-reviewer",
+});
+const review = ses({ id: "review", parentId: "build", reviewRole: "reviewer" });
+const stray = ses({ id: "stray", parentId: "build" });
+const all = [spec, build, u1, u2, check, review, stray];
+
+const rowsOf = (s: Slip) => s.stations.flatMap((st) => st.rows);
+const ids = (s: Slip) => rowsOf(s).map((r) => r.id);
+const rowOf = (s: Slip, id: CourseStep["id"], repo?: string) =>
+  rowsOf(s).find((r) => r.id === id && r.repo === repo);
+const stationsOf = (s: Slip) => s.stations.map((st) => st.station);
+
+// A lone orchestrated session with this course.
+const alone = (c: Course, over: Partial<SessionSummary> = {}): Order =>
+  orderOf(ses({ id: "lone", course: c, ...over }), [])!;
+
+describe("stationOf", () => {
+  it("puts every step on one of the four stations, fixes in the workshop", () => {
+    expect(STATIONS).toEqual([
+      "planning",
+      "workshop",
+      "inspection",
+      "shipping",
+    ]);
+    expect(stationOf("plan_check")).toBe("planning");
+    expect(stationOf("fixes")).toBe("workshop");
+    expect(stationOf("code_review")).toBe("inspection");
+    expect(stationOf("deploy")).toBe("shipping");
+  });
+});
+
+describe("orderOf", () => {
+  it("has no order without a course", () => {
+    const plain = ses({ id: "plain" });
+    expect(orderOf(plain, [plain])).toBeUndefined();
+    const kid = ses({ id: "kid", parentId: "plain" });
+    expect(orderOf(kid, [plain, kid])).toBeUndefined();
+    // The parent not listed.
+    expect(orderOf(kid, [kid])).toBeUndefined();
+  });
+
+  it("leads a build with the planning of the spec its spec step names", () => {
+    const o = orderOf(build, all)!;
+    expect(o).toMatchObject({ lead: { id: "build" }, member: "lead" });
+    expect(o.here).toBeUndefined();
+    expect(o.planning?.session.id).toBe("spec");
+    expect(o.planning?.steps.map((s) => s.id)).toEqual([
+      "mock",
+      "mock_review",
+      "plan",
+      "plan_check",
+    ]);
+  });
+
+  it("reads the spec from the spec step, not specId: an approved revision replaces it", () => {
+    const rev = ses({
+      id: "rev",
+      kind: "spec",
+      revisionOf: "build",
+      revisionSentAt: "2026-12-15T09:00:00Z",
+      course: specCourse(),
+    });
+    const c = buildCourse();
+    c.steps[0] = step("spec", "done", {
+      spec: { sessionId: "rev", title: "Target", version: 4 },
+    });
+    const b = { ...build, course: c };
+    expect(orderOf(b, [spec, b, rev])?.planning?.session.id).toBe("rev");
+    // The sent revision is frozen like a built spec: its order is the build's.
+    expect(orderOf(rev, [spec, b, rev])).toMatchObject({
+      lead: { id: "build" },
+      member: "spec",
+      here: { station: "planning" },
+    });
+  });
+
+  it("places a unit session at its unit, by the id the course gives it", () => {
+    expect(orderOf(u2, all)).toMatchObject({
+      lead: { id: "build" },
+      member: "child",
+      here: {
+        station: "workshop",
+        step: "units",
+        unit: { id: "u2", code: "U2", n: 2 },
+      },
+    });
+    // A title without a code: the table's number.
+    expect(orderOf(u1, all)?.here?.unit).toEqual({ id: "u1", n: 1 });
+  });
+
+  it("places a fix unit session at fixes", () => {
+    const c = buildCourse();
+    c.units = [
+      ...c.units!,
+      { id: "f1", step: "fixes", state: "running", session: true, at: "x" },
+    ];
+    const b = { ...build, course: c };
+    const f1 = ses({ id: "f1", parentId: "build" });
+    expect(orderOf(f1, [spec, b, f1])?.here).toEqual({
+      station: "workshop",
+      step: "fixes",
+      unit: { id: "f1", n: 1 },
+    });
+  });
+
+  it("leads a plan check the spec started with the spec's build", () => {
+    expect(orderOf(check, all)).toMatchObject({
+      lead: { id: "build" },
+      member: "child",
+      here: { station: "planning", step: "plan_check" },
+    });
+  });
+
+  it("places a reviewer at the inspection", () => {
+    expect(orderOf(review, all)).toMatchObject({
+      lead: { id: "build" },
+      here: { station: "inspection", step: "code_review" },
+    });
+  });
+
+  it("keeps a child the course does not place read-only, unmarked", () => {
+    const o = orderOf(stray, all)!;
+    expect(o.member).toBe("child");
+    expect(o.here).toBeUndefined();
+  });
+
+  it("shows a built spec the build's order, marked at Planning", () => {
+    const o = orderOf(spec, all)!;
+    expect(o).toMatchObject({
+      lead: { id: "build" },
+      member: "spec",
+      here: { station: "planning" },
+    });
+    expect(o.course).toBe(build.course);
+  });
+
+  it("leads an unbuilt spec with itself", () => {
+    const s = ses({ id: "s", kind: "spec", course: specCourse("running") });
+    expect(orderOf(s, [s])).toMatchObject({
+      lead: { id: "s" },
+      member: "lead",
+    });
+    // Built by a session not listed: its own course still.
+    const b = { ...s, builtBy: "gone" };
+    expect(orderOf(b, [b])?.lead.id).toBe("s");
+  });
+
+  it("marks a subagent unit revealed in the lead's page", () => {
+    expect(orderOf(build, all, "toolu_3")?.here).toEqual({
+      station: "workshop",
+      step: "units",
+      unit: { id: "toolu_3", n: 3 },
+      shown: true,
+    });
+    expect(orderOf(build, all, "nope")?.here).toBeUndefined();
+  });
+});
+
+describe("slipOf", () => {
+  it("fills a build's Planning with the spec's steps, from the spec session", () => {
+    const s = slipOf(orderOf(build, all)!, { status: "working", started: [] });
+    expect(stationsOf(s)).toEqual(STATIONS);
+    expect(s.stations[0].rows).toEqual([
+      {
+        id: "mock",
+        stamp: "done",
+        at: "2026-12-15T07:02:00Z",
+        passes: 2,
+        from: "spec",
+      },
+      {
+        id: "mock_review",
+        stamp: "done",
+        at: "2026-12-15T07:10:00Z",
+        passes: 1,
+        from: "spec",
+      },
+      {
+        id: "plan",
+        stamp: "done",
+        at: "2026-12-15T07:31:00Z",
+        passes: 1,
+        version: 3,
+        from: "spec",
+      },
+      {
+        id: "plan_check",
+        stamp: "done",
+        at: "2026-12-15T07:26:00Z",
+        passes: 1,
+        from: "spec",
+      },
+    ]);
+    expect(s.stations[0].stamp).toBe("done");
+    // No fixes before a fix run began; the plan of no round drops out.
+    expect(ids(s)).toEqual([
+      "mock",
+      "mock_review",
+      "plan",
+      "plan_check",
+      "units",
+      "code_review",
+      "gate",
+      "merge",
+      "release",
+      "deploy",
+    ]);
+    expect(s.at).toEqual({ station: "workshop", row: rowOf(s, "units") });
+    expect(s.stations[1]).toMatchObject({ stamp: "running", current: true });
+  });
+
+  it("draws the spec's planning the same in the spec and in the build", () => {
+    const own = slipOf(
+      orderOf(ses({ id: "spec", kind: "spec", course: specCourse() }), [])!,
+      IDLE,
+    );
+    const strip = (rows: SlipRow[]) => rows.map(({ from: _from, ...r }) => r);
+    expect(strip(slipOf(orderOf(build, all)!, IDLE).stations[0].rows)).toEqual(
+      own.stations[0].rows,
+    );
+  });
+
+  it("shows the build's own spec step when the spec is not listed", () => {
+    const o = orderOf(build, [build])!;
+    expect(o.planning).toBeUndefined();
+    expect(slipOf(o, IDLE).stations[0].rows).toEqual([
+      {
+        id: "spec",
+        stamp: "done",
+        at: "2026-12-15T07:31:00Z",
+        passes: 1,
+        version: 3,
+        from: "spec",
+      },
+    ]);
+  });
+
+  it("marks the row a child works at, and a built spec's station", () => {
+    const unit = slipOf(orderOf(u2, all)!, IDLE);
+    expect(rowOf(unit, "units")?.here).toBe(true);
+    expect(unit.stations.find((st) => st.here)?.station).toBe("workshop");
+    expect(rowOf(slipOf(orderOf(check, all)!, IDLE), "plan_check")?.here).toBe(
+      true,
+    );
+    expect(
+      rowOf(slipOf(orderOf(review, all)!, IDLE), "code_review")?.here,
+    ).toBe(true);
+    const built = slipOf(orderOf(spec, all)!, IDLE);
+    expect(built.stations[0].here).toBe(true);
+    expect(rowsOf(built).some((r) => r.here)).toBe(false);
+    expect(rowsOf(slipOf(orderOf(stray, all)!, IDLE)).some((r) => r.here)).toBe(
+      false,
+    );
+    const shown = slipOf(orderOf(build, all, "toolu_3")!, IDLE);
+    expect(rowOf(shown, "units")?.here).toBe(true);
+  });
+
+  it("shows an unbuilt spec the stations to come empty, waiting on you at the plan", () => {
+    const s = ses({
+      id: "s",
+      kind: "spec",
+      status: "plan",
+      course: specCourse("running"),
+    });
+    const slip = slipOf(orderOf(s, [s])!, IDLE);
+    expect(stationsOf(slip)).toEqual(STATIONS);
+    expect(slip.stations.slice(1).map((st) => [st.rows, st.stamp])).toEqual([
+      [[], "pending"],
+      [[], "pending"],
+      [[], "pending"],
+    ]);
+    expect(rowOf(slip, "plan")).toMatchObject({ stamp: "you", version: 3 });
+    expect(rowOf(slip, "plan")?.at).toBeUndefined();
+    expect(slip.stations[0].stamp).toBe("you");
+  });
+
+  it("drops empty stations on a build", () => {
+    const o = alone({
+      steps: [step("units", "running"), step("merge", "pending")],
+    });
+    expect(stationsOf(slipOf(o, IDLE))).toEqual(["workshop", "shipping"]);
+  });
+
+  it("shows an owner's own session that ships only at Shipping", () => {
+    const o = alone({
+      ship: true,
+      steps: [
+        step("gate", "done", { at: "2026-12-15T09:12:00Z" }),
+        step("merge", "done", { at: "2026-12-15T09:14:00Z", pr: 371 }),
+        step("release", "ci"),
+      ],
+    });
+    const s = slipOf(o, IDLE);
+    expect(o.planning).toBeUndefined();
+    expect(stationsOf(s)).toEqual(["shipping"]);
+    expect(rowsOf(s).map((r) => r.stamp)).toEqual(["done", "done", "ci"]);
+    expect(s.stations[0].stamp).toBe("ci");
+  });
+
+  it("lists gate, merge and release once per repository, in course order", () => {
+    const F = "trick77/flow";
+    const S = "trick77/ship";
+    const o = alone({
+      steps: [
+        step("units", "done"),
+        step("gate", "done", { repo: F }),
+        step("merge", "done", { repo: F }),
+        step("release", "pending", { repo: F }),
+        step("gate", "done", { repo: S }),
+        step("merge", "done", { repo: S }),
+        step("release", "ci", { repo: S }),
+      ],
+      spans: [span("merge", 1, F), span("merge", 2, S), span("merge", 3, S)],
+    });
+    const s = slipOf(o, IDLE);
+    expect(s.stations[1].rows.map((r) => [r.id, r.repo, r.passes])).toEqual([
+      ["gate", F, 1],
+      ["merge", F, 1],
+      ["release", F, 0],
+      ["gate", S, 1],
+      ["merge", S, 2],
+      ["release", S, 1],
+    ]);
+  });
+
+  it("folds earlier cycles into a count and the last version released", () => {
+    const c: Course = {
+      steps: [step("units", "running")],
+      earlier: [
+        { seq: 1, version: "0.1.231" },
+        { seq: 2, version: "0.1.232" },
+        { seq: 3 },
+      ],
+    };
+    expect(slipOf(alone(c), IDLE).earlier).toEqual({
+      cycles: 3,
+      version: "0.1.232",
+    });
+    expect(slipOf(alone({ steps: c.steps }), IDLE).earlier).toBeUndefined();
+  });
+
+  it("counts passes from spans, at least one once a step ran", () => {
+    const o = alone({
+      steps: [
+        step("code_review", "done"),
+        step("gate", "done"),
+        step("merge", "pending"),
+      ],
+      spans: [span("code_review", 1), span("code_review", 9)],
+    });
+    const s = slipOf(o, IDLE);
+    expect(rowOf(s, "code_review")?.passes).toBe(2);
+    expect(rowOf(s, "gate")?.passes).toBe(1);
+    expect(rowOf(s, "merge")?.passes).toBe(0);
+  });
+
+  describe("stamps", () => {
+    it("waits on you at the merge once the gate passed", () => {
+      const s = slipOf(
+        alone({
+          steps: [
+            step("units", "done", { at: "2026-12-15T07:58:00Z" }),
+            step("code_review", "done"),
+            step("gate", "done"),
+            step("merge", "pending"),
+            step("release", "pending"),
+          ],
+        }),
+        IDLE,
+      );
+      expect(rowOf(s, "merge")?.stamp).toBe("you");
+      expect(rowOf(s, "release")?.stamp).toBe("pending");
+      // Done without a time.
+      expect(rowOf(s, "code_review")).toEqual({
+        id: "code_review",
+        stamp: "done",
+        passes: 1,
+      });
+      expect(s.at?.row.id).toBe("merge");
+      expect(s.stations.find((st) => st.station === "shipping")).toMatchObject({
+        stamp: "you",
+        current: true,
+      });
+    });
+
+    it("waits on you because a session the lead started asks", () => {
+      const o = alone({
+        steps: [step("units", "running"), step("merge", "pending")],
+      });
+      expect(
+        rowOf(slipOf(o, { status: "working", started: [] }), "units")?.stamp,
+      ).toBe("running");
+      expect(
+        rowOf(
+          slipOf(o, { status: "working", started: [{ status: "question" }] }),
+          "units",
+        )?.stamp,
+      ).toBe("you");
+    });
+
+    it("never waits on you on a session that ships", () => {
+      const o = alone({
+        ship: true,
+        steps: [step("gate", "done"), step("merge", "pending")],
+      });
+      expect(rowOf(slipOf(o, IDLE), "merge")?.stamp).toBe("pending");
+    });
+
+    it("says refused and missing where a step was passed over, not you", () => {
+      const s = slipOf(
+        alone({
+          steps: [
+            step("units", "done"),
+            step("code_review", "missing"),
+            step("gate", "stale"),
+            step("merge", "refused"),
+            step("release", "pending"),
+          ],
+        }),
+        IDLE,
+      );
+      expect(rowsOf(s).map((r) => r.stamp)).toEqual([
+        "done",
+        "missing",
+        "stale",
+        "refused",
+        "pending",
+      ]);
+      expect(s.stations.map((st) => st.stamp)).toEqual([
+        "done",
+        "missing",
+        "refused",
+      ]);
+    });
+
+    it("stamps overridden, and keeps missing apart from pending", () => {
+      const s = slipOf(
+        alone({
+          steps: [
+            step("code_review", "overridden"),
+            step("plan_check", "missing"),
+          ],
+        }),
+        IDLE,
+      );
+      expect(rowOf(s, "code_review")?.stamp).toBe("overridden");
+      expect(rowOf(s, "plan_check")?.stamp).toBe("missing");
+      // While the lead works, a step to come is not yet the owner's.
+      expect(
+        slipOf(alone({ steps: [step("plan_check", "pending")] }), {
+          status: "working",
+          started: [],
+        }).stations[0].stamp,
+      ).toBe("pending");
+    });
+
+    it("drops steps that do not apply or not in this cycle", () => {
+      const s = slipOf(
+        alone({
+          steps: [
+            step("plan", "none"),
+            step("units", "done"),
+            step("gate", "off"),
+            step("merge", "pending"),
+          ],
+        }),
+        { status: "working", started: [] },
+      );
+      expect(ids(s)).toEqual(["units", "merge"]);
+    });
+  });
+
+  it("ranks a station's stamp by urgency, done only when all rows are", () => {
+    const top = (...states: CourseStep["state"][]) =>
+      slipOf(
+        alone({
+          steps: states.map((st, i) =>
+            step(
+              ["gate", "merge", "release", "deploy"][i] as CourseStep["id"],
+              st,
+            ),
+          ),
+        }),
+        { status: "working", started: [] },
+      ).stations[0].stamp;
+    expect(top("missing", "refused")).toBe("refused");
+    expect(top("running", "missing")).toBe("missing");
+    expect(top("ci", "running")).toBe("running");
+    expect(top("stale", "ci")).toBe("ci");
+    expect(top("overridden", "stale")).toBe("stale");
+    expect(top("pending", "overridden")).toBe("overridden");
+    expect(top("done", "pending")).toBe("pending");
+    expect(top("done", "done")).toBe("done");
+    // The plan waits on you (status plan) beside a running mock, then
+    // beside a check nobody read.
+    const planning = (check: CourseStep["state"]) =>
+      slipOf(
+        alone(
+          {
+            steps: [
+              step("mock", "running"),
+              step("plan", "running", { version: 0 }),
+              step("plan_check", check),
+            ],
+          },
+          { status: "plan" },
+        ),
+        IDLE,
+      ).stations[0];
+    expect(planning("pending").rows.map((r) => r.stamp)).toEqual([
+      "running",
+      "you",
+      "pending",
+    ]);
+    expect(planning("pending").stamp).toBe("you");
+    expect(planning("missing").stamp).toBe("missing");
+    // A version of 0 is none counted.
+    expect(planning("pending").rows[1].version).toBeUndefined();
+  });
+});

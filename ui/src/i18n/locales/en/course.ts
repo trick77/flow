@@ -2,7 +2,7 @@
 // and the merge guard. Owned by the course area.
 export const course = {
   label: "Course",
-  // A station's marker in the stream and its entry in the strip.
+  // A step's marker in the stream and its entry in the strip.
   mark: {
     // A step of one repository; an en space each side of the middot.
     inRepo: "{{name}} · {{repo}}",
@@ -23,7 +23,27 @@ export const course = {
     code: "Code",
     ship: "Ship",
   },
-  // What a station produced, after its talk. An en space each side of
+  // The work order slip's four stations.
+  station: {
+    planning: "Planning",
+    workshop: "Workshop",
+    inspection: "Inspection",
+    shipping: "Shipping",
+  },
+  // A step's stamp on the slip; done prints its time, done without one
+  // this word.
+  stamp: {
+    done: "done",
+    pending: "not yet",
+    running: "running",
+    you: "you",
+    ci: "in CI",
+    stale: "stale",
+    missing: "missing",
+    refused: "refused",
+    overridden: "your pass",
+  },
+  // What a marker's step produced, after its talk. An en space each side of
   // a middot.
   res: {
     round: "Round {{n}}",
@@ -78,12 +98,12 @@ export const course = {
     found: "found {{at}}",
     started: "started {{at}}",
     runLink: "run {{id}}",
-    // The spec station of a build started from a spec.
+    // The spec marker of a build started from a spec.
     specFrom: "Planned and approved in its spec session",
     openSpec: "Open spec session",
     sep: " · ",
   },
-  // The line in the open station where the course waits on the owner, and
+  // The line in the open marker where the course waits on the owner, and
   // its buttons. A button's label is also the message it sends. An en
   // space each side of a middot.
   wait: {
@@ -137,7 +157,7 @@ export const course = {
     deploy: "Deploy",
     spec: "Spec",
   },
-  // A spec session's last station, kept in the UI (the course has no such
+  // A spec session's last marker, kept in the UI (the course has no such
   // step): what builds the approved plan.
   build: {
     name: "Build",
@@ -156,10 +176,10 @@ export const course = {
     start: "Start",
     // The choices, for a screen reader.
     choices: "Ways to build it",
-    // The station's fact once a session builds the spec.
+    // The marker's fact once a session builds the spec.
     builtIn: "Built in {{title}}",
     built: "Built",
-    // A revision's station: its approved plan goes to the build by itself.
+    // A revision's marker: its approved plan goes to the build by itself.
     willSend: "Will be sent to the build session when approved",
     sent: "Sent to the build session",
   },
@@ -176,7 +196,7 @@ export const course = {
     // A repository whose own CI cuts the release once merged.
     ci: "releasing in CI",
   },
-  // The station's fact; the state word when none fits. An en space each
+  // The marker's fact; the state word when none fits. An en space each
   // side of a middot.
   sm: {
     sep: " · ",
