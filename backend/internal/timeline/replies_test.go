@@ -54,13 +54,21 @@ func TestReplies_questionAndPlan(t *testing.T) {
 		t.Errorf("decline command %s %s", c.Kind, c.Data)
 	}
 
-	if code := r.post(t, base+"/plans/p1", `{"decision":"approved","mode":"auto"}`); code != http.StatusNoContent {
+	// A plan reply with no turn open and no plan left open is the host's to refuse: the turn waits on one first.
+	r.fake.Script = planScript
+	if code := r.post(t, base+"/messages", `{"clientId":"m1","text":"plan"}`); code != http.StatusAccepted {
+		t.Fatalf("message: %d", code)
+	}
+	waittest.For(t, "the turn waiting on the plan", func() bool {
+		return r.hostState(t).Status == event.SessionStatusPlan
+	})
+	if code := r.post(t, base+"/plans/pl1", `{"decision":"approved","mode":"auto"}`); code != http.StatusNoContent {
 		t.Fatalf("plan approval: %d", code)
 	}
 	c = r.fake.last()
 	var pr event.PlanReply
 	_ = json.Unmarshal(c.Data, &pr)
-	if c.Kind != event.CmdPlanReply || c.ID != "reply-p1" || pr.Decision != event.PlanReplyDecisionApproved ||
+	if c.Kind != event.CmdPlanReply || c.ID != "reply-pl1" || pr.Decision != event.PlanReplyDecisionApproved ||
 		pr.Mode != event.PermissionModeAuto {
 		t.Errorf("plan command %s %s %+v", c.Kind, c.ID, pr)
 	}

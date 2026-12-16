@@ -1386,8 +1386,9 @@ func (s *Supervisor) Session(ctx context.Context, id string) (flowdproto.Session
 }
 
 // StopSession implements flowdproto.API. The host is told to shut down first (host.shutdown, now), so a turn it runs
-// ends in the log as interrupted with its open request expired, instead of staying open until a next start calls it
-// lost; then the unit is stopped and its environment file and secrets removed; an archive closes the session's
+// ends in the log as interrupted, instead of staying open until a next start calls it lost: an open permission or
+// question expired, an open plan left open on a plain stop (its reply still counts, and starts a turn of its own)
+// and expired on an archive; then the unit is stopped and its environment file and secrets removed; an archive closes the session's
 // terminals before all of that. Those need no spec: one that is missing or unreadable (it lies in the agent's directory) must not keep a host with its
 // credential running. Only the remove step works from the spec: archive is the owner's drop. An OpenCode session goes
 // from opencode serve, the processes left there in the session's directory end, its containers go, every worktree goes,

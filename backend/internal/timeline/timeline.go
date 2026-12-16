@@ -587,11 +587,16 @@ func (a *API) ReplyPermission(w http.ResponseWriter, r *http.Request) {
 		Decision: event.ReplyDecision(in.Decision), Message: in.Message})
 }
 
-// reply sends one owner reply to a request: one per request (the command id is the request's), so a second click or
-// a retry changes nothing; in a stopped sandbox no request is pending (request_not_pending), and the sandbox is not
-// started for it.
+// reply sends one owner reply to a permission or question request: one per request (the command id is the
+// request's), so a second click or a retry changes nothing; in a stopped sandbox no such request is pending
+// (request_not_pending), and the sandbox is not started for it. A plan's reply goes its own way (ReplyPlan).
 func (a *API) reply(w http.ResponseWriter, r *http.Request, se sessions.Session, req string, kind event.CommandKind, payload any) {
 	_, ran, err := a.Sessions.CommandIfRunning(r.Context(), se.ID, "reply-"+req, kind, payload)
+	replied(w, ran, err)
+}
+
+// replied answers a reply: ran false is one that reached no host (a stopped sandbox, not started for it).
+func replied(w http.ResponseWriter, ran bool, err error) {
 	if err == nil && !ran {
 		err = apitypes.Fail(apitypes.ErrorCodeRequestNotPending, "")
 	}
@@ -633,8 +638,8 @@ func normaliseSecret(s string) string {
 // host as allow_once with provided; the host checks that the request is an open secret request and only then moves the value to the
 // secret's name. The reply has its own command id ("secret-" + request id): a deny from another tab under the
 // browser's "reply-" id must not make it a silent duplicate, while a double submit is one reply. A value the host
-// did not take is dropped again. The value goes into no log line, error or event. Like every reply, it never starts
-// a stopped sandbox.
+// did not take is dropped again. The value goes into no log line, error or event. Like a permission or question
+// reply, it never starts a stopped sandbox.
 func (a *API) ProvideSecret(w http.ResponseWriter, r *http.Request) {
 	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
@@ -774,6 +779,9 @@ const maxReplyText = 64 << 10
 
 // ReplyPlan implements httpapi.Timeline: approve (optionally with the mode to go on in: the session's mode changes,
 // held to its cap by the host, which names one when the owner did not) or reject with feedback, which the agent reads as the reason to keep planning.
+// Unlike the other replies it reaches a session that waits for it with no host running (an idle stop and a sandbox
+// stop leave a plan open): sandbox and host start as for a message (sessions.Service.ReplyPlan). A session that does
+// not wait for a plan answer starts nothing: request_not_pending.
 func (a *API) ReplyPlan(w http.ResponseWriter, r *http.Request) {
 	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
@@ -807,8 +815,9 @@ func (a *API) ReplyPlan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	req := r.PathValue("requestId")
-	a.reply(w, r, se, req, event.CmdPlanReply, event.PlanReply{RequestID: req,
+	ran, err := a.Sessions.ReplyPlan(r.Context(), se.ID, req, event.PlanReply{RequestID: req,
 		Decision: event.PlanReplyDecision(in.Decision), Feedback: in.Feedback, Mode: mode})
+	replied(w, ran, err)
 }
 
 // commitID is a whole commit id (SHA-1 or SHA-256): the host compares an override with HEAD as git prints it in

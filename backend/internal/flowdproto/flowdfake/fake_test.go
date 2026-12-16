@@ -178,6 +178,123 @@ func TestQuestionPlanInterruptAndStop(t *testing.T) {
 	}
 }
 
+// A plain stop leaves a turn's open plan open: the turn ends, the status stays plan, and the reply, with no turn
+// open, resolves it and starts a turn of origin plan_reply. A turn that starts first expires it, an archive too, and
+// a reply to a plan not open is not pending.
+func TestPlanSurvivesAPlainStop(t *testing.T) {
+	ctx := context.Background()
+	plan := func(t *testing.T) *Fake {
+		t.Helper()
+		f := newSession(t)
+		f.Script = func(text string) []event.EventDraft {
+			if text != "plan" {
+				return nil
+			}
+			return []event.EventDraft{draft(t, event.KindPlanProposed, event.PlanProposed{RequestID: "pl1", Plan: "# p"})}
+		}
+		send(t, f, cmd(t, "a", event.CmdMessageSend, event.MessageSend{MessageID: "a", Text: "plan",
+			Origin: event.MessageOriginUser}))
+		return f
+	}
+	stopped := func(t *testing.T) *Fake {
+		t.Helper()
+		f := plan(t)
+		if err := f.StopSession(ctx, sid, false); err != nil {
+			t.Fatal(err)
+		}
+		if st, _ := f.Session(ctx, sid); st.Unit != flowdproto.UnitInactive || st.Status != event.SessionStatusPlan {
+			t.Fatalf("after the stop: %+v", st)
+		}
+		if _, err := f.EnsureSession(ctx, flowdproto.SessionSpec{ID: sid, ResumeReason: event.ResumeReasonCommand}); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	const open = "plan.proposed status:plan turn.ended session.resumed"
+	ends := func(t *testing.T, f *Fake, want string) {
+		t.Helper()
+		if got := strings.Join(kinds(t, f), " "); !strings.HasSuffix(got, want) {
+			t.Errorf("log:\n got %s\nwant it to end in %s", got, want)
+		}
+	}
+	reply := event.PlanReply{RequestID: "pl1", Decision: event.PlanReplyDecisionApproved}
+	t.Run("approve", func(t *testing.T) {
+		f := stopped(t)
+		ends(t, f, open)
+		send(t, f, cmd(t, "r", event.CmdPlanReply, reply))
+		ends(t, f, open+" plan.resolved message.user turn.started status:working turn.ended status:done")
+		var msg event.UserMessage
+		var resolved event.PlanResolved
+		for e, err := range f.Events(ctx, sid, 0) {
+			if err != nil || e.Kind == event.KindStreamCaughtUp {
+				break
+			}
+			switch e.Kind {
+			case event.KindMessageUser:
+				_ = json.Unmarshal(e.Data, &msg)
+			case event.KindPlanResolved:
+				_ = json.Unmarshal(e.Data, &resolved)
+			}
+		}
+		if msg.Origin != event.MessageOriginPlanReply || msg.Text != PlanReplyText ||
+			resolved.Decision != event.PlanDecisionApproved || resolved.Mode != event.PermissionModeAuto {
+			t.Errorf("message %+v, resolved %+v", msg, resolved)
+		}
+	})
+	t.Run("reply to another plan", func(t *testing.T) {
+		f := stopped(t)
+		_, err := f.Command(ctx, cmd(t, "r", event.CmdPlanReply, event.PlanReply{RequestID: "other",
+			Decision: event.PlanReplyDecisionApproved}))
+		if !errors.Is(err, flowdproto.ErrNotPending) {
+			t.Errorf("reply to a plan not open: %v", err)
+		}
+		ends(t, f, open)
+	})
+	t.Run("a message first", func(t *testing.T) {
+		f := stopped(t)
+		send(t, f, cmd(t, "b", event.CmdMessageSend, event.MessageSend{MessageID: "b", Text: "x",
+			Origin: event.MessageOriginUser}))
+		ends(t, f, open+" message.user plan.resolved turn.started status:working turn.ended status:done")
+		if _, err := f.Command(ctx, cmd(t, "r", event.CmdPlanReply, reply)); !errors.Is(err, flowdproto.ErrNotPending) {
+			t.Errorf("reply after the plan expired: %v", err)
+		}
+	})
+	t.Run("archive", func(t *testing.T) {
+		f := stopped(t)
+		if err := f.StopSession(ctx, sid, true); err != nil {
+			t.Fatal(err)
+		}
+		ends(t, f, open+" plan.resolved status:done")
+	})
+	t.Run("archive of the open turn", func(t *testing.T) {
+		f := plan(t)
+		if err := f.StopSession(ctx, sid, true); err != nil {
+			t.Fatal(err)
+		}
+		ends(t, f, "plan.proposed status:plan plan.resolved turn.ended status:failed")
+	})
+	t.Run("host.shutdown stop", func(t *testing.T) {
+		f := plan(t)
+		send(t, f, cmd(t, "s", event.CmdHostShutdown, event.HostShutdown{Reason: event.ShutdownReasonStop}))
+		ends(t, f, "plan.proposed status:plan turn.ended")
+	})
+	t.Run("capped at plan", func(t *testing.T) {
+		f := New()
+		if _, err := f.EnsureSession(ctx, flowdproto.SessionSpec{ID: sid, Name: "spec", Provider: event.ProviderClaude,
+			Model: "m", Mode: event.PermissionModePlan, ModeCap: event.PermissionModePlan}); err != nil {
+			t.Fatal(err)
+		}
+		f.Script = func(string) []event.EventDraft {
+			return []event.EventDraft{draft(t, event.KindPlanProposed, event.PlanProposed{RequestID: "pl1", Plan: "# p"})}
+		}
+		send(t, f, cmd(t, "a", event.CmdMessageSend, event.MessageSend{MessageID: "a", Text: "plan",
+			Origin: event.MessageOriginUser}))
+		send(t, f, cmd(t, "s", event.CmdHostShutdown, event.HostShutdown{Reason: event.ShutdownReasonStop}))
+		send(t, f, cmd(t, "r", event.CmdPlanReply, reply))
+		ends(t, f, "turn.ended plan.resolved status:done")
+	})
+}
+
 // DropSessionLog refuses while the archive is left incomplete; after the archive it removes the session.
 func TestDropSessionLog(t *testing.T) {
 	f := newSession(t)
