@@ -155,6 +155,50 @@ export function phaseOf(id: CourseStepId): Phase {
   return PHASES[id];
 }
 
+// Station is where the work order slip puts a step: the order is planned,
+// built in the workshop, inspected, shipped. Fixes stand in the workshop
+// though they come after the inspection: they are built there.
+export type Station = "planning" | "workshop" | "inspection" | "shipping";
+
+export const STATIONS: readonly Station[] = [
+  "planning",
+  "workshop",
+  "inspection",
+  "shipping",
+];
+
+const STATION_OF: Record<CourseStepId, Station> = {
+  spec: "planning",
+  mock: "planning",
+  mock_review: "planning",
+  plan: "planning",
+  plan_check: "planning",
+  units: "workshop",
+  fixes: "workshop",
+  code_review: "inspection",
+  gate: "shipping",
+  merge: "shipping",
+  release: "shipping",
+  deploy: "shipping",
+};
+
+export function stationOf(id: CourseStepId): Station {
+  return STATION_OF[id];
+}
+
+const CODE = /^([^\s:]{1,8}):\s+(.+)$/s;
+
+// unitLabel is a unit's code and title: a title "<code>: <rest>" with a code
+// of at most 8 characters gives both; any other has no code (the units table
+// numbers it) and the whole title.
+export function unitLabel(title: string | undefined): {
+  code?: string;
+  title: string;
+} {
+  const m = CODE.exec(title ?? "");
+  return m ? { code: m[1], title: m[2] } : { title: title ?? "" };
+}
+
 // lane is the course as one repository sees it: the steps of the session and
 // those of s's repository. A step of the session sees them all; with one
 // repository that is every step.
@@ -354,8 +398,8 @@ export function took(
   return sum;
 }
 
-// unitsOf is the course's runs counted for a station (units or fixes), in
-// the order they started.
+// unitsOf is the course's runs counted for a step (units or fixes), in the
+// order they started.
 export function unitsOf(
   c: Course | undefined,
   step: "units" | "fixes",
@@ -372,7 +416,7 @@ function ran(c: Pick<Course, "steps" | "spans">, id: CourseStepId): boolean {
   );
 }
 
-// shownSteps are the steps the station list shows: the mock and its review
+// shownSteps are the steps the marker list shows: the mock and its review
 // only when a mock ran in this cycle (a round count kept from an earlier
 // cycle shows nothing), the fixes only once a fix run began. The gate's
 // state is git's: while a step before it is still to come or runs, a pass
@@ -409,8 +453,8 @@ export function shownSteps(
   );
 }
 
-// shownCurrent is the step the course stands at among the steps the station
-// list shows (shownSteps): where a station waits, works or comes next. A
+// shownCurrent is the step the course stands at among the steps the marker
+// list shows (shownSteps): where a step waits, works or comes next. A
 // hidden step (a fixes step with a round count kept from an earlier cycle)
 // is never where the course stands.
 export function shownCurrent(c: Course): CourseStep | undefined {
@@ -426,7 +470,7 @@ function newestMocks(c: Course): string[] {
 
 // FactOf is what the fact may read besides the step: the course's results
 // (absent on an older host, then the step's own fact), and whether the
-// course waits on the owner at this station.
+// course waits on the owner at this step.
 export interface FactOf {
   course?: Course;
   wait?: boolean;

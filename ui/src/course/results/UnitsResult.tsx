@@ -4,19 +4,9 @@ import type { CourseUnit } from "../../api/types.gen";
 import { formatNumber } from "../../i18n/format";
 import { useFormatDuration } from "../../timeline/time";
 import { Mark, type MarkKind } from "../Dot";
+import { unitLabel } from "../model";
 
-const CODE = /^([^\s:]{1,8}):\s+(.+)$/s;
-
-// unitLabel is a unit's code and title: a title "<code>: <rest>" with a code
-// of at most 8 characters gives both; any other has no code (the table
-// numbers it) and the whole title.
-export function unitLabel(title: string | undefined): {
-  code?: string;
-  title: string;
-} {
-  const m = CODE.exec(title ?? "");
-  return m ? { code: m[1], title: m[2] } : { title: title ?? "" };
-}
+export { unitLabel };
 
 const MARK: Record<CourseUnit["state"], MarkKind> = {
   done: "done",
