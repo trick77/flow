@@ -40,9 +40,9 @@ import {
   UserMessage,
   WorkingIndicator,
 } from "./Cards";
-import { keyOf, ResultRow, StationMarker } from "../course/Marks";
+import { keyOf, ResultRow, StepMarker } from "../course/Marks";
 import { stepKey } from "../course/model";
-import type { Folded, StationItem, Thinking, TimelineItem } from "./fold";
+import type { Folded, MarkerItem, Thinking, TimelineItem } from "./fold";
 import { PermissionCard } from "./PermissionCard";
 import { PlanCard } from "./PlanCard";
 import { PreviewCard } from "./PreviewCard";
@@ -162,7 +162,7 @@ export const Item = memo(function Item({
       return <ChildReportedCard item={item} />;
     case "result":
       return <ResultRow item={item} full={full} sessionId={sessionId} />;
-    case "station":
+    case "marker":
       return null;
   }
 });
@@ -694,7 +694,7 @@ export function Timeline({
     handlers,
   } = useFollow(dock != null, waitingRef, evaluateRef);
   const shown = useReveal(folded);
-  // The owner's own folding of station markers, by key.
+  // The owner's own folding of step markers, by key.
   const [opened, setOpened] = useState<Partial<Record<string, boolean>>>({});
   // The preview shows until the read-back holds all of it (useLogPreview
   // drops it then), whatever the reveal's timers say: they may show the
@@ -712,7 +712,7 @@ export function Timeline({
     ? view.items.filter((item) => !waits(item))
     : view.items;
   // A call asked for from outside (a unit's line in the sidebar): once the
-  // log holds its row, the station section and the group around it open (the
+  // log holds its row, the marker's section and the group around it open (the
   // group by itself, ActivityFold), and the row comes to the view's top when
   // they have rolled open. A call the log does not hold moves nothing.
   const ask = useRevealAsk();
@@ -722,7 +722,7 @@ export function Timeline({
   if (askKey !== undefined) {
     let at: string | undefined;
     for (const it of items) {
-      if (it.type === "station") at = it.key;
+      if (it.type === "marker") at = it.key;
       else if (it.type === "fold" && it.rows.some((r) => r.key === askKey)) {
         askFound = true;
         askSection = at;
@@ -995,20 +995,20 @@ export function Timeline({
       />
     );
   };
-  // The stream, in time: a station's marker folds its section (the items up
+  // The stream, in time: a step's marker folds its section (the items up
   // to the next marker), open by default for the newest marker and while it
   // holds something from the owner's last word (a message, an answered
   // request) on. A result shows in full only as its
   // step's newest. What waits on the owner leaves a trace where it came and
   // shows last.
   const newest = new Map<string, TimelineItem>();
-  let lastMark: StationItem | undefined;
+  let lastMark: MarkerItem | undefined;
   let spoke = -Infinity;
   for (const it of items) {
     if (it.type === "result")
       newest.set(`result:${stepKey({ id: it.step, repo: it.repo })}`, it);
-    if (it.type === "station") {
-      newest.set(`station:${keyOf(it)}`, it);
+    if (it.type === "marker") {
+      newest.set(`marker:${keyOf(it)}`, it);
       lastMark = it;
     }
     const answered =
@@ -1023,23 +1023,23 @@ export function Timeline({
     it.type === "result" &&
     newest.get(`result:${stepKey({ id: it.step, repo: it.repo })}`) === it;
   const waitMark =
-    waitsAt !== undefined ? newest.get(`station:${waitsAt}`) : undefined;
+    waitsAt !== undefined ? newest.get(`marker:${waitsAt}`) : undefined;
   // The sections holding something from the owner's last word on.
-  const recent = new Set<StationItem>();
-  let section: StationItem | undefined;
+  const recent = new Set<MarkerItem>();
+  let section: MarkerItem | undefined;
   for (const it of items) {
-    if (it.type === "station") section = it;
+    if (it.type === "marker") section = it;
     else if (section && (it.seq ?? spoke) >= spoke) recent.add(section);
   }
   const stream: ReactNode[] = [];
   const asks: TimelineItem[] = [];
   let hidden = false;
   for (const it of items) {
-    if (it.type === "station") {
+    if (it.type === "marker") {
       const open = opened[it.key] ?? (it === lastMark || recent.has(it));
       hidden = !open;
       stream.push(
-        <StationMarker
+        <StepMarker
           key={it.key}
           item={it}
           open={open}

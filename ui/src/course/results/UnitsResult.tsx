@@ -24,7 +24,7 @@ const MARK: Record<CourseUnit["state"], MarkKind> = {
   failed: "failed",
 };
 
-// UnitsResult is the units station's table: a row per unit with its code,
+// UnitsResult is the units step's table: a row per unit with its code,
 // title, files, lines added and time, and a total once one is done. A
 // running unit shows no figures; a started session's are not seen here (a
 // dash), and the total then says it counts what was seen.
@@ -33,7 +33,7 @@ export function UnitsResult({
   total,
 }: {
   units: readonly CourseUnit[];
-  // How long the station took once done; the total's time.
+  // How long the step took once done; the total's time.
   total?: number;
 }) {
   const { t } = useTranslation("course");

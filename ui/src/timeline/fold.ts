@@ -370,11 +370,11 @@ export interface PlanItem extends Placed {
   open: boolean;
 }
 
-// A station's marker: where a pass of a course step began (its span's seq,
+// A step's marker: where a pass of a course step began (its span's seq,
 // often before the course.updated that named it). course is the snapshot as
 // of the pass's last change while it was its step's newest.
-export interface StationItem extends Placed {
-  type: "station";
+export interface MarkerItem extends Placed {
+  type: "marker";
   key: string;
   seq: number;
   span: CourseSpan;
@@ -465,7 +465,7 @@ export type TimelineItem =
   | NoticeItem
   | ChildStartedItem
   | ChildReportedItem
-  | StationItem
+  | MarkerItem
   | ResultItem;
 
 // The agent thinks right now: the open turn's latest activity is a thinking
@@ -1132,12 +1132,12 @@ function createFolder(): Folder {
   let compactions: Compaction[] = [];
   let compactedNow: Compaction | undefined;
   let fileTouches = 0;
-  // The course's station markers and results in seq order, kept apart from
+  // The course's step markers and results in seq order, kept apart from
   // items and merged in by seq (snapshot). Markers stay once seen: the
   // host's span list drops its oldest. Per step: its result's print, the
   // data its newest result shows and that result.
-  let marks: (StationItem | ResultItem)[] = [];
-  const stationSig = new Map<string, string>();
+  let marks: (MarkerItem | ResultItem)[] = [];
+  const markerSig = new Map<string, string>();
   const prints = new Map<string, string>();
   const datas = new Map<string, string>();
   const results = new Map<string, ResultItem>();
@@ -1532,7 +1532,7 @@ function createFolder(): Folder {
   // its seq, a changed one in its old place. A result stays in the section
   // of the pass that made it: before another step's marker of its seq (the
   // snapshot that ends a check begins the plan again).
-  const place = (m: StationItem | ResultItem) => {
+  const place = (m: MarkerItem | ResultItem) => {
     const at = marks.findIndex((x) => x.key === m.key);
     marks = [...marks];
     if (at >= 0) {
@@ -1545,7 +1545,7 @@ function createFolder(): Folder {
         x.seq > m.seq ||
         (own !== false &&
           x.seq === m.seq &&
-          x.type === "station" &&
+          x.type === "marker" &&
           stepKey({ id: x.span.step, repo: x.span.repo }) !== own),
     );
     marks.splice(i < 0 ? marks.length : i, 0, m);
@@ -1563,18 +1563,18 @@ function createFolder(): Folder {
     }
     for (const sp of c.spans ?? []) {
       const k = stepKey({ id: sp.step, repo: sp.repo });
-      const key = `station:${k}:${sp.seq}`;
+      const key = `marker:${k}:${sp.seq}`;
       const step = c.steps.find((s) => stepKey(s) === k);
       const latest = newest.get(k) === sp;
       const sig = latest
         ? JSON.stringify([sp, step, step && resultData(c, step)])
         : JSON.stringify(sp);
-      const had = marks.find((m) => m.key === key) as StationItem | undefined;
-      if (had !== undefined && stationSig.get(key) === sig) continue;
+      const had = marks.find((m) => m.key === key) as MarkerItem | undefined;
+      if (had !== undefined && markerSig.get(key) === sig) continue;
       if (had !== undefined && !latest && had.span.end === sp.end) continue;
-      stationSig.set(key, sig);
+      markerSig.set(key, sig);
       place({
-        type: "station",
+        type: "marker",
         key,
         seq: sp.seq,
         span: sp,
@@ -1612,7 +1612,7 @@ function createFolder(): Folder {
       results.set(k, r);
       place(r);
     }
-    // A new station closes the turn's open group: what the agent does next
+    // A new marker closes the turn's open group: what the agent does next
     // shows below its marker.
     if (added) closeTurnFold(openTurn);
   };

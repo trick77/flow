@@ -65,7 +65,7 @@ describe("now", () => {
     });
   });
 
-  it("stands where the station list does when a fixes round count stays from an earlier cycle", () => {
+  it("stands where the step list does when a fixes round count stays from an earlier cycle", () => {
     // Cycle 1 ran fixes and merged; cycle 2's units, review (no findings)
     // and gate are done, the session idle. Fixes is pending but not shown.
     const c: Course = {

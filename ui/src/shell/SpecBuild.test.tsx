@@ -146,7 +146,7 @@ function mount(
 // The Build step in the course strip, its fact as its title.
 const build = () => document.querySelector(".strip .stn.trail");
 
-describe("a spec session's Build station", () => {
+describe("a spec session's Build step", () => {
   beforeEach(() => {
     FakeEventSource.reset();
     vi.stubGlobal("fetch", vi.fn(notFound));

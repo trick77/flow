@@ -902,7 +902,7 @@ function MainView({
   // links: the specs and builds around the session (specLinks).
   links?: SpecLinks;
   // onBuild opens the new session page to build from this spec session, the
-  // way picked on its Build station.
+  // way picked on its Build step.
   onBuild?: (specId: string, way: BuildWay) => void;
   // onRevise opens the new session page for a revision of this built spec.
   onRevise?: (specId: string) => void;
@@ -1136,7 +1136,7 @@ function MainView({
   const narrow = useMediaQuery(NARROW);
   const compact = useMediaQuery(COMPACT);
   // A ship course (a standard session's merge, release and deploy) feeds the
-  // sidebar's line only: no stations, no wait line, no refusal.
+  // sidebar's line only: no steps, no wait line, no refusal.
   const steered =
     session.course && !session.course.ship ? session.course : undefined;
   // Where the course stands, from the status the view shows.
@@ -1179,7 +1179,7 @@ function MainView({
         ?.models.find((m) => m.id === session.model)?.specReviewer
     : undefined;
   const busy = status === "working" || status === "queued";
-  // A spec session's Build station: what builds the approved plan.
+  // A spec session's Build step: what builds the approved plan.
   const { t: tc } = useTranslation("course");
   const frozen = specFrozen(session);
   const buildTitle = links.build && titleOf(links.build);
@@ -1489,7 +1489,7 @@ function MainView({
                         onFailedTaken={(id) => takeFailed(session.id, id)}
                         status={
                           // An approved spec at rest waits on the Build
-                          // station's choice, which says so itself: "nobody"
+                          // step's choice, which says so itself: "nobody"
                           // here would contradict it.
                           (session.role === "orchestrator" ||
                             (spec &&

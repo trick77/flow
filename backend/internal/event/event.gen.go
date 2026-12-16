@@ -1455,7 +1455,7 @@ var CourseUnitStateValues = []CourseUnitState{CourseUnitStateRunning, CourseUnit
 type CourseUnit struct {
 	// The Agent call's tool id, or the started session's id.
 	ID string `json:"id"`
-	// The station the run counted for: units or fixes.
+	// The step the run counted for: units or fixes.
 	Step CourseStepId `json:"step"`
 	// What the run was briefed as (the Agent call's description, or the started session's title), cut to 200 bytes;
 	// absent when empty.

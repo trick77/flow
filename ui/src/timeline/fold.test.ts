@@ -1848,7 +1848,7 @@ describe("the course in the stream", () => {
       mk("assistant.text", { blockId: "b", text: "ok" }, { seq: 3, turn: t }),
       upd(4, course([{ step: "plan", seq: 1 }])),
     ]);
-    expect(kinds(f)).toEqual(["station@1", "user@1", "text@3"]);
+    expect(kinds(f)).toEqual(["marker@1", "user@1", "text@3"]);
   });
 
   it("puts a changed result at the event's seq, nothing for the same snapshot", () => {
@@ -1866,7 +1866,7 @@ describe("the course in the stream", () => {
       upd(5, two),
     ]);
     expect(kinds(f)).toEqual([
-      "station@1",
+      "marker@1",
       "user@1",
       "result@2",
       "text@3",
@@ -1888,7 +1888,7 @@ describe("the course in the stream", () => {
         ),
       ),
     ]);
-    expect(kinds(f)).toEqual(["station@1", "user@1", "result@2", "station@2"]);
+    expect(kinds(f)).toEqual(["marker@1", "user@1", "result@2", "marker@2"]);
   });
 
   it("closes the turn's open group for a new marker, not for a result", () => {
@@ -1909,7 +1909,7 @@ describe("the course in the stream", () => {
       upd(5, course([{ step: "units", seq: 5 }], running)),
       read("c", 6),
     ]);
-    expect(kinds(f)).toEqual(["fold@2", "result@3", "station@5", "fold@6"]);
+    expect(kinds(f)).toEqual(["fold@2", "result@3", "marker@5", "fold@6"]);
   });
 
   it("updates the newest result in place while only its figures change", () => {
@@ -1987,14 +1987,14 @@ describe("the course in the stream", () => {
       ),
     ]);
     const order = f.items
-      .filter((i) => i.type === "station" || i.type === "result")
+      .filter((i) => i.type === "marker" || i.type === "result")
       .map((i) =>
-        i.type === "station" ? `station:${i.span.step}` : `result:${i.step}`,
+        i.type === "marker" ? `marker:${i.span.step}` : `result:${i.step}`,
       );
     expect(order).toEqual([
-      "station:plan_check",
+      "marker:plan_check",
       "result:plan_check",
-      "station:plan",
+      "marker:plan",
     ]);
   });
 
@@ -2014,7 +2014,7 @@ describe("the course in the stream", () => {
       mk("assistant.text", { blockId: "b2", text: "waiting" }, { seq: 6 }),
       upd(7, snap("done", 2, [o1, o2])),
     ]);
-    expect(kinds(f).filter((k) => !k.startsWith("station"))).toEqual([
+    expect(kinds(f).filter((k) => !k.startsWith("marker"))).toEqual([
       "user@1",
       "result@3",
       "text@4",
@@ -2036,7 +2036,7 @@ describe("the course in the stream", () => {
       mk("assistant.text", { blockId: "b1", text: "merged" }, { seq: 4 }),
       upd(5, snap("b", [{ seq: 5 }])),
     ]);
-    expect(kinds(f).filter((k) => !k.startsWith("station"))).toEqual([
+    expect(kinds(f).filter((k) => !k.startsWith("marker"))).toEqual([
       "user@1",
       "result@3",
       "text@4",
@@ -2052,7 +2052,7 @@ describe("the course in the stream", () => {
       upd(4, course([{ step: "gate", seq: 4, repo: "o/flow" }])),
     ]);
     expect(
-      f.items.filter((i) => i.type === "station").map((i) => i.key),
-    ).toEqual(["station:gate@o/ship:2", "station:gate@o/flow:4"]);
+      f.items.filter((i) => i.type === "marker").map((i) => i.key),
+    ).toEqual(["marker:gate@o/ship:2", "marker:gate@o/flow:4"]);
   });
 });

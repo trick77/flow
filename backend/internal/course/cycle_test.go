@@ -97,7 +97,7 @@ func fromLog(steps []event.CourseStep) []event.CourseStep {
 
 func tp(t time.Time) *time.Time { return &t }
 
-func TestCycle_earlierKeepsTheNewestStations(t *testing.T) {
+func TestCycle_earlierKeepsTheNewestSteps(t *testing.T) {
 	l, _ := mergedLog(t)
 	steps, spans := l.f.Steps(pushed), l.f.Spans()
 	l.agent("u2", "implementer")

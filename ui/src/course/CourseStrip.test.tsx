@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 
 import type { Course, CourseSpan, CourseStep } from "../api/types.gen";
-import type { StationItem } from "../timeline/fold";
+import type { MarkerItem } from "../timeline/fold";
 import { CourseStrip } from "./CourseStrip";
 
 const T = "2026-12-12T14:00:00Z";
@@ -15,9 +15,9 @@ const step = (
   round: 1,
 });
 
-const pass = (span: CourseSpan, course: Course): StationItem => ({
-  type: "station",
-  key: `station:${span.step}:${span.seq}`,
+const pass = (span: CourseSpan, course: Course): MarkerItem => ({
+  type: "marker",
+  key: `marker:${span.step}:${span.seq}`,
   seq: span.seq,
   span,
   course,

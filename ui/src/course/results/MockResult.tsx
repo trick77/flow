@@ -6,7 +6,7 @@ import { clear, show } from "../../notify";
 import { openPreview } from "../../preview/openPreview";
 import { Mark } from "../Dot";
 
-// MockResult is the mock station's result: a line per page per round, the
+// MockResult is the mock step's result: a line per page per round, the
 // newest round first, older rounds dimmed; a page the session's files
 // preview serves opens there.
 export function MockResult({

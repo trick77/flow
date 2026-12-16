@@ -62,7 +62,7 @@ import type { BuildWay } from "../course/BuildChoice";
 import { readySpecs, specFrozen, specVersion } from "../shell/specs";
 
 // SpecPick is a spec session New session is asked to start from: a build
-// (as: the way picked on its Build station), or a revision of a built spec
+// (as: the way picked on its Build step), or a revision of a built spec
 // (as revise); a new seq is a new ask.
 export interface SpecPick {
   id: string;
@@ -140,7 +140,7 @@ export function NewSession({
   // The app's session list: the project's ready specs come from it.
   sessions?: readonly SessionSummary[];
   // The spec session a link asked to build from (/new?spec=<id>) or the
-  // Build station picked: Build, on its project, with it in the box; or a
+  // Build step picked: Build, on its project, with it in the box; or a
   // built spec to revise.
   specPick?: SpecPick;
   hidden?: boolean;
@@ -251,7 +251,7 @@ export function NewSession({
   const [specId, setSpecId] = useState<string | undefined>(
     revising ? undefined : specPick?.id,
   );
-  // The way the Build station picked: its default model.
+  // The way the Build step picked: its default model.
   const [way, setWay] = useState<BuildWay | undefined>(
     specPick?.as === "revise" ? undefined : specPick?.as,
   );
@@ -704,7 +704,7 @@ export function NewSession({
       setProjectId(project.id);
     }
     setSpecId(id);
-    // The Build station's way was for the spec it came with.
+    // The Build step's way was for the spec it came with.
     setWay(undefined);
     setLost(false);
     textarea.current?.focus({ preventScroll: true });

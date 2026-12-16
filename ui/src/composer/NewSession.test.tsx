@@ -1389,7 +1389,7 @@ describe("NewSession", () => {
       );
     });
 
-    it("starts the way the Build station picked", async () => {
+    it("starts the way the Build step picked", async () => {
       serve(compCatalog);
       const props = view({
         sessions,
@@ -1409,7 +1409,7 @@ describe("NewSession", () => {
       });
     });
 
-    it("forgets the Build station's way once the spec is taken out", async () => {
+    it("forgets the Build step's way once the spec is taken out", async () => {
       serve(compCatalog);
       view({
         sessions,

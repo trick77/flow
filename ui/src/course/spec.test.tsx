@@ -2,9 +2,9 @@ import { fireEvent, render, screen } from "@testing-library/react";
 
 import type { Course, CourseSpan, CourseStep } from "../api/types.gen";
 import i18n from "../i18n";
-import type { StationItem } from "../timeline/fold";
+import type { MarkerItem } from "../timeline/fold";
 import { CourseStrip } from "./CourseStrip";
-import { StationMarker } from "./Marks";
+import { StepMarker } from "./Marks";
 import { shownCurrent, summary } from "./model";
 
 const T = "2026-12-12T14:00:00Z";
@@ -15,9 +15,9 @@ const step = (
   more: Partial<CourseStep> = {},
 ): CourseStep => ({ id, state, round: 1, ...more });
 
-const pass = (span: CourseSpan, course: Course): StationItem => ({
-  type: "station",
-  key: `station:${span.step}${span.repo ? `@${span.repo}` : ""}:${span.seq}`,
+const pass = (span: CourseSpan, course: Course): MarkerItem => ({
+  type: "marker",
+  key: `marker:${span.step}${span.repo ? `@${span.repo}` : ""}:${span.seq}`,
   seq: span.seq,
   span,
   course,
@@ -85,7 +85,7 @@ describe("CourseStrip", () => {
     render(
       <>
         <CourseStrip items={items} course={c} />
-        <StationMarker
+        <StepMarker
           item={items[2]}
           open={false}
           wait={false}
