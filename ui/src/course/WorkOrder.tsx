@@ -361,8 +361,10 @@ export function WorkOrder({
 }: WorkOrderProps) {
   const shows = order !== undefined && slip !== undefined;
   const top = shows || Boolean(recap.text);
+  // The slip stands in the frame, not the stage: on a middle pane it starts
+  // under the header beside the recap line, as in the wide pane's margin.
   return (
-    <>
+    <div className="wo-frame">
       {top && (
         <div
           className={`wo-top${shows ? "" : " bare"}${recap.text ? "" : " no-recap"}`}
@@ -381,20 +383,20 @@ export function WorkOrder({
           </div>
         </div>
       )}
+      {shows && (
+        <SlipView
+          order={order}
+          slip={slip}
+          onStep={onStep}
+          canStep={canStep}
+          foot={foot}
+          className="in-margin"
+        />
+      )}
       <div className={shows ? "wo-stage slipped" : "wo-stage"}>
-        {shows && (
-          <SlipView
-            order={order}
-            slip={slip}
-            onStep={onStep}
-            canStep={canStep}
-            foot={foot}
-            className="in-margin"
-          />
-        )}
         <RecapNote recap={recap} />
         {children}
       </div>
-    </>
+    </div>
   );
 }

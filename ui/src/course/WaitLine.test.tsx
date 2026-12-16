@@ -236,11 +236,18 @@ describe("WaitLine", () => {
       expect(sub(container)).toBe("merges #20, releases, deploys to flow-dev");
     });
 
-    it("offers a listed deploy step not yet through without the tool", () => {
+    it("offers no Deploy for a listed deploy step unless the session is deployable", () => {
+      // The server refuses a word through deploy then: the whole message.
       const c = course([...gated.steps, step("deploy", "pending")], {
         pull: { number: 20 },
       });
-      show(c, "merge");
+      const { unmount } = show(c, "merge");
+      expect(chain().map(([n]) => n)).toEqual([
+        "through Merge",
+        "through Release",
+      ]);
+      unmount();
+      show({ ...c, deployable: true }, "merge");
       expect(chain().map(([n]) => n)).toEqual([
         "through Merge",
         "through Release",
@@ -409,20 +416,33 @@ describe("WaitLine", () => {
       expect(b.go).toEqual({ through: "deploy" });
     });
 
-    it("asks no deploy while one runs or a release is still to come", () => {
+    it("asks no deploy while one runs, a release is still to come or the session is not deployable", () => {
       const running = course(
         [step("release", "done"), step("deploy", "pending")],
-        { deploy: { state: "running", at: "2026-12-12T08:00:00Z" } },
+        {
+          deployable: true,
+          deploy: { state: "running", at: "2026-12-12T08:00:00Z" },
+        },
       );
       const r = show(running, "deploy");
       expect(r.container).toBeEmptyDOMElement();
       r.unmount();
-      const early = course([
-        step("release", "pending"),
-        step("deploy", "pending"),
-      ]);
+      const early = course(
+        [step("release", "pending"), step("deploy", "pending")],
+        { deployable: true },
+      );
       const e = show(early, "deploy");
       expect(e.container).toBeEmptyDOMElement();
+      e.unmount();
+      // The release out, the deploy step listed, but no deploy tool: the
+      // server would refuse the word.
+      const unoffered = course([
+        step("merge", "done", { pr: 20 }),
+        step("release", "done"),
+        step("deploy", "pending"),
+      ]);
+      const u = show(unoffered, "deploy");
+      expect(u.container).toBeEmptyDOMElement();
     });
   });
 

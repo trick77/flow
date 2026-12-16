@@ -26,9 +26,11 @@ const span = (s: CourseStep["id"], seq: number, repo?: string): CourseSpan => ({
   ...(repo && { repo }),
 });
 
-// Both merged; flow's release as given, ship's release cut by its CI.
+// Both merged; flow's release as given, ship's release cut by its CI; the
+// session may deploy.
 const twoRepos = (flowRelease: CourseStep["state"]): Course => ({
   head: "aaaaaaa1111",
+  deployable: true,
   steps: [
     step("units", "done"),
     step("code_review", "done"),
