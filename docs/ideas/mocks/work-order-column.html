@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flow mock: where the work order and the recap stand beside the stream</title>
+<style>
+@font-face { font-family: "Flow Sans"; src: url("../../../ui/src/fonts/SansWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 800; }
+@font-face { font-family: "Flow Serif"; src: url("../../../ui/src/fonts/SerifWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 800; }
+@font-face { font-family: "Flow Mono"; src: url("../../../ui/src/fonts/MonoVariableVariable-Regular.woff2") format("woff2"); font-weight: 400; }
+:root {
+  --color-bg: #1f1f1e; --color-panel: #1b1b1a; --color-active: #2c2c2a; --color-border: #323230;
+  --color-ink: #faf9f5; --color-muted: #9c9a92; --color-muted-2: #8f8b82; --color-accent: #c6613f;
+  --color-accent-strong: #d97757; --color-success: #5fa97a; --color-danger: #d9534f; --color-card: #242422;
+  --color-raised: #2a2a28; --color-border-strong: #4b4a46; --color-border-side: #343432; --color-border-faint: #252523;
+  --color-popover: #2f2f2c; --color-ink-bright: #f3f0e8; --color-ink-warm: #d5d2c9; --color-ink-dim: #c7c5bd;
+  --color-sun: #e0b46a; --color-rain: #7fb0de; --color-cold: #8fb4d9; --color-faint: #6f6d66; --color-bubble: #111110;
+  --color-sel: #10100f; --color-badge-clay: #d97757;
+  --color-sun-tint: rgba(224, 180, 106, 0.1); --color-rain-tint: rgba(127, 176, 222, 0.1); --color-rain-line: rgba(127, 176, 222, 0.4);
+  --font-sans: "Flow Sans", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-serif: "Flow Serif", Georgia, "Times New Roman", serif;
+  --font-mono: "Flow Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { min-height: 100vh; background: #121211; color: var(--color-ink); font: 16px/1.5 var(--font-sans); -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+
+/* ---- mock controls: not part of the product ---------------------------- */
+.ctl { position: fixed; top: 0; left: 0; right: 0; z-index: 100; padding: 8px 16px 9px; border-bottom: 1px dashed var(--color-rain-line); background: #0d1218; color: #b9c7d6; font: 13px/1.4 system-ui, sans-serif; }
+.ctl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
+.ctl fieldset { display: flex; align-items: center; gap: 4px; margin: 0; padding: 0; border: 0; }
+.ctl legend { float: left; margin-right: 6px; color: #7f93a8; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
+.ctl label { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border: 1px solid #22303e; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.ctl label:has(input:checked) { border-color: var(--color-rain); background: rgba(127, 176, 222, .16); color: #e6eef6; }
+.ctl input { margin: 0; accent-color: var(--color-rain); }
+.ctl kbd { color: #6f8396; font: 11px var(--font-mono); }
+.ctl .tier { margin-left: auto; color: #8fa3b7; font-size: 12px; }
+.ctl .tier b { color: #e6eef6; font-weight: 600; }
+.cap { margin-top: 6px; color: #dfe7ef; font-size: 13px; }
+.cap b { color: #fff; }
+.cap span { color: #8fa3b7; }
+.mock-tag { margin-right: 8px; padding: 1px 6px; border-radius: 4px; background: rgba(127, 176, 222, .18); color: var(--color-rain); font-size: 10px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.view { padding: 0 16px 24px; }
+.scaler { position: relative; margin: 0 auto; }
+.frame { position: absolute; top: 0; left: 0; transform-origin: top left; display: flex; overflow: hidden; border: 1px solid var(--color-border-side); border-radius: 10px; background: var(--color-bg); }
+
+/* ---- the sidebar --------------------------------------------------------- */
+.sidebar { display: flex; flex: 0 0 362px; flex-direction: column; padding: 10px 10px 12px; border-right: 1px solid var(--color-border-side); background: var(--color-panel); color: var(--color-ink-dim); font-size: .875rem; line-height: 1.25rem; }
+.sb-top { display: flex; align-items: center; height: 26px; margin: 2px 4px 14px; }
+.sb-logo { color: var(--color-ink-bright); font: 600 1.35rem/1 var(--font-serif); }
+.sb-new { display: flex; align-items: center; gap: 10px; margin: 0 4px 18px; color: var(--color-ink-bright); font-size: .9375rem; }
+.sb-new i { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--color-accent); color: #fff; font-style: normal; font-size: .875rem; }
+.sb-grp { display: flex; align-items: center; gap: 8px; margin: 0 6px 6px; color: var(--color-muted); font-size: .8125rem; }
+.sb-grp .n { padding: 0 6px; border-radius: 8px; background: var(--color-active); color: var(--color-muted); font-size: .6875rem; }
+.srow { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; column-gap: 10px; padding: 8px; border-radius: 8px; background: var(--color-active); }
+.s-proj { display: flex; align-items: center; gap: 6px; color: var(--color-muted); font-size: .75rem; }
+.mono-badge { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; background: var(--color-badge-clay); color: var(--color-sel); font-size: .5625rem; font-weight: 650; }
+.s-title { grid-column: 1 / -1; overflow: hidden; color: var(--color-ink-bright); font-weight: 530; text-overflow: ellipsis; white-space: nowrap; }
+.s-line { grid-column: 1 / -1; color: var(--color-sun); font-size: .75rem; line-height: 16px; }
+.status { display: inline-flex; align-items: center; gap: 5px; color: var(--color-sun); font-size: .75rem; font-weight: 500; }
+.status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.sb-more { margin: 20px 6px 0; color: var(--color-muted); font-size: .8125rem; }
+.sb-more div { margin-top: 12px; }
+.sb-sp { flex: 1; }
+.sb-user { display: flex; align-items: center; gap: 10px; padding: 10px 6px 0; border-top: 1px solid var(--color-border-side); }
+.sb-user i { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--color-active); font-style: normal; color: var(--color-ink-dim); }
+
+/* ---- the pane ------------------------------------------------------------ */
+.pane { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; container-type: inline-size; container-name: pane; }
+.hdr { display: flex; flex: 0 0 48px; align-items: center; gap: 10px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--color-border-faint); }
+.crumb { display: flex; align-items: center; gap: 7px; font-size: .875rem; white-space: nowrap; }
+.crumb .proj { color: var(--color-muted); } .crumb .sep { color: var(--color-faint); }
+.crumb .ttl { color: var(--color-ink-bright); font-weight: 500; }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border: 1px solid var(--color-border-strong); border-radius: 6px; color: var(--color-ink-dim); font: 400 .6875rem var(--font-mono); white-space: nowrap; }
+.chip.spec { border-color: var(--color-rain-line); background: var(--color-rain-tint); color: var(--color-rain); }
+
+/* Under the header: the line above the stream, the stream, the dock. The
+   slip, the recap note and the column stand absolute in it. */
+.under { position: relative; display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0;
+  --gap: clamp(32px, ((100cqw - 792px) / 2 - 15px - 184px) / 2, 80px); }
+.top { display: none; flex: 0 0 auto; padding: 8px 16px 9px; border-bottom: 1px solid var(--color-border-faint); }
+.top-in { max-width: 760px; margin: 0 auto; }
+.stage { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 16px; scrollbar-width: none; }
+.stage::-webkit-scrollbar { display: none; }
+.col { max-width: 760px; margin: 0 auto; padding: 4px 0 16px; }
+.dock { flex: 0 0 auto; padding: 0 16px 14px; }
+.dock > div { max-width: 760px; margin: 0 auto; }
+
+/* stream pieces, as in work-order.html */
+.agent { margin: 14px 0 0; color: var(--color-ink-bright); font: 1.0625rem/1.55 var(--font-serif); }
+.mk { display: flex; align-items: center; gap: 10px; margin-top: 14px; padding: 6px 0; color: var(--color-muted); font-size: .75rem; letter-spacing: .02em; }
+.mk-d { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--color-success); }
+.mk.wait .mk-d { background: var(--color-sun); }
+.mk b { flex: 0 0 auto; color: var(--color-ink-dim); font-size: .6875rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.mk.wait b { color: var(--color-sun); }
+.mk-f { min-width: 0; overflow: hidden; color: var(--color-faint); text-overflow: ellipsis; white-space: nowrap; }
+.mk::after { content: ""; flex: 1 1 24px; order: 5; height: 1px; background: var(--color-border); }
+.mk-t { flex: 0 0 auto; order: 6; color: var(--color-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chev { flex: 0 0 auto; width: 7px; height: 7px; margin: 0 4px; border: solid var(--color-faint); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+.mk .chev { order: 7; }
+.waitline { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--color-sun) 40%, transparent); border-radius: 10px; background: var(--color-sun-tint); color: var(--color-sun); font-size: .875rem; font-weight: 500; }
+.waitline .sp { flex: 1; }
+.waitline .sub { flex: 0 0 100%; margin-top: -2px; opacity: .8; font-size: .75rem; font-weight: 400; }
+.range { display: inline-flex; }
+.range span { padding: 4px 16px 5px 20px; background: color-mix(in srgb, var(--color-accent) 55%, var(--color-raised)); color: var(--color-ink-bright); font-size: .8125rem; white-space: nowrap; clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 50%, calc(100% - 9px) 100%, 0 100%, 9px 50%); }
+.range span + span { margin-left: -5px; }
+.range span:first-child { padding-left: 14px; border-radius: 7px 0 0 7px; clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 50%, calc(100% - 9px) 100%, 0 100%); }
+.range span.end { background: var(--color-accent); color: #fff; font-weight: 560; }
+.btn { padding: 4px 12px 5px; border: 1px solid var(--color-accent); border-radius: 7px; background: var(--color-accent); color: #fff; font-size: .8125rem; white-space: nowrap; }
+.composer { display: flex; flex-direction: column; gap: 14px; padding: 12px 14px 10px; border: 1px solid var(--color-border-strong); border-radius: 14px; background: var(--color-card); color: var(--color-faint); font-size: .9375rem; }
+.composer .row { display: flex; align-items: center; gap: 10px; font-size: .75rem; }
+.composer .who { margin-left: auto; color: var(--color-sun); }
+.composer .send { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: var(--color-accent); color: #fff; font-size: .8125rem; }
+
+/* ---- the slip (workorder.css) -------------------------------------------- */
+.lbl { display: block; color: var(--color-muted-2); font-size: .6875rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.d { flex: 0 0 auto; width: 7px; height: 7px; border-radius: 50%; background: var(--color-success); }
+.d.wait { background: var(--color-sun); }
+.slip { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-card); }
+.slip-in { min-height: 0; overflow-y: auto; padding: 10px 10px 11px; scrollbar-width: thin; }
+.stat { margin-top: 9px; padding-top: 8px; border-top: 1px dashed var(--color-border-strong); }
+.stat-h { display: flex; align-items: center; gap: 7px; color: var(--color-muted); font-size: .6875rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.stat.wait .stat-h { color: var(--color-sun); }
+.srw { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; width: calc(100% + 4px); margin: 5px -4px 0 0; padding: 1px 4px 1px 6px; color: var(--color-ink-dim); font-size: .8125rem; line-height: 1.1875rem; white-space: nowrap; }
+.srw .nm { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.srw .n { margin-left: 4px; color: var(--color-faint); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.srw.pending .nm { color: var(--color-faint); }
+.srw.wait .nm { color: var(--color-sun); font-weight: 600; }
+.srw .f { flex: 0 0 100%; overflow: hidden; color: var(--color-sun); font-size: .6875rem; line-height: .9375rem; text-overflow: ellipsis; }
+.stamp { display: inline-grid; flex: 0 0 auto; place-items: center; min-width: 38px; height: 15px; padding: 0 4px; border: 1px solid color-mix(in srgb, var(--color-success) 60%, transparent); border-radius: 3px; color: var(--color-success); font: 400 .625rem/13px var(--font-mono); transform: rotate(-3deg); }
+.stamp.pending { border-style: dashed; border-color: var(--color-border-strong); transform: none; }
+.stamp.wait { border-color: color-mix(in srgb, var(--color-sun) 60%, transparent); background: var(--color-sun-tint); color: var(--color-sun); transform: none; }
+.slip-foot { flex: 0 0 auto; margin: 0 10px; padding: 8px 0 10px; border-top: 1px dashed var(--color-border-strong); color: var(--color-faint); font-size: .6875rem; }
+
+/* ---- the recap ----------------------------------------------------------- */
+.rtext { margin: 0; color: var(--color-ink-dim); font-size: .8125rem; line-height: 1.25rem; overflow-wrap: anywhere; }
+.rat { display: block; margin-top: 8px; color: var(--color-faint); font-size: .6875rem; font-variant-numeric: tabular-nums; }
+.clamp4 .rtext { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; }
+.clamp1 .rtext { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.more { display: inline-flex; align-items: center; gap: 7px; margin-top: 6px; color: var(--color-faint); font-size: .8125rem; transition: color .16s; }
+.more:hover, .more:focus-visible { color: var(--color-ink-dim); }
+.rhead:hover { color: var(--color-ink-dim); }
+.vchev { width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg); }
+.open .vchev { transform: translateY(1px) rotate(-135deg); }
+.rhead { display: flex; align-items: center; gap: 8px; width: 100%; color: var(--color-muted-2); text-align: left; }
+.rhead .vchev { margin-left: auto; margin-right: 2px; }
+/* the note in the right margin: plain (today) or filled */
+.rnote { display: flex; flex-direction: column; min-height: 0; }
+.rnote .lbl { flex: 0 0 auto; margin-bottom: 8px; }
+.rnote-in { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.rnote.filled { border-radius: 8px; background: var(--color-card); }
+.rnote.filled > .lbl, .rnote.filled > .rhead { padding: 10px 10px 0; }
+.rnote.filled .rnote-in { padding: 0 10px 11px; }
+.rnote.filled .rnote-in:has(+ .rfoot) { padding-bottom: 0; }
+.rfoot { flex: 0 0 auto; padding: 0 10px 11px; }
+.rfoot .rat { margin-top: 6px; }
+.v-today .m-note { padding-top: 10px; }
+.rnote.c > .rhead { padding-bottom: 6px; }
+.rnote.c:not(.open) .rat { display: none; }
+/* the recap line above the stream (narrow and middle tier) */
+.rline { display: flex; align-items: flex-start; gap: 10px; padding: 2px 0; color: var(--color-ink-dim); font-size: .8125rem; line-height: 1.25rem; }
+.rline p { flex: 1 1 auto; min-width: 0; margin: 0; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.rline .lbl { display: inline; margin-right: 10px; }
+.rline .t { flex: 0 0 auto; color: var(--color-faint); font-size: .6875rem; }
+.rline .chev { margin-top: 6px; transform: rotate(45deg); }
+.stations { display: flex; align-items: center; gap: 8px; height: 28px; color: var(--color-muted); font-size: .8125rem; white-space: nowrap; }
+.stc { display: inline-flex; align-items: center; gap: 6px; }
+.stc.cur { color: var(--color-sun); font-weight: 560; }
+.stc .cs { font-weight: 400; opacity: .85; }
+.stations .ln { flex: 1 1 10px; min-width: 6px; height: 1px; background: var(--color-border-strong); }
+.top .rline { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--color-border-faint); }
+.top.bare .rline { margin-top: 0; padding-top: 0; border-top: 0; }
+
+/* the one column (E) and the one card (E2) */
+.wcol { display: flex; flex-direction: column; gap: 12px; }
+.wcol > .rnote { flex: 0 1 auto; }
+.wcol > .slip { flex: 0 1 auto; min-height: 160px; }
+.wcard { display: flex; flex-direction: column; min-height: 0; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-card); }
+.wcard .rsec .more { margin-bottom: 1px; }
+.wcard .rsec .rtext { margin-top: 8px; }
+.wcard .wo-lbl { margin-top: 10px; padding-top: 9px; border-top: 1px dashed var(--color-border-strong); }
+
+/* ---- placement by tier ----------------------------------------------------
+   Narrow (pane < 1022): stations row + recap line above the stream.
+   Middle (1022-1317): the slip (or column) 16px in at the left, the stream
+   centred in the rest; the recap line above the stream unless it is in the
+   column. Wide (>= 1318): the margins. */
+.m-slip, .m-note, .m-col { display: none; position: absolute; top: 12px; z-index: 2; width: 184px; max-height: calc(100% - 24px); }
+@container pane (max-width: 1021.98px) {
+  .top { display: block; }
+}
+@container pane (min-width: 1022px) and (max-width: 1317.98px) {
+  .stage, .dock { padding-left: 216px; }
+  .m-slip, .m-col { display: flex; left: 16px; }
+  .frame.has-recap:not(.v-e):not(.v-e2) .top { display: block; margin-left: 200px; }
+  .top .stations { display: none; }
+  .top .rline { margin-top: 0; padding-top: 0; border-top: 0; }
+}
+@container pane (min-width: 1318px) {
+  .m-slip, .m-note, .m-col { display: flex; }
+  .v-today .m-slip { right: calc(50% + 380px + 20px); }
+  .v-today .m-note { left: calc(50% + 380px + 20px); }
+  .m-slip { right: calc(50% + 380px + var(--gap)); }
+  .m-note { left: calc(50% + 380px + var(--gap)); }
+  .m-col { right: calc(50% + 380px + var(--gap)); }
+}
+</style>
+</head>
+<body>
+<div class="ctl" id="ctl">
+  <div class="ctl-row">
+    <span class="mock-tag">mock controls</span>
+    <fieldset id="variants"><legend>Variant</legend></fieldset>
+    <fieldset id="widths"><legend>Window</legend></fieldset>
+    <fieldset><label><input type="checkbox" id="long"> long slip</label><label><input type="checkbox" id="norecap"> no recap</label></fieldset>
+    <span class="tier" id="tier"></span>
+  </div>
+  <div class="cap" id="cap"></div>
+</div>
+<div class="view" id="view"><div class="scaler" id="scaler"><div class="frame" id="frame"></div></div></div>
+
+<script>
+const VARIANTS = [
+  ["today", "Today", "Slip and plain-text recap at 20px from the stream. Cheapest; both read as part of the thread."],
+  ["a", "A", "Equal wider gap on both sides, the recap filled like the slip, tops level. Calm; a long recap runs tall."],
+  ["b", "B", "A with the recap clamped to four lines and More. Balanced weight; the full text takes a click."],
+  ["c", "C", "A with the recap folded to one line. Quietest margin; the recap barely registers until opened."],
+  ["e", "E", "Recap above the slip in one left column, right margin empty. Same place in both tiers; the column grows tall."],
+  ["e2", "E2", "E as one bordered card: recap head, then the work order. Tidiest object; recap and order blur together."],
+];
+const WIDTHS = [["1280", 1280, 800], ["1512", 1512, 900], ["1728", 1728, 1000], ["fit", 0, 0]];
+const st = { v: "a", w: "1728", long: false, norecap: false, open: false };
+
+const RECAP = "Beide Units sind fertig: das Feld für das Deploy-Ziel samt Migration und der Deploy-Schritt, der es liest. Das Code-Review fand neun Punkte, alle behoben; der zweite Durchgang war sauber. Das Gate ist grün auf 4be1c07, drei Läufe, der letzte nach dem Rebase. PR #372 wartet auf dein Merge. Danach folgen Release und Deploy auf flow-dev; das Ziel steht im Projekt. Für bestehende Projekte setzt die Migration kein Ziel, der Deploy-Schritt bricht ohne Ziel mit einer klaren Meldung ab. Tests für beide Fälle stehen. Offen ist nur dein Go.";
+const AT = "Updated 16.12.2026, 08:36";
+const DOT = "&ensp;·&ensp;";
+
+// ---- the slip -------------------------------------------------------------
+const r = (nm, stamp, o = {}) => ({ nm, stamp, ...o });
+function order(long) {
+  const plan = [r("Mock", "07:02", { n: "×2" }), r("Mock review", "07:10"), r("Plan", "07:31", { n: "v3" }), r("Plan check", "07:26")];
+  const shop = [r("Units", "07:58", { n: "2/2" }), r("Fixes", "08:20", { n: "1/1" })];
+  const merge = (repo, pr) => r(`Merge${repo}`, "you", { l: "wait", f: `waiting on you · ${pr} ready` });
+  const insp = long ? [r("Code review", "08:27", { n: "×2" }), r(`Gate${DOT}flow`, "08:36"), r(`Gate${DOT}ship`, "08:38")]
+    : [r("Code review", "08:27", { n: "×2" }), r("Gate", "08:36")];
+  const ship = long ? [merge(`${DOT}flow`, "#372"), r(`Release${DOT}flow`, "", { l: "pending" }), r(`Merge${DOT}ship`, "", { l: "pending" }), r(`Release${DOT}ship`, "", { l: "pending" }), r("Deploy", "", { l: "pending" })]
+    : [merge("", "#372"), r("Release", "", { l: "pending" }), r("Deploy", "", { l: "pending" })];
+  return [["Planning", plan], ["Workshop", shop], ["Inspection", insp], ["Shipping", ship, "wait"]];
+}
+const rowHtml = (x) => `<div class="srw ${x.l ?? ""}"><span class="nm">${x.nm}${x.n ? `<span class="n">${x.n}</span>` : ""}</span><span class="stamp ${x.l ?? ""}">${x.stamp}</span>${x.f ? `<span class="f">${x.f}</span>` : ""}</div>`;
+const stationsHtml = (long) => order(long).map(([name, rows, lamp]) =>
+  `<div class="stat ${lamp ?? ""}"><div class="stat-h"><span class="d ${lamp ?? ""}"></span>${name}</div>${rows.map(rowHtml).join("")}</div>`).join("");
+const FOOT = `<div class="slip-foot">Earlier: 1 cycle, released 0.1.232</div>`;
+const slip = (cls) => `<aside class="slip ${cls}"><div class="slip-in"><span class="lbl">Work order</span>${stationsHtml(st.long)}</div>${FOOT}</aside>`;
+
+// ---- the recap ------------------------------------------------------------
+const more = () => `<button class="more" data-toggle>${st.open ? "Show less" : "Show more"}<span class="vchev"></span></button>`;
+function note() {
+  const o = st.open ? " open" : "";
+  const text = `<p class="rtext">${RECAP}</p>`;
+  switch (st.v) {
+    case "today": return `<aside class="rnote m-note"><span class="lbl">Recap</span><div class="rnote-in">${text}<span class="rat">${AT}</span></div></aside>`;
+    case "a": return `<aside class="rnote filled m-note"><span class="lbl">Recap</span><div class="rnote-in">${text}<span class="rat">${AT}</span></div></aside>`;
+    case "b": return `<aside class="rnote filled m-note${st.open ? "" : " clamp4"}${o}"><span class="lbl">Recap</span><div class="rnote-in">${text}</div><div class="rfoot">${more()}<span class="rat">${AT}</span></div></aside>`;
+    case "c": return `<aside class="rnote filled c m-note${st.open ? "" : " clamp1"}${o}"><button class="rhead lbl" data-toggle>Recap<span class="vchev"></span></button><div class="rnote-in">${text}<span class="rat">${AT}</span></div></aside>`;
+  }
+  return "";
+}
+function column() {
+  const o = st.open ? " open" : " clamp4";
+  if (st.v === "e") {
+    const rec = st.norecap ? "" : `<aside class="rnote filled${o}"><span class="lbl">Recap</span><div class="rnote-in"><p class="rtext">${RECAP}</p></div><div class="rfoot">${more()}</div></aside>`;
+    return `<div class="wcol m-col">${rec}${slip("")}</div>`;
+  }
+  const rec = st.norecap ? "" : `<div class="rsec${o}"><span class="lbl">Recap</span><p class="rtext">${RECAP}</p>${more()}</div>`;
+  return `<div class="wcol m-col"><aside class="wcard"><div class="slip-in">${rec}<span class="lbl wo-lbl"${st.norecap ? ` style="margin-top:0;padding-top:0;border-top:0"` : ""}>Work order</span>${stationsHtml(st.long)}</div>${FOOT}</aside></div>`;
+}
+const stationsRow = () => `<nav class="stations">${["Planning", "Workshop", "Inspection"].map((n) => `<span class="stc"><span class="d"></span>${n}</span>`).join(`<span class="ln"></span>`)}<span class="ln"></span><span class="stc cur"><span class="d wait"></span>Shipping<span class="cs">${DOT}Merge</span></span></nav>`;
+const rline = () => `<div class="rline"><p><span class="lbl">Recap</span>${RECAP}</p><span class="t">08:36</span><span class="chev"></span></div>`;
+
+// ---- the frame ------------------------------------------------------------
+const mk = (look, name, fact, time) => `<div class="mk ${look}"><span class="mk-d"></span><b>${name}</b><span class="mk-f">${fact}</span><span class="mk-t">${time}</span><span class="chev"></span></div>`;
+const agent = (t) => `<p class="agent">${t}</p>`;
+function stream() {
+  const sub = st.long ? "merges #372 and #131, releases both, deploys to flow-dev" : "merges #372, releases, deploys to flow-dev";
+  return agent("Die zweite Mock-Runde ist abgenommen. Ich schreibe den Plan.") +
+    mk("", "Plan check", "read v3 · 2 objections", "07:22 · 3m 10s") +
+    mk("", "Spec", "v3 approved", "07:31") +
+    agent("Plan v3 ist freigegeben. Ein Feld für das Deploy-Ziel im Projekt, der Deploy-Schritt liest es und bricht ohne Ziel ab.") +
+    agent("Der Plan-Check hatte zwei Einwände: ein Default für die Migration und ein klarer Abbruch ohne Ziel. Beide sind eingearbeitet.") +
+    agent("Ich baue nach Plan v3 in zwei Units: zuerst das Feld mit der Migration, dann den Deploy-Schritt.") +
+    mk("", "Units", `2 done${DOT}15 files`, "07:44 · 14m 02s") +
+    agent("Beide Units sind fertig. Ich starte das Code-Review.") +
+    mk("", "Code review", "9 findings", "08:00 · 3m 40s") +
+    mk("", "Fixes", `1 run${DOT}after 9 findings`, "08:10 · 9m 51s") +
+    agent("Alle neun Funde sind behoben. Zweiter Durchgang.") +
+    mk("", "Code review", "pass 2 · no findings", "08:24 · 3m 51s") +
+    agent("Das Review ist sauber. Ich pushe und lasse das Gate laufen.") +
+    mk("", "Gate", "passed on HEAD 4be1c07", "08:31 · 5m 08s") +
+    agent("Das Gate ist grün. PR #372 ist bereit für den Merge.") +
+    mk("wait", "Merge", "waiting on you · #372 ready", "08:41") +
+    `<div class="waitline">Waiting on you&ensp;·&ensp;#372 ready<span class="sp"></span><span class="range"><span>Merge</span><span>Release</span><span class="end">Deploy</span></span><span class="btn">Go</span><span class="sub">${sub}</span></div>`;
+}
+const SIDEBAR = `<div class="sidebar"><div class="sb-top"><span class="sb-logo">Flow</span></div><div class="sb-new"><i>+</i>New session</div>
+  <div class="sb-grp">Needs you <span class="n">1</span></div>
+  <div class="srow"><span class="s-proj"><span class="mono-badge">FL</span>flow</span><span class="status">Waiting</span><span class="s-title">Deployment-Ziel festlegen</span><span class="s-line">Shipping&ensp;·&ensp;Merge #372 waits on you</span></div>
+  <div class="sb-more"><div>Working 0</div><div>Unseen 0</div><div>Seen 0</div><div style="margin-top:22px">Schedules</div><div>Archived sessions</div></div>
+  <div class="sb-sp"></div><div class="sb-user"><i>O</i><span>Owner</span></div></div>`;
+
+function render() {
+  const f = document.getElementById("frame");
+  const column = st.v === "e" || st.v === "e2";
+  f.className = `frame v-${st.v}${st.norecap ? "" : " has-recap"}`;
+  const top = `<div class="top${st.norecap ? " no-recap" : ""}"><div class="top-in">${stationsRow()}${st.norecap ? "" : rline()}</div></div>`;
+  const margins = column ? columnHtml() : slip("m-slip") + (st.norecap ? "" : note());
+  f.innerHTML = `${SIDEBAR}<div class="pane"><div class="hdr"><div class="crumb"><span class="proj">flow</span><span class="sep">/</span><span class="ttl">Deployment-Ziel festlegen</span></div><span class="chip spec">From spec v3</span><span class="chip">das-ziel-ist-deploy</span></div>
+    <div class="under">${top}<div class="stage"><div class="col">${stream()}</div></div><div class="dock"><div><div class="composer"><span>Describe a task or ask a question</span><div class="row"><span>+</span><span class="who">waiting on: you</span><span class="send">↑</span></div></div></div></div>${margins}</div></div>`;
+  layout();
+}
+const columnHtml = column;
+
+function layout() {
+  const f = document.getElementById("frame"), sc = document.getElementById("scaler");
+  const ctlH = document.getElementById("ctl").offsetHeight;
+  document.getElementById("view").style.paddingTop = `${ctlH + 12}px`;
+  const avail = window.innerWidth - 32;
+  let [, W, H] = WIDTHS.find(([k]) => k === st.w);
+  if (!W) { W = avail; H = Math.max(600, window.innerHeight - ctlH - 36); }
+  const s = Math.min(1, avail / W);
+  f.style.width = `${W}px`; f.style.height = `${H}px`; f.style.transform = s < 1 ? `scale(${s})` : "";
+  sc.style.width = `${W * s}px`; sc.style.height = `${H * s}px`;
+  const stage = f.querySelector(".stage");
+  stage.scrollTop = stage.scrollHeight;
+  const pane = f.querySelector(".pane").getBoundingClientRect().width / s;
+  const column = st.v === "e" || st.v === "e2";
+  const tier = pane < 1022 ? "narrow" : pane < 1318 ? "middle" : "wide";
+  const what = tier === "narrow" ? `stations row${st.norecap ? "" : " and recap line"} above the stream, no slip`
+    : tier === "middle" ? (column ? "the column 16px in at the left, stream centred in the rest" : `slip 16px in at the left${st.norecap ? "" : ", recap as a line above the stream"}`)
+    : (column ? "the column in the left margin, right margin empty" : st.norecap ? "slip in the left margin" : "slip and recap in the margins");
+  document.getElementById("tier").innerHTML = `window <b>${Math.round(W)}</b>${s < 1 ? ` (shown at ${Math.round(s * 100)}%)` : ""} · pane <b>${Math.round(pane)}px</b> · <b>${tier}</b> tier: ${what}`;
+  const [, name, cap] = VARIANTS.find(([k]) => k === st.v);
+  document.getElementById("cap").innerHTML = `<b>${name}</b>&ensp;${cap}${tier !== "wide" && !column ? ` <span>At this pane width Today, A, B and C look the same.</span>` : ""}`;
+}
+
+// ---- controls -------------------------------------------------------------
+document.getElementById("variants").insertAdjacentHTML("beforeend", VARIANTS.map(([k, n], i) =>
+  `<label><input type="radio" name="v" value="${k}"${k === st.v ? " checked" : ""}>${n} <kbd>${i + 1}</kbd></label>`).join(""));
+document.getElementById("widths").insertAdjacentHTML("beforeend", WIDTHS.map(([k]) =>
+  `<label><input type="radio" name="w" value="${k}"${k === st.w ? " checked" : ""}>${k}</label>`).join(""));
+document.getElementById("ctl").addEventListener("change", (e) => {
+  const t = e.target;
+  if (t.name === "v") { st.v = t.value; st.open = false; render(); }
+  if (t.name === "w") { st.w = t.value; layout(); }
+  if (t.id === "long") { st.long = t.checked; render(); }
+  if (t.id === "norecap") { st.norecap = t.checked; render(); }
+});
+document.getElementById("frame").addEventListener("click", (e) => {
+  if (e.target.closest("[data-toggle]")) { st.open = !st.open; render(); }
+});
+document.addEventListener("keydown", (e) => {
+  const i = Number(e.key) - 1;
+  if (e.metaKey || e.ctrlKey || e.altKey || !(i >= 0 && i < VARIANTS.length)) return;
+  st.v = VARIANTS[i][0]; st.open = false;
+  document.querySelector(`input[name=v][value=${st.v}]`).checked = true;
+  render();
+});
+window.addEventListener("resize", layout);
+render();
+</script>
+</body>
+</html>
