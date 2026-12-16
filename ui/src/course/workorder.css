@@ -1,7 +1,9 @@
 /* The work order (WorkOrder.tsx; mock: docs/ideas/mocks/work-order.html).
    The pane (.wo-host, the session's .center-body) is the container: the
-   slip and the recap stand in the stream's margins once both fit, else the
-   stations row and the recap line stand above the stream. The container
+   slip and the recap stand in the stream's margins once both fit; with room
+   for the slip only, it stands at the left and the recap line above the
+   stream; else the stations row and the recap line stand above the stream.
+   The container
    sits below the header: the header's phone menu is position: fixed, and a
    container is the containing block of its fixed descendants. */
 .wo-host {
@@ -334,10 +336,25 @@ button.wo-row:hover {
   min-width: 0;
   font-weight: 400;
 }
+/* One line high: the count wraps onto a hidden second line as a whole when
+   the name does not fit beside it; only then is the name cut. */
 .wo-cs-nm {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  height: 1.25rem;
+  overflow: hidden;
+  line-height: 1.25rem;
+  opacity: 0.85;
+}
+.wo-cs-t {
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  opacity: 0.85;
+}
+.wo-cs-nm .wo-n {
+  flex: none;
 }
 .wo-stc .wo-hm {
   margin-left: 0;
@@ -379,14 +396,59 @@ button.wo-row:hover {
   border-top: 0;
 }
 
-/* ---- wide: the margins ----------------------------------------------- */
-/* The stream's column is 760px, centred in the pane: scrollbar-gutter
-   both-edges keeps it there with classic scrollbars. The gap to the column
-   halves what the margin leaves beside the 184px, 12px at least. */
+/* Narrow: the slip only in the sheet, the recap only in the line. */
 .wo-slip.in-margin,
 .wo-stage > .recap-note {
   display: none;
 }
+
+/* ---- middle: the slip at the left, the recap line above the stream ----- */
+/* The slip (16px in, 184px) and a 16px gap take the scroller's left
+   padding: the stream's 760px column centres in what is right of the slip,
+   the composer's dock and the wait line with it. The gutter stays on both
+   edges, so the column's centre is (216px + pane - 16px) / 2 with or without
+   a classic scrollbar, and the recap line above, padded alike, shares it.
+   From 15 + 216 + 760 + 16 + 15 = 1022px (gutters at 15px); a slip without
+   room for the recap beside the stream. */
+@container (min-width: 1022px) and (max-width: 1237.98px) {
+  .wo-top:not(.bare) {
+    padding-left: 216px;
+  }
+  .wo-top.no-recap,
+  .wo-top .wo-stations {
+    display: none;
+  }
+  .wo-top .recap-line {
+    margin-top: 0;
+    padding-top: 0;
+    border-top: 0;
+  }
+  .wo-stage.slipped > .timeline {
+    padding-left: 216px;
+  }
+  /* The notice stands in the stage above the scroller: on the column too,
+     clear of the slip. */
+  .wo-stage.slipped > .sandbox-notice {
+    align-self: center;
+    width: 100%;
+    max-width: 760px;
+    margin-left: 216px;
+  }
+  .wo-slip.in-margin {
+    display: flex;
+    position: absolute;
+    top: 12px;
+    left: 16px;
+    z-index: 2;
+    width: 184px;
+    max-height: calc(100% - 24px);
+  }
+}
+
+/* ---- wide: the margins ----------------------------------------------- */
+/* The stream's column is 760px, centred in the pane: scrollbar-gutter
+   both-edges keeps it there with classic scrollbars. The gap to the column
+   halves what the margin leaves beside the 184px, 12px at least. */
 @container (min-width: 1238px) {
   .wo-top {
     display: none;
@@ -413,10 +475,10 @@ button.wo-row:hover {
     max-height: calc(100% - 44px);
   }
 }
-/* A phone's pane: only the current station and this session's keep their
-   names; with none current (all through, a release in CI) all keep them. */
+/* A phone's pane: only the current station keeps its name (.wo-sn-x marks
+   the others, StationsRow); this session's keeps its mark. */
 @container (max-width: 520px) {
-  .wo-strow.lit .wo-stc:not(.current):not(.here) .wo-sn {
+  .wo-sn-x {
     display: none;
   }
 }

@@ -2,27 +2,24 @@ import { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { SessionSummary } from "../api/types.gen";
-import { isChild, sectionOf } from "../sidebar/group";
+import { nest, rowSection, sectionOf } from "../sidebar/group";
 
 // The app icon the badge is drawn on.
 export const ICON = "/icon.svg";
 const SIZE = 64;
 
-type Session = Pick<SessionSummary, "id" | "parentId" | "status" | "unseen"> &
-  Partial<Pick<SessionSummary, "backgroundTasks">>;
-
-// attentionCount: main sessions waiting for the owner (Needs you), themselves
-// or through a child, and those that finished or failed unseen.
-export function attentionCount(sessions: readonly Session[]): number {
-  const asked = new Set(
-    sessions
-      .filter((s) => isChild(s) && sectionOf(s) === "needs")
-      .map((s) => s.parentId),
-  );
-  return sessions.filter((s) => {
-    if (isChild(s)) return false;
-    const section = sectionOf(s);
-    return section === "needs" || section === "done" || asked.has(s.id);
+// attentionCount: the sidebar's rows, pinned or shelved alike, that wait for
+// the owner as Needs you sorts them (rowSection: a child that asks, a steered
+// course that waits) or that ended unseen (an open revision's end too), and
+// those whose main session finished or failed unseen while a child works.
+export function attentionCount(sessions: readonly SessionSummary[]): number {
+  return nest(sessions).filter((r) => {
+    const section = rowSection(r);
+    return (
+      section === "needs" ||
+      section === "done" ||
+      sectionOf(r.session) === "done"
+    );
   }).length;
 }
 
@@ -68,7 +65,7 @@ export function drawBadge(
 // title reads "(3) Flow" and the favicon carries a red dot with the number.
 // At zero, and when unmounted, both are as the page shipped them.
 export function useAttentionBadge(
-  sessions: readonly Session[],
+  sessions: readonly SessionSummary[],
   asks = 0,
 ): number {
   const { t } = useTranslation("common");

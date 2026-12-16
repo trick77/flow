@@ -16,6 +16,13 @@ export const RevealContext = createContext<Reveal | undefined>(undefined);
 
 export const useRevealAsk = () => useContext(RevealContext);
 
+// ShownCall is the row key of the call asked for, for as long as the ask
+// stands (the slip says "shown" as long): the timeline's own RevealContext
+// lets go of the ask once its row is in view, the mark on the row stays.
+export const ShownCall = createContext<string | undefined>(undefined);
+
+export const useShownCall = () => useContext(ShownCall);
+
 // OpenUnit shows a build at the call of a unit it ran as a subagent, as the
 // unit's line in the sidebar does (build's id, unit's id); null (no
 // provider): the unit opens nothing.

@@ -47,7 +47,7 @@ import { PermissionCard } from "./PermissionCard";
 import { PlanCard } from "./PlanCard";
 import { PreviewCard } from "./PreviewCard";
 import { QuestionCard } from "./QuestionCard";
-import { RevealContext, revealKey, useRevealAsk } from "./reveal";
+import { RevealContext, revealKey, ShownCall, useRevealAsk } from "./reveal";
 import { SecretCard } from "./SecretCard";
 
 // What the question and plan cards need of the session besides its id.
@@ -1070,11 +1070,13 @@ export function Timeline({
       >
         {previewing && <div className="tl-preview">{t("previewEarlier")}</div>}
         <RevealContext.Provider value={askBelow}>
-          <SandboxWarm.Provider value={sandboxWarm}>
-            {stream}
-            {indicator}
-            {asks.map((it) => renderItem(it))}
-          </SandboxWarm.Provider>
+          <ShownCall.Provider value={askFound ? askKey : undefined}>
+            <SandboxWarm.Provider value={sandboxWarm}>
+              {stream}
+              {indicator}
+              {asks.map((it) => renderItem(it))}
+            </SandboxWarm.Provider>
+          </ShownCall.Provider>
         </RevealContext.Provider>
         {!previewing && after}
       </div>
