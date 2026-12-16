@@ -360,6 +360,52 @@ func TestRecap_spec(t *testing.T) {
 	if len(got) != 4 || got[2] != (helper.RecapItem{Kind: helper.RecapSpec, Text: "Nested specs\n# Older specs fold"}) {
 		t.Errorf("revision %+v", got)
 	}
+	// A revision's spec session starts on the plan in force, which it is to change: not its subject, so its own kind.
+	base := spec
+	base.Revision = event.SpecRevisionBase
+	got = oneDelta(t, []event.Event{specMessage(t, 1, "fold older specs", base), agentText(t, 2, "ok"), turnEnd(t, 3)}, 3)
+	if len(got) != 3 || got[0].Kind != helper.RecapSpecInForce || got[0].Text != want[0].Text {
+		t.Errorf("base %+v", got)
+	}
+}
+
+// A spec whose plan is not to be had (its spec session is gone) is no item: the message reads as before, and a stage
+// of it alone stays small, with no call that would fail on an empty input.
+func TestRecap_specWithoutPlan(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	evs := []event.Event{specMessage(t, 1, "", event.MessageSpec{}), turnEnd(t, 2)}
+	id := dueSession(t, r, lg, evs, 2, now.Add(-time.Hour))
+	if n := recapPass(t, r); n != 0 || len(rc.inputs()) != 0 || row(t, r, id).RecapSeq != 2 {
+		t.Fatalf("stored %d, calls %d, cursor %d", n, len(rc.inputs()), row(t, r, id).RecapSeq)
+	}
+}
+
+// An archived build from a spec whose only turn was cut off before the agent said anything still gets its recap: the
+// spec alone is text worth one.
+func TestRecap_archivedSpecOnly(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	spec := event.MessageSpec{SessionID: "sp", Title: "Nested specs", Plan: "# Every build lists its specs"}
+	id := dueSession(t, r, lg, []event.Event{specMessage(t, 1, "", spec)}, 0, *now)
+	if err := r.svc.Store.Archive(t.Context(), id, false); err != nil {
+		t.Fatal(err)
+	}
+	if n := recapPass(t, r); n != 1 || len(rc.inputs()) != 1 || row(t, r, id).Recap != "recap 1" {
+		t.Fatalf("stored %d, calls %d", n, len(rc.inputs()))
+	}
+}
+
+// A plan the owner rejected is no item: it is not what the session is meant to achieve.
+func TestRecap_planRejected(t *testing.T) {
+	got := oneDelta(t, []event.Event{
+		owner(t, 1, long(300)),
+		recapEv(t, 2, event.KindPlanProposed, event.PlanProposed{RequestID: "a", Plan: "# First try"}),
+		recapEv(t, 3, event.KindPlanResolved, event.PlanResolved{RequestID: "a", Decision: event.PlanDecisionRejected}),
+		agentText(t, 4, "ok"),
+		turnEnd(t, 5),
+	}, 5)
+	if len(got) != 2 || got[0].Kind != helper.RecapOwner || got[1].Kind != helper.RecapAgent {
+		t.Errorf("delta %+v", got)
+	}
 }
 
 // A spec session is about its plan: the plan proposed last in a turn is an item, and makes the stage worth an entry.
@@ -382,30 +428,37 @@ func TestRecap_plan(t *testing.T) {
 }
 
 // A long turn of short notes that ends in the provider's error line (an orchestrator's build cut by a rate limit) is
-// no small stage: everything the agent said counts, and its item is the note before the error line. A turn that
-// ended well keeps its last reply, and so does a failed one with a single text.
+// no small stage: everything the agent said counts, and its item is the note before the error line, which the
+// adapter's notice with the provider's error marks. A turn that failed any other way keeps its last reply, the
+// agent's own word, and so does an error line that is the turn's only text.
 func TestRecap_longTurnEndsInError(t *testing.T) {
-	failed := recapEv(t, 9, event.KindTurnEnded,
-		event.TurnEnded{Outcome: event.TurnOutcomeError, ErrorCode: "rate_limit"})
+	failed := func(seq int64, code string) event.Event {
+		return recapEv(t, seq, event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeError, ErrorCode: code})
+	}
+	errNotice := func(seq int64) event.Event {
+		return recapEv(t, seq, event.KindNotice, event.Notice{Code: "rate_limited", Level: event.NoticeLevel("warning"),
+			Params: map[string]string{"error": "rate_limit"}})
+	}
 	evs := []event.Event{owner(t, 1, "ok go")}
 	for seq := int64(2); seq <= 7; seq++ {
 		evs = append(evs, agentText(t, seq, "note "+long(40)))
 	}
-	evs = append(evs, agentText(t, 8, "You've hit your limit"), failed)
+	line := agentText(t, 8, "You've hit your limit")
 	want := []helper.RecapItem{
 		{Kind: helper.RecapOwner, Text: "ok go"},
 		{Kind: helper.RecapAgent, Text: "note " + long(40)},
 	}
-	if got := oneDelta(t, evs, 9); !slices.Equal(got, want) {
-		t.Errorf("failed turn %+v", got)
+	got := oneDelta(t, append(slices.Clone(evs), line, errNotice(9), failed(10, "rate_limit")), 10)
+	if !slices.Equal(got, want) {
+		t.Errorf("error line %+v", got)
 	}
-	evs[len(evs)-1] = turnEnd(t, 9)
-	if got := oneDelta(t, evs, 9); len(got) != 2 || got[1].Text != "You've hit your limit" {
-		t.Errorf("turn that ended well %+v", got)
+	got = oneDelta(t, append(slices.Clone(evs), agentText(t, 8, "the summary"), failed(9, "max_turns")), 9)
+	if len(got) != 2 || got[1].Text != "the summary" {
+		t.Errorf("failed without an error line %+v", got)
 	}
-	got := oneDelta(t, []event.Event{owner(t, 1, long(300)), agentText(t, 2, "the only text"), failed}, 9)
-	if len(got) != 2 || got[1].Text != "the only text" {
-		t.Errorf("failed turn with one text %+v", got)
+	got = oneDelta(t, []event.Event{owner(t, 1, long(300)), line, errNotice(9), failed(10, "rate_limit")}, 10)
+	if len(got) != 2 || got[1].Text != "You've hit your limit" {
+		t.Errorf("error line alone %+v", got)
 	}
 }
 
