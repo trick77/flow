@@ -1,4 +1,11 @@
-import { useEffect, useId, useRef, type KeyboardEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  type FocusEvent,
+  type KeyboardEvent,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import type { SessionKind } from "../api/types.gen";
@@ -22,10 +29,13 @@ const KINDS = [
 export function KindSwitch({
   kind,
   disabled = false,
+  hidden = false,
   onChange,
 }: {
   kind: SessionKind;
   disabled?: boolean;
+  // The view around it is hidden (kept mounted): an open panel closes.
+  hidden?: boolean;
   onChange: (kind: SessionKind) => void;
 }) {
   const { t } = useTranslation("composer");
@@ -39,8 +49,21 @@ export function KindSwitch({
   const [open, setOpen, wrap] = usePopup({
     portal: sheet ? layer : undefined,
   });
-  // Every close puts the focus back on the (i). A click outside closes on
-  // its mousedown, whose own focus change comes after: a click on nothing
+  // A close that leaves the focus where it is: the view went hidden, or the
+  // focus moved on out of the popover.
+  const quiet = useRef(false);
+  const closeQuietly = () => {
+    quiet.current = true;
+    setOpen(false);
+  };
+  // The view stays mounted while another one shows: the panel goes with it.
+  useLayoutEffect(() => {
+    if (!hidden || !open) return;
+    quiet.current = true;
+    setOpen(false);
+  }, [hidden, open, setOpen]);
+  // Every other close puts the focus back on the (i). A click outside closes
+  // on its mousedown, whose own focus change comes after: a click on nothing
   // focusable drops the focus to the page, so it goes back to the (i) once
   // more; a click on a field keeps it.
   const wasOpen = useRef(false);
@@ -48,6 +71,10 @@ export function KindSwitch({
     const closed = wasOpen.current && !open;
     wasOpen.current = open;
     if (!closed) return;
+    if (quiet.current) {
+      quiet.current = false;
+      return;
+    }
     const button = info.current;
     button?.focus();
     const later = setTimeout(() => {
@@ -70,9 +97,18 @@ export function KindSwitch({
     onChange(KINDS[next].kind);
     tabs.current[next]?.focus();
   };
+  // The popover is not modal and lies over the composer: Tab out of it, onto
+  // a control outside the row, closes it. A focus going nowhere (a click on
+  // plain text, the window losing focus) does not. The sheet traps Tab.
+  const onBlur = (e: FocusEvent<HTMLDivElement>) => {
+    if (sheet || !open) return;
+    const to = e.relatedTarget;
+    if (to instanceof Node && !wrap.current?.contains(to)) closeQuietly();
+  };
+  const shown = open && !hidden;
   return (
     <div className="kind">
-      <div className="kind-row" ref={wrap}>
+      <div className="kind-row" ref={wrap} onBlur={onBlur}>
         <div
           className="kind-in"
           role="tablist"
@@ -103,16 +139,17 @@ export function KindSwitch({
           type="button"
           className="kind-i"
           aria-label={t("kindInfoOpen")}
-          aria-expanded={open}
+          aria-expanded={shown}
           aria-controls={panelId}
           onClick={() => setOpen((o) => !o)}
         >
           <Icon name="info" />
         </button>
-        {open && (
+        {shown && (
           <KindInfo
             id={panelId}
             sheet={sheet}
+            kind={kind}
             anchor={wrap}
             portal={layer}
             onClose={() => setOpen(false)}

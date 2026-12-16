@@ -184,6 +184,137 @@ describe("KindInfo", () => {
     expect(screen.getByRole("button", { name: en.kindInfoOpen })).toHaveFocus();
   });
 
+  it("closes with its view hidden, the app no longer inert", () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      matches: q === KIND_INFO_SHEET,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    const { container, rerender } = render(
+      <KindSwitch kind="build" onChange={vi.fn()} />,
+    );
+    open();
+    expect(container).toHaveAttribute("inert");
+    rerender(<KindSwitch kind="build" hidden onChange={vi.fn()} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(container).not.toHaveAttribute("inert");
+    const info = screen.getByRole("button", { name: en.kindInfoOpen });
+    expect(info).toHaveAttribute("aria-expanded", "false");
+    expect(info).not.toHaveFocus();
+    // Shown again, it stays closed and opens as before.
+    rerender(<KindSwitch kind="build" onChange={vi.fn()} />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    open();
+    fireEvent.click(document.querySelector(".kinfo-scrim")!);
+    expect(info).toHaveFocus();
+  });
+
+  it("hears Escape with the focus dropped to the page", () => {
+    render(<KindSwitch kind="build" onChange={vi.fn()} />);
+    open();
+    fireEvent.click(box("workshop"));
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(box("workshop")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: en.kindInfoOpen })).toHaveFocus();
+  });
+
+  it("leaves an Escape a later popup took to it", () => {
+    render(<KindSwitch kind="build" onChange={vi.fn()} />);
+    open();
+    const taken = (e: KeyboardEvent) => e.preventDefault();
+    document.body.addEventListener("keydown", taken);
+    try {
+      (document.activeElement as HTMLElement).blur();
+      fireEvent.keyDown(document.body, { key: "Escape" });
+      expect(screen.getByRole("dialog")).toBeInTheDocument();
+    } finally {
+      document.body.removeEventListener("keydown", taken);
+    }
+  });
+
+  it("takes Tab from the page into the sheet", () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      matches: q === KIND_INFO_SHEET,
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    render(<KindSwitch kind="build" onChange={vi.fn()} />);
+    const dialog = open();
+    (document.activeElement as HTMLElement).blur();
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    expect(
+      within(dialog).getByRole("button", { name: en.kindInfoClose }),
+    ).toHaveFocus();
+  });
+
+  it("keeps the focus in the panel as it turns from popover to sheet and back", () => {
+    let narrow = false;
+    const listeners = new Set<() => void>();
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      get matches() {
+        return q === KIND_INFO_SHEET && narrow;
+      },
+      addEventListener(_: string, fn: () => void) {
+        listeners.add(fn);
+      },
+      removeEventListener(_: string, fn: () => void) {
+        listeners.delete(fn);
+      },
+    }));
+    const flip = (to: boolean) => {
+      narrow = to;
+      act(() => listeners.forEach((fn) => fn()));
+    };
+    const { container } = render(
+      <KindSwitch kind="build" onChange={vi.fn()} />,
+    );
+    open();
+    fireEvent.click(tab(en.kindInfoTabSpec));
+    flip(true);
+    let dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveAttribute("aria-modal", "true");
+    expect(container).toHaveAttribute("inert");
+    expect(tab(en.kindInfoTabSpec)).toHaveAttribute("aria-selected", "true");
+    expect(tab(en.kindInfoTabSpec)).toHaveFocus();
+    flip(false);
+    dialog = screen.getByRole("dialog");
+    expect(dialog).not.toHaveAttribute("aria-modal");
+    expect(container).not.toHaveAttribute("inert");
+    expect(tab(en.kindInfoTabSpec)).toHaveFocus();
+  });
+
+  it("closes as the focus moves on out of the popover, not on a focus going nowhere", () => {
+    render(
+      <>
+        <KindSwitch kind="build" onChange={vi.fn()} />
+        <input aria-label="field" />
+      </>,
+    );
+    const dialog = open();
+    const close = within(dialog).getByRole("button", {
+      name: en.kindInfoClose,
+    });
+    // Within the row: the (i) is inside.
+    fireEvent.focusOut(close, {
+      relatedTarget: screen.getByRole("button", { name: en.kindInfoOpen }),
+    });
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    fireEvent.focusOut(close, { relatedTarget: null });
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    // Tab onto the field (jsdom's own focusout carries no relatedTarget).
+    const field = screen.getByLabelText("field");
+    field.focus();
+    fireEvent.focusOut(close, { relatedTarget: field });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(field).toHaveFocus();
+  });
+
   it("opens while the kind tabs are disabled", () => {
     render(<KindSwitch kind="build" disabled onChange={vi.fn()} />);
     expect(screen.getByRole("tab", { name: en.kindBuild })).toBeDisabled();

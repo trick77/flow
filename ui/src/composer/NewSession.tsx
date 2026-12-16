@@ -822,7 +822,12 @@ export function NewSession({
         {/* Docked with the first message, the kind is decided; a
             revision's and a build from a spec's are fixed. */}
         {!pending && !kindFixed && (
-          <KindSwitch kind={kind} disabled={busy} onChange={changeKind} />
+          <KindSwitch
+            kind={kind}
+            disabled={busy}
+            hidden={hidden}
+            onChange={changeKind}
+          />
         )}
         {noIdentity && (
           <div className="start-notice quiet" role="status">

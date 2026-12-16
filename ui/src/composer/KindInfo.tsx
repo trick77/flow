@@ -10,6 +10,7 @@ import {
 import { createPortal } from "react-dom";
 import { Trans, useTranslation } from "react-i18next";
 
+import type { SessionKind } from "../api/types.gen";
 import type { composer } from "../i18n/locales/en/composer";
 import { Icon } from "../shell/Icon";
 import {
@@ -85,12 +86,15 @@ function focusables(root: HTMLElement): (HTMLElement | SVGElement)[] {
 export function KindInfo({
   id,
   sheet,
+  kind,
   anchor,
   portal,
   onClose,
 }: {
   id: string;
   sheet: boolean;
+  // The switch's kind: a change moves the row under the composer.
+  kind: SessionKind;
   // The row with the switch: the popover is placed against it.
   anchor: RefObject<HTMLElement | null>;
   // The sheet's layer in document.body, counted as inside by the caller.
@@ -110,6 +114,8 @@ export function KindInfo({
   const panel = useRef<HTMLDivElement>(null);
   const tabs = useRef<Partial<Record<KindTab, HTMLButtonElement | null>>>({});
   const panes = useRef<Partial<Record<KindTab, HTMLDivElement | null>>>({});
+  // The popover's placing, while there is one.
+  const replace = useRef<(() => void) | null>(null);
 
   const values = {
     plan: t("modePlan"),
@@ -120,10 +126,14 @@ export function KindInfo({
     panes.current[k]?.querySelector<SVGElement>(`[data-node="${node}"]`) ??
     null;
 
-  // Opening puts the focus on the selected tab.
+  // Opening puts the focus on the selected tab; so does a change between
+  // popover and sheet, which builds the panel anew (the tab and the
+  // selection stay, they live here).
   useEffect(() => {
-    tabs.current.order?.focus();
-  }, []);
+    panel.current
+      ?.querySelector<HTMLElement>('.ktab[aria-selected="true"]')
+      ?.focus();
+  }, [sheet]);
 
   // The sheet is modal: the app behind it is inert while it is open.
   useEffect(() => {
@@ -168,15 +178,30 @@ export function KindInfo({
       );
       el.style.width = `${width}px`;
       el.style.left = `${left}px`;
-      el.style.maxHeight = "";
-      // The hidden tabs lie at the current one's width: the panel's height
-      // with the tallest of them in place of the current one.
+      // The panel's height with the tallest tab in place, the hidden ones
+      // lying at the current one's width. Summed from its parts: dropping
+      // the max-height to read it would put the body's scroll back to the
+      // top on a low viewport.
       const heights = Object.values(panes.current).map(
         (p) => p?.offsetHeight ?? 0,
       );
-      const current = el.querySelector<HTMLElement>(".kpanes")?.offsetHeight;
+      const head = el.querySelector<HTMLElement>(".kinfo-h");
+      const body = el.querySelector<HTMLElement>(".kinfo-body");
+      // The body's padding and border: its offsetHeight minus its content.
+      const content = el.querySelector<HTMLElement>(".kpanes");
+      const bodyChrome =
+        body && content
+          ? body.offsetHeight -
+            body.clientHeight +
+            body.scrollHeight -
+            content.offsetHeight
+          : 0;
       const height =
-        el.offsetHeight - (current ?? 0) + Math.max(current ?? 0, ...heights);
+        el.offsetHeight -
+        el.clientHeight +
+        (head?.offsetHeight ?? 0) +
+        bodyChrome +
+        Math.max(0, ...heights);
       const header = row
         .closest("section.view")
         ?.querySelector(".hdr")
@@ -188,6 +213,7 @@ export function KindInfo({
       el.style.top = `${top}px`;
       el.style.maxHeight = `${Math.max(240, limit - top)}px`;
     };
+    replace.current = place;
     place();
     let live = true;
     void document.fonts?.ready.then(() => {
@@ -200,15 +226,24 @@ export function KindInfo({
     };
     window.addEventListener("resize", place);
     window.addEventListener("scroll", onScroll, true);
-    // The main area changes width with the sidebar, not only the window.
+    // The main area changes width with the sidebar, not only the window. The
+    // row moves with no scroll or resize when what lies above it in the
+    // view changes size: the question's text, the spacer, which gives up
+    // height when the spec shelf under the composer comes and goes.
     let observer: ResizeObserver | undefined;
     const main = row.closest(".main");
-    if (main && typeof ResizeObserver === "function") {
+    if (typeof ResizeObserver === "function") {
       observer = new ResizeObserver(place);
-      observer.observe(main);
+      if (main) observer.observe(main);
+      const view = row.closest("section.view");
+      for (const above of view?.querySelectorAll(
+        ".new-start__spacer, .empty-start, .new-start__dock",
+      ) ?? [])
+        observer.observe(above);
     }
     return () => {
       live = false;
+      replace.current = null;
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", onScroll, true);
       observer?.disconnect();
@@ -216,6 +251,12 @@ export function KindInfo({
         el.style[p] = "";
     };
   }, [sheet, anchor]);
+
+  // Spec or Build changes the view around the switch in the same commit:
+  // placed again before it is painted.
+  useLayoutEffect(() => {
+    replace.current?.();
+  }, [kind]);
 
   // A selected box in a diagram that scrolls sideways comes to the centre.
   useEffect(() => {
@@ -258,17 +299,22 @@ export function KindInfo({
     tabs.current[KIND_TABS[next]]?.focus();
   };
 
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+  // Escape clears a selection first, then closes; in the sheet Tab stays
+  // inside. Reports whether it took the key.
+  const onKey = (e: {
+    key: string;
+    shiftKey: boolean;
+    preventDefault: () => void;
+  }) => {
     if (e.key === "Escape") {
       e.preventDefault();
-      e.stopPropagation();
       if (selected) clear();
       else onClose();
-      return;
+      return true;
     }
-    if (!sheet || e.key !== "Tab" || !panel.current) return;
+    if (!sheet || e.key !== "Tab" || !panel.current) return false;
     const list = focusables(panel.current);
-    if (list.length === 0) return;
+    if (list.length === 0) return false;
     const first = list[0];
     const last = list[list.length - 1];
     const at = document.activeElement;
@@ -279,7 +325,29 @@ export function KindInfo({
       e.preventDefault();
       first.focus();
     }
+    return false;
   };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (onKey(e)) e.stopPropagation();
+  };
+
+  // A click on text or the diagram's background drops the focus to the
+  // page (in Safari a click on a button too): the keys are heard on the
+  // document then. One a later popup took first is left to it.
+  const latest = useRef(onKey);
+  useLayoutEffect(() => {
+    latest.current = onKey;
+  });
+  useEffect(() => {
+    const onDocKey = (e: globalThis.KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (panel.current?.contains(e.target as Node)) return;
+      latest.current(e);
+    };
+    document.addEventListener("keydown", onDocKey);
+    return () => document.removeEventListener("keydown", onDocKey);
+  }, []);
 
   const dialog = (
     <div
