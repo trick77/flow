@@ -1,7 +1,9 @@
 import {
   Fragment,
   useId,
+  useLayoutEffect,
   useRef,
+  useState,
   type KeyboardEvent,
   type ReactNode,
 } from "react";
@@ -352,6 +354,10 @@ function StationsRow({
   );
 }
 
+// workorder.css: the six-line closed recap (213.5px) and .wo-col's gap (12px).
+const RECAP6_PX = 213.5;
+const COL_GAP_PX = 12;
+
 // WorkOrder is the order and the recap around the stream (children).
 export function WorkOrder({
   order,
@@ -366,6 +372,39 @@ export function WorkOrder({
   // The column: the recap, the slip, or both; neither, no column, and the
   // stream keeps the whole pane.
   const column = shows || Boolean(recap.text);
+  // Roomy: the column holds the closed recap's six lines, the gap and the
+  // slip at its full own content height. Measured from the column and the
+  // slip alone, never from the note: the slip's height does not follow the
+  // note, so the two cannot chase each other between four lines and six.
+  const col = useRef<HTMLDivElement>(null);
+  const [roomy, setRoomy] = useState(false);
+  // Measured again on every render: the slip's rows and feet come and go
+  // with the order. The ResizeObserver sees what no render brings: the
+  // pane's height, a font swap rewrapping the slip.
+  useLayoutEffect(() => {
+    const el = col.current;
+    if (!shows || !el || typeof ResizeObserver === "undefined") return;
+    const slipEl = el.querySelector<HTMLElement>(".wo-slip");
+    const scroller = slipEl?.querySelector<HTMLElement>(".wo-slip-in");
+    if (!slipEl || !scroller) return;
+    const measure = () => {
+      // The slip's height with nothing clipping it: the scroller's content
+      // (scrollHeight) and the slip's own chrome (its borders, the feet).
+      // A hidden column (0px) grants nothing.
+      const full =
+        scroller.scrollHeight + (slipEl.offsetHeight - scroller.offsetHeight);
+      setRoomy(el.clientHeight >= RECAP6_PX + COL_GAP_PX + full);
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    // What the two numbers follow: the column's box, and the slip's content.
+    // The scroller's children carry it while the slip scrolls (the slip's own
+    // box then holds at what the column leaves it); its own box, while it fits.
+    ro.observe(el);
+    ro.observe(slipEl);
+    for (const child of Array.from(scroller.children)) ro.observe(child);
+    return () => ro.disconnect();
+  });
   // The column stands in the frame, not the stage: it starts under the
   // header, the narrow pane's band above the stream gives way to it. It
   // follows the stage, as it stands right of the stream: reading and tab
@@ -392,7 +431,7 @@ export function WorkOrder({
         {children}
       </div>
       {column && (
-        <div className="wo-col">
+        <div ref={col} className={shows && roomy ? "wo-col roomy" : "wo-col"}>
           <RecapNote recap={recap} />
           {shows && (
             <SlipView

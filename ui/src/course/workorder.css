@@ -475,9 +475,21 @@ button.wo-row:hover {
   .wo-col > .recap-note:not(:only-child) {
     max-height: max(var(--recap-floor), calc(100% - 12px - 160px));
   }
+  /* Six lines for the closed recap where the column grants them: beside a
+     slip that has room at its full own content height (.roomy; WorkOrder.tsx
+     measures it against the 213.5px these lines take and the 12px gap), or
+     alone in the column at any height. :where holds the grant to the head
+     rule's weight below, so placed before it, a short column still says one
+     line, or gives the note away. */
+  .wo-col.roomy > :where(.recap-note),
+  .wo-col > .recap-note:only-child {
+    --recap-lines: 6;
+  }
 }
-/* The head: the closed recap's 173.5px, 12px and a 160px slip do not fit.
-   One line and "Show more" (92px); the time waits for the open note. */
+/* The head: the closed recap's four lines (173.5px), 12px and a 160px slip
+   do not fit. One line and "Show more" (92px); the time waits for the open
+   note. Six lines (213.5px) have no room here either, and this rule at the
+   same weight and later wins over a roomy column's grant above. */
 @container wo-col (max-height: 345.98px) {
   .recap-note:not(:only-child) {
     --recap-lines: 1;

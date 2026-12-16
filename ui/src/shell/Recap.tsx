@@ -31,7 +31,8 @@ function Meta({ at }: { at?: string }) {
 }
 
 // The lines the closed note shows: --recap-lines, .recap-text.clamp's
-// line-clamp (4; 1 in a short column); this where the style does not say.
+// line-clamp (4; 1 in a short column, 6 where the column has room); this
+// where the style does not say.
 const RECAP_LINES = 4;
 
 // clamped says whether the recap's text runs past the closed note's lines:
@@ -51,7 +52,8 @@ export function clamped(el: HTMLElement): boolean | undefined {
 }
 
 // RecapNote is the recap on top of the column beside the stream, on a pane
-// wide enough for it: four lines, "Show more" for the rest when there is any.
+// wide enough for it: four lines (six where the column grants them), "Show
+// more" for the rest when there is any.
 // It opens by itself when the sandbox goes down (pinned), as the narrow
 // line's panel does: the stream cannot be read then.
 export function RecapNote({ recap }: { recap: Recap }) {
@@ -64,8 +66,8 @@ export function RecapNote({ recap }: { recap: Recap }) {
     if (pinned) setOpen(true);
   }
   // A new text closes the note again: the owner opened the old one, and a
-  // new one that fits four lines takes the button away with the note still
-  // open. Pinned, it stays open.
+  // new one that fits the lines it shows takes the button away with the note
+  // still open. Pinned, it stays open.
   const [wasText, setWasText] = useState(recap.text);
   if (recap.text !== wasText) {
     setWasText(recap.text);
