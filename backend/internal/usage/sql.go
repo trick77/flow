@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"database/sql"
+	"errors"
 
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/store"
@@ -52,6 +53,17 @@ func (s SQL) Group(ctx context.Context, buildID string) ([]GroupMember, error) {
 		out = append(out, m)
 	}
 	return out, rows.Err()
+}
+
+// BuildOf implements Ledger.
+func (s SQL) BuildOf(ctx context.Context, specID string) (string, error) {
+	var id string
+	err := s.DB.QueryRowContext(ctx, `SELECT id FROM sessions WHERE spec_id = ? ORDER BY created_at, id LIMIT 1`,
+		specID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
 }
 
 const turnCols = `session_id, seq, turn, provider, model, effort, started_at, ended_at, duration_ms,

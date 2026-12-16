@@ -326,6 +326,10 @@ func TestUsage_linkedGroup(t *testing.T) {
 	if u := r.get(t, "build"); !u.Linked[1].Archived {
 		t.Errorf("sent revision: not archived: %+v", u.Linked[1])
 	}
+	// A build archived alone: the spec reads as not built, yet both still count each other.
+	r.exec(t, `UPDATE sessions SET archived_at = ? WHERE id = 'build'`, store.Format(t0))
+	same(t, "spec of an archived build", rows("spec"), []row{{"build", "build", 4}, {"sent", "revision", 2},
+		{"open", "revision", 0.25}})
 }
 
 // fableRates is the baseline model's list rate per lane, in nano-USD per million tokens.
