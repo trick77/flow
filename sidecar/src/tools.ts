@@ -332,6 +332,98 @@ export function resultFacts(
   return Object.keys(r).length > 0 ? r : undefined;
 }
 
+// MAX_DIFF_CELLS bounds the line diff of an edit: beyond it the lines left
+// after the common head and tail all count as changed.
+const MAX_DIFF_CELLS = 1_000_000;
+
+// splitLines splits text into its lines; a final newline ends the last line,
+// it opens none.
+function splitLines(s: string): string[] {
+  if (s === "") return [];
+  const lines = s.split("\n");
+  if (lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+
+// lineDiff counts the lines a change from a to b adds and removes: the lines
+// outside their longest common subsequence, as a patch counts them.
+export function lineDiff(
+  a: string,
+  b: string,
+): { added: number; removed: number } {
+  const x = splitLines(a);
+  const y = splitLines(b);
+  let head = 0;
+  while (head < x.length && head < y.length && x[head] === y[head]) head++;
+  let tail = 0;
+  while (
+    tail < x.length - head &&
+    tail < y.length - head &&
+    x[x.length - 1 - tail] === y[y.length - 1 - tail]
+  )
+    tail++;
+  const xs = x.slice(head, x.length - tail);
+  const ys = y.slice(head, y.length - tail);
+  let common = 0;
+  if (
+    xs.length > 0 &&
+    ys.length > 0 &&
+    xs.length * ys.length <= MAX_DIFF_CELLS
+  ) {
+    // One row of the LCS table at a time.
+    let prev = new Array<number>(ys.length + 1).fill(0);
+    for (const l of xs) {
+      const row = new Array<number>(ys.length + 1).fill(0);
+      for (let j = 0; j < ys.length; j++) {
+        row[j + 1] = l === ys[j] ? prev[j] + 1 : Math.max(prev[j + 1], row[j]);
+      }
+      prev = row;
+    }
+    common = prev[ys.length];
+  }
+  return { added: ys.length - common, removed: xs.length - common };
+}
+
+// inputFacts reads the lines an edit or write changed from the call's input:
+// Claude Code gives a subagent's calls no tool_use_result, so their rows and
+// the unit figures have only the input to go by. A replace_all counts once
+// (its number of places is not known); a write counts its content as added,
+// whether or not it replaced a file.
+export function inputFacts(
+  name: string,
+  input: unknown,
+): ToolResult | undefined {
+  const i = obj(input);
+  if (i === undefined) return undefined;
+  switch (name) {
+    case "Edit": {
+      if (typeof i.old_string !== "string" || typeof i.new_string !== "string")
+        return undefined;
+      return lineDiff(i.old_string, i.new_string);
+    }
+    case "MultiEdit": {
+      if (!Array.isArray(i.edits)) return undefined;
+      const r = { added: 0, removed: 0 };
+      for (const e of i.edits) {
+        const o = obj(e);
+        if (
+          typeof o?.old_string !== "string" ||
+          typeof o.new_string !== "string"
+        )
+          return undefined;
+        const c = lineDiff(o.old_string, o.new_string);
+        r.added += c.added;
+        r.removed += c.removed;
+      }
+      return r;
+    }
+    case "Write":
+      if (typeof i.content !== "string") return undefined;
+      return { added: splitLines(i.content).length, removed: 0 };
+  }
+  return undefined;
+}
+
 // Todo keeps the session's todo list: TodoWrite replaces it, the Task tools
 // change it item by item (todo-tracking page; TaskCreate's id arrives in its
 // result, TaskCreateOutput.task.id). The list lives in this process only:

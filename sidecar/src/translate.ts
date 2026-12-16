@@ -41,6 +41,7 @@ import {
 import { fromSDKMode } from "./modes.js";
 import {
   hasStructuredResult,
+  inputFacts,
   pullRequestRef,
   resultFacts,
   subagentFields,
@@ -1214,7 +1215,11 @@ export class Translator {
       if (o.truncated) data.outputTruncated = true;
     }
     if (open !== undefined && hasStructuredResult(toolKind(open.name))) {
-      const facts = resultFacts(open.name, structured);
+      // A subagent's calls come without tool_use_result: an edit's lines
+      // are read off its input then.
+      const facts =
+        resultFacts(open.name, structured) ??
+        (status === "ok" ? inputFacts(open.name, open.input) : undefined);
       if (facts !== undefined) data.result = facts;
     } else if (structured !== null && typeof structured === "object") {
       const c = capJSON(structured);
