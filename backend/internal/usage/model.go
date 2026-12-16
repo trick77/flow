@@ -34,3 +34,12 @@ type SessionFact struct {
 	// Merges are the times the session's course (course column) stamps a merge (merges).
 	Merges []time.Time
 }
+
+// GroupMember is one session of a build's spec and build group.
+//
+// Table: sessions
+type GroupMember struct {
+	ID string
+	// Link is its place in the group: build, spec or revision.
+	Link string
+}

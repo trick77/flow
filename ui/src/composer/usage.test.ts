@@ -55,6 +55,7 @@ const usage = (over: Partial<SessionUsage> = {}): SessionUsage => ({
   subagents: [],
   helpers: { calls: 0, inputTokens: 0, outputTokens: 0 },
   started: [],
+  linked: [],
   ...over,
 });
 
@@ -65,6 +66,22 @@ describe("money", () => {
       started: [started({ totals: totals({ costUsd: 0.75 }) })],
     });
     expect(money(u)).toEqual({ total: 13.25, lowerBound: false });
+  });
+
+  it("adds the spec and build group's costs", () => {
+    const u = usage({
+      totals: totals({ costUsd: 4 }),
+      started: [started({ totals: totals({ costUsd: 0.5 }) })],
+      linked: [
+        started({
+          sessionId: "spec",
+          link: "spec",
+          totals: totals({ costUsd: 1 }),
+        }),
+        started({ sessionId: "rev", totals: totals({ unreportedTurns: 1 }) }),
+      ],
+    });
+    expect(money(u)).toEqual({ total: 5.5, lowerBound: true });
   });
 
   it("is a lower bound when a started session's turn is unreported", () => {

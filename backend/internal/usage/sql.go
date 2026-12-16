@@ -33,6 +33,27 @@ func (s SQL) StartedTurnModels(ctx context.Context, parentID string) ([]metering
 	return s.turnModels(ctx, `parent_session_id = ? ORDER BY session_id, seq, model`, parentID)
 }
 
+// Group implements Ledger.
+func (s SQL) Group(ctx context.Context, buildID string) ([]GroupMember, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, CASE WHEN id = ?1 THEN 'build'
+		WHEN revision_of = ?1 THEN 'revision' ELSE 'spec' END FROM sessions
+		WHERE id = ?1 OR revision_of = ?1 OR id = (SELECT spec_id FROM sessions WHERE id = ?1)
+		ORDER BY created_at, id`, buildID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []GroupMember
+	for rows.Next() {
+		var m GroupMember
+		if err := rows.Scan(&m.ID, &m.Link); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 const turnCols = `session_id, seq, turn, provider, model, effort, started_at, ended_at, duration_ms,
 	outcome, error_code, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, context_tokens,
 	context_limit, cost_usd`

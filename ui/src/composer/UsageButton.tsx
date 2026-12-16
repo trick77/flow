@@ -27,6 +27,7 @@ import {
   cacheShare,
   modelRows,
   money,
+  others,
   promptTokens,
   saved,
   tokenTotal,
@@ -213,7 +214,8 @@ function UsageView({
   );
   // The log's open turn, its work known: none while the host is gone.
   const work = turn.open ? turn.work : undefined;
-  if (usage.totals.turns === 0 && usage.started.length === 0) {
+  const counted = others(usage);
+  if (usage.totals.turns === 0 && counted.length === 0) {
     return (
       <>
         {work ? (
@@ -257,7 +259,7 @@ function UsageView({
         onAll={() => setPicked(null)}
         catalog={catalog}
       />
-      {usage.started.length > 0 && (
+      {counted.length > 0 && (
         <Sessions usage={usage} role={role} catalog={catalog} />
       )}
       {helpers}
@@ -403,9 +405,11 @@ function Head({
         <span>{t("usageTurns", { count: turns, n: formatNumber(turns) })}</span>
         <span>{t("usageWorking", { duration: duration(durationMs) })}</span>
         <span>
-          {usage.started.length > 0
-            ? t("usageTokensFactAll", { n: tokens })
-            : t("usageTokensFact", { n: tokens })}
+          {usage.linked.length > 0
+            ? t("usageTokensFactGroup", { n: tokens })
+            : usage.started.length > 0
+              ? t("usageTokensFactAll", { n: tokens })
+              : t("usageTokensFact", { n: tokens })}
         </span>
       </div>
       {saving && (
@@ -614,7 +618,8 @@ function Tokens({
   );
 }
 
-// Sessions: this one's share of the total and each started one's.
+// Sessions: this one's share of the total, then each other one's: the spec
+// and build group's first, then the sessions started.
 function Sessions({
   usage,
   role,
@@ -639,6 +644,9 @@ function Sessions({
     role === "orchestrator" || (role === undefined && !!usage.composition);
   if (orchestrator) own.unshift(t("usageRoleOrchestrator"));
   const roleOf = (s: UsageStarted) => {
+    if (s.link === "spec") return t("usageRoleSpec");
+    if (s.link === "revision") return t("usageRoleRevision");
+    if (s.link === "build") return t("usageRoleBuild");
     if (s.reviewRole === "plan-reviewer") return t("usageRolePlanReviewer");
     if (s.reviewRole === "reviewer") return t("usageRoleReviewer");
     return s.worksIn ? t("usageRoleImplementer") : t("usageRoleStarted");
@@ -663,7 +671,11 @@ function Sessions({
         <span className="d">{own.join(t("usageSep"))}</span>
         <span className="c">{sessionCost(usage.totals)}</span>
       </div>
-      {usage.started.map((s) => {
+      {[
+        ...usage.linked.filter((s) => s.link),
+        ...usage.started,
+        ...usage.linked.filter((s) => !s.link),
+      ].map((s) => {
         const title = s.title || t("usageUntitled");
         return (
           <div className="usage-xrow" key={s.sessionId}>
