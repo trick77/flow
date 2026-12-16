@@ -108,6 +108,15 @@ func NotRun(messageID string) event.EventDraft {
 		Params: map[string]string{"messageId": messageID}})
 }
 
+// PlanRejection is what the agent is told when the owner sends a plan back, with feedback or none: an adapter as the
+// answer to the plan's call, the host as its own message for a plan whose turn has ended.
+func PlanRejection(feedback string) string {
+	if feedback == "" {
+		return "The owner wants you to keep planning."
+	}
+	return "The owner sent the plan back: " + feedback
+}
+
 // Refusal answers a request of kind (permission.requested, question.asked, anything else as a plan) for an owner
 // who never saw it: deny, an empty answer that says so, or reject. Host and adapter refuse alike.
 func Refusal(session string, kind event.EventKind, requestID string) (event.Command, error) {

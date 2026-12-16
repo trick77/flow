@@ -27,6 +27,7 @@ import (
 
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/eventlog"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host"
 	"github.com/trick77/flow/internal/layout"
@@ -1601,6 +1602,9 @@ type opts struct {
 	shellTimeout    time.Duration
 	shellProbe      time.Duration
 	orphanPoll      time.Duration
+	// earlier is the log an earlier host of the session left (kind, turn, payload), written before this one starts;
+	// the adapter then reads the settings in force from the host, as a session's real one does.
+	earlier []event.Event
 }
 
 type rig struct {
@@ -1658,6 +1662,26 @@ func buildRig(t *testing.T, o opts) (*rig, *opencode.Adapter) {
 	if o.callTimeout != 0 {
 		client = client.WithCallTimeout(o.callTimeout)
 	}
+	logPath := filepath.Join(dir, "events.jsonl")
+	var h *host.Host
+	if len(o.earlier) > 0 {
+		w, _, err := eventlog.Open(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range o.earlier {
+			if _, err := w.Append(e); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		o.state = func() opencode.State {
+			a := h.AgentState()
+			return opencode.State{Model: a.Model, Effort: a.Effort, Mode: a.Mode, ModeCap: a.ModeCap}
+		}
+	}
 	a := opencode.New(opencode.Config{
 		Client:  client,
 		Session: sid, Dir: dir, Model: m, Title: "flow probe", Reconnect: o.reconnect, Log: log,
@@ -1671,9 +1695,8 @@ func buildRig(t *testing.T, o opts) (*rig, *opencode.Adapter) {
 	})
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "probe", Provider: event.ProviderOpencode,
 		Model: m, Mode: mode, ModeCap: modeCap, Effort: o.effort}, Dir: dir}
-	logPath := filepath.Join(dir, "events.jsonl")
-	h, err := host.New(host.Config{Spec: spec, LogPath: logPath, Adapter: a, Version: "test", Log: log, Root: dir})
-	if err != nil {
+	var err error
+	if h, err = host.New(host.Config{Spec: spec, LogPath: logPath, Adapter: a, Version: "test", Log: log, Root: dir}); err != nil {
 		t.Fatal(err)
 	}
 	return &rig{t: t, h: h, f: o.serve, logPath: logPath, journal: journal, done: make(chan error, 1)}, a
