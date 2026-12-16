@@ -431,10 +431,179 @@ describe("foldEvents: questions, plans, the queue", () => {
     const cutItems = cut.items.filter(
       (i) => i.type === "question" || i.type === "plan",
     );
+    // The question went with its turn; the plan can still be answered.
     expect(cutItems.map((i) => [i.type, i.open, i.resolved])).toEqual([
       ["question", false, undefined],
-      ["plan", false, undefined],
+      ["plan", true, undefined],
     ]);
+  });
+
+  it("closes a permission only by its resolution, turn ended or not", () => {
+    const perm = {
+      requestId: "r1",
+      tool: "Bash",
+      kind: "command",
+      mode: "auto",
+      canAlwaysAllow: false,
+    } as const;
+    const cut = foldRaw([
+      turn("t1", 1),
+      mk("permission.requested", perm, { seq: 2, turn: "t1" }),
+      end("t1", 3),
+    ]);
+    expect(cut.items.find((i) => i.type === "permission")).not.toHaveProperty(
+      "decision",
+    );
+  });
+
+  describe("a plan whose turn ended without a resolution", () => {
+    const planOf = (f: Folded) =>
+      f.items.find((i) => i.type === "plan") as PlanItem;
+    const said = (messageId: string, text: string, seq: number) =>
+      mk("message.user", { messageId, text, origin: "user" }, { seq });
+    const stopped = [
+      said("m-t1", "Plan it", 1),
+      turn("t1", 2),
+      mk("plan.proposed", plan, { seq: 3, turn: "t1" }),
+      end("t1", 4),
+    ];
+
+    it.each(["interrupted", "lost"] as const)(
+      "stays open after a turn that ended %s",
+      (outcome) => {
+        const f = foldGrown([
+          ...stopped.slice(0, 3),
+          mk("turn.ended", { outcome, durationMs: 5 }, { seq: 4, turn: "t1" }),
+        ]);
+        expect(planOf(f)).toMatchObject({ open: true });
+        expect(planOf(f).resolved).toBeUndefined();
+        expect(f.turnOpen).toBe(false);
+      },
+    );
+
+    it("closes when a later turn starts with no resolution (an old log)", () => {
+      let s = stateOf(stopped);
+      const before = planOf(foldEvents(s));
+      expect(before.open).toBe(true);
+      s = reduceStream(s, {
+        type: "event",
+        event: said("m-t2", "resume", 5),
+      });
+      // The message alone closes nothing: the host says expired, or a turn
+      // starts.
+      expect(planOf(foldEvents(s))).toBe(before);
+      s = reduceStream(s, { type: "event", event: turn("t2", 6) });
+      const after = planOf(foldEvents(s));
+      expect(after).not.toBe(before);
+      expect(after).toMatchObject({ open: false });
+      expect(after.resolved).toBeUndefined();
+      // Closed stays closed, whatever follows.
+      s = reduceStream(s, { type: "event", event: end("t2", 7) });
+      expect(planOf(foldEvents(s)).open).toBe(false);
+      foldGrown([...stopped, turn("t2", 6), end("t2", 7)]);
+    });
+
+    it("stays open when its own turn's start is written again", () => {
+      const f = foldGrown([
+        turn("t1", 1),
+        mk("plan.proposed", plan, { seq: 2, turn: "t1" }),
+        turn("t1", 3),
+      ]);
+      expect(planOf(f).open).toBe(true);
+    });
+
+    it("closes on the host's expired before the next turn", () => {
+      const f = foldGrown([
+        ...stopped,
+        mk(
+          "plan.resolved",
+          { requestId: "p1", decision: "expired" },
+          { seq: 5 },
+        ),
+        said("m-t2", "resume", 6),
+        turn("t2", 7),
+      ]);
+      expect(planOf(f)).toMatchObject({
+        open: false,
+        resolved: { decision: "expired" },
+      });
+    });
+
+    it("is never open when logged after another turn began", () => {
+      const f = foldRaw([
+        turn("t1", 1),
+        end("t1", 2),
+        turn("t2", 3),
+        mk("plan.proposed", plan, { seq: 4, turn: "t1" }),
+      ]);
+      expect(planOf(f).open).toBe(false);
+    });
+
+    it.each([
+      [
+        "approve",
+        { requestId: "p1", decision: "approved", mode: "auto" },
+        "The owner approved the plan. Implement it.",
+      ],
+      [
+        "keep planning",
+        { requestId: "p1", decision: "rejected", feedback: "smaller" },
+        "The owner sent the plan back: smaller",
+      ],
+    ] as const)(
+      "shows a late %s on the card, Flow's line to the agent nowhere",
+      (_, resolved, text) => {
+        const f = foldGrown([
+          ...stopped,
+          mk("plan.resolved", resolved, { seq: 5 }),
+          mk(
+            "message.user",
+            { messageId: "m-r", text, origin: "plan_reply" },
+            { seq: 6 },
+          ),
+          turn("t2", 7),
+          mk(
+            "tool.started",
+            { toolId: "x", name: "Edit", kind: "edit" },
+            { seq: 8, turn: "t2" },
+          ),
+        ]);
+        expect(planOf(f)).toMatchObject({
+          open: false,
+          resolved: { decision: resolved.decision },
+        });
+        // One bubble: the owner's. The reply makes none, and no card: the
+        // ended turn's clock and the new turn's group follow the plan.
+        expect(f.items.map((i) => i.key)).toEqual([
+          "msg:m-t1:1",
+          "plan:p1",
+          "turn:t1",
+          "turn:t2",
+        ]);
+        expect(JSON.stringify(f.items)).not.toContain(text);
+        // The turn it starts is named by its origin: the composer steers
+        // into it like into the owner's.
+        expect(f.turnFrom).toBe("plan_reply");
+      },
+    );
+
+    it("drops a queued reply once it is delivered", () => {
+      const f = foldRaw([
+        ...stopped,
+        mk(
+          "message.queued",
+          { messageId: "m-r", text: "approved", origin: "plan_reply" },
+          { seq: 5 },
+        ),
+        mk(
+          "message.user",
+          { messageId: "m-r", text: "approved", origin: "plan_reply" },
+          { seq: 6 },
+        ),
+      ]);
+      expect(f.queue).toEqual([]);
+      expect(f.items.filter((i) => i.type === "user")).toHaveLength(1);
+    });
   });
 
   it("keeps the queue in order, front first, each id once", () => {

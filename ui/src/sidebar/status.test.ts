@@ -5,7 +5,10 @@ describe("status", () => {
   it("names each status and picks its dot", () => {
     expect(statusKey("approval")).toBe("statusApproval");
     expect(statusKey("queued")).toBe("statusQueued");
-    expect(statusClass("plan")).toBe("st-question");
+    // Yellow is "your turn": whatever waits on the owner shares one dot.
+    for (const s of ["approval", "question", "plan", "waits"] as const) {
+      expect(statusClass(s)).toBe("st-approval");
+    }
     expect(statusClass("queued")).toBe("st-working");
     expect(statusClass("failed")).toBe("st-failed");
     expect(statusKey("waits")).toBe("statusWaits");

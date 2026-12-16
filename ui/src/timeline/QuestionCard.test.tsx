@@ -70,7 +70,7 @@ describe("QuestionCard", () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
     render(<QuestionCard item={item(one)} sessionId="s1" provider="claude" />);
     expect(screen.getByText(one.questions[0].text)).toBeInTheDocument();
-    expect(screen.getByText(en.timeline.question)).toHaveClass("pill-cold");
+    expect(screen.getByText(en.timeline.question)).toHaveClass("pill-sun");
     const group = screen.getByRole("radiogroup", { name: "Cache key" });
     expect(group).toBeInTheDocument();
     expect(screen.getByText("Recommended.")).toBeInTheDocument();

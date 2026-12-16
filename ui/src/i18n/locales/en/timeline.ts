@@ -339,7 +339,7 @@ export const timeline = {
   planApproved: "Plan approved",
   planApprovedMode: "continues in {{mode}}",
   planRejected: "Kept planning",
-  planExpired: "Plan expired",
+  planExpired: "Plan not answered",
   // Files card.
   // The preview card below an agent's text holding a preview address. A
   // port is an identifier: passed raw, never grouped.

@@ -541,9 +541,6 @@ a.spec-mark:hover {
 .st-approval {
   color: var(--color-sun);
 }
-.st-question {
-  color: var(--color-cold);
-}
 .st-working {
   color: var(--color-ink-warm);
 }

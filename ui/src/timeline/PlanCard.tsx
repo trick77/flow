@@ -71,9 +71,10 @@ function Resolved({ item }: { item: PlanItem }) {
       </div>
     );
   }
+  // Expired: another turn started before the owner answered. No failure.
   return (
-    <div className="resolved denied">
-      <Icon name="x" />
+    <div className="resolved note">
+      <Icon name="map" />
       <span className="what">{t("planExpired")}</span>
     </div>
   );
@@ -81,8 +82,9 @@ function Resolved({ item }: { item: PlanItem }) {
 
 // PlanCard shows the plan the agent presents, as Markdown, with Approve (in
 // the mode the session continues in) and Keep planning (with feedback for
-// the agent). Once resolved, or once its turn ended undecided, it shrinks to
-// one line.
+// the agent). It keeps them after its turn ended (a stopped host): the answer
+// starts the session again. Once resolved, or once another turn started
+// with the plan unanswered, it shrinks to one line.
 export function PlanCard({
   item,
   sessionId,

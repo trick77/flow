@@ -367,6 +367,9 @@ export interface PlanItem extends Placed {
   request: PlanProposed;
   turn?: string;
   resolved?: PlanResolved;
+  // Still answerable: no resolution and no other turn has started since. It
+  // outlives its own turn: a host stopped with the plan open ends the turn,
+  // and the answer starts the session again.
   open: boolean;
 }
 
@@ -575,9 +578,9 @@ export interface Folded {
   fileTouches: number;
 }
 
-// open: a request of this turn that has no resolution yet. A request whose
-// turn ended (an interrupt, a lost turn) can no longer be answered even
-// without its resolved event.
+// open: a question of this turn that has no resolution yet. One whose turn
+// ended (an interrupt, a lost turn) can no longer be answered even without
+// its resolved event. A plan outlives its turn (the plan cases in apply).
 function stillOpen(
   item: { turn?: string; resolved?: unknown },
   ended: ReadonlySet<string>,
@@ -1098,6 +1101,8 @@ function createFolder(): Folder {
   // Shown plans and questions by their own call's tool id.
   const cardCalls = new Map<string, QuestionItem | PlanItem>();
   const ended = new Set<string>();
+  // The turn started last, by id ("" without one); undefined before any.
+  let startedLast: string | undefined;
   // The highest rate limit step shown, by limit and reset time.
   const rateLimitShown = new Map<string, number>();
   // The queue by message id, in insertion order; the head is moved to the
@@ -1669,6 +1674,9 @@ function createFolder(): Folder {
         if (queue.some((q) => q.messageId === e.data.messageId)) {
           queue = queue.filter((q) => q.messageId !== e.data.messageId);
         }
+        // Flow's own line to the agent for a plan answered after its turn
+        // ended: the plan card's resolved line is the record.
+        if (e.data.origin === "plan_reply") break;
         // A report delivery right after its report cards (older logs): the
         // cards already say who reported and what.
         if (e.data.origin === "child_report" && reportCards > 0) {
@@ -1710,6 +1718,15 @@ function createFolder(): Folder {
         bubbleTurn = undefined;
         // A new turn marks only its own texts, not one written before it.
         if (!sameTurn) lastText.delete(e.turn ?? "");
+        // A plan of another turn left without a resolution (a log from
+        // before the host wrote one here) can no longer be answered.
+        startedLast = e.turn ?? "";
+        for (const p of plans.values()) {
+          if (p.open && p.turn !== undefined && p.turn !== e.turn) {
+            p.open = false;
+            dirty.add(p);
+          }
+        }
         const self = e.data.origin === "provider";
         // Only a turn the agent began has a schedule behind it.
         const trigger = self ? e.data.trigger : undefined;
@@ -1788,7 +1805,8 @@ function createFolder(): Folder {
           syncTurn(e.turn);
           ended.add(e.turn);
           if (openTurn === e.turn) openTurn = undefined;
-          for (const q of [...questions.values(), ...plans.values()]) {
+          // A plan stays open: its answer starts the session again.
+          for (const q of questions.values()) {
             if (q.turn === e.turn && q.open) {
               q.open = false;
               dirty.add(q);
@@ -2114,9 +2132,15 @@ function createFolder(): Folder {
           key: `plan:${e.data.requestId}`,
           request: e.data,
           turn: e.turn,
-          open: true,
+          // Open until resolved or another turn starts, its own turn's end
+          // or not; one logged after its turn ended and another began never
+          // was.
+          open:
+            e.turn === undefined ||
+            !ended.has(e.turn) ||
+            startedLast === undefined ||
+            startedLast === e.turn,
         };
-        p.open = stillOpen(p, ended);
         plans.set(e.data.requestId, p);
         // While it is open, the turn's rows still join the group above it,
         // as long as that group is open (as for a question).

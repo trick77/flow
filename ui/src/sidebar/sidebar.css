@@ -830,11 +830,8 @@ button.sb-prow:hover {
   font-family: var(--font-sans);
   font-size: 0.75rem;
 }
+/* Your turn, whatever waits: an approval, a question, a plan, the course. */
 .s-branch .s-lead.waiting {
-  color: var(--color-cold);
-}
-.s-branch .s-lead.waiting.approval,
-.s-branch .s-lead.waiting.course {
   color: var(--color-sun);
 }
 /* A step the steered course stamps refused, missing or stale. */
