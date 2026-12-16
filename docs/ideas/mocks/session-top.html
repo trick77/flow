@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flow mock: the course and the recap at the top of a session</title>
+<style>
+@font-face { font-family: "Flow Sans"; src: url("../../../ui/src/fonts/SansWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 800; }
+@font-face { font-family: "Flow Serif"; src: url("../../../ui/src/fonts/SerifWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 800; }
+@font-face { font-family: "Flow Mono"; src: url("../../../ui/src/fonts/MonoVariableVariable-Regular.woff2") format("woff2"); font-weight: 400; }
+:root {
+  --color-bg: #1f1f1e; --color-panel: #1b1b1a; --color-active: #2c2c2a; --color-border: #323230;
+  --color-ink: #faf9f5; --color-muted: #9c9a92; --color-muted-2: #8f8b82; --color-accent: #c6613f;
+  --color-accent-strong: #d97757; --color-success: #5fa97a; --color-danger: #d9534f; --color-card: #242422;
+  --color-raised: #2a2a28; --color-border-strong: #4b4a46; --color-border-side: #343432; --color-border-faint: #252523;
+  --color-track: #3a3a37; --color-popover: #2f2f2c;
+  --color-ink-bright: #f3f0e8; --color-ink-warm: #d5d2c9; --color-ink-dim: #c7c5bd; --color-sun: #e0b46a;
+  --color-rain: #7fb0de; --color-faint: #6f6d66; --color-bubble: #111110;
+  --color-trace: #858178; --color-sun-tint: rgba(224, 180, 106, 0.1);
+  --color-rain-tint: rgba(127, 176, 222, 0.1); --color-rain-line: rgba(127, 176, 222, 0.4);
+  --font-sans: "Flow Sans", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-serif: "Flow Serif", Georgia, "Times New Roman", serif;
+  --font-mono: "Flow Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; background: var(--color-bg); color: var(--color-ink); font: 16px/1.5 var(--font-sans); -webkit-font-smoothing: antialiased; }
+button { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+
+/* mock frame: not part of the product */
+.page { max-width: 1264px; margin: 0 auto; padding: 22px 24px 80px; }
+h1 { margin: 0 0 6px; font: 500 1.5rem/1.3 var(--font-serif); color: var(--color-ink-bright); }
+h2 { margin: 54px 0 6px; font: 500 1.25rem/1.3 var(--font-serif); color: var(--color-ink-bright); }
+.page p { max-width: 900px; margin: 0 0 10px; color: var(--color-ink-dim); font-size: .875rem; }
+.tag { margin-left: 8px; padding: 1px 7px 2px; border-radius: 5px; font: 500 .6875rem var(--font-sans); vertical-align: 3px; }
+.tag.bad { background: rgba(217, 83, 79, .15); color: var(--color-danger); }
+.tag.good { background: rgba(95, 169, 122, .15); color: var(--color-success); }
+.note { max-width: 900px; margin: 10px 0 0; padding: 0; list-style: none; color: var(--color-ink-dim); font-size: .8125rem; line-height: 1.3rem; }
+.note li { position: relative; margin-top: 4px; padding-left: 16px; }
+.note li::before { position: absolute; left: 0; font-weight: 700; }
+.note li.pro::before { content: "+"; color: var(--color-success); }
+.note li.con::before { content: "\2212"; color: var(--color-danger); }
+.note li.num { padding-left: 22px; }
+.note li.num::before { content: attr(data-n); color: var(--color-danger); }
+.cap { margin: 22px 0 8px; color: var(--color-muted); font-size: .75rem; letter-spacing: .02em; }
+.cap b { color: var(--color-ink-dim); font-weight: 560; }
+.two { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
+.two > div { min-width: 0; }
+
+/* the session pane, as in the app */
+.app { overflow: hidden; border: 1px solid var(--color-border-side); border-radius: 10px; background: var(--color-bg); }
+.hdr { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 12px 0 16px; min-width: 0; }
+.crumb { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: .875rem; line-height: 1.25rem; white-space: nowrap; }
+.crumb .proj { color: var(--color-muted); } .crumb .sep { color: var(--color-faint); }
+.crumb .ttl { overflow: hidden; text-overflow: ellipsis; color: var(--color-ink-bright); font-weight: 500; }
+.chip { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border: 1px solid var(--color-border-strong); border-radius: 6px; color: var(--color-ink-dim); font: 400 .75rem var(--font-mono); white-space: nowrap; }
+.chip.spec { border-color: var(--color-rain-line); background: var(--color-rain-tint); color: var(--color-rain); }
+.chip svg, .recap-btn svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.hdr .sp { flex: 1; }
+.chip-btn { flex: 0 0 auto; height: 26px; padding: 0 10px; border: 1px solid var(--color-border); border-radius: 7px; color: var(--color-faint); font-size: .8125rem; line-height: 24px; }
+.narrow .hdr .branch { display: none; }
+.stream { padding: 4px 16px 22px; }
+.col { max-width: 760px; margin: 0 auto; }
+.agent { margin: 14px 0 0; color: var(--color-ink-dim); font: .9375rem/1.5 var(--font-serif); }
+.user { width: fit-content; max-width: 70%; margin: 14px 0 0 auto; padding: 8px 12px; border-radius: 12px; background: var(--color-bubble); color: var(--color-ink-bright); font-size: .875rem; }
+
+/* a station's marker in the stream (course.css), unchanged in every option */
+.mk { display: flex; align-items: center; gap: 10px; width: 100%; margin-top: 12px; padding: 6px 0; color: var(--color-muted); font-size: .75rem; letter-spacing: .02em; }
+.mk-d { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--color-success); }
+.mk.run .mk-d { background: var(--color-accent-strong); } .mk.wait .mk-d { background: var(--color-sun); }
+.mk b { flex: 0 0 auto; color: var(--color-ink-dim); font-size: .6875rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.mk.wait b { color: var(--color-sun); }
+.mk-f { min-width: 0; overflow: hidden; color: var(--color-faint); text-overflow: ellipsis; white-space: nowrap; }
+.mk::after { content: ""; flex: 1 1 24px; order: 5; height: 1px; background: var(--color-border); }
+.mk-t { flex: 0 0 auto; order: 6; color: var(--color-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chev { flex: 0 0 auto; order: 7; width: 7px; height: 7px; margin: 0 4px; border: solid var(--color-faint); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+.chev.down { margin: 0 2px 3px; transform: rotate(45deg); }
+
+/* the strip's pills (course.css) */
+.strip { display: flex; align-items: center; overflow-x: auto; scrollbar-width: none; font-size: .8125rem; white-space: nowrap; }
+.strip::-webkit-scrollbar { display: none; }
+.strip.over { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 48px), transparent); }
+.stn { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; height: 24px; padding: 0 10px 0 8px; border: 1px solid var(--color-border); border-radius: 999px; color: var(--color-muted); }
+.stn-d { display: grid; flex: 0 0 auto; place-items: center; width: 10px; height: 10px; }
+.stn-d::before { content: ""; width: 8px; height: 8px; border: 1.25px solid var(--color-faint); border-radius: 50%; }
+.stn-d svg, .seg svg { width: 10px; height: 10px; fill: none; stroke: var(--color-success); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.stn.done .stn-d::before { display: none; }
+.stn.pending { border-style: dashed; color: var(--color-faint); }
+.stn.run { border-color: color-mix(in srgb, var(--color-accent-strong) 40%, transparent); background: color-mix(in srgb, var(--color-accent-strong) 14%, transparent); color: var(--color-ink); }
+.stn.run .stn-d::before { border: 0; background: var(--color-accent-strong); }
+.stn.wait { border-color: color-mix(in srgb, var(--color-sun) 40%, transparent); background: var(--color-sun-tint); color: var(--color-sun); }
+.stn.wait .stn-d::before { border: 0; background: var(--color-sun); }
+.stn-n { color: var(--color-faint); font-size: .75rem; font-variant-numeric: tabular-nums; }
+.stn.wait .stn-n, .stn-h { color: inherit; opacity: .75; font-size: .75rem; }
+.stn-h::before { content: "· "; }
+.stn-arw { flex: 0 0 auto; width: 14px; height: 10px; margin: 0 5px; fill: none; stroke: var(--color-border-strong); stroke-width: 1.3; stroke-linecap: round; stroke-linejoin: round; }
+
+/* a small state dot, shared by B and D */
+.d { flex: 0 0 auto; width: 7px; height: 7px; border: 1.25px solid var(--color-faint); border-radius: 50%; }
+.d.done { border: 0; background: var(--color-success); } .d.run { border: 0; background: var(--color-accent-strong); } .d.wait { border: 0; background: var(--color-sun); }
+.clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.lbl { color: var(--color-muted-2); font-size: .6875rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.at { color: var(--color-faint); font-size: .6875rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* Today: strip on the header's edge, recap on the stream's axis (shell.css) */
+.t-strip { padding: 0 16px 10px; }
+.recap-bar { padding: 0 16px; border-bottom: 1px solid var(--color-border-faint); }
+.recap-btn { display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; color: var(--color-trace); font-size: .8125rem; }
+.recap-btn svg { flex: 0 0 auto; }
+.recap-btn .l { flex: 0 0 auto; color: var(--color-muted-2); }
+.recap-btn .txt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-ink-dim); }
+
+/* the status area of A, B and C: one band under the header, on the stream's axis */
+.top { padding: 0 16px; border-top: 1px solid var(--color-border-faint); border-bottom: 1px solid var(--color-border); background: var(--color-panel); }
+
+/* A: both on the stream's axis, the recap readable */
+.a .col { padding: 10px 0 11px; }
+.a .rc { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 14px; align-items: start; width: 100%; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--color-border-faint); }
+.a .rc p { margin: 0; max-width: none; color: var(--color-ink-dim); font-size: .8125rem; line-height: 1.25rem; }
+.a .rc .side { display: flex; align-items: center; gap: 8px; height: 1.25rem; }
+.a .rc .lbl { margin-right: 10px; }
+
+/* B: one line; the course folds into the current step */
+.b .col { position: relative; display: flex; align-items: center; gap: 12px; height: 40px; }
+.now { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 7px; height: 26px; padding: 0 9px; border: 1px solid var(--color-border-strong); border-radius: 7px; color: var(--color-ink); font-size: .8125rem; white-space: nowrap; }
+.now.wait { border-color: color-mix(in srgb, var(--color-sun) 40%, transparent); background: var(--color-sun-tint); color: var(--color-sun); }
+.now .dots { display: inline-flex; gap: 3px; margin-right: 3px; }
+.now .of { color: var(--color-faint); font-size: .75rem; }
+.now.wait .of { color: inherit; opacity: .75; }
+.b .vr { flex: 0 0 auto; width: 1px; height: 18px; background: var(--color-border); }
+.b .rc { display: flex; flex: 1 1 auto; align-items: center; gap: 10px; min-width: 0; font-size: .8125rem; }
+.b .rc .txt { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-ink-dim); }
+.b-pop { position: absolute; top: calc(100% + 6px); left: 0; z-index: 5; width: 380px; padding: 8px 6px; border: 1px solid var(--color-border-strong); border-radius: 10px; background: var(--color-popover); box-shadow: 0 18px 32px rgba(0, 0, 0, .38); }
+.b-pop .row { display: flex; align-items: center; gap: 9px; height: 28px; padding: 0 8px; border-radius: 6px; font-size: .8125rem; white-space: nowrap; }
+.b-pop .row b { color: var(--color-ink-dim); font-weight: 500; }
+.b-pop .row.pending b { color: var(--color-muted); font-weight: 400; }
+.b-pop .row.wait, .b-pop .row.run { background: var(--color-active); }
+.b-pop .row.wait b, .b-pop .row.wait .f { color: var(--color-sun); }
+.b-pop .row.run b { color: var(--color-ink-bright); }
+.b-pop .f { margin-left: auto; overflow: hidden; text-overflow: ellipsis; color: var(--color-faint); font-size: .75rem; }
+
+/* C: one card; the recap as text, the course as a rail along its foot */
+.c { padding-top: 12px; padding-bottom: 12px; }
+.scard { border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-card); }
+.sc-r { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 14px; align-items: start; width: 100%; padding: 10px 14px 11px; }
+.sc-r .side { display: flex; align-items: center; gap: 8px; height: 1.375rem; }
+.sc-r .lbl { margin-right: 10px; }
+.sc-r p { margin: 0; max-width: none; color: var(--color-ink-bright); font-size: .875rem; line-height: 1.375rem; }
+.rail { display: flex; gap: 3px; padding: 0 14px 9px; }
+.seg { flex: 1 1 auto; min-width: 0; padding-top: 7px; border-top: 2px solid var(--color-track); color: var(--color-faint); font-size: .75rem; line-height: 1.125rem; white-space: nowrap; }
+.seg .l1 { display: flex; align-items: center; gap: 5px; }
+.seg .nm, .seg .l2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.seg .l2 { display: block; font-size: .6875rem; font-weight: 400; line-height: .9375rem; opacity: .8; }
+.seg.done { border-color: color-mix(in srgb, var(--color-success) 55%, transparent); color: var(--color-muted); }
+.seg.run { border-color: var(--color-accent-strong); color: var(--color-ink-bright); font-weight: 530; }
+.seg.wait { border-color: var(--color-sun); color: var(--color-sun); font-weight: 530; }
+.seg .stn-n, .seg .stn-h { font-weight: 400; }
+.seg .l2 .stn-h { margin-left: 4px; }
+.sc-only .sc-r { padding-bottom: 12px; }
+
+/* D: nothing above the stream; the course and the recap in its margins */
+.stream.sides { display: grid; grid-template-columns: minmax(0, 1fr) 760px minmax(0, 1fr); padding-top: 10px; border-top: 1px solid var(--color-border-faint); }
+.stream.sides .col { width: 100%; }
+.vrail { justify-self: end; width: 178px; margin: 12px 22px 0 0; }
+.vrail .lbl, .rnote .lbl { display: block; margin-bottom: 8px; }
+.vrail ol { margin: 0; padding: 0; list-style: none; }
+.vrail li { position: relative; display: grid; grid-template-columns: 7px minmax(0, 1fr); column-gap: 10px; padding-bottom: 11px; }
+.vrail li .d { margin-top: 6px; }
+.vrail li:not(:last-child)::before { content: ""; position: absolute; top: 16px; bottom: 0; left: 3px; width: 1px; background: var(--color-border); }
+.vrail b { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--color-ink-dim); font-size: .8125rem; font-weight: 500; line-height: 1.1875rem; white-space: nowrap; }
+.vrail .f { display: block; grid-column: 2; overflow: hidden; text-overflow: ellipsis; color: var(--color-faint); font-size: .6875rem; line-height: .9375rem; white-space: nowrap; }
+.vrail li.pending b { color: var(--color-faint); font-weight: 400; }
+.vrail li.run b { color: var(--color-ink-bright); font-weight: 600; }
+.vrail li.wait b, .vrail li.wait .f { color: var(--color-sun); }
+.rnote { width: 184px; margin: 12px 0 0 22px; }
+.rnote p { margin: 0 0 6px; color: var(--color-ink-dim); font-size: .8125rem; line-height: 1.25rem; }
+
+/* E: the factory's work order in the margin; four stations, a stamp per step */
+.slip { justify-self: end; width: 204px; margin: 12px 16px 0 0; padding: 10px 12px 11px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-card); }
+.stat { margin-top: 9px; padding-top: 8px; border-top: 1px dashed var(--color-border-strong); }
+.stat-h { display: flex; align-items: center; gap: 7px; color: var(--color-muted); font-size: .6875rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.stat.run .stat-h { color: var(--color-ink-bright); } .stat.wait .stat-h { color: var(--color-sun); } .stat.pending .stat-h { color: var(--color-faint); }
+.srow { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; margin-top: 5px; padding-left: 14px; color: var(--color-ink-dim); font-size: .8125rem; line-height: 1.1875rem; white-space: nowrap; }
+.srow .nm { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.srow.pending .nm { color: var(--color-faint); }
+.srow.run .nm { color: var(--color-ink-bright); font-weight: 600; }
+.srow.wait .nm, .srow.wait .f { color: var(--color-sun); }
+.srow .f { flex: 0 0 100%; overflow: hidden; text-overflow: ellipsis; color: var(--color-faint); font-size: .6875rem; line-height: .9375rem; }
+.stamp { flex: 0 0 auto; min-width: 38px; height: 15px; padding: 0 4px; border: 1px solid color-mix(in srgb, var(--color-success) 60%, transparent); border-radius: 3px; color: var(--color-success); font: 400 .625rem/13px var(--font-mono); text-align: center; transform: rotate(-3deg); }
+.stamp.none { border-style: dashed; border-color: var(--color-border-strong); transform: none; }
+.stamp.run { border-color: color-mix(in srgb, var(--color-accent-strong) 60%, transparent); color: var(--color-accent-strong); transform: none; }
+.stamp.wait { border-color: color-mix(in srgb, var(--color-sun) 60%, transparent); color: var(--color-sun); transform: none; }
+/* E below its width: the four stations in a row, the current one with its step */
+.stations { display: flex; align-items: center; gap: 8px; height: 24px; font-size: .8125rem; white-space: nowrap; }
+.stc { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; color: var(--color-muted); }
+.stc.pending { color: var(--color-faint); }
+.stc.run { color: var(--color-ink-bright); font-weight: 560; } .stc.wait { color: var(--color-sun); font-weight: 560; }
+.stc .cs { overflow: hidden; text-overflow: ellipsis; font-weight: 400; opacity: .8; }
+.stations .ln { flex: 1 1 10px; min-width: 6px; height: 1px; background: var(--color-border-strong); }
+.phone .hdr .chip { display: none; }
+.phone .stc:not(.run):not(.wait) .nm { display: none; }
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>The course and the recap at the top of a session</h1>
+  <p>Both say where the session stands: the course by its steps, the recap in a sentence. Today they are two rows of different make under the header. Four ways to make them read as one thing. The header's first row and the markers in the stream stay as they are in all four.</p>
+  <p>Sample: the session of the screenshot, 1216px wide. Each option is also shown waiting on the owner with two repositories, narrow, and without a course.</p>
+
+  <h2>Today<span class="tag bad">cluttered</span></h2>
+  <div id="today"></div>
+  <ul class="note">
+    <li class="num" data-n="1">Two left edges: the strip starts on the header's edge, the recap on the stream's axis.</li>
+    <li class="num" data-n="2">Two rows of pills: the header's chips and the strip's pills weigh the same.</li>
+    <li class="num" data-n="3">The recap reads as one more marker: a cut line with a chevron, right above lines with a chevron.</li>
+  </ul>
+
+  <div id="options"></div>
+
+  <h2 id="e">E&ensp;·&ensp;Work order<span class="tag good">after the first look</span></h2>
+  <p>D in the factory's terms (<code>docs/ideas/orchestration-floor.md</code>). The course is the order's slip: four stations, Planning, Workshop, Inspection, Shipping, and under each its steps. A step Flow saw carries a stamp with its time; a step not yet reached has an empty box; the station that holds the order is lit. The recap stays in the other margin.</p>
+  <p>The stations are always four. So below the width the margins need, the slip does not fold into dots: the four stations stand in one row, the one holding the order with its step, and the recap under it. That row fits a phone; a tap on it opens the slip. Every session of an order and every click: <a href="work-order.html" style="color:var(--color-rain)">work-order.html</a>.</p>
+  <div id="factory"></div>
+  <ul class="note">
+    <li class="pro">Says what the product is about: an order moving through stations, each step stamped by what Flow saw. A missing stamp is an empty box, in view.</li>
+    <li class="pro">Four stations fit every width: the narrow layout keeps the course readable without a click, unlike B's dots.</li>
+    <li class="pro">On a wide pane no height at all, as D.</li>
+    <li class="con">Still two layouts (slip in the margin, row above the stream), switching at about 1180px: with the diff panel open and on a laptop with the sidebar the row shows.</li>
+    <li class="con">The row with two lines of recap is about 85px, against 70px today.</li>
+    <li class="con">Four stations are a new grouping: the strip folds into three phases today (Plan, Code, Ship). Inspection becomes its own station; Fixes go back to the Workshop.</li>
+  </ul>
+
+  <h2>Recommendation</h2>
+  <p><b>C, the session card.</b> The recap is read as text, and it is the only one where the course stops competing with the header's chips while every step keeps its name in view; both sit in one object on the stream's axis. The price: about 60px more height than today, and two repositories add a line under the rail. If the height is what matters most, B: one line of 40px, and the step names one click away.</p>
+  <p><b>After the first look: E.</b> If the margins are wanted, E over D: the same place on a wide pane, the factory's vocabulary, and a narrow layout that still names the stations. The price over C: two layouts, and the four stations as a grouping the strip does not have today.</p>
+  <p>A recap is at most 400 characters, the sample here about 360: four lines at full width. A and C show two of them; a click opens the rest in today's panel, with the time it was written. Pinned recap (sandbox down): as today in all four, the panel stands open in the page.</p>
+</div>
+
+<script>
+const CHECK = `<svg viewBox="0 0 10 10"><path d="M2 5.3 4.1 7.3 8 2.8"/></svg>`;
+const ARROW = `<svg class="stn-arw" viewBox="0 0 14 10"><path d="M1 5h11.5M9 1.8 12.5 5 9 8.2"/></svg>`;
+const SHEET = `<svg viewBox="0 0 16 16"><path d="M4 1.8h5.2L12 4.6v9.6H4zM9 1.8v3h3M6 8h4M6 10.6h4"/></svg>`;
+const BRANCH = `<svg viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="5.5" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.1c0 2.4-7 1.4-7 3.8"/></svg>`;
+const LIST = `<svg viewBox="0 0 16 16"><path d="M5.5 4h8M5.5 8h8M5.5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01"/></svg>`;
+const DOT = "&ensp;·&ensp;";
+
+// The states shown: the screenshot's, one waiting on the owner with two
+// repositories, one session without a course.
+const S = {
+  shot: {
+    title: "Deployment-Ziel festlegen", spec: "From spec v3", branch: "das-ziel-ist-deploy",
+    recap: "Version 0.1.233 läuft gesund; PR #372 brachte Spec-Ausführung als Kinder und klappbare ältere Specs, vier Review-Funde sind behoben. Offen ist das Deploy-Ziel: es fehlt im Projekt, darum bricht der Deploy-Schritt ab. Als Nächstes das Ziel in den Projekteinstellungen festlegen, das Gate auf dem neuen HEAD abwarten, dann mergen und auf flow-dev ausrollen.",
+    at: "15.12.2026, 08:23",
+    steps: [
+      { n: "Spec", l: "done", f: "approved" },
+      { n: "Code", l: "done", f: "3 units, 9 findings fixed" },
+      { n: "Gate", l: "run", x: 3, f: "HEAD moved after the push" },
+      { n: "Merge", l: "pending", f: "not yet" },
+      { n: "Release", l: "pending", x: 2, f: "not yet" },
+      { n: "Deploy", l: "pending", f: "not yet" },
+    ],
+    stream: [
+      ["", "Code review", `high · 9 findings`, "15.12.2026, 08:15 · 4m 48s"],
+      ["", "Fixes", `1 run · after 9 findings`, "15.12.2026, 08:20 · 2m 30s"],
+      ["run", "Gate", "HEAD moved after the push", "15.12.2026, 08:23 · 5m 08s"],
+    ],
+    say: "The push moved HEAD while the gate ran. I am running it again on the new commit.",
+  },
+  wait: {
+    title: "Deployment-Ziel festlegen", spec: "From spec v3", branch: "das-ziel-ist-deploy",
+    recap: "Beide Gates sind grün. PR #372 in flow wartet auf dein Merge; toolkit folgt danach, dann Release beider Repos und Deploy auf flow-dev.",
+    at: "15.12.2026, 08:41",
+    steps: [
+      { n: "Spec", l: "done", f: "approved" },
+      { n: "Code", l: "done", f: "3 units, 9 findings fixed" },
+      { n: `Gate${DOT}flow`, b: "Gate", r: "flow", l: "done", x: 3, f: "passed on HEAD 4be1c07" },
+      { n: `Gate${DOT}toolkit`, b: "Gate", r: "toolkit", l: "done", f: "passed on HEAD 91a02fd" },
+      { n: `Merge${DOT}flow`, b: "Merge", r: "flow", l: "wait", f: "#372 ready" },
+      { n: `Merge${DOT}toolkit`, b: "Merge", r: "toolkit", l: "pending", f: "not yet" },
+      { n: `Release${DOT}flow`, b: "Release", r: "flow", l: "pending", f: "not yet" },
+      { n: `Release${DOT}toolkit`, b: "Release", r: "toolkit", l: "pending", f: "not yet" },
+      { n: "Deploy", l: "pending", f: "not yet" },
+    ],
+    stream: [
+      ["", `Gate${DOT}toolkit`, "passed on HEAD 91a02fd", "15.12.2026, 08:36 · 4m 02s"],
+      ["wait", `Merge${DOT}flow`, "waiting on you · #372 ready", "15.12.2026, 08:41"],
+    ],
+    say: "Both gates passed. #372 is ready: say the word and I merge it, then toolkit.",
+  },
+  plain: {
+    title: "Sidebar-Breite merken", branch: "sidebar-breite",
+    recap: "Die Sidebar merkt sich ihre Breite pro Gerät in localStorage; der Griff ist per Tastatur bedienbar. Offen: Mindestbreite auf dem Phone prüfen.",
+    at: "15.12.2026, 07:58",
+    steps: [],
+    stream: [],
+    user: "und auf dem phone?",
+    say: "On a phone the sidebar is a drawer of full width: the grip is not shown there.",
+  },
+};
+
+const pill = (s) => `<span class="stn ${s.l}"${s.l === "run" || s.l === "wait" ? " data-current" : ""}><span class="stn-d">${s.l === "done" ? CHECK : ""}</span>${s.n}${s.x ? `<span class="stn-n">×${s.x}</span>` : ""}${s.l === "wait" ? `<span class="stn-h">waiting on you</span>` : ""}</span>`;
+const strip = (st, cls = "") => `<nav class="strip ${cls}">${st.steps.map(pill).join(ARROW)}</nav>`;
+const cur = (st) => st.steps.findIndex((s) => s.l === "run" || s.l === "wait");
+
+const hdr = (st) => `<div class="hdr"><div class="crumb"><span class="proj">flow</span><span class="sep">/</span><span class="ttl">${st.title}</span></div>${st.spec ? `<span class="chip spec">${SHEET}${st.spec}</span>` : ""}<span class="chip branch">${BRANCH}${st.branch}</span><span class="sp"></span><span class="chip-btn">Preview</span></div>`;
+const mk = ([look, name, fact, time], narrow) => `<div class="mk ${look}"><span class="mk-d"></span><b>${name}</b><span class="mk-f">${fact}</span><span class="mk-t">${narrow ? time.split(" · ")[0].split(", ")[1] : time}</span><span class="chev"></span></div>`;
+const stream = (st, narrow) => `<div class="col">${st.stream.map((m) => mk(m, narrow)).join("")}${st.user ? `<div class="user">${st.user}</div>` : ""}<p class="agent">${st.say}</p></div>`;
+
+// B's band: also D's fallback below its width.
+const band = (st, o = {}) => {
+  const i = cur(st), s = st.steps[i];
+  const now = s ? `<button class="now ${s.l}"><span class="dots">${st.steps.map((x) => `<span class="d ${x.l}"></span>`).join("")}</span>${s.n}${s.x ? `<span class="stn-n">×${s.x}</span>` : ""}<span class="of">${s.l === "wait" ? "waiting on you" : `${i + 1} of ${st.steps.length}`}</span><span class="chev down"></span></button><span class="vr"></span>` : "";
+  const pop = o.open && s ? `<div class="b-pop">${st.steps.map((x) => `<div class="row ${x.l}"><span class="d ${x.l}"></span><b>${x.n}${x.x ? ` <span class="stn-n">×${x.x}</span>` : ""}</b><span class="f">${x.l === "wait" ? `waiting on you · ${x.f}` : x.f}</span></div>`).join("")}</div>` : "";
+  return `<div class="top b"><div class="col">${now}<button class="rc"><span class="lbl">Recap</span><span class="txt">${st.recap}</span><span class="chev"></span></button>${pop}</div></div>`;
+};
+
+// C's rail: a segment per step. With several repositories the repository
+// stands on a second line, so the step's name keeps its room.
+const rail = (st) => {
+  const repos = st.steps.some((s) => s.r);
+  return `<div class="rail">${st.steps.map((s) => `<span class="seg ${s.l}"><span class="l1">${s.l === "done" ? CHECK : ""}<span class="nm">${s.b ?? s.n}</span>${s.x ? `<span class="stn-n">×${s.x}</span>` : ""}${s.l === "wait" && !repos ? `<span class="stn-h">waiting on you</span>` : ""}</span>${repos ? `<span class="l2">${s.r ?? "&nbsp;"}${s.l === "wait" ? `<span class="stn-h">waiting on you</span>` : ""}</span>` : ""}</span>`).join("")}</div>`;
+};
+
+const OPT = {
+  today: {
+    top: (st) => `${st.steps.length ? strip(st, "t-strip") : ""}<div class="recap-bar"><div class="col"><button class="recap-btn">${LIST}<span class="l">Recap</span><span class="txt">${st.recap}</span><span class="chev"></span></button></div></div>`,
+  },
+  a: {
+    name: "A&ensp;·&ensp;One axis",
+    lead: "The smallest step. The strip moves from the header's edge onto the stream's axis; under it the recap as two lines of text. A band of its own ground holds both and parts them from the stream.",
+    top: (st) => `<div class="top a"><div class="col">${st.steps.length ? strip(st) : ""}<button class="rc"${st.steps.length ? "" : ` style="margin-top:0;padding-top:0;border-top:0"`}><p class="clamp2"><span class="lbl">Recap</span>${st.recap}</p><span class="side"><span class="at">${st.at.split(", ")[1]}</span><span class="chev"></span></span></button></div></div>`,
+    notes: [
+      ["pro", "One left edge; the recap's first two lines are read without a click, and it no longer looks like a marker."],
+      ["pro", "The strip as it is today: nothing to learn again, little to build."],
+      ["con", "About 105px against 70px today."],
+      ["con", "Still two rows of pills (header chips, strip)."],
+      ["con", "A long course scrolls inside 760px instead of the full width: fewer steps in view."],
+    ],
+  },
+  b: {
+    name: "B&ensp;·&ensp;One status line",
+    lead: "The course folds into the step it stands at: a dot per step, the step's name, its place. A click opens the course as a list with each step's fact. Beside it the recap's line, as today.",
+    top: band,
+    notes: [
+      ["pro", "One row, about 40px against 70px today; one edge; no second row of pills."],
+      ["pro", "A long course costs no width: the list holds any number of steps, each with its fact."],
+      ["con", "The other steps' names are one click away; the dots say only how far."],
+      ["con", "The recap stays a cut line."],
+    ],
+  },
+  c: {
+    name: "C&ensp;·&ensp;Session card",
+    lead: "One card at the top of the stream's column, standing while the stream scrolls. The recap is its text; the course runs along its foot as a rail, a segment per step, the current one lit. A segment opens its marker as a pill does today.",
+    top: (st) => `<div class="top c"><div class="col"><div class="scard ${st.steps.length ? "" : "sc-only"}"><button class="sc-r"><p class="clamp2"><span class="lbl">Recap</span>${st.recap}</p><span class="side"><span class="at">${st.at.split(", ")[1]}</span><span class="chev"></span></span></button>${st.steps.length ? rail(st) : ""}</div></div></div>`,
+    notes: [
+      ["pro", "Reads as one thing: where the session stands. The recap's first two lines in view, the course no longer a row of pills against the header's chips."],
+      ["pro", "Every step keeps its name in view; without a course the card is the recap alone."],
+      ["con", "The tallest: about 130px against 70px today, 145px with two repositories."],
+      ["con", "Two repositories need a second line under the rail (the repository); past about ten steps the names get cut, narrow screens first."],
+    ],
+  },
+  d: {
+    name: "D&ensp;·&ensp;In the margins",
+    lead: "Nothing between the header and the stream. On a wide pane the stream's empty margins carry both: left the course top to bottom with each step's fact, right the recap in full. They stand while the stream scrolls.",
+    top: (st, o) => (o.narrow ? band(st, o) : ""),
+    sides: (st) => [
+      st.steps.length ? `<aside class="vrail"><span class="lbl">Course</span><ol>${st.steps.map((s) => `<li class="${s.l}"><span class="d ${s.l}"></span><b>${s.n}${s.x ? ` <span class="stn-n">×${s.x}</span>` : ""}</b><span class="f">${s.l === "wait" ? `waiting on you · ${s.f}` : s.f}</span></li>`).join("")}</ol></aside>` : "<span></span>",
+      `<aside class="rnote"><span class="lbl">Recap</span><p>${st.recap}</p><span class="at">updated ${st.at}</span></aside>`,
+    ],
+    notes: [
+      ["pro", "No height at all; every step with its fact and the whole recap in view at once."],
+      ["pro", "A long course fits: it grows downwards."],
+      ["con", "Needs a pane of about 1180px. Below that (diff panel open, laptop, phone) it falls back to B's line: two layouts to build and keep."],
+      ["con", "The margins are no longer calm; text stands on both sides of what is read. A recap of full length stands about 14 lines tall."],
+    ],
+  },
+};
+
+function frame(key, st, o = {}) {
+  const opt = OPT[key];
+  const sides = opt.sides && !o.narrow ? opt.sides(st) : null;
+  const body = sides
+    ? `<div class="stream sides">${sides[0]}${stream(st)}${sides[1]}</div>`
+    : `<div class="stream"${o.minh ? ` style="min-height:${o.minh}px"` : ""}>${stream(st, o.narrow)}</div>`;
+  return `<div class="app ${o.narrow ? "narrow" : ""}"${o.w ? ` style="width:${o.w}px;max-width:100%"` : ""}>${hdr(st)}${opt.top(st, o)}${body}</div>`;
+}
+
+document.getElementById("today").innerHTML = frame("today", S.shot);
+document.getElementById("options").innerHTML = ["a", "b", "c", "d"].map((k) => {
+  const o = OPT[k];
+  return `<h2 id="${k}">${o.name}</h2><p>${o.lead}</p>
+    ${frame(k, S.shot)}
+    <ul class="note">${o.notes.map(([c, t]) => `<li class="${c}">${t}</li>`).join("")}</ul>
+    <div class="cap"><b>Waiting on you, two repositories</b>${k === "b" ? "&ensp;the course's list open" : ""}</div>
+    ${frame(k, S.wait, { open: true, minh: k === "b" ? 330 : 0 })}
+    <div class="two">
+      <div><div class="cap"><b>Narrow</b>&ensp;about 600px${k === "d" ? ", the fallback" : ""}</div>${frame(k, S.shot, { w: 596, narrow: true })}</div>
+      <div><div class="cap"><b>No course</b>&ensp;a simple session${k === "d" ? ", narrow" : ""}</div>${frame(k, S.plain, { w: 596, narrow: true })}</div>
+    </div>`;
+}).join("");
+
+// E: the course by the factory's four stations.
+const P = { l: "pending" };
+const F = {
+  shot: [
+    ["Planning", [{ n: "Spec", l: "done", t: "07:31" }]],
+    ["Workshop", [{ n: "Units", l: "done", t: "07:58", x: "3/3" }, { n: "Fixes", l: "done", t: "08:20" }]],
+    ["Inspection", [{ n: "Code review", l: "done", t: "08:15" }]],
+    ["Shipping", [{ n: "Gate", l: "run", x: "×3", f: "HEAD moved after the push" }, { n: "Merge", ...P }, { n: "Release", ...P }, { n: "Deploy", ...P }]],
+  ],
+  wait: [
+    ["Planning", [{ n: "Spec", l: "done", t: "07:31" }]],
+    ["Workshop", [{ n: "Units", l: "done", t: "07:58", x: "3/3" }, { n: "Fixes", l: "done", t: "08:20" }]],
+    ["Inspection", [{ n: "Code review", l: "done", t: "08:15" }]],
+    ["Shipping", [
+      { n: `Gate${DOT}flow`, l: "done", t: "08:31", x: "×3" }, { n: `Gate${DOT}toolkit`, l: "done", t: "08:36" },
+      { n: `Merge${DOT}flow`, l: "wait", f: "waiting on you · #372 ready" }, { n: `Merge${DOT}toolkit`, ...P },
+      { n: `Release${DOT}flow`, ...P }, { n: `Release${DOT}toolkit`, ...P }, { n: "Deploy", ...P },
+    ]],
+  ],
+};
+const lookOf = (steps) => steps.find((s) => s.l === "wait" || s.l === "run")?.l ?? (steps.every((s) => s.l === "done") ? "done" : "pending");
+const stamp = (s) => s.l === "done" ? `<span class="stamp">${s.t}</span>` : s.l === "run" ? `<span class="stamp run">running</span>` : s.l === "wait" ? `<span class="stamp wait">you</span>` : `<span class="stamp none"></span>`;
+const slip = (f) => `<aside class="slip"><span class="lbl">Work order</span>${f.map(([name, steps]) => `<div class="stat ${lookOf(steps)}"><div class="stat-h"><span class="d ${lookOf(steps)}"></span>${name}</div>${steps.map((s) => `<div class="srow ${s.l}"><span class="nm">${s.n}${s.x ? ` <span class="stn-n">${s.x}</span>` : ""}</span>${stamp(s)}${s.f ? `<span class="f">${s.f}</span>` : ""}</div>`).join("")}</div>`).join("")}</aside>`;
+const stationsRow = (f) => `<nav class="stations">${f.map(([name, steps]) => {
+  const look = lookOf(steps), c = steps.find((s) => s.l === "run" || s.l === "wait");
+  return `<span class="stc ${look}"><span class="d ${look}"></span><span class="nm">${name}</span>${c ? `<span class="cs">${DOT}${c.n}${c.x ? ` ${c.x}` : ""}</span>` : ""}</span>`;
+}).join(`<span class="ln"></span>`)}</nav>`;
+function fframe(key, o = {}) {
+  const st = S[key], f = F[key];
+  if (!o.w) return `<div class="app">${hdr(st)}<div class="stream sides">${slip(f)}${stream(st)}${OPT.d.sides(st)[1]}</div></div>`;
+  return `<div class="app narrow ${o.phone ? "phone" : ""}" style="width:${o.w}px;max-width:100%">${hdr(st)}<div class="top a"><div class="col">${stationsRow(f)}<button class="rc"><p class="clamp2"><span class="lbl">Recap</span>${st.recap}</p><span class="side"><span class="at">${st.at.split(", ")[1]}</span><span class="chev"></span></span></button></div></div><div class="stream">${stream(st, true)}</div></div>`;
+}
+document.getElementById("factory").innerHTML = `
+  ${fframe("shot")}
+  <div class="cap"><b>Waiting on you, two repositories</b></div>${fframe("wait")}
+  <div class="two">
+    <div><div class="cap"><b>Laptop with the sidebar, or the diff panel open</b>&ensp;800px: the row</div>${fframe("shot", { w: 800 })}</div>
+    <div><div class="cap"><b>Phone</b>&ensp;390px</div>${fframe("wait", { w: 390, phone: true })}</div>
+  </div>`;
+
+// As the app does: a strip too long for its room starts at the step before
+// the current one.
+for (const el of document.querySelectorAll(".strip")) {
+  if (el.scrollWidth <= el.clientWidth) continue;
+  el.classList.add("over");
+  const c = el.querySelector("[data-current]");
+  const prev = c?.previousElementSibling?.previousElementSibling ?? c;
+  if (c && c.offsetLeft + c.offsetWidth - el.offsetLeft > el.clientWidth) el.scrollLeft = prev.offsetLeft - el.offsetLeft;
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flow mock: the work order, one slip for every session of an order</title>
+<style>
+@font-face { font-family: "Flow Sans"; src: url("../../../ui/src/fonts/SansWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 800; }
+@font-face { font-family: "Flow Serif"; src: url("../../../ui/src/fonts/SerifWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 800; }
+@font-face { font-family: "Flow Mono"; src: url("../../../ui/src/fonts/MonoVariableVariable-Regular.woff2") format("woff2"); font-weight: 400; }
+:root {
+  --color-bg: #1f1f1e; --color-panel: #1b1b1a; --color-active: #2c2c2a; --color-border: #323230;
+  --color-ink: #faf9f5; --color-muted: #9c9a92; --color-muted-2: #8f8b82; --color-accent: #c6613f;
+  --color-accent-strong: #d97757; --color-success: #5fa97a; --color-danger: #d9534f; --color-card: #242422;
+  --color-raised: #2a2a28; --color-border-strong: #4b4a46; --color-border-side: #343432; --color-border-faint: #252523;
+  --color-popover: #2f2f2c; --color-ink-bright: #f3f0e8; --color-ink-warm: #d5d2c9; --color-ink-dim: #c7c5bd;
+  --color-sun: #e0b46a; --color-rain: #7fb0de; --color-cold: #8fb4d9; --color-faint: #6f6d66; --color-bubble: #111110;
+  --color-sel: #10100f; --color-badge-clay: #d97757;
+  --color-sun-tint: rgba(224, 180, 106, 0.1); --color-rain-tint: rgba(127, 176, 222, 0.1); --color-rain-line: rgba(127, 176, 222, 0.4);
+  --color-danger-tint: rgba(217, 83, 79, 0.12);
+  --font-sans: "Flow Sans", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-serif: "Flow Serif", Georgia, "Times New Roman", serif;
+  --font-mono: "Flow Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; background: var(--color-bg); color: var(--color-ink); font: 16px/1.5 var(--font-sans); -webkit-font-smoothing: antialiased; }
+
+/* mock frame: not part of the product */
+.page { max-width: 1560px; margin: 0 auto; padding: 22px 16px 80px; }
+h1 { margin: 0 0 6px; font: 500 1.5rem/1.3 var(--font-serif); color: var(--color-ink-bright); }
+h2 { margin: 54px 0 6px; font: 500 1.25rem/1.3 var(--font-serif); color: var(--color-ink-bright); }
+.page p, .rules { max-width: 940px; margin: 0 0 10px; color: var(--color-ink-dim); font-size: .875rem; }
+.page code { font: .8125rem var(--font-mono); color: var(--color-ink-warm); }
+.rules { padding-left: 20px; } .rules li { margin-top: 5px; } .rules b { color: var(--color-ink-bright); font-weight: 560; }
+.step { margin-top: 34px; }
+.step header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; }
+.step .no { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--color-active); color: var(--color-ink-dim); font-size: .75rem; font-weight: 600; transform: translateY(-1px); }
+.step h3 { margin: 0; font: 600 1rem/1.4 var(--font-sans); color: var(--color-ink-bright); }
+.step .click { color: var(--color-rain); font-size: .75rem; }
+.step .cap { max-width: 940px; margin: 2px 0 10px 32px; color: var(--color-muted); font-size: .8125rem; }
+.step .need { max-width: 940px; margin: 8px 0 0 32px; color: var(--color-faint); font-size: .75rem; }
+.step .need b { color: var(--color-muted); font-weight: 560; }
+.trio { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; margin-top: 14px; }
+.trio .cap { margin: 0 0 8px; color: var(--color-muted); font-size: .75rem; } .trio .cap b { color: var(--color-ink-dim); font-weight: 560; }
+.legend { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 6px 26px; max-width: 940px; margin-top: 12px; }
+.legend > div { display: grid; grid-template-columns: 70px 1fr; align-items: center; gap: 12px; color: var(--color-muted); font-size: .8125rem; }
+.legend .stamp { justify-self: start; }
+.legend b { color: var(--color-ink-dim); font-weight: 560; }
+
+/* the app: sidebar and session pane */
+.frame { display: flex; overflow: hidden; border: 1px solid var(--color-border-side); border-radius: 10px; background: var(--color-bg); }
+.frame.solo { flex: 0 0 auto; }
+.sidebar { flex: 0 0 296px; padding: 10px 10px 12px; border-right: 1px solid var(--color-border-side); background: var(--color-panel); color: var(--color-ink-dim); font-size: .875rem; line-height: 1.25rem; }
+.sb-proj-head { display: flex; align-items: center; gap: 7px; height: 24px; margin-bottom: 2px; padding: 0 6px 0 2px; color: var(--color-muted-2); font-size: .75rem; }
+.mono-badge { display: grid; place-items: center; width: 16px; height: 16px; border-radius: 4px; background: var(--color-badge-clay); color: var(--color-sel); font-size: .5625rem; font-weight: 650; }
+.item + .item, .srow-wrap + .srow-wrap { margin-top: 2px; }
+.srow { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 20px 16px; row-gap: 2px; column-gap: 10px; padding: 8px; border-radius: 8px; }
+.srow.is-current { background: var(--color-active); }
+.s-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-ink-dim); line-height: 20px; }
+.srow.is-current .s-title { color: var(--color-ink-bright); font-weight: 530; }
+.s-title.quiet { color: var(--color-muted); font-weight: 400; }
+.s-right { display: flex; align-items: center; justify-content: flex-end; gap: 6px; font-size: .75rem; line-height: 20px; white-space: nowrap; }
+.s-line { grid-column: 1 / -1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-muted); font-size: .75rem; line-height: 16px; }
+.status { display: inline-flex; align-items: center; gap: 5px; font-weight: 500; }
+.status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.st-working { color: var(--color-ink-warm); } .st-plan { color: var(--color-cold); } .st-done { color: var(--color-success); }
+.st-waiting { color: var(--color-sun); } .st-refused { color: var(--color-danger); }
+.s-time { color: var(--color-faint); font-variant-numeric: tabular-nums; }
+svg.i { flex: 0 0 auto; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.kids { margin: 2px 0 0 11px; padding-left: 11px; border-left: 1px solid var(--color-border-strong); }
+.kids .srow { grid-template-rows: 20px; align-items: center; padding: 5px 8px; }
+.kids .s-title { font-size: .8125rem; }
+.k-ico { display: inline-block; margin-right: 7px; vertical-align: -2px; color: var(--color-muted); }
+.k-ico.spec { color: var(--color-rain); }
+
+.pane { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; container-type: inline-size; }
+.hdr { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--color-border-faint); min-width: 0; }
+.crumb { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: .875rem; white-space: nowrap; }
+.crumb .proj, .crumb .main-ttl { color: var(--color-muted); } .crumb .sep { color: var(--color-faint); }
+.crumb .main-ttl, .crumb .ttl { overflow: hidden; text-overflow: ellipsis; }
+.crumb .ttl { color: var(--color-ink-bright); font-weight: 500; }
+.chip { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border: 1px solid var(--color-border-strong); border-radius: 6px; color: var(--color-ink-dim); font: 400 .75rem var(--font-mono); white-space: nowrap; }
+.chip.spec, .chip.ro { border-color: var(--color-rain-line); background: var(--color-rain-tint); color: var(--color-rain); }
+.chip svg.i { width: 13px; height: 13px; }
+.hdr .sp { flex: 1; }
+.chip-btn { flex: 0 0 auto; height: 26px; padding: 0 10px; border: 1px solid var(--color-border); border-radius: 7px; color: var(--color-faint); font-size: .8125rem; line-height: 24px; }
+.body { display: grid; flex: 1 1 auto; grid-template-columns: minmax(220px, 1fr) minmax(0, 760px) minmax(206px, 1fr); padding: 6px 16px 18px; }
+.col { min-width: 0; }
+.agent { margin: 14px 0 0; color: var(--color-ink-dim); font: .9375rem/1.5 var(--font-serif); }
+.user { width: fit-content; max-width: 70%; margin: 14px 0 0 auto; padding: 8px 12px; border-radius: 12px; background: var(--color-bubble); color: var(--color-ink-bright); font-size: .875rem; }
+.card { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-card); color: var(--color-ink-dim); font-size: .8125rem; }
+.card.hit { border-color: var(--color-rain); box-shadow: 0 0 0 3px var(--color-rain-tint); }
+.card.bad { border-color: color-mix(in srgb, var(--color-danger) 45%, transparent); }
+.card h4 { display: flex; align-items: center; gap: 7px; margin: 0 0 4px; color: var(--color-ink-bright); font: 600 .875rem var(--font-sans); }
+.card h4 .k-ico { margin-right: 0; } .card h4 .sp { flex: 1; }
+.card p { margin: 0; color: var(--color-muted); }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.btn { padding: 4px 12px 5px; border: 1px solid var(--color-border-strong); border-radius: 7px; color: var(--color-ink-dim); font-size: .8125rem; white-space: nowrap; }
+.btn.primary { border-color: var(--color-accent); background: var(--color-accent); color: #fff; }
+.waitline { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--color-sun) 40%, transparent); border-radius: 10px; background: var(--color-sun-tint); color: var(--color-sun); font-size: .8125rem; }
+.waitline .sp { flex: 1; }
+.dock { padding: 0 16px 14px; }
+.dock > div { max-width: 760px; margin: 0 auto; }
+.composer { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--color-border-strong); border-radius: 12px; background: var(--color-card); color: var(--color-faint); font-size: .875rem; }
+.composer .who { margin-left: auto; font-size: .75rem; } .composer .who.you { color: var(--color-sun); } .composer .who.work { color: var(--color-ink-warm); }
+.composer .send { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--color-accent); color: #fff; font-size: .8125rem; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--color-rain-line); border-radius: 12px; background: var(--color-rain-tint); color: var(--color-ink-dim); font-size: .8125rem; }
+.bar .sp { flex: 1; }
+
+/* a station's marker in the stream, as today */
+.mk { display: flex; align-items: center; gap: 10px; margin-top: 12px; padding: 6px 0; color: var(--color-muted); font-size: .75rem; letter-spacing: .02em; }
+.mk-d { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--color-success); }
+.mk.run .mk-d { background: var(--color-accent-strong); } .mk.wait .mk-d { background: var(--color-sun); } .mk.bad .mk-d { background: var(--color-danger); }
+.mk b { flex: 0 0 auto; color: var(--color-ink-dim); font-size: .6875rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.mk.wait b { color: var(--color-sun); } .mk.bad b { color: var(--color-danger); }
+.mk-f { min-width: 0; overflow: hidden; color: var(--color-faint); text-overflow: ellipsis; white-space: nowrap; }
+.mk::after { content: ""; flex: 1 1 24px; order: 5; height: 1px; background: var(--color-border); }
+.mk-t { flex: 0 0 auto; order: 6; color: var(--color-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* shared pieces */
+.d { flex: 0 0 auto; width: 7px; height: 7px; border: 1.25px solid var(--color-faint); border-radius: 50%; }
+.d.done { border: 0; background: var(--color-success); } .d.run { border: 0; background: var(--color-accent-strong); } .d.wait { border: 0; background: var(--color-sun); }
+.d.bad { border: 0; background: var(--color-danger); } .d.warn { border-color: var(--color-sun); }
+.lbl { color: var(--color-muted-2); font-size: .6875rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.at { color: var(--color-faint); font-size: .6875rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stn-n { color: var(--color-faint); font-size: .75rem; font-weight: 400; font-variant-numeric: tabular-nums; }
+.clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.chev { flex: 0 0 auto; width: 7px; height: 7px; margin: 0 4px; border: solid var(--color-faint); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+.hm { margin-left: 6px; padding: 0 5px 1px; border-radius: 4px; background: var(--color-rain-tint); color: var(--color-rain); font: 500 .625rem/1.4 var(--font-sans); letter-spacing: .02em; text-transform: none; white-space: nowrap; }
+
+/* the slip: the order by its stations, a stamp per step */
+.slip { justify-self: end; align-self: start; width: 204px; margin: 12px 16px 0 0; padding: 10px 12px 11px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-card); }
+.stat { margin-top: 9px; padding-top: 8px; border-top: 1px dashed var(--color-border-strong); }
+.stat-h { display: flex; align-items: center; gap: 7px; color: var(--color-muted); font-size: .6875rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.stat.run .stat-h { color: var(--color-ink-bright); } .stat.wait .stat-h, .stat.warn .stat-h { color: var(--color-sun); }
+.stat.bad .stat-h { color: var(--color-danger); } .stat.pending .stat-h { color: var(--color-faint); }
+.srw { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; margin: 5px -6px 0 8px; padding: 0 6px; border-radius: 5px; color: var(--color-ink-dim); font-size: .8125rem; line-height: 1.1875rem; white-space: nowrap; }
+.srw.here { background: var(--color-rain-tint); box-shadow: inset 2px 0 0 var(--color-rain); padding-top: 2px; padding-bottom: 3px; }
+.srw .nm { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.srw.pending .nm { color: var(--color-faint); }
+.srw.run .nm, .srw.ci .nm { color: var(--color-ink-bright); font-weight: 600; }
+.srw.wait .nm, .srw.wait .f { color: var(--color-sun); }
+.srw.missing .nm, .srw.refused .nm, .srw.missing .f, .srw.refused .f { color: var(--color-danger); }
+.srw .f { flex: 0 0 100%; overflow: hidden; text-overflow: ellipsis; color: var(--color-faint); font-size: .6875rem; line-height: .9375rem; }
+.srw .f.me { color: var(--color-rain); }
+.stamp { flex: 0 0 auto; min-width: 38px; height: 15px; padding: 0 4px; border: 1px solid color-mix(in srgb, var(--color-success) 60%, transparent); border-radius: 3px; color: var(--color-success); font: 400 .625rem/13px var(--font-mono); text-align: center; transform: rotate(-3deg); }
+.stamp.pending { border-style: dashed; border-color: var(--color-border-strong); transform: none; }
+.stamp.run, .stamp.ci { border-color: color-mix(in srgb, var(--color-accent-strong) 60%, transparent); color: var(--color-accent-strong); transform: none; }
+.stamp.wait { border-color: color-mix(in srgb, var(--color-sun) 60%, transparent); background: var(--color-sun-tint); color: var(--color-sun); transform: none; }
+.stamp.stale { border: 1px dashed color-mix(in srgb, var(--color-sun) 70%, transparent); color: var(--color-sun); transform: none; }
+.stamp.over { border-color: color-mix(in srgb, var(--color-sun) 60%, transparent); color: var(--color-sun); }
+.stamp.missing { border: 1px dashed color-mix(in srgb, var(--color-danger) 80%, transparent); background: var(--color-danger-tint); color: var(--color-danger); transform: none; }
+.stamp.refused { border-color: color-mix(in srgb, var(--color-danger) 70%, transparent); color: var(--color-danger); transform: none; }
+.slip-foot { display: flex; align-items: center; margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--color-border-strong); color: var(--color-faint); font-size: .6875rem; }
+.slip-foot .chev { margin-left: auto; }
+.rnote { align-self: start; width: 184px; margin: 12px 0 0 22px; }
+.rnote .lbl { display: block; margin-bottom: 8px; }
+.rnote p { margin: 0 0 6px; color: var(--color-ink-dim); font-size: .8125rem; line-height: 1.25rem; }
+
+/* mock frame: slips side by side for a decision */
+.way { margin-top: 26px; }
+.way h3 { margin: 0 0 2px; font: 600 1rem/1.4 var(--font-sans); color: var(--color-ink-bright); }
+.way h3 .tag { margin-left: 8px; padding: 1px 7px 2px; border-radius: 5px; font: 500 .6875rem var(--font-sans); vertical-align: 2px; }
+.tag.bad { background: rgba(217, 83, 79, .15); color: var(--color-danger); } .tag.good { background: rgba(95, 169, 122, .15); color: var(--color-success); }
+.way > p { margin: 0 0 10px; color: var(--color-muted); font-size: .8125rem; }
+.cmp { display: flex; flex-wrap: wrap; gap: 14px 34px; align-items: flex-start; }
+.cmp .on { margin-bottom: 7px; color: var(--color-muted); font-size: .75rem; } .cmp .on b { color: var(--color-ink-dim); font-weight: 560; }
+.cmp .slip { margin: 0; }
+.cmp .none { width: 204px; padding: 22px 12px; border: 1px dashed var(--color-border-strong); border-radius: 8px; color: var(--color-faint); font-size: .8125rem; text-align: center; }
+.cmp ul { flex: 1 1 280px; max-width: 420px; margin: 20px 0 0; padding: 0; list-style: none; color: var(--color-ink-dim); font-size: .8125rem; line-height: 1.3rem; }
+.cmp li { position: relative; margin-top: 4px; padding-left: 16px; }
+.cmp li::before { position: absolute; left: 0; font-weight: 700; }
+.cmp li.pro::before { content: "+"; color: var(--color-success); } .cmp li.con::before { content: "\2212"; color: var(--color-danger); }
+
+/* the wait line's ways to say how far the order goes */
+.wl { max-width: 760px; }
+.wl + .wl { margin-top: 10px; }
+.wl .waitline { margin-top: 0; }
+.waitline .sub { flex: 0 0 100%; margin-top: -2px; color: var(--color-sun); opacity: .75; font-size: .75rem; }
+.range { display: inline-flex; }
+.range span { position: relative; padding: 4px 16px 5px 20px; background: var(--color-raised); color: var(--color-muted); font-size: .8125rem; white-space: nowrap; clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 50%, calc(100% - 9px) 100%, 0 100%, 9px 50%); }
+.range span + span { margin-left: -5px; }
+.range span:first-child { padding-left: 14px; border-radius: 7px 0 0 7px; clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 50%, calc(100% - 9px) 100%, 0 100%); }
+.range span.in { background: color-mix(in srgb, var(--color-accent) 55%, var(--color-raised)); color: var(--color-ink-bright); }
+.range span.end { background: var(--color-accent); color: #fff; font-weight: 560; }
+.split { position: relative; display: inline-flex; }
+.split .btn.primary:first-child { border-radius: 7px 0 0 7px; }
+.split .btn.caret { margin-left: 1px; padding: 4px 9px 5px; border-radius: 0 7px 7px 0; }
+.menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 3; width: 250px; padding: 5px; border: 1px solid var(--color-border-strong); border-radius: 10px; background: var(--color-popover); box-shadow: 0 18px 32px rgba(0, 0, 0, .38); color: var(--color-ink-dim); font-size: .8125rem; }
+.menu div { padding: 5px 9px; border-radius: 6px; } .menu div.sel { background: var(--color-active); color: var(--color-ink-bright); }
+.stamp.next { border: 1px solid color-mix(in srgb, var(--color-accent-strong) 45%, transparent); border-style: dashed; color: var(--color-accent-strong); transform: none; }
+.srw.next .nm { color: var(--color-ink-dim); }
+
+/* below the width the margins need: the four stations in a row, the recap under it */
+.top { position: relative; display: none; padding: 10px 16px 11px; border-bottom: 1px solid var(--color-border); background: var(--color-panel); }
+.top > div { max-width: 760px; margin: 0 auto; }
+.stations { display: flex; align-items: center; gap: 8px; height: 24px; font-size: .8125rem; white-space: nowrap; }
+.stc { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 6px; min-width: 0; color: var(--color-muted); }
+.stc.pending { color: var(--color-faint); }
+.stc.run { color: var(--color-ink-bright); font-weight: 560; } .stc.wait, .stc.warn { color: var(--color-sun); font-weight: 560; } .stc.bad { color: var(--color-danger); font-weight: 560; }
+.stc .cs { overflow: hidden; text-overflow: ellipsis; font-weight: 400; opacity: .8; }
+.stc .hm { margin-left: 0; }
+.stations .ln { flex: 1 1 10px; min-width: 6px; height: 1px; background: var(--color-border-strong); }
+.rc { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 14px; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--color-border-faint); }
+.rc p { margin: 0; max-width: none; color: var(--color-ink-dim); font-size: .8125rem; line-height: 1.25rem; }
+.rc .lbl { margin-right: 10px; }
+.rc .side { display: flex; align-items: center; gap: 8px; height: 1.25rem; }
+.sheet { position: absolute; top: calc(100% + 6px); left: 12px; right: 12px; z-index: 5; }
+.sheet .slip { display: block; justify-self: stretch; width: auto; margin: 0; border-color: var(--color-border-strong); background: var(--color-popover); box-shadow: 0 18px 32px rgba(0, 0, 0, .38); }
+@container (max-width: 1149.98px) {
+  .top { display: block; }
+  .body { grid-template-columns: minmax(0, 1fr); }
+  .body > .slip, .body > .rnote, .body > .gap { display: none; }
+  .col { width: 100%; max-width: 760px; margin: 0 auto; }
+}
+@container (max-width: 520px) {
+  .hdr .chip, .crumb .proj, .crumb .proj + .sep { display: none; }
+  .stc:not(.lead):not(.here) .nm, .stc:not(.lead) .cs { display: none; }
+  .mk-t { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>The work order: one slip for every session of an order</h1>
+  <p>Follows option E of <a href="session-top.html#e" style="color:var(--color-rain)">session-top.html</a>. An order is a task and every session that works on it: its spec, its build, the units and checks the build starts. The order has one slip. This page walks every click and shows what stands where.</p>
+  <ol class="rules">
+    <li><b>One slip per order, the same in every session of it.</b> Open the build, its spec, a unit or a check: the slip shows the same stations, the same stamps, the same state.</li>
+    <li><b>Always in the same place.</b> Left of the stream on a pane of 1150px or more; under the header as a row of the four stations below that. A tap on the row opens the slip. This page switches by the frame's own width: on a window under about 1500px the frames show the row.</li>
+    <li><b>The session you talk to has no mark.</b> Every other session of the order is marked on the slip where it works (<span class="hm" style="margin:0">this session</span>), is read-only, and names the session to talk to in place of its composer.</li>
+    <li><b>A click on a row goes to where the step happened:</b> its marker in this session's stream, or the session it ran in.</li>
+    <li><b>A unit behaves the same wherever it is clicked</b> (sidebar line, units table): run as a subagent it shows its card in the build; run as a session it opens that session. The slip does not list units: the sidebar does.</li>
+    <li><b>One statement of the state.</b> The sidebar row's second line, the slip, the stream's marker, the wait line and the composer use the same words for the same step.</li>
+    <li><b>The recap is the session's own,</b> right of the stream or under the row. The slip is the order's.</li>
+  </ol>
+
+  <h2>The stamps</h2>
+  <p>A stamp is what Flow saw. An empty box is a step not reached yet; a step that was passed over is never an empty box.</p>
+  <div class="legend" id="legend"></div>
+
+  <h2>The walk</h2>
+  <p>One order from its spec to the merge. The sidebar stands beside the session in every frame; the blue note at a step says what was clicked.</p>
+  <div id="walk"></div>
+
+  <h2 id="planning">Decision: what Planning shows once the order is built</h2>
+  <p>The planning happened in the spec session: mock, mock review, plan, plan check. The build's own course knows one step of it, Spec. Three ways to draw Planning, each shown as the slip on the three pages of one order at the same moment: the built spec, the build, a unit's session.</p>
+  <div id="planning-cmp"></div>
+
+  <h2 id="go">Decision: how far the order goes on your word</h2>
+  <p>When the merge waits on you, today's wait line offers two buttons: Merge and release, and Merge. A third way is wanted: merge, release and deploy in one go. Four ways to offer it, each as the wait line in the stream.</p>
+  <div id="go-cmp"></div>
+
+  <h2>Narrow: the row</h2>
+  <p>The same order below 1150px: with the diff panel open, on a laptop with the sidebar, on a phone. The four stations always fit; the one holding the order names its step.</p>
+  <div class="trio" id="narrow"></div>
+
+  <h2>Sessions without an order's course</h2>
+  <p>A standard session and a simple build have no stations: no slip, the left margin stays empty, the recap stands where it always does. An owner's own session that ships has the Shipping station alone.</p>
+  <div id="plain"></div>
+
+  <h2>What changes against today</h2>
+  <ol class="rules">
+    <li><b>Four stations replace three phases.</b> Planning (spec, mock, mock review, plan, plan check), Workshop (units, fixes), Inspection (code review), Shipping (gate, merge, release, deploy). Today the strip folds into Plan, Code, Ship, and the code calls a step's pass a station. Proposed words: station for the four, step for what is stamped. Price: Fixes stand above Code review though they come after it; the slip shows the way back as a line under Fixes.</li>
+    <li><b>The strip and the recap bar go.</b> The slip and the note in the margins, or the row, take their place. The composer keeps "waiting on".</li>
+    <li><b>Children get the slip.</b> Today a started session's page shows neither course nor recap: the order vanishes on the click. Proposed: the parent's slip with the mark, the child's own recap, and a bar naming the build in place of the composer. A built spec has that bar already.</li>
+    <li><b>The build's Planning station lists the spec's steps.</b> Today a build carries one step, Spec. Proposed: the spec session's plan steps, so the slip is the same in the spec and in the build.</li>
+    <li><b>Units link from the units table</b> as they do from the sidebar. Today the table's rows open nothing.</li>
+    <li><b>The sidebar row's second line names station and step</b> in the slip's words. No bars or dots come back into the row.</li>
+    <li><b>The wait line picks how far the order goes.</b> Merge, Release, Deploy as one control, opening through Deploy; less takes a click. It replaces the buttons Merge and release, and Merge. The steps your word covers read next on the slip.</li>
+  </ol>
+  <p><b>Client has / server must learn.</b> The client holds every session's summary with its course: a child finds its parent by <code>parentId</code>, a built spec its build by <code>builtBy</code>, a build its spec by <code>specId</code>. The mark on a unit's row needs the unit behind a child: <code>CourseUnit.id</code> is the started session's id. To check before a plan: whether an archived parent's course still reaches a child's page, and whether a plan check started by the spec is told apart from one started by the build.</p>
+</div>
+
+<script>
+const I = {
+  doc: '<svg class="i" viewBox="0 0 16 16"><path d="M4 1.8h5.2L12 4.6v9.6H4z"/><path d="M9 2v3h3M6 8h4M6 10.6h4"/></svg>',
+  hammer: '<svg class="i" viewBox="0 0 16 16"><path d="M8.2 2.2l5.6 5.6-2 2-5.6-5.6z"/><path d="M8.4 6.4L2.6 12.2a1 1 0 0 0 0 1.4l.2.2a1 1 0 0 0 1.4 0L10 8"/></svg>',
+  lens: '<svg class="i" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2l3.4 3.4"/></svg>',
+  branch: '<svg class="i" viewBox="0 0 16 16"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="5.5" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.1c0 2.4-7 1.4-7 3.8"/></svg>',
+};
+const SHEET = `<span class="k-ico spec">${I.doc}</span>`, HAMMER = `<span class="k-ico">${I.hammer}</span>`, LENS = `<span class="k-ico">${I.lens}</span>`;
+const DOT = "&ensp;·&ensp;";
+const TASK = "Deployment-Ziel festlegen", U1 = "Target field and migration", U2 = "Deploy step reads the target";
+
+// ---- the order ----------------------------------------------------------
+// A step: name, state, the stamp's time, and extras (x: note, f: fact line).
+const s = (n, l = "pending", t = "", o = {}) => ({ n, l, t, ...o });
+const WORD = { run: "running", ci: "in CI", wait: "you", missing: "missing", refused: "refused", stale: "stale", pending: "" };
+const stampOf = (x) => `<span class="stamp ${x.l === "done" ? "" : x.l}">${x.l === "done" || x.l === "over" ? x.t : WORD[x.l]}</span>`;
+const lampOf = (steps) => {
+  const has = (...l) => steps.some((x) => l.includes(x.l));
+  return has("missing", "refused") ? "bad" : has("wait") ? "wait" : has("run", "ci") ? "run" : has("stale", "over") ? "warn"
+    : steps.length && steps.every((x) => x.l === "done") ? "done" : "pending";
+};
+const PLAN = [s("Mock", "done", "07:02", { x: "×2" }), s("Mock review", "done", "07:10"), s("Plan", "done", "07:31", { x: "v3" }), s("Plan check", "done", "07:26")];
+const SHIP = [s("Gate"), s("Merge"), s("Release"), s("Deploy")];
+const O = {
+  // the spec alone: the plan waits on the owner
+  spec: [["Planning", [PLAN[0], PLAN[1], s("Plan", "wait", "", { x: "v3", f: "approve the plan" }), PLAN[3]]], ["Workshop", []], ["Inspection", []], ["Shipping", []]],
+  // the build: one unit done, one running
+  units: [["Planning", PLAN], ["Workshop", [s("Units", "run", "", { x: "1/2", f: "1 of 2 done · 1 running" })]], ["Inspection", [s("Code review")]], ["Shipping", SHIP]],
+  // the merge waits on the owner
+  merge: [["Planning", PLAN], ["Workshop", [s("Units", "done", "07:58", { x: "2/2" }), s("Fixes", "done", "08:20", { f: "↩ 9 findings from Inspection" })]],
+    ["Inspection", [s("Code review", "done", "08:27", { x: "×2" })]],
+    ["Shipping", [s("Gate", "done", "08:36", { x: "×3" }), s("Merge", "wait", "", { f: "#372 ready" }), s("Release"), s("Deploy")]]],
+  // the review was passed over, the merge refused
+  refused: [["Planning", PLAN], ["Workshop", [s("Units", "done", "07:58", { x: "2/2" })]],
+    ["Inspection", [s("Code review", "missing", "", { f: "none ran after the last unit" })]],
+    ["Shipping", [s("Gate", "stale", "", { f: "HEAD moved after the push" }), s("Merge", "refused", "", { f: "2 stamps missing for 4be1c07" }), s("Release"), s("Deploy")]]],
+  // an owner's own session that ships
+  ship: [["Shipping", [s("Gate", "done", "09:12"), s("Merge", "done", "09:14", { x: "#371" }), s("Release", "ci", "", { f: "releasing in CI" })]]],
+};
+// here: {at: station or step name, text: the mark's line}
+function slip(order, here, foot) {
+  return `<aside class="slip"><span class="lbl">Work order</span>${order.map(([name, steps]) => {
+    const lamp = lampOf(steps);
+    return `<div class="stat ${lamp}"><div class="stat-h"><span class="d ${lamp}"></span>${name}${here?.at === name ? `<span class="hm">this session</span>` : ""}</div>${steps.map((x) => {
+      const me = here?.at === x.n;
+      return `<div class="srw ${x.l}${me ? " here" : ""}"><span class="nm">${x.n}${x.x ? ` <span class="stn-n">${x.x}</span>` : ""}</span>${stampOf(x)}${x.f ? `<span class="f">${x.f}</span>` : ""}${me ? `<span class="f me">${here.text}</span>` : ""}</div>`;
+    }).join("")}</div>`;
+  }).join("")}${foot ? `<div class="slip-foot">${foot}<span class="chev"></span></div>` : ""}</aside>`;
+}
+function stationsRow(order, here) {
+  // The station that holds the order: the first one refused or missing, else waiting, else running.
+  const lamps = order.map(([, steps]) => lampOf(steps));
+  const lead = ["bad", "wait", "run", "warn"].map((l) => lamps.indexOf(l)).find((i) => i >= 0);
+  return `<nav class="stations">${order.map(([name, steps], i) => {
+    const lamp = lamps[i];
+    const c = steps.find((x) => ["missing", "refused"].includes(x.l)) ?? steps.find((x) => x.l === "wait") ?? steps.find((x) => ["run", "ci", "stale"].includes(x.l));
+    const me = here && (here.at === name || steps.some((x) => x.n === here.at));
+    return `<span class="stc ${lamp}${me ? " here" : ""}${i === lead ? " lead" : ""}"><span class="d ${lamp}"></span><span class="nm">${name}</span>${c ? `<span class="cs">${DOT}${c.n}${c.x ? ` ${c.x}` : ""}</span>` : ""}${me ? `<span class="hm">here</span>` : ""}</span>`;
+  }).join(`<span class="ln"></span>`)}</nav>`;
+}
+
+// ---- the sidebar --------------------------------------------------------
+const STATUS = { working: ["Working", "st-working"], plan: ["Plan", "st-plan"], done: ["Done", "st-done"], waiting: ["Waiting", "st-waiting"], refused: ["Refused", "st-refused"] };
+const right = (o) => o.st ? `<span class="status ${STATUS[o.st][1]}">${STATUS[o.st][0]}</span>` : `<span class="s-time">${o.time ?? ""}</span>`;
+const row = (o) => `<div class="item"><div class="srow${o.cur ? " is-current" : ""}"><span class="s-title">${o.pre ?? ""}${o.title}</span><span class="s-right">${right(o)}</span><span class="s-line">${o.line}</span></div>${o.kids ? `<div class="kids">${o.kids}</div>` : ""}</div>`;
+const kid = (o) => `<div class="srow-wrap"><div class="srow${o.cur ? " is-current" : ""}"><span class="s-title${o.quiet ? " quiet" : ""}">${o.pre ?? ""}${o.title}</span><span class="s-right">${right(o)}</span></div></div>`;
+const OTHER = row({ title: "Abgeschnittene Phasen-Texte klären", st: "working", line: "Reviewing the screenshots" });
+const LAST = row({ title: "Log API Zugriff auf dem Server prüfen", st: "done", line: "Deployed 0.1.238" });
+const side = (rows) => `<div class="sidebar"><div class="sb-proj-head"><span class="mono-badge">F</span><span>flow</span></div>${OTHER}${rows}${LAST}</div>`;
+// The build's row and its lines; cur names the line shown.
+function family(cur, o) {
+  const kids = kid({ pre: SHEET, title: "v3 · approved 15.12.2026", quiet: true, cur: cur === "spec" }) +
+    kid({ pre: LENS, title: "Plan check", quiet: true, time: "2 objections", cur: cur === "check" }) +
+    kid({ pre: HAMMER, title: U1, quiet: true, time: "9 files · 4m", cur: cur === "u1" }) +
+    (o.u2 === "run" ? kid({ pre: HAMMER, title: U2, st: "working", cur: cur === "u2" }) : kid({ pre: HAMMER, title: U2, quiet: true, time: "6 files · 5m", cur: cur === "u2" }));
+  return side(row({ title: TASK, st: o.st, line: o.line, cur: cur === "build", kids }));
+}
+
+// ---- the pane -----------------------------------------------------------
+const hdr = (o) => `<div class="hdr"><div class="crumb"><span class="proj">flow</span><span class="sep">/</span>${o.main ? `<span class="main-ttl">${o.main}</span><span class="sep">/</span>` : ""}<span class="ttl">${o.ttl ?? TASK}</span></div>${(o.chips ?? []).join("")}<span class="sp"></span>${o.main ? "" : `<span class="chip-btn">Preview</span>`}</div>`;
+const chip = (t, cls = "", ico = "") => `<span class="chip ${cls}">${ico}${t}</span>`;
+const BRANCH = chip("das-ziel-ist-deploy", "", I.branch);
+const mk = (look, name, fact, time) => `<div class="mk ${look}"><span class="mk-d"></span><b>${name}</b><span class="mk-f">${fact}</span><span class="mk-t">${time}</span><span class="chev"></span></div>`;
+const agent = (t) => `<p class="agent">${t}</p>`;
+const unitCard = (code, title, state, hit) => `<div class="card${hit ? " hit" : ""}"><h4>${HAMMER}${code}${DOT}${title}<span class="sp"></span>${state}</h4><p>Implementer, briefed by the orchestrator.</p></div>`;
+const WORKING = `<span class="status st-working">Working</span>`;
+const composer = (t, who, cls) => `<div class="composer"><span>${t}</span><span class="who ${cls}">${who}</span><span class="send">↑</span></div>`;
+const bar = (t, ...btns) => `<div class="bar"><span>${t}</span><span class="sp"></span>${btns.map((b) => `<span class="btn">${b}</span>`).join("")}</div>`;
+const R = {
+  spec: ["Der Plan v3 steht: ein Feld für das Deploy-Ziel im Projekt, der Deploy-Schritt liest es. Der Plan-Check hatte zwei Einwände, beide sind eingearbeitet. Offen: deine Freigabe.", "15.12.2026, 07:31"],
+  units: ["Der Build läuft nach Plan v3 in zwei Units. Das Feld und die Migration sind fertig, der Deploy-Schritt wird gerade umgebaut.", "15.12.2026, 07:52"],
+  merge: ["Beide Units sind fertig, neun Review-Funde behoben, der zweite Durchgang war sauber. Das Gate ist grün auf 4be1c07. PR #372 wartet auf dein Merge.", "15.12.2026, 08:36"],
+  refused: ["Beide Units sind fertig. Der Merge wurde abgelehnt: nach der letzten Unit lief kein Code-Review, und das Gate lief auf einem älteren Commit.", "15.12.2026, 08:09"],
+  u2: ["Der Deploy-Schritt liest das Ziel aus dem Projekt und bricht mit einer klaren Meldung ab, wenn keines gesetzt ist. Tests dafür stehen.", "15.12.2026, 07:55"],
+  check: ["Plan v3 gelesen. Zwei Einwände: die Migration braucht einen Default, und der Deploy-Schritt muss ohne Ziel abbrechen statt raten.", "15.12.2026, 07:26"],
+  ship: ["Die Sidebar merkt sich ihre Breite pro Gerät. #371 ist gemergt, der Release läuft in CI.", "15.12.2026, 09:14"],
+};
+// frame: sidebar (unless o.solo), header, the slip or the row, the stream, the recap, the dock.
+function frame(o) {
+  const [recap, at] = o.recap ?? [];
+  const sl = o.order ? slip(o.order, o.here, o.foot) : `<span class="gap"></span>`;
+  const note = recap ? `<aside class="rnote"><span class="lbl">Recap</span><p>${recap}</p><span class="at">updated ${at}</span></aside>` : `<span class="gap"></span>`;
+  const top = o.order || recap ? `<div class="top"><div>${o.order ? stationsRow(o.order, o.here) : ""}${recap ? `<div class="rc"${o.order ? "" : ` style="margin-top:0;padding-top:0;border-top:0"`}><p class="clamp2"><span class="lbl">Recap</span>${recap}</p><span class="side"><span class="at">${at.split(", ")[1]}</span><span class="chev"></span></span></div>` : ""}</div>${o.sheet ? `<div class="sheet">${sl}</div>` : ""}</div>` : "";
+  return `<div class="frame${o.solo ? " solo" : ""}"${o.w ? ` style="width:${o.w}px;max-width:100%"` : ""}>${o.solo ? "" : o.side}<div class="pane"${o.minh ? ` style="min-height:${o.minh}px"` : ""}>${hdr(o.hdr ?? {})}${top}<div class="body">${sl}<div class="col">${o.stream}</div>${note}</div><div class="dock"><div>${o.dock}</div></div></div></div>`;
+}
+
+// ---- the cases ----------------------------------------------------------
+const C = {
+  spec: {
+    side: side(row({ pre: SHEET, title: TASK, st: "waiting", line: `Planning${DOT}approve the plan`, cur: true, kids: kid({ pre: LENS, title: "Plan check", quiet: true, time: "2 objections" }) })),
+    hdr: { chips: [chip("Spec v3", "spec", I.doc)] }, order: O.spec, recap: R.spec,
+    stream: mk("", "Plan check", "read v3 · 2 objections", "15.12.2026, 07:26 · 3m 10s") + mk("wait", "Plan", "waiting on you · approve the plan", "15.12.2026, 07:31") +
+      `<div class="card"><h4>Plan v3</h4><p>A target field on the project with its migration; the deploy step reads it and stops without one.</p></div>` +
+      `<div class="waitline">Waiting on you · approve the plan<span class="sp"></span><span class="btn primary">Approve</span><span class="btn">Ask for changes</span></div>`,
+    dock: composer("Message the spec session", "waiting on: you", "you"),
+  },
+  build: {
+    side: family("build", { st: "working", line: `Workshop${DOT}Units 1 of 2`, u2: "run" }),
+    hdr: { chips: [chip("From spec v3", "spec", I.doc), BRANCH] }, order: O.units, recap: R.units,
+    stream: mk("", "Spec", "approved", "15.12.2026, 07:31") + mk("run", "Units", "1 of 2 done · 1 running", "15.12.2026, 07:44") +
+      unitCard("U1", U1, `<span class="s-time">9 files · 4m</span>`) + unitCard("U2", U2, WORKING),
+    dock: composer("Message the orchestrator", "working", "work"),
+  },
+};
+C.unitSub = { ...C.build, side: family("u2", { st: "working", line: `Workshop${DOT}Units 1 of 2`, u2: "run" }),
+  here: { at: "Units", text: `shown: U2 · ${U2}` },
+  stream: mk("run", "Units", "1 of 2 done · 1 running", "15.12.2026, 07:44") + unitCard("U1", U1, `<span class="s-time">9 files · 4m</span>`) + unitCard("U2", U2, WORKING, true) };
+C.unitSes = { side: family("u2", { st: "working", line: `Workshop${DOT}Units 1 of 2`, u2: "run" }),
+  hdr: { main: TASK, ttl: U2, chips: [chip("read-only", "ro"), BRANCH] }, order: O.units, here: { at: "Units", text: `this session: U2` }, recap: R.u2,
+  stream: agent("<b>Brief.</b> Make the deploy step read the project's target; stop with a clear message when none is set. Files: <code>deploy/step.go</code> and its tests.") + agent("I start with the step and its test for the missing target."),
+  dock: bar("Started by the build. Talk to the build session.", "Open the build") };
+C.specKid = { side: family("spec", { st: "working", line: `Workshop${DOT}Units 1 of 2`, u2: "run" }),
+  hdr: { chips: [chip("Spec v3 · read-only", "spec", I.doc)] }, order: O.units, here: { at: "Planning" }, recap: R.spec,
+  stream: mk("", "Plan check", "read v3 · 2 objections", "15.12.2026, 07:26 · 3m 10s") + mk("", "Plan", "approved 15.12.2026, 07:31", "15.12.2026, 07:31") +
+    `<div class="card"><h4>Plan v3</h4><p>A target field on the project with its migration; the deploy step reads it and stops without one.</p></div>`,
+  dock: bar("This spec is built. Talk to its build session.", "Open the build", "Revise") };
+C.check = { side: family("check", { st: "working", line: `Workshop${DOT}Units 1 of 2`, u2: "run" }),
+  hdr: { main: TASK, ttl: "Plan check", chips: [chip("read-only", "ro")] }, order: O.units, here: { at: "Plan check", text: "this session" }, recap: R.check,
+  stream: agent("<b>Brief.</b> Read plan v3 and object where it will not hold.") + agent("Two objections. The migration needs a default for existing projects. The deploy step must stop without a target, not guess one."),
+  dock: bar("Started by the spec. Talk to the build session.", "Open the build") };
+C.merge = { side: family("build", { st: "waiting", line: `Shipping${DOT}Merge #372 waits on you` }),
+  hdr: { chips: [chip("From spec v3", "spec", I.doc), BRANCH] }, order: O.merge, recap: R.merge, foot: "Earlier: 1 cycle, released 0.1.232",
+  stream: mk("", "Code review", "pass 2 · no findings", "15.12.2026, 08:27 · 3m 51s") + mk("", "Gate", "passed on HEAD 4be1c07", "15.12.2026, 08:36 · 5m 08s") + mk("wait", "Merge", "waiting on you · #372 ready", "15.12.2026, 08:41") +
+    `<div class="waitline">Waiting on you · #372 ready<span class="sp"></span>${range(2)}<span class="btn primary">Go</span><span class="sub">merges #372, releases, deploys to flow-dev</span></div>`,
+  dock: composer("Message the orchestrator", "waiting on: you", "you") };
+C.refused = { side: family("build", { st: "refused", line: `Shipping${DOT}Merge refused, 2 stamps missing` }),
+  hdr: { chips: [chip("From spec v3", "spec", I.doc), BRANCH] }, order: O.refused, recap: R.refused,
+  stream: mk("", "Units", "2 of 2 done", "15.12.2026, 07:58 · 14m") + mk("bad", "Merge", "refused · 2 stamps missing", "15.12.2026, 08:09") +
+    `<div class="card bad"><h4>Merge refused: 2 stamps missing for 4be1c07</h4><p>Code review: none ran after the last unit. Gate: not passed on 4be1c07.</p><div class="acts"><span class="btn primary">Ask for the code review</span><span class="btn">Ask for a new push</span><span class="btn">Merge anyway, once for 4be1c07</span></div></div>`,
+  dock: composer("Message the orchestrator", "waiting on: you", "you") };
+
+const step = (n, title, click, cap, c, need) => `<section class="step" id="s${n}"><header><span class="no">${n}</span><h3>${title}</h3>${click ? `<span class="click">${click}</span>` : ""}</header><p class="cap">${cap}</p>${frame(c)}${need ? `<p class="need">${need}</p>` : ""}</section>`;
+document.getElementById("walk").innerHTML = [
+  step(1, "The spec, before anything builds it", "", "The order starts here, so the slip does: Planning holds it, the other stations are empty. The spec is the session you talk to: no mark. Its plan check is a line under it.", C.spec,
+    "<b>Has:</b> the spec's course. <b>New:</b> the three later stations shown empty."),
+  step(2, "The build", "click: the build's row", "The spec's row became the build's row; the spec is its first line. The slip is the same order, one station on: Planning stamped by the spec's steps, the Workshop lit. Both kinds of orchestrated build look like this: whether the units run as subagents (Claude only) or as sessions (Mixed) shows only on the click in 3 and 4.", C.build,
+    "<b>Has:</b> the build's course, the units. <b>New:</b> Planning lists the spec's steps (today: one step, Spec)."),
+  step(3, "A unit run as a subagent", "click: the unit's line, Claude only", "No session to open: the build stays, scrolled to the unit's card. The slip is the same; the Units row says which unit is shown. The composer stays: you still talk to the orchestrator.", C.unitSub,
+    "<b>Has:</b> all of it (the click is built). <b>New:</b> the note on the slip's row."),
+  step(4, "A unit run as a session", "click: the unit's line, Mixed", "The unit's own page: its transcript, read-only. The slip is the order's, as in the build, marked where this session works. The crumb and the bar lead back to the build. The recap is the unit's own.", C.unitSes,
+    "<b>Has:</b> the child's page, the crumb. <b>New:</b> slip, recap and bar on a child's page (today: none of the three)."),
+  step(5, "The spec, once built", "click: the spec's line under the build", "The spec's page, read-only: its plan and its checks. The slip is the build's, live: the spec shows where the order stands now, not where it stood when the spec was approved. Planning is marked as this session.", C.specKid,
+    "<b>Has:</b> the frozen bar, <code>builtBy</code>. <b>New:</b> the built spec shows the build's course."),
+  step(6, "A check", "click: the plan check's line", "As a unit run as a session: its page, read-only, the order's slip marked at its step, the bar to the session you talk to.", C.check,
+    "<b>Has:</b> the child's page, <code>reviewRole</code>. <b>New:</b> as 4."),
+  step(7, "The order waits on you", "click: the build's row", "One statement in five places: the row's status and second line, the slip's stamp, the marker, the wait line, the composer. The second review pass is a count on its row; Fixes name the way back from Inspection. An earlier cycle of the same order folds into the slip's foot.", C.merge,
+    "<b>Has:</b> all states, <code>earlier</code>. <b>New:</b> the row's second line in the slip's words."),
+  step(8, "A step was passed over", "", "The review never ran and the gate passed on an older commit. Neither is an empty box: the slip says missing and stale, the station turns red, the merge is refused. The refusal card stays where it is today.", C.refused,
+    "<b>Has:</b> the states missing, stale, refused and the card."),
+].join("");
+
+document.getElementById("legend").innerHTML = [
+  ["done", "07:31", "<b>Stamped</b>, with its time"], ["pending", "", "<b>Not yet</b> reached"], ["run", "", "<b>Running</b> now"], ["wait", "", "<b>Waiting on you</b>"],
+  ["ci", "", "<b>In CI</b>: the repository's own run"], ["stale", "", "<b>Stale</b>: HEAD moved since"], ["missing", "", "<b>Missing</b>: passed over"], ["refused", "", "<b>Refused</b> by the merge guard"],
+  ["over", "your pass", "<b>Overridden</b> by you, once"],
+].map(([l, t, text]) => `<div>${stampOf({ l, t })}<span>${text}</span></div>`).join("");
+
+// The decision on Planning: the slip on three pages, three ways.
+const REST = O.units.slice(1);
+const ONE = [["Planning", [s("Spec", "done", "07:31", { x: "v3" })]], ...REST];
+const OWN_SPEC = [["Planning", PLAN], ["Workshop", []], ["Inspection", []], ["Shipping", []]];
+const on = (page, body) => `<div><div class="on">on <b>${page}</b></div>${body}</div>`;
+const way = (title, tag, lead, slips, notes) => `<section class="way"><h3>${title}${tag}</h3><p>${lead}</p><div class="cmp">${slips.join("")}<ul>${notes.map(([c, t]) => `<li class="${c}">${t}</li>`).join("")}</ul></div></section>`;
+const UNIT_HERE = { at: "Units", text: "this session: U2" };
+document.getElementById("planning-cmp").innerHTML = [
+  way("Each page shows its own course", `<span class="tag bad">what the data gives today</span>`,
+    "Nothing put together: every session draws what its own course holds.",
+    [on("the built spec", slip(OWN_SPEC)), on("the build", slip(ONE)), on("a unit's session", `<div class="none">no course:<br>no slip</div>`)],
+    [["con", "Three pages, three different slips for one order."], ["con", "The spec does not know the Workshop runs; the unit shows nothing."]]),
+  way("A&ensp;·&ensp;The spec's steps, on every page", `<span class="tag good">chosen</span>`,
+    "The build takes the planning steps from its spec session. A click on one of them opens the spec session, where it happened.",
+    [on("the built spec", slip(O.units, { at: "Planning" })), on("the build", slip(O.units)), on("a unit's session", slip(O.units, UNIT_HERE))],
+    [["pro", "The same slip on every page."], ["pro", "The plan check is a stamp like any other: in view from the build, and missing in view if it never ran."],
+      ["pro", "Nothing changes on the slip when the spec becomes a build: the stamps stay where they were."],
+      ["con", "The client puts two courses together (the build's and its spec's). Three more rows on the slip."]]),
+  way("B&ensp;·&ensp;One row, Spec, on every page", "",
+    "Planning folds into its outcome. The steps behind it are read in the spec session's stream.",
+    [on("the built spec", slip(ONE, { at: "Planning" })), on("the build", slip(ONE)), on("a unit's session", slip(ONE, UNIT_HERE))],
+    [["pro", "The same slip on every page; shorter; the build's course as it is, nothing put together."],
+      ["con", "From the build nobody sees whether a plan check ran, or how many mock rounds it took."],
+      ["con", "While the spec is being written its slip lists Mock, Plan, Plan check; once built they fold into one row. The slip changes shape at the moment of the build."]]),
+].join("");
+
+// The decision on the go: the wait line, three ways.
+WORD.next = "next";
+const wl = (inner) => `<div class="wl"><div class="waitline">Waiting on you · #372 ready<span class="sp"></span>${inner}</div></div>`;
+function range(to) { return `<span class="range">${["Merge", "Release", "Deploy"].map((n, i) => `<span class="${i < to ? "in" : i === to ? "end" : ""}">${n}</span>`).join("")}</span>`; }
+const GO = `<span class="btn primary">Go</span>`;
+const AFTER = [["Shipping", [s("Gate", "done", "08:36", { x: "×3" }), s("Merge", "run", "", { f: "on your word, through Deploy" }), s("Release", "next"), s("Deploy", "next")]]];
+const GOWAYS = [
+  way("D&ensp;·&ensp;Merge, or Merge &amp; Ship", "",
+    "Two short buttons. Ship is the station's word: everything left in Shipping after the merge, so release and, where the project has a target, deploy. The line under them spells it out.",
+    [`<div style="flex:1 1 560px;min-width:0">
+      <div class="on">a project <b>with a deploy target</b></div>${wl(`<span class="btn primary">Merge &amp; Ship</span><span class="btn">Merge</span><span class="sub">Ship: release, then deploy to flow-dev</span>`)}
+      <div class="on" style="margin-top:14px">a project <b>without one</b></div>${wl(`<span class="btn primary">Merge &amp; Ship</span><span class="btn">Merge</span><span class="sub">Ship: release</span>`)}
+    </div>`, on("the slip, after Merge &amp; Ship", slip([["Shipping", [s("Gate", "done", "08:36", { x: "×3" }), s("Merge", "run", "", { f: "on your word: merge and ship" }), s("Release", "next"), s("Deploy", "next")]]]))],
+    [["pro", "Two labels, read at a glance; fits a phone in one line."],
+      ["pro", "Uses the slip's own word: Ship is the rest of the Shipping station. The same two buttons whatever the course holds."],
+      ["pro", "Nothing new to build but a label and the line under it."],
+      ["con", "No way to merge and release without deploying in one click: that is Merge, then Release when it waits on you."],
+      ["con", "Ship means two things by project (release, or release and deploy): the line under the buttons has to be read once."]]),
+  way("A&ensp;·&ensp;Pick how far", `<span class="tag good">chosen</span>`,
+    "The steps still to come stand in the line as on the slip. The line always opens on the last step the course holds: through Deploy. Less takes a click on an earlier step; everything up to it stays lit. One button sends it. The line under it says in words what will happen.",
+    [`<div style="flex:1 1 560px;min-width:0">
+      <div class="on">through <b>Deploy</b>: how the line opens, always</div>${wl(`${range(2)}${GO}<span class="sub">merges #372, releases, deploys to flow-dev</span>`)}
+      <div class="on" style="margin-top:14px">through <b>Release</b>: one click on Release</div>${wl(`${range(1)}${GO}<span class="sub">merges #372, releases · deploy waits on you again</span>`)}
+      <div class="on" style="margin-top:14px">through <b>Merge</b>: one click on Merge</div>${wl(`${range(0)}${GO}<span class="sub">merges #372 · release waits on you again</span>`)}
+    </div>`, on("the slip, after Go through Deploy", slip(AFTER))],
+    [["pro", "One control for one, two or three steps; a course without a deploy step shows two."],
+      ["pro", "Looks like what it does: the order moving along its steps. The words under it leave no doubt before the click."],
+      ["pro", "The slip can show what was ordered: the steps your word covers read next, not empty."],
+      ["con", "Two clicks for anything short of Deploy. New control to build."],
+      ["con", "The next stamp needs Flow to keep how far your word went; today the button only sends a message."]]),
+  way("B&ensp;·&ensp;One button with a menu", "",
+    "The furthest way is the button; the caret opens the shorter ones.",
+    [`<div style="flex:1 1 560px;min-width:0;min-height:170px">${wl(`<span class="split"><span class="btn primary">Merge, release and deploy</span><span class="btn primary caret">▾</span><div class="menu"><div class="sel">Merge, release and deploy</div><div>Merge and release</div><div>Merge #372</div></div></span>`)}</div>`],
+    [["pro", "One click for the usual way; little to build."], ["con", "The other ways are hidden; the button's label is long."], ["con", "Says nothing about the steps as steps."]]),
+  way("C&ensp;·&ensp;Three buttons", "",
+    "As today, one more.",
+    [`<div style="flex:1 1 560px;min-width:0">${wl(`<span class="btn primary">Merge, release and deploy</span><span class="btn">Merge and release</span><span class="btn">Merge #372</span>`)}</div>`],
+    [["pro", "Nothing new to learn; every way one click."], ["con", "Three long labels that differ in their tail: the eye has to read all three. Wraps on a phone."]]),
+];
+document.getElementById("go-cmp").innerHTML = [1, 0, 2, 3].map((i) => GOWAYS[i]).join("");
+
+const solo = (o, w, extra = {}) => frame({ ...o, solo: true, w, ...extra });
+document.getElementById("narrow").innerHTML = `
+  <div><div class="cap"><b>Diff panel open or laptop</b>&ensp;820px, the build</div>${solo(C.build, 820)}</div>
+  <div><div class="cap"><b>Phone</b>&ensp;the order waits on you</div>${solo(C.merge, 390)}</div>
+  <div><div class="cap"><b>Phone</b>&ensp;a unit's session: marked</div>${solo(C.unitSes, 390)}</div>
+  <div><div class="cap"><b>Phone</b>&ensp;the row tapped: the slip</div>${solo(C.refused, 390, { sheet: true, minh: 680 })}</div>`;
+
+document.getElementById("plain").innerHTML = frame({
+  side: side(row({ title: "Sidebar-Breite merken", st: "working", line: "Releasing in CI", cur: true })),
+  hdr: { ttl: "Sidebar-Breite merken", chips: [chip("sidebar-breite", "", I.branch)] }, order: O.ship, recap: R.ship,
+  stream: mk("", "Merge", "#371 merged by rebase", "15.12.2026, 09:14") + mk("run", "Release", "releasing in CI", "15.12.2026, 09:14") + agent("#371 is merged. The release runs in CI; I check back when it is out."),
+  dock: composer("Message the session", "working", "work"),
+});
+</script>
+</body>
+</html>
