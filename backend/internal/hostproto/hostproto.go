@@ -34,7 +34,7 @@ const (
 	// Claude sidecar's Bash hook of the same host's session, never by flowd; the host hands the sidecar this socket
 	// only when it answers the op.
 	OpCourseCheck Op = "course_check"
-	// OpPlanCheck asks whether a plan check pass began in the course's current cycle (Response.Plan): the spec guard's
+	// OpPlanCheck asks whether a plan reviewer session call ended in the course's current cycle (Response.Plan): the spec guard's
 	// ExitPlanMode hook of the same host's spec session asks it, never flowd. No request payload.
 	OpPlanCheck Op = "plan_check"
 )
@@ -78,8 +78,8 @@ type Response struct {
 	Plan    *PlanFact      `json:"plan,omitempty"`
 }
 
-// PlanFact is the course's answer to OpPlanCheck, a fact the sidecar judges: Checked, a plan check pass began in the
-// current cycle (course.Fold.PlanChecked).
+// PlanFact is the course's answer to OpPlanCheck, a fact the sidecar judges: Checked, a plan reviewer session call
+// ended in the current cycle, whatever its outcome (course.Fold.PlanChecked).
 type PlanFact struct {
 	Checked bool `json:"checked"`
 }

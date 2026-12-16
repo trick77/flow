@@ -262,10 +262,15 @@ type Fold struct {
 	fixed      bool        // a fix started since the last review began: the next review reviews it
 	reviewBack bool        // the open review call reviews fixes: the way back from them counts when it ends ok
 	checkOK    bool        // a plan reviewer call on this plan ended ok, none started since
-	checkTurn  string      // the turn the last plan check started in
-	mockRunAt  string      // the turn of the last implementer run that built a mock round: a further one in it is that round
-	lookWas    step        // mock review before the last built round began its pass: back to it when that round runs on
-	bgGate     int         // the seq of the open gate pass a background push began (0: none)
+	// tried: a spec session's plan reviewer session call (create_session, send_message to its review session) ended
+	// in this cycle, whatever its outcome (PlanChecked); tryCalls: those calls still open, by tool id. Apart from the
+	// check step and its snapshots: a refused call is put back there, here it ended.
+	tried     bool
+	tryCalls  map[string]bool
+	checkTurn string // the turn the last plan check started in
+	mockRunAt string // the turn of the last implementer run that built a mock round: a further one in it is that round
+	lookWas   step   // mock review before the last built round began its pass: back to it when that round runs on
+	bgGate    int    // the seq of the open gate pass a background push began (0: none)
 
 	spans  []event.CourseSpan // where each pass of a step in this cycle began, by seq
 	seq    int                // the seq of the last event applied
@@ -845,7 +850,13 @@ func (f *Fold) apply(e event.Event) {
 		// A check still open checked the plan just approved: its later end belongs to no newer plan.
 		f.checkTool, f.checkChild = "", false
 		f.checkSessionsGone()
+		// The next plan needs a check attempt of its own; a call still open tried the approved one.
+		f.tried, f.tryCalls = false, nil
 	case *event.TurnEnded:
+		// A reviewer call still open ended with its turn.
+		if len(f.tryCalls) > 0 {
+			f.tried, f.tryCalls = true, nil
+		}
 		// The turn's own calls end with it, whether their tool.finished came or not (a lost turn, a dead adapter). A
 		// push's read still due (pushRead) stays: it may land after the turn's end.
 		if len(f.pushing) > 0 || f.pushRead {
@@ -1066,6 +1077,7 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			break
 		}
 		if !unit {
+			f.tryCall(p.ToolID)
 			was := f.checkCall(at, e.Turn)
 			// Its model comes with its child.started.
 			f.steps[event.CourseStepIdPlanCheck].model = Checker{}
@@ -1093,6 +1105,7 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		if f.reviewer(in.Session) {
 			// A message to a plan review session asks it to check again: a further pass, answered in the next
 			// wait_for_sessions answer that tells it at rest. A message not delivered asked for nothing (toolFinished).
+			f.tryCall(p.ToolID)
 			was := f.checkCall(at, e.Turn)
 			was.session = in.Session
 			f.steps[event.CourseStepIdPlanCheck].model = f.reviewerModel(in.Session)
@@ -1650,6 +1663,10 @@ func (f *Fold) unitEnded(at time.Time) {
 }
 
 func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
+	if f.tryCalls[p.ToolID] {
+		delete(f.tryCalls, p.ToolID)
+		f.tried = true // ok or not: the attempt is over
+	}
 	defer f.ended(p.ToolID)
 	defer f.trackEnded(at, p) // after the course decided what the run was
 	f.mockWriteEnded(p)

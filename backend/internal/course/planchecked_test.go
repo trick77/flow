@@ -6,9 +6,11 @@ import (
 	"github.com/trick77/flow/internal/event"
 )
 
-// pcCall is a flow tool call that ends with st; spec_test.go's helpers are left alone on purpose.
-func pcCall(l *log, tool, name string, in map[string]string, st event.ToolStatus) *log {
-	l.add(event.KindToolStarted, event.ToolStarted{ToolID: tool, Name: name, Kind: event.ToolKindMCP, Input: raw(in)})
+func pcStarted(l *log, tool, name string, in map[string]string) *log {
+	return l.add(event.KindToolStarted, event.ToolStarted{ToolID: tool, Name: name, Kind: event.ToolKindMCP, Input: raw(in)})
+}
+
+func pcFinished(l *log, tool string, st event.ToolStatus) *log {
 	return l.add(event.KindToolFinished, event.ToolFinished{ToolID: tool, Status: st})
 }
 
@@ -16,50 +18,79 @@ func pcRejected(l *log) *log {
 	return l.add(event.KindPlanResolved, event.PlanResolved{RequestID: "p", Decision: event.PlanDecisionRejected})
 }
 
+var pcReviewer = map[string]string{"prompt": "check", "role": "plan-reviewer"}
+
 func wantChecked(t *testing.T, l *log, want bool, when string) {
 	t.Helper()
 	if got := l.f.PlanChecked(); got != want {
 		t.Fatalf("%s: PlanChecked %v, want %v", when, got, want)
 	}
+	// The log replayed into a fresh fold says the same.
+	r := NewSpec()
+	if !l.f.spec {
+		r = New()
+	}
+	for _, e := range l.events {
+		r.Apply(e)
+	}
+	r.Recovered()
+	if got := r.PlanChecked(); got != want {
+		t.Fatalf("%s: replayed PlanChecked %v, want %v", when, got, want)
+	}
 }
 
 func TestPlanChecked_spec(t *testing.T) {
 	l := newSpecLog(t)
-	wantChecked(t, l, false, "no check")
-	// A refused second reviewer and a message not delivered began no pass.
-	pcCall(l, "c0", "mcp__flow__create_session", map[string]string{"prompt": "check", "role": "plan-reviewer"},
-		event.ToolStatusError)
-	wantChecked(t, l, false, "refused create")
-	pcCall(l, "s0", "mcp__flow__send_message", map[string]string{"session": "rv0", "text": "check"}, event.ToolStatusError)
-	wantChecked(t, l, false, "message to no review session")
+	wantChecked(t, l, false, "no call")
+	// A plan-reviewer subagent call checks nothing in a spec session: it defines none.
+	l.agent("a1", "plan-reviewer")
+	pcFinished(l, "a1", event.ToolStatusError)
+	wantChecked(t, l, false, "an Agent plan-reviewer call")
 
-	l.session("c1", "rv1", "plan-reviewer")
-	wantChecked(t, l, true, "check begun, not answered")
+	pcStarted(l, "c1", "mcp__flow__create_session", pcReviewer)
+	wantChecked(t, l, false, "create in flight")
+	pcFinished(l, "c1", event.ToolStatusOk)
+	wantChecked(t, l, true, "create ended ok")
 	pcRejected(l.proposed())
 	wantChecked(t, l, true, "re-proposal after a rejected checked plan")
-	pcCall(l, "s1", "mcp__flow__send_message", map[string]string{"session": "rv1", "text": "again"}, event.ToolStatusError)
-	wantChecked(t, l, true, "an undelivered retry leaves the pass before it")
 
-	// The approval ends the cycle's check: the next plan needs its own.
+	// The approval ends the cycle's attempt: the next plan needs its own.
 	l.approved()
 	wantChecked(t, l, false, "after the approval")
 	l.agent("m1", "mock-writer").wrote("m1", "w1", "m/x.html").done("m1")
 	wantChecked(t, l, false, "a mock round after the approval")
-	// Flow ends the review session at the approval: a message to it is not delivered.
-	pcCall(l, "s2", "mcp__flow__send_message", map[string]string{"session": "rv1", "text": "again"}, event.ToolStatusError)
-	wantChecked(t, l, false, "an undelivered message after the approval")
-	l.session("c2", "rv2", "plan-reviewer")
-	wantChecked(t, l, true, "a check after the approval")
-	l.proposed()
-	wantChecked(t, l, true, "the new cycle's proposal, checked")
+	// A refused reviewer (no key for its model, a second one open) ended too: the proposal may go to the owner.
+	pcStarted(l, "c2", "mcp__flow__create_session", pcReviewer)
+	wantChecked(t, l, false, "second create in flight")
+	pcFinished(l, "c2", event.ToolStatusError)
+	wantChecked(t, l, true, "create refused")
+	l.proposed().approved()
+	wantChecked(t, l, false, "after the second approval")
 }
 
-// A plan-reviewer subagent call counts as begun, also when it failed.
-func TestPlanChecked_agentCall(t *testing.T) {
-	l := newLog(t)
-	l.agent("a1", "plan-reviewer")
-	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "a1", Status: event.ToolStatusError})
-	wantChecked(t, l, true, "failed reviewer call")
+// A message to the review session counts once it ended, delivered or not; a call still open ends with its turn.
+func TestPlanChecked_sendAndTurnEnd(t *testing.T) {
+	l := newSpecLog(t).session("c1", "rv1", "plan-reviewer")
+	wantChecked(t, l, false, "create without its end")
+	l.turnEnded()
+	wantChecked(t, l, true, "create open at the turn's end")
 	l.proposed().approved()
 	wantChecked(t, l, false, "after the approval")
+	pcStarted(l, "s1", "mcp__flow__send_message", map[string]string{"session": "rv1", "text": "again"})
+	wantChecked(t, l, false, "message in flight")
+	pcFinished(l, "s1", event.ToolStatusError)
+	wantChecked(t, l, true, "message not delivered")
+	// A message to another session is no check.
+	l2 := newSpecLog(t)
+	pcStarted(l2, "s2", "mcp__flow__send_message", map[string]string{"session": "x", "text": "hi"})
+	pcFinished(l2, "s2", event.ToolStatusOk)
+	wantChecked(t, l2, false, "message to no review session")
+}
+
+// Outside a spec course the fact is never set: the guard asks only a spec session's host.
+func TestPlanChecked_orchestrator(t *testing.T) {
+	l := newLog(t)
+	pcFinished(pcStarted(l, "c1", "mcp__flow__create_session", pcReviewer), "c1", event.ToolStatusOk)
+	l.agent("a1", "plan-reviewer").done("a1")
+	wantChecked(t, l, false, "orchestrator")
 }
