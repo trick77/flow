@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 
-import { RecapLine, RecapNote } from "./Recap";
+import { clamped, RecapLine, RecapNote } from "./Recap";
 
 describe("the recap", () => {
   it("renders nothing without a recap", () => {
@@ -135,5 +135,99 @@ describe("the recap note", () => {
     expect(screen.getByText(LONG)).toHaveClass("clamp");
     rerender(<RecapNote recap={{ text: LONG, pinned: true }} />);
     expect(screen.getByText(LONG)).not.toHaveClass("clamp");
+  });
+
+  const LONGER = "Merged; the release runs in CI, the deploy waits for it.";
+
+  it("closes again on a new text, after the owner opened it", () => {
+    const { rerender } = render(<RecapNote recap={{ text: LONG }} />);
+    size(LONG, 200, 80);
+    resize();
+    fireEvent.click(more() as HTMLElement);
+    expect(screen.getByText(LONG)).not.toHaveClass("clamp");
+    // A short text: no control, and the note is closed under it.
+    size(LONG, 60, 60);
+    rerender(<RecapNote recap={{ text: SHORT }} />);
+    expect(more()).toBeNull();
+    expect(screen.getByText(SHORT)).toHaveClass("clamp");
+    // The next long one arrives closed, with Show more.
+    size(SHORT, 200, 80);
+    rerender(<RecapNote recap={{ text: LONGER }} />);
+    expect(screen.getByText(LONGER)).toHaveClass("clamp");
+    expect(more()).toHaveTextContent("Show more");
+    expect(more()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("closes on a new text once the sandbox is back, stays open while it is down", () => {
+    const { rerender } = render(
+      <RecapNote recap={{ text: LONG, pinned: true }} />,
+    );
+    size(LONG, 200, 200);
+    // Pinned: open across a new text.
+    rerender(<RecapNote recap={{ text: LONGER, pinned: true }} />);
+    expect(screen.getByText(LONGER)).not.toHaveClass("clamp");
+    expect(screen.getByRole("complementary")).toHaveClass("open");
+    // Back up: still open on the same text.
+    rerender(<RecapNote recap={{ text: LONGER, pinned: false }} />);
+    expect(screen.getByText(LONGER)).not.toHaveClass("clamp");
+    // A new text closes it.
+    size(LONGER, 200, 80);
+    rerender(<RecapNote recap={{ text: LONG, pinned: false }} />);
+    expect(screen.getByText(LONG)).toHaveClass("clamp");
+    expect(more()).toHaveTextContent("Show more");
+  });
+
+  it("measures the open text against the closed note's lines, four or what the column sets", () => {
+    const p = document.createElement("p");
+    p.style.lineHeight = "20px";
+    Object.defineProperty(p, "clientHeight", { value: 40, configurable: true });
+    document.body.append(p);
+    // Two lines: within four, past the short column's one.
+    expect(clamped(p)).toBe(false);
+    p.style.setProperty("--recap-lines", "1");
+    expect(clamped(p)).toBe(true);
+    p.remove();
+  });
+
+  describe("measured again when fonts load", () => {
+    let fonts: EventTarget & { ready: Promise<unknown> };
+    let ready: () => void;
+    beforeEach(() => {
+      fonts = Object.assign(new EventTarget(), {
+        ready: new Promise<void>((res) => {
+          ready = res;
+        }),
+      });
+      Object.defineProperty(document, "fonts", {
+        value: fonts,
+        configurable: true,
+      });
+    });
+    afterEach(() => {
+      delete (document as { fonts?: unknown }).fonts;
+    });
+
+    it("when the fonts are ready and on each loadingdone, until unmounted", async () => {
+      const { unmount } = render(<RecapNote recap={{ text: LONG }} />);
+      size(LONG, 80, 80);
+      resize();
+      expect(more()).toBeNull();
+      // A swap rewraps the clamped text, its box keeps its height: no resize.
+      size(LONG, 100, 80);
+      await act(async () => {
+        ready();
+        await fonts.ready;
+      });
+      expect(more()).toHaveTextContent("Show more");
+      // A later font load rewraps it back into four lines.
+      size(LONG, 80, 80);
+      act(() => {
+        fonts.dispatchEvent(new Event("loadingdone"));
+      });
+      expect(more()).toBeNull();
+      const remove = vi.spyOn(fonts, "removeEventListener");
+      unmount();
+      expect(remove).toHaveBeenCalledWith("loadingdone", expect.any(Function));
+    });
   });
 });

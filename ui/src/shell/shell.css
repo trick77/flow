@@ -395,12 +395,17 @@
   font-size: 0.8125rem;
   line-height: 1.25rem;
 }
+/* --recap-lines: the closed note's lines, read by clamped() (Recap.tsx);
+   the work order's column lowers it on a short pane. */
+.recap-note {
+  --recap-lines: 4;
+}
 .recap-note .recap-text.clamp {
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
-  line-clamp: 4;
+  -webkit-line-clamp: var(--recap-lines);
+  line-clamp: var(--recap-lines);
 }
 .recap-foot {
   flex: 0 0 auto;
