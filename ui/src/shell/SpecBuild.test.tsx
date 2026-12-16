@@ -143,9 +143,6 @@ function mount(
   return { ...view, es };
 }
 
-// The Build step in the course strip, its fact as its title.
-const build = () => document.querySelector(".strip .stn.trail");
-
 describe("a spec session's Build step", () => {
   beforeEach(() => {
     FakeEventSource.reset();
@@ -160,7 +157,6 @@ describe("a spec session's Build step", () => {
   it("is still to come while a plan waits, no choice yet", async () => {
     mount(spec({ status: "plan" }));
     await screen.findByText("Here is the plan.");
-    expect(build()).toHaveClass("pending");
     expect(
       screen.queryByRole("group", { name: "Ways to build it" }),
     ).toBeNull();
@@ -169,8 +165,6 @@ describe("a spec session's Build step", () => {
   it("offers two ways once approved, each a new session", async () => {
     mount(spec());
     const ways = await screen.findByRole("group", { name: "Ways to build it" });
-    expect(build()).toHaveAttribute("title", "Choose what builds it");
-    expect(build()).toHaveClass("wait");
     expect(within(ways).getByText("New session, simple")).toBeVisible();
     expect(within(ways).getByText("New session, orchestrated")).toBeVisible();
     expect(within(ways).getAllByRole("button")).toHaveLength(2);
@@ -238,7 +232,7 @@ describe("a built spec", () => {
       { links: { buildId: "b1", build: builder, superseded: false }, onRevise },
       open,
     );
-    await screen.findByTitle("Built in Build the limits");
+    await screen.findByText("Here is the plan.");
     expect(
       screen.queryByRole("group", { name: "Ways to build it" }),
     ).toBeNull();
@@ -347,10 +341,7 @@ describe("a revision", () => {
     const { container } = mount(spec({ revisionOf: "b1" }), {
       links: { buildId: "b1", superseded: false },
     });
-    const row = await screen.findByTitle(
-      "Will be sent to the build session when approved",
-    );
-    expect(row).toHaveClass("pending");
+    await screen.findByText("Here is the plan.");
     expect(
       screen.queryByRole("group", { name: "Ways to build it" }),
     ).toBeNull();
@@ -365,8 +356,7 @@ describe("a revision", () => {
       spec({ revisionOf: "b1", revisionSentAt: "2026-12-12T14:40:00Z" }),
       { links: { buildId: "b1", superseded: false } },
     );
-    const row = await screen.findByTitle("Sent to the build session");
-    expect(row).toHaveClass("done");
+    await screen.findByText("Here is the plan.");
     expect(container.querySelector("textarea")).toBeNull();
     expect(
       screen.getByRole("button", { name: "Open the build" }),

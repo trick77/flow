@@ -70,6 +70,7 @@ import {
   shownSchedule,
   withPreviews,
   type Folded,
+  type MarkerItem,
   type UserItem,
 } from "../timeline/fold";
 import { OpenDiff } from "../timeline/OpenDiff";
@@ -80,13 +81,15 @@ import { useDiffPanel } from "./diffPanel";
 import { Header } from "./Header";
 import { Icon } from "./Icon";
 import { now as nowOf, stepKey } from "../course/model";
+import { keyOf, openMarker } from "../course/Marks";
+import { orderOf, slipOf, type SlipRow } from "../course/order";
 import { RefusalCard } from "../course/RefusalCard";
-import { CourseStrip } from "../course/CourseStrip";
+import { WorkOrder } from "../course/WorkOrder";
 import { BuildChoice, buildTrail, type BuildWay } from "../course/BuildChoice";
 import { FrozenBar, SpecMark } from "./SpecBar";
 import { specFrozen, type SpecLinks } from "./specs";
 import { useSay, waitOf, WaitingOn, WaitLine } from "../course/WaitLine";
-import { RecapBar } from "./Recap";
+import { useRevealAsk } from "../timeline/reveal";
 import { useSessionTitle } from "./sessionTitle";
 import { useMarkSeen } from "./useMarkSeen";
 import { useMenu } from "./useMenu";
@@ -874,6 +877,7 @@ const NO_LINKS: SpecLinks = { superseded: false };
 // MainView is a main session: header, timeline, composer, terminal drawer.
 function MainView({
   session,
+  sessions = noSessions,
   started = noSessions,
   sandbox,
   projectName,
@@ -932,6 +936,9 @@ function MainView({
   // (and the effort such a change put back to default).
   onUpdated?: (fields: SessionPatch) => void;
   session: SessionSummary;
+  // sessions: every listed session; the work order finds the session's
+  // order among them (its build, its spec).
+  sessions?: readonly SessionSummary[];
   // started: the session's children. What they ask shows after its timeline,
   // the running ones in the composer's background chip.
   started?: readonly SessionSummary[];
@@ -1239,6 +1246,52 @@ function MainView({
     courseNow?.mode === "you" && courseNow.step
       ? stepKey(courseNow.step)
       : undefined;
+  // The work order: the session's order, with the unit the sidebar asked
+  // this page to show. The slip reads the lead as this view shows it when
+  // the session is the lead; a built spec's lead is its build, read from
+  // its summary and its own children.
+  const shownUnit = useRevealAsk()?.toolId;
+  const order = useMemo(
+    () => orderOf(session, sessions, shownUnit),
+    [session, sessions, shownUnit],
+  );
+  const slip = useMemo(() => {
+    if (!order) return undefined;
+    if (order.lead.id === session.id)
+      return slipOf(order, { status, started: down ? [] : started });
+    const leadId = order.lead.id;
+    return slipOf(order, {
+      started: sessions.filter((s) => s.parentId === leadId),
+    });
+  }, [order, session.id, status, down, started, sessions]);
+  // Each step's newest pass in the stream: a slip row opens its marker.
+  const newestPass = useMemo(() => {
+    const m = new Map<string, MarkerItem>();
+    for (const i of shown.items) {
+      if (i.type !== "marker") continue;
+      const k = keyOf(i);
+      const prev = m.get(k);
+      if (!prev || i.seq > prev.seq) m.set(k, i);
+    }
+    return m;
+  }, [shown.items]);
+  const openSession = useContext(OpenSession);
+  // A row goes where its step happened: its marker in this stream, or the
+  // session it ran in (the spec's planning, the build seen from its spec).
+  const homeOf = (row: SlipRow) => row.from ?? order?.lead.id ?? session.id;
+  const canStep = (row: SlipRow) =>
+    homeOf(row) === session.id
+      ? newestPass.has(stepKey(row))
+      : row.stamp !== "pending" && openSession !== undefined;
+  const onStep = (row: SlipRow) => {
+    const home = homeOf(row);
+    if (home !== session.id) {
+      openSession?.(home);
+      return;
+    }
+    const pass = newestPass.get(stepKey(row));
+    if (pass) openMarker(pass.key);
+  };
   // One poll of the session's ports for the header, the cards and the
   // links (PreviewProvider); phones list them in the More menu.
   const previewsOn = warm && !hidden;
@@ -1341,19 +1394,8 @@ function MainView({
               </>
             }
           />
-          <CourseStrip
-            items={shown.items}
-            course={course}
-            waitsAt={waitsAt}
-            tail={trail}
-          />
           <PreviewAskNotice sessionId={session.id} shown={!hidden} />
           <PreviewRequestsDialog sessionId={session.id} />
-          <RecapBar
-            key={session.id}
-            session={session}
-            pinned={Boolean(downState)}
-          />
           {asking && onConfirmArchive && onCancelArchive && (
             <ArchiveConfirm
               title={titleOf(session)}
@@ -1363,164 +1405,179 @@ function MainView({
               onCancel={onCancelArchive}
             />
           )}
-          <div className="center-body">
-            {downState && (
-              <SandboxNotice
-                key={`${downState}:${sandboxBusy(sandbox)}`}
-                state={downState}
-                busy={sandboxBusy(sandbox)}
-                step={sandbox}
-              />
-            )}
-            <OpenDiff.Provider value={diff.openDiff}>
-              <Timeline
-                sessionId={session.id}
-                folded={shown}
-                working={status === "working" || sentView.working}
-                provider={session.provider}
-                turnOpen={liveTurnOpen}
-                turnOrigin={liveTurnOrigin}
-                sandboxWarm={warm}
-                modes={catalog?.modes}
-                modeCap={session.modeCap}
-                pinAt={sent}
-                preview={previewShown}
-                waitsAt={waitsAt}
-                planBelow={planBelow !== undefined}
-                onAnswerInComposer={(requestId) => {
-                  // The box takes the focus; text already typed in it is
-                  // the answer, sent as the composer would send it. Only
-                  // for the question the composer answers: another card's
-                  // click would send the text to the wrong question.
-                  const box = composerInput.current;
-                  box?.focus();
-                  if (
-                    box &&
-                    box.value.trim() !== "" &&
-                    requestId === pendingQuestion?.request.requestId
-                  )
-                    box.form?.requestSubmit();
-                }}
-                after={
-                  <>
-                    {course && wait && (
-                      <WaitLine
-                        kind={wait.kind}
-                        sessionId={sessionId}
-                        course={course}
-                        repo={wait.repo}
-                        plan={planBelow}
-                        modes={modes}
-                        modeCap={modeCap}
-                        say={say}
-                        spec={spec}
-                        reviewer={reviewer}
-                        busy={busy || sending}
-                      />
-                    )}
-                    {trail?.state === "wait" && trail.body}
-                    {!down && (
-                      <ChildRequests
-                        sessions={started}
-                        catalog={catalog}
-                        EventSource={EventSource}
-                      />
-                    )}
-                  </>
-                }
-                dock={
-                  <>
-                    {steered && (
-                      <div className="dock-in">
-                        <RefusalCard sessionId={session.id} course={steered} />
-                      </div>
-                    )}
-                    {schedule && (
-                      <div className="dock-in">
-                        <ScheduleBar items={schedule} />
-                      </div>
-                    )}
-                    {frozen ? (
-                      <FrozenBar
-                        links={links}
-                        sessionId={session.id}
-                        running={running}
-                        onRevise={
-                          onRevise && links.buildId
-                            ? () => onRevise(sessionId)
-                            : undefined
-                        }
-                      />
-                    ) : (
-                      <Composer
-                        sessionId={session.id}
-                        project={{ id: session.projectId, name: projectName }}
-                        provider={session.provider}
-                        role={session.role}
-                        kind={session.kind}
-                        composition={session.composition}
-                        model={session.model}
-                        effort={session.effort}
-                        mode={session.mode}
-                        modeCap={session.modeCap}
-                        catalog={catalog}
-                        queue={folded.queue}
-                        toolSince={oldestCommandStart(folded.runningTools)}
-                        questionId={pendingQuestion?.request.requestId}
-                        waiting={
-                          status === "approval" ||
-                          status === "question" ||
-                          status === "plan"
-                        }
-                        inputRef={composerInput}
-                        onUpdated={onUpdated}
-                        onSend={send}
-                        onSending={() => setSent((n) => n + 1)}
-                        failedSend={
-                          failedSend?.failed && {
-                            messageId: failedSend.messageId,
-                            text: failedSend.text,
-                            error: failedSend.failed,
+          <div className="center-body wo-host">
+            <WorkOrder
+              order={order}
+              slip={slip}
+              recap={{
+                text: session.recap,
+                at: session.recapAt,
+                pinned: Boolean(downState),
+              }}
+              onStep={onStep}
+              canStep={canStep}
+            >
+              {downState && (
+                <SandboxNotice
+                  key={`${downState}:${sandboxBusy(sandbox)}`}
+                  state={downState}
+                  busy={sandboxBusy(sandbox)}
+                  step={sandbox}
+                />
+              )}
+              <OpenDiff.Provider value={diff.openDiff}>
+                <Timeline
+                  sessionId={session.id}
+                  folded={shown}
+                  working={status === "working" || sentView.working}
+                  provider={session.provider}
+                  turnOpen={liveTurnOpen}
+                  turnOrigin={liveTurnOrigin}
+                  sandboxWarm={warm}
+                  modes={catalog?.modes}
+                  modeCap={session.modeCap}
+                  pinAt={sent}
+                  preview={previewShown}
+                  waitsAt={waitsAt}
+                  planBelow={planBelow !== undefined}
+                  onAnswerInComposer={(requestId) => {
+                    // The box takes the focus; text already typed in it is
+                    // the answer, sent as the composer would send it. Only
+                    // for the question the composer answers: another card's
+                    // click would send the text to the wrong question.
+                    const box = composerInput.current;
+                    box?.focus();
+                    if (
+                      box &&
+                      box.value.trim() !== "" &&
+                      requestId === pendingQuestion?.request.requestId
+                    )
+                      box.form?.requestSubmit();
+                  }}
+                  after={
+                    <>
+                      {course && wait && (
+                        <WaitLine
+                          kind={wait.kind}
+                          sessionId={sessionId}
+                          course={course}
+                          repo={wait.repo}
+                          plan={planBelow}
+                          modes={modes}
+                          modeCap={modeCap}
+                          say={say}
+                          spec={spec}
+                          reviewer={reviewer}
+                          busy={busy || sending}
+                        />
+                      )}
+                      {trail?.state === "wait" && trail.body}
+                      {!down && (
+                        <ChildRequests
+                          sessions={started}
+                          catalog={catalog}
+                          EventSource={EventSource}
+                        />
+                      )}
+                    </>
+                  }
+                  dock={
+                    <>
+                      {steered && (
+                        <div className="dock-in">
+                          <RefusalCard
+                            sessionId={session.id}
+                            course={steered}
+                          />
+                        </div>
+                      )}
+                      {schedule && (
+                        <div className="dock-in">
+                          <ScheduleBar items={schedule} />
+                        </div>
+                      )}
+                      {frozen ? (
+                        <FrozenBar
+                          links={links}
+                          sessionId={session.id}
+                          running={running}
+                          onRevise={
+                            onRevise && links.buildId
+                              ? () => onRevise(sessionId)
+                              : undefined
                           }
-                        }
-                        initialDraft={draft}
-                        onDraftTaken={onDraftTaken}
-                        firstPending={firstPending}
-                        onFailedTaken={(id) => takeFailed(session.id, id)}
-                        status={
-                          // An approved spec at rest waits on the Build
-                          // step's choice, which says so itself: "nobody"
-                          // here would contradict it.
-                          (session.role === "orchestrator" ||
-                            (spec &&
-                              !(session.specApprovedAt && !courseNow))) &&
-                          steered ? (
-                            <WaitingOn now={courseNow} />
-                          ) : undefined
-                        }
-                        running={running}
-                        background={!down && folded.lateWork}
-                        shellRunning={shown.shellRunning}
-                        context={folded.context}
-                        compactions={folded.compactions}
-                        compactedNow={folded.compactedNow}
-                        backgroundTasks={backgroundTasks}
-                        runningChildren={runningChildren}
-                        turnOpen={liveTurnOpen}
-                        turnOrigin={liveTurnOrigin}
-                        turnFrom={down ? undefined : folded.turnFrom}
-                        usageTurn={{
-                          open: folded.turnOpen,
-                          startedAt: folded.turnStartedAt,
-                          // No running turn shows while the host is gone.
-                          work: down ? undefined : folded.turnWork,
-                        }}
-                      />
-                    )}
-                  </>
-                }
-              />
-            </OpenDiff.Provider>
+                        />
+                      ) : (
+                        <Composer
+                          sessionId={session.id}
+                          project={{ id: session.projectId, name: projectName }}
+                          provider={session.provider}
+                          role={session.role}
+                          kind={session.kind}
+                          composition={session.composition}
+                          model={session.model}
+                          effort={session.effort}
+                          mode={session.mode}
+                          modeCap={session.modeCap}
+                          catalog={catalog}
+                          queue={folded.queue}
+                          toolSince={oldestCommandStart(folded.runningTools)}
+                          questionId={pendingQuestion?.request.requestId}
+                          waiting={
+                            status === "approval" ||
+                            status === "question" ||
+                            status === "plan"
+                          }
+                          inputRef={composerInput}
+                          onUpdated={onUpdated}
+                          onSend={send}
+                          onSending={() => setSent((n) => n + 1)}
+                          failedSend={
+                            failedSend?.failed && {
+                              messageId: failedSend.messageId,
+                              text: failedSend.text,
+                              error: failedSend.failed,
+                            }
+                          }
+                          initialDraft={draft}
+                          onDraftTaken={onDraftTaken}
+                          firstPending={firstPending}
+                          onFailedTaken={(id) => takeFailed(session.id, id)}
+                          status={
+                            // An approved spec at rest waits on the Build
+                            // step's choice, which says so itself: "nobody"
+                            // here would contradict it.
+                            (session.role === "orchestrator" ||
+                              (spec &&
+                                !(session.specApprovedAt && !courseNow))) &&
+                            steered ? (
+                              <WaitingOn now={courseNow} />
+                            ) : undefined
+                          }
+                          running={running}
+                          background={!down && folded.lateWork}
+                          shellRunning={shown.shellRunning}
+                          context={folded.context}
+                          compactions={folded.compactions}
+                          compactedNow={folded.compactedNow}
+                          backgroundTasks={backgroundTasks}
+                          runningChildren={runningChildren}
+                          turnOpen={liveTurnOpen}
+                          turnOrigin={liveTurnOrigin}
+                          turnFrom={down ? undefined : folded.turnFrom}
+                          usageTurn={{
+                            open: folded.turnOpen,
+                            startedAt: folded.turnStartedAt,
+                            // No running turn shows while the host is gone.
+                            work: down ? undefined : folded.turnWork,
+                          }}
+                        />
+                      )}
+                    </>
+                  }
+                />
+              </OpenDiff.Provider>
+            </WorkOrder>
             <TerminalDrawer
               tab={tab}
               open={terminalOpen}

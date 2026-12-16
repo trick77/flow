@@ -313,10 +313,16 @@ describe("SessionView", () => {
       expect(ask.compareDocumentPosition(table)).toBe(
         Node.DOCUMENT_POSITION_FOLLOWING,
       );
-      const strip = screen.getByRole("navigation", { name: "Course" });
+      // The slip in the margin: a row with a pass opens its marker, one
+      // still to come is no button.
+      const slip = container.querySelector(".wo-stage > nav") as HTMLElement;
+      expect(slip).toHaveAccessibleName("Work order");
       expect(
-        [...strip.querySelectorAll(".stn")].map((e) => e.textContent),
-      ).toEqual(["Plan", "Units0/1", "Merge"]);
+        [...slip.querySelectorAll(".wo-row .wo-nm")].map((e) => e.textContent),
+      ).toEqual(["Plan", "Units", "Merge"]);
+      expect(within(slip).queryByRole("button", { name: /^Merge/ })).toBeNull();
+      fireEvent.click(within(slip).getByRole("button", { name: /^Units/ }));
+      expect(marker).toHaveAttribute("aria-expanded", "true");
     });
 
     it("says in the composer's bar that the agents work, with no status box", async () => {

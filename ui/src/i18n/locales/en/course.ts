@@ -1,27 +1,37 @@
 // An orchestrator session's course: one stamp per step, from what Flow saw,
 // and the merge guard. Owned by the course area.
 export const course = {
-  label: "Course",
-  // A step's marker in the stream and its entry in the strip.
+  // A step's marker in the stream and its row on the slip.
   mark: {
     // A step of one repository; an en space each side of the middot.
     inRepo: "{{name}} · {{repo}}",
   },
   st: {
-    // A plan pass's note in the strip: its version.
+    // A step's version on the slip (plan, spec).
     version: "v{{n}}",
-    // A units pass's note in the strip.
-    units: "{{done}}/{{total}}",
-    // A step's passes in the strip, when more than one.
+    // A step's passes on the slip, when more than one.
     times: "×{{n}}",
-    // After the step the course waits on the owner at.
-    waiting: "waiting on you",
   },
-  // A phase folded into one strip entry.
-  phase: {
-    plan: "Plan",
-    code: "Code",
-    ship: "Ship",
+  // The work order: the slip beside the stream, the stations row above it
+  // on a narrow pane.
+  wo: {
+    label: "Work order",
+    // The mark where this session works on the order (not on the session
+    // the owner talks to).
+    here: "this session",
+    hereUnit: "this session: {{unit}}",
+    // The stations row's short mark.
+    hereShort: "here",
+    // A unit revealed in the lead's own stream.
+    shown: "shown: {{unit}}",
+    // The stations row's button, for a screen reader.
+    row: "Work order: {{station}}, {{step}}",
+    rowPlain: "Work order",
+    // The slip's foot: the order's earlier cycles.
+    earlier_one: "Earlier: {{count}} cycle",
+    earlier_other: "Earlier: {{count}} cycles",
+    earlierReleased_one: "Earlier: {{count}} cycle, released {{version}}",
+    earlierReleased_other: "Earlier: {{count}} cycles, released {{version}}",
   },
   // The work order slip's four stations.
   station: {
@@ -169,7 +179,7 @@ export const course = {
     finishing: "Once the spec session is idle",
     simple: "New session, simple",
     simpleText:
-      "One model builds from the spec. On the spec's model, within an hour of this session's last turn, it goes on from its warm context. No stations: you ask for release or deploy when you want them.",
+      "One model builds from the spec. On the spec's model, within an hour of this session's last turn, it goes on from its warm context. No steps: you ask for release or deploy when you want them.",
     orchestrated: "New session, orchestrated",
     orchestratedText:
       "An orchestrator briefs units, has them reviewed and takes them to the merge. Worth it for larger work.",

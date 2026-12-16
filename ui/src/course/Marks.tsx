@@ -7,9 +7,17 @@ import { repoName, stepKey, stepOf, summary, timeOf, took } from "./model";
 import { resultData, resultOf } from "./results";
 import "./course.css";
 
-// markerId is the element id of a step's marker: the strip scrolls to it.
+// markerId is the element id of a step's marker: the slip scrolls to it.
 export function markerId(key: string): string {
   return `mk-${key}`;
+}
+
+// openMarker shows a step's marker: unfolded, in the middle of the view.
+export function openMarker(key: string) {
+  const el = document.getElementById(markerId(key));
+  if (!el) return;
+  if (el.getAttribute("aria-expanded") === "false") el.click();
+  el.scrollIntoView?.({ block: "center", behavior: "smooth" });
 }
 
 // keyOf is the step key (stepKey) of a marker's pass.

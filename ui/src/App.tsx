@@ -1034,6 +1034,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                           key={selected.id}
                           session={selected}
                           main={isChild(selected) ? main : undefined}
+                          sessions={sessions}
                           started={started}
                           links={links}
                           onBuild={onBuild}
