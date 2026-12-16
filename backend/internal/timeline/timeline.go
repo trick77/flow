@@ -413,6 +413,10 @@ func (a *API) SendMessage(w http.ResponseWriter, r *http.Request) {
 	if !takesOwnerText(w, se) {
 		return
 	}
+	g, ok := messageGo(w, in, se)
+	if !ok {
+		return
+	}
 	if in.Shell {
 		// Bash mode: the host runs it outside any turn, never queues it; interrupt means nothing here.
 		if _, err := a.Sessions.Command(r.Context(), se.ID, in.ClientID, event.CmdShellRun,
@@ -436,7 +440,7 @@ func (a *API) SendMessage(w http.ResponseWriter, r *http.Request) {
 	// uploaded (invalid_request).
 	res, err := a.Sessions.Command(r.Context(), se.ID, in.ClientID, event.CmdMessageSend, event.MessageSend{
 		MessageID: in.ClientID, Text: in.Text, Origin: event.MessageOriginUser, WhenBusy: whenBusy,
-		Attachments: eventAttachments(in.Attachments)})
+		Attachments: eventAttachments(in.Attachments), Go: g})
 	if err != nil {
 		httpapi.WriteError(w, err)
 		return
@@ -444,6 +448,26 @@ func (a *API) SendMessage(w http.ResponseWriter, r *http.Request) {
 	// The host says what it did with the message: the mirrored status read before sending can be stale.
 	httpapi.WriteJSON(w, http.StatusAccepted, apitypes.MessageAccepted{MessageID: in.ClientID, Queued: res.Queued,
 		Steered: res.Steered})
+}
+
+// messageGo is the owner's go a message carries, as the host takes it (at is the course's to stamp); ok false: it
+// answered why not. Every session the owner writes to keeps a course with a merge (an orchestrator's, or ship's for
+// a standard one) but a spec session, whose course ends at the plan check. Whether through deploy is taken only the
+// host knows (the deploy tool offered): it refuses it there.
+func messageGo(w http.ResponseWriter, in apitypes.MessageCreate, se sessions.Session) (*event.CourseGo, bool) {
+	g := in.Go
+	switch {
+	case g == nil:
+		return nil, true
+	case in.Shell || !slices.Contains(apitypes.CourseGoThroughValues, g.Through) ||
+		g.Head != "" && !commitID.MatchString(g.Head):
+		httpapi.WriteError(w, apitypes.Invalid("go"))
+		return nil, false
+	case se.Kind == string(apitypes.SessionKindSpec):
+		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeConflict, "no merge in its course"))
+		return nil, false
+	}
+	return &event.CourseGo{Through: event.CourseGoThrough(g.Through), Repo: g.Repo, Head: g.Head}, true
 }
 
 // messageWhenBusy is what a message asks for while a turn runs: interrupt is whenBusy interrupt, neither is queue. ok

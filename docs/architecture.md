@@ -2701,6 +2701,15 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   the spec session its spec step names, whose plan steps fill Planning. The session the owner talks to is the lead
   (the build; a spec before it is built; a session alone); the others show its slip read-only. The sidebar row of a
   steered course says the step the course stands at in the slip's words, its wait on the owner as a wait.
+- The owner's go: one control sends "go through merge / release / deploy" as a message whose `go` the course keeps
+  (`course.updated` `go`), so the slip stamps the covered steps still open "next". A record for the UI only: the
+  agent reads the text, the note and the guard never read it. It holds while the turn begun after its message can
+  still carry it out and ends with that turn: nothing starts a turn when a tag lands or a deploy ends, so a go left
+  standing after it would promise what nobody does. It ends sooner with its target step done, a covered step failed
+  (merge refused, deploy failed), commits before the merge whose head is not the one the owner saw, the owner's next
+  message (with a go: the new one) or a new cycle. All from the log, so a restart folds the same. A message with a
+  go is never steered into a running turn: it waits for its own. Through deploy only where the agent is offered the
+  deploy tool (`deployable`): the deploy step itself shows only once the tool was called.
 - Not a security boundary. The host and the agent run as the same uid, so the agent can reach the host socket, and
   the guard is a lock on the standard paths only: a merge through the terminal, `gh api` or a renamed binary passes.
   It catches the agent forgetting a step, not an agent working around it.

@@ -373,6 +373,8 @@ type UserMessage struct {
 	Attachments []Attachment `json:"attachments,omitempty"`
 	// The approved spec the agent read in front of text; only on a session's first message.
 	Spec *MessageSpec `json:"spec,omitempty"`
+	// The owner's word to go through a step (origin user only; at absent): the course keeps it (CourseUpdated.go).
+	Go *CourseGo `json:"go,omitempty"`
 }
 
 // MessageQueued is part of the contract.
@@ -392,6 +394,8 @@ type MessageQueued struct {
 	Report *ChildReport `json:"report,omitempty"`
 	// The approved spec the message carries (UserMessage).
 	Spec *MessageSpec `json:"spec,omitempty"`
+	// The owner's word the message carries (UserMessage).
+	Go *CourseGo `json:"go,omitempty"`
 }
 
 // DequeueReason is part of the contract.
@@ -1162,6 +1166,9 @@ type MessageSend struct {
 	// To the host only: the approved spec for a session's first message, which the host drops on any later one. The
 	// sidecar gets it folded into text.
 	Spec *MessageSpec `json:"spec,omitempty"`
+	// To the host only: the owner's word to go through a step, kept on the owner's message alone and recorded on the
+	// course; never sent to the sidecar, the agent reads only text.
+	Go *CourseGo `json:"go,omitempty"`
 }
 
 // MessageSendNow is part of the contract.
@@ -1704,6 +1711,41 @@ type CourseUpdated struct {
 	Work []CourseWork `json:"work,omitempty"`
 	// The last deploy run this session started in the cycle, while its release is the current one; absent when none.
 	Deploy *CourseDeploy `json:"deploy,omitempty"`
+	// The owner's last word to go through a step, stamped with its message's time, while it holds: gone once the
+	// target step is done, a covered step fails (merge refused, deploy failed), commits come in before the merge
+	// whose head is not go.head, a later owner's message carries none, a turn that began at or after it ends, or a
+	// new cycle opens. For the UI only: the agent's note and the merge guard do not read it.
+	Go *CourseGo `json:"go,omitempty"`
+	// The session is offered the deploy tool, so a go through deploy is taken; absent otherwise. The deploy step
+	// itself shows only once the session called the tool.
+	Deployable bool `json:"deployable,omitempty"`
+}
+
+// CourseGoThrough is part of the contract.
+type CourseGoThrough string
+
+// CourseGoThrough values.
+const (
+	CourseGoThroughMerge   CourseGoThrough = "merge"
+	CourseGoThroughRelease CourseGoThrough = "release"
+	CourseGoThroughDeploy  CourseGoThrough = "deploy"
+)
+
+// CourseGoThroughValues lists every CourseGoThrough.
+var CourseGoThroughValues = []CourseGoThrough{CourseGoThroughMerge, CourseGoThroughRelease, CourseGoThroughDeploy}
+
+// CourseGo: The owner's word to go through a step: the covered steps still open are next (merge; release: merge
+// and release; deploy: all three).
+type CourseGo struct {
+	Through CourseGoThrough `json:"through"`
+	// The repository (owner/name) it is for; absent: every repository in the cycle, head then the first one's
+	// (CourseUpdated.head).
+	Repo string `json:"repo,omitempty"`
+	// The full commit id HEAD was when the owner gave it; commits with another head before the merge end it. Absent:
+	// not known.
+	Head string `json:"head,omitempty"`
+	// When its message was logged; set by the course, absent on a message.
+	At *time.Time `json:"at,omitempty"`
 }
 
 // CourseRefused: The merge guard stopped a command: the steps it lacked for head.

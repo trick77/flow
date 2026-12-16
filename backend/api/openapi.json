@@ -1916,7 +1916,20 @@
           "ship": { "type": "boolean" },
           "work": { "type": "array", "items": { "$ref": "#/components/schemas/CourseWork" } },
           "deploy": { "$ref": "#/components/schemas/CourseDeploy" },
-          "head": { "type": "string" }
+          "head": { "type": "string" },
+          "go": { "$ref": "#/components/schemas/CourseGo" },
+          "deployable": { "type": "boolean" }
+        }
+      },
+      "CourseGoThrough": { "type": "string", "enum": ["merge", "release", "deploy"] },
+      "CourseGo": {
+        "type": "object", "required": ["through"],
+        "description": "The owner's word to go through a step, as a message carried it and course.updated logs it (contract/events.schema.json, CourseGo).",
+        "properties": {
+          "through": { "$ref": "#/components/schemas/CourseGoThrough" },
+          "repo": { "type": "string" },
+          "head": { "type": "string" },
+          "at": { "type": "string", "format": "date-time" }
         }
       },
       "CourseOverride": {
@@ -2549,7 +2562,8 @@
           "interrupt": { "type": "boolean", "description": "Interrupt a running turn instead of queueing: the same as whenBusy interrupt. Together with another whenBusy: invalid_request." },
           "whenBusy": { "$ref": "#/components/schemas/WhenBusy", "description": "Absent: queue, or interrupt with interrupt set." },
           "shell": { "type": "boolean", "description": "Run `text` as a shell command in the session (bash mode) instead of sending it to the agent." },
-          "attachments": { "type": "array", "items": { "$ref": "#/components/schemas/Attachment" }, "description": "Images uploaded before with uploadAttachment, at most 10 and 20 MiB together. Not with shell." }
+          "attachments": { "type": "array", "items": { "$ref": "#/components/schemas/Attachment" }, "description": "Images uploaded before with uploadAttachment, at most 10 and 20 MiB together. Not with shell." },
+          "go": { "$ref": "#/components/schemas/CourseGo", "description": "The owner's word to go through merge, release or deploy, recorded on the course for the UI (Course.go); the agent reads only text. Only for a session whose course has a merge (not a spec session: conflict); head, when given, a full commit id; through deploy only while the course is deployable (else invalid_request); at is ignored. Not with shell." }
         }
       },
       "Attachment": {

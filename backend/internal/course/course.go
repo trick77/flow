@@ -190,7 +190,10 @@ type Fold struct {
 	// deployed is the last run of the session's deploy starts the deploy tool reported on (Deploy), dropped with them
 	// (forgetDeploys).
 	deployed *event.CourseDeploy
-	steps    map[event.CourseStepId]*step
+	// deployedRun is deployed's run id; deployFails counts the runs of the session's found failed, never reset.
+	deployedRun string
+	deployFails int
+	steps       map[event.CourseStepId]*step
 	// planVersion: the plans proposed in this cycle; planWaiting: the last one waits for the owner's answer.
 	planVersion int
 	planWaiting bool
@@ -286,6 +289,10 @@ type Fold struct {
 	defs        map[string]string // per repository (owner/name), its default branch
 	pushRepos   map[string]string
 	pushMarks   map[string]mark
+
+	// goW is the owner's go in force (go.go), nil when none; turnSeq the seq of the latest turn.started.
+	goW     *goWord
+	turnSeq int
 }
 
 // startOf is where the tool call began; the current event when the fold never saw its start.
@@ -692,6 +699,12 @@ func (f *Fold) resetBefore(at time.Time, ids ...event.CourseStepId) {
 // Apply folds one logged event. Only the main thread's events count: a subagent's own calls (ParentTool) are its
 // work inside a step the fold already counts. Only the writes of a run not yet known as unit or mock tell which.
 func (f *Fold) Apply(e event.Event) {
+	pre := f.goSnap()
+	f.apply(e)
+	f.goAfter(e, pre) // every kind of course: the go is read before a branch below returns
+}
+
+func (f *Fold) apply(e event.Event) {
 	f.seq, f.now = int(e.Seq), e.TS
 	defer f.settleSpans(e.TS)
 	if e.ParentTool != "" {
