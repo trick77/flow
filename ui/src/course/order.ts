@@ -273,6 +273,10 @@ const URGENCY: readonly Stamp[] = [
   "pending",
 ];
 
+// SHIP_STATIONS are the stations an owner's own session that ships fills:
+// its gate is inspected, its merge, release and deploy shipped.
+const SHIP_STATIONS: readonly Station[] = ["inspection", "shipping"];
+
 // GO_STEPS are the steps the owner's word goes through, in order.
 const GO_STEPS: readonly CourseStepId[] = ["merge", "release", "deploy"];
 
@@ -386,8 +390,9 @@ export function slipOf(order: Order, o: SlipStatus): Slip {
   // The course lists a deploy only once the session first called its tool;
   // the wait line offers one as soon as the session may: the slip lists it
   // too, at the end of Shipping (a course with no shipping steps, a spec's,
-  // gets none). No step stands behind it: nothing to open, never current
-  // (own: false), and it leaves the station's lamp to the listed steps.
+  // gets none; a gate alone is inspected, it ships nothing). No step stands
+  // behind it: nothing to open, never current (own: false), and it leaves
+  // the station's lamp to the listed steps.
   const shipsSteps = all.some((r) => stationOf(r.id) === "shipping");
   const listed = c.steps.some((s) => s.id === "deploy");
   const offered =
@@ -412,7 +417,7 @@ export function slipOf(order: Order, o: SlipStatus): Slip {
     !c.ship && lead.kind === "spec" && !lead.builtBy && !lead.revisionSentAt;
   const stations: SlipStation[] = [];
   let at: Slip["at"];
-  for (const station of c.ship ? (["shipping"] as const) : STATIONS) {
+  for (const station of c.ship ? SHIP_STATIONS : STATIONS) {
     const mine = all.filter((r) => stationOf(r.id) === station);
     if (mine.length === 0 && !keepEmpty) continue;
     const curRow = mine.find(

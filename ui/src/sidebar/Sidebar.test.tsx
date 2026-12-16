@@ -602,10 +602,13 @@ describe("Sidebar", () => {
       units: [unit("u1", "done"), unit("u2", "running")],
       work,
     };
-    const ship = (merge: "pending" | "refused") => ({
+    const ship = (
+      merge: "pending" | "refused",
+      gate: "done" | "stale" = "done",
+    ) => ({
       steps: [
         { id: "units" as const, state: "done" as const, round: 1 },
-        { id: "gate" as const, state: "done" as const, round: 1 },
+        { id: "gate" as const, state: gate, round: 1 },
         { id: "merge" as const, state: merge, round: 1 },
       ],
       pull: { number: 372 },
@@ -624,6 +627,7 @@ describe("Sidebar", () => {
         s({ id: "rest", title: "Rest", course: units }),
         s({ id: "merge", title: "Merge", course: ship("pending") }),
         s({ id: "refused", title: "Refused", course: ship("refused") }),
+        s({ id: "stale", title: "Stale", course: ship("pending", "stale") }),
         s({
           id: "go",
           title: "Go",
@@ -652,6 +656,8 @@ describe("Sidebar", () => {
     expect(last("refused")).toHaveTextContent(/^Shipping · Merge refused$/);
     expect(last("refused").querySelector(".s-lead.warn")).not.toBeNull();
     expect(stat("refused")).toHaveTextContent(en.statusWaits);
+    // A stale gate holds the course at Inspection, ahead of the merge.
+    expect(last("stale")).toHaveTextContent(/^Inspection · Gate stale$/);
     // The owner's word stands while the session works: how far it goes.
     expect(last("go")).toHaveTextContent(/^Shipping · Merge, through Deploy$/);
   });

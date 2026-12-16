@@ -71,7 +71,8 @@ A complete course folds it to one line.
 
 The floor's four stations and its work order are built as the work order slip (`mocks/work-order.html`,
 `docs/architecture.md` "Course and merge guard"): one slip per order, the same on the spec, the build and every
-session they start, its steps under Planning, Workshop, Inspection, Shipping. The four replace the strip's three
+session they start, its steps under Planning, Workshop, Inspection, Shipping. Inspection holds the code review and
+the gate, Shipping only the steps the owner's go carries (merge, release, deploy). The four replace the strip's three
 phases (Plan, Code, Ship); a station is one of the four, what the paragraph above calls one is a step's pass. The
 session the owner talks to is the lead, the others read-only. The sidebar row carries no bars or dots: its second line names station and step in the
 slip's words ("Workshop · Units 1 of 2", "Shipping · Merge #372 waits on you").

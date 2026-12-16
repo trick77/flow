@@ -197,8 +197,78 @@ describe("lineTwo", () => {
           { id: "merge", state: "pending", round: 1 },
         ],
       };
-      expect(lineTwo(row({ course: stale }), false)).toMatchObject({
-        line: { station: "shipping", step: "gate", say: "stale" },
+      // The gate is inspected: its stale stamp holds the course at
+      // Inspection, not at the merge waiting behind it.
+      expect(lineTwo(row({ course: stale }), false)).toEqual({
+        kind: "waiting",
+        status: "course",
+        line: { station: "inspection", step: "gate", say: "stale" },
+      });
+    });
+
+    it("says Inspection again where a fix after the review left the gate to pass", () => {
+      const steps = (gate: "pending" | "running" | "done") => [
+        { id: "units" as const, state: "done" as const, round: 1 },
+        { id: "code_review" as const, state: "done" as const, round: 1 },
+        { id: "fixes" as const, state: "done" as const, round: 1 },
+        { id: "gate" as const, state: gate, round: 1 },
+        { id: "merge" as const, state: "pending" as const, round: 1 },
+      ];
+      const fixes = [
+        { id: "f1", step: "fixes" as const, state: "done" as const, at },
+      ];
+      // Nothing pushed yet: the gate waits on the owner's push word.
+      expect(
+        lineTwo(
+          row({ course: { steps: steps("pending"), units: fixes } }),
+          false,
+        ),
+      ).toEqual({
+        kind: "waiting",
+        status: "course",
+        line: { station: "inspection", step: "gate", say: "waits" },
+      });
+      // The push runs the gate.
+      expect(
+        lineTwo(
+          row({
+            status: "working",
+            turnStartedAt: at,
+            course: { steps: steps("running"), units: fixes },
+          }),
+          false,
+        ),
+      ).toEqual({
+        kind: "station",
+        line: { station: "inspection", step: "gate", say: "step" },
+      });
+      // Passed: Shipping, the merge waits on the owner.
+      expect(
+        lineTwo(row({ course: { steps: steps("done"), units: fixes } }), false),
+      ).toEqual({
+        kind: "waiting",
+        status: "course",
+        line: { station: "shipping", step: "merge", say: "waits" },
+      });
+    });
+
+    it("says Inspection at one repository's stale gate beside another's merge", () => {
+      const F = "o/flow";
+      const S = "o/ship";
+      const course: Course = {
+        steps: [
+          { id: "units", state: "done", round: 1 },
+          { id: "code_review", state: "done", round: 1 },
+          { id: "gate", state: "done", round: 1, repo: F },
+          { id: "merge", state: "pending", round: 1, repo: F },
+          { id: "gate", state: "stale", round: 1, repo: S },
+          { id: "merge", state: "pending", round: 1, repo: S },
+        ],
+      };
+      expect(lineTwo(row({ repos: ["flow", "ship"], course }), false)).toEqual({
+        kind: "waiting",
+        status: "course",
+        line: { station: "inspection", step: "gate", say: "stale" },
       });
     });
 

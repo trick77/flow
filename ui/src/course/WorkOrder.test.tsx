@@ -248,6 +248,27 @@ describe("WorkOrder", () => {
     expect(rowOf(nav, /^Release/).tagName).toBe("DIV");
   });
 
+  it("names Inspection where a stale gate holds the course back from the merge", () => {
+    const course = mergeCourse();
+    course.steps = course.steps.map((s) =>
+      s.id === "gate" ? { ...s, state: "stale" } : s,
+    );
+    const lead = ses({ id: "b", course, status: "done" });
+    const { container } = render(<WorkOrder {...of(lead)} recap={{}} />);
+    const row = screen.getByRole("button", {
+      name: "Work order: Inspection, Gate",
+    });
+    expect(
+      [...row.querySelectorAll(".wo-stc")].map((s) => s.textContent),
+    ).toEqual(["Workshop", "InspectionGatestale", "Shipping"]);
+    const nav = margin(container);
+    expect(station(nav, "Inspection")).toHaveClass("s-stale", "current");
+    expect(station(nav, "Shipping")).not.toHaveClass("current");
+    expect(rowOf(nav, /^Merge/).querySelector(".wo-stamp")).toHaveClass(
+      "s-pending",
+    );
+  });
+
   it("rows the stations on a narrow pane and opens the slip from there", () => {
     const lead = ses({ id: "b", course: mergeCourse(), status: "done" });
     const onStep = vi.fn();
@@ -387,7 +408,7 @@ describe("WorkOrder", () => {
     );
   });
 
-  it("shows a ship course by its Shipping station alone", () => {
+  it("shows a ship course by its Inspection and Shipping stations alone", () => {
     const course: Course = {
       ship: true,
       steps: [
@@ -403,7 +424,12 @@ describe("WorkOrder", () => {
       [...nav.querySelectorAll(".wo-stat")].map((s) =>
         s.getAttribute("aria-label"),
       ),
-    ).toEqual(["Shipping"]);
+    ).toEqual(["Inspection", "Shipping"]);
+    expect(
+      within(nav.querySelector('[aria-label="Inspection"]') as HTMLElement)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([expect.stringMatching(/^Gate/)]);
     expect(rowOf(nav, /^Release/)).toHaveTextContent("in CI");
   });
 

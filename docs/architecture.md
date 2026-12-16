@@ -2697,8 +2697,9 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   last station.
 - The work order: a task and every session on it (its spec, its build, the units and checks they start) share one
   slip, the same stamps on each of their pages. Four stations hold the steps: Planning (spec, mock, mock review,
-  plan, plan check), Workshop (units, fixes: built there though they follow the review), Inspection (code review),
-  Shipping (gate, merge, release, deploy). The client derives the order from the listed sessions, no server part: a
+  plan, plan check), Workshop (units, fixes: built there though they follow the review), Inspection (code review,
+  gate: both check the work, a fix pushed after them opens the station again), Shipping (merge, release, deploy: the
+  steps the owner's go carries). The client derives the order from the listed sessions, no server part: a
   started session's parent, a built spec's build (`builtBy`, or the build a sent revision went to), and on a build
   the spec session its spec step names, whose plan steps fill Planning. The session the owner talks to is the lead
   (the build; a spec before it is built; a session alone); the others show its slip read-only. The sidebar row of a
