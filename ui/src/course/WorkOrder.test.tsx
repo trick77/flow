@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 
 import type { Course, CourseStep, SessionSummary } from "../api/types.gen";
 import { formatTime } from "../i18n/format";
@@ -647,5 +654,31 @@ describe("WorkOrder", () => {
     size(container, 409, 200);
     rerender(<WorkOrder {...of(lead)} recap={{ text: "Gate green." }} />);
     expect(container.querySelector(".wo-col")).not.toHaveClass("roomy");
+  });
+
+  it("marks the step in view in the column's slip, not in the sheet's", async () => {
+    const lead = ses({ id: "b", course: mergeCourse(), status: "done" });
+    // jsdom has no layout: the scroller stands at its end, the last
+    // marker's step is the one in view.
+    const { container } = render(
+      <WorkOrder {...of(lead)} recap={{}}>
+        <div className="timeline">
+          <div className="tl">
+            <button type="button" className="mk" data-step="units" />
+            <button type="button" className="mk" data-step="code_review" />
+          </div>
+        </div>
+      </WorkOrder>,
+    );
+    const nav = margin(container);
+    await waitFor(() => expect(rowOf(nav, /^Code review/)).toHaveClass("spy"));
+    expect(nav.querySelectorAll(".spy")).toHaveLength(1);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Work order: Shipping, Merge" }),
+    );
+    const sheet = container.querySelector(".wo-sheet") as HTMLElement;
+    expect(rowOf(sheet, /^Code review/)).toBeInTheDocument();
+    expect(sheet.querySelector(".spy")).toBeNull();
   });
 });

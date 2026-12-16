@@ -140,6 +140,16 @@ describe("StepMarker", () => {
     expect(t.textContent).toBe(formatTime(todayAt(7, 31)));
   });
 
+  it("carries its step's key, not its pass's, for the slip", () => {
+    const m = marker({ step: "gate", repo: "trick77/flow" });
+    const { container } = render(
+      <StepMarker item={m} open wait={false} onToggle={() => {}} />,
+    );
+    const mk = container.querySelector(".mk") as HTMLElement;
+    expect(mk).toHaveAttribute("data-step", "gate@trick77/flow");
+    expect(mk.id).toBe("mk-m1");
+  });
+
   it("shows no stamp while the pass waits on the owner", () => {
     const t = timeOfMarker(marker({ end: todayAt(7, 45).toISOString() }), true);
     expect(t.querySelector(".wo-stamp")).toBeNull();

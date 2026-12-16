@@ -100,6 +100,7 @@ export function StepMarker({
     <button
       type="button"
       id={markerId(item.key)}
+      data-step={keyOf(item)}
       className={`mk ${state}`}
       aria-expanded={open}
       onClick={onToggle}
