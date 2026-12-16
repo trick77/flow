@@ -56,8 +56,9 @@ func (f *Fold) checkBegan(pass int) {
 }
 
 // checkSession notes a started plan review session running on model: its answer to pass comes in a wait_for_sessions
-// answer, and a message to it later asks for a further pass. The check names its model while pass is the latest.
-func (f *Fold) checkSession(id string, pass int, model Checker) {
+// answer, and a message to it later asks for a further pass. The check names its model when pass is the latest one
+// begun (latest).
+func (f *Fold) checkSession(id string, pass int, latest bool, model Checker) {
 	if id == "" {
 		return
 	}
@@ -67,8 +68,8 @@ func (f *Fold) checkSession(id string, pass int, model Checker) {
 			f.rv.reviewers = slices.Delete(f.rv.reviewers, 0, n)
 		}
 	}
-	if s := f.steps[event.CourseStepIdPlanCheck]; s.count == pass {
-		s.model = model
+	if latest {
+		f.steps[event.CourseStepIdPlanCheck].model = model
 	}
 	if f.checkChild {
 		f.checkAwait(id, pass)

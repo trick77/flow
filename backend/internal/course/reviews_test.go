@@ -277,4 +277,15 @@ func TestCheckModel_ofTheLatestPass(t *testing.T) {
 	if got := model(l); got != (Checker{}) {
 		t.Fatalf("new cycle names %+v", got)
 	}
+	// A review session of the approved plan's check that starts late names nothing on the next plan's pass 1.
+	l2 := newLog(t)
+	l2.f.PlanReviewer = sub
+	l2.add(event.KindToolStarted, event.ToolStarted{ToolID: "c1", Name: "mcp__flow__create_session",
+		Kind: event.ToolKindMCP, Input: raw(map[string]string{"prompt": "check", "role": "plan-reviewer"})})
+	l2.add(event.KindToolFinished, event.ToolFinished{ToolID: "c1", Status: event.ToolStatusOk})
+	l2.proposed().approved().checked("pr1", "OBJECTIONS: 0")
+	l2.add(event.KindChildStarted, event.ChildStarted{Session: "rv1", Provider: ds.Provider, Model: ds.Model})
+	if got := model(l2); got != sub {
+		t.Fatalf("late review session names %+v, want %+v", got, sub)
+	}
 }

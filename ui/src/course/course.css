@@ -168,10 +168,13 @@
   gap: 12px;
 }
 .res-h b {
-  flex: none;
   color: var(--color-ink-bright);
   font-size: 0.9375rem;
   font-weight: 600;
+}
+/* A title with the model after it stays whole: the model gives way. */
+.res-h b:has(+ .res-m) {
+  flex: none;
 }
 .res-old .res-h b {
   color: var(--color-muted);
