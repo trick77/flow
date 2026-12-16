@@ -26,6 +26,7 @@ const (
 	RecapSpec        = "spec"          // the approved spec a message carried: its title and the plan's start
 	RecapSpecInForce = "spec_in_force" // the built spec a revision session is to change: its title and the plan's start
 	RecapPlan        = "plan"          // the plan the agent proposed last in a turn, unless refused: its start
+	RecapTurnEnd     = "turn_end"      // how a turn ended that the last entry found still running
 )
 
 const (
@@ -78,7 +79,8 @@ const recapPrompt = "You keep the log of a coding session between a person and a
 	"refused or the person let through, and, when there is one, the start of the approved spec the session " +
 	"builds or of the plan the agent proposed. When the input says the last turn is still running, its reply " +
 	"is the agent's latest so far and the entry says what is under way and what is done, never that it is " +
-	"finished. Answer in plain text without " +
+	"finished. A turn end item says how a turn ended that the last entry found still running: the entry " +
+	"says so. Answer in plain text without " +
 	"Markdown, in two parts, each starting on its own line with its label. ENTRY: one to three sentences on what " +
 	"happened since the last entry: what was asked, decided, built, rejected or left open. With no entries so " +
 	"far, the entry opens with what the session is about. RECAP: at most three " +

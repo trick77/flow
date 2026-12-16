@@ -722,7 +722,7 @@ func (s SQL) SettleIdle(ctx context.Context, before, now time.Time) ([]string, e
 // RecapDue implements Store. A live row is due while a finished turn no entry covers waits: quiet with no turn
 // running, or its pending stamp is not after pendingBefore, also mid-turn. A turn running since pendingBefore is due
 // itself while it logged past the cursor and neither an entry nor a look (recap_pending_at) is that recent: the arm
-// recapInTurn repeats. An archived row is due by recap_closed alone: its final pass reads the log to its end,
+// recapInTurn repeats. Not one a sandbox stop cut off (status failed, turn_started_at kept): it runs no more. An archived row is due by recap_closed alone: its final pass reads the log to its end,
 // whatever was mirrored, and a turn a sandbox stop cut off keeps turn_started_at.
 func (s SQL) RecapDue(ctx context.Context, quietBefore, pendingBefore time.Time) ([]Session, error) {
 	pending := store.Format(pendingBefore)
@@ -730,7 +730,7 @@ func (s SQL) RecapDue(ctx context.Context, quietBefore, pendingBefore time.Time)
 		WHERE parent_id IS NULL AND (
 			(archived_at IS NULL AND turn_end_seq > recap_seq AND
 				((turn_started_at IS NULL AND last_activity_at <= ?) OR recap_pending_at <= ?))
-			OR (archived_at IS NULL AND turn_started_at <= ? AND last_seq > recap_seq AND
+			OR (archived_at IS NULL AND turn_started_at <= ? AND status <> 'failed' AND last_seq > recap_seq AND
 				(recap_at IS NULL OR recap_at <= ?) AND (recap_pending_at IS NULL OR recap_pending_at <= ?))
 			OR (archived_at IS NOT NULL AND recap_closed = 0))
 		ORDER BY last_activity_at, id`, store.Format(quietBefore), pending, pending, pending, pending)

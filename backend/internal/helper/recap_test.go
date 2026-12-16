@@ -121,6 +121,18 @@ func TestRecapMessage_running(t *testing.T) {
 	}
 }
 
+// The end of a turn an entry found running is its own item; the prompt tells the model what it means.
+func TestRecapMessage_turnEnd(t *testing.T) {
+	msg, ok := recapMessage(RecapInput{Title: "t", Delta: []RecapItem{{RecapTurnEnd, "the turn finished"}}})
+	want := "Title: t\n\nEntries so far: none\n\nSince the last entry:\n[turn end] the turn finished"
+	if !ok || msg != want {
+		t.Errorf("message %q, %v", msg, ok)
+	}
+	if !strings.Contains(recapPrompt, "A turn end item") {
+		t.Error("the prompt does not explain a turn end item")
+	}
+}
+
 // Entries beyond the budget are left out, the recap stands in for them, the rest keep their real index.
 func TestRecapMessage_entriesBudget(t *testing.T) {
 	var entries []string
