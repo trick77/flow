@@ -313,10 +313,11 @@ const (
 	MessageOriginParentSession MessageOrigin = "parent_session"
 	MessageOriginChildReport   MessageOrigin = "child_report"
 	MessageOriginPeerSession   MessageOrigin = "peer_session"
+	MessageOriginPlanReply     MessageOrigin = "plan_reply"
 )
 
 // MessageOriginValues lists every MessageOrigin.
-var MessageOriginValues = []MessageOrigin{MessageOriginUser, MessageOriginParentSession, MessageOriginChildReport, MessageOriginPeerSession}
+var MessageOriginValues = []MessageOrigin{MessageOriginUser, MessageOriginParentSession, MessageOriginChildReport, MessageOriginPeerSession, MessageOriginPlanReply}
 
 // Attachment: A reference to an image stored with the session; the bytes never travel in a command or an event.
 type Attachment struct {

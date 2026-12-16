@@ -275,7 +275,7 @@
         "outcome": { "$ref": "#/$defs/ReportOutcome" }
       }
     },
-    "MessageOrigin": { "type": "string", "enum": ["user", "parent_session", "child_report", "peer_session"] },
+    "MessageOrigin": { "type": "string", "enum": ["user", "parent_session", "child_report", "peer_session", "plan_reply"] },
     "Attachment": {
       "type": "object",
       "description": "A reference to an image stored with the session; the bytes never travel in a command or an event.",
