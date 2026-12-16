@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/trick77/ship/kit/waittest"
@@ -76,8 +77,9 @@ func turnEnd(o event.TurnOutcome, code string) event.EventDraft {
 // nothingSent asserts that the host handed the adapter nothing more: a command queued now is the next it gets.
 func nothingSent(t *testing.T, r *rig, f *fakeAdapter) {
 	t.Helper()
-	command(t, r, cmd(t, "probe", event.CmdSettingsSet, event.SettingsSet{Model: "m"}))
-	if c := waittest.Recv(t, "the probe", f.got); c.ID != "probe" {
+	id := "probe-" + strconv.Itoa(len(r.events())) // a log probed in an earlier life holds that probe's id
+	command(t, r, cmd(t, id, event.CmdSettingsSet, event.SettingsSet{Model: "m"}))
+	if c := waittest.Recv(t, "the probe", f.got); c.ID != id {
 		t.Fatalf("the adapter got %s %s", c.Kind, c.Data)
 	}
 }

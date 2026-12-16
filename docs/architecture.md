@@ -96,8 +96,14 @@ against targeted escapes.
   stop's `host.shutdown {stop}`, a host that died) leaves its plan unresolved, status `plan`, and the next host
   reads it back from the log (a `plan.proposed` with no `plan.resolved` at its `turn.ended`, no `turn.started`
   since). The owner's answer then starts a turn of the host's own message (`message.user` origin `plan_reply`), an
-  approval's mode put in force first; any other turn that starts first expires the plan (`docs/events.md`,
-  commands). The only
+  approval's mode put in force first. Only the owner or the provider takes the plan away: a turn of the owner's
+  message (or a queued one sent now) or one the provider starts expires it. What another session sends (its message,
+  a report) is queued and starts no turn, and the queue does not drain while the plan waits, whatever the host was
+  started for; it drains behind the answer's turn, or at once behind an approval that starts none (a cap of `plan`).
+  A host that died behind the answer's `plan.resolved` left it unfinished, with the reply's command already seen: the
+  next host finishes it at its start, once (the turn, or the status `done`). An archive expires the plan: Flow starts
+  the host, held, when none runs, for the archive's `host.shutdown` to reach one; in a stopped sandbox nothing is
+  started and Flow sets the row `done` itself (`docs/events.md`, commands). The only
   resolution it takes from an adapter is
   `expired` for the open request (the provider withdrew it, e.g. the SDK aborted `canUseTool`), which frees the
   slot and sets the session working again. The sidecar shows no next request while a withdrawn one is still open on
@@ -1738,7 +1744,9 @@ activity, so the session's own period starts again then.
 The sandbox stays up; a sandbox that does not run is never started for the rule. The stop is the host's graceful
 shutdown: a running turn ends `interrupted`, an open approval or question `expired` (a later answer is refused
 `request_not_pending`). An open plan stays open, status `plan`: its answer starts the host again and a turn that
-tells the agent, unless another turn started first and expired it. The clock lives in Flow's memory: a Flow restart restarts every clock, so a running host gets
+tells the agent, unless the owner's next message started a turn first and expired it; another session's message
+waits in the queue behind it. The host started for the answer stays up while it has a turn open; one whose answer
+got no reply back (it may have been taken) is left running too. The clock lives in Flow's memory: a Flow restart restarts every clock, so a running host gets
 a full period from the first look after the start. The session resumes on the next message.
 After an upgrade, a host an older release started (flowd's session state names its unit's release, flowd's hello its
 own) stops sooner: after 10 min without activity (`upgradeStopAfter`, owner's number), also with
@@ -2105,6 +2113,9 @@ asked for; one pass at a time, a failing step is logged and tried by the next pa
   messages too. That is deliberately above the 3 s the session note waits for the same reason, so the note comes
   first and the reconcile is only the net. `approval`, `question` and `plan` are not over: the target stays
   `running`, the session shows under "Needs you" with its usual push, and the project takes no further run meanwhile.
+  One exception: a `plan` with no turn open (the idle stop ended the host and left the plan open) ends the target,
+  as `changed` when that was reported, else `unreported`, never by archiving the session: nothing runs any more
+  and the plan may never be answered, so later runs go on while the session stays answerable under "Needs you".
 - *Outcome.* A failed session → `failed` (the turn's code, else `session_failed`); else the report, `changed` or
   `nothing`; none → `unreported`. Duration (from the target's start) and cost (the sum of the session's metered
   turns; the follower meters a turn before it mirrors its end) are stored with it. A `changed` target's session is
@@ -2663,7 +2674,7 @@ nothing (owner decision).
 | host (machine) reboot | Incus starts nothing by default; Flow reconciles | the sandbox starts on demand |
 | Incus restart | units survive (spike 11) | Flow holds no exec, so Incus restarts in about 2 s |
 | setup script fails or runs past its limit | that repository's project is marked failed, its sessions blocked, its log kept; the sandbox and other projects run on | the owner reads `getSetupLog`, fixes the script (the changed hash runs it again) or uses "retry setup"; no rebuild |
-| session idle stop with an open approval, question or plan | the session's host shuts down gracefully (`BACKEND_SESSION_IDLE_STOP`, the clock in Flow's memory, restarted with Flow); the turn ends `interrupted`; an approval or question ends `expired`, a later answer is refused `request_not_pending`; a plan stays open | the next message resumes the session and expires a plan still open; the plan's answer resumes it with a turn that tells the agent |
+| session idle stop with an open approval, question or plan | the session's host shuts down gracefully (`BACKEND_SESSION_IDLE_STOP`, the clock in Flow's memory, restarted with Flow); the turn ends `interrupted`; an approval or question ends `expired`, a later answer is refused `request_not_pending`; a plan stays open | the owner's next message resumes the session and expires a plan still open (another session's message is queued behind it); the plan's answer resumes it with a turn that tells the agent |
 | Flow down over one or several slots of a schedule | running schedule sessions go on in flowd; nothing is claimed or started | the first pass ends the targets whose session ended meanwhile (from the mirrored rows), claims one run per due schedule, never one per slot missed, and creates the sessions of `pending` targets, a create cut off by the shutdown again under the same clientId |
 | sandbox stopped or unreachable when a `nothing` session is to be archived | the target stays `nothing`, the session unarchived and unseen | one try per pass, 5 in all, then the target counts as `changed` and the owner is told |
 | Flow or flowd restart during a setup script | the job's unit runs on; the sandbox row turns `failed` at Flow's start (`Reconcile`), the repository row stays `running` | the next start finds the same job id and waits for it, never runs it twice |

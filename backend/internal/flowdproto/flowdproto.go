@@ -496,8 +496,11 @@ type SessionState struct {
 	Worktrees []WorktreeState     `json:"worktrees"`
 	// Started: this EnsureSession started the host (it did not run before). Set only in EnsureSession's answer.
 	Started bool `json:"started,omitempty"`
-	// Hello: the running host answered its hello; LastSeq, Status and PeerMessages come from it.
+	// Hello: the running host answered its hello; LastSeq, Status, Busy and PeerMessages come from it.
 	Hello bool `json:"hello,omitempty"`
+	// Busy: the running host has a turn open (hostproto.Hello), with Hello. The status alone does not say: plan is
+	// also the status of a plan that waits with no turn open.
+	Busy bool `json:"busy,omitempty"`
 	// PeerMessages: the running host takes messages of origin peer_session (hostproto.Hello). With Hello, false is a
 	// host started by a build from before.
 	PeerMessages bool `json:"peerMessages,omitempty"`

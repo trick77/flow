@@ -35,20 +35,28 @@ func (c *testClock) add(d time.Duration) {
 	c.t = c.t.Add(d)
 }
 
-// planScript proposes plan pl1 for the message "plan" and echoes any other.
+// planScript proposes plan pl1 for the message "plan", asks question q1 for "ask" (a turn that stays open) and
+// echoes any other.
 func planScript(text string) []event.EventDraft {
-	if text != "plan" {
-		return flowdfake.Echo(text)
+	switch text {
+	case "plan":
+		b, _ := json.Marshal(event.PlanProposed{RequestID: "pl1", Plan: "# Move the API\n\n1. step"})
+		return []event.EventDraft{{Kind: event.KindPlanProposed, Data: b}}
+	case "ask":
+		b, _ := json.Marshal(event.QuestionAsked{RequestID: "q1", Questions: []event.Question{}})
+		return []event.EventDraft{{Kind: event.KindQuestionAsked, Data: b}}
 	}
-	b, _ := json.Marshal(event.PlanProposed{RequestID: "pl1", Plan: "# Move the API\n\n1. step"})
-	return []event.EventDraft{{Kind: event.KindPlanProposed, Data: b}}
+	return flowdfake.Echo(text)
 }
 
 // planRig is a rig with the idle stop on at an hour, one clock for Flow and the host, the Notify calls recorded,
-// and a followed session whose turn waits on plan pl1.
-func planRig(t *testing.T) (*rig, *testClock, *noted, string) {
+// and a followed session whose turn waits on plan pl1. setup runs before the service starts.
+func planRig(t *testing.T, setup ...func(*rig)) (*rig, *testClock, *noted, string) {
 	t.Helper()
 	r := newRig(t)
+	for _, f := range setup {
+		f(r)
+	}
 	clock := &testClock{t: time.Now()}
 	r.svc.Now, r.sb.api.Now = clock.now, clock.now
 	r.svc.IdleStopAfter = time.Hour

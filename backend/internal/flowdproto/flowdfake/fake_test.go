@@ -266,6 +266,58 @@ func TestPlanSurvivesAPlainStop(t *testing.T) {
 		}
 		ends(t, f, open+" plan.resolved status:done")
 	})
+	t.Run("archive with no host running", func(t *testing.T) {
+		f := plan(t)
+		if err := f.StopSession(ctx, sid, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.StopSession(ctx, sid, true); err != nil {
+			t.Fatal(err)
+		}
+		ends(t, f, "plan.proposed status:plan turn.ended") // nobody was there to write
+	})
+	t.Run("another session's message and a report wait behind it", func(t *testing.T) {
+		f := stopped(t)
+		r := send(t, f, cmd(t, "b", event.CmdMessageSend, event.MessageSend{MessageID: "b", Text: "x",
+			Origin: event.MessageOriginPeerSession, FromSession: "other", WhenBusy: event.WhenBusyInterrupt}))
+		if !r.Queued {
+			t.Error("the peer's message is not queued")
+		}
+		send(t, f, cmd(t, "c", event.CmdChildReport, event.ChildReport{Session: "kid", Title: "k",
+			Outcome: event.ReportOutcomeDone, Summary: "s"}))
+		ends(t, f, open+" message.queued message.queued")
+		if st, _ := f.Session(ctx, sid); st.Status != event.SessionStatusPlan || st.Busy {
+			t.Errorf("state %+v, want plan and no turn", st)
+		}
+		send(t, f, cmd(t, "r", event.CmdPlanReply, reply))
+		ends(t, f, open+" message.queued message.queued plan.resolved message.user turn.started status:working "+
+			"turn.ended status:done message.dequeued message.user turn.started status:working turn.ended status:done "+
+			"message.dequeued message.user child.reported turn.started status:working turn.ended status:done")
+	})
+	t.Run("the owner's message behind a queued one", func(t *testing.T) {
+		f := stopped(t)
+		send(t, f, cmd(t, "b", event.CmdMessageSend, event.MessageSend{MessageID: "b", Text: "x",
+			Origin: event.MessageOriginParentSession}))
+		send(t, f, cmd(t, "c", event.CmdMessageSend, event.MessageSend{MessageID: "c", Text: "y",
+			Origin: event.MessageOriginUser}))
+		ends(t, f, open+" message.queued message.queued plan.resolved message.dequeued message.user turn.started "+
+			"status:working turn.ended status:done message.dequeued message.user turn.started status:working "+
+			"turn.ended status:done")
+		if _, err := f.Command(ctx, cmd(t, "r", event.CmdPlanReply, reply)); !errors.Is(err, flowdproto.ErrNotPending) {
+			t.Errorf("reply after the plan expired: %v", err)
+		}
+	})
+	t.Run("a lost reply was taken", func(t *testing.T) {
+		f := stopped(t)
+		f.LoseReply("r")
+		if _, err := f.Command(ctx, cmd(t, "r", event.CmdPlanReply, reply)); !errors.Is(err, flowdproto.ErrUnavailable) {
+			t.Fatalf("the lost reply: %v", err)
+		}
+		ends(t, f, open+" plan.resolved message.user turn.started status:working turn.ended status:done")
+		if r := send(t, f, cmd(t, "r", event.CmdPlanReply, reply)); !r.Duplicate {
+			t.Error("the retry is no duplicate")
+		}
+	})
 	t.Run("archive of the open turn", func(t *testing.T) {
 		f := plan(t)
 		if err := f.StopSession(ctx, sid, true); err != nil {
@@ -289,9 +341,16 @@ func TestPlanSurvivesAPlainStop(t *testing.T) {
 		}
 		send(t, f, cmd(t, "a", event.CmdMessageSend, event.MessageSend{MessageID: "a", Text: "plan",
 			Origin: event.MessageOriginUser}))
+		// Queued behind the plan: the approval only resolves, and the queue moves again.
+		send(t, f, cmd(t, "b", event.CmdMessageSend, event.MessageSend{MessageID: "b", Text: "plan",
+			Origin: event.MessageOriginUser}))
 		send(t, f, cmd(t, "s", event.CmdHostShutdown, event.HostShutdown{Reason: event.ShutdownReasonStop}))
 		send(t, f, cmd(t, "r", event.CmdPlanReply, reply))
-		ends(t, f, "turn.ended plan.resolved status:done")
+		ends(t, f, "turn.ended plan.resolved status:done message.dequeued message.user turn.started status:working "+
+			"plan.proposed status:plan")
+		if st, _ := f.Session(ctx, sid); !st.Busy {
+			t.Errorf("state %+v, want the queued message's turn open", st)
+		}
 	})
 }
 
