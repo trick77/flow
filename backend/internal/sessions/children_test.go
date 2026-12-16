@@ -365,11 +365,11 @@ func TestChildCreate_orchestrator(t *testing.T) {
 	comp, _ := providerSpecs.compositionByID(apitypes.Orchestrated)
 	impl, ok := providerSpecs.implementer(comp)
 	if child.Role != "standard" || child.Provider != string(impl.Provider) || child.Model != impl.Model ||
-		child.Effort != string(impl.Effort) || child.ClaudeAuth != "api_key" || child.Mode != "plan" {
+		child.Effort != "default" || child.ClaudeAuth != "api_key" || child.Mode != "plan" {
 		t.Errorf("child %+v", child)
 	}
 	if !ok || impl.Provider != apitypes.ProviderClaude || impl.Model != "claude-opus-5-5" ||
-		impl.Effort != apitypes.EffortMedium {
+		impl.Effort != "" {
 		t.Errorf("implementer %+v, %v", impl, ok)
 	}
 	refused(t, ask(t, r, "c2", par, flowdproto.ControlChildCreate, flowdproto.ChildCreate{Title: "t", Prompt: "p",

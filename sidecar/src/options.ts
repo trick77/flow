@@ -123,8 +123,8 @@ export interface StartAgent {
 }
 
 // SubagentPolicy: inherit lists the subagent types that run on the session's
-// model; every other type Flow did not define runs on model. Both at effort.
-// With the session itself on model the two come to the same.
+// model; every other type Flow did not define runs on model. Both at effort,
+// at Claude Code's own when it is absent. With the session itself on model the two come to the same.
 export interface SubagentPolicy {
   inherit: string[];
   model: string;

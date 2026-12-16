@@ -38,7 +38,7 @@ func TestRole(t *testing.T) {
 		t.Errorf("implementer %+v", im)
 	}
 	if policy == nil || !slices.Equal(policy.Inherit, []string{"Plan"}) || policy.Model != "opus" ||
-		policy.Effort != event.EffortMedium {
+		policy.Effort != "" {
 		t.Errorf("policy %+v", policy)
 	}
 	if p, d, pol := Role("standard", []flowdproto.AgentSpec{{Name: "Explore", Model: "m"}}, true); p != "" || d != nil ||

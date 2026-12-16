@@ -510,11 +510,13 @@ func (s *Service) settings(in apitypes.SessionCreate, single bool, keyed map[str
 			return settings{}, apitypes.Fail(apitypes.ErrorCodeSpecRequired, "a composition starts from an approved spec")
 		}
 		// An effort that asks for no other one is taken: none, default (what an effort picker sends when nothing was
-		// chosen) or the composition's own. The session runs at the composition's effort either way.
-		if st.effort != "" && st.effort != string(event.EffortDefault) && st.effort != string(comp.Orchestrator.Effort) {
+		// chosen) or the composition's own. The session runs at the composition's effort either way, at default when the
+		// orchestrator names none.
+		own := cmp.Or(comp.Orchestrator.Effort, apitypes.EffortDefault)
+		if st.effort != "" && st.effort != string(event.EffortDefault) && st.effort != string(own) {
 			return settings{}, apitypes.Invalid("effort")
 		}
-		st.model, st.effort = comp.Orchestrator.Model, string(comp.Orchestrator.Effort)
+		st.model, st.effort = comp.Orchestrator.Model, string(own)
 		st.role, st.composition = string(apitypes.SessionRoleOrchestrator), comp.ID
 		// No plan mode forced: its plan is the approved spec its first message carries, so it starts in the mode the
 		// owner asked for.

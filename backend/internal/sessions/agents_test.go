@@ -160,13 +160,16 @@ func TestCatalog_spec(t *testing.T) {
 	}
 }
 
-// Every effort an OpenCode model offers, and its default, has a variant the adapter runs it at.
+// Every effort an OpenCode model offers has a variant the adapter runs it at; its default is default, which sends none.
 func TestOpencodeEffortsHaveVariants(t *testing.T) {
 	for _, m := range providerSpecs[apitypes.ProviderOpencode].Models {
 		if len(m.Efforts) == 0 {
 			continue
 		}
-		for _, e := range append([]apitypes.Effort{m.DefaultEffort}, m.Efforts...) {
+		if m.DefaultEffort != apitypes.EffortDefault {
+			t.Errorf("%s starts at %q, want default", m.ID, m.DefaultEffort)
+		}
+		for _, e := range m.Efforts {
 			if opencode.Variant(m.ID, event.Effort(e)) == "" {
 				t.Errorf("%s offers %q, the adapter has no variant for it", m.ID, e)
 			}
