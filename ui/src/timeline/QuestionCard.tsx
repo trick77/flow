@@ -254,7 +254,7 @@ export function QuestionCard({
         <div className="grow">
           <div className="card-title">{title}</div>
         </div>
-        <span className="label-pill pill-cold">{t("question")}</span>
+        <span className="label-pill pill-sun">{t("question")}</span>
       </div>
       {qs.map((q, i) => (
         <Choices

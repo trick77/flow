@@ -128,7 +128,7 @@ export function ChildStartedCard({ item }: { item: ChildStartedItem }) {
 const outcomeClass = {
   done: "st-done",
   failed: "st-failed",
-  needs_user: "st-question",
+  needs_user: "st-approval",
 } as const satisfies Record<ChildReportedItem["outcome"], string>;
 
 export function ChildReportedCard({ item }: { item: ChildReportedItem }) {

@@ -10,9 +10,9 @@ import { PlanStatus } from "../timeline/PlanCard";
 import { PanelFrame } from "./PanelFrame";
 
 // PlanPanel is the session's latest plan beside the timeline, read-only:
-// its state (waiting, approved and the mode, kept planning, expired) and the
-// plan as Markdown, wherever the timeline is scrolled. An open plan is
-// decided in its card. It reads nothing from the server: the plan is the
+// its state (waiting, approved and the mode, kept planning, not answered)
+// and the plan as Markdown, wherever the timeline is scrolled. An open plan,
+// waiting also after its turn ended, is decided in its card. It reads nothing from the server: the plan is the
 // stream's.
 export function PlanPanel({
   plan,

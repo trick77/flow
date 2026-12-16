@@ -57,8 +57,9 @@ export interface Wait {
 // waitOf is what the course asks the owner now; undefined when it asks
 // nothing. Only while the course waits on the owner, no merge is refused
 // (the refusal card carries its buttons) and no message goes out. The plan
-// (plan: the newest, while open) waits inside the turn that proposed it; the
-// other steps wait for the owner's next message once no turn runs. A repo
+// (plan: the newest, while open) waits whether the turn that proposed it
+// still runs or has ended; the other steps wait for the owner's next message
+// once no turn runs. A repo
 // without a pre-push hook has no gate to pass (off): the merge waits on
 // nothing else. A stale plan check (staleCheck) offers its further pass
 // whatever the course waits on: its button stays off while the session works
@@ -489,8 +490,9 @@ export function WaitLine({
     pick?.wait === waitKey && chain.includes(pick.to)
       ? pick.to
       : (chain[chain.length - 1] ?? "merge");
-  // A message would wait behind the open plan's turn: with a plan waiting,
-  // the further check goes as that plan's answer, which the agent gets now.
+  // A message is no answer to the open plan (it waits behind the plan's
+  // turn, or expires a plan whose turn ended): with a plan waiting, the
+  // further check goes as that plan's answer, which the agent gets now.
   const checkAgain = () => {
     if (plan) reply({ decision: "rejected", feedback: t("recheck.ask") });
     else say.say(t("act.checkAgain"));

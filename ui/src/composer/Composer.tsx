@@ -150,8 +150,9 @@ export function Composer({
   toolSince?: string;
   // The request id of the question waiting for an answer, if any.
   questionId?: string;
-  // The turn waits for the owner (a permission, a question, a plan): a
-  // message sent now queues.
+  // The session waits for the owner (a permission, a question, a plan): a
+  // message sent into its running turn queues. A plan may wait with no turn
+  // running (its host stopped): a message then starts one.
   waiting?: boolean;
   // A command the owner ran in bash mode still runs: stop kills it.
   shellRunning?: boolean;
@@ -370,12 +371,15 @@ export function Composer({
   // A message goes into the running turn, unless it is sent to the queue.
   // Not into one that waits for the owner, that the agent began itself or
   // that a report or another session's message started: the host queues it
-  // there. A turn whose starting message is unknown counts as the owner's.
+  // there. A turn whose starting message is unknown counts as the owner's,
+  // and so does the one the owner's late plan answer started.
   const steers =
     running &&
     !waiting &&
     turnOrigin !== "provider" &&
-    (turnFrom === undefined || turnFrom === "user") &&
+    (turnFrom === undefined ||
+      turnFrom === "user" ||
+      turnFrom === "plan_reply") &&
     !bash &&
     !questionId &&
     attach.items.length === 0 &&

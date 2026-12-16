@@ -47,11 +47,12 @@ export function showsTime(s: { status: RowState; unseen: boolean }): boolean {
   );
 }
 
-// statusClass picks the dot color; plan waits on the owner like a question,
-// a course's wait like an approval.
+// statusClass picks the dot color. One colour says "your turn": an approval,
+// a question, a plan and a course's wait share it.
 export function statusClass(status: RowState): string {
-  if (status === "plan") return "st-question";
   if (status === "queued") return "st-working";
-  if (status === "waits") return "st-approval";
+  if (status === "question" || status === "plan" || status === "waits") {
+    return "st-approval";
+  }
   return status in statusKeys ? `st-${status}` : "st-idle";
 }

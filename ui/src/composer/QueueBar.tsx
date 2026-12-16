@@ -123,8 +123,10 @@ export function QueueBar({
   return (
     <div className="queue" aria-label={t("queueLabel")} role="group">
       {queue.map((q) => {
-        // A report or reply is the host's to deliver: no buttons.
+        // A report or reply is the host's to deliver: no buttons. Nor has
+        // Flow's own line for a plan answered late, should one ever wait.
         const report = q.origin === "child_report";
+        const hosts = report || q.origin === "plan_reply";
         return (
           <Fragment key={q.messageId}>
             <div className="queued">
@@ -165,7 +167,7 @@ export function QueueBar({
                     </span>
                   </>
                 )}
-                {!report && (
+                {!hosts && (
                   <>
                     <button
                       className="q-act"

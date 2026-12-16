@@ -39,6 +39,24 @@ describe("PlanPanel", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("says a plan still waits after its turn ended, and one not answered", () => {
+    const { rerender } = render(
+      <PlanPanel plan={item({ open: true })} onClose={() => {}} />,
+    );
+    expect(screen.getByText(en.timeline.awaitingApproval)).toHaveClass(
+      "pill-sun",
+    );
+    rerender(
+      <PlanPanel
+        plan={item({ resolved: { requestId: "p-1", decision: "expired" } })}
+        onClose={() => {}}
+      />,
+    );
+    const line = screen.getByText("Plan not answered").closest(".resolved");
+    expect(line).toHaveClass("note");
+    expect(line).not.toHaveClass("denied");
+  });
+
   it("copies the plan's Markdown", async () => {
     const writeText = vi.fn(() => Promise.resolve());
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });

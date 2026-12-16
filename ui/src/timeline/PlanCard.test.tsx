@@ -140,4 +140,34 @@ describe("PlanCard", () => {
       `${en.timeline.planApproved}${en.timeline.separator}continues in Auto`,
     );
   });
+
+  // The fold keeps a plan open after its turn ended (a stopped host): the
+  // card is the same, and the reply goes out.
+  it("keeps its buttons when its turn has ended", () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    render(<PlanCard item={item({ turn: "t1", open: true })} sessionId="s1" />);
+    expect(screen.getByText(en.timeline.awaitingApproval)).toHaveClass(
+      "pill-sun",
+    );
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
+      en.timeline.approvePlan,
+      en.timeline.keepPlanning,
+    ]);
+    fireEvent.click(
+      screen.getByRole("button", { name: en.timeline.approvePlan }),
+    );
+    expect(posted(fetchMock)).toEqual({ decision: "approved", mode: "auto" });
+  });
+
+  it.each([
+    ["expired", { requestId: "p-1", decision: "expired" } as const],
+    ["closed by a later turn, with no resolution", undefined],
+  ])("says a plan %s was not answered, in no error look", (_, resolved) => {
+    render(<PlanCard item={item({ open: false, resolved })} sessionId="s1" />);
+    const line = document.querySelector(".resolved");
+    expect(line?.textContent).toBe("Plan not answered");
+    expect(line).toHaveClass("note");
+    expect(line).not.toHaveClass("denied");
+    expect(screen.queryByRole("button")).toBeNull();
+  });
 });

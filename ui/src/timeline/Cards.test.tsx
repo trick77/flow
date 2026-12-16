@@ -508,6 +508,23 @@ describe("ChildReportedCard", () => {
     expect(body).toHaveTextContent("All green.");
     expect(body?.querySelector("strong")).toHaveTextContent("green");
   });
+
+  it("shows a session that needs the owner in the colour of the owner's turn", () => {
+    render(
+      <ChildReportedCard
+        item={{
+          type: "child-reported",
+          key: "child-reported:3",
+          session: "c1",
+          outcome: "needs_user",
+        }}
+      />,
+    );
+    expect(screen.getByText(en.timeline.reportOutcome.needs_user)).toHaveClass(
+      "status",
+      "st-approval",
+    );
+  });
 });
 
 describe("WorkingIndicator", () => {
