@@ -650,6 +650,56 @@ describe("slipOf", () => {
       ).toBe("you");
     });
 
+    it("rests a frozen spec's steps: no you, none running, none current", () => {
+      const looking: Course = {
+        steps: [
+          step("mock", "done", { at: "2026-12-15T07:02:00Z" }),
+          step("mock_review", "running", { at: "2026-12-15T07:10:00Z" }),
+          step("plan", "done", { version: 1, at: "2026-12-15T07:31:00Z" }),
+          step("plan_check", "pending"),
+        ],
+      };
+      const stamps = (s: Slip) => rowsOf(s).map((r) => r.stamp);
+      // Open, it waits on the owner's look.
+      const open = slipOf(alone(looking, { kind: "spec" }), IDLE);
+      expect(stamps(open)).toEqual(["done", "you", "done", "pending"]);
+      expect(open.at?.row.id).toBe("mock_review");
+      // Built simply (its build not listed) or sent as a revision: at rest,
+      // working or not.
+      for (const frozen of [
+        { builtBy: "gone" },
+        { revisionOf: "gone", revisionSentAt: "2026-12-15T07:40:00Z" },
+      ]) {
+        for (const status of ["idle", "working"] as const) {
+          const s = slipOf(alone(looking, { kind: "spec", ...frozen }), {
+            status,
+            started: [],
+          });
+          expect(stamps(s)).toEqual(["done", "pending", "done", "pending"]);
+          expect(s.at).toBeUndefined();
+          expect(s.stations).toEqual([
+            expect.objectContaining({ station: "planning", stamp: "pending" }),
+          ]);
+          expect(s.stations[0].current).toBeUndefined();
+        }
+      }
+    });
+
+    it("rests the planning of a built spec on its build's slip", () => {
+      const looking = {
+        ...specCourse(),
+        steps: specCourse().steps.map((st) =>
+          st.id === "mock_review" ? { ...st, state: "running" as const } : st,
+        ),
+      };
+      const built = { ...spec, course: looking };
+      const s = slipOf(orderOf(build, [built, build])!, IDLE);
+      expect(rowOf(s, "mock_review")?.stamp).toBe("pending");
+      // The build's own steps still run.
+      expect(rowOf(s, "units")?.stamp).toBe("running");
+      expect(s.at?.row.id).toBe("units");
+    });
+
     it("never waits on you on a session that ships", () => {
       const o = alone({
         ship: true,

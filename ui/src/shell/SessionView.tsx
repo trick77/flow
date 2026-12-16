@@ -1289,6 +1289,9 @@ function MainView({
           turnStartedAt: session.turnStartedAt,
           lastActivityAt: session.lastActivityAt,
           course: steered,
+          kind: session.kind,
+          builtBy: session.builtBy,
+          revisionSentAt: session.revisionSentAt,
         },
         down ? [] : started,
       ),
@@ -1297,6 +1300,9 @@ function MainView({
       session.turnStartedAt,
       session.lastActivityAt,
       steered,
+      session.kind,
+      session.builtBy,
+      session.revisionSentAt,
       started,
       down,
     ],
@@ -1330,13 +1336,16 @@ function MainView({
   // Where a spec's plan goes, under its slip.
   const foot = buildFoot(specState, tc, buildTitle);
   // What the course asks the owner now: its line shows last, after the
-  // cards that wait, right above the composer.
+  // cards that wait, right above the composer. A frozen spec asks nothing:
+  // courseNow is undefined there, and the asks that do not read it (a stale
+  // check's further pass) would send a message the server refuses.
   const wait =
-    course &&
-    waitOf(course, courseNow, plan, {
-      idle: !running && !sending,
-      sending,
-    });
+    course && !frozen
+      ? waitOf(course, courseNow, plan, {
+          idle: !running && !sending,
+          sending,
+        })
+      : undefined;
   // The open plan the wait line decides: its card then shows no buttons.
   // Not while the preview shows: the timeline holds its after slot back.
   const planBelow =
@@ -1532,6 +1541,7 @@ function MainView({
                   pinAt={sent}
                   preview={previewShown}
                   waitsAt={waitsAt}
+                  rests={frozen}
                   planBelow={planBelow !== undefined}
                   onAnswerInComposer={(requestId) => {
                     // The box takes the focus; text already typed in it is

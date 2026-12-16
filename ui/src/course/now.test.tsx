@@ -56,6 +56,28 @@ describe("now", () => {
     });
   });
 
+  it("waits on nobody for a built spec or a sent revision, whatever its course says", () => {
+    const looking = course(
+      step("mock", "done"),
+      step("mock_review", "running"),
+      step("plan", "done"),
+      step("plan_check", "pending"),
+    );
+    const spec = { ...session("idle", looking), kind: "spec" as const };
+    expect(now(spec, [])).toMatchObject({ mode: "you" });
+    expect(now({ ...spec, builtBy: "bld" }, [])).toBeUndefined();
+    expect(now({ ...spec, revisionSentAt: IDLE }, [])).toBeUndefined();
+    expect(
+      now({ ...spec, status: "question", builtBy: "bld" }, [
+        { status: "working" },
+      ]),
+    ).toBeUndefined();
+    // builtBy alone marks nothing on a session that is no spec.
+    expect(
+      now({ ...session("idle", looking), builtBy: "bld" }, []),
+    ).toMatchObject({ mode: "you" });
+  });
+
   it("works while the turn runs", () => {
     expect(now(session("working", building), [])).toMatchObject({
       mode: "work",

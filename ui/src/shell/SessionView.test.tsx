@@ -692,6 +692,49 @@ describe("SessionView", () => {
         expect(screen.getByText(shellEn.frozenBuilt)).toBeInTheDocument();
       });
 
+      it("waits on nobody where its course last stood: no wait line, no you, nothing runs", async () => {
+        const stood: Course[] = [
+          // The owner's look at the mock, never given.
+          {
+            steps: [
+              step("mock", "done", { at }),
+              step("mock_review", "running", { at }),
+              step("plan", "done", { at, version: 1 }),
+              step("plan_check", "pending"),
+            ],
+          },
+          // A plan check that read an older plan (its further pass).
+          {
+            steps: [
+              step("plan", "running", { version: 2 }),
+              step("plan_check", "stale", { at, read: 1 }),
+            ],
+          },
+        ];
+        for (const course of stood) {
+          const frozen = { ...own, course } as SessionSummary;
+          const list = [frozen, simple];
+          const { container } = render(
+            <SessionView
+              session={frozen}
+              sessions={list}
+              links={specLinks(frozen, list)}
+              sandbox={{ state: "warm" }}
+              EventSource={FakeEventSource}
+            />,
+          );
+          live("wo-sspec");
+          await screen.findByText("On it");
+          expect(screen.getByText(shellEn.frozenBuilt)).toBeInTheDocument();
+          expect(container.querySelector(".wl")).toBeNull();
+          const slip = slipOfPage(container);
+          expect(slip.querySelector(".s-you, .s-running")).toBeNull();
+          expect(slip.querySelector(".current, .at")).toBeNull();
+          cleanup();
+          FakeEventSource.reset();
+        }
+      });
+
       it("leads its plan check to the build to talk to, on the spec's slip", async () => {
         const check = {
           ...session,

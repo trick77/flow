@@ -209,17 +209,20 @@ export function busyChild(
 // the session's status as the row shows it and the sessions it started, as
 // the session's view reads it. Undefined without one: a course that ships is
 // not steered, an approved spec waits only for what builds it (Ready), a
-// built one rests (its build's row speaks).
+// built one rests (now; its build's row speaks).
 export function steeredNow(row: Row): Now | undefined {
   const s = row.session;
   if (!s.course || s.course.ship) return undefined;
-  if (isSpec(s) && (s.specApprovedAt || specFrozen(s))) return undefined;
+  if (isSpec(s) && s.specApprovedAt) return undefined;
   return now(
     {
       status: shownStatus(s),
       turnStartedAt: s.turnStartedAt,
       lastActivityAt: s.lastActivityAt,
       course: s.course,
+      kind: s.kind,
+      builtBy: s.builtBy,
+      revisionSentAt: s.revisionSentAt,
     },
     row.children.filter(isChild),
   );

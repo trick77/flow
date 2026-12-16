@@ -27,12 +27,18 @@ export function keyOf(item: MarkerItem): string {
 }
 
 // MarkState is how a marker reads: done once its pass ended,
-// waiting on the owner, or running.
-export type MarkState = "done" | "wait" | "run";
+// waiting on the owner, running, or at rest: a pass that never ended in a
+// session that runs no more (a frozen spec, rest).
+export type MarkState = "done" | "wait" | "run" | "rest";
 
-export function markState(item: MarkerItem, wait: boolean): MarkState {
+export function markState(
+  item: MarkerItem,
+  wait: boolean,
+  rest = false,
+): MarkState {
   if (wait) return "wait";
-  return item.span.end !== undefined ? "done" : "run";
+  if (item.span.end !== undefined) return "done";
+  return rest ? "rest" : "run";
 }
 
 // useStepName is a step's name, with its repository when it names one.
@@ -53,20 +59,28 @@ export function StepMarker({
   item,
   open,
   wait,
+  rest = false,
   onToggle,
 }: {
   item: MarkerItem;
   open: boolean;
   // The course waits on the owner at this pass.
   wait: boolean;
+  // The session runs no more (a frozen spec): a pass never ended rests, its
+  // running fact ("awaiting your look") is no longer true.
+  rest?: boolean;
   onToggle: () => void;
 }) {
   const { t } = useTranslation("course");
   const duration = useFormatDuration();
   const name = useStepName();
   const sp = item.span;
+  const state = markState(item, wait, rest);
   const step = stepOf(item.course, sp.step, sp.repo);
-  const fact = step ? summary(t, step, { course: item.course, wait }) : "";
+  const fact =
+    step && state !== "rest"
+      ? summary(t, step, { course: item.course, wait })
+      : "";
   const ms = sp.end !== undefined ? took([sp]) : undefined;
   const time = [timeOf(sp.at), ms !== undefined ? duration(ms) : ""]
     .filter((s) => s !== "")
@@ -75,7 +89,7 @@ export function StepMarker({
     <button
       type="button"
       id={markerId(item.key)}
-      className={`mk ${markState(item, wait)}`}
+      className={`mk ${state}`}
       aria-expanded={open}
       onClick={onToggle}
     >

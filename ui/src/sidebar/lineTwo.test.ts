@@ -324,6 +324,22 @@ describe("lineTwo", () => {
       });
     });
 
+    it("says no wait nor station for a frozen spec's mock look", () => {
+      const mock: Course = {
+        steps: [
+          { id: "mock", state: "done", round: 1 },
+          { id: "mock_review", state: "running", round: 1 },
+          { id: "plan", state: "done", round: 1 },
+        ],
+      };
+      const spec = { course: mock, kind: "spec" as const };
+      expect(lineTwo(row(spec), false)).toMatchObject({ kind: "waiting" });
+      for (const frozen of [{ builtBy: "b" }, { revisionSentAt: at }])
+        expect(lineTwo(row({ ...spec, ...frozen }), false)).toEqual({
+          kind: "none",
+        });
+    });
+
     it("leaves the line to its work once all is through", () => {
       const through: Course = {
         steps: [

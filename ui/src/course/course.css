@@ -102,6 +102,13 @@
 .mk.wait .mk-d {
   background: var(--color-sun);
 }
+/* A pass that never ended in a session that runs no more: an empty ring,
+   as a step still to come. */
+.mk.rest .mk-d {
+  box-sizing: border-box;
+  border: 1.25px solid var(--color-faint);
+  background: none;
+}
 .mk b {
   flex: 0 0 auto;
   color: var(--color-ink-dim);
