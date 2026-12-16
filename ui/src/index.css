@@ -789,9 +789,53 @@ a.spec-mark:hover {
 /* A message's time: under the owner's bubble, and under a turn's last answer. */
 .u-meta,
 .a-meta {
+  display: flex;
+  align-items: center;
+  gap: 2px;
   margin-top: 6px;
   color: var(--color-faint);
   font-size: 0.75rem;
+}
+/* Copy and read aloud beside the time: always shown (a touch screen has no
+   hover), the code block's button a size smaller. */
+.u-meta > span {
+  margin-right: 4px;
+}
+.a-meta > span {
+  margin-left: 6px;
+}
+/* The outer icon lines up with the text edge, not its hit area. */
+.u-meta > .code-copy:last-child {
+  margin-right: -5px;
+}
+.a-meta > .code-copy:first-child {
+  margin-left: -5px;
+}
+.u-meta .code-copy,
+.a-meta .code-copy {
+  width: 24px;
+  height: 24px;
+  color: var(--color-faint);
+}
+.u-meta .code-copy svg,
+.a-meta .code-copy svg {
+  width: 14px;
+  height: 14px;
+}
+.u-meta .code-copy:hover,
+.u-meta .code-copy:focus-visible,
+.a-meta .code-copy:hover,
+.a-meta .code-copy:focus-visible,
+.a-meta .code-copy.speaking {
+  color: var(--color-ink-btn);
+}
+.u-meta .code-copy.copied,
+.a-meta .code-copy.copied {
+  color: var(--color-success);
+}
+.u-meta .code-copy.failed,
+.a-meta .code-copy.failed {
+  color: var(--color-danger);
 }
 /* The spec a session was started from, over its first message: one line
    that unfolds the plan, the width of a bubble. */

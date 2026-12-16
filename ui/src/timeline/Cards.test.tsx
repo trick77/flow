@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 
 import type { FileChange } from "../contract/events.gen";
@@ -82,6 +82,178 @@ describe("AssistantText", () => {
     const { container } = render(<AssistantText item={text()} />);
     expect(container.querySelector(".answer")).toHaveTextContent("Done.");
     expect(container.querySelector(".a-meta")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  describe("copied and read aloud", () => {
+    const answer = "**Done.** See `main.go`:\n\n```go\nfunc main() {}\n```";
+    let synth: {
+      speaking: boolean;
+      speak: ReturnType<typeof vi.fn>;
+      cancel: ReturnType<typeof vi.fn>;
+    };
+    let spoken: {
+      text: string;
+      lang: string;
+      end: () => void;
+      error: () => void;
+    }[];
+    beforeEach(() => {
+      spoken = [];
+      synth = {
+        speaking: false,
+        speak: vi.fn((u: (typeof spoken)[number]) => {
+          synth.speaking = true;
+          spoken.push(u);
+        }),
+        cancel: vi.fn(() => {
+          synth.speaking = false;
+        }),
+      };
+      class Utterance {
+        end = () => {};
+        error = () => {};
+        lang = "";
+        constructor(public text: string) {}
+        addEventListener(type: string, fn: () => void) {
+          if (type === "end") this.end = fn;
+          if (type === "error") this.error = fn;
+        }
+      }
+      vi.stubGlobal("speechSynthesis", synth);
+      vi.stubGlobal("SpeechSynthesisUtterance", Utterance);
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("copies the answer's markdown", async () => {
+      const writeText = vi.fn(() => Promise.resolve());
+      vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+      render(<AssistantText item={text({ endsTurn: true, text: answer })} />);
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: en.timeline.copyAnswer }),
+        );
+      });
+      expect(writeText).toHaveBeenCalledWith(answer);
+      expect(
+        screen.getAllByRole("button", { name: en.timeline.codeCopied }),
+      ).toHaveLength(1);
+    });
+
+    it("reads the answer without its code, a second click stops", () => {
+      render(<AssistantText item={text({ endsTurn: true, text: answer })} />);
+      fireEvent.click(
+        screen.getByRole("button", { name: en.timeline.readAloud }),
+      );
+      expect(spoken.map((u) => u.text)).toEqual(["Done. See main.go:"]);
+      const stop = screen.getByRole("button", {
+        name: en.timeline.stopReading,
+      });
+      expect(stop).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(stop);
+      expect(synth.cancel).toHaveBeenCalledOnce();
+      expect(
+        screen.getByRole("button", { name: en.timeline.readAloud }),
+      ).toBeInTheDocument();
+    });
+
+    it("leaves another answer's narration alone", () => {
+      render(
+        <>
+          <AssistantText item={text({ endsTurn: true, key: "text:a" })} />
+          <AssistantText item={text({ endsTurn: true, key: "text:b" })} />
+        </>,
+      );
+      const [first, second] = screen.getAllByRole("button", {
+        name: en.timeline.readAloud,
+      });
+      fireEvent.click(first);
+      fireEvent.click(second);
+      expect(synth.speak).toHaveBeenCalledOnce();
+      expect(synth.cancel).not.toHaveBeenCalled();
+      act(() => spoken[0].end());
+      expect(
+        screen.getAllByRole("button", { name: en.timeline.readAloud }),
+      ).toHaveLength(2);
+    });
+
+    it("stops its narration when the answer goes", () => {
+      const { unmount } = render(
+        <AssistantText item={text({ endsTurn: true })} />,
+      );
+      fireEvent.click(
+        screen.getByRole("button", { name: en.timeline.readAloud }),
+      );
+      unmount();
+      expect(synth.cancel).toHaveBeenCalledOnce();
+    });
+
+    it("offers no reading without speech synthesis", () => {
+      vi.stubGlobal("speechSynthesis", undefined);
+      render(<AssistantText item={text({ endsTurn: true })} />);
+      expect(
+        screen.getByRole("button", { name: en.timeline.copyAnswer }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: en.timeline.readAloud }),
+      ).toBeNull();
+    });
+
+    it("offers no reading for an answer of code alone", () => {
+      render(
+        <AssistantText
+          item={text({ endsTurn: true, text: "```go\nx := 1\n```" })}
+        />,
+      );
+      expect(
+        screen.queryByRole("button", { name: en.timeline.readAloud }),
+      ).toBeNull();
+    });
+
+    it("speaks in the browser's language, not the page's", () => {
+      render(<AssistantText item={text({ endsTurn: true })} />);
+      fireEvent.click(
+        screen.getByRole("button", { name: en.timeline.readAloud }),
+      );
+      expect(spoken[0].lang).toBe(navigator.language);
+    });
+
+    it("keeps the new narration when the stopped one ends late", () => {
+      render(<AssistantText item={text({ endsTurn: true })} />);
+      const click = (name: string) =>
+        fireEvent.click(screen.getByRole("button", { name }));
+      click(en.timeline.readAloud);
+      click(en.timeline.stopReading);
+      click(en.timeline.readAloud);
+      expect(spoken).toHaveLength(2);
+      // The engine reports the cancelled first utterance only now.
+      act(() => spoken[0].error());
+      expect(
+        screen.getByRole("button", { name: en.timeline.stopReading }),
+      ).toBeInTheDocument();
+      fireEvent.click(
+        screen.getByRole("button", { name: en.timeline.stopReading }),
+      );
+      expect(synth.cancel).toHaveBeenCalledTimes(2);
+      expect(
+        screen.getByRole("button", { name: en.timeline.readAloud }),
+      ).toBeInTheDocument();
+    });
+
+    it("stops, not restarts, when the engine fell silent without an end", () => {
+      render(<AssistantText item={text({ endsTurn: true })} />);
+      fireEvent.click(
+        screen.getByRole("button", { name: en.timeline.readAloud }),
+      );
+      synth.speaking = false;
+      fireEvent.click(
+        screen.getByRole("button", { name: en.timeline.stopReading }),
+      );
+      expect(synth.speak).toHaveBeenCalledOnce();
+      expect(
+        screen.getByRole("button", { name: en.timeline.readAloud }),
+      ).toBeInTheDocument();
+    });
   });
 });
 
@@ -126,6 +298,20 @@ describe("UserMessage", () => {
       container.querySelector(".u-msg")?.children ?? [],
     ).map((el) => el.className);
     expect(parts).toEqual(["bubble", "u-atts", "u-meta"]);
+  });
+
+  it("copies the owner's text as written", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    render(
+      <UserMessage item={user({ text: "# not a title" })} sessionId="s1" />,
+    );
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: en.timeline.copyMessage }),
+      );
+    });
+    expect(writeText).toHaveBeenCalledWith("# not a title");
   });
 
   it("links a parent's message to the parent session", () => {
