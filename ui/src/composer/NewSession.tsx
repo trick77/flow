@@ -640,9 +640,11 @@ export function NewSession({
     setLost(false);
     setKind(next);
   };
+  // A revision is a spec session, a build from a spec a build: the kind is
+  // fixed while the chip stands.
+  const kindFixed = !!revised || !!fromSpec;
   const toggleKind = () => {
-    // A revision is a spec session: its kind is fixed.
-    if (busy || revised) return false;
+    if (busy || kindFixed) return false;
     changeKind(spec ? "build" : "spec");
     return true;
   };
@@ -678,7 +680,7 @@ export function NewSession({
     ) {
       // Held after a switch: neither flip again nor move the focus.
       if (e.repeat) {
-        if (!busy) e.preventDefault();
+        if (!busy && !kindFixed) e.preventDefault();
       } else if (toggleKind()) e.preventDefault();
     }
   };
@@ -818,8 +820,8 @@ export function NewSession({
     dock = (
       <>
         {/* Docked with the first message, the kind is decided; a
-            revision's is fixed. */}
-        {!pending && !revised && (
+            revision's and a build from a spec's are fixed. */}
+        {!pending && !kindFixed && (
           <KindSwitch kind={kind} disabled={busy} onChange={changeKind} />
         )}
         {noIdentity && (
@@ -860,7 +862,7 @@ export function NewSession({
             readOnly={busy || keeping}
             aria-busy={busy || keeping}
             // Where the key switches the kind: in the box, not on the tabs.
-            aria-keyshortcuts={busy ? undefined : "Shift+Tab"}
+            aria-keyshortcuts={busy || kindFixed ? undefined : "Shift+Tab"}
             autoFocus
             onChange={(e) => edit(e.target.value)}
             onKeyDown={onKeyDown}

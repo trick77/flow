@@ -1251,6 +1251,37 @@ describe("NewSession", () => {
       });
     });
 
+    it("fixes the kind while a spec is picked", async () => {
+      serve(compCatalog);
+      view({ sessions });
+      await shelf();
+      fireEvent.click(buildFrom("Rate limits"));
+      const field = await screen.findByLabelText(c.fromSpecPlaceholder);
+      expect(screen.queryByRole("tablist", { name: c.kindLabel })).toBeNull();
+      expect(field).not.toHaveAttribute("aria-keyshortcuts");
+      // Shift+Tab does what it always does; the chip stays.
+      expect(fireEvent.keyDown(field, { key: "Tab", shiftKey: true })).toBe(
+        true,
+      );
+      expect(
+        fireEvent.keyDown(field, { key: "Tab", shiftKey: true, repeat: true }),
+      ).toBe(true);
+      expect(screen.getByText(chip("Rate limits"))).toBeInTheDocument();
+      // Out of the box, the kind is free again.
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: c.fromSpecRemove.replace("{{title}}", "Rate limits"),
+        }),
+      );
+      expect(
+        screen.getByRole("tablist", { name: c.kindLabel }),
+      ).toBeInTheDocument();
+      expect(screen.getByLabelText(c.startPlaceholder)).toHaveAttribute(
+        "aria-keyshortcuts",
+        "Shift+Tab",
+      );
+    });
+
     it("starts from a spec with no text", async () => {
       serve(compCatalog);
       const props = view({ sessions });
@@ -1504,10 +1535,8 @@ describe("NewSession", () => {
       view({ sessions, specPick: { id: "harbor", seq: 1 } });
       expect(await screen.findByText(chip("Harbor spec"))).toBeInTheDocument();
       expect(screen.getByText(startQuestion("harbor"))).toBeInTheDocument();
-      expect(screen.getByRole("tab", { name: c.kindBuild })).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
+      // The chip stands in Build alone, the kind fixed with it.
+      expect(screen.queryByRole("tablist", { name: c.kindLabel })).toBeNull();
     });
 
     it("picks the spec a later link names, from a spec session too", async () => {
@@ -1519,10 +1548,8 @@ describe("NewSession", () => {
       expect(
         await screen.findByText(chip("Sandbox disk usage")),
       ).toBeInTheDocument();
-      expect(screen.getByRole("tab", { name: c.kindBuild })).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
+      // The chip stands in Build alone, the kind fixed with it.
+      expect(screen.queryByRole("tablist", { name: c.kindLabel })).toBeNull();
     });
 
     it("waits for the list to know the linked spec", async () => {
