@@ -132,7 +132,7 @@ describe("a course over two repositories", () => {
     expect(calls[0].body).not.toHaveProperty("go.head");
   });
 
-  it("names the repository in the texts and the word, with its merge commit", async () => {
+  it("names the repository in the texts and the word, without a head past the first", async () => {
     const calls = routeFetch({
       "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
     });
@@ -162,9 +162,77 @@ describe("a course over two repositories", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Go" }));
     await waitFor(() => expect(calls).toHaveLength(1));
+    // Ship's merge commit goes stale with its next fix commit: no head.
     expect(calls[0].body).toMatchObject({
       text: "Merge #130 in ship, release ship and deploy. Stay in this turn until the deploy is done: wait for the release to finish, then deploy.",
-      go: { through: "deploy", repo: S, head: shipHead },
+      go: { through: "deploy", repo: S },
+    });
+    expect(calls[0].body).not.toHaveProperty("go.head");
+  });
+
+  it("sends the course's head for the first repository", async () => {
+    const calls = routeFetch({
+      "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
+    });
+    const head = "a".repeat(40);
+    const c: Course = {
+      steps: [
+        step("units", "done"),
+        step("gate", "done", { repo: F }),
+        step("merge", "pending", { repo: F, commit: "c".repeat(40) }),
+        step("release", "pending", { repo: F }),
+        step("gate", "done", { repo: S }),
+        step("merge", "pending", { repo: S }),
+      ],
+      pulls: [
+        { number: 300, repo: F },
+        { number: 130, repo: S },
+      ],
+      head,
+    };
+    render(<View c={c} />);
+    fireEvent.click(screen.getByRole("radio", { name: "through Merge" }));
+    fireEvent.click(screen.getByRole("button", { name: "Go" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].body).toMatchObject({
+      text: "Merge #300 in flow",
+      go: { through: "merge", repo: F, head },
+    });
+  });
+
+  it("merges a self-releasing repository and deploys after its CI", async () => {
+    const calls = routeFetch({
+      "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
+    });
+    const c: Course = {
+      steps: [
+        step("units", "done"),
+        step("gate", "done", { repo: F }),
+        step("merge", "done", { repo: F, pr: 300 }),
+        step("release", "done", { repo: F }),
+        step("gate", "done", { repo: S }),
+        step("merge", "pending", { repo: S }),
+        step("release", "pending", { repo: S, selfRelease: true }),
+      ],
+      pulls: [
+        { number: 300, repo: F },
+        { number: 130, repo: S },
+      ],
+      head: "a".repeat(40),
+      deployable: true,
+    };
+    const { container } = render(<View c={c} />);
+    expect(
+      screen.getAllByRole("radio").map((r) => r.getAttribute("aria-label")),
+    ).toEqual(["through Merge", "through Deploy"]);
+    expect(container.querySelector(".wl-sub")).toHaveTextContent(
+      "merges #130 in ship, CI releases ship, deploys",
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Go" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].body).toMatchObject({
+      text: "Merge #130 in ship and deploy. Stay in this turn until the deploy is done: wait for ship's release in CI to finish, then deploy.",
+      go: { through: "deploy", repo: S },
     });
   });
 

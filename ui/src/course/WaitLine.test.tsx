@@ -264,7 +264,11 @@ describe("WaitLine", () => {
       ]);
       unmount();
       const ci = course(
-        [step("gate", "done"), step("merge", "pending"), step("release", "ci")],
+        [
+          step("gate", "done"),
+          step("merge", "pending"),
+          step("release", "pending", { selfRelease: true }),
+        ],
         { pull: { number: 20 }, deployable: true },
       );
       const { container, unmount: gone } = show(ci, "merge");
@@ -272,7 +276,7 @@ describe("WaitLine", () => {
         "through Merge",
         "through Deploy",
       ]);
-      expect(sub(container)).toBe("merges #20, deploys");
+      expect(sub(container)).toBe("merges #20, CI releases, deploys");
       gone();
       // Nothing past the merge: one button, named for it, no chain.
       const alone = course([step("gate", "done"), step("merge", "pending")], {
@@ -281,6 +285,73 @@ describe("WaitLine", () => {
       const r = show(alone, "merge");
       expect(buttons()).toEqual([["Merge #20", "btn primary"]]);
       expect(r.container.querySelector(".wl-sub")).toBeNull();
+    });
+
+    describe("a repository whose CI cuts the release", () => {
+      const selfReleasing = (more: Partial<Course> = {}) =>
+        course(
+          [
+            step("gate", "done"),
+            step("merge", "pending"),
+            step("release", "pending", { selfRelease: true }),
+          ],
+          { pull: { number: 20 }, head: HEAD, ...more },
+        );
+
+      it.each([
+        [
+          "through Deploy",
+          "merges #20, CI releases, deploys",
+          {
+            text: "Merge #20 and deploy. Stay in this turn until the deploy is done: wait for the release in CI to finish, then deploy.",
+            go: { through: "deploy", head: HEAD },
+          },
+        ],
+        [
+          "through Merge",
+          "merges #20, CI releases · deploy is offered after",
+          { text: "Merge #20", go: { through: "merge", head: HEAD } },
+        ],
+      ])("never asks the agent to release, %s", async (pick, line, body) => {
+        const calls = routeFetch({
+          "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
+        });
+        const { container } = show(
+          selfReleasing({ deployable: true }),
+          "merge",
+        );
+        fireEvent.click(screen.getByRole("radio", { name: pick }));
+        expect(sub(container)).toBe(line);
+        fireEvent.click(screen.getByRole("button", { name: "Go" }));
+        const b = await sent(calls);
+        expect({ text: b.text, go: b.go }).toEqual(body);
+      });
+
+      it("offers the merge alone on a course not deployable", async () => {
+        const calls = routeFetch({
+          "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
+        });
+        show(selfReleasing(), "merge");
+        expect(buttons()).toEqual([["Merge #20", "btn primary"]]);
+        fireEvent.click(screen.getByRole("button", { name: "Merge #20" }));
+        expect(await sent(calls)).toMatchObject({
+          text: "Merge #20",
+          go: { through: "merge", head: HEAD },
+        });
+      });
+
+      it("never asks for its release, merged or not", () => {
+        const merged = course(
+          [
+            step("gate", "done"),
+            step("merge", "done", { pr: 20 }),
+            step("release", "pending", { selfRelease: true }),
+          ],
+          { deployable: true },
+        );
+        const r = show(merged, "release");
+        expect(r.container).toBeEmptyDOMElement();
+      });
     });
 
     it("picks less with a click: filled up to it, the sub-line says what waits again", () => {

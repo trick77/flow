@@ -22,6 +22,9 @@ type Deployer interface {
 	// Any reports whether a deploy server is registered.
 	Any(ctx context.Context) (bool, error)
 	Targets(ctx context.Context, projectID string) ([]deploy.ProjectTarget, []deploy.ServerView, error)
+	// Targeted reports whether the project has a target on a server, kept a short while (deploy's targetedTTL);
+	// an error when that cannot be known.
+	Targeted(ctx context.Context, projectID string) (bool, error)
 	// Deploy starts a deploy; requestID makes it idempotent (the same id answers the run it started).
 	Deploy(ctx context.Context, projectID, server, composeProject, service, expectVersion, requestID string) (
 		deploy.ServerInfo, deploy.Run, error)
@@ -70,8 +73,9 @@ func (s *Service) deployOffered(ctx context.Context) bool {
 	return ok
 }
 
-// deployTargetWait bounds deployTargeted: Spec runs on every message's ensureHost, and a deploy server that does not
-// answer must not hold the send for the inventory's full askTimeout.
+// deployTargetWait bounds deployTargeted: Spec runs on every message's ensureHost (flowd reads the spec only when it
+// starts the host, but Flow cannot tell without asking), and a deploy server that does not answer must not hold the
+// send for the inventory's full askTimeout. The lookup goes on behind it and answers the next start.
 const deployTargetWait = 3 * time.Second
 
 // deployTargeted reports whether a project has a target on a registered deploy server, as the deploy tool's target
@@ -80,14 +84,14 @@ const deployTargetWait = 3 * time.Second
 func (s *Service) deployTargeted(ctx context.Context, projectID string) bool {
 	ctx, cancel := context.WithTimeout(ctx, deployTargetWait)
 	defer cancel()
-	targets, _, err := s.Deploy.Targets(ctx, projectID)
+	ok, err := s.Deploy.Targeted(ctx, projectID)
 	if err != nil {
 		if ctx.Err() == nil {
 			s.Log.Warn("deploy: reading the project's targets", "project", projectID, "err", err)
 		}
 		return false
 	}
-	return len(targets) > 0
+	return ok
 }
 
 // controlDeploy decides a deploy request: only a session that no session started deploys (childCaller).

@@ -88,10 +88,11 @@ export function waitOf(
     (gate === "done" || gate === "off")
   )
     return { kind: "merge", repo: at.repo };
-  // A release the repository's CI cuts (ci) is never the owner's.
+  // A release the repository's CI cuts (ci, selfRelease) is never the owner's.
   if (
     at.id === "release" &&
     at.state === "pending" &&
+    at.selfRelease !== true &&
     stepOf(course, "merge", at.repo)?.state === "done"
   )
     return { kind: "release", repo: at.repo };
@@ -152,6 +153,13 @@ function othersOpen(c: Course, repo?: string): boolean {
   );
 }
 
+// selfReleasing: repo's release is cut by its own CI (selfRelease, known
+// before the merge too; ci once it runs), never asked of the owner.
+function selfReleasing(c: Course, repo?: string): boolean {
+  const rel = stepOf(c, "release", repo);
+  return rel?.selfRelease === true || rel?.state === "ci";
+}
+
 // chainOf is how far the owner's word can go from a wait: the steps still to
 // come of the waiting repository, in order. The release only while it is the
 // owner's to ask (pending, as waitOf asks it; a CI cuts its own), the deploy
@@ -166,7 +174,10 @@ export function chainOf(
   if (kind === "deploy") return ["deploy"];
   if (kind !== "merge" && kind !== "release") return [];
   const chain: CourseGoThrough[] = kind === "merge" ? ["merge"] : [];
-  if (kind === "release" || stepOf(c, "release", repo)?.state === "pending")
+  if (
+    kind === "release" ||
+    (stepOf(c, "release", repo)?.state === "pending" && !selfReleasing(c, repo))
+  )
     chain.push("release");
   if (deployOpen(c) && !othersOpen(c, repo)) chain.push("deploy");
   return chain;
@@ -174,15 +185,13 @@ export function chainOf(
 
 const FULL = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-// headOf is the commit the owner's word holds for, as the refusal card
-// names it: the course's head for the first (or only) repository, another
-// one's merge commit; undefined unless a whole id.
+// headOf is the commit the owner's word holds for: the course's head, for
+// the first (or only) repository only, and only a whole id. Another
+// repository's merge commit goes stale with its next fix commit, and the
+// server drops a go whose head is not the repository's: none goes there.
 export function headOf(c: Course, repo?: string): string | undefined {
-  const at =
-    repo === undefined || repo === firstRepo(c)
-      ? c.head
-      : stepOf(c, "merge", repo)?.commit;
-  return at !== undefined && FULL.test(at) ? at : undefined;
+  if (repo !== undefined && repo !== firstRepo(c)) return undefined;
+  return c.head !== undefined && FULL.test(c.head) ? c.head : undefined;
 }
 
 // Say is how a wait line's button tells the orchestrator: a message as the
@@ -362,11 +371,14 @@ export function WaitLine({
         : t("act.mergeReleasePlainIn", { repo: name });
   const releaseLabel =
     name === undefined ? t("act.release") : t("act.releaseIn", { repo: name });
+  // The repository's CI cuts its release: the chain holds no Release, the
+  // texts never ask the agent for one.
+  const ciRelease = kind === "merge" && selfReleasing(course, repo);
   // Through Deploy from a merge: with the release, after the one a CI cuts,
   // or with none in the cycle.
   const mergeDeployText = (chain: readonly CourseGoThrough[]) => {
     const rel = chain.includes("release");
-    const ci = !rel && stepOf(course, "release", repo)?.state === "ci";
+    const ci = !rel && ciRelease;
     if (name === undefined) {
       if (pr === undefined)
         return rel
@@ -413,27 +425,37 @@ export function WaitLine({
         : t("act.deploy");
   // subOf says in words what Go through a step does, and the step the chain
   // holds past it: a release waits on the owner again, a deploy is offered.
+  // A release the CI cuts follows the merge whatever is picked.
   const target = course.deploy?.target;
   const subOf = (chain: readonly CourseGoThrough[], to: CourseGoThrough) => {
     const n = chain.indexOf(to);
     const parts = chain
       .slice(0, n + 1)
-      .map((s) =>
+      .flatMap((s) =>
         s === "merge"
-          ? name === undefined
-            ? pr !== undefined
-              ? t("go.merges", { pr })
-              : t("go.mergesPlain")
-            : pr !== undefined
-              ? t("go.mergesIn", { pr, repo: name })
-              : t("go.mergesPlainIn", { repo: name })
+          ? [
+              name === undefined
+                ? pr !== undefined
+                  ? t("go.merges", { pr })
+                  : t("go.mergesPlain")
+                : pr !== undefined
+                  ? t("go.mergesIn", { pr, repo: name })
+                  : t("go.mergesPlainIn", { repo: name }),
+              ...(ciRelease
+                ? [
+                    name === undefined
+                      ? t("go.ciReleases")
+                      : t("go.ciReleasesIn", { repo: name }),
+                  ]
+                : []),
+            ]
           : s === "release"
-            ? name === undefined
-              ? t("go.releases")
-              : t("go.releasesIn", { repo: name })
-            : target
-              ? t("go.deploysTo", { target })
-              : t("go.deploys"),
+            ? [
+                name === undefined
+                  ? t("go.releases")
+                  : t("go.releasesIn", { repo: name }),
+              ]
+            : [target ? t("go.deploysTo", { target }) : t("go.deploys")],
       );
     const rest = chain[n + 1];
     const tail =

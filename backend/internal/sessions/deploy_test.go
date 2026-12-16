@@ -61,6 +61,18 @@ func (f *fakeDeployer) Targets(_ context.Context, projectID string) ([]deploy.Pr
 	return f.targets, f.failed, f.targetsErr
 }
 
+// Targeted answers as deploy.Service does, without keeping anything.
+func (f *fakeDeployer) Targeted(ctx context.Context, projectID string) (bool, error) {
+	targets, failed, err := f.Targets(ctx, projectID)
+	switch {
+	case err != nil:
+		return false, err
+	case len(targets) == 0 && len(failed) > 0:
+		return false, errors.New("unasked")
+	}
+	return len(targets) > 0, nil
+}
+
 func (f *fakeDeployer) Deploy(_ context.Context, projectID, server, composeProject, service, expectVersion,
 	requestID string) (deploy.ServerInfo, deploy.Run, error) {
 	f.mu.Lock()
