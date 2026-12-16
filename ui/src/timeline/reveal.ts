@@ -15,3 +15,10 @@ export const revealKey = (r: Reveal) => `tool:${r.toolId}`;
 export const RevealContext = createContext<Reveal | undefined>(undefined);
 
 export const useRevealAsk = () => useContext(RevealContext);
+
+// OpenUnit shows a build at the call of a unit it ran as a subagent, as the
+// unit's line in the sidebar does (build's id, unit's id); null (no
+// provider): the unit opens nothing.
+export const OpenUnit = createContext<
+  ((sessionId: string, unitId: string) => void) | null
+>(null);

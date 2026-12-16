@@ -15,6 +15,7 @@ import {
   STATIONS,
   stationOf,
   stepKey,
+  unitCount,
   unitLabel,
   unitsOf,
   type Station,
@@ -54,11 +55,13 @@ export interface PlanningFrom {
 }
 
 // UnitRef is a unit as the units table names it: the code its title gives,
-// else its place among its step's units (n, from 1: the table's res.unit).
+// else its place among its step's units (n, from 1: the table's res.unit);
+// title is the rest of its title.
 export interface UnitRef {
   id: string;
   code?: string;
   n: number;
+  title?: string;
 }
 
 export interface Here {
@@ -96,8 +99,13 @@ function unitRef(c: Course, id: string) {
   if (!u) return undefined;
   const step: "units" | "fixes" = u.step === "fixes" ? "fixes" : "units";
   const n = unitsOf(c, step).indexOf(u) + 1;
-  const code = unitLabel(u.title).code;
-  const ref: UnitRef = code ? { id, code, n } : { id, n };
+  const { code, title } = unitLabel(u.title);
+  const ref: UnitRef = {
+    id,
+    n,
+    ...(code && { code }),
+    ...(title && { title }),
+  };
   return { u, step, ref };
 }
 
@@ -207,6 +215,8 @@ export interface SlipRow {
   // The step's passes (×n), from the course's spans.
   passes: number;
   version?: number;
+  // A units or fixes step's runs done of all, as the sidebar's line counts.
+  units?: { done: number; total: number };
   // The session the step happened in when not the lead.
   from?: string;
   here?: boolean;
@@ -312,6 +322,11 @@ export function slipOf(order: Order, o: SlipStatus): Slip {
     // A version of 0 is one the host did not count, as specVersion.
     const v = s.version ?? (s.id === "spec" ? s.spec?.version : undefined);
     const version = v !== undefined && v > 0 ? v : undefined;
+    // Only the lead's own steps carry runs: the planning's never do.
+    const units =
+      own && (s.id === "units" || s.id === "fixes")
+        ? unitCount(c, s.id)
+        : undefined;
     return {
       id: s.id,
       ...(s.repo !== undefined && { repo: s.repo }),
@@ -319,6 +334,7 @@ export function slipOf(order: Order, o: SlipStatus): Slip {
       ...(s.at !== undefined && { at: s.at }),
       passes: passesOf(s, spans),
       ...(version !== undefined && { version }),
+      ...(units && { units }),
       ...(from !== undefined && { from }),
       own,
     };

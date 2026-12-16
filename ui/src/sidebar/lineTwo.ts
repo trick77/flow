@@ -11,7 +11,7 @@ import {
   pullOf,
   releaseOf,
   stationOf,
-  unitsOf,
+  unitCount,
   type Now,
   type Station,
 } from "../course/model";
@@ -158,11 +158,8 @@ function stationLine(c: Course, n: Now & { step: CourseStep }): StationLine {
     return pull ? { ...at, say: "waits", pull } : { ...at, say: "waits" };
   }
   if (st.id === "units" || st.id === "fixes") {
-    const runs = unitsOf(c, st.id);
-    if (runs.length > 0) {
-      const done = runs.filter((u) => u.state === "done").length;
-      return { ...at, say: "step", units: { done, total: runs.length } };
-    }
+    const units = unitCount(c, st.id);
+    if (units) return { ...at, say: "step", units };
   }
   return { ...at, say: "step" };
 }

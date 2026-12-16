@@ -1,7 +1,10 @@
+import { useContext } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { CourseUnit } from "../../api/types.gen";
 import { formatNumber } from "../../i18n/format";
+import { OpenUnit } from "../../timeline/reveal";
+import { MainSession, OpenSession } from "../../timeline/SessionLink";
 import { useFormatDuration } from "../../timeline/time";
 import { Mark, type MarkKind } from "../Dot";
 import { unitLabel } from "../model";
@@ -18,16 +21,32 @@ const MARK: Record<CourseUnit["state"], MarkKind> = {
 // title, files, lines added and time, and a total once one is done. A
 // running unit shows no figures; a started session's are not seen here (a
 // dash), and the total then says it counts what was seen.
+// A unit's title opens it as its line in the sidebar does: one run as a
+// subagent shows its call in the build (sessionId's stream), one run as a
+// session opens that session, whatever page the table stands on.
 export function UnitsResult({
   units,
   total,
+  sessionId,
 }: {
   units: readonly CourseUnit[];
   // How long the step took once done; the total's time.
   total?: number;
+  // The build whose course the table shows.
+  sessionId?: string;
 }) {
   const { t } = useTranslation("course");
   const duration = useFormatDuration();
+  const openUnit = useContext(OpenUnit);
+  const openSession = useContext(OpenSession);
+  const mainOf = useContext(MainSession);
+  // A unit session no longer listed opens nothing: an unlisted id would
+  // fall to the app's own pick (as SessionLink's listedOnly).
+  const listed = (id: string) => mainOf === null || mainOf(id) !== undefined;
+  const opener = (u: CourseUnit) =>
+    u.session
+      ? openSession && listed(u.id) && (() => openSession(u.id))
+      : openUnit && sessionId && (() => openUnit(sessionId, u.id));
   if (units.length === 0) return null;
   const done = units.filter((u) => u.state === "done");
   const seen = done.filter((u) => !u.session);
@@ -55,6 +74,7 @@ export function UnitsResult({
       {units.map((u, i) => {
         const l = unitLabel(u.title);
         const figures = u.state !== "running";
+        const open = opener(u);
         return (
           <div
             key={u.id}
@@ -68,7 +88,13 @@ export function UnitsResult({
               {l.code ?? t("res.unit", { n: i + 1 })}
             </span>
             <span role="cell" title={l.title}>
-              {l.title}
+              {open ? (
+                <button type="button" className="rs-unit" onClick={open}>
+                  {l.title || (l.code ?? t("res.unit", { n: i + 1 }))}
+                </button>
+              ) : (
+                l.title
+              )}
             </span>
             <span role="cell" className="r fc">
               {figures && (u.session ? dash : formatNumber(u.files ?? 0))}

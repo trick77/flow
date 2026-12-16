@@ -49,24 +49,29 @@ export function SpecMark({
   );
 }
 
-// FrozenBar stands in for a built spec's composer: it takes no message, the
-// owner talks to its build session. Its ways out: the build, and a
-// revision (the one being written, else a new one: onRevise). A turn still
-// open (sessionId, running: one sent just before the freeze) keeps its Stop.
+// FrozenBar stands in for the composer of a session the owner does not talk
+// to: a built spec, a session another one started. text names the session
+// to talk to, lead opens it (its id, the button's words). A built spec's
+// other way out: a revision (the one being written, revisionId, else a new
+// one: onRevise). A turn still open (sessionId, running: one sent just
+// before the freeze) keeps its Stop.
 export function FrozenBar({
-  links,
+  text,
+  lead,
+  revisionId,
   onRevise,
   sessionId,
   running = false,
 }: {
-  links: SpecLinks;
+  text: string;
+  lead?: { id: string; label: string };
+  revisionId?: string;
   onRevise?: () => void;
   sessionId?: string;
   running?: boolean;
 }) {
   const { t } = useTranslation("shell");
   const open = useContext(OpenSession);
-  const revision = links.openRevision;
   const [stopping, setStopping] = useState(false);
   const slot = `frozen-stop-${sessionId ?? ""}`;
   useOwnedSlots(slot);
@@ -89,9 +94,7 @@ export function FrozenBar({
     <div className="dock-in">
       <div className="frozen" role="status">
         <Icon name="lock" />
-        <span className="frozen-t">
-          {t(links.superseded ? "frozenSuperseded" : "frozenBuilt")}
-        </span>
+        <span className="frozen-t">{text}</span>
         {running && sessionId && (
           <button
             type="button"
@@ -104,20 +107,20 @@ export function FrozenBar({
             {t("stopLabel", { ns: "composer" })}
           </button>
         )}
-        {links.buildId && open && (
+        {lead && open && (
           <button
             type="button"
             className="btn sm"
-            onClick={() => open(links.buildId ?? "")}
+            onClick={() => open(lead.id)}
           >
-            {t("openBuild")}
+            {lead.label}
           </button>
         )}
-        {revision && open ? (
+        {revisionId && open ? (
           <button
             type="button"
             className="btn sm"
-            onClick={() => open(revision.id)}
+            onClick={() => open(revisionId)}
           >
             {t("openRevision")}
           </button>

@@ -1,77 +1,58 @@
 import type { TFunction } from "i18next";
-import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { SessionSummary } from "../api/types.gen";
 import { isSpec, specReady } from "../shell/specs";
 export type BuildWay = "simple" | "orchestrated";
 
-// Trail is a step after the course's, kept by the view rather than the
-// course (a spec session's Build): it waits on the owner (its body shows
-// above the composer), is not due yet (pending), or is done.
-export interface Trail {
-  key: string;
-  name: string;
-  fact: string;
-  state: "wait" | "pending" | "done";
-  at?: string;
-  body?: ReactNode;
+type SpecState = Pick<
+  SessionSummary,
+  | "kind"
+  | "status"
+  | "specApprovedAt"
+  | "builtBy"
+  | "revisionOf"
+  | "revisionSentAt"
+>;
+
+// buildFoot is where a spec's approved plan goes, as the foot of its work
+// order's slip says it: a revision is never built on its own, its plan goes
+// to the build it was written for (sent yet or not); a built spec names its
+// build (buildTitle, when listed). Undefined for a spec still to build and
+// a session that is no spec.
+export function buildFoot(
+  s: SpecState,
+  t: TFunction<"course">,
+  buildTitle?: string,
+): string | undefined {
+  if (!isSpec(s)) return undefined;
+  if (s.revisionOf)
+    return s.revisionSentAt ? t("build.sent") : t("build.willSend");
+  if (!s.builtBy) return undefined;
+  return buildTitle
+    ? t("build.builtIn", { title: buildTitle })
+    : t("build.built");
 }
 
-// buildTrail is a spec session's Build step: the ways to build it while
-// it is ready (choice), the build it went to once built (buildTitle, when
-// listed). A revision is never built on its own: its approved plan goes to
-// the build it was written for, the step says whether it went yet.
-// Still to come while a plan waits or nothing is approved; undefined in a
-// session that is no spec.
-export function buildTrail(
-  s: Pick<
-    SessionSummary,
-    | "kind"
-    | "status"
-    | "specApprovedAt"
-    | "builtBy"
-    | "revisionOf"
-    | "revisionSentAt"
-  >,
-  t: TFunction<"course">,
-  // running: the spec session runs a turn.
-  o: { buildTitle?: string; choice: ReactNode; running?: boolean },
-): Trail | undefined {
-  if (!isSpec(s)) return undefined;
-  const base = { key: "build", name: t("build.name") };
-  if (s.revisionOf) {
-    return s.revisionSentAt
-      ? { ...base, fact: t("build.sent"), state: "done", at: s.revisionSentAt }
-      : { ...base, fact: t("build.willSend"), state: "pending" };
-  }
-  if (s.builtBy) {
-    return {
-      ...base,
-      fact: o.buildTitle
-        ? t("build.builtIn", { title: o.buildTitle })
-        : t("build.built"),
-      state: "done",
-    };
-  }
-  if (!specReady(s) || s.status === "plan")
-    return { ...base, fact: t("build.later"), state: "pending" };
-  // The approval comes within the spec session's turn, which the server
-  // lets no build interrupt: the choice shows once it can be clicked.
-  if (o.running)
-    return { ...base, fact: t("build.finishing"), state: "pending" };
-  return {
-    ...base,
-    fact: t("build.wait"),
-    state: "wait",
-    at: s.specApprovedAt,
-    body: o.choice,
-  };
+// buildWaits: a spec session's Build step waits on the owner's choice: its
+// plan approved and none waiting, neither built nor a revision. The
+// approval comes within the spec session's turn, which the server lets no
+// build interrupt: not while it runs one (running), so the choice shows
+// once it can be clicked.
+export function buildWaits(s: SpecState, running: boolean): boolean {
+  return (
+    isSpec(s) &&
+    !s.revisionOf &&
+    !s.builtBy &&
+    specReady(s) &&
+    s.status !== "plan" &&
+    !running
+  );
 }
 
 // BuildChoice is the waiting Build step's body: two cards, each a way to
 // build the approved spec, opening the new session page on this spec. It
-// shows only while the spec session runs no turn (buildTrail).
+// shows only while the spec session runs no turn (buildWaits).
 export function BuildChoice({
   onStart,
 }: {

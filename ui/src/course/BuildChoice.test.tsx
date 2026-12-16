@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 
 import i18n from "../i18n";
 import { course as en } from "../i18n/locales/en/course";
-import { BuildChoice, buildTrail } from "./BuildChoice";
+import { BuildChoice, buildFoot, buildWaits } from "./BuildChoice";
 
 const t = i18n.getFixedT(null, "course");
 const at = "2026-12-13T10:00:00Z";
@@ -11,53 +11,47 @@ const spec = {
   specApprovedAt: at,
   status: "done" as const,
 };
-const choice = { choice: <p>choice</p> };
 
-describe("buildTrail", () => {
-  it("waits with the choice while the spec is ready", () => {
-    const tr = buildTrail(spec, t, choice);
-    expect(tr?.state).toBe("wait");
-    expect(tr?.fact).toBe(en.build.wait);
-    render(tr?.body);
-    expect(screen.getByText("choice")).toBeInTheDocument();
+describe("buildWaits", () => {
+  it("waits on the choice while the spec is ready", () => {
+    expect(buildWaits(spec, false)).toBe(true);
   });
 
   it("offers no choice while the approval's turn runs", () => {
-    const tr = buildTrail(spec, t, { ...choice, running: true });
-    expect(tr).toMatchObject({ state: "pending", fact: en.build.finishing });
-    expect(tr?.body).toBeUndefined();
+    expect(buildWaits(spec, true)).toBe(false);
   });
 
   it("is still to come while a plan waits, and before the approval", () => {
-    for (const s of [
-      { ...spec, status: "plan" as const },
-      { ...spec, specApprovedAt: undefined },
-    ]) {
-      const tr = buildTrail(s, t, choice);
-      expect(tr).toMatchObject({ state: "pending", fact: en.build.later });
-      expect(tr?.body).toBeUndefined();
-    }
-  });
-
-  it("names the build once built, no choice", () => {
-    const tr = buildTrail({ ...spec, builtBy: "b" }, t, {
-      ...choice,
-      buildTitle: "Merge guard",
-    });
-    expect(tr).toMatchObject({ state: "done", fact: "Built in Merge guard" });
-    expect(tr?.body).toBeUndefined();
-  });
-
-  it("says where a revision's plan goes, never a choice", () => {
-    const open = buildTrail({ ...spec, revisionOf: "b" }, t, choice);
-    expect(open).toMatchObject({ state: "pending", fact: en.build.willSend });
-    expect(open?.body).toBeUndefined();
-    const sent = buildTrail(
-      { ...spec, revisionOf: "b", revisionSentAt: at },
-      t,
-      choice,
+    expect(buildWaits({ ...spec, status: "plan" }, false)).toBe(false);
+    expect(buildWaits({ ...spec, specApprovedAt: undefined }, false)).toBe(
+      false,
     );
-    expect(sent).toMatchObject({ state: "done", fact: en.build.sent, at });
+  });
+
+  it("never waits once built, nor in a revision", () => {
+    expect(buildWaits({ ...spec, builtBy: "b" }, false)).toBe(false);
+    expect(buildWaits({ ...spec, revisionOf: "b" }, false)).toBe(false);
+  });
+});
+
+describe("buildFoot", () => {
+  it("names the build once built", () => {
+    expect(buildFoot({ ...spec, builtBy: "b" }, t, "Merge guard")).toBe(
+      "Built in Merge guard",
+    );
+    expect(buildFoot({ ...spec, builtBy: "b" }, t)).toBe(en.build.built);
+  });
+
+  it("says where a revision's plan goes, sent or not", () => {
+    expect(buildFoot({ ...spec, revisionOf: "b" }, t)).toBe(en.build.willSend);
+    expect(buildFoot({ ...spec, revisionOf: "b", revisionSentAt: at }, t)).toBe(
+      en.build.sent,
+    );
+  });
+
+  it("says nothing of a spec still to build", () => {
+    expect(buildFoot(spec, t)).toBeUndefined();
+    expect(buildFoot({ ...spec, kind: "build" }, t)).toBeUndefined();
   });
 });
 

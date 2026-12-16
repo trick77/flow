@@ -180,8 +180,11 @@ export function endedSpec(row: Row): SessionSummary | undefined {
 
 // rowSection is the main session's section, raised by a child that waits for
 // the owner or works; how a child ended counts for nothing, but an open
-// revision's unseen end.
+// revision's unseen end. A steered course that waits on the owner (the row
+// says waits) asks as a status's wait does: no status carries it, and a
+// quiet limit must never hide it.
 export function rowSection(row: Row): SectionId {
+  if (courseWaits(row)) return "needs";
   let best = SECTION_ORDER.indexOf(ownSection(row.session));
   for (const c of row.children) {
     if (!childBusy(c)) continue;

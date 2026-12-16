@@ -11,6 +11,8 @@ export const course = {
     version: "v{{n}}",
     // A step's passes on the slip, when more than one.
     times: "×{{n}}",
+    // A units or fixes step's runs done of all, as the sidebar counts.
+    units: "{{done}}/{{total}}",
   },
   // The work order: the slip beside the stream, the stations row above it
   // on a narrow pane.
@@ -24,6 +26,7 @@ export const course = {
     hereShort: "here",
     // A unit revealed in the lead's own stream.
     shown: "shown: {{unit}}",
+    shownTitled: "shown: {{unit}} · {{title}}",
     // The stations row's button, for a screen reader.
     row: "Work order: {{station}}, {{step}}",
     rowPlain: "Work order",
@@ -167,16 +170,9 @@ export const course = {
     deploy: "Deploy",
     spec: "Spec",
   },
-  // A spec session's last marker, kept in the UI (the course has no such
-  // step): what builds the approved plan.
+  // A spec session's Build step, kept in the UI (the course has no such
+  // step): the ways to build the approved plan, and where it went.
   build: {
-    name: "Build",
-    wait: "Choose what builds it",
-    // Before the spec's plan is approved.
-    later: "Once the plan is approved",
-    // Approved, the spec session still busy: a turn runs, or a message is
-    // queued or on its way.
-    finishing: "Once the spec session is idle",
     simple: "New session, simple",
     simpleText:
       "One model builds from the spec. On the spec's model, within an hour of this session's last turn, it goes on from its warm context. No steps: you ask for release or deploy when you want them.",
@@ -186,10 +182,10 @@ export const course = {
     start: "Start",
     // The choices, for a screen reader.
     choices: "Ways to build it",
-    // The marker's fact once a session builds the spec.
+    // The slip's foot once a session builds the spec.
     builtIn: "Built in {{title}}",
     built: "Built",
-    // A revision's marker: its approved plan goes to the build by itself.
+    // A revision's slip foot: its approved plan goes to the build by itself.
     willSend: "Will be sent to the build session when approved",
     sent: "Sent to the build session",
   },

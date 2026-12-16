@@ -1,6 +1,8 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { CourseUnit } from "../../api/types.gen";
+import { OpenUnit } from "../../timeline/reveal";
+import { MainSession, OpenSession } from "../../timeline/SessionLink";
 import { unitLabel, UnitsResult } from "./UnitsResult";
 
 const unit = (id: string, more: Partial<CourseUnit> = {}): CourseUnit => ({
@@ -110,6 +112,51 @@ describe("UnitsResult", () => {
     const r = rows();
     expect(cells(r[2])).toEqual(["", "BE", "Bern", "–", "–", "2s"]);
     expect(cells(r[3])).toEqual(["", "", "2 units · seen", "6", "+412", ""]);
+  });
+
+  it("opens a unit as the sidebar does: a subagent's call in the build, a session's page", () => {
+    const openUnit = vi.fn();
+    const openSession = vi.fn();
+    render(
+      <OpenUnit.Provider value={openUnit}>
+        <OpenSession.Provider value={openSession}>
+          <UnitsResult
+            sessionId="build"
+            units={[
+              unit("toolu_1", { title: "ZH: Zurich" }),
+              unit("kid", { title: "BE: Bern", session: true }),
+            ]}
+          />
+        </OpenSession.Provider>
+      </OpenUnit.Provider>,
+    );
+    // The cells read as before: the title is the button's text.
+    expect(cells(rows()[1])).toEqual(["", "ZH", "Zurich", "0", "+0", ""]);
+    fireEvent.click(screen.getByRole("button", { name: "Zurich" }));
+    expect(openUnit).toHaveBeenCalledWith("build", "toolu_1");
+    expect(openSession).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Bern" }));
+    expect(openSession).toHaveBeenCalledWith("kid");
+    expect(openUnit).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens nothing without a way to: plain titles", () => {
+    render(<UnitsResult units={[unit("a", { title: "ZH: Zurich" })]} />);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("leaves a unit session no longer listed plain", () => {
+    render(
+      <MainSession.Provider value={() => undefined}>
+        <OpenSession.Provider value={vi.fn()}>
+          <UnitsResult
+            sessionId="build"
+            units={[unit("kid", { title: "BE: Bern", session: true })]}
+          />
+        </OpenSession.Provider>
+      </MainSession.Provider>,
+    );
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("has no total while none is done, and nothing without units", () => {

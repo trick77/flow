@@ -424,6 +424,26 @@ describe("a steered course's wait", () => {
     };
     expect(rowStatus(approved)).toBe("idle");
   });
+
+  it("puts a row that waits under Needs you, never behind the quiet limit", () => {
+    const waits = row("idle", merge("refused"));
+    expect(rowSection(waits)).toBe("needs");
+    expect(rowSection(row("idle", merge("pending")))).toBe("needs");
+    // A running turn or a course that is through asks nothing.
+    expect(rowSection(row("working", merge("pending")))).toBe("working");
+    expect(rowSection(row("idle", merge("done")))).toBe("idle");
+    const quiet = (id: string): Row => ({
+      session: s(id, "idle", "2026-11-26T08:00:00Z"),
+      children: [],
+    });
+    const got = cutRows([quiet("q1"), quiet("q2"), waits], undefined, 2);
+    expect(got.shown.map((r) => r.session.id)).toEqual(["q1", "p"]);
+    expect(got.hidden).toBe(1);
+    const sessions = [
+      { ...s("w", "idle", "2026-11-26T08:00:00Z"), course: merge("pending") },
+    ];
+    expect(ids(layoutByStatus(sessions).sections.needs)).toEqual([["w", []]]);
+  });
 });
 
 describe("shelved", () => {

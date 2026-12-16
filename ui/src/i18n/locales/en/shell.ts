@@ -13,6 +13,13 @@ export const shell = {
   frozenSuperseded:
     "This spec is superseded by a later revision. Talk to its build session.",
   openBuild: "Open the build",
+  // A started session's bar in place of the composer: who started it, the
+  // session to talk to, and the way there.
+  childBuild: "Started by the build. Talk to the build session.",
+  childSpec: "Started by the spec. Talk to the spec session.",
+  childSpecBuilt: "Started by the spec. Talk to the build session.",
+  childOther: "Started by another session. Talk to that session.",
+  openSpec: "Open the spec",
   revise: "Revise as a new spec",
   openRevision: "Open the revision",
   // The requests of a session it started, in the main session's view.

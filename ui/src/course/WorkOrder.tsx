@@ -7,7 +7,12 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
-import { formatDateTime, formatDayShort, formatTime } from "../i18n/format";
+import {
+  formatDateTime,
+  formatDayShort,
+  formatNumber,
+  formatTime,
+} from "../i18n/format";
 import { RecapLine, RecapNote, type Recap } from "../shell/Recap";
 import { usePopup } from "../shell/useMenu";
 import { useStepName } from "./Marks";
@@ -31,6 +36,9 @@ export interface WorkOrderProps {
   // something to show; a row without is no button.
   onStep?: (row: SlipRow) => void;
   canStep?: (row: SlipRow) => boolean;
+  // foot: a line of this page's own under the slip (a spec's: where its
+  // plan goes).
+  foot?: string;
   // The stream: the margins lie beside it.
   children?: ReactNode;
 }
@@ -76,6 +84,21 @@ export function StampMark({ stamp, at }: { stamp: Stamp; at?: string }) {
   return <span className={`wo-stamp s-${stamp}`}>{t(`stamp.${stamp}`)}</span>;
 }
 
+// UnitsCount is a units or fixes row's runs done of all, as the sidebar's
+// line counts them.
+function UnitsCount({ row }: { row: SlipRow }) {
+  const { t } = useTranslation("course");
+  if (!row.units) return null;
+  return (
+    <span className="wo-n">
+      {t("st.units", {
+        done: formatNumber(row.units.done),
+        total: formatNumber(row.units.total),
+      })}
+    </span>
+  );
+}
+
 // useMark is the line on the row where this session works: a unit shown
 // in the lead's own stream, or a session of the order other than the lead.
 function useMark(order: Order): string | undefined {
@@ -84,7 +107,12 @@ function useMark(order: Order): string | undefined {
   if (!here) return undefined;
   const unit =
     here.unit && (here.unit.code ?? t("res.unit", { n: here.unit.n }));
-  if (here.shown && unit) return t("wo.shown", { unit });
+  // A unit shown in the lead's stream has no page whose title names it:
+  // the mark does.
+  if (here.shown && unit)
+    return here.unit?.title
+      ? t("wo.shownTitled", { unit, title: here.unit.title })
+      : t("wo.shown", { unit });
   return unit ? t("wo.hereUnit", { unit }) : t("wo.here");
 }
 
@@ -107,12 +135,14 @@ function SlipView({
   slip,
   onStep,
   canStep,
+  foot,
   className,
 }: {
   order: Order;
   slip: Slip;
   onStep?: (row: SlipRow) => void;
   canStep?: (row: SlipRow) => boolean;
+  foot?: string;
   className: string;
 }) {
   const { t } = useTranslation("course");
@@ -157,6 +187,7 @@ function SlipView({
                               {t("st.version", { n: r.version })}
                             </span>
                           )}
+                          <UnitsCount row={r} />
                         </span>
                         <StampMark stamp={r.stamp} at={r.at} />
                         {at && fact && <span className="wo-f">{fact}</span>}
@@ -198,6 +229,7 @@ function SlipView({
             : t("wo.earlier", { count: earlier.cycles })}
         </p>
       )}
+      {foot && <p className="wo-foot">{foot}</p>}
     </nav>
   );
 }
@@ -210,11 +242,13 @@ function StationsRow({
   slip,
   onStep,
   canStep,
+  foot,
 }: {
   order: Order;
   slip: Slip;
   onStep?: (row: SlipRow) => void;
   canStep?: (row: SlipRow) => boolean;
+  foot?: string;
 }) {
   const { t } = useTranslation("course");
   const name = useStepName();
@@ -253,26 +287,32 @@ function StationsRow({
         aria-controls={open ? sheetId : undefined}
         onClick={() => setOpen((o) => !o)}
       >
-        {slip.stations.map((st, i) => (
-          <Fragment key={st.station}>
-            {i > 0 && <span className="wo-ln" aria-hidden="true" />}
-            <span
-              className={`wo-stc s-${st.stamp}${st.current ? " current" : ""}${st.here ? " here" : ""}`}
-            >
-              <span className="wo-d" />
-              <span className="wo-sn">{t(`station.${st.station}`)}</span>
-              {st.current && at && (
-                <span className="wo-cs">
-                  <span className="wo-cs-nm">
-                    {name(at.row.id, at.row.repo)}
+        {slip.stations.map((st, i) => {
+          // The lead's own page has no mark: a unit shown in its stream
+          // says so in the slip only.
+          const here = st.here && !order.here?.shown;
+          return (
+            <Fragment key={st.station}>
+              {i > 0 && <span className="wo-ln" aria-hidden="true" />}
+              <span
+                className={`wo-stc s-${st.stamp}${st.current ? " current" : ""}${here ? " here" : ""}`}
+              >
+                <span className="wo-d" />
+                <span className="wo-sn">{t(`station.${st.station}`)}</span>
+                {st.current && at && (
+                  <span className="wo-cs">
+                    <span className="wo-cs-nm">
+                      {name(at.row.id, at.row.repo)}
+                      <UnitsCount row={at.row} />
+                    </span>
+                    <StampMark stamp={at.row.stamp} at={at.row.at} />
                   </span>
-                  <StampMark stamp={at.row.stamp} at={at.row.at} />
-                </span>
-              )}
-              {st.here && <span className="wo-hm">{t("wo.hereShort")}</span>}
-            </span>
-          </Fragment>
-        ))}
+                )}
+                {here && <span className="wo-hm">{t("wo.hereShort")}</span>}
+              </span>
+            </Fragment>
+          );
+        })}
       </button>
       {open && (
         <div className="wo-sheet" id={sheetId}>
@@ -281,6 +321,7 @@ function StationsRow({
             slip={slip}
             onStep={step}
             canStep={canStep}
+            foot={foot}
             className="in-sheet"
           />
         </div>
@@ -296,6 +337,7 @@ export function WorkOrder({
   recap,
   onStep,
   canStep,
+  foot,
   children,
 }: WorkOrderProps) {
   const shows = order !== undefined && slip !== undefined;
@@ -311,6 +353,7 @@ export function WorkOrder({
                 slip={slip}
                 onStep={onStep}
                 canStep={canStep}
+                foot={foot}
               />
             )}
             <RecapLine recap={recap} />
@@ -324,6 +367,7 @@ export function WorkOrder({
             slip={slip}
             onStep={onStep}
             canStep={canStep}
+            foot={foot}
             className="in-margin"
           />
         )}
