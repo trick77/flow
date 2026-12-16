@@ -103,10 +103,14 @@ afterEach(() => {
 
 function View({
   steps,
+  earlier = [],
   hidden = false,
   dep = 1,
 }: {
   steps: string[];
+  // An earlier cycle's markers, above the current ones: no data-step
+  // (StepMarker's current).
+  earlier?: string[];
   hidden?: boolean;
   dep?: unknown;
 }) {
@@ -118,6 +122,11 @@ function View({
       <div ref={stage} className="wo-stage">
         <div className="timeline" data-testid="scroller">
           <div className="tl">
+            {earlier.map((s) => (
+              <button key={`old:${s}`} type="button" className="mk">
+                {s}
+              </button>
+            ))}
             {steps.map((s) => (
               <button key={s} type="button" className="mk" data-step={s}>
                 {s}
@@ -188,6 +197,24 @@ describe("useStepInView", () => {
     fireEvent.scroll(screen.getByTestId("scroller"));
     flush();
     expect(shown()).toBe("gate");
+  });
+
+  it("counts a view resting a few pixels short of the end as the end", () => {
+    tops = { plan: -3000, units: 300, gate: 700 };
+    // 3px short: within the stream's own bottom tolerance.
+    scrollTop = 3997;
+    render(<View steps={["plan", "units", "gate"]} />);
+    flush();
+    expect(shown()).toBe("gate");
+  });
+
+  it("marks nothing while the view stands in an earlier cycle", () => {
+    // The earlier cycle's release above the line, the current cycle's
+    // markers all below it.
+    tops = { units: 800, gate: 1200 };
+    render(<View earlier={["release"]} steps={["units", "gate"]} />);
+    flush();
+    expect(shown()).toBe("none");
   });
 
   it("reads anew when a section folds, without a scroll", () => {

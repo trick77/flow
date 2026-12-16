@@ -806,7 +806,9 @@ function useSlipStep(
     if (home === sessionId) pass?.open(row);
     else if (home !== undefined) openSession?.(home);
   };
-  return { canStep, onStep };
+  // The row's step ran in this page's stream.
+  const inStream = (row: SlipRow) => (row.from ?? leadId) === sessionId;
+  return { canStep, onStep, inStream };
 }
 
 // childBarKey words a started session's bar: who started it (its main
@@ -907,7 +909,11 @@ function ChildView({
       ? t("openMain", { title: titleOf(lead) })
       : t(lead.kind === "spec" ? "openSpec" : "openBuild");
   // Every step happened in another session: a row opens it.
-  const { canStep, onStep } = useSlipStep(order, session.id, sessions);
+  const { canStep, onStep, inStream } = useSlipStep(
+    order,
+    session.id,
+    sessions,
+  );
   return (
     <section
       className={
@@ -960,6 +966,7 @@ function ChildView({
             }}
             onStep={onStep}
             canStep={canStep}
+            inStream={inStream}
           >
             {downState && (
               <SandboxNotice
@@ -1388,13 +1395,18 @@ function MainView({
   }, [shown.items]);
   // A row goes where its step happened: its marker in this stream, or the
   // session it ran in (the spec's planning, the build seen from its spec).
-  const { canStep, onStep } = useSlipStep(order, session.id, sessions, {
-    has: (row) => newestPass.has(stepKey(row)),
-    open: (row) => {
-      const pass = newestPass.get(stepKey(row));
-      if (pass) openMarker(pass.key);
+  const { canStep, onStep, inStream } = useSlipStep(
+    order,
+    session.id,
+    sessions,
+    {
+      has: (row) => newestPass.has(stepKey(row)),
+      open: (row) => {
+        const pass = newestPass.get(stepKey(row));
+        if (pass) openMarker(pass.key);
+      },
     },
-  });
+  );
   // One poll of the session's ports for the header, the cards and the
   // links (PreviewProvider); phones list them in the More menu.
   const previewsOn = warm && !hidden;
@@ -1520,6 +1532,7 @@ function MainView({
               }}
               onStep={onStep}
               canStep={canStep}
+              inStream={inStream}
               foot={foot}
             >
               {downState && (

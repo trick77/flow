@@ -62,6 +62,8 @@ export function StepMarker({
   open,
   wait,
   rest = false,
+  newest,
+  current,
   onToggle,
 }: {
   item: MarkerItem;
@@ -71,6 +73,11 @@ export function StepMarker({
   // The session runs no more (a frozen spec): a pass never ended rests, its
   // running fact ("awaiting your look") is no longer true.
   rest?: boolean;
+  // The stream's newest pass of its step: its step's state is this pass's.
+  newest: boolean;
+  // A pass of the current cycle: only these carry the step key the slip
+  // reads (useStepInView); the slip shows the current cycle only.
+  current: boolean;
   onToggle: () => void;
 }) {
   const { t } = useTranslation("course");
@@ -84,9 +91,12 @@ export function StepMarker({
       ? summary(t, step, { course: item.course, wait })
       : "";
   const ms = sp.end !== undefined ? took([sp]) : undefined;
+  // An ended pass is done unless it is its step's newest and the step is
+  // not (a refused merge, a red gate): that one keeps its bare time.
+  const passed = !newest || step?.state === "done";
   // Done: the slip's stamp at the pass's end, then what it took.
   const time =
-    state === "done" && ms !== undefined ? (
+    state === "done" && passed && ms !== undefined ? (
       <>
         <StampMark stamp="done" at={sp.end} />
         <span>{duration(ms)}</span>
@@ -100,7 +110,7 @@ export function StepMarker({
     <button
       type="button"
       id={markerId(item.key)}
-      data-step={keyOf(item)}
+      data-step={current ? keyOf(item) : undefined}
       className={`mk ${state}`}
       aria-expanded={open}
       onClick={onToggle}
