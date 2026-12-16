@@ -213,6 +213,14 @@ func waits(st sessions.RunState) bool {
 	return !st.Archived && (st.Waiting || st.ChildrenWaiting)
 }
 
+// parked reports whether the session of a running target waits for the owner's answer to a plan with no turn open:
+// Flow stopped its host (idle) or the host died, and a plan outlives that, so nothing runs and nothing ends the run
+// until the owner answers, which may be never. Its target is over (finalize, end.parked), or the schedule would
+// claim no later run for the project; the session stays as it is, answerable.
+func parked(st sessions.RunState) bool {
+	return !st.Archived && event.SessionStatus(st.Status) == event.SessionStatusPlan && !st.TurnOpen
+}
+
 // start makes one pending target's session. A create that fails fails the target with the error's code, and the
 // owner is told: there is no session to find it in.
 func (s *Service) start(ctx context.Context, t Target) error {
@@ -287,7 +295,8 @@ func errorCode(err error) string {
 //   - a session the owner archived is over whatever its status.
 //   - anything else is not: working and queued run, approval, question and plan wait for the owner (the target stays
 //     running, and shows under "Needs you"), idle is a session whose first turn has not started. Such a target ends
-//     by RunMax at the latest, unless it waits for the owner.
+//     by RunMax at the latest, unless it waits for the owner. A plan that waits with no turn open is the one wait
+//     that ends the target (parked): nothing runs any more, and the plan may never be answered.
 func ended(st sessions.RunState, now time.Time, told bool) (over, failed bool) {
 	if st.Archived {
 		return true, st.Status == string(event.SessionStatusFailed)
@@ -350,6 +359,8 @@ func (s *Service) reconcile(ctx context.Context) error {
 			errs = append(errs, s.finalize(ctx, t, end{failed: true, code: CodeSessionFailed, removed: st.Archived}))
 		case over:
 			errs = append(errs, s.finalize(ctx, t, end{removed: st.Archived}))
+		case parked(st):
+			errs = append(errs, s.finalize(ctx, t, end{parked: true}))
 		case waits(st):
 			// Remembered on the target: the session's row forgets that it waited with its next status.
 			errs = append(errs, s.Store.TargetWaited(ctx, t.ID, now))
@@ -439,6 +450,11 @@ type end struct {
 	// known to the owner: the target ends without a note, and one that had not reported is unreported with
 	// CodeSessionRemoved, which is no failure of the schedule's.
 	removed bool
+	// parked: the session waits for the owner's answer to a plan with no host running (parked). The run is over and
+	// no failure; there is no status of its own for it: changed when the agent reported that, else unreported, as
+	// when the plan still expired with the stop. A reported nothing does not count: that would archive a session
+	// that asks the owner something. The session is not touched, and a later run keeps it (keeps).
+	parked bool
 }
 
 // finalize ends an open target, once: of two calls for it (the fast path and the reconcile) one writes, tells the
@@ -469,6 +485,7 @@ func (s *Service) finalize(ctx context.Context, t Target, e end) error {
 		f.Status, f.Error = StatusFailed, e.code
 	case t.ReportedOutcome == OutcomeChanged:
 		f.Status = StatusChanged
+	case e.parked:
 	case t.ReportedOutcome == OutcomeNothing:
 		f.Status = StatusNothing
 	case e.removed:

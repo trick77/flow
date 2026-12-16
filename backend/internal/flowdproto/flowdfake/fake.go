@@ -127,6 +127,8 @@ type Fake struct {
 	files map[string]map[string]string
 	// cleanupFails holds the sessions whose archive fails with ErrCleanupIncomplete (SetCleanupFails).
 	cleanupFails map[string]bool
+	// lostReplies holds the command ids whose reply is lost once (LoseReply).
+	lostReplies map[string]bool
 	// sessionLogDrops records every DropSessionLog call's session id, in order.
 	sessionLogDrops []string
 	// droppedHistory holds the history head of each session's last DropSessionLog call.
@@ -443,7 +445,9 @@ func (f *Fake) Session(_ context.Context, id string) (flowdproto.SessionState, e
 	if !ok {
 		return flowdproto.SessionState{}, fmt.Errorf("%w: session %s", flowdproto.ErrNotFound, id)
 	}
-	return h.state, nil
+	st := h.state
+	st.Busy = st.Hello && h.turn != "" // as the running host's hello says it
+	return st, nil
 }
 
 // SetHello sets whether a running session's host answers its hello (false: it is starting) and whether that says it
@@ -499,7 +503,8 @@ func (f *Fake) Spec(id string) (flowdproto.SessionSpec, bool) {
 
 // StopSession implements flowdproto.API: a running turn ends lost, as when the unit dies. As the host on a plain
 // stop (host.shutdown stop, which flowd sends first): a turn waiting on a plan ends interrupted and the plan stays
-// open (keepPlan). An archive (remove) expires it, and drops one an earlier stop left open.
+// open (keepPlan). An archive (remove) expires it, and one an earlier stop left open when a host runs to be told:
+// with none running nobody writes to the log, and the plan stays open in it.
 func (f *Fake) StopSession(_ context.Context, id string, remove bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -512,7 +517,7 @@ func (f *Fake) StopSession(_ context.Context, id string, remove bool) error {
 		f.keepPlan(h, "")
 	case h.turn != "":
 		f.endTurn(h, event.TurnOutcomeLost, "")
-	case remove && f.expireOpenPlan(h, ""):
+	case remove && h.state.Unit == flowdproto.UnitActive && f.expireOpenPlan(h, ""):
 		f.setStatus(h, event.SessionStatusDone)
 	}
 	h.state.Unit, h.state.Hello, h.state.PeerMessages, h.state.Release = flowdproto.UnitInactive, false, false, ""
@@ -648,10 +653,34 @@ func (f *Fake) setStatus(h *host, s event.SessionStatus) {
 	}
 }
 
-// Command implements flowdproto.API with the host's rules.
-func (f *Fake) Command(_ context.Context, c event.Command) (flowdproto.CommandResult, error) {
+// LoseReply makes the next Command with this id fail after the host took it, as when the reply is lost on the way
+// (flowd's relay: the request went out, no answer came back): the command is applied, the caller gets
+// flowdproto.ErrUnavailable and cannot tell.
+func (f *Fake) LoseReply(cmdID string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.lostReplies == nil {
+		f.lostReplies = map[string]bool{}
+	}
+	f.lostReplies[cmdID] = true
+}
+
+// Command implements flowdproto.API with the host's rules.
+func (f *Fake) Command(ctx context.Context, c event.Command) (flowdproto.CommandResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.lostReplies[c.ID] {
+		delete(f.lostReplies, c.ID)
+		if _, err := f.command(ctx, c); err != nil {
+			return flowdproto.CommandResult{}, err // refused: that answer is no reply to lose
+		}
+		return flowdproto.CommandResult{}, fmt.Errorf("%w: reply to %s lost", flowdproto.ErrUnavailable, c.ID)
+	}
+	return f.command(ctx, c)
+}
+
+// command is Command; callers hold mu.
+func (f *Fake) command(_ context.Context, c event.Command) (flowdproto.CommandResult, error) {
 	h, ok := f.sessions[c.Session]
 	if !ok {
 		return flowdproto.CommandResult{}, fmt.Errorf("%w: session %s", flowdproto.ErrNotFound, c.Session)
@@ -764,6 +793,21 @@ func (f *Fake) apply(h *host, cmd string, p any) {
 			m.Go = nil // the owner's word alone, as the host keeps it
 			p = &m
 		}
+		if h.turn == "" && h.openPlan != "" && (p.Origin != event.MessageOriginUser || len(h.queue) > 0) {
+			// As the host, while a plan a stop left open waits: a message that is not the owner's is queued and starts
+			// no turn, the plan stays open. The owner's expires it; behind older queued ones it is queued too, and the
+			// queue runs in its order.
+			m := *p
+			m.WhenBusy = event.WhenBusyQueue
+			h.queue = append(h.queue, m)
+			f.append(h, event.KindMessageQueued, cmd, event.MessageQueued{MessageID: p.MessageID, Text: p.Text,
+				Origin: p.Origin, FromSession: p.FromSession, Attachments: p.Attachments, Go: p.Go})
+			if p.Origin == event.MessageOriginUser {
+				f.expireOpenPlan(h, "")
+				f.drain(h)
+			}
+			return
+		}
 		if h.turn != "" && p.WhenBusy != event.WhenBusyInterrupt {
 			m := *p
 			if h.waitFor != "" || m.Origin != event.MessageOriginUser || len(m.Attachments) > 0 || m.Go != nil ||
@@ -852,11 +896,12 @@ func (f *Fake) apply(h *host, cmd string, p any) {
 	case *event.ChildStart:
 		f.append(h, event.KindChildStarted, cmd, event.ChildStarted(*p))
 	case *event.ChildReport:
-		// As the host: queued during a turn (never an interrupt), delivered as a turn of its own when idle.
+		// As the host: queued during a turn (never an interrupt) and behind a plan a stop left open, delivered as a
+		// turn of its own when idle.
 		r := *p
 		m := event.MessageSend{MessageID: cmd, Text: r.Summary, Origin: event.MessageOriginChildReport,
 			FromSession: r.Session, Report: &r}
-		if h.turn != "" {
+		if h.turn != "" || h.openPlan != "" {
 			h.queue = append(h.queue, m)
 			f.append(h, event.KindMessageQueued, cmd, event.MessageQueued{MessageID: m.MessageID, Text: m.Text,
 				Origin: m.Origin, FromSession: m.FromSession, Report: m.Report})
@@ -924,8 +969,8 @@ const PlanReplyText = "The owner approved the plan. Implement it."
 // replyOpenPlan is, as the host, the reply to a plan a stop left open, with no turn open: plan.resolved, then a
 // turn of its own under a message.user of origin plan_reply (the approval's line, or the rejection's feedback),
 // whose id is the command's; an approval's mode that differs from the session's is logged as session.settings
-// first. An approval under a mode cap of plan only resolves: the agent stays in plan, the session is done. Callers
-// hold mu.
+// first. An approval under a mode cap of plan only resolves: the agent stays in plan, the session is done, and the
+// queue behind the plan drains at once. Callers hold mu.
 func (f *Fake) replyOpenPlan(h *host, cmd string, p *event.PlanReply) {
 	h.openPlan = ""
 	mode := p.Mode
@@ -944,6 +989,7 @@ func (f *Fake) replyOpenPlan(h *host, cmd string, p *event.PlanReply) {
 		Decision: event.PlanDecision(p.Decision), Feedback: p.Feedback, Mode: mode})
 	if p.Decision == event.PlanReplyDecisionApproved && capped {
 		f.setStatus(h, event.SessionStatusDone)
+		f.drain(h)
 		return
 	}
 	if mode != "" && mode != h.spec.Mode {
@@ -1115,24 +1161,33 @@ func (f *Fake) endTurn(h *host, outcome event.TurnOutcome, cmd string) {
 		status = event.SessionStatusFailed
 	}
 	f.setStatus(h, status)
-	if len(h.queue) > 0 && outcome != event.TurnOutcomeLost {
-		m := h.queue[0]
-		if m.Report != nil {
-			// As the host: the report at the head goes in one turn with every report directly behind it.
-			n := 1
-			for n < len(h.queue) && h.queue[n].Report != nil {
-				n++
-			}
-			batch := slices.Clone(h.queue[:n])
-			h.queue = slices.Delete(h.queue, 0, n)
-			f.deliverReports(h, "", batch, true)
-			return
-		}
-		h.queue = h.queue[1:]
-		f.append(h, event.KindMessageDequeued, "", event.MessageDequeued{MessageID: m.MessageID,
-			Reason: event.DequeueReasonSent})
-		f.startTurn(h, "", m, nil)
+	if outcome != event.TurnOutcomeLost {
+		f.drain(h)
 	}
+}
+
+// drain starts, as the host with no turn open, the next queued message; nothing while a plan a stop left open
+// waits. Callers hold mu.
+func (f *Fake) drain(h *host) {
+	if h.turn != "" || len(h.queue) == 0 || h.openPlan != "" {
+		return
+	}
+	m := h.queue[0]
+	if m.Report != nil {
+		// As the host: the report at the head goes in one turn with every report directly behind it.
+		n := 1
+		for n < len(h.queue) && h.queue[n].Report != nil {
+			n++
+		}
+		batch := slices.Clone(h.queue[:n])
+		h.queue = slices.Delete(h.queue, 0, n)
+		f.deliverReports(h, "", batch, true)
+		return
+	}
+	h.queue = h.queue[1:]
+	f.append(h, event.KindMessageDequeued, "", event.MessageDequeued{MessageID: m.MessageID,
+		Reason: event.DequeueReasonSent})
+	f.startTurn(h, "", m, nil)
 }
 
 // Events implements flowdproto.API: the log after after, stream.caught_up, then every new event until ctx ends.

@@ -473,6 +473,62 @@ func TestPass_waitingAndStuck(t *testing.T) {
 	}
 }
 
+// A session that proposes a plan keeps its target running while its turn waits. Once Flow stopped its host (idle)
+// the plan stays open with no turn, and nobody may ever answer: the target ends, unreported and no failure, the
+// owner is told, the session is left as it is, and the schedule's next run starts and does not put it away.
+func TestPass_planNobodyAnswers(t *testing.T) {
+	for name, tc := range map[string]struct{ reported, want string }{
+		"no report":        {"", StatusUnreported},
+		"reported nothing": {OutcomeNothing, StatusUnreported}, // not archived: it asks the owner something
+		"reported changed": {OutcomeChanged, StatusChanged},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newWorkerRig(t)
+			r.svc.RunMax = 2 * time.Hour
+			addSchedule(t, r.st, "sc1", "p1")
+			r.pass()
+			one := r.of(r.runs("sc1")[0], "p1")
+			if tc.reported != "" {
+				r.report(one, tc.reported, "Said in a sentence.")
+			}
+			r.fs.set(*one.SessionID, func(st *sessions.RunState) {
+				st.Status, st.Waiting, st.TurnOpen = "plan", true, true
+			})
+			r.advance(3 * time.Hour)
+			r.pass()
+			if got := target(t, r.st, one.ID); got.Status != StatusRunning || got.WaitedAt == nil {
+				t.Fatalf("while the turn waits on the plan: %+v", got)
+			}
+			// The idle stop: the turn ended, the plan stays.
+			r.fs.set(*one.SessionID, func(st *sessions.RunState) { st.TurnOpen = false })
+			r.pass()
+			got := target(t, r.st, one.ID)
+			if got.Status != tc.want || got.Error != "" || got.FinishedAt == nil {
+				t.Fatalf("after the stop: %+v, want %s", got, tc.want)
+			}
+			if notes := r.sent(); len(notes) != 1 || notes[0].Kind == notify.KindTurnFailed {
+				t.Errorf("notes %+v, want the run told once, not as failed", notes)
+			}
+			if run := r.runs("sc1")[0]; run.FinishedAt == nil {
+				t.Errorf("the run is not over: %+v", run)
+			}
+			two := r.of(r.again("sc1"), "p1")
+			if two.ID == one.ID || two.Status != StatusRunning {
+				t.Fatalf("the next run: %+v", two)
+			}
+			r.finish(two, OutcomeChanged)
+			if r.fs.archiveCalls != 0 || len(r.fs.archived) != 0 || len(r.fs.settled) != 1 ||
+				r.fs.settled[0] != *two.SessionID {
+				t.Errorf("%d archive calls, archived %v, settled %v: the waiting session was touched",
+					r.fs.archiveCalls, r.fs.archived, r.fs.settled)
+			}
+			if got := target(t, r.st, one.ID); got.Replacement != ReplaceDone {
+				t.Errorf("replacement %q, want the waiting session left for good", got.Replacement)
+			}
+		})
+	}
+}
+
 // The done note's fast path and the reconcile end a target once between them: one note. A later turn of the owner's
 // is the session's own.
 func TestSessionEnded_withReconcileEndsOnce(t *testing.T) {

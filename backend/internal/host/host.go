@@ -218,8 +218,13 @@ type Host struct {
 	pendingPerm *event.PermissionRequested
 	// latePlan is the request id of a plan the owner has not answered and whose turn has ended (the host stopped with
 	// it open, or died): the plan stays open, with no turn. The owner's answer starts a turn that tells the agent
-	// (lateReply); any other turn that starts first closes it as expired (expireLate). Rebuilt from the log on start.
+	// (lateReply); a turn of the owner's or the provider's that starts first closes it as expired (expireLate), and
+	// nothing else starts one: another session's message or report waits in the queue behind it, and the queue does
+	// not drain. Rebuilt from the log on start.
 	latePlan string
+	// owed is the late plan's answer the log holds without what follows it (finishLate): the host before died behind
+	// its plan.resolved. Read from the log on start (recover), finished once by this host (settleOwed). nil for none.
+	owed *owedReply
 	// allowed: the requests (rememberKey) the owner allowed for this session although the provider offered no rule
 	// to remember; the host answers them itself. Rebuilt from the log on start, gone with the session.
 	allowed map[string]bool
@@ -306,6 +311,23 @@ type Host struct {
 	courseLive  bool
 	liveSince   time.Time       // when the host began to serve: a merge since gets its pin read (coursePin)
 	pinning     map[string]bool // merges whose pin is read or logged, by repo and merge time
+}
+
+// owedReply is a late plan's logged answer still to be finished: the reply's command id and its plan.resolved as the
+// log holds it (masked).
+type owedReply struct {
+	cmd      string
+	resolved event.PlanResolved
+}
+
+// turn reports whether the answer owes a turn that tells the agent; an approval that leaves plan in force owes only
+// the status.
+func (o *owedReply) turn() bool { return !resolvesOnly(o.resolved) }
+
+// resolvesOnly reports an answer to a late plan that starts no turn: approved with plan left in force (a cap of
+// plan), so there is nothing to implement.
+func resolvesOnly(r event.PlanResolved) bool {
+	return r.Decision == event.PlanDecisionApproved && r.Mode == event.PermissionModePlan
 }
 
 // beginReply marks a command reply as in flight; call the result once it is written.
@@ -410,6 +432,11 @@ func New(cfg Config) (*Host, error) {
 		}
 		h.seen[held.ID] = true
 	}
+	if h.status == event.SessionStatusPlan && h.latePlan == "" && h.owed == nil {
+		// The log closes the plan and says nothing after it (the host before died there, e.g. behind the expiry a
+		// turn's start wrote): no plan is open, so the session waits for none.
+		h.setStatus(event.SessionStatusDone)
+	}
 	return h, nil
 }
 
@@ -471,7 +498,10 @@ func idKey(key string) bool {
 // recover replays the log into the host's state: the seen command ids, status, the open turn and request, the queue.
 // A report's child.reported alone does not make its command seen: only its message.user (or message.queued) proves
 // the report was delivered, and a retry of one without it must still run its turn. A plan still open when its
-// turn.ended comes is the late plan, until its plan.resolved or the next turn.started.
+// turn.ended comes is the late plan, until its plan.resolved or the next turn.started. The owner's answer to it
+// (plan.resolved approved or rejected, under the reply's command id) is owed its end until the reply's message.user
+// follows, or, for an approval that leaves plan in force, a status: the command is seen either way, so a retry of
+// the reply is a duplicate and only the host can still finish it (settleOwed).
 func (h *Host) recover(events []event.Event) {
 	for _, e := range events {
 		switch {
@@ -495,10 +525,13 @@ func (h *Host) recover(events []event.Event) {
 			h.started = true
 		case *event.SessionStatusChanged:
 			h.status = p.Status
+			if h.owed != nil && !h.owed.turn() {
+				h.owed = nil // the status was all it owed
+			}
 		case *event.TurnStarted:
 			h.turns++
 			h.turn, h.turnStart = e.Turn, e.TS
-			h.latePlan = ""
+			h.latePlan, h.owed = "", nil
 			if h.providerTurn = p.Origin == event.TurnOriginProvider; h.providerTurn {
 				h.turnFrom = ""
 			}
@@ -506,6 +539,9 @@ func (h *Host) recover(events []event.Event) {
 			// The message that starts a turn is logged just before the turn.started; one steered into it is not its.
 			if h.turn == "" {
 				h.turnFrom = p.Origin
+			}
+			if h.owed != nil && e.Cmd == h.owed.cmd {
+				h.owed = nil
 			}
 		case *event.TurnEnded:
 			h.turn, h.providerTurn, h.turnFrom = "", false, ""
@@ -531,6 +567,9 @@ func (h *Host) recover(events []event.Event) {
 		case *event.PlanResolved:
 			if h.latePlan != "" && p.RequestID == h.latePlan {
 				h.latePlan = ""
+				if e.Cmd != "" && p.Decision != event.PlanDecisionExpired {
+					h.owed = &owedReply{cmd: e.Cmd, resolved: *p}
+				}
 				break // the late plan's end, written with no turn open: there is no request to close
 			}
 			h.pendingID, h.pendingKind, h.pendingPerm = "", "", nil
@@ -856,6 +895,12 @@ func (h *Host) Command(c event.Command) (duplicate bool, err error) {
 	if c.ID == "" || c.Session != h.cfg.Spec.Session.ID {
 		return false, &CommandError{Code: hostproto.CodeInvalid, Detail: "command id or session"}
 	}
+	if c.Kind != event.CmdHostShutdown {
+		// A command that comes before Pump got to it: what the log owes goes first, also ahead of a duplicate (the
+		// retry of the very reply that is owed its turn: Flow then finds that turn open and leaves the host running).
+		// A stop leaves it to the next host.
+		h.settleOwed()
+	}
 	if h.seen[c.ID] {
 		return true, nil
 	}
@@ -1124,8 +1169,9 @@ func (h *Host) apply(c event.Command, p any) error {
 		m := event.MessageSend{MessageID: cmd, Text: r.Summary, Origin: event.MessageOriginChildReport,
 			FromSession: r.Session, Report: &r}
 		switch {
-		case h.turn != "":
-			// Never an interrupt and never ahead: the parent's turn, and a request it waits on, go on undisturbed.
+		case h.turn != "" || h.latePlan != "":
+			// Never an interrupt and never ahead: the parent's turn, and a request it waits on, go on undisturbed. So
+			// does a plan that waits with no turn open: the report waits behind the owner's answer.
 			return h.enqueue(cmd, m, false)
 		case len(h.queue) > 0:
 			if err := h.enqueue(cmd, m, false); err != nil {
@@ -1161,9 +1207,11 @@ func (h *Host) apply(c event.Command, p any) error {
 				h.endTurn(event.TurnEnded{Outcome: event.TurnOutcomeInterrupted}, cmd)
 			}
 		}
-		if p.Reason == event.ShutdownReasonArchive && h.latePlan != "" {
-			// A plan an earlier stop left open: nobody answers it in an archived session.
+		if p.Reason == event.ShutdownReasonArchive && (h.latePlan != "" || h.owed != nil) {
+			// A plan an earlier stop left open: nobody answers it in an archived session. Nor is an answer the log
+			// still owes its turn finished there.
 			h.expireLate(cmd)
+			h.owed = nil
 			h.setStatus(event.SessionStatusDone)
 		}
 		h.send(c)
@@ -1192,13 +1240,11 @@ func (h *Host) settings(cmd string, c event.Command, p *event.SettingsSet) error
 const planApproved = "The owner approved the plan. Implement it."
 
 // lateReply runs the owner's answer to the late plan; callers hold mu, no turn is open. The adapter no longer holds
-// the request, so it gets no plan.reply: the answer is logged, and a turn of Flow's own message (origin plan_reply)
-// tells the agent. An approval puts its mode in force first, as a settings change, so the turn runs in it; one that
-// leaves plan in force (a cap of plan) starts no turn: there is nothing to implement. plan.resolved carries the
-// command's id, so a retry is a duplicate in this host's life and the next.
+// the request, so it gets no plan.reply: the answer is logged, and finishLate does the rest. plan.resolved carries
+// the command's id, so a retry is a duplicate in this host's life and the next; a host that dies behind it leaves
+// the rest owed to the next one (recover, settleOwed).
 func (h *Host) lateReply(cmd string, p *event.PlanReply) error {
 	resolved := event.PlanResolved{RequestID: p.RequestID, Decision: event.PlanDecision(p.Decision)}
-	text := planApproved
 	if p.Decision == event.PlanReplyDecisionApproved {
 		if resolved.Mode = p.Mode; resolved.Mode == "" {
 			resolved.Mode = h.continueMode()
@@ -1206,19 +1252,46 @@ func (h *Host) lateReply(cmd string, p *event.PlanReply) error {
 		resolved.Mode = capped(resolved.Mode, h.modeCap)
 	} else {
 		resolved.Feedback = p.Feedback
-		// plan.resolved is masked as written, message.user is not: the text is masked here.
-		text = h.maskString(adapterkit.PlanRejection(p.Feedback))
 	}
-	before := h.mode
+	before := capped(h.mode, h.modeCap)
 	if err := h.tryAppend(event.KindPlanResolved, cmd, "", resolved); err != nil {
 		return &CommandError{Code: hostproto.CodeInvalid, Detail: err.Error()}
 	}
 	h.latePlan = ""
-	if resolved.Mode == event.PermissionModePlan {
+	return h.finishLate(cmd, resolved, before)
+}
+
+// settleOwed finishes the answer to a late plan the host before logged and did not finish (owed); callers hold mu.
+// Once per log: the turn's message.user, or the status, ends the debt for every later host. The agent of this host
+// started in the approved mode already (observe took it from the logged plan.resolved), so no mode change is sent.
+func (h *Host) settleOwed() {
+	o := h.owed
+	if o == nil || h.stopped || h.turn != "" {
+		return
+	}
+	h.owed = nil
+	if err := h.finishLate(o.cmd, o.resolved, capped(h.mode, h.modeCap)); err != nil {
+		h.cfg.Log.Error("late plan answer: turn not started", "request", o.resolved.RequestID, "err", err)
+	}
+}
+
+// finishLate is what follows a late plan's logged answer (resolved, under the reply's command cmd); callers hold mu,
+// no turn is open. A turn of Flow's own message (origin plan_reply) tells the agent, and the queue drains behind it
+// as behind any turn. An approval puts its mode in force first when the agent runs in another (before), as a
+// settings change, so the turn runs in it; one that leaves plan in force (a cap of plan) starts no turn, there is
+// nothing to implement: the session is done and the queue drains at once, as it does behind a turn an approval ends.
+func (h *Host) finishLate(cmd string, resolved event.PlanResolved, before event.PermissionMode) error {
+	if resolvesOnly(resolved) {
 		h.setStatus(event.SessionStatusDone)
+		h.drain()
 		return nil
 	}
-	if resolved.Mode != "" && resolved.Mode != capped(before, h.modeCap) {
+	text := planApproved
+	if resolved.Decision != event.PlanDecisionApproved {
+		// plan.resolved is masked as written, message.user is not: the text is masked here.
+		text = h.maskString(adapterkit.PlanRejection(resolved.Feedback))
+	}
+	if resolved.Mode != "" && resolved.Mode != before {
 		set := event.SettingsSet{Mode: resolved.Mode}
 		c, err := event.NewCommand(cmd+"-mode", h.cfg.Spec.Session.ID, event.CmdSettingsSet, set)
 		if err == nil {
@@ -1226,7 +1299,7 @@ func (h *Host) lateReply(cmd string, p *event.PlanReply) error {
 		}
 		if err != nil {
 			// The approval is logged and its mode in force for the host: the next agent starts in it.
-			h.cfg.Log.Error("late plan approval: mode not sent", "request", p.RequestID, "err", err)
+			h.cfg.Log.Error("late plan approval: mode not sent", "request", resolved.RequestID, "err", err)
 		}
 	}
 	// The message's id is the command's, as a report's is: the adapter hears one id for both.
@@ -1240,6 +1313,23 @@ func (h *Host) lateReply(cmd string, p *event.PlanReply) error {
 
 // message runs a message.send: a turn of its own when idle, else as its whenBusy says; callers hold mu.
 func (h *Host) message(cmd string, p *event.MessageSend) error {
+	if h.turn == "" && h.latePlan != "" {
+		// A plan waits for the owner with no turn open. Only the owner's own message goes ahead of the answer, which
+		// expires the plan (openTurn); a message of another session must not cost the owner the plan and waits in
+		// the queue, as it would behind a turn that waits.
+		if p.Origin != event.MessageOriginUser {
+			return h.enqueue(cmd, *p, false)
+		}
+		if len(h.queue) > 0 {
+			// Queued first: a message that cannot be logged leaves the plan open. Then the queue moves again.
+			if err := h.enqueue(cmd, *p, p.WhenBusy == event.WhenBusyInterrupt); err != nil {
+				return err
+			}
+			h.expireLate("")
+			h.drain()
+			return nil
+		}
+	}
 	switch {
 	case h.turn == "" && len(h.queue) > 0:
 		// Idle with messages still queued (a host started held): the new one goes behind them, or ahead with
@@ -1915,6 +2005,7 @@ func (h *Host) sendNow(cmd, id string) error {
 	if h.turn != "" {
 		h.interrupt(cmd)
 	} else {
+		h.expireLate("") // the owner's act, as their message: it goes ahead of the plan's answer
 		h.drain()
 	}
 	return nil
@@ -2069,9 +2160,11 @@ func processGone(t event.TurnEnded) bool {
 
 // drain starts the next queued message when no turn runs. A report at the head goes in one turn with every report
 // queued directly behind it. Nothing starts while the adapter holds a steered message: the provider may start that
-// one's turn by itself at any moment, and a message sent then would meet a busy sidecar.
+// one's turn by itself at any moment, and a message sent then would meet a busy sidecar. Nor while a plan waits for
+// the owner with no turn open (latePlan), as nothing drains while a turn waits on the owner: the answer's turn goes
+// first, and what expires the plan (the owner's message or send now) does so before it drains.
 func (h *Host) drain() {
-	if h.turn != "" || len(h.queue) == 0 || len(h.handed) > 0 || h.stopped {
+	if h.turn != "" || len(h.queue) == 0 || len(h.handed) > 0 || h.stopped || h.latePlan != "" {
 		return
 	}
 	m := h.queue[0]
@@ -2491,8 +2584,10 @@ func (h *Host) Pump(ctx context.Context) error {
 	// Messages queued when the previous host died run first, in their order; a newer one queues behind them. Not
 	// for a host started only to log a lost turn after a sandbox start, or to take a held command (stop, reply,
 	// queue removal, settings): nobody asked for a turn, so they wait for the owner (Flow stops that host again at
-	// once; the next start drains).
+	// once; the next start drains). Whatever the reason, a late plan's answer the host before left unfinished is
+	// finished first (settleOwed), and a queue behind a plan still open stays (drain).
 	h.mu.Lock()
+	h.settleOwed()
 	if h.cfg.ResumeReason != event.ResumeReasonSandboxStart && h.cfg.ResumeReason != event.ResumeReasonCommand {
 		h.drain()
 	}
