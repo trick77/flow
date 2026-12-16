@@ -86,6 +86,51 @@ func TestClient_inventoryAndRuns(t *testing.T) {
 	}
 }
 
+func TestClient_pathSegments(t *testing.T) {
+	var mu sync.Mutex
+	var gotURI, gotPath string
+	var hits atomic.Int32
+	srv, c := newAgentServer(t, func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		mu.Lock()
+		gotURI, gotPath = r.RequestURI, r.URL.Path
+		mu.Unlock()
+		_, _ = io.WriteString(w, `{}`)
+	})
+	ctx := t.Context()
+	for _, tc := range []struct{ base, seg, uri, path string }{
+		{srv.URL, "flow", "/v1/x/flow", "/v1/x/flow"},
+		{srv.URL + "/agent/", "flow", "/agent/v1/x/flow", "/agent/v1/x/flow"},
+		{srv.URL, "a/b", "/v1/x/a%2Fb", "/v1/x/a/b"},
+		{srv.URL, "../../admin", "/v1/x/..%2F..%2Fadmin", "/v1/x/../../admin"},
+		{srv.URL, "x y", "/v1/x/x%20y", "/v1/x/x y"},
+		{srv.URL, "50%", "/v1/x/50%25", "/v1/x/50%"},
+		{srv.URL, "a?b#c", "/v1/x/a%3Fb%23c", "/v1/x/a?b#c"},
+	} {
+		var out struct{}
+		if _, err := c.do(ctx, http.MethodGet, tc.base, testToken, nil, &out, "v1", "x", tc.seg); err != nil {
+			t.Errorf("%q: %v", tc.seg, err)
+			continue
+		}
+		mu.Lock()
+		uri, path := gotURI, gotPath
+		mu.Unlock()
+		if uri != tc.uri || path != tc.path {
+			t.Errorf("%q: request URI %q path %q, want %q %q", tc.seg, uri, path, tc.uri, tc.path)
+		}
+	}
+	before := hits.Load()
+	for _, seg := range []string{"", ".", ".."} {
+		var out struct{}
+		if _, err := c.do(ctx, http.MethodGet, srv.URL, testToken, nil, &out, "v1", "x", seg); err == nil {
+			t.Errorf("segment %q accepted", seg)
+		}
+	}
+	if n := hits.Load(); n != before {
+		t.Errorf("refused segments sent %d requests", n-before)
+	}
+}
+
 func TestClient_errors(t *testing.T) {
 	long := strings.Repeat("é", 150)
 	for _, c := range []struct {
