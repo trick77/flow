@@ -1094,6 +1094,154 @@ button.picker[aria-disabled="true"]:hover {
   line-height: 1.25rem;
   text-align: center;
 }
+/* The kind diagrams: fixed 880-wide geometry, scrolled sideways rather than
+   shrunk below that width. */
+.kdiagram {
+  width: 100%;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.kdiagram svg {
+  display: block;
+  width: 100%;
+  min-width: 880px;
+  font-family: var(--font-sans);
+}
+.kd-bg {
+  fill: var(--color-popover);
+}
+.kd-line {
+  fill: none;
+  stroke: var(--color-muted);
+  stroke-width: 1.2;
+}
+.kd-line-rain {
+  stroke: var(--color-rain);
+}
+.kd-head {
+  fill: var(--color-muted);
+}
+.kd-head-rain {
+  fill: var(--color-rain);
+}
+.kd-tag {
+  fill: var(--color-muted);
+  font-size: 9px;
+  font-weight: 500;
+  text-anchor: middle;
+  letter-spacing: 0.06em;
+}
+.kd-tag-rain {
+  fill: var(--color-rain);
+}
+/* Boxes: start and end (term), a step, the ready spec (focal), an
+   optional step (dashed). */
+.kbox {
+  stroke-width: 1;
+}
+.kd-term {
+  fill: var(--color-popover);
+  stroke: var(--color-faint);
+}
+.kd-step {
+  fill: var(--color-card);
+  stroke: var(--color-border-strong);
+}
+.kd-focal {
+  fill: color-mix(in srgb, var(--color-accent-strong) 14%, transparent);
+  stroke: var(--color-accent-strong);
+}
+.kd-opt {
+  fill: var(--color-popover);
+  stroke: var(--color-faint);
+  stroke-dasharray: 4 3;
+}
+.kd-markbox {
+  fill: none;
+  stroke: var(--color-faint);
+  stroke-width: 0.8;
+}
+.kd-mark {
+  fill: var(--color-muted);
+  font-size: 8px;
+  font-weight: 500;
+  text-anchor: middle;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.kd-label {
+  fill: var(--color-ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-anchor: middle;
+}
+.kd-sub {
+  fill: var(--color-muted);
+  font-size: 11px;
+  text-anchor: middle;
+}
+.kd-sub-dim {
+  fill: var(--color-ink-dim);
+}
+.kd-rule {
+  stroke: color-mix(in srgb, var(--color-ink) 10%, transparent);
+  stroke-width: 0.8;
+}
+.kd-legend {
+  fill: var(--color-muted);
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+}
+.kd-legend-text {
+  fill: var(--color-muted);
+  font-size: 11px;
+}
+.kd-legend-opt {
+  fill: none;
+  stroke: var(--color-faint);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+.kd-lane {
+  stroke: var(--color-border-strong);
+  stroke-width: 1;
+}
+.kd-lane-label {
+  fill: var(--color-muted);
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+}
+/* A box as a button: hover, keyboard focus ring, selected. The selected
+   stroke is the ink colour, not a second accent. */
+.knode {
+  cursor: pointer;
+  outline: none;
+}
+.knode text {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.knode .kring {
+  fill: none;
+  stroke: var(--color-accent-strong);
+  stroke-width: 2;
+  opacity: 0;
+}
+.knode:focus-visible {
+  outline: none;
+}
+.knode:focus-visible .kring {
+  opacity: 1;
+}
+.knode:hover .kbox {
+  stroke: var(--color-muted);
+}
+.knode[aria-pressed="true"] .kbox {
+  stroke: var(--color-ink);
+  stroke-width: 1.6;
+}
 /* A spec session's fixed facts beside its model: muted, cut short of room
    rather than pushing the row wider than the page. */
 .picker.spec-chip {
