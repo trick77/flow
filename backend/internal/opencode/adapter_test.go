@@ -2043,9 +2043,10 @@ func TestCreateCarriesSettings(t *testing.T) {
 		variant string
 	}{
 		{"plan runs the plan agent with edits denied", event.PermissionModePlan, event.EffortDefault, "plan", planRules,
-			"high"},
+			""},
 		{"auto runs build with the flow tools' rules alone", event.PermissionModeAuto, event.EffortDefault, "build",
-			autoRules, "high"},
+			autoRules, ""},
+		{"high effort runs at high", event.PermissionModeAuto, event.EffortHigh, "build", autoRules, "high"},
 		{"low effort runs at low", event.PermissionModeAuto, event.EffortLow, "build", autoRules, "low"},
 		{"max effort runs at max", event.PermissionModeAuto, event.EffortMax, "build", autoRules, "max"},
 	} {
@@ -2570,19 +2571,24 @@ func TestSettingsSetModel(t *testing.T) {
 		return opencode.Model{ID: "deepseek-flash", ProviderID: "deepseek", Variant: variant}
 	}
 	for _, tc := range []struct {
-		name  string
-		start string
-		set   event.SettingsSet
+		name   string
+		start  string
+		effort event.Effort
+		set    event.SettingsSet
 		// want are the model calls after the first create's.
 		want []opencode.Model
 	}{
-		{"effort alone", model, event.SettingsSet{Effort: event.EffortLow}, []opencode.Model{flash("low")}},
-		{"effort with the same model named", model, event.SettingsSet{Model: model, Effort: event.EffortMax},
+		{"effort alone", model, "", event.SettingsSet{Effort: event.EffortLow}, []opencode.Model{flash("low")}},
+		{"effort with the same model named", model, "", event.SettingsSet{Model: model, Effort: event.EffortMax},
 			[]opencode.Model{flash("max")}},
-		{"an effort at the same variant", model, event.SettingsSet{Effort: event.EffortMedium}, nil},
-		{"model and effort", claude, event.SettingsSet{Model: model, Effort: event.EffortLow},
+		{"an effort at the same variant", model, "", event.SettingsSet{Effort: event.EffortMedium}, nil},
+		{"back to default sends no variant", model, event.EffortHigh, event.SettingsSet{Effort: event.EffortDefault},
+			[]opencode.Model{flash("")}},
+		{"an effort without a variant sends none", model, event.EffortLow, event.SettingsSet{Effort: event.EffortMedium},
+			[]opencode.Model{flash("")}},
+		{"model and effort", claude, "", event.SettingsSet{Model: model, Effort: event.EffortLow},
 			[]opencode.Model{flash("low")}},
-		{"an effort on a model without variants", claude, event.SettingsSet{Effort: event.EffortMax}, nil},
+		{"an effort on a model without variants", claude, "", event.SettingsSet{Effort: event.EffortMax}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFake(t)
@@ -2592,7 +2598,7 @@ func TestSettingsSetModel(t *testing.T) {
 				}
 				return "msg_second"
 			}
-			r := newRig(t, opts{serve: f, staticModel: tc.start})
+			r := newRig(t, opts{serve: f, staticModel: tc.start, effort: tc.effort})
 			r.send("m1", "one")
 			r.waitKind(event.KindTurnEnded, 1)
 			r.settings("s1", tc.set)

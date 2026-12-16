@@ -152,14 +152,14 @@ func ask(action string) Rule {
 
 // variants are the variants Flow runs a model at, by "providerID/modelID" and effort. They are the model's own, read
 // from the server's model list (GET /api/model, opencode 2.4.5: `deepseek/deepseek-flash` has none, low, high and max;
-// no medium, no xhigh). The default stays high, the owner's decision. A model whose variants are not known here is sent
-// none (the provider's default), since it may not have the one sent.
+// no medium, no xhigh). Default names none: every model runs at its provider's default unless an effort asks for a
+// level, the owner's decision. A model whose variants are not known here is sent none, since it may not have the one
+// sent.
 var variants = map[string]map[event.Effort]string{
 	"deepseek/deepseek-flash": {
-		event.EffortDefault: "high",
-		event.EffortLow:     "low",
-		event.EffortHigh:    "high",
-		event.EffortMax:     "max",
+		event.EffortLow:  "low",
+		event.EffortHigh: "high",
+		event.EffortMax:  "max",
 	},
 }
 
@@ -174,12 +174,8 @@ func hasVariant(m Model, e event.Effort) bool {
 	return ok
 }
 
-// variantFor is the variant a model runs at for an effort: the one its table names, the table's default entry for an
-// effort the model has no variant for (an empty one included), "" (the provider's default) for a model not listed.
+// variantFor is the variant a model runs at for an effort: the one its table names, "" (the provider's default) for
+// default, for an effort the model has no variant for and for a model not listed.
 func variantFor(m Model, e event.Effort) string {
-	table := variants[m.ProviderID+"/"+m.ID]
-	if v, ok := table[e]; ok {
-		return v
-	}
-	return table[event.EffortDefault]
+	return variants[m.ProviderID+"/"+m.ID][e]
 }

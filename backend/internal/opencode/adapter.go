@@ -3925,7 +3925,7 @@ func (r *run) variantChanged(before event.Effort) bool {
 
 // resetEffort puts the effort back to default after a model change when the new model has no variant for it, and tells
 // the log. The adapter decides it, not Flow's server: the server knows the effort only from the session row, which lags
-// the log, so right after an effort change it would judge a model change by the level before it. No call: the model's own named the table's default variant already (variantFor).
+// the log, so right after an effort change it would judge a model change by the level before it. No call: the model change sent no variant already, which is default's (variantFor).
 func (r *run) resetEffort(c event.Command) {
 	m, _ := splitModel(r.model)
 	if r.effort == event.EffortDefault || hasVariant(m, r.effort) {
