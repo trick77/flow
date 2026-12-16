@@ -84,16 +84,19 @@ const (
 	recapReadFailed
 )
 
-// recapTurn is one finished turn's items; to is the seq of its turn.ended.
+// recapTurn is one finished turn's items; to is the seq of its turn.ended. said counts the runes of every top-level
+// text of the agent in the turn, not only the last one that became an item: a long turn says most of it on the way.
 type recapTurn struct {
 	items []helper.RecapItem
 	to    int64
+	said  int
 }
 
-// recapChunk is the turns one call covers, up to to.
+// recapChunk is the turns one call covers, up to to; said is the sum of theirs.
 type recapChunk struct {
 	items []helper.RecapItem
 	to    int64
+	said  int
 }
 
 // RunRecap runs RecapPass at once and then every RecapTick until ctx ends; at once returns without Recaps. A failed
@@ -372,7 +375,7 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 		// An archived session without a recap gets its first stage recapped however short: it is not followed
 		// anymore, and would otherwise end with none.
 		first := archived && recap == "" && stored == 0 && recapHasText(c.items)
-		if skip || (recapSmall(c.items) && !first) {
+		if skip || (recapSmall(c) && !first) {
 			// A small slice alone in a session still at work would be skipped for good; postpone it and pack it
 			// with what follows. A quiet session or one with turns left past this chunk keeps today's cursor move.
 			if !skip && !archived && !quiet && i == len(chunks)-1 && c.to >= se.TurnEndSeq {
@@ -542,28 +545,39 @@ func (s *Service) recapRead(ctx context.Context, api flowdproto.API, se Session,
 }
 
 // recapFolder groups events into finished turns as they are read, each ending at its turn.ended, and hands each to
-// the packer; an unfinished turn's events are dropped. Owner messages and commits keep their place, the last pull
-// request snapshot and the agent's last top-level reply close the turn. A subagent's text and a child's report are
-// left out, and every text is kept only up to helper.RecapItemRunes, as the helper cuts it anyway.
+// the packer; an unfinished turn's events are dropped. Owner messages, the spec one carries and commits keep their
+// place, the plan proposed last, the last pull request snapshot and the agent's last top-level reply close the turn.
+// A turn that ended in an error takes the reply before the last when there is one: the last is the provider's error
+// line ("You've hit your limit"), not the agent's word. A subagent's text and a child's report are left out, and
+// every text is kept only up to helper.RecapItemRunes, as the helper cuts it anyway.
 type recapFolder struct {
 	pack  recapPacker
 	cur   []helper.RecapItem
 	agent string
+	prev  string // the top-level reply before agent
+	said  int
+	plan  string
 	prs   *event.PullRequestsUpdated
 }
 
 func (f *recapFolder) add(e event.Event) {
 	switch e.Kind {
 	case event.KindTurnEnded:
-		f.pack.add(recapTurn{items: f.items(), to: e.Seq})
-		f.cur, f.agent, f.prs = nil, "", nil
+		if p, err := e.Payload(); err == nil {
+			if te, ok := p.(*event.TurnEnded); ok && f.prev != "" &&
+				(te.Outcome == event.TurnOutcomeError || te.ErrorCode != "") {
+				f.agent = f.prev
+			}
+		}
+		f.pack.add(recapTurn{items: f.items(), to: e.Seq, said: f.said})
+		f.reset()
 		return
 	case event.KindAssistantText:
 		if e.ParentTool != "" {
 			return
 		}
 	case event.KindMessageUser, event.KindCommitsAdded, event.KindPullRequestsUpdated, event.KindCourseRefused,
-		event.KindCourseOverridden:
+		event.KindCourseOverridden, event.KindPlanProposed:
 	default:
 		return
 	}
@@ -575,10 +589,25 @@ func (f *recapFolder) add(e event.Event) {
 	case *event.UserMessage:
 		switch p.Origin {
 		case event.MessageOriginUser, event.MessageOriginParentSession, event.MessageOriginPeerSession:
-			f.cur = append(f.cur, recapItem(helper.RecapOwner, messageText(p)))
+			if p.Spec == nil {
+				f.cur = append(f.cur, recapItem(helper.RecapOwner, messageText(p)))
+				break
+			}
+			// The spec says what the session is about; messageText's stand-in for a message without text would
+			// only repeat its title.
+			f.cur = append(f.cur, recapItem(helper.RecapSpec, strings.TrimSpace(p.Spec.Title+"\n"+p.Spec.Plan)))
+			if p.Text != "" {
+				f.cur = append(f.cur, recapItem(helper.RecapOwner, p.Text))
+			}
 		}
+	case *event.PlanProposed:
+		f.plan = firstRunes(p.Plan, helper.RecapItemRunes)
 	case *event.AssistantText:
+		if f.agent != "" {
+			f.prev = f.agent
+		}
 		f.agent = firstRunes(p.Text, helper.RecapItemRunes)
+		f.said += utf8.RuneCountInString(strings.TrimSpace(p.Text))
 	case *event.CommitsAdded:
 		f.cur = append(f.cur, recapItem(helper.RecapCommit, fmt.Sprintf("%d commit(s) in %s", p.Count, p.Repo)))
 	case *event.PullRequestsUpdated:
@@ -601,6 +630,9 @@ func short(sha string) string { return sha[:min(len(sha), 7)] }
 // items is the current turn's items as its end closes them.
 func (f *recapFolder) items() []helper.RecapItem {
 	items := f.cur
+	if f.plan != "" {
+		items = append(items, recapItem(helper.RecapPlan, f.plan))
+	}
 	if f.prs != nil {
 		for _, it := range f.prs.Items {
 			if it.Number > 0 {
@@ -619,9 +651,14 @@ func (f *recapFolder) items() []helper.RecapItem {
 // archived session's cut-off last turn. Without text they are dropped.
 func (f *recapFolder) tail(to int64) {
 	if items := f.items(); recapHasText(items) {
-		f.pack.add(recapTurn{items: items, to: to})
+		f.pack.add(recapTurn{items: items, to: to, said: f.said})
 	}
-	f.cur, f.agent, f.prs = nil, "", nil
+	f.reset()
+}
+
+// reset starts the next turn.
+func (f *recapFolder) reset() {
+	f.cur, f.agent, f.prev, f.said, f.plan, f.prs = nil, "", "", 0, "", nil
 }
 
 func recapItem(kind, text string) helper.RecapItem {
@@ -669,6 +706,7 @@ func (p *recapPacker) add(t recapTurn) {
 		}
 	}
 	p.cur.items = append(p.cur.items, t.items...)
+	p.cur.said += t.said
 	p.cur.to, p.size, p.open = t.to, p.size+n, true
 }
 
@@ -682,13 +720,17 @@ func (p *recapPacker) result() []recapChunk {
 	return p.chunks
 }
 
-// recapSmall: under recapSmallRunes of owner and agent text and no commit or pull request.
-func recapSmall(items []helper.RecapItem) bool {
-	n := 0
-	for _, it := range items {
+// recapSmall: under recapSmallRunes of owner text and of everything the agent said at top level, and no commit,
+// pull request, spec or plan. The agent's text counts whole, not by its item: a long turn of many short notes that
+// ended in an error line is no small one.
+func recapSmall(c recapChunk) bool {
+	n := c.said
+	for _, it := range c.items {
 		switch it.Kind {
-		case helper.RecapCommit, helper.RecapPullRequest:
+		case helper.RecapCommit, helper.RecapPullRequest, helper.RecapSpec, helper.RecapPlan:
 			return false
+		case helper.RecapAgent:
+			continue // in said
 		}
 		n += utf8.RuneCountInString(strings.TrimSpace(it.Text))
 	}

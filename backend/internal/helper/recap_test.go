@@ -94,14 +94,16 @@ func TestRecap_inputFault(t *testing.T) {
 
 func TestRecapMessage(t *testing.T) {
 	msg, ok := recapMessage(RecapInput{Title: "Fix  the\nbuild", Delta: []RecapItem{
+		{RecapSpec, "Faster  build\n# Plan"},
 		{RecapOwner, "  please\n\n fix   it  "},
+		{RecapPlan, "# Steps"},
 		{RecapAgent, "   "},
 		{RecapCommit, "abc123 ci: fix"},
 		{RecapPullRequest, "#7 opened"},
 		{RecapAgent, strings.Repeat("ä", 2000)},
 	}})
-	want := "Title: Fix the build\n\nEntries so far: none\n\nSince the last entry:\n[person] please fix it\n" +
-		"[commit] abc123 ci: fix\n[pull request] #7 opened\n[agent] " + strings.Repeat("ä", RecapItemRunes)
+	want := "Title: Fix the build\n\nEntries so far: none\n\nSince the last entry:\n[spec] Faster build # Plan\n[person] please fix it\n" +
+		"[plan] # Steps\n[commit] abc123 ci: fix\n[pull request] #7 opened\n[agent] " + strings.Repeat("ä", RecapItemRunes)
 	if !ok || msg != want {
 		t.Errorf("message %q, %v", msg, ok)
 	}

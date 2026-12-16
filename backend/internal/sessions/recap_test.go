@@ -319,6 +319,96 @@ func TestRecap_smallDelta(t *testing.T) {
 	}
 }
 
+// oneDelta recaps the quiet session whose log is evs, ending at end, and returns the one call's delta.
+func oneDelta(t *testing.T, evs []event.Event, end int64) []helper.RecapItem {
+	t.Helper()
+	r, now, rc, lg := recapRig(t)
+	dueSession(t, r, lg, evs, end, now.Add(-time.Hour))
+	if n := recapPass(t, r); n != 1 || len(rc.inputs()) != 1 {
+		t.Fatalf("stored %d, calls %d", n, len(rc.inputs()))
+	}
+	return rc.inputs()[0].Delta
+}
+
+func specMessage(t *testing.T, seq int64, text string, spec event.MessageSpec) event.Event {
+	return recapEv(t, seq, event.KindMessageUser,
+		event.UserMessage{Text: text, Origin: event.MessageOriginUser, Spec: &spec})
+}
+
+// A build from a spec is about the spec, whatever the owner typed with it: the first message's spec is an item of
+// its own, title and plan, in front of the typed text, and alone makes the stage worth an entry. Without typed text
+// no stand-in line repeats the title. A revision sent later is one again.
+func TestRecap_spec(t *testing.T) {
+	spec := event.MessageSpec{SessionID: "sp", Title: "Nested specs", Plan: "# Every build lists its specs"}
+	want := []helper.RecapItem{
+		{Kind: helper.RecapSpec, Text: "Nested specs\n# Every build lists its specs"},
+		{Kind: helper.RecapOwner, Text: "ship it"},
+		{Kind: helper.RecapAgent, Text: "ok"},
+	}
+	got := oneDelta(t, []event.Event{specMessage(t, 1, "ship it", spec), agentText(t, 2, "ok"), turnEnd(t, 3)}, 3)
+	if !slices.Equal(got, want) {
+		t.Errorf("with text %+v", got)
+	}
+	got = oneDelta(t, []event.Event{specMessage(t, 1, "", spec), agentText(t, 2, "ok"), turnEnd(t, 3)}, 3)
+	if !slices.Equal(got, []helper.RecapItem{want[0], want[2]}) {
+		t.Errorf("without text %+v", got)
+	}
+	revised := event.MessageSpec{SessionID: "sp2", Title: "Nested specs", Plan: "# Older specs fold",
+		Revision: event.SpecRevisionApproved}
+	got = oneDelta(t, []event.Event{owner(t, 1, long(300)), agentText(t, 2, "ok"), turnEnd(t, 3),
+		specMessage(t, 4, "", revised), agentText(t, 5, "ok"), turnEnd(t, 6)}, 6)
+	if len(got) != 4 || got[2] != (helper.RecapItem{Kind: helper.RecapSpec, Text: "Nested specs\n# Older specs fold"}) {
+		t.Errorf("revision %+v", got)
+	}
+}
+
+// A spec session is about its plan: the plan proposed last in a turn is an item, and makes the stage worth an entry.
+func TestRecap_plan(t *testing.T) {
+	got := oneDelta(t, []event.Event{
+		owner(t, 1, "plan it"),
+		recapEv(t, 2, event.KindPlanProposed, event.PlanProposed{RequestID: "a", Plan: "# First try"}),
+		recapEv(t, 3, event.KindPlanProposed, event.PlanProposed{RequestID: "b", Plan: "# Second try"}),
+		agentText(t, 4, "ok"),
+		turnEnd(t, 5),
+	}, 5)
+	want := []helper.RecapItem{
+		{Kind: helper.RecapOwner, Text: "plan it"},
+		{Kind: helper.RecapPlan, Text: "# Second try"},
+		{Kind: helper.RecapAgent, Text: "ok"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("delta %+v", got)
+	}
+}
+
+// A long turn of short notes that ends in the provider's error line (an orchestrator's build cut by a rate limit) is
+// no small stage: everything the agent said counts, and its item is the note before the error line. A turn that
+// ended well keeps its last reply, and so does a failed one with a single text.
+func TestRecap_longTurnEndsInError(t *testing.T) {
+	failed := recapEv(t, 9, event.KindTurnEnded,
+		event.TurnEnded{Outcome: event.TurnOutcomeError, ErrorCode: "rate_limit"})
+	evs := []event.Event{owner(t, 1, "ok go")}
+	for seq := int64(2); seq <= 7; seq++ {
+		evs = append(evs, agentText(t, seq, "note "+long(40)))
+	}
+	evs = append(evs, agentText(t, 8, "You've hit your limit"), failed)
+	want := []helper.RecapItem{
+		{Kind: helper.RecapOwner, Text: "ok go"},
+		{Kind: helper.RecapAgent, Text: "note " + long(40)},
+	}
+	if got := oneDelta(t, evs, 9); !slices.Equal(got, want) {
+		t.Errorf("failed turn %+v", got)
+	}
+	evs[len(evs)-1] = turnEnd(t, 9)
+	if got := oneDelta(t, evs, 9); len(got) != 2 || got[1].Text != "You've hit your limit" {
+		t.Errorf("turn that ended well %+v", got)
+	}
+	got := oneDelta(t, []event.Event{owner(t, 1, long(300)), agentText(t, 2, "the only text"), failed}, 9)
+	if len(got) != 2 || got[1].Text != "the only text" {
+		t.Errorf("failed turn with one text %+v", got)
+	}
+}
+
 // A delta over the budget is split at a turn's end into calls in log order; the second sees the first's entry.
 func TestRecap_split(t *testing.T) {
 	r, now, rc, lg := recapRig(t)
