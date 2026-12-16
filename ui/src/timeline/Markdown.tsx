@@ -126,45 +126,51 @@ function Checkbox({ checked }: { checked?: boolean }) {
   );
 }
 
-// CodeBlock is a fenced block with its language and a copy button. The
-// button copies the block's text alone, without the fence, and stays visible:
-// a touch screen has no hover to reveal it.
-function CodeBlock({ lang, code }: { lang: string; code: string }) {
+// CopyButton copies text, an icon alone: a check or an x says for a moment
+// how it went, in its accessible name too. A code block's and a message's.
+export function CopyButton({ text, label }: { text: string; label: string }) {
   const { t } = useTranslation("timeline");
-  // A copy's outcome, shown for a moment (as the other copy buttons).
   const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
   useEffect(() => {
     if (copy === "idle") return;
     const id = setTimeout(() => setCopy("idle"), 1500);
     return () => clearTimeout(id);
   }, [copy]);
-  const label =
+  const name =
     copy === "copied"
       ? t("codeCopied")
       : copy === "failed"
         ? t("codeCopyFailed")
-        : t("codeCopyLabel");
+        : label;
+  return (
+    <button
+      type="button"
+      className={`code-copy ${copy}`}
+      aria-label={name}
+      title={name}
+      onClick={() =>
+        void copyText(text).then((ok) => setCopy(ok ? "copied" : "failed"))
+      }
+    >
+      <Icon
+        key={copy}
+        className={copy !== "idle" ? "swap" : undefined}
+        name={copy === "copied" ? "check" : copy === "failed" ? "x" : "copy"}
+      />
+    </button>
+  );
+}
+
+// CodeBlock is a fenced block with its language and a copy button. The
+// button copies the block's text alone, without the fence, and stays visible:
+// a touch screen has no hover to reveal it.
+function CodeBlock({ lang, code }: { lang: string; code: string }) {
+  const { t } = useTranslation("timeline");
   return (
     <div className="code-wrap">
       <div className="code-bar">
         {lang !== "" && <span className="code-lang">{lang}</span>}
-        <button
-          type="button"
-          className={`code-copy ${copy}`}
-          aria-label={label}
-          title={label}
-          onClick={() =>
-            void copyText(code).then((ok) => setCopy(ok ? "copied" : "failed"))
-          }
-        >
-          <Icon
-            key={copy}
-            className={copy !== "idle" ? "swap" : undefined}
-            name={
-              copy === "copied" ? "check" : copy === "failed" ? "x" : "copy"
-            }
-          />
-        </button>
+        <CopyButton text={code} label={t("codeCopyLabel")} />
       </div>
       <pre>
         <code>{code}</code>
