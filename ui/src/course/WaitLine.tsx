@@ -48,6 +48,10 @@ export type WaitKind =
 export interface Wait {
   kind: WaitKind;
   repo?: string;
+  // An offer, not a wait: the deploy of a session that never deployed, once
+  // its releases are out (deployOffered). now() knows nothing of it, so the
+  // sidebar and the composer's bar do not say the owner is waited on.
+  offer?: boolean;
 }
 
 // waitOf is what the course asks the owner now; undefined when it asks
@@ -70,6 +74,8 @@ export function waitOf(
   const planned = stepOf(course, "plan") !== undefined;
   if (asks?.why === "plan" && planned && plan?.open) return { kind: "plan" };
   if (planned && staleCheck(course)) return { kind: "recheck" };
+  if (now === undefined && o.idle && !o.sending && deployOffered(course))
+    return { kind: "deploy", offer: true };
   if (!asks || !o.idle || !asks.step) return undefined;
   const at = asks.step;
   if (at.id === "mock_review" && at.state === "running")
@@ -96,9 +102,7 @@ export function waitOf(
     at.state === "pending" &&
     deployOpen(course) &&
     course.deploy?.state !== "running" &&
-    course.steps.every(
-      (s) => s.id !== "release" || s.state === "done" || offState(s.state),
-    )
+    releasesOut(course)
   )
     return { kind: "deploy" };
   return undefined;
@@ -111,10 +115,49 @@ function deployOpen(c: Course): boolean {
   return c.deployable === true;
 }
 
+// releasesOut: every release of the cycle is out (one in CI is not yet).
+function releasesOut(c: Course): boolean {
+  return c.steps.every(
+    (s) => s.id !== "release" || s.state === "done" || offState(s.state),
+  );
+}
+
+// deployOffered: the deploy the owner may ask for though nothing waits on
+// it. The server lists a deploy step only once the session first called the
+// tool: before that, a released cycle has no step left and now() is done.
+// Offered once a merge of the cycle is in and every release is out, while
+// no deploy runs.
+export function deployOffered(c: Course): boolean {
+  const listed = stepOf(c, "deploy");
+  return (
+    deployOpen(c) &&
+    !refused(c) &&
+    (listed === undefined || listed.state === "pending") &&
+    c.deploy?.state !== "running" &&
+    c.steps.some((s) => s.id === "merge" && s.state === "done") &&
+    releasesOut(c)
+  );
+}
+
+// othersOpen: another repository than repo still has its merge or release
+// to come from the owner; the deploy then is not this repository's to offer.
+function othersOpen(c: Course, repo?: string): boolean {
+  if (repo === undefined) return false;
+  return c.steps.some(
+    (s) =>
+      s.repo !== undefined &&
+      s.repo !== repo &&
+      ((s.id === "merge" && (s.state === "pending" || s.state === "refused")) ||
+        (s.id === "release" && s.state === "pending")),
+  );
+}
+
 // chainOf is how far the owner's word can go from a wait: the steps still to
 // come of the waiting repository, in order. The release only while it is the
 // owner's to ask (pending, as waitOf asks it; a CI cuts its own), the deploy
-// while open. Empty for a wait that is no merge, release or deploy.
+// while open and no other repository's merge or release is still to come
+// (one click must not deploy with another repository unmerged). Empty for a
+// wait that is no merge, release or deploy.
 export function chainOf(
   c: Course,
   kind: WaitKind,
@@ -125,7 +168,7 @@ export function chainOf(
   const chain: CourseGoThrough[] = kind === "merge" ? ["merge"] : [];
   if (kind === "release" || stepOf(c, "release", repo)?.state === "pending")
     chain.push("release");
-  if (deployOpen(c)) chain.push("deploy");
+  if (deployOpen(c) && !othersOpen(c, repo)) chain.push("deploy");
   return chain;
 }
 
@@ -227,11 +270,14 @@ export function WaitLine({
   modeCap,
   say,
   repo,
+  offer = false,
   spec = false,
   reviewer,
   busy = false,
 }: {
   kind: WaitKind;
+  // The deploy is offered, nothing waits on it (Wait's offer): worded so.
+  offer?: boolean;
   sessionId: string;
   course: Course;
   // A spec session: its approval keeps the mode (it stays in plan, capped;
@@ -366,7 +412,7 @@ export function WaitLine({
         ? releaseLabel
         : t("act.deploy");
   // subOf says in words what Go through a step does, and the step the chain
-  // holds past it, which waits on the owner again.
+  // holds past it: a release waits on the owner again, a deploy is offered.
   const target = course.deploy?.target;
   const subOf = (chain: readonly CourseGoThrough[], to: CourseGoThrough) => {
     const n = chain.indexOf(to);
@@ -394,7 +440,7 @@ export function WaitLine({
       rest === "release"
         ? t("go.waitsRelease")
         : rest === "deploy"
-          ? t("go.waitsDeploy")
+          ? t("go.offersDeploy")
           : undefined;
     const said = parts.join(t("go.and"));
     return tail ? `${said}${t("go.sep")}${tail}` : said;
@@ -475,7 +521,16 @@ export function WaitLine({
     read,
     v: planVersion(course) ?? "?",
   });
-  const text = kind === "recheck" ? recheck : t(`wait.${kind}`);
+  // An offered deploy follows the release, or the merge in a cycle without.
+  const offered = stepOf(course, "release")
+    ? t("wait.deployOffer")
+    : t("wait.deployOfferMerged");
+  const text =
+    kind === "recheck"
+      ? recheck
+      : kind === "deploy" && offer
+        ? offered
+        : t(`wait.${kind}`);
 
   return (
     <div className="wl-wrap">

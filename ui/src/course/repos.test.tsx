@@ -75,6 +75,7 @@ function View({ c }: { c: Course }) {
       sessionId="s1"
       course={c}
       repo={wait.repo}
+      offer={wait.offer}
       say={say}
     />
   ) : null;
@@ -165,6 +166,55 @@ describe("a course over two repositories", () => {
       text: "Merge #130 in ship, release ship and deploy. Stay in this turn until the deploy is done: wait for the release to finish, then deploy.",
       go: { through: "deploy", repo: S, head: shipHead },
     });
+  });
+
+  it("offers Deploy only from the last repository's merge", () => {
+    // Neither merged: flow's merge comes first, ship's still to come.
+    const c: Course = {
+      steps: [
+        step("units", "done"),
+        step("gate", "done", { repo: F }),
+        step("merge", "pending", { repo: F }),
+        step("release", "pending", { repo: F }),
+        step("gate", "done", { repo: S }),
+        step("merge", "pending", { repo: S }),
+        step("release", "pending", { repo: S }),
+      ],
+      pulls: [
+        { number: 300, repo: F },
+        { number: 130, repo: S },
+      ],
+      deployable: true,
+    };
+    expect(current(c)).toBe(stepOf(c, "merge", F));
+    const first = render(<View c={c} />);
+    const picks = () =>
+      screen.getAllByRole("radio").map((r) => r.getAttribute("aria-label"));
+    expect(picks()).toEqual(["through Merge", "through Release"]);
+    // The chain opens through what remains of it.
+    expect(
+      screen.getByRole("radio", { name: "through Release" }),
+    ).toHaveAttribute("aria-checked", "true");
+    expect(first.container.querySelector(".wl-sub")).toHaveTextContent(
+      "merges #300 in flow, releases flow",
+    );
+    first.unmount();
+    // flow merged and released: ship's merge is the last, Deploy comes in.
+    const last: Course = {
+      ...c,
+      steps: c.steps.map((s) =>
+        s.repo === F && (s.id === "merge" || s.id === "release")
+          ? { ...s, state: "done" }
+          : s,
+      ),
+    };
+    expect(current(last)).toBe(stepOf(last, "merge", S));
+    render(<View c={last} />);
+    expect(picks()).toEqual([
+      "through Merge",
+      "through Release",
+      "through Deploy",
+    ]);
   });
 
   it("sends today's texts through Merge and Release with several repositories", async () => {

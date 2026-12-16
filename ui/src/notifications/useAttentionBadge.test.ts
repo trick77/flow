@@ -116,6 +116,41 @@ describe("attentionCount", () => {
     expect(needs.sort()).toEqual(["build", "own", "waits"]);
     expect(attentionCount(list)).toBe(needs.length);
   });
+
+  describe("a course stopped before its merge", () => {
+    const stopped: Course = {
+      steps: [
+        { id: "units", state: "done", round: 1 },
+        { id: "gate", state: "done", round: 1 },
+        { id: "merge", state: "pending", round: 1 },
+      ],
+    };
+
+    it("is not counted on the shelf, counted off it", () => {
+      const shelved = s("idle", false, { course: stopped, settled: true });
+      expect(layoutByStatus([shelved]).settled).toHaveLength(1);
+      expect(attentionCount([shelved])).toBe(0);
+      const open = s("idle", false, { course: stopped });
+      expect(attentionCount([open])).toBe(1);
+      // Pinned, it still waits.
+      expect(attentionCount([{ ...open, pinned: true }])).toBe(1);
+    });
+
+    it("counts what Needs you shows in a mixed list, the shelf left out", () => {
+      const list = [
+        s("idle", false, { id: "shelf", course: stopped, settled: true }),
+        s("idle", false, { id: "waits", course: stopped }),
+        s("approval", false, { id: "asks" }),
+        s("done", false, { id: "seen", settled: true }),
+        s("working", false, { id: "busy" }),
+      ];
+      const needs = layoutByStatus(list).sections.needs.map(
+        (r) => r.session.id,
+      );
+      expect(needs.sort()).toEqual(["asks", "waits"]);
+      expect(attentionCount(list)).toBe(needs.length);
+    });
+  });
 });
 
 describe("useAttentionBadge", () => {

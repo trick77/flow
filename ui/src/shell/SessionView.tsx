@@ -1555,6 +1555,7 @@ function MainView({
                           sessionId={sessionId}
                           course={course}
                           repo={wait.repo}
+                          offer={wait.offer}
                           plan={planBelow}
                           modes={modes}
                           modeCap={modeCap}

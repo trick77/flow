@@ -2,18 +2,21 @@ import { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { SessionSummary } from "../api/types.gen";
-import { nest, rowSection, sectionOf } from "../sidebar/group";
+import { orderRows, rowSection, sectionOf } from "../sidebar/group";
 
 // The app icon the badge is drawn on.
 export const ICON = "/icon.svg";
 const SIZE = 64;
 
-// attentionCount: the sidebar's rows, pinned or shelved alike, that wait for
-// the owner as Needs you sorts them (rowSection: a child that asks, a steered
-// course that waits) or that ended unseen (an open revision's end too), and
-// those whose main session finished or failed unseen while a child works.
+// attentionCount: the sidebar's rows off the shelf (orderRows), pinned ones
+// too, that wait for the owner as Needs you sorts them (rowSection: a child
+// that asks, a steered course that waits) or that ended unseen (an open
+// revision's end too), and those whose main session finished or failed
+// unseen while a child works. A shelved row is left out: the server takes a
+// session that asks or ended unseen off the shelf, so only a waiting course
+// can stand there, set aside by the owner or the server's idle rule.
 export function attentionCount(sessions: readonly SessionSummary[]): number {
-  return nest(sessions).filter((r) => {
+  return orderRows(sessions).filter((r) => {
     const section = rowSection(r);
     return (
       section === "needs" ||

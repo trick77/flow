@@ -128,6 +128,9 @@ export const course = {
     merge: "Waiting on you · merge next",
     release: "Waiting on you · release next",
     deploy: "Waiting on you · deploy next",
+    // A deploy nothing waits on, offered (a session that never deployed).
+    deployOffer: "Released · deploy when you want",
+    deployOfferMerged: "Merged · deploy when you want",
   },
   // How far the owner's word goes from a merge or release wait: the steps
   // still to come as one chain, a Go that sends it. The sub-line says in
@@ -148,7 +151,7 @@ export const course = {
     and: ", ",
     // A step the chain holds past the selection.
     waitsRelease: "release waits on you again",
-    waitsDeploy: "deploy waits on you again",
+    offersDeploy: "deploy is offered after",
     sep: " · ",
     // What Go through Deploy sends: nothing on the server starts a turn when
     // a release is out, so the agent stays in its turn to carry it through.
