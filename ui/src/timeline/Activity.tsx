@@ -35,7 +35,7 @@ import {
   type ToolTask,
 } from "./fold";
 import { Markdown } from "./Markdown";
-import { revealKey, useRevealAsk } from "./reveal";
+import { revealKey, useRevealAsk, useShownCall } from "./reveal";
 import {
   formatWhen,
   scheduleFacts,
@@ -974,6 +974,9 @@ function CallRowView({
   // failure; the code alone makes a row open.
   const exitCode = fin?.result?.exitCode;
   const exited = exitCode !== undefined && exitCode !== 0;
+  // The call asked for from outside (a unit's line, the units table) stays
+  // marked while the slip says it is the one shown.
+  const shown = useShownCall() === row.key;
   // A head that opens the row sits in its toggle button: no links in it.
   const head = (
     <ToolHead
@@ -984,9 +987,10 @@ function CallRowView({
   );
   return (
     <div
-      className={row.nested ? "trow nested" : "trow"}
+      className={`trow${row.nested ? " nested" : ""}${shown ? " shown" : ""}`}
       data-testid={row.key}
       title={row.task?.summary}
+      aria-current={shown ? "true" : undefined}
     >
       <TraceIcon spin={spin} name={held ? "clock" : kindIcons[kind]} />
       {generic || command || exited ? (

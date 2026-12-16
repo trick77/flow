@@ -1183,6 +1183,13 @@ describe("Timeline after slot", () => {
     await waitFor(() => expect(el.scrollTop).toBe(660));
     rerender(view({ toolId: "u1", n: 2 }));
     expect(el.scrollTop).toBe(660);
+    // Marked as the one shown after the view came to rest, for as long as
+    // the ask stands; another pick drops the ask and the mark.
+    expect(row("tool:u1")).toHaveClass("shown");
+    expect(row("tool:u1")).toHaveAttribute("aria-current", "true");
+    rerender(view());
+    expect(row("tool:u1")).not.toHaveClass("shown");
+    expect(row("tool:u1")).not.toHaveAttribute("aria-current");
   });
 });
 

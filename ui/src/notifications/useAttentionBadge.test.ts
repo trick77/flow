@@ -1,12 +1,30 @@
 import { act, renderHook } from "@testing-library/react";
 
-import type { SessionStatus } from "../api/types.gen";
+import type { Course, SessionStatus, SessionSummary } from "../api/types.gen";
+import { layoutByStatus } from "../sidebar/group";
 import { attentionCount, ICON, useAttentionBadge } from "./useAttentionBadge";
 
-const s = (status: SessionStatus, unseen = false) => ({
-  id: "s",
+let ids = 0;
+const s = (
+  status: SessionStatus,
+  unseen = false,
+  extra: Partial<SessionSummary> = {},
+): SessionSummary => ({
+  id: `s${++ids}`,
+  projectId: "p",
+  title: "t",
+  titlePending: false,
+  provider: "claude",
+  model: "m",
+  mode: "auto",
   status,
   unseen,
+  repos: [],
+  branch: "b",
+  backgroundTasks: 0,
+  lastActivityAt: "2026-12-16T08:00:00Z",
+  createdAt: "2026-12-16T08:00:00Z",
+  ...extra,
 });
 
 // FakeImage loads at once: jsdom loads no images.
@@ -69,12 +87,34 @@ describe("attentionCount", () => {
   it("counts a main session once, for itself or a child that waits", () => {
     expect(
       attentionCount([
-        { ...s("question"), id: "asks" },
-        { ...s("approval", true), id: "k1", parentId: "asks" },
-        { ...s("idle" as SessionStatus), id: "asked" },
-        { ...s("plan", true), id: "k2", parentId: "asked" },
+        s("question", false, { id: "asks" }),
+        s("approval", true, { id: "k1", parentId: "asks" }),
+        s("idle", false, { id: "asked" }),
+        s("plan", true, { id: "k2", parentId: "asked" }),
       ]),
     ).toBe(2);
+  });
+
+  it("counts exactly the rows Needs you shows: a steered course that waits, a spec with its build", () => {
+    const refused: Course = {
+      steps: [
+        { id: "units", state: "done", round: 1 },
+        { id: "merge", state: "refused", round: 1 },
+      ],
+    };
+    const list = [
+      // No status asks: the course waits on the owner.
+      s("idle", false, { id: "waits", course: refused }),
+      // A spec under its build asks: one row, the build's.
+      s("idle", false, { id: "build" }),
+      s("question", false, { id: "spec", kind: "spec", revisionOf: "build" }),
+      s("approval", false, { id: "own" }),
+      s("working", false, { id: "busy" }),
+      s("idle", false, { id: "quiet" }),
+    ];
+    const needs = layoutByStatus(list).sections.needs.map((r) => r.session.id);
+    expect(needs.sort()).toEqual(["build", "own", "waits"]);
+    expect(attentionCount(list)).toBe(needs.length);
   });
 });
 

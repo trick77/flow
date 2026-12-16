@@ -1153,6 +1153,15 @@ a.spec-mark:hover {
 .trow.nested {
   margin-left: 1.5rem;
 }
+/* The call a unit's line or the units table shows (ShownCall): the blue of
+   the slip's "shown" row, around the row without moving it. */
+.trow.shown {
+  border-radius: 6px;
+  background: var(--color-rain-tint);
+  box-shadow: 0 0 0 6px var(--color-rain-tint);
+  outline: 1px solid color-mix(in srgb, var(--color-rain) 50%, transparent);
+  outline-offset: 6px;
+}
 .ticon {
   display: grid;
   place-items: center;

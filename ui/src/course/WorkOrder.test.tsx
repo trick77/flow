@@ -280,6 +280,71 @@ describe("WorkOrder", () => {
     ).toHaveTextContent("Units1/2");
   });
 
+  it("keeps on a phone the current station's name, the mark alone of another marked here", () => {
+    const units: Course = {
+      steps: [
+        step("spec", "done", {
+          spec: { sessionId: "spec", title: "Target", version: 3 },
+        }),
+        step("units", "running"),
+        step("merge", "pending"),
+      ],
+      units: [
+        { id: "u1", step: "units", state: "done", at: today },
+        { id: "u2", step: "units", state: "running", session: true, at: today },
+      ],
+    };
+    const lead = ses({ id: "b", course: units, status: "working" });
+    const spec = ses({
+      id: "spec",
+      kind: "spec",
+      builtBy: "b",
+      course: { steps: [step("plan", "done", { version: 3 })] },
+    });
+    const unit = ses({ id: "u2", parentId: "b" });
+    // The names the phone keeps (.wo-sn-x hides the rest), and where the
+    // mark stands.
+    const phone = (c: HTMLElement) => ({
+      named: [...c.querySelectorAll(".wo-sn:not(.wo-sn-x)")].map(
+        (n) => n.textContent,
+      ),
+      marked: [...c.querySelectorAll(".wo-stc.here .wo-sn")].map(
+        (n) => n.textContent,
+      ),
+      step: c.querySelector(".wo-stc.current .wo-cs-t")?.textContent,
+    });
+
+    // The built spec: here in Planning, the build at its units.
+    const built = render(<WorkOrder {...of(spec, [spec, lead])} recap={{}} />);
+    expect(phone(built.container)).toEqual({
+      named: ["Workshop"],
+      marked: ["Planning"],
+      step: "Units",
+    });
+    // The count stands beside the name, not in it: it gives way first.
+    expect(
+      built.container.querySelector(".wo-stc.current .wo-cs-nm > .wo-n"),
+    ).toHaveTextContent("1/2");
+    built.unmount();
+
+    // A unit's session: here and current are one station.
+    const own = render(<WorkOrder {...of(unit, [lead, unit])} recap={{}} />);
+    expect(phone(own.container)).toEqual({
+      named: ["Workshop"],
+      marked: ["Workshop"],
+      step: "Units",
+    });
+    own.unmount();
+
+    // None current: every station keeps its name.
+    const through = ses({
+      id: "t",
+      course: { steps: [step("units", "done"), step("merge", "done")] },
+    });
+    const done = render(<WorkOrder {...of(through)} recap={{}} />);
+    expect(phone(done.container).named).toEqual(["Workshop", "Shipping"]);
+  });
+
   it("puts this page's foot under the slip, in the sheet too", () => {
     const lead = ses({ id: "b", course: mergeCourse(), status: "done" });
     const { container } = render(

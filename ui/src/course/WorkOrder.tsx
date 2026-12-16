@@ -22,9 +22,10 @@ import "./workorder.css";
 
 // The work order around the stream (docs/ideas/mocks/work-order.html): the
 // slip in the stream's left margin and the session's recap in its right one
-// on a wide pane; on a narrow one the four stations in a row with the recap
+// on a wide pane; on a middle one the slip at the left and the recap line
+// above the stream; on a narrow one the four stations in a row with the recap
 // under it, above the stream. Which shows is the container query's, on the
-// pane (.wo-host): both are in the page.
+// pane (.wo-host): all are in the page.
 
 export interface WorkOrderProps {
   // The order and its slip; absent for a session without a course: the
@@ -291,6 +292,10 @@ function StationsRow({
           // The lead's own page has no mark: a unit shown in its stream
           // says so in the slip only.
           const here = st.here && !order.here?.shown;
+          // On a phone only the current station keeps its name, the room
+          // goes to its step; another station marked here keeps the mark.
+          // With none current (all through, a release in CI) all keep it.
+          const named = !at || st.current;
           return (
             <Fragment key={st.station}>
               {i > 0 && <span className="wo-ln" aria-hidden="true" />}
@@ -298,11 +303,17 @@ function StationsRow({
                 className={`wo-stc s-${st.stamp}${st.current ? " current" : ""}${here ? " here" : ""}`}
               >
                 <span className="wo-d" />
-                <span className="wo-sn">{t(`station.${st.station}`)}</span>
+                <span className={named ? "wo-sn" : "wo-sn wo-sn-x"}>
+                  {t(`station.${st.station}`)}
+                </span>
                 {st.current && at && (
                   <span className="wo-cs">
+                    {/* Short of room the count wraps out of sight, before
+                        the step's name is cut. */}
                     <span className="wo-cs-nm">
-                      {name(at.row.id, at.row.repo)}
+                      <span className="wo-cs-t">
+                        {name(at.row.id, at.row.repo)}
+                      </span>
                       <UnitsCount row={at.row} />
                     </span>
                     <StampMark stamp={at.row.stamp} at={at.row.at} />
@@ -345,7 +356,9 @@ export function WorkOrder({
   return (
     <>
       {top && (
-        <div className={shows ? "wo-top" : "wo-top bare"}>
+        <div
+          className={`wo-top${shows ? "" : " bare"}${recap.text ? "" : " no-recap"}`}
+        >
           <div className="wo-top-in">
             {shows && (
               <StationsRow
@@ -360,7 +373,7 @@ export function WorkOrder({
           </div>
         </div>
       )}
-      <div className="wo-stage">
+      <div className={shows ? "wo-stage slipped" : "wo-stage"}>
         {shows && (
           <SlipView
             order={order}
