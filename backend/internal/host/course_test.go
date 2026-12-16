@@ -185,6 +185,11 @@ func TestCourse_planCheck(t *testing.T) {
 	f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "c1", Name: "mcp__flow__create_session",
 		Kind: event.ToolKindMCP, Input: in})
 	r.waitKind(event.KindToolStarted, 1)
+	if resp := ask(); resp.Error != "" || resp.Plan == nil || resp.Plan.Checked {
+		t.Fatalf("reviewer call in flight: %+v", resp)
+	}
+	f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "c1", Status: event.ToolStatusError})
+	r.waitKind(event.KindToolFinished, 1)
 	if resp := ask(); resp.Error != "" || resp.Plan == nil || !resp.Plan.Checked {
 		t.Fatalf("after the reviewer call: %+v", resp)
 	}

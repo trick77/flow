@@ -284,7 +284,8 @@ export function specGuardMatcher(): HookCallbackMatcher {
 
 // The spec guard's two course rules (docs/architecture.md, "Course and merge
 // guard"), both broken in production while they were role text only: an
-// ExitPlanMode with no plan check pass in the course's current cycle (a short
+// ExitPlanMode with no ended plan reviewer session call in the course's
+// current cycle (a short
 // "plan for the mock" the owner approved, which Flow then offered to build),
 // and Claude Code's SendMessage, which continues a finished subagent: the
 // mock-writer's write window opens only at an Agent launch
@@ -301,8 +302,8 @@ const PLAN_UNREACHABLE =
 export const SPEC_SEND_REFUSED =
   "A change to the mock is a new mock-writer run: brief it with the directory and the files to change.";
 
-// planChecked asks the host whether a plan check pass began in the course's
-// current cycle (op plan_check); undefined on any failure.
+// planChecked asks the host whether a plan reviewer session call ended in
+// the course's current cycle (op plan_check); undefined on any failure.
 export async function planChecked(
   socket: string,
   signal: AbortSignal,
@@ -325,9 +326,10 @@ function deny(reason: string): HookJSONOutput {
 
 // specPlanHook denies an ExitPlanMode the host reports no plan check for.
 // Fail closed like the merge guard: no socket, no answer or the deadline
-// deny too. The host answers a fact; a check that failed, hung or was
-// objected to began a pass and lets the plan through (the role text: one
-// retry, then ask the owner), only a cycle with no reviewer call is denied.
+// deny too. The host answers a fact: a reviewer call that ended, refused,
+// failed or not yet answered, lets the plan through (the role text: one
+// retry, then ask the owner; the course shows the check missing), only a
+// cycle with no ended reviewer call is denied, one still in flight too.
 export function specPlanHook(
   socket: string | undefined,
   deadlineMs?: number,

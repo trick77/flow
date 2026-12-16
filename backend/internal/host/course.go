@@ -545,8 +545,8 @@ func (h *Host) CourseCheck(command string) hostproto.CourseVerdict {
 	return h.CourseCheckIn(command, "")
 }
 
-// PlanCheck answers the spec guard's ExitPlanMode hook (op plan_check): whether a plan check pass began in the course's
-// current cycle (course.Fold.PlanChecked), every event logged so far folded. false ok: no course (a session without
+// PlanCheck answers the spec guard's ExitPlanMode hook (op plan_check): whether a plan reviewer session call ended in the
+// course's current cycle, whatever its outcome (course.Fold.PlanChecked), every event logged so far folded. false ok: no course (a session without
 // one, or the host stopping); the hook then denies as it does when the host does not answer.
 func (h *Host) PlanCheck() (hostproto.PlanFact, bool) {
 	h.mu.Lock()

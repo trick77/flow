@@ -86,6 +86,7 @@ func (f *Fold) openCycle(m mark, planned bool) {
 		f.steps[event.CourseStepIdPlan].state = event.CourseStateNone
 		f.steps[event.CourseStepIdPlanCheck].state = event.CourseStateNone
 		f.checkTool, f.checkChild, f.checkOK, f.check = "", false, false, checkRead{}
+		f.tried, f.tryCalls = false, nil
 	}
 	f.mockRan = slices.Contains(kept, event.CourseStepIdMock)
 	f.newCycle(f.mockRan)
