@@ -90,10 +90,11 @@ export function waitOf(
   )
     return { kind: "release", repo: at.repo };
   // The deploy once every release is out (one in CI keeps now() on the
-  // machine) and none runs.
+  // machine) and none runs; only while the server takes its word.
   if (
     at.id === "deploy" &&
     at.state === "pending" &&
+    deployOpen(course) &&
     course.deploy?.state !== "running" &&
     course.steps.every(
       (s) => s.id !== "release" || s.state === "done" || offState(s.state),
@@ -103,15 +104,11 @@ export function waitOf(
   return undefined;
 }
 
-// deployOpen: the deploy is still the session's to go through: it is offered
-// the deploy tool, or its deploy step (listed once it first called the tool)
-// is not through.
+// deployOpen: the session is offered the deploy tool. A listed deploy step
+// alone is not enough: the server refuses a word through deploy (the whole
+// message) unless the session is deployable.
 function deployOpen(c: Course): boolean {
-  const d = stepOf(c, "deploy");
-  return (
-    c.deployable === true ||
-    (d !== undefined && d.state !== "done" && !offState(d.state))
-  );
+  return c.deployable === true;
 }
 
 // chainOf is how far the owner's word can go from a wait: the steps still to

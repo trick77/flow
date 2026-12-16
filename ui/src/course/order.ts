@@ -383,15 +383,23 @@ export function slipOf(order: Order, o: SlipStatus): Slip {
         ),
       ),
   ];
-  // The word goes through a deploy the course lists only once the session
-  // first called its tool: the slip shows where the word reaches. No step
-  // stands behind it: nothing to open.
-  if (
-    c.go?.through === "deploy" &&
-    c.deployable &&
-    !c.steps.some((s) => s.id === "deploy")
-  )
-    all.push({ id: "deploy", stamp: "next", passes: 0, own: true });
+  // The course lists a deploy only once the session first called its tool;
+  // the wait line offers one as soon as the session may: the slip lists it
+  // too, at the end of Shipping (a course with no shipping steps, a spec's,
+  // gets none). No step stands behind it: nothing to open, never current
+  // (own: false), and it leaves the station's lamp to the listed steps.
+  const shipsSteps = all.some((r) => stationOf(r.id) === "shipping");
+  const listed = c.steps.some((s) => s.id === "deploy");
+  const offered =
+    c.deployable === true && !listed && shipsSteps
+      ? ({
+          id: "deploy" as const,
+          stamp: covered(c, { id: "deploy" }) ? "next" : "pending",
+          passes: 0,
+          own: false,
+        } satisfies SlipRow & { own: boolean })
+      : undefined;
+  if (offered) all.push(offered);
   // One mark: a build that plans itself beside its spec's planning lists a
   // plan check twice, and nothing tells whose check the session is; the
   // spec's comes first.
@@ -411,9 +419,10 @@ export function slipOf(order: Order, o: SlipStatus): Slip {
       (r) => r.own && curKey !== undefined && stepKey(r) === curKey,
     );
     const rows = mine.map(({ own: _own, ...r }) => r);
+    const lit = rows.filter((_, i) => mine[i] !== offered);
     const stamp =
-      URGENCY.find((u) => rows.some((r) => r.stamp === u)) ??
-      (rows.length > 0 ? "done" : "pending");
+      URGENCY.find((u) => lit.some((r) => r.stamp === u)) ??
+      (lit.length > 0 ? "done" : "pending");
     const shown = curRow && rows[mine.indexOf(curRow)];
     if (shown && !at) at = { station, row: shown };
     stations.push({

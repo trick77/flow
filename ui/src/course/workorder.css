@@ -9,7 +9,17 @@
 .wo-host {
   container-type: inline-size;
 }
-/* The stream and its margins; the terminal drawer stays below it. */
+/* The frame: the line above the stream, the slip and the stage; the terminal
+   drawer stays below it. The slip's box: top to bottom of the pane above the
+   drawer. */
+.wo-frame {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+/* The stream and the recap note's margin. */
 .wo-stage {
   position: relative;
   display: flex;
@@ -422,12 +432,14 @@ button.wo-row:hover {
    padding: the stream's 760px column centres in what is right of the slip,
    the composer's dock and the wait line with it. The gutter stays on both
    edges, so the column's centre is (216px + pane - 16px) / 2 with or without
-   a classic scrollbar, and the recap line above, padded alike, shares it.
+   a classic scrollbar, and the recap line above, padded alike, shares it;
+   its band (and the rule under it) starts right of the slip, which stands
+   beside it from under the header, as in the wide pane.
    From 15 + 216 + 760 + 16 + 15 = 1022px (gutters at 15px); a slip without
    room for the recap beside the stream. */
 @container (min-width: 1022px) and (max-width: 1237.98px) {
   .wo-top:not(.bare) {
-    padding-left: 216px;
+    margin-left: 200px;
   }
   .wo-top.no-recap,
   .wo-top .wo-stations {
@@ -468,8 +480,17 @@ button.wo-row:hover {
   .wo-top {
     display: none;
   }
-  .wo-stage {
+  .wo-frame {
     --wo-gap: clamp(12px, ((100cqw - 792px) / 2 - 15px - 184px) / 2, 32px);
+  }
+  /* The notice on the column too, as on a middle pane: the margins stay
+     clear of it. */
+  .wo-stage > .confirm.sandbox-notice {
+    align-self: center;
+    width: 100%;
+    max-width: 760px;
+    margin-right: 0;
+    margin-left: 0;
   }
   .wo-slip.in-margin {
     display: flex;

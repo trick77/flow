@@ -732,40 +732,89 @@ describe("slipOf", () => {
       ]);
     });
 
-    it("shows a Deploy not listed yet where the word reaches it on a deployable course", () => {
+    it("lists a Deploy not listed yet on a deployable course, next where the word reaches it", () => {
       const steps = [
         step("gate", "done"),
         step("merge", "pending"),
         step("release", "pending"),
       ];
-      const s = slipOf(
-        alone({ steps, deployable: true, go: { through: "deploy" } }),
-        WORKING,
-      );
-      const rows = s.stations[0].rows;
-      expect(rows[rows.length - 1]).toEqual({
-        id: "deploy",
-        stamp: "next",
-        passes: 0,
-      });
-      // No word, or one short of the deploy: no Deploy row.
-      expect(ids(slipOf(alone({ steps, deployable: true }), WORKING))).toEqual([
-        "gate",
-        "merge",
-        "release",
-      ]);
+      const last = (c: Course) => {
+        const rows = slipOf(alone(c), WORKING).stations[0].rows;
+        return rows[rows.length - 1];
+      };
       expect(
-        ids(
-          slipOf(
-            alone({ steps, deployable: true, go: { through: "release" } }),
-            WORKING,
-          ),
-        ),
-      ).toEqual(["gate", "merge", "release"]);
-      // Not deployable: the word cannot reach one.
+        last({ steps, deployable: true, go: { through: "deploy" } }),
+      ).toEqual({ id: "deploy", stamp: "next", passes: 0 });
+      // No word, or one short of the deploy: the row is still to come.
+      for (const go of [undefined, { through: "release" as const }])
+        expect(last({ steps, deployable: true, ...(go && { go }) })).toEqual({
+          id: "deploy",
+          stamp: "pending",
+          passes: 0,
+        });
+      // Not deployable: no Deploy row, whatever the word.
       expect(
         ids(slipOf(alone({ steps, go: { through: "deploy" } }), WORKING)),
       ).toEqual(["gate", "merge", "release"]);
+      // A listed deploy step stands for itself: no second row.
+      expect(
+        ids(
+          slipOf(
+            alone({
+              steps: [...steps, step("deploy", "pending")],
+              deployable: true,
+            }),
+            WORKING,
+          ),
+        ),
+      ).toEqual(["gate", "merge", "release", "deploy"]);
+    });
+
+    it("leaves the lamp, the current row and now() to the listed steps", () => {
+      const steps = [
+        step("gate", "done"),
+        step("merge", "done"),
+        step("release", "done"),
+      ];
+      const off = slipOf(alone({ steps }), IDLE);
+      const on = slipOf(alone({ steps, deployable: true }), IDLE);
+      expect(ids(on)).toEqual(["gate", "merge", "release", "deploy"]);
+      // All listed steps through: the station is done, not pending.
+      expect(on.stations[0].stamp).toBe("done");
+      expect(on.stations[0].stamp).toBe(off.stations[0].stamp);
+      expect(on.stations[0].current).toBe(off.stations[0].current);
+      expect(on.at).toEqual(off.at);
+      // Waiting at the merge: the merge stays the current row and the
+      // owner's; the Deploy row is no current one.
+      const waiting = [
+        step("gate", "done"),
+        step("merge", "pending"),
+        step("release", "pending"),
+      ];
+      const w0 = slipOf(alone({ steps: waiting }), IDLE);
+      const w1 = slipOf(alone({ steps: waiting, deployable: true }), IDLE);
+      expect(w1.at?.row.id).toBe("merge");
+      expect(w1.at?.row.stamp).toBe("you");
+      expect(w1.at).toEqual(w0.at);
+      expect(w1.stations[0].stamp).toBe(w0.stations[0].stamp);
+      expect(rowOf(w1, "deploy")?.stamp).toBe("pending");
+    });
+
+    it("lists no Deploy on a course without shipping steps (a spec's)", () => {
+      const s = slipOf(
+        orderOf(
+          ses({
+            id: "s",
+            kind: "spec",
+            course: { ...specCourse("running"), deployable: true },
+          }),
+          [],
+        )!,
+        IDLE,
+      );
+      expect(ids(s)).not.toContain("deploy");
+      expect(stationsOf(s)).toEqual(STATIONS);
+      expect(s.stations[3].rows).toEqual([]);
     });
 
     it("ranks next just above pending", () => {

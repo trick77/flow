@@ -45,7 +45,7 @@ function of(
 
 // The slip in the margin (the sheet's opens only on a click).
 const margin = (c: HTMLElement) =>
-  c.querySelector(".wo-stage > nav") as HTMLElement;
+  c.querySelector(".wo-frame > nav") as HTMLElement;
 const station = (nav: HTMLElement, name: string) =>
   within(nav).getByRole("region", { name });
 const rowOf = (nav: HTMLElement, name: RegExp) =>
