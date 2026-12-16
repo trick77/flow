@@ -89,9 +89,10 @@ export function waitOf(
   )
     return { kind: "merge", repo: at.repo };
   // A release the repository's CI cuts (ci, selfRelease) is never the owner's.
+  // One whose dispatched run failed is the owner's to ask again.
   if (
     at.id === "release" &&
-    at.state === "pending" &&
+    (at.state === "pending" || at.state === "failed") &&
     at.selfRelease !== true &&
     stepOf(course, "merge", at.repo)?.state === "done"
   )
@@ -149,7 +150,8 @@ function othersOpen(c: Course, repo?: string): boolean {
       s.repo !== undefined &&
       s.repo !== repo &&
       ((s.id === "merge" && (s.state === "pending" || s.state === "refused")) ||
-        (s.id === "release" && s.state === "pending")),
+        (s.id === "release" &&
+          (s.state === "pending" || s.state === "failed"))),
   );
 }
 
@@ -176,7 +178,8 @@ export function chainOf(
   const chain: CourseGoThrough[] = kind === "merge" ? ["merge"] : [];
   if (
     kind === "release" ||
-    (stepOf(c, "release", repo)?.state === "pending" && !selfReleasing(c, repo))
+    (["pending", "failed"].includes(stepOf(c, "release", repo)?.state ?? "") &&
+      !selfReleasing(c, repo))
   )
     chain.push("release");
   if (deployOpen(c) && !othersOpen(c, repo)) chain.push("deploy");

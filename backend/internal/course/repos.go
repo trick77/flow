@@ -694,11 +694,136 @@ func (f *Fold) mergedIn(o *other, mg Merge, cmd string, m mark, at time.Time) {
 			o.pull = mergedPull(o.pull, mg, at)
 		}
 	}
-	if o.release.state == event.CourseStateDone && o.release.at.Before(at) {
-		o.unreleased = true
+	if (o.release.state == event.CourseStateDone || dispatchState(o.release.state)) && o.release.at.Before(at) {
+		o.unreleased = o.unreleased || o.release.state == event.CourseStateDone
 		o.release = step{state: event.CourseStatePending, rounds: o.release.rounds}
 		o.rel = nil
 	}
+}
+
+// dispatchState: the state of a release whose workflow a command dispatched and that is not made: the run still to
+// end (ci), or ended without success (failed).
+func dispatchState(s event.CourseState) bool {
+	return s == event.CourseStateCi || s == event.CourseStateFailed
+}
+
+// dispatched takes a release workflow a command started (o nil: the first repository's): the step waits for run in
+// ci, with a pass of its own for the command.
+func (f *Fold) dispatched(o *other, run string, m mark, at time.Time) {
+	rel := &event.CourseRelease{At: m.at, Run: run}
+	if o != nil {
+		o.unreleased = false
+		o.release.state, o.release.at = event.CourseStateCi, at
+		o.release.rounds = max(o.release.rounds, 1)
+		f.addRepoSpan(event.CourseStepIdRelease, o.repo, m, at)
+		o.rel = rel
+		return
+	}
+	f.unreleased = false
+	s := f.steps[event.CourseStepIdRelease]
+	s.state, s.at, s.rounds = event.CourseStateCi, at, max(s.rounds, 1)
+	f.addSpan(event.CourseStepIdRelease, m)
+	f.closeSpan(event.CourseStepIdRelease, at)
+	f.sh.release = rel
+}
+
+// dispatch is the release step and release of the dispatched run that pick names, of the first repository or
+// another; nil when none is.
+func (f *Fold) dispatch(pick func(run string) bool) (*step, *event.CourseRelease, *other) {
+	if r := f.sh.release; r != nil && r.Run != "" && pick(r.Run) {
+		return f.steps[event.CourseStepIdRelease], r, nil
+	}
+	for _, o := range f.others {
+		if o.rel != nil && o.rel.Run != "" && pick(o.rel.Run) {
+			return &o.release, o.rel, o
+		}
+	}
+	return nil, nil, nil
+}
+
+// RunEnded takes the end of a dispatched release's run (course.run): with success the release is done, with any
+// other conclusion it failed. False when no release waits for that run.
+func (f *Fold) RunEnded(run, conclusion string, at time.Time) bool {
+	s, rel, _ := f.dispatch(func(r string) bool { return r == run })
+	if s == nil || !f.RunTells(run, conclusion) {
+		return false
+	}
+	switch conclusion {
+	case RunAgain:
+		s.state, s.at = event.CourseStateCi, at
+	case RunSuccess, RunUnread:
+		// Done since its command: a deploy the agent started once it saw the run succeed, before the host read it,
+		// is this release's.
+		s.state, s.at = event.CourseStateDone, rel.At
+	default:
+		s.state, s.at = event.CourseStateFailed, at
+	}
+	return true
+}
+
+// RunTells reports whether that word on a dispatched release's run would change its step: a run that ended tells a
+// release waiting for it, and one that failed when the run succeeded after all (a rerun nobody saw); a run that runs
+// again tells a failed one.
+func (f *Fold) RunTells(run, conclusion string) bool {
+	s, _, _ := f.dispatch(func(r string) bool { return r == run })
+	switch {
+	case s == nil:
+		return false
+	case s.state == event.CourseStateCi:
+		return conclusion != RunAgain
+	case s.state == event.CourseStateFailed:
+		return conclusion == RunAgain || conclusion == RunSuccess
+	}
+	return false
+}
+
+// What course.run says beside GitHub's own conclusions of a run that ended without success (failure, cancelled,
+// ...), each of which fails the release.
+const (
+	// RunSuccess: the run made its release, as GitHub names it.
+	RunSuccess = "success"
+	// RunAgain: the run runs again (no conclusion): a rerun no command of the session showed.
+	RunAgain = ""
+	// RunUnread: the host could not read the run: nobody can tell, the command counts as one without a run does.
+	RunUnread = "unread"
+	// RunGaveUp: the run had not ended when the host stopped waiting for it.
+	RunGaveUp = "gave_up"
+)
+
+// rerun takes a gh run rerun of the run id: a release that failed in it waits for it again, in a new pass.
+func (f *Fold) rerun(id string, m mark, at time.Time) {
+	s, _, o := f.dispatch(func(r string) bool { return strings.HasSuffix(r, "/"+id) })
+	if s == nil || s.state != event.CourseStateFailed {
+		return
+	}
+	s.state, s.at = event.CourseStateCi, at
+	if o != nil {
+		f.addRepoSpan(event.CourseStepIdRelease, o.repo, m, at)
+		return
+	}
+	f.addSpan(event.CourseStepIdRelease, m)
+	f.closeSpan(event.CourseStepIdRelease, at)
+}
+
+// AwaitingRun is the dispatched release runs still to end: the host reads how each ends (RunEnded).
+func (f *Fold) AwaitingRun() []string { return f.runsIn(event.CourseStateCi) }
+
+// FailedRun is the dispatched release runs that failed: one may run again without a command of the session showing
+// it (a rerun from GitHub's page, of a single job), so the host reads them at a turn's end.
+func (f *Fold) FailedRun() []string { return f.runsIn(event.CourseStateFailed) }
+
+// runsIn are the runs of the dispatched releases whose step is in state.
+func (f *Fold) runsIn(state event.CourseState) []string {
+	var out []string
+	if r := f.sh.release; r != nil && r.Run != "" && f.steps[event.CourseStepIdRelease].state == state {
+		out = append(out, r.Run)
+	}
+	for _, o := range f.others {
+		if o.rel != nil && o.rel.Run != "" && o.release.state == state && !slices.Contains(out, o.rel.Run) {
+			out = append(out, o.rel.Run)
+		}
+	}
+	return out
 }
 
 // mergedHeadOf keeps what a repository's merge took: the HEAD the guard let through for it, else git's last word.
@@ -887,6 +1012,13 @@ func (f *Fold) Tagged(repo, tag string, at time.Time) bool {
 			return false
 		}
 		f.unreleased = false
+		// A dispatched release is the one its command began: its pass stands for it, and a deploy since the dispatch
+		// (which put the deploy back already) is this release's, so nothing is reset again.
+		if s := f.steps[event.CourseStepIdRelease]; dispatchState(s.state) && f.sh.release != nil {
+			f.sh.release = ofRun(f.sh.release, tag)
+			s.state, s.at = event.CourseStateDone, f.sh.release.At
+			return true
+		}
 		f.releaseDone(at)
 		f.finishFrom(event.CourseStepIdRelease, m, at)
 		f.sh.release = rel
@@ -896,9 +1028,23 @@ func (f *Fold) Tagged(repo, tag string, at time.Time) bool {
 	if o == nil || o.merge.state != event.CourseStateDone || o.release.state == event.CourseStateDone {
 		return false
 	}
+	if dispatchState(o.release.state) && o.rel != nil {
+		o.unreleased = false
+		o.rel = ofRun(o.rel, tag)
+		o.release.state, o.release.at = event.CourseStateDone, o.rel.At
+		return true
+	}
 	f.releaseDone(at)
 	f.releasedIn(o, rel, m, at)
 	return true
+}
+
+// ofRun is a dispatched release once a tag holds its merge: the session's command made it, so it keeps its start and
+// its run and gets the tag as its version.
+func ofRun(rel *event.CourseRelease, tag string) *event.CourseRelease {
+	r := *rel
+	r.Version = tag
+	return &r
 }
 
 // Awaiting is a repository waiting for the tag that holds its merge: owner/name, and when that merge ended (a later
@@ -991,6 +1137,8 @@ func (f *Fold) otherSteps(o *other, git []Git) []event.CourseStep {
 			case cs.State == event.CourseStateDone && f.headsKept(mine):
 				cs.State, cs.Commit, cs.At = event.CourseStatePending, "", nil
 			}
+			cs = f.ranGate(cs, o.repo, mine, o.merge.state == event.CourseStateDone, f.heads[o.repo])
+			cs.Repo = o.repo
 		}
 		if id == event.CourseStepIdMerge && s.state == event.CourseStateRefused && f.overrides[headOf(mine, "")] {
 			cs.State = event.CourseStateOverridden

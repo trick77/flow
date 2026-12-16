@@ -6,7 +6,7 @@ export function Dot({ state }: { state: CourseStep["state"] }) {
   const glyph =
     state === "stale" || state === "overridden"
       ? "!"
-      : state === "missing" || state === "refused"
+      : state === "missing" || state === "refused" || state === "failed"
         ? "×"
         : "";
   return (

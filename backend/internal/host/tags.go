@@ -72,15 +72,144 @@ type stamper struct {
 	found func(repo, tag string)
 	log   *slog.Logger
 
+	// ended is told what a read of a dispatched release's run found (a course.run conclusion), without the
+	// stamper's lock held; set before run.
+	ended func(run, conclusion string)
+
 	mu      sync.Mutex
 	watches map[string]*tagWatch
 	over    map[string]time.Time // per repository, the merge whose watch ended (tag found, given up)
-	kick    chan struct{}
+	// runs are the dispatched release runs the course names, by address; told the attempt of each whose end was
+	// told last (kept past its watch: a rerun is the next attempt).
+	runs map[string]*runWatch
+	told map[string]int
+	kick chan struct{}
 }
+
+// runWatch is one dispatched release's run. A waiting one is read every tagEvery; a failed one only when poked (a
+// turn's end), for a rerun no command of the session showed.
+type runWatch struct {
+	since  time.Time // when the wait began
+	failed bool
+	errs   int // reads failed in a row
+}
+
+// Bounds of a waiting run's watch: one that has not ended after runLimit is given up (course.RunGaveUp), one that
+// could not be read runErrLimit times in a row counts as its command did (course.RunUnread). Either way the step
+// leaves ci: nothing would move it again.
+var (
+	runLimit    = 2 * time.Hour
+	runErrLimit = 30
+)
 
 func newStamper(git turnfacts.RepoGit, found func(repo, tag string), log *slog.Logger) *stamper {
 	return &stamper{git: git, found: found, log: log, watches: map[string]*tagWatch{}, over: map[string]time.Time{},
-		kick: make(chan struct{}, 1)}
+		runs: map[string]*runWatch{}, told: map[string]int{}, kick: make(chan struct{}, 1)}
+}
+
+// awaitRuns sets the dispatched release runs the course names now: waiting for their end (a new one, or one that
+// failed and waits again, is read at once) and failed; any other is dropped.
+func (s *stamper) awaitRuns(waiting, failed []string) {
+	s.mu.Lock()
+	added := false
+	for run := range s.runs {
+		if !slices.Contains(waiting, run) && !slices.Contains(failed, run) {
+			delete(s.runs, run)
+		}
+	}
+	for _, run := range waiting {
+		if w, ok := s.runs[run]; !ok || w.failed {
+			s.runs[run] = &runWatch{since: time.Now()}
+			added = true
+		}
+	}
+	for _, run := range failed {
+		if w, ok := s.runs[run]; ok {
+			w.failed = true
+		} else {
+			s.runs[run] = &runWatch{failed: true}
+		}
+	}
+	s.mu.Unlock()
+	if added {
+		s.poke()
+	}
+}
+
+// readRuns reads the watched runs once and tells what each read found: the waiting ones always, the failed ones
+// when all (a poke). A run's attempt is told once: after a rerun the run reads as its last attempt for a moment.
+func (s *stamper) readRuns(ctx context.Context, all bool) {
+	type read struct {
+		run string
+		runWatch
+	}
+	s.mu.Lock()
+	now := time.Now()
+	var runs []read
+	for run, w := range s.runs {
+		if all || !w.failed {
+			runs = append(runs, read{run, *w})
+		}
+	}
+	s.mu.Unlock()
+	slices.SortFunc(runs, func(a, b read) int { return strings.Compare(a.run, b.run) })
+	// tell drops a waiting run's watch and says why: the course moves on with the word, or waits for it anew.
+	tell := func(run, conclusion string, drop bool) {
+		s.mu.Lock()
+		_, ok := s.runs[run]
+		if ok && drop {
+			delete(s.runs, run)
+		}
+		s.mu.Unlock()
+		if ok && s.ended != nil {
+			s.ended(run, conclusion)
+		}
+	}
+	for _, w := range runs {
+		if ctx.Err() != nil {
+			return
+		}
+		if !w.failed && now.Sub(w.since) > runLimit {
+			tell(w.run, course.RunGaveUp, true)
+			continue
+		}
+		rctx, cancel := context.WithTimeout(ctx, tagReadWait)
+		r, err := s.git.Run(rctx, w.run)
+		cancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			s.warn(ctx, "course: release run not read", w.run, err)
+			s.mu.Lock()
+			cur, ok := s.runs[w.run]
+			if ok {
+				cur.errs++
+			}
+			unread := ok && !cur.failed && cur.errs >= runErrLimit
+			s.mu.Unlock()
+			if unread {
+				tell(w.run, course.RunUnread, true)
+			}
+			continue
+		}
+		s.mu.Lock()
+		if cur, ok := s.runs[w.run]; ok {
+			cur.errs = 0
+		}
+		old := r.Attempt <= s.told[w.run]
+		if !old && r.Ended {
+			s.told[w.run] = r.Attempt
+		}
+		s.mu.Unlock()
+		switch {
+		case old:
+		case r.Ended:
+			tell(w.run, r.Conclusion, false)
+		case w.failed:
+			tell(w.run, course.RunAgain, false)
+		}
+	}
 }
 
 // await sets the merges that wait for a tag now, by repository: a new one is read at once (a later merge of a watched
@@ -139,9 +268,11 @@ func (s *stamper) run(ctx context.Context) {
 	all := true
 	for {
 		s.round(ctx, all)
+		s.readRuns(ctx, all)
 		s.mu.Lock()
 		now := time.Now()
-		clocked := slices.ContainsFunc(slices.Collect(maps.Values(s.watches)), func(w *tagWatch) bool { return w.clocked(now) })
+		clocked := slices.ContainsFunc(slices.Collect(maps.Values(s.runs)), func(w *runWatch) bool { return !w.failed }) ||
+			slices.ContainsFunc(slices.Collect(maps.Values(s.watches)), func(w *tagWatch) bool { return w.clocked(now) })
 		s.mu.Unlock()
 		var t *time.Timer
 		var tick <-chan time.Time

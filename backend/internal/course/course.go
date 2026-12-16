@@ -562,6 +562,38 @@ type gateRun struct {
 	head   string
 	failed bool
 	step   string // the step it failed in ("": passed, or not known)
+	at     time.Time
+}
+
+// ranGate reads a repository's gate from its last run (check.ran) where git cannot tell it. With commits to push git
+// only knows a pass (the pushed ref): a run that failed on HEAD shows as failed, not as still to come. After a merge
+// that kept no gate nothing is left to push and git says nothing: the last run on the head the log knows decides,
+// passed or failed (a check by hand on the merged tree counts as the gate it is). merged: the repository's merge is
+// done; head: its HEAD as the log knows it.
+func (f *Fold) ranGate(cs event.CourseStep, repo string, git []Git, merged bool, head string) event.CourseStep {
+	r, ok := f.gates[repo]
+	if !ok || r.head == "" || cs.State == event.CourseStateDone || cs.State == event.CourseStateRunning ||
+		cs.State == event.CourseStateOff {
+		return cs
+	}
+	a := ahead(git)
+	switch {
+	case len(a) > 0:
+		if !r.failed || !slices.ContainsFunc(a, func(g Git) bool { return g.Head == r.head }) {
+			return cs
+		}
+	case !merged || r.head != head:
+		return cs
+	}
+	cs.State, cs.Commit, cs.At = event.CourseStateDone, r.head, nil
+	if r.failed {
+		cs.State = event.CourseStateFailed
+	}
+	if !r.at.IsZero() {
+		at := r.at
+		cs.At = &at
+	}
+	return cs
 }
 
 // begin moves a step to running, counting a round when it was not running already.
@@ -925,7 +957,7 @@ func (f *Fold) apply(e event.Event) {
 			f.back(event.CourseStepIdMerge, id)
 		}
 	case *event.CheckRan:
-		g := gateRun{head: p.Head, failed: p.Result == event.CheckResultFail}
+		g := gateRun{head: p.Head, failed: p.Result == event.CheckResultFail, at: p.Ended}
 		for _, s := range p.Steps {
 			if s.Status == event.CheckStatusFail {
 				g.step = s.Name
@@ -942,6 +974,8 @@ func (f *Fold) apply(e event.Event) {
 		f.pinned(p.Repo, p.Commit)
 	case *event.CourseTagged:
 		f.Tagged(p.Repo, p.Tag, at)
+	case *event.CourseRun:
+		f.RunEnded(p.Run, p.Conclusion, at)
 	case *event.SessionStarted:
 		f.sawCwd(p.Cwd)
 	case *event.WorktreeAdded:
@@ -1827,15 +1861,29 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 			if r := f.steps[event.CourseStepIdRelease]; r.state == event.CourseStateDone && r.at.Before(at) {
 				f.unreleased = true
 			}
+			// A run dispatched before it, still to end or failed, does not hold it either.
+			if r := f.steps[event.CourseStepIdRelease]; dispatchState(r.state) && r.at.Before(at) {
+				f.reset(event.CourseStepIdRelease)
+			}
 			f.resetBefore(at, event.CourseStepIdRelease, event.CourseStepIdDeploy)
 			f.unrelease()
 			f.forgetDeploys()
+		}
+		if id := Rerun(cmd); id != "" {
+			f.rerun(id, f.startOf(p.ToolID, at), at)
 		}
 		if Releasing(cmd) {
 			// A new release is not deployed yet.
 			f.releaseDone(at)
 			start := f.startOf(p.ToolID, at)
-			if o := f.join(f.repoOf(cmd, p.Cwd, releaseSeg, 0)); o != nil {
+			o := f.join(f.repoOf(cmd, p.Cwd, releaseSeg, 0))
+			// A workflow the command only dispatched releases later, or not: its run decides (RunEnded), or the tag.
+			// Without the run's address nobody could tell how it ended: the command counts, as before.
+			if run := dispatchedRun(p.Output); run != "" && Dispatching(cmd) {
+				f.dispatched(o, run, start, at)
+				break
+			}
+			if o != nil {
 				f.releasedIn(o, &event.CourseRelease{At: start.at, Run: runURL.FindString(p.Output),
 					Version: releaseTag(cmd)}, start, at)
 				break
@@ -1954,6 +2002,7 @@ func (f *Fold) mainSteps(all []Git) []event.CourseStep {
 				gateAt := f.gateAt
 				cs.At = &gateAt
 			}
+			cs = f.ranGate(cs, f.mainRepo(), git, f.steps[event.CourseStepIdMerge].state == event.CourseStateDone, f.head())
 		case event.CourseStepIdMerge:
 			if s.state == event.CourseStateRefused && f.overrides[head] {
 				cs.State = event.CourseStateOverridden // the owner's pass, the agent's next try still to come

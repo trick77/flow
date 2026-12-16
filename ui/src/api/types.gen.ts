@@ -1186,8 +1186,8 @@ export interface SessionSummary {
 export type CourseStepId = "spec" | "mock" | "mock_review" | "plan" | "plan_check" | "units" | "code_review" | "fixes" | "gate" | "merge" | "release" | "deploy";
 export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["spec", "mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release", "deploy"];
 
-export type CourseState = "pending" | "running" | "done" | "stale" | "missing" | "refused" | "overridden" | "off" | "none" | "ci";
-export const COURSE_STATE_VALUES: readonly CourseState[] = ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none", "ci"];
+export type CourseState = "pending" | "running" | "done" | "stale" | "missing" | "refused" | "overridden" | "off" | "none" | "ci" | "failed";
+export const COURSE_STATE_VALUES: readonly CourseState[] = ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none", "ci", "failed"];
 
 /** One step of the course, as course.updated logs it (contract/events.schema.json, CourseStep). */
 export interface CourseStep {

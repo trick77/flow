@@ -219,10 +219,12 @@ func (f *Fold) goAfter(e event.Event, pre goPre) {
 			return
 		}
 	}
-	// A covered merge this event refused.
+	// A covered merge this event refused, or a covered release whose run it found failed.
 	for _, k := range f.goKeys() {
 		now := f.goStampOf(k)
-		if k.id != event.CourseStepIdMerge || now.state != event.CourseStateRefused {
+		refused := k.id == event.CourseStepIdMerge && now.state == event.CourseStateRefused
+		failed := k.id == event.CourseStepIdRelease && now.state == event.CourseStateFailed
+		if !refused && !failed {
 			continue
 		}
 		if was, ok := pre.steps[k]; !ok || !was.same(now) {

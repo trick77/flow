@@ -141,6 +141,8 @@ func TestCourse_aPushToAnotherRepositoryKeepsTheRelease(t *testing.T) {
 		l.bashIn("m1", "gh pr merge 342 --rebase", "/w/s/flow", event.ToolStatusOk)
 		l.bashOut("rel1", "gh workflow run Release -f bump=patch", "/w/s/flow",
 			"https://github.com/trick77/flow/actions/runs/49087524958\n")
+		l.add(event.KindCourseRun, event.CourseRun{Run: "https://github.com/trick77/flow/actions/runs/49087524958",
+			Conclusion: RunSuccess})
 		return l
 	}
 	git := []Git{{Repo: flow, Head: "f1", Pushed: "f1", Hook: true, Ahead: 1}}

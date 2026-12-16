@@ -14,6 +14,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/trick77/flow/internal/course"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/turnfacts"
 	"github.com/trick77/ship/kit/waittest"
@@ -21,19 +22,22 @@ import (
 
 // fakeRepos is the course's repository git, as the test sets it.
 type fakeRepos struct {
-	mu      sync.Mutex
-	ids     map[string]turnfacts.RepoID // by toplevel
-	self    map[string]bool             // by directory
-	tip     string
-	tipErr  error
-	tags    []turnfacts.Tag
-	holds   map[string]bool // "a>b": commit a is an ancestor of b
-	tagsErr error
-	tipped  int
-	listed  int
-	fetched [][]string
-	entered chan string   // told the directory Identify reads, when set
-	block   chan struct{} // Identify waits on it, when set
+	mu       sync.Mutex
+	ids      map[string]turnfacts.RepoID // by toplevel
+	self     map[string]bool             // by directory
+	tip      string
+	tipErr   error
+	tags     []turnfacts.Tag
+	holds    map[string]bool // "a>b": commit a is an ancestor of b
+	tagsErr  error
+	tipped   int
+	listed   int
+	fetched  [][]string
+	runs     map[string]turnfacts.Run // a run by its address
+	runErr   error
+	runsRead int
+	entered  chan string   // told the directory Identify reads, when set
+	block    chan struct{} // Identify waits on it, when set
 }
 
 func newFakeRepos() *fakeRepos {
@@ -86,6 +90,13 @@ func (r *fakeRepos) Fetch(_ context.Context, _ string, shas ...string) error {
 	return nil
 }
 
+func (r *fakeRepos) Run(_ context.Context, url string) (turnfacts.Run, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.runsRead++
+	return r.runs[url], r.runErr
+}
+
 func (r *fakeRepos) IsAncestor(_ context.Context, _, a, b string) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -116,6 +127,114 @@ func (r *fakeRepos) counts() (tipped, listed int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.tipped, r.listed
+}
+
+// runStamper is a stamper that watches runs only, with what it told.
+func runStamper(t *testing.T) (*stamper, *fakeRepos, *foundTags, func() int) {
+	t.Helper()
+	git := newFakeRepos()
+	git.runs = map[string]turnfacts.Run{}
+	ended := &foundTags{}
+	s := newStamper(git, func(string, string) { t.Error("found") }, slog.New(slog.DiscardHandler))
+	s.ended = ended.add
+	go s.run(t.Context())
+	synctest.Wait()
+	return s, git, ended, func() int { git.mu.Lock(); defer git.mu.Unlock(); return git.runsRead }
+}
+
+// A dispatched release's run is read at once and every tagEvery until it ended, and each attempt's end is told once.
+// A failed one is read only when poked. After a rerun the run still reads as its failed attempt for a moment: that
+// is not told again, the next attempt's end is. A failed run found running again is told as such.
+func TestStamper_tellsHowADispatchedRunEnded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const run = "https://github.com/o/ship/actions/runs/7"
+		s, git, ended, read := runStamper(t)
+		git.set(func(r *fakeRepos) { r.runs[run] = turnfacts.Run{Attempt: 1} })
+		s.awaitRuns([]string{run}, nil)
+		synctest.Wait()
+		time.Sleep(tagEvery)
+		synctest.Wait()
+		if read() != 2 || ended.list() != nil {
+			t.Fatalf("still running: read %d ended %q", read(), ended.list())
+		}
+		git.set(func(r *fakeRepos) { r.runs[run] = turnfacts.Run{Attempt: 1, Ended: true, Conclusion: "failure"} })
+		time.Sleep(tagEvery)
+		synctest.Wait()
+		want := []string{run + " failure"}
+		if !slices.Equal(ended.list(), want) {
+			t.Fatalf("ended %q", ended.list())
+		}
+		// The course has it failed: off the clock.
+		s.awaitRuns(nil, []string{run})
+		time.Sleep(10 * tagEvery)
+		synctest.Wait()
+		if read() != 3 {
+			t.Fatalf("failed: read %d", read())
+		}
+		// gh run rerun: the course waits anew, the first read still finds the failed attempt.
+		s.awaitRuns([]string{run}, nil)
+		synctest.Wait()
+		if read() != 4 || !slices.Equal(ended.list(), want) {
+			t.Fatalf("right after the rerun: read %d ended %q", read(), ended.list())
+		}
+		git.set(func(r *fakeRepos) { r.runs[run] = turnfacts.Run{Attempt: 2, Ended: true, Conclusion: "failure"} })
+		time.Sleep(tagEvery)
+		synctest.Wait()
+		want = append(want, run+" failure")
+		if !slices.Equal(ended.list(), want) {
+			t.Fatalf("the rerun's end: ended %q", ended.list())
+		}
+		// Rerun from GitHub's page: only a poke (a turn's end) reads a failed run, and finds it running again.
+		s.awaitRuns(nil, []string{run})
+		git.set(func(r *fakeRepos) { r.runs[run] = turnfacts.Run{Attempt: 3} })
+		time.Sleep(tagEvery)
+		synctest.Wait()
+		if !slices.Equal(ended.list(), want) {
+			t.Fatalf("failed, no poke: ended %q", ended.list())
+		}
+		s.poke()
+		synctest.Wait()
+		if want = append(want, run+" "+course.RunAgain); !slices.Equal(ended.list(), want) {
+			t.Fatalf("running again: ended %q", ended.list())
+		}
+		s.awaitRuns([]string{run}, nil)
+		git.set(func(r *fakeRepos) {
+			r.runs[run] = turnfacts.Run{Attempt: 3, Ended: true, Conclusion: course.RunSuccess}
+		})
+		time.Sleep(tagEvery)
+		synctest.Wait()
+		if want = append(want, run+" "+course.RunSuccess); !slices.Equal(ended.list(), want) {
+			t.Fatalf("the third attempt: ended %q", ended.list())
+		}
+	})
+}
+
+// A waiting run leaves the watch with a word either way, so its step never stays in ci for good: one that cannot be
+// read counts as its command did, one that does not end is given up.
+func TestStamper_aRunNeverWaitsForGood(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const gone, slow = "https://github.com/o/ship/actions/runs/8", "https://github.com/o/ship/actions/runs/9"
+		s, git, ended, _ := runStamper(t)
+		git.set(func(r *fakeRepos) { r.runErr = errors.New("HTTP 404") })
+		s.awaitRuns([]string{gone}, nil)
+		time.Sleep(time.Duration(runErrLimit-2) * tagEvery)
+		synctest.Wait()
+		if ended.list() != nil {
+			t.Fatalf("before the limit: ended %q", ended.list())
+		}
+		time.Sleep(2 * tagEvery)
+		synctest.Wait()
+		if !slices.Equal(ended.list(), []string{gone + " " + course.RunUnread}) {
+			t.Fatalf("unread: ended %q", ended.list())
+		}
+		git.set(func(r *fakeRepos) { r.runErr, r.runs[slow] = nil, turnfacts.Run{Attempt: 1} })
+		s.awaitRuns([]string{slow}, nil)
+		time.Sleep(runLimit + 2*tagEvery)
+		synctest.Wait()
+		if !slices.Equal(ended.list(), []string{gone + " " + course.RunUnread, slow + " " + course.RunGaveUp}) {
+			t.Fatalf("given up: ended %q", ended.list())
+		}
+	})
 }
 
 // The watch reads the tags for the merge's pin at once (a failed read is read again on the next tick), then every

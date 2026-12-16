@@ -92,7 +92,8 @@
   color: var(--color-danger);
   transform: none;
 }
-.wo-stamp.s-refused {
+.wo-stamp.s-refused,
+.wo-stamp.s-failed {
   border-color: color-mix(in srgb, var(--color-danger) 70%, transparent);
   color: var(--color-danger);
   transform: none;
@@ -132,8 +133,10 @@
 }
 .s-missing > .wo-d,
 .s-refused > .wo-d,
+.s-failed > .wo-d,
 .s-missing > .wo-stat-h > .wo-d,
-.s-refused > .wo-stat-h > .wo-d {
+.s-refused > .wo-stat-h > .wo-d,
+.s-failed > .wo-stat-h > .wo-d {
   border: 0;
   background: var(--color-danger);
 }
@@ -209,7 +212,8 @@
   color: var(--color-sun);
 }
 .wo-stat.s-missing .wo-stat-h,
-.wo-stat.s-refused .wo-stat-h {
+.wo-stat.s-refused .wo-stat-h,
+.wo-stat.s-failed .wo-stat-h {
   color: var(--color-danger);
 }
 .wo-rows {
@@ -269,8 +273,10 @@ button.wo-row:hover {
 }
 .wo-row.s-missing .wo-nm,
 .wo-row.s-refused .wo-nm,
+.wo-row.s-failed .wo-nm,
 .wo-row.s-missing .wo-f,
-.wo-row.s-refused .wo-f {
+.wo-row.s-refused .wo-f,
+.wo-row.s-failed .wo-f {
   color: var(--color-danger);
 }
 /* The current row's fact and the mark's line, under the row. */
@@ -348,7 +354,8 @@ button.wo-row:hover {
   color: var(--color-sun);
 }
 .wo-stc.s-missing,
-.wo-stc.s-refused {
+.wo-stc.s-refused,
+.wo-stc.s-failed {
   color: var(--color-danger);
 }
 .wo-sn {

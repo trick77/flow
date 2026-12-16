@@ -321,6 +321,17 @@ func (h *Host) courseTags() {
 		}
 	}
 	h.tags.await(waiting)
+	h.tags.awaitRuns(h.course.AwaitingRun(), h.course.FailedRun())
+}
+
+// courseRan logs what a read of a dispatched release's run found, when it changes the release's step.
+func (h *Host) courseRan(run, conclusion string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.course == nil || h.stopped || !h.course.RunTells(run, conclusion) {
+		return
+	}
+	h.append(event.KindCourseRun, "", event.CourseRun{Run: run, Conclusion: conclusion})
 }
 
 // coursePin reads origin's default branch right after a merge, off mu, and logs it as course.pinned. A read that

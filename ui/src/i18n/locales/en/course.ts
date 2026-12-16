@@ -56,6 +56,7 @@ export const course = {
     stale: "stale",
     missing: "missing",
     refused: "refused",
+    failed: "failed",
     overridden: "your pass",
     // Covered by the owner's word (go), not reached yet.
     next: "next",
@@ -272,8 +273,11 @@ export const course = {
     overridden: "Overridden by you",
     off: "No gate",
     none: "no plan this round",
-    // A repository whose own CI cuts the release once merged.
+    // A repository whose own CI cuts the release once merged, or a release
+    // workflow the session dispatched, its run still to end.
     ci: "releasing in CI",
+    // The gate's last run on HEAD, or a dispatched release's run.
+    failed: "Failed",
   },
   // The marker's fact; the state word when none fits. An en space each
   // side of a middot.

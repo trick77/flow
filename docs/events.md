@@ -351,6 +351,7 @@ end facts, so within the go's own turn it is `course.moved` that tells HEAD move
 | `course.repo` | by the host when a shell command names a directory below the session directory whose git toplevel no worktree holds | `path` (the toplevel), `repo` (owner/name from origin's URL), `default` (origin/HEAD, else master, else main); from here on commands there count for it, a push to its default merges |
 | `course.pinned` | by the host right after a merge ended ok | `repo`, `commit` (origin's default branch then); a restart keeps it, never a fresh tip |
 | `course.tagged` | by the host when a version tag on origin holds that pinned commit | `repo`, `tag`; the repository's release is done |
+| `course.run` | by the host when the workflow run a release command dispatched ended (`gh workflow run` of a release workflow that printed the run's address; read with `gh api`, every minute for at most two hours) | `run`, `conclusion`; `success`: the release is done, any other: `failed`. Until then the step is `ci`; `gh run rerun <id>` of a failed one puts it back to `ci`. Each attempt is told once. A failed run is read again at a turn's end: an empty `conclusion` (it runs again, a rerun no command showed) puts it back to `ci`, a later `success` makes it done. The host's own: `unread` after 30 failed reads in a row (the command counts: done), `gave_up` after two hours (failed) |
 | `course.moved` | by the host when a git read (after a command that may have moved git, the guard's before a merge, the last one when a go comes) finds the HEAD of the go's repository (as `head` names it) other than `go.head`, while that merge is not done | `repo`, `head`; the go ends |
 
 Facts, never claims: mock = a mock round being built: an implementer Agent run of a cycle with no unit yet whose
@@ -582,8 +583,18 @@ min per merge; errors are read again on the next tick. A merge with no pin logge
 Its release step carries `selfRelease` from the moment the host read the workflows (each start, a worktree added, a
 clone found), in every state, before the merge too; the state itself turns `ci` only with the merge.
 
+A release command that only dispatches a workflow (`gh workflow run` of a release workflow, no release of its own in
+the same call) has released nothing when it ends: with the run's address in its output the step is `ci` until
+`course.run` tells how the run ended (`done`, or `failed`: the owner is offered the release again), or the tag comes
+first. Without an address nothing could tell, and the command counts like any other.
+
+The gate is git's (the pushed ref is HEAD), which only knows a pass. Where git cannot tell, the last `check.ran` of
+the repository does: with commits to push and a run that failed on HEAD the gate is `failed`; after a merge that kept
+no gate (merged while stale, nothing left to push) the last run on the head the log knows decides, `done` or
+`failed`, a `ship check` by hand included.
+
 Every other merged repository waits for the same tag with its release step `pending`: a release command the fold
-saw closes it at once, a tag that holds the pin closes it too (a release the fold missed, misread, or that ran outside
+saw closes it at once (one that made the release itself: `gh release create`, a pushed tag, `make release`), a tag that holds the pin closes it too (a release the fold missed, misread, or that ran outside
 the session; a later merge the fold took for this repository's that origin already released). Read right after the
 pin and at each turn end, then every 60 s for 30 min after it (a release workflow the turn started tags minutes after
 the turn ended); never given up: a release by hand may come hours later, and the Release button's message ends a turn.
