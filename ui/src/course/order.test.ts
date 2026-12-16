@@ -646,6 +646,142 @@ describe("slipOf", () => {
     });
   });
 
+  describe("the owner's word (go)", () => {
+    const WORKING = { status: "working" as const, started: [] };
+    const shipping = (over: Partial<Course> = {}): Course => ({
+      steps: [
+        step("gate", "done"),
+        step("merge", "pending"),
+        step("release", "pending"),
+        step("deploy", "pending"),
+      ],
+      ...over,
+    });
+    const stamps = (c: Course) =>
+      rowsOf(slipOf(alone(c), WORKING)).map((r) => [r.id, r.stamp]);
+
+    it("stamps the steps still to come next, up to through", () => {
+      expect(stamps(shipping({ go: { through: "deploy" } }))).toEqual([
+        ["gate", "done"],
+        ["merge", "next"],
+        ["release", "next"],
+        ["deploy", "next"],
+      ]);
+      expect(stamps(shipping({ go: { through: "release" } }))).toEqual([
+        ["gate", "done"],
+        ["merge", "next"],
+        ["release", "next"],
+        ["deploy", "pending"],
+      ]);
+      expect(stamps(shipping({ go: { through: "merge" } }))).toEqual([
+        ["gate", "done"],
+        ["merge", "next"],
+        ["release", "pending"],
+        ["deploy", "pending"],
+      ]);
+    });
+
+    it("keeps a running step's stamp, and nothing changes without a word", () => {
+      const c = shipping({
+        go: { through: "deploy" },
+        steps: [
+          step("gate", "done"),
+          step("merge", "done"),
+          step("release", "running"),
+          step("deploy", "pending"),
+        ],
+      });
+      expect(stamps(c).map(([, s]) => s)).toEqual([
+        "done",
+        "done",
+        "running",
+        "next",
+      ]);
+      expect(stamps(shipping()).map(([, s]) => s)).toEqual([
+        "done",
+        "pending",
+        "pending",
+        "pending",
+      ]);
+    });
+
+    it("covers only the word's repository, the first without one; the deploy is the session's", () => {
+      const F = "trick77/flow";
+      const S = "trick77/ship";
+      const steps = [
+        step("gate", "done", { repo: F }),
+        step("merge", "pending", { repo: F }),
+        step("release", "pending", { repo: F }),
+        step("gate", "done", { repo: S }),
+        step("merge", "pending", { repo: S }),
+        step("release", "pending", { repo: S }),
+        step("deploy", "pending"),
+      ];
+      const named = (c: Course) =>
+        rowsOf(slipOf(alone(c), WORKING))
+          .filter((r) => r.stamp === "next")
+          .map((r) => [r.id, r.repo]);
+      expect(named({ steps, go: { through: "deploy", repo: S } })).toEqual([
+        ["merge", S],
+        ["release", S],
+        ["deploy", undefined],
+      ]);
+      expect(named({ steps, go: { through: "release" } })).toEqual([
+        ["merge", F],
+        ["release", F],
+      ]);
+    });
+
+    it("shows a Deploy not listed yet where the word reaches it on a deployable course", () => {
+      const steps = [
+        step("gate", "done"),
+        step("merge", "pending"),
+        step("release", "pending"),
+      ];
+      const s = slipOf(
+        alone({ steps, deployable: true, go: { through: "deploy" } }),
+        WORKING,
+      );
+      const rows = s.stations[0].rows;
+      expect(rows[rows.length - 1]).toEqual({
+        id: "deploy",
+        stamp: "next",
+        passes: 0,
+      });
+      // No word, or one short of the deploy: no Deploy row.
+      expect(ids(slipOf(alone({ steps, deployable: true }), WORKING))).toEqual([
+        "gate",
+        "merge",
+        "release",
+      ]);
+      expect(
+        ids(
+          slipOf(
+            alone({ steps, deployable: true, go: { through: "release" } }),
+            WORKING,
+          ),
+        ),
+      ).toEqual(["gate", "merge", "release"]);
+      // Not deployable: the word cannot reach one.
+      expect(
+        ids(slipOf(alone({ steps, go: { through: "deploy" } }), WORKING)),
+      ).toEqual(["gate", "merge", "release"]);
+    });
+
+    it("ranks next just above pending", () => {
+      const top = (a: CourseStep["state"], b: CourseStep["state"]) =>
+        slipOf(
+          alone({
+            steps: [step("merge", a), step("release", b)],
+            go: { through: "merge" },
+          }),
+          WORKING,
+        ).stations[0].stamp;
+      expect(top("pending", "pending")).toBe("next");
+      expect(top("pending", "overridden")).toBe("overridden");
+    });
+  });
+
   it("ranks a station's stamp by urgency, done only when all rows are", () => {
     const top = (...states: CourseStep["state"][]) =>
       slipOf(

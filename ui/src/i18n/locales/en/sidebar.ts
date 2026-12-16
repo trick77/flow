@@ -112,6 +112,8 @@ export const sidebar = {
   stationWaits: "{{station}} · {{step}} waits on you",
   stationWaitsPr: "{{station}} · {{step}} #{{pr}} waits on you",
   stationStamp: "{{station}} · {{step}} {{stamp}}",
+  // While the owner's word stands and the session works: how far it goes.
+  stationThrough: "{{station}} · {{step}}, through {{through}}",
   // Its running turn: how long it runs (after what it does, in the helper
   // model's few words, once there are some), messages queued behind it,
   // background tasks running.

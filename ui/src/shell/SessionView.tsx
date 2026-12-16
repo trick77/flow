@@ -790,7 +790,14 @@ function useSlipStep(
     const home = homeOf(row);
     if (home === undefined) return false;
     if (home === sessionId) return pass?.has(row) ?? false;
-    return !row.here && row.stamp !== "pending" && openSession !== null;
+    // A step not reached yet (pending, or next on the owner's word) ran
+    // nowhere.
+    return (
+      !row.here &&
+      row.stamp !== "pending" &&
+      row.stamp !== "next" &&
+      openSession !== null
+    );
   };
   const onStep = (row: SlipRow) => {
     if (!canStep(row)) return;
@@ -1651,7 +1658,7 @@ function MainView({
                               (spec &&
                                 !(session.specApprovedAt && !courseNow))) &&
                             steered ? (
-                              <WaitingOn now={courseNow} />
+                              <WaitingOn now={courseNow} go={steered.go} />
                             ) : undefined
                           }
                           running={running}

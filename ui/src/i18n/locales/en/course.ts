@@ -30,6 +30,8 @@ export const course = {
     // The stations row's button, for a screen reader.
     row: "Work order: {{station}}, {{step}}",
     rowPlain: "Work order",
+    // The current row's fact while the owner's word carries it.
+    word: "on your word, through {{step}}",
     // The slip's foot: the order's earlier cycles.
     earlier_one: "Earlier: {{count}} cycle",
     earlier_other: "Earlier: {{count}} cycles",
@@ -55,6 +57,8 @@ export const course = {
     missing: "missing",
     refused: "refused",
     overridden: "your pass",
+    // Covered by the owner's word (go), not reached yet.
+    next: "next",
   },
   // What a marker's step produced, after its talk. An en space each side of
   // a middot.
@@ -116,14 +120,69 @@ export const course = {
     openSpec: "Open spec session",
     sep: " · ",
   },
-  // The line in the open marker where the course waits on the owner, and
-  // its buttons. A button's label is also the message it sends. An en
+  // The line in the open marker where the course waits on the owner. An en
   // space each side of a middot.
   wait: {
     mockReview: "Waiting on you · look at the mock",
     plan: "Waiting on you · approve the plan",
     merge: "Waiting on you · merge next",
     release: "Waiting on you · release next",
+    deploy: "Waiting on you · deploy next",
+  },
+  // How far the owner's word goes from a merge or release wait: the steps
+  // still to come as one chain, a Go that sends it. The sub-line says in
+  // words what will happen; plain spaces around its middot (small text).
+  go: {
+    go: "Go",
+    how: "How far",
+    through: "through {{step}}",
+    // The sub-line's parts, in the chain's order.
+    merges: "merges #{{pr}}",
+    mergesPlain: "merges",
+    mergesIn: "merges #{{pr}} in {{repo}}",
+    mergesPlainIn: "merges {{repo}}",
+    releases: "releases",
+    releasesIn: "releases {{repo}}",
+    deploys: "deploys",
+    deploysTo: "deploys to {{target}}",
+    and: ", ",
+    // A step the chain holds past the selection.
+    waitsRelease: "release waits on you again",
+    waitsDeploy: "deploy waits on you again",
+    sep: " · ",
+    // What Go through Deploy sends: nothing on the server starts a turn when
+    // a release is out, so the agent stays in its turn to carry it through.
+    mergeReleaseDeploy:
+      "Merge #{{pr}}, release and deploy. Stay in this turn until the deploy is done: wait for the release to finish, then deploy.",
+    mergeReleaseDeployPlain:
+      "Merge, release and deploy. Stay in this turn until the deploy is done: wait for the release to finish, then deploy.",
+    mergeReleaseDeployIn:
+      "Merge #{{pr}} in {{repo}}, release {{repo}} and deploy. Stay in this turn until the deploy is done: wait for the release to finish, then deploy.",
+    mergeReleaseDeployPlainIn:
+      "Merge {{repo}}, release it and deploy. Stay in this turn until the deploy is done: wait for the release to finish, then deploy.",
+    // The repository's CI cuts the release.
+    mergeDeployCi:
+      "Merge #{{pr}} and deploy. Stay in this turn until the deploy is done: wait for the release in CI to finish, then deploy.",
+    mergeDeployCiPlain:
+      "Merge and deploy. Stay in this turn until the deploy is done: wait for the release in CI to finish, then deploy.",
+    mergeDeployCiIn:
+      "Merge #{{pr}} in {{repo}} and deploy. Stay in this turn until the deploy is done: wait for {{repo}}'s release in CI to finish, then deploy.",
+    mergeDeployCiPlainIn:
+      "Merge {{repo}} and deploy. Stay in this turn until the deploy is done: wait for {{repo}}'s release in CI to finish, then deploy.",
+    // No release in the cycle.
+    mergeDeploy:
+      "Merge #{{pr}}, then deploy. Stay in this turn until the deploy is done.",
+    mergeDeployPlain:
+      "Merge, then deploy. Stay in this turn until the deploy is done.",
+    mergeDeployIn:
+      "Merge #{{pr}} in {{repo}}, then deploy. Stay in this turn until the deploy is done.",
+    mergeDeployPlainIn:
+      "Merge {{repo}}, then deploy. Stay in this turn until the deploy is done.",
+    releaseDeploy:
+      "Release and deploy. Stay in this turn until the deploy is done: wait for the release to finish, then deploy.",
+    releaseDeployIn:
+      "Release {{repo}} and deploy. Stay in this turn until the deploy is done: wait for the release to finish, then deploy.",
+    deploy: "Deploy. Stay in this turn until the deploy is done.",
   },
   // A spec session's plan check read an older plan than the one waiting.
   recheck: {
@@ -138,12 +197,16 @@ export const course = {
     askChanges: "Ask for changes",
     approve: "Approve",
     checkAgain: "Check again",
+    deploy: "Deploy",
+    // Go through Release from a merge: the text sent.
     mergeRelease: "Merge and release",
+    // Through Merge, or a release alone: the text sent, and the button of a
+    // chain of one step.
     merge: "Merge #{{pr}}",
     mergePlain: "Merge",
     release: "Release",
-    // With more than one repository in the cycle: the button names it, so
-    // the orchestrator knows which one.
+    // With more than one repository in the cycle: the text names it, so the
+    // orchestrator knows which one.
     mergeReleaseIn: "Merge #{{pr}}, then release {{repo}}",
     mergeReleasePlainIn: "Merge, then release {{repo}}",
     mergeIn: "Merge #{{pr}} in {{repo}}",
@@ -155,6 +218,10 @@ export const course = {
     you: "waiting on: you",
     nobody: "waiting on: nobody",
     working: "working",
+    // While the owner's word stands: how far it goes.
+    workingThrough: "working, through {{step}}",
+    // The same on a phone: its pulsing dot says working.
+    through: "through {{step}}",
   },
   step: {
     mock: "Mock",

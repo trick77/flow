@@ -123,6 +123,14 @@ function useFact(order: Order, slip: Slip): string | undefined {
   const row = slip.at?.row;
   const cur = shownCurrent(order.course);
   if (!row || !cur || stepKey(cur) !== stepKey(row)) return undefined;
+  // The owner's word carries the step: how far it goes.
+  const go = order.course.go;
+  if (
+    go &&
+    (row.id === "merge" || row.id === "release" || row.id === "deploy") &&
+    (row.stamp === "running" || row.stamp === "next")
+  )
+    return t("wo.word", { step: t(`step.${go.through}`) });
   return summary(t, cur, {
     course: order.course,
     wait: row.stamp === "you",

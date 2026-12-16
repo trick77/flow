@@ -108,6 +108,33 @@ describe("lineTwo", () => {
       });
     });
 
+    it("says how far the owner's word goes while the session works", () => {
+      const shipping: Course = {
+        ...build,
+        steps: [
+          { id: "units", state: "done", round: 1 },
+          { id: "gate", state: "done", round: 1 },
+          { id: "merge", state: "pending", round: 1 },
+          { id: "release", state: "pending", round: 1 },
+        ],
+        go: { through: "deploy" },
+      };
+      expect(lineTwo(row({ ...working, course: shipping }), false)).toEqual({
+        kind: "station",
+        line: {
+          station: "shipping",
+          step: "merge",
+          say: "step",
+          through: "deploy",
+        },
+      });
+      // Waiting on the owner: the wait, no word.
+      expect(lineTwo(row({ course: shipping }), false)).toMatchObject({
+        kind: "waiting",
+        line: { say: "waits" },
+      });
+    });
+
     it("says the course waits on the owner as a wait, a merge with its pull request", () => {
       expect(lineTwo(row({ course: build }), false)).toEqual({
         kind: "waiting",

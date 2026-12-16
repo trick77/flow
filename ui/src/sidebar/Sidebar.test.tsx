@@ -624,6 +624,13 @@ describe("Sidebar", () => {
         s({ id: "rest", title: "Rest", course: units }),
         s({ id: "merge", title: "Merge", course: ship("pending") }),
         s({ id: "refused", title: "Refused", course: ship("refused") }),
+        s({
+          id: "go",
+          title: "Go",
+          status: "working",
+          turnStartedAt: started,
+          course: { ...ship("pending"), go: { through: "deploy" as const } },
+        }),
       ],
     });
     const last = (id: string) =>
@@ -645,6 +652,8 @@ describe("Sidebar", () => {
     expect(last("refused")).toHaveTextContent(/^Shipping · Merge refused$/);
     expect(last("refused").querySelector(".s-lead.warn")).not.toBeNull();
     expect(stat("refused")).toHaveTextContent(en.statusWaits);
+    // The owner's word stands while the session works: how far it goes.
+    expect(last("go")).toHaveTextContent(/^Shipping · Merge, through Deploy$/);
   });
 
   it("marks a spec with a sheet, no course on its line, Ready once approved", () => {

@@ -260,6 +260,68 @@
   gap: 8px;
   margin-left: auto;
 }
+/* How far the owner's word goes: the steps as one chevron chain, filled up
+   to the pick, the pick in the accent; the steps past it stay plain. */
+.go-chain {
+  display: inline-flex;
+}
+.go-seg {
+  padding: 4px 16px 5px 20px;
+  background: var(--color-raised);
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  clip-path: polygon(
+    0 0,
+    calc(100% - 9px) 0,
+    100% 50%,
+    calc(100% - 9px) 100%,
+    0 100%,
+    9px 50%
+  );
+}
+.go-seg + .go-seg {
+  margin-left: -5px;
+}
+.go-seg:first-child {
+  padding-left: 14px;
+  border-radius: 7px 0 0 7px;
+  clip-path: polygon(
+    0 0,
+    calc(100% - 9px) 0,
+    100% 50%,
+    calc(100% - 9px) 100%,
+    0 100%
+  );
+}
+.go-seg:hover {
+  color: var(--color-ink-bright);
+}
+.go-seg.in {
+  background: color-mix(in srgb, var(--color-accent) 55%, var(--color-raised));
+  color: var(--color-ink-bright);
+}
+.go-seg.end {
+  background: var(--color-accent);
+  color: #fff;
+  font-weight: 560;
+}
+/* The clip cuts an outer ring: the focus shows inside. */
+.go-seg:focus-visible {
+  outline: 2px solid var(--color-ink-bright);
+  outline-offset: -4px;
+}
+/* What Go does, in words, under the chain on a row of its own. */
+.wl-sub {
+  flex: 0 0 100%;
+  margin-top: -4px;
+  padding-left: 28px;
+  font-size: 0.75rem;
+  font-weight: 400;
+  opacity: 0.8;
+}
 /* A quiet line under a wait line: what its optional button does. */
 .wl-fine {
   margin: 8px 0 0;
@@ -652,6 +714,20 @@
 @media (max-width: 720px) {
   .bc {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* How far the owner's word goes, in the composer bar: a phone's has room for
+   "through Deploy" beside Stop and send, not for "working, " before it. */
+.who-short {
+  display: none;
+}
+@media (max-width: 420px) {
+  .who-long {
+    display: none;
+  }
+  .who-short {
+    display: inline;
   }
 }
 

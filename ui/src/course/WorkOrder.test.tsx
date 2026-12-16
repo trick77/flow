@@ -136,6 +136,28 @@ describe("WorkOrder", () => {
     );
   });
 
+  it("stamps next what the owner's word covers, the current row saying how far", () => {
+    const course: Course = {
+      ...mergeCourse(),
+      deployable: true,
+      go: { through: "deploy" },
+    };
+    const lead = ses({ id: "b", course, status: "working" });
+    const { container } = render(<WorkOrder {...of(lead)} recap={{}} />);
+    const nav = margin(container);
+    for (const name of [/^Merge/, /^Release/, /^Deploy/]) {
+      const stamp = rowOf(nav, name).querySelector(".wo-stamp");
+      expect(stamp).toHaveClass("s-next");
+      expect(stamp).toHaveTextContent("next");
+    }
+    // The Deploy row stands for no step yet: nothing to open.
+    expect(rowOf(nav, /^Deploy/).tagName).toBe("DIV");
+    expect(rowOf(nav, /^Merge/).querySelector(".wo-f")).toHaveTextContent(
+      "on your word, through Deploy",
+    );
+    expect(station(nav, "Shipping")).toHaveClass("s-next");
+  });
+
   it("puts the current step's fact under its row, counts passes, names the earlier cycles", () => {
     const lead = ses({ id: "b", course: mergeCourse(), status: "done" });
     const { container } = render(<WorkOrder {...of(lead)} recap={{}} />);
