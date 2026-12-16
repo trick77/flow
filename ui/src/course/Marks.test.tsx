@@ -35,6 +35,8 @@ describe("StepMarker", () => {
         open
         wait={o.wait ?? false}
         rest={o.rest}
+        newest
+        current
         onToggle={() => {}}
       />,
     );
@@ -92,7 +94,10 @@ const now = new Date();
 const todayAt = (h: number, m: number) =>
   new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m);
 
-const marker = (span: Partial<CourseSpan>): MarkerItem => ({
+const marker = (
+  span: Partial<CourseSpan>,
+  state: CourseStep["state"] = "running",
+): MarkerItem => ({
   type: "marker",
   key: "m1",
   seq: 1,
@@ -102,12 +107,19 @@ const marker = (span: Partial<CourseSpan>): MarkerItem => ({
     at: todayAt(7, 31).toISOString(),
     ...span,
   },
-  course: { steps: [{ id: "plan_check", state: "running", round: 1 }] },
+  course: { steps: [{ id: span.step ?? "plan_check", state, round: 1 }] },
 });
 
-const timeOfMarker = (m: MarkerItem, wait = false) => {
+const timeOfMarker = (m: MarkerItem, wait = false, newest = false) => {
   const { container } = render(
-    <StepMarker item={m} open wait={wait} onToggle={() => {}} />,
+    <StepMarker
+      item={m}
+      open
+      wait={wait}
+      newest={newest}
+      current
+      onToggle={() => {}}
+    />,
   );
   return container.querySelector(".mk-t") as HTMLElement;
 };
@@ -143,11 +155,57 @@ describe("StepMarker", () => {
   it("carries its step's key, not its pass's, for the slip", () => {
     const m = marker({ step: "gate", repo: "trick77/flow" });
     const { container } = render(
-      <StepMarker item={m} open wait={false} onToggle={() => {}} />,
+      <StepMarker
+        item={m}
+        open
+        wait={false}
+        newest
+        current
+        onToggle={() => {}}
+      />,
     );
     const mk = container.querySelector(".mk") as HTMLElement;
     expect(mk).toHaveAttribute("data-step", "gate@trick77/flow");
     expect(mk.id).toBe("mk-m1");
+  });
+
+  it("carries no step key for the slip as an earlier cycle's pass", () => {
+    const { container } = render(
+      <StepMarker
+        item={marker({ step: "release" }, "done")}
+        open
+        wait={false}
+        newest
+        current={false}
+        onToggle={() => {}}
+      />,
+    );
+    expect(container.querySelector(".mk")).not.toHaveAttribute("data-step");
+  });
+
+  it("stamps no done on the newest pass of a step that is not done", () => {
+    const end = todayAt(7, 45).toISOString();
+    for (const state of ["refused", "failed", "missing"] as const) {
+      const t = timeOfMarker(
+        marker({ step: "merge", end }, state),
+        false,
+        true,
+      );
+      expect(t.querySelector(".wo-stamp.s-done")).toBeNull();
+      expect(t).toHaveTextContent(`${formatTime(todayAt(7, 31))} · 14m 00s`);
+    }
+  });
+
+  it("stamps the newest pass of a done step, an earlier one of any", () => {
+    const end = todayAt(7, 45).toISOString();
+    const done = timeOfMarker(marker({ end }, "done"), false, true);
+    expect(done.querySelector(".wo-stamp.s-done")).toHaveTextContent(
+      formatTime(todayAt(7, 45)),
+    );
+    const earlier = timeOfMarker(marker({ step: "gate", end }, "failed"));
+    expect(earlier.querySelector(".wo-stamp.s-done")).toHaveTextContent(
+      formatTime(todayAt(7, 45)),
+    );
   });
 
   it("shows no stamp while the pass waits on the owner", () => {

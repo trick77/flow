@@ -681,4 +681,59 @@ describe("WorkOrder", () => {
     expect(rowOf(sheet, /^Code review/)).toBeInTheDocument();
     expect(sheet.querySelector(".spy")).toBeNull();
   });
+
+  it("marks of a step listed twice only the row of this page's stream", async () => {
+    // A build that plans itself beside its spec's planning: two plan
+    // check rows, the spec's first.
+    const lead = ses({
+      id: "b",
+      status: "done",
+      course: {
+        steps: [
+          step("spec", "done", {
+            spec: { sessionId: "spec", title: "Target", version: 3 },
+          }),
+          step("plan_check", "done", { at: today }),
+          step("units", "running"),
+        ],
+      },
+    });
+    const spec = ses({
+      id: "spec",
+      kind: "spec",
+      builtBy: "b",
+      course: {
+        steps: [
+          step("plan", "done", { version: 3 }),
+          step("plan_check", "done", { at: today }),
+        ],
+      },
+    });
+    const { order, slip } = of(lead, [lead, spec]);
+    const checks = () =>
+      [...margin(document.body).querySelectorAll(".wo-row")].filter((r) =>
+        /^Plan check/.test(r.textContent ?? ""),
+      );
+    for (const page of ["b", "spec"]) {
+      const view = render(
+        <WorkOrder
+          order={order}
+          slip={slip}
+          recap={{}}
+          inStream={(r) => (r.from ?? "b") === page}
+        >
+          <div className="timeline">
+            <div className="tl">
+              <button type="button" className="mk" data-step="plan_check" />
+            </div>
+          </div>
+        </WorkOrder>,
+      );
+      expect(checks()).toHaveLength(2);
+      const own = page === "spec" ? 0 : 1;
+      await waitFor(() => expect(checks()[own]).toHaveClass("spy"));
+      expect(checks()[1 - own]).not.toHaveClass("spy");
+      view.unmount();
+    }
+  });
 });

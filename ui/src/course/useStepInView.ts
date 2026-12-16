@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 
+import { atBottom } from "../timeline/Timeline";
+
 // useStepInView is the step key (stepKey) of the section in view in the
-// stream: the last step marker (StepMarker's data-step) whose top lies above
-// the middle of the stream's view; at the scroller's end the last marker;
+// stream: the last step marker (StepMarker's data-step, the current cycle's
+// only) whose top lies above the middle of the stream's view; at the
+// scroller's end (as the stream's own bottom test reads it) the last marker;
 // above the first marker none. Only while the column is shown: hidden, it
 // reads no layout and is undefined. dep changes with the slip: a new reading
 // then.
@@ -55,7 +58,7 @@ export function useStepInView(
       }
       const end = marks[marks.length - 1];
       const sc = end.closest<HTMLElement>(".timeline");
-      if (sc && sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 1) {
+      if (sc && atBottom(sc)) {
         set(end.dataset.step);
         return;
       }

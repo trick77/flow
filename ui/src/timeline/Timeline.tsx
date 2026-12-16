@@ -190,7 +190,7 @@ const OPENS = '.fold-btn[aria-expanded="false"], .mk[aria-expanded="false"]';
 // well beyond both.
 const REVEAL_FRAMES = 600;
 
-function atBottom(el: HTMLElement): boolean {
+export function atBottom(el: HTMLElement): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_PX;
 }
 
@@ -1008,12 +1008,20 @@ export function Timeline({
   const newest = new Map<string, TimelineItem>();
   let lastMark: MarkerItem | undefined;
   let spoke = -Infinity;
+  // Where the current cycle began, as the newest snapshot tells: a pass
+  // before it is an earlier cycle's.
+  let cycle = -Infinity;
   for (const it of items) {
     if (it.type === "result")
       newest.set(`result:${stepKey({ id: it.step, repo: it.repo })}`, it);
     if (it.type === "marker") {
       newest.set(`marker:${keyOf(it)}`, it);
       lastMark = it;
+    }
+    if (it.type === "marker" || it.type === "result") {
+      const earlier = it.course.earlier ?? [];
+      if (earlier.length > 0)
+        cycle = Math.max(cycle, earlier[earlier.length - 1].seq);
     }
     const answered =
       (it.type === "plan" ||
@@ -1049,6 +1057,8 @@ export function Timeline({
           open={open}
           wait={it === waitMark}
           rest={rests}
+          newest={newest.get(`marker:${keyOf(it)}`) === it}
+          current={it.span.seq >= cycle}
           onToggle={() => setOpened((o) => ({ ...o, [it.key]: !open }))}
         />,
       );

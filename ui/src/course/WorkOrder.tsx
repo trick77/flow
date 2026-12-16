@@ -38,6 +38,10 @@ export interface WorkOrderProps {
   // something to show; a row without is no button.
   onStep?: (row: SlipRow) => void;
   canStep?: (row: SlipRow) => boolean;
+  // inStream: the row's step ran in this page's stream; only such a row
+  // takes the mark of the step in view (a slip may list a step twice, the
+  // spec's and the build's). Absent: every row.
+  inStream?: (row: SlipRow) => boolean;
   // foot: a line of this page's own under the slip (a spec's: where its
   // plan goes).
   foot?: string;
@@ -107,6 +111,7 @@ function SlipView({
   foot,
   className,
   inView,
+  inStream,
 }: {
   order: Order;
   slip: Slip;
@@ -116,6 +121,7 @@ function SlipView({
   className?: string;
   // The step key of the section in view in the stream (the column's only).
   inView?: string;
+  inStream?: (row: SlipRow) => boolean;
 }) {
   const { t } = useTranslation("course");
   const name = useStepName();
@@ -172,7 +178,8 @@ function SlipView({
                       </>
                     );
                     const key = stepKey(r);
-                    const cls = `wo-row s-${r.stamp}${r.here ? " here" : ""}${at ? " at" : ""}${key === inView ? " spy" : ""}`;
+                    const spy = key === inView && (inStream?.(r) ?? true);
+                    const cls = `wo-row s-${r.stamp}${r.here ? " here" : ""}${at ? " at" : ""}${spy ? " spy" : ""}`;
                     return (
                       <li key={key}>
                         {onStep && canStep?.(r) ? (
@@ -333,6 +340,7 @@ export function WorkOrder({
   recap,
   onStep,
   canStep,
+  inStream,
   foot,
   children,
 }: WorkOrderProps) {
@@ -415,6 +423,7 @@ export function WorkOrder({
                 canStep={canStep}
                 foot={foot}
                 inView={inView}
+                inStream={inStream}
               />
             )}
           </div>
