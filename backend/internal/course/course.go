@@ -102,6 +102,7 @@ type create struct {
 	unit  bool     // an implementer, not a plan reviewer
 	none  bool     // a plan reviewer in a course from a spec: counts for nothing
 	pass  int      // a plan reviewer's: the check pass it answers
+	seq   int      // a plan reviewer's: Fold.checkSeq of that pass
 	check checkWas // a plan reviewer's: the check before its start, put back when no session came of it
 	begun begun    // what its start counted, taken back when no session came of it
 	fixed bool     // Fold.fixed before it
@@ -209,6 +210,9 @@ type Fold struct {
 	planWaiting bool
 	check       checkRead // what the cycle's latest plan check read
 	checkPass   int       // the check pass the open plan-reviewer call (checkTool) answers
+	// checkSeq counts every check pass begun, never reset: pass numbers start over after an approval, so a late
+	// child.started tells by it whether its pass is still the latest.
+	checkSeq int
 	// cycle facts: since the latest plan approval
 	approved   bool
 	unitsOpen  map[string]bool // implementer Agent calls not finished, by tool id
@@ -864,7 +868,7 @@ func (f *Fold) apply(e event.Event) {
 				f.implement[p.Session] = true
 				f.sessionBegan(p.Session, p.Title, c.begun.step, c.at)
 			default:
-				f.checkSession(p.Session, c.pass, Checker{p.Provider, p.Model})
+				f.checkSession(p.Session, c.pass, c.seq == f.checkSeq, Checker{p.Provider, p.Model})
 			}
 		}
 	case *event.ChildReported:
@@ -1027,7 +1031,7 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			was := f.checkCall(at, e.Turn)
 			// Its model comes with its child.started.
 			f.steps[event.CourseStepIdPlanCheck].model = Checker{}
-			f.creates = append(f.creates, create{tool: p.ToolID, pass: was.pass, check: was})
+			f.creates = append(f.creates, create{tool: p.ToolID, pass: was.pass, seq: f.checkSeq, check: was})
 			f.checkChild = true
 			break
 		}
@@ -1185,6 +1189,7 @@ func (f *Fold) checkStarted(at time.Time, turn string) int {
 	}
 	f.checkOK, f.checkTurn = false, turn
 	s.count++
+	f.checkSeq++
 	f.check = checkRead{on: true}
 	f.checkBegan(s.count)
 	return s.count
