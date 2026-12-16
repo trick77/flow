@@ -39,6 +39,8 @@ type Ledger interface {
 	// Group is the build session buildID with the spec it was started from (spec_id) and the specs revising it
 	// (revision_of), archived ones too, oldest first; a row the build no longer names is left out.
 	Group(ctx context.Context, buildID string) ([]GroupMember, error)
+	// BuildOf is the oldest build session started from specID (spec_id), archived ones too; "": none.
+	BuildOf(ctx context.Context, specID string) (string, error)
 	// WindowTurns are the turns that ended in the half-open window, by end.
 	WindowTurns(ctx context.Context, from, to string) ([]WindowTurn, error)
 	// WindowTurnModels are the model rows of those turns, matched by session and seq.
@@ -172,12 +174,22 @@ func (a *API) usage(ctx context.Context, se sessions.Session, withTurns bool, ta
 }
 
 // linked lists the other sessions of se's spec and build group (Ledger.Group), then the sessions they started, each
-// part as started orders it. The group's build is se, or the one a spec was built into or revises; a spec not built
-// has none.
+// part as started orders it. The group's build is se, the one a revision revises, or the oldest started from a spec
+// (Ledger.BuildOf, archived too: BuiltBy leaves out a build archived alone, whose own view still counts the spec); a
+// spec not built has none.
 func (a *API) linked(ctx context.Context, se sessions.Session) ([]apitypes.UsageStarted, error) {
 	build := &se.ID
 	if se.Kind == string(apitypes.SessionKindSpec) {
-		build = cmp.Or(se.BuiltBy, se.RevisionOf)
+		build = se.RevisionOf
+		if build == nil {
+			id, err := a.Ledger.BuildOf(ctx, se.ID)
+			if err != nil {
+				return nil, err
+			}
+			if id != "" {
+				build = &id
+			}
+		}
 	}
 	if build == nil {
 		return []apitypes.UsageStarted{}, nil
