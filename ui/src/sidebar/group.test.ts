@@ -301,6 +301,30 @@ describe("nest", () => {
       expect(rowStatus(quiet)).toBe("failed");
       expect(shownEnded(quiet)?.id).toBe("v4");
     });
+
+    it("shows the revision's status only folded", () => {
+      const ended = { ...v4, status: "failed" as const, unseen: true };
+      const [row] = nest([build({ status: "idle" }), v3, ended]);
+      expect(rowStatus(row)).toBe("failed");
+      expect(shownEnded(row)?.id).toBe("v4");
+      expect(rowStatus(row, true)).toBe("idle");
+      expect(shownEnded(row, true)).toBeUndefined();
+    });
+
+    it("lets a failed revision outrank the build's own unseen done", () => {
+      const failed = { ...v4, status: "failed" as const, unseen: true };
+      const done = { ...failed, status: "done" as const };
+      const own = build({ status: "done", unseen: true });
+      expect(rowStatus(nest([own, v3, failed])[0])).toBe("failed");
+      expect(rowStatus(nest([own, v3, done])[0])).toBe("done");
+      expect(shownEnded(nest([own, v3, done])[0])).toBeUndefined();
+      const broke = build({ status: "failed", unseen: true });
+      for (const ended of [failed, done]) {
+        const [row] = nest([broke, v3, ended]);
+        expect(rowStatus(row)).toBe("failed");
+        expect(shownEnded(row)).toBeUndefined();
+      }
+    });
   });
 });
 

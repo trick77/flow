@@ -121,9 +121,8 @@ describe("lineTwo", () => {
       unseen: true,
     });
     expect(lineTwo(row({}, [rev]), false)).toEqual({
-      kind: "busy",
+      kind: "ended",
       child: rev,
-      more: 0,
     });
     expect(lineTwo(row({}, [rev]), true).kind).toBe("none");
     expect(lineTwo(row({}, [{ ...rev, unseen: false }]), false).kind).toBe(

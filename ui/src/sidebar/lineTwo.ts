@@ -13,10 +13,12 @@ import { shownStatus } from "./status";
 type Waiting = "approval" | "question" | "plan";
 
 // LineTwo is what leads a main row's second line: the most useful fact the
-// session has, by a fixed order (lineTwo).
+// session has, by a fixed order (lineTwo). busy: a running child; ended: an
+// open revision that ended unseen.
 export type LineTwo =
   | { kind: "waiting"; status: Waiting; text?: string }
   | { kind: "busy"; child: SessionSummary; more: number }
+  | { kind: "ended"; child: SessionSummary }
   | { kind: "spec"; spec: SessionSummary; superseded: boolean }
   | {
       kind: "live";
@@ -160,7 +162,7 @@ export function lineTwo(row: Row, open: boolean): LineTwo {
     }
   }
   const ended = open ? undefined : endedSpec(row);
-  if (ended) return { kind: "busy", child: ended, more: 0 };
+  if (ended) return { kind: "ended", child: ended };
   if (s.repos.length === 0) return { kind: "noRepo" };
   const c = isSpec(s) ? undefined : s.course;
   if (!c?.work) return { kind: "none" };
