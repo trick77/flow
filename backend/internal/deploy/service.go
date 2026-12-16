@@ -1,6 +1,6 @@
 // Package deploy registers deploy servers (Docker hosts running the deploy agent) and talks to them: what runs there,
 // which of it belongs to a project, and starting and following a deploy. Flow stores nothing about what runs where;
-// it asks the agents every time.
+// it asks the agents every time, only whether a project has a target at all is kept for a minute (Targeted).
 package deploy
 
 import (
@@ -110,6 +110,8 @@ type Service struct {
 	Client Client
 	Repos  Repos
 	Log    *slog.Logger
+
+	targeted targeted
 }
 
 // ServerInfo is a server as shown: never its token.
@@ -167,6 +169,7 @@ func (s *Service) Add(ctx context.Context, name, rawURL, token string) (ServerIn
 	if err := s.Store.Create(ctx, sv); err != nil {
 		return ServerInfo{}, err
 	}
+	s.forgetTargeted()
 	return info(sv), nil
 }
 
@@ -217,6 +220,7 @@ func checkToken(token string) error {
 
 // Remove deletes a server; false when there was none.
 func (s *Service) Remove(ctx context.Context, id string) (bool, error) {
+	defer s.forgetTargeted()
 	return s.Store.Delete(ctx, id)
 }
 

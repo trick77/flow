@@ -146,6 +146,9 @@ export const course = {
     mergesPlainIn: "merges {{repo}}",
     releases: "releases",
     releasesIn: "releases {{repo}}",
+    // A release the repository's own CI cuts after the merge.
+    ciReleases: "CI releases",
+    ciReleasesIn: "CI releases {{repo}}",
     deploys: "deploys",
     deploysTo: "deploys to {{target}}",
     and: ", ",
