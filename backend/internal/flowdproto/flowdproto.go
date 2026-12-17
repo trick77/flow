@@ -568,7 +568,8 @@ type CommandResult struct {
 	Steered bool `json:"steered,omitempty"`
 }
 
-// ControlKind is a request flowd raises for Flow to decide: the child-session tools, a schedule run's report and the deploy tool.
+// ControlKind is a request flowd raises for Flow to decide: the child-session tools, a schedule run's report, the
+// deploy tool and the Flow chat's read-only tools.
 type ControlKind string
 
 // ControlKind values.
@@ -581,6 +582,7 @@ const (
 	ControlChildEnd    ControlKind = "child.end"
 	ControlRunReport   ControlKind = "run.report"
 	ControlDeploy      ControlKind = "deploy"
+	ControlChatTool    ControlKind = "chat.tool"
 )
 
 // Deploy is the data of deploy: the deploy tool's input. ID set: the status of that run on Server. Project or
@@ -596,6 +598,15 @@ type Deploy struct {
 
 // DeployReply answers deploy: the tool's text as is.
 type DeployReply struct {
+	Text string `json:"text"`
+}
+
+// ChatTool is one call of a Flow chat's read-only tool; Flow answers a ChatToolReply.
+type ChatTool struct {
+	Tool string          `json:"tool"`
+	Args json.RawMessage `json:"args,omitempty"`
+}
+type ChatToolReply struct {
 	Text string `json:"text"`
 }
 

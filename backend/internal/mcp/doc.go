@@ -10,6 +10,9 @@
 // report_run, served only with ReportVar set and LeadVar not (sessions a schedule started), and deploy, served only
 // with DeployVar set, relay the same way. With ChildVar set (a started session) neither they nor create_session and
 // wait_for_sessions are served.
+// With ChatVar set (the Flow chat only) the server serves only the chat's read-only tools — flow_status,
+// system_load, usage_costs, list_activity, sandbox_log, schedules, flaky_tests and egress — each relayed as a
+// chat.tool, and none of the others.
 // propose_plan, served only with PlanVar set (OpenCode sessions), answers that the plan is approved: the owner approved
 // it in the agent's permission step.
 // Owner: flowd runtime area (docs/ownership.md).

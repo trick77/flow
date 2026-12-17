@@ -30,12 +30,14 @@ import (
 
 // controlHold bounds how long a caller waits for Flow's reply; controlWaitHold is child.wait's, which waits for a
 // child session by design; controlCreateHold is child.create's, which makes a session and its host before it answers,
-// child.end's, which waits for a create under way, and deploy's, which waits for the deploy agent's run.
+// child.end's, which waits for a create under way, and deploy's, which waits for the deploy agent's run;
+// controlChatHold is a chat tool's: Flow gives each chat tool 15 s, so its answer comes before this hold.
 // Variables so tests can shorten them; New takes them over (controlQueue).
 var (
 	controlHold       = 120 * time.Second
 	controlWaitHold   = 630 * time.Second
 	controlCreateHold = 300 * time.Second
+	controlChatHold   = 30 * time.Second
 )
 
 // controlSlots bounds the control requests waiting on flowd.sock at once, apart from the accept loop's slots, so
@@ -56,8 +58,9 @@ type controlQueue struct {
 	// drops are the last controlDropsKept requests dropped unanswered, oldest first; dropSeq numbers them.
 	drops   []droppedControl
 	dropSeq uint64
-	// hold, waitHold and createHold are controlHold, controlWaitHold and controlCreateHold as they were at New.
-	hold, waitHold, createHold time.Duration
+	// hold, waitHold, createHold and chatHold are controlHold, controlWaitHold, controlCreateHold and
+	// controlChatHold as they were at New.
+	hold, waitHold, createHold, chatHold time.Duration
 }
 
 // droppedControl is a request dropped unanswered; seq counts from 1.
@@ -73,7 +76,7 @@ type pendingControl struct {
 
 func newControlQueue() *controlQueue {
 	return &controlQueue{pending: map[string]*pendingControl{}, wake: make(chan struct{}), hold: controlHold,
-		waitHold: controlWaitHold, createHold: controlCreateHold}
+		waitHold: controlWaitHold, createHold: controlCreateHold, chatHold: controlChatHold}
 }
 
 // holdFor is how long a caller of kind waits for Flow's reply.
@@ -83,6 +86,8 @@ func (q *controlQueue) holdFor(kind flowdproto.ControlKind) time.Duration {
 		return q.waitHold
 	case flowdproto.ControlChildCreate, flowdproto.ControlChildEnd, flowdproto.ControlDeploy:
 		return q.createHold
+	case flowdproto.ControlChatTool:
+		return q.chatHold
 	}
 	return q.hold
 }

@@ -30,15 +30,23 @@ var approved = map[string]int{
 	"propose_plan":      111,
 	"report_run":        88,
 	"deploy":            210,
+	"flow_status":       141,
+	"system_load":       200,
+	"usage_costs":       148,
+	"list_activity":     167,
+	"sandbox_log":       152,
+	"schedules":         77,
+	"flaky_tests":       134,
+	"egress":            91,
 }
 
 // No one session is offered every tool (end_session and report_run exclude each other), so the count is held per
 // set of switches and the texts over all of them.
 func TestToolTextBudget(t *testing.T) {
 	perTool := map[string]int{}
-	for bits := range 1 << 5 {
+	for bits := range 1 << 6 {
 		sw := switches{plan: bits&1 != 0, lead: bits&2 != 0, report: bits&4 != 0, deploy: bits&8 != 0,
-			child: bits&16 != 0}
+			child: bits&16 != 0, chat: bits&32 != 0}
 		s := newServer("/nonexistent", "", "", "", sw)
 		for _, tl := range s.tools {
 			perTool[tl.name] = len(tl.description) + schemaDescLen(tl.inputSchema)
@@ -75,35 +83,47 @@ func TestToolTextBudget(t *testing.T) {
 
 // The lead switch adds end_session after wait_for_sessions, the report switch report_run in its place, the deploy
 // switch deploy after either, the plan switch propose_plan last; the child switch leaves the base tools, the reading
-// and messaging session tools and propose_plan. With every switch on the tools stay within the ceiling.
+// and messaging session tools and propose_plan. The chat switch replaces the set with the chat's read-only tools,
+// whatever else is set. With every switch on the tools stay within the ceiling.
 func TestEndSession_onlyWithTheSwitch(t *testing.T) {
 	base := []string{"list_projects", "request_secret", "preview"}
 	sessions := []string{"create_session", "send_message", "get_status", "list_sessions", "wait_for_sessions"}
 	child := slices.Concat(base, []string{"send_message", "get_status", "list_sessions"})
+	chatNames := []string{"flow_status", "system_load", "usage_costs", "list_activity", "sandbox_log", "schedules",
+		"flaky_tests", "egress"}
 	for _, c := range []struct {
-		plan, lead, report, deploy, child string
-		want                              []string
+		plan, lead, report, deploy, child, chat string
+		want                                    []string
 	}{
-		{"", "", "", "", "", slices.Concat(base, sessions)},
-		{"1", "", "", "", "", slices.Concat(base, sessions, []string{"propose_plan"})},
-		{"", "1", "", "", "", slices.Concat(base, sessions, []string{"end_session"})},
-		{"1", "1", "", "", "", slices.Concat(base, sessions, []string{"end_session", "propose_plan"})},
-		{"", "", "", "1", "", slices.Concat(base, sessions, []string{"deploy"})},
-		{"1", "", "", "1", "", slices.Concat(base, sessions, []string{"deploy", "propose_plan"})},
-		{"", "1", "", "1", "", slices.Concat(base, sessions, []string{"end_session", "deploy"})},
-		{"1", "1", "", "1", "", slices.Concat(base, sessions, []string{"end_session", "deploy", "propose_plan"})},
-		{"1", "", "1", "1", "", slices.Concat(base, sessions, []string{"report_run", "deploy", "propose_plan"})},
-		{"", "", "", "", "1", child},
-		{"1", "1", "1", "1", "1", slices.Concat(child, []string{"propose_plan"})},
+		{"", "", "", "", "", "", slices.Concat(base, sessions)},
+		{"1", "", "", "", "", "", slices.Concat(base, sessions, []string{"propose_plan"})},
+		{"", "1", "", "", "", "", slices.Concat(base, sessions, []string{"end_session"})},
+		{"1", "1", "", "", "", "", slices.Concat(base, sessions, []string{"end_session", "propose_plan"})},
+		{"", "", "", "1", "", "", slices.Concat(base, sessions, []string{"deploy"})},
+		{"1", "", "", "1", "", "", slices.Concat(base, sessions, []string{"deploy", "propose_plan"})},
+		{"", "1", "", "1", "", "", slices.Concat(base, sessions, []string{"end_session", "deploy"})},
+		{"1", "1", "", "1", "", "", slices.Concat(base, sessions, []string{"end_session", "deploy", "propose_plan"})},
+		{"1", "", "1", "1", "", "", slices.Concat(base, sessions, []string{"report_run", "deploy", "propose_plan"})},
+		{"", "", "", "", "1", "", child},
+		{"1", "1", "1", "1", "1", "", slices.Concat(child, []string{"propose_plan"})},
+		{"", "", "", "", "", "1", chatNames},
+		{"1", "1", "1", "1", "1", "1", chatNames},
 	} {
 		env := map[string]string{PlanVar: c.plan, LeadVar: c.lead, ReportVar: c.report, DeployVar: c.deploy,
-			ChildVar: c.child}
+			ChildVar: c.child, ChatVar: c.chat}
 		got := listed(t, serverFromEnv("/nonexistent", func(k string) string { return env[k] }))
 		if !slices.Equal(got, c.want) {
 			t.Errorf("env %v: tools %v, want %v", env, got, c.want)
 		}
 		if len(got) > toolCountCeiling {
 			t.Errorf("env %v: %d tools, ceiling %d", env, len(got), toolCountCeiling)
+		}
+		if c.chat == "" {
+			for _, n := range chatNames {
+				if slices.Contains(got, n) {
+					t.Errorf("env %v: chat tool %s served without ChatVar", env, n)
+				}
+			}
 		}
 	}
 	// Every switch at once is the most a session is offered: the ceiling.
