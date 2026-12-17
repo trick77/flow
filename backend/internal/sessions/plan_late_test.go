@@ -162,6 +162,34 @@ func TestArchive_closesAStartedSessionsPlan(t *testing.T) {
 	archivedClosed(t, r, c.ID)
 }
 
+// A session ended while it waits on a plan leaves no plan open in its log, its worktrees kept.
+func TestEnd_closesThePlan(t *testing.T) {
+	r, parent := childRig(t, parentAuto, func(s *Service) {
+		s.Sandboxes.(*fakeSandboxes).api.Script = func(string) []event.EventDraft { return planScript("plan") }
+	})
+	c := startChild(t, r, "c1", parent, flowdproto.ChildCreate{Title: "kid", Prompt: "propose it"})
+	waittest.For(t, "the started session waiting on its plan", func() bool {
+		se := row(t, r, c.ID)
+		return se.Status == "plan" && se.TurnStartedAt != nil
+	})
+	if _, err := r.svc.endUnlessLoss(t.Context(), c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if se := row(t, r, c.ID); se.EndedAt == nil || se.Status != "done" || se.WaitingFor != "" {
+		t.Errorf("row %+v", se)
+	}
+	log := planLog(t, r, c.ID)
+	if n := count(log, "plan.resolved:expired"); n != 1 || log[len(log)-2] != "session.status:done" {
+		t.Errorf("log %v", log)
+	}
+	if hostUnit(t, r, c.ID) == flowdproto.UnitActive {
+		t.Error("the host started to close the plan still runs")
+	}
+	if st, err := r.sb.api.Session(t.Context(), c.ID); err != nil || len(st.Worktrees) == 0 {
+		t.Errorf("worktrees %+v, %v", st.Worktrees, err)
+	}
+}
+
 // A spec session (capped at plan) with a message queued behind its plan, stopped idle: the approval only resolves,
 // which sets the queue moving again. The queued message runs as a turn, and the host Flow started for the reply is
 // not stopped under it.

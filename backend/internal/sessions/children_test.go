@@ -16,6 +16,7 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
 	"github.com/trick77/flow/internal/metering"
@@ -745,6 +746,86 @@ func TestChildEnd_ownWorktrees(t *testing.T) {
 	}
 }
 
+// endFails is a flowd whose EndSession answers err.
+type endFails struct {
+	stopLog
+	err error
+}
+
+func (f endFails) EndSession(context.Context, string) error { return f.err }
+
+// A flowd without the end route stops the host plainly; leftovers do not keep the session from being ended; any other
+// failure does.
+func TestEndLocked_flowdAnswers(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err   error
+		stops int
+		ended bool
+	}{
+		"older flowd": {flowdclient.ErrUnsupported, 1, true},
+		"leftovers":   {flowdproto.ErrCleanupIncomplete, 0, true},
+		"failed":      {errors.New("no answer"), 0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, lead := leadRig(t, apitypes.OrchestratedOpencode)
+			c := worker(t, r, "c1", lead)
+			var stops []string
+			r.svc.Sandboxes = &fakeSandboxesAPI{api: endFails{stopLog{API: r.sb.api, stops: &stops}, tc.err}}
+			if err := r.svc.endLocked(t.Context(), c.ID); (err == nil) != tc.ended {
+				t.Errorf("end: %v", err)
+			}
+			if (row(t, r, c.ID).EndedAt != nil) != tc.ended || len(stops) != tc.stops {
+				t.Errorf("stops %v, row %+v", stops, row(t, r, c.ID))
+			}
+		})
+	}
+}
+
+// Commits an ended session's check finds unpushed later (squash-merged, its remote branch pruned) do not hold up the
+// owner's archive; files changed since its end do.
+func TestArchive_endedLoss(t *testing.T) {
+	r, lead := leadRig(t, apitypes.Orchestrated)
+	ctx := t.Context()
+	c := worker(t, r, "c1", lead)
+	if _, err := r.svc.endUnlessLoss(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	loss := flowdproto.RepoLoss{Repo: "o/x", ChangedFiles: 1, UnpushedCommits: 3}
+	r.sb.api.SetArchiveLoss(c.ID, flowdproto.ArchiveLoss{Repos: []flowdproto.RepoLoss{loss}})
+	if got, err := r.svc.CheckArchive(ctx, lead.ID); err != nil || len(got.Repos) != 1 ||
+		got.Repos[0].ChangedFiles != 1 || got.Repos[0].UnpushedCommits != 0 {
+		t.Errorf("check %+v, %v", got, err)
+	}
+	loss.ChangedFiles = 0
+	r.sb.api.SetArchiveLoss(c.ID, flowdproto.ArchiveLoss{Repos: []flowdproto.RepoLoss{loss}})
+	if err := r.svc.ArchiveUnlessLoss(ctx, lead.ID); err != nil {
+		t.Fatal(err)
+	}
+	if row(t, r, c.ID).ArchivedAt == nil {
+		t.Error("the ended session stays")
+	}
+}
+
+// An ended session is in its parent's own list, not in the list of all sessions.
+func TestChildList_ended(t *testing.T) {
+	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
+	ctx := t.Context()
+	a, b := worker(t, r, "a", lead), worker(t, r, "b", lead)
+	if err := r.svc.endLocked(ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	all, err := r.svc.listAll(ctx, lead, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	has := func(id string) bool {
+		return slices.ContainsFunc(all, func(i flowdproto.ChildInfo) bool { return i.Session == id })
+	}
+	if has(a.ID) || !has(b.ID) {
+		t.Errorf("all sessions %+v", all)
+	}
+}
+
 // Only an orchestrator ends sessions, and only ones it started; a target must be named.
 func TestChildEnd_refusals(t *testing.T) {
 	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
@@ -782,6 +863,13 @@ func (h hookedStop) StopSession(ctx context.Context, id string, remove bool) err
 		h.first()
 	}
 	return h.API.StopSession(ctx, id, remove)
+}
+
+func (h hookedStop) EndSession(ctx context.Context, id string) error {
+	if id == h.id {
+		h.first()
+	}
+	return h.API.EndSession(ctx, id)
 }
 
 // A session its parent ends is not reported, neither when the stop fails its turn before it is archived nor after;

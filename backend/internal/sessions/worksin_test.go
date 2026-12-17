@@ -340,6 +340,11 @@ func (l stopLog) StopSession(ctx context.Context, id string, remove bool) error 
 	return l.API.StopSession(ctx, id, remove)
 }
 
+func (l stopLog) EndSession(ctx context.Context, id string) error {
+	*l.stops = append(*l.stops, id)
+	return l.API.EndSession(ctx, id)
+}
+
 // Archiving an orchestrator stops the sessions working in its worktrees before any of it is removed, then archives
 // them, and its spec session last. Refused for work that would be lost, it leaves all of them stopped, not archived.
 func TestArchive_workersFirst(t *testing.T) {

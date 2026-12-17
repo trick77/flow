@@ -322,8 +322,15 @@ func (s *Service) listActivity(ctx context.Context, args map[string]json.RawMess
 		return "", err
 	}
 	items := slices.Clone(sessions.Items)
+	// Ended ones last: they must not push a live session past the cap.
+	ended := func(se apitypes.SessionSummary) int {
+		if se.EndedAt != nil {
+			return 1
+		}
+		return 0
+	}
 	slices.SortFunc(items, func(x, y apitypes.SessionSummary) int {
-		return cmp.Or(y.LastActivityAt.Compare(x.LastActivityAt), cmp.Compare(x.ID, y.ID))
+		return cmp.Or(ended(x)-ended(y), y.LastActivityAt.Compare(x.LastActivityAt), cmp.Compare(x.ID, y.ID))
 	})
 	type group struct {
 		Project  map[string]string         `json:"project"`

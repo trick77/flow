@@ -549,6 +549,31 @@ func (f *Fake) StopSession(_ context.Context, id string, remove bool) error {
 	return nil
 }
 
+// EndSession implements flowdproto.API: as StopSession with remove, an open plan expires, but the worktrees, the claim
+// and the pending attachments stay. SetCleanupFails fails it too, with the host stopped.
+func (f *Fake) EndSession(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h, ok := f.sessions[id]
+	if !ok {
+		return fmt.Errorf("%w: session %s", flowdproto.ErrNotFound, id)
+	}
+	if h.turn != "" {
+		f.endTurn(h, event.TurnOutcomeLost, "")
+	} else if h.state.Unit == flowdproto.UnitActive && f.expireOpenPlan(h, "") {
+		f.setStatus(h, event.SessionStatusDone)
+	}
+	h.state.Unit, h.state.Hello, h.state.PeerMessages, h.state.Release = flowdproto.UnitInactive, false, false, ""
+	h.state.UserRuns = 0
+	f.dropSecrets(id)
+	f.pruneAttachments(id)
+	f.notify()
+	if f.cleanupFails[id] {
+		return fmt.Errorf("%w: session %s", flowdproto.ErrCleanupIncomplete, id)
+	}
+	return nil
+}
+
 // KillUnit stops the session's host unit as a crash does: no turn end and no status in the log (the host logs the
 // turn lost only at its next start, which EnsureSession then does for the turn left open) and no unit state to
 // guess it from beyond UnitInactive. Its event stream stays open, as flowd's does: the log's own is quiet, and the

@@ -86,7 +86,8 @@ func newRig(t *testing.T) *rig {
 	sb := &fakeSandboxes{api: fake}
 	a := &API{
 		Sessions: sessionStore{sid: {ID: sid, ProjectID: pid, Name: "flaky-test", Provider: "claude", ClaudeAuth: "api_key"},
-			"archived": {ID: "archived", ProjectID: pid, Name: "old", ArchivedAt: &time.Time{}}},
+			"archived": {ID: "archived", ProjectID: pid, Name: "old", ArchivedAt: &time.Time{}},
+			"ended":    {ID: "ended", ProjectID: pid, Name: "over", EndedAt: &time.Time{}}},
 		Projects:  projectStore{pid: {ID: pid, Dir: "demo-p1"}},
 		Sandboxes: sb,
 	}
@@ -178,6 +179,9 @@ func TestCreate(t *testing.T) {
 	}
 	if resp, out := r.post(`{"projectId":"` + pid + `","sessionId":"archived","cols":80,"rows":24}`); out["code"] != "session_archived" {
 		t.Errorf("archived session: %d %v", resp.StatusCode, out)
+	}
+	if resp, out := r.post(`{"projectId":"` + pid + `","sessionId":"ended","cols":80,"rows":24}`); out["code"] != "session_archived" {
+		t.Errorf("ended session: %d %v", resp.StatusCode, out)
 	}
 }
 

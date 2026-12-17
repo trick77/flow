@@ -653,6 +653,10 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
   delete no more than the agent's own git could (a `flow/` branch not checked out elsewhere). A new session meeting a
   leftover branch of its name resets it to the fresh base when it has no commits of its own, and is refused when it
   has some. Session ids that are no `layout.ValidName` are refused before they become paths.
+- **Session end:** `POST /v1/sessions/{id}/end` is a stop for good that keeps every file (`end_session`): terminals
+  closed, an open plan expired, OpenCode session dropped, processes and containers of the session's own directory
+  ended, since they would hold their ports until the owner archives, days later. Worktrees, branch, directory, claim
+  and log stay for that archive. What did not end is logged and left to it. A flowd without the route gets a plain stop.
 - **Branch rename:** `POST /v1/sessions/{id}/branch` `{from, to}` renames the local branch in each worktree of the
   session whose HEAD is on `from`, when `from` is the session's own, has no upstream and no `origin/<from>` (never
   pushed: a pull request or the owner may use a pushed name); `to` taken (a local branch or `origin/<to>`) goes to `to-2` … `to-9`, then stays; a candidate that is `from` itself is already right and stops it. `git
@@ -1375,7 +1379,9 @@ write the address there.
   until then; its host never starts again (`session_archived` for a message or a setting), it holds no place, is not
   reported, and its row is never in a busy status: ended mid-turn or waiting, it is `done` with its turn interrupted,
   whatever the follower still reads of its log. Why not an archive: the sidebar drops an archived session and the
-  archived list leaves children out, so the owner could see nowhere what a build had started. Offered
+  archived list leaves children out, so the owner could see nowhere what a build had started. The archive's loss check
+  counts an ended session's changed files, not its commits: its end found none unpushed, and a squash merge whose remote
+  branch was pruned makes them look unpushed again. `list_sessions` of all sessions leaves ended ones out. Offered
   only to orchestrator sessions: the Claude start spec sets `BACKEND_MCP_LEAD` in the MCP server's `env`; every other
   session's tool list goes without it, and Flow refuses `child.end` from any other caller, a started session too
   (`forbidden`). Target: only a session the caller started (else `not_found`); one ended or archived already is answered as it is.

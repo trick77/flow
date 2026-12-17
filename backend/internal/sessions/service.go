@@ -3144,8 +3144,31 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 	return nil
 }
 
-// endLocked ends a started session for good, with its lock held: terminals and host stopped, mid-turn too, nothing
-// removed. It never starts again (ensureHost), but its row stays listed under the session that started it until the
+// stopForGood is the stop of endLocked: an open plan expires (closePlan), the host, its terminals and what else runs in
+// the session's directory stop, every file stays (flowdproto.API's EndSession). What did not go is logged: the owner's
+// archive looks again. A flowd older than the route gets a plain stop.
+func (s *Service) stopForGood(ctx context.Context, api flowdproto.API, id string) error {
+	s.closePlan(ctx, api, id)
+	if s.CloseTerminals != nil {
+		if err := s.CloseTerminals(ctx, api, id); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
+			return fmt.Errorf("closing the terminal: %w", err)
+		}
+	}
+	err := api.EndSession(ctx, id)
+	switch {
+	case errors.Is(err, flowdclient.ErrUnsupported):
+		return s.stop(ctx, api, id, false)
+	case errors.Is(err, flowdproto.ErrCleanupIncomplete):
+		s.Log.Warn("an ended session left processes or containers, gone with its archive", "session", id, "err", err)
+	case err != nil && !errors.Is(err, flowdproto.ErrNotFound):
+		return err
+	}
+	s.hostStopped(ctx, api, id)
+	return nil
+}
+
+// endLocked ends a started session for good, with its lock held: stopped, mid-turn too, no file removed
+// (stopForGood). It never starts again (ensureHost), but its row stays listed under the session that started it until the
 // owner archives that one: only the owner archives, and an archive takes every child along (archiveLocked). One ended or
 // archived already is left as it is. A sandbox that does not run has nothing to stop.
 func (s *Service) endLocked(ctx context.Context, id string) error {
@@ -3159,7 +3182,7 @@ func (s *Service) endLocked(ctx context.Context, id string) error {
 	api, err := s.Sandboxes.Warm(ctx)
 	switch {
 	case err == nil:
-		if err := s.stop(ctx, api, id, false); err != nil {
+		if err := s.stopForGood(ctx, api, id); err != nil {
 			return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
 		}
 	case errors.Is(err, sandboxes.ErrMayRun):
@@ -3247,7 +3270,9 @@ func groupLoss(ctx context.Context, api flowdproto.API, members []groupMember) (
 }
 
 // lossOf sums what archiving the session and those of started with worktrees or a directory of their own would lose; the
-// work of one in this session's worktrees is in this session's check.
+// work of one in this session's worktrees is in this session's check. An ended one's commits do not count: its end found
+// none unpushed (endUnlessLoss), and a squash merge whose remote branch is gone makes them look so again. Files changed
+// since do.
 func lossOf(ctx context.Context, api flowdproto.API, id string, started []Session) (apitypes.ArchiveCheck, error) {
 	l, err := api.ArchiveCheck(ctx, id)
 	if err != nil {
@@ -3261,6 +3286,12 @@ func lossOf(ctx context.Context, api flowdproto.API, id string, started []Sessio
 		l, err := api.ArchiveCheck(ctx, c.ID)
 		if err != nil {
 			return apitypes.ArchiveCheck{}, err
+		}
+		if c.EndedAt != nil {
+			l.Repos = slices.Clone(l.Repos)
+			for i := range l.Repos {
+				l.Repos[i].UnpushedCommits = 0
+			}
 		}
 		addLoss(&check, archiveCheck(l))
 	}

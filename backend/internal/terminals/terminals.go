@@ -99,7 +99,7 @@ func parseID(id string) (sessionID string, ok bool) {
 }
 
 // project checks that the session a terminal belongs to exists; not_found for an id that names nothing.
-// archived: the terminal belongs to an archived session.
+// archived: the terminal belongs to an archived or ended session.
 func (a *API) project(ctx context.Context, id string) (archived bool, err error) {
 	sessionID, ok := parseID(id)
 	if !ok {
@@ -109,7 +109,7 @@ func (a *API) project(ctx context.Context, id string) (archived bool, err error)
 	if errors.Is(err, sessions.ErrNotFound) {
 		return false, apitypes.Fail(apitypes.ErrorCodeNotFound, "")
 	}
-	return se.ArchivedAt != nil, err
+	return se.ArchivedAt != nil || se.EndedAt != nil, err
 }
 
 // stopped reports whether a no-start lookup failed because the sandbox does not run (or does not exist), the only
@@ -163,7 +163,7 @@ func (a *API) CreateTerminal(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	if se.ArchivedAt != nil {
+	if se.ArchivedAt != nil || se.EndedAt != nil {
 		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeSessionArchived, ""))
 		return
 	}
