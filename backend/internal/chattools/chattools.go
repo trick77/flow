@@ -22,19 +22,22 @@ const (
 	// harnessTimeout bounds the harness list alone in flow_status: the upstream check behind it can be slow, and a
 	// slow one leaves the rest of the answer time to come.
 	harnessTimeout = 5 * time.Second
-	// maxText is the longest answer text. The reply rides one line through three caps: flowd's control line
-	// (supervisor socketMaxLine, 256 KiB), the control reply body flowd accepts (event.MaxLine, 1 MiB) and the
-	// answer line the MCP client reads (mcp maxLine, 4 MiB). Half of the smallest leaves room for the JSON string
-	// escaping the reply adds around the text.
-	maxText = 128 << 10
-	// fitShifts is how often the fit loop halves the caps before an answer that has shed every entry goes out whole.
+	// maxText is the longest answer text, well under two caps. The reply rides one line through three of them:
+	// flowd's control line (supervisor socketMaxLine, 256 KiB), the control reply body flowd accepts (event.MaxLine,
+	// 1 MiB) and the answer line the MCP client reads (mcp maxLine, 4 MiB), the JSON string escaping adding bytes.
+	// And Claude Code caps an MCP tool result at MAX_MCP_OUTPUT_TOKENS (25,000 tokens by default) and truncates what
+	// runs over it: 60 KiB of compact JSON stays under that at the worst bytes per token.
+	maxText = 60 << 10
+	// fitShifts is how often the fit loop halves the caps; past it every cap has long reached zero.
 	fitShifts = 16
 )
 
 // The answer lists' caps, halved by the fit loop while an answer is too long.
 const (
-	sessionCap     = 50
-	historyCap     = 200
+	sessionCap = 50
+	// historyCap is the most points one window holds (internal/system's historyBuckets): a full window loses
+	// nothing to the cap, only to the byte budget.
+	historyCap     = 240
 	scheduleCap    = 50
 	runCap         = 20
 	runsPerSch     = 5
@@ -44,6 +47,9 @@ const (
 	harnessCap     = 8
 	logDefaultLine = 50
 	logMaxLine     = 200
+	// limitHistoryCap is the most utilization points of one limit: the ledger keeps every change the providers
+	// reported with no minimum gap, a busy week runs to hundreds of KB; 100 points still draw the week.
+	limitHistoryCap = 100
 )
 
 // Chats finds the calling chat (chats.SQL); a removed or unknown chat is chats.ErrNotFound.
@@ -279,7 +285,16 @@ func (s *Service) usageCosts(ctx context.Context, args map[string]json.RawMessag
 	if err != nil {
 		return "", err
 	}
-	return fit(func(int) any { return map[string]any{"report": report, "limits": limits} })
+	return fit(func(shift int) any {
+		view := limits
+		// The utilization history runs oldest first: the newest are the ones to keep.
+		view.History, _ = cut(limits.History, limitHistoryCap, shift, true)
+		out := map[string]any{"report": report, "limits": view}
+		if omitted := len(limits.History) - len(view.History); omitted > 0 {
+			out["historyOmitted"] = omitted
+		}
+		return out
+	})
 }
 
 // listActivity is the sessions not archived, grouped per project, busiest first.
@@ -538,10 +553,23 @@ func (s *Service) egressRead(ctx context.Context, args map[string]json.RawMessag
 		q.Pattern, q.Description = redact.String(q.Pattern), redact.String(q.Description)
 		safeAsks[i] = q
 	}
+	// The tool promises the hosts it blocked recently and a week's log is mostly hosts that were let through: the
+	// refused and the open questions come first before the cap takes its entries (stable, so each group keeps the
+	// log's own order).
+	flagged, rest := []apitypes.EgressLogEntry{}, []apitypes.EgressLogEntry{}
+	for _, e := range safeRecent {
+		if e.Result == apitypes.EgressResultBlocked || e.Result == apitypes.EgressResultRefused ||
+			e.Result == apitypes.EgressResultWaiting {
+			flagged = append(flagged, e)
+		} else {
+			rest = append(rest, e)
+		}
+	}
+	ordered := append(flagged, rest...)
 	return fit(func(shift int) any {
-		// The log comes waiting first, then by last seen: its head is the newest. The questions are the oldest
-		// first: the newest are the ones to keep.
-		keptRecent, recentOmitted := cut(safeRecent, recentCap, shift, false)
+		// The log's head is what the tool promises, then by last seen. The questions are the oldest first: the
+		// newest are the ones to keep.
+		keptRecent, recentOmitted := cut(ordered, recentCap, shift, false)
 		keptAsks, _ := cut(safeAsks, askCap, shift, true)
 		out := map[string]any{"overview": o, "recent": keptRecent, "asks": keptAsks, "rules": len(rules)}
 		if recentOmitted > 0 {
@@ -608,18 +636,17 @@ func cut[T any](list []T, keep, shift int, newest bool) ([]T, int) {
 }
 
 // fit is build's answer as compact JSON under maxText: at every retry the caps shift halves, so a long answer sheds
-// entries and its omitted counters say how many went. Nothing is ever cut mid-value: an answer that sheds every
-// entry and still does not fit goes out whole.
+// entries and its omitted counters say how many went. A list shorter than half its cap sheds nothing at the first
+// halvings, so the loop runs until the text fits or every cap has reached zero (shift past fitShifts). Nothing is
+// ever cut mid-value: an answer that sheds every entry and still does not fit goes out whole.
 func fit(build func(shift int) any) (string, error) {
-	prev := -1
 	for shift := 0; ; shift++ {
 		raw, err := json.Marshal(build(shift))
 		if err != nil {
 			return "", err
 		}
-		if len(raw) <= maxText || shift >= fitShifts || (prev >= 0 && len(raw) >= prev) {
+		if len(raw) <= maxText || shift >= fitShifts {
 			return string(raw), nil
 		}
-		prev = len(raw)
 	}
 }

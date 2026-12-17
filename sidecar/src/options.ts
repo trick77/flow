@@ -614,7 +614,9 @@ const CHAT_REFUSED =
 // call: its own flow server (flowd mcp with BACKEND_MCP_CHAT). That server
 // serves only read-only chat tools, and Flow's server refuses a chat's id for
 // every other request kind, so the prefix is enough here; no other server's
-// tools run.
+// tools run. A name cannot tell the tool x__y of the server flow from one of a
+// server flow__x: buildOptions starts only the flow server for a chat, so that
+// ambiguity is gone before this rule runs.
 const CHAT_MCP_PREFIX = "mcp__flow__";
 
 // chatWriteName is a file name the chat may write and the file route serves: a bare .svg name, never a dot name
@@ -886,11 +888,20 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
       ),
     );
   }
-  // The tool servers the spec carries, a chat's own flow server (flowd mcp
-  // with BACKEND_MCP_CHAT) among them; which of their tools a chat may call is
+  // The tool servers the spec carries. A chat starts its flow server alone
+  // (flowd mcp with BACKEND_MCP_CHAT) and none of the others: only the
+  // read-only chat tools can then be offered, and a name cannot be a tool of a
+  // server named flow__x where chatPermission's prefix reads its own server's
+  // tool x__y. Which of its flow server's tools a chat may call is
   // chatPermission's rule, not this one.
-  if (spec.mcpServers !== undefined) {
-    o.mcpServers = spec.mcpServers;
+  const servers: Record<string, McpStdioServerConfig> | undefined =
+    spec.chat === true
+      ? spec.mcpServers?.flow !== undefined
+        ? { flow: spec.mcpServers.flow }
+        : undefined
+      : spec.mcpServers;
+  if (servers !== undefined) {
+    o.mcpServers = servers;
     // mcpServersDelivery stated: the SDK (0.3.332) warns
     // CLAUDE_SDK_MCP_SERVERS_ARGV_DEPRECATED while it is unset and will
     // switch the default to "initialize", which a Claude Code older than

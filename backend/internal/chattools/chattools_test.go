@@ -610,3 +610,150 @@ func TestDecide_timeout(t *testing.T) {
 		}
 	})
 }
+
+// A list shorter than half its cap sheds nothing at the first halvings: the fit loop keeps going until the heavy
+// entries are gone and the answer fits.
+func TestDecide_shedsShortHeavyLists(t *testing.T) {
+	r := newRig(t)
+	lines := make([]string, 90)
+	for i := range lines {
+		lines[i] = strings.Repeat("x", 4000)
+	}
+	r.journal.journal = apitypes.Journal{Lines: lines}
+	text, err := r.call(t, "sandbox_log", `{"source":"journal","lines":200}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(text) > maxText {
+		t.Fatalf("%d bytes, over the %d budget", len(text), maxText)
+	}
+	m := object(t, text)
+	got := m["journal"].(map[string]any)["lines"].([]any)
+	omitted, _ := m["omitted"].(float64)
+	if len(got) >= 90 || float64(len(got))+omitted != 90 {
+		t.Errorf("kept %d and omitted %v of 90, want entries shed", len(got), omitted)
+	}
+}
+
+// The utilization history is capped like every other list — the newest points kept, what went beside them — and a
+// heavy week sheds more until the answer fits.
+func TestDecide_limitsHistory(t *testing.T) {
+	points := func(size int) []apitypes.UsageLimitPoint {
+		out := make([]apitypes.UsageLimitPoint, 0, 300)
+		for i := range 300 {
+			out = append(out, apitypes.UsageLimitPoint{Provider: strings.Repeat("p", size),
+				LimitType: "five_hour", At: time.Unix(int64(i), 0), Utilization: 0.5})
+		}
+		return out
+	}
+	t.Run("capped", func(t *testing.T) {
+		r := newRig(t)
+		r.usage.limits = apitypes.UsageLimits{History: points(1)}
+		text, err := r.call(t, "usage_costs", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := object(t, text)
+		got := m["limits"].(map[string]any)["history"].([]any)
+		if len(got) != limitHistoryCap {
+			t.Fatalf("history %d, want the cap %d", len(got), limitHistoryCap)
+		}
+		if n := m["historyOmitted"]; n != float64(200) {
+			t.Errorf("historyOmitted %v, want 200", n)
+		}
+		want := time.Unix(200, 0).UTC().Format(time.RFC3339)
+		if first := got[0].(map[string]any)["at"]; first != want {
+			t.Errorf("newest kept %v, want %s", first, want)
+		}
+	})
+	t.Run("shed to fit", func(t *testing.T) {
+		r := newRig(t)
+		r.usage.limits = apitypes.UsageLimits{History: points(4000)}
+		text, err := r.call(t, "usage_costs", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(text) > maxText {
+			t.Fatalf("%d bytes, over the %d budget", len(text), maxText)
+		}
+		m := object(t, text)
+		got := m["limits"].(map[string]any)["history"].([]any)
+		omitted, _ := m["historyOmitted"].(float64)
+		if len(got) >= limitHistoryCap || float64(len(got))+omitted != 300 {
+			t.Errorf("kept %d and omitted %v of 300, want entries shed", len(got), omitted)
+		}
+	})
+}
+
+// A full window loses no point to the cap: only the byte budget sheds points.
+func TestDecide_fullWindow(t *testing.T) {
+	r := newRig(t)
+	points := make([]apitypes.SystemPoint, 0, 240)
+	for i := range 240 {
+		points = append(points, apitypes.SystemPoint{At: time.Unix(int64(i), 0), CPUAvg: 1})
+	}
+	r.system.history = apitypes.SystemHistory{Points: points}
+	text, err := r.call(t, "system_load", `{"range":"1h"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := object(t, text)
+	got := m["history"].(map[string]any)["points"].([]any)
+	if len(got) != 240 {
+		t.Errorf("points %d, want the window's whole 240", len(got))
+	}
+	if _, ok := m["historyOmitted"]; ok {
+		t.Errorf("historyOmitted in %s, want nothing shed", text)
+	}
+}
+
+// The report's window goes out with it: the answer says which days it covers.
+func TestDecide_usageWindow(t *testing.T) {
+	r := newRig(t)
+	r.usage.report = apitypes.UsageReport{From: time.Unix(1, 0), To: time.Unix(2, 0), Days: 7}
+	text, err := r.call(t, "usage_costs", `{"range":"7d"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := object(t, text)
+	rep := m["report"].(map[string]any)
+	if rep["from"] == nil || rep["to"] == nil {
+		t.Errorf("report without its window: %s", text)
+	}
+}
+
+// The log's blocked and refused hosts and its open questions come first, so a cap that takes the head still answers
+// what the tool promises.
+func TestDecide_egressBlockedFirst(t *testing.T) {
+	r := newRig(t)
+	entries := make([]apitypes.EgressLogEntry, 0, 120)
+	for i := range 120 {
+		e := apitypes.EgressLogEntry{Host: fmt.Sprintf("h%02d", i), Port: 443,
+			Result: apitypes.EgressResultAllowed, LastSeen: time.Unix(int64(i), 0)}
+		if i == 79 {
+			e.Result = apitypes.EgressResultBlocked
+		}
+		entries = append(entries, e)
+	}
+	r.egress.recent = entries
+	text, err := r.call(t, "egress", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := object(t, text)
+	got := m["recent"].([]any)
+	for _, e := range got {
+		if e.(map[string]any)["host"] == "h79" {
+			return
+		}
+	}
+	t.Errorf("the blocked host is not among the %d kept: %s", len(got), text)
+}
+
+// The answer stays under the tool result cap Claude Code enforces on an MCP call (MAX_MCP_OUTPUT_TOKENS, 25,000
+// tokens by default, the CLI truncating what runs over it): at the worst bytes per token 60 KiB stays under it.
+func TestMaxText_underTheToolResultCap(t *testing.T) {
+	if maxText > 60<<10 {
+		t.Errorf("maxText %d, over the %d the tool result cap allows", maxText, 60<<10)
+	}
+}

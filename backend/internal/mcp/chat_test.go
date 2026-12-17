@@ -1,6 +1,8 @@
 package mcp
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/trick77/flow/internal/flowdproto"
@@ -64,4 +66,42 @@ func TestChatTool_noToken(t *testing.T) {
 	if n := len(f.requests()); n != 0 {
 		t.Errorf("no token: %d requests to flowd", n)
 	}
+}
+
+// Every chat tool's schema carries a JSON object for properties: a nil map goes into the tool list as null, which
+// is no JSON Schema object and a client may refuse the whole list over it.
+func TestChatTools_propertiesAreObjects(t *testing.T) {
+	s := newServer("/nonexistent", "s1", "p1", "tok", switches{chat: true})
+	if len(s.tools) != len(chatTable) {
+		t.Fatalf("tools %d, want %d", len(s.tools), len(chatTable))
+	}
+	for _, tl := range s.tools {
+		raw, err := json.Marshal(tl.inputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := m["properties"].(map[string]any); !ok {
+			t.Errorf("tool %q: properties %v in %s, want a JSON object", tl.name, m["properties"], raw)
+		}
+	}
+}
+
+// The usage_costs text names what its range stands for: 24h is today's calendar day and the longer ones are
+// calendar days, never a rolling window.
+func TestChatTools_usageCostsNamesItsWindow(t *testing.T) {
+	for _, c := range chatTable {
+		if c.name != "usage_costs" {
+			continue
+		}
+		if !strings.Contains(c.description, "`24h` is today") ||
+			!strings.Contains(c.description, "calendar days ending today") {
+			t.Errorf("usage_costs does not name its window: %q", c.description)
+		}
+		return
+	}
+	t.Error("no usage_costs tool")
 }

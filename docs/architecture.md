@@ -2739,11 +2739,12 @@ answer's end or failure, seen, an eviction).
   the areas' API values as compact JSON, `range` naming the window (`system_load`: the live values without it, `1h`,
   `24h` or `7d` with; `usage_costs`: `24h`, `7d` or `30d`, default `7d`); every list is capped before it is
   marshalled — the newest or most important entries kept, `omitted` beside it saying how many went — and a text past
-  128 KiB sheds entries by halving the caps again, never by cutting bytes. The log's and the journal's lines and
-  what the egress log and its asks quote come back with their secrets masked (redact). Like everything the chat
-  reads, the answers go to Anthropic with the conversation. Why the shape: no tool changes anything and none runs a
-  model behind it (no API inference), so Opus stays the only model an answer comes from and a question costs reads
-  only; and the version an answer names is the one this Flow runs, never the newest one there is.
+  60 KiB, under the tool result cap Claude Code truncates at, sheds entries by halving the caps again, never by
+  cutting bytes. The log's and the journal's lines and what the egress log and its asks quote come back with their
+  secrets masked (redact). Like everything the chat reads, the answers go to Anthropic with the conversation. Why
+  the shape: no tool changes anything and none runs a model behind it (no API inference), so Opus stays the only
+  model an answer comes from and a question costs reads only; and the version an answer names is the one this Flow
+  runs, never the newest one there is.
 - One model runs it (`apitypes.ModelOpus`, default effort): fixed, not configurable. The credential is a new
   session's default (the catalog's first usable mode), and none is provider_unavailable. The
   unit stops after every answer: an open chat holds no memory (the conversation is the log and the next question

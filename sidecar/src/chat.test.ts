@@ -149,6 +149,23 @@ describe("buildOptions for a chat", () => {
     expect(buildOptions(start(), state()).mcpServers).toBeUndefined();
   });
 
+  it("starts the flow server alone: any other server goes, one without it starts none", () => {
+    const flow = {
+      type: "stdio",
+      command: "/opt/flow/bin/flowd",
+      args: ["mcp"],
+    };
+    const other = {
+      type: "stdio",
+      command: "/opt/other/bin/tools",
+      args: [],
+    };
+    const both = start({ mcpServers: { flow, other } });
+    expect(buildOptions(both, state()).mcpServers).toEqual({ flow });
+    const onlyOther = start({ mcpServers: { other } });
+    expect(buildOptions(onlyOther, state()).mcpServers).toBeUndefined();
+  });
+
   it("keeps the settings sources a session has", () => {
     const plain = parseStartSpec(base());
     if (typeof plain === "string") throw new Error(plain);
