@@ -294,52 +294,6 @@ func TestWorksIn_noRepos(t *testing.T) {
 	}
 }
 
-// A create archives the implementer sessions that are done or failed and reported; every other one stays.
-func TestChildCreate_archivesFinishedWorkers(t *testing.T) {
-	r, lead := leadRig(t, "orchestrated-opencode")
-	for _, tc := range []struct {
-		id, status  string
-		seq, told   int64
-		own, active bool
-		archived    bool
-	}{
-		{id: "reported", status: "done", seq: 4, told: 4, archived: true},
-		{id: "unreported", status: "done", seq: 4, told: 3},
-		{id: "working", status: "working", seq: 5, told: 5},
-		{id: "failed", status: "failed", seq: 4, told: 4, archived: true},
-		{id: "cut-off", status: "failed"},
-		{id: "follow-up", status: "done", seq: 4, told: 4, active: true},
-		{id: "own-worktrees", status: "done", seq: 4, told: 4, own: true},
-	} {
-		se := Session{ID: tc.id, ProjectID: "p1", ParentID: &lead.ID, WorksIn: &lead.ID, Name: tc.id,
-			Provider: "opencode", Model: "m", Mode: "auto", Branch: "flow/" + tc.id}
-		if tc.own {
-			se.WorksIn = nil
-		}
-		if err := r.svc.Store.Create(t.Context(), se, nil); err != nil {
-			t.Fatal(err)
-		}
-		if err := r.svc.Store.ApplyMirror(t.Context(), tc.id, Mirror{Status: tc.status, LastSeq: tc.seq}); err != nil {
-			t.Fatal(err)
-		}
-		if err := r.svc.Store.MarkReported(t.Context(), tc.id, tc.told); err != nil {
-			t.Fatal(err)
-		}
-		if tc.active {
-			r.svc.Touch(tc.id)
-		}
-		worker(t, r, "after-"+tc.id, lead)
-		if got := row(t, r, tc.id).ArchivedAt != nil; got != tc.archived {
-			t.Errorf("%s: archived %v", tc.id, got)
-		}
-		// The place it held is free for the next case.
-		list, _ := r.svc.Store.Children(t.Context(), lead.ID)
-		for _, c := range list {
-			archiveStarted(t, r, c.ID)
-		}
-	}
-}
-
 // The API shows an implementer session on the orchestrator's branch as it is now, with its repositories and no
 // worktrees of its own; a rename of the branch reaches open browsers for both.
 func TestWorksIn_describe(t *testing.T) {

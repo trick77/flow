@@ -122,7 +122,7 @@ func (s *Service) sweepRequests(ctx context.Context) {
 	for to, requests := range byTarget {
 		se, err := s.Store.Get(ctx, to)
 		switch {
-		case errors.Is(err, ErrNotFound) || err == nil && se.ArchivedAt != nil:
+		case errors.Is(err, ErrNotFound) || err == nil && over(se):
 			_, err = s.Store.FailRequestsTo(ctx, to, replyArchived)
 			s.kickReports()
 		case err == nil && apiErr == nil:

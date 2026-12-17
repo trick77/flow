@@ -1799,6 +1799,7 @@
           "scheduled": { "type": "boolean", "description": "The session's host has prompts scheduled to run later: its last schedule.updated had items." },
           "scheduleId": { "type": "string", "description": "The schedule that started the session. Absent: none did, or that schedule or its run is gone." },
           "archivedAt": { "type": "string", "format": "date-time", "description": "Only on an archived session." },
+          "endedAt": { "type": "string", "format": "date-time", "description": "Only on a session another one started (parentId): when it was ended for good. It never runs again and takes no message; it stays listed until the session that started it is archived, which takes it along." },
           "recap": { "type": "string", "description": "What was done in the session, in a few sentences, derived from its recap entries. Absent until the first one." },
           "recapAt": { "type": "string", "format": "date-time", "description": "When recap was last written." },
           "course": { "$ref": "#/components/schemas/Course", "description": "The session's stamps (an orchestrator's, a spec's, or with ship an owner's own session's), as its last course.updated had them; kept after archive. Absent: no course logged." }

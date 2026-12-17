@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -618,7 +619,78 @@ func end(t *testing.T, r *rig, caller, target string) flowdproto.ControlReply {
 	return rep
 }
 
-// An orchestrator ends its working implementer: host stopped and removed, row archived. Again, nothing is stopped.
+// An ended session is never busy again, whatever the follower still reads of its log, holds no place, keeps no parent
+// from being set aside, is not reported, takes no message or setting and starts no host. The owner's archive of its
+// parent takes it along; alone it cannot be archived.
+func TestEnded_restsUntilTheParentsArchive(t *testing.T) {
+	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
+	ctx := t.Context()
+	c := worker(t, r, "c1", lead)
+	move(t, r, c.ID, "question", 100, "which?")
+	updates, unsub, _ := r.hub.Subscribe("")
+	defer unsub()
+	if !info(t, end(t, r, lead.ID, c.ID)).Ended {
+		t.Fatal("not ended")
+	}
+	for e := range updates {
+		if e.SessionID != c.ID {
+			continue
+		}
+		if e.Kind == apitypes.AppEventKindSessionRemoved {
+			t.Fatal("the sidebar drops the ended session")
+		}
+		if e.Session != nil && e.Session.EndedAt != nil {
+			break
+		}
+	}
+	tasks := 2
+	if err := r.svc.Store.ApplyMirror(ctx, c.ID, Mirror{LastSeq: 101, Status: "approval", TurnStarted: true,
+		Background: &tasks, WaitingFor: "x", SetWaitingFor: true}); err != nil {
+		t.Fatal(err)
+	}
+	got := row(t, r, c.ID)
+	if got.Status != "done" || !got.TurnInterrupted || got.TurnStartedAt != nil || got.WaitingFor != "" ||
+		got.BackgroundTasks != 0 || got.LastSeq != 101 {
+		t.Errorf("a late event made it busy: %+v", got)
+	}
+	move(t, r, c.ID, "failed", 102, "late")
+	if list, err := r.svc.Store.Unreported(ctx); err != nil || slices.ContainsFunc(list,
+		func(s Session) bool { return s.ID == c.ID }) {
+		t.Errorf("unreported %+v, %v", list, err)
+	}
+	children, err := r.svc.Store.Children(ctx, lead.ID)
+	if err != nil || len(children) != 1 || unfinished(children) != 0 || pendingReports(lead, children) != 0 {
+		t.Errorf("children %+v, %v", children, err)
+	}
+	if list, err := r.svc.worksIn(ctx, lead.ID); err != nil || len(list) != 0 {
+		t.Errorf("workers %+v, %v", list, err)
+	}
+	_, err = r.svc.childSend(ctx, "m1", lead, flowdproto.ChildSend{Session: c.ID, Text: "more"})
+	failsWith(t, "message", err, apitypes.ErrorCodeSessionArchived)
+	_, err = r.svc.Host(ctx, c.ID)
+	failsWith(t, "host", err, apitypes.ErrorCodeSessionArchived)
+	if w := patch(t, r, c.ID, `{"mode":"plan"}`); !strings.Contains(w.Body.String(), "session_archived") {
+		t.Errorf("setting: %d %s", w.Code, w.Body)
+	}
+	failsWith(t, "archived alone", r.svc.Archive(ctx, c.ID), apitypes.ErrorCodeConflict)
+	if err := r.svc.Archive(ctx, lead.ID); err != nil {
+		t.Fatal(err)
+	}
+	if row(t, r, c.ID).ArchivedAt == nil {
+		t.Error("the ended session stays after its parent's archive")
+	}
+}
+
+// Only a started session can be ended.
+func TestStoreEnd_mainSession(t *testing.T) {
+	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
+	if err := r.svc.Store.End(t.Context(), lead.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("ending a main session: %v", err)
+	}
+}
+
+// An orchestrator ends its working implementer: host stopped, nothing removed, row ended and not archived. Again,
+// nothing is stopped.
 func TestChildEnd_working(t *testing.T) {
 	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
 	c := worker(t, r, "c1", lead)
@@ -641,11 +713,11 @@ func TestChildEnd_working(t *testing.T) {
 		got[0].LastText != interruptedText+"\n\nx" {
 		t.Errorf("a later wait %+v", got)
 	}
-	if row(t, r, c.ID).ArchivedAt == nil || !slices.Equal(stops, []string{"-" + c.ID}) {
-		t.Errorf("stops %v, row %+v", stops, row(t, r, c.ID))
+	if se := row(t, r, c.ID); se.EndedAt == nil || se.ArchivedAt != nil || !slices.Equal(stops, []string{c.ID}) {
+		t.Errorf("stops %v, row %+v", stops, se)
 	}
-	if row(t, r, lead.ID).ArchivedAt != nil {
-		t.Error("the orchestrator is archived")
+	if over(row(t, r, lead.ID)) {
+		t.Error("the orchestrator is over")
 	}
 }
 
@@ -662,13 +734,13 @@ func TestChildEnd_ownWorktrees(t *testing.T) {
 	r.sb.api.SetArchiveLoss(c.ID, flowdproto.ArchiveLoss{Repos: []flowdproto.RepoLoss{{Repo: "trick77/ship",
 		ChangedFiles: 1}}})
 	refused(t, end(t, r, lead.ID, c.ID), apitypes.ErrorCodeWorkWouldBeLost)
-	if row(t, r, c.ID).ArchivedAt != nil || len(stops) != 0 {
+	if over(row(t, r, c.ID)) || len(stops) != 0 {
 		t.Errorf("stops %v, row %+v", stops, row(t, r, c.ID))
 	}
 	noHolds(t, r)
 	r.sb.api.SetArchiveLoss(c.ID, flowdproto.ArchiveLoss{})
-	if !info(t, end(t, r, lead.ID, c.ID)).Ended || row(t, r, c.ID).ArchivedAt == nil ||
-		!slices.Equal(stops, []string{c.ID, c.ID, "-" + c.ID}) { // archiveLocked stops once more
+	if !info(t, end(t, r, lead.ID, c.ID)).Ended || row(t, r, c.ID).EndedAt == nil || row(t, r, c.ID).ArchivedAt != nil ||
+		!slices.Equal(stops, []string{c.ID, c.ID}) { // endLocked stops once more
 		t.Errorf("nothing to lose: stops %v, row %+v", stops, row(t, r, c.ID))
 	}
 }
@@ -692,8 +764,8 @@ func TestChildEnd_refusals(t *testing.T) {
 	refused(t, end(t, r, other, "others"), apitypes.ErrorCodeForbidden) // a standard session
 	refused(t, end(t, r, c.ID, c.ID), apitypes.ErrorCodeForbidden)      // a started one
 	for _, id := range []string{c.ID, other, "others", lead.ID} {
-		if row(t, r, id).ArchivedAt != nil {
-			t.Errorf("%s archived", id)
+		if over(row(t, r, id)) {
+			t.Errorf("%s ended", id)
 		}
 	}
 }

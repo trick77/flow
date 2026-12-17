@@ -116,7 +116,7 @@ type Store interface {
 	OwnerWrote(ctx context.Context, id, messageID string) error
 	// ApplyMirror records progress through the log; it never moves LastSeq backwards.
 	ApplyMirror(ctx context.Context, id string, m Mirror) error
-	// Unreported lists the sessions not archived, started by another session, whose status is done, failed or
+	// Unreported lists the sessions neither archived nor ended, started by another session, whose status is done, failed or
 	// waiting for the owner and not told their parent yet (status_seq > reported_seq), oldest status first.
 	Unreported(ctx context.Context) ([]Session, error)
 	// StuckReviews lists the review sessions not archived that wait for the owner (stuckReview).
@@ -156,6 +156,9 @@ type Store interface {
 	// there, to be removed at the next bring-up (CleanedUp then). It opens the session's final recap pass
 	// (recap_closed 0) and, for a session without a recap, moves the recap cursor back to the log's start.
 	Archive(ctx context.Context, id string, cleanupPending bool) error
+	// End marks a started session ended for good and takes its row out of any busy status, in one statement;
+	// ErrNotFound for a main session and one ended or archived already.
+	End(ctx context.Context, id string) error
 	// CloseRecap ends an archived session's final recap pass (recap_closed 1): it is never due again.
 	CloseRecap(ctx context.Context, id string) error
 	CleanedUp(ctx context.Context, id string) error

@@ -77,7 +77,10 @@ type Session struct {
 	TurnStartedAt   *time.Time
 	LastActivityAt  time.Time
 	ArchivedAt      *time.Time
-	CleanupPending  bool
+	// EndedAt is when a started session was ended for good (endLocked): its host never starts again, its row stays
+	// listed until the session that started it is archived. Its status is never a busy one (restEnded).
+	EndedAt        *time.Time
+	CleanupPending bool
 	// LogDropped: the archived session's log directory in the sandbox is removed (or was not there); a live one's
 	// means nothing.
 	LogDropped bool

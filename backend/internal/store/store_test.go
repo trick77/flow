@@ -109,6 +109,59 @@ func TestMigration0018_movesUnofferedModesToAuto(t *testing.T) {
 	}
 }
 
+// 0083 brings the archived children of live sessions back as ended, out of any busy status; those of an archived
+// session, one with cleanup pending or its log gone, and main sessions stay as they are.
+func TestMigration0083_endsArchivedChildren(t *testing.T) {
+	path := open(t)
+	db := migrateBefore(t, path, "0083")
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO projects (id, name) VALUES ('p1', 'demo')`); err != nil {
+		t.Fatal(err)
+	}
+	const at = "2026-12-17T09:09:56.645Z"
+	for _, s := range []struct {
+		id, parent, status string
+		archived           any
+		pending, dropped   int
+	}{
+		{"live", "", "done", nil, 0, 0},
+		{"gone", "", "done", at, 0, 0},
+		{"back", "live", "done", at, 0, 0},
+		{"busy", "live", "question", at, 0, 0},
+		{"running", "live", "working", nil, 0, 0},
+		{"pending", "live", "done", at, 1, 0},
+		{"dropped", "live", "done", at, 0, 1},
+		{"with-parent", "gone", "done", at, 0, 0},
+	} {
+		if _, err := db.ExecContext(t.Context(), `INSERT INTO sessions (id, project_id, parent_id, name, provider, model,
+			mode, branch, status, archived_at, cleanup_pending, log_dropped)
+			VALUES (?, 'p1', nullif(?, ''), ?, 'claude', 'm', 'auto', 'b', ?, ?, ?, ?)`,
+			s.id, s.parent, s.id, s.status, s.archived, s.pending, s.dropped); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = db.Close()
+
+	db, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for id, want := range map[string][3]string{ // archived_at, ended_at, status
+		"live": {"", "", "done"}, "gone": {at, "", "done"}, "back": {"", at, "done"}, "busy": {"", at, "done"},
+		"running": {"", "", "working"}, "pending": {at, "", "done"}, "dropped": {at, "", "done"},
+		"with-parent": {at, "", "done"},
+	} {
+		var got [3]string
+		if err := db.QueryRowContext(t.Context(), `SELECT ifnull(archived_at, ''), ifnull(ended_at, ''), status
+			FROM sessions WHERE id = ?`, id).Scan(&got[0], &got[1], &got[2]); err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Errorf("%s: %v, want %v", id, got, want)
+		}
+	}
+}
+
 func TestValues(t *testing.T) {
 	a, b := NewID(), NewID()
 	if len(a) != 36 || a == b || a[14] != '7' || !strings.ContainsAny(a[19:20], "89ab") {

@@ -167,7 +167,7 @@ const sessionsWork = "- Implementation: a session you start with `create_session
 	"While ANY unit runs: no commit, no repo-wide check, no edits of your own. When all have reported: one full " +
 	"check, then commit per unit.\n" +
 	"- A fix for a unit and the next unit on the same code go with `send_message` to the same session (it has read " +
-	"the code), before you start another one (a finished session is put away then). The code review's brief: a session " +
+	"the code), before you start another one. The code review's brief: a session " +
 	"still open on that code, else ONE new one. No further unit needs that code → `end_session`. " +
 	"A session that hangs (its `get_status` text does not move) → `end_session`, undo what it left (`git status`), " +
 	"then a new one with the same brief. " +

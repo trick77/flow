@@ -19,7 +19,7 @@ var _ Store = SQL{}
 
 const cols = `id, project_id, parent_id, name, title, title_source, title_pending, provider, claude_auth, provider_session_id, model,
 	effort, role, composition, kind, spec_approved_at, spec_id, from_spec, revision_of, revision_sent_at, works_in, review_role, mode, mode_cap, branch, status, status_at, status_seq, reported_seq, unseen, seen_seq, last_seq, turn_end_seq, turn_interrupted, recap, recap_seq,
-	recap_at, recap_pending_at, recap_closed, last_text, turn_prompt, waiting_for, background_tasks, course, turn_started_at, last_activity_at, archived_at, cleanup_pending, log_dropped,
+	recap_at, recap_pending_at, recap_closed, last_text, turn_prompt, waiting_for, background_tasks, course, turn_started_at, last_activity_at, archived_at, ended_at, cleanup_pending, log_dropped,
 	pinned, settled_at, unsettled_at, client_id, schedule_target_id, owner_wrote, created_at, updated_at,
 	(SELECT t.schedule_id FROM schedule_run_targets t WHERE t.id = sessions.schedule_target_id),
 	(SELECT b.id FROM sessions b WHERE b.spec_id = sessions.id
@@ -27,14 +27,14 @@ const cols = `id, project_id, parent_id, name, title, title_source, title_pendin
 
 func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	var s Session
-	var parent, worksIn, recapAt, recapPending, turn, archived, settled, unsettled, clientID, target, schedule,
+	var parent, worksIn, recapAt, recapPending, turn, archived, ended, settled, unsettled, clientID, target, schedule,
 		specApproved, specID, builtBy, revisionOf, revisionSent sql.NullString
 	var statusAt, activity, created, updated string
 	err := sc.Scan(&s.ID, &s.ProjectID, &parent, &s.Name, &s.Title, &s.TitleSource, &s.TitlePending, &s.Provider, &s.ClaudeAuth,
 		&s.ProviderSessionID, &s.Model, &s.Effort, &s.Role, &s.Composition, &s.Kind, &specApproved, &specID, &s.FromSpec,
 		&revisionOf, &revisionSent, &worksIn, &s.ReviewRole, &s.Mode, &s.ModeCap, &s.Branch, &s.Status, &statusAt,
 		&s.StatusSeq, &s.ReportedSeq, &s.Unseen, &s.SeenSeq, &s.LastSeq, &s.TurnEndSeq, &s.TurnInterrupted, &s.Recap, &s.RecapSeq, &recapAt, &recapPending, &s.RecapClosed, &s.LastText,
-		&s.TurnPrompt, &s.WaitingFor, &s.BackgroundTasks, &s.Course, &turn, &activity, &archived, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &clientID, &target, &s.OwnerWrote, &created, &updated, &schedule,
+		&s.TurnPrompt, &s.WaitingFor, &s.BackgroundTasks, &s.Course, &turn, &activity, &archived, &ended, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &clientID, &target, &s.OwnerWrote, &created, &updated, &schedule,
 		&builtBy)
 	s.ScheduleID = schedule.String
 	if builtBy.Valid {
@@ -60,7 +60,7 @@ func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	}
 	s.RecapAt = store.ParseNull(recapAt)
 	s.RecapPendingAt = store.ParseNull(recapPending)
-	s.TurnStartedAt, s.ArchivedAt = store.ParseNull(turn), store.ParseNull(archived)
+	s.TurnStartedAt, s.ArchivedAt, s.EndedAt = store.ParseNull(turn), store.ParseNull(archived), store.ParseNull(ended)
 	s.SettledAt, s.UnsettledAt = store.ParseNull(settled), store.ParseNull(unsettled)
 	s.StatusAt, s.LastActivityAt = store.Parse(statusAt), store.Parse(activity)
 	s.CreatedAt, s.UpdatedAt = store.Parse(created), store.Parse(updated)
@@ -535,13 +535,48 @@ func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 	case m.SpecProposed:
 		q += `, spec_approved_at = NULL`
 	}
-	res, err := s.DB.ExecContext(ctx, q+` WHERE id = ?`, append(args, id)...)
+	q, args = q+` WHERE id = ?`, append(args, id)
+	if !m.TurnStarted && m.Background == nil && !blocksSettle(Session{Status: m.Status}) {
+		res, err := s.DB.ExecContext(ctx, q, args...)
+		return affected(res, err, "session "+id)
+	}
+	// What the follower still reads of an ended session's log must not make its row busy again: no host runs that
+	// would ever take it out of that status.
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, q, args...)
+	if err := affected(res, err, "session "+id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE sessions SET `+restEnded+` WHERE id = ? AND ended_at IS NOT NULL`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// restEnded takes an ended session's row out of every busy status: done, its turn interrupted, and that counted as
+// told its parent. SET reads the row as it was in every expression.
+const restEnded = `turn_interrupted = CASE WHEN status IN ('working', 'queued', 'approval', 'question', 'plan') THEN 1
+		ELSE turn_interrupted END,
+	reported_seq = max(reported_seq, status_seq),
+	status_seq = CASE WHEN status IN ('working', 'queued', 'approval', 'question', 'plan') THEN 0 ELSE status_seq END,
+	status = CASE WHEN status IN ('working', 'queued', 'approval', 'question', 'plan') THEN 'done' ELSE status END,
+	turn_started_at = NULL, waiting_for = '', background_tasks = 0`
+
+// End implements Store.
+func (s SQL) End(ctx context.Context, id string) error {
+	now := store.Format(time.Now())
+	res, err := s.DB.ExecContext(ctx, `UPDATE sessions SET ended_at = ?, updated_at = ?, `+restEnded+`
+		WHERE id = ? AND parent_id IS NOT NULL AND ended_at IS NULL AND archived_at IS NULL`, now, now, id)
 	return affected(res, err, "session "+id)
 }
 
 // Unreported implements Store, oldest status first.
 func (s SQL) Unreported(ctx context.Context) ([]Session, error) {
-	return s.oldestStatus(ctx, `parent_id IS NOT NULL
+	return s.oldestStatus(ctx, `parent_id IS NOT NULL AND ended_at IS NULL
 		AND status IN ('done', 'failed', 'approval', 'question', 'plan') AND status_seq > reported_seq`)
 }
 

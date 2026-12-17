@@ -122,7 +122,7 @@ func TestForks(t *testing.T) {
 }
 
 // A fork is no worker of its spec session: the plan check lets it work while the spec session is held in plan, it is
-// never archived as a finished worker, stopWorkers (and every other rule of a session's workers) does not list it,
+// stopWorkers (and every other rule of a session's workers) does not list it,
 // and another session may message it as any session the owner started.
 func TestFork_notAWorker(t *testing.T) {
 	r := newRig(t)
@@ -137,11 +137,6 @@ func TestFork_notAWorker(t *testing.T) {
 	if err := r.svc.Store.ApplyMirror(t.Context(), se.ID, Mirror{LastSeq: 9, Status: string(event.SessionStatusDone),
 		TurnEnded: true}); err != nil {
 		t.Fatal(err)
-	}
-	se = row(t, r, se.ID)
-	se.ReportedSeq = se.StatusSeq
-	if r.svc.finishedWorker(se) {
-		t.Error("a finished fork counts as a finished worker")
 	}
 	if list, err := r.svc.worksIn(t.Context(), spec); err != nil || len(list) != 0 {
 		t.Errorf("workers of the spec session %+v, %v", list, err)

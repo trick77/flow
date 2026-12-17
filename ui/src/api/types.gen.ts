@@ -1203,6 +1203,12 @@ export interface SessionSummary {
   /** Only on an archived session. */
   archivedAt?: string;
   /**
+   * Only on a session another one started (parentId): when it was ended for good. It never runs again
+   * and takes no message; it stays listed until the session that started it is archived, which takes it
+   * along.
+   */
+  endedAt?: string;
+  /**
    * What was done in the session, in a few sentences, derived from its recap entries. Absent until the
    * first one.
    */

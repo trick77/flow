@@ -51,8 +51,8 @@ func TestSpecReview_create(t *testing.T) {
 			t.Errorf("refusal %v", err)
 		}
 	}
-	if row(t, r, rev.ID).ArchivedAt != nil {
-		t.Error("the refused create archived the reviewer")
+	if over(row(t, r, rev.ID)) {
+		t.Error("the refused create ended the reviewer")
 	}
 	r.svc.endSpecReview(ctx, spec.ID)
 	r.svc.Keys = keyList{}
@@ -62,8 +62,7 @@ func TestSpecReview_create(t *testing.T) {
 	reviewer(t, r, "c4", spec)
 }
 
-// A spec session's review session survives its answer: once that turn ended, was told and the quiet time is over (an
-// orchestrator's next create would archive it), a further create is refused and leaves it, and a further send_message
+// A spec session's review session survives its answer: once that turn ended, was told and the quiet time is over, a further create is refused and leaves it, and a further send_message
 // reaches it and starts its next turn.
 func TestSpecReview_keptWarm(t *testing.T) {
 	r, spec := specRig(t)
@@ -80,9 +79,6 @@ func TestSpecReview_keptWarm(t *testing.T) {
 	}
 	eventually(t, "the review's first turn ended", func() bool { return turns() >= 1 })
 	finish(t, r, rev.ID)
-	if !r.svc.finishedWorker(row(t, r, rev.ID)) {
-		t.Fatal("the reviewer does not count as finished: the test proves nothing")
-	}
 	_, err := r.svc.childCreate(ctx, "c2", spec, flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "plan-reviewer"})
 	failsWith(t, "a second reviewer", err, apitypes.ErrorCodeTooManySessions)
 	if _, err := r.svc.childSend(ctx, "m1", spec, flowdproto.ChildSend{Session: rev.ID,
@@ -102,8 +98,8 @@ func TestSpecReview_keptWarm(t *testing.T) {
 	if got == nil || got.Origin != event.MessageOriginParentSession || got.FromSession != spec.ID {
 		t.Errorf("message %+v", got)
 	}
-	if row(t, r, rev.ID).ArchivedAt != nil {
-		t.Error("the reviewer was archived")
+	if over(row(t, r, rev.ID)) {
+		t.Error("the reviewer was ended")
 	}
 }
 
@@ -127,7 +123,7 @@ func TestSpecReview_modelChange(t *testing.T) {
 	if w := patch(t, r, spec.ID, `{"model":"claude-sonnet-5-5"}`); w.Code != http.StatusOK {
 		t.Fatalf("sonnet: %d %s", w.Code, w.Body)
 	}
-	if row(t, r, rev.ID).ArchivedAt != nil {
+	if over(row(t, r, rev.ID)) {
 		t.Error("the reviewer was ended")
 	}
 	_, err := r.svc.childCreate(t.Context(), "c2", row(t, r, spec.ID), flowdproto.ChildCreate{Title: "t", Prompt: "p",
@@ -163,7 +159,7 @@ func TestSpecReview_approval(t *testing.T) {
 	if se := follow(proposed("p1"), resolved("p1", event.PlanDecisionRejected)); se.SpecApprovedAt != nil {
 		t.Errorf("stamped by a rejection: %v", se.SpecApprovedAt)
 	}
-	if row(t, r, rev.ID).ArchivedAt != nil {
+	if over(row(t, r, rev.ID)) {
 		t.Error("a rejection ended the reviewer")
 	}
 	se := follow(proposed("p2"), resolved("p2", event.PlanDecisionApproved))
@@ -173,12 +169,13 @@ func TestSpecReview_approval(t *testing.T) {
 	if sum := summary(se, "", nil); sum.SpecApprovedAt == nil {
 		t.Error("the summary lacks the approval")
 	}
-	if row(t, r, rev.ID).ArchivedAt == nil || hostUnit(t, r, rev.ID) != flowdproto.UnitInactive {
-		t.Error("the reviewer was not ended")
+	if got := row(t, r, rev.ID); got.EndedAt == nil || got.ArchivedAt != nil ||
+		hostUnit(t, r, rev.ID) != flowdproto.UnitInactive {
+		t.Errorf("the reviewer was not ended: %+v", got)
 	}
 	if se := follow(proposed("p3")); se.SpecApprovedAt != nil {
 		t.Errorf("a new plan kept the approval %v", se.SpecApprovedAt)
 	}
-	// A new plan's check starts a new review session: the old one is gone.
+	// A new plan's check starts a new review session: the old one has ended.
 	reviewer(t, r, "c2", spec)
 }

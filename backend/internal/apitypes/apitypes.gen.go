@@ -1433,6 +1433,9 @@ type SessionSummary struct {
 	ScheduleID string `json:"scheduleId,omitempty"`
 	// Only on an archived session.
 	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
+	// Only on a session another one started (parentId): when it was ended for good. It never runs again and takes no
+	// message; it stays listed until the session that started it is archived, which takes it along.
+	EndedAt *time.Time `json:"endedAt,omitempty"`
 	// What was done in the session, in a few sentences, derived from its recap entries. Absent until the first one.
 	Recap string `json:"recap,omitempty"`
 	// When recap was last written.
