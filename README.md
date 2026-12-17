@@ -4,7 +4,7 @@ Flow is a coding environment where AI agents do the work and are steered from th
 
 Flow is built to spec for one person's needs: one owner, one server, one workflow. Other people have other needs, so this is not a general-purpose product. Above all, it is a software factory: a task becomes a work order that passes planning, workshop, inspection and shipping, staffed by several models, and ships on the owner's go.
 
-![Flow with a few projects and sessions](docs/images/flow.png)
+![An orchestrated build in Flow, its work order beside the stream](docs/images/flow.png)
 
 ## Why Flow
 
@@ -31,7 +31,9 @@ A task is a work order. It passes four stations, and Flow keeps its slip.
 - **Inspection.** In an orchestrated build an inspector reviews the whole change once; its findings go back to the workshop as one brief.
 - **Shipping.** Merge, release and deploy run on the owner's go; one control says how far it reaches.
 
-Flow stamps each step on the slip from what it saw, not from what the agent says, and every session of the order shows the same slip beside its stream. In an orchestrated build a merge guard refuses the merge while the code review or the repository's gate is missing; the owner's pass, per commit, is the one way past it.
+Flow stamps each step on the slip from what it saw, not from what the agent says, and every session of the order shows the same slip beside its stream. In an orchestrated build a merge guard refuses the merge while the code review or the repository's gate is missing; the owner can let a single commit through.
+
+![A spec session: the checked plan waits for the owner's approval, the work order beside it](docs/images/spec.png)
 
 ## What it does
 
