@@ -1,4 +1,5 @@
 import {
+  cleanup,
   fireEvent,
   render,
   renderHook,
@@ -177,6 +178,23 @@ describe("SessionPickers", () => {
       screen.getByRole("menuitemradio", { name: /Opus 5\.5/ }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("menuitemradio", { name: /Haiku/ })).toBeNull();
+  });
+
+  it("shows a build from a spec's auto read-only; one left in plan can only go to auto", () => {
+    view({ fromSpec: true, mode: "auto" });
+    expect(
+      screen.queryByRole("button", { name: /^Permission mode/ }),
+    ).toBeNull();
+    expect(
+      screen.getByRole("img", { name: "Permission mode: Auto" }),
+    ).toHaveAttribute("title", en.composer.modeFromSpec);
+    cleanup();
+    view({ fromSpec: true, mode: "plan" });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Permission mode: Plan" }),
+    );
+    expect(screen.getByRole("menuitemradio", { name: /^Plan/ })).toBeDisabled();
+    expect(screen.getByRole("menuitemradio", { name: /^Auto/ })).toBeEnabled();
   });
 
   it("fixes an orchestrated session's model, the mode still changes", async () => {

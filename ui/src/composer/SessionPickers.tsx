@@ -88,6 +88,8 @@ export function settingsBusy(pending: SettingsPatch): boolean {
 // A spec session (kind spec) stays in plan under its cap: no mode picker,
 // only the models that can write a spec (the server refuses another), its
 // kind named quietly before the model.
+// A build from a spec (fromSpec) runs in auto, never in plan: its mode shows
+// read-only; one still in plan from before the rule can only go to auto.
 export function SessionPickers({
   provider,
   role,
@@ -96,6 +98,7 @@ export function SessionPickers({
   model,
   mode,
   modeCap,
+  fromSpec = false,
   catalog,
   turnRunning,
   settings: { pending, change },
@@ -107,6 +110,7 @@ export function SessionPickers({
   model: string;
   mode: PermissionMode;
   modeCap?: PermissionMode;
+  fromSpec?: boolean;
   catalog?: AgentCatalog;
   turnRunning: boolean;
   settings: SessionSettings;
@@ -132,9 +136,11 @@ export function SessionPickers({
       value: m,
       label: t(modeKeys[m].label),
       description: hint && t(hint),
-      disabled: aboveCap(m, modeCap),
+      disabled: aboveCap(m, modeCap) || (fromSpec && m === "plan"),
     };
   });
+  // Nothing to pick: a build from a spec in auto.
+  const modeFixed = fromSpec && shownMode === "auto";
 
   const modelContent = (
     <span className="pick-label" title={label}>
@@ -180,7 +186,7 @@ export function SessionPickers({
         </span>
       )}
       {known &&
-        (modeOptions.length > 0 ? (
+        (modeOptions.length > 0 && !modeFixed ? (
           <Picker
             label={t("modeOf", { mode: t(modeKeys[shownMode].label) })}
             heading={t("mode")}
@@ -198,6 +204,7 @@ export function SessionPickers({
             className="picker picker-ro"
             role="img"
             aria-label={t("modeOf", { mode: t(modeKeys[shownMode].label) })}
+            title={modeFixed ? t("modeFromSpec") : undefined}
           >
             <Icon name="shield" />
             <span className="mode-t" aria-hidden="true">

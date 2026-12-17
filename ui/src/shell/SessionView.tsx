@@ -1653,6 +1653,7 @@ function MainView({
                           effort={session.effort}
                           mode={session.mode}
                           modeCap={session.modeCap}
+                          fromSpec={session.fromSpec}
                           catalog={catalog}
                           queue={folded.queue}
                           toolSince={oldestCommandStart(folded.runningTools)}

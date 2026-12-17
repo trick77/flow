@@ -245,6 +245,36 @@ describe("Composer", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  // Shift+Tab switches plan and auto, never to plan in a build from a spec.
+  it.each([
+    [false, true],
+    [true, false],
+  ])(
+    "fromSpec %s: Shift+Tab to plan changes the mode: %s",
+    (fromSpec, switches) => {
+      fetchMock.mockResolvedValue(
+        json(200, { summary: { model: "claude-opus-5-5", mode: "plan" } }),
+      );
+      render(
+        <Composer
+          sessionId="s1"
+          running={false}
+          provider="claude"
+          model="claude-opus-5-5"
+          mode="auto"
+          fromSpec={fromSpec}
+          catalog={{ ...steerCatalog(false), modes: ["plan", "auto"] }}
+        />,
+      );
+      const box = screen.getByLabelText(en.composer.placeholder);
+      // Not taken: the key does what it always does.
+      expect(fireEvent.keyDown(box, { key: "Tab", shiftKey: true })).toBe(
+        !switches,
+      );
+      expect(fetchMock.mock.calls.length > 0).toBe(switches);
+    },
+  );
+
   describe("a send that failed while its composer was gone", () => {
     const failed = {
       messageId: "0193a8f2-0000-7000-8000-00000000000a",

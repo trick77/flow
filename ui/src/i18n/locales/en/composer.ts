@@ -147,6 +147,7 @@ export const composer = {
   mode: "Permission mode",
   modeOf: "Permission mode: {{mode}}",
   modeCapped: "Capped by the parent session",
+  modeFromSpec: "A build from a spec runs in auto",
   modelNextTurn: "Applies to the next turn",
   // The effort levels (a composition's roles): how much the agent thinks
   // before it answers.
