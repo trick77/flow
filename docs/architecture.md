@@ -2710,14 +2710,16 @@ answer's end or failure, seen, an eviction).
   `turn.ended`, so the unit state is the only sign — and before it is judged the log is read to its end, so a turn
   end already there is the answer's end and never a dead unit's. The chat then fails unread and the next question
   clears it; a turn end that arrived before the run's own question is history — the host logs a crash's open turn
-  lost at its next start, which is the next question's — and never closes a later answer. A server restart resumes
-  each follower from `followed_seq`: nothing is metered twice and a turn end written while nobody followed is caught
-  up.
+  lost at its next start, which is the next question's — and never closes a later answer. The question the run
+  waits for is its row's `waiting_msg` (the question's message id, cleared once its `message.user` is on file), so
+  a follower a restart starts waits for the same one. A server restart resumes each follower from `followed_seq`:
+  nothing is metered twice and a turn end written while nobody followed is caught up.
 - Five chats are kept: creating the sixth removes the oldest and cleans its sandbox up at once (stop with remove,
   then the log); a cleanup the sandbox was down for keeps the removed row and is retried at the next create and at
   the server's start.
 - A diagram is one SVG file the answer writes in its own directory (`![…](name.svg)`, the `diagram-design` skill).
-  `GET /api/chats/<id>/files/<name>` serves it — a bare `.svg` name, nothing else — as `image/svg+xml` with
+  `GET /api/chats/<id>/files/<name>` serves it — the id is looked up first, as the stream's, so no session's and no
+  removed chat's file goes out, and then a bare `.svg` name, nothing else — as `image/svg+xml` with
   `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'`,
   `X-Content-Type-Options: nosniff` and `Content-Disposition: attachment`: the SVG is model output served from
   Flow's own origin, so it runs no script, follows no link and downloads instead of rendering.

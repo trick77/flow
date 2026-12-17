@@ -294,3 +294,53 @@ func TestFollower_staleTurnEndNeverClosesALaterAnswer(t *testing.T) {
 		t.Errorf("row %+v: want the new question's end, not the old one at 5", got)
 	}
 }
+
+// The turn a crash left open is logged lost at the host's next start: a follower that a restart starts while that
+// end is still unread waits for the run's question all the same (its id is on the row), or the lost end fails the
+// chat under the answer being produced and stops its unit.
+func TestFollower_restartWaitsForItsQuestion(t *testing.T) {
+	h := newHarness(t)
+	h.fake.Script = askScript(t) // the first question's turn runs into a permission request: open at the crash
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := h.svc.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cancel(); h.svc.Wait() })
+	c, err := h.svc.Create(t.Context(), "Why?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.waitRow(t, c.ID, "the turn", func(c Chat) bool { return c.FollowedSeq > 0 })
+	h.fake.KillUnit(c.ID) // the crash: the turn stays open in the host's bookkeeping
+	h.waitRow(t, c.ID, "the failure", func(c Chat) bool { return !c.Running })
+
+	// The next question's start logs that turn lost before the question lands. Its follower is kept from the log
+	// — the server goes down before that end was processed — and the row goes on as a crash leaves it.
+	h.sbx.setWarm(sandboxes.ErrNotWarm)
+	h.fake.Script = endScript(t, event.TurnOutcomeCompleted)
+	if err := h.svc.Ask(t.Context(), c.ID, "And?"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.row(t, c.ID); !got.Running || got.WaitingMsg == "" {
+		t.Fatalf("row %+v: the run waits for no question", got)
+	}
+	cancel()
+	h.svc.Wait()
+	h.sbx.setWarm(nil)
+
+	// The restart: the follower reads the lost end first and answers the question all the same.
+	restart := &Service{Store: h.svc.Store, Sandboxes: h.sbx, Meter: h.meter, Log: slog.New(slog.DiscardHandler),
+		Now: h.svc.Now}
+	rc, rcancel := context.WithCancel(context.Background())
+	if err := restart.Start(rc); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rcancel(); restart.Wait() })
+	got := h.waitRow(t, c.ID, "the answer", func(c Chat) bool { return !c.Running })
+	if got.Failed || got.AnsweredSeq == 0 || got.AnsweredSeq != got.FollowedSeq || got.WaitingMsg != "" {
+		t.Errorf("row %+v: the crash's lost end cut the answer off", got)
+	}
+	if st, err := h.fake.Session(t.Context(), c.ID); err != nil || st.Unit != flowdproto.UnitInactive {
+		t.Errorf("unit after the answer: %+v, %v", st, err)
+	}
+}

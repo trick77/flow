@@ -1087,9 +1087,15 @@ func TestNewStartSpec_chat(t *testing.T) {
 	if spec.OwnerPrompt != "Be brief." || spec.Cwd != layout.ChatDir("c1") {
 		t.Errorf("owner prompt %q, cwd %q", spec.OwnerPrompt, spec.Cwd)
 	}
-	// A chat resumes like any session: the second start of it carries resume.
-	if got := claude.NewStartSpec(s, adapterkit.AgentState{Resume: true, Mode: event.PermissionModeAuto}); !got.Resume ||
-		!got.Chat {
-		t.Errorf("a resumed chat start: resume %v, chat %v", got.Resume, got.Chat)
+	// A chat resumes like any session: the second start of it carries resume and the conversation's totals — its
+	// follow-ups are all resumes, and without the totals only the first question's cost would reach the usage
+	// report.
+	mu := []event.ModelUsage{{Model: "claude-opus-5-5", InputTokens: 10, OutputTokens: 20}}
+	got := claude.NewStartSpec(s, adapterkit.AgentState{Resume: true, Mode: event.PermissionModeAuto,
+		PriorCostUSD: 0.35, PriorModelUsage: mu})
+	if !got.Resume || !got.Chat || got.PriorCostUSD == nil || *got.PriorCostUSD != 0.35 ||
+		!reflect.DeepEqual(got.PriorModelUsage, mu) {
+		t.Errorf("a resumed chat start: resume %v, chat %v, prior cost %v, prior usage %v", got.Resume, got.Chat,
+			got.PriorCostUSD, got.PriorModelUsage)
 	}
 }

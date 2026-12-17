@@ -15,13 +15,14 @@ type SQL struct{ DB *sql.DB }
 // ErrNotFound is the store's answer for a missing row.
 var ErrNotFound = errors.New("chats: not found")
 
-const columns = `id, title, created_at, updated_at, running, failed, followed_seq, answered_seq, seen_seq, removed_at`
+const columns = `id, title, created_at, updated_at, running, failed, waiting_msg, followed_seq, answered_seq,
+	seen_seq, removed_at`
 
 func scan(sc interface{ Scan(...any) error }) (Chat, error) {
 	var c Chat
 	var created, updated string
 	var removed sql.NullString
-	err := sc.Scan(&c.ID, &c.Title, &created, &updated, &c.Running, &c.Failed,
+	err := sc.Scan(&c.ID, &c.Title, &created, &updated, &c.Running, &c.Failed, &c.WaitingMsg,
 		&c.FollowedSeq, &c.AnsweredSeq, &c.SeenSeq, &removed)
 	c.CreatedAt, c.UpdatedAt = store.Parse(created), store.Parse(updated)
 	c.RemovedAt = store.ParseNull(removed)
@@ -34,9 +35,9 @@ func (c Chat) Unread() bool { return c.AnsweredSeq > c.SeenSeq }
 // Insert adds one chat.
 func (s SQL) Insert(ctx context.Context, c Chat) error {
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO chats (`+columns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ID, c.Title, store.Format(c.CreatedAt), store.Format(c.UpdatedAt), c.Running, c.Failed,
-		c.FollowedSeq, c.AnsweredSeq, c.SeenSeq, store.Null(c.RemovedAt))
+		c.WaitingMsg, c.FollowedSeq, c.AnsweredSeq, c.SeenSeq, store.Null(c.RemovedAt))
 	return err
 }
 
@@ -85,8 +86,8 @@ func (s SQL) Removed(ctx context.Context) ([]Chat, error) {
 // Update writes the chat's mutable fields by id, ErrNotFound when there is none.
 func (s SQL) Update(ctx context.Context, c Chat) error {
 	res, err := s.DB.ExecContext(ctx, `UPDATE chats SET title = ?, updated_at = ?, running = ?, failed = ?,
-		followed_seq = ?, answered_seq = ?, seen_seq = ?, removed_at = ? WHERE id = ?`,
-		c.Title, store.Format(c.UpdatedAt), c.Running, c.Failed,
+		waiting_msg = ?, followed_seq = ?, answered_seq = ?, seen_seq = ?, removed_at = ? WHERE id = ?`,
+		c.Title, store.Format(c.UpdatedAt), c.Running, c.Failed, c.WaitingMsg,
 		c.FollowedSeq, c.AnsweredSeq, c.SeenSeq, store.Null(c.RemovedAt), c.ID)
 	if err != nil {
 		return err
@@ -97,6 +98,16 @@ func (s SQL) Update(ctx context.Context, c Chat) error {
 // SetFollowed records how far the chat's follower processed its log: one write per processed event.
 func (s SQL) SetFollowed(ctx context.Context, id string, seq int64) error {
 	res, err := s.DB.ExecContext(ctx, `UPDATE chats SET followed_seq = ? WHERE id = ?`, seq, id)
+	if err != nil {
+		return err
+	}
+	return affected(res)
+}
+
+// SetAsked records the run's question as on file at seq: its message.user is processed, so a turn end from here on
+// may be its answer's. The write records the progress with it, one write for the one event.
+func (s SQL) SetAsked(ctx context.Context, id string, seq int64) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE chats SET waiting_msg = '', followed_seq = ? WHERE id = ?`, seq, id)
 	if err != nil {
 		return err
 	}

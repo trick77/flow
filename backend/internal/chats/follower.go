@@ -23,7 +23,7 @@ func (s *Service) Start(ctx context.Context) error {
 		return err
 	}
 	for _, c := range list {
-		s.follow(c.ID, "")
+		s.follow(c.ID, c.WaitingMsg)
 	}
 	s.wg.Add(1)
 	go func() {
@@ -36,8 +36,8 @@ func (s *Service) Start(ctx context.Context) error {
 // Wait ends with the followers (and the cleanup pass) once their context ends: shutdown.
 func (s *Service) Wait() { s.wg.Wait() }
 
-// follow starts the follower of the chat's question msg ("" : a restart's continuation of one) unless one runs. The
-// follower lives on the server's context, never the request's: net/http cancels that when its handler returns.
+// follow starts the follower of the chat's question msg ("" : the question is on file already) unless one runs.
+// The follower lives on the server's context, never the request's: net/http cancels that when its handler returns.
 func (s *Service) follow(id, msg string) {
 	s.mu.Lock()
 	if s.follows[id] != nil {
@@ -142,8 +142,9 @@ func (s *Service) check() time.Duration {
 
 // pass is one read of a chat's log: its position. A turn end closes the run only once the run's question is on
 // file (its message.user, on the follower): an end before it is history — the host logs a crash's open turn lost at
-// its next start, which is the next question's — and never closes a later answer. A restart's continuation (no
-// question of its own) closes on the first end.
+// its next start, which is the next question's — and never closes a later answer. The question's id waits on the
+// row (Chat.WaitingMsg), so a follower a restart starts knows to wait for it too. A run whose question is on file
+// already closes on the first end.
 type pass struct {
 	ctx context.Context
 	s   *Service
@@ -235,10 +236,18 @@ func (p *pass) handle(e event.Event) (over, broke bool) {
 			return false, true
 		}
 	}
-	if e.Kind == event.KindMessageUser {
+	if e.Kind == event.KindMessageUser && p.f.msg != "" {
 		if pl, err := e.Payload(); err == nil {
 			if um, ok := pl.(*event.UserMessage); ok && um.MessageID == p.f.msg {
+				// The run's question is on file: a turn end from here on may be its answer's. The row says so
+				// with the progress, so a follower a restart starts knows it too.
 				p.f.seenQ = true
+				if err := p.s.Store.SetAsked(p.ctx, p.id, e.Seq); err != nil {
+					p.s.log().Warn("recording the chat's question", "chat", p.id, "seq", e.Seq, "err", err)
+					return false, true
+				}
+				p.seq = e.Seq
+				return false, false
 			}
 		}
 	}
@@ -355,14 +364,17 @@ func (s *Service) unfollow(id string, self *follower) {
 	}
 }
 
-// stopUnit stops the chat's host unit after its answer; its directory and log stay for the next question. It never
-// starts a stopped sandbox.
+// stopUnit stops the chat's host unit after its answer; its directory and log stay for the next question. A unit
+// flowd no longer knows has nothing to stop. It never starts a stopped sandbox.
 func (s *Service) stopUnit(ctx context.Context, id string) error {
 	api, err := s.Sandboxes.Warm(ctx)
 	if err != nil {
 		return err
 	}
-	return api.StopSession(ctx, id, false)
+	if err := api.StopSession(ctx, id, false); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
+		return err
+	}
+	return nil
 }
 
 // unitRunning is the chat's unit state; known false when flowd cannot say (an unreachable one is no dead unit). A
