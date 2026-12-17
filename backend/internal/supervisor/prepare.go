@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/trick77/flow/internal/flowdocs"
 	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/layout"
 )
@@ -152,8 +153,55 @@ func (s *Supervisor) prepare(configPath string) error {
 	if err := s.unpackSidecar(); err != nil {
 		s.o.Log.Error("unpacking the sidecar bundle", "release", filepath.Dir(s.o.Exe), "err", err)
 	}
+	if err := s.writeDocs(); err != nil {
+		s.o.Log.Error("writing Flow's docs", "path", layout.FlowDocs, "err", err)
+	}
 	s.homeDirs()
 	s.workDirs()
+	return nil
+}
+
+// writeDocs writes Flow's own docs (flowdocs) into layout.FlowDocs, root-owned and readable by the agent (the
+// directory 0755, the files 0644, as the settings layer and the OpenCode plugin): the chat answers questions about
+// Flow from them. The set replaces the directory's content entirely: a file the docs no longer have goes, and a
+// write interrupted mid-way is repaired at the next start, which writes the whole set again. The directory's parent
+// is root's (the work volume's root is 0711), so the agent can neither replace it nor write in it.
+func (s *Supervisor) writeDocs() error {
+	files := flowdocs.Files()
+	dir := s.p(layout.FlowDocs)
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // the agent must read Flow's docs
+		return err
+	}
+	if err := os.Chmod(dir, 0o755); err != nil { //nolint:gosec // see above
+		return err
+	}
+	keep := map[string]bool{}
+	err := fs.WalkDir(files, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(files, p)
+		if err != nil {
+			return err
+		}
+		keep[p] = true
+		return writeRootFile(filepath.Join(dir, p), string(b), 0o644)
+	})
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if keep[e.Name()] {
+			continue
+		}
+		if err := removeTreeNoFollow(s.o.Root, path.Join(layout.FlowDocs, e.Name())); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
