@@ -861,6 +861,20 @@ func TestMask_contentEvents(t *testing.T) {
 	evs = r.waitKind(event.KindProviderPassthrough, 1)
 	isMasked(t, last(t, evs, event.KindProviderPassthrough), secretValue)
 
+	// A reviewer's words in the course may quote what it found in the code.
+	// The commits the UI sends back with the owner's go or pass stay.
+	head := strings.Repeat("7494c06ab1", 4)
+	f.out <- draft(event.KindCourseUpdated, event.CourseUpdated{Head: head,
+		Steps: []event.CourseStep{{ID: event.CourseStepIdGate, State: event.CourseStateDone, Round: 1, Commit: head}},
+		Acceptance: &event.CourseAcceptance{Criteria: []event.CourseCriterion{
+			{ID: "AC-1", Result: event.CourseAcceptanceResultNotMet, Note: "holds " + secretValue}}}})
+	evs = r.waitKind(event.KindCourseUpdated, 1)
+	course := last(t, evs, event.KindCourseUpdated)
+	isMasked(t, course, secretValue)
+	if n := strings.Count(string(course.Data), head); n != 2 {
+		t.Errorf("the commit stands %d times in %s, want 2", n, course.Data)
+	}
+
 	token := "ghu_" + strings.Repeat("a1B2", 9)
 	f.out <- finished("t2", token)
 	evs = r.waitKind(event.KindToolFinished, 2)

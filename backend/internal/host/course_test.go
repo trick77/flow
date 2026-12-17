@@ -2,6 +2,7 @@ package host
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -277,6 +278,28 @@ func TestCourse_recoveredAfterRestart(t *testing.T) {
 	g.set(turnfacts.PushState{Head: "c9", Pushed: "c9", Hook: true, Ahead: 1})
 	if v := r2.h.CourseCheck("gh pr merge 3"); !v.Deny {
 		t.Fatal("the commit before the restart did not count")
+	}
+}
+
+// A course that quotes a secret is logged masked, and read back from the log, as a start does, it is still the last
+// one logged: the same course is not logged again.
+func TestCourse_maskedIsNotLoggedAgain(t *testing.T) {
+	f, s := newFake(), orchestrator()
+	s.Session.FromSpec = true // every run is a unit, its title the agent's words
+	r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f,
+		Secrets: [][]byte{[]byte(secretValue)}})
+	r.waitKind(event.KindCourseUpdated, 1) // the start's
+	f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "u1", Name: "Agent", Kind: event.ToolKindSubagent,
+		AgentType: "implementer", Description: "use " + secretValue})
+	logged := last(t, r.waitKind(event.KindCourseUpdated, 2), event.KindCourseUpdated)
+	isMasked(t, logged, secretValue)
+
+	r.h.mu.Lock()
+	defer r.h.mu.Unlock()
+	before := r.h.courseLast
+	r.h.courseApply(logged)
+	if !bytes.Equal(before, r.h.courseLast) {
+		t.Errorf("read back %s, written %s", r.h.courseLast, before)
 	}
 }
 
