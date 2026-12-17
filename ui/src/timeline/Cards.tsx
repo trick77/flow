@@ -6,6 +6,7 @@ import { modeKeys } from "../composer/modes";
 import { formatDateTime, formatNumber, formatTime } from "../i18n/format";
 import { Icon } from "../shell/Icon";
 import {
+  agentLine,
   Lines,
   RunningClock,
   toolHasTarget,
@@ -14,6 +15,7 @@ import {
 } from "./Activity";
 import { AttachmentThumbs } from "./Attachments";
 import type {
+  ActivityRow,
   ChildReportedItem,
   ChildStartedItem,
   FilesItem,
@@ -348,16 +350,19 @@ export function NoticeRow({ item }: { item: NoticeItem }) {
 // WorkingIndicator: bouncing dots, the turn's clock and what the open tool
 // does, or, while the agent thinks, "Thinking". The turn's one live
 // indication whenever its latest group is not the last item (a text, a card
-// below it). late: no turn runs, a background task of an earlier turn does;
+// below it); rows are then the group's whose call runs: a subagent in it shows
+// as on the group's own live line. late: no turn runs, a background task of an earlier turn does;
 // lateCount: how many background tasks run, named when known.
 export function WorkingIndicator({
   tool,
+  rows,
   thinking,
   startedAt,
   late = false,
   lateCount = 0,
 }: {
   tool?: ToolRow;
+  rows?: ActivityRow[];
   thinking?: Thinking;
   startedAt?: string;
   late?: boolean;
@@ -365,6 +370,8 @@ export function WorkingIndicator({
 }) {
   const { t } = useTranslation("timeline");
   const verb = useToolVerb();
+  const agent = rows && agentLine(rows, startedAt);
+  if (agent) return agent;
   const showThinking = thinking !== undefined && tool === undefined;
   const idle = !late
     ? t("workingNow")

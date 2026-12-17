@@ -1304,6 +1304,84 @@ describe("Timeline in time", () => {
     expect(live()).toHaveLength(1);
   });
 
+  // Whatever comes to lie below the group whose call runs, the one live line
+  // at the bottom says what the subagent in it does.
+  it.each([
+    ["nothing", []],
+    [
+      "a text and a message the UI does not know",
+      [
+        mk(
+          "assistant.text",
+          { blockId: "b", text: "Wait." },
+          { seq: 9, turn: "t" },
+        ),
+        mk(
+          "provider.passthrough",
+          { provider: "claude", name: "system/new", raw: {}, display: "row" },
+          { seq: 10, turn: "t" },
+        ),
+      ],
+    ],
+  ])(
+    "has one live line, the running subagent's, with %s below it",
+    (_, below) => {
+      const folded = foldEvents(
+        stateOf([
+          mk("message.user", go, { seq: 1 }),
+          mk("turn.started", { messageId: "m1" }, { seq: 2, turn: "t" }),
+          mk(
+            "tool.started",
+            {
+              toolId: "a",
+              name: "Agent",
+              kind: "subagent",
+              description: "Fix findings",
+            },
+            { seq: 3, turn: "t" },
+          ),
+          mk(
+            "task.started",
+            {
+              taskId: "k",
+              kind: "agent",
+              background: false,
+              output: false,
+              title: "Fix findings",
+            },
+            { seq: 4, turn: "t", parentTool: "a" },
+          ),
+          mk("course.updated", units("running") as never, { seq: 5 }),
+          mk(
+            "tool.started",
+            {
+              toolId: "in",
+              name: "Bash",
+              kind: "bash",
+              command: "node check.mjs",
+            },
+            { seq: 6, turn: "t", parentTool: "a" },
+          ),
+          mk(
+            "task.updated",
+            { taskId: "k", usage: { toolUses: 36 } },
+            { seq: 7, turn: "t", parentTool: "a" },
+          ),
+          ...below,
+        ]),
+      );
+      const { container } = show(folded, true);
+      const lines = screen.getAllByText(/^Working for /);
+      expect(lines).toHaveLength(1);
+      const live = lines[0].closest(".fold-head");
+      expect(live).toHaveTextContent(
+        /Fix findings.*node check\.mjs.*36 tool uses$/,
+      );
+      const all = [...container.querySelectorAll(".fold-head, .res, .mk")];
+      expect(all[all.length - 1]).toBe(live);
+    },
+  );
+
   it("shows what waits on the owner last, a trace where it came, then the after slot", () => {
     const folded = foldEvents(
       stateOf([

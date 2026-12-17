@@ -42,7 +42,13 @@ import {
 } from "./Cards";
 import { keyOf, ResultRow, StepMarker } from "../course/Marks";
 import { stepKey } from "../course/model";
-import type { Folded, MarkerItem, Thinking, TimelineItem } from "./fold";
+import type {
+  Folded,
+  FoldItem,
+  MarkerItem,
+  Thinking,
+  TimelineItem,
+} from "./fold";
 import { PermissionCard } from "./PermissionCard";
 import { PlanCard } from "./PlanCard";
 import { PreviewCard } from "./PreviewCard";
@@ -909,13 +915,30 @@ export function Timeline({
     if (heldCard() !== undefined) return;
     pin();
   }, [pinAt, pin, heldCard]);
-  // The running turn's latest group, when it is the last item: its line is
-  // the working indicator, with the clock and the step or "Thinking…".
+  // The group whose call the turn waits for right now, if one runs.
+  const calls = view.runningTools ?? [];
+  const runs = calls[calls.length - 1]?.toolId;
+  const atWork =
+    runs === undefined
+      ? undefined
+      : view.items.find(
+          (i): i is FoldItem =>
+            i.type === "fold" &&
+            i.rows.some((r) => r.type === "tool" && r.toolId === runs),
+        );
+  // The running turn's latest group, when it is the last item and no other
+  // group's call runs: its line is the working indicator, with the clock and
+  // the step or "Thinking…".
   // Anything below it (the agent's text, a card) hands that to the
   // indicator at the bottom: one live indication, always the lowest.
   const last = view.items[view.items.length - 1];
   const tail =
-    last?.type === "fold" && last.running && last.latest ? last : undefined;
+    last?.type === "fold" &&
+    last.running &&
+    last.latest &&
+    (atWork === undefined || atWork === last)
+      ? last
+      : undefined;
   // The callback by reference: a new function each render of the parent
   // would re-render every item.
   const answer = useRef(ctx.onAnswerInComposer);
@@ -959,6 +982,7 @@ export function Timeline({
     (working || late) && !tail ? (
       <WorkingIndicator
         tool={view.openTool}
+        rows={atWork?.rows}
         thinking={view.thinking}
         startedAt={view.turnStartedAt}
         late={late}
