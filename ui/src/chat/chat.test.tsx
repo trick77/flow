@@ -7,7 +7,13 @@ import {
 } from "@testing-library/react";
 import { useEffect } from "react";
 
-import type { AppEvent, Chat, Project, SessionSummary } from "../api/types.gen";
+import type {
+  AppEvent,
+  Chat,
+  ChatProposal,
+  Project,
+  SessionSummary,
+} from "../api/types.gen";
 import type { ToolKind, TurnOutcome } from "../contract/events.gen";
 import { resources } from "../i18n/resources";
 import { FakeEventSource } from "../test/fakeEventSource";
@@ -704,5 +710,211 @@ describe("Flow chat session links", () => {
     );
     expect(openArchived).toHaveBeenCalledWith({ id: B_ID });
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("Flow chat proposals", () => {
+  const P1 = project("aaaaaaaaaaaaaaa123456", "loom");
+  const items = [
+    { id: A_ID, title: "Sidebar width", projectId: P1.id },
+    { id: B_ID, title: "Old notes", projectId: P1.id },
+    { id: C_ID, title: "Flaky test", projectId: P1.id },
+  ];
+  const stored = (over: Partial<ChatProposal> = {}): ChatProposal => ({
+    id: "pr1",
+    chatId: "c1",
+    action: "archive",
+    items,
+    createdAt: "2026-12-16T10:00:00Z",
+    results: [],
+    ...over,
+  });
+  const PROP_URL = "/api/chats/c1/proposals/pr1";
+
+  // proposeTurn is a turn whose one call is propose_action, its text the
+  // tool's JSON (keys sorted, as Go writes a map).
+  const proposeTurn = () => [
+    userEvent("Archive the done ones", 1),
+    mk("turn.started", { messageId: "m1" }, { seq: 2 }),
+    mk(
+      "tool.started",
+      { toolId: "t1", name: "mcp__flow__propose_action", kind: "mcp" },
+      { seq: 3 },
+    ),
+    mk(
+      "tool.finished",
+      {
+        toolId: "t1",
+        status: "ok",
+        output: JSON.stringify({
+          action: "archive",
+          count: 3,
+          items: items.map((i) => ({
+            id: i.id,
+            title: i.title,
+            project: "loom",
+          })),
+          note: "Nothing has been done yet.",
+          proposalId: "pr1",
+        }),
+      },
+      { seq: 4 },
+    ),
+    textEvent("Here they are.", 5),
+    turnEnd(6),
+  ];
+
+  const onSelect = vi.fn();
+
+  async function openProposal(routes: Routes): Promise<{
+    calls: ReturnType<typeof routeFetch>;
+    card: HTMLElement;
+  }> {
+    const calls = setup(
+      { "GET /api/chats": json(200, [chat({ id: "c1" })]), ...routes },
+      {
+        projects: [P1],
+        listed: new Map([
+          [A_ID, summary({ id: A_ID, title: "Sidebar width" })],
+        ]),
+        onSelect,
+      },
+    );
+    openPanel();
+    await openChat(QUESTION);
+    send("c1", ...proposeTurn());
+    const card = await screen.findByRole("region", {
+      name: en.propTitle.archive,
+    });
+    await waitFor(() => expect(card.textContent).toContain("Old notes"));
+    return { calls, card };
+  }
+
+  const applyButton = (card: HTMLElement) =>
+    card.querySelector<HTMLButtonElement>(".fc-prop-foot .btn")!;
+
+  it("shows the stored proposal with every item checked, and counts it as no search", async () => {
+    const { card } = await openProposal({
+      [`GET ${PROP_URL}`]: json(200, stored()),
+    });
+    const boxes = card.querySelectorAll<HTMLInputElement>(
+      ".fc-prop-list input[type=checkbox]",
+    );
+    expect(boxes).toHaveLength(3);
+    for (const b of boxes) expect(b).toBeChecked();
+    expect(applyButton(card)).toHaveTextContent("Archive (3)");
+    // A listed session opens from its row's link (its title toggles the
+    // box); the project is named.
+    expect(card.querySelectorAll("a")).toHaveLength(1);
+    expect(card.textContent).toContain("loom");
+    expect(screen.getByRole("dialog").textContent).not.toContain(
+      en.searchedVerb,
+    );
+    fireEvent.click(screen.getByRole("link", { name: "Open Sidebar width" }));
+    expect(onSelect).toHaveBeenCalledWith(A_ID);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("applies the items left checked and says what became of each", async () => {
+    const { calls, card } = await openProposal({
+      [`GET ${PROP_URL}`]: json(200, stored()),
+      [`POST ${PROP_URL}/apply`]: json(
+        200,
+        stored({
+          appliedAt: "2026-12-16T10:05:00Z",
+          results: [
+            { id: A_ID, ok: true },
+            { id: C_ID, ok: false, code: "work_would_be_lost" },
+          ],
+        }),
+      ),
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Old notes/ }));
+    expect(applyButton(card)).toHaveTextContent("Archive (2)");
+    fireEvent.click(applyButton(card));
+    await waitFor(() =>
+      expect(card.textContent).toContain("1 archived, 1 not"),
+    );
+    expect(
+      calls.find((c) => c.method === "POST" && c.url === `${PROP_URL}/apply`)
+        ?.body,
+    ).toEqual({ items: [A_ID, C_ID] });
+    expect(card.querySelector(".fc-prop-foot .btn")).toBeNull();
+    expect(card.querySelectorAll("input")).toHaveLength(0);
+    expect(card.textContent).toContain(en.propItemLost);
+    expect(card.textContent).toContain(en.propItemSkipped);
+    expect(screen.getAllByRole("img", { name: en.propItemOk })).toHaveLength(1);
+  });
+
+  it("toggles all items at once and applies none", async () => {
+    const { card } = await openProposal({
+      [`GET ${PROP_URL}`]: json(200, stored()),
+    });
+    const all = screen.getByRole("checkbox", { name: en.propAll });
+    fireEvent.click(all);
+    expect(applyButton(card)).toBeDisabled();
+    expect(applyButton(card)).toHaveTextContent("Archive (0)");
+    fireEvent.click(all);
+    expect(applyButton(card)).toHaveTextContent("Archive (3)");
+    expect(applyButton(card)).toBeEnabled();
+  });
+
+  it("shows an applied proposal's results on load", async () => {
+    const { card } = await openProposal({
+      [`GET ${PROP_URL}`]: json(
+        200,
+        stored({
+          appliedAt: "2026-12-16T10:05:00Z",
+          results: items.map((i) => ({ id: i.id, ok: true })),
+        }),
+      ),
+    });
+    await waitFor(() => expect(card.textContent).toContain("3 archived"));
+    expect(card.querySelector(".fc-prop-foot .btn")).toBeNull();
+  });
+
+  it("reads the proposal again when it was applied already", async () => {
+    const { calls, card } = await openProposal({
+      [`GET ${PROP_URL}`]: [
+        json(200, stored()),
+        json(
+          200,
+          stored({
+            appliedAt: "2026-12-16T10:05:00Z",
+            results: items.map((i) => ({ id: i.id, ok: true })),
+          }),
+        ),
+      ],
+      [`POST ${PROP_URL}/apply`]: json(409, { code: "conflict" }),
+    });
+    fireEvent.click(applyButton(card));
+    await waitFor(() => expect(card.textContent).toContain("3 archived"));
+    expect(calls.filter((c) => c.url === PROP_URL)).toHaveLength(2);
+    expect(card.querySelector("[role=alert]")).toBeNull();
+  });
+
+  it("renders no card for a failed proposal", async () => {
+    setup({ "GET /api/chats": json(200, [chat({ id: "c1" })]) });
+    openPanel();
+    await openChat(QUESTION);
+    send(
+      "c1",
+      userEvent(QUESTION, 1),
+      mk("turn.started", { messageId: "m1" }, { seq: 2 }),
+      mk(
+        "tool.started",
+        { toolId: "t1", name: "mcp__flow__propose_action", kind: "mcp" },
+        { seq: 3 },
+      ),
+      mk(
+        "tool.finished",
+        { toolId: "t1", status: "error", output: "not_found: nothing matches" },
+        { seq: 4 },
+      ),
+      textEvent("Nothing to archive.", 5),
+      turnEnd(6),
+    );
+    await screen.findByText("Nothing to archive.");
+    expect(document.querySelector(".fc-prop")).toBeNull();
   });
 });

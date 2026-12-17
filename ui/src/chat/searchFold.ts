@@ -20,6 +20,8 @@ export interface SearchStep {
   place?: SearchPlace;
 }
 
+// Only these: any other call (propose_action's, which is a card of its own)
+// is no search step.
 const SEARCH_TOOL = /^(read|grep|glob)$/i;
 
 // WORK_PREFIX is where the sandbox keeps its projects' checkouts and session

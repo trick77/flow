@@ -10,6 +10,7 @@ import {
   type Attachment,
   type AuthSession,
   type Chat,
+  type ChatProposal,
   type ChatQuestion,
   type ConfigSync,
   type Connections,
@@ -986,6 +987,32 @@ export function interruptChat(chatId: string): Promise<void> {
 // markChatSeen clears the chat's unread mark: the owner has seen its answers.
 export function markChatSeen(chatId: string): Promise<void> {
   return request<void>("POST", `/api/chats/${seg(chatId)}/seen`);
+}
+
+// getChatProposal is a proposal the chat made: every item, and the results
+// once applied.
+export function getChatProposal(
+  chatId: string,
+  proposalId: string,
+): Promise<ChatProposal> {
+  return request<ChatProposal>(
+    "GET",
+    `/api/chats/${seg(chatId)}/proposals/${seg(proposalId)}`,
+  );
+}
+
+// applyChatProposal applies the chosen items of a proposal, once: conflict
+// when it was applied already (read it again for its results).
+export function applyChatProposal(
+  chatId: string,
+  proposalId: string,
+  items: string[],
+): Promise<ChatProposal> {
+  return request<ChatProposal>(
+    "POST",
+    `/api/chats/${seg(chatId)}/proposals/${seg(proposalId)}/apply`,
+    { items },
+  );
 }
 
 export function listSchedules(): Promise<ScheduleList> {
