@@ -2,7 +2,7 @@
 
 Flow is a coding environment where AI agents do the work and are steered from the browser. Claude Code and OpenCode run side by side in a sandbox on a self-hosted Linux server, a cloud environment of its own, reachable from the desktop or the phone. It is built for agents first, not around an editor: an ADE, an agentic development environment.
 
-Flow is built to spec for one person's needs: one owner, one server, one workflow. Other people have other needs, so this is not a general-purpose product. Above all, it is the base for growing into a software factory.
+Flow is built to spec for one person's needs: one owner, one server, one workflow. Other people have other needs, so this is not a general-purpose product. Above all, it is a software factory: a task becomes a work order that passes planning, workshop, inspection and shipping, staffed by several models, and ships on the owner's go.
 
 ![Flow with a few projects and sessions](docs/images/flow.png)
 
@@ -17,11 +17,26 @@ Flow is built to spec for one person's needs: one owner, one server, one workflo
 - **Extensible at will.** Whatever is missing gets built in.
 - As of late 2026, hardly any usable tools orchestrate several models and agents in a cloud environment.
 
+## The software factory
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/factory-dark.svg">
+  <img alt="An orchestrated work order from idea to deploy: the owner's idea goes to a spec session for a mock, a plan and a plan check; from the approved spec the orchestrator briefs builders unit by unit and commits their work; an inspector reviews the whole change; gate, merge, release and deploy follow on the owner's go, while Flow stamps the slip and guards the merge." src="docs/images/factory.svg">
+</picture>
+
+A task is a work order. It passes four stations, and Flow keeps its slip.
+
+- **Planning.** A spec session reads the code and asks, writes a UI mock when the spec needs one, then the plan; a second model reads the plan once and objects. It commits nothing. Approved by the owner, the plan is a ready spec.
+- **Workshop.** A build starts from a ready spec or straight from a message. With one model, the session builds on its own and goes on to shipping without a code review. Orchestrated, which takes a ready spec, an orchestrator cuts the spec into units, briefs a builder per unit, checks each result and commits it. The builders are Claude subagents, or cheaper DeepSeek or MiMo sessions through OpenCode; they never commit.
+- **Inspection.** In an orchestrated build an inspector reviews the whole change once; its findings go back to the workshop as one brief.
+- **Shipping.** Merge, release and deploy run on the owner's go; one control says how far it reaches.
+
+Flow stamps each step on the slip from what it saw, not from what the agent says, and every session of the order shows the same slip beside its stream. In an orchestrated build a merge guard refuses the merge while the code review or the repository's gate is missing; the owner's pass, per commit, is the one way past it.
+
 ## What it does
 
 - **Sessions side by side.** Agent, model and effort per session. Follow-up messages queue up, files can be attached, a running turn can be interrupted, plan and auto mode can be switched mid-session.
-- **Orchestrated sessions.** An orchestrator plans, briefs and checks; the code is written by implementers on other models: Claude only, or mixed with DeepSeek or MiMo through OpenCode. A plan reviewer checks the plan, a code review checks the result.
-- **A course from plan to deploy.** An orchestrated task runs through fixed stations: mock, plan, plan check, units, review, gate, merge, release, deploy. Flow stamps each step from what it saw, not from what the agent says, and refuses the merge while one is missing. The session page shows the work grouped by station.
+- **Spec or build.** A new session either plans or writes code. A build and its specs stand as one group in the sidebar, their cost counted together.
 - **A readable timeline.** Tool calls fold away, and a live row shows what the agent is doing right now. Questions, plans, permission and secret requests appear as cards, answered right in the timeline.
 - **Projects with several repositories.** A session can span a backend and a frontend repository at once, each in its own worktree on the same branch. Diffs and pull requests are visible per session.
 - **GitHub as the owner.** Through a GitHub App the agents clone private repositories, push branches and open pull requests in the owner's name.
@@ -30,8 +45,10 @@ Flow is built to spec for one person's needs: one owner, one server, one workflo
 - **Preview of dev servers.** Whatever the agent starts in the sandbox is reachable under its own address, and so are the files a session produced; the agent can read what the preview received.
 - **A terminal in the browser** for direct access to the sandbox.
 - **Schedules.** Prompts that run on their own, with the interval written in plain words ("once a day, early in the morning").
-- **Titles and recaps.** An optional small helper model names sessions and keeps a short recap of each.
-- **Usage.** Tokens and API cost per model, session and day.
+- **Flow chat.** One chat across all projects and about Flow itself. It reads the code, the archived sessions and Flow's own state, changes nothing, and can answer with a diagram.
+- **Titles and recaps.** A small helper model names sessions and keeps a short recap of each, every 15 minutes while a turn runs long.
+- **Usage.** Tokens and API cost per model, project, session and day, and the agents' working time apart from the time spent waiting for the owner.
+- **A sandbox that updates itself.** When a new base image is out, the sandbox rebuilds on its own; a switch in the settings turns that off.
 - **On the go.** Installable as an app, push notifications when an agent needs attention or is done, a layout for the phone.
 - **Secrets on request.** An agent can ask for a key; it is entered in the UI, masked in the log and gone when the session stops.
 
