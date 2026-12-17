@@ -13,6 +13,10 @@ type Chat struct {
 	UpdatedAt time.Time
 	Running   bool // an answer is being produced
 	Failed    bool // the last turn ended with a failure
+	// WaitingMsg is the message id of the question the run waits for: its message.user is not on file yet, so no
+	// turn end may close the run (the host logs a crash's open turn lost at its next start, which is the next
+	// question's). "" : the question is on file, or none is pending.
+	WaitingMsg string
 	// FollowedSeq is up to which event the chat's follower processed its log.
 	FollowedSeq int64
 	// AnsweredSeq is the event of the last turn end.

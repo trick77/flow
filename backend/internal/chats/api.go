@@ -125,11 +125,17 @@ func (a *API) StreamChatEvents(w http.ResponseWriter, r *http.Request) {
 		}}.Serve(w, r, id)
 }
 
-// ReadChatFile implements httpapi.Chats: one SVG of the chat's directory, for the answer to show. Only a bare .svg
-// name of the directory is served; a sandbox that does not run is never started for it (503, as the log and the
-// attachments read). flowd's headers never travel: the answer carries its own, and only a 200 body goes out.
+// ReadChatFile implements httpapi.Chats: one SVG of the chat's directory, for the answer to show. Only a live
+// chat's file goes out — the id is looked up first, as the stream's, so no session's and no removed chat's file is
+// served — and only a bare .svg name of the directory; a sandbox that does not run is never started for it (503, as
+// the log and the attachments read). flowd's headers never travel: the answer carries its own, and only a 200 body
+// goes out.
 func (a *API) ReadChatFile(w http.ResponseWriter, r *http.Request) {
 	id, name := r.PathValue("chatId"), r.PathValue("name")
+	if _, err := a.Service.Store.Get(r.Context(), id); err != nil {
+		httpapi.WriteError(w, notFound(err))
+		return
+	}
 	if !svgName.MatchString(name) || strings.HasPrefix(name, ".") || strings.Contains(name, "..") {
 		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeNotFound, ""))
 		return

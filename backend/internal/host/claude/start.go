@@ -235,8 +235,24 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 		if spec.ModeCap == event.PermissionModePlan {
 			spec.ModeCap = "" // a plan cap would hold the chat in plan
 		}
-		return spec
+	} else {
+		sessionSpec(&spec, s, st)
 	}
+	// A start that continues a conversation carries its totals — the cost and usage the provider reported for its
+	// turns — whatever else the start takes: a chat's unit stops after every answer and each follow-up resumes, so
+	// without them its turns would be metered without a cost. One place, after both branches above: none may skip
+	// it. A fork's first start continues its spec session's conversation, and the SDK its totals (host.Spec.ForkBase).
+	if st.Resume || spec.ForkOf != "" {
+		c := st.PriorCostUSD // rounded by the host
+		spec.PriorCostUSD = &c
+		spec.PriorModelUsage = st.PriorModelUsage
+	}
+	return spec
+}
+
+// sessionSpec is what only a session gets (never a chat): the worktrees' directories and their note, the role text
+// and subagents, the flow tool server with its note and rules, and a fork's continuation of its spec session.
+func sessionSpec(spec *StartSpec, s Session, st adapterkit.AgentState) {
 	wts := st.Worktrees
 	if len(wts) == 0 {
 		wts = s.Shared // working in another session's: its note
@@ -297,13 +313,6 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 			spec.AppendSystemPrompt += "\n\n" + adapterkit.DeployRule
 		}
 	}
-	// A fork's first start continues the spec session's conversation, and the SDK its totals (host.Spec.ForkBase).
-	if st.Resume || spec.ForkOf != "" {
-		c := st.PriorCostUSD // rounded by the host
-		spec.PriorCostUSD = &c
-		spec.PriorModelUsage = st.PriorModelUsage
-	}
-	return spec
 }
 
 // StartLine is the start command as one stdin line, the first the sidecar reads.

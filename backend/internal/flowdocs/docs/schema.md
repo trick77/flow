@@ -42,6 +42,7 @@ Go types:
 | `answered_seq` | INTEGER | no | `0` |  |
 | `seen_seq` | INTEGER | no | `0` |  |
 | `removed_at` | TEXT | yes |  |  |
+| `waiting_msg` | TEXT | no | `''` |  |
 
 ## check_failures
 
@@ -1301,6 +1302,7 @@ erDiagram
         INTEGER answered_seq
         INTEGER seen_seq
         TEXT removed_at
+        TEXT waiting_msg
     }
     check_failures {
         INTEGER run_id PK, FK

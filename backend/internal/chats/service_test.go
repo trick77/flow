@@ -36,12 +36,15 @@ type fakeSandbox struct {
 	warms     int
 }
 
-// countedAPI counts the Session lookups the follower's unit checks make and fails a Command when a test says so.
+// countedAPI counts the Session lookups the follower's unit checks make and fails a Command or an EnsureSession
+// when a test says so.
 type countedAPI struct {
 	flowdproto.API
-	looked     atomic.Int64
-	mu         sync.Mutex
-	commandErr error
+	looked       atomic.Int64
+	mu           sync.Mutex
+	commandErr   error
+	ensureFails  int
+	onEnsureFail func(id string)
 }
 
 func (c *countedAPI) Session(ctx context.Context, id string) (flowdproto.SessionState, error) {
@@ -59,11 +62,47 @@ func (c *countedAPI) Command(ctx context.Context, cmd event.Command) (flowdproto
 	return c.API.Command(ctx, cmd)
 }
 
+// EnsureSession runs the fake's — the unit, the directory and the log are made — and only then answers an error
+// when a test says so: a start that fails mid-way leaves all of it behind for its caller's undo.
+func (c *countedAPI) EnsureSession(ctx context.Context, s flowdproto.SessionSpec) (flowdproto.SessionState, error) {
+	st, err := c.API.EnsureSession(ctx, s)
+	if err != nil {
+		return st, err
+	}
+	c.mu.Lock()
+	fail := c.ensureFails > 0
+	if fail {
+		c.ensureFails--
+	}
+	hook := c.onEnsureFail
+	if fail {
+		c.onEnsureFail = nil
+	} else {
+		hook = nil
+	}
+	c.mu.Unlock()
+	if fail {
+		if hook != nil {
+			hook(s.ID)
+		}
+		return st, errors.New("the host went away mid-start")
+	}
+	return st, nil
+}
+
 // failCommands makes every Command answer the error.
 func (c *countedAPI) failCommands(err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.commandErr = err
+}
+
+// failEnsure makes the next n EnsureSession calls make the session's state and then answer an error, telling hook
+// the id of the one that fails (a test arms that session's cleanup failure with it).
+func (c *countedAPI) failEnsure(n int, hook func(id string)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ensureFails, c.onEnsureFail = n, hook
 }
 
 func (s *fakeSandbox) Ensure(context.Context) (flowdproto.API, error) {
@@ -632,6 +671,80 @@ func TestStart_failureUndoesTheUnit(t *testing.T) {
 	}
 	if st, err := h.fake.Session(t.Context(), c.ID); err != nil || st.Unit != flowdproto.UnitInactive {
 		t.Errorf("the failed ask's unit: %+v, %v", st, err)
+	}
+}
+
+// A start that fails midway — flowd made the unit, the directory and the log and only then the call went away —
+// undoes it all, or flowd holds that state for ever (no row names it for a retry): the create's goes before its
+// row, the ask's unit stops before the row goes back.
+func TestStart_failureMidwayUndoesTheUnit(t *testing.T) {
+	h := newHarness(t)
+	h.fake.Script = endScript(t, event.TurnOutcomeCompleted)
+	h.start(t)
+	h.counted.failEnsure(1, nil)
+	if _, err := h.svc.Create(t.Context(), "Why?"); err == nil {
+		t.Fatal("Create with the start failing midway succeeded")
+	}
+	if list, err := h.svc.List(t.Context()); err != nil || len(list) != 0 {
+		t.Errorf("a ghost chat: %+v, %v", list, err)
+	}
+	drops := h.fake.SessionLogDrops()
+	if len(drops) != 1 {
+		t.Fatalf("log drops %v, want the half-made create's", drops)
+	}
+	if st, err := h.fake.Session(t.Context(), drops[0]); !errors.Is(err, flowdproto.ErrNotFound) {
+		t.Errorf("the half-made unit is still there: %+v, %v", st, err)
+	}
+
+	// The ask's half-made unit stops before the row goes back as it was.
+	h.counted.failEnsure(0, nil)
+	c, err := h.svc.Create(t.Context(), "Why?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.waitRow(t, c.ID, "the answer", func(c Chat) bool { return !c.Running })
+	before := h.row(t, c.ID)
+	h.counted.failEnsure(1, nil)
+	if err := h.svc.Ask(t.Context(), c.ID, "And?"); err == nil {
+		t.Fatal("Ask with the start failing midway succeeded")
+	}
+	if after := h.row(t, c.ID); after.Running || after.UpdatedAt != before.UpdatedAt {
+		t.Errorf("row %+v, want it back as %+v", after, before)
+	}
+	if st, err := h.fake.Session(t.Context(), c.ID); err != nil || st.Unit != flowdproto.UnitInactive {
+		t.Errorf("the half-made ask's unit: %+v, %v", st, err)
+	}
+}
+
+// A half-made start whose cleanup cannot run now leaves its row removed — never a ghost, never lost — and the next
+// create's retry finishes it.
+func TestStart_failureMidwayWithTheCleanupFailing(t *testing.T) {
+	h := newHarness(t)
+	h.start(t)
+	var halfMade string
+	h.counted.failEnsure(1, func(id string) {
+		halfMade = id
+		h.fake.SetCleanupFails(id, true) // the leftovers cannot be removed now
+	})
+	if _, err := h.svc.Create(t.Context(), "Why?"); err == nil {
+		t.Fatal("Create with the start failing midway succeeded")
+	}
+	if halfMade == "" {
+		t.Fatal("no start was attempted")
+	}
+	removed, ok := h.removed(t, halfMade)
+	if !ok || removed.RemovedAt == nil {
+		t.Fatalf("the half-made chat waits for no cleanup: %+v, %v", removed, ok)
+	}
+	h.fake.SetCleanupFails(halfMade, false)
+	if _, err := h.svc.Create(t.Context(), "And?"); err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := h.removed(t, halfMade); ok {
+		t.Errorf("the retried cleanup left the row: %+v", c)
+	}
+	if st, err := h.fake.Session(t.Context(), halfMade); !errors.Is(err, flowdproto.ErrNotFound) {
+		t.Errorf("the retried cleanup left the unit: %+v, %v", st, err)
 	}
 }
 

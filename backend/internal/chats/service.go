@@ -50,6 +50,7 @@ type Store interface {
 	Update(ctx context.Context, c Chat) error
 	Delete(ctx context.Context, id string) error
 	SetFollowed(ctx context.Context, id string, seq int64) error
+	SetAsked(ctx context.Context, id string, seq int64) error
 	SetAnswered(ctx context.Context, id string, seq int64, failed bool, at time.Time) error
 	SetFailed(ctx context.Context, id string, at time.Time) error
 	SetSeen(ctx context.Context, id string, seq int64) error
@@ -130,10 +131,12 @@ type chatLock struct {
 }
 
 // follower is one running follower: its end is its own to free its place (the pointer says whose), and what its
-// run knows — the question it asks and whether that question is on file yet — travels with it from pass to pass.
+// run knows — the question it waits for and whether that question is on file yet — travels with it from pass to
+// pass. The question's id is the row's (Chat.WaitingMsg) until its message.user is on file, so a follower a server
+// restart starts waits for the same question one the ask started would.
 type follower struct {
 	cancel context.CancelFunc
-	msg    string // the id of the question this run asks ("" : a restart's continuation of one)
+	msg    string // the id of the question this run waits for ("" : it is on file already)
 	seenQ  bool   // the question is on file: a turn end from here on may be its answer's
 }
 
@@ -169,25 +172,25 @@ func (s *Service) List(ctx context.Context) ([]Chat, error) {
 }
 
 // Create starts a chat and asks its first question: the row, its agent in the sandbox, then the message. A start or
-// send that fails undoes it all — a unit it brought up (its directory and log) before the row, on a context of its
-// own — and comes back: 503 when the sandbox does not run, provider_unavailable when no credential is stored. Then
-// the chats beyond the newest five are evicted and the follower starts.
+// send that fails undoes it all — whatever of its sandbox the start attempted (its unit, directory and log) goes
+// before the row, on a context of its own — and comes back: 503 when the sandbox does not run, provider_unavailable
+// when no credential is stored. Then the chats beyond the newest five are evicted and the follower starts.
 func (s *Service) Create(ctx context.Context, text string) (Chat, error) {
 	q, ok := question(text)
 	if !ok {
 		return Chat{}, apitypes.Invalid("text")
 	}
 	now := s.now()
-	c := Chat{ID: store.NewID(), Title: title(q), CreatedAt: now, UpdatedAt: now, Running: true}
+	msg := store.NewID()
+	c := Chat{ID: store.NewID(), Title: title(q), CreatedAt: now, UpdatedAt: now, Running: true, WaitingMsg: msg}
 	unlock := s.lock(c.ID)
 	if err := s.Store.Insert(ctx, c); err != nil {
 		unlock()
 		return Chat{}, err
 	}
-	msg := store.NewID()
-	started, err := s.start(ctx, c.ID, msg, text, event.ResumeReasonMessage)
+	attempted, err := s.start(ctx, c.ID, msg, text, event.ResumeReasonMessage)
 	if err != nil {
-		s.undoCreate(ctx, c.ID, started)
+		s.undoCreate(ctx, c.ID, attempted)
 		unlock()
 		return Chat{}, err
 	}
@@ -199,13 +202,15 @@ func (s *Service) Create(ctx context.Context, text string) (Chat, error) {
 	return c, nil
 }
 
-// undoCreate takes a failed start's chat back out: a unit it brought up (its directory and log with it) goes before
-// the row, so nothing a half-made start left stays in the sandbox. A cleanup that cannot run now leaves the row
-// removed: the next create or the next server start finishes it (retryCleanups).
-func (s *Service) undoCreate(ctx context.Context, id string, started bool) {
+// undoCreate takes a failed start's chat back out: whatever its sandbox got to goes before the row — flowd may have
+// made the directory or started the unit even where EnsureSession answered an error (the request went away while
+// the host came up), and the cleanup tolerates a session it never made — so nothing a half-made start left stays in
+// the sandbox. A cleanup that cannot run now leaves the row removed: the next create or the next server start
+// finishes it (retryCleanups).
+func (s *Service) undoCreate(ctx context.Context, id string, attempted bool) {
 	rctx, cancel := rollback(ctx)
 	defer cancel()
-	if started {
+	if attempted {
 		if err := s.cleanup(rctx, id); err != nil {
 			s.log().Warn("chat start failed and its sandbox cleanup", "chat", id, "err", err)
 			if err := s.Store.SetRemoved(rctx, id, s.now()); err != nil {
@@ -227,7 +232,8 @@ func rollback(ctx context.Context) (context.Context, context.CancelFunc) {
 
 // Ask asks the chat's next question; its agent resumes the conversation the last answer left. An unknown or removed
 // chat is not_found, one whose answer is still running conflict (the two never meet: the check and the start are
-// under the chat's lock). A start or send that fails stops the unit it started and puts the row back as it was.
+// under the chat's lock). A start or send that fails stops whatever unit its start attempted and puts the row back
+// as it was.
 func (s *Service) Ask(ctx context.Context, id, text string) error {
 	if _, ok := question(text); !ok {
 		return apitypes.Invalid("text")
@@ -242,15 +248,15 @@ func (s *Service) Ask(ctx context.Context, id, text string) error {
 		return apitypes.Fail(apitypes.ErrorCodeConflict, "")
 	}
 	old := c
-	c.Failed, c.Running, c.UpdatedAt = false, true, s.now()
+	msg := store.NewID()
+	c.Failed, c.Running, c.UpdatedAt, c.WaitingMsg = false, true, s.now(), msg
 	if err := s.Store.Update(ctx, c); err != nil {
 		return err
 	}
-	msg := store.NewID()
-	started, err := s.start(ctx, id, msg, text, event.ResumeReasonMessage)
+	attempted, err := s.start(ctx, id, msg, text, event.ResumeReasonMessage)
 	if err != nil {
-		if started {
-			// The host is up with no question to answer: its unit stops before the row goes back.
+		if attempted {
+			// flowd may hold a unit with no question to answer: it stops before the row goes back.
 			rctx, cancel := rollback(ctx)
 			if serr := s.stopUnit(rctx, id); serr != nil {
 				s.log().Warn("chat ask failed and its unit could not be stopped", "chat", id, "err", serr)
@@ -330,8 +336,9 @@ func title(q string) string {
 
 // start makes sure the chat's sandbox and host run and sends the question msg: Flow's chat id is also its agent's
 // session id, so the next question resumes the conversation (flowd's kept log decides; session.resumed says so).
-// The callers hold the chat's lock. A sandbox that stopped behind Flow's back is dialled once more. started: the
-// host unit exists (EnsureSession answered) even where the send then failed — its caller undoes it.
+// The callers hold the chat's lock. A sandbox that stopped behind Flow's back is dialled once more. attempted:
+// EnsureSession was tried — flowd may have made the directory or started the unit even where the call failed (the
+// request went away while the host came up) — so its caller undoes the sandbox state whenever it is true.
 func (s *Service) start(ctx context.Context, id, msg, text string, reason event.ResumeReason) (bool, error) {
 	auth, ok := event.ClaudeAuth(""), false
 	if s.Auth != nil {
@@ -347,17 +354,17 @@ func (s *Service) start(ctx context.Context, id, msg, text string, reason event.
 		spec.Limits = s.Limits()
 	}
 	var api flowdproto.API
-	started := false
+	attempted := false
 	for attempt := 0; ; attempt++ {
 		if api == nil {
 			var err error
 			if api, err = s.Sandboxes.Ensure(ctx); err != nil {
-				return started, unavailable(err)
+				return attempted, unavailable(err)
 			}
 		}
+		attempted = true
 		_, err := api.EnsureSession(ctx, spec)
 		if err == nil {
-			started = true
 			break
 		}
 		if attempt == 0 && isGone(err) {
@@ -365,17 +372,17 @@ func (s *Service) start(ctx context.Context, id, msg, text string, reason event.
 			api = nil
 			continue
 		}
-		return started, unavailable(err)
+		return attempted, unavailable(err)
 	}
 	send := event.MessageSend{MessageID: msg, Text: text, Origin: event.MessageOriginUser}
 	c, err := event.NewCommand("ask-"+store.NewID(), id, event.CmdMessageSend, send)
 	if err != nil {
-		return started, unavailable(err)
+		return attempted, unavailable(err)
 	}
 	if _, err := api.Command(ctx, c); err != nil {
-		return started, unavailable(err)
+		return attempted, unavailable(err)
 	}
-	return started, nil
+	return attempted, nil
 }
 
 // isGone reports whether a call failed because the flowd it reached is not the sandbox's one any more.

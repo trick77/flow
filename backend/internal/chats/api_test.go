@@ -66,6 +66,10 @@ func (r *safeRecorder) text() string {
 func TestReadChatFile(t *testing.T) {
 	h := newHarness(t)
 	h.fake.SetFiles("c1", map[string]string{"diagram.svg": "<svg/>", "notes.svg": "<svg>n</svg>"})
+	if err := h.svc.Store.Insert(t.Context(), Chat{ID: "c1", Title: "Why?", CreatedAt: h.clock,
+		UpdatedAt: h.clock}); err != nil {
+		t.Fatal(err)
+	}
 	api := &API{Service: h.svc}
 	read := func(name string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -99,6 +103,32 @@ func TestReadChatFile(t *testing.T) {
 	h.sbx.setWarm(sandboxes.ErrNotWarm)
 	if w := read("diagram.svg"); w.Code != http.StatusServiceUnavailable {
 		t.Errorf("sandbox down: %d", w.Code)
+	}
+}
+
+// The file route serves a live chat's file and nothing else: flowd holds files for every session id it knows and
+// answers the read for those too, but a session's and a removed chat's .svg are not_found on this route.
+func TestReadChatFile_onlyLiveChats(t *testing.T) {
+	h := newHarness(t)
+	h.fake.SetFiles("s1", map[string]string{"diagram.svg": "<svg>session</svg>"})
+	h.fake.SetFiles("gone", map[string]string{"diagram.svg": "<svg>removed</svg>"})
+	if err := h.svc.Store.Insert(t.Context(), Chat{ID: "gone", Title: "Why?", CreatedAt: h.clock,
+		UpdatedAt: h.clock}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.Store.SetRemoved(t.Context(), "gone", h.clock); err != nil {
+		t.Fatal(err)
+	}
+	api := &API{Service: h.svc}
+	for _, id := range []string{"s1", "gone"} {
+		req := httptest.NewRequest(http.MethodGet, "/api/chats/"+id+"/files/diagram.svg", nil)
+		req.SetPathValue("chatId", id)
+		req.SetPathValue("name", "diagram.svg")
+		w := httptest.NewRecorder()
+		api.ReadChatFile(w, req)
+		if w.Code != http.StatusNotFound {
+			t.Errorf("id %q: %d %q, want not_found", id, w.Code, w.Body)
+		}
 	}
 }
 
