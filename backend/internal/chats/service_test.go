@@ -574,6 +574,30 @@ func TestEviction(t *testing.T) {
 	}
 }
 
+// Two cleanup passes that both listed a removed chat (the server start's and a create's) clean it up once.
+func TestCleanRemoved_once(t *testing.T) {
+	h := newHarness(t)
+	h.fake.Script = askScript(t)
+	c, err := h.svc.Create(t.Context(), "Why?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.Store.SetRemoved(t.Context(), c.ID, h.svc.now()); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() { h.svc.cleanRemoved(t.Context(), c.ID) })
+	}
+	wg.Wait()
+	if drops := h.fake.SessionLogDrops(); len(drops) != 1 || drops[0] != c.ID {
+		t.Errorf("log drops %v, want the chat's once", drops)
+	}
+	if c, ok := h.removed(t, c.ID); ok {
+		t.Errorf("the cleanup left the row: %+v", c)
+	}
+}
+
 // The chat's agent runs on the credential a new session's default names; with none stored the question is refused
 // provider_unavailable and nothing starts.
 func TestStart_credential(t *testing.T) {

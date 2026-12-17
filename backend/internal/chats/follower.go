@@ -427,13 +427,7 @@ func (s *Service) removeChat(ctx context.Context, id string) bool {
 	if !removed {
 		return false
 	}
-	s.stopFollower(id)
-	if err := s.cleanup(ctx, id); err != nil {
-		s.log().Warn("evicted chat's sandbox cleanup", "chat", id, "err", err)
-		return true // its row stays removed: retryCleanups finishes it
-	}
-	s.dropRemoved(ctx, id)
-	s.publish()
+	s.cleanRemoved(ctx, id) // one that fails leaves the row removed: retryCleanups finishes it
 	return true
 }
 
@@ -456,14 +450,29 @@ func (s *Service) retryCleanups(ctx context.Context) {
 		return
 	}
 	for _, c := range list {
-		s.stopFollower(c.ID)
-		if err := s.cleanup(ctx, c.ID); err != nil {
-			s.log().Warn("removed chat's sandbox cleanup", "chat", c.ID, "err", err)
-			continue
-		}
-		s.dropRemoved(ctx, c.ID)
-		s.publish()
+		s.cleanRemoved(ctx, c.ID)
 	}
+}
+
+// cleanRemoved cleans one removed chat up and drops its row. Under the chat's lock and only while its row still
+// waits: the server start's pass and a create's eviction can both have listed it, and the second finds it done.
+func (s *Service) cleanRemoved(ctx context.Context, id string) {
+	defer s.lock(id)()
+	list, err := s.Store.Removed(ctx)
+	if err != nil {
+		s.log().Warn("listing the removed chats", "err", err)
+		return
+	}
+	if !containsID(list, id) {
+		return
+	}
+	s.stopFollower(id)
+	if err := s.cleanup(ctx, id); err != nil {
+		s.log().Warn("removed chat's sandbox cleanup", "chat", id, "err", err)
+		return
+	}
+	s.dropRemoved(ctx, id)
+	s.publish()
 }
 
 // cleanup runs one removed chat's sandbox cleanup: its unit, directory and agent state stop and go first
