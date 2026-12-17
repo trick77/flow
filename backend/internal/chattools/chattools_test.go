@@ -642,7 +642,7 @@ func TestDecide_limitsHistory(t *testing.T) {
 		out := make([]apitypes.UsageLimitPoint, 0, 300)
 		for i := range 300 {
 			out = append(out, apitypes.UsageLimitPoint{Provider: strings.Repeat("p", size),
-				LimitType: "five_hour", At: time.Unix(int64(i), 0), Utilization: 0.5})
+				LimitType: "five_hour", At: time.Unix(int64(i), 0).UTC(), Utilization: 0.5})
 		}
 		return out
 	}
