@@ -2050,6 +2050,64 @@ button.files-open:focus-visible .files-ic {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+/* An answered question: each question beside its answer, read in full. The
+   grid starts where the header's text does (icon 14px + gap 10px). */
+.q-answered {
+  container-type: inline-size;
+  min-width: 0;
+}
+.q-answers,
+.q-reply {
+  margin: 2px 0 0 24px;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+.q-answers {
+  display: grid;
+  grid-template-columns: fit-content(14em) minmax(0, 1fr);
+  gap: 4px 14px;
+}
+.q-answer {
+  display: contents;
+}
+.q-answers dt {
+  color: var(--color-trace);
+  overflow-wrap: anywhere;
+}
+.q-answers dd {
+  margin: 0;
+  color: var(--color-ink-soft);
+  overflow-wrap: anywhere;
+}
+.q-answers .label-pill {
+  height: 16px;
+  margin-left: 6px;
+  padding: 0 5px;
+  font-size: 0.625rem;
+  vertical-align: 1px;
+}
+.q-free,
+.q-reply {
+  color: var(--color-ink-soft);
+  font-style: italic;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* Narrow: the question goes above its answer. */
+@container (max-width: 420px) {
+  .q-answers {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+  }
+  .q-answers dt {
+    font-size: 0.6875rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+  .q-answer:not(:first-child) dt {
+    margin-top: 6px;
+  }
+}
 
 /* todo list */
 .todo-h {

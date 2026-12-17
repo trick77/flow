@@ -9,25 +9,17 @@ import { Icon } from "../shell/Icon";
 import { useAgentName } from "./agentName";
 import type { QuestionItem } from "./fold";
 
-// answerSummary is what a resolved question shows of its answer: the chosen
-// options' labels and any text, else the text typed in the composer.
-export function answerSummary(item: QuestionItem): string {
-  const r = item.resolved;
-  if (!r) return "";
-  if (r.answers && r.answers.length > 0) {
-    return r.answers
-      .map((a) => {
-        const q = item.request.questions.find((x) => x.id === a.questionId);
-        const labels = a.optionIds.map(
-          (id) => q?.options.find((o) => o.id === id)?.label ?? id,
-        );
-        if (a.text) labels.push(a.text);
-        return labels.join(", ");
-      })
-      .filter((s) => s !== "")
-      .join("; ");
-  }
-  return r.text ?? "";
+// Claude marks the option it suggests by ending its label with
+// "(Recommended)"; an answer shows that as a badge, not as label text.
+const RECOMMENDED = /\s*\(recommended\)\s*$/i;
+
+export function splitRecommended(label: string): {
+  label: string;
+  recommended: boolean;
+} {
+  const m = RECOMMENDED.exec(label);
+  if (!m || m.index === 0) return { label, recommended: false };
+  return { label: label.slice(0, m.index), recommended: true };
 }
 
 function Resolved({ item }: { item: QuestionItem }) {
@@ -45,20 +37,67 @@ function Resolved({ item }: { item: QuestionItem }) {
       </div>
     );
   }
-  const summary = answerSummary(item);
-  const inComposer = !(r.answers && r.answers.length > 0) && !!r.text;
+  // Each question with what it was answered, in the order asked; one left
+  // without an answer is left out.
+  const rows = item.request.questions.flatMap((q) => {
+    const a = r.answers?.find((x) => x.questionId === q.id);
+    if (!a || (a.optionIds.length === 0 && !a.text)) return [];
+    const labels = a.optionIds.map((id) =>
+      splitRecommended(q.options.find((o) => o.id === id)?.label ?? id),
+    );
+    return [{ q, labels, text: a.text }];
+  });
+  if (rows.length === 0) {
+    return (
+      <div className="q-answered">
+        <div className="resolved">
+          <Icon name="check" />
+          <span className="what">
+            {r.text ? t("answeredInComposer") : t("answered")}
+          </span>
+        </div>
+        {r.text && <p className="q-reply">{r.text}</p>}
+      </div>
+    );
+  }
+  // Counts the rows shown, not the questions asked.
+  const n = rows.length;
   return (
-    <div className="resolved">
-      <Icon name="check" />
-      <span className="what">
-        {inComposer ? t("answeredInComposer") : t("answered")}
-        {summary !== "" && (
-          <>
-            {t("separator")}
-            {summary}
-          </>
-        )}
-      </span>
+    <div className="q-answered">
+      <div className="resolved">
+        <Icon name="check" />
+        <span className="what">
+          {item.request.questions.length === 1
+            ? t("answered")
+            : t("questionsAnswered", { count: n, n: formatNumber(n) })}
+        </span>
+      </div>
+      <dl className="q-answers">
+        {rows.map(({ q, labels, text }) => (
+          <div className="q-answer" key={q.id}>
+            <dt>{q.header || q.text}</dt>
+            <dd>
+              {labels.map((l, i) => (
+                <span key={i}>
+                  {i > 0 && ", "}
+                  {l.label}
+                  {l.recommended && (
+                    <span className="label-pill pill-sun">
+                      {t("recommended")}
+                    </span>
+                  )}
+                </span>
+              ))}
+              {text && (
+                <>
+                  {labels.length > 0 && ", "}
+                  <q className="q-free">{text}</q>
+                </>
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 }
