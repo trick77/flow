@@ -266,7 +266,7 @@ func (s *Service) usageCosts(ctx context.Context, args map[string]json.RawMessag
 	if err := decodeArgs(args, []string{"range"}, &in); err != nil {
 		return "", err
 	}
-	days := 7
+	var days int
 	switch in.Range {
 	case "24h":
 		days = 1

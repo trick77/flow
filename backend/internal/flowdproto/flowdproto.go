@@ -606,6 +606,8 @@ type ChatTool struct {
 	Tool string          `json:"tool"`
 	Args json.RawMessage `json:"args,omitempty"`
 }
+
+// ChatToolReply is Flow's answer to a ChatTool: the tool's JSON as text.
 type ChatToolReply struct {
 	Text string `json:"text"`
 }

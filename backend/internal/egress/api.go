@@ -417,7 +417,7 @@ func (a *API) ListEgressAsks(w http.ResponseWriter, r *http.Request) {
 }
 
 // Asks is what waits for the owner's answer, each with its host's description.
-func (a *API) Asks(ctx context.Context) []apitypes.EgressAsk {
+func (a *API) Asks(_ context.Context) []apitypes.EgressAsk {
 	asks := a.Service.Asks()
 	out := make([]apitypes.EgressAsk, 0, len(asks))
 	hosts := a.Service.Hosts

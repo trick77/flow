@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -220,7 +221,8 @@ func TestHistory_rangeKey(t *testing.T) {
 		t.Errorf("default window %v step %d, want 24h and 360", d, got.StepSeconds)
 	}
 	_, err = r.api.History(t.Context(), "2h")
-	if e, ok := err.(*apitypes.Error); !ok || e.Field != "range" {
+	var e *apitypes.Error
+	if !errors.As(err, &e) || e.Field != "range" {
 		t.Errorf("2h: %v, want invalid_request on range", err)
 	}
 }
@@ -236,7 +238,8 @@ func TestOperations_rangeKey(t *testing.T) {
 		t.Errorf("default window %v, want 24h", d)
 	}
 	_, err = r.api.Operations(t.Context(), "2h")
-	if e, ok := err.(*apitypes.Error); !ok || e.Field != "range" {
+	var e *apitypes.Error
+	if !errors.As(err, &e) || e.Field != "range" {
 		t.Errorf("2h: %v, want invalid_request on range", err)
 	}
 }
