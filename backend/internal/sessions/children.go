@@ -244,6 +244,14 @@ func (s *Service) control(ctx context.Context, r flowdproto.ControlRequest) (out
 	case flowdproto.ControlDeploy:
 		out, err := s.controlDeploy(ctx, r)
 		return out, nil, err
+	case flowdproto.ControlChatTool:
+		// A chat's id names no session row: the chat tools check the caller themselves, so this kind answers here,
+		// before readCaller looks for a session.
+		if s.ChatTools == nil {
+			return nil, nil, apitypes.Fail(apitypes.ErrorCodeNotImplemented, "this Flow has no chat tools")
+		}
+		out, err := s.ChatTools.Decide(ctx, r)
+		return out, nil, err
 	default:
 		return nil, nil, apitypes.Fail(apitypes.ErrorCodeNotImplemented, string(r.Kind)+" is not decided by Flow yet")
 	}

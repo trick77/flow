@@ -1,0 +1,625 @@
+package chattools
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"time"
+
+	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/chats"
+	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/projects"
+	"github.com/trick77/flow/internal/redact"
+)
+
+const (
+	// callTimeout bounds one tool's reads: flowd holds the chat.tool caller 30 s and answers within that hold, so
+	// the reply must come before it runs out, with the way there and back on top.
+	callTimeout = 15 * time.Second
+	// harnessTimeout bounds the harness list alone in flow_status: the upstream check behind it can be slow, and a
+	// slow one leaves the rest of the answer time to come.
+	harnessTimeout = 5 * time.Second
+	// maxText is the longest answer text. The reply rides one line through three caps: flowd's control line
+	// (supervisor socketMaxLine, 256 KiB), the control reply body flowd accepts (event.MaxLine, 1 MiB) and the
+	// answer line the MCP client reads (mcp maxLine, 4 MiB). Half of the smallest leaves room for the JSON string
+	// escaping the reply adds around the text.
+	maxText = 128 << 10
+	// fitShifts is how often the fit loop halves the caps before an answer that has shed every entry goes out whole.
+	fitShifts = 16
+)
+
+// The answer lists' caps, halved by the fit loop while an answer is too long.
+const (
+	sessionCap     = 50
+	historyCap     = 200
+	scheduleCap    = 50
+	runCap         = 20
+	runsPerSch     = 5
+	testCap        = 50
+	recentCap      = 50
+	askCap         = 50
+	harnessCap     = 8
+	logDefaultLine = 50
+	logMaxLine     = 200
+)
+
+// Chats finds the calling chat (chats.SQL); a removed or unknown chat is chats.ErrNotFound.
+type Chats interface {
+	Get(ctx context.Context, id string) (chats.Chat, error)
+}
+
+// System is the system area's reads (*system.API).
+type System interface {
+	Status(ctx context.Context) apitypes.SystemStatus
+	History(ctx context.Context, rng string) (apitypes.SystemHistory, error)
+	Operations(ctx context.Context, rng string) (apitypes.SystemOperations, error)
+}
+
+// Sandbox is the sandbox manager's reads (*sandboxes.Manager).
+type Sandbox interface {
+	Describe(ctx context.Context) apitypes.Sandbox
+	SetupLogTail(ctx context.Context, tail int) (apitypes.SetupLog, error)
+}
+
+// Journal reads the sandbox's journal (*sandboxes.API).
+type Journal interface {
+	Journal(ctx context.Context, unit string, lines int, since time.Time) (apitypes.Journal, error)
+}
+
+// Harnesses is the harness list (*harnesses.API).
+type Harnesses interface {
+	List(ctx context.Context) ([]apitypes.Harness, error)
+}
+
+// Usage is the usage area's reads (*usage.API).
+type Usage interface {
+	Report(ctx context.Context, days int) (apitypes.UsageReport, error)
+	Limits(ctx context.Context) (apitypes.UsageLimits, error)
+}
+
+// Sessions is the session list (*sessions.API).
+type Sessions interface {
+	List(ctx context.Context, projectID string, archived bool) (apitypes.SessionList, error)
+}
+
+// Schedules is the schedules area's reads (*schedules.API).
+type Schedules interface {
+	List(ctx context.Context) (apitypes.ScheduleList, error)
+	Runs(ctx context.Context, scheduleID string, limit int) (apitypes.ScheduleRunList, error)
+}
+
+// Checks reads the flaky tests (*checks.Service).
+type Checks interface {
+	Flaky(ctx context.Context, projectID string) ([]apitypes.FlakyTest, error)
+}
+
+// Egress is the egress area's reads (*egress.API).
+type Egress interface {
+	Overview(ctx context.Context) (apitypes.EgressOverview, error)
+	Rules(ctx context.Context) ([]apitypes.EgressRule, error)
+	Recent(ctx context.Context) ([]apitypes.EgressLogEntry, error)
+	Asks(ctx context.Context) []apitypes.EgressAsk
+}
+
+// Projects lists the projects for the project argument and the per-project grouping (projects.SQL).
+type Projects interface {
+	List(ctx context.Context) ([]projects.Project, error)
+}
+
+// Service decides the chat's tool calls on the areas' reads; every field names the area that answers one kind of
+// question. It reads nothing a request can change.
+type Service struct {
+	Chats     Chats
+	System    System
+	Sandbox   Sandbox
+	Journal   Journal
+	Harnesses Harnesses
+	Usage     Usage
+	Sessions  Sessions
+	Schedules Schedules
+	Checks    Checks
+	Egress    Egress
+	Projects  Projects
+}
+
+// Decide answers one chat.tool request with flowdproto.ChatToolReply{Text}, the tool's answer as compact JSON, or the
+// error the control reply reports. Only a chat with an answer being produced may call: flowd identifies the caller
+// from its session's MCP token and nothing binds the call further, which is right for tools that only read the
+// owner's own data.
+func (s *Service) Decide(ctx context.Context, r flowdproto.ControlRequest) (any, error) {
+	c, err := s.Chats.Get(ctx, r.Session)
+	if errors.Is(err, chats.ErrNotFound) {
+		return nil, apitypes.Fail(apitypes.ErrorCodeForbidden, "only a live Flow chat may call this tool")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !c.Running {
+		return nil, apitypes.Fail(apitypes.ErrorCodeForbidden,
+			"the chat has no answer under way: its tools work only while one is being produced")
+	}
+	var in flowdproto.ChatTool
+	if err := json.Unmarshal(r.Data, &in); err != nil {
+		return nil, apitypes.Invalid("data")
+	}
+	args := in.Args
+	if len(args) == 0 || string(args) == "null" {
+		args = json.RawMessage("{}")
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(args, &m); err != nil {
+		return nil, apitypes.Invalid("args")
+	}
+	tctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	text, err := s.text(tctx, in.Tool, m)
+	if err != nil {
+		return nil, err
+	}
+	return flowdproto.ChatToolReply{Text: text}, nil
+}
+
+// text is one tool's answer as compact JSON.
+func (s *Service) text(ctx context.Context, tool string, args map[string]json.RawMessage) (string, error) {
+	switch tool {
+	case "flow_status":
+		return s.flowStatus(ctx, args)
+	case "system_load":
+		return s.systemLoad(ctx, args)
+	case "usage_costs":
+		return s.usageCosts(ctx, args)
+	case "list_activity":
+		return s.listActivity(ctx, args)
+	case "sandbox_log":
+		return s.sandboxLog(ctx, args)
+	case "schedules":
+		return s.scheduleList(ctx, args)
+	case "flaky_tests":
+		return s.flakyTests(ctx, args)
+	case "egress":
+		return s.egressRead(ctx, args)
+	}
+	return "", apitypes.Invalid("tool")
+}
+
+// flowStatus is the server's and the sandbox's state now, with the harness versions against the newest upstream.
+func (s *Service) flowStatus(ctx context.Context, args map[string]json.RawMessage) (string, error) {
+	if err := decodeArgs(args, nil, &struct{}{}); err != nil {
+		return "", err
+	}
+	status, sandbox := s.System.Status(ctx), s.Sandbox.Describe(ctx)
+	hctx, cancel := context.WithTimeout(ctx, harnessTimeout)
+	harnesses, herr := s.Harnesses.List(hctx)
+	cancel()
+	return fit(func(shift int) any {
+		out := map[string]any{"system": status, "sandbox": sandbox}
+		if herr != nil {
+			out["harnessesError"] = "the harness versions could not be read"
+			return out
+		}
+		kept, omitted := cut(harnesses, harnessCap, shift, false)
+		out["harnesses"] = kept
+		if omitted > 0 {
+			out["harnessesOmitted"] = omitted
+		}
+		return out
+	})
+}
+
+// systemLoad is the live load, or the window's history (1h) with its operations (24h, 7d).
+func (s *Service) systemLoad(ctx context.Context, args map[string]json.RawMessage) (string, error) {
+	var in struct {
+		Range string `json:"range"`
+	}
+	if err := decodeArgs(args, []string{"range"}, &in); err != nil {
+		return "", err
+	}
+	if in.Range == "" {
+		status := s.System.Status(ctx)
+		return fit(func(int) any { return map[string]any{"system": status} })
+	}
+	if in.Range != "1h" && in.Range != "24h" && in.Range != "7d" {
+		return "", apitypes.Invalid("range")
+	}
+	history, err := s.System.History(ctx, in.Range)
+	if err != nil {
+		return "", err
+	}
+	var ops *apitypes.SystemOperations
+	if in.Range != "1h" {
+		o, err := s.System.Operations(ctx, in.Range)
+		if err != nil {
+			return "", err
+		}
+		ops = &o
+	}
+	return fit(func(shift int) any {
+		view := history
+		// The points run oldest first: the newest are the ones to keep.
+		view.Points, _ = cut(history.Points, historyCap, shift, true)
+		omitted := len(history.Points) - len(view.Points)
+		out := map[string]any{"history": view}
+		if omitted > 0 {
+			out["historyOmitted"] = omitted
+		}
+		if ops != nil {
+			out["operations"] = *ops
+		}
+		return out
+	})
+}
+
+// usageCosts is the usage report of the window with the providers' subscription limits.
+func (s *Service) usageCosts(ctx context.Context, args map[string]json.RawMessage) (string, error) {
+	var in struct {
+		Range string `json:"range"`
+	}
+	if err := decodeArgs(args, []string{"range"}, &in); err != nil {
+		return "", err
+	}
+	days := 7
+	switch in.Range {
+	case "24h":
+		days = 1
+	case "", "7d":
+		days = 7
+	case "30d":
+		days = 30
+	default:
+		return "", apitypes.Invalid("range")
+	}
+	report, err := s.Usage.Report(ctx, days)
+	if err != nil {
+		return "", err
+	}
+	limits, err := s.Usage.Limits(ctx)
+	if err != nil {
+		return "", err
+	}
+	return fit(func(int) any { return map[string]any{"report": report, "limits": limits} })
+}
+
+// listActivity is the sessions not archived, grouped per project, busiest first.
+func (s *Service) listActivity(ctx context.Context, args map[string]json.RawMessage) (string, error) {
+	var in struct {
+		Project string `json:"project"`
+	}
+	if err := decodeArgs(args, []string{"project"}, &in); err != nil {
+		return "", err
+	}
+	list, err := s.projectsOf(ctx, in.Project)
+	if err != nil {
+		return "", err
+	}
+	id := ""
+	names := map[string]string{}
+	for _, p := range list {
+		names[p.ID] = p.Name
+	}
+	if in.Project != "" {
+		id = list[0].ID
+	}
+	sessions, err := s.Sessions.List(ctx, id, false)
+	if err != nil {
+		return "", err
+	}
+	items := slices.Clone(sessions.Items)
+	slices.SortFunc(items, func(x, y apitypes.SessionSummary) int {
+		return cmp.Or(y.LastActivityAt.Compare(x.LastActivityAt), cmp.Compare(x.ID, y.ID))
+	})
+	type group struct {
+		Project  map[string]string         `json:"project"`
+		Sessions []apitypes.SessionSummary `json:"sessions"`
+	}
+	return fit(func(shift int) any {
+		kept, omitted := cut(items, sessionCap, shift, false)
+		groups := []group{}
+		at := map[string]int{}
+		for _, se := range kept {
+			i, ok := at[se.ProjectID]
+			if !ok {
+				i = len(groups)
+				at[se.ProjectID] = i
+				groups = append(groups, group{Project: map[string]string{"id": se.ProjectID,
+					"name": names[se.ProjectID]}, Sessions: []apitypes.SessionSummary{}})
+			}
+			groups[i].Sessions = append(groups[i].Sessions, se)
+		}
+		out := map[string]any{"projects": groups}
+		if omitted > 0 {
+			out["sessionsOmitted"] = omitted
+		}
+		return out
+	})
+}
+
+// sandboxLog is the tail of the sandbox's setup log or of flowd's own journal.
+func (s *Service) sandboxLog(ctx context.Context, args map[string]json.RawMessage) (string, error) {
+	var in struct {
+		Source string `json:"source"`
+		Lines  int    `json:"lines"`
+	}
+	if err := decodeArgs(args, []string{"source", "lines"}, &in); err != nil {
+		return "", err
+	}
+	lines := logDefaultLine
+	if _, ok := args["lines"]; ok {
+		if in.Lines < 1 || in.Lines > logMaxLine {
+			return "", apitypes.Invalid("lines")
+		}
+		lines = in.Lines
+	}
+	// Every line is redacted here whatever its source redacted already: the setup log is redacted only for a token
+	// reader, and this answer goes to an agent.
+	switch in.Source {
+	case "setup":
+		log, err := s.Sandbox.SetupLogTail(ctx, lines)
+		if err != nil {
+			return "", err
+		}
+		for i := range log.Lines {
+			log.Lines[i].Text = redact.String(log.Lines[i].Text)
+		}
+		return fit(func(shift int) any {
+			view := log
+			view.Lines, _ = cut(log.Lines, lines, shift, true)
+			omitted := len(log.Lines) - len(view.Lines)
+			out := map[string]any{"setupLog": view}
+			if omitted > 0 {
+				out["omitted"] = omitted
+			}
+			return out
+		})
+	case "journal":
+		j, err := s.Journal.Journal(ctx, "flowd", lines, time.Time{})
+		if err != nil {
+			return "", err
+		}
+		text := make([]string, len(j.Lines))
+		for i, l := range j.Lines {
+			text[i] = redact.String(l)
+		}
+		return fit(func(shift int) any {
+			kept, _ := cut(text, lines, shift, true)
+			out := map[string]any{"journal": apitypes.Journal{Lines: kept}}
+			if omitted := len(text) - len(kept); omitted > 0 {
+				out["omitted"] = omitted
+			}
+			return out
+		})
+	}
+	return "", apitypes.Invalid("source")
+}
+
+// scheduleList is every schedule with its last runs.
+func (s *Service) scheduleList(ctx context.Context, args map[string]json.RawMessage) (string, error) {
+	if err := decodeArgs(args, nil, &struct{}{}); err != nil {
+		return "", err
+	}
+	list, err := s.Schedules.List(ctx)
+	if err != nil {
+		return "", err
+	}
+	type entry struct {
+		Schedule apitypes.Schedule      `json:"schedule"`
+		Runs     []apitypes.ScheduleRun `json:"runs"`
+	}
+	entries := make([]entry, 0, len(list.Items))
+	for _, v := range list.Items {
+		runs, err := s.Schedules.Runs(ctx, v.ID, runsPerSch)
+		if err != nil {
+			return "", err
+		}
+		entries = append(entries, entry{Schedule: v, Runs: runs.Items})
+	}
+	all := []apitypes.ScheduleRun{}
+	for _, e := range entries {
+		all = append(all, e.Runs...)
+	}
+	// The runs of every schedule together decide by age which stay: the newest first.
+	slices.SortFunc(all, func(x, y apitypes.ScheduleRun) int {
+		return cmp.Or(y.StartedAt.Compare(x.StartedAt), cmp.Compare(x.ID, y.ID))
+	})
+	return fit(func(shift int) any {
+		keptRuns, _ := cut(all, runCap, shift, false)
+		stay := map[string]bool{}
+		for _, r := range keptRuns {
+			stay[r.ID] = true
+		}
+		// The schedules run oldest first; the newest are the ones to keep.
+		kept, schedulesOmitted := cut(entries, scheduleCap, shift, true)
+		shown := []entry{}
+		shownRuns := 0
+		for _, e := range kept {
+			runs := []apitypes.ScheduleRun{}
+			for _, r := range e.Runs {
+				if stay[r.ID] {
+					runs = append(runs, r)
+				}
+			}
+			shown = append(shown, entry{Schedule: e.Schedule, Runs: runs})
+			shownRuns += len(runs)
+		}
+		out := map[string]any{"schedules": shown}
+		if schedulesOmitted > 0 {
+			out["schedulesOmitted"] = schedulesOmitted
+		}
+		if omitted := len(all) - shownRuns; omitted > 0 {
+			out["runsOmitted"] = omitted
+		}
+		return out
+	})
+}
+
+// flakyTests is the flaky tests per project; a project without any is left out.
+func (s *Service) flakyTests(ctx context.Context, args map[string]json.RawMessage) (string, error) {
+	var in struct {
+		Project string `json:"project"`
+	}
+	if err := decodeArgs(args, []string{"project"}, &in); err != nil {
+		return "", err
+	}
+	list, err := s.projectsOf(ctx, in.Project)
+	if err != nil {
+		return "", err
+	}
+	type row struct {
+		project map[string]string
+		test    apitypes.FlakyTest
+	}
+	rows := []row{}
+	for _, p := range list {
+		tests, err := s.Checks.Flaky(ctx, p.ID)
+		if err != nil {
+			return "", err
+		}
+		for _, t := range tests {
+			rows = append(rows, row{project: map[string]string{"id": p.ID, "name": p.Name}, test: t})
+		}
+	}
+	type group struct {
+		Project map[string]string    `json:"project"`
+		Tests   []apitypes.FlakyTest `json:"tests"`
+	}
+	return fit(func(shift int) any {
+		// The tests are ordered by how flaky they are: the first are the ones to keep.
+		kept, omitted := cut(rows, testCap, shift, false)
+		groups := []group{}
+		at := map[string]int{}
+		for _, r := range kept {
+			i, ok := at[r.project["id"]]
+			if !ok {
+				i = len(groups)
+				at[r.project["id"]] = i
+				groups = append(groups, group{Project: r.project, Tests: []apitypes.FlakyTest{}})
+			}
+			groups[i].Tests = append(groups[i].Tests, r.test)
+		}
+		out := map[string]any{"projects": groups}
+		if omitted > 0 {
+			out["testsOmitted"] = omitted
+		}
+		return out
+	})
+}
+
+// egressRead is the egress state: the overview, the recent log, the open questions and how many rules there are.
+func (s *Service) egressRead(ctx context.Context, args map[string]json.RawMessage) (string, error) {
+	if err := decodeArgs(args, nil, &struct{}{}); err != nil {
+		return "", err
+	}
+	o, err := s.Egress.Overview(ctx)
+	if err != nil {
+		return "", err
+	}
+	rules, err := s.Egress.Rules(ctx)
+	if err != nil {
+		return "", err
+	}
+	recent, err := s.Egress.Recent(ctx)
+	if err != nil {
+		return "", err
+	}
+	asks := s.Egress.Asks(ctx)
+	// What a sandbox asked for can quote a token in a URL, a host or a helper model's sentence about it: masked
+	// before any reader sees it.
+	safeRecent := make([]apitypes.EgressLogEntry, len(recent))
+	for i, e := range recent {
+		e.Host, e.Description = redact.String(e.Host), redact.String(e.Description)
+		safeRecent[i] = e
+	}
+	safeAsks := make([]apitypes.EgressAsk, len(asks))
+	for i, q := range asks {
+		q.Host, q.ProjectName, q.SessionTitle = redact.String(q.Host), redact.String(q.ProjectName),
+			redact.String(q.SessionTitle)
+		q.Pattern, q.Description = redact.String(q.Pattern), redact.String(q.Description)
+		safeAsks[i] = q
+	}
+	return fit(func(shift int) any {
+		// The log comes waiting first, then by last seen: its head is the newest. The questions are the oldest
+		// first: the newest are the ones to keep.
+		keptRecent, recentOmitted := cut(safeRecent, recentCap, shift, false)
+		keptAsks, _ := cut(safeAsks, askCap, shift, true)
+		out := map[string]any{"overview": o, "recent": keptRecent, "asks": keptAsks, "rules": len(rules)}
+		if recentOmitted > 0 {
+			out["recentOmitted"] = recentOmitted
+		}
+		if omitted := len(safeAsks) - len(keptAsks); omitted > 0 {
+			out["asksOmitted"] = omitted
+		}
+		return out
+	})
+}
+
+// projectsOf resolves the project argument (a project's id or name, exact) to the projects it names: that one, or
+// all of them. An argument no project has is not found.
+func (s *Service) projectsOf(ctx context.Context, ask string) ([]projects.Project, error) {
+	all, err := s.Projects.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if ask == "" {
+		return all, nil
+	}
+	for _, p := range all {
+		if p.ID == ask || p.Name == ask {
+			return []projects.Project{p}, nil
+		}
+	}
+	return nil, apitypes.Fail(apitypes.ErrorCodeNotFound, "no project "+ask)
+}
+
+// decodeArgs fills dst with the tool's arguments and refuses anything else: a field the tool has no use for is
+// invalid_request naming it, and so is a value of the wrong shape where the shape is named.
+func decodeArgs(args map[string]json.RawMessage, names []string, dst any) error {
+	for k := range args {
+		if !slices.Contains(names, k) {
+			return apitypes.Invalid(k)
+		}
+	}
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return apitypes.Invalid("args")
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
+		var shape *json.UnmarshalTypeError
+		if errors.As(err, &shape) && shape.Field != "" {
+			return apitypes.Invalid(shape.Field)
+		}
+		return apitypes.Invalid("args")
+	}
+	return nil
+}
+
+// cut caps a list at the entries that stay, with how many it left out: the first of a list ranked by importance, the
+// newest (the last ones) of a list that runs oldest first. shift halves the cap, one fit retry at a time.
+func cut[T any](list []T, keep, shift int, newest bool) ([]T, int) {
+	if len(list) == 0 {
+		return make([]T, 0), 0
+	}
+	n := min(keep>>shift, len(list))
+	if newest {
+		return list[len(list)-n:], len(list) - n
+	}
+	return list[:n], len(list) - n
+}
+
+// fit is build's answer as compact JSON under maxText: at every retry the caps shift halves, so a long answer sheds
+// entries and its omitted counters say how many went. Nothing is ever cut mid-value: an answer that sheds every
+// entry and still does not fit goes out whole.
+func fit(build func(shift int) any) (string, error) {
+	prev := -1
+	for shift := 0; ; shift++ {
+		raw, err := json.Marshal(build(shift))
+		if err != nil {
+			return "", err
+		}
+		if len(raw) <= maxText || shift >= fitShifts || (prev >= 0 && len(raw) >= prev) {
+			return string(raw), nil
+		}
+		prev = len(raw)
+	}
+}
