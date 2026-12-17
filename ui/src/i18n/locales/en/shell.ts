@@ -19,6 +19,8 @@ export const shell = {
   childSpec: "Started by the spec. Talk to the spec session.",
   childSpecBuilt: "Started by the spec. Talk to the build session.",
   childOther: "Started by another session. Talk to that session.",
+  // Before that sentence once the session is over for good.
+  childEnded: "This session has ended.",
   openSpec: "Open the spec",
   revise: "Revise as a new spec",
   openRevision: "Open the revision",
@@ -90,7 +92,7 @@ export const shell = {
   // The header's plan button: the session's latest plan in the panel.
   togglePlan: "Toggle plan",
   noPlan: "No plan in this session yet",
-  // Phones: the diff panel and Archive in one menu of the session header.
+  // Phones: the panels' toggles in one menu of the session header.
   more: "More actions",
   moreMenu: "Session actions",
   panelItem: "Diff",

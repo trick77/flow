@@ -196,6 +196,30 @@ describe("SessionView", () => {
     vi.mocked(api.listPreviews).mockReset();
   });
 
+  it("says in the bar that a child has ended", () => {
+    const child = {
+      ...session,
+      id: "kid",
+      title: "Kid",
+      parentId: "s1",
+      endedAt: "2026-11-26T09:00:00Z",
+    } as SessionSummary;
+    render(
+      <SessionView
+        session={child}
+        main={session}
+        projectName="app"
+        sandbox={{ state: "warm" }}
+        EventSource={FakeEventSource}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "This session has ended. Started by another session. Talk to that session.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("shows a child's log only, and reads nothing but its stream", async () => {
     const openSession = vi.fn();
     const child = {

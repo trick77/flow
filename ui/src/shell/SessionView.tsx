@@ -989,7 +989,11 @@ function ChildView({
                 readOnly
                 dock={
                   <FrozenBar
-                    text={t(barKey)}
+                    text={
+                      session.endedAt
+                        ? `${t("childEnded")} ${t(barKey)}`
+                        : t(barKey)
+                    }
                     lead={{ id: lead.id, label: leadLabel }}
                   />
                 }

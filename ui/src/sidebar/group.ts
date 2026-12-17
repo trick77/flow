@@ -159,9 +159,10 @@ export function nest(sessions: readonly SessionSummary[]): Row[] {
 const ownSection = (s: SessionSummary): SectionId =>
   specFrozen(s) ? "idle" : sectionOf(s);
 
-// childBusy: a child waits for the owner or works; a built spec or sent
-// revision rests whatever its status says.
-export const childBusy = (c: SessionSummary) => isBusy(c) && !specFrozen(c);
+// childBusy: a child waits for the owner or works; a built spec, a sent
+// revision and an ended session rest whatever their status says.
+export const childBusy = (c: SessionSummary) =>
+  isBusy(c) && !specFrozen(c) && !c.endedAt;
 
 // endedSpec is a row's newest open revision whose end (done, failed) the
 // owner has not seen: the build's row tells of it, the revision stopped. One

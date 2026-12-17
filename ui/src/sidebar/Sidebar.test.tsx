@@ -383,6 +383,25 @@ describe("Sidebar", () => {
     expect(kids()).toEqual(["Kid a"]);
   });
 
+  it("keeps an ended child under its main session, quiet and without a menu; a failed one keeps its word", () => {
+    const endedAt = "2026-11-26T09:00:00Z";
+    renderSidebar({
+      sessions: [
+        lead({ status: "done" }),
+        kid("a", { status: "done", endedAt }),
+        kid("b", { status: "failed", endedAt }),
+      ],
+    });
+    fireEvent.click(chevron());
+    expect(kids()).toEqual(["Kid a", "Kid b"]);
+    const line = (id: string) =>
+      document.querySelector(`[data-session="${id}"]`) as HTMLElement;
+    expect(line("a").textContent).toMatch(/Ended · /);
+    expect(line("a").querySelector(".s-title.quiet")).not.toBeNull();
+    expect(line("a").querySelectorAll("button")).toHaveLength(1);
+    expect(line("b").textContent).toContain("Failed");
+  });
+
   it("gives every row its last line, where its work stands when nothing else leads it; no agent", () => {
     const course = {
       steps: [
