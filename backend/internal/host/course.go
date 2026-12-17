@@ -70,12 +70,15 @@ func newCourse(spec Spec) *course.Fold {
 	default:
 		f = course.New()
 	}
-	// The plan-reviewer subagent runs in the session's process, on its provider.
-	if i := slices.IndexFunc(spec.Session.Agents, func(a flowdproto.AgentSpec) bool {
-		return a.Name == "plan-reviewer"
-	}); i >= 0 {
-		f.PlanReviewer = course.Checker{Provider: spec.Session.Provider, Model: spec.Session.Agents[i].Model}
+	// The plan-reviewer and implementer subagents run in the session's process, on its provider.
+	agent := func(name string) course.Model {
+		i := slices.IndexFunc(spec.Session.Agents, func(a flowdproto.AgentSpec) bool { return a.Name == name })
+		if i < 0 {
+			return course.Model{}
+		}
+		return course.Model{Provider: spec.Session.Provider, Model: spec.Session.Agents[i].Model}
 	}
+	f.PlanReviewer, f.Implementer = agent("plan-reviewer"), agent("implementer")
 	return f
 }
 

@@ -396,7 +396,11 @@ pass is a retry, no way back), and a
 plan proposed with a higher version than a finished check's `read` makes the check `stale` until the next pass; an
 orchestrator's check keeps its state (it does not check twice). `provider`/`model` = what the latest pass ran on: the
 `plan-reviewer` subagent's from the host's agent specs, a review session's from its `child.started` (none until it
-comes), a further pass by message its session's. Units = implementer runs after
+comes), a further pass by message its session's. Every other step a model runs names its latest pass's the same way:
+plan and code review the turn's (`turn.started`), units, fixes and a mock round of an implementer run the subagent's
+(none in the agent specs: the turn's), a started session's from its `child.started` (none until it comes; a message
+that runs it again, the same), a mock the orchestrator or a spec session's `mock-writer` writes the turn's; gate,
+merge, release, deploy and mock review name none. Units = implementer runs after
 the approval, a started session's ending only on its done or failed report or a `wait_for_sessions` answer telling
 it at rest (the answer withdraws the report), a delivered `send_message` to an implementer at rest running it again
 (across cycles too); code review = the orchestrator's own

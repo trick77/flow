@@ -37,7 +37,7 @@ type reviews struct {
 // reviewerSession is a plan review session and the model it runs on (zero: its child.started named none).
 type reviewerSession struct {
 	id    string
-	model Checker
+	model Model
 }
 
 // checkWait is a plan review session whose answer to a check pass is due.
@@ -58,7 +58,7 @@ func (f *Fold) checkBegan(pass int) {
 // checkSession notes a started plan review session running on model: its answer to pass comes in a wait_for_sessions
 // answer, and a message to it later asks for a further pass. The check names its model when pass is the latest one
 // begun (latest).
-func (f *Fold) checkSession(id string, pass int, latest bool, model Checker) {
+func (f *Fold) checkSession(id string, pass int, latest bool, model Model) {
 	if id == "" {
 		return
 	}
@@ -84,11 +84,11 @@ func (f *Fold) reviewerAt(id string) int {
 }
 
 // reviewerModel is the model plan review session id runs on; zero when not known.
-func (f *Fold) reviewerModel(id string) Checker {
+func (f *Fold) reviewerModel(id string) Model {
 	if i := f.reviewerAt(id); i >= 0 {
 		return f.rv.reviewers[i].model
 	}
-	return Checker{}
+	return Model{}
 }
 
 // checkAwait waits for a review session's answer to pass; an answer still due from it belongs to the newer pass.
