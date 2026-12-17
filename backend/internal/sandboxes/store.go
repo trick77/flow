@@ -6,6 +6,7 @@ package sandboxes
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 // ErrNotFound means there is no sandbox row yet: it was never brought up.
@@ -21,11 +22,22 @@ const (
 	StateFailed   = "failed"
 )
 
-// Store keeps sandbox rows.
+// Store keeps sandbox rows. Put writes every column but the auto-update run and notice ones: a bring-up holds its
+// row for minutes and must not overwrite what those store methods wrote meanwhile.
 type Store interface {
 	// Get returns the sandbox row, ErrNotFound when there is none.
 	Get(ctx context.Context) (Sandbox, error)
 	Put(ctx context.Context, s Sandbox) error
 	// SetState sets the state and error code.
 	SetState(ctx context.Context, id, state, errorCode string) error
+	// SetAutoUpdateRun records an auto-update run under way, with the harness versions before it.
+	SetAutoUpdateRun(ctx context.Context, id string, from map[string]string) error
+	// ClearAutoUpdateRun ends a run without a notice.
+	ClearAutoUpdateRun(ctx context.Context, id string) error
+	// FinishAutoUpdate ends a run with its notice (at): a notice already unseen keeps its own from, so it shows
+	// the whole jump. No run, no change.
+	FinishAutoUpdate(ctx context.Context, id string, at time.Time) error
+	// MarkAutoUpdateSeen clears the notice at, only when it is the one recorded; true when it cleared one. The run
+	// columns are never touched.
+	MarkAutoUpdateSeen(ctx context.Context, id string, at time.Time) (bool, error)
 }

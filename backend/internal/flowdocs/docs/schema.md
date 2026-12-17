@@ -733,6 +733,7 @@ Go types:
 | `notify_turn_failed` | INTEGER | no | `1` |  |
 | `notify_system` | INTEGER | no | `1` |  |
 | `egress_mode` | TEXT | no | `'off'` |  |
+| `sandbox_auto_update` | INTEGER | no | `1` |  |
 
 Checks:
 
@@ -748,6 +749,7 @@ Checks:
 - `CHECK (notify_turn_failed IN (0, 1))`
 - `CHECK (notify_system IN (0, 1))`
 - `CHECK (egress_mode IN ('off', 'ask', 'strict'))`
+- `CHECK (sandbox_auto_update IN (0, 1))`
 
 ## project_cleanups
 
@@ -897,6 +899,10 @@ Go types:
 | `last_used_at` | TEXT | yes |  |  |
 | `created_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
 | `updated_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+| `auto_update_running` | INTEGER | no | `0` |  |
+| `auto_update_run_from` | TEXT | no | `''` |  |
+| `auto_update_at` | TEXT | yes |  |  |
+| `auto_update_from` | TEXT | no | `''` |  |
 
 Indexes:
 
@@ -905,6 +911,7 @@ Indexes:
 Checks:
 
 - `CHECK (state IN ('none', 'setup', 'warm', 'stopping', 'stopped', 'failed'))`
+- `CHECK (auto_update_running IN (0, 1))`
 
 ## schedule_projects
 
@@ -1641,6 +1648,7 @@ erDiagram
         INTEGER notify_turn_failed
         INTEGER notify_system
         TEXT egress_mode
+        INTEGER sandbox_auto_update
     }
     project_cleanups {
         TEXT project_dir PK
@@ -1706,6 +1714,10 @@ erDiagram
         TEXT last_used_at
         TEXT created_at
         TEXT updated_at
+        INTEGER auto_update_running
+        TEXT auto_update_run_from
+        TEXT auto_update_at
+        TEXT auto_update_from
     }
     schedule_projects {
         TEXT schedule_id PK, FK

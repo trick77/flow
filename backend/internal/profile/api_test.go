@@ -47,7 +47,7 @@ func TestAPI(t *testing.T) {
 	w := call(t, a.GetProfile, "GET", "")
 	var p apitypes.Profile
 	if err := json.Unmarshal(w.Body.Bytes(), &p); w.Code != 200 || err != nil || p.FormatLocale != "en-CH" ||
-		p.ConfigSync.State != apitypes.ConfigSyncStateNever {
+		p.ConfigSync.State != apitypes.ConfigSyncStateNever || !p.SandboxAutoUpdate {
 		t.Fatalf("get: %d %s", w.Code, w.Body)
 	}
 
@@ -65,6 +65,15 @@ func TestAPI(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &p); w.Code != 200 || err != nil || p.ConfigRepo != "a/config" ||
 		p.GitName != "Jan Muster" || p.AgentInstructions != "a\nb" || changed != 1 {
 		t.Errorf("other fields: %d %s, changed %d", w.Code, w.Body, changed)
+	}
+
+	// The sandbox auto-update switch is on by default and turns off through a PATCH.
+	w = call(t, a.UpdateProfile, "PATCH", `{"sandboxAutoUpdate":false}`)
+	if err := json.Unmarshal(w.Body.Bytes(), &p); w.Code != 200 || err != nil || p.SandboxAutoUpdate {
+		t.Errorf("sandboxAutoUpdate off: %d %s", w.Code, w.Body)
+	}
+	if got, _ := s.Get(t.Context()); got.SandboxAutoUpdate {
+		t.Error("a PATCH of sandboxAutoUpdate did not reach the row")
 	}
 
 	for body, field := range map[string]string{

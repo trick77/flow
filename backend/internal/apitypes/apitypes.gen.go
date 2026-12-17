@@ -192,6 +192,8 @@ type Profile struct {
 	NotifyTurnFailed bool `json:"notifyTurnFailed"`
 	// The sandbox or a repo's setup failed, or the GitHub connection was lost. On by default.
 	NotifySystem bool `json:"notifySystem"`
+	// Rebuilds the sandbox by itself when a new base image is published and no session is working. On by default.
+	SandboxAutoUpdate bool `json:"sandboxAutoUpdate"`
 }
 
 // AgentLanguage: The language agents talk to the owner in, independent of the UI language. auto: no preference,
@@ -239,6 +241,8 @@ type ProfileUpdate struct {
 	NotifyTurnFailed bool `json:"notifyTurnFailed,omitempty"`
 	// The sandbox or a repo's setup failed, or the GitHub connection was lost. On by default.
 	NotifySystem bool `json:"notifySystem,omitempty"`
+	// Rebuilds the sandbox by itself when a new base image is published and no session is working. On by default.
+	SandboxAutoUpdate bool `json:"sandboxAutoUpdate,omitempty"`
 }
 
 // GitHubState: disconnected: no connection (in a poll answer: the owner denied the code on GitHub; with noCode:
@@ -923,13 +927,30 @@ type Sandbox struct {
 	Harnesses []HarnessVersion `json:"harnesses,omitempty"`
 	// A reported agent CLI version is older than this Flow release pins, or the sandbox was created from an older
 	// base image than the alias names now: a rebuild from the current base image brings it up to date.
-	Outdated bool        `json:"outdated,omitempty"`
-	Step     SandboxStep `json:"step,omitempty"`
+	Outdated bool `json:"outdated,omitempty"`
+	// The sandbox was rebuilt by itself and the owner has not marked it seen; `from` are the agent CLI versions
+	// before it.
+	AutoUpdate *SandboxAutoUpdate `json:"autoUpdate,omitempty"`
+	Step       SandboxStep        `json:"step,omitempty"`
 	// The repository (owner/name) the step works on; only with checkout and setup_script.
 	StepRepo string `json:"stepRepo,omitempty"`
 	// The id of the project whose repository the step works on; only with checkout and setup_script (several
 	// projects may hold the same repository).
 	StepProject string `json:"stepProject,omitempty"`
+}
+
+// SandboxAutoUpdate is part of the contract.
+type SandboxAutoUpdate struct {
+	// When the sandbox rebuilt itself.
+	At time.Time `json:"at"`
+	// The agent CLI versions before it, by id.
+	From []HarnessVersion `json:"from"`
+}
+
+// SandboxUpdateSeen is part of the contract.
+type SandboxUpdateSeen struct {
+	// The notice's at: one that differs does not clear it.
+	At time.Time `json:"at"`
 }
 
 // SandboxStep: The step a bring-up or a project's setup runs now; absent when none runs. create: the instance is

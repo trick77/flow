@@ -28,6 +28,8 @@ type Profile struct {
 	NotifyTurnFailed bool
 	// NotifySystem: push a notification when the sandbox or a repository's setup failed or GitHub was lost.
 	NotifySystem bool
+	// SandboxAutoUpdate: the sandbox rebuilds itself when a new base image is published and no session is working.
+	SandboxAutoUpdate bool
 	// AgentLanguage is what agents talk to the owner in (apitypes.AgentLanguage; auto: the request's language).
 	AgentLanguage string
 	// AgentInstructions are the owner's standing instructions for every new session (at most MaxInstructions bytes).

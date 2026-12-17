@@ -11,7 +11,7 @@ func TestSQL(t *testing.T) {
 	ctx := t.Context()
 	p, err := s.Get(ctx)
 	if err != nil || p.FormatLocale != "en-CH" || p.ConfigSyncState != "never" || p.AgentLanguage != "auto" ||
-		p.ClaudeAttribution || !p.NotifyNeedsYou || Agent(p).Language != "" {
+		p.ClaudeAttribution || !p.NotifyNeedsYou || !p.SandboxAutoUpdate || Agent(p).Language != "" {
 		t.Fatalf("seeded row %+v, %v", p, err)
 	}
 	on, text := true, "Commit in small steps."

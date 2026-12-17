@@ -1,0 +1,451 @@
+package sandboxes
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"maps"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/harness"
+	"github.com/trick77/flow/internal/sandbox"
+	"github.com/trick77/flow/internal/store"
+)
+
+// changes counts the app events the rig's Changed saw.
+func changes(r *rig) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.events)
+}
+
+// runFrom is the harness set an auto-update run records before it starts.
+func runFrom() map[string]string {
+	return map[string]string{harness.Claude: "2.0.0", harness.OpenCode: "1.0.0"}
+}
+
+// wantFrom is runFrom as the API lists it, in harness.IDs order.
+func wantFrom() []apitypes.HarnessVersion {
+	return []apitypes.HarnessVersion{{ID: harness.Claude, Version: "2.0.0"},
+		{ID: harness.OpenCode, Version: "1.0.0"}}
+}
+
+// failingCreate is the fake runtime with Create refused while it is on: the bring-up after the drop fails.
+type failingCreate struct {
+	sandbox.Runtime
+	on atomic.Bool
+}
+
+func (f *failingCreate) Create(ctx context.Context, s sandbox.Spec) error {
+	if f.on.Load() {
+		return errors.New("fake: create refused")
+	}
+	return f.Runtime.Create(ctx, s)
+}
+
+// failingDelete is the fake runtime with a delete that refuses: the drop keeps the old instance.
+type failingDelete struct{ sandbox.Runtime }
+
+func (failingDelete) Delete(context.Context, string) error { return errors.New("fake: delete refused") }
+
+// The store methods write the run and notice columns; Finish is a no-op without a run.
+func TestAutoUpdate_store(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	s := r.m.Store
+	sb := Sandbox{ID: store.NewID(), Instance: InstanceName, State: StateSetup}
+	if err := s.Put(ctx, sb); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	if err := s.FinishAutoUpdate(ctx, sb.ID, at); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(ctx); got.AutoUpdateRunning || got.AutoUpdateAt != nil {
+		t.Errorf("Finish without a run changed the row: %+v", got)
+	}
+	if err := s.SetAutoUpdateRun(ctx, sb.ID, runFrom()); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Get(ctx)
+	if !got.AutoUpdateRunning || !maps.Equal(got.AutoUpdateRunFrom, runFrom()) {
+		t.Errorf("SetAutoUpdateRun: %+v", got)
+	}
+	if err := s.FinishAutoUpdate(ctx, sb.ID, at); err != nil {
+		t.Fatal(err)
+	}
+	got, _ = s.Get(ctx)
+	if got.AutoUpdateRunning || len(got.AutoUpdateRunFrom) != 0 || got.AutoUpdateAt == nil ||
+		!got.AutoUpdateAt.Equal(at) || !maps.Equal(got.AutoUpdateFrom, runFrom()) {
+		t.Errorf("Finish: %+v", got)
+	}
+	if err := s.ClearAutoUpdateRun(ctx, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(ctx); got.AutoUpdateRunning || len(got.AutoUpdateRunFrom) != 0 ||
+		got.AutoUpdateAt == nil {
+		t.Errorf("Clear with a notice went on to the notice: %+v", got)
+	}
+	cleared, err := s.MarkAutoUpdateSeen(ctx, sb.ID, at)
+	if err != nil || !cleared {
+		t.Errorf("MarkAutoUpdateSeen = %t, %v", cleared, err)
+	}
+	if got, _ := s.Get(ctx); got.AutoUpdateAt != nil || len(got.AutoUpdateFrom) != 0 {
+		t.Errorf("seen did not clear the notice: %+v", got)
+	}
+	// A row that does not exist changes nothing.
+	if err := s.SetAutoUpdateRun(ctx, "nope", runFrom()); err != nil {
+		t.Errorf("SetAutoUpdateRun of no row: %v", err)
+	}
+	if err := s.ClearAutoUpdateRun(ctx, "nope"); err != nil {
+		t.Errorf("ClearAutoUpdateRun of no row: %v", err)
+	}
+	if err := s.FinishAutoUpdate(ctx, "nope", at); err != nil {
+		t.Errorf("FinishAutoUpdate of no row: %v", err)
+	}
+	if cleared, err := s.MarkAutoUpdateSeen(ctx, "nope", at); err != nil || cleared {
+		t.Errorf("MarkAutoUpdateSeen of no row = %t, %v", cleared, err)
+	}
+}
+
+// A run ends with the instance made fresh from the image: the notice carries at and the versions before the
+// update, the run is reset and Lookup reports the notice.
+func TestAutoUpdate_rebuildNotices(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sb, _ := r.m.Store.Get(ctx)
+	if err := r.m.Store.SetAutoUpdateRun(ctx, sb.ID, runFrom()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Rebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, r.m)
+	d, err := r.m.Lookup(ctx)
+	if err != nil || d.State != apitypes.SandboxStateWarm {
+		t.Fatalf("after the rebuild: %+v, %v", d, err)
+	}
+	if d.AutoUpdate == nil || d.AutoUpdate.At.IsZero() {
+		t.Fatalf("no notice: %+v", d.AutoUpdate)
+	}
+	if !slices.Equal(d.AutoUpdate.From, wantFrom()) {
+		t.Errorf("from = %+v, want %+v", d.AutoUpdate.From, wantFrom())
+	}
+	after, _ := r.m.Store.Get(ctx)
+	if after.AutoUpdateRunning || len(after.AutoUpdateRunFrom) != 0 {
+		t.Errorf("run not reset: %+v", after)
+	}
+	if after.AutoUpdateAt == nil || !after.AutoUpdateAt.Equal(d.AutoUpdate.At) {
+		t.Errorf("row and Lookup disagree: %+v", after)
+	}
+}
+
+// A bring-up that fails after the drop leaves the run: the instance is gone and the next bring-up that ends warm
+// makes it from the new image and reports the update.
+func TestAutoUpdate_runSurvivesAFailedBringUp(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sb, _ := r.m.Store.Get(ctx)
+	if err := r.m.Store.SetAutoUpdateRun(ctx, sb.ID, runFrom()); err != nil {
+		t.Fatal(err)
+	}
+	fc := &failingCreate{Runtime: r.rt}
+	fc.on.Store(true)
+	r.m.Runtime = fc
+	if err := r.m.Rebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, r.m)
+	after, _ := r.m.Store.Get(ctx)
+	if !after.AutoUpdateRunning || !maps.Equal(after.AutoUpdateRunFrom, runFrom()) {
+		t.Fatalf("run after a failed bring-up: %+v", after)
+	}
+	if d := r.m.Describe(ctx); d.AutoUpdate != nil {
+		t.Errorf("notice without an update: %+v", d.AutoUpdate)
+	}
+	fc.on.Store(false)
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d := r.m.Describe(ctx)
+	if d.AutoUpdate == nil || !slices.Equal(d.AutoUpdate.From, wantFrom()) {
+		t.Fatalf("no notice after the update completed: %+v", d.AutoUpdate)
+	}
+	after, _ = r.m.Store.Get(ctx)
+	if after.AutoUpdateRunning {
+		t.Error("run not reset after the notice")
+	}
+}
+
+// A drop that fails keeps the old instance: the run is reset at once, so no warm on it can report an update.
+func TestAutoUpdate_failedDropResetsTheRun(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sb, _ := r.m.Store.Get(ctx)
+	if err := r.m.Store.SetAutoUpdateRun(ctx, sb.ID, runFrom()); err != nil {
+		t.Fatal(err)
+	}
+	r.m.Runtime = failingDelete{Runtime: r.rt}
+	if err := r.m.Rebuild(ctx); code(err) != apitypes.ErrorCodeSandboxUnavailable {
+		t.Fatalf("rebuild with a delete that fails: %v", err)
+	}
+	after, _ := r.m.Store.Get(ctx)
+	if after.AutoUpdateRunning || len(after.AutoUpdateRunFrom) != 0 {
+		t.Errorf("run after a failed drop: %+v", after)
+	}
+	if d := r.m.Describe(ctx); d.AutoUpdate != nil {
+		t.Errorf("notice after a failed drop: %+v", d.AutoUpdate)
+	}
+}
+
+// A row that turns warm on a kept instance has no update to report: the run is reset without a notice.
+func TestAutoUpdate_keptInstanceHasNoNotice(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sb, _ := r.m.Store.Get(ctx)
+	if err := r.m.Store.SetAutoUpdateRun(ctx, sb.ID, runFrom()); err != nil {
+		t.Fatal(err)
+	}
+	starts := r.rt.Starts
+	r.m.Forget()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r.rt.Starts != starts {
+		t.Error("the sandbox was started again")
+	}
+	after, _ := r.m.Store.Get(ctx)
+	if after.AutoUpdateRunning || len(after.AutoUpdateRunFrom) != 0 {
+		t.Errorf("run after a warm on the kept instance: %+v", after)
+	}
+	if d := r.m.Describe(ctx); d.AutoUpdate != nil {
+		t.Errorf("notice without an update: %+v", d.AutoUpdate)
+	}
+}
+
+// A second run while the notice is unseen keeps its from (it shows the whole jump) and moves at to the newest
+// update; the notice is there throughout.
+func TestAutoUpdate_unseenNoticeKeepsItsFrom(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sb, _ := r.m.Store.Get(ctx)
+	at1 := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	if err := r.m.Store.SetAutoUpdateRun(ctx, sb.ID, map[string]string{harness.Claude: "1.0.0"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Store.FinishAutoUpdate(ctx, sb.ID, at1); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Store.SetAutoUpdateRun(ctx, sb.ID, runFrom()); err != nil {
+		t.Fatal(err)
+	}
+	if d := r.m.Describe(ctx); d.AutoUpdate == nil || !d.AutoUpdate.At.Equal(at1) {
+		t.Fatalf("notice before the second run: %+v", d.AutoUpdate)
+	}
+	if err := r.m.Rebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, r.m)
+	d := r.m.Describe(ctx)
+	if d.AutoUpdate == nil {
+		t.Fatal("notice gone after the second run")
+	}
+	if !d.AutoUpdate.At.After(at1) {
+		t.Errorf("at = %v, want after %v", d.AutoUpdate.At, at1)
+	}
+	want := []apitypes.HarnessVersion{{ID: harness.Claude, Version: "1.0.0"}}
+	if !slices.Equal(d.AutoUpdate.From, want) {
+		t.Errorf("from = %+v, want %+v", d.AutoUpdate.From, want)
+	}
+}
+
+// Seen clears the notice only at its own at: a wrong one changes nothing and is no error, the run under way is
+// never touched, and a cleared one tells the change.
+func TestAutoUpdate_seen(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sb, _ := r.m.Store.Get(ctx)
+	at := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	if err := r.m.Store.SetAutoUpdateRun(ctx, sb.ID, runFrom()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Store.FinishAutoUpdate(ctx, sb.ID, at); err != nil {
+		t.Fatal(err)
+	}
+	before := changes(r)
+	if err := r.m.MarkAutoUpdateSeen(ctx, at.Add(time.Minute)); err != nil {
+		t.Fatalf("a mismatch is no error: %v", err)
+	}
+	after, _ := r.m.Store.Get(ctx)
+	if after.AutoUpdateAt == nil || !after.AutoUpdateAt.Equal(at) {
+		t.Errorf("a wrong at cleared the notice: %+v", after.AutoUpdateAt)
+	}
+	if changes(r) != before {
+		t.Error("a wrong at told a change")
+	}
+	if err := r.m.Store.SetAutoUpdateRun(ctx, sb.ID, runFrom()); err != nil {
+		t.Fatal(err)
+	}
+	before = changes(r)
+	if err := r.m.MarkAutoUpdateSeen(ctx, at); err != nil {
+		t.Fatal(err)
+	}
+	after, _ = r.m.Store.Get(ctx)
+	if after.AutoUpdateAt != nil || len(after.AutoUpdateFrom) != 0 {
+		t.Errorf("notice after a matching seen: %+v", after)
+	}
+	if !after.AutoUpdateRunning || !maps.Equal(after.AutoUpdateRunFrom, runFrom()) {
+		t.Errorf("the run was touched: %+v", after)
+	}
+	if changes(r) != before+1 {
+		t.Errorf("changes = %d, want one more", changes(r)-before)
+	}
+}
+
+// A Put of a row read before the owner marked the notice seen never brings it back, and never wipes a run: the
+// upsert writes no run or notice column.
+func TestAutoUpdate_stalePut(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sb, _ := r.m.Store.Get(ctx)
+	at := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	if err := r.m.Store.SetAutoUpdateRun(ctx, sb.ID, runFrom()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Store.FinishAutoUpdate(ctx, sb.ID, at); err != nil {
+		t.Fatal(err)
+	}
+	stale, _ := r.m.Store.Get(ctx) // read before the seen below
+	if err := r.m.MarkAutoUpdateSeen(ctx, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Store.Put(ctx, stale); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := r.m.Store.Get(ctx)
+	if after.AutoUpdateAt != nil {
+		t.Errorf("a stale Put brought the notice back: %+v", after)
+	}
+	if err := r.m.Store.SetAutoUpdateRun(ctx, sb.ID, runFrom()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Store.Put(ctx, stale); err != nil {
+		t.Fatal(err)
+	}
+	after, _ = r.m.Store.Get(ctx)
+	if !after.AutoUpdateRunning || !maps.Equal(after.AutoUpdateRunFrom, runFrom()) {
+		t.Errorf("a stale Put wiped the run: %+v", after)
+	}
+}
+
+// At Flow's start a run left by an operation cut off is reset when its instance still stands; one whose instance
+// is gone stays and reports the update from the next bring-up.
+func TestAutoUpdate_reconcile(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sb, _ := r.m.Store.Get(ctx)
+	if err := r.m.Store.SetAutoUpdateRun(ctx, sb.ID, runFrom()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := r.m.Store.Get(ctx)
+	if after.AutoUpdateRunning {
+		t.Error("a cut-off run whose instance stands was kept")
+	}
+	if err := r.rt.Stop(ctx, InstanceName, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.rt.Delete(ctx, InstanceName); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Store.SetAutoUpdateRun(ctx, sb.ID, runFrom()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	after, _ = r.m.Store.Get(ctx)
+	if !after.AutoUpdateRunning || !maps.Equal(after.AutoUpdateRunFrom, runFrom()) {
+		t.Errorf("a run whose instance is gone was reset: %+v", after)
+	}
+}
+
+// The seen route's body: bad JSON is 400, a wrong at answers 200 with the notice kept, the matching one clears it.
+func TestAutoUpdateSeenAPI(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	a := &API{Manager: r.m}
+	post := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/api/sandbox/auto-update/seen", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		a.MarkSandboxUpdateSeen(w, req)
+		return w
+	}
+	if w := post("{"); w.Code != 400 {
+		t.Errorf("bad JSON: %d %s", w.Code, w.Body)
+	}
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sb, _ := r.m.Store.Get(ctx)
+	at := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	if err := r.m.Store.SetAutoUpdateRun(ctx, sb.ID, runFrom()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Store.FinishAutoUpdate(ctx, sb.ID, at); err != nil {
+		t.Fatal(err)
+	}
+	w := post(`{"at":"2020-01-01T00:00:00Z"}`)
+	var d apitypes.Sandbox
+	if err := json.Unmarshal(w.Body.Bytes(), &d); w.Code != 200 || err != nil {
+		t.Fatalf("a wrong at: %d %s", w.Code, w.Body)
+	}
+	if d.AutoUpdate == nil {
+		t.Error("a wrong at cleared the notice")
+	}
+	body, err := json.Marshal(apitypes.SandboxUpdateSeen{At: at})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w = post(string(body))
+	var seen apitypes.Sandbox
+	if err := json.Unmarshal(w.Body.Bytes(), &seen); w.Code != 200 || err != nil {
+		t.Fatalf("seen: %d %s", w.Code, w.Body)
+	}
+	if seen.AutoUpdate != nil {
+		t.Errorf("notice after a matching seen: %+v", seen.AutoUpdate)
+	}
+}
