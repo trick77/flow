@@ -114,8 +114,8 @@ type Service struct {
 	// CloseTerminals closes a session's terminals in its sandbox (the terminals area's ids) when the session is
 	// stopped or archived: a shell left running would keep the session's credential. nil closes none.
 	CloseTerminals func(ctx context.Context, api flowdproto.API, sessionID string) error
-	// Archived is told, after each archive that marked the session archived (its cleanup pending or not), the
-	// session's id: the previews area drops what it keeps of it at once. Also told after a failed create removed the
+	// Archived is told, after each archive that marked the session archived (its cleanup pending or not) and after each
+	// end of a started one, the session's id: the previews area drops what it keeps of it at once. Also told after a failed create removed the
 	// session's row. Must not block. nil: nobody.
 	Archived func(sessionID string)
 	// Titles, when set, names a session created with a first message and no title of the owner's after that
@@ -3149,9 +3149,11 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 // archive looks again. A flowd older than the route gets a plain stop.
 func (s *Service) stopForGood(ctx context.Context, api flowdproto.API, id string) error {
 	s.closePlan(ctx, api, id)
+	// As stop: a terminal that fails to close does not keep the host running.
+	var termErr error
 	if s.CloseTerminals != nil {
 		if err := s.CloseTerminals(ctx, api, id); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
-			return fmt.Errorf("closing the terminal: %w", err)
+			termErr = fmt.Errorf("closing the terminal: %w", err)
 		}
 	}
 	err := api.EndSession(ctx, id)
@@ -3161,10 +3163,10 @@ func (s *Service) stopForGood(ctx context.Context, api flowdproto.API, id string
 	case errors.Is(err, flowdproto.ErrCleanupIncomplete):
 		s.Log.Warn("an ended session left processes or containers, gone with its archive", "session", id, "err", err)
 	case err != nil && !errors.Is(err, flowdproto.ErrNotFound):
-		return err
+		return errors.Join(termErr, err)
 	}
 	s.hostStopped(ctx, api, id)
-	return nil
+	return termErr
 }
 
 // endLocked ends a started session for good, with its lock held: stopped, mid-turn too, no file removed
@@ -3199,6 +3201,9 @@ func (s *Service) endLocked(ctx context.Context, id string) error {
 		s.kickReports()
 	}
 	s.Publish(ctx, id)
+	if s.Archived != nil {
+		s.Archived(id)
+	}
 	return nil
 }
 

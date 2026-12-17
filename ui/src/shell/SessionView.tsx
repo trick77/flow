@@ -858,16 +858,20 @@ function ChildView({
   // As in MainView: down, the row tells the truth.
   const downState = sandbox?.state !== "warm" ? sandbox?.state : undefined;
   const down = downState !== undefined;
+  // Ended, too: a host killed before it logged its turn's end leaves the turn
+  // open in the log for good.
+  const gone = down || session.endedAt !== undefined;
   const stream = useSessionStream(session.id, {
     EventSource,
-    onStatus: down ? undefined : onStatus,
+    onStatus: gone ? undefined : onStatus,
     sinceSeq: session.lastSeq,
   });
   const shown = useMemo(() => {
     const folded = foldEvents(stream);
-    return down ? hostGone(folded) : folded;
-  }, [stream, down]);
-  const status = down ? session.status : (shown.status ?? session.status);
+    return gone ? hostGone(folded) : folded;
+  }, [stream, gone]);
+  const status = gone ? session.status : (shown.status ?? session.status);
+  const turnOpen = !gone && shown.turnOpen;
   // The same diff panel as a main session's: its toggle, its repos menu, a
   // files card opening it. No plan panel: the child is only looked at. A
   // child working in its lead's worktrees (worksIn) has none of its own:
@@ -877,7 +881,7 @@ function ChildView({
   const diff = useDiffPanel({
     sessionId: diffSession,
     sessionRepos: session.repos,
-    turnOpen: shown.turnOpen,
+    turnOpen,
     // Its own calls and tasks; working in the lead's worktrees, the lead's
     // summary changes too (published on a status change, a turn's end).
     touches: `${shown.fileTouches}|${shown.backgroundTasks.length}|${
@@ -983,8 +987,8 @@ function ChildView({
                 folded={shown}
                 working={status === "working"}
                 provider={session.provider}
-                turnOpen={!down && shown.turnOpen}
-                turnOrigin={down ? undefined : shown.turnOrigin}
+                turnOpen={turnOpen}
+                turnOrigin={gone ? undefined : shown.turnOrigin}
                 sandboxWarm={sandbox?.state === "warm"}
                 readOnly
                 dock={

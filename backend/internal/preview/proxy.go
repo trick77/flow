@@ -300,7 +300,7 @@ func (s *Service) lookup(ctx context.Context, short string, gen uint64) (lookup,
 	}
 	l = lookup{at: now}
 	if len(list) == 1 {
-		l.id, l.archived = list[0].ID, list[0].ArchivedAt != nil || stale
+		l.id, l.archived = list[0].ID, over(list[0]) || stale
 	}
 	if l.archived {
 		s.forget(l.id)

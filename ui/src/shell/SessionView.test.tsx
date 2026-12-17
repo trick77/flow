@@ -220,6 +220,58 @@ describe("SessionView", () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    ["live", undefined, true],
+    ["ended", "2026-11-26T09:00:00Z", false],
+  ])(
+    "a %s child whose log leaves its turn open",
+    async (id, endedAt, working) => {
+      const onStatus = vi.fn();
+      const child = {
+        ...session,
+        id,
+        title: "Kid",
+        parentId: "s1",
+        status: "done",
+        endedAt,
+      } as SessionSummary;
+      const { container } = render(
+        <SessionView
+          session={child}
+          main={session}
+          projectName="app"
+          sandbox={{ state: "warm" }}
+          EventSource={FakeEventSource}
+          onStatus={onStatus}
+        />,
+      );
+      const es = FakeEventSource.forUrl(`/api/sessions/${id}/events`)[0];
+      act(() => {
+        es.open();
+        es.emit(
+          "flow",
+          mk(
+            "message.user",
+            { messageId: "m1", text: "Build it", origin: "user" },
+            { seq: 1 },
+          ),
+        );
+        es.emit(
+          "flow",
+          mk("turn.started", { messageId: "m1" }, { seq: 2, turn: "t1" }),
+        );
+        es.emit(
+          "flow",
+          mk("session.status", { status: "working" }, { seq: 3 }),
+        );
+        es.caughtUp();
+      });
+      await screen.findByText("Build it");
+      expect(container.querySelector(".working") !== null).toBe(working);
+      expect(onStatus.mock.calls.length > 0).toBe(working);
+    },
+  );
+
   it("shows a child's log only, and reads nothing but its stream", async () => {
     const openSession = vi.fn();
     const child = {

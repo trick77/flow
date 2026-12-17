@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
 )
 
@@ -22,14 +23,18 @@ func (s *Supervisor) EndSession(ctx context.Context, id string) error {
 		return invalid("session id %q", id)
 	}
 	defer s.lock(layout.HostUnit(id))()
-	if err := s.closeSessionTerminals(ctx, id); err != nil {
-		return err
-	}
-	if err := s.stopHost(ctx, id, event.ShutdownReasonArchive); err != nil {
+	// A terminal that does not close fails the end, but never keeps the host running.
+	termErr := s.closeSessionTerminals(ctx, id)
+	if err := errors.Join(termErr, s.stopHost(ctx, id, event.ShutdownReasonArchive)); err != nil {
 		return err
 	}
 	s.pruneAttachments(id)
 	sp, err := s.readSpec(id)
+	if errors.Is(err, errPlantedPath) {
+		// As StopSession's remove: no spec flowd made. An error here would keep the session from ever being ended.
+		s.dropOpenCodeSession(ctx, id)
+		return fmt.Errorf("%w: session %s: %w", flowdproto.ErrNotFound, id, err)
+	}
 	if err != nil {
 		return err
 	}

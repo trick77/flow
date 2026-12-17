@@ -363,6 +363,23 @@ func TestService_Forget(t *testing.T) {
 	}
 }
 
+// An ended session serves no preview: whatever listens on its port by now is another session's.
+func TestPreview_ended(t *testing.T) {
+	r := newRig(t)
+	ended := time.Now()
+	r.store.m[idA] = sessions.Session{ID: idA, EndedAt: &ended}
+	api := r.s.API()
+	if w := r.call(api.ListPreviews, "GET", idA, "", ""); errCode(t, w) != apitypes.ErrorCodeSessionArchived {
+		t.Errorf("list: %d %s", w.Code, w.Body)
+	}
+	if w := r.call(api.OpenPreview, "POST", idA, "", `{"port":9000}`); errCode(t, w) != apitypes.ErrorCodeSessionArchived {
+		t.Errorf("open: %d %s", w.Code, w.Body)
+	}
+	if w := r.get(hostA, "/", true, nil); w.Code != http.StatusNotFound {
+		t.Errorf("preview host: %d", w.Code)
+	}
+}
+
 // A lookup whose store read predates the archive, with Forget landing before it caches, neither caches the stale
 // live entry nor serves it: the archive wins.
 func TestService_ForgetDuringLookup(t *testing.T) {
