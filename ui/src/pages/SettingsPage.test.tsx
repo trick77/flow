@@ -32,6 +32,7 @@ const profile: Profile = {
   notifyTurnDone: true,
   notifyTurnFailed: true,
   notifySystem: true,
+  sandboxAutoUpdate: true,
 };
 
 const token: ApiKey = {

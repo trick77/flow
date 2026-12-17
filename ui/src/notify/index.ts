@@ -15,3 +15,4 @@ export {
 } from "./store";
 export { useOwnedSlots } from "./useOwnedSlots";
 export { useSandboxNotice } from "./useSandboxNotice";
+export { useSandboxUpdateNotice } from "./useSandboxUpdateNotice";

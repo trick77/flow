@@ -1072,6 +1072,13 @@ button.set-row-head:focus-visible {
   gap: 6px;
   flex: 0 0 auto;
 }
+/* A switch in a line's control places its hidden input, as in .field
+   label.check and .set-row-value .check; an unplaced one lies where the
+   unscrolled page would be and focusing it scrolls the page. */
+.set-row-ctl label.check {
+  position: relative;
+  cursor: pointer;
+}
 .set-row-note {
   margin: -4px 14px 12px;
   color: var(--color-muted-2);

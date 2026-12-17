@@ -1053,3 +1053,10 @@ export type SandboxAction = "start" | "stop" | "rebuild";
 export function sandboxAction(action: SandboxAction): Promise<Sandbox> {
   return request<Sandbox>("POST", `/api/sandbox/${action}`);
 }
+
+// markSandboxUpdateSeen marks the notice of the sandbox's auto-update as
+// seen. Only an at that matches the notice's own clears it: the notice is
+// already gone on the server when another tab or device saw it first.
+export function markSandboxUpdateSeen(at: string): Promise<Sandbox> {
+  return request<Sandbox>("POST", "/api/sandbox/auto-update/seen", { at });
+}

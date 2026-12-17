@@ -55,6 +55,7 @@ const profile: Profile = {
   notifyTurnDone: true,
   notifyTurnFailed: true,
   notifySystem: true,
+  sandboxAutoUpdate: true,
 };
 
 const json = (status: number, body: unknown) =>

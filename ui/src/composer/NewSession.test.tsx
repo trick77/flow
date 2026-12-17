@@ -109,6 +109,7 @@ const profile: Profile = {
   notifyTurnDone: true,
   notifyTurnFailed: true,
   notifySystem: true,
+  sandboxAutoUpdate: true,
 };
 
 // withDefaults gives riptide (p1) and harbor (p2) these stored defaults.
