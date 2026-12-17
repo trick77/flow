@@ -30,6 +30,10 @@ func TestChatRole(t *testing.T) {
 		"![what it shows](name.svg)",
 		"ToolSearch",
 		"`flow` tools",
+		"`propose_action`, one call per action",
+		"Never claim it is done.",
+		"use the filter (project, status, settled, idleDays)",
+		"Done shelf: `settled: true`",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("ChatRole lacks %q:\n%s", want, text)

@@ -304,9 +304,10 @@ const mockWriterDescription = "Writes the files of one static UI mock under the 
 
 // ChatRole is a chat's role text (StartSpec.RolePrompt): the Flow chat answers across all projects and about Flow
 // itself (its own state from the `flow` tools, never estimated) and changes nothing (the sidecar's canUseTool
-// refuses every tool that could). Where a path is fixed it is built from layout's constants, never retyped. The
-// language comes from the owner's preferences (host.OwnerPrompt), which the sidecar appends before this text: a
-// plain "language of the question" here would come last and win.
+// refuses every tool that could): an action the owner asks for it proposes (propose_action), and only the owner's
+// click on the proposal's card applies it. Where a path is fixed it is built from layout's constants, never
+// retyped. The language comes from the owner's preferences (host.OwnerPrompt), which the sidecar appends before this
+// text: a plain "language of the question" here would come last and win.
 func ChatRole() string {
 	return "## Chat\n\n" +
 		"You answer the owner's questions about the projects of this sandbox and about Flow itself. Answer only: " +
@@ -320,6 +321,12 @@ func ChatRole() string {
 		"questions about Flow itself are answered from " + layout.FlowDocs + ".\n" +
 		"- Flow's own state (running version, costs, plan limits, load, sessions, schedules, flaky tests, egress): " +
 		"answered from the `flow` tools, never estimated; the tools are deferred, find them with ToolSearch.\n" +
+		"- Asked to archive, settle, unsettle, pin, unpin or mark seen sessions, to run, enable, disable or " +
+		"acknowledge a schedule, or to keep, close or reopen ideas: propose it with `propose_action`, one call per " +
+		"action, and say the owner applies it with the button on its card. Never claim it is done. For \"all ...\" " +
+		"use the filter (project, status, settled, idleDays), never ids picked from a list. `status` is the run " +
+		"status (`done` after every finished turn); the sessions the owner calls done are the sidebar's Done " +
+		"shelf: `settled: true`. A filter's archive leaves pinned sessions out.\n" +
 		"- \"Have we solved this anywhere?\": search BOTH the checkouts AND the .history of EVERY project.\n" +
 		"- One finding per line, grouped by project: a session as `0189c4f2-8a3b-7c1d-9e4f-2a6b8c0d1e3f` (the " +
 		"session id the .history file name ends with), a file as `path:line`, one sentence each.\n" +

@@ -116,8 +116,14 @@ type Projects interface {
 }
 
 // Service decides the chat's tool calls on the areas' reads; every field names the area that answers one kind of
-// question. It reads nothing a request can change.
+// question. It only reads, but for propose_action's one write: a proposal stored for the owner to apply
+// (chats.Service.Apply), never the action itself.
 type Service struct {
+	// Proposals keeps propose_action's proposals; Ideas resolves its idea ids.
+	Proposals Proposals
+	Ideas     Ideas
+	// Now is the clock of idleDays, time.Now by default.
+	Now       func() time.Time
 	Chats     Chats
 	System    System
 	Sandbox   Sandbox
@@ -134,7 +140,7 @@ type Service struct {
 // Decide answers one chat.tool request with flowdproto.ChatToolReply{Text}, the tool's answer as compact JSON, or the
 // error the control reply reports. Only a chat with an answer being produced may call: flowd identifies the caller
 // from its session's MCP token and nothing binds the call further, which is right for tools that only read the
-// owner's own data.
+// owner's own data or propose what only the owner applies.
 func (s *Service) Decide(ctx context.Context, r flowdproto.ControlRequest) (any, error) {
 	c, err := s.Chats.Get(ctx, r.Session)
 	if errors.Is(err, chats.ErrNotFound) {
@@ -161,16 +167,18 @@ func (s *Service) Decide(ctx context.Context, r flowdproto.ControlRequest) (any,
 	}
 	tctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	text, err := s.text(tctx, in.Tool, m)
+	text, err := s.text(tctx, c.ID, in.Tool, m)
 	if err != nil {
 		return nil, err
 	}
 	return flowdproto.ChatToolReply{Text: text}, nil
 }
 
-// text is one tool's answer as compact JSON.
-func (s *Service) text(ctx context.Context, tool string, args map[string]json.RawMessage) (string, error) {
+// text is one tool's answer as compact JSON; chatID is the calling chat's.
+func (s *Service) text(ctx context.Context, chatID, tool string, args map[string]json.RawMessage) (string, error) {
 	switch tool {
+	case "propose_action":
+		return s.proposeAction(ctx, chatID, args)
 	case "flow_status":
 		return s.flowStatus(ctx, args)
 	case "system_load":

@@ -613,9 +613,12 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	if !ok {
 		return nil, nil, nil, nil, nil, errors.New("the egress area is not the wired instance")
 	}
+	// The ideas a proposal resolves and the owner's apply creates or closes; the service keeps no state.
+	ideaSvc := &ideas.Service{Store: ideas.SQL{DB: db}}
 	svc.ChatTools = &chattools.Service{Chats: chats.SQL{DB: db}, System: systemAPI, Sandbox: manager,
 		Journal: sandboxesAPI, Harnesses: harnessesAPI, Usage: usageAPI, Sessions: sessionsAPI, Schedules: schedulesAPI,
-		Checks: checksAPI.Service, Egress: egressAPI, Projects: projectStore}
+		Checks: checksAPI.Service, Egress: egressAPI, Projects: projectStore, Ideas: ideaSvc,
+		Proposals: chats.SQL{DB: db}}
 	svc.ProjectReady = manager.ProjectReady
 	svc.Limits = manager.SessionLimits
 	svc.Replay = cfg.SessionReplay
@@ -754,7 +757,8 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	// id (chats.UsageProject) and the app stream says when its list changed. Its agent's credential is a new
 	// session's default (the catalog's rule, never a second copy of it here).
 	chatSvc := &chats.Service{Store: chats.SQL{DB: db}, Sandboxes: manager, Meter: meter, Hub: hub, Publish: publish,
-		Log: areaLog("chats"), Limits: manager.SessionLimits, Preferences: svc.Preferences}
+		Log: areaLog("chats"), Limits: manager.SessionLimits, Preferences: svc.Preferences,
+		Sessions: svc, Schedules: sched, Ideas: ideaSvc}
 	chatSvc.Auth = func(ctx context.Context) (event.ClaudeAuth, bool) {
 		keys, err := creds.Keys(ctx)
 		if err != nil {
