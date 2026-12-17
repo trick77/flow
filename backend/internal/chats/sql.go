@@ -3,9 +3,11 @@ package chats
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
+	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/store"
 )
 
@@ -171,6 +173,75 @@ func (s SQL) Beyond(ctx context.Context, keep int) ([]Chat, error) {
 // Delete removes one chat, ErrNotFound when there is none.
 func (s SQL) Delete(ctx context.Context, id string) error {
 	res, err := s.DB.ExecContext(ctx, `DELETE FROM chats WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	return affected(res)
+}
+
+// InsertProposal stores one proposal of a live chat: ErrNotFound when the chat is unknown or removed (the insert
+// and the check are one statement, so a chat removed in between leaves no proposal behind).
+func (s SQL) InsertProposal(ctx context.Context, p Proposal) error {
+	items, err := json.Marshal(p.Items)
+	if err != nil {
+		return err
+	}
+	res, err := s.DB.ExecContext(ctx, `INSERT INTO chat_proposals (id, chat_id, action, items, created_at)
+		SELECT ?, id, ?, ?, ? FROM chats WHERE id = ? AND removed_at IS NULL`,
+		p.ID, string(p.Action), string(items), store.Format(p.CreatedAt), p.ChatID)
+	if err != nil {
+		return err
+	}
+	return affected(res)
+}
+
+// Proposal reads one proposal of the chat; one of another chat is not found.
+func (s SQL) Proposal(ctx context.Context, chatID, id string) (Proposal, error) {
+	var p Proposal
+	var action, items, created string
+	var applied, results sql.NullString
+	err := s.DB.QueryRowContext(ctx, `SELECT id, chat_id, action, items, created_at, applied_at, results
+		FROM chat_proposals WHERE id = ? AND chat_id = ?`, id, chatID).
+		Scan(&p.ID, &p.ChatID, &action, &items, &created, &applied, &results)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Proposal{}, ErrNotFound
+	}
+	if err != nil {
+		return Proposal{}, err
+	}
+	p.Action, p.CreatedAt, p.AppliedAt = apitypes.ChatProposalAction(action), store.Parse(created),
+		store.ParseNull(applied)
+	if err := json.Unmarshal([]byte(items), &p.Items); err != nil {
+		return Proposal{}, err
+	}
+	if results.Valid {
+		if err := json.Unmarshal([]byte(results.String), &p.Results); err != nil {
+			return Proposal{}, err
+		}
+	}
+	return p, nil
+}
+
+// ClaimProposal marks the proposal applied at at, only while it is not: false when another apply claimed it first.
+// The one statement is what makes an apply happen once, whatever races it.
+func (s SQL) ClaimProposal(ctx context.Context, id string, at time.Time) (bool, error) {
+	res, err := s.DB.ExecContext(ctx, `UPDATE chat_proposals SET applied_at = ? WHERE id = ? AND applied_at IS NULL`,
+		store.Format(at), id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// SetProposalResults records a claimed proposal's results; ErrNotFound when its chat (and with it the proposal) went
+// meanwhile.
+func (s SQL) SetProposalResults(ctx context.Context, id string, results []apitypes.ChatProposalResult) error {
+	raw, err := json.Marshal(results)
+	if err != nil {
+		return err
+	}
+	res, err := s.DB.ExecContext(ctx, `UPDATE chat_proposals SET results = ? WHERE id = ?`, string(raw), id)
 	if err != nil {
 		return err
 	}

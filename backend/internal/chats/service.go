@@ -56,6 +56,9 @@ type Store interface {
 	SetSeen(ctx context.Context, id string, seq int64) error
 	SetRemoved(ctx context.Context, id string, at time.Time) error
 	Beyond(ctx context.Context, keep int) ([]Chat, error)
+	Proposal(ctx context.Context, chatID, id string) (Proposal, error)
+	ClaimProposal(ctx context.Context, id string, at time.Time) (bool, error)
+	SetProposalResults(ctx context.Context, id string, results []apitypes.ChatProposalResult) error
 }
 
 // Sandboxes is what chats need of the sandboxes area (the shape sessions.Sandboxes has).
@@ -80,6 +83,11 @@ type Service struct {
 	Store     Store
 	Sandboxes Sandboxes
 	Meter     Meter
+	// Sessions, Schedules and Ideas carry out a proposal the owner applies (Apply); the chat's agent reaches none of
+	// them.
+	Sessions  Sessions
+	Schedules Schedules
+	Ideas     Ideas
 	// Auth is the credential a chat's agent runs on: what a new session's default is (the catalog's first usable
 	// mode), false when the stored keys and the login give none. Injected from cmd/flow.
 	Auth func(ctx context.Context) (event.ClaudeAuth, bool)

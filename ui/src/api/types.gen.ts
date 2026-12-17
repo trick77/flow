@@ -2771,3 +2771,48 @@ export interface ChatQuestion {
   /** The question asked. */
   text: string;
 }
+
+/**
+ * What a proposal does to each item: a session's archive (never dropping work), settle, unsettle,
+ * seen, pin, unpin; a schedule's run now, enable, disable, acknowledge; an idea's create, done,
+ * reopen.
+ */
+export type ChatProposalAction = "archive" | "settle" | "unsettle" | "seen" | "pin" | "unpin" | "schedule_run" | "schedule_enable" | "schedule_disable" | "schedule_acknowledge" | "idea_create" | "idea_done" | "idea_reopen";
+export const CHAT_PROPOSAL_ACTION_VALUES: readonly ChatProposalAction[] = ["archive", "settle", "unsettle", "seen", "pin", "unpin", "schedule_run", "schedule_enable", "schedule_disable", "schedule_acknowledge", "idea_create", "idea_done", "idea_reopen"];
+
+export interface ChatProposalItem {
+  /**
+   * The session's, schedule's or idea's id; for idea_create the item's index in the proposal ("0", "1",
+   * …).
+   */
+  id: string;
+  /** The session's title, the schedule's name, the idea's text (for idea_create the text to keep). */
+  title: string;
+  /** The project of a session or idea; absent for a schedule. */
+  projectId?: string;
+}
+
+export interface ChatProposalResult {
+  /** The item's id. */
+  id: string;
+  ok: boolean;
+  code?: ErrorCode;
+}
+
+export interface ChatProposal {
+  id: string;
+  chatId: string;
+  action: ChatProposalAction;
+  /** Every item the proposal resolved, in its order. */
+  items: ChatProposalItem[];
+  createdAt: string;
+  /** When the owner applied it. Absent: not yet. */
+  appliedAt?: string;
+  /** One per item applied, in the proposal's order; empty until applied (and while the apply still runs). */
+  results: ChatProposalResult[];
+}
+
+export interface ChatProposalApply {
+  /** The ids of the proposal's items to apply: at least one, each once. */
+  items: string[];
+}

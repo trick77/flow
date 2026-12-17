@@ -2,7 +2,7 @@
 
 # Database schema
 
-44 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+45 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -23,6 +23,30 @@ Go types:
 Indexes:
 
 - `sqlite_autoindex_api_tokens_2` (`hash`) unique
+
+## chat_proposals
+
+Go types:
+
+- `chats.Proposal` (internal/chats): Proposal is an action the chat's agent proposed: Flow resolved its items when the agent asked, and nothing of it runs until the owner applies it (Service.Apply), once.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | yes |  | 1 |
+| `chat_id` | TEXT | no |  |  |
+| `action` | TEXT | no |  |  |
+| `items` | TEXT | no |  |  |
+| `created_at` | TEXT | no |  |  |
+| `applied_at` | TEXT | yes |  |  |
+| `results` | TEXT | yes |  |  |
+
+Foreign keys:
+
+- `chat_id` → `chats` (`id`), on delete CASCADE
+
+Indexes:
+
+- `chat_proposals_chat` (`chat_id`)
 
 ## chats
 
@@ -1301,6 +1325,15 @@ erDiagram
         TEXT expires_at
         TEXT last_used_at
     }
+    chat_proposals {
+        TEXT id PK
+        TEXT chat_id FK
+        TEXT action
+        TEXT items
+        TEXT created_at
+        TEXT applied_at
+        TEXT results
+    }
     chats {
         TEXT id PK
         TEXT title
@@ -1893,6 +1926,7 @@ erDiagram
         INTEGER processes
         INTEGER process_limit
     }
+    chat_proposals }o--|| chats : "chat_id"
     check_failures }o--|| check_runs : "run_id"
     check_runs }o--|| projects : "project_id"
     course_decisions }o--|| projects : "project_id"

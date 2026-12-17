@@ -955,6 +955,23 @@
         "parameters": [{ "name": "name", "in": "path", "required": true, "description": "A bare .svg file name from the chat's directory.", "schema": { "type": "string" } }],
         "responses": { "200": { "description": "The file.", "content": { "image/svg+xml": { "schema": { "type": "string", "format": "binary" } } } }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
+    },
+    "/api/chats/{chatId}/proposals/{proposalId}": {
+      "parameters": [{ "$ref": "#/components/parameters/ChatID" }, { "$ref": "#/components/parameters/ProposalID" }],
+      "get": {
+        "tags": ["chats"], "operationId": "getChatProposal", "x-flow-area": "chats",
+        "summary": "Read a proposal", "description": "An action the chat's agent proposed (propose_action), with its results once applied.",
+        "responses": { "200": { "description": "The proposal.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ChatProposal" } } } }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/chats/{chatId}/proposals/{proposalId}/apply": {
+      "parameters": [{ "$ref": "#/components/parameters/ChatID" }, { "$ref": "#/components/parameters/ProposalID" }],
+      "post": {
+        "tags": ["chats"], "operationId": "applyChatProposal", "x-flow-area": "chats",
+        "summary": "Apply a proposal", "description": "Executes the proposal's action on the items chosen, one at a time, in the proposal's order; a proposal is applied once. An item that fails does not stop the rest: its result says why (archive never drops work: work_would_be_lost leaves that session to the owner's archive dialog). Items not a subset of the proposal's, or a proposal applied already: conflict.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ChatProposalApply" } } } },
+        "responses": { "200": { "description": "Applied, with a result per chosen item.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ChatProposal" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
     }
   },
   "components": {
@@ -979,7 +996,8 @@
       "Port": { "name": "port", "in": "path", "required": true, "description": "Port in the sandbox; 0 is the files of the session's directory.", "schema": { "type": "integer" } },
       "RuleID": { "name": "ruleId", "in": "path", "required": true, "description": "Egress rule id.", "schema": { "type": "string" } },
       "AskID": { "name": "askId", "in": "path", "required": true, "description": "Egress question id.", "schema": { "type": "string" } },
-      "ChatID": { "name": "chatId", "in": "path", "required": true, "description": "Chat id.", "schema": { "type": "string" } }
+      "ChatID": { "name": "chatId", "in": "path", "required": true, "description": "Chat id.", "schema": { "type": "string" } },
+      "ProposalID": { "name": "proposalId", "in": "path", "required": true, "description": "Chat proposal id.", "schema": { "type": "string" } }
     },
     "responses": {
       "Error": { "description": "An error code.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } },
@@ -2892,6 +2910,49 @@
         "type": "object", "required": ["text"],
         "properties": {
           "text": { "type": "string", "description": "The question asked." }
+        }
+      },
+      "ChatProposalAction": {
+        "type": "string",
+        "description": "What a proposal does to each item: a session's archive (never dropping work), settle, unsettle, seen, pin, unpin; a schedule's run now, enable, disable, acknowledge; an idea's create, done, reopen.",
+        "enum": [
+          "archive", "settle", "unsettle", "seen", "pin", "unpin",
+          "schedule_run", "schedule_enable", "schedule_disable", "schedule_acknowledge",
+          "idea_create", "idea_done", "idea_reopen"
+        ]
+      },
+      "ChatProposalItem": {
+        "type": "object", "required": ["id", "title"],
+        "properties": {
+          "id": { "type": "string", "description": "The session's, schedule's or idea's id; for idea_create the item's index in the proposal (\"0\", \"1\", …)." },
+          "title": { "type": "string", "description": "The session's title, the schedule's name, the idea's text (for idea_create the text to keep)." },
+          "projectId": { "type": "string", "description": "The project of a session or idea; absent for a schedule." }
+        }
+      },
+      "ChatProposalResult": {
+        "type": "object", "required": ["id", "ok"],
+        "properties": {
+          "id": { "type": "string", "description": "The item's id." },
+          "ok": { "type": "boolean" },
+          "code": { "$ref": "#/components/schemas/ErrorCode" }
+        }
+      },
+      "ChatProposal": {
+        "type": "object", "required": ["id", "chatId", "action", "items", "createdAt", "results"],
+        "properties": {
+          "id": { "type": "string" },
+          "chatId": { "type": "string" },
+          "action": { "$ref": "#/components/schemas/ChatProposalAction" },
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/ChatProposalItem" }, "description": "Every item the proposal resolved, in its order." },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "appliedAt": { "type": "string", "format": "date-time", "description": "When the owner applied it. Absent: not yet." },
+          "results": { "type": "array", "items": { "$ref": "#/components/schemas/ChatProposalResult" }, "description": "One per item applied, in the proposal's order; empty until applied (and while the apply still runs)." }
+        }
+      },
+      "ChatProposalApply": {
+        "type": "object", "required": ["items"],
+        "properties": {
+          "items": { "type": "array", "items": { "type": "string" }, "description": "The ids of the proposal's items to apply: at least one, each once." }
         }
       }
     }
