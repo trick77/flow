@@ -6,33 +6,29 @@ import { Icon, type IconName } from "../shell";
 import { useChatState } from "./ChatProvider";
 import { ChatTimeline } from "./ChatTimeline";
 
-// EmptyView: one line and the example questions; a click asks one.
+// EmptyView: one line and what can be asked, as a plain list (no clicks).
 function EmptyView() {
-  const chat = useChatState();
   const { t } = useTranslation("chat");
-  const sugs: { key: string; sub: string; icon: IconName }[] = [
-    { key: "sugSearch", sub: "sugSearchSub", icon: "search" },
-    { key: "sugFlow", sub: "sugFlowSub", icon: "info" },
-    { key: "sugShot", sub: "sugShotSub", icon: "info" },
-  ];
+  const cans = [
+    { key: "canProjects", sub: "canProjectsSub", icon: "repo" },
+    { key: "canFlow", sub: "canFlowSub", icon: "help" },
+    { key: "canState", sub: "canStateSub", icon: "system" },
+    { key: "canDiagram", sub: "canDiagramSub", icon: "image" },
+  ] as const satisfies readonly { key: string; sub: string; icon: IconName }[];
   return (
     <div className="fc-empty">
       <p className="fc-lead">{t("lead")}</p>
-      {sugs.map((s) => (
-        <button
-          key={s.key}
-          type="button"
-          className="fc-sug"
-          disabled={chat.pending}
-          onClick={() => chat.ask(t(s.key as "sugSearch"))}
-        >
-          <Icon name={s.icon} />
-          <span>
-            {t(s.key as "sugSearch")}
-            <span className="d">{t(s.sub as "sugSearchSub")}</span>
-          </span>
-        </button>
-      ))}
+      <ul className="fc-can">
+        {cans.map((c) => (
+          <li key={c.key}>
+            <Icon name={c.icon} />
+            <span>
+              {t(c.key)}
+              <span className="d">{t(c.sub)}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

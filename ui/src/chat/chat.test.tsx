@@ -209,10 +209,19 @@ describe("Flow chat panel", () => {
     expect(icon).toHaveFocus();
   });
 
-  it("asks a suggestion in a new chat and shows the streamed answer", async () => {
+  it("lists what can be asked, as text and not as buttons", () => {
+    setup({});
+    openPanel();
+    expect(screen.getByText(en.canProjects)).toBeInTheDocument();
+    expect(screen.getByText(en.canState)).toBeInTheDocument();
+    expect(screen.getByText(en.canProjects).closest("button")).toBeNull();
+  });
+
+  it("asks a question in a new chat and shows the streamed answer", async () => {
     const calls = setup({ "POST /api/chats": json(201, chat({ id: "c1" })) });
     openPanel();
-    fireEvent.click(screen.getByText(en.sugSearch));
+    type(QUESTION);
+    fireEvent.keyDown(field(), { key: "Enter" });
     await waitFor(() =>
       expect(
         calls.some((c) => c.method === "POST" && c.url === "/api/chats"),
@@ -220,18 +229,20 @@ describe("Flow chat panel", () => {
     );
     expect(
       calls.find((c) => c.method === "POST" && c.url === "/api/chats")?.body,
-    ).toEqual({ text: en.sugSearch });
+    ).toEqual({ text: QUESTION });
     await waitFor(() => {
       chatStream("c1");
     });
     send(
       "c1",
-      userEvent(en.sugSearch, 1),
+      userEvent(QUESTION, 1),
       mk("turn.started", { messageId: "m1" }, { seq: 2 }),
       textEvent(ANSWER, 3),
       turnEnd(4),
     );
-    expect(await screen.findByText(en.sugSearch)).toBeInTheDocument();
+    expect(
+      await screen.findByText(QUESTION, { selector: ".bubble" }),
+    ).toBeInTheDocument();
     expect(screen.getByText(ANSWER)).toBeInTheDocument();
   });
 
@@ -548,9 +559,6 @@ describe("Flow chat panel", () => {
     // The request is out: the panel takes nothing more meanwhile.
     expect(field()).toBeDisabled();
     expect(screen.getByRole("button", { name: en.send })).toBeDisabled();
-    for (const sug of [en.sugSearch, en.sugFlow, en.sugShot]) {
-      expect(screen.getByText(sug).closest("button")).toBeDisabled();
-    }
     fireEvent.keyDown(field(), { key: "Enter" });
     fireEvent.click(screen.getByRole("button", { name: en.send }));
     await waitFor(() =>
