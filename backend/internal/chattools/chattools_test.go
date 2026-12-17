@@ -488,6 +488,25 @@ func TestDecide_caps(t *testing.T) {
 	}
 }
 
+// Ended sessions come last, however new: the cap never drops a live one for them.
+func TestListActivity_endedLast(t *testing.T) {
+	r := newRig(t)
+	items := []apitypes.SessionSummary{{ID: "live", ProjectID: "p1", Title: "t", LastActivityAt: time.Unix(0, 0)}}
+	for i := range 60 {
+		items = append(items, apitypes.SessionSummary{ID: fmt.Sprintf("s%02d", i), ProjectID: "p1", Title: "t",
+			LastActivityAt: time.Unix(int64(i+1), 0), EndedAt: &time.Time{}})
+	}
+	r.sessions.list = apitypes.SessionList{Items: items}
+	text, err := r.call(t, "list_activity", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	group := object(t, text)["projects"].([]any)[0].(map[string]any)
+	if first := group["sessions"].([]any)[0].(map[string]any)["id"]; first != "live" {
+		t.Errorf("first %v, want live", first)
+	}
+}
+
 // An answer over the byte budget sheds entries until it fits, and its counters say what went.
 func TestDecide_byteBudget(t *testing.T) {
 	r := newRig(t)

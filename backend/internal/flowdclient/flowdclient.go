@@ -317,6 +317,12 @@ func (c *Client) StopSession(ctx context.Context, id string, remove bool) error 
 	return c.call(ctx, http.MethodDelete, "/v1/sessions/"+url.PathEscape(id)+"?remove="+strconv.FormatBool(remove), nil, nil)
 }
 
+// EndSession implements flowdproto.API; a flowd that predates the route (404) is ErrUnsupported.
+func (c *Client) EndSession(ctx context.Context, id string) error {
+	return previewLogErr(c.call(ctx, http.MethodPost, "/v1/sessions/"+url.PathEscape(id)+"/end", nil, nil),
+		flowdproto.RouteSessionEnd)
+}
+
 // DropSessionLog implements flowdproto.API: flowd's cleanup_incomplete refusal is ErrCleanupIncomplete, its not_found
 // ErrNotFound; a flowd that predates the route (404 without that code) is ErrUnsupported, never a not_found counted as
 // done.

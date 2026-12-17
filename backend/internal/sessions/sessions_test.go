@@ -453,22 +453,6 @@ func (f *failingEnsure) StopSession(ctx context.Context, id string, remove bool)
 	return f.failingCommand.StopSession(ctx, id, remove)
 }
 
-// unavailableEnsure is a host that made the session's worktrees and then refused it for a provider it cannot run.
-type unavailableEnsure struct {
-	failingCommand
-	removed bool
-}
-
-func (f *unavailableEnsure) EnsureSession(ctx context.Context, s flowdproto.SessionSpec) (flowdproto.SessionState, error) {
-	_, _ = f.Fake.EnsureSession(ctx, s)
-	return flowdproto.SessionState{}, flowdproto.ErrProviderUnavailable
-}
-
-func (f *unavailableEnsure) StopSession(ctx context.Context, id string, remove bool) error {
-	f.removed = remove
-	return f.failingCommand.StopSession(ctx, id, remove)
-}
-
 // countingCommand counts the message.send commands that reach the host.
 type countingCommand struct {
 	*flowdfake.Fake

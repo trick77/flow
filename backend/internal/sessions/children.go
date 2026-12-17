@@ -383,8 +383,8 @@ func (s *Service) listStarted(ctx context.Context, caller Session, query string)
 	return out, nil
 }
 
-// listAll is what caller is told of every other session not archived that query matches, most recently active
-// first, at most flowdproto.ListAllMax.
+// listAll is what caller is told of every other session neither archived nor ended that query matches, most recently
+// active first, at most flowdproto.ListAllMax: ended ones take no message and would push live ones out.
 func (s *Service) listAll(ctx context.Context, caller Session, query string) ([]flowdproto.ChildInfo, error) {
 	list, err := s.Store.List(ctx, ListFilter{})
 	if err != nil {
@@ -396,7 +396,7 @@ func (s *Service) listAll(ctx context.Context, caller Session, query string) ([]
 		if len(out) == flowdproto.ListAllMax {
 			break
 		}
-		if se.ID == caller.ID {
+		if se.ID == caller.ID || over(se) {
 			continue
 		}
 		info, ok, err := s.listed(ctx, se, names, query)

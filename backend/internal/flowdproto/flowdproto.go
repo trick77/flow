@@ -76,6 +76,7 @@ const (
 	RouteFlakyTestsPut  = "PUT /v1/projects/{dir}/flaky-tests"
 	RouteAttachmentPut  = "PUT /v1/sessions/{id}/attachments/{attachment}"
 	RouteAttachmentGet  = "GET /v1/sessions/{id}/attachments/{attachment}"
+	RouteSessionEnd     = "POST /v1/sessions/{id}/end"
 	RouteSessionLogDrop = "DELETE /v1/sessions/{id}/log"
 	RouteTaskOutput     = "GET /v1/sessions/{id}/tasks/{task}/output"
 	RouteBranchRename   = "POST /v1/sessions/{id}/branch"
@@ -1152,6 +1153,10 @@ type API interface {
 	// state; events.jsonl, spec.json and the committed attachments stay. A directory another session claims is left
 	// alone. On the wire: DELETE ...?remove=true.
 	StopSession(ctx context.Context, id string, remove bool) error
+	// EndSession stops the host for good and keeps every file: an open plan expires, the session's terminals, the
+	// processes and containers of its own directory and its OpenCode session go; worktrees, branches, directory, claim
+	// and log stay for the archive. ErrCleanupIncomplete: the host stopped, some of the rest did not go.
+	EndSession(ctx context.Context, id string) error
 	// DropSessionLog removes the session's log directory whole (events.jsonl, spec.json, attachments), after its
 	// archive. ErrCleanupIncomplete, nothing removed, while the host unit is active or the session directory's claim
 	// still names id (the archive's cleanup is not finished: retry it, then this). ErrNotFound when there is no log

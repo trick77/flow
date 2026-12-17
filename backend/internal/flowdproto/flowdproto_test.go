@@ -42,7 +42,7 @@ func TestCompatible(t *testing.T) {
 func TestRoutesAreServeMuxPatterns(t *testing.T) {
 	mux := http.NewServeMux()
 	for _, r := range []string{RouteHello, RouteEnv, RouteRepos, RouteSessionPut, RouteSessionGet,
-		RouteSessionDelete, RouteCommands, RouteEvents, RouteDiff, RouteControl, RouteControlReply,
+		RouteSessionDelete, RouteSessionEnd, RouteCommands, RouteEvents, RouteDiff, RouteControl, RouteControlReply,
 		RouteTerminalPut, RouteTerminalAttach, RouteTerminalDelete, RoutePort, RoutePorts, RouteStats, RouteJobPut, RouteJobGet,
 		RouteJobLog, RouteJournal, RouteSecretPut, RouteSecretDelete,
 		RoutePreviewLogPut, RoutePreviewLogDrop, RouteFlakyTestsPut} {
