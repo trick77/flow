@@ -363,7 +363,7 @@ export const timeline = {
   previewStopped: "Not running any more.",
   filesChanged_one: "{{n}} file changed",
   filesChanged_other: "{{n}} files changed",
-  filesShowDiff: "Show the diff",
+  filesShowDiff: "Show or hide the diff",
   todos: "Todos",
   todosDone: "{{done}} of {{total}}",
   workingNow: "Working…",

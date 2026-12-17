@@ -142,13 +142,34 @@ export function useDiffPanel({
     if (!open) refresh();
     show(true);
   };
-  // A files card names its repository. One the worktrees do not list yet
-  // (added this turn, read before it) waits for the next read, which the
-  // refresh asks for; the panel's own pick does not stand in meanwhile.
+  // The repository the panel shows: its pick, else the first (ReviewPanel's
+  // fallback).
+  const shownId =
+    pendingId ??
+    (
+      detail.worktrees?.find((w) => w.repoId === diffRepo) ??
+      detail.worktrees?.[0]
+    )?.repoId;
+  // A files card names its repository. The card of the repository an open
+  // panel shows closes it; any other opens the panel on its own. One the
+  // worktrees do not list yet (added this turn, read before it) waits for
+  // the next read, which the refresh asks for; the panel's own pick does not
+  // stand in meanwhile.
   // card: the card's button, which gets the focus back (WebKit focuses no
   // button on a click, document.activeElement would be something else).
   const openDiff = (repo: string, card: HTMLElement) => {
     const w = detail.worktrees?.find((w) => w.repo === repo);
+    // A card the worktrees do not list shows nothing of its own: unread (a
+    // failed read), or still missing after the read its click asked for.
+    const shows = w
+      ? w.repoId === shownId
+      : !detail.worktrees || pending?.repo === repo;
+    if (open && !waiting && shows) {
+      forget();
+      show(false);
+      card.focus();
+      return;
+    }
     if (w) {
       openRepo(w.repoId);
     } else {
