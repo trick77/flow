@@ -39,7 +39,8 @@ var chatTable = []chatTool{
 			"range": stringProp("`1h`, `24h` or `7d` for the history; absent for the live values."),
 		}},
 	{name: "usage_costs", description: "Reports costs per project, model and day for `range` (default `7d`), with " +
-		"the Claude plan limits (the 5 h window and the week).",
+		"the Claude plan limits (the 5 h window and the week). `24h` is today's calendar day; `7d` and `30d` are " +
+		"the calendar days ending today.",
 		properties: map[string]any{
 			"range": stringProp("`24h`, `7d` or `30d`."),
 		}},
@@ -68,10 +69,16 @@ var chatTable = []chatTool{
 func (s *server) chatTools() []tool {
 	tools := make([]tool, 0, len(chatTable))
 	for _, c := range chatTable {
+		// A tool without arguments gets an empty properties object: a JSON Schema object's properties is never
+		// null, and a client may refuse the whole tool list over one.
+		props := c.properties
+		if props == nil {
+			props = map[string]any{}
+		}
 		tools = append(tools, tool{
 			name:        c.name,
 			description: c.description,
-			inputSchema: map[string]any{"type": "object", "properties": c.properties},
+			inputSchema: map[string]any{"type": "object", "properties": props},
 			annotations: map[string]any{"readOnlyHint": true},
 			call:        s.chatCall(c.name),
 		})

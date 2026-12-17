@@ -32,7 +32,7 @@ var approved = map[string]int{
 	"deploy":            210,
 	"flow_status":       141,
 	"system_load":       200,
-	"usage_costs":       148,
+	"usage_costs":       230,
 	"list_activity":     167,
 	"sandbox_log":       152,
 	"schedules":         77,
