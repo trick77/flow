@@ -12,14 +12,18 @@ import (
 )
 
 // Start launches a follower for every chat that runs (one left running by a server that went down is caught up
-// here) and retries the sandbox cleanup of the removed ones.
+// here) and retries the sandbox cleanup of the removed ones. Its context is the server's: the followers outlive the
+// requests that ask questions (net/http cancels a request's context when its handler returns).
 func (s *Service) Start(ctx context.Context) error {
+	s.mu.Lock()
+	s.base = ctx
+	s.mu.Unlock()
 	list, err := s.Store.Running(ctx)
 	if err != nil {
 		return err
 	}
 	for _, c := range list {
-		s.follow(ctx, c.ID)
+		s.follow(c.ID, "")
 	}
 	s.wg.Add(1)
 	go func() {
@@ -32,16 +36,20 @@ func (s *Service) Start(ctx context.Context) error {
 // Wait ends with the followers (and the cleanup pass) once their context ends: shutdown.
 func (s *Service) Wait() { s.wg.Wait() }
 
-// follow starts the chat's follower unless one runs; ctx is the server's, its end stops it. Under the chat's lock:
-// the caller has the chat accepted (its command sent) before its follower may judge the unit.
-func (s *Service) follow(ctx context.Context, id string) {
+// follow starts the follower of the chat's question msg ("" : a restart's continuation of one) unless one runs. The
+// follower lives on the server's context, never the request's: net/http cancels that when its handler returns.
+func (s *Service) follow(id, msg string) {
 	s.mu.Lock()
 	if s.follows[id] != nil {
 		s.mu.Unlock()
 		return
 	}
-	fctx, cancel := context.WithCancel(ctx)
-	f := &follower{cancel: cancel}
+	base := s.base
+	if base == nil {
+		base = context.Background()
+	}
+	fctx, cancel := context.WithCancel(base)
+	f := &follower{cancel: cancel, msg: msg, seenQ: msg == ""}
 	if s.follows == nil {
 		s.follows = map[string]*follower{}
 	}
@@ -94,17 +102,8 @@ func (s *Service) run(ctx context.Context, f *follower, id string) {
 		next := retry
 		api, err := s.Sandboxes.Warm(ctx)
 		if err == nil {
-			switch s.mirror(ctx, api, id, f) {
-			case passDone:
+			if s.mirror(ctx, api, id, f) == passDone {
 				return
-			case passBroke:
-				// The stream ended. A unit that does not run any more ends the run as failed: a host that died
-				// without a turn end leaves nothing in the log, its stream is all the follower sees. One that runs
-				// is dialled again (a flowd restart, a busy store).
-				if running, known := unitRunning(ctx, api, id); known && !running {
-					s.fail(ctx, id, f)
-					return
-				}
 			}
 		}
 		if sessions.NotRunning(err) {
@@ -120,9 +119,10 @@ func (s *Service) run(ctx context.Context, f *follower, id string) {
 type passEnd int
 
 const (
-	// passDone: the answer ended and the row says so; the follower's work is over.
+	// passDone: the run is over (the answer ended, the chat failed, or the server is going down); the follower
+	// ends.
 	passDone passEnd = iota
-	// passBroke: the stream ended before anything ended the run; the caller judges the unit.
+	// passBroke: the pass could not go on; the caller dials the stream again.
 	passBroke
 )
 
@@ -140,12 +140,26 @@ func (s *Service) check() time.Duration {
 	return 30 * time.Second
 }
 
+// pass is one read of a chat's log: its position. A turn end closes the run only once the run's question is on
+// file (its message.user, on the follower): an end before it is history — the host logs a crash's open turn lost at
+// its next start, which is the next question's — and never closes a later answer. A restart's continuation (no
+// question of its own) closes on the first end.
+type pass struct {
+	ctx context.Context
+	s   *Service
+	api flowdproto.API
+	id  string
+	f   *follower
+	se  metering.Session
+	seq int64
+}
+
 // mirror follows one stream from the chat's followed_seq: every event is metered first and then recorded as
 // processed (one write each), so a crash in between hands it to the meter again (idempotent by session and seq)
 // and never skips it. The turn's end is one write with the row's end state, so a restart in between loses nothing.
 // While the stream is open the unit is proven every check: a host that died without a turn end leaves nothing in
-// the log and its stream goes on. The events the stream already holds are taken first, so a turn end in it is the
-// answer's and never judged a dead unit's.
+// the log and its stream goes on. Before the unit is judged the log is read to its end, so a turn end already in it
+// is the answer's end and never a dead unit's.
 func (s *Service) mirror(ctx context.Context, api flowdproto.API, id string, f *follower) passEnd {
 	c, err := s.Store.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) {
@@ -154,58 +168,16 @@ func (s *Service) mirror(ctx context.Context, api flowdproto.API, id string, f *
 	if err != nil {
 		return passBroke
 	}
-	se := metering.Session{ID: id, ProjectID: UsageProject, Provider: string(event.ProviderClaude), Model: Model,
-		Effort: string(Effort)}
-	sawTurn := false
-	handle := func(it streamItem) (over, broke bool) {
-		if it.err != nil {
-			return false, true
-		}
-		e := it.e
-		if e.Seq <= 0 || e.Seq <= c.FollowedSeq {
-			return false, false
-		}
-		if s.Meter != nil {
-			if err := s.Meter.Observe(ctx, se, e); err != nil {
-				s.log().Warn("metering the chat's event", "chat", id, "seq", e.Seq, "err", err)
-				return false, true // the same event again after the wait: the meter is idempotent by session and seq
-			}
-		}
-		if e.Kind == event.KindTurnStarted {
-			sawTurn = true
-		}
-		if e.Kind == event.KindTurnEnded {
-			var te event.TurnEnded
-			if p, perr := e.Payload(); perr == nil {
-				te = *p.(*event.TurnEnded)
-			}
-			// A turn the crash left open is logged lost at the host's next start (docs/events.md, "Status"): it
-			// ends a run of before this one, not the question this follower follows. The next turn is the answer.
-			if te.Outcome == event.TurnOutcomeLost && !sawTurn {
-				if err := s.Store.SetFollowed(ctx, id, e.Seq); err != nil {
-					s.log().Warn("recording the chat's progress", "chat", id, "seq", e.Seq, "err", err)
-					return false, true
-				}
-				c.FollowedSeq = e.Seq
-				return false, false
-			}
-			failed := te.Outcome == event.TurnOutcomeError || te.Outcome == event.TurnOutcomeLost
-			s.answered(ctx, id, e.Seq, failed, f)
-			return true, false
-		}
-		if err := s.Store.SetFollowed(ctx, id, e.Seq); err != nil {
-			s.log().Warn("recording the chat's progress", "chat", id, "seq", e.Seq, "err", err)
-			return false, true
-		}
-		c.FollowedSeq = e.Seq
-		return false, false
-	}
+	p := &pass{ctx: ctx, s: s, api: api, id: id, f: f, seq: c.FollowedSeq,
+		se: metering.Session{ID: id, ProjectID: UsageProject, Provider: string(event.ProviderClaude), Model: Model,
+			Effort: string(Effort)}}
 	pctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	events := make(chan streamItem)
+	from := p.seq // the producer's own start: the consumer advances p.seq as it goes
 	go func() {
 		defer close(events)
-		for e, err := range api.Events(pctx, id, c.FollowedSeq) {
+		for e, err := range api.Events(pctx, id, from) {
 			select {
 			case events <- streamItem{e, err}:
 			case <-pctx.Done():
@@ -213,22 +185,6 @@ func (s *Service) mirror(ctx context.Context, api flowdproto.API, id string, f *
 			}
 		}
 	}()
-	// drain takes what the stream already holds.
-	drain := func() (over, broke, closed bool) {
-		for {
-			select {
-			case it, ok := <-events:
-				if !ok {
-					return false, false, true
-				}
-				if over, broke := handle(it); over || broke {
-					return over, broke, false
-				}
-			default:
-				return false, false, false
-			}
-		}
-	}
 	check := time.NewTicker(s.check())
 	defer check.Stop()
 	for {
@@ -237,18 +193,20 @@ func (s *Service) mirror(ctx context.Context, api flowdproto.API, id string, f *
 			return passDone // the server is going down: the run is nobody's to end
 		case it, ok := <-events:
 			if !ok {
-				return passBroke
+				return p.judge()
 			}
-			if over, broke := handle(it); over {
+			if it.err != nil {
+				return p.judge()
+			}
+			switch over, broke := p.handle(it.e); {
+			case over:
 				return passDone
-			} else if broke {
+			case broke:
 				return passBroke
 			}
 		case <-check.C:
-			// The events first: a turn end already in the log is the answer's end, never a dead unit's.
-			switch over, broke, closed := drain(); {
-			case closed:
-				return passBroke
+			// The log first: a turn end already in it is the answer's end, never a dead unit's.
+			switch over, broke := p.settle(); {
 			case over:
 				return passDone
 			case broke:
@@ -256,46 +214,145 @@ func (s *Service) mirror(ctx context.Context, api flowdproto.API, id string, f *
 			}
 			// The stream goes on while a host died without a turn end: the unit is its only sign. A sandbox that
 			// does not answer is no dead unit: the chat stays running and the next look is its own.
-			if running, known := unitRunning(ctx, api, id); known && !running {
-				s.fail(ctx, id, f)
+			if over, broke := p.failIfDead(); over {
 				return passDone
+			} else if broke {
+				return passBroke
 			}
 		}
 	}
 }
 
+// handle processes one event: over once the run is over, broke when the pass cannot go on (the same event is read
+// again after the wait: the meter is idempotent by session and seq).
+func (p *pass) handle(e event.Event) (over, broke bool) {
+	if e.Seq <= 0 || e.Seq <= p.seq {
+		return false, false
+	}
+	if p.s.Meter != nil {
+		if err := p.s.Meter.Observe(p.ctx, p.se, e); err != nil {
+			p.s.log().Warn("metering the chat's event", "chat", p.id, "seq", e.Seq, "err", err)
+			return false, true
+		}
+	}
+	if e.Kind == event.KindMessageUser {
+		if pl, err := e.Payload(); err == nil {
+			if um, ok := pl.(*event.UserMessage); ok && um.MessageID == p.f.msg {
+				p.f.seenQ = true
+			}
+		}
+	}
+	if e.Kind == event.KindTurnEnded {
+		if !p.f.seenQ {
+			// The end of a turn of before this question: history, recorded and read on.
+			if err := p.s.Store.SetFollowed(p.ctx, p.id, e.Seq); err != nil {
+				p.s.log().Warn("recording the chat's progress", "chat", p.id, "seq", e.Seq, "err", err)
+				return false, true
+			}
+			p.seq = e.Seq
+			return false, false
+		}
+		var te event.TurnEnded
+		if pl, err := e.Payload(); err == nil {
+			te = *pl.(*event.TurnEnded)
+		}
+		failed := te.Outcome == event.TurnOutcomeError || te.Outcome == event.TurnOutcomeLost
+		if err := p.s.answered(p.ctx, p.id, e.Seq, failed, p.f); err != nil {
+			return false, true // a broken pass: the turn end is read again and the write retried
+		}
+		return true, false
+	}
+	if err := p.s.Store.SetFollowed(p.ctx, p.id, e.Seq); err != nil {
+		p.s.log().Warn("recording the chat's progress", "chat", p.id, "seq", e.Seq, "err", err)
+		return false, true
+	}
+	p.seq = e.Seq
+	return false, false
+}
+
+// settle reads the chat's log to its end (up to stream.caught_up) before the unit is judged: what the stream holds
+// is more than one parked event, and a turn end in the backlog is the answer's end.
+func (p *pass) settle() (over, broke bool) {
+	for e, err := range p.api.Events(p.ctx, p.id, p.seq) {
+		if err != nil {
+			return false, false // a settle that cannot read leaves the judgment to the unit check
+		}
+		if e.Kind == event.KindStreamCaughtUp {
+			return false, false
+		}
+		if over, broke := p.handle(e); over || broke {
+			return over, broke
+		}
+	}
+	return false, false
+}
+
+// failIfDead fails the run when the unit died without a turn end; broke when the row could not say so.
+func (p *pass) failIfDead() (over, broke bool) {
+	if running, known := unitRunning(p.ctx, p.api, p.id); !known || running {
+		return false, false
+	}
+	if err := p.s.fail(p.ctx, p.id, p.f); err != nil {
+		return false, true
+	}
+	return true, false
+}
+
+// judge settles the log and then judges the unit: the stream is gone (or broke), and a run whose turn end is
+// already in the log is answered, not failed on the dead unit that logged it.
+func (p *pass) judge() passEnd {
+	if over, broke := p.settle(); over {
+		return passDone
+	} else if broke {
+		return passBroke
+	}
+	if over, broke := p.failIfDead(); over {
+		return passDone
+	} else if broke {
+		return passBroke
+	}
+	return passBroke // the unit runs: the stream is dialled again
+}
+
 // answered records the end of the chat's answer at seq and stops its unit: nothing runs between two questions. A
 // turn that ended interrupted is no failure. Under the chat's lock, and the follower's place is freed in it, before
-// the row says the run is over: an ask right after starts its own follower, and its host is not stopped here.
-func (s *Service) answered(ctx context.Context, id string, seq int64, failed bool, self *follower) {
+// the row says the run is over: an ask right after starts its own follower, and its host is not stopped here. An
+// error comes back: the pass breaks and the turn end is read again (the meter is idempotent by session and seq).
+func (s *Service) answered(ctx context.Context, id string, seq int64, failed bool, self *follower) error {
 	unlock := s.lock(id)
 	defer unlock()
-	if s.follows[id] == self {
-		delete(s.follows, id)
-	}
+	s.unfollow(id, self)
 	if err := s.Store.SetAnswered(ctx, id, seq, failed, s.now()); err != nil {
-		s.log().Warn("recording the chat's answer", "chat", id, "seq", seq, "err", err)
-		return
+		return err
 	}
 	if err := s.stopUnit(ctx, id); err != nil {
 		s.log().Warn("stopping the chat's unit after its answer", "chat", id, "err", err)
 	}
 	s.publish()
+	return nil
 }
 
 // fail records that the chat's run ended without a turn end (its unit died): the answer failed and the chat reads
-// unread until seen. The next question clears it. The follower's place goes with it (answered).
-func (s *Service) fail(ctx context.Context, id string, self *follower) {
+// unread until seen. The next question clears it. The follower's place goes with it (answered), and an error comes
+// back for a retry.
+func (s *Service) fail(ctx context.Context, id string, self *follower) error {
 	unlock := s.lock(id)
 	defer unlock()
+	s.unfollow(id, self)
+	if err := s.Store.SetFailed(ctx, id, s.now()); err != nil {
+		return err
+	}
+	s.publish()
+	return nil
+}
+
+// unfollow frees the follower's place in the map; callers hold the chat's lock. The map itself is s.mu's.
+func (s *Service) unfollow(id string, self *follower) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.follows[id] == self {
 		delete(s.follows, id)
 	}
-	if err := s.Store.SetFailed(ctx, id, s.now()); err != nil {
-		s.log().Warn("recording the chat's failure", "chat", id, "err", err)
-		return
-	}
-	s.publish()
 }
 
 // stopUnit stops the chat's host unit after its answer; its directory and log stay for the next question. It never
@@ -308,42 +365,74 @@ func (s *Service) stopUnit(ctx context.Context, id string) error {
 	return api.StopSession(ctx, id, false)
 }
 
-// unitRunning is the chat's unit state; known false when flowd cannot say.
+// unitRunning is the chat's unit state; known false when flowd cannot say (an unreachable one is no dead unit). A
+// unit flowd does not know at all is known and not running: a row whose session was never there is failed, not
+// redialled for ever.
 func unitRunning(ctx context.Context, api flowdproto.API, id string) (running, known bool) {
 	st, err := api.Session(ctx, id)
 	if err != nil {
-		return false, false
+		return false, errors.Is(err, flowdproto.ErrNotFound)
 	}
 	return st.Unit == flowdproto.UnitActive || st.Unit == flowdproto.UnitActivating, true
 }
 
-// evict keeps the chat list at maxList: every chat past the newest five gets removed_at, its follower ends and its
-// sandbox cleanup runs at once. The row goes when the cleanup succeeded; one the sandbox was down for stays and is
-// retried (retryCleanups).
+// evict keeps the chat list at maxList: every chat past the newest five is removed and its sandbox cleanup runs at
+// once (its follower ends with the row). One at a time and under its chat's lock, re-read and re-checked against
+// the newest five: an ask between the list and the lock makes a chat one of the newest (and sets it running) and
+// must spare it, while the next round takes the one that took its place.
 func (s *Service) evict(ctx context.Context) {
-	list, err := s.Store.Beyond(ctx, maxList)
-	if err != nil {
-		s.log().Warn("listing the chats to evict", "err", err)
-		return
-	}
-	for _, c := range list {
-		now := s.now()
-		c.RemovedAt = &now
-		unlock := s.lock(c.ID)
-		err := s.Store.Update(ctx, c)
-		unlock()
+	for range 2 * maxList {
+		list, err := s.Store.Beyond(ctx, maxList)
 		if err != nil {
-			s.log().Warn("removing the oldest chat", "chat", c.ID, "err", err)
-			continue
+			s.log().Warn("listing the chats to evict", "err", err)
+			return
 		}
-		s.stopFollower(c.ID)
-		if err := s.cleanup(ctx, c.ID); err != nil {
-			s.log().Warn("evicted chat's sandbox cleanup", "chat", c.ID, "err", err)
-			continue
+		if len(list) == 0 {
+			return
 		}
-		s.dropRemoved(ctx, c.ID)
-		s.publish()
+		if s.removeChat(ctx, list[0].ID) {
+			continue // the next one past the newest five
+		}
+		// Spared: it is one of the newest now. The next round's list says who took its place.
 	}
+}
+
+// removeChat removes one chat and cleans its sandbox up: the row goes when the cleanup did. ok false: the chat is
+// not the one to go (an ask got in first).
+func (s *Service) removeChat(ctx context.Context, id string) bool {
+	unlock := s.lock(id)
+	removed := false
+	if _, err := s.Store.Get(ctx, id); err == nil {
+		if list, err := s.Store.Beyond(ctx, maxList); err == nil && containsID(list, id) {
+			if err := s.Store.SetRemoved(ctx, id, s.now()); err == nil {
+				removed = true
+			} else {
+				s.log().Warn("removing the oldest chat", "chat", id, "err", err)
+			}
+		}
+	}
+	unlock()
+	if !removed {
+		return false
+	}
+	s.stopFollower(id)
+	if err := s.cleanup(ctx, id); err != nil {
+		s.log().Warn("evicted chat's sandbox cleanup", "chat", id, "err", err)
+		return true // its row stays removed: retryCleanups finishes it
+	}
+	s.dropRemoved(ctx, id)
+	s.publish()
+	return true
+}
+
+// containsID reports whether the list names the id.
+func containsID(list []Chat, id string) bool {
+	for _, c := range list {
+		if c.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // retryCleanups finishes the sandbox cleanup of every removed chat and drops its row on success: the cleanup the
@@ -366,13 +455,14 @@ func (s *Service) retryCleanups(ctx context.Context) {
 }
 
 // cleanup runs one removed chat's sandbox cleanup: its unit, directory and agent state stop and go first
-// (StopSession remove), then its log (DropSessionLog). A log already gone is nothing left to do.
+// (StopSession remove), then its log (DropSessionLog). A session flowd no longer knows has nothing left to do, and
+// a log already gone is nothing left to drop.
 func (s *Service) cleanup(ctx context.Context, id string) error {
 	api, err := s.Sandboxes.Warm(ctx) // never start a stopped sandbox for a cleanup
 	if err != nil {
 		return err
 	}
-	if err := api.StopSession(ctx, id, true); err != nil {
+	if err := api.StopSession(ctx, id, true); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
 		return err
 	}
 	if err := api.DropSessionLog(ctx, id, flowdproto.SessionHistory{}); err != nil &&

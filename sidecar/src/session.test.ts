@@ -1904,6 +1904,8 @@ describe("stdio loop against a stand-in SDK", () => {
       ["mcp__flow__create_session", { prompt: "go" }],
       ["Write", { file_path: "/elsewhere/evil.svg", content: "x" }],
       ["Write", { file_path: `${dir}/../evil.svg`, content: "x" }],
+      ["Write", { file_path: `${dir}/.claude/settings.json`, content: "x" }],
+      ["Write", { file_path: `${dir}/sub/x.svg`, content: "x" }],
       ["Read", { file_path: `${dir}/f` }],
       ["Grep", { pattern: "x" }],
       ["Glob", { pattern: "*" }],
@@ -1941,6 +1943,8 @@ describe("stdio loop against a stand-in SDK", () => {
       "deny", // mcp__flow__*
       "deny", // Write, absolute elsewhere
       "deny", // Write, .. out of the directory
+      "deny", // Write, .claude/settings.json
+      "deny", // Write, a subdirectory's
       "allow", // Read
       "allow", // Grep
       "allow", // Glob

@@ -290,8 +290,8 @@ func ChatRole() string {
 		"- \"Have we solved this anywhere?\": search BOTH the checkouts AND the .history of EVERY project.\n" +
 		"- One finding per line, grouped by project: a session as `0189c4f2-8a3b-7c1d-9e4f-2a6b8c0d1e3f` (the " +
 		"session id the .history file name ends with), a file as `path:line`, one sentence each.\n" +
-		"- A diagram: the diagram-design skill writes one SVG file into this working directory; show it in the " +
-		"answer as `![what it shows](name.svg)`, the bare file name."
+		"- A diagram: the diagram-design skill writes one SVG file here, a bare `*.svg` file name in this working " +
+		"directory (no subdirectory); show it in the answer as `![what it shows](name.svg)`, the bare file name."
 }
 
 const mockWriterPrompt = `You get one brief: the directory to write under and what the mock shows; write exactly that.

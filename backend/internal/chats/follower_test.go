@@ -224,3 +224,73 @@ func seededLog(t *testing.T, id string, outcome event.TurnOutcome) ([]event.Even
 	}
 	return out, int64(len(out))
 }
+
+// A write that fails at the turn's end is retried: the pass breaks and the turn end is read again (the meter is
+// idempotent by session and seq), so the chat is never stranded at running.
+func TestFollower_turnEndWriteRetried(t *testing.T) {
+	h := newHarness(t)
+	hooked := &hookedStore{Store: h.store, failAnswer: 1}
+	h.svc.Store = hooked
+	h.fake.Script = endScript(t, event.TurnOutcomeCompleted)
+	h.start(t)
+	c, err := h.svc.Create(t.Context(), "Why?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := h.waitRow(t, c.ID, "the answer retried", func(c Chat) bool { return !c.Running })
+	if got.AnsweredSeq == 0 || got.Failed {
+		t.Errorf("row %+v", got)
+	}
+}
+
+// A running row whose session flowd never knew is failed at once, not redialled for ever.
+func TestFollower_unitUnknown(t *testing.T) {
+	h := newHarness(t)
+	if err := h.svc.Store.Insert(t.Context(), Chat{ID: "ghost", Title: "Why?", CreatedAt: h.clock,
+		UpdatedAt: h.clock, Running: true, FollowedSeq: 3}); err != nil {
+		t.Fatal(err)
+	}
+	h.start(t) // the follower starts for the running row; flowd knows no such session
+	got := h.waitRow(t, "ghost", "the failure", func(c Chat) bool { return !c.Running })
+	if !got.Failed || !got.Unread() {
+		t.Errorf("row %+v, want failed and unread", got)
+	}
+}
+
+// A backlog that ends in a completed turn and a dead unit: the turn end is the answer's, not a failure. Both ways
+// to the judgment (the unit check and the stream's end) settle the log first.
+func TestFollower_backlogBeforeTheUnitCheck(t *testing.T) {
+	h := newHarness(t)
+	log, last := seededLog(t, "c1", event.TurnOutcomeCompleted)
+	h.fake.Seed("c1", log, last) // a stopped unit: dead, with the answer's end unread
+	if err := h.svc.Store.Insert(t.Context(), Chat{ID: "c1", Title: "Why?", CreatedAt: h.clock,
+		UpdatedAt: h.clock, Running: true, FollowedSeq: 2}); err != nil {
+		t.Fatal(err)
+	}
+	h.start(t)
+	got := h.waitRow(t, "c1", "the answer", func(c Chat) bool { return !c.Running })
+	if got.Failed || got.AnsweredSeq != last {
+		t.Errorf("row %+v, want answered at %d", got, last)
+	}
+}
+
+// A turn end that arrived before the run's own question is history: asking again after a failure whose old turn
+// end is still unread never lets that end close the new answer.
+func TestFollower_staleTurnEndNeverClosesALaterAnswer(t *testing.T) {
+	h := newHarness(t)
+	log, _ := seededLog(t, "c1", event.TurnOutcomeCompleted) // Q1's turn ended at 5, unread
+	h.fake.Seed("c1", log, 5)
+	if err := h.svc.Store.Insert(t.Context(), Chat{ID: "c1", Title: "Why?", CreatedAt: h.clock,
+		UpdatedAt: h.clock, Failed: true, FollowedSeq: 2, AnsweredSeq: 2, SeenSeq: 2}); err != nil {
+		t.Fatal(err)
+	}
+	h.fake.Script = endScript(t, event.TurnOutcomeCompleted)
+	h.start(t)
+	if err := h.svc.Ask(t.Context(), "c1", "And?"); err != nil {
+		t.Fatal(err)
+	}
+	got := h.waitRow(t, "c1", "the new answer", func(c Chat) bool { return !c.Running })
+	if got.Failed || got.AnsweredSeq <= 5 {
+		t.Errorf("row %+v: want the new question's end, not the old one at 5", got)
+	}
+}

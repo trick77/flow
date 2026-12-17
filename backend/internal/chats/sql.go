@@ -135,6 +135,17 @@ func (s SQL) SetSeen(ctx context.Context, id string, seq int64) error {
 	return affected(res)
 }
 
+// SetRemoved takes the chat out of the list: removed_at alone, never another field another request wrote since it
+// was read.
+func (s SQL) SetRemoved(ctx context.Context, id string, at time.Time) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE chats SET removed_at = ? WHERE id = ? AND removed_at IS NULL`,
+		store.Format(at), id)
+	if err != nil {
+		return err
+	}
+	return affected(res)
+}
+
 // Beyond lists the live chats past the newest keep ones, oldest first: the ones eviction takes.
 func (s SQL) Beyond(ctx context.Context, keep int) ([]Chat, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+columns+` FROM chats WHERE removed_at IS NULL

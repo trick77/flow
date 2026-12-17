@@ -153,7 +153,7 @@ func (t providerTable) catalog(ctx context.Context, keys Keys, signedIn func(con
 		// By name, sign-in: Claude has its own credential modes, OpenCode a key per model's provider.
 		switch p {
 		case apitypes.ProviderClaude:
-			info.ClaudeAuths = claudeAuths(list, signedIn != nil && signedIn(ctx))
+			info.ClaudeAuths = ClaudeAuths(list, signedIn != nil && signedIn(ctx))
 			info.Available = len(info.ClaudeAuths) > 0
 		case apitypes.ProviderOpencode:
 			info.Available = slices.ContainsFunc(spec.Models, func(m apitypes.ModelInfo) bool { return keyed[m.Via] })
@@ -202,8 +202,9 @@ func (t providerTable) missingKey(p apitypes.Provider, model string, keyed map[s
 	return ""
 }
 
-// claudeAuths are the Claude credential modes the stored keys and a login on the home volume allow.
-func claudeAuths(keys []apitypes.ApiKey, login bool) []apitypes.ClaudeAuth {
+// ClaudeAuths are the Claude credential modes the stored keys and a login on the home volume allow, in the order a
+// session defaults to them: the subscription token first, else the first usable.
+func ClaudeAuths(keys []apitypes.ApiKey, login bool) []apitypes.ClaudeAuth {
 	stored := func(kind apitypes.ApiKeyKind) bool {
 		return slices.ContainsFunc(keys, func(k apitypes.ApiKey) bool { return k.Kind == kind })
 	}
@@ -218,6 +219,16 @@ func claudeAuths(keys []apitypes.ApiKey, login bool) []apitypes.ClaudeAuth {
 		out = append(out, apitypes.ClaudeAuthSubscriptionLogin)
 	}
 	return out
+}
+
+// DefaultClaudeAuth is the credential mode a session that names none runs on: the first ClaudeAuths gives (a new
+// session's and the composer's default), false where the stored keys and the login give none.
+func DefaultClaudeAuth(keys []apitypes.ApiKey, login bool) (apitypes.ClaudeAuth, bool) {
+	modes := ClaudeAuths(keys, login)
+	if len(modes) == 0 {
+		return "", false
+	}
+	return modes[0], true
 }
 
 // ListAgents implements httpapi.Sessions.

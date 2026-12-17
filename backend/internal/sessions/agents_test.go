@@ -28,6 +28,36 @@ func (k keyList) Keys(context.Context) ([]apitypes.ApiKey, error) {
 	return out, nil
 }
 
+// The credential mode a session that names none runs on: the subscription token first, else the first usable,
+// none where the stored keys and the login give none. The chats area takes the same rule for its agents (injected
+// from cmd/flow), never a copy of it.
+func TestDefaultClaudeAuth(t *testing.T) {
+	token := storedKey{kind: apitypes.ApiKeyKindClaudeToken}
+	key := storedKey{kind: apitypes.ApiKeyKindAnthropic}
+	for _, tc := range []struct {
+		name  string
+		keys  keyList
+		login bool
+		want  apitypes.ClaudeAuth
+		ok    bool
+	}{
+		{"a stored token", keyList{token}, false, apitypes.ClaudeAuthSubscriptionToken, true},
+		{"a token and an API key", keyList{token, key}, false, apitypes.ClaudeAuthSubscriptionToken, true},
+		{"an API key only", keyList{key}, false, apitypes.ClaudeAuthAPIKey, true},
+		{"a login only", keyList{}, true, apitypes.ClaudeAuthSubscriptionLogin, true},
+		{"none", keyList{}, false, "", false},
+	} {
+		list, err := tc.keys.Keys(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, ok := DefaultClaudeAuth(list, tc.login)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("%s: %q, %v; want %q, %v", tc.name, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
 // The catalog's answer byte for byte, per set of stored credentials (testdata/agents.golden: one line each). After an
 // intended change: AGENTS_UPDATE=1 go test ./internal/sessions/ -run TestListAgents_golden
 func TestListAgents_golden(t *testing.T) {
