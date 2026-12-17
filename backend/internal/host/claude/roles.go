@@ -276,12 +276,14 @@ const mockWriterDescription = "Writes the files of one static UI mock under the 
 
 // ChatRole is a chat's role text (StartSpec.RolePrompt): the Flow chat answers across all projects and about Flow
 // itself, and changes nothing (the sidecar's canUseTool refuses every tool that could). Where a path is fixed it is
-// built from layout's constants, never retyped.
+// built from layout's constants, never retyped. The language comes from the owner's preferences (host.OwnerPrompt),
+// which the sidecar appends before this text: a plain "language of the question" here would come last and win.
 func ChatRole() string {
 	return "## Chat\n\n" +
 		"You answer the owner's questions about the projects of this sandbox and about Flow itself. Answer only: " +
 		"change nothing, never claim to have changed or started anything. Asked to change a file or to start a " +
-		"session: say that this chat cannot and that a session does that. Answer in the language of the question.\n\n" +
+		"session: say that this chat cannot and that a session does that. Answer in the language the Preferences " +
+		"section sets; when it sets none, in the language of the question.\n\n" +
 		"- Where things are: the projects and their names are in " + layout.ProjectsFile + "; a repository's " +
 		"checkout is " + layout.Work + "/<project>/<repo>, a session's worktrees are under " +
 		layout.SessionsRoot("<project>") + "/<session>; the archived sessions of a project are " +

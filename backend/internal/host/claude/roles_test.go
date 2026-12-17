@@ -14,7 +14,8 @@ import (
 )
 
 // The chat's role text names where the projects' history lies and where Flow's own docs are, how to search both
-// worlds, and the form its findings reference a session in; never a model name.
+// worlds, the form its findings reference a session in, and that the owner's language wins over the question's;
+// never a model name.
 func TestChatRole(t *testing.T) {
 	t.Parallel()
 	text := ChatRole()
@@ -23,7 +24,7 @@ func TestChatRole(t *testing.T) {
 		layout.FlowDocs,
 		layout.ProjectsFile,
 		layout.Work,
-		"in the language of the question",
+		"Answer in the language the Preferences section sets; when it sets none, in the language of the question.",
 		"path:line",
 		"diagram-design",
 		"![what it shows](name.svg)",
