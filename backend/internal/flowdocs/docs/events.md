@@ -356,17 +356,21 @@ end facts, so within the go's own turn it is `course.moved` that tells HEAD move
 
 Facts, never claims: mock = a mock round being built: an implementer Agent run of a cycle with no unit yet whose
 subagent writes (Edit/Write) only `*.html` paths, from its start to its end, or the orchestrator's own `*.html` write
-before the approval, until its turn ends (in a spec session: a `mock-writer` Agent run from its start to its end,
-whatever it writes, or the session's own write of a page or an asset: `.htm(l)`, `.css`, `.js`, `.mjs`, `.svg`,
-`.png`, `.jp(e)g`, `.gif`, `.webp`, `.avif`, `.ico`; after the approval too, as it builds nothing: such a round leaves
+before the approval, until its turn ends (in a spec session: a `mock-writer` Agent run from its start, whatever it
+writes, until the end of the turn that ran it, as the lead renders and links the mock after the run (any outcome; a
+run still open then ends the round at its own end; the runs of one turn are one round), or the session's own write
+of a page or an asset: `.htm(l)`, `.css`, `.js`, `.mjs`, `.svg`, `.png`, `.jp(e)g`, `.gif`, `.webp`, `.avif`,
+`.ico`; after the approval too, as it builds nothing: such a round leaves
 the approved plan and its check as they were, a plan proposed after it opens the next cycle; an orchestrator's
 `mock-writer` run is nothing);
 mock review = the owner's look at it, from the round's end to the next
 round (the way back), the next plan proposal, the approval or the cycle's first unit (built without a new plan). A
-mock the orchestrator writes in the turn that proposes the plan is seen with the plan: its look runs until the plan's
-approval (a rejection leaves it open). Implementer runs of one turn are one round: a further run that writes a mock
+mock the orchestrator writes in the turn that proposes the plan (a spec session's `mock-writer` round too) is seen
+with the plan: its look runs until the plan's approval (a rejection leaves it open; a mock after it is the next
+round). Implementer runs of one turn are one round: a further run that writes a mock
 in the turn of the last round's run takes that round's build back (mock running again, its look begun anew when that
-run ends; no way back, no round); one in a later turn is the next round. A short plan approved before such a run belongs to the
+run ends; no way back, no round; not in a spec session, whose round is built with its turn or its plan); one in a
+later turn is the next round. A short plan approved before such a run belongs to the
 mock: the approval is taken back, the plan is still to come, and the next proposal opens no new cycle; so do the
 short plan's checks (the real plan's first check counts as its first); not in a spec session (see above). The price of
 reading writes, not declarations: until a cycle's first counted unit, an implementer run counts nothing until its
