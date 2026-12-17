@@ -153,4 +153,28 @@ describe("SandboxSection", () => {
       screen.getByRole("checkbox", { name: en.sandboxAutoUpdate }),
     ).toBeDisabled();
   });
+
+  it("keeps the switch where the owner put it through a profile read", async () => {
+    routeFetch({
+      "PATCH /api/profile": json(200, { sandboxAutoUpdate: false }),
+    });
+    const { rerender } = render(
+      <SandboxSection sandbox={{ state: "warm" }} profile={profile} />,
+    );
+    const on = screen.getByRole("checkbox", { name: en.sandboxAutoUpdate });
+    await act(async () => {
+      fireEvent.click(on);
+    });
+    expect(on).not.toBeChecked();
+    // The profile reads around the save hand new objects; one holding the
+    // value Settings was loaded with (a read that landed before the save)
+    // does not take the switch back.
+    rerender(
+      <SandboxSection
+        sandbox={{ state: "warm" }}
+        profile={{ ...profile, configSync: { state: "synced" } }}
+      />,
+    );
+    expect(on).not.toBeChecked();
+  });
 });

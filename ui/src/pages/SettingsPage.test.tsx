@@ -325,6 +325,48 @@ describe("SettingsPage", () => {
     );
   });
 
+  it("keeps the auto-update switch off through the profile read after the save", async () => {
+    const current: Profile = { ...profile, sandboxAutoUpdate: true };
+    const calls = serve(
+      () => current,
+      [],
+      [json(200, { ...current, sandboxAutoUpdate: false })],
+    );
+    const { rerender } = await act(async () =>
+      render(<SettingsPage connectionsRev={0} profileRev={0} />),
+    );
+    const on = screen.getByRole("checkbox", { name: en.sandboxAutoUpdate });
+    expect(on).toBeChecked();
+    await act(async () => {
+      fireEvent.click(on);
+    });
+    expect(on).not.toBeChecked();
+    expect(lastBody(calls)).toEqual({ sandboxAutoUpdate: false });
+    // The server stores it and publishes profile.updated: the profile read
+    // that follows is a new object holding what was saved.
+    current.sandboxAutoUpdate = false;
+    await act(async () => {
+      rerender(<SettingsPage connectionsRev={0} profileRev={1} />);
+    });
+    expect(on).not.toBeChecked();
+  });
+
+  it("follows an auto-update value changed by a profile read", async () => {
+    const current: Profile = { ...profile, sandboxAutoUpdate: true };
+    serve(() => current, []);
+    const { rerender } = await act(async () =>
+      render(<SettingsPage connectionsRev={0} profileRev={0} />),
+    );
+    const on = screen.getByRole("checkbox", { name: en.sandboxAutoUpdate });
+    expect(on).toBeChecked();
+    // Changed on another device: the read on profile.updated carries it.
+    current.sandboxAutoUpdate = false;
+    await act(async () => {
+      rerender(<SettingsPage connectionsRev={0} profileRev={1} />);
+    });
+    expect(on).not.toBeChecked();
+  });
+
   // The same rule as TestNormaliseInstructions in
   // backend/internal/profile/api_test.go: the page compares and counts what
   // the server stores.

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
-import { errorCode, markSandboxUpdateSeen } from "../api/client";
+import { errorCode, markSandboxUpdateSeen } from "../api";
 import type { Sandbox } from "../api/types.gen";
 import { formatDateTime } from "../i18n/format";
 import { useAgentName } from "../shell/agents";

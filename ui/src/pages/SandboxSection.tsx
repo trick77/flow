@@ -167,14 +167,15 @@ export function SandboxSection({
   // The auto-update switch holds the profile's value and saves each change
   // at once (updateProfile); a refused save puts it back and says why in a
   // slot of its own. It shows whatever the sandbox's state is, disabled
-  // until the profile is known.
-  const [auto, setAuto] = useState<boolean | undefined>(
-    profile?.sandboxAutoUpdate,
-  );
-  const [sawProfile, setSawProfile] = useState(profile);
-  if (profile !== sawProfile) {
-    setSawProfile(profile);
-    setAuto(profile?.sandboxAutoUpdate);
+  // until the profile is known. A changed profile value moves the switch
+  // (a change made on another device); the reads around a save hand new
+  // objects holding the same value and leave it where the owner put it.
+  const autoOf = profile?.sandboxAutoUpdate;
+  const [auto, setAuto] = useState<boolean | undefined>(autoOf);
+  const [sawAuto, setSawAuto] = useState(autoOf);
+  if (autoOf !== sawAuto) {
+    setSawAuto(autoOf);
+    setAuto(autoOf);
   }
   const toggleAuto = (value: boolean) => {
     const slot = "sandbox-auto-update";
