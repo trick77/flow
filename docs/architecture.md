@@ -703,7 +703,7 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
   restart drops the open requests with their callers' connections: the tool call fails and the agent may call
   again. The kinds: the child-session tools' (`child.*`, see 6) and `run.report` (`{outcome, summary}`, the
   `report_run` tool of a schedule's session; answered with no data, the usual 120 s hold; one sent again after a Flow
-  restart stores the same report again), and `chat.tool` (`{tool, args}`, one call of the Flow chat's read-only tools,
+  restart stores the same report again), and `chat.tool` (`{tool, args}`, one call of the Flow chat's tools,
   answered with `{text}`, the tool's answer; Flow decides it only for a chat that is running, gives each tool 15 s,
   and it is the one kind decided without a session row: the chat's id names none).
 - **Load admission** (`internal/gate`, flowd-local). Two heavy checks at once in the one
@@ -1161,11 +1161,11 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
   (`SessionSpec.scheduleRun`), which offers `report_run` unless `BACKEND_MCP_LEAD` is set too, and
   `BACKEND_MCP_CHILD`, set by both adapters for a started session (`SessionSpec.parentId`), which leaves out what Flow
   refuses it: `create_session`, `wait_for_sessions`, `end_session`, `report_run` and `deploy`, and
-  `BACKEND_MCP_CHAT`, set for the Flow chat only (`SessionSpec.chat`), which makes the server serve the eight
-  read-only chat tools alone — `flow_status`, `system_load`, `usage_costs`, `list_activity`, `sandbox_log`,
-  `schedules`, `flaky_tests`, `egress` (see Flow chat) — and none of the others whatever else is set, so one server's
-  count stays under the ceiling on its own. Under OpenCode a subagent's call reaches its parent's
-  process, so they name the parent session.
+  `BACKEND_MCP_CHAT`, set for the Flow chat only (`SessionSpec.chat`), which makes the server serve the nine
+  chat tools alone — `flow_status`, `system_load`, `usage_costs`, `list_activity`, `sandbox_log`,
+  `schedules`, `flaky_tests`, `egress`, which read, and `propose_action` (see Flow chat) — and none of the others
+  whatever else is set, so one server's count stays under the ceiling on its own. Under OpenCode a subagent's call
+  reaches its parent's process, so they name the parent session.
 - **`list_projects`**: returns the projects of `/run/flow/projects.json` (see 5), read fresh on
   every call, with `current` set on exactly the project `BACKEND_PROJECT_ID` names (none without it), whatever the
   file marks; no socket, no token, no decision by Flow. Before the first push it answers an error saying the list
@@ -2720,9 +2720,11 @@ session's preview address ("Previews" above).
 ## Flow chat
 
 One chat, across all projects and about Flow itself: the owner asks a question, an agent answers. It is never a
-session — no row in `sessions`, no project, no spec or build — and it changes nothing. Its rows are the chats
-area's (`internal/chats`, table `chats`); `chats.updated` on the app stream says the list changed (a create, an
-answer's end or failure, seen, an eviction).
+session — no row in `sessions`, no project, no spec or build — and its agent changes nothing: an action the owner
+asks for it proposes (`propose_action`), Flow stores the proposal, and only the owner's one click applies it. Why:
+a model's error (a wrong id, a filter read too wide, a claim it acted) can never act unasked. Its rows are the
+chats area's (`internal/chats`, tables `chats` and `chat_proposals`); `chats.updated` on the app stream says the
+list changed (a create, an answer's end or failure, seen, an eviction, an applied proposal).
 
 - Its agent runs in a flowd unit like a session's, on `SessionSpec.chat`: no project, no worktrees, no claim, no
   `.scratch`, no `.history` file. Its directory and working directory are `/srv/flow-work/chats/<id>`
@@ -2752,9 +2754,33 @@ answer's end or failure, seen, an eviction).
   60 KiB, under the tool result cap Claude Code truncates at, sheds entries by halving the caps again, never by
   cutting bytes. The log's and the journal's lines and what the egress log and its asks quote come back with their
   secrets masked (redact). Like everything the chat reads, the answers go to Anthropic with the conversation. Why
-  the shape: no tool changes anything and none runs a model behind it (no API inference), so Opus stays the only
-  model an answer comes from and a question costs reads only; and the version an answer names is the one this Flow
-  runs, never the newest one there is.
+  the shape: no tool changes anything (`propose_action` stores a proposal, nothing more) and none runs a model
+  behind it (no API inference), so Opus stays the only model an answer comes from and a question costs reads
+  only; and the version an answer names is the one this Flow runs, never the newest one there is.
+- `propose_action` takes one `action` and its selection. Sessions (`archive`, `settle`, `unsettle`, `seen`, `pin`,
+  `unpin`): `ids`, or a filter Flow resolves — `project`, `status`, `settled`, `idleDays` (last activity more than
+  n days ago, at most 36500: a larger one would overflow the duration and match everything), all given must match —
+  over the owner's sessions not archived, never one another session started (it goes with that one). `status` is
+  the host's run status, `done` after every finished turn; what the owner calls done is the sidebar's Done shelf,
+  the settled sessions, so `settled: true`. A filter's `archive` leaves pinned sessions out (the pin is the owner's
+  keep); ids may still name one. The filter exists because `list_activity` caps its list: "all done sessions"
+  picked by id would lose the ones past the cap. Schedules (`schedule_run`, `schedule_enable`, `schedule_disable`,
+  `schedule_acknowledge`) and ideas (`idea_done`, `idea_reopen`) by `ids`; `idea_create` with `project` and
+  `texts` (each 1 to 2000 characters after trimming), its items' ids their indexes (`"0"`, `"1"`, …). Unknown
+  ids, an empty selection ("nothing matches") and an unknown action are the agent's error text. Flow stores every
+  item (`chat_proposals`, under the calling chat; never capped) last, after everything that can fail, so a stored
+  proposal always comes with its answer, and answers
+  `{proposalId, action, count, items: [{id, title, project}], itemsOmitted?, note}`, the items capped like the
+  other lists, the note telling the agent nothing has been done. The UI shows the call as a card;
+  `GET /api/chats/<id>/proposals/<pid>` reads it, `POST …/apply` with `{items: [ids]}` (a non-empty subset)
+  applies it: one apply per proposal, claimed by one `UPDATE … WHERE applied_at IS NULL` before anything runs, so a
+  double click runs once and the second is conflict, as is a choice no subset of the items. The items run one at a
+  time on the areas' own operations — `ArchiveUnlessLoss` (never a drop: `work_would_be_lost` leaves that session to
+  the owner's archive dialog), the sidebar flags, seen to the session's last event, a schedule's run now, enable,
+  disable or acknowledge, an idea's create, done or reopen — and a failing item stops none of the rest: its result
+  carries the API's error code. The results are written in one go after the last item and `chats.updated` follows;
+  a results write that fails is logged and the apply still answers them (the items ran). `appliedAt` set with no
+  results is an apply under way, one a restart cut off or one whose write failed.
 - One model runs it (`apitypes.ModelOpus`, default effort): fixed, not configurable. The credential is a new
   session's default (the catalog's first usable mode), and none is provider_unavailable. The
   unit stops after every answer: an open chat holds no memory (the conversation is the log and the next question
@@ -2772,8 +2798,8 @@ answer's end or failure, seen, an eviction).
   a follower a restart starts waits for the same one. A server restart resumes each follower from `followed_seq`:
   nothing is metered twice and a turn end written while nobody followed is caught up.
 - Five chats are kept: creating the sixth removes the oldest and cleans its sandbox up at once (stop with remove,
-  then the log); a cleanup the sandbox was down for keeps the removed row and is retried at the next create and at
-  the server's start.
+  then the log); its proposals go with its row (`ON DELETE CASCADE`); a cleanup the sandbox was down for keeps the
+  removed row and is retried at the next create and at the server's start.
 - A diagram is one SVG file the answer writes in its own directory (`![…](name.svg)`, the `diagram-design` skill).
   `GET /api/chats/<id>/files/<name>` serves it — the id is looked up first, as the stream's, so no session's and no
   removed chat's file goes out, and then a bare `.svg` name, nothing else — as `image/svg+xml` with
