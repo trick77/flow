@@ -33,18 +33,28 @@ type API struct {
 
 var _ httpapi.Harnesses = (*API)(nil)
 
-// ListHarnesses implements httpapi.Harnesses, in harness.IDs order.
+// ListHarnesses implements httpapi.Harnesses.
 func (a *API) ListHarnesses(w http.ResponseWriter, r *http.Request) {
-	// No row: nothing reported, nothing outdated.
-	sb, err := a.Sandboxes.Get(r.Context())
-	if errors.Is(err, sandboxes.ErrNotFound) {
-		err = nil
-	}
+	out, err := a.List(r.Context())
 	if err != nil {
 		httpapi.WriteError(w, err)
 		return
 	}
-	latest := a.Upstream.Latest(r.Context())
+	httpapi.WriteJSON(w, http.StatusOK, out)
+}
+
+// List is the harnesses this release pins in harness.IDs order, each with the newest upstream version and whether
+// the sandbox still runs an older one.
+func (a *API) List(ctx context.Context) ([]apitypes.Harness, error) {
+	// No row: nothing reported, nothing outdated.
+	sb, err := a.Sandboxes.Get(ctx)
+	if errors.Is(err, sandboxes.ErrNotFound) {
+		err = nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	latest := a.Upstream.Latest(ctx)
 	out := make([]apitypes.Harness, 0, len(harness.IDs))
 	for _, id := range harness.IDs {
 		h := apitypes.Harness{ID: id, Name: names[id], Pinned: harness.Pins[id]}
@@ -60,7 +70,7 @@ func (a *API) ListHarnesses(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, h)
 	}
-	httpapi.WriteJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
 // SDKVersion reads the Claude Agent SDK's version from the sidecar bundle dir

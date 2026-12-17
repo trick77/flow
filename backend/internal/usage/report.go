@@ -26,7 +26,7 @@ type Zone interface {
 	TimeZone(ctx context.Context) (string, error)
 }
 
-// GetUsage implements httpapi.Usage: what all sessions used in the last days calendar days.
+// GetUsage implements httpapi.Usage: the window's days are 7, 30 or 90.
 func (a *API) GetUsage(w http.ResponseWriter, r *http.Request) {
 	days := defaultDays
 	q := r.URL.Query()
@@ -43,7 +43,7 @@ func (a *API) GetUsage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	out, err := a.report(r.Context(), days)
+	out, err := a.Report(r.Context(), days)
 	if err != nil {
 		httpapi.WriteError(w, err)
 		return
@@ -51,8 +51,9 @@ func (a *API) GetUsage(w http.ResponseWriter, r *http.Request) {
 	httpapi.WriteJSON(w, http.StatusOK, out)
 }
 
-// report adds up every row of the window [local midnight days-1 days ago, local midnight tomorrow).
-func (a *API) report(ctx context.Context, days int) (apitypes.UsageReport, error) {
+// Report is what all sessions used in the last days calendar days: every row of the window [local midnight days-1
+// days ago, local midnight tomorrow) added up.
+func (a *API) Report(ctx context.Context, days int) (apitypes.UsageReport, error) {
 	var none apitypes.UsageReport
 	loc, err := a.location(ctx)
 	if err != nil {

@@ -35,29 +35,36 @@ func (s *Service) FromRequest(w http.ResponseWriter, r *http.Request) (Session, 
 	return se, true
 }
 
-// ListSessions implements httpapi.Sessions. The archived list leaves children out, here and not in Store.List: names
-// and the archive cleanup need them there.
+// ListSessions implements httpapi.Sessions.
 func (a *API) ListSessions(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	archived := q.Get("archived") == "true"
-	list, err := a.Service.Store.List(r.Context(), ListFilter{ProjectID: q.Get("projectId"), Archived: archived})
+	out, err := a.List(r.Context(), q.Get("projectId"), q.Get("archived") == "true")
 	if err != nil {
 		httpapi.WriteError(w, err)
 		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
+}
+
+// List is the project's sessions with their summaries (every project when projectID is empty); the archived list
+// leaves children out, here and not in Store.List: names and the archive cleanup need them there.
+func (a *API) List(ctx context.Context, projectID string, archived bool) (apitypes.SessionList, error) {
+	list, err := a.Service.Store.List(ctx, ListFilter{ProjectID: projectID, Archived: archived})
+	if err != nil {
+		return apitypes.SessionList{}, err
 	}
 	out := apitypes.SessionList{Items: []apitypes.SessionSummary{}}
 	for _, se := range list {
 		if archived && se.ParentID != nil {
 			continue
 		}
-		sum, err := a.Service.Summary(r.Context(), se)
+		sum, err := a.Service.Summary(ctx, se)
 		if err != nil {
-			httpapi.WriteError(w, err)
-			return
+			return apitypes.SessionList{}, err
 		}
 		out.Items = append(out.Items, sum)
 	}
-	httpapi.WriteJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
 // GetSession implements httpapi.Sessions.
