@@ -781,6 +781,25 @@ func TestEndLocked_flowdAnswers(t *testing.T) {
 	}
 }
 
+// A terminal that does not close fails the end but stops the host; the end that succeeds tells the previews.
+func TestEndLocked_terminalFails(t *testing.T) {
+	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
+	c := worker(t, r, "c1", lead)
+	var told []string
+	r.svc.Archived = func(id string) { told = append(told, id) }
+	r.svc.CloseTerminals = func(context.Context, flowdproto.API, string) error { return errors.New("hangs") }
+	if err := r.svc.endLocked(t.Context(), c.ID); err == nil || over(row(t, r, c.ID)) || len(told) != 0 {
+		t.Errorf("end: %v, told %v", err, told)
+	}
+	if u := hostUnit(t, r, c.ID); u != flowdproto.UnitInactive {
+		t.Errorf("host %s", u)
+	}
+	r.svc.CloseTerminals = nil
+	if err := r.svc.endLocked(t.Context(), c.ID); err != nil || !slices.Equal(told, []string{c.ID}) {
+		t.Errorf("second end: %v, told %v", err, told)
+	}
+}
+
 // Commits an ended session's check finds unpushed later (squash-merged, its remote branch pruned) do not hold up the
 // owner's archive; files changed since its end do.
 func TestArchive_endedLoss(t *testing.T) {

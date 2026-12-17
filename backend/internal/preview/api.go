@@ -157,6 +157,10 @@ const (
 	sweepEvery = time.Minute
 )
 
+// over reports a session that serves nothing any more: archived, or ended, its servers stopped with it. A later server
+// on the same port is another session's and never shows under this one's address.
+func over(se sessions.Session) bool { return se.ArchivedAt != nil || se.EndedAt != nil }
+
 // forget drops what the service keeps of a session that is gone or archived, its request log included.
 func (s *Service) forget(id string) {
 	s.mu.Lock()
@@ -234,7 +238,7 @@ func (s *Service) sweep(now time.Time) {
 	}
 }
 
-// Forget drops what the service keeps of a session the server just archived, its preview host's cached lookup and
+// Forget drops what the service keeps of a session the server just archived or ended, its preview host's cached lookup and
 // its request log included: the next preview request asks the store again and answers as for an archived session, instead of
 // passing through for up to lookupTTL.
 // A request in flight meanwhile (begin) may have read the session before the archive: it learns from forgotten that
@@ -494,8 +498,8 @@ func (a *API) ReadPreviewLog(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := []apitypes.PreviewRequest{}
-	if se.ArchivedAt != nil {
-		// Its log went with the archive.
+	if over(se) {
+		// Its log went with the archive or the end.
 		a.s.forget(id)
 		httpapi.WriteJSON(w, http.StatusOK, apitypes.PreviewLog{Items: items})
 		return
@@ -519,7 +523,7 @@ func (s *Service) ready(ctx context.Context, id string, warm func(context.Contex
 	if err != nil {
 		return nil, err
 	}
-	if se.ArchivedAt != nil {
+	if over(se) {
 		s.forget(id)
 		return nil, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
 	}

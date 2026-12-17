@@ -442,6 +442,9 @@ func TestPlantedLogFile_doesNotWedgeTheArchive(t *testing.T) {
 	if s.openCodeBusy(ctx) {
 		t.Error("a session without a readable spec counted as busy")
 	}
+	if err := s.EndSession(ctx, "s1"); !errors.Is(err, flowdproto.ErrNotFound) {
+		t.Errorf("end = %v, want ErrNotFound", err)
+	}
 	s.log("s1")
 	s.warnRefusedLog("s1", errEventLog)
 	if err := s.StopSession(ctx, "s1", true); !errors.Is(err, flowdproto.ErrNotFound) {
