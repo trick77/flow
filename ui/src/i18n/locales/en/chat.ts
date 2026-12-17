@@ -9,14 +9,17 @@ export const chat = {
   // The head's toggle and the recent view's heading.
   recent: "Recent chats",
   newChat: "New chat",
-  // The empty panel: one line and the example questions.
+  // The empty panel: one line and what can be asked.
   lead: "Ask across all your projects, or about Flow itself.",
-  sugSearch: "Have we solved rate limiting anywhere?",
-  sugSearchSub: "Searches all projects",
-  sugFlow: "How does the orchestration work?",
-  sugFlowSub: "About Flow",
-  sugShot: "How does a Playwright screenshot work without a display?",
-  sugShotSub: "About Flow",
+  canProjects: "Your projects",
+  canProjectsSub: "Code in every checkout and the threads of archived sessions",
+  canFlow: "How Flow works",
+  canFlowSub: "Its docs: sessions, sandbox, egress, schedules, releases",
+  canState: "What is going on right now",
+  canStateSub:
+    "Activity, load, costs, schedules, flaky tests, egress, sandbox logs",
+  canDiagram: "A diagram",
+  canDiagramSub: "Drawn as SVG into the answer",
   // The foot: the question field.
   question: "Question",
   placeholder: "Ask about your projects or Flow…",

@@ -85,7 +85,7 @@
   overscroll-behavior: contain;
 }
 
-/* Empty: one line and the example questions. */
+/* Empty: one line and what can be asked. */
 .fc-empty {
   padding: 14px 10px 6px;
 }
@@ -93,28 +93,21 @@
   padding: 0 4px 10px;
   color: var(--color-ink-dim);
 }
-.fc-sug {
+.fc-can li {
   display: flex;
   align-items: flex-start;
   gap: 10px;
-  width: 100%;
   padding: 7px 8px;
-  border-radius: 8px;
   color: var(--color-ink-bright);
-  text-align: left;
-  transition: background-color 0.12s;
 }
-.fc-sug:hover,
-.fc-sug:focus-visible {
-  background: var(--color-active);
-}
-.fc-sug svg.i {
+.fc-can svg.i {
+  flex: none;
   width: 15px;
   height: 15px;
   margin-top: 2px;
   color: var(--color-muted);
 }
-.fc-sug .d {
+.fc-can .d {
   display: block;
   color: var(--color-muted);
   font-size: 0.75rem;
