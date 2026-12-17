@@ -30,6 +30,7 @@ import type {
 import { ChatButton } from "../chat";
 import type { MessageSpec } from "../contract/events.gen";
 import { Composer } from "../composer";
+import { modelLabel } from "../composer/catalog";
 import type { FailedDraft } from "../composer/attachments";
 import type { SendOutcome } from "../composer/Composer";
 import { PANEL_ID, PlanPanel, ReviewPanel } from "../panel";
@@ -1339,11 +1340,13 @@ function MainView({
   const { t: tc } = useTranslation("course");
   const frozen = specFrozen(session);
   const buildTitle = links.build && titleOf(links.build);
+  const buildModel =
+    links.build && modelLabel(catalog, links.build.provider, links.build.model);
   const specState = { ...session, status };
   // A message queued or on its way, too, keeps the server from building.
   const choosing = buildWaits(specState, running || busy || sending);
   // Where a spec's plan goes, under its slip.
-  const foot = buildFoot(specState, tc, buildTitle);
+  const foot = buildFoot(specState, tc, buildTitle, buildModel);
   // What the course asks the owner now: its line shows last, after the
   // cards that wait, right above the composer. A frozen spec asks nothing:
   // courseNow is undefined there, and the asks that do not read it (a stale

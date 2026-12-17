@@ -18,20 +18,22 @@ type SpecState = Pick<
 // buildFoot is where a spec's approved plan goes, as the foot of its work
 // order's slip says it: a revision is never built on its own, its plan goes
 // to the build it was written for (sent yet or not); a built spec names its
-// build (buildTitle, when listed). Undefined for a spec still to build and
-// a session that is no spec.
+// build (buildTitle, when listed) and the model it runs on (buildModel, when
+// listed). Undefined for a spec still to build and a session that is no spec.
 export function buildFoot(
   s: SpecState,
   t: TFunction<"course">,
   buildTitle?: string,
+  buildModel?: string,
 ): string | undefined {
   if (!isSpec(s)) return undefined;
   if (s.revisionOf)
     return s.revisionSentAt ? t("build.sent") : t("build.willSend");
   if (!s.builtBy) return undefined;
-  return buildTitle
-    ? t("build.builtIn", { title: buildTitle })
-    : t("build.built");
+  if (!buildTitle) return t("build.built");
+  return buildModel
+    ? t("build.builtInOn", { title: buildTitle, model: buildModel })
+    : t("build.builtIn", { title: buildTitle });
 }
 
 // buildWaits: a spec session's Build step waits on the owner's choice: its

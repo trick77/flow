@@ -2,7 +2,9 @@ import { render, screen } from "@testing-library/react";
 
 import type { Course, CourseSpan, CourseStep } from "../api/types.gen";
 import { formatDayShort, formatTime } from "../i18n/format";
+import { course as en } from "../i18n/locales/en/course";
 import type { MarkerItem, ResultItem } from "../timeline/fold";
+import { ListedSession } from "../timeline/SessionLink";
 import { markState, ResultRow, StepMarker } from "./Marks";
 
 const item = (check: Partial<CourseStep>): ResultItem => {
@@ -87,6 +89,73 @@ describe("ResultRow", () => {
         .querySelector(".res-m"),
     ).toBeNull();
   });
+
+  it("names every step's model the same way", () => {
+    const fixes: ResultItem = {
+      type: "result",
+      key: "r2",
+      seq: 2,
+      step: "fixes",
+      at: "2026-12-16T10:00:00Z",
+      course: {
+        steps: [
+          {
+            id: "fixes",
+            state: "done",
+            round: 1,
+            count: 1,
+            provider: "claude",
+            model: "claude-sonnet-5-5",
+          },
+        ],
+      },
+    };
+    render(<ResultRow item={fixes} full={false} sessionId="s1" />);
+    expect(
+      screen.getByRole("region", { name: "Fixes" }).querySelector(".res-m")
+        ?.textContent,
+    ).toBe(`${en.sm.sep}claude-sonnet-5-5`);
+  });
+
+  it("names a spec step's model from its listed spec session", () => {
+    const spec: ResultItem = {
+      type: "result",
+      key: "r3",
+      seq: 3,
+      step: "spec",
+      at: "2026-12-16T10:00:00Z",
+      course: {
+        steps: [
+          {
+            id: "spec",
+            state: "done",
+            round: 1,
+            spec: { sessionId: "sp1", title: "Plan" },
+          },
+        ],
+      },
+    };
+    render(
+      <ListedSession.Provider
+        value={(id) =>
+          id === "sp1"
+            ? {
+                title: "Plan",
+                status: "done",
+                provider: "claude",
+                model: "claude-opus-5-5",
+              }
+            : undefined
+        }
+      >
+        <ResultRow item={spec} full={false} sessionId="s1" />
+      </ListedSession.Provider>,
+    );
+    expect(
+      screen.getByRole("region", { name: "Spec" }).querySelector(".res-m")
+        ?.textContent,
+    ).toBe(`${en.sm.sep}claude-opus-5-5`);
+  });
 });
 
 // A local time on today's date, as WorkOrder.test.tsx builds it.
@@ -150,6 +219,32 @@ describe("StepMarker", () => {
     const t = timeOfMarker(marker({}));
     expect(t.querySelector(".wo-stamp")).toBeNull();
     expect(t.textContent).toBe(formatTime(todayAt(7, 31)));
+  });
+
+  it("names the pass's model after the step, none for a step no model runs", () => {
+    const at = (m: MarkerItem) => {
+      const { container, unmount } = render(
+        <StepMarker
+          item={m}
+          open
+          wait={false}
+          newest
+          current
+          onToggle={() => {}}
+        />,
+      );
+      const text = container.querySelector(".mk-m")?.textContent;
+      unmount();
+      return text;
+    };
+    const fixes = marker({ step: "fixes" });
+    fixes.course.steps[0] = {
+      ...fixes.course.steps[0],
+      provider: "opencode",
+      model: "deepseek/deepseek-v4",
+    };
+    expect(at(fixes)).toBe(`${en.sm.sep}deepseek/deepseek-v4`);
+    expect(at(marker({ step: "gate" }))).toBeUndefined();
   });
 
   it("carries its step's key, not its pass's, for the slip", () => {

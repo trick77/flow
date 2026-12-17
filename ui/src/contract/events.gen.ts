@@ -1139,11 +1139,13 @@ export interface CourseStep {
    * the moment that is known, before the merge too, whatever the state. Absent otherwise.
    */
   selfRelease?: boolean;
-  /** plan_check: the provider of model. */
+  /** The provider of model. */
   provider?: Provider;
   /**
-   * plan_check: the model that read the plan in the latest pass (the plan-reviewer subagent's, or its
-   * review session's). Absent before a pass began, or when the host could not tell.
+   * The model the step's latest pass ran on: plan, code_review the turn's; units, fixes, mock the
+   * implementer's (subagent or started session) or the turn's; plan_check the plan-reviewer subagent's
+   * or its review session's. Absent on steps no model runs (gate, merge, release, deploy, mock_review),
+   * before a pass began, or when the host could not tell.
    */
   model?: string;
 }
