@@ -1,6 +1,10 @@
 package chats
 
-import "time"
+import (
+	"time"
+
+	"github.com/trick77/flow/internal/apitypes"
+)
 
 // Chat is a question-and-answer thread across all projects: it runs in the sandbox like a session but belongs to
 // no project and has no row in sessions.
@@ -25,4 +29,20 @@ type Chat struct {
 	SeenSeq int64
 	// RemovedAt nil is a live chat; set, the row waits for its sandbox cleanup.
 	RemovedAt *time.Time
+}
+
+// Proposal is an action the chat's agent proposed: Flow resolved its items when the agent asked, and nothing of it
+// runs until the owner applies it (Service.Apply), once.
+//
+// Table: chat_proposals
+type Proposal struct {
+	ID     string
+	ChatID string
+	Action apitypes.ChatProposalAction
+	// Items are every item the proposal acts on, in its order, never capped. An idea_create item's id is its index.
+	Items     []apitypes.ChatProposalItem
+	CreatedAt time.Time
+	// AppliedAt nil: not applied. Set with Results nil: the apply claimed it and is under way, or a restart cut it off.
+	AppliedAt *time.Time
+	Results   []apitypes.ChatProposalResult
 }

@@ -213,6 +213,8 @@ type Chats interface {
 	InterruptChat(w http.ResponseWriter, r *http.Request)
 	MarkChatSeen(w http.ResponseWriter, r *http.Request)
 	ReadChatFile(w http.ResponseWriter, r *http.Request)
+	GetChatProposal(w http.ResponseWriter, r *http.Request)
+	ApplyChatProposal(w http.ResponseWriter, r *http.Request)
 }
 
 // Areas holds one implementation per area; a nil one answers not_implemented.
@@ -607,3 +609,9 @@ func (n NotImplemented) MarkChatSeen(w http.ResponseWriter, _ *http.Request) { n
 
 // ReadChatFile answers not_implemented.
 func (n NotImplemented) ReadChatFile(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// GetChatProposal answers not_implemented.
+func (n NotImplemented) GetChatProposal(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ApplyChatProposal answers not_implemented.
+func (n NotImplemented) ApplyChatProposal(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

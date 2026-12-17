@@ -64,6 +64,10 @@ func apiError(err error) error {
 	return err
 }
 
+// APIError is apiError for a caller outside the area that reports the service's errors by their codes (a chat
+// proposal's results).
+func APIError(err error) error { return apiError(err) }
+
 func (a *API) fail(w http.ResponseWriter, err error) {
 	if errors.Is(err, ErrGate) {
 		a.Service.log().Warn("schedules: reading an interval", "err", err)

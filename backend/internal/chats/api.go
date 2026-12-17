@@ -167,6 +167,45 @@ func (a *API) ReadChatFile(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(rec.body.Bytes()) //nolint:errcheck // a file of the chat's own directory, served as it is
 }
 
+// proposalView is a proposal as the API answers it: results is never null.
+func proposalView(p Proposal) apitypes.ChatProposal {
+	results := p.Results
+	if results == nil {
+		results = []apitypes.ChatProposalResult{}
+	}
+	items := p.Items
+	if items == nil {
+		items = []apitypes.ChatProposalItem{}
+	}
+	return apitypes.ChatProposal{ID: p.ID, ChatID: p.ChatID, Action: p.Action, Items: items, CreatedAt: p.CreatedAt,
+		AppliedAt: p.AppliedAt, Results: results}
+}
+
+// GetChatProposal implements httpapi.Chats: one proposal of a live chat, applied or not.
+func (a *API) GetChatProposal(w http.ResponseWriter, r *http.Request) {
+	p, err := a.Service.Proposal(r.Context(), r.PathValue("chatId"), r.PathValue("proposalId"))
+	if err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, proposalView(p))
+}
+
+// ApplyChatProposal implements httpapi.Chats: the owner's one click on a proposal, with its results.
+func (a *API) ApplyChatProposal(w http.ResponseWriter, r *http.Request) {
+	var in apitypes.ChatProposalApply
+	if err := httpapi.Decode(r, &in); err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	p, err := a.Service.Apply(r.Context(), r.PathValue("chatId"), r.PathValue("proposalId"), in.Items)
+	if err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, proposalView(p))
+}
+
 // captured keeps a handler's answer instead of writing it out: only the bytes are taken, never its status or its
 // headers (flowd's own must not reach the browser).
 type captured struct {

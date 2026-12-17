@@ -154,6 +154,8 @@ var Routes = []Route{
 	{"POST", "/api/chats/{chatId}/interrupt", "interruptChat", "chats", false, false, func(a *Areas) http.HandlerFunc { return a.Chats.InterruptChat }},
 	{"POST", "/api/chats/{chatId}/seen", "markChatSeen", "chats", false, false, func(a *Areas) http.HandlerFunc { return a.Chats.MarkChatSeen }},
 	{"GET", "/api/chats/{chatId}/files/{name}", "readChatFile", "chats", false, false, func(a *Areas) http.HandlerFunc { return a.Chats.ReadChatFile }},
+	{"GET", "/api/chats/{chatId}/proposals/{proposalId}", "getChatProposal", "chats", false, false, func(a *Areas) http.HandlerFunc { return a.Chats.GetChatProposal }},
+	{"POST", "/api/chats/{chatId}/proposals/{proposalId}/apply", "applyChatProposal", "chats", false, false, func(a *Areas) http.HandlerFunc { return a.Chats.ApplyChatProposal }},
 }
 
 // withDefaults fills every nil area with NotImplemented.
