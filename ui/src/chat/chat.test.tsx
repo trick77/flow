@@ -246,6 +246,44 @@ describe("Flow chat panel", () => {
     expect(screen.getByText(ANSWER)).toBeInTheDocument();
   });
 
+  it("shows the wait until the answer streams or ends", async () => {
+    const tl = resources.en.timeline;
+    setup({
+      // Not running in its row: the wait comes from the ask and the stream.
+      "POST /api/chats": json(201, chat({ id: "c1" })),
+      "POST /api/chats/c1/messages": json(204),
+    });
+    openPanel();
+    type(QUESTION);
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await waitFor(() => {
+      chatStream("c1");
+    });
+    send("c1", userEvent(QUESTION, 1));
+    expect(await screen.findByText(tl.workingNow)).toBeInTheDocument();
+    send("c1", mk("turn.started", { messageId: "m1" }, { seq: 2, turn: "t1" }));
+    expect(await screen.findByText(/^Working for /)).toBeInTheDocument();
+    // Text that streams is the wait's sign itself.
+    send("c1", mk("assistant.text_delta", { blockId: "b3", text: "Rayleigh" }));
+    await waitFor(() => expect(screen.queryByText(/^Working/)).toBeNull());
+    send("c1", textEvent(ANSWER, 3), turnEnd(4));
+    expect(await screen.findByText(ANSWER)).toBeInTheDocument();
+    expect(screen.queryByText(/^Working/)).toBeNull();
+    // A follow-up waits from the ask on, before the stream brings it back.
+    type("And at night?");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(await screen.findByText(tl.workingNow)).toBeInTheDocument();
+    // Stopped before any text: the turn ends with none, the wait with it,
+    // though the row the ask set still says running (no chats.updated yet).
+    send(
+      "c1",
+      userEvent("And at night?", 5),
+      mk("turn.started", { messageId: "m5" }, { seq: 6, turn: "t2" }),
+      turnEnd(7, "interrupted"),
+    );
+    await waitFor(() => expect(screen.queryByText(/^Working/)).toBeNull());
+  });
+
   it("sends on Enter but not on Shift+Enter", async () => {
     const calls = setup({ "POST /api/chats": json(201, chat({ id: "c1" })) });
     openPanel();

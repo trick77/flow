@@ -175,7 +175,7 @@ export function ChatPanel({
       <div className="fc-body" ref={body} onScroll={onScroll}>
         {chat.view === "recent" ? (
           <RecentList />
-        ) : chat.chatId === null ? (
+        ) : chat.chatId === null && !chat.pending ? (
           <EmptyView />
         ) : (
           <ChatTimeline />

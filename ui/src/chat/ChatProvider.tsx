@@ -65,6 +65,9 @@ export interface ChatState {
   setDraft: Dispatch<SetStateAction<string>>;
   // A question is on its way: nothing sends again until it lands.
   pending: boolean;
+  // The owner waits for an answer: a question on its way, or one asked whose
+  // turn has not ended yet.
+  waiting: boolean;
   ask: (text: string) => void;
   retry: () => void;
   interrupt: () => void;
@@ -115,6 +118,17 @@ export function ChatProvider({
   const [picked, setPicked] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [error, setError] = useState<ErrorCode | null>(null);
+  // One question on its way at a time: a second Enter or click while the
+  // request is out must not make two chats or a conflict (the host takes its
+  // seconds to start). The flag is a ref as well: two sends in one tick read
+  // the state of before.
+  const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
+  // The last question asked from here: its chat and the stream's last seq
+  // when it was sent.
+  const [askedAt, setAskedAt] = useState<{ chat: string; seq: number } | null>(
+    null,
+  );
   const { chats: chatList, loaded, apply } = list;
   // The chat shown: the picked one as long as the list holds it. One the
   // server evicted while it was open is gone: the panel falls back to the
@@ -157,7 +171,26 @@ export function ChatProvider({
   // on screen is the one being answered, what failed before is not the news.
   const failed =
     !running &&
+    !pending &&
     (entry?.failed === true || outcome === "error" || outcome === "lost");
+  // Waiting ends with a turn.ended after the last question: the one on the
+  // stream, or the one asked (stream position at the ask) before the stream
+  // brings it back. The row's running lags behind the stream both ways: it
+  // turns true at the ask before the question shows, and stays true after
+  // the turn ended until chats.updated.
+  const marks = useMemo(() => {
+    let user = 0;
+    let ended = 0;
+    for (const e of stream.events) {
+      if (e.seq === undefined) continue;
+      if (e.kind === "message.user") user = e.seq;
+      else if (e.kind === "turn.ended") ended = e.seq;
+    }
+    return { user, ended };
+  }, [stream.events]);
+  const askedHere = askedAt !== null && askedAt.chat === chatId;
+  const over = marks.ended > Math.max(marks.user, askedHere ? askedAt.seq : 0);
+  const waiting = pending || (!over && (running || (askedHere && !failed)));
 
   // A chat the list no longer holds is gone (evicted): shown above as the
   // empty state, its stream closed.
@@ -190,14 +223,9 @@ export function ChatProvider({
     setError(null);
   }, []);
 
-  // One question on its way at a time: a second Enter or click while the
-  // request is out must not make two chats or a conflict (the host takes its
-  // seconds to start). The flag is a ref as well: two sends in one tick read
-  // the state of before.
-  const [pending, setPending] = useState(false);
-  const pendingRef = useRef(false);
+  // seq: the stream's last seq when the question is asked.
   const send = useCallback(
-    (text: string, to: string | null, row?: Chat) => {
+    (text: string, to: string | null, row: Chat | undefined, seq: number) => {
       if (pendingRef.current) return;
       pendingRef.current = true;
       setPending(true);
@@ -213,6 +241,7 @@ export function ChatProvider({
       if (to === null) {
         // No chat yet: the question starts one and asks it at once.
         void createChat({ text }).then((c) => {
+          setAskedAt({ chat: c.id, seq: 0 });
           apply(c, true);
           setPicked(c.id);
           setView("chat");
@@ -222,6 +251,7 @@ export function ChatProvider({
         return;
       }
       void askChat(to, { text }).then(() => {
+        setAskedAt({ chat: to, seq });
         // What the server's Ask writes to the row: the answer runs and the
         // last failure is over (it must not stand under the new question).
         // The stream's chats.updated brings the row back as it settles.
@@ -237,9 +267,9 @@ export function ChatProvider({
     (text: string) => {
       const q = text.trim();
       if (q === "") return;
-      send(q, chatId, entry);
+      send(q, chatId, entry, stream.lastSeq);
     },
-    [chatId, entry, send],
+    [chatId, entry, send, stream.lastSeq],
   );
 
   const retry = useCallback(() => {
@@ -247,8 +277,8 @@ export function ChatProvider({
     // No second asking while one is on its way or an answer runs (the server
     // answers with a conflict).
     if (running || pendingRef.current) return;
-    send(lastQuestion, chatId, entry);
-  }, [chatId, entry, lastQuestion, running, send]);
+    send(lastQuestion, chatId, entry, stream.lastSeq);
+  }, [chatId, entry, lastQuestion, running, send, stream.lastSeq]);
 
   const interrupt = useCallback(() => {
     if (chatId === null) return;
@@ -279,6 +309,7 @@ export function ChatProvider({
       draft,
       setDraft,
       pending,
+      waiting,
       ask,
       retry,
       interrupt,
@@ -300,6 +331,7 @@ export function ChatProvider({
       lastQuestion,
       draft,
       pending,
+      waiting,
       ask,
       retry,
       interrupt,
