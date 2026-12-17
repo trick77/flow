@@ -489,6 +489,35 @@ describe("Flow chat panel", () => {
     );
   });
 
+  it("takes the failure note down while its retry's answer starts", async () => {
+    const calls = setup({
+      "GET /api/chats": json(200, [chat({ id: "c1" })]),
+      "POST /api/chats/c1/messages": json(204),
+    });
+    openPanel();
+    await openChat(QUESTION);
+    // A failed turn from the stream's own events; the row says nothing of it.
+    send(
+      "c1",
+      userEvent(QUESTION, 1),
+      mk("turn.started", { messageId: "m1" }, { seq: 2 }),
+      tool("t1", "Read", "read", 3, { path: "x.go" }),
+      turnEnd(4, "error"),
+    );
+    const retry = await screen.findByRole("button", { name: en.retry });
+    fireEvent.click(retry);
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === "/api/chats/c1/messages")).toBe(true),
+    );
+    // The row says the answer runs; no stream event says anything new yet.
+    await waitFor(() => expect(screen.queryByText(en.answerFailed)).toBeNull());
+    expect(screen.queryByRole("button", { name: en.retry })).toBeNull();
+    fireEvent.click(retry);
+    expect(
+      calls.filter((c) => c.url === "/api/chats/c1/messages"),
+    ).toHaveLength(1);
+  });
+
   it("keeps a failed answer's note off the next question while it is answered", async () => {
     setup({ "GET /api/chats": json(200, [chat({ id: "c1" })]) });
     openPanel();

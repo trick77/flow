@@ -153,8 +153,11 @@ export function ChatProvider({
   // says the answer is over. Only a chat the list does not hold yet (one just
   // created) is read from the stream's open turn.
   const running = entry ? entry.running === true : folded.turnOpen;
+  // No failure stands while the next answer is being produced: the question
+  // on screen is the one being answered, what failed before is not the news.
   const failed =
-    entry?.failed === true || outcome === "error" || outcome === "lost";
+    !running &&
+    (entry?.failed === true || outcome === "error" || outcome === "lost");
 
   // A chat the list no longer holds is gone (evicted): shown above as the
   // empty state, its stream closed.
@@ -241,8 +244,11 @@ export function ChatProvider({
 
   const retry = useCallback(() => {
     if (chatId === null || lastQuestion === "") return;
+    // No second asking while one is on its way or an answer runs (the server
+    // answers with a conflict).
+    if (running || pendingRef.current) return;
     send(lastQuestion, chatId, entry);
-  }, [chatId, entry, lastQuestion, send]);
+  }, [chatId, entry, lastQuestion, running, send]);
 
   const interrupt = useCallback(() => {
     if (chatId === null) return;
