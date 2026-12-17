@@ -32,7 +32,7 @@ import {
 const SID = "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d";
 
 // start is a chat's start line data as the host writes it (claude.NewStartSpec):
-// no tool server, no subagents, but fields a hostile host would send too.
+// no subagents, but fields a hostile host would send too.
 function start(over: Record<string, unknown> = {}): StartSpec {
   const spec = parseStartSpec({
     sessionId: SID,
@@ -95,7 +95,8 @@ function base(): Record<string, unknown> {
 }
 
 describe("buildOptions for a chat", () => {
-  // A chat with the fields a host might still send: the options must drop them.
+  // A chat with the fields a host might still send: the flow tool server it
+  // carries is kept, the subagents are dropped.
   const spec = () =>
     start({
       mcpServers: {
@@ -131,12 +132,21 @@ describe("buildOptions for a chat", () => {
     }
   });
 
-  it("runs no tool server and no subagents, loads the skills, and never in plan", () => {
+  it("runs no subagents, loads the skills, and never in plan", () => {
     const o = buildOptions(spec(), state("plan"));
-    expect(o.mcpServers).toBeUndefined();
     expect(o.agents).toBeUndefined();
     expect(o.settingSources).toEqual(["user"]);
     expect(o.permissionMode).not.toBe("plan");
+  });
+
+  it("carries the flow tool server, and none when the spec has none", () => {
+    const flow = {
+      type: "stdio",
+      command: "/opt/flow/bin/flowd",
+      args: ["mcp"],
+    };
+    expect(buildOptions(spec(), state()).mcpServers).toEqual({ flow });
+    expect(buildOptions(start(), state()).mcpServers).toBeUndefined();
   });
 
   it("keeps the settings sources a session has", () => {
@@ -151,8 +161,17 @@ describe("buildOptions for a chat", () => {
 });
 
 describe("chatPermission", () => {
-  it("lets the read tools and a skill run", () => {
-    for (const name of ["Read", "Grep", "Glob", "Skill"]) {
+  it("lets the read tools, a skill and ToolSearch run", () => {
+    for (const name of ["Read", "Grep", "Glob", "Skill", "ToolSearch"]) {
+      expect(chatPermission(CHAT, name, { x: 1 })).toEqual({
+        behavior: "allow",
+        updatedInput: { x: 1 },
+      });
+    }
+  });
+
+  it("lets every tool of the chat's own flow server run", () => {
+    for (const name of ["mcp__flow__flow_status", "mcp__flow__usage_costs"]) {
       expect(chatPermission(CHAT, name, { x: 1 })).toEqual({
         behavior: "allow",
         updatedInput: { x: 1 },
@@ -217,8 +236,9 @@ describe("chatPermission", () => {
       ["Edit", { file_path: "f", old_string: "a", new_string: "b" }],
       ["Agent", { prompt: "go" }],
       ["Task", { prompt: "go" }],
-      ["mcp__flow__create_session", { prompt: "go" }],
-      ["mcp__flow__request_secret", { name: "gh/token", purpose: "push" }],
+      ["mcp__other__x", { prompt: "go" }],
+      ["mcp__flow", { prompt: "go" }],
+      ["mcp__flowx__y", { prompt: "go" }],
       ["TodoWrite", { todos: [] }],
       ["WebFetch", { url: "https://example.com" }],
     ] as [string, Record<string, unknown>][]) {
@@ -270,7 +290,7 @@ describe("chatGuardMatcher", () => {
     for (const [name, input] of [
       ["Bash", { command: "ls" }],
       ["Edit", { file_path: "f", old_string: "a", new_string: "b" }],
-      ["mcp__flow__create_session", { prompt: "go" }],
+      ["mcp__other__x", { prompt: "go" }],
       ["Write", { file_path: "/elsewhere/evil.svg", content: "x" }],
       ["Write", { file_path: join(CHAT, "..", "evil.svg"), content: "x" }],
       [
@@ -290,13 +310,15 @@ describe("chatGuardMatcher", () => {
     }
   });
 
-  it("does not deny the read tools, a skill or a write inside", async () => {
+  it("does not deny the read tools, a skill, ToolSearch, the flow tools or a write inside", async () => {
     const hook = chatHook();
     for (const [name, input] of [
       ["Read", { file_path: "/work/p/repo/f.go" }],
       ["Grep", { pattern: "x" }],
       ["Glob", { pattern: "*" }],
       ["Skill", { skill: "diagram-design" }],
+      ["ToolSearch", { query: "costs" }],
+      ["mcp__flow__flow_status", {}],
       ["Write", { file_path: join(CHAT, "diagram.svg"), content: "<svg/>" }],
     ] as [string, Record<string, unknown>][]) {
       expect(await hook(pre(name, input), "tu1", opts())).toEqual({});

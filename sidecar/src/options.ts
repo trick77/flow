@@ -610,6 +610,13 @@ function cwdHooks(
 const CHAT_REFUSED =
   "This chat answers questions only: it writes only in its own directory and starts nothing.";
 
+// CHAT_MCP_PREFIX is the name prefix of the one MCP tool server a chat may
+// call: its own flow server (flowd mcp with BACKEND_MCP_CHAT). That server
+// serves only read-only chat tools, and Flow's server refuses a chat's id for
+// every other request kind, so the prefix is enough here; no other server's
+// tools run.
+const CHAT_MCP_PREFIX = "mcp__flow__";
+
 // chatWriteName is a file name the chat may write and the file route serves: a bare .svg name, never a dot name
 // and never one carrying ".." (backend/internal/chats/api.go, the same rule).
 const chatWriteName = /^[A-Za-z0-9._-]+\.svg$/;
@@ -652,11 +659,13 @@ export function chatWrite(cwd: string, target: string): boolean {
   }
 }
 
-// chatPermission is a chat's tool rule: the read tools and a skill run, a
-// write of one bare *.svg file name in the chat's own directory and nothing
-// else; everything else is refused at once. The one rule of the chat: the
-// PreToolUse hook (chatGuardMatcher) and canUseTool (session.ts) both take it,
-// whichever the permission mode consults.
+// chatPermission is a chat's tool rule: the read tools and a skill run,
+// ToolSearch runs (Claude Code defers MCP tools; the chat finds them with it)
+// and every tool of the chat's own flow server (CHAT_MCP_PREFIX) runs, a write
+// of one bare *.svg file name in the chat's own directory runs; everything
+// else is refused at once. The one rule of the chat: the PreToolUse hook
+// (chatGuardMatcher) and canUseTool (session.ts) both take it, whichever the
+// permission mode consults.
 export function chatPermission(
   cwd: string,
   toolName: string,
@@ -667,6 +676,7 @@ export function chatPermission(
     case "Grep":
     case "Glob":
     case "Skill":
+    case "ToolSearch":
       return { behavior: "allow", updatedInput: input };
     case "Write": {
       const p = input.file_path;
@@ -675,7 +685,9 @@ export function chatPermission(
         : { behavior: "deny", message: CHAT_REFUSED };
     }
     default:
-      return { behavior: "deny", message: CHAT_REFUSED };
+      return toolName.startsWith(CHAT_MCP_PREFIX)
+        ? { behavior: "allow", updatedInput: input }
+        : { behavior: "deny", message: CHAT_REFUSED };
   }
 }
 
@@ -714,7 +726,8 @@ export function chatGuardMatcher(cwd: string): HookCallbackMatcher {
 // changes nothing and starts nothing. The subagent tool is Agent; Claude Code
 // before 2.1.63 named it Task (tools.ts), and MultiEdit is the older
 // multi-file edit. Whatever is left runs only as canUseTool (session.ts) lets
-// it: Read, Grep, Glob, Skill and Write inside the chat's own directory.
+// it: Read, Grep, Glob, Skill, ToolSearch, every tool of the chat's own flow
+// server and Write inside the chat's own directory.
 const CHAT_DISALLOWED = [
   "ListAgents",
   "Bash",
@@ -873,8 +886,10 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
       ),
     );
   }
-  // A chat runs with no tool server at all (its spec has none).
-  if (spec.mcpServers !== undefined && spec.chat !== true) {
+  // The tool servers the spec carries, a chat's own flow server (flowd mcp
+  // with BACKEND_MCP_CHAT) among them; which of their tools a chat may call is
+  // chatPermission's rule, not this one.
+  if (spec.mcpServers !== undefined) {
     o.mcpServers = spec.mcpServers;
     // mcpServersDelivery stated: the SDK (0.3.332) warns
     // CLAUDE_SDK_MCP_SERVERS_ARGV_DEPRECATED while it is unset and will
