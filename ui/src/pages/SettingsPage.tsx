@@ -148,6 +148,15 @@ export function SettingsPage({
       l.kind === "ready" ? { ...l, profile: { ...l.profile, configSync } } : l,
     );
   }, []);
+  // The sandbox auto-update switch's value: the profile read on a
+  // profile.updated carries a change made elsewhere into the page.
+  const setSandboxAutoUpdate = useCallback((sandboxAutoUpdate: boolean) => {
+    setLoaded((l) =>
+      l.kind === "ready"
+        ? { ...l, profile: { ...l.profile, sandboxAutoUpdate } }
+        : l,
+    );
+  }, []);
   // Bumped to read the profile again after a save changed the repository.
   const [reread, setReread] = useState(0);
   // A save of the agent form answers with the state from before the sync it
@@ -169,14 +178,16 @@ export function SettingsPage({
     const asked = syncSeq.current;
     getProfile().then(
       (p) => {
-        if (live && asked === syncSeq.current) setSync(p.configSync);
+        if (!live) return;
+        if (asked === syncSeq.current) setSync(p.configSync);
+        setSandboxAutoUpdate(p.sandboxAutoUpdate);
       },
       () => undefined,
     );
     return () => {
       live = false;
     };
-  }, [profileRev, reread, setSync]);
+  }, [profileRev, reread, setSync, setSandboxAutoUpdate]);
 
   const setKeys = (update: (keys: ApiKey[]) => ApiKey[]) =>
     setLoaded((l) => (l.kind === "ready" ? { ...l, keys: update(l.keys) } : l));
