@@ -2674,6 +2674,46 @@ untracked file in a worktree would hold a push back. The owner opens it through 
 call): the scratch directory is served as part of the session directory's files, at `/.scratch/<name>` of the
 session's preview address ("Previews" above).
 
+## Flow chat
+
+One chat, across all projects and about Flow itself: the owner asks a question, an agent answers. It is never a
+session — no row in `sessions`, no project, no spec or build — and it changes nothing. Its rows are the chats
+area's (`internal/chats`, table `chats`); `chats.updated` on the app stream says the list changed (a create, an
+answer's end or failure, seen, an eviction).
+
+- Its agent runs in a flowd unit like a session's, on `SessionSpec.chat`: no project, no worktrees, no claim, no
+  `.scratch`, no `.history` file. Its directory and working directory are `/srv/flow-work/chats/<id>`
+  (`layout.ChatDir`). It reads every project — the checkouts and the archived sessions' threads in `.history` —
+  and Flow's own docs, `layout.FlowDocs`, which flowd writes at every start from the docs embedded in it (after a
+  docs change, `FLOWDOCS_UPDATE=1 go test ./internal/flowdocs/` refreshes that copy). The conversations of sessions
+  that are not archived are not searched: they live in the hosts' logs, not in files.
+- What it may do is decided twice. The start line takes every tool that could change anything or start anything
+  (`Bash`, `Edit`, `MultiEdit`, `NotebookEdit`, `Agent`, `Task`, `WebFetch`, `WebSearch`, `ListAgents`) and offers
+  no MCP server and no subagent; the sidecar's PreToolUse hook then allows only `Read`, `Grep`, `Glob`, `Skill` and
+  `Write` inside the chat's directory and refuses the rest, unasked. A hook and not `canUseTool` alone: in `auto`
+  the SDK's classifier may decide a call without the callback (sdk.d.ts), and only a hook runs in every mode.
+  `canUseTool` carries the same rule (one function both call), so a call that does reach it never asks the owner.
+- One model runs it (`apitypes.ModelOpus`, default effort, subscription credentials): fixed, not configurable. The
+  unit stops after every answer: an open chat holds no memory (the conversation is the log and the next question
+  resumes it), and the few seconds of start per question are what holding nothing costs.
+- The follower, one per running chat, meters the log under the reserved project `chats.UsageProject` — the "Flow
+  chat" line of the usage report; the empty project id belongs to helper calls — and records each processed seq.
+  The turn's end is one write (running off, `answered_seq`, `updated_at`, failed on `error` or `lost`; an
+  interrupted answer is no failure), then the unit stops. A unit that died without a turn end is seen by the
+  follower's periodic unit check (`Service.Check`): its stream goes on, `session.status` failed always follows a
+  `turn.ended`, so the unit state is the only sign. The chat then fails unread and the next question clears it; a
+  `turn.ended {lost}` of a turn the follower never saw open is the host's restart bookkeeping for a run before,
+  not the answer's end. A server restart resumes each follower from `followed_seq`: nothing is metered twice and a
+  turn end written while nobody followed is caught up.
+- Five chats are kept: creating the sixth removes the oldest and cleans its sandbox up at once (stop with remove,
+  then the log); a cleanup the sandbox was down for keeps the removed row and is retried at the next create and at
+  the server's start.
+- A diagram is one SVG file the answer writes in its own directory (`![…](name.svg)`, the `diagram-design` skill).
+  `GET /api/chats/<id>/files/<name>` serves it — a bare `.svg` name, nothing else — as `image/svg+xml` with
+  `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'`,
+  `X-Content-Type-Options: nosniff` and `Content-Disposition: attachment`: the SVG is model output served from
+  Flow's own origin, so it runs no script, follows no link and downloads instead of rendering.
+
 ## Failures
 
 | Failure | What happens | Recovery |
