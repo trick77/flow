@@ -1747,6 +1747,110 @@ describe("stdio loop against a stand-in SDK", () => {
     ).toEqual([]);
   });
 
+  it("a build from a spec takes no plan the SDK reports: auto goes back, the owner sees no plan", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit({ ...init(), permissionMode: "plan" });
+        ctx.emit({
+          ...base,
+          type: "system",
+          subtype: "status",
+          status: null,
+          permissionMode: "plan",
+        });
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start({ mode: "auto", fromSpec: true });
+    h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
+    await h.kind("turn.ended");
+    await waitFor(() => sdk.calls[0].modes.length >= 1, "the re-assert");
+    await h.close();
+    expect(sdk.calls[0].modes[0]).toBe("auto");
+    expect(
+      h.drafts.filter(
+        (d) =>
+          (d.kind === "session.settings" || d.kind === "session.started") &&
+          (d.data as { mode?: string }).mode === "plan",
+      ),
+    ).toEqual([]);
+    expect(h.drafts.filter((d) => d.kind === "notice")).toEqual([]);
+  });
+
+  it("a build from a spec whose SDK stays in plan tells the owner once, never takes plan", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit({ ...init(), permissionMode: "plan" });
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const query: QueryFn = (params) =>
+      Object.assign(sdk.query(params), {
+        setPermissionMode: async () => ({ mode: "plan" }),
+      });
+    const h = harness(query);
+    h.start({ mode: "auto", fromSpec: true });
+    h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
+    await h.kind("turn.ended");
+    await waitFor(
+      () => h.drafts.some((d) => d.kind === "notice"),
+      "the notice",
+    );
+    await h.close();
+    expect(
+      h.drafts
+        .filter((d) => d.kind === "notice")
+        .map((d) => (d.data as { code: string }).code),
+    ).toEqual(["plan_refused"]);
+    expect(
+      h.drafts.filter(
+        (d) =>
+          d.kind === "session.settings" &&
+          (d.data as { mode?: string }).mode === "plan",
+      ),
+    ).toEqual([]);
+  });
+
+  it("a build from a spec takes no plan a mode change's answer names", async () => {
+    let answers = 0;
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(init());
+        h.send("settings.set", { mode: "auto" }, "set1");
+        await waitFor(() => answers >= 2, "the change and its re-assert");
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const query: QueryFn = (params) =>
+      Object.assign(sdk.query(params), {
+        // The change is answered with plan, the re-assert with auto.
+        setPermissionMode: async (mode: string) => {
+          answers++;
+          return { mode: answers === 1 ? "plan" : mode };
+        },
+      });
+    const h = harness(query);
+    h.start({ mode: "auto", fromSpec: true });
+    h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
+    await h.kind("turn.ended");
+    await h.close();
+    expect(
+      h.drafts.filter(
+        (d) =>
+          d.kind === "session.settings" &&
+          (d.data as { mode?: string }).mode === "plan",
+      ),
+    ).toEqual([]);
+    expect(h.drafts.filter((d) => d.kind === "notice")).toEqual([]);
+  });
+
   it("a refused model is undone on record and for the next query", async () => {
     const sdk = fakeSDK([
       async (ctx) => {

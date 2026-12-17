@@ -377,6 +377,29 @@ export function specMatchers(
   ];
 }
 
+export const BUILD_STAYS_AUTO =
+  "Flow refused EnterPlanMode: this session builds an approved spec and stays in auto. Build the plan you were given.";
+
+// fromSpecMatcher denies EnterPlanMode in a build from a spec, which runs in
+// auto, never in plan (the owner's rule). Not disallowedTools: a build forked
+// from its spec session shares that session's tool list (the prompt cache,
+// see above). A failed hook blocks the call.
+export function fromSpecMatcher(): HookCallbackMatcher {
+  return {
+    matcher: "EnterPlanMode",
+    hooks: [
+      (input): Promise<HookJSONOutput> =>
+        Promise.resolve(
+          input.hook_event_name === "PreToolUse" &&
+            input.tool_name === "EnterPlanMode"
+            ? deny(BUILD_STAYS_AUTO)
+            : {},
+        ),
+    ],
+    onFailure: "block",
+  };
+}
+
 // guardMatcher blocks the call when the hook itself fails: fail closed.
 export function guardMatcher(
   socket: string,

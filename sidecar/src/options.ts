@@ -29,7 +29,7 @@ import {
 } from "./contract/events.gen.js";
 import type { Admission } from "./admit.js";
 import type { BashCwds } from "./cwds.js";
-import { guardMatcher, specMatchers } from "./guard.js";
+import { fromSpecMatcher, guardMatcher, specMatchers } from "./guard.js";
 import { toSDKMode } from "./modes.js";
 import { toolKind } from "./tools.js";
 import { obj } from "./util.js";
@@ -113,6 +113,10 @@ export interface StartSpec {
   // taken from it (buildOptions), and canUseTool (session.ts) decides every
   // call it may make.
   chat?: boolean;
+  // fromSpec: a build from an approved spec, which runs in auto, never in
+  // plan: its EnterPlanMode is denied (guard.ts, fromSpecMatcher) and a plan
+  // the SDK reports is put back to auto (session.ts).
+  fromSpec?: boolean;
   // forkOf: a build forked from this spec session, on its first start only
   // (resume false). The query forks the spec session's conversation under
   // sessionId (buildOptions), and priorCostUsd/priorModelUsage are the spec
@@ -314,6 +318,8 @@ export function parseStartSpec(v: unknown): StartSpec | string {
   if (s.specSession !== undefined && typeof s.specSession !== "boolean")
     return "specSession";
   if (s.chat !== undefined && typeof s.chat !== "boolean") return "chat";
+  if (s.fromSpec !== undefined && typeof s.fromSpec !== "boolean")
+    return "fromSpec";
   if (
     s.forkOf !== undefined &&
     (typeof s.forkOf !== "string" || s.forkOf === "" || s.resume === true)
@@ -802,6 +808,7 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
             ...(spec.specSession === true
               ? specMatchers(spec.guardSocket)
               : []),
+            ...(spec.fromSpec === true ? [fromSpecMatcher()] : []),
             subagentMatcher(spec, st.lostAgents),
             ...mockWriter,
             ...mockScope,
