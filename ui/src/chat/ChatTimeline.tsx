@@ -11,6 +11,7 @@ import {
 import type { FoldItem, TimelineItem } from "../timeline/fold";
 import { MarkdownExtras } from "../timeline/Markdown";
 import { useChatState } from "./ChatProvider";
+import { ProposalCard, toolProposals } from "./ProposalCard";
 import { searchPlaces, searchSteps, type SearchPlace } from "./searchFold";
 import { SESSION_ID, SessionCodeLink } from "./sessionLinks";
 
@@ -142,6 +143,15 @@ export function ChatTimeline() {
       rows.push(<AssistantText key={item.key} item={item} />);
     } else if (item.type === "fold") {
       rows.push(<SearchLine key={item.key} item={item} />);
+      // A proposal the turn made: its card under the turn's search.
+      for (const call of toolProposals(item.rows)) {
+        rows.push(
+          <ProposalCard
+            key={`${chat.chatId ?? ""}:${call.proposalId}`}
+            call={call}
+          />,
+        );
+      }
     }
     // The failed answer is said under its question.
     if (i === lastUser && chat.failed) rows.push(failure);

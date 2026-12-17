@@ -244,6 +244,256 @@
   margin: 0 auto;
 }
 
+/* A proposal the chat made: a card on the code block's ground, its items
+   listed with a checkbox each (the app's .box), one button under them. A long
+   list scrolls inside the card, the button stays in reach. */
+.fc-prop {
+  border: 1px solid var(--color-border-strong);
+  border-radius: 10px;
+  background: var(--color-card);
+  font-size: 0.8125rem;
+}
+.fc-prop-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 9px 12px 7px;
+}
+.fc-prop-head .t {
+  min-width: 0;
+  color: var(--color-ink-bright);
+  font-weight: 500;
+}
+.fc-prop-head .n {
+  flex: 0 0 auto;
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+}
+.fc-prop-msg {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 10px;
+  color: var(--color-muted);
+}
+.fc-prop-msg.err {
+  color: var(--color-danger);
+}
+.fc-prop-list {
+  max-height: 264px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 2px 6px 4px;
+  border-top: 1px solid var(--color-border);
+}
+/* One item, and the "All" toggle above them: box, badge, title, project. */
+.fc-prop-it,
+.fc-prop-all {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  color: var(--color-ink-dim);
+}
+label.fc-prop-it,
+label.fc-prop-all {
+  cursor: pointer;
+}
+/* Before the apply: the row's box and text, then the session's open link. */
+.fc-prop-row {
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+}
+.fc-prop-row:hover {
+  background: var(--color-raised);
+}
+.fc-prop-row > label.fc-prop-it {
+  flex: 1 1 auto;
+}
+.fc-prop-row > label.fc-prop-it:hover {
+  background: none;
+}
+.fc-prop-open {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  color: var(--color-faint);
+}
+.fc-prop-open svg.i {
+  width: 13px;
+  height: 13px;
+}
+.fc-prop-row:hover .fc-prop-open,
+.fc-prop-open:focus-visible {
+  color: var(--color-muted);
+}
+.fc-prop-open:hover {
+  background: var(--color-track);
+  color: var(--color-ink);
+}
+label.fc-prop-it:hover,
+label.fc-prop-all:hover {
+  background: var(--color-raised);
+}
+.fc-prop-all {
+  margin: 0 6px 2px;
+  color: var(--color-muted);
+}
+.fc-prop .check input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  pointer-events: none;
+}
+.fc-prop .box {
+  margin-top: 0;
+}
+.fc-prop .box svg.i {
+  opacity: 0;
+}
+.fc-prop .check input:checked + .box {
+  border-color: var(--color-accent-strong);
+  background: var(--color-accent-strong);
+  color: var(--color-bg);
+}
+.fc-prop .check input:checked + .box svg.i {
+  opacity: 1;
+}
+/* Some checked: a bar in the box. */
+.fc-prop .check input:indeterminate + .box {
+  border-color: var(--color-accent-strong);
+}
+.fc-prop .check input:indeterminate + .box svg.i {
+  display: none;
+}
+.fc-prop .check input:indeterminate + .box::after {
+  content: "";
+  width: 7px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--color-accent-strong);
+}
+.fc-prop .check input:focus-visible + .box {
+  outline: 2px solid var(--color-accent-strong);
+  outline-offset: 2px;
+}
+.fc-prop-it:has(input:not(:checked)) .nm {
+  color: var(--color-muted);
+}
+.fc-prop-it .mono-badge {
+  flex: 0 0 auto;
+}
+.fc-prop-it .nm {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink-bright);
+}
+.fc-prop-it .pj {
+  flex: 0 1 auto;
+  max-width: 34%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+}
+/* A phone's width: the badge names the project, the title gets the room. */
+@media (max-width: 520px) {
+  .fc-prop-it .pj {
+    display: none;
+  }
+}
+a.fc-prop-link {
+  text-decoration: none;
+}
+a.fc-prop-link:hover {
+  color: var(--color-accent-strong);
+  text-decoration: underline;
+}
+/* After the apply: a mark per item, and a line where it was not done. */
+.fc-prop-it.fc-prop-res {
+  align-items: flex-start;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.fc-prop-it.fc-prop-res .mark {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 15px;
+  height: 20px;
+}
+.fc-prop-it.fc-prop-res .mark svg.i {
+  width: 13px;
+  height: 13px;
+  stroke-width: 2.4;
+}
+.fc-prop-it.ok .mark {
+  color: var(--color-success);
+}
+.fc-prop-it.fail .mark {
+  color: var(--color-danger);
+}
+.fc-prop-it.skip .nm {
+  color: var(--color-muted);
+}
+.fc-prop-it.fc-prop-res .grow {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+.fc-prop-it.fc-prop-res .line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 20px;
+}
+.fc-prop-it .why {
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+.fc-prop-it.fail .why {
+  color: var(--color-unread-ink);
+}
+.fc-prop-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--color-border);
+}
+.fc-prop-foot .sum {
+  color: var(--color-ink-dim);
+}
+.fc-prop-foot .err {
+  color: var(--color-danger);
+  font-size: 0.75rem;
+}
+/* Ideas: their text may run long; two lines, not one. */
+.fc-prop-it.idea .nm {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 /* Recent chats: in place of the chat, under the same head. */
 .fc-recent {
   padding: 6px 6px 8px;
