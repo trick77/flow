@@ -29,6 +29,7 @@ import (
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/auth"
 	"github.com/trick77/flow/internal/chats"
+	"github.com/trick77/flow/internal/chattools"
 	"github.com/trick77/flow/internal/checks"
 	"github.com/trick77/flow/internal/config"
 	"github.com/trick77/flow/internal/configsync"
@@ -589,6 +590,32 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	deploySvc := &deploy.Service{Store: deploy.SQL{DB: db}, Sealer: sealer, Repos: deploy.ProjectRepos{Store: projectStore},
 		Log: areaLog("deploy")}
 	svc.Deploy = deploySvc
+	// The areas a chat's read-only tool calls read, on the same instances the HTTP routes use, built before the
+	// control loop opens: its first request can ask for a tool the moment the stream is up, and the Service's fields
+	// are set before any reader runs, as every other hook of its is.
+	sandboxesAPI := &sandboxes.API{Manager: manager}
+	harnessesAPI := &harnesses.API{Sandboxes: sandboxes.SQL{DB: db},
+		SDKVersion: harnesses.SDKVersion(cfg.SidecarDir),
+		Upstream: &harnesses.Upstream{Client: &http.Client{Timeout: 10 * time.Second}, NPM: "https://registry.npmjs.org",
+			GitHub: "https://api.github.com", TTL: 6 * time.Hour, ErrorTTL: 15 * time.Minute, Log: areaLog("harnesses")}}
+	sessionsAPI := &sessions.API{Service: svc, Keys: creds, ClaudeSignedIn: manager.ClaudeSignedIn}
+	usageAPI := &usage.API{Sessions: svc, Ledger: usage.SQL{DB: db}, Zone: profileZone{store: profile.SQL{DB: db}}}
+	systemAPI := &system.API{Version: version.String(), Started: time.Now(), DBPath: cfg.DBPath, Sandbox: manager,
+		States: manager.Runtime, Host: manager.Runtime, Projects: projectStore, Sessions: svc.Store,
+		Store: system.SQL{DB: db}, Ops: system.SQL{DB: db}, Log: areaLog("system")}
+	// checks and egress are built before wire and assigned on the areas: their instances are read back, never built
+	// twice (the checks service and the egress watch keep state).
+	checksAPI, ok := areas.Checks.(*checks.API)
+	if !ok {
+		return nil, nil, nil, nil, nil, errors.New("the checks area is not the wired instance")
+	}
+	egressAPI, ok := areas.Egress.(*egress.API)
+	if !ok {
+		return nil, nil, nil, nil, nil, errors.New("the egress area is not the wired instance")
+	}
+	svc.ChatTools = &chattools.Service{Chats: chats.SQL{DB: db}, System: systemAPI, Sandbox: manager,
+		Journal: sandboxesAPI, Harnesses: harnessesAPI, Usage: usageAPI, Sessions: sessionsAPI, Schedules: schedulesAPI,
+		Checks: checksAPI.Service, Egress: egressAPI, Projects: projectStore}
 	svc.ProjectReady = manager.ProjectReady
 	svc.Limits = manager.SessionLimits
 	svc.Replay = cfg.SessionReplay
@@ -719,12 +746,9 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		defer cancel()
 		projectsAPI.PublishProject(pctx, projectID)
 	}
-	areas.Sandboxes = &sandboxes.API{Manager: manager}
-	areas.Harnesses = &harnesses.API{Sandboxes: sandboxes.SQL{DB: db},
-		SDKVersion: harnesses.SDKVersion(cfg.SidecarDir),
-		Upstream: &harnesses.Upstream{Client: &http.Client{Timeout: 10 * time.Second}, NPM: "https://registry.npmjs.org",
-			GitHub: "https://api.github.com", TTL: 6 * time.Hour, ErrorTTL: 15 * time.Minute, Log: areaLog("harnesses")}}
-	areas.Sessions = &sessions.API{Service: svc, Keys: creds, ClaudeSignedIn: manager.ClaudeSignedIn}
+	areas.Sandboxes = sandboxesAPI
+	areas.Harnesses = harnessesAPI
+	areas.Sessions = sessionsAPI
 	areas.Timeline = &timeline.API{Sessions: svc, Hub: hub}
 	// The Flow chat: its followers run with the sandbox's flowd, its usage is metered under its reserved project
 	// id (chats.UsageProject) and the app stream says when its list changed. Its agent's credential is a new
@@ -743,10 +767,8 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		return nil, nil, nil, nil, nil, err
 	}
 	areas.Chats = &chats.API{Service: chatSvc, Hub: hub}
-	areas.Usage = &usage.API{Sessions: svc, Ledger: usage.SQL{DB: db}, Zone: profileZone{store: profile.SQL{DB: db}}}
-	areas.System = &system.API{Version: version.String(), Started: time.Now(), DBPath: cfg.DBPath, Sandbox: manager,
-		States: manager.Runtime, Host: manager.Runtime, Projects: projectStore, Sessions: svc.Store,
-		Store: system.SQL{DB: db}, Ops: system.SQL{DB: db}, Log: areaLog("system")}
+	areas.Usage = usageAPI
+	areas.System = systemAPI
 	areas.Review = &review.API{Sessions: svc}
 	areas.Terminals = &terminals.API{Sessions: svc.Store, Projects: projectStore, Sandboxes: manager, Lock: svc.Lock,
 		Touch: svc.Touch}

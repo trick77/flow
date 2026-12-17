@@ -103,6 +103,51 @@ func refused(t *testing.T, rep flowdproto.ControlReply, code apitypes.ErrorCode)
 	}
 }
 
+// fakeChatTools answers Decide with its out or its err and keeps the request it was asked.
+type fakeChatTools struct {
+	out  any
+	err  error
+	seen flowdproto.ControlRequest
+}
+
+func (f *fakeChatTools) Decide(_ context.Context, r flowdproto.ControlRequest) (any, error) {
+	f.seen = r
+	return f.out, f.err
+}
+
+// askChatTool decides a chat.tool request of a chat as the control loop does: a chat's id names no session row.
+func askChatTool(t *testing.T, r *rig, session string) flowdproto.ControlReply {
+	t.Helper()
+	rep, _ := r.svc.decide(t.Context(), flowdproto.ControlRequest{ID: "q-" + session, Session: session,
+		Kind: flowdproto.ControlChatTool, Data: json.RawMessage(`{"tool":"flow_status"}`), Created: time.Now()})
+	return rep
+}
+
+// A chat.tool request of a chat (its id has no session row) reaches the chat tools, whose reply text comes back in
+// the data; without them it is not implemented, and their refusal comes back as its code.
+func TestControlChatTool(t *testing.T) {
+	r := newRig(t)
+	refused(t, askChatTool(t, r, "chat-1"), apitypes.ErrorCodeNotImplemented)
+	f := &fakeChatTools{out: flowdproto.ChatToolReply{Text: `{"system":{}}`}}
+	r.svc.ChatTools = f
+	rep := askChatTool(t, r, "chat-1")
+	if rep.Error != "" {
+		t.Fatalf("refused: %s %s", rep.Error, rep.Data)
+	}
+	var out flowdproto.ChatToolReply
+	if err := json.Unmarshal(rep.Data, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Text != `{"system":{}}` {
+		t.Errorf("text %q", out.Text)
+	}
+	if f.seen.Kind != flowdproto.ControlChatTool || f.seen.Session != "chat-1" {
+		t.Errorf("asked %+v", f.seen)
+	}
+	f.err = apitypes.Fail(apitypes.ErrorCodeForbidden, "only a live Flow chat may call this tool")
+	refused(t, askChatTool(t, r, "chat-1"), apitypes.ErrorCodeForbidden)
+}
+
 func logOf(t *testing.T, r *rig, id string) []event.Event {
 	t.Helper()
 	var out []event.Event

@@ -84,6 +84,11 @@ type Recapper interface {
 	Recap(ctx context.Context, sessionID, projectID string, in helper.RecapInput) (helper.RecapResult, bool)
 }
 
+// ChatTooler decides a Flow chat's read-only tool calls (*chattools.Service is one).
+type ChatTooler interface {
+	Decide(ctx context.Context, r flowdproto.ControlRequest) (any, error)
+}
+
 // Service is the sessions area's core: creation with worktrees, the host of a session, and following every
 // session's log to mirror its status into the database and onto the app event stream.
 type Service struct {
@@ -143,6 +148,9 @@ type Service struct {
 	// Deploy decides a top-level session's deploy requests and, at each spec, whether its tool server offers deploy
 	// (*deploy.Service is one). nil: no deploys, every request refused as not implemented.
 	Deploy Deployer
+	// ChatTools decides a Flow chat's read-only tool calls (*chattools.Service is one). nil: every call refused as
+	// not implemented.
+	ChatTools ChatTooler
 	// noteQuiet and doneQuiet override the consts of the same names (tests); 0: the const.
 	noteQuiet, doneQuiet time.Duration
 	// Now is the idle rule's and Notify's clock; nil: time.Now.
