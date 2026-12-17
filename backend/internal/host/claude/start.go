@@ -57,7 +57,8 @@ type StartSpec struct {
 	// tag or open a pull request.
 	SpecSession bool `json:"specSession,omitempty"`
 	// Chat: a chat (Session.Chat): the sidecar's canUseTool decides every tool call and lets the agent write only
-	// inside Cwd, so it reaches no note, no tool server and no subagent (NewStartSpec).
+	// inside Cwd, so it reaches no note and no subagent (NewStartSpec); its only tool server is the flow one
+	// serving the read-only chat tools (mcp.ChatVar).
 	Chat bool `json:"chat,omitempty"`
 	// ForkOf is the spec session whose conversation a forked build's first start forks (Session.ForkOf); only while
 	// Resume is false. The sidecar resumes it with forkSession and SessionID as the fork's id.
@@ -206,11 +207,12 @@ func worktreeLayout(cwd string, wts []event.WorktreeAdded) (outside []string, no
 const mcpNote = adapterkit.FlowNote
 
 // NewStartSpec builds the start line's data. The flow MCP server's env is per session (its token, the session's id
-// and project, mcp.SessionIDVar and mcp.ProjectIDVar). The system prompt note is the same for every session, and so is
-// the tool list except end_session, which only an orchestrator gets (mcp.LeadVar), deploy, which a session gets while
-// a deploy server is registered (mcp.DeployVar), report_run, which only a session a schedule started gets
-// (mcp.ReportVar), and what a started session is refused (mcp.ChildVar). A session with deploy and no role text of an
-// orchestrator gets the deploy rule appended.
+// and project, mcp.SessionIDVar and mcp.ProjectIDVar); a chat's carries mcp.ChatVar instead of the project and every
+// switch, so its server serves only the read-only chat tools and the chat gets no note. The system prompt note is
+// the same for every session, and so is the tool list except end_session, which only an orchestrator gets
+// (mcp.LeadVar), deploy, which a session gets while a deploy server is registered (mcp.DeployVar), report_run,
+// which only a session a schedule started gets (mcp.ReportVar), and what a started session is refused
+// (mcp.ChildVar). A session with deploy and no role text of an orchestrator gets the deploy rule appended.
 func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 	mode := st.Mode
 	if mode == "" {
@@ -228,10 +230,20 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 	if s.Chat {
 		// A chat reads every project and Flow's docs and answers; it changes nothing outside its own directory and
 		// starts nothing (the sidecar's canUseTool decides each call): the work volume's projects and the docs as its
-		// tools' reach, its role text, and no flow tool server (never: no MCPCommand), no worktree note, no deploy
-		// rule, no notes and no subagents.
+		// tools' reach, its role text, no worktree note, no deploy rule, no notes and no subagents. It has a flow
+		// tool server, but only the read-only chat one (mcp.ChatVar: flowd mcp then serves no other tool, and Flow
+		// refuses a chat's id for every other request): never the project marker and never a switch whatever the
+		// session carries, and the sessions' flow note is replaced by a line in its role.
 		spec.AdditionalDirectories = []string{layout.Work, layout.FlowDocs}
 		spec.RolePrompt, spec.Chat = ChatRole(), true
+		if s.MCPCommand != "" {
+			env := map[string]string{mcp.SessionIDVar: s.ID, mcp.ChatVar: "1"}
+			if s.MCPToken != "" {
+				env[MCPTokenVar] = s.MCPToken
+			}
+			spec.MCPServers = map[string]MCPServer{"flow": {Type: "stdio", Command: s.MCPCommand,
+				Args: []string{"mcp"}, Env: env}}
+		}
 		if spec.ModeCap == event.PermissionModePlan {
 			spec.ModeCap = "" // a plan cap would hold the chat in plan
 		}

@@ -27,6 +27,7 @@ import (
 	"github.com/trick77/flow/internal/host"
 	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/layout"
+	"github.com/trick77/flow/internal/mcp"
 )
 
 const sid = "0193a8f2-9000-7000-8000-0000000000c1"
@@ -1056,8 +1057,9 @@ func TestNewStartSpec_noteDirs(t *testing.T) {
 	}
 }
 
-// A chat reaches the work volume's projects and Flow's docs and gets its own role text: no flow tool server even
-// where the host has one, no notes or rules, no subagents, and never plan (that would forbid its diagram's file).
+// A chat reaches the work volume's projects and Flow's docs and gets its own role text: only the flow tool server's
+// read-only chat tools where the host has one, no notes or rules, no subagents, and never plan (that would forbid
+// its diagram's file).
 func TestNewStartSpec_chat(t *testing.T) {
 	t.Parallel()
 	s := claude.Session{ID: "c1", Chat: true, Cwd: layout.ChatDir("c1"), MCPCommand: "/opt/flow/bin/flowd",
@@ -1069,8 +1071,11 @@ func TestNewStartSpec_chat(t *testing.T) {
 	if !slices.Equal(spec.AdditionalDirectories, []string{layout.Work, layout.FlowDocs}) {
 		t.Errorf("additional %q, want the work and docs directories", spec.AdditionalDirectories)
 	}
-	if spec.MCPServers != nil {
-		t.Errorf("tool servers %v, want none", spec.MCPServers)
+	want := map[string]claude.MCPServer{"flow": {Type: "stdio", Command: "/opt/flow/bin/flowd",
+		Args: []string{"mcp"}, Env: map[string]string{mcp.SessionIDVar: "c1", claude.MCPTokenVar: "token",
+			mcp.ChatVar: "1"}}} // no project marker, no deploy switch: the chat tools alone
+	if !reflect.DeepEqual(spec.MCPServers, want) {
+		t.Errorf("tool servers %+v, want %+v", spec.MCPServers, want)
 	}
 	if spec.Agents != nil || spec.SubagentPolicy != nil {
 		t.Errorf("subagents %v, policy %v, want none", spec.Agents, spec.SubagentPolicy)
@@ -1086,6 +1091,11 @@ func TestNewStartSpec_chat(t *testing.T) {
 	}
 	if spec.OwnerPrompt != "Be brief." || spec.Cwd != layout.ChatDir("c1") {
 		t.Errorf("owner prompt %q, cwd %q", spec.OwnerPrompt, spec.Cwd)
+	}
+	// Without a flowd to run there is no tool server at all.
+	if bare := claude.NewStartSpec(claude.Session{ID: "c2", Chat: true, Cwd: layout.ChatDir("c2")},
+		adapterkit.AgentState{Mode: event.PermissionModeAuto}); bare.MCPServers != nil {
+		t.Errorf("a chat without a tool command: tool servers %v, want none", bare.MCPServers)
 	}
 	// A chat resumes like any session: the second start of it carries resume and the conversation's totals — its
 	// follow-ups are all resumes, and without the totals only the first question's cost would reach the usage
