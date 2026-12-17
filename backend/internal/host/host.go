@@ -432,6 +432,11 @@ func New(cfg Config) (*Host, error) {
 		}
 		h.seen[held.ID] = true
 	}
+	// A build from a spec never runs in plan (the owner's rule): one from before the rule leaves plan at this start,
+	// logged as a correction the row mirrors, so the agent starts in auto and the owner sees it.
+	if s.Session.FromSpec && h.mode == event.PermissionModePlan {
+		h.append(event.KindSessionSettings, "", event.SessionSettings{Mode: event.PermissionModeAuto})
+	}
 	if h.status == event.SessionStatusPlan && h.latePlan == "" && h.owed == nil {
 		// The log closes the plan and says nothing after it (the host before died there, e.g. behind the expiry a
 		// turn's start wrote): no plan is open, so the session waits for none.

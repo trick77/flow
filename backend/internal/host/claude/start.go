@@ -60,6 +60,9 @@ type StartSpec struct {
 	// inside Cwd, so it reaches no note and no subagent (NewStartSpec); its only tool server is the flow one
 	// serving the read-only chat tools (mcp.ChatVar).
 	Chat bool `json:"chat,omitempty"`
+	// FromSpec: a build from an approved spec (Session.FromSpec), which runs in auto, never in plan: the sidecar denies
+	// EnterPlanMode and puts auto back when the SDK reports plan.
+	FromSpec bool `json:"fromSpec,omitempty"`
 	// ForkOf is the spec session whose conversation a forked build's first start forks (Session.ForkOf); only while
 	// Resume is false. The sidecar resumes it with forkSession and SessionID as the fork's id.
 	ForkOf string `json:"forkOf,omitempty"`
@@ -272,6 +275,7 @@ func sessionSpec(spec *StartSpec, s Session, st adapterkit.AgentState) {
 	spec.AdditionalDirectories, spec.AppendSystemPrompt = worktreeLayout(s.Cwd, wts)
 	spec.AdditionalDirectories = append(spec.AdditionalDirectories, s.NoteDirs...)
 	spec.RolePrompt, spec.Agents, spec.SubagentPolicy = Role(s.Role, s.Agents, s.FromSpec)
+	spec.FromSpec = s.FromSpec
 	switch {
 	case s.Spec:
 		spec.RolePrompt, spec.Agents = SpecRole()
