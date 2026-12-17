@@ -64,3 +64,116 @@ describe("useDiffPanel reads again by itself", () => {
     expect(reads()).toBe(base + 1);
   });
 });
+
+describe("useDiffPanel's files card", () => {
+  const wt = (repo: string) => ({
+    repoId: `id-${repo}`,
+    repo,
+    branch: "b",
+    path: `/w/${repo}`,
+    baseRef: "master",
+  });
+  let shown: boolean;
+  const show = vi.fn((o: boolean) => {
+    shown = o;
+  });
+
+  async function mountCards(open: boolean) {
+    shown = open;
+    show.mockClear();
+    vi.mocked(api.getSession).mockReset();
+    vi.mocked(api.getSession).mockResolvedValue({
+      worktrees: [wt("dev/a"), wt("dev/b")],
+    } as unknown as Awaited<ReturnType<typeof api.getSession>>);
+    const view = renderHook(() =>
+      useDiffPanel({
+        sessionId: "s1",
+        sessionRepos: [],
+        warm: true,
+        touches: "0",
+        turnOpen: false,
+        open: shown,
+        show,
+      }),
+    );
+    // The worktrees read.
+    await act(async () => {});
+    expect(view.result.current.panel.worktrees).toHaveLength(2);
+    return view;
+  }
+
+  function card() {
+    const b = document.createElement("button");
+    document.body.append(b);
+    return b;
+  }
+
+  afterEach(() => {
+    document.body.replaceChildren();
+  });
+
+  it("opens the closed panel on its repository", async () => {
+    const { result, rerender } = await mountCards(false);
+    act(() => result.current.openDiff("dev/b", card()));
+    rerender();
+    expect(show).toHaveBeenLastCalledWith(true);
+    expect(result.current.panel.repoId).toBe("id-dev/b");
+  });
+
+  it("closes the open panel showing its repository, the focus on it", async () => {
+    const { result, rerender } = await mountCards(false);
+    act(() => result.current.openDiff("dev/b", card()));
+    rerender();
+    const b = card();
+    act(() => result.current.openDiff("dev/b", b));
+    expect(show).toHaveBeenLastCalledWith(false);
+    expect(document.activeElement).toBe(b);
+  });
+
+  it("closes the panel showing its first repository unpicked", async () => {
+    const { result } = await mountCards(true);
+    act(() => result.current.openDiff("dev/a", card()));
+    expect(show).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
+  it("closes the open panel whose worktrees read failed", async () => {
+    shown = true;
+    show.mockClear();
+    vi.mocked(api.getSession).mockReset();
+    vi.mocked(api.getSession).mockRejectedValue(new Error("down"));
+    const { result } = renderHook(() =>
+      useDiffPanel({
+        sessionId: "s1",
+        sessionRepos: [],
+        warm: true,
+        touches: "0",
+        turnOpen: false,
+        open: shown,
+        show,
+      }),
+    );
+    await act(async () => {});
+    expect(result.current.panel.worktreesError).toBeDefined();
+    act(() => result.current.openDiff("dev/a", card()));
+    expect(show).toHaveBeenCalledExactlyOnceWith(false);
+  });
+
+  it("closes the open panel when its repository is still not listed", async () => {
+    const { result, rerender } = await mountCards(true);
+    act(() => result.current.openDiff("dev/gone", card()));
+    // The read the click asked for lacks it too.
+    await act(async () => {});
+    rerender();
+    expect(show).toHaveBeenLastCalledWith(true);
+    act(() => result.current.openDiff("dev/gone", card()));
+    expect(show).toHaveBeenLastCalledWith(false);
+  });
+
+  it("moves the open panel showing another repository to its own", async () => {
+    const { result, rerender } = await mountCards(true);
+    act(() => result.current.openDiff("dev/b", card()));
+    rerender();
+    expect(show).toHaveBeenCalledExactlyOnceWith(true);
+    expect(result.current.panel.repoId).toBe("id-dev/b");
+  });
+});
