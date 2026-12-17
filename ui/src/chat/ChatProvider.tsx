@@ -63,6 +63,8 @@ export interface ChatState {
   lastQuestion: string;
   draft: string;
   setDraft: Dispatch<SetStateAction<string>>;
+  // A question is on its way: nothing sends again until it lands.
+  pending: boolean;
   ask: (text: string) => void;
   retry: () => void;
   interrupt: () => void;
@@ -126,10 +128,14 @@ export function ChatProvider({
   const folded = useMemo(() => foldEvents(stream), [stream]);
   const entry = chatList.find((c) => c.id === chatId);
 
-  // The last turn's outcome: error or lost read as a failed answer.
+  // The last turn's outcome: error or lost read as a failed answer. Only the
+  // question last asked has one (a failure before it belongs to an older
+  // question), and none is read while a turn runs.
   const outcome = useMemo(() => {
+    if (folded.turnOpen) return undefined;
     for (let i = folded.items.length - 1; i >= 0; i--) {
       const item = folded.items[i];
+      if (item.type === "user") return undefined;
       if (item.type === "fold" && item.outcome !== undefined)
         return item.outcome;
     }
@@ -142,7 +148,11 @@ export function ChatProvider({
     }
     return "";
   }, [folded]);
-  const running = entry?.running === true || folded.turnOpen;
+  // What the row says of the chat, once the list holds it: a host that died
+  // mid-answer writes no turn.ended and leaves the fold open, while its row
+  // says the answer is over. Only a chat the list does not hold yet (one just
+  // created) is read from the stream's open turn.
+  const running = entry ? entry.running === true : folded.turnOpen;
   const failed =
     entry?.failed === true || outcome === "error" || outcome === "lost";
 
@@ -151,7 +161,8 @@ export function ChatProvider({
 
   // Seen: while the panel shows a chat, each arrival of an answer (or a
   // failure) is marked at once; so is an unread chat the panel opens on. Not
-  // while the panel is closed.
+  // while the panel is closed. A try that failed is forgotten, so the next
+  // change of the chat (or the next open) marks it again.
   const seenKey =
     entry && entry.unread ? `${entry.id}:${entry.updatedAt}` : null;
   const seenLast = useRef<string | null>(null);
@@ -164,7 +175,9 @@ export function ChatProvider({
     const shown = entry;
     void markChatSeen(shown.id).then(
       () => apply({ ...shown, unread: false }),
-      () => undefined,
+      () => {
+        if (seenLast.current === seenKey) seenLast.current = null;
+      },
     );
   }, [open, view, entry, seenKey, apply]);
 
@@ -174,39 +187,62 @@ export function ChatProvider({
     setError(null);
   }, []);
 
+  // One question on its way at a time: a second Enter or click while the
+  // request is out must not make two chats or a conflict (the host takes its
+  // seconds to start). The flag is a ref as well: two sends in one tick read
+  // the state of before.
+  const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
+  const send = useCallback(
+    (text: string, to: string | null, row?: Chat) => {
+      if (pendingRef.current) return;
+      pendingRef.current = true;
+      setPending(true);
+      setError(null);
+      const done = () => {
+        pendingRef.current = false;
+        setPending(false);
+      };
+      const fail = (err: unknown) => {
+        setError(errorCode(err));
+        done();
+      };
+      if (to === null) {
+        // No chat yet: the question starts one and asks it at once.
+        void createChat({ text }).then((c) => {
+          apply(c, true);
+          setPicked(c.id);
+          setView("chat");
+          setDraft("");
+          done();
+        }, fail);
+        return;
+      }
+      void askChat(to, { text }).then(() => {
+        // What the server's Ask writes to the row: the answer runs and the
+        // last failure is over (it must not stand under the new question).
+        // The stream's chats.updated brings the row back as it settles.
+        if (row) apply({ ...row, running: true, failed: false });
+        setDraft("");
+        done();
+      }, fail);
+    },
+    [apply],
+  );
+
   const ask = useCallback(
     (text: string) => {
       const q = text.trim();
       if (q === "") return;
-      setError(null);
-      if (chatId === null) {
-        // No chat yet: the question starts one and asks it at once.
-        void createChat({ text: q }).then(
-          (c) => {
-            apply(c, true);
-            setPicked(c.id);
-            setView("chat");
-            setDraft("");
-          },
-          (err: unknown) => setError(errorCode(err)),
-        );
-        return;
-      }
-      void askChat(chatId, { text: q }).then(
-        () => setDraft(""),
-        (err: unknown) => setError(errorCode(err)),
-      );
+      send(q, chatId, entry);
     },
-    [chatId, apply],
+    [chatId, entry, send],
   );
 
   const retry = useCallback(() => {
     if (chatId === null || lastQuestion === "") return;
-    setError(null);
-    void askChat(chatId, { text: lastQuestion }).catch((err: unknown) =>
-      setError(errorCode(err)),
-    );
-  }, [chatId, lastQuestion]);
+    send(lastQuestion, chatId, entry);
+  }, [chatId, entry, lastQuestion, send]);
 
   const interrupt = useCallback(() => {
     if (chatId === null) return;
@@ -236,6 +272,7 @@ export function ChatProvider({
       lastQuestion,
       draft,
       setDraft,
+      pending,
       ask,
       retry,
       interrupt,
@@ -256,6 +293,7 @@ export function ChatProvider({
       failed,
       lastQuestion,
       draft,
+      pending,
       ask,
       retry,
       interrupt,

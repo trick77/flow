@@ -340,7 +340,8 @@ describe("Flow chat panel", () => {
       turnEnd(6),
     );
     const dialog = screen.getByRole("dialog");
-    await waitFor(() => expect(dialog.textContent).toContain("3 projects"));
+    await waitFor(() => expect(dialog.textContent).toContain("2 projects"));
+    // Two projects: the archive is listed among them but is none.
     expect(dialog.textContent).toContain("Searched");
     expect(dialog.textContent).toContain("loom");
     expect(dialog.textContent).toContain("trakk");
@@ -474,12 +475,117 @@ describe("Flow chat panel", () => {
     await openChat(QUESTION);
     send("c1", userEvent(QUESTION, 1));
     expect(await screen.findByText(en.answerFailed)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: en.retry }));
+    const retry = screen.getByRole("button", { name: en.retry });
+    fireEvent.click(retry);
+    fireEvent.click(retry);
     await waitFor(() =>
       expect(calls.some((c) => c.url === "/api/chats/c1/messages")).toBe(true),
     );
+    expect(
+      calls.filter((c) => c.url === "/api/chats/c1/messages"),
+    ).toHaveLength(1);
     expect(calls.find((c) => c.url === "/api/chats/c1/messages")?.body).toEqual(
       { text: QUESTION },
+    );
+  });
+
+  it("keeps a failed answer's note off the next question while it is answered", async () => {
+    setup({ "GET /api/chats": json(200, [chat({ id: "c1" })]) });
+    openPanel();
+    await openChat(QUESTION);
+    // The row says nothing of a failure: the turn's own outcome does.
+    send(
+      "c1",
+      userEvent(QUESTION, 1),
+      mk("turn.started", { messageId: "m1" }, { seq: 2 }),
+      tool("t1", "Read", "read", 3, { path: "x.go" }),
+      turnEnd(4, "error"),
+    );
+    expect(await screen.findByText(en.answerFailed)).toBeInTheDocument();
+    // The next question: the failed answer is no longer the last one asked.
+    send(
+      "c1",
+      userEvent("And at night?", 5),
+      mk("turn.started", { messageId: "m2" }, { seq: 6 }),
+    );
+    expect(screen.queryByText(en.answerFailed)).toBeNull();
+  });
+
+  it("takes one question at a time", async () => {
+    const calls = setup({ "POST /api/chats": json(201, chat({ id: "c1" })) });
+    openPanel();
+    type(QUESTION);
+    fireEvent.keyDown(field(), { key: "Enter" });
+    // The request is out: the panel takes nothing more meanwhile.
+    expect(field()).toBeDisabled();
+    expect(screen.getByRole("button", { name: en.send })).toBeDisabled();
+    for (const sug of [en.sugSearch, en.sugFlow, en.sugShot]) {
+      expect(screen.getByText(sug).closest("button")).toBeDisabled();
+    }
+    fireEvent.keyDown(field(), { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: en.send }));
+    await waitFor(() =>
+      expect(
+        calls.filter((c) => c.method === "POST" && c.url === "/api/chats"),
+      ).toHaveLength(1),
+    );
+  });
+
+  it("brings Send back for a chat whose unit died mid-answer", async () => {
+    setup({ "GET /api/chats": json(200, [chat({ id: "c1", failed: true })]) });
+    openPanel();
+    await openChat(QUESTION);
+    // No turn.ended: the fold stays open while the row says the answer is
+    // over and failed. The row is what the chat stands on.
+    send(
+      "c1",
+      userEvent(QUESTION, 1),
+      mk("turn.started", { messageId: "m1" }, { seq: 2 }),
+    );
+    expect(screen.getByRole("button", { name: en.send })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: en.stop })).toBeNull();
+    expect(await screen.findByText(en.answerFailed)).toBeInTheDocument();
+  });
+
+  it("takes no question from the keyboard while an answer runs", async () => {
+    const calls = setup({
+      "GET /api/chats": json(200, [chat({ id: "c1", running: true })]),
+    });
+    openPanel();
+    await openChat(QUESTION);
+    type("And at night?");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(calls.some((c) => c.url === "/api/chats/c1/messages")).toBe(false);
+    expect(field().value).toBe("And at night?");
+  });
+
+  it("marks the chat seen again after a failed try", async () => {
+    const calls = setup({
+      "GET /api/chats": [
+        json(200, [chat({ id: "c1", unread: true })]),
+        json(200, [chat({ id: "c1", unread: true })]),
+      ],
+      "POST /api/chats/c1/seen": [
+        json(503, { code: "sandbox_unavailable" }),
+        json(204),
+      ],
+    });
+    openPanel();
+    await openChat(QUESTION);
+    await waitFor(() =>
+      expect(calls.filter((c) => c.url === "/api/chats/c1/seen")).toHaveLength(
+        1,
+      ),
+    );
+    // The first try failed; the chat's next change tries again.
+    await act(async () => {});
+    act(() => {
+      state!.follower.onEvent({ kind: "chats.updated" } as AppEvent);
+    });
+    await waitFor(() =>
+      expect(calls.filter((c) => c.url === "/api/chats/c1/seen")).toHaveLength(
+        2,
+      ),
     );
   });
 });

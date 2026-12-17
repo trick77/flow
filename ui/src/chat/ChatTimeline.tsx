@@ -28,6 +28,9 @@ function SearchLine({ item }: { item: FoldItem }) {
   );
   if (steps.length === 0) return null;
   const places = searchPlaces(steps);
+  // "Searched N projects" counts the projects; the archive is listed among
+  // them, but it is no project.
+  const projectCount = places.filter((p) => p.kind === "project").length;
   const named = steps.filter((s) => s.place !== undefined);
   const now = named[named.length - 1]?.place;
   const placeName = (p: SearchPlace) =>
@@ -49,8 +52,8 @@ function SearchLine({ item }: { item: FoldItem }) {
               ? t("searchingProject", { project: placeName(now) })
               : ""
             : t("searchedProjects", {
-                count: places.length,
-                n: formatNumber(places.length),
+                count: projectCount,
+                n: formatNumber(projectCount),
               })}
         </span>
         <span className="chev" />
@@ -112,7 +115,12 @@ export function ChatTimeline() {
   const failure = (
     <div className="fc-fail" key="fail">
       <span>{t("answerFailed")}</span>
-      <button type="button" className="btn sm ghost" onClick={chat.retry}>
+      <button
+        type="button"
+        className="btn sm ghost"
+        disabled={chat.pending}
+        onClick={chat.retry}
+      >
         {t("retry")}
       </button>
     </div>
