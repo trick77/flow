@@ -148,16 +148,25 @@ func (a *API) PublishRemoved(scheduleID string) {
 
 // ListSchedules implements httpapi.Schedules.
 func (a *API) ListSchedules(w http.ResponseWriter, r *http.Request) {
-	list, err := a.Service.List(r.Context())
+	out, err := a.List(r.Context())
 	if err != nil {
-		a.fail(w, err)
+		httpapi.WriteError(w, err)
 		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
+}
+
+// List is every schedule with its last run, oldest first; its error is already mapped as the API answers it.
+func (a *API) List(ctx context.Context) (apitypes.ScheduleList, error) {
+	list, err := a.Service.List(ctx)
+	if err != nil {
+		return apitypes.ScheduleList{}, apiError(err)
 	}
 	out := apitypes.ScheduleList{Items: make([]apitypes.Schedule, 0, len(list))}
 	for _, v := range list {
 		out.Items = append(out.Items, scheduleAPI(v))
 	}
-	httpapi.WriteJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
 // CreateSchedule implements httpapi.Schedules.
@@ -257,7 +266,7 @@ func (a *API) RunSchedule(w http.ResponseWriter, r *http.Request) {
 	httpapi.WriteJSON(w, http.StatusAccepted, runAPI(run))
 }
 
-// ListScheduleRuns implements httpapi.Schedules. A limit outside 1 to MaxRunsLimit is clamped, not refused.
+// ListScheduleRuns implements httpapi.Schedules: it parses the limit.
 func (a *API) ListScheduleRuns(w http.ResponseWriter, r *http.Request) {
 	limit := DefaultRunsLimit
 	if v := r.URL.Query().Get("limit"); v != "" {
@@ -266,18 +275,28 @@ func (a *API) ListScheduleRuns(w http.ResponseWriter, r *http.Request) {
 			httpapi.WriteError(w, apitypes.Invalid("limit"))
 			return
 		}
-		limit = min(max(n, 1), MaxRunsLimit)
+		limit = n
 	}
-	runs, err := a.Service.Runs(r.Context(), r.PathValue("scheduleId"), limit)
+	out, err := a.Runs(r.Context(), r.PathValue("scheduleId"), limit)
 	if err != nil {
-		a.fail(w, err)
+		httpapi.WriteError(w, err)
 		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
+}
+
+// Runs is the schedule's runs newest first, a limit outside 1 to MaxRunsLimit clamped and not refused; its error is
+// already mapped as the API answers it.
+func (a *API) Runs(ctx context.Context, scheduleID string, limit int) (apitypes.ScheduleRunList, error) {
+	runs, err := a.Service.Runs(ctx, scheduleID, min(max(limit, 1), MaxRunsLimit))
+	if err != nil {
+		return apitypes.ScheduleRunList{}, apiError(err)
 	}
 	out := apitypes.ScheduleRunList{Items: make([]apitypes.ScheduleRun, 0, len(runs))}
 	for _, run := range runs {
 		out.Items = append(out.Items, runAPI(run))
 	}
-	httpapi.WriteJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
 // AcknowledgeSchedule implements httpapi.Schedules.

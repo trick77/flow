@@ -78,12 +78,17 @@ var _ httpapi.System = (*API)(nil)
 
 // GetSystem implements httpapi.System.
 func (a *API) GetSystem(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+	httpapi.WriteJSON(w, http.StatusOK, a.Status(r.Context()))
+}
+
+// Status is the server's version, start time, database size and host memory, with the warm sandbox's load (Live nil
+// when there is none).
+func (a *API) Status(ctx context.Context) apitypes.SystemStatus {
 	out := apitypes.SystemStatus{Version: a.Version, StartedAt: a.Started.UTC()}
 	out.DatabaseBytes = a.databaseBytes()
 	out.HostMemoryBytes = a.hostMemory(ctx)
 	out.Live = a.live(ctx)
-	httpapi.WriteJSON(w, http.StatusOK, out)
+	return out
 }
 
 // databaseBytes is the main file plus its write-ahead log, 0 when the main file is unreadable. The -shm file is left
@@ -201,33 +206,50 @@ func (a *API) sizes(ctx context.Context, in []flowdproto.DirSize) []apitypes.Sys
 	return out
 }
 
-// historyRanges are the windows GetSystemHistory takes.
+// historyRanges are the windows History takes.
 var historyRanges = map[string]time.Duration{"1h": time.Hour, "24h": 24 * time.Hour, "7d": 7 * 24 * time.Hour,
 	"14d": 14 * 24 * time.Hour}
 
 // historyBuckets is how many buckets a window has at most; a bucket is never shorter than the sampling interval.
 const historyBuckets = 240
 
-// GetSystemHistory implements httpapi.System.
-func (a *API) GetSystemHistory(w http.ResponseWriter, r *http.Request) {
-	rng, ok := rangeOf(r, historyRanges, "24h")
-	if !ok {
-		httpapi.WriteError(w, apitypes.Invalid("range"))
-		return
+// History is one window's measured load, bucketed oldest first; rng names the window (1h, 24h, 7d or 14d), "" the
+// default 24h, and a key outside that set is invalid_request on range.
+func (a *API) History(ctx context.Context, rng string) (apitypes.SystemHistory, error) {
+	if rng == "" {
+		rng = "24h"
 	}
-	step := max(DefaultEvery, rng/historyBuckets)
+	d, ok := historyRanges[rng]
+	if !ok {
+		return apitypes.SystemHistory{}, apitypes.Invalid("range")
+	}
+	step := max(DefaultEvery, d/historyBuckets)
 	// The window ends with the bucket holding now, so every bucket start lies in [from, to-step].
 	sec := int64(step / time.Second)
 	now := a.now().Unix()
 	to := time.Unix(now-mod(now, sec)+sec, 0).UTC()
-	from := to.Add(-rng)
-	samples, err := a.Store.Window(r.Context(), from, to)
+	from := to.Add(-d)
+	samples, err := a.Store.Window(ctx, from, to)
+	if err != nil {
+		return apitypes.SystemHistory{}, err
+	}
+	return apitypes.SystemHistory{From: from, To: to,
+		StepSeconds: int(step / time.Second), Points: buckets(samples, step)}, nil
+}
+
+// GetSystemHistory implements httpapi.System.
+func (a *API) GetSystemHistory(w http.ResponseWriter, r *http.Request) {
+	rng, ok := rangeKey(r)
+	if !ok {
+		httpapi.WriteError(w, apitypes.Invalid("range"))
+		return
+	}
+	out, err := a.History(r.Context(), rng)
 	if err != nil {
 		httpapi.WriteError(w, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, apitypes.SystemHistory{From: from, To: to,
-		StepSeconds: int(step / time.Second), Points: buckets(samples, step)})
+	httpapi.WriteJSON(w, http.StatusOK, out)
 }
 
 // buckets aggregates samples, oldest first, into buckets of step aligned to the Unix epoch; empty ones are left out.
@@ -272,7 +294,7 @@ func mod(x, m int64) int64 {
 	return ((x % m) + m) % m
 }
 
-// operationsRanges are the windows GetSystemOperations takes.
+// operationsRanges are the windows Operations takes.
 var operationsRanges = map[string]time.Duration{"24h": 24 * time.Hour, "7d": 7 * 24 * time.Hour,
 	"30d": 30 * 24 * time.Hour}
 
@@ -284,14 +306,27 @@ var operationsCounters = []string{metering.CounterTurnError, metering.CounterTur
 var operationsWaits = []string{metering.WaitOwnerApproval, metering.WaitOwnerQuestion, metering.WaitOwnerPlan,
 	metering.WaitCheckQueue}
 
+// Operations is the sessions' states and the metered operations of one window; rng names the window (24h, 7d or
+// 30d), "" the default 24h, and a key outside that set is invalid_request on range.
+func (a *API) Operations(ctx context.Context, rng string) (apitypes.SystemOperations, error) {
+	if rng == "" {
+		rng = "24h"
+	}
+	d, ok := operationsRanges[rng]
+	if !ok {
+		return apitypes.SystemOperations{}, apitypes.Invalid("range")
+	}
+	return a.operations(ctx, d)
+}
+
 // GetSystemOperations implements httpapi.System.
 func (a *API) GetSystemOperations(w http.ResponseWriter, r *http.Request) {
-	rng, ok := rangeOf(r, operationsRanges, "24h")
+	rng, ok := rangeKey(r)
 	if !ok {
 		httpapi.WriteError(w, apitypes.Invalid("range"))
 		return
 	}
-	out, err := a.operations(r.Context(), rng)
+	out, err := a.Operations(r.Context(), rng)
 	if err != nil {
 		httpapi.WriteError(w, err)
 		return
@@ -349,15 +384,14 @@ func (a *API) operations(ctx context.Context, rng time.Duration) (apitypes.Syste
 	return out, nil
 }
 
-// rangeOf reads the range parameter: def when absent, false when not one of ranges.
-func rangeOf(r *http.Request, ranges map[string]time.Duration, def string) (time.Duration, bool) {
+// rangeKey is the range parameter's window key: "" when the request names none (the window's default), ok false when
+// the parameter is present but empty: there it names no window at all.
+func rangeKey(r *http.Request) (string, bool) {
 	q := r.URL.Query()
-	name := def
-	if q.Has("range") {
-		name = q.Get("range")
+	if q.Has("range") && q.Get("range") == "" {
+		return "", false
 	}
-	d, ok := ranges[name]
-	return d, ok
+	return q.Get("range"), true
 }
 
 func (a *API) now() time.Time {

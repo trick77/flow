@@ -60,7 +60,7 @@ func fail(w http.ResponseWriter, err error) {
 
 // GetEgress implements httpapi.Egress.
 func (a *API) GetEgress(w http.ResponseWriter, r *http.Request) {
-	o, err := a.overview(r.Context())
+	o, err := a.Overview(r.Context())
 	if err != nil {
 		fail(w, err)
 		return
@@ -80,7 +80,9 @@ func (a *API) CheckEgress(w http.ResponseWriter, r *http.Request) {
 	a.GetEgress(w, r)
 }
 
-func (a *API) overview(ctx context.Context) (apitypes.EgressOverview, error) {
+// Overview is the egress page's state: the mode, the rules counted, the built-in patterns, Flow's own addresses,
+// today's connections and what waits for the owner's answer.
+func (a *API) Overview(ctx context.Context) (apitypes.EgressOverview, error) {
 	o := apitypes.EgressOverview{Mode: apitypes.EgressMode(a.Service.Mode()), State: apitypes.EgressStateOff,
 		Builtin: make([]apitypes.EgressBuiltin, 0, len(Builtin)), Own: []apitypes.EgressOwnAddress{}}
 	for _, own := range a.Own.List() {
@@ -228,12 +230,21 @@ func ruleView(r RuleRow, used time.Time) apitypes.EgressRule {
 	return v
 }
 
-// ListEgressRules implements httpapi.Egress: a rule's last use is the newest log row it decides that way.
+// ListEgressRules implements httpapi.Egress.
 func (a *API) ListEgressRules(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.log(r.Context(), a.since())
+	out, err := a.Rules(r.Context())
 	if err != nil {
 		fail(w, err)
 		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
+}
+
+// Rules is every rule with its pattern's description and its last use, the newest log row it decides that way.
+func (a *API) Rules(ctx context.Context) ([]apitypes.EgressRule, error) {
+	rows, err := a.log(ctx, a.since())
+	if err != nil {
+		return nil, err
 	}
 	rules := a.Service.RuleList()
 	out := make([]apitypes.EgressRule, 0, len(rules))
@@ -256,7 +267,7 @@ func (a *API) ListEgressRules(w http.ResponseWriter, r *http.Request) {
 		out = append(out, v)
 	}
 	hosts.Want(patterns...)
-	httpapi.WriteJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
 func (a *API) since() string {
@@ -293,13 +304,22 @@ func (a *API) DeleteEgressRule(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// ListEgressLog implements httpapi.Egress: per host and port over RecentDays, its result now (open question,
-// denying rule, built-in, allowing rule or allowance), else what the newest row says.
+// ListEgressLog implements httpapi.Egress.
 func (a *API) ListEgressLog(w http.ResponseWriter, r *http.Request) {
-	rows, err := a.log(r.Context(), a.since())
+	out, err := a.Recent(r.Context())
 	if err != nil {
 		fail(w, err)
 		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
+}
+
+// Recent is the log per host and port over RecentDays, its result now (open question, denying rule, built-in,
+// allowing rule or allowance), else what the newest row says.
+func (a *API) Recent(ctx context.Context) ([]apitypes.EgressLogEntry, error) {
+	rows, err := a.log(ctx, a.since())
+	if err != nil {
+		return nil, err
 	}
 	type agg struct {
 		e        apitypes.EgressLogEntry
@@ -364,7 +384,7 @@ func (a *API) ListEgressLog(w http.ResponseWriter, r *http.Request) {
 		want = append(want, out[i].Host)
 	}
 	hosts.Want(want...)
-	httpapi.WriteJSON(w, http.StatusOK, out)
+	return out, nil
 }
 
 // result is a host's result now: what the policy says when a rule, the built-in list or an allowance names it, else
@@ -392,7 +412,12 @@ func result(k hostPort, last Verdict, waiting bool, p Policy) apitypes.EgressRes
 }
 
 // ListEgressAsks implements httpapi.Egress.
-func (a *API) ListEgressAsks(w http.ResponseWriter, _ *http.Request) {
+func (a *API) ListEgressAsks(w http.ResponseWriter, r *http.Request) {
+	httpapi.WriteJSON(w, http.StatusOK, a.Asks(r.Context()))
+}
+
+// Asks is what waits for the owner's answer, each with its host's description.
+func (a *API) Asks(ctx context.Context) []apitypes.EgressAsk {
 	asks := a.Service.Asks()
 	out := make([]apitypes.EgressAsk, 0, len(asks))
 	hosts := a.Service.Hosts
@@ -402,7 +427,7 @@ func (a *API) ListEgressAsks(w http.ResponseWriter, _ *http.Request) {
 		want = append(want, q.Host)
 	}
 	hosts.Want(want...)
-	httpapi.WriteJSON(w, http.StatusOK, out)
+	return out
 }
 
 // AnswerEgressAsk implements httpapi.Egress.
