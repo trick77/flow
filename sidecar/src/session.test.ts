@@ -1901,7 +1901,7 @@ describe("stdio loop against a stand-in SDK", () => {
       ["Bash", { command: "ls" }],
       ["Edit", { file_path: `${dir}/f`, old_string: "a", new_string: "b" }],
       ["Agent", { prompt: "go" }],
-      ["mcp__flow__create_session", { prompt: "go" }],
+      ["mcp__other__x", { prompt: "go" }],
       ["Write", { file_path: "/elsewhere/evil.svg", content: "x" }],
       ["Write", { file_path: `${dir}/../evil.svg`, content: "x" }],
       ["Write", { file_path: `${dir}/.claude/settings.json`, content: "x" }],
@@ -1910,6 +1910,7 @@ describe("stdio loop against a stand-in SDK", () => {
       ["Grep", { pattern: "x" }],
       ["Glob", { pattern: "*" }],
       ["Skill", { skill: "diagram-design" }],
+      ["mcp__flow__flow_status", {}],
       ["Write", { file_path: `${dir}/diagram.svg`, content: "<svg/>" }],
     ];
     const got: PermissionResult[] = [];
@@ -1940,7 +1941,7 @@ describe("stdio loop against a stand-in SDK", () => {
       "deny", // Bash
       "deny", // Edit
       "deny", // Agent
-      "deny", // mcp__flow__*
+      "deny", // mcp__other__*, another server's tool
       "deny", // Write, absolute elsewhere
       "deny", // Write, .. out of the directory
       "deny", // Write, .claude/settings.json
@@ -1949,6 +1950,7 @@ describe("stdio loop against a stand-in SDK", () => {
       "allow", // Grep
       "allow", // Glob
       "allow", // Skill
+      "allow", // mcp__flow__*, the chat's own flow server
       "allow", // Write in the chat's own directory
     ]);
     for (const r of got.slice(0, 6)) {
