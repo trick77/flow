@@ -92,6 +92,8 @@ export interface ToolRow extends Placed {
   // in the queue, 1 runs next (gate.queued with its toolId, until its
   // gate.started or its end).
   held?: number;
+  // Claude Code itself refused the call, and why.
+  refused?: string;
   finished?: {
     status: ToolStatus;
     result?: ToolResult;
@@ -373,8 +375,9 @@ export interface PlanItem extends Placed {
   open: boolean;
 }
 
-// A step's marker: where a pass of a course step began (its span's seq,
-// often before the course.updated that named it). course is the snapshot as
+// A step's marker: where a pass of a course step began, often before the
+// course.updated that named it. seq is its place, no later than the group of
+// the call it stands above; passes are told apart by their span's. course is the snapshot as
 // of the pass's last change while it was its step's newest.
 export interface MarkerItem extends Placed {
   type: "marker";
@@ -385,7 +388,7 @@ export interface MarkerItem extends Placed {
 }
 
 // A step's result as one course.updated changed it (resultPrint), at that
-// event's seq; the snapshot holds what it showed then.
+// event's seq or above the call that ran then; the snapshot holds what it showed then.
 export interface ResultItem extends Placed {
   type: "result";
   key: string;
@@ -622,6 +625,30 @@ function interruptMarker(raw: unknown): boolean {
 }
 
 const HIDDEN_PASSTHROUGH = new Set(["command_lifecycle", "rate_limit_event"]);
+
+// Claude Code itself refused a call (its classifier, a safety check): the
+// reason goes on the call's row.
+const PERMISSION_DENIED = "system/permission_denied";
+
+function refusal(raw: unknown): { toolId: string; reason: string } | undefined {
+  if (raw === null || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  const reason = r.decision_reason || r.message;
+  return typeof r.tool_use_id === "string" && typeof reason === "string"
+    ? { toolId: r.tool_use_id, reason }
+    : undefined;
+}
+
+// BOOKKEEPING are Claude Code's messages the sidecar passed on as rows before
+// it knew them (it hides them now, passthroughDisplay): no row in those logs
+// either.
+const BOOKKEEPING = new Set([
+  "system/permission_check_status",
+  "system/background_tasks_changed",
+  "system/vcs_state_changed",
+  "system/code_change_published",
+  PERMISSION_DENIED,
+]);
 
 // THINKING_TOKENS is Claude's live thinking estimate.
 export const THINKING_TOKENS = "system/thinking_tokens";
@@ -1257,45 +1284,62 @@ function createFolder(): Folder {
     row.background !== true &&
     !(row.task !== undefined && taskRuns(row.task));
 
-  // oldestRunning is the open turn's main call that has run longest.
+  // spokenBelow: the owner's or the agent's word, or the owner's command,
+  // stands below the group. What comes now belongs after it.
+  const spokenBelow = (f: FoldItem): boolean => {
+    for (let i = items.length - 1; i >= 0 && items[i] !== f; i--) {
+      const it = items[i];
+      if (it.type === "user" || it.type === "text") return true;
+      if (it.type === "fold" && shellFolds.has(it)) return true;
+    }
+    return false;
+  };
+
+  // oldestRunning is the main call of the open turn that has run longest,
+  // of those nothing was said below.
   const oldestRunning = (): ToolRow | undefined => {
     if (openTurn === undefined || turns.get(openTurn)?.running !== true) {
       return undefined;
     }
     for (const row of openTools) {
-      if (mainCall(row) && rowTurn(row) === openTurn) return row;
+      const f = rowFold.get(row);
+      if (f === undefined || foldTurn.get(f) !== openTurn) continue;
+      if (mainCall(row) && !spokenBelow(f)) return row;
     }
     return undefined;
   };
 
-  // groupFrom is the group that begins with row: its own when it is the
-  // first there, else a new one right below, with row and all after it. The
-  // turn's next rows go into it when they went into the old one.
+  // groupFrom is the row's group, made to begin with the row and the
+  // thoughts that led to it: what stood before them moves to a new group
+  // above, closed. The group keeps its key, so one the owner opened stays
+  // open around what runs. A self-started turn's first group leaves its
+  // cause line above even without a row before.
   const groupFrom = (row: ActivityRow): FoldItem | undefined => {
     const f = rowFold.get(row);
     const turn = f && foldTurn.get(f);
     if (f === undefined || turn === undefined) return undefined;
-    const at = f.rows.indexOf(row);
-    if (at === 0) return f;
+    let at = f.rows.indexOf(row);
+    while (at > 0 && f.rows[at - 1].type === "thought") at--;
+    if (at === 0 && f.selfStarted !== true) return f;
     const gs = groups.get(turn)!;
-    const g: FoldItem = {
+    const before: FoldItem = {
       type: "fold",
       key: `turn:${turn}:${gs.length + 1}`,
       running: f.running,
       latest: false,
-      rows: f.rows.splice(at),
+      rows: f.rows.splice(0, at),
     };
-    if (row.seq !== undefined) g.seq = row.seq;
-    for (const r of g.rows) rowFold.set(r, g);
-    items.splice(items.indexOf(f) + 1, 0, g);
-    gs.splice(gs.indexOf(f) + 1, 0, g);
-    foldTurn.set(g, turn);
-    if (closed.has(f)) closed.add(g);
-    closed.add(f);
+    if (f.seq !== undefined) before.seq = f.seq;
+    if (f.rows[0].seq !== undefined) f.seq = f.rows[0].seq;
+    for (const r of before.rows) rowFold.set(r, before);
+    items.splice(items.indexOf(f), 0, before);
+    gs.splice(gs.indexOf(f), 0, before);
+    foldTurn.set(before, turn);
+    closed.add(before);
+    dirty.add(before);
     dirty.add(f);
-    dirty.add(g);
     syncTurn(turn);
-    return g;
+    return f;
   };
 
   // foldFor finds or opens the group for the event's row, where the row
@@ -1611,24 +1655,29 @@ function createFolder(): Folder {
     marks.splice(i < 0 ? marks.length : i, 0, m);
   };
 
+  const markerKey = (sp: CourseSpan) =>
+    `marker:${stepKey({ id: sp.step, repo: sp.repo })}:${sp.seq}`;
+
   // foldCourse takes a course snapshot: a marker for each pass not seen
   // before, the newest pass of a step kept up with its step, and a result
   // for each step whose result changed (resultPrint). Both stand above the
   // call that runs: what runs is always the lowest.
   const foldCourse = (c: Course, seq: number, ts: string) => {
-    let added = false;
-    let top: number | undefined;
-    let looked = false;
-    let began = Infinity;
-    // above is the seq a new marker or result takes: no later than the
-    // running call, whose group then begins with it.
-    const above = (s: number): number => {
-      if (!looked) {
-        looked = true;
-        const run = oldestRunning();
-        if (run !== undefined && groupFrom(run) !== undefined) top = run.seq;
-      }
-      return top === undefined ? s : Math.min(s, top);
+    const run = oldestRunning();
+    // A result came, or a pass whose call has no group to begin.
+    let close = false;
+    // aboveCall is the seq a new pass's marker takes: that of the group that
+    // begins with the pass's first call, or with the running one when that
+    // came before.
+    const aboveCall = (s: number): number => {
+      const gs = openTurn === undefined ? undefined : groups.get(openTurn);
+      const own = gs?.[gs.length - 1]?.rows.find(
+        (r) => !rowParent.has(r) && (r.seq ?? -1) >= s,
+      );
+      const from = (own?.seq ?? Infinity) < (run?.seq ?? Infinity) ? own : run;
+      const group = from && groupFrom(from);
+      if (group === undefined) close = true;
+      return Math.min(s, group?.seq ?? Infinity);
     };
     const newest = new Map<string, CourseSpan>();
     for (const sp of c.spans ?? []) {
@@ -1637,7 +1686,7 @@ function createFolder(): Folder {
     }
     for (const sp of c.spans ?? []) {
       const k = stepKey({ id: sp.step, repo: sp.repo });
-      const key = `marker:${k}:${sp.seq}`;
+      const key = markerKey(sp);
       const step = c.steps.find((s) => stepKey(s) === k);
       const latest = newest.get(k) === sp;
       const sig = latest
@@ -1650,14 +1699,10 @@ function createFolder(): Folder {
       place({
         type: "marker",
         key,
-        seq: had?.seq ?? above(sp.seq),
+        seq: had?.seq ?? aboveCall(sp.seq),
         span: sp,
         course: latest || had === undefined ? c : had.course,
       });
-      if (had === undefined) {
-        added = true;
-        began = Math.min(began, sp.seq);
-      }
     }
     for (const s of c.steps) {
       const k = stepKey(s);
@@ -1680,7 +1725,7 @@ function createFolder(): Folder {
       const r: ResultItem = {
         type: "result",
         key: `result:${k}:${seq}`,
-        seq: above(seq),
+        seq: Math.min(seq, (run && groupFrom(run)?.seq) ?? Infinity),
         step: s.id,
         at: ts,
         course: c,
@@ -1688,18 +1733,12 @@ function createFolder(): Folder {
       if (s.repo !== undefined) r.repo = s.repo;
       results.set(k, r);
       place(r);
+      close = true;
     }
-    // What the agent does next shows below the new marker: in the running
-    // call's group, or in that of the call the pass began with when it
-    // returned already, else in a new one.
-    if (!added || top !== undefined) return;
-    const open = openTurn === undefined ? undefined : groups.get(openTurn);
-    const first = open?.[open.length - 1]?.rows.find(
-      (r) => !rowParent.has(r) && (r.seq ?? -1) >= began,
-    );
-    if (first === undefined || groupFrom(first) === undefined) {
-      closeTurnFold(openTurn);
-    }
+    // What the agent does next shows below all this: in the group a running
+    // call has there. With none running, in the group of the call the newest
+    // pass began with unless a result came below it, else in a new one.
+    if (close && run === undefined) closeTurnFold(openTurn);
   };
 
   const apply = (e: TypedEvent) => {
@@ -2095,9 +2134,18 @@ function createFolder(): Folder {
           thinking = { turn: e.turn };
           break;
         }
+        if (d.provider === "claude" && d.name === PERMISSION_DENIED) {
+          const r = refusal(d.raw);
+          const row = r && tools.get(r.toolId);
+          if (row) {
+            row.refused = r.reason;
+            touchRow(row);
+          }
+        }
         // Checked before a group is found: a hidden message makes no empty
         // fold.
         if (display === "hidden") break;
+        if (d.provider === "claude" && BOOKKEEPING.has(d.name)) break;
         // A progress cut short cannot be read; the next one, or the task's
         // end, says the same and more: no raw row for it.
         if (
@@ -2345,8 +2393,14 @@ function createFolder(): Folder {
           // Above the call that runs, like the course's markers and results.
           const run = oldestRunning();
           const g = run && groupFrom(run);
-          if (g) items.splice(items.indexOf(g), 0, n);
-          else items.push(n);
+          if (g) {
+            // In the group's place: items stay in seq order for the marks.
+            if (g.seq !== undefined) n.seq = g.seq;
+            items.splice(items.indexOf(g), 0, n);
+          } else {
+            items.push(n);
+            closeTurnFold(openTurn);
+          }
         }
         break;
       case "gate.queued": {

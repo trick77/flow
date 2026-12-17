@@ -146,7 +146,7 @@ function ToolSummary({ row }: { row: ToolRow }) {
   }
   const r = fin.result ?? {};
   const fact = (ok?: Tone): Tone => (failed ? "bad" : ok);
-  if (fin.status === "denied") {
+  if (fin.status === "denied" || row.refused !== undefined) {
     return <Summary tone={fact()}>{t("toolDenied")}</Summary>;
   }
   if (fin.status === "interrupted") {
@@ -974,17 +974,13 @@ function CallRowView({
   // failure; the code alone makes a row open.
   const exitCode = fin?.result?.exitCode;
   const exited = exitCode !== undefined && exitCode !== 0;
+  const refused = row.refused !== undefined;
+  const opens = generic || command || exited || refused;
   // The call asked for from outside (a unit's line, the units table) stays
   // marked while the slip says it is the one shown.
   const shown = useShownCall() === row.key;
   // A head that opens the row sits in its toggle button: no links in it.
-  const head = (
-    <ToolHead
-      row={row}
-      running={running}
-      plain={generic || command || exited}
-    />
-  );
+  const head = <ToolHead row={row} running={running} plain={opens} />;
   return (
     <div
       className={`trow${row.nested ? " nested" : ""}${shown ? " shown" : ""}`}
@@ -993,7 +989,7 @@ function CallRowView({
       aria-current={shown ? "true" : undefined}
     >
       <TraceIcon spin={spin} name={held ? "clock" : kindIcons[kind]} />
-      {generic || command || exited ? (
+      {opens ? (
         <div className="ttext">
           <Toggle open={open} onToggle={() => setOpen(!open)}>
             {head}
@@ -1005,6 +1001,11 @@ function CallRowView({
           {open && exited && (
             <div className="tsrc reveal">
               {t("exitCode", { code: formatNumber(exitCode) })}
+            </div>
+          )}
+          {open && refused && (
+            <div className="tsrc reveal">
+              {t("toolRefused", { reason: row.refused })}
             </div>
           )}
           {error}
@@ -1536,8 +1537,8 @@ function agentProgress(
 
 // AgentStep is a running subagent on the live line: its name, its latest
 // step and how many calls it made ("Subagent X › Editing a.go · 54 tool
-// uses"). Short of room, the subagent's name gives way first (on a phone it
-// goes), then its step; the count, what moves, stays.
+// uses"). Short of room, the step gives way first; on a phone only the step is
+// left: it says what runs.
 function AgentStep({ agent, inner }: { agent: ToolRow; inner?: ActivityRow }) {
   const { t } = useTranslation("timeline");
   const uses = agent.task?.usage?.toolUses;
@@ -1556,7 +1557,7 @@ function AgentStep({ agent, inner }: { agent: ToolRow; inner?: ActivityRow }) {
         </>
       )}
       {uses !== undefined && uses > 0 && (
-        <span className="fold-sep">
+        <span className="fold-sep uses">
           {t("separator") +
             t("taskToolUses", { count: uses, n: formatNumber(uses) })}
         </span>

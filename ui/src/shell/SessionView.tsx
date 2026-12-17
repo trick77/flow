@@ -1392,7 +1392,7 @@ function MainView({
       if (i.type !== "marker") continue;
       const k = keyOf(i);
       const prev = m.get(k);
-      if (!prev || i.seq > prev.seq) m.set(k, i);
+      if (!prev || i.span.seq > prev.span.seq) m.set(k, i);
     }
     return m;
   }, [shown.items]);
