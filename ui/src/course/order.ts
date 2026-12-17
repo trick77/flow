@@ -205,7 +205,8 @@ export function orderOf(
 
 // Stamp is what the slip prints for a step: its state, "you" where the
 // course waits on the owner, "next" for a step still to come that the
-// owner's word (go) covers.
+// owner's word (go) covers, "open" for an acceptance check nobody ran or
+// could read: it holds nothing, so it is no alarm.
 export type Stamp =
   | "done"
   | "pending"
@@ -214,6 +215,7 @@ export type Stamp =
   | "you"
   | "ci"
   | "stale"
+  | "open"
   | "missing"
   | "refused"
   | "failed"
@@ -271,6 +273,7 @@ const URGENCY: readonly Stamp[] = [
   "running",
   "ci",
   "stale",
+  "open",
   "overridden",
   "next",
   "pending",
@@ -313,6 +316,7 @@ const STAMP: Partial<Record<CourseState, Stamp>> = {
 function stampOf(s: CourseStep, waits: boolean, rests: boolean): Stamp {
   if (rests && s.state === "running") return "pending";
   if (waits && (s.state === "pending" || s.state === "running")) return "you";
+  if (s.id === "acceptance" && s.state === "missing") return "open";
   return STAMP[s.state] ?? "pending";
 }
 

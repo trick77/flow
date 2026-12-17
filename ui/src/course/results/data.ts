@@ -1,5 +1,6 @@
 import type {
   Course,
+  CourseAcceptance,
   CourseMockFile,
   CourseObjection,
   CoursePass,
@@ -36,6 +37,7 @@ export type ResultData =
   | { id: "units"; units: CourseUnit[]; total?: number }
   | { id: "code_review"; passes: CoursePass[]; level?: string }
   | { id: "fixes"; runs: CourseUnit[] }
+  | { id: "acceptance"; acceptance: CourseAcceptance; at?: string }
   | { id: "gate"; step: CourseStep; line?: string; ms?: number }
   | { id: "merge"; pull: CoursePull; gated: boolean }
   | { id: "release"; release: CourseRelease };
@@ -91,6 +93,13 @@ export function resultData(
       const runs = unitsOf(c, "fixes");
       return runs.length ? { id: "fixes", runs } : undefined;
     }
+    // While it runs again the last answer is the earlier pass's. Its time
+    // makes a further answer new, though it says the same; not the round,
+    // which a check that failed raises too.
+    case "acceptance":
+      return c.acceptance && (step.state === "done" || step.state === "stale")
+        ? { id: "acceptance", acceptance: c.acceptance, at: step.at }
+        : undefined;
     // With several repositories each gate, merge and release reads its own
     // repository's results; the gate's line is the course's, under the
     // first repository's.

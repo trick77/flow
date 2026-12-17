@@ -2,6 +2,8 @@ import type { TFunction } from "i18next";
 
 import type {
   Course,
+  CourseAcceptance,
+  CourseCriterion,
   CourseObjection,
   CoursePull,
   CourseRelease,
@@ -55,9 +57,10 @@ export function staleCheck(c: Pick<Course, "steps">): CourseStep | undefined {
 
 // looks: the step wants the owner's look in this course (needsLook), a
 // plan check stale or unread (missing) behind an approved plan not: the
-// owner approved without it.
+// owner approved without it. Nor an acceptance: it holds nothing, the merge
+// that waits shows it (AcceptanceLine).
 function looks(c: Pick<Course, "steps">, s: CourseStep): boolean {
-  if (!needsLook(s)) return false;
+  if (!needsLook(s) || s.id === "acceptance") return false;
   return (
     s.id !== "plan_check" ||
     c.steps.find((p) => p.id === "plan")?.state !== "done"
@@ -85,6 +88,12 @@ export function objectionsOf(
   pass: number,
 ): CourseObjection[] {
   return (c.objections ?? []).filter((o) => (o.pass ?? pass) === pass);
+}
+
+// deviations are the criteria an acceptance check did not find met, in the
+// spec's order.
+export function deviations(a: CourseAcceptance): CourseCriterion[] {
+  return a.criteria.filter((c) => c.result !== "met");
 }
 
 // refused: the agent's merge waits for a stamp or the owner's pass.
@@ -142,7 +151,7 @@ export function releaseOf(c: Course, repo?: string): CourseRelease | undefined {
 // Station is where the work order slip puts a step: the order is planned,
 // built in the workshop, inspected, shipped. Fixes stand in the workshop
 // though they come after the code review: they are built there. The gate is
-// inspected, not shipped: a machine's check like the review's, and a fix
+// inspected, not shipped: a check like the review's and the acceptance's, and a fix
 // pushed after it opens the inspection again. Shipping holds the steps the
 // owner's go carries (merge, release, deploy).
 export type Station = "planning" | "workshop" | "inspection" | "shipping";
@@ -163,6 +172,7 @@ const STATION_OF: Record<CourseStepId, Station> = {
   units: "workshop",
   fixes: "workshop",
   code_review: "inspection",
+  acceptance: "inspection",
   gate: "inspection",
   merge: "shipping",
   release: "shipping",
@@ -478,6 +488,35 @@ function newestMocks(c: Course): string[] {
   return mocks.filter((m) => m.round === round).map((m) => m.file);
 }
 
+// NAMED is how many deviations the acceptance's fact names one by one.
+const NAMED = 2;
+
+// acceptanceFact is the acceptance step's short line: the criteria met of
+// all, which are not, what was built beyond the spec, and whether work came
+// since; undefined without an answer.
+export function acceptanceFact(
+  t: T,
+  s: Pick<CourseStep, "state">,
+  a: CourseAcceptance | undefined,
+): string | undefined {
+  if (!a || (s.state !== "done" && s.state !== "stale")) return undefined;
+  const off = deviations(a);
+  const total = a.criteria.length;
+  const extras = a.extras?.length ?? 0;
+  const parts: string[] = [
+    off.length === 0
+      ? t("sm.acceptAll", { count: total })
+      : t("sm.acceptOf", { met: total - off.length, total }),
+  ];
+  if (off.length > NAMED) parts.push(t("sm.acceptOpen", { count: off.length }));
+  else
+    for (const c of off)
+      parts.push(t("sm.acceptOne", { id: c.id, word: t(`acc.${c.result}`) }));
+  if (extras > 0) parts.push(t("sm.acceptExtras", { count: extras }));
+  if (s.state === "stale") parts.push(t("sm.acceptStale"));
+  return parts.join(t("sm.sep"));
+}
+
 // FactOf is what the fact may read besides the step: the course's results
 // (absent on an older host, then the step's own fact), and whether the
 // course waits on the owner at this step.
@@ -595,6 +634,9 @@ function richer(t: T, s: CourseStep, o: FactOf): string | undefined {
       if (after > 0) parts.push(t("sm.afterFindings", { count: after }));
       return parts.join(sep);
     }
+    case "acceptance:done":
+    case "acceptance:stale":
+      return acceptanceFact(t, s, c.acceptance);
     case "gate:done":
       return s.commit ? t("sm.gateOn", { commit: short(s.commit) }) : undefined;
     case "merge:done": {
@@ -678,6 +720,10 @@ export function summary(t: T, s: CourseStep, o: FactOf = {}): string {
     case "fixes:running":
     case "fixes:done":
       return t("sm.fixes", { count });
+    case "acceptance:running":
+      return t("sm.acceptRunning");
+    case "acceptance:missing":
+      return t("sm.acceptMissing");
     case "gate:done":
       return s.at ? t("sm.gateDone", { at: at(s) }) : t("sm.gateDoneNoTime");
     case "gate:running":

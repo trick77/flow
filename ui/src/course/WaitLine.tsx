@@ -20,6 +20,7 @@ import type { SendOutcome } from "../composer/Composer";
 import type { PermissionMode } from "../contract/events.gen";
 import type { PlanItem } from "../timeline/fold";
 import { continueMode, DEFAULT_MODES } from "../timeline/PlanCard";
+import { AcceptanceLine } from "./AcceptanceLine";
 import { Mark } from "./Dot";
 import {
   firstRepo,
@@ -567,6 +568,9 @@ export function WaitLine({
         <span className="wl-acts">{acts}</span>
         {sub && <span className="wl-sub">{sub}</span>}
       </div>
+      {kind === "merge" && (
+        <AcceptanceLine course={course} say={say} off={off} />
+      )}
       {stale && <p className="wl-fine wl-stale">{recheck}</p>}
       {(kind === "recheck" || stale) && (
         <p className="wl-fine">{t("recheck.fine", { read })}</p>
