@@ -131,10 +131,13 @@ sh deploy/sandbox-image.sh
 Builds the base image and publishes it as `flow-base` (`BACKEND_SANDBOX_IMAGE`). It pulls the checkout first
 (fast-forward only, as the checkout's owner) and stops when that fails; `PULL=0` builds what is checked out. Takes a while the first time;
 later runs fetch only what changed from the download cache, the custom volume `flow-image-cache` in the pool
-(`incus storage volume delete <pool> flow-image-cache` empties it). Repeat it to update the tools, then the running sandbox gets the new image through Rebuild (Settings, or
-`POST /api/sandbox/rebuild`), which keeps the home and work volumes and loses the Docker data inside. After a new
-image is published the sandbox card shows the sandbox outdated, at the latest after the janitor interval
-(`BACKEND_JANITOR_HOURS`; with the janitor off at the next bring-up); only Rebuild applies the image.
+(`incus storage volume delete <pool> flow-image-cache` empties it). Repeat it to update the tools, then the running
+sandbox gets the new image by itself: after a publish it rebuilds onto it within minutes, once nothing works (the
+auto-update switch in Settings, on by default), keeping the home and work volumes and losing the Docker data
+inside. Rebuild by hand (Settings, or `POST /api/sandbox/rebuild`) stays possible and applies it at once; building
+and publishing the base image stays manual (`deploy/sandbox-image.sh`). The sandbox card shows the sandbox
+outdated meanwhile, at the latest after the janitor interval (`BACKEND_JANITOR_HOURS`; with the janitor off at the
+next bring-up).
 
 ## 3. Settings
 
