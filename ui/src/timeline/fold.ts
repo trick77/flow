@@ -1249,6 +1249,55 @@ function createFolder(): Folder {
     closed.add(open);
   };
 
+  // mainCall: a call of the agent's own that its turn waits for: no
+  // subagent's, no background launch.
+  const mainCall = (row: ActivityRow): row is ToolRow =>
+    row.type === "tool" &&
+    !row.nested &&
+    row.background !== true &&
+    !(row.task !== undefined && taskRuns(row.task));
+
+  // oldestRunning is the open turn's main call that has run longest.
+  const oldestRunning = (): ToolRow | undefined => {
+    if (openTurn === undefined || turns.get(openTurn)?.running !== true) {
+      return undefined;
+    }
+    for (const row of openTools) {
+      if (mainCall(row) && rowTurn(row) === openTurn) return row;
+    }
+    return undefined;
+  };
+
+  // groupFrom is the group that begins with row: its own when it is the
+  // first there, else a new one right below, with row and all after it. The
+  // turn's next rows go into it when they went into the old one.
+  const groupFrom = (row: ActivityRow): FoldItem | undefined => {
+    const f = rowFold.get(row);
+    const turn = f && foldTurn.get(f);
+    if (f === undefined || turn === undefined) return undefined;
+    const at = f.rows.indexOf(row);
+    if (at === 0) return f;
+    const gs = groups.get(turn)!;
+    const g: FoldItem = {
+      type: "fold",
+      key: `turn:${turn}:${gs.length + 1}`,
+      running: f.running,
+      latest: false,
+      rows: f.rows.splice(at),
+    };
+    if (row.seq !== undefined) g.seq = row.seq;
+    for (const r of g.rows) rowFold.set(r, g);
+    items.splice(items.indexOf(f) + 1, 0, g);
+    gs.splice(gs.indexOf(f) + 1, 0, g);
+    foldTurn.set(g, turn);
+    if (closed.has(f)) closed.add(g);
+    closed.add(f);
+    dirty.add(f);
+    dirty.add(g);
+    syncTurn(turn);
+    return g;
+  };
+
   // foldFor finds or opens the group for the event's row, where the row
   // sits: a turn's first group is created by its first row (by turn.started
   // for a turn the agent began), the next one after each text, message read
@@ -1535,8 +1584,9 @@ function createFolder(): Folder {
 
   // place puts a marker or result in seq order, a new one after those of
   // its seq, a changed one in its old place. A result stays in the section
-  // of the pass that made it: before another step's marker of its seq (the
-  // snapshot that ends a check begins the plan again).
+  // of the pass that made it: after its own step's marker of its seq, else
+  // before another step's (the snapshot that ends a check begins the plan
+  // again).
   const place = (m: MarkerItem | ResultItem) => {
     const at = marks.findIndex((x) => x.key === m.key);
     marks = [...marks];
@@ -1545,22 +1595,41 @@ function createFolder(): Folder {
       return;
     }
     const own = m.type === "result" && stepKey({ id: m.step, repo: m.repo });
+    const ownMark = (x: MarkerItem | ResultItem) =>
+      x.type === "marker" &&
+      stepKey({ id: x.span.step, repo: x.span.repo }) === own;
+    const from = marks.findIndex((x) => x.seq === m.seq && ownMark(x)) + 1;
     const i = marks.findIndex(
-      (x) =>
-        x.seq > m.seq ||
-        (own !== false &&
-          x.seq === m.seq &&
-          x.type === "marker" &&
-          stepKey({ id: x.span.step, repo: x.span.repo }) !== own),
+      (x, n) =>
+        n >= from &&
+        (x.seq > m.seq ||
+          (own !== false &&
+            x.seq === m.seq &&
+            x.type === "marker" &&
+            !ownMark(x))),
     );
     marks.splice(i < 0 ? marks.length : i, 0, m);
   };
 
   // foldCourse takes a course snapshot: a marker for each pass not seen
   // before, the newest pass of a step kept up with its step, and a result
-  // for each step whose result changed (resultPrint).
+  // for each step whose result changed (resultPrint). Both stand above the
+  // call that runs: what runs is always the lowest.
   const foldCourse = (c: Course, seq: number, ts: string) => {
     let added = false;
+    let top: number | undefined;
+    let looked = false;
+    let began = Infinity;
+    // above is the seq a new marker or result takes: no later than the
+    // running call, whose group then begins with it.
+    const above = (s: number): number => {
+      if (!looked) {
+        looked = true;
+        const run = oldestRunning();
+        if (run !== undefined && groupFrom(run) !== undefined) top = run.seq;
+      }
+      return top === undefined ? s : Math.min(s, top);
+    };
     const newest = new Map<string, CourseSpan>();
     for (const sp of c.spans ?? []) {
       const k = stepKey({ id: sp.step, repo: sp.repo });
@@ -1581,11 +1650,14 @@ function createFolder(): Folder {
       place({
         type: "marker",
         key,
-        seq: sp.seq,
+        seq: had?.seq ?? above(sp.seq),
         span: sp,
         course: latest || had === undefined ? c : had.course,
       });
-      if (had === undefined) added = true;
+      if (had === undefined) {
+        added = true;
+        began = Math.min(began, sp.seq);
+      }
     }
     for (const s of c.steps) {
       const k = stepKey(s);
@@ -1608,7 +1680,7 @@ function createFolder(): Folder {
       const r: ResultItem = {
         type: "result",
         key: `result:${k}:${seq}`,
-        seq,
+        seq: above(seq),
         step: s.id,
         at: ts,
         course: c,
@@ -1617,9 +1689,17 @@ function createFolder(): Folder {
       results.set(k, r);
       place(r);
     }
-    // A new marker closes the turn's open group: what the agent does next
-    // shows below its marker.
-    if (added) closeTurnFold(openTurn);
+    // What the agent does next shows below the new marker: in the running
+    // call's group, or in that of the call the pass began with when it
+    // returned already, else in a new one.
+    if (!added || top !== undefined) return;
+    const open = openTurn === undefined ? undefined : groups.get(openTurn);
+    const first = open?.[open.length - 1]?.rows.find(
+      (r) => !rowParent.has(r) && (r.seq ?? -1) >= began,
+    );
+    if (first === undefined || groupFrom(first) === undefined) {
+      closeTurnFold(openTurn);
+    }
   };
 
   const apply = (e: TypedEvent) => {
@@ -2254,15 +2334,20 @@ function createFolder(): Folder {
           compactions = [...compactions, c];
           compactedNow = c;
         }
-        items.push(
-          stamp<NoticeItem>({
+        {
+          const n = stamp<NoticeItem>({
             type: "notice",
             key: `notice:${e.seq}`,
             code: e.data.code,
             level: e.data.level,
             params: e.data.params,
-          }),
-        );
+          });
+          // Above the call that runs, like the course's markers and results.
+          const run = oldestRunning();
+          const g = run && groupFrom(run);
+          if (g) items.splice(items.indexOf(g), 0, n);
+          else items.push(n);
+        }
         break;
       case "gate.queued": {
         // A shell call the load admission holds: its own row says so, once

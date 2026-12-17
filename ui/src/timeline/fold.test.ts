@@ -2061,24 +2061,173 @@ describe("the course in the stream", () => {
   });
 
   it("closes the turn's open group for a new marker, not for a result", () => {
-    const read = (toolId: string, seq: number) =>
-      mk(
-        "tool.started",
-        { toolId, name: "Read", kind: "read" },
-        { seq, turn: t },
-      );
     const running = {
       units: [{ id: "u1", step: "units", state: "running", at: TS }],
     };
     const f = foldGrown([
       mk("turn.started", { messageId: "m1" }, { seq: 1, turn: t }),
-      read("a", 2),
-      upd(3, course([], running)),
-      read("b", 4),
-      upd(5, course([{ step: "units", seq: 5 }], running)),
-      read("c", 6),
+      call("a", 2),
+      back("a", 3),
+      upd(4, course([], running)),
+      call("b", 5),
+      back("b", 6),
+      upd(7, course([{ step: "units", seq: 7 }], running)),
+      call("c", 8),
     ]);
-    expect(kinds(f)).toEqual(["fold@2", "result@3", "marker@5", "fold@6"]);
+    expect(kinds(f)).toEqual(["fold@2", "result@4", "marker@7", "fold@8"]);
+  });
+
+  const call = (toolId: string, seq: number, parentTool?: string) =>
+    mk(
+      "tool.started",
+      { toolId, name: "Bash", kind: "bash" },
+      { seq, turn: t, parentTool },
+    );
+  const back = (toolId: string, seq: number, parentTool?: string) =>
+    mk("tool.finished", { toolId, status: "ok" }, { seq, turn: t, parentTool });
+  const begin = mk("turn.started", { messageId: "m1" }, { seq: 1, turn: t });
+  // Each item, a group as its calls.
+  const laid = (f: Folded) =>
+    f.items.map((i) =>
+      i.type === "fold"
+        ? i.rows.map((r) => (r.type === "tool" ? r.toolId : r.type)).join("+")
+        : i.type === "notice"
+          ? i.code
+          : i.type,
+    );
+
+  // Each step's result data, as far as a snapshot at the pass's start has it.
+  const at = TS;
+  it.each([
+    ["mock", { mocks: [{ file: "a.html", round: 1, at }] }, true],
+    ["mock_review", {}, false],
+    ["plan_check", { objections: [{ claim: "c", why: "w" }] }, true],
+    ["plan", {}, false],
+    [
+      "units",
+      { units: [{ id: "x", step: "units", state: "running", at }] },
+      true,
+    ],
+    ["code_review", { passes: [{ at, count: 0, findings: [] }] }, true],
+    [
+      "fixes",
+      { units: [{ id: "x", step: "fixes", state: "running", at }] },
+      true,
+    ],
+    ["gate", {}, false],
+    ["merge", {}, false],
+    ["release", {}, false],
+    ["deploy", {}, false],
+  ])(
+    "keeps the running call below the marker and card of %s",
+    (id, more, card) => {
+      const snap = {
+        steps: [{ id, state: "running", round: 1 }],
+        spans: [{ step: id, seq: 4, at }],
+        ...more,
+      };
+      const f = foldGrown([
+        begin,
+        call("before", 2),
+        back("before", 3),
+        call("x", 4),
+        upd(5, snap),
+        call("inner", 6, "x"),
+        back("x", 7),
+        call("next", 8),
+      ]);
+      expect(laid(f)).toEqual([
+        "before",
+        "marker",
+        ...(card ? ["result"] : []),
+        "x+inner+next",
+      ]);
+      expect((f.items[f.items.length - 1] as FoldItem).latest).toBe(true);
+      expect(new Set(f.items.map((i) => i.key)).size).toBe(f.items.length);
+    },
+  );
+
+  it("begins the marker's group with its call when that returned already", () => {
+    const f = foldGrown([
+      begin,
+      call("before", 2),
+      back("before", 3),
+      call("x", 4),
+      back("x", 5),
+      upd(6, course([{ step: "gate", seq: 4 }])),
+      call("next", 7),
+    ]);
+    expect(laid(f)).toEqual(["before", "marker", "x+next"]);
+  });
+
+  it("keeps parallel calls together below a card and a later run's card above it", () => {
+    const units = (...ids: string[]) =>
+      course([{ step: "units", seq: 2 }], {
+        units: ids.map((id) => ({ id, step: "units", state: "running", at })),
+      });
+    const f = foldGrown([
+      begin,
+      call("u1", 2),
+      upd(3, units("u1")),
+      call("u2", 4),
+      upd(5, units("u1", "u2")),
+      back("u1", 6),
+      back("u2", 7),
+      call("u3", 8),
+      upd(9, units("u1", "u2", "u3")),
+    ]);
+    expect(laid(f)).toEqual([
+      "marker",
+      "result",
+      "result",
+      "u1+u2",
+      "result",
+      "u3",
+    ]);
+  });
+
+  it("puts a notice above the running call, below one that returned", () => {
+    const notice = (seq: number) =>
+      mk("notice", { code: "api_retry", level: "warning" }, { seq, turn: t });
+    const f = foldGrown([
+      begin,
+      call("a", 2),
+      back("a", 3),
+      call("b", 4),
+      notice(5),
+      call("in", 6, "b"),
+      back("b", 7),
+      notice(8),
+    ]);
+    expect(laid(f)).toEqual(["a", "api_retry", "b+in", "api_retry"]);
+  });
+
+  it("leaves an open permission below the call that waits for it", () => {
+    const f = foldGrown([
+      begin,
+      call("a", 2),
+      mk(
+        "permission.requested",
+        { requestId: "p", kind: "tool", title: "Bash" } as never,
+        { seq: 3, turn: t },
+      ),
+      upd(4, course([{ step: "gate", seq: 2 }])),
+    ]);
+    expect(laid(f)).toEqual(["marker", "a", "permission"]);
+  });
+
+  it("does not take a background call for the running one", () => {
+    const f = foldGrown([
+      begin,
+      mk(
+        "tool.started",
+        { toolId: "bg", name: "Bash", kind: "bash", background: true },
+        { seq: 2, turn: t },
+      ),
+      call("x", 3),
+      upd(4, course([{ step: "gate", seq: 3 }])),
+    ]);
+    expect(laid(f)).toEqual(["bg", "marker", "x"]);
   });
 
   it("updates the newest result in place while only its figures change", () => {
