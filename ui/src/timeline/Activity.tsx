@@ -1565,6 +1565,24 @@ function AgentStep({ agent, inner }: { agent: ToolRow; inner?: ActivityRow }) {
   );
 }
 
+// agentLine is a group's live line while a subagent runs in it, for an
+// indicator below the group; undefined while none does.
+export function agentLine(rows: ActivityRow[], startedAt?: string) {
+  const agent = agentProgress(rows, currentStep(rows));
+  if (agent === undefined) return undefined;
+  return (
+    <div className="fold">
+      <div className="fold-line fold-head live">
+        <WorkingDots />
+        <span className="fold-label">
+          <RunningClock startedAt={startedAt} />
+        </span>
+        <AgentStep agent={agent.agent} inner={agent.inner} />
+      </div>
+    </div>
+  );
+}
+
 // RunningClock is "Working for 2m 14s" counting from turn.started (from now
 // without it).
 export function RunningClock({ startedAt }: { startedAt?: string }) {

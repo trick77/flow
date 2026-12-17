@@ -1029,12 +1029,15 @@ a.spec-mark:hover {
   color: var(--color-faint);
   font-size: 0.75rem;
 }
-.fold-btn {
+.fold-btn,
+.fold-line {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   padding: 2px 0;
   color: var(--color-trace);
+}
+.fold-btn {
   transition: color 0.16s;
 }
 .fold-btn:not(:disabled):hover {
