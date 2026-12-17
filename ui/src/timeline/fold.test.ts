@@ -2060,7 +2060,7 @@ describe("the course in the stream", () => {
     expect(kinds(f)).toEqual(["marker@1", "user@1", "result@2", "marker@2"]);
   });
 
-  it("closes the turn's open group for a new marker, not for a result", () => {
+  it("closes the turn's open group for a new marker and for a result", () => {
     const running = {
       units: [{ id: "u1", step: "units", state: "running", at: TS }],
     };
@@ -2074,7 +2074,13 @@ describe("the course in the stream", () => {
       upd(7, course([{ step: "units", seq: 7 }], running)),
       call("c", 8),
     ]);
-    expect(kinds(f)).toEqual(["fold@2", "result@4", "marker@7", "fold@8"]);
+    expect(kinds(f)).toEqual([
+      "fold@2",
+      "result@4",
+      "fold@5",
+      "marker@7",
+      "fold@8",
+    ]);
   });
 
   const call = (toolId: string, seq: number, parentTool?: string) =>
@@ -2160,6 +2166,70 @@ describe("the course in the stream", () => {
     expect(laid(f)).toEqual(["before", "marker", "x+next"]);
   });
 
+  it("begins the marker's group with its call when only a later one still runs", () => {
+    const f = foldGrown([
+      begin,
+      call("before", 2),
+      back("before", 3),
+      call("x", 4),
+      call("y", 5),
+      back("x", 6),
+      upd(7, course([{ step: "gate", seq: 4 }])),
+    ]);
+    expect(laid(f)).toEqual(["before", "marker", "x+y"]);
+  });
+
+  it("puts the next call below a result that came with its marker after the call returned", () => {
+    const f = foldGrown([
+      begin,
+      call("x", 2),
+      back("x", 3),
+      upd(
+        4,
+        course([{ step: "units", seq: 2 }], {
+          units: [{ id: "x", step: "units", state: "done", at }],
+        }),
+      ),
+      call("next", 5),
+    ]);
+    expect(laid(f)).toEqual(["marker", "x", "result", "next"]);
+  });
+
+  it.each([
+    ["runs", false],
+    ["returned", true],
+  ])(
+    "keeps the thought before the call with it when the call %s",
+    (_, returned) => {
+      const thought = (seq: number) =>
+        mk(
+          "assistant.thinking",
+          { blockId: `b${seq}`, text: "hm" },
+          { seq, turn: t },
+        );
+      const f = foldGrown([
+        begin,
+        thought(2),
+        call("a", 3),
+        back("a", 4),
+        thought(5),
+        call("x", 6),
+        ...(returned ? [back("x", 7)] : []),
+        upd(8, course([{ step: "gate", seq: 6 }])),
+      ]);
+      expect(laid(f)).toEqual(["thought+a", "marker", "thought+x"]);
+      // First in its group already: nothing is left above the marker.
+      const g = foldGrown([
+        begin,
+        thought(2),
+        call("x", 3),
+        ...(returned ? [back("x", 4)] : []),
+        upd(5, course([{ step: "gate", seq: 3 }])),
+      ]);
+      expect(laid(g)).toEqual(["marker", "thought+x"]);
+    },
+  );
+
   it("keeps parallel calls together below a card and a later run's card above it", () => {
     const units = (...ids: string[]) =>
       course([{ step: "units", seq: 2 }], {
@@ -2186,6 +2256,30 @@ describe("the course in the stream", () => {
     ]);
   });
 
+  it.each([
+    "permission_check_status",
+    "background_tasks_changed",
+    "vcs_state_changed",
+    "code_change_published",
+    "permission_denied",
+  ])("shows no row for Claude's %s in a log that says row", (subtype) => {
+    const f = foldGrown([
+      begin,
+      call("a", 2),
+      mk(
+        "provider.passthrough",
+        {
+          provider: "claude",
+          name: `system/${subtype}`,
+          raw: {},
+          display: "row",
+        },
+        { seq: 3, turn: t },
+      ),
+    ]);
+    expect(laid(f)).toEqual(["a"]);
+  });
+
   it("puts a notice above the running call, below one that returned", () => {
     const notice = (seq: number) =>
       mk("notice", { code: "api_retry", level: "warning" }, { seq, turn: t });
@@ -2198,8 +2292,114 @@ describe("the course in the stream", () => {
       call("in", 6, "b"),
       back("b", 7),
       notice(8),
+      call("c", 9),
     ]);
-    expect(laid(f)).toEqual(["a", "api_retry", "b+in", "api_retry"]);
+    expect(laid(f)).toEqual(["a", "api_retry", "b+in", "api_retry", "c"]);
+  });
+
+  it("keeps a later result below a notice and a returned parallel call", () => {
+    const f = foldGrown([
+      begin,
+      call("x", 2),
+      call("z", 3),
+      mk(
+        "notice",
+        { code: "api_retry", level: "warning" },
+        { seq: 4, turn: t },
+      ),
+      back("x", 5),
+      upd(
+        6,
+        course([], {
+          units: [{ id: "u", step: "units", state: "running", at }],
+        }),
+      ),
+    ]);
+    expect(laid(f)).toEqual(["api_retry", "x", "result", "z"]);
+  });
+
+  it("gives each of two new passes its own call", () => {
+    const f = foldGrown([
+      begin,
+      call("x", 2),
+      back("x", 3),
+      call("y", 4),
+      back("y", 5),
+      upd(
+        6,
+        course([
+          { step: "units", seq: 2 },
+          { step: "gate", seq: 4 },
+        ]),
+      ),
+      call("next", 7),
+    ]);
+    expect(laid(f)).toEqual(["marker", "x", "marker", "y+next"]);
+  });
+
+  it("keeps the running group's key when what stood before it moves up", () => {
+    const events = [begin, call("a", 2), back("a", 3), call("b", 4)];
+    const before = foldGrown(events).items[0].key;
+    const f = foldGrown([
+      ...events,
+      upd(5, course([{ step: "gate", seq: 4 }])),
+    ]);
+    expect(laid(f)).toEqual(["a", "marker", "b"]);
+    expect(f.items[2].key).toBe(before);
+  });
+
+  it("puts nothing new above what was said below the running call", () => {
+    const f = foldGrown([
+      begin,
+      call("x", 2),
+      mk(
+        "message.user",
+        { messageId: "m2", text: "and?", origin: "user" },
+        { seq: 3, turn: t },
+      ),
+      mk(
+        "notice",
+        { code: "api_retry", level: "warning" },
+        { seq: 4, turn: t },
+      ),
+      upd(5, course([{ step: "gate", seq: 5 }])),
+    ]);
+    expect(laid(f)).toEqual(["x", "user", "api_retry", "marker"]);
+  });
+
+  it("leaves a self-started turn's cause above the marker of its first call", () => {
+    const f = foldGrown([
+      mk(
+        "turn.started",
+        { trigger: "loop_wakeup", origin: "provider" } as never,
+        { seq: 1, turn: t },
+      ),
+      call("x", 2),
+      upd(3, course([{ step: "gate", seq: 2 }])),
+    ]);
+    expect(laid(f)).toEqual(["", "marker", "x"]);
+    expect(f.items[0]).toMatchObject({ selfStarted: true, latest: false });
+    expect((f.items[2] as FoldItem).selfStarted).toBeUndefined();
+  });
+
+  it("puts Claude Code's reason for a refused call on its row", () => {
+    const f = foldGrown([
+      begin,
+      call("a", 2),
+      mk(
+        "provider.passthrough",
+        {
+          provider: "claude",
+          name: "system/permission_denied",
+          raw: { tool_use_id: "a", decision_reason: "[Unauthorized Access]" },
+          display: "hidden",
+        },
+        { seq: 3, turn: t },
+      ),
+    ]);
+    expect((f.items[0] as FoldItem).rows).toMatchObject([
+      { toolId: "a", refused: "[Unauthorized Access]" },
+    ]);
   });
 
   it("leaves an open permission below the call that waits for it", () => {

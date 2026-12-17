@@ -173,7 +173,7 @@ function interruptMarker(raw: unknown): boolean {
 // CLI's bookkeeping (a queued command's lifecycle, the interrupt marker, a
 // rate limit check whatever its status: one comes per API response, and a
 // refusal or a warning is a notice; a permission check's progress; a denied
-// call, whose own row failed; changed tasks, pushes and pull requests, which
+// call, whose own row says why; changed tasks, pushes and pull requests, which
 // Flow follows itself), the thinking indicator for the live
 // thinking estimate, the generic row for every other message.
 function passthroughDisplay(name: string, raw: unknown): PassthroughDisplay {

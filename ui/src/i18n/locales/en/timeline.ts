@@ -237,6 +237,8 @@ export const timeline = {
   exitCode: "exit {{code}}",
   toolFailed: "failed",
   toolDenied: "denied",
+  // Claude Code refused the call itself; the reason in its own words.
+  toolRefused: "Denied by Claude Code: {{reason}}",
   toolInterrupted: "interrupted",
   pullRequest: "pull request #{{n}}",
   // A command the owner ran in bash mode, on the user's side.

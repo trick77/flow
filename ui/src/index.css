@@ -1085,8 +1085,9 @@ a.spec-mark:hover {
   text-overflow: ellipsis;
   color: var(--color-trace-title);
 }
-/* A running subagent's line: its name shrinks first, then its step; the
-   separators and the tool-use count keep their room. */
+/* A running subagent's line: beside a step its name keeps its room up to a
+   cap and the step, often a long command, gives way; so do the separators and
+   the tool-use count keep theirs. */
 .fold-head > .fold-step.agent {
   display: flex;
   align-items: baseline;
@@ -1103,17 +1104,22 @@ a.spec-mark:hover {
   white-space: nowrap;
 }
 .fold-step.agent > .agent-name {
-  flex: 0 3 auto;
+  flex: 0 1 auto;
   min-width: 3em;
+}
+.fold-step.agent.stepped > .agent-name {
+  flex-shrink: 0;
+  max-width: min(24em, 28vw);
 }
 .fold-step.agent > .agent-inner {
   flex: 0 1 auto;
   min-width: 4em;
 }
-/* On a phone the step and the count are all there is room for; without a
-   step yet the name stays. */
+/* On a phone the step is all there is room for; without one yet the name
+   and the count stay. */
 @media (max-width: 600px) {
   .fold-step.agent.stepped > .agent-name,
+  .fold-step.agent.stepped > .uses,
   .fold-step.agent > .fold-sep.in {
     display: none;
   }

@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 
 import type { TypedEvent } from "../contract/events.gen";
@@ -1381,6 +1382,42 @@ describe("Timeline in time", () => {
       expect(all[all.length - 1]).toBe(live);
     },
   );
+
+  it("says why Claude Code refused a call once its row is opened", () => {
+    const folded = foldEvents(
+      stateOf([
+        mk("turn.started", { messageId: "m1" }, { seq: 1, turn: "t" }),
+        mk(
+          "tool.started",
+          { toolId: "a", name: "Bash", kind: "bash", command: "rm -rf x" },
+          { seq: 2, turn: "t" },
+        ),
+        mk(
+          "provider.passthrough",
+          {
+            provider: "claude",
+            name: "system/permission_denied",
+            raw: { tool_use_id: "a", decision_reason: "[Unwanted Actions]" },
+            display: "row",
+          },
+          { seq: 3, turn: "t" },
+        ),
+        mk(
+          "tool.finished",
+          { toolId: "a", status: "error" },
+          { seq: 4, turn: "t" },
+        ),
+      ]),
+    );
+    show(folded, true);
+    fireEvent.click(screen.getByRole("button", { name: /^Working for / }));
+    const refused = row("tool:a");
+    expect(refused).toHaveTextContent("denied");
+    fireEvent.click(within(refused).getByRole("button"));
+    expect(refused).toHaveTextContent(
+      "Denied by Claude Code: [Unwanted Actions]",
+    );
+  });
 
   it("shows what waits on the owner last, a trace where it came, then the after slot", () => {
     const folded = foldEvents(

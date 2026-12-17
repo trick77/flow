@@ -107,7 +107,7 @@ name instead is listed under "Pass-through".
   notices instead; the server's ledger reads the subscription limits from the passthrough's `rate_limit_info` and from
   the `rate_limit_warning` / `rate_limited` notices' params, so both are load-bearing), the user message that is only the interrupt marker (`[Request interrupted by user…]`) and
   the `system` messages `permission_check_status`, `background_tasks_changed`, `vcs_state_changed`,
-  `code_change_published` and `permission_denied` (the denied call's own row failed); the UI hides these five in older
+  `code_change_published` and `permission_denied` (the UI puts its reason on the denied call's row); the UI hides these five in older
   logs too, where they say `row`. `thinking`,
   Claude's `system/thinking_tokens`, becomes one "Thinking" indicator, on its own, while it is the running turn's
   latest activity. Seen as rows in a real session they were noise, one per message. Claude Code sends several
