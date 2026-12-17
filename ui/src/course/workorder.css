@@ -56,8 +56,10 @@
   background: var(--color-sun);
 }
 .s-stale > .wo-d,
+.s-open > .wo-d,
 .s-overridden > .wo-d,
 .s-stale > .wo-stat-h > .wo-d,
+.s-open > .wo-stat-h > .wo-d,
 .s-overridden > .wo-stat-h > .wo-d {
   border-color: var(--color-sun);
 }
@@ -138,6 +140,7 @@
 }
 .wo-stat.current.s-you .wo-stat-h,
 .wo-stat.s-stale .wo-stat-h,
+.wo-stat.s-open .wo-stat-h,
 .wo-stat.s-overridden .wo-stat-h {
   color: var(--color-sun);
 }
@@ -280,6 +283,7 @@ button.wo-row:hover {
 }
 .wo-stc.current.s-you,
 .wo-stc.s-stale,
+.wo-stc.s-open,
 .wo-stc.s-overridden {
   color: var(--color-sun);
 }

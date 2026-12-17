@@ -54,6 +54,7 @@ export const course = {
     you: "you",
     ci: "in CI",
     stale: "stale",
+    open: "open",
     missing: "missing",
     refused: "refused",
     failed: "failed",
@@ -220,6 +221,28 @@ export const course = {
     mergePlainIn: "Merge {{repo}}",
     releaseIn: "Release {{repo}}",
   },
+  // The check of a build against its spec's acceptance criteria: its word on
+  // each, and its line under a merge that waits (small text: plain spaces
+  // around its middots). The ...Text are what the buttons send.
+  acc: {
+    met: "met",
+    not_met: "not met",
+    changed: "changed",
+    not_checked: "not checked",
+    extras: "Built, but not in the spec",
+    lead: ": ",
+    all: "Show all",
+    less: "Show less",
+    fix: "Ask for a fix",
+    fixText:
+      "Bring {{ids}} in line with the approved spec, push, and have the acceptance check run again.",
+    again: "Check again",
+    againText:
+      "Have the acceptance check run again: work came after the last one. Then tell me what it found.",
+    check: "Check it",
+    checkText:
+      "Have the acceptance check run against the approved spec, then tell me what it found.",
+  },
   // In the composer's bar: on whom the course waits.
   who: {
     you: "waiting on: you",
@@ -238,6 +261,7 @@ export const course = {
     units: "Units",
     code_review: "Code review",
     fixes: "Fixes",
+    acceptance: "Acceptance",
     gate: "Gate",
     merge: "Merge",
     release: "Release",
@@ -311,6 +335,16 @@ export const course = {
     runs_other: "{{count}} runs",
     afterFindings_one: "after {{count}} finding",
     afterFindings_other: "after {{count}} findings",
+    // The acceptance check: the criteria met, then each that is not.
+    acceptAll_one: "{{count}} criterion met",
+    acceptAll_other: "all {{count}} criteria met",
+    acceptOf: "{{met}} of {{total}} met",
+    acceptOne: "{{id}} {{word}}",
+    acceptOpen: "{{count}} to look at",
+    acceptExtras: "{{count}} not in the spec",
+    acceptStale: "from before the last changes",
+    acceptRunning: "checking the build against the spec",
+    acceptMissing: "not checked against the spec",
     gateOn: "passed on HEAD {{commit}}",
     mergedBy: "#{{pr}} merged by {{method}}",
     merged: "#{{pr}} merged",

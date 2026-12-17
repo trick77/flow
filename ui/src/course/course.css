@@ -232,7 +232,8 @@
   color: var(--color-sun);
   transform: none;
 }
-.wo-stamp.s-stale {
+.wo-stamp.s-stale,
+.wo-stamp.s-open {
   border: 1px dashed color-mix(in srgb, var(--color-sun) 70%, transparent);
   color: var(--color-sun);
   transform: none;
@@ -438,6 +439,52 @@
   font-size: 0.75rem;
   font-weight: 400;
   opacity: 0.8;
+}
+/* The acceptance check under a merge that waits: its line, then the criteria
+   not met (all on a click). Quiet: it holds nothing. */
+.wl-acc {
+  margin-top: 8px;
+  padding: 0 12px 0 16px;
+}
+.wl-acc-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  min-height: 32px;
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+}
+.wl-acc-h b {
+  color: var(--color-ink-bright);
+  font-weight: 560;
+}
+.wl-acc-t {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.wl-acc-all {
+  padding: 4px 0;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+.wl-acc-all:hover {
+  color: var(--color-ink-bright);
+}
+.wl-acc .rs-list {
+  margin-top: 8px;
+}
+/* Code inside a sentence, not the leading code .rs-what spaces off; a long
+   path wraps. */
+.rs-criteria .rs-what code {
+  margin-right: 0;
+  overflow-wrap: anywhere;
+}
+.rs-criteria .rs-tail.acc-not_met {
+  color: var(--color-danger);
+}
+.rs-criteria .rs-tail.acc-changed {
+  color: var(--color-sun);
 }
 /* A quiet line under a wait line: what its optional button does. */
 .wl-fine {

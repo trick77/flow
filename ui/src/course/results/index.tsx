@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import type { ResultData } from "./data";
+import { AcceptanceResult } from "./AcceptanceResult";
 import { CheckResult } from "./CheckResult";
 import { FixesResult } from "./FixesResult";
 import { GateResult } from "./GateResult";
@@ -40,6 +41,8 @@ export function resultOf(d: ResultData, sessionId: string): ReactNode {
       return <ReviewResult passes={d.passes} level={d.level} />;
     case "fixes":
       return <FixesResult runs={d.runs} />;
+    case "acceptance":
+      return <AcceptanceResult acceptance={d.acceptance} />;
     case "gate":
       return <GateResult step={d.step} line={d.line} ms={d.ms} />;
     case "merge":
