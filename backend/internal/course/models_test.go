@@ -76,6 +76,32 @@ func TestModels_sessions(t *testing.T) {
 	wantModel(t, l, event.CourseStepIdUnits, peer)
 }
 
+// A new cycle keeps each step's last model: the old cycle's markers still name what their passes ran on.
+func TestModels_keptOverANewCycle(t *testing.T) {
+	l := newLog(t)
+	l.f.Implementer = impl
+	l.turnOn(lead).proposed().approved().implement("u1", "unit").edit("u1", "e1", "a.go", 1, 0).done("u1").
+		review("r1", "0 findings").commit("h1").bash("b1", "git push origin HEAD:master", event.ToolStatusOk)
+	l.turnOn(peer).proposed()
+	if s, _ := stepOf(l.f.Steps(nil), event.CourseStepIdUnits); s.State != event.CourseStatePending {
+		t.Fatalf("units %s, want a new cycle", s.State)
+	}
+	wantModel(t, l, event.CourseStepIdUnits, impl)
+	wantModel(t, l, event.CourseStepIdCodeReview, lead)
+	wantModel(t, l, event.CourseStepIdPlan, peer)
+}
+
+// A unit session whose create_session fails leaves its step's last model.
+func TestModels_failedCreate(t *testing.T) {
+	l := newLog(t)
+	l.f.Implementer = impl
+	l.turnOn(lead).proposed().approved().implement("u1", "unit").edit("u1", "e1", "a.go", 1, 0).done("u1")
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "c1", Name: "mcp__flow__create_session",
+		Kind: event.ToolKindMCP, Input: raw(map[string]string{"prompt": "unit"})})
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "c1", Status: event.ToolStatusError})
+	wantModel(t, l, event.CourseStepIdUnits, impl)
+}
+
 // A mock names what wrote it: the implementer run, the orchestrator itself, a spec session's mock-writer.
 func TestModels_mock(t *testing.T) {
 	l := newLog(t)

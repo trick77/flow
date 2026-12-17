@@ -106,6 +106,7 @@ type create struct {
 	check checkWas // a plan reviewer's: the check before its start, put back when no session came of it
 	begun begun    // what its start counted, taken back when no session came of it
 	fixed bool     // Fold.fixed before it
+	model Model    // a unit's: its step's model before it, put back when no session came of it
 	at    time.Time
 }
 
@@ -737,12 +738,13 @@ func (f *Fold) Spans() []event.CourseSpan {
 	return out
 }
 
-// reset puts steps of a new cycle back to pending; their rounds stay.
+// reset puts steps of a new cycle back to pending; their rounds stay. So does the model: the marker of the step's
+// last pass, still its newest span, is drawn anew from this step (ui fold) and keeps naming what that pass ran on;
+// the next pass stamps its own.
 func (f *Fold) reset(ids ...event.CourseStepId) {
 	for _, id := range ids {
 		s := f.steps[id]
 		s.state, s.at, s.commit, s.count, s.cut, s.level, s.pr = event.CourseStatePending, time.Time{}, "", 0, false, "", 0
-		s.model = Model{}
 	}
 }
 
@@ -1103,9 +1105,14 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		}
 		f.nextRound(here)
 		fixed := f.fixed
+		models := map[event.CourseStepId]Model{}
+		for _, id := range []event.CourseStepId{event.CourseStepIdUnits, event.CourseStepIdFixes} {
+			models[id] = f.steps[id].model
+		}
 		// Its model comes with its child.started.
-		f.creates = append(f.creates, create{tool: p.ToolID, unit: true, begun: f.unitStarted(here, Model{}),
-			fixed: fixed, at: at})
+		b := f.unitStarted(here, Model{})
+		f.creates = append(f.creates, create{tool: p.ToolID, unit: true, begun: b, fixed: fixed,
+			model: models[b.step], at: at})
 	case toolSend:
 		if f.ship {
 			break
@@ -1817,6 +1824,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 			// The pass its start opened, unless another unit runs in it.
 			if c.begun.pass != "" && !f.unitRuns() {
 				f.dropSpan(c.begun.pass, c.begun.seq)
+				f.steps[c.begun.pass].model = c.model
 			}
 		} else if !c.none {
 			f.checkUndone(c.check) // refused (a reviewer still open: too_many_sessions): no pass
