@@ -118,7 +118,7 @@ export function ChatTimeline() {
       <button
         type="button"
         className="btn sm ghost"
-        disabled={chat.pending}
+        disabled={chat.pending || chat.running}
         onClick={chat.retry}
       >
         {t("retry")}
