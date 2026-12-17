@@ -3,8 +3,12 @@ import { useTranslation } from "react-i18next";
 
 import { formatNumber } from "../i18n/format";
 import { Icon, ProjectBadge } from "../shell";
-import { AssistantText, UserMessage } from "../timeline/Cards";
-import type { FoldItem } from "../timeline/fold";
+import {
+  AssistantText,
+  UserMessage,
+  WorkingIndicator,
+} from "../timeline/Cards";
+import type { FoldItem, TimelineItem } from "../timeline/fold";
 import { MarkdownExtras } from "../timeline/Markdown";
 import { useChatState } from "./ChatProvider";
 import { searchPlaces, searchSteps, type SearchPlace } from "./searchFold";
@@ -143,6 +147,20 @@ export function ChatTimeline() {
     if (i === lastUser && chat.failed) rows.push(failure);
   });
   if (lastUser < 0 && chat.failed) rows.push(failure);
+  // While an answer is under way and no text streams: the dots, the turn's
+  // clock and "Thinking". An answer often arrives as one block after a long
+  // quiet: the wait shows here, not only on the Stop button.
+  const last = items[items.length - 1] as TimelineItem | undefined;
+  const streaming = last?.type === "text" && last.live;
+  if (chat.waiting && !streaming) {
+    rows.push(
+      <WorkingIndicator
+        key="working"
+        thinking={chat.folded.thinking}
+        startedAt={chat.folded.turnOpen ? chat.folded.turnStartedAt : undefined}
+      />,
+    );
+  }
   return (
     <MarkdownExtras.Provider value={extras}>
       <div className="fc-tl">{rows}</div>
