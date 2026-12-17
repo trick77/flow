@@ -3,6 +3,7 @@ package chats
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/trick77/ship/kit/waittest"
 
+	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/sandboxes"
@@ -151,5 +153,64 @@ func TestStreamChatEvents(t *testing.T) {
 	api.StreamChatEvents(rec, req)
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("unknown chat: %d", rec.Code)
+	}
+}
+
+// The follower lives on the server's context: net/http cancels the request's when its handler returns, and the chat
+// must answer and stop its unit all the same. Handler-level, for both questions (the old bug left the chat running
+// for ever).
+func TestChatHandlers_followerOutlivesTheRequest(t *testing.T) {
+	h := newHarness(t)
+	h.fake.Script = askScript(t)
+	h.start(t)
+	api := &API{Service: h.svc}
+	ask := func(body string, path string, id string) *httptest.ResponseRecorder {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if id != "" {
+			req.SetPathValue("chatId", id)
+		}
+		w := httptest.NewRecorder()
+		if id == "" {
+			api.CreateChat(w, req)
+		} else {
+			api.AskChat(w, req)
+		}
+		cancel() // the handler returned: net/http cancels the request's context now
+		return w
+	}
+	reply := func(id, cmd string) {
+		t.Helper()
+		if _, err := h.fake.Command(t.Context(), command(t, cmd, id, event.CmdPermissionReply,
+			event.PermissionReply{RequestID: "p1", Decision: event.ReplyDecisionAllowOnce})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := ask(`{"text":"Why?"}`, "/api/chats", "")
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	var c apitypes.Chat
+	if err := json.Unmarshal(w.Body.Bytes(), &c); err != nil {
+		t.Fatal(err)
+	}
+	reply(c.ID, "r1")
+	got := h.waitRow(t, c.ID, "the answer", func(c Chat) bool { return !c.Running })
+	if got.AnsweredSeq == 0 {
+		t.Errorf("row %+v: no answer recorded", got)
+	}
+	if st, err := h.fake.Session(t.Context(), c.ID); err != nil || st.Unit != flowdproto.UnitInactive {
+		t.Errorf("unit after the answer: %+v, %v", st, err)
+	}
+	// The next question, its request's context cancelled the same way.
+	if w := ask(`{"text":"And?"}`, "/api/chats/"+c.ID+"/messages", c.ID); w.Code != http.StatusNoContent {
+		t.Fatalf("ask: %d %s", w.Code, w.Body)
+	}
+	reply(c.ID, "r2")
+	got = h.waitRow(t, c.ID, "the second answer", func(c Chat) bool { return !c.Running && c.AnsweredSeq > got.AnsweredSeq })
+	if got.Failed {
+		t.Errorf("row %+v", got)
 	}
 }

@@ -31,14 +31,17 @@ type fakeSandbox struct {
 	api       flowdproto.API
 	ensureErr error
 	warmErr   error
+	onEnsure  func()
 	forgets   int
 	warms     int
 }
 
-// countedAPI counts the Session lookups the follower's unit checks make.
+// countedAPI counts the Session lookups the follower's unit checks make and fails a Command when a test says so.
 type countedAPI struct {
 	flowdproto.API
-	looked atomic.Int64
+	looked     atomic.Int64
+	mu         sync.Mutex
+	commandErr error
 }
 
 func (c *countedAPI) Session(ctx context.Context, id string) (flowdproto.SessionState, error) {
@@ -46,11 +49,32 @@ func (c *countedAPI) Session(ctx context.Context, id string) (flowdproto.Session
 	return c.API.Session(ctx, id)
 }
 
+func (c *countedAPI) Command(ctx context.Context, cmd event.Command) (flowdproto.CommandResult, error) {
+	c.mu.Lock()
+	err := c.commandErr
+	c.mu.Unlock()
+	if err != nil {
+		return flowdproto.CommandResult{}, err
+	}
+	return c.API.Command(ctx, cmd)
+}
+
+// failCommands makes every Command answer the error.
+func (c *countedAPI) failCommands(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.commandErr = err
+}
+
 func (s *fakeSandbox) Ensure(context.Context) (flowdproto.API, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.ensureErr != nil {
-		return nil, s.ensureErr
+	err, hook := s.ensureErr, s.onEnsure
+	s.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	if err != nil {
+		return nil, err
 	}
 	return s.api, nil
 }
@@ -99,6 +123,53 @@ type countMeter struct {
 	forgot []string
 }
 
+// hookedStore is a store with the failures and races a test needs: SetAnswered calls that fail a number of times,
+// and a hook that runs once when Beyond's list has the watched chat at its head (between the eviction's list and
+// its lock).
+type hookedStore struct {
+	Store
+	mu         sync.Mutex
+	watch      string
+	onWatch    func()
+	failAnswer int
+}
+
+// watchFor runs hook once when the eviction's list names the chat at its head.
+func (h *hookedStore) watchFor(id string, hook func()) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.watch, h.onWatch = id, hook
+}
+
+func (h *hookedStore) Beyond(ctx context.Context, keep int) ([]Chat, error) {
+	list, err := h.Store.Beyond(ctx, keep)
+	h.mu.Lock()
+	watch, hook := h.watch, h.onWatch
+	if hook != nil && err == nil && len(list) > 0 && list[0].ID == watch {
+		h.onWatch = nil
+	} else {
+		hook = nil
+	}
+	h.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return list, err
+}
+
+func (h *hookedStore) SetAnswered(ctx context.Context, id string, seq int64, failed bool, at time.Time) error {
+	h.mu.Lock()
+	fail := h.failAnswer > 0
+	if fail {
+		h.failAnswer--
+	}
+	h.mu.Unlock()
+	if fail {
+		return errors.New("the ledger is locked")
+	}
+	return h.Store.SetAnswered(ctx, id, seq, failed, at)
+}
+
 func (m *countMeter) Observe(_ context.Context, _ metering.Session, e event.Event) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -129,6 +200,7 @@ func (m *countMeter) once(seq int64) int {
 type harness struct {
 	svc     *Service
 	db      *sql.DB
+	store   Store
 	fake    *flowdfake.Fake
 	counted *countedAPI
 	sbx     *fakeSandbox
@@ -149,8 +221,12 @@ func newHarness(t *testing.T) *harness {
 		clock: time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)}
 	h.counted = &countedAPI{API: h.fake}
 	h.sbx = &fakeSandbox{api: h.counted}
-	h.svc = &Service{Store: SQL{DB: db}, Sandboxes: h.sbx, Meter: h.meter, Log: slog.New(slog.DiscardHandler),
+	h.store = SQL{DB: db}
+	h.svc = &Service{Store: h.store, Sandboxes: h.sbx, Meter: h.meter, Log: slog.New(slog.DiscardHandler),
 		Retry: time.Millisecond, MaxRetry: 5 * time.Millisecond, Check: time.Millisecond,
+		Auth: func(context.Context) (event.ClaudeAuth, bool) {
+			return event.ClaudeAuthSubscriptionToken, true
+		},
 		Now: func() time.Time { h.mu.Lock(); defer h.mu.Unlock(); return h.clock },
 		Publish: func(e apitypes.AppEvent) {
 			h.mu.Lock()
@@ -267,7 +343,7 @@ func TestCreate(t *testing.T) {
 	if !ok {
 		t.Fatal("no spec went to flowd")
 	}
-	if !sp.Chat || sp.Model != Model || sp.Effort != Effort || sp.ClaudeAuth != ClaudeAuth ||
+	if !sp.Chat || sp.Model != Model || sp.Effort != Effort || sp.ClaudeAuth != event.ClaudeAuthSubscriptionToken ||
 		sp.ProjectDir != "" || sp.Name != c.ID || len(sp.Worktrees) != 0 ||
 		sp.ResumeReason != event.ResumeReasonMessage {
 		t.Errorf("spec %+v", sp)
@@ -457,6 +533,202 @@ func TestEviction(t *testing.T) {
 	if c, ok := h.removed(t, second); ok {
 		t.Errorf("the retried cleanup left the row: %+v", c)
 	}
+}
+
+// The chat's agent runs on the credential a new session's default names; with none stored the question is refused
+// provider_unavailable and nothing starts.
+func TestStart_credential(t *testing.T) {
+	h := newHarness(t)
+	h.svc.Auth = func(context.Context) (event.ClaudeAuth, bool) { return "", false }
+	h.start(t)
+	if _, err := h.svc.Create(t.Context(), "Why?"); !isCode(err, apitypes.ErrorCodeProviderUnavailable) {
+		t.Errorf("Create with no credential = %v, want provider_unavailable", err)
+	}
+	if list, err := h.svc.List(t.Context()); err != nil || len(list) != 0 {
+		t.Errorf("chats made anyway: %+v, %v", list, err)
+	}
+	// The mode the chooser names reaches the spec.
+	h.svc.Auth = func(context.Context) (event.ClaudeAuth, bool) { return event.ClaudeAuthAPIKey, true }
+	h.fake.Script = askScript(t)
+	c, err := h.svc.Create(t.Context(), "Why?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sp, ok := h.fake.Spec(c.ID); !ok || sp.ClaudeAuth != event.ClaudeAuthAPIKey {
+		t.Errorf("spec %+v (known %v), want the api_key credential", sp, ok)
+	}
+}
+
+// A start that fails undoes itself on its own context: the request's is cancelled when its handler returns (or the
+// browser goes away), and no ghost chat may be left at running.
+func TestStart_rollbackSurvivesTheRequest(t *testing.T) {
+	h := newHarness(t)
+	h.fake.Script = endScript(t, event.TurnOutcomeCompleted)
+	h.start(t)
+	// Create: the start fails with the request's context already cancelled.
+	ctx, cancel := context.WithCancel(t.Context())
+	h.sbx.onEnsure = cancel
+	h.sbx.setEnsure(sandboxes.ErrNotWarm)
+	if _, err := h.svc.Create(ctx, "Why?"); err == nil {
+		t.Fatal("Create with the sandbox down succeeded")
+	}
+	if list, err := h.svc.List(t.Context()); err != nil || len(list) != 0 {
+		t.Errorf("a ghost chat: %+v, %v", list, err)
+	}
+	// Ask: the row goes back as it was.
+	h.sbx.onEnsure = nil
+	h.sbx.setEnsure(nil)
+	c, err := h.svc.Create(t.Context(), "Why?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.waitRow(t, c.ID, "the answer", func(c Chat) bool { return !c.Running })
+	before := h.row(t, c.ID)
+	ctx, cancel = context.WithCancel(t.Context())
+	h.sbx.onEnsure = cancel
+	h.sbx.setEnsure(sandboxes.ErrNotWarm)
+	if err := h.svc.Ask(ctx, c.ID, "And?"); err == nil {
+		t.Fatal("Ask with the sandbox down succeeded")
+	}
+	if after := h.row(t, c.ID); after.Running || after.Failed != before.Failed || after.UpdatedAt != before.UpdatedAt {
+		t.Errorf("row %+v, want it back as %+v", after, before)
+	}
+}
+
+// A start that got the host up and then failed the send leaves nothing in the sandbox: the create's unit,
+// directory and log go before its row, and the ask's unit stops before the row goes back.
+func TestStart_failureUndoesTheUnit(t *testing.T) {
+	h := newHarness(t)
+	h.fake.Script = endScript(t, event.TurnOutcomeCompleted)
+	h.start(t)
+	h.counted.failCommands(errors.New("flowd went away"))
+	if _, err := h.svc.Create(t.Context(), "Why?"); err == nil {
+		t.Fatal("Create with the send failing succeeded")
+	}
+	if list, err := h.svc.List(t.Context()); err != nil || len(list) != 0 {
+		t.Errorf("a ghost chat: %+v, %v", list, err)
+	}
+	drops := h.fake.SessionLogDrops()
+	if len(drops) != 1 {
+		t.Fatalf("log drops %v, want the failed create's", drops)
+	}
+	if st, err := h.fake.Session(t.Context(), drops[0]); !errors.Is(err, flowdproto.ErrNotFound) {
+		t.Errorf("the failed create's unit is still there: %+v, %v", st, err)
+	}
+
+	// The ask's unit stops and the row goes back.
+	h.counted.failCommands(nil)
+	c, err := h.svc.Create(t.Context(), "Why?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.waitRow(t, c.ID, "the answer", func(c Chat) bool { return !c.Running })
+	h.counted.failCommands(errors.New("flowd went away"))
+	if err := h.svc.Ask(t.Context(), c.ID, "And?"); err == nil {
+		t.Fatal("Ask with the send failing succeeded")
+	}
+	if got := h.row(t, c.ID); got.Running {
+		t.Errorf("row %+v, want it back and not running", got)
+	}
+	if st, err := h.fake.Session(t.Context(), c.ID); err != nil || st.Unit != flowdproto.UnitInactive {
+		t.Errorf("the failed ask's unit: %+v, %v", st, err)
+	}
+}
+
+// An ask between the eviction's list and its lock spares that chat (it is one of the newest now) and the one that
+// took its place past the newest five goes instead; only removed_at is written, never the snapshot's other fields.
+func TestEviction_askInBetween(t *testing.T) {
+	h := newHarness(t)
+	hooked := &hookedStore{Store: h.store}
+	h.svc.Store = hooked // before the followers start: no store swap under a running one
+	h.fake.Script = endScript(t, event.TurnOutcomeCompleted)
+	h.start(t)
+	ids := make([]string, 0, 6)
+	for i := range 5 {
+		h.advance(time.Minute)
+		c, err := h.svc.Create(t.Context(), "question "+string(rune('a'+i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, c.ID)
+		// Each answer is recorded before the clock moves on: the rows' order is then the create order.
+		h.waitRow(t, c.ID, "the answers", func(c Chat) bool { return !c.Running })
+	}
+	hooked.watchFor(ids[0], func() {
+		// The eviction just read its list (the oldest chat is at its head); it is asked before its lock.
+		h.advance(2 * time.Minute)
+		if err := h.svc.Ask(t.Context(), ids[0], "And?"); err != nil {
+			t.Error(err)
+		}
+	})
+	h.advance(time.Minute)
+	if _, err := h.svc.Create(t.Context(), "question f"); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := h.svc.Store.List(t.Context(), 10); err != nil || !containsID(list, ids[0]) {
+		t.Errorf("the asked chat was evicted: %+v, %v", list, err)
+	}
+	if _, err := h.svc.Store.Get(t.Context(), ids[1]); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the truly oldest chat is still there: %v", err)
+	}
+}
+
+// The follower's place and the chats' locks move while chats are created and their answers end: several at once,
+// nothing racing (this test is for -race).
+func TestChats_endWhileOthersAreCreated(t *testing.T) {
+	h := newHarness(t)
+	h.fake.Script = endScript(t, event.TurnOutcomeCompleted)
+	h.start(t)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			h.advance(time.Minute)
+			if _, err := h.svc.Create(t.Context(), "question"); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	waittest.For(t, "every answer", func() bool {
+		list, err := h.svc.List(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range list {
+			if c.Running {
+				return false
+			}
+		}
+		return len(list) > 0
+	})
+	// The followers of the answered and the evicted chats end and free their places.
+	waittest.For(t, "the followers ended", func() bool {
+		h.svc.mu.Lock()
+		defer h.svc.mu.Unlock()
+		return len(h.svc.follows) == 0
+	})
+}
+
+// A removed chat whose sandbox state is already gone has nothing left to do: the cleanup completes and the row
+// goes, rather than being retried for ever on a not_found.
+func TestCleanup_anAlreadyCleanedChat(t *testing.T) {
+	h := newHarness(t)
+	// The row is there before the server starts: its start's cleanup pass takes it.
+	if err := h.svc.Store.Insert(t.Context(), Chat{ID: "gone", Title: "Why?", CreatedAt: h.clock,
+		UpdatedAt: h.clock}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.Store.SetRemoved(t.Context(), "gone", h.clock); err != nil {
+		t.Fatal(err)
+	}
+	// No session of it in the fake: StopSession and DropSessionLog both answer not_found.
+	h.start(t)
+	waittest.For(t, "the row gone", func() bool {
+		_, ok := h.removed(t, "gone")
+		return !ok
+	})
 }
 
 // The title is one line, cut on a rune boundary.

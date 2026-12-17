@@ -2,7 +2,7 @@
 // options it becomes (docs/architecture.md, "Claude SDK settings").
 
 import { realpathSync } from "node:fs";
-import { dirname, resolve, sep } from "node:path";
+import { basename, dirname, resolve, sep } from "node:path";
 
 import type {
   AgentDefinition,
@@ -610,14 +610,25 @@ function cwdHooks(
 const CHAT_REFUSED =
   "This chat answers questions only: it writes only in its own directory and starts nothing.";
 
-// chatWrite reports whether target, resolved against the chat's working
-// directory cwd, lies in it: no .. out of it, and no symlink on the way
-// carries it out (the real path of the nearest existing ancestor must stay in
-// the real cwd). What cannot be checked is refused.
+// chatWriteName is a file name the chat may write and the file route serves: a bare .svg name, never a dot name
+// and never one carrying ".." (backend/internal/chats/api.go, the same rule).
+const chatWriteName = /^[A-Za-z0-9._-]+\.svg$/;
+
+// chatWrite reports whether target is one bare *.svg file name directly in the chat's working directory cwd,
+// exactly what the file route serves: no subdirectory, no .. out of it, and no symlink on the way carries it out
+// (the real path of the nearest existing ancestor must stay in the real cwd). What cannot be checked is refused.
 export function chatWrite(cwd: string, target: string): boolean {
   const base = resolve(cwd);
   const to = resolve(base, target);
-  if (to !== base && !to.startsWith(base + sep)) return false;
+  const name = basename(to);
+  if (
+    dirname(to) !== base ||
+    !chatWriteName.test(name) ||
+    name.startsWith(".") ||
+    name.includes("..")
+  ) {
+    return false;
+  }
   let real: string;
   try {
     real = realpathSync(base);
@@ -642,9 +653,10 @@ export function chatWrite(cwd: string, target: string): boolean {
 }
 
 // chatPermission is a chat's tool rule: the read tools and a skill run, a
-// write only inside the chat's own directory; everything else is refused at
-// once. The one rule of the chat: the PreToolUse hook (chatGuardMatcher) and
-// canUseTool (session.ts) both take it, whichever the permission mode consults.
+// write of one bare *.svg file name in the chat's own directory and nothing
+// else; everything else is refused at once. The one rule of the chat: the
+// PreToolUse hook (chatGuardMatcher) and canUseTool (session.ts) both take it,
+// whichever the permission mode consults.
 export function chatPermission(
   cwd: string,
   toolName: string,
@@ -716,6 +728,11 @@ const CHAT_DISALLOWED = [
 ];
 
 export function buildOptions(spec: StartSpec, st: QueryState): Options {
+  // A chat loads the user settings only: the config sync keeps its skills
+  // there (layout.ClaudeSkills), and its directory is its own to write — a
+  // project or local .claude in it would be its own hooks at the next start.
+  const settingSources: Options["settingSources"] =
+    spec.chat === true ? ["user"] : ["user", "project", "local"];
   // A spec session's mock-writer runs open a window out of plan.
   const window =
     spec.specSession === true &&
@@ -737,7 +754,7 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
     // Streaming input with partial messages: deltas live, the process kept
     // across turns.
     includePartialMessages: true,
-    settingSources: ["user", "project", "local"],
+    settingSources,
     // The flag-settings layer: above user, project and local, below
     // managed. The session's own when the host sends one (it always does:
     // attribution is off unless the owner turned it on).

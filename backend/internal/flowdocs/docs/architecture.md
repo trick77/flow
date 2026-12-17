@@ -2690,10 +2690,15 @@ answer's end or failure, seen, an eviction).
 - What it may do is decided twice. The start line takes every tool that could change anything or start anything
   (`Bash`, `Edit`, `MultiEdit`, `NotebookEdit`, `Agent`, `Task`, `WebFetch`, `WebSearch`, `ListAgents`) and offers
   no MCP server and no subagent; the sidecar's PreToolUse hook then allows only `Read`, `Grep`, `Glob`, `Skill` and
-  `Write` inside the chat's directory and refuses the rest, unasked. A hook and not `canUseTool` alone: in `auto`
-  the SDK's classifier may decide a call without the callback (sdk.d.ts), and only a hook runs in every mode.
-  `canUseTool` carries the same rule (one function both call), so a call that does reach it never asks the owner.
-- One model runs it (`apitypes.ModelOpus`, default effort, subscription credentials): fixed, not configurable. The
+  `Write` of one bare `*.svg` file name in the chat's directory — exactly what the file route below serves, no
+  subdirectory — and refuses the rest, unasked. A hook and not `canUseTool` alone: in `auto` the SDK's classifier
+  may decide a call without the callback (sdk.d.ts), and only a hook runs in every mode. `canUseTool` carries the
+  same rule (one function both call), so a call that does reach it never asks the owner. A chat's settings are the
+  `user` source alone: its directory is its own to write, and a `.claude` its Write could reach there would be its
+  own hooks at the next start; the skills the role names live in the user source (the config sync's
+  `layout.ClaudeSkills`).
+- One model runs it (`apitypes.ModelOpus`, default effort): fixed, not configurable. The credential is a new
+  session's default (the catalog's first usable mode), and none is provider_unavailable. The
   unit stops after every answer: an open chat holds no memory (the conversation is the log and the next question
   resumes it), and the few seconds of start per question are what holding nothing costs.
 - The follower, one per running chat, meters the log under the reserved project `chats.UsageProject` — the "Flow
@@ -2701,10 +2706,12 @@ answer's end or failure, seen, an eviction).
   The turn's end is one write (running off, `answered_seq`, `updated_at`, failed on `error` or `lost`; an
   interrupted answer is no failure), then the unit stops. A unit that died without a turn end is seen by the
   follower's periodic unit check (`Service.Check`): its stream goes on, `session.status` failed always follows a
-  `turn.ended`, so the unit state is the only sign. The chat then fails unread and the next question clears it; a
-  `turn.ended {lost}` of a turn the follower never saw open is the host's restart bookkeeping for a run before,
-  not the answer's end. A server restart resumes each follower from `followed_seq`: nothing is metered twice and a
-  turn end written while nobody followed is caught up.
+  `turn.ended`, so the unit state is the only sign — and before it is judged the log is read to its end, so a turn
+  end already there is the answer's end and never a dead unit's. The chat then fails unread and the next question
+  clears it; a turn end that arrived before the run's own question is history — the host logs a crash's open turn
+  lost at its next start, which is the next question's — and never closes a later answer. A server restart resumes
+  each follower from `followed_seq`: nothing is metered twice and a turn end written while nobody followed is caught
+  up.
 - Five chats are kept: creating the sixth removes the oldest and cleans its sandbox up at once (stop with remove,
   then the log); a cleanup the sandbox was down for keeps the removed row and is retried at the next create and at
   the server's start.

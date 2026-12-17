@@ -135,8 +135,18 @@ describe("buildOptions for a chat", () => {
     const o = buildOptions(spec(), state("plan"));
     expect(o.mcpServers).toBeUndefined();
     expect(o.agents).toBeUndefined();
-    expect(o.settingSources).toEqual(["user", "project", "local"]);
+    expect(o.settingSources).toEqual(["user"]);
     expect(o.permissionMode).not.toBe("plan");
+  });
+
+  it("keeps the settings sources a session has", () => {
+    const plain = parseStartSpec(base());
+    if (typeof plain === "string") throw new Error(plain);
+    expect(buildOptions(plain, state()).settingSources).toEqual([
+      "user",
+      "project",
+      "local",
+    ]);
   });
 });
 
@@ -150,10 +160,26 @@ describe("chatPermission", () => {
     }
   });
 
-  it("writes only inside the chat's own directory", () => {
-    for (const p of [join(CHAT, "diagram.svg"), "diagram.svg", CHAT]) {
+  it("writes one bare .svg file name in the chat's own directory", () => {
+    for (const p of [join(CHAT, "diagram.svg"), "diagram.svg"]) {
       expect(chatPermission(CHAT, "Write", { file_path: p })).toMatchObject({
         behavior: "allow",
+      });
+    }
+  });
+
+  it("refuses any other name: settings, a subdirectory, another kind, a dot name", () => {
+    for (const p of [
+      join(CHAT, ".claude", "settings.json"),
+      join(CHAT, "sub", "x.svg"),
+      join(CHAT, "x.html"),
+      join(CHAT, ".x.svg"),
+      join(CHAT, "..svg"),
+      join(CHAT, "a..svg"),
+      CHAT,
+    ]) {
+      expect(chatPermission(CHAT, "Write", { file_path: p })).toMatchObject({
+        behavior: "deny",
       });
     }
   });
@@ -177,23 +203,12 @@ describe("chatPermission", () => {
     const out = join(root, "out");
     mkdirSync(out);
     writeFileSync(join(out, "kept.svg"), "<svg/>");
-    symlinkSync(out, join(CHAT, "link"));
-    mkdirSync(join(CHAT, "own"));
-    symlinkSync(join(CHAT, "own"), join(CHAT, "self"));
-    for (const p of [
-      join(CHAT, "link", "evil.svg"),
-      join(CHAT, "link", "kept.svg"),
-    ]) {
-      expect(chatPermission(CHAT, "Write", { file_path: p })).toMatchObject({
-        behavior: "deny",
-      });
-    }
-    // A link that stays inside carries no file out.
+    symlinkSync(out, join(CHAT, "link.svg"));
+    symlinkSync(out, join(CHAT, "self"));
     expect(
-      chatPermission(CHAT, "Write", {
-        file_path: join(CHAT, "self", "fine.svg"),
-      }),
-    ).toMatchObject({ behavior: "allow" });
+      chatPermission(CHAT, "Write", { file_path: join(CHAT, "link.svg") }),
+    ).toMatchObject({ behavior: "deny" });
+    expect(chatWrite(CHAT, join(CHAT, "self"))).toBe(false);
   });
 
   it("denies every other tool at once, no request of any kind", () => {
@@ -250,7 +265,7 @@ describe("chatGuardMatcher", () => {
     );
   });
 
-  it("denies every tool but the read ones and a write inside", async () => {
+  it("denies every tool but the read ones and a write of one bare svg", async () => {
     const hook = chatHook();
     for (const [name, input] of [
       ["Bash", { command: "ls" }],
@@ -258,6 +273,13 @@ describe("chatGuardMatcher", () => {
       ["mcp__flow__create_session", { prompt: "go" }],
       ["Write", { file_path: "/elsewhere/evil.svg", content: "x" }],
       ["Write", { file_path: join(CHAT, "..", "evil.svg"), content: "x" }],
+      [
+        "Write",
+        { file_path: join(CHAT, ".claude", "settings.json"), content: "x" },
+      ],
+      ["Write", { file_path: join(CHAT, "sub", "x.svg"), content: "x" }],
+      ["Write", { file_path: join(CHAT, "x.html"), content: "x" }],
+      ["Write", { file_path: join(CHAT, ".x.svg"), content: "x" }],
     ] as [string, Record<string, unknown>][]) {
       expect(await hook(pre(name, input), "tu1", opts())).toMatchObject({
         hookSpecificOutput: {
@@ -285,26 +307,28 @@ describe("chatGuardMatcher", () => {
     const out = join(root, "out");
     mkdirSync(out);
     writeFileSync(join(out, "kept.svg"), "<svg/>");
-    symlinkSync(out, join(CHAT, "link"));
+    symlinkSync(out, join(CHAT, "link.svg"));
     const hook = chatHook();
-    for (const p of [
-      join(CHAT, "link", "evil.svg"),
-      join(CHAT, "link", "kept.svg"),
-    ]) {
-      expect(
-        await hook(pre("Write", { file_path: p }), "tu1", opts()),
-      ).toMatchObject({
-        hookSpecificOutput: { permissionDecision: "deny" },
-      });
-    }
+    expect(
+      await hook(
+        pre("Write", { file_path: join(CHAT, "link.svg") }),
+        "tu1",
+        opts(),
+      ),
+    ).toMatchObject({
+      hookSpecificOutput: { permissionDecision: "deny" },
+    });
   });
 });
 
 describe("chatWrite", () => {
-  it("judges the real path of the nearest existing ancestor", () => {
+  it("takes one bare .svg name directly in the directory, judged by its real path", () => {
     expect(chatWrite(CHAT, join(CHAT, "a.svg"))).toBe(true);
-    expect(chatWrite(CHAT, "sub/a.svg")).toBe(true);
-    expect(chatWrite(CHAT, join(CHAT, "gone", "a.svg"))).toBe(true);
+    expect(chatWrite(CHAT, "a.svg")).toBe(true);
+    expect(chatWrite(CHAT, "sub/a.svg")).toBe(false);
+    expect(chatWrite(CHAT, join(CHAT, "gone", "a.svg"))).toBe(false);
+    expect(chatWrite(CHAT, join(CHAT, "a.html"))).toBe(false);
+    expect(chatWrite(CHAT, join(CHAT, ".a.svg"))).toBe(false);
     expect(chatWrite(CHAT, "/elsewhere/a.svg")).toBe(false);
     expect(chatWrite(CHAT, "../a.svg")).toBe(false);
   });

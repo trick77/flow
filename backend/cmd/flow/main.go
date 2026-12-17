@@ -706,9 +706,18 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	areas.Sessions = &sessions.API{Service: svc, Keys: creds, ClaudeSignedIn: manager.ClaudeSignedIn}
 	areas.Timeline = &timeline.API{Sessions: svc, Hub: hub}
 	// The Flow chat: its followers run with the sandbox's flowd, its usage is metered under its reserved project
-	// id (chats.UsageProject) and the app stream says when its list changed.
+	// id (chats.UsageProject) and the app stream says when its list changed. Its agent's credential is a new
+	// session's default (the catalog's rule, never a second copy of it here).
 	chatSvc := &chats.Service{Store: chats.SQL{DB: db}, Sandboxes: manager, Meter: meter, Hub: hub, Publish: publish,
 		Log: areaLog("chats"), Limits: manager.SessionLimits}
+	chatSvc.Auth = func(ctx context.Context) (event.ClaudeAuth, bool) {
+		keys, err := creds.Keys(ctx)
+		if err != nil {
+			return "", false
+		}
+		auth, ok := sessions.DefaultClaudeAuth(keys, manager.ClaudeSignedIn(ctx))
+		return event.ClaudeAuth(auth), ok
+	}
 	if err := chatSvc.Start(ctx); err != nil {
 		return nil, nil, nil, nil, nil, err
 	}
