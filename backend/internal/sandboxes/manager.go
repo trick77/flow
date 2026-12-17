@@ -145,6 +145,16 @@ type Manager struct {
 	JanitorRetry      time.Duration
 	// janitoring holds the RunJanitor GoJanitor started.
 	janitoring sync.WaitGroup
+	// AutoUpdateOn reads the owner's switch for the sandbox's self-rebuild (the profile): false, a read that failed
+	// or nil stops the auto-update loop. Quiet reports whether nothing works now (no session at work, no chat
+	// answer, no schedule run); it is asked under the sandbox's lock and must never call the Manager.
+	// AutoUpdateEvery is the interval of the passes (0: DefaultAutoUpdateEvery); the first runs
+	// DefaultAutoUpdateDelay after RunAutoUpdate's call. nil AutoUpdateOn or nil Quiet: the loop does nothing.
+	AutoUpdateOn    func(ctx context.Context) bool
+	Quiet           func(ctx context.Context) bool
+	AutoUpdateEvery time.Duration
+	// autoUpdating holds RunAutoUpdate's loop (GoAutoUpdate).
+	autoUpdating sync.WaitGroup
 
 	mu sync.Mutex
 	// held is the sandbox's lock (sandboxLock).
@@ -1432,10 +1442,15 @@ func (m *Manager) Rebuild(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	// Busy from the drop until the setup has begun its own operation: no moment in between reads as setup left
-	// behind.
+	return m.rebuildLocked(ctx, unlock)
+}
+
+// rebuildLocked is Rebuild's body with the lock held, shared with the auto-update pass (manager_autoupdate.go):
+// the instance goes, then the bring-up runs in the background. unlock returns the lock between the two. Busy from
+// the drop until the setup has begun its own operation: no moment in between reads as setup left behind.
+func (m *Manager) rebuildLocked(ctx context.Context, unlock func()) error {
 	defer m.beginOp().end()
-	err = m.dropInstance(ctx)
+	err := m.dropInstance(ctx)
 	unlock()
 	if err != nil {
 		return err

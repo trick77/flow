@@ -710,3 +710,31 @@ func TestRunNow_wakesTheLoop(t *testing.T) {
 	cancel()
 	r.svc.WaitSchedules()
 }
+
+// Active tells Flow's auto-update whether a schedule works now: a target waiting for its session or holding its
+// slot says yes, one whose session waits on the owner and an idle schedule say no.
+func TestActive(t *testing.T) {
+	r := newWorkerRig(t)
+	ctx := t.Context()
+	active := func(want bool) {
+		t.Helper()
+		got, err := r.svc.Active(ctx)
+		if err != nil || got != want {
+			t.Errorf("Active = %t, %v; want %t", got, err, want)
+		}
+	}
+	active(false)
+	addSchedule(t, r.st, "sc1", "p1")
+	if err := r.svc.claimDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	active(true) // a pending target waits for its session
+	r.pass()
+	active(true) // its session runs and holds the slot
+	tg := r.of(r.runs("sc1")[0], "p1")
+	if tg.SessionID == nil {
+		t.Fatal("the target has no session")
+	}
+	r.fs.set(*tg.SessionID, func(st *sessions.RunState) { st.Waiting = true })
+	active(false) // the session waits for the owner, its slot free
+}

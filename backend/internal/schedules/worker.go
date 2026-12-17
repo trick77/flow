@@ -207,6 +207,24 @@ func (s *Service) slotsHeld(ctx context.Context) (int, error) {
 	return held, nil
 }
 
+// Active reports whether a schedule works now: a target waits for its session or one holds its slot. Read beside
+// the worker's pass and by Flow's auto-update (under the sandbox's lock): the look is a store read and a session's
+// mirrored state, never the sandboxes area.
+func (s *Service) Active(ctx context.Context) (bool, error) {
+	pending, err := s.Store.PendingTargets(ctx, 1)
+	if err != nil {
+		return false, err
+	}
+	if len(pending) > 0 {
+		return true, nil
+	}
+	held, err := s.slotsHeld(ctx)
+	if err != nil {
+		return false, err
+	}
+	return held > 0, nil
+}
+
 // waits reports whether the session of a running target waits for the owner: with a request of its own, or for a
 // session it started that has one. It goes on no sooner than that one is answered.
 func waits(st sessions.RunState) bool {
