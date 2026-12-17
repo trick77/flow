@@ -569,6 +569,26 @@ describe("WorkOrder", () => {
       expect(col).not.toHaveClass("roomy");
     });
 
+    it("holds the six lines off a column shorter than the note's slip share", () => {
+      const lead = ses({ id: "b", course: mergeCourse(), status: "done" });
+      const { container } = render(
+        <WorkOrder {...of(lead)} recap={{ text: "Gate green." }} />,
+      );
+      const col = container.querySelector(".wo-col") as HTMLElement;
+      // A slip of 100px: the note's max-height still leaves the slip 160px
+      // (workorder.css), so the six lines (213.5px) take the column's
+      // 385.5px, not the 325.5px the slip's own content would ask for. 330px
+      // stands between the two: the note would get its six lines and be
+      // clipped below 213.5px.
+      size(container, 330, 100);
+      resize();
+      expect(col).not.toHaveClass("roomy");
+      // From 385.5px the lines stand beside the reserved share.
+      size(container, 386, 100);
+      resize();
+      expect(col).toHaveClass("roomy");
+    });
+
     it("takes the six lines back when the column shrinks or the slip grows, and grants them again", () => {
       const lead = ses({ id: "b", course: mergeCourse(), status: "done" });
       const { container } = render(

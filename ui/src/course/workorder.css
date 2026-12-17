@@ -472,6 +472,8 @@ button.wo-row:hover {
     flex: 0 0 auto;
     max-height: 100%;
   }
+  /* The slip's share below the note is 160px whatever its own height:
+     SLIP_MIN_PX in WorkOrder.tsx measures .roomy against it. */
   .wo-col > .recap-note:not(:only-child) {
     max-height: max(var(--recap-floor), calc(100% - 12px - 160px));
   }

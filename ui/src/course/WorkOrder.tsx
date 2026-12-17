@@ -357,6 +357,11 @@ function StationsRow({
 // workorder.css: the six-line closed recap (213.5px) and .wo-col's gap (12px).
 const RECAP6_PX = 213.5;
 const COL_GAP_PX = 12;
+// workorder.css: the share .recap-note's max-height leaves the slip
+// (calc(100% - 12px - 160px)), whatever height the slip's own content has.
+// The six lines fit only beside that share: a slip shorter than it still
+// counts for these 160px, or the note would get its lines and be clipped.
+const SLIP_MIN_PX = 160;
 
 // WorkOrder is the order and the recap around the stream (children).
 export function WorkOrder({
@@ -373,9 +378,10 @@ export function WorkOrder({
   // stream keeps the whole pane.
   const column = shows || Boolean(recap.text);
   // Roomy: the column holds the closed recap's six lines, the gap and the
-  // slip at its full own content height. Measured from the column and the
-  // slip alone, never from the note: the slip's height does not follow the
-  // note, so the two cannot chase each other between four lines and six.
+  // slip at its full own content height, never below the share the note's
+  // max-height reserves for it (SLIP_MIN_PX). Measured from the column and
+  // the slip alone, never from the note: the slip's height does not follow
+  // the note, so the two cannot chase each other between four lines and six.
   const col = useRef<HTMLDivElement>(null);
   const [roomy, setRoomy] = useState(false);
   // Measured again on every render: the slip's rows and feet come and go
@@ -393,7 +399,9 @@ export function WorkOrder({
       // A hidden column (0px) grants nothing.
       const full =
         scroller.scrollHeight + (slipEl.offsetHeight - scroller.offsetHeight);
-      setRoomy(el.clientHeight >= RECAP6_PX + COL_GAP_PX + full);
+      setRoomy(
+        el.clientHeight >= RECAP6_PX + COL_GAP_PX + Math.max(full, SLIP_MIN_PX),
+      );
     };
     measure();
     const ro = new ResizeObserver(measure);
