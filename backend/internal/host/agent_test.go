@@ -226,6 +226,41 @@ func TestSettings_heldChangeAtStart(t *testing.T) {
 	}
 }
 
+// A build from a spec never runs in plan: one whose log left it in plan (a session from before the rule) starts in
+// auto, logged as a correction the row mirrors. A session not from a spec keeps its plan.
+func TestSettings_fromSpecLeavesPlanAtStart(t *testing.T) {
+	for _, fromSpec := range []bool{true, false} {
+		path := filepath.Join(t.TempDir(), "events.jsonl")
+		sp := spec()
+		sp.Session.FromSpec = fromSpec
+		f := newFake()
+		r := startCfg(t, Config{LogPath: path, Adapter: f, Spec: sp})
+		if _, err := r.h.Command(cmd(t, "s1", event.CmdSettingsSet,
+			event.SettingsSet{Mode: event.PermissionModePlan})); err != nil {
+			t.Fatal(err)
+		}
+		waittest.Recv(t, "s1 at the adapter", f.got)
+		r.stop()
+		r = startCfg(t, Config{LogPath: path, Adapter: newFake(), Spec: sp})
+		want := event.PermissionModePlan
+		if fromSpec {
+			want = event.PermissionModeAuto
+		}
+		if st := r.h.AgentState(); st.Mode != want {
+			t.Errorf("fromSpec %v: agent starts with %+v", fromSpec, st)
+		}
+		if fromSpec {
+			evs := r.events()
+			var logged event.SessionSettings
+			_ = json.Unmarshal(evs[len(evs)-1].Data, &logged)
+			if last := evs[len(evs)-1]; last.Kind != event.KindSessionSettings || logged.Mode != want {
+				t.Errorf("last logged %s %+v", last.Kind, logged)
+			}
+		}
+		r.stop()
+	}
+}
+
 // A plan approved without a mode reaches the agent with one, held to the cap: the mode it entered plan from, else
 // auto. Never none: Claude Code would leave plan for its own default, which Flow has no mode for. A spec session
 // stays under its cap of plan whatever mode its approval names.

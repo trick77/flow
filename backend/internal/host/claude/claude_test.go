@@ -719,6 +719,21 @@ func TestStartLine_admitSocket(t *testing.T) {
 	}
 }
 
+// A build from a spec tells the sidecar so (its plan guard); any other session's start line has no fromSpec.
+func TestStartLine_fromSpec(t *testing.T) {
+	t.Parallel()
+	for _, fromSpec := range []bool{true, false} {
+		line, err := claude.StartLine("s1", claude.NewStartSpec(claude.Session{ID: sid, Cwd: "/w", FromSpec: fromSpec},
+			adapterkit.AgentState{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(line, []byte(`"fromSpec":true`)) != fromSpec {
+			t.Errorf("fromSpec %v: start line %s", fromSpec, line)
+		}
+	}
+}
+
 // The flow MCP server's environment names the session and its project; an orchestrator's has the lead switch, a
 // session a schedule started the report switch, a started session only the child switch, and a session no session
 // started the deploy switch while a deploy server is registered. The note is the same each way; with deploy and
