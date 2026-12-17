@@ -13,9 +13,9 @@ import (
 	"github.com/trick77/flow/internal/mcp"
 )
 
-// The chat's role text names where the projects' history lies and where Flow's own docs are, how to search both
-// worlds, the form its findings reference a session in, and that the owner's language wins over the question's;
-// never a model name.
+// The chat's role text names where the projects' history lies and where Flow's own docs are, that Flow's own state
+// is answered from the deferred `flow` tools, how to search both worlds, the form its findings reference a session
+// in, and that the owner's language wins over the question's; never a model name.
 func TestChatRole(t *testing.T) {
 	t.Parallel()
 	text := ChatRole()
@@ -28,6 +28,8 @@ func TestChatRole(t *testing.T) {
 		"path:line",
 		"diagram-design",
 		"![what it shows](name.svg)",
+		"ToolSearch",
+		"`flow` tools",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("ChatRole lacks %q:\n%s", want, text)
@@ -117,6 +119,7 @@ func TestSpecRole(t *testing.T) {
 
 // A spec session's start: SpecRole over any role, the guard flag, and the deploy tool and rule a build session has
 // (the same tool list and system prompt tail, for the fork's prompt cache); a standard session has no spec part.
+// Neither carries the chat switch: a chat alone has it.
 func TestNewStartSpec_spec(t *testing.T) {
 	t.Parallel()
 	s := Session{ID: "s1", MCPCommand: "/flowd", Deploy: true, Spec: true}
@@ -129,6 +132,9 @@ func TestNewStartSpec_spec(t *testing.T) {
 	if env[mcp.DeployVar] == "" || env[mcp.LeadVar] != "" || env[mcp.ChildVar] != "" {
 		t.Errorf("tool server env %v", env)
 	}
+	if _, chat := env[mcp.ChatVar]; chat {
+		t.Errorf("spec session's tool server carries the chat switch: %v", env)
+	}
 	if !strings.HasSuffix(got.AppendSystemPrompt, adapterkit.DeployRule) {
 		t.Errorf("no deploy rule: %q", got.AppendSystemPrompt)
 	}
@@ -136,6 +142,9 @@ func TestNewStartSpec_spec(t *testing.T) {
 	got = NewStartSpec(s, adapterkit.AgentState{})
 	if got.SpecSession || got.RolePrompt != "" || got.Agents != nil || got.MCPServers["flow"].Env[mcp.DeployVar] == "" {
 		t.Errorf("build session %+v", got)
+	}
+	if _, chat := got.MCPServers["flow"].Env[mcp.ChatVar]; chat {
+		t.Errorf("build session's tool server carries the chat switch: %v", got.MCPServers["flow"].Env)
 	}
 }
 

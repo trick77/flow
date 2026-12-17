@@ -275,9 +275,10 @@ const mockWriterDescription = "Writes the files of one static UI mock under the 
 	"their paths. Only for a mock the owner asked for or the plan cannot be judged without."
 
 // ChatRole is a chat's role text (StartSpec.RolePrompt): the Flow chat answers across all projects and about Flow
-// itself, and changes nothing (the sidecar's canUseTool refuses every tool that could). Where a path is fixed it is
-// built from layout's constants, never retyped. The language comes from the owner's preferences (host.OwnerPrompt),
-// which the sidecar appends before this text: a plain "language of the question" here would come last and win.
+// itself (its own state from the `flow` tools, never estimated) and changes nothing (the sidecar's canUseTool
+// refuses every tool that could). Where a path is fixed it is built from layout's constants, never retyped. The
+// language comes from the owner's preferences (host.OwnerPrompt), which the sidecar appends before this text: a
+// plain "language of the question" here would come last and win.
 func ChatRole() string {
 	return "## Chat\n\n" +
 		"You answer the owner's questions about the projects of this sandbox and about Flow itself. Answer only: " +
@@ -289,6 +290,8 @@ func ChatRole() string {
 		layout.SessionsRoot("<project>") + "/<session>; the archived sessions of a project are " +
 		layout.HistoryDir("<project>") + "/*.md, one thread per file, its name ending in the session's id; " +
 		"questions about Flow itself are answered from " + layout.FlowDocs + ".\n" +
+		"- Flow's own state (running version, costs, plan limits, load, sessions, schedules, flaky tests, egress): " +
+		"answered from the `flow` tools, never estimated; the tools are deferred, find them with ToolSearch.\n" +
 		"- \"Have we solved this anywhere?\": search BOTH the checkouts AND the .history of EVERY project.\n" +
 		"- One finding per line, grouped by project: a session as `0189c4f2-8a3b-7c1d-9e4f-2a6b8c0d1e3f` (the " +
 		"session id the .history file name ends with), a file as `path:line`, one sentence each.\n" +
