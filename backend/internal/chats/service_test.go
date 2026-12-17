@@ -598,6 +598,46 @@ func TestStart_credential(t *testing.T) {
 	}
 }
 
+// The owner's preferences reach the chat's spec (its agent language among them): a first start fails on a profile it
+// cannot read, a later question goes on without them (flowd keeps the first start's).
+func TestStart_preferences(t *testing.T) {
+	h := newHarness(t)
+	h.svc.Preferences = func(context.Context) (flowdproto.Preferences, error) {
+		return flowdproto.Preferences{}, errors.New("profile unreadable")
+	}
+	h.start(t)
+	if _, err := h.svc.Create(t.Context(), "Why?"); err == nil {
+		t.Error("Create with an unreadable profile succeeded")
+	}
+	if list, err := h.svc.List(t.Context()); err != nil || len(list) != 0 {
+		t.Errorf("chats made anyway: %+v, %v", list, err)
+	}
+
+	want := flowdproto.Preferences{Language: flowdproto.LanguageSwissGerman, Instructions: "Be brief."}
+	h.svc.Preferences = func(context.Context) (flowdproto.Preferences, error) { return want, nil }
+	h.fake.Script = askScript(t)
+	c, err := h.svc.Create(t.Context(), "Why?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sp, ok := h.fake.Spec(c.ID); !ok || sp.Preferences != want {
+		t.Errorf("spec preferences %+v (known %v), want %+v", sp.Preferences, ok, want)
+	}
+	if _, err := h.fake.Command(t.Context(), command(t, "r1", c.ID, event.CmdPermissionReply,
+		event.PermissionReply{RequestID: "p1", Decision: event.ReplyDecisionAllowOnce})); err != nil {
+		t.Fatal(err)
+	}
+	h.waitRow(t, c.ID, "the answer", func(c Chat) bool { return !c.Running })
+
+	h.svc.Preferences = func(context.Context) (flowdproto.Preferences, error) {
+		return flowdproto.Preferences{}, errors.New("profile unreadable")
+	}
+	h.fake.Script = func(string) []event.EventDraft { return nil }
+	if err := h.svc.Ask(t.Context(), c.ID, "And then?"); err != nil {
+		t.Errorf("Ask with an unreadable profile = %v, want it to go on", err)
+	}
+}
+
 // A start that fails undoes itself on its own context: the request's is cancelled when its handler returns (or the
 // browser goes away), and no ghost chat may be left at running.
 func TestStart_rollbackSurvivesTheRequest(t *testing.T) {

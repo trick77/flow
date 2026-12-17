@@ -83,6 +83,9 @@ type Service struct {
 	// Auth is the credential a chat's agent runs on: what a new session's default is (the catalog's first usable
 	// mode), false when the stored keys and the login give none. Injected from cmd/flow.
 	Auth func(ctx context.Context) (event.ClaudeAuth, bool)
+	// Preferences are the owner's agent preferences as the profile has them now (the agent language among them):
+	// flowd keeps those of a chat's first start, as for a session. nil: none (the defaults). Injected from cmd/flow.
+	Preferences func(ctx context.Context) (flowdproto.Preferences, error)
 	// Publish tells the owner's browsers that the chat list changed (app events); nil: none.
 	Publish func(apitypes.AppEvent)
 	// Hub is the app hub: a sandbox change wakes a follower waiting on a sandbox that does not run.
@@ -188,7 +191,7 @@ func (s *Service) Create(ctx context.Context, text string) (Chat, error) {
 		unlock()
 		return Chat{}, err
 	}
-	attempted, err := s.start(ctx, c.ID, msg, text, event.ResumeReasonMessage)
+	attempted, err := s.start(ctx, c.ID, msg, text, event.ResumeReasonMessage, true)
 	if err != nil {
 		s.undoCreate(ctx, c.ID, attempted)
 		unlock()
@@ -253,7 +256,7 @@ func (s *Service) Ask(ctx context.Context, id, text string) error {
 	if err := s.Store.Update(ctx, c); err != nil {
 		return err
 	}
-	attempted, err := s.start(ctx, id, msg, text, event.ResumeReasonMessage)
+	attempted, err := s.start(ctx, id, msg, text, event.ResumeReasonMessage, false)
 	if err != nil {
 		if attempted {
 			// flowd may hold a unit with no question to answer: it stops before the row goes back.
@@ -338,8 +341,11 @@ func title(q string) string {
 // session id, so the next question resumes the conversation (flowd's kept log decides; session.resumed says so).
 // The callers hold the chat's lock. A sandbox that stopped behind Flow's back is dialled once more. attempted:
 // EnsureSession was tried — flowd may have made the directory or started the unit even where the call failed (the
-// request went away while the host came up) — so its caller undoes the sandbox state whenever it is true.
-func (s *Service) start(ctx context.Context, id, msg, text string, reason event.ResumeReason) (bool, error) {
+// request went away while the host came up) — so its caller undoes the sandbox state whenever it is true. first: the
+// chat's first start, the only one whose preferences flowd keeps; it fails on a profile it cannot read rather than
+// keep preferences that are not the owner's, a later one goes on without them.
+func (s *Service) start(ctx context.Context, id, msg, text string, reason event.ResumeReason, first bool) (bool,
+	error) {
 	auth, ok := event.ClaudeAuth(""), false
 	if s.Auth != nil {
 		auth, ok = s.Auth(ctx)
@@ -352,6 +358,18 @@ func (s *Service) start(ctx context.Context, id, msg, text string, reason event.
 		Worktrees: []flowdproto.WorktreeSpec{}}
 	if s.Limits != nil {
 		spec.Limits = s.Limits()
+	}
+	if s.Preferences != nil {
+		p, err := s.Preferences(ctx)
+		switch {
+		case err == nil:
+			spec.Preferences = p
+		case first:
+			return false, err
+		default:
+			s.log().Warn("reading the owner's preferences; the chat has run, flowd keeps its own", "chat", id,
+				"err", err)
+		}
 	}
 	var api flowdproto.API
 	attempted := false
