@@ -71,12 +71,15 @@ const (
 	// them; send_message, get_status and list_sessions stay. Both adapters set it; it wins over LeadVar, ReportVar and
 	// DeployVar.
 	ChildVar = "BACKEND_MCP_CHILD"
+	// ChatVar, set only for the Flow chat, marks its server: it then serves only the chat's read-only tools and none
+	// of the others.
+	ChatVar = "BACKEND_MCP_CHAT"
 )
 
 // switches choose the tools beyond the base ones, each set by its variable (PlanVar, LeadVar, ReportVar, DeployVar,
-// ChildVar).
+// ChildVar); chat (ChatVar) is its own set and wins over all of them.
 type switches struct {
-	plan, lead, report, deploy, child bool
+	plan, lead, report, deploy, child, chat bool
 }
 
 // server holds what the tools read; tests point projectsFile, secretFile, previewFile, specFile and socket
@@ -97,7 +100,7 @@ type server struct {
 // Run is "flowd mcp": newline-delimited JSON-RPC 2.0 on stdin/stdout until stdin ends (exit status 0). stdout
 // carries only the protocol and nothing is logged (the environment may hold secrets); stderr only reports a failed
 // write to stdout, which ends the server with 1. Of the environment it reads SessionIDVar, ProjectIDVar, TokenVar,
-// PlanVar, LeadVar, ReportVar, DeployVar and ChildVar only.
+// PlanVar, LeadVar, ReportVar, DeployVar, ChildVar and ChatVar only.
 func Run(_ []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	s := serverFromEnv(layout.ProjectsFile, os.Getenv)
 	if err := s.serve(context.Background(), stdin, stdout); err != nil {
@@ -107,25 +110,30 @@ func Run(_ []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// serverFromEnv builds the server with session, project, token and the switches from getenv, asked for those eight
-// variables only.
+// serverFromEnv builds the server with session, project, token and the switches from getenv, asked for those nine
+// variables only (ChatVar among them).
 func serverFromEnv(projectsFile string, getenv func(string) string) *server {
 	sessionID := getenv(SessionIDVar)
 	projectID := getenv(ProjectIDVar)
 	token := getenv(TokenVar)
 	sw := switches{plan: getenv(PlanVar) != "", lead: getenv(LeadVar) != "", report: getenv(ReportVar) != "",
-		deploy: getenv(DeployVar) != "", child: getenv(ChildVar) != ""}
+		deploy: getenv(DeployVar) != "", child: getenv(ChildVar) != "", chat: getenv(ChatVar) != ""}
 	return newServer(projectsFile, sessionID, projectID, token, sw)
 }
 
 // newServer builds the server; plan adds propose_plan to its tools, lead end_session, report report_run, deploy
 // deploy. With lead, report adds nothing: a schedule starts no orchestrator, and every switch at once would pass the
 // tool count agreed. child leaves out what Flow refuses a started session: create_session, wait_for_sessions,
-// end_session, report_run and deploy; it may still message and read sessions.
+// end_session, report_run and deploy; it may still message and read sessions. chat replaces the tools with the chat's
+// read-only ones (chatTools) and wins over every other switch: no base tools.
 func newServer(projectsFile, sessionID, projectID, token string, sw switches) *server {
 	s := &server{projectsFile: projectsFile, secretFile: layout.SecretFile, previewFile: layout.PreviewFile,
 		specFile: layout.SessionSpecFile, socket: layout.FlowdSocket, sessionID: sessionID, projectID: projectID,
 		token: token}
+	if sw.chat {
+		s.tools = s.chatTools()
+		return s
+	}
 	s.tools = []tool{s.listProjectsTool(), s.requestSecretTool(), s.previewTool()}
 	if !sw.child {
 		s.tools = append(s.tools, s.createSessionTool())

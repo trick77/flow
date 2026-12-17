@@ -33,8 +33,14 @@ func controlSetup(t *testing.T) (*Supervisor, string, flowdproto.API) {
 // sessionToken writes session id's env file and reads its MCP token back from it.
 func sessionToken(t *testing.T, s *Supervisor, id string) string {
 	t.Helper()
-	path, err := s.writeSessionEnv(layout.SessionEnvFile(id), flowdproto.SessionSpec{ID: id,
-		Provider: event.ProviderClaude}, id)
+	return specToken(t, s, flowdproto.SessionSpec{ID: id, Provider: event.ProviderClaude})
+}
+
+// specToken writes the env file of the session sp describes and reads its MCP token back from it; a chat comes with
+// its own spec (chatSpec), the same token.
+func specToken(t *testing.T, s *Supervisor, sp flowdproto.SessionSpec) string {
+	t.Helper()
+	path, err := s.writeSessionEnv(layout.SessionEnvFile(sp.ID), sp, sp.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,6 +249,18 @@ func TestControlRefused(t *testing.T) {
 	}
 }
 
+// A chat's env file holds a token controlTokenOK finds like any session's.
+func TestControlTokenOK_chat(t *testing.T) {
+	s, _, _ := controlSetup(t)
+	tok := specToken(t, s, chatSpec("sc"))
+	if !s.controlTokenOK("sc", tok) {
+		t.Error("the chat's own token refused")
+	}
+	if s.controlTokenOK("sc", strings.Repeat("0", 64)) {
+		t.Error("a wrong token accepted")
+	}
+}
+
 // A caller that leaves drops its request: every open stream is told, and a stream opened later too; a late reply is
 // refused.
 func TestControlDroppedCallerGone(t *testing.T) {
@@ -309,8 +327,8 @@ func TestControlSlotsSpareCredentials(t *testing.T) {
 	}
 }
 
-// A deploy waits for the deploy agent's run as long as a create waits for its session; a wait as its own, the rest
-// the short hold.
+// A deploy waits for the deploy agent's run as long as a create waits for its session; a wait is its own hold and a
+// chat tool its own (Flow answers it within 15 s), the rest the short hold.
 func TestControlHoldFor(t *testing.T) {
 	q := newControlQueue()
 	for kind, want := range map[flowdproto.ControlKind]time.Duration{
@@ -318,6 +336,7 @@ func TestControlHoldFor(t *testing.T) {
 		flowdproto.ControlChildCreate: controlCreateHold,
 		flowdproto.ControlChildEnd:    controlCreateHold,
 		flowdproto.ControlChildWait:   controlWaitHold,
+		flowdproto.ControlChatTool:    controlChatHold,
 		flowdproto.ControlChildList:   controlHold,
 		flowdproto.ControlRunReport:   controlHold,
 	} {
