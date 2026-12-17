@@ -2884,14 +2884,16 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
 - The owner's pass: `course.override {head}` holds for that commit; a new commit needs the stamps again. It is keyed
   on the HEAD of the repository the command merges in (unknown: the first with commits of its own).
 - The guard is a default, not a setting: the owner's pass is the one way past it, per commit.
-- The session page shows the course as its content: a row per station, grouped Plan, Build, Ship, each holding the
-  timeline items logged since its span began (`course.spans`); a status box above the composer says on whom it waits and sends the next step (merge, release)
-  as a plain message to the orchestrator: the guard still judges the merge.
-- A course no step of which has begun (the gate aside: its state is git's) shows its stations from the start, the
-  whole conversation in the first one. A begun course without spans (older host, course known only from git) keeps
-  the flat timeline: nothing to sort its items by.
-- The working row ("Thinking…") sits at the end of the followed station, above its follow marker, not below the
-  last station.
+- The session page is one timeline in time. Each pass of a step (`course.spans`) sets a marker where it began: a
+  divider with the step, its model, its fact and, once done, the slip's stamp. A marker folds its section, the items
+  up to the next marker; open by default are the newest one and those holding something from the owner's last word on.
+  A step's result stands where its pass made it, in full only as the step's newest. What waits on the owner leaves a
+  trace where it came and shows last. A course without spans (none begun, an older host) sets no markers.
+- Beside the stream, in its margin, the slip ("The work order" below) lists the stations with their steps, marks the
+  step in view and leads to where a step happened; on a narrow pane the four stations stand in a row above the stream.
+- A line at the stream's end says what the course waits on the owner for and sends the next step (merge, release,
+  deploy) as a plain message to the orchestrator: the guard still judges the merge.
+- The working row ("Thinking…") sits at the end of the stream, above the open asks; a folded section never hides it.
 - The work order: a task and every session on it (its spec, its build, the units and checks they start) share one
   slip, the same stamps on each of their pages. Four stations hold the steps: Planning (spec, mock, mock review,
   plan, plan check), Workshop (units, fixes: built there though they follow the review), Inspection (code review,
