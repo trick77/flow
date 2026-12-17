@@ -320,7 +320,7 @@ mock, mock review, plan, plan check, units, code review, fixes, gate, merge, rel
 round (mock and mock review shown once a mock round ran). A spec session's host folds the first part only: mock, mock
 review, plan, plan check; nothing it runs is a unit, review, push, merge, release or deploy, it reads no git, and its
 guard lets every command through. An orchestrator started from an approved spec (`SessionSpec.fromSpec`) folds a third
-shape: step `spec` in place of mock, mock review, plan and plan check, then units to deploy as ever. Other sessions
+shape: step `spec` in place of mock, mock review, plan and plan check, then units to deploy as ever, with `acceptance` before the gate (below). Other sessions
 log none.
 
 From a spec: `spec` is `done` from the start, round 1; its `spec` object (`sessionId`, `title`, `version` when known)
@@ -550,6 +550,23 @@ A further pass keeps the earlier passes'; the cycle's first check (count 1 again
 own pass's, one without an `OBJECTIONS:` line adds none. A new cycle keeps them exactly when it keeps the plan check
 step. This is the
 reviewer's word, relayed: no stamp depends on what it says, only a review session's check on whether it could be read.
+
+Acceptance (step `acceptance`, between fixes and gate): the check of a build against its approved spec. Listed only
+from a spec, where that spec has criteria (lines `- AC-<n>: …` under `## Acceptance criteria`, at most 20) and the
+host's agent specs name an `acceptance-reviewer`, and only in the cycle that builds the spec: a cycle after its merge
+has the step again only once a revision was approved, and a cycle merged without a check does not list it. A run = an
+`acceptance-reviewer` Agent call of the orchestrator, its answer the message of the subagent's own `SubagentHandback`
+call (the Agent call's output only points at it; without a handback the output is the answer). `done` once it ended `ok` with an answer Flow can read
+(`ACCEPTANCE: <n>`, then `AC-<n> <met|not_met|changed|not_checked> → <note> → <evidence>` each, `EXTRAS: <n>`, then
+`<k>. <what> → <where>`), `missing` with one it cannot; a call that failed, was stopped or is still open at its turn's
+end puts the step back to what it was. `stale` = a unit or fix run started, a git command that changes the branch's own
+work (`commit`, `revert`, `cherry-pick`, `am`, `reset --hard`) ended ok or a revision was approved after it (or while it ran), told by these events and not by HEAD: a rebase before the push rewrites HEAD and
+changes nothing that was checked. `missing` also once the work went on past a finished code review without a check:
+pushed, a pull request, a merge tried, or at rest in a repository without a gate, in any repository of the cycle.
+With several repositories the cycle counts as merged once none has work left to merge. Never guarded, and no state of it
+holds a later step. `acceptance` is the cycle's last answer: `criteria` every criterion of the spec in its words
+(`id`, `text`, `result`, `note`, `evidence`; one the answer leaves out is `not_checked`), `extras` what was built
+beyond it (`what`, `where`; at most 5). The checker's word, relayed.
 
 Passes (`passes`) list the cycle's code review passes in order, one per `code-review` Skill call that counts for the
 step: `level` (its args' first word), `at` its start, `end`, `count` and `cut` once it ended `ok` (`count`/`cut` as the

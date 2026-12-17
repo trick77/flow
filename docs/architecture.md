@@ -200,13 +200,14 @@ against targeted escapes.
   compositions, fixed, not configurable. All: the orchestrator runs on `claude-fable-5-2` (plans, briefs, checks,
   commits), subagent `Explore` on `claude-sonnet-5-5` (search; tools Read, Grep, Glob, Bash); a
   `plan-reviewer` without tools checks the plan once, from its text alone (answers `OBJECTIONS:`); the code review is
-  Claude Code's own `code-review` skill. Why: a fresh context per step re-read the code every time (measured: 19.5 min
+  Claude Code's own `code-review` skill; a subagent `acceptance-reviewer` on `claude-opus-5-5` (Read, Grep, Glob,
+  Bash) checks a build from a spec against it, defined only there. Why: a fresh context per step re-read the code every time (measured: 19.5 min
   to a small request's first plan), so whatever the next step needs again stays in one warm
   context. A row keeps the model and effort it was created with; subagents and role text always come from the current
   composition. `orchestrated`: subagents `implementer` (one brief per call, no further subagents) and `plan-reviewer`,
   both on `claude-opus-5-5`. No role names an effort: each runs at its model's own (the orchestrator row at
   `default`), the owner's decision.
-  `orchestrated-opencode` and `orchestrated-mimo`: neither subagent; sessions the orchestrator starts implement, in its
+  `orchestrated-opencode` and `orchestrated-mimo`: neither of these two; sessions the orchestrator starts implement, in its
   worktrees, and check the plan (see 6, "Implementer sessions", "Review sessions"), at the model's default effort, on
   `deepseek/deepseek-flash` and `xiaomi-token-plan-sgp/mimo-v2.6-pro`. A composition is available only with the
   provider key of each of its session roles' models. The spec leaves a session role out of `agents`; `claude.Role`
@@ -2827,7 +2828,15 @@ What happens between the owner's request and the merge, in order. The wording th
    message, and once its work is merged or pushed the orchestrator ends it.
 5. **Code review.** Once per worktree with changes, Claude Code's own `code-review` skill (the findings all go back
    as one brief; their fixes get no new review).
-6. **Gate and merge.** The repository's gate (ship's pre-push hook) must have passed per repository (`check.ran`;
+6. **Acceptance** (from an approved spec that names acceptance criteria). The review's fixes committed, before the
+   push: an `acceptance-reviewer` subagent, in every composition, reads the spec and the diff and answers per
+   criterion `met`, `not_met`, `changed` or `not_checked` with its evidence, then what was built beyond the spec
+   (`internal/adapterkit`). The orchestrator starts it and acts on it but does not judge: it wrote the briefs, so it
+   would miss again what they miss. The spec comes word for word from the host (`.scratch/spec.md` in the session
+   directory, written at every turn's start from the log, a revision's once approved), never as the orchestrator's
+   account of it. What is not met goes back as one brief, then one more check, never a third; the rest is told to
+   the owner.
+7. **Gate and merge.** The repository's gate (ship's pre-push hook) must have passed per repository (`check.ran`;
    its flaky tests are in `.checks/flaky-tests.md`). The work lands through one pull request per repository: the
    merge guard refuses `gh pr merge` and a push to the default branch alike while a stamp of the review or the gate
    is missing.
@@ -2836,7 +2845,7 @@ What happens between the owner's request and the merge, in order. The wording th
 
 An orchestrated task has a fixed course: mock and mock review (when UI is involved), plan, plan check, units, code review,
 fixes, gate, merge, release, deploy; one started from an approved spec has the spec in place of mock to plan
-check. Flow stamps each step from what it saw (`docs/events.md` "Course"), never from what the agent
+check, and the acceptance check between fixes and gate. Flow stamps each step from what it saw (`docs/events.md` "Course"), never from what the agent
 says, and refuses the merge while a stamp is missing. The course runs in cycles: a new plan after an approval opens
 one, and so does a unit that starts after the merge (iterative work: the next round, plan and plan check `none` in
 it, never blocking). The guard reads only the current cycle; the finished ones before it stay as small entries
@@ -2883,6 +2892,10 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   every 60 s while one waits, up to 30 min per merge. Every other repository's release closes the same way when no
   release command the fold saw did (one by hand, a misread one): read right after the merge and at each turn end,
   then every 60 s for 30 min after it.
+- The acceptance check never reaches the guard, whatever it says or whether it ran: a model's judgement would hold a
+  merge on a misreading. The line under a merge that waits on the owner shows it instead (criteria met, the ones that
+  are not, "Ask for a fix", "Check again"), and the step never becomes the one the course stands at for being stale
+  or missing.
 - The owner's pass: `course.override {head}` holds for that commit; a new commit needs the stamps again. It is keyed
   on the HEAD of the repository the command merges in (unknown: the first with commits of its own).
 - The guard is a default, not a setting: the owner's pass is the one way past it, per commit.
@@ -2899,7 +2912,7 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
 - The work order: a task and every session on it (its spec, its build, the units and checks they start) share one
   slip, the same stamps on each of their pages. Four stations hold the steps: Planning (spec, mock, mock review,
   plan, plan check), Workshop (units, fixes: built there though they follow the review), Inspection (code review,
-  gate: both check the work, a fix pushed after them opens the station again), Shipping (merge, release, deploy: the
+  acceptance, gate: they check the work, a fix pushed after them opens the station again), Shipping (merge, release, deploy: the
   steps the owner's go carries). The client derives the order from the listed sessions, no server part: a
   started session's parent, a built spec's build (`builtBy`, or the build a sent revision went to), and on a build
   the spec session its spec step names, whose plan steps fill Planning. The session the owner talks to is the lead
