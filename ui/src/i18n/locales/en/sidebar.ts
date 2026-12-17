@@ -173,6 +173,8 @@ export const sidebar = {
   statusDone: "Done",
   statusFailed: "Failed",
   statusIdle: "Idle",
+  // A started session that is over for good, before the time.
+  childEnded: "Ended",
   // A steered course waits on the owner while no turn runs.
   statusWaits: "Waiting",
   // A spec session whose plan the owner approved, in place of the time.

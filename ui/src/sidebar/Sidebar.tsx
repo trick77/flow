@@ -901,6 +901,7 @@ function UnitRow({
 // ChildRow is one line under its main session's row, which holds everything
 // else. A started session that waits for the owner reads as working here:
 // the main session asks; whether the owner has seen it counts for nothing.
+// One ended for good rests, quiet, until its main session is archived.
 // Before its title an icon says what it does, under every kind of main
 // session: a hammer builds, a lens checks (a review session).
 // A build's spec (spec) has a sheet and its plan's facts for
@@ -927,11 +928,14 @@ function ChildRow({
   actsOpen?: boolean;
   onOpenActs?: (id: string, open: boolean) => void;
 }) {
+  const { t } = useTranslation("sidebar");
   const titleOf = useSessionTitle();
   const facts = useSpecFacts({ lead: true });
   const spec = isSpec(session);
   const rest = spec && specFrozen(session);
   const acts = spec && !rest ? handlers : undefined;
+  // A failed one keeps its word, ended or not.
+  const ended = !!session.endedAt && session.status !== "failed";
   return (
     <div
       className={
@@ -952,7 +956,7 @@ function ChildRow({
         aria-current={selected ? "true" : undefined}
         onClick={() => onSelect(session.id)}
       >
-        <span className={rest ? "s-title quiet" : "s-title"}>
+        <span className={rest || ended ? "s-title quiet" : "s-title"}>
           {spec ? (
             <>
               <KindIcon kind="spec" />
@@ -965,7 +969,14 @@ function ChildRow({
             </>
           )}
         </span>
-        {!rest && (
+        {ended && (
+          <span className="s-right">
+            <span className="s-time">
+              {t("childEnded")} · <RelativeTime at={session.lastActivityAt} />
+            </span>
+          </span>
+        )}
+        {!rest && !ended && (
           <span className={acts ? "s-right s-stat" : "s-right"}>
             <RowStatus
               status={

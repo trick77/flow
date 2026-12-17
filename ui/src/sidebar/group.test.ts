@@ -358,6 +358,13 @@ describe("a row and its children", () => {
     const b = busyChild(row("idle", "working", "approval", "working"));
     expect(b && [b.child.id, b.more]).toEqual(["c1", 2]);
   });
+
+  it("is not raised by an ended child, whatever its status says", () => {
+    const r = row("idle", "question", "working");
+    for (const c of r.children) c.endedAt = "2026-11-26T12:00:00Z";
+    expect(rowSection(r)).toBe("idle");
+    expect(busyChild(r)).toBeUndefined();
+  });
 });
 
 describe("a steered course's wait", () => {

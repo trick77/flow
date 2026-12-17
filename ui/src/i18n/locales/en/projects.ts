@@ -151,9 +151,9 @@ export const projects = {
   cancel: "Cancel",
   // project_has_sessions with the count the app knows.
   openSessions_one:
-    "1 session of this project is still open. Archive it first (in its header).",
+    "1 session of this project is still open. Archive it first (in its sidebar menu).",
   openSessions_other:
-    "{{n}} sessions of this project are still open. Archive them first (in their headers).",
+    "{{n}} sessions of this project are still open. Archive them first (in their sidebar menus).",
   // The archived sessions' page: a list only, an archived session does not
   // open.
   archivedTitle: "Archived sessions",
