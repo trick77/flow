@@ -2661,6 +2661,20 @@ nothing (owner decision).
   fixate a cookie of the identity provider. Flow's own cookies are `__Host-` and immune; a preview domain on a site of
   its own closes the rest.
 
+## Screenshots without a display
+
+A Playwright screenshot in the sandbox needs no display: the browsers run headless. The image installs Playwright
+with Chromium and WebKit into `/opt/ms-playwright` (`layout.PlaywrightDir`, owned by the agent user; the home
+volume is not mounted when the image is built, so the browsers cannot live there), and every session unit's
+environment points `PLAYWRIGHT_BROWSERS_PATH` at it (`host/claude/env.go`). The image check proves the way it
+works: Chromium launches headless with its own sandbox (it refuses to start without a usable one), loads a page and
+writes a screenshot; WebKit launches and renders (`deploy/image/check.sh`).
+
+The file belongs to no repository, so it goes to the session's `.scratch/` ("Scratch directory" above): an
+untracked file in a worktree would hold a push back. The owner opens it through `preview` (Flow's note names the
+call): the scratch directory is served as part of the session directory's files, at `/.scratch/<name>` of the
+session's preview address ("Previews" above).
+
 ## Failures
 
 | Failure | What happens | Recovery |
@@ -2682,6 +2696,36 @@ nothing (owner decision).
 | host bridge `flowbr0` missing | the sandbox is `failed`, nothing created or started, no retry | host-setup.sh makes the network again; the next start brings the sandbox up |
 | bridge made again under the running sandbox | it runs on, cut off (Incus never re-attaches a NIC) | the next bring-up restarts it onto the bridge |
 | host boot | Incus waits for Docker's bridge (drop-in, at most 120 s), else autostart fails and leaves the sandbox stopped; an API address still missing then is retried once after 30 s, then never | `flow-incus-listen.service` sets the listener again once Docker has made the bridge; the sandbox starts on demand |
+
+## How an orchestrated task runs
+
+What happens between the owner's request and the merge, in order. The wording the agents follow is
+`host/claude/roles.go`; the stamps of the steps are the course's ("Course and merge guard"). Which model runs where:
+"Session role" above.
+
+1. **Plan.** The orchestrator plans itself from what its `Explore` subagent (Read, Grep, Glob, Bash) found;
+   what only the owner can decide, it asks before writing the plan. A session built from an approved spec does not
+   plan: the spec is its plan.
+2. **Plan check.** Before the plan goes to the owner (`ExitPlanMode`) a `plan-reviewer` reads the plan's text
+   alone, no tools, and answers `OBJECTIONS: n` (`internal/adapterkit`): a subagent in `orchestrated`, a started
+   session in the other compositions ("Review sessions", 6). Objections that hold are worked in; no plan is
+   proposed unchecked.
+3. **Briefs.** One brief per unit of work, one unit is one commit: Goal, Files (the exact paths, nothing else may
+   be touched), Change, Constraints, Check (one command), Report (CHANGED / CHECK / OPEN).
+4. **Implementation.** In `orchestrated` the `implementer` subagent takes one brief per call and writes the code in
+   the orchestrator's own worktree; it never commits — the orchestrator runs the Check itself and commits. In
+   `orchestrated-opencode` and `orchestrated-mimo` the implementers are sessions the orchestrator starts, each
+   working in the orchestrator's worktrees the same way, never committing ("Implementer sessions", 6). Units on
+   disjoint files that need nothing of each other run at once, the rest one after another; while any unit runs there
+   is no commit and no repo-wide check. A session started with no role is a unit that runs on its own while the
+   orchestrator goes on: its own worktree and branch, its own turns, visible to the owner; its report arrives as a
+   message, and once its work is merged or pushed the orchestrator ends it.
+5. **Code review.** Once per worktree with changes, Claude Code's own `code-review` skill (the findings all go back
+   as one brief; their fixes get no new review).
+6. **Gate and merge.** The repository's gate (ship's pre-push hook) must have passed per repository (`check.ran`;
+   its flaky tests are in `.checks/flaky-tests.md`). The work lands through one pull request per repository: the
+   merge guard refuses `gh pr merge` and a push to the default branch alike while a stamp of the review or the gate
+   is missing.
 
 ## Course and merge guard
 

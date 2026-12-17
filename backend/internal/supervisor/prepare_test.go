@@ -7,12 +7,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/trick77/flow/internal/flowdocs"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/layout"
@@ -75,6 +77,70 @@ func TestPrepare_settingsAndToken(t *testing.T) {
 		if m := mode(root + d.Path); m != os.FileMode(d.Mode) {
 			t.Errorf("%s: %v, want %v", d.Path, m, os.FileMode(d.Mode))
 		}
+	}
+}
+
+// prepare writes Flow's docs into layout.FlowDocs, readable by the agent, and replaces the directory's content: a
+// file an earlier version left there goes, and one missing (a write interrupted mid-way) is written again at the
+// next start.
+func TestPrepare_writesFlowDocs(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	etc := filepath.Join(root, "etc", "flow")
+	if err := os.MkdirAll(etc, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(etc, "flowd.json")
+	if err := os.WriteFile(cfg, []byte(`{"token":"tok"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stale := filepath.Join(root, layout.FlowDocs, "gone.md")
+	if err := os.MkdirAll(filepath.Dir(stale), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stale, []byte("an earlier version"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := New(Options{Root: root, Log: slog.New(slog.NewTextHandler(&lockedBuffer{}, nil))})
+	if err := s.prepare(cfg); err != nil {
+		t.Fatal(err)
+	}
+	names, err := fs.Glob(flowdocs.Files(), "*.md")
+	if err != nil || len(names) == 0 {
+		t.Fatalf("embedded docs %v, %v", names, err)
+	}
+	for _, name := range names {
+		p := filepath.Join(root, layout.FlowDocs, name)
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if fi.Mode().Perm() != 0o644 {
+			t.Errorf("%s: %v, want 0644", name, fi.Mode().Perm())
+		}
+		want, err := fs.ReadFile(flowdocs.Files(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(p); string(b) != string(want) { //nolint:gosec // test path
+			t.Errorf("%s: %d bytes, want the embedded %d", name, len(b), len(want))
+		}
+	}
+	if fi, err := os.Stat(root + layout.FlowDocs); err != nil || fi.Mode().Perm() != 0o755 {
+		t.Errorf("docs directory %v, %v; want 0755", fi, err)
+	}
+	if _, err := os.Lstat(stale); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a stale file was kept: %v", err)
+	}
+	if err := os.Remove(filepath.Join(root, layout.FlowDocs, names[0])); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.prepare(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, layout.FlowDocs, names[0])); err != nil {
+		t.Errorf("a missing file was not written again: %v", err)
 	}
 }
 
