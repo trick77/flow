@@ -23,6 +23,7 @@ function EmptyView() {
           key={s.key}
           type="button"
           className="fc-sug"
+          disabled={chat.pending}
           onClick={() => chat.ask(t(s.key as "sugSearch"))}
         >
           <Icon name={s.icon} />
@@ -101,6 +102,15 @@ export function ChatPanel({
   useEffect(() => {
     if (chat.view !== "recent") input.current?.focus();
   }, [chat.view, chat.chatId]);
+
+  // The field is disabled while a question is on its way (one at a time): it
+  // comes back in reach when the request lands, unless the owner went
+  // elsewhere meanwhile.
+  useEffect(() => {
+    if (chat.pending || chat.view === "recent") return;
+    if (document.activeElement !== document.body) return;
+    input.current?.focus();
+  }, [chat.pending, chat.view]);
 
   // A chat switch shows its newest; then the body stays at the bottom while
   // the answer streams, unless the owner scrolled up.
@@ -187,6 +197,7 @@ export function ChatPanel({
               value={chat.draft}
               placeholder={t("placeholder")}
               aria-label={t("question")}
+              disabled={chat.pending}
               onChange={(e) => chat.setDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (
@@ -196,6 +207,10 @@ export function ChatPanel({
                 )
                   return;
                 e.preventDefault();
+                // Nothing leaves while an answer runs (the server answers
+                // with a conflict) or one question is on its way: the draft
+                // stays.
+                if (chat.running || chat.pending) return;
                 chat.ask(chat.draft);
               }}
             />
@@ -215,7 +230,7 @@ export function ChatPanel({
                 className="send"
                 aria-label={t("send")}
                 title={t("send")}
-                disabled={chat.draft.trim() === ""}
+                disabled={chat.draft.trim() === "" || chat.pending}
                 onClick={() => chat.ask(chat.draft)}
               >
                 <Icon name="arrowUp" />
