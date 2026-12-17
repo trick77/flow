@@ -140,7 +140,7 @@ against targeted escapes.
 - **Claude sidecar** (`internal/host/claude`). Started on the first message as `node <release>/sidecar/dist/main.js
   [--record <log dir>/sdk.jsonl]` (`layout.NodeBin`, the bundle beside the host's resolved flowd binary, recording
   when `SessionSpec.record`), cwd = the agent's working directory (below), own process group. First stdin line `sidecar.start`
-  (`StartSpec`): `sessionId`, `resume`, `cwd`, current `model`/`effort`/`mode`/`modeCap`, `claudeAuth`, `claudeExecutable` =
+  (`StartSpec`): `sessionId`, `resume`, `cwd`, current `model`/`effort`/`mode`/`modeCap`, `fromSpec` (a build from a spec, "From a spec"), `claudeAuth`, `claudeExecutable` =
   `layout.ClaudeCLI`, `settingsPath` = `layout.Settings`, `settings` = the session's settings layer (below),
   `mcpServers.flow` = `{stdio, <flowd> mcp, env BACKEND_MCP_TOKEN, BACKEND_SESSION_ID, BACKEND_PROJECT_ID}`, an orchestrator's also with `BACKEND_MCP_LEAD`, else a schedule's session's with `BACKEND_MCP_REPORT`, a chat's
   with `BACKEND_MCP_CHAT` in place of `BACKEND_PROJECT_ID` (the flow tool server, see 6; the sidecar
@@ -223,8 +223,8 @@ against targeted escapes.
   tools, a missing one all. What Flow enforces: the model and effort of every subagent call (`docs/events.md`, "Subagents
   in the foreground"; not a forked skill's, such as `code-review`: it starts through the Skill tool, which neither the
   hook nor the policy sees, and runs on the session's model); that only the main thread proposes a plan (a subagent's
-  `ExitPlanMode` is denied); that it starts from an approved spec ("Session kind", "From a spec"), in the mode the
-  owner created it in, no longer forced to plan; `auto` after a plan approval without a mode, as for
+  `ExitPlanMode` is denied); that it starts from an approved spec ("Session kind", "From a spec"), in `auto` as every
+  build from a spec; `auto` after a plan approval without a mode, as for
   any session started in plan: the host names a mode in every approval, the session's mode when no longer plan, else
   the mode it entered plan from (its log), else `auto`, held to the cap; `plan` under a cap of `plan` keeps the agent
   planning. Flow's own plan card names a mode except under a cap of `plan`, so mostly an API client reaches this. The card's default for an orchestrator
@@ -293,8 +293,15 @@ against targeted escapes.
   `sessions.spec_id`): same project, kind spec, `spec_approved_at` set, archived or not; anything else is
   `invalid_request` (field `specId`), an unknown id and another project's alike. A spec session, a started session and
   a schedule's never name one. The owner's rule: a composition only from a spec, without one `spec_required` (409);
-  orchestrator rows from before keep running, only create refuses. Its plan is the approved one, so the orchestrator
-  starts in the mode the owner sent, not in plan. `spec_id` is `ON DELETE SET NULL`: the spec's delete neither takes
+  orchestrator rows from before keep running, only create refuses. Its plan is the approved one, so a build from a
+  spec runs in `auto`, never in plan (owner's rule), orchestrated or not: create makes it in `auto` whatever mode was
+  sent (no cap: `auto` is the top), a mode change or plan approval to `plan` is `conflict` (field `mode`), the new-session
+  form shows the mode read-only and no ideas (the spec is the task), the composer offers no plan. One from before the
+  rule still in plan leaves it at its next host start (the host logs `session.settings` `auto`, the row mirrors it). The
+  agent can enter plan on its own (Claude Code's `EnterPlanMode`, or any SDK mode report): the start line's `fromSpec`
+  has the sidecar deny `EnterPlanMode` by a PreToolUse hook (not `disallowedTools`: a build forked from its spec
+  session shares that session's tool list, the prompt cache) and put a reported plan back to `auto` once, never
+  logging it; an SDK that stays in plan is told the owner once (`plan_refused`). `spec_id` is `ON DELETE SET NULL`: the spec's delete neither takes
   the build session along nor is refused for it. The fact is kept apart from the reference (`sessions.from_spec`,
   written with `spec_id`, never cleared): `SessionSpec.fromSpec` is set from it on every start, also after the
   spec's delete (an orchestrator would otherwise restart in the planned shape and role text): an
