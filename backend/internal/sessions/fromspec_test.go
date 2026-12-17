@@ -270,8 +270,51 @@ func TestCreate_fromSpecRefusals(t *testing.T) {
 	}
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
-	if s.Summary.SpecID != spec || s.Summary.Mode != apitypes.PermissionModePlan || s.Summary.Role != "standard" {
+	// Sent in plan, made in auto: a build from a spec never plans.
+	if s.Summary.SpecID != spec || s.Summary.Mode != apitypes.PermissionModeAuto || s.Summary.Role != "standard" ||
+		!s.Summary.FromSpec || s.Summary.ModeCap != "" {
 		t.Errorf("summary %+v", s.Summary)
+	}
+}
+
+// A build from a spec runs in auto, never in plan: a change to plan is conflict (field mode), auto stays open (a row
+// from before the rule leaves plan by it). A build without a spec still takes plan.
+func TestFromSpec_neverPlan(t *testing.T) {
+	r := newRig(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if err := r.svc.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	w := create(t, r, fromSpec(t, r, "p1",
+		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"plan","title":"b"}`))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	id := s.Summary.ID
+	if spec, ok := r.sb.api.Spec(id); !ok || spec.Mode != event.PermissionModeAuto || !spec.FromSpec {
+		t.Errorf("host spec %+v (found %v)", spec, ok)
+	}
+	if w := patch(t, r, id, `{"mode":"plan"}`); w.Code != http.StatusConflict ||
+		!strings.Contains(w.Body.String(), `"field":"mode"`) {
+		t.Errorf("mode plan: %d %s", w.Code, w.Body)
+	}
+	if se := row(t, r, id); se.Mode != "auto" {
+		t.Errorf("mode after the refusal: %s", se.Mode)
+	}
+	// A row from before the rule, in plan: auto takes it out.
+	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{Mode: "plan"}); err != nil {
+		t.Fatal(err)
+	}
+	if w := patch(t, r, id, `{"mode":"auto"}`); w.Code != http.StatusOK {
+		t.Errorf("mode auto: %d %s", w.Code, w.Body)
+	}
+
+	plain := newSession(t, r)
+	if w := patch(t, r, plain, `{"mode":"plan"}`); w.Code != http.StatusOK {
+		t.Errorf("plain build, mode plan: %d %s", w.Code, w.Body)
 	}
 }
 

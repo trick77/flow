@@ -722,6 +722,11 @@ func (a *API) ReplyPlan(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeModeAboveCap, ""))
 		return
 	}
+	// A build from a spec never goes on in plan (the owner's rule, as for a mode change).
+	if se.FromSpec && mode == event.PermissionModePlan {
+		httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "mode"})
+		return
+	}
 	// An approval without a mode goes on without one: the host names it (host.continueMode), from the mode the session
 	// entered plan from, which only its log knows.
 	if len(in.Feedback) > maxReplyText {

@@ -530,8 +530,11 @@ func (s *Service) settings(in apitypes.SessionCreate, single bool, keyed map[str
 		}
 		st.model, st.effort = comp.Orchestrator.Model, string(own)
 		st.role, st.composition = string(apitypes.SessionRoleOrchestrator), comp.ID
-		// No plan mode forced: its plan is the approved spec its first message carries, so it starts in the mode the
-		// owner asked for.
+	}
+	// The owner's rule: a build from a spec runs in auto, never in plan. Its plan is the approved spec its first message
+	// carries; whatever mode was sent, it starts in auto (no cap: plan is what it may not take, auto is the top).
+	if in.SpecID != "" {
+		st.mode = string(event.PermissionModeAuto)
 	}
 	if !apitypes.ValidModel(st.model) {
 		return settings{}, apitypes.Invalid("model")
@@ -1963,6 +1966,11 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 	mode := event.PermissionMode(in.Mode)
 	if mode != "" && ModeRank(mode) < 0 {
 		return apitypes.Session{}, apitypes.Invalid("mode")
+	}
+	// A build from a spec never goes to plan (the owner's rule); auto stays open, a row from before the rule leaves
+	// plan by it.
+	if se.FromSpec && mode == event.PermissionModePlan {
+		return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "mode"}
 	}
 	// A spec session keeps to models that write specs while the reviewer can run, as at its creation. Its mode needs
 	// nothing here: its cap is plan. The model that reads its plan does not follow its own, so an open review session
@@ -3760,7 +3768,7 @@ func summary(se Session, branch string, wts []Worktree) apitypes.SessionSummary 
 		TurnStartedAt: se.TurnStartedAt, LastSeq: int(se.LastSeq), LastActivityAt: se.LastActivityAt,
 		CreatedAt: se.CreatedAt, Pinned: se.Pinned, Settled: se.SettledAt != nil, ArchivedAt: se.ArchivedAt,
 		Recap: se.Recap, RecapAt: se.RecapAt, BackgroundTasks: max(se.BackgroundTasks, 0),
-		ReviewRole: apitypes.ReviewRole(se.ReviewRole), ScheduleID: se.ScheduleID}
+		ReviewRole: apitypes.ReviewRole(se.ReviewRole), ScheduleID: se.ScheduleID, FromSpec: se.FromSpec}
 	if se.ParentID != nil {
 		sum.ParentID = *se.ParentID
 	}

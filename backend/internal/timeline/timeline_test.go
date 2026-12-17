@@ -357,6 +357,34 @@ func TestReplyPlan_specStaysCapped(t *testing.T) {
 	}
 }
 
+// A build from a spec never goes on in plan: an approval to plan is conflict (field mode); auto and none reach the
+// host.
+func TestReplyPlan_fromSpecNeverPlan(t *testing.T) {
+	r := newRig(t)
+	at := time.Now().UTC()
+	spec := store.NewID()
+	if err := r.api.Sessions.Store.Create(t.Context(), sessions.Session{ID: spec, ProjectID: "p1", Name: "spec-" + spec,
+		Title: "s", TitleSource: "owner", Provider: "claude", Model: "claude-opus-5-5", Kind: "spec",
+		SpecApprovedAt: &at, Mode: "plan", ModeCap: "plan"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	build, err := r.api.Sessions.Create(t.Context(), apitypes.SessionCreate{ProjectID: "p1", RepoIds: []string{"r1"},
+		Provider: "claude", Model: "m", Mode: "auto", SpecID: spec, Title: "b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/s/" + build.Summary.ID + "/plans/pl"
+	if c := r.post(t, path, `{"decision":"approved","mode":"plan"}`); c != http.StatusConflict ||
+		r.fake.last().Kind == event.CmdPlanReply {
+		t.Errorf("approval to plan: %d, last command %s, want conflict before the host", c, r.fake.last().Kind)
+	}
+	// No plan is open: the host refuses the reply, which is how the test knows it got there.
+	if c := r.post(t, path, `{"decision":"approved","mode":"auto"}`); c != http.StatusConflict ||
+		r.fake.last().Kind != event.CmdPlanReply {
+		t.Errorf("approval to auto: %d, last command %s, want the reply sent to the host", c, r.fake.last().Kind)
+	}
+}
+
 // An interrupt's body picks what is stopped: the turn, the background tasks, the shells (of one run) or one task.
 func TestInterruptTurn(t *testing.T) {
 	r := newRig(t)

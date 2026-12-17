@@ -409,8 +409,9 @@ func TestChildCreate_orchestrator(t *testing.T) {
 	child := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
 	comp, _ := providerSpecs.compositionByID(apitypes.Orchestrated)
 	impl, ok := providerSpecs.implementer(comp)
+	// The orchestrator from a spec runs in auto whatever was sent; its implementer takes that.
 	if child.Role != "standard" || child.Provider != string(impl.Provider) || child.Model != impl.Model ||
-		child.Effort != "default" || child.ClaudeAuth != "api_key" || child.Mode != "plan" {
+		child.Effort != "default" || child.ClaudeAuth != "api_key" || child.Mode != "auto" {
 		t.Errorf("child %+v", child)
 	}
 	if !ok || impl.Provider != apitypes.ProviderClaude || impl.Model != "claude-opus-5-5" ||

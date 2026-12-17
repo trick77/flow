@@ -1374,6 +1374,9 @@ type SessionSummary struct {
 	SpecApprovedAt *time.Time `json:"specApprovedAt,omitempty"`
 	// The approved spec session this build session was started from. Absent: none, or that session is deleted.
 	SpecID string `json:"specId,omitempty"`
+	// This build session was started from an approved spec session; kept after that spec's delete (specId is not).
+	// Such a session runs in auto, never in plan: a mode change or plan approval to plan is conflict (field mode).
+	FromSpec bool `json:"fromSpec,omitempty"`
 	// The build session started from this spec session. Set: the spec is built and frozen, it takes no message, plan
 	// reply or settings change of the owner's (conflict); the owner talks to the build session. Absent: not built,
 	// or a build session.
@@ -1793,7 +1796,8 @@ type SessionCreate struct {
 	Model string `json:"model"`
 	// Absent: default.
 	Effort Effort `json:"effort,omitempty"`
-	// Validated as given; a spec session starts in plan and stays capped at it.
+	// Validated as given; a spec session starts in plan and stays capped at it, a build from a spec (specId) starts
+	// in auto.
 	Mode PermissionMode `json:"mode"`
 	// Absent: build. spec needs a model whose catalog entry has spec (a composition is invalid_request, field model)
 	// and is invalid_request (field kind) for a session another one or a schedule starts.
@@ -1807,7 +1811,7 @@ type SessionCreate struct {
 	// spec, not approved), a spec session and a session another one or a schedule starts are invalid_request (field
 	// specId). One spec session, one build: a spec that has a build session (builtBy), archived or not, is conflict
 	// (field specId); a deleted build frees it. A composition (model is a composition's id) needs it, else
-	// spec_required; it then starts in mode as given.
+	// spec_required. A build from a spec starts in auto whatever mode is sent: it never runs in plan.
 	SpecID string `json:"specId,omitempty"`
 	// Only with kind spec: start a revision of a built spec session of the same project (builtBy set, or a revision
 	// sent): the new spec session belongs to that build (revisionOf), its first message carries the spec the build

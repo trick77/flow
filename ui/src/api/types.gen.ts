@@ -1123,6 +1123,12 @@ export interface SessionSummary {
    */
   specId?: string;
   /**
+   * This build session was started from an approved spec session; kept after that spec's delete (specId
+   * is not). Such a session runs in auto, never in plan: a mode change or plan approval to plan is
+   * conflict (field mode).
+   */
+  fromSpec?: boolean;
+  /**
    * The build session started from this spec session. Set: the spec is built and frozen, it takes no
    * message, plan reply or settings change of the owner's (conflict); the owner talks to the build
    * session. Absent: not built, or a build session.
@@ -1486,7 +1492,10 @@ export interface SessionCreate {
   model: string;
   /** Absent: default. */
   effort?: Effort;
-  /** Validated as given; a spec session starts in plan and stays capped at it. */
+  /**
+   * Validated as given; a spec session starts in plan and stays capped at it, a build from a spec
+   * (specId) starts in auto.
+   */
   mode: PermissionMode;
   /**
    * Absent: build. spec needs a model whose catalog entry has spec (a composition is invalid_request,
@@ -1503,8 +1512,8 @@ export interface SessionCreate {
    * session that is not one (unknown, another project's, not a spec, not approved), a spec session and a
    * session another one or a schedule starts are invalid_request (field specId). One spec session, one
    * build: a spec that has a build session (builtBy), archived or not, is conflict (field specId); a
-   * deleted build frees it. A composition (model is a composition's id) needs it, else spec_required; it
-   * then starts in mode as given.
+   * deleted build frees it. A composition (model is a composition's id) needs it, else spec_required. A
+   * build from a spec starts in auto whatever mode is sent: it never runs in plan.
    */
   specId?: string;
   /**
