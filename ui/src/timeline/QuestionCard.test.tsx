@@ -3,10 +3,9 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { QuestionAsked } from "../contract/events.gen";
 import { resources } from "../i18n/resources";
 import type { QuestionItem } from "./fold";
-import { QuestionCard } from "./QuestionCard";
+import { QuestionCard, splitRecommended } from "./QuestionCard";
 
 const en = resources.en;
-const sep = en.timeline.separator;
 
 const one: QuestionAsked = {
   requestId: "q-1",
@@ -200,8 +199,97 @@ describe("QuestionCard", () => {
     });
     render(<QuestionCard item={resolved} sessionId="s1" />);
     expect(document.querySelector(".resolved")?.textContent).toBe(
-      `${en.timeline.answered}${sep}Key on commit SHA only, for now`,
+      en.timeline.answered,
     );
+    expect(rows()).toEqual([["Cache key", "Key on commit SHA only, for now"]]);
     expect(screen.queryByRole("radio")).toBeNull();
   });
+
+  it("lists each answered question, a recommended option with a badge", () => {
+    const asked: QuestionAsked = {
+      requestId: "q-3",
+      questions: [
+        {
+          ...one.questions[0],
+          options: [
+            {
+              id: "o0",
+              label: "Key on commit SHA + gate config hash (Recommended)",
+            },
+            { id: "o1", label: "Key on commit SHA only" },
+          ],
+        },
+        { ...two.questions[1], header: "" },
+        { id: "q2", text: "Left open?", multiSelect: false, options: [] },
+      ],
+    };
+    const resolved = item(asked, {
+      open: false,
+      resolved: {
+        requestId: "q-3",
+        outcome: "answered",
+        answers: [
+          { questionId: "q0", optionIds: ["o0"] },
+          { questionId: "q1", optionIds: ["lint", "build"] },
+          { questionId: "q2", optionIds: [] },
+        ],
+      },
+    });
+    render(<QuestionCard item={resolved} sessionId="s1" />);
+    expect(document.querySelector(".resolved")?.textContent).toBe(
+      "2 questions answered",
+    );
+    // A question with an empty header is named by its text; one left without
+    // an answer is left out, and not counted.
+    expect(rows()).toEqual([
+      [
+        "Cache key",
+        `Key on commit SHA + gate config hash${en.timeline.recommended}`,
+      ],
+      ["Which checks may it skip?", "Lint, Build"],
+    ]);
+    expect(screen.getByText(en.timeline.recommended)).toHaveClass("label-pill");
+  });
+
+  it("shows an answer typed in the composer below its line", () => {
+    const resolved = item(two, {
+      open: false,
+      resolved: { requestId: "q-2", outcome: "answered", text: "Both, later" },
+    });
+    render(<QuestionCard item={resolved} sessionId="s1" />);
+    expect(document.querySelector(".resolved")?.textContent).toBe(
+      en.timeline.answeredInComposer,
+    );
+    expect(document.querySelector(".q-reply")?.textContent).toBe("Both, later");
+    expect(rows()).toEqual([]);
+  });
 });
+
+describe("splitRecommended", () => {
+  it("takes a trailing (Recommended) off the label", () => {
+    expect(splitRecommended("Nebelmoor (Recommended)")).toEqual({
+      label: "Nebelmoor",
+      recommended: true,
+    });
+    expect(splitRecommended("Nebelmoor (recommended) ")).toEqual({
+      label: "Nebelmoor",
+      recommended: true,
+    });
+    expect(splitRecommended("(Recommended)")).toEqual({
+      label: "(Recommended)",
+      recommended: false,
+    });
+    expect(splitRecommended("Recommended setup")).toEqual({
+      label: "Recommended setup",
+      recommended: false,
+    });
+  });
+});
+
+// The answered card's rows: each question beside its answer.
+function rows(): string[][] {
+  return [...document.querySelectorAll(".q-answer")].map((r) => [
+    r.querySelector("dt")?.textContent ?? "",
+    r.querySelector("dd")?.textContent ?? "",
+  ]);
+}

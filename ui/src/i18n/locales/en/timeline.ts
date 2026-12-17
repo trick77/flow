@@ -324,6 +324,10 @@ export const timeline = {
   sendAnswer: "Send answer",
   answerInComposer: "Answer in the composer",
   answered: "Answered",
+  questionsAnswered_one: "{{n}} question answered",
+  questionsAnswered_other: "{{n}} questions answered",
+  // The badge for the option the agent marked "(Recommended)".
+  recommended: "Recommended",
   answeredInComposer: "Answered in the composer",
   questionExpired: "Question expired",
   declineQuestion: "Decline",
