@@ -119,6 +119,11 @@ export interface Profile {
   notifyTurnFailed: boolean;
   /** The sandbox or a repo's setup failed, or the GitHub connection was lost. On by default. */
   notifySystem: boolean;
+  /**
+   * Rebuilds the sandbox by itself when a new base image is published and no session is working. On by
+   * default.
+   */
+  sandboxAutoUpdate: boolean;
 }
 
 /**
@@ -161,6 +166,11 @@ export interface ProfileUpdate {
   notifyTurnFailed?: boolean;
   /** The sandbox or a repo's setup failed, or the GitHub connection was lost. On by default. */
   notifySystem?: boolean;
+  /**
+   * Rebuilds the sandbox by itself when a new base image is published and no session is working. On by
+   * default.
+   */
+  sandboxAutoUpdate?: boolean;
 }
 
 /**
@@ -746,6 +756,11 @@ export interface Sandbox {
    * date.
    */
   outdated?: boolean;
+  /**
+   * The sandbox was rebuilt by itself and the owner has not marked it seen; `from` are the agent CLI
+   * versions before it.
+   */
+  autoUpdate?: SandboxAutoUpdate;
   step?: SandboxStep;
   /** The repository (owner/name) the step works on; only with checkout and setup_script. */
   stepRepo?: string;
@@ -754,6 +769,18 @@ export interface Sandbox {
    * (several projects may hold the same repository).
    */
   stepProject?: string;
+}
+
+export interface SandboxAutoUpdate {
+  /** When the sandbox rebuilt itself. */
+  at: string;
+  /** The agent CLI versions before it, by id. */
+  from: HarnessVersion[];
+}
+
+export interface SandboxUpdateSeen {
+  /** The notice's at: one that differs does not clear it. */
+  at: string;
 }
 
 /**

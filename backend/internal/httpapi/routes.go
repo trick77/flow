@@ -49,6 +49,7 @@ var Routes = []Route{
 	{"POST", "/api/sandbox/start", "startSandbox", "sandboxes", false, false, func(a *Areas) http.HandlerFunc { return a.Sandboxes.StartSandbox }},
 	{"POST", "/api/sandbox/stop", "stopSandbox", "sandboxes", false, false, func(a *Areas) http.HandlerFunc { return a.Sandboxes.StopSandbox }},
 	{"POST", "/api/sandbox/rebuild", "rebuildSandbox", "sandboxes", false, false, func(a *Areas) http.HandlerFunc { return a.Sandboxes.RebuildSandbox }},
+	{"POST", "/api/sandbox/auto-update/seen", "markSandboxUpdateSeen", "sandboxes", false, false, func(a *Areas) http.HandlerFunc { return a.Sandboxes.MarkSandboxUpdateSeen }},
 	{"GET", "/api/sandbox/setup-log", "getSetupLog", "sandboxes", false, true, func(a *Areas) http.HandlerFunc { return a.Sandboxes.GetSetupLog }},
 	{"GET", "/api/sandbox/journal", "readSandboxJournal", "sandboxes", false, true, func(a *Areas) http.HandlerFunc { return a.Sandboxes.ReadSandboxJournal }},
 

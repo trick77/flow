@@ -18,4 +18,13 @@ type Sandbox struct {
 	LastUsedAt *time.Time
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+	// AutoUpdateRunning: a sandbox auto-update run is under way, AutoUpdateRunFrom the harness versions before it
+	// (JSON as Harnesses). The run and the notice columns are written only by the targeted store methods (a Put is
+	// an upsert of a row a bring-up may hold for minutes).
+	AutoUpdateRunning bool
+	AutoUpdateRunFrom map[string]string
+	// AutoUpdateAt is the notice of a self-rebuild the owner has not marked seen yet (nil: none), AutoUpdateFrom
+	// the harness versions before it (JSON as Harnesses).
+	AutoUpdateAt   *time.Time
+	AutoUpdateFrom map[string]string
 }

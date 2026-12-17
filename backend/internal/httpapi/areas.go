@@ -52,6 +52,7 @@ type Sandboxes interface {
 	StartSandbox(w http.ResponseWriter, r *http.Request)
 	StopSandbox(w http.ResponseWriter, r *http.Request)
 	RebuildSandbox(w http.ResponseWriter, r *http.Request)
+	MarkSandboxUpdateSeen(w http.ResponseWriter, r *http.Request)
 	GetSetupLog(w http.ResponseWriter, r *http.Request)
 	ReadSandboxJournal(w http.ResponseWriter, r *http.Request)
 }
@@ -339,6 +340,9 @@ func (n NotImplemented) StopSandbox(w http.ResponseWriter, _ *http.Request) { n.
 
 // RebuildSandbox answers not_implemented.
 func (n NotImplemented) RebuildSandbox(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// MarkSandboxUpdateSeen answers not_implemented.
+func (n NotImplemented) MarkSandboxUpdateSeen(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // GetSetupLog answers not_implemented.
 func (n NotImplemented) GetSetupLog(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

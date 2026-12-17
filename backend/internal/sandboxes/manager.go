@@ -765,9 +765,11 @@ func (m *Manager) ensure(ctx context.Context, mayStart, wait bool) (flowdproto.A
 // records the error and waits for the next bring-up, it never retries by itself. A running instance cut off from
 // the bridge or carrying another address than Address is restarted when mayStart, else reported; without
 // mayStart a stopped instance is ErrNotWarm, never started. touched is set once the instance was found missing,
-// stopped or misplaced: this call creates, starts or moves it.
+// stopped or misplaced: this call creates, starts or moves it. created says this call made the instance fresh from
+// the image (greet reads it: only a fresh one ends an auto-update run).
 func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart bool, touched *bool) (cachedAPI, error) {
 	t0 := time.Now()
+	created := false
 	// Steps are named only by a bring-up that may start the sandbox, the one counted busy (ensure): a no-start
 	// reconnect (Warm, after a Flow restart) runs at every read and must not flash a step.
 	var steps *stepper
@@ -808,6 +810,7 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart bool, touched
 		}
 		m.Log.Info("sandbox created", "sandbox", sb.Instance, "address", addr, "ms", time.Since(t0).Milliseconds())
 		m.setImageStale(false) // made from the image the alias names now
+		created = true
 		// A new instance has no flowd, whatever the row says about one deleted before: deliver, do not wait. Kept in
 		// the row at once, so a bring-up that fails later does not make the next one wait either.
 		sb.FlowdVersion, sb.Harnesses = "", nil
@@ -881,15 +884,16 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart bool, touched
 			return cachedAPI{}, err
 		}
 	}
-	api, err := m.greet(ctx, sb, addr, started, t0, steps)
+	api, err := m.greet(ctx, sb, addr, started, created, t0, steps)
 	return cachedAPI{api: api, addr: addr}, err
 }
 
 // greet waits for the guest to have its address, then for flowd (delivering it when its version differs), brings
 // every project in (checkouts and setup scripts, setup.go), and records the sandbox warm. A project whose checkout
 // or script fails is blocked on its own; the others and the sandbox go on. steps is the bring-up's step owner; each
-// project's sync names its own steps.
-func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, started bool, t0 time.Time,
+// project's sync names its own steps. created: this bring-up made the instance fresh from the image, so its
+// auto-update run ends with a notice; one that turned warm on a kept instance gets none (bring).
+func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, started, created bool, t0 time.Time,
 	steps *stepper) (flowdproto.API, error) {
 	steps.set(apitypes.SandboxStepConnect, "")
 	st, err := m.poll(ctx, func() (sandbox.State, bool, error) {
@@ -967,6 +971,16 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 	sb.Harnesses = hello.Harnesses
 	sb.State, sb.ErrorCode = StateWarm, ""
 	if err := m.Store.Put(ctx, *sb); err != nil {
+		return nil, err
+	}
+	// The auto-update run ends here (its columns go only through these methods, past any stale Put): a fresh
+	// instance is the run's end and carries its notice, a kept one never reports an update.
+	if created {
+		err = m.Store.FinishAutoUpdate(ctx, sb.ID, now)
+	} else {
+		err = m.Store.ClearAutoUpdateRun(ctx, sb.ID)
+	}
+	if err != nil {
 		return nil, err
 	}
 	steps.end() // the warm event carries no step
@@ -1446,6 +1460,11 @@ func (m *Manager) dropInstance(ctx context.Context) error {
 	m.clearSteps() // the instance goes: no step of it runs on (setState tells)
 	m.setState(ctx, &sb, StateSetup)
 	if err := m.removeInstance(ctx, sb.Instance); err != nil {
+		// The old instance stands: its auto-update run is cut off here at once, so no warm on it can report an
+		// update.
+		if cerr := m.Store.ClearAutoUpdateRun(context.WithoutCancel(ctx), sb.ID); cerr != nil {
+			m.Log.Warn("auto-update run not cleared", "sandbox", sb.Instance, "err", cerr)
+		}
 		// ctx may be what ran out: the failure is recorded all the same.
 		m.settle(context.WithoutCancel(ctx), &sb, StateFailed, string(apitypes.ErrorCodeSandboxUnavailable))
 		return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
@@ -1592,10 +1611,15 @@ func (m *Manager) Lookup(ctx context.Context) (apitypes.Sandbox, error) {
 		return apitypes.Sandbox{State: apitypes.SandboxStateNone}, err
 	}
 	step := m.currentStep()
-	return apitypes.Sandbox{State: apitypes.SandboxState(sb.State), Busy: m.Busy(),
+	out := apitypes.Sandbox{State: apitypes.SandboxState(sb.State), Busy: m.Busy(),
 		ErrorCode: apitypes.ErrorCode(sb.ErrorCode), LastUsedAt: sb.LastUsedAt, FlowdVersion: sb.FlowdVersion,
 		Harnesses: harnessVersions(sb.Harnesses), Outdated: harness.Outdated(sb.Harnesses) || m.isImageStale(),
-		Step: step.step, StepRepo: step.repo, StepProject: step.project}, nil
+		Step: step.step, StepRepo: step.repo, StepProject: step.project}
+	// The notice goes out while it is unseen, whatever else runs: also under a further run or after a failure.
+	if sb.AutoUpdateAt != nil {
+		out.AutoUpdate = &apitypes.SandboxAutoUpdate{At: *sb.AutoUpdateAt, From: harnessVersions(sb.AutoUpdateFrom)}
+	}
+	return out, nil
 }
 
 // harnessVersions is the API's list of the reported versions, in harness.IDs order.
@@ -1612,10 +1636,10 @@ func harnessVersions(reported map[string]string) []apitypes.HarnessVersion {
 // Reconcile is called at Flow's start, before anything else touches a sandbox: no bring-up, stop or removal can run
 // then, so a row still in setup or stopping was left by one cut off (a restart mid-way, a store error after the
 // state was written) and would keep the sandbox in that state for good. Such a row turns failed: the state that
-// says "not warm, the instance may still run", from which a start, a rebuild and a delete all work. Incus is not
-// asked for the row: a start or a delete finds out what is left. Last, it reports the instances the row does not
-// name (Orphans), once per start whatever the janitor's interval; a failed listing is logged, never Reconcile's
-// error.
+// says "not warm, the instance may still run", from which a start, a rebuild and a delete all work. Incus is asked
+// only about an auto-update run left behind (below), never about the row's state: a start or a delete finds out
+// what is left. Last, it reports the instances the row does not name (Orphans), once per start whatever the
+// janitor's interval; a failed listing is logged, never Reconcile's error.
 func (m *Manager) Reconcile(ctx context.Context) error {
 	sb, err := m.Store.Get(ctx)
 	switch {
@@ -1628,12 +1652,43 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 			return err
 		}
 	}
+	// A run left by an operation cut off is reset when its instance still stands: the update did not happen or is
+	// past knowing. One whose instance is gone stays: the next bring-up makes it from the new image and reports
+	// the update rightly.
+	if err == nil && sb.AutoUpdateRunning {
+		if _, serr := m.Runtime.State(ctx, sb.Instance); serr == nil {
+			if err := m.Store.ClearAutoUpdateRun(ctx, sb.ID); err != nil {
+				return err
+			}
+		}
+	}
 	m.Orphans(ctx)
 	return nil
 }
 
-// API implements httpapi.Sandboxes for the one sandbox: state, start, stop, rebuild, the setup log (setup.go) and
-// the journal (journal.go).
+// MarkAutoUpdateSeen clears the sandbox's self-rebuild notice when at is the one it carries: a newer notice stays
+// and a mismatch is not an error (the answer is the sandbox as it stands). A run under way is never touched. No
+// sandbox lock: it is one row and a tell, and a bring-up holds the lock for minutes.
+func (m *Manager) MarkAutoUpdateSeen(ctx context.Context, at time.Time) error {
+	sb, err := m.Store.Get(ctx)
+	if errors.Is(err, ErrNotFound) {
+		return nil // no sandbox, no notice
+	}
+	if err != nil {
+		return err
+	}
+	cleared, err := m.Store.MarkAutoUpdateSeen(ctx, sb.ID, at)
+	if err != nil {
+		return err
+	}
+	if cleared {
+		m.changed() // sandbox.updated: every tab drops the notice
+	}
+	return nil
+}
+
+// API implements httpapi.Sandboxes for the one sandbox: state, start, stop, rebuild, the self-rebuild notice, the
+// setup log (setup.go) and the journal (journal.go).
 type API struct {
 	httpapi.NotImplemented
 	Manager *Manager
@@ -1668,4 +1723,19 @@ func (a *API) RebuildSandbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpapi.WriteJSON(w, http.StatusAccepted, a.Manager.Describe(r.Context()))
+}
+
+// MarkSandboxUpdateSeen implements httpapi.Sandboxes: the notice at is marked seen (a mismatch just answers the
+// sandbox as it stands), the run of one under way is never touched.
+func (a *API) MarkSandboxUpdateSeen(w http.ResponseWriter, r *http.Request) {
+	var in apitypes.SandboxUpdateSeen
+	if err := httpapi.Decode(r, &in); err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	if err := a.Manager.MarkAutoUpdateSeen(r.Context(), in.At); err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, a.Manager.Describe(r.Context()))
 }

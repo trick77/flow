@@ -100,6 +100,8 @@ type update struct {
 	NotifyTurnDone   *bool `json:"notifyTurnDone"`
 	NotifyTurnFailed *bool `json:"notifyTurnFailed"`
 	NotifySystem     *bool `json:"notifySystem"`
+	// SandboxAutoUpdate is a pointer too: absent keeps it, false turns it off.
+	SandboxAutoUpdate *bool `json:"sandboxAutoUpdate"`
 }
 
 // text trims a field and checks its length and characters.
@@ -169,6 +171,7 @@ func (u update) patch() (Patch, error) {
 	p.ClaudeAttribution = u.ClaudeAttribution
 	p.NotifyNeedsYou, p.NotifyTurnDone, p.NotifyTurnFailed, p.NotifySystem = u.NotifyNeedsYou, u.NotifyTurnDone,
 		u.NotifyTurnFailed, u.NotifySystem
+	p.SandboxAutoUpdate = u.SandboxAutoUpdate
 	if u.AgentLanguage != nil {
 		if !slices.Contains(apitypes.AgentLanguageValues, apitypes.AgentLanguage(*u.AgentLanguage)) {
 			return p, apitypes.Invalid("agentLanguage")
@@ -196,7 +199,7 @@ func View(p Profile) apitypes.Profile {
 			ErrorCode: apitypes.ErrorCode(p.ConfigErrorCode)}, ClaudeAttribution: p.ClaudeAttribution,
 		AgentLanguage: apitypes.AgentLanguage(p.AgentLanguage), AgentInstructions: p.AgentInstructions,
 		DefaultModel: p.DefaultModel, NotifyNeedsYou: p.NotifyNeedsYou, NotifyTurnDone: p.NotifyTurnDone,
-		NotifyTurnFailed: p.NotifyTurnFailed, NotifySystem: p.NotifySystem}
+		NotifyTurnFailed: p.NotifyTurnFailed, NotifySystem: p.NotifySystem, SandboxAutoUpdate: p.SandboxAutoUpdate}
 }
 
 // Agent is what of the profile reaches a session's agent (flowdproto.SessionSpec.Preferences).
