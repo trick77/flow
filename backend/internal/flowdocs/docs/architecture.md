@@ -2383,8 +2383,10 @@ OpenCode reports none.
   independent of the janitor) re-reads the image under the sandbox's lock and, the moment being good, records the
   run and drops the instance as Rebuild does. Good is: the owner's switch on (`sandboxAutoUpdate`, Settings, on by
   default), the sandbox warm (a stopped or failed one is never started or touched for it) and nothing working — no
-  session, main or child, with a working turn or in the queue, no chat with an answer being produced, no schedule
-  target pending or holding a slot. Nothing is stopped for it and there is no hard upper bound while something
+  session, main or child, with a working turn or in the queue, no send on its way (it may start the host for
+  minutes while the row is still idle), no chat with an answer being produced, no schedule target pending or
+  holding a slot. A turn a sandbox stop cut off (failed, its `turn_started_at` kept) runs nowhere and never blocks
+  it. Nothing is stopped for it and there is no hard upper bound while something
   works: the passes skip and the image waits. What the by-hand rebuild loses, this one loses too: an open approval
   or question expires, and the agent's own timers and wakeups, background tasks, Bash runs, dev servers and
   previews and the Docker data die with the instance (the quiet rule is what leaves nobody to kill). A schedule's
@@ -2394,9 +2396,10 @@ OpenCode reports none.
   are separate columns, so a run never displaces a notice still unseen and the notice shows the whole jump; it goes
   only with `POST /api/sandbox/auto-update/seen` and its `at` (a mismatch answers the sandbox as it stands). A drop
   that fails resets the run — the old instance stands, there is no update to report — while a bring-up that fails
-  keeps it (the instance is gone), so the next warm bring-up reports the update rightly. Residual gap: a message to
-  an already running host takes no sandbox lock, so one arriving between the check and the instance's stop ends its
-  turn, as with a rebuild by hand. With one
+  keeps it: an instance it made is remembered on the row (`auto_update_run_created`), so the next warm bring-up
+  reports the update rightly. Residual gap: only a message to an already running host — it takes no sandbox lock
+  and its turn reaches the row only when the host logs it, so one arriving between the check and the instance's
+  stop ends its turn, as with a rebuild by hand. With one
   sandbox the harness view shows one "sandbox outdated" state with the rebuild action, not a list of projects.
   `GET /api/harnesses` checks upstream on request (npm: the SDK's `claudeCodeVersion`, since Claude Code and the SDK
   move together; GitHub releases for OpenCode), cached 6 h, 15 min after a failure. An update means bumping

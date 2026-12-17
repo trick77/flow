@@ -244,6 +244,10 @@ type Service struct {
 	// to its host after it (hostForCommand to its answer): a build's create, under that lock too, refuses a spec
 	// session with one (specBusy), which its host cannot show yet.
 	sending map[string]int
+	// sends counts every send under way, from before its host start to its caller's answer (hostForCommand to
+	// Command's sent): a message may start its host for minutes and the row shows nothing of it yet, so Quiet must
+	// not see the session idle over it.
+	sends int
 	// freezing holds the revisions on their way to their build (sendRevision), between its look under the revision's
 	// lock and the stamp: frozen already for refuseFrozen.
 	freezing map[string]bool
@@ -1421,20 +1425,28 @@ func busy(se Session) bool {
 	return true
 }
 
-// Quiet reports whether nothing works: no session has an open turn or waits in the queue. Waiting on the owner, a
-// schedule's keep, background tasks and the owner's own runs are not work and are never looked at. It reads the
-// rows only, never the sandboxes area (an auto-update asks it under the sandbox's lock).
+// Quiet reports whether nothing works: no session has an open turn or waits in the queue, and no send is under way
+// (a message may start its host for minutes, its row idle until the host logs turn.started). Waiting on the owner,
+// a schedule's keep, background tasks and the owner's own runs are not work and are never looked at; a turn a
+// sandbox stop cut off (status failed, turn_started_at kept) runs nowhere and is not work either, as the summary
+// says. It reads the rows and the service's own state only, never the sandboxes area (an auto-update asks it under
+// the sandbox's lock).
 func (s *Service) Quiet(ctx context.Context) (bool, error) {
 	list, err := s.Store.List(ctx, ListFilter{})
 	if err != nil {
 		return false, err
 	}
 	for _, se := range list {
+		if event.SessionStatus(se.Status) == event.SessionStatusFailed {
+			continue // a turn cut off by a sandbox stop: running nowhere (turnCutOff), as the summary says
+		}
 		if busy(se) || event.SessionStatus(se.Status) == event.SessionStatusQueued {
 			return false, nil
 		}
 	}
-	return true, nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sends == 0 && len(s.sending) == 0, nil
 }
 
 // idleStopOne stops one idle host under the session's lock, asking the row and the clock again: an archive or a
@@ -3526,6 +3538,9 @@ func (s *Service) hostForCommand(ctx context.Context, id string, c *event.Comman
 	if err := s.refuseFrozen(ctx, id, c.Kind); err != nil {
 		return nil, func() {}, err // before the host: a built spec's is not started for it
 	}
+	// The send is under way from here, its host start included, to the caller's answer (its sent): Quiet must not
+	// see the session idle over it.
+	send := s.markSend()
 	api, _, err := s.ensureHost(ctx, id, "", true)
 	if err == nil {
 		s.Touch(id)
@@ -3535,9 +3550,22 @@ func (s *Service) hostForCommand(ctx context.Context, id string, c *event.Comman
 		err = s.withSpec(ctx, api, id, c)
 	}
 	if err != nil || !changesSpec(c.Kind) {
-		return api, func() {}, err
+		return api, send, err
 	}
-	return api, s.markSending(id), nil
+	sending := s.markSending(id)
+	return api, func() { sending(); send() }, nil
+}
+
+// markSend counts a send under way (sends) until the returned func is called.
+func (s *Service) markSend() func() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sends++
+	return sync.OnceFunc(func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.sends--
+	})
 }
 
 // markSending counts a command of id on its way to the host (sending) until the returned func is called.

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/harness"
 	"github.com/trick77/flow/internal/sandbox"
 	"github.com/trick77/flow/internal/store"
@@ -109,14 +110,26 @@ func TestAutoUpdate_store(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := s.Get(ctx)
-	if !got.AutoUpdateRunning || !maps.Equal(got.AutoUpdateRunFrom, runFrom()) {
+	if !got.AutoUpdateRunning || !maps.Equal(got.AutoUpdateRunFrom, runFrom()) || got.AutoUpdateRunCreated {
 		t.Errorf("SetAutoUpdateRun: %+v", got)
+	}
+	if err := s.SetAutoUpdateRunCreated(ctx, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(ctx); !got.AutoUpdateRunCreated {
+		t.Error("SetAutoUpdateRunCreated: not recorded")
+	}
+	if err := s.SetAutoUpdateRun(ctx, sb.ID, runFrom()); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(ctx); got.AutoUpdateRunCreated {
+		t.Error("a new run kept the created mark")
 	}
 	if err := s.FinishAutoUpdate(ctx, sb.ID, at); err != nil {
 		t.Fatal(err)
 	}
 	got, _ = s.Get(ctx)
-	if got.AutoUpdateRunning || len(got.AutoUpdateRunFrom) != 0 || got.AutoUpdateAt == nil ||
+	if got.AutoUpdateRunning || len(got.AutoUpdateRunFrom) != 0 || got.AutoUpdateRunCreated || got.AutoUpdateAt == nil ||
 		!got.AutoUpdateAt.Equal(at) || !maps.Equal(got.AutoUpdateFrom, runFrom()) {
 		t.Errorf("Finish: %+v", got)
 	}
@@ -137,6 +150,9 @@ func TestAutoUpdate_store(t *testing.T) {
 	// A row that does not exist changes nothing.
 	if err := s.SetAutoUpdateRun(ctx, "nope", runFrom()); err != nil {
 		t.Errorf("SetAutoUpdateRun of no row: %v", err)
+	}
+	if err := s.SetAutoUpdateRunCreated(ctx, "nope"); err != nil {
+		t.Errorf("SetAutoUpdateRunCreated of no row: %v", err)
 	}
 	if err := s.ClearAutoUpdateRun(ctx, "nope"); err != nil {
 		t.Errorf("ClearAutoUpdateRun of no row: %v", err)
@@ -759,4 +775,129 @@ func TestAutoUpdate_ensureWaitsForTheRebuild(t *testing.T) {
 		t.Fatalf("Ensure during an auto-update: %v", err)
 	}
 	waitIdle(t, r.m)
+}
+
+// deadHello is flowd that never answers Hello right: a bring-up fails past the create.
+type deadHello struct{ flowdproto.API }
+
+func (deadHello) Hello(context.Context) (flowdproto.Hello, error) {
+	return flowdproto.Hello{}, flowdproto.ErrProtocol
+}
+
+// deadDialer dials the flowd that never answers.
+type deadDialer struct{ api flowdproto.API }
+
+func (d deadDialer) Dial(flowdproto.Endpoint) flowdproto.API { return d.api }
+
+// Only a base image comparison of this pass may trigger a rebuild: an answer kept from before would drop the
+// instance under a runtime that is briefly unreachable, and the failed drop settles a healthy sandbox failed.
+func TestAutoUpdatePass_failedComparison(t *testing.T) {
+	for _, stale := range []bool{false, true} {
+		r := newRig(t)
+		ctx := t.Context()
+		starts := autoWarm(t, r)
+		// Stale, recorded by a comparison that read.
+		r.rt.SetImageStale(true, nil)
+		r.m.refreshImage(ctx, InstanceName, r.m.Log)
+		switches(r, true, true)
+		r.rt.SetImageStale(stale, errors.New("incus away"))
+		r.m.AutoUpdatePass(ctx)
+		got, _ := r.m.Store.Get(ctx)
+		if got.State != StateWarm || got.AutoUpdateRunning || got.AutoUpdateAt != nil {
+			t.Errorf("stale %t read with an error: row %+v", stale, got)
+		}
+		if r.rt.Starts != starts {
+			t.Errorf("stale %t read with an error: the sandbox was brought up again", stale)
+		}
+	}
+}
+
+// An operation that begins while the pass waits for the sandbox's lock stops it: nothing is dropped under it (a
+// project's setup holds no sandbox lock and is missed by the busy look before the wait).
+func TestAutoUpdatePass_busyWhileItWaitsForTheLock(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	starts := autoWarm(t, r)
+	r.rt.SetImageStale(true, nil)
+	r.m.LockWait = time.Second // the pass waits for the lock the test holds
+	past := make(chan struct{})
+	r.m.AutoUpdateOn = func(context.Context) bool {
+		close(past) // past the pass's own busy look: it runs before this hook
+		return true
+	}
+	r.m.Quiet = func(context.Context) bool { return true }
+	held := r.m.lock()
+	done := make(chan struct{})
+	go func() { defer close(done); r.m.AutoUpdatePass(ctx) }()
+	<-past
+	op := r.m.beginOp() // a project's setup: busy, but it holds no sandbox lock
+	held()
+	<-done
+	op.end()
+	got, _ := r.m.Store.Get(ctx)
+	if got.State != StateWarm || got.AutoUpdateRunning || r.rt.Starts != starts {
+		t.Errorf("row %+v, starts %d, want no rebuild under the operation", got, r.rt.Starts)
+	}
+}
+
+// A bring-up that fails past its create still reports the update at the next warm one: the row remembers the
+// instance made for the run (auto_update_run_created), so the retry's warm end is the run's end.
+func TestAutoUpdate_createdInstanceSurvivesAFailedBringUp(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sb, _ := r.m.Store.Get(ctx)
+	if err := r.m.Store.SetAutoUpdateRun(ctx, sb.ID, runFrom()); err != nil {
+		t.Fatal(err)
+	}
+	r.m.Dialer = deadDialer{api: deadHello{API: r.d.fake}}
+	if err := r.m.Rebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, r.m)
+	got, _ := r.m.Store.Get(ctx)
+	if !got.AutoUpdateRunning || !got.AutoUpdateRunCreated {
+		t.Fatalf("run after the failed bring-up: %+v", got)
+	}
+	if d := r.m.Describe(ctx); d.AutoUpdate != nil {
+		t.Errorf("notice before the warm one: %+v", d.AutoUpdate)
+	}
+	r.m.Dialer = r.d
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	d := r.m.Describe(ctx)
+	if d.AutoUpdate == nil || !slices.Equal(d.AutoUpdate.From, wantFrom()) {
+		t.Errorf("notice at the warm bring-up: %+v", d.AutoUpdate)
+	}
+	got, _ = r.m.Store.Get(ctx)
+	if got.AutoUpdateRunning || got.AutoUpdateRunCreated {
+		t.Errorf("run not finished: %+v", got)
+	}
+}
+
+// Reconcile keeps a cut-off run whose instance was made for it: the instance is the new image's and the next warm
+// bring-up reports the update.
+func TestAutoUpdate_reconcileKeepsACreatedRun(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sb, _ := r.m.Store.Get(ctx)
+	if err := r.m.Store.SetAutoUpdateRun(ctx, sb.ID, runFrom()); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Store.SetAutoUpdateRunCreated(ctx, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := r.m.Store.Get(ctx)
+	if !got.AutoUpdateRunning || !got.AutoUpdateRunCreated {
+		t.Errorf("a created run was reset although its instance stands: %+v", got)
+	}
 }

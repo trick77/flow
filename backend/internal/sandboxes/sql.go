@@ -18,14 +18,14 @@ var _ Store = SQL{}
 
 // cols are every column; the sandbox's address is no column, it is Manager.Address.
 const cols = `id, instance, state, error_code, flowd_version, harnesses, flowd_token, last_used_at, created_at,
-	updated_at, auto_update_running, auto_update_run_from, auto_update_at, auto_update_from`
+	updated_at, auto_update_running, auto_update_run_from, auto_update_run_created, auto_update_at, auto_update_from`
 
 func scan(sc interface{ Scan(...any) error }) (Sandbox, error) {
 	var s Sandbox
 	var lastUsed, autoAt sql.NullString
 	var created, updated, harnesses, runFrom, autoFrom string
 	err := sc.Scan(&s.ID, &s.Instance, &s.State, &s.ErrorCode, &s.FlowdVersion, &harnesses, &s.FlowdToken,
-		&lastUsed, &created, &updated, &s.AutoUpdateRunning, &runFrom, &autoAt, &autoFrom)
+		&lastUsed, &created, &updated, &s.AutoUpdateRunning, &runFrom, &s.AutoUpdateRunCreated, &autoAt, &autoFrom)
 	if err != nil {
 		return s, err
 	}
@@ -81,21 +81,28 @@ func (s SQL) Put(ctx context.Context, sb Sandbox) error {
 	return err
 }
 
-// SetAutoUpdateRun implements Store.
+// SetAutoUpdateRun implements Store: a new run has no created instance yet.
 func (s SQL) SetAutoUpdateRun(ctx context.Context, id string, from map[string]string) error {
 	j, err := harnessesJSON(from)
 	if err != nil {
 		return err
 	}
 	_, err = s.DB.ExecContext(ctx, `UPDATE sandboxes SET auto_update_running = 1, auto_update_run_from = ?,
-		updated_at = ? WHERE id = ?`, j, store.Format(time.Now()), id)
+		auto_update_run_created = 0, updated_at = ? WHERE id = ?`, j, store.Format(time.Now()), id)
+	return err
+}
+
+// SetAutoUpdateRunCreated implements Store.
+func (s SQL) SetAutoUpdateRunCreated(ctx context.Context, id string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE sandboxes SET auto_update_run_created = 1, updated_at = ?
+		WHERE id = ? AND auto_update_running = 1`, store.Format(time.Now()), id)
 	return err
 }
 
 // ClearAutoUpdateRun implements Store.
 func (s SQL) ClearAutoUpdateRun(ctx context.Context, id string) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE sandboxes SET auto_update_running = 0, auto_update_run_from = '',
-		updated_at = ? WHERE id = ?`, store.Format(time.Now()), id)
+		auto_update_run_created = 0, updated_at = ? WHERE id = ?`, store.Format(time.Now()), id)
 	return err
 }
 
@@ -104,7 +111,7 @@ func (s SQL) ClearAutoUpdateRun(ctx context.Context, id string) error {
 func (s SQL) FinishAutoUpdate(ctx context.Context, id string, at time.Time) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE sandboxes SET auto_update_at = ?,
 		auto_update_from = CASE WHEN auto_update_at IS NULL THEN auto_update_run_from ELSE auto_update_from END,
-		auto_update_running = 0, auto_update_run_from = '', updated_at = ?
+		auto_update_running = 0, auto_update_run_from = '', auto_update_run_created = 0, updated_at = ?
 		WHERE id = ? AND auto_update_running = 1`, store.Format(at), store.Format(time.Now()), id)
 	return err
 }
