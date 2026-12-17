@@ -226,11 +226,11 @@ func serve(logs *logstore.Store) (err error) {
 		egressDone := eg.run(base, cfg, manager)
 		obs.Start(base)
 		// Runs before db.Close (defers run last first): background title calls, the idle rule, the recap pass, the
-		// schedules' worker, the janitor, the preview log push, the resource sampler and the database copy end with base
-		// and are waited for, so none touches the database after it closed. A recap call cut off by base stores nothing
-		// and is redone after the restart, so it needs no flush like the titles. Push deliveries have their own timeouts
-		// and are waited for too. The schedules' worker goes first: its pass starts sessions (title calls) and sends
-		// notes, which the waits after it cover.
+		// schedules' worker, the janitor, the auto-update loop, the preview log push, the resource sampler and the
+		// database copy end with base and are waited for, so none touches the database after it closed. A recap call
+		// cut off by base stores nothing and is redone after the restart, so it needs no flush like the titles. Push
+		// deliveries have their own timeouts and are waited for too. The schedules' worker goes first: its pass starts
+		// sessions (title calls) and sends notes, which the waits after it cover.
 		defer func() {
 			cancel()
 			sched.WaitSchedules()
@@ -240,6 +240,7 @@ func serve(logs *logstore.Store) (err error) {
 			svc.WaitControl()
 			svc.WaitReports()
 			chatSvc.Wait()
+			manager.WaitAutoUpdate()
 			manager.WaitJanitor()
 			<-previewPushed
 			<-backedUp
@@ -630,6 +631,26 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	manager.FreshDropped = cs.ForgetFresh
 	// Archives made while a sandbox was stopped are finished when it is up again, and turns its stop cut off are
 	// closed.
+	// The sandbox rebuilds itself when a new base image is published and the moment is good (the auto-update
+	// passes): the owner's switch, nothing at work (no session, no chat answer, no schedule run). Any read that
+	// fails says no.
+	manager.AutoUpdateOn = func(ctx context.Context) bool {
+		p, err := profile.SQL{DB: db}.Get(ctx)
+		return err == nil && p.SandboxAutoUpdate
+	}
+	manager.Quiet = func(ctx context.Context) bool {
+		quiet, err := svc.Quiet(ctx)
+		if err != nil || !quiet {
+			return false
+		}
+		running, err := chats.SQL{DB: db}.Running(ctx)
+		if err != nil || len(running) > 0 {
+			return false
+		}
+		active, err := sched.Active(ctx)
+		return err == nil && !active
+	}
+	manager.GoAutoUpdate(ctx)
 	// The janitor starts before any bring-up can call its hook; its first pass waits minutes anyway.
 	janitorAfterStart := manager.GoJanitor(ctx)
 	manager.Warmed = func(api flowdproto.API) {

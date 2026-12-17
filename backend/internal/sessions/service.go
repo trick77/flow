@@ -1421,6 +1421,22 @@ func busy(se Session) bool {
 	return true
 }
 
+// Quiet reports whether nothing works: no session has an open turn or waits in the queue. Waiting on the owner, a
+// schedule's keep, background tasks and the owner's own runs are not work and are never looked at. It reads the
+// rows only, never the sandboxes area (an auto-update asks it under the sandbox's lock).
+func (s *Service) Quiet(ctx context.Context) (bool, error) {
+	list, err := s.Store.List(ctx, ListFilter{})
+	if err != nil {
+		return false, err
+	}
+	for _, se := range list {
+		if busy(se) || event.SessionStatus(se.Status) == event.SessionStatusQueued {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // idleStopOne stops one idle host under the session's lock, asking the row and the clock again: an archive or a
 // message may have come first. A host that does not run drops the clock, so its next start counts from first sight.
 // A host whose scheduled work is not known yet is left for this pass: its log is never read under the lock (a read

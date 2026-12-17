@@ -37,16 +37,51 @@ func wantFrom() []apitypes.HarnessVersion {
 }
 
 // failingCreate is the fake runtime with Create refused while it is on: the bring-up after the drop fails.
+// attempts counts every Create asked for.
 type failingCreate struct {
 	sandbox.Runtime
-	on atomic.Bool
+	on       atomic.Bool
+	attempts atomic.Int32
 }
 
 func (f *failingCreate) Create(ctx context.Context, s sandbox.Spec) error {
+	f.attempts.Add(1)
 	if f.on.Load() {
 		return errors.New("fake: create refused")
 	}
 	return f.Runtime.Create(ctx, s)
+}
+
+// gatedCreate is the fake runtime whose Create waits for the test's release: a bring-up in flight the test holds
+// (an auto-update mid-rebuild).
+type gatedCreate struct {
+	sandbox.Runtime
+	started chan struct{}
+	release chan struct{}
+}
+
+func newGatedCreate(rt sandbox.Runtime) *gatedCreate {
+	return &gatedCreate{Runtime: rt, started: make(chan struct{}, 1), release: make(chan struct{})}
+}
+
+func (g *gatedCreate) Create(ctx context.Context, s sandbox.Spec) error {
+	select {
+	case g.started <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	select {
+	case <-g.release:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return g.Runtime.Create(ctx, s)
+}
+
+// switches turns the auto-update hooks on or off.
+func switches(r *rig, on, quiet bool) {
+	r.m.AutoUpdateOn = func(context.Context) bool { return on }
+	r.m.Quiet = func(context.Context) bool { return quiet }
 }
 
 // failingDelete is the fake runtime with a delete that refuses: the drop keeps the old instance.
@@ -448,4 +483,280 @@ func TestAutoUpdateSeenAPI(t *testing.T) {
 	if seen.AutoUpdate != nil {
 		t.Errorf("notice after a matching seen: %+v", seen.AutoUpdate)
 	}
+}
+
+// autoWarm brings the rig's sandbox up and answers the starts so far.
+func autoWarm(t *testing.T, r *rig) int {
+	t.Helper()
+	if _, err := r.m.Ensure(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return r.rt.Starts
+}
+
+// A pass rebuilds nothing unless the owner's switch is on, the sandbox is warm, the moment is good and its base
+// image is stale: the instance stands as it is and no run is recorded.
+func TestAutoUpdatePass_rebuildsOnlyWhenTheMomentIsGood(t *testing.T) {
+	ctx := t.Context()
+	nothing := func(t *testing.T, r *rig, starts int) {
+		t.Helper()
+		r.m.AutoUpdatePass(ctx)
+		if r.rt.Starts != starts {
+			t.Error("the sandbox was brought up again")
+		}
+		sb, err := r.m.Store.Get(ctx)
+		if err != nil || sb.AutoUpdateRunning || sb.AutoUpdateAt != nil {
+			t.Errorf("row %+v, %v", sb, err)
+		}
+	}
+	t.Run("not stale", func(t *testing.T) {
+		r := newRig(t)
+		starts := autoWarm(t, r)
+		switches(r, true, true)
+		nothing(t, r, starts)
+	})
+	t.Run("switch off", func(t *testing.T) {
+		r := newRig(t)
+		starts := autoWarm(t, r)
+		r.rt.SetImageStale(true, nil)
+		switches(r, false, true)
+		nothing(t, r, starts)
+	})
+	t.Run("busy", func(t *testing.T) {
+		r := newRig(t)
+		starts := autoWarm(t, r)
+		r.rt.SetImageStale(true, nil)
+		switches(r, true, true)
+		o := r.m.beginOp()
+		defer o.end()
+		nothing(t, r, starts)
+	})
+	t.Run("not quiet", func(t *testing.T) {
+		r := newRig(t)
+		starts := autoWarm(t, r)
+		r.rt.SetImageStale(true, nil)
+		switches(r, true, false)
+		nothing(t, r, starts)
+	})
+	t.Run("stopped", func(t *testing.T) {
+		r := newRig(t)
+		ctx := t.Context()
+		if _, err := r.m.Ensure(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.m.Stop(ctx); err != nil {
+			t.Fatal(err)
+		}
+		starts := r.rt.Starts
+		r.rt.SetImageStale(true, nil)
+		switches(r, true, true)
+		nothing(t, r, starts)
+		if in, _ := r.rt.Instance(InstanceName); in.Status != sandbox.StatusStopped {
+			t.Error("the stopped sandbox was started")
+		}
+	})
+	t.Run("failed", func(t *testing.T) {
+		r := newRig(t)
+		ctx := t.Context()
+		starts := autoWarm(t, r)
+		sb, _ := r.m.Store.Get(ctx)
+		if err := r.m.Store.SetState(ctx, sb.ID, StateFailed,
+			string(apitypes.ErrorCodeSandboxUnavailable)); err != nil {
+			t.Fatal(err)
+		}
+		r.rt.SetImageStale(true, nil)
+		switches(r, true, true)
+		nothing(t, r, starts)
+	})
+}
+
+// A pass rebuilds when the moment is good: the run is recorded with the harness versions before it and the warm
+// bring-up leaves the notice. Quiet is asked under the sandbox's lock.
+func TestAutoUpdatePass_rebuilds(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sb, _ := r.m.Store.Get(ctx)
+	sb.Harnesses = runFrom()
+	if err := r.m.Store.Put(ctx, sb); err != nil {
+		t.Fatal(err)
+	}
+	gated := newGatedCreate(r.rt)
+	r.m.Runtime = gated
+	r.rt.SetImageStale(true, nil)
+	took := false
+	r.m.AutoUpdateOn = func(context.Context) bool { return true }
+	r.m.Quiet = func(context.Context) bool {
+		if unlock, err := r.m.tryLock(); err == nil {
+			unlock()
+			took = true
+		}
+		return true
+	}
+	r.m.AutoUpdatePass(ctx)
+	<-gated.started // the bring-up after the drop is in flight
+	if took {
+		t.Error("Quiet was asked without the sandbox's lock")
+	}
+	got, _ := r.m.Store.Get(ctx)
+	if !got.AutoUpdateRunning || !maps.Equal(got.AutoUpdateRunFrom, runFrom()) {
+		t.Fatalf("run after the pass: %+v", got)
+	}
+	close(gated.release)
+	waitIdle(t, r.m)
+	d, _ := r.m.Lookup(ctx)
+	if d.State != apitypes.SandboxStateWarm || d.AutoUpdate == nil {
+		t.Fatalf("after the rebuild: %+v", d)
+	}
+	if !slices.Equal(d.AutoUpdate.From, wantFrom()) {
+		t.Errorf("from = %+v, want %+v", d.AutoUpdate.From, wantFrom())
+	}
+	got, _ = r.m.Store.Get(ctx)
+	if got.AutoUpdateRunning || got.AutoUpdateAt == nil {
+		t.Errorf("run not finished: %+v", got)
+	}
+}
+
+// A bring-up that fails after the drop keeps the run and the pass makes no second attempt (the row is failed): the
+// notice comes with the next warm bring-up.
+func TestAutoUpdatePass_failedBringUp(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sb, _ := r.m.Store.Get(ctx)
+	sb.Harnesses = runFrom()
+	if err := r.m.Store.Put(ctx, sb); err != nil {
+		t.Fatal(err)
+	}
+	fc := &failingCreate{Runtime: r.rt}
+	fc.on.Store(true)
+	r.m.Runtime = fc
+	r.rt.SetImageStale(true, nil)
+	switches(r, true, true)
+	r.m.AutoUpdatePass(ctx)
+	waitIdle(t, r.m)
+	got, _ := r.m.Store.Get(ctx)
+	if !got.AutoUpdateRunning || !maps.Equal(got.AutoUpdateRunFrom, runFrom()) {
+		t.Fatalf("run after a failed bring-up: %+v", got)
+	}
+	if d := r.m.Describe(ctx); d.AutoUpdate != nil {
+		t.Errorf("notice without an update: %+v", d.AutoUpdate)
+	}
+	attempts := fc.attempts.Load()
+	r.m.AutoUpdatePass(ctx)
+	if fc.attempts.Load() != attempts {
+		t.Error("a second attempt on a failed row")
+	}
+	fc.on.Store(false)
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if d := r.m.Describe(ctx); d.AutoUpdate == nil {
+		t.Error("no notice after the update completed")
+	}
+	got, _ = r.m.Store.Get(ctx)
+	if got.AutoUpdateRunning {
+		t.Error("run not reset after the notice")
+	}
+}
+
+// A drop that fails keeps the old instance: the pass's run is reset at once, so no warm on it can report an update.
+func TestAutoUpdatePass_failedDrop(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.m.Runtime = failingDelete{Runtime: r.rt}
+	r.rt.SetImageStale(true, nil)
+	switches(r, true, true)
+	r.m.AutoUpdatePass(ctx)
+	got, _ := r.m.Store.Get(ctx)
+	if got.AutoUpdateRunning || len(got.AutoUpdateRunFrom) != 0 {
+		t.Errorf("run after a failed drop: %+v", got)
+	}
+	if d := r.m.Describe(ctx); d.AutoUpdate != nil {
+		t.Errorf("notice after a failed drop: %+v", d.AutoUpdate)
+	}
+}
+
+// A second run while the notice is unseen keeps its from (the whole jump) and moves at: the notice is there
+// throughout.
+func TestAutoUpdatePass_unseenNoticeStays(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sb, _ := r.m.Store.Get(ctx)
+	at1 := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
+	if err := r.m.Store.SetAutoUpdateRun(ctx, sb.ID, map[string]string{harness.Claude: "1.0.0"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Store.FinishAutoUpdate(ctx, sb.ID, at1); err != nil {
+		t.Fatal(err)
+	}
+	sb.Harnesses = runFrom()
+	if err := r.m.Store.Put(ctx, sb); err != nil {
+		t.Fatal(err)
+	}
+	gated := newGatedCreate(r.rt)
+	r.m.Runtime = gated
+	r.rt.SetImageStale(true, nil)
+	switches(r, true, true)
+	r.m.AutoUpdatePass(ctx)
+	<-gated.started
+	if d := r.m.Describe(ctx); d.AutoUpdate == nil || !d.AutoUpdate.At.Equal(at1) {
+		t.Fatalf("notice during the second run: %+v", d.AutoUpdate)
+	}
+	close(gated.release)
+	waitIdle(t, r.m)
+	d := r.m.Describe(ctx)
+	if d.AutoUpdate == nil || !d.AutoUpdate.At.After(at1) {
+		t.Fatalf("notice after the second run: %+v", d.AutoUpdate)
+	}
+	want := []apitypes.HarnessVersion{{ID: harness.Claude, Version: "1.0.0"}}
+	if !slices.Equal(d.AutoUpdate.From, want) {
+		t.Errorf("from = %+v, want %+v", d.AutoUpdate.From, want)
+	}
+}
+
+// A schedule's slot that comes due during an auto-update is not lost: the start of its session (Ensure) waits for
+// the rebuild's bring-up and then succeeds, it never answers sandbox_busy.
+func TestAutoUpdate_ensureWaitsForTheRebuild(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	gated := newGatedCreate(r.rt)
+	r.m.Runtime = gated
+	r.rt.SetImageStale(true, nil)
+	switches(r, true, true)
+	passed := make(chan struct{})
+	go func() { defer close(passed); r.m.AutoUpdatePass(ctx) }()
+	<-passed
+	<-gated.started // the rebuild's bring-up is in flight
+	res := make(chan error, 1)
+	go func() {
+		api, err := r.m.Ensure(ctx)
+		if err == nil && api == nil {
+			err = errors.New("Ensure answered no flowd")
+		}
+		res <- err
+	}()
+	select {
+	case err := <-res:
+		t.Fatalf("Ensure answered before the bring-up ended: %v", err)
+	default:
+	}
+	close(gated.release)
+	if err := <-res; err != nil {
+		t.Fatalf("Ensure during an auto-update: %v", err)
+	}
+	waitIdle(t, r.m)
 }
