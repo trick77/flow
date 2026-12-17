@@ -4,6 +4,7 @@ import type { HookInput } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  BUILD_STAYS_AUTO,
   check,
   guardHook,
   mayMerge,
@@ -414,5 +415,60 @@ describe("buildOptions for a spec session", () => {
     expect(parseStartSpec({ ...start, specSession: "yes" })).toBe(
       "specSession",
     );
+  });
+});
+
+// A build from a spec stays in auto: its EnterPlanMode is denied, a forked
+// one's too (its tool list is the spec session's). Any other start has no
+// such hook.
+describe("buildOptions for a build from a spec", () => {
+  const state = {
+    resume: false,
+    mode: "auto" as const,
+    canUseTool: () =>
+      Promise.resolve({ behavior: "deny" as const, message: "" }),
+    lostAgents: () => new Set<string>(),
+    sessionCrons: () => Promise.resolve(),
+    env: {},
+    stderr: () => {},
+  };
+  const start = {
+    sessionId: "s",
+    resume: false,
+    cwd: "/w",
+    mode: "auto" as const,
+    claudeExecutable: "/c",
+    settingsPath: "/s",
+  };
+  const enterPlan = (extra: object) => {
+    const parsed = parseStartSpec({ ...start, ...extra });
+    if (typeof parsed === "string") throw new Error(parsed);
+    return (
+      buildOptions(parsed, state).hooks?.PreToolUse?.filter(
+        (m) => m.matcher === "EnterPlanMode",
+      ) ?? []
+    );
+  };
+
+  it.each([
+    ["a build from a spec", { fromSpec: true }],
+    ["a forked build", { fromSpec: true, forkOf: "spec1" }],
+  ])("denies %s its EnterPlanMode", async (_name, extra) => {
+    const m = enterPlan(extra);
+    expect(m).toHaveLength(1);
+    expect(
+      await m[0].hooks[0](tool("EnterPlanMode"), "t", opts()),
+    ).toMatchObject({
+      hookSpecificOutput: {
+        permissionDecision: "deny",
+        permissionDecisionReason: BUILD_STAYS_AUTO,
+      },
+    });
+    expect(await m[0].hooks[0](tool("Write"), "t", opts())).toEqual({});
+  });
+
+  it("leaves any other build without it, refuses a fromSpec that is no boolean", () => {
+    expect(enterPlan({})).toEqual([]);
+    expect(parseStartSpec({ ...start, fromSpec: "yes" })).toBe("fromSpec");
   });
 });

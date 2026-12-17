@@ -1328,7 +1328,16 @@ export class Session {
       }
       if (d.kind === "session.settings") {
         const mode = (d.data as { mode?: PermissionMode }).mode;
+        // A build from a spec does not take plan: sdkModeReported puts auto
+        // back, the owner sees no plan in between.
+        if (this.planRefused(mode)) continue;
         if (mode !== undefined) this.mode = mode;
+      }
+      if (
+        d.kind === "session.started" &&
+        this.planRefused((d.data as { mode?: PermissionMode }).mode)
+      ) {
+        (d.data as { mode?: PermissionMode }).mode = this.mode;
       }
       await this.emit(d);
       if (d.kind === "tool.started")
@@ -1703,6 +1712,12 @@ export class Session {
     });
   }
 
+  // planRefused: sdkMode is plan in a build from a spec, which never runs in
+  // plan (StartSpec.fromSpec): never taken as the session's mode.
+  private planRefused(sdkMode: unknown): boolean {
+    return this.spec.fromSpec === true && sdkMode === "plan";
+  }
+
   // sdkModeReported looks at a mode the SDK reports for q (init, status, a
   // setPermissionMode answer). One Flow has no mode for (default,
   // acceptEdits, bypassPermissions, dontAsk: fromSDKMode) would run the agent
@@ -1716,7 +1731,9 @@ export class Session {
     }
     // The mode of a mock-writer's window, not a drift.
     if (sdkMode === "acceptEdits" && this.mockWriting.size > 0) return;
-    if (fromSDKMode(sdkMode) !== undefined) {
+    // A build from a spec never runs in plan: plan is a drift there, put
+    // back to auto like a mode Flow has none for.
+    if (fromSDKMode(sdkMode) !== undefined && !this.planRefused(sdkMode)) {
       if (this.modeDrift?.q === q) this.modeDrift = undefined;
       return;
     }
@@ -1744,13 +1761,17 @@ export class Session {
     }
     if (this.q !== q) return;
     const now = fromSDKMode(answer);
-    if (now === undefined && answer !== undefined) {
+    if (
+      (now === undefined && answer !== undefined) ||
+      this.planRefused(answer)
+    ) {
       this.modeDrift = { q, state: "reported" };
       await this.emit(
-        notice("mode_unmapped", "warning", {
-          mode: this.mode,
-          sdkMode: answer,
-        }),
+        notice(
+          this.planRefused(answer) ? "plan_refused" : "mode_unmapped",
+          "warning",
+          { mode: this.mode, sdkMode: answer },
+        ),
       );
       return;
     }
@@ -1874,7 +1895,11 @@ export class Session {
       try {
         const r = await live.setPermissionMode(toSDKMode(mode));
         this.sdkModeReported(q, r?.mode);
-        const now = fromSDKMode(r?.mode);
+        // A plan answer in a build from a spec is a drift (sdkModeReported
+        // puts auto back), never the session's mode.
+        const now = this.planRefused(r?.mode)
+          ? undefined
+          : fromSDKMode(r?.mode);
         if (now !== undefined && now !== mode && this.q === q) {
           if (c.next !== undefined) {
             c.next.before = now;
