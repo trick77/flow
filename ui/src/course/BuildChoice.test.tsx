@@ -42,6 +42,12 @@ describe("buildFoot", () => {
     expect(buildFoot({ ...spec, builtBy: "b" }, t)).toBe(en.build.built);
   });
 
+  it("names the model the build runs on after a middot", () => {
+    expect(
+      buildFoot({ ...spec, builtBy: "b" }, t, "Merge guard", "Opus 5.5"),
+    ).toBe("Built in Merge guard · Opus 5.5");
+  });
+
   it("says where a revision's plan goes, sent or not", () => {
     expect(buildFoot({ ...spec, revisionOf: "b" }, t)).toBe(en.build.willSend);
     expect(buildFoot({ ...spec, revisionOf: "b", revisionSentAt: at }, t)).toBe(

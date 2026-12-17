@@ -256,8 +256,10 @@ export const course = {
     start: "Start",
     // The choices, for a screen reader.
     choices: "Ways to build it",
-    // The slip's foot once a session builds the spec.
+    // The slip's foot once a session builds the spec, with the model it runs
+    // on when known (plain spaces around the middot: the slip's small text).
     builtIn: "Built in {{title}}",
+    builtInOn: "Built in {{title}} · {{model}}",
     built: "Built",
     // A revision's slip foot: its approved plan goes to the build by itself.
     willSend: "Will be sent to the build session when approved",

@@ -1,8 +1,10 @@
+import { useContext } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { CourseStepId } from "../api/types.gen";
+import type { CourseStep, CourseStepId } from "../api/types.gen";
 import { modelLabel, useLoadedCatalog } from "../composer/catalog";
 import type { MarkerItem, ResultItem } from "../timeline/fold";
+import { ListedSession } from "../timeline/SessionLink";
 import { useFormatDuration } from "../timeline/time";
 import { repoName, stepKey, stepOf, summary, timeOf, took } from "./model";
 import { resultData, resultOf } from "./results";
@@ -53,6 +55,43 @@ export function useStepName() {
   };
 }
 
+// useStepModel is the model a step's latest pass ran on, as the catalog
+// names it: the course's, a spec step's its spec session's while listed;
+// undefined for a step no model runs or one its host told none of.
+export function useStepModel() {
+  const catalog = useLoadedCatalog();
+  const listed = useContext(ListedSession);
+  return (step: CourseStep | undefined): string | undefined => {
+    if (!step) return undefined;
+    let { provider, model } = step;
+    if (step.id === "spec" && step.spec) {
+      const s = listed?.(step.spec.sessionId);
+      provider = s?.provider;
+      model = s?.model;
+    }
+    if (!model) return undefined;
+    return provider ? modelLabel(catalog, provider, model) : model;
+  };
+}
+
+// StepModel is a step's model after its name, a middot before it.
+function StepModel({
+  model,
+  className,
+}: {
+  model: string | undefined;
+  className: string;
+}) {
+  const { t } = useTranslation("course");
+  if (!model) return null;
+  return (
+    <span className={className}>
+      {t("sm.sep")}
+      {model}
+    </span>
+  );
+}
+
 // StepMarker is where a pass of a step began: a divider in the stream
 // with the step's fact as of that pass, when it began or, once done, the
 // slip's stamp at its end and what it took. It
@@ -83,6 +122,7 @@ export function StepMarker({
   const { t } = useTranslation("course");
   const duration = useFormatDuration();
   const name = useStepName();
+  const modelOf = useStepModel();
   const sp = item.span;
   const state = markState(item, wait, rest);
   const step = stepOf(item.course, sp.step, sp.repo);
@@ -117,6 +157,7 @@ export function StepMarker({
     >
       <span className="mk-d" aria-hidden="true" />
       <b>{name(sp.step, sp.repo)}</b>
+      <StepModel model={modelOf(step)} className="mk-m" />
       <span className="mk-f">{fact}</span>
       <span className="mk-t">{time}</span>
       <i className="mk-chev" aria-hidden="true" />
@@ -137,18 +178,11 @@ export function ResultRow({
 }) {
   const { t } = useTranslation("course");
   const name = useStepName();
-  const catalog = useLoadedCatalog();
+  const modelOf = useStepModel();
   const step = stepOf(item.course, item.step, item.repo);
   if (!step) return null;
   const fact = summary(t, step, { course: item.course });
   const data = full ? resultData(item.course, step) : undefined;
-  // The plan check names the model that read the plan.
-  const model =
-    step.id === "plan_check" && step.model
-      ? step.provider
-        ? modelLabel(catalog, step.provider, step.model)
-        : step.model
-      : undefined;
   return (
     <section
       className={data ? "res" : "res res-old"}
@@ -156,12 +190,7 @@ export function ResultRow({
     >
       <header className="res-h">
         <b>{name(step.id, step.repo)}</b>
-        {model && (
-          <span className="res-m">
-            {t("sm.sep")}
-            {model}
-          </span>
-        )}
+        <StepModel model={modelOf(step)} className="res-m" />
         <span className="res-f">{fact}</span>
         {!data && <span className="res-t">{timeOf(item.at)}</span>}
       </header>

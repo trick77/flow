@@ -646,7 +646,14 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const listedSession = useCallback(
     (id: string) => {
       const s = listed.get(id);
-      return s && { title: s.title, status: s.status };
+      return (
+        s && {
+          title: s.title,
+          status: s.status,
+          provider: s.provider,
+          model: s.model,
+        }
+      );
     },
     [listed],
   );

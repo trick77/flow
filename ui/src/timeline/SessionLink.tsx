@@ -5,13 +5,22 @@ import {
   type ReactNode,
 } from "react";
 
-import type { SessionStatus } from "../api/types.gen";
+import type { Provider, SessionStatus } from "../api/types.gen";
 import { pathForRoute } from "../shell/route";
 
-// ListedSession is what the session list says of a session: its title and
-// status; undefined: not listed. null (no provider): nothing is known.
+// ListedSession is what the session list says of a session: its title,
+// status and model; undefined: not listed. null (no provider): nothing is
+// known.
 export const ListedSession = createContext<
-  ((id: string) => { title: string; status: SessionStatus } | undefined) | null
+  | ((id: string) =>
+      | {
+          title: string;
+          status: SessionStatus;
+          provider?: Provider;
+          model?: string;
+        }
+      | undefined)
+  | null
 >(null);
 
 // OpenSession is how a link inside the timeline opens another session in place; null (no provider): a plain link.

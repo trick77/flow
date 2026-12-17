@@ -121,6 +121,17 @@
 .mk.wait b {
   color: var(--color-sun);
 }
+/* The model the pass ran on: right after the name, its separator the gap;
+   short of room the fact gives way, a long model id is cut at its cap. */
+.mk-m {
+  flex: none;
+  max-width: 40%;
+  margin-left: -10px;
+  overflow: hidden;
+  color: var(--color-faint);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .mk-f {
   min-width: 0;
   overflow: hidden;
@@ -270,7 +281,7 @@
   color: var(--color-muted);
   font-weight: 500;
 }
-/* The plan check's model: right after the title, its separator the gap;
+/* The step's model: right after the title, its separator the gap;
    short of room it gives way first. */
 .res-m {
   flex: 0 10 auto;

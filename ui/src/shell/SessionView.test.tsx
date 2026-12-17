@@ -643,7 +643,9 @@ describe("SessionView", () => {
       expect(rowNames(slip)).toEqual(ROWS);
       const planning = within(slip).getByRole("region", { name: "Planning" });
       expect(within(planning).getByText("this session")).toBeInTheDocument();
-      expect(within(slip).getByText("Built in Target")).toHaveClass("wo-foot");
+      expect(
+        within(slip).getByText("Built in Target · claude-opus"),
+      ).toHaveClass("wo-foot");
       fireEvent.click(within(slip).getByRole("button", { name: /^Units/ }));
       expect(openSession).toHaveBeenCalledWith("wo-build");
       expect(screen.getByText(shellEn.frozenBuilt)).toBeInTheDocument();
@@ -686,9 +688,9 @@ describe("SessionView", () => {
         await screen.findByText("On it");
         const slip = slipOfPage(container);
         expect(rowNames(slip)).toEqual(["Planv3", "Plan check"]);
-        expect(within(slip).getByText("Built in Simple")).toHaveClass(
-          "wo-foot",
-        );
+        expect(
+          within(slip).getByText("Built in Simple · claude-opus"),
+        ).toHaveClass("wo-foot");
         expect(screen.getByText(shellEn.frozenBuilt)).toBeInTheDocument();
       });
 
