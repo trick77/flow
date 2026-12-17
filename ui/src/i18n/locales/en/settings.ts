@@ -150,6 +150,9 @@ export const settings = {
   sandboxUpdate: "Update available",
   sandboxOutdatedHint:
     "The sandbox was built from an older base image, or runs older agent CLIs than this Flow release pins. Rebuild it to bring it up to date.",
+  sandboxAutoUpdate: "Update automatically",
+  sandboxAutoUpdateHint:
+    "Rebuilds when a new base image is published and no session is working. Pending approvals and questions expire; dev servers, background jobs, an agent's own timers and Docker data in the sandbox are lost. Schedules that come due meanwhile start after it.",
   sandboxStart: "Start",
   sandboxStop: "Stop",
   sandboxRebuild: "Rebuild",

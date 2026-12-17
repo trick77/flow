@@ -290,7 +290,7 @@ export function SettingsPage({
               <h2 id="set-sandbox">{t("sandbox")}</h2>
               <p className="sec-hint">{t("sandboxHint")}</p>
             </div>
-            <SandboxSection sandbox={sandbox} />
+            <SandboxSection sandbox={sandbox} profile={loaded.profile} />
           </section>
           <section className="set-sec" aria-labelledby="set-network">
             <div>

@@ -9,13 +9,15 @@ import {
   sandboxDot,
   sandboxStale,
   sandboxStartable,
+  updateProfile,
   type SandboxAction,
 } from "../api";
-import type { Sandbox, SandboxState } from "../api/types.gen";
+import type { Profile, Sandbox, SandboxState } from "../api/types.gen";
 import { formatDateTime } from "../i18n/format";
 import { clear, show } from "../notify";
 import { Icon } from "../shell";
 import { useSandboxStep } from "../shell/sandboxStep";
+import { SettingLine } from "./SettingRow";
 import { SetupLog } from "./SetupLog";
 
 const stateKeys = {
@@ -122,10 +124,17 @@ const pillTone = {
 } as const;
 
 // SandboxSection is the one sandbox every project runs in: its state, when it
-// was last used, its flowd, why it failed, and Start, Stop
+// was last used, its flowd, why it failed, the auto-update switch (saved on
+// the profile) and Start, Stop
 // and Rebuild (which asks first). The state comes from the app stream alone:
 // an action's answer may be older than an event the stream has shown.
-export function SandboxSection({ sandbox: sb }: { sandbox?: Sandbox }) {
+export function SandboxSection({
+  sandbox: sb,
+  profile,
+}: {
+  sandbox?: Sandbox;
+  profile?: Profile;
+}) {
   const { t } = useTranslation("settings");
   const [sending, setSending] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -155,12 +164,63 @@ export function SandboxSection({ sandbox: sb }: { sandbox?: Sandbox }) {
   }
   if (showLog && !setupFailed && !settingUp) setShowLog(false);
 
+  // The auto-update switch holds the profile's value and saves each change
+  // at once (updateProfile); a refused save puts it back and says why in a
+  // slot of its own. It shows whatever the sandbox's state is, disabled
+  // until the profile is known.
+  const [auto, setAuto] = useState<boolean | undefined>(
+    profile?.sandboxAutoUpdate,
+  );
+  const [sawProfile, setSawProfile] = useState(profile);
+  if (profile !== sawProfile) {
+    setSawProfile(profile);
+    setAuto(profile?.sandboxAutoUpdate);
+  }
+  const toggleAuto = (value: boolean) => {
+    const slot = "sandbox-auto-update";
+    clear(slot);
+    setAuto(value);
+    updateProfile({ sandboxAutoUpdate: value }).then(
+      (p) => setAuto(p.sandboxAutoUpdate),
+      (err: unknown) => {
+        setAuto(!value);
+        show(slot, {
+          title: t("actionFailed", { ns: "notify" }),
+          body: t(errorCode(err), { ns: "errors" }),
+          icon: "alert",
+          error: true,
+        });
+      },
+    );
+  };
+  const autoLine = (
+    <SettingLine
+      label={t("sandboxAutoUpdate")}
+      note={t("sandboxAutoUpdateHint")}
+      control={
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={auto ?? false}
+            disabled={profile === undefined}
+            onChange={(e) => toggleAuto(e.target.checked)}
+          />
+          <span className="box" aria-hidden="true">
+            <Icon name="check" />
+          </span>
+          <span className="sr">{t("sandboxAutoUpdate")}</span>
+        </label>
+      }
+    />
+  );
+
   if (!sb) {
     return (
       <div className="conn">
         <p className="conn-row tok-empty" role="status">
           {t("sandboxUnknown")}
         </p>
+        {autoLine}
       </div>
     );
   }
@@ -325,6 +385,7 @@ export function SandboxSection({ sandbox: sb }: { sandbox?: Sandbox }) {
           </div>
         )}
       </div>
+      {autoLine}
     </div>
   );
 }

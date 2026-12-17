@@ -68,6 +68,14 @@ export const shell = {
   sandboxStepEnv: "Preparing the environment…",
   sandboxStepCheckout: "Fetching {{repo}}…",
   sandboxStepSetupScript: "Running the setup script of {{repo}}…",
+  // The sticky notice after the sandbox rebuilt itself (Sandbox.autoUpdate);
+  // closing it marks it seen. The body: the agent CLI versions that changed,
+  // or a plain sentence, and when the rebuild ran.
+  sandboxUpdated: "Sandbox updated",
+  sandboxUpdatedVersion: "{{name}} {{from}} → {{to}}",
+  sandboxUpdatedRebuilt: "Rebuilt from the new base image",
+  sandboxUpdatedBody: "{{what}} · {{time}}",
+  sandboxUpdateSeenFailed: "Could not mark the update as seen",
   // The header's repositories menu of a session in several repositories.
   repoCount_one: "{{n}} repo",
   repoCount_other: "{{n}} repos",

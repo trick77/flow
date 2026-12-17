@@ -29,7 +29,13 @@ import {
   usePresence,
   usePushSync,
 } from "./notifications";
-import { clear, Notifications, show, useSandboxNotice } from "./notify";
+import {
+  clear,
+  Notifications,
+  show,
+  useSandboxNotice,
+  useSandboxUpdateNotice,
+} from "./notify";
 import { ArchivedPage, ProjectsPage, SettingsPage } from "./pages";
 import {
   parseLabel,
@@ -497,6 +503,8 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   }, []);
   // The one sandbox's state: a notice in the stack.
   useSandboxNotice(sandbox, () => navigate("settings"), view === "settings");
+  // The sticky "Sandbox updated" while its rebuild by itself is unseen.
+  useSandboxUpdateNotice(sandbox);
   // A launcher pick or a project's "+" (projectId) switches New session to
   // that project, a spec session to build from or revise (spec) to that
   // spec; plain New session keeps what it shows.

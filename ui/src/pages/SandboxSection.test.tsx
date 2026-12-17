@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
+import type { Profile } from "../api/types.gen";
 import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
 import { json, routeFetch } from "../test/routeFetch";
@@ -8,6 +9,8 @@ import { SandboxSection } from "./SandboxSection";
 const en = resources.en.settings;
 const errors = resources.en.errors;
 const setupLog = resources.en.projects.setupLog;
+
+const profile = { sandboxAutoUpdate: true } as Profile;
 
 const row = () => screen.getByRole("group", { name: en.sandbox });
 const buttons = () =>
@@ -112,5 +115,42 @@ describe("SandboxSection", () => {
     expect(screen.getByLabelText(setupLog).textContent).toBe(
       "== dev/a (web): .flow/setup.sh ==\nexit 1",
     );
+  });
+
+  it("shows the profile's auto-update switch and saves a change at once", async () => {
+    const calls = routeFetch({
+      "PATCH /api/profile": json(200, { sandboxAutoUpdate: false }),
+    });
+    render(<SandboxSection sandbox={{ state: "warm" }} profile={profile} />);
+    const on = screen.getByRole("checkbox", { name: en.sandboxAutoUpdate });
+    expect(on).toBeChecked();
+    await act(async () => {
+      fireEvent.click(on);
+    });
+    expect(on).not.toBeChecked();
+    expect(calls[calls.length - 1]).toEqual({
+      method: "PATCH",
+      url: "/api/profile",
+      body: { sandboxAutoUpdate: false },
+    });
+  });
+
+  it("puts the switch back and says why when the save fails", async () => {
+    routeFetch({ "PATCH /api/profile": json(500, { code: "internal" }) });
+    render(<Notifications />);
+    render(<SandboxSection sandbox={{ state: "warm" }} profile={profile} />);
+    const on = screen.getByRole("checkbox", { name: en.sandboxAutoUpdate });
+    await act(async () => {
+      fireEvent.click(on);
+    });
+    expect(on).toBeChecked();
+    expect(screen.getByRole("alert")).toHaveTextContent(errors.internal);
+  });
+
+  it("holds its switch back until the profile is known", () => {
+    render(<SandboxSection sandbox={{ state: "warm" }} />);
+    expect(
+      screen.getByRole("checkbox", { name: en.sandboxAutoUpdate }),
+    ).toBeDisabled();
   });
 });
