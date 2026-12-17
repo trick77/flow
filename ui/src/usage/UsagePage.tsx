@@ -681,7 +681,7 @@ export function UsagePage({ onBack }: { onBack?: () => void }) {
                       <div className="up-sess-row conn-row" key={s.sessionId}>
                         <div className="up-sess-main">
                           <div className="up-sess-title">
-                            {s.deleted
+                            {s.deleted && !s.title
                               ? t("deletedSession")
                               : s.title || t("untitledSession")}
                           </div>

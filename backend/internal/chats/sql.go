@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/trick77/flow/internal/store"
 )
@@ -91,6 +92,58 @@ func (s SQL) Update(ctx context.Context, c Chat) error {
 		return err
 	}
 	return affected(res)
+}
+
+// SetFollowed records how far the chat's follower processed its log: one write per processed event.
+func (s SQL) SetFollowed(ctx context.Context, id string, seq int64) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE chats SET followed_seq = ? WHERE id = ?`, seq, id)
+	if err != nil {
+		return err
+	}
+	return affected(res)
+}
+
+// SetAnswered records the turn end at seq: no answer runs any more, the last answer's event is the seq, updated_at
+// moves and failed says whether the turn ended in error or was lost. One write, so a restart in between never loses
+// the end.
+func (s SQL) SetAnswered(ctx context.Context, id string, seq int64, failed bool, at time.Time) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE chats SET running = 0, failed = ?, followed_seq = ?, answered_seq = ?,
+		updated_at = ? WHERE id = ?`, failed, seq, seq, store.Format(at), id)
+	if err != nil {
+		return err
+	}
+	return affected(res)
+}
+
+// SetFailed records that the chat's run ended without a turn end: no answer runs any more and the last one failed,
+// answered_seq staying the follower's (so the chat reads unread until seen).
+func (s SQL) SetFailed(ctx context.Context, id string, at time.Time) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE chats SET running = 0, failed = 1, answered_seq = followed_seq,
+		updated_at = ? WHERE id = ?`, store.Format(at), id)
+	if err != nil {
+		return err
+	}
+	return affected(res)
+}
+
+// SetSeen records how far the owner saw the chat.
+func (s SQL) SetSeen(ctx context.Context, id string, seq int64) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE chats SET seen_seq = ? WHERE id = ?`, seq, id)
+	if err != nil {
+		return err
+	}
+	return affected(res)
+}
+
+// Beyond lists the live chats past the newest keep ones, oldest first: the ones eviction takes.
+func (s SQL) Beyond(ctx context.Context, keep int) ([]Chat, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+columns+` FROM chats WHERE removed_at IS NULL
+		ORDER BY updated_at DESC, id DESC LIMIT -1 OFFSET ?`, keep)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	return scanAll(rows)
 }
 
 // Delete removes one chat, ErrNotFound when there is none.

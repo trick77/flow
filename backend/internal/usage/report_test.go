@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/chats"
 	"github.com/trick77/flow/internal/metering"
 )
 
@@ -51,6 +52,43 @@ func (r *rig) usageReport(t *testing.T, query string) apitypes.UsageReport {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// The Flow chat's usage is its own line, named here (no project row names it), and its rows carry the chat's title
+// and link to no session; a helper call bound to no project stays the unnamed line it was.
+func TestUsageReport_flowChat(t *testing.T) {
+	r := newRig(t)
+	r.api.Now = func() time.Time { return t0.Add(12 * time.Hour) }
+	r.exec(t, `INSERT INTO chats (id, title, created_at, updated_at) VALUES ('chat-1', 'Why does the cache miss?',
+		?, ?)`, t0, t0)
+	r.turnIn(t, metering.Turn{SessionID: "chat-1", Turn: "t1", Model: "claude-opus-5-5"}, chats.UsageProject,
+		t0.Add(time.Hour))
+	r.helper(t, metering.HelperCall{ID: "h1", ProjectID: ""})
+	rep := r.usageReport(t, "?days=7")
+	var chat, empty apitypes.UsageProject
+	for _, p := range rep.Projects {
+		switch p.ProjectID {
+		case chats.UsageProject:
+			chat = p
+		case "":
+			empty = p
+		}
+	}
+	if chat.Name != chats.UsageName {
+		t.Errorf("the chat's line %+v, want named %q", chat, chats.UsageName)
+	}
+	if empty.ProjectID != "" || empty.Name != "" {
+		t.Errorf("the helper calls' line %+v: the empty id must stay unnamed", empty)
+	}
+	var row apitypes.UsageSessionRow
+	for _, s := range rep.Sessions {
+		if s.SessionID == "chat-1" {
+			row = s
+		}
+	}
+	if row.Title != "Why does the cache miss?" || !row.Deleted || row.ProjectName != chats.UsageName {
+		t.Errorf("the chat's row %+v", row)
+	}
 }
 
 func TestUsageReport_windowBounds(t *testing.T) {

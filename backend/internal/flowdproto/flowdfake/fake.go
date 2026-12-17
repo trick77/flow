@@ -28,7 +28,8 @@ import (
 )
 
 // Script yields the drafts of one turn for a delivered message. A draft of kind permission.requested,
-// question.asked or plan.proposed pauses the turn until the matching reply command; the remaining drafts follow.
+// question.asked or plan.proposed pauses the turn until the matching reply command; the remaining drafts follow. A
+// draft of kind turn.ended ends the turn with the outcome it names (an error turn), whatever drafts remain.
 type Script func(text string) []event.EventDraft
 
 // Replay is a script that plays a recorded session's turn content for every message: each durable event of the
@@ -408,6 +409,10 @@ func (f *Fake) EnsureSession(_ context.Context, s flowdproto.SessionSpec) (flowd
 		if reason == "" {
 			reason = event.ResumeReasonMessage
 		}
+		// As the host: a turn the crash left open (KillUnit) is logged lost now, on the start's own turn.
+		if h.turn != "" {
+			f.endTurn(h, event.TurnOutcomeLost, "")
+		}
 		f.append(h, event.KindSessionResumed, "", event.SessionResumed{Reason: reason, ProviderSessionID: s.ID})
 	}
 	// As the host: a held change the log lacks is logged at the start, under its command id.
@@ -542,6 +547,22 @@ func (f *Fake) StopSession(_ context.Context, id string, remove bool) error {
 	}
 	f.notify()
 	return nil
+}
+
+// KillUnit stops the session's host unit as a crash does: no turn end and no status in the log (the host logs the
+// turn lost only at its next start, which EnsureSession then does for the turn left open) and no unit state to
+// guess it from beyond UnitInactive. Its event stream stays open, as flowd's does: the log's own is quiet, and the
+// unit state is a reader's only sign.
+func (f *Fake) KillUnit(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	h, ok := f.sessions[id]
+	if !ok {
+		return
+	}
+	h.state.Unit, h.state.Hello = flowdproto.UnitInactive, false
+	h.state.PeerMessages, h.state.Release, h.state.UserRuns = false, "", 0
+	f.notify()
 }
 
 // SetCleanupFails makes a session's StopSession with remove fail as flowd's does when it cannot remove the
@@ -1099,6 +1120,14 @@ func (f *Fake) resume(h *host) {
 	for len(h.pending) > 0 {
 		d := h.pending[0]
 		h.pending = h.pending[1:]
+		if d.Kind == event.KindTurnEnded {
+			// The script ends the turn itself, with the outcome it names (an error turn, say).
+			var te event.TurnEnded
+			if json.Unmarshal(d.Data, &te) == nil {
+				f.endTurn(h, te.Outcome, "")
+				return
+			}
+		}
 		e := event.Event{V: event.Version, TS: f.Now().UTC(), Session: h.spec.ID, Kind: d.Kind, Turn: h.turn,
 			ParentTool: d.ParentTool, Cmd: d.Cmd, Data: d.Data}
 		if !d.Kind.Durable() {

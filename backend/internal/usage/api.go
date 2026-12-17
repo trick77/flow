@@ -55,6 +55,9 @@ type Ledger interface {
 	StartedSessions(ctx context.Context, from, to string) (map[string]bool, error)
 	// SessionFacts are the live session rows of the window's turns and status changes; a missing one was deleted.
 	SessionFacts(ctx context.Context, from, to string) (map[string]SessionFact, error)
+	// ChatTitles are the chat rows' titles by chat id (the Flow chat, which has no session row); a missing one
+	// was removed with its sandbox cleanup.
+	ChatTitles(ctx context.Context) (map[string]string, error)
 	// ProjectNames are the names of the window's projects; a missing one was deleted.
 	ProjectNames(ctx context.Context, from, to string) (map[string]string, error)
 	// LatestLimits are the last row of each subscription limit series (provider and limit type).

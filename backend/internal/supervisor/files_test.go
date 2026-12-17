@@ -182,3 +182,44 @@ func TestFiles(t *testing.T) {
 		t.Errorf("linked worktree: %d", resp.StatusCode)
 	}
 }
+
+// The files route serves a chat's own directory (layout.ChatDir of its id): a file of a session-shaped directory
+// under its name is never the chat's.
+func TestFiles_chatDir(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	ctx := context.Background()
+	if _, err := r.api.EnsureSession(ctx, chatSpec("c1")); err != nil {
+		t.Fatal(err)
+	}
+	write := func(dir, name, content string) {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(r.root, layout.ChatDir("c1")), "diagram.svg", "<svg/>")
+	write(filepath.Join(r.root, layout.SessionDir("", "c1")), "imposter.svg", "not the chat's")
+	front := httptest.NewServer(r.api.Files("c1"))
+	defer front.Close()
+	do := func(p string) (int, string) {
+		t.Helper()
+		resp, err := http.Get(front.URL + p) //nolint:noctx // the test's own server, closed below
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	if code, body := do("/diagram.svg"); code != http.StatusOK || body != "<svg/>" {
+		t.Errorf("chat's file: %d %q", code, body)
+	}
+	if code, body := do("/imposter.svg"); code != http.StatusNotFound || body == "not the chat's" {
+		t.Errorf("session-shaped directory under the chat's name: %d %q", code, body)
+	}
+}

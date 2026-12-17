@@ -1087,4 +1087,9 @@ func TestNewStartSpec_chat(t *testing.T) {
 	if spec.OwnerPrompt != "Be brief." || spec.Cwd != layout.ChatDir("c1") {
 		t.Errorf("owner prompt %q, cwd %q", spec.OwnerPrompt, spec.Cwd)
 	}
+	// A chat resumes like any session: the second start of it carries resume.
+	if got := claude.NewStartSpec(s, adapterkit.AgentState{Resume: true, Mode: event.PermissionModeAuto}); !got.Resume ||
+		!got.Chat {
+		t.Errorf("a resumed chat start: resume %v, chat %v", got.Resume, got.Chat)
+	}
 }

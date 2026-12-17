@@ -31,7 +31,9 @@ export function TimeTab({ report }: { report: UsageReport }) {
   const longest = time.longest[0];
   const merged = time.mergedSessions > 0;
   const titleOf = (s: UsageTimeSession) =>
-    s.deleted ? t("deletedSession") : s.title || t("untitledSession");
+    s.deleted && !s.title
+      ? t("deletedSession")
+      : s.title || t("untitledSession");
 
   return (
     <>

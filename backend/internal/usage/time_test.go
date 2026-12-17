@@ -72,7 +72,7 @@ func TestTimeOf_classes(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.status, func(t *testing.T) {
 			changes := withAgent(from.Add(time.Hour), []metering.StatusChange{held("s1", c.status, at, time.Minute)})
-			got := timeOf(changes, nil, nil, from, to, loc, nil, nil)
+			got := timeOf(changes, nil, nil, from, to, loc, nil, nil, nil)
 			same(t, "agent", got.AgentMs, c.agent+minute)
 			same(t, "waiting", got.WaitingMs, c.waiting)
 		})
@@ -80,7 +80,7 @@ func TestTimeOf_classes(t *testing.T) {
 	t.Run("no from_at", func(t *testing.T) {
 		c := held("s1", "working", at, time.Minute)
 		c.FromAt = nil
-		got := timeOf([]metering.StatusChange{c}, nil, nil, from, to, loc, nil, nil)
+		got := timeOf([]metering.StatusChange{c}, nil, nil, from, to, loc, nil, nil, nil)
 		same(t, "agent", got.AgentMs, int64(0))
 		same(t, "daily", got.Daily, []apitypes.UsageTimeDay{})
 	})
@@ -96,7 +96,7 @@ func TestTimeOf_clipsToWindow(t *testing.T) {
 		held("s2", "working", to, time.Hour),                         // starts at its end
 		held("s3", "question", from.Add(-time.Hour), 50*time.Hour+1), // waits only: counts nowhere
 	}
-	got := timeOf(changes, nil, nil, from, to, loc, nil, nil)
+	got := timeOf(changes, nil, nil, from, to, loc, nil, nil, nil)
 	same(t, "agent", got.AgentMs, (2 * time.Hour).Milliseconds())
 	same(t, "waiting", got.WaitingMs, (30 * time.Minute).Milliseconds())
 	same(t, "sessions", got.Sessions, 1)
@@ -114,7 +114,7 @@ func TestTimeOf_localDays(t *testing.T) {
 	start := time.Date(2026, 3, 28, 22, 0, 0, 0, loc)
 	end := time.Date(2026, 3, 30, 1, 0, 0, 0, loc)
 	got := timeOf([]metering.StatusChange{held("s1", "working", start, end.Sub(start))}, nil, nil, from, to, loc,
-		nil, nil)
+		nil, nil, nil)
 	same(t, "daily", got.Daily, []apitypes.UsageTimeDay{
 		{Day: "2026-03-28", AgentMs: (2 * time.Hour).Milliseconds()},
 		{Day: "2026-03-29", AgentMs: (23 * time.Hour).Milliseconds()},
@@ -140,7 +140,7 @@ func TestTimeOf_medians(t *testing.T) {
 		{SessionID: "s2", DurationMs: 2000}, {SessionID: "s3", DurationMs: 9000}}
 	inWindow := SessionFact{Merges: []time.Time{at.Add(time.Hour)}}
 	facts := map[string]SessionFact{"s1": inWindow, "s2": inWindow, "s3": inWindow, "s4": inWindow}
-	got := timeOf(changes, turns, nil, from, to, loc, facts, nil)
+	got := timeOf(changes, turns, nil, from, to, loc, facts, nil, nil)
 	same(t, "sessions", got.Sessions, 3)
 	same(t, "merged sessions", got.MergedSessions, 3)
 	same(t, "waiting", got.WaitingMs, (26 * time.Minute).Milliseconds())
@@ -151,7 +151,7 @@ func TestTimeOf_medians(t *testing.T) {
 	// Without a merge in the window s2 leaves the medians, and only them: s1 and s3 are left. Its merges fall
 	// before the window and on its end, which belongs to the next one.
 	facts["s2"] = SessionFact{Merges: []time.Time{from.Add(-time.Minute), to}}
-	unmerged := timeOf(changes, turns, nil, from, to, loc, facts, nil)
+	unmerged := timeOf(changes, turns, nil, from, to, loc, facts, nil, nil)
 	same(t, "sessions without s2's merge", unmerged.Sessions, 3)
 	same(t, "merged sessions without s2's merge", unmerged.MergedSessions, 2)
 	same(t, "agent without s2's merge", unmerged.AgentMs, got.AgentMs)
@@ -164,7 +164,7 @@ func TestTimeOf_medians(t *testing.T) {
 	// waits: s1 approval and idle joined 22, s3 4 min
 	same(t, "median wait", got.MedianWaitMs, (13 * time.Minute).Milliseconds())
 
-	empty := timeOf(nil, nil, nil, from, to, loc, nil, nil)
+	empty := timeOf(nil, nil, nil, from, to, loc, nil, nil, nil)
 	same(t, "empty", empty, apitypes.UsageTime{Daily: []apitypes.UsageTimeDay{},
 		Longest: []apitypes.UsageTimeSession{}})
 }
@@ -191,7 +191,7 @@ func TestTimeOf_startedSessions(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			changes := chainer()("s1", at, "working", 10*time.Minute, "approval", time.Minute, "plan", 2*time.Minute,
 				"question", 3*time.Minute, "idle", 4*time.Minute, "done", 5*time.Minute, "failed", 6*time.Minute)
-			got := timeOf(changes, nil, c.started, from, to, loc, c.facts, nil)
+			got := timeOf(changes, nil, c.started, from, to, loc, c.facts, nil, nil)
 			same(t, "agent", got.AgentMs, c.agent*time.Minute.Milliseconds())
 			same(t, "waiting", got.WaitingMs, c.waiting*time.Minute.Milliseconds())
 			same(t, "median wait", got.MedianWaitMs, c.medianWait*time.Minute.Milliseconds())
@@ -224,7 +224,7 @@ func TestTimeOf_joinedWaits(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := timeOf(withAgent(from.Add(time.Hour), c.changes), nil, nil, from, to, loc, nil, nil)
+			got := timeOf(withAgent(from.Add(time.Hour), c.changes), nil, nil, from, to, loc, nil, nil, nil)
 			same(t, "median wait", got.MedianWaitMs, c.want.Milliseconds())
 		})
 	}
@@ -259,7 +259,7 @@ func TestTimeOf_idleCap(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := timeOf(withAgent(from.Add(h), c.changes), nil, nil, from, to, loc, nil, nil)
+			got := timeOf(withAgent(from.Add(h), c.changes), nil, nil, from, to, loc, nil, nil, nil)
 			same(t, "agent", got.AgentMs, (c.agent + time.Minute).Milliseconds())
 			same(t, "waiting", got.WaitingMs, c.waiting.Milliseconds())
 			same(t, "median wait", got.MedianWaitMs, c.waiting.Milliseconds())
@@ -282,7 +282,7 @@ func TestTimeOf_longest(t *testing.T) {
 	archived := at
 	facts := map[string]SessionFact{"s09": {Title: "Nine", ArchivedAt: &archived}, "s08": {Title: "Eight"}}
 	turns := []WindowTurn{{SessionID: "s09"}, {SessionID: "s09"}}
-	got := timeOf(changes, turns, nil, from, to, loc, facts, map[string]string{"p1": "demo"})
+	got := timeOf(changes, turns, nil, from, to, loc, facts, map[string]string{"p1": "demo"}, nil)
 	var ids []string
 	for _, s := range got.Longest {
 		ids = append(ids, s.SessionID)

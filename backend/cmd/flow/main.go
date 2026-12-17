@@ -28,6 +28,7 @@ import (
 	"github.com/trick77/flow/internal/apitokens"
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/auth"
+	"github.com/trick77/flow/internal/chats"
 	"github.com/trick77/flow/internal/checks"
 	"github.com/trick77/flow/internal/config"
 	"github.com/trick77/flow/internal/configsync"
@@ -188,7 +189,7 @@ func serve(logs *logstore.Store) (err error) {
 			return err
 		}
 		opts.Areas.Decisions = &decisions.API{Store: decisions.SQL{DB: db}}
-		svc, manager, notes, sched, err := wire(base, cfg, db, hub, eg, obs, &opts.Areas,
+		svc, manager, notes, sched, chatSvc, err := wire(base, cfg, db, hub, eg, obs, &opts.Areas,
 			func(svc *sessions.Service, manager *sandboxes.Manager) (*preview.Service, error) {
 				var err error
 				p, err = wirePreviews(cfg, sessions.SQL{DB: db}, manager, svc, &opts)
@@ -238,6 +239,7 @@ func serve(logs *logstore.Store) (err error) {
 			svc.WaitRecap()
 			svc.WaitControl()
 			svc.WaitReports()
+			chatSvc.Wait()
 			manager.WaitJanitor()
 			<-previewPushed
 			<-backedUp
@@ -530,25 +532,25 @@ func notifyService(cfg config.Config, db *sql.DB, log *slog.Logger) *notify.Serv
 func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apitypes.AppEvent], eg *egressParts,
 	obs *decisions.Observer, areas *httpapi.Areas,
 	previews func(*sessions.Service, *sandboxes.Manager) (*preview.Service, error),
-) (*sessions.Service, *sandboxes.Manager, *notify.Service, *schedules.Service, error) {
+) (*sessions.Service, *sandboxes.Manager, *notify.Service, *schedules.Service, *chats.Service, error) {
 	key, err := sealKey(cfg)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	sealer, err := credentials.NewAESSealer(key)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	runtime, err := incus.New(incus.Config{URL: cfg.IncusURL, Project: cfg.IncusProject, Pool: cfg.IncusPool,
 		CertFile: cfg.IncusCert, KeyFile: cfg.IncusKey, ServerCertFile: cfg.IncusServerCert,
 		ReservedCPUs: cfg.SandboxReservedCPUs})
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	projectStore := projects.SQL{DB: db}
 	// Projects from before 0020 get their directory before any sandbox work names a path with it.
 	if err := projectStore.FillDirs(ctx); err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	creds := &credentials.Service{Store: credentials.SQL{DB: db}, Sealer: sealer, Log: areaLog("credentials"),
 		Profile: profile.SQL{DB: db}}
@@ -573,7 +575,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	// Before anything that may call a hook starts (the janitor, Reconcile, the followers, gh.Run).
 	p, err := previews(svc, manager)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	notes := notifyService(cfg, db, areaLog("notifications"))
 	eg.attach(ctx, notes, manager)
@@ -595,7 +597,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	svc.IdleStopAfter = cfg.SessionIdleStop
 	svc.Keys = creds
 	if err := attachHelper(svc, sched, eg.hosts, cfg.Helper, os.LookupEnv, meter, areaLog("helper")); err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	svc.Preferences = func(ctx context.Context) (flowdproto.Preferences, error) {
 		p, err := profile.SQL{DB: db}.Get(ctx)
@@ -610,7 +612,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	cs := &configsync.Service{Profile: profile.SQL{DB: db}, Jobs: manager, Publish: publish, Log: areaLog("configsync")}
 	// A sync the last process left running never ends: recorded failed before anything serves.
 	if err := cs.Recover(ctx); err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	// A host of a provider that syncs the config starts with the owner's synced within hostFreshFor: older (or failed,
 	// or of another repository) it syncs first in a bounded wait; a sync that takes longer finishes on its own, a failed
@@ -655,11 +657,11 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	// Before the followers start: nothing runs yet, so a setup, stop or delete still recorded was cut off. It also
 	// reports the instances without a sandbox row, once per start, whether the janitor runs or not.
 	if err := manager.Reconcile(ctx); err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	svc.GoControl(ctx)
 	if err := svc.Start(ctx); err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	// After the control loop: its first pass waits a tick, so the waits flowd sends again hold their reports first.
 	svc.GoReports(ctx)
@@ -703,6 +705,14 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 			GitHub: "https://api.github.com", TTL: 6 * time.Hour, ErrorTTL: 15 * time.Minute, Log: areaLog("harnesses")}}
 	areas.Sessions = &sessions.API{Service: svc, Keys: creds, ClaudeSignedIn: manager.ClaudeSignedIn}
 	areas.Timeline = &timeline.API{Sessions: svc, Hub: hub}
+	// The Flow chat: its followers run with the sandbox's flowd, its usage is metered under its reserved project
+	// id (chats.UsageProject) and the app stream says when its list changed.
+	chatSvc := &chats.Service{Store: chats.SQL{DB: db}, Sandboxes: manager, Meter: meter, Hub: hub, Publish: publish,
+		Log: areaLog("chats"), Limits: manager.SessionLimits}
+	if err := chatSvc.Start(ctx); err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	areas.Chats = &chats.API{Service: chatSvc, Hub: hub}
 	areas.Usage = &usage.API{Sessions: svc, Ledger: usage.SQL{DB: db}, Zone: profileZone{store: profile.SQL{DB: db}}}
 	areas.System = &system.API{Version: version.String(), Started: time.Now(), DBPath: cfg.DBPath, Sandbox: manager,
 		States: manager.Runtime, Host: manager.Runtime, Projects: projectStore, Sessions: svc.Store,
@@ -711,7 +721,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	areas.Terminals = &terminals.API{Sessions: svc.Store, Projects: projectStore, Sandboxes: manager, Lock: svc.Lock,
 		Touch: svc.Touch}
 	areas.Notifications = &notify.API{Service: notes}
-	return svc, manager, notes, sched, nil
+	return svc, manager, notes, sched, chatSvc, nil
 }
 
 // profileZone reads the owner's time zone for the usage report.

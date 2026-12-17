@@ -1716,12 +1716,12 @@ export interface SchedulePreview {
   nextRuns: string[];
 }
 
-export type AppEventKind = "session.updated" | "session.removed" | "project.updated" | "project.removed" | "sandbox.updated" | "connections.updated" | "profile.updated" | "log.recorded" | "schedule.updated" | "schedule.removed" | "egress.asked" | "egress.settled" | "egress.described";
-export const APP_EVENT_KIND_VALUES: readonly AppEventKind[] = ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded", "schedule.updated", "schedule.removed", "egress.asked", "egress.settled", "egress.described"];
+export type AppEventKind = "session.updated" | "session.removed" | "project.updated" | "project.removed" | "sandbox.updated" | "connections.updated" | "profile.updated" | "log.recorded" | "schedule.updated" | "schedule.removed" | "egress.asked" | "egress.settled" | "egress.described" | "chats.updated";
+export const APP_EVENT_KIND_VALUES: readonly AppEventKind[] = ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded", "schedule.updated", "schedule.removed", "egress.asked", "egress.settled", "egress.described", "chats.updated"];
 
 /**
- * One frame of /api/events; the field named by kind is set. egress.described carries none: hosts got
- * descriptions, re-read the egress lists.
+ * One frame of /api/events; the field named by kind is set. egress.described and chats.updated carry
+ * none: hosts got descriptions / the chat list changed, re-read it.
  */
 export interface AppEvent {
   kind: AppEventKind;
@@ -2125,7 +2125,10 @@ export interface UsageSessionRow {
   projectId: string;
   /** The provider of model. */
   provider: string;
-  /** Its title. Absent: none, or the session is deleted. */
+  /**
+   * Its title. Absent: none, or a deleted session whose title is gone. A chat's row keeps its chat's
+   * title; one whose chat is gone shows "Flow chat".
+   */
   title?: string;
   /** Its project's name. Absent: the project is deleted or there is none. */
   projectName?: string;
@@ -2137,7 +2140,10 @@ export interface UsageSessionRow {
   usage: TokenUsage;
   /** It is archived; false for a deleted one. */
   archived: boolean;
-  /** Its session row is gone; the ledger's rows stay. */
+  /**
+   * Its session row is gone; the ledger's rows stay. The Flow chat's rows have it too: they never had
+   * one, so nothing links to a session.
+   */
   deleted: boolean;
   /** The sum of the reported costs. Absent: none reported, not zero. */
   costUsd?: number;
