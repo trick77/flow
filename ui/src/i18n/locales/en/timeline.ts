@@ -388,6 +388,8 @@ export const timeline = {
       "The mode could not be changed. The previous one stays.",
     mode_unmapped:
       "The agent switched to a permission mode Flow does not show and did not switch back. It may ask before every action.",
+    plan_refused:
+      "The agent switched to plan and did not switch back. A build from a spec runs in auto.",
     model_change_failed: "The model could not be changed.",
     effort_change_failed:
       "The effort could not be changed. The previous one stays.",

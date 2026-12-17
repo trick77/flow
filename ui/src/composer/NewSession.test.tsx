@@ -1214,8 +1214,23 @@ describe("NewSession", () => {
 
     it("sends the spec picked, in auto, and takes it out again", async () => {
       serve(compCatalog);
+      const base = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation(async (input, init) =>
+        String(input) === "/api/projects/p1/ideas"
+          ? json(200, [
+              {
+                id: "i1",
+                projectId: "p1",
+                text: "Dark mode",
+                createdAt: "2026-12-10T10:00:00Z",
+              },
+            ])
+          : base(input, init),
+      );
       const props = view({ sessions });
       await shelf();
+      const ideas = { name: c.ideasOf.replace("{{project}}", "riptide") };
+      expect(await screen.findByRole("region", ideas)).toBeInTheDocument();
       fireEvent.click(buildFrom("Rate limits"));
       expect(screen.getByText(chip("Rate limits"))).toBeInTheDocument();
       expect(screen.getByRole("button", { name: c.specInBox })).toHaveAttribute(
@@ -1223,9 +1238,15 @@ describe("NewSession", () => {
         "true",
       );
       const field = await screen.findByLabelText(c.fromSpecPlaceholder);
+      // Auto, and no choice: a build from a spec never plans. Nor ideas: the
+      // spec's plan is the task.
       expect(
-        screen.getByRole("button", { name: "Permission mode: Auto" }),
-      ).toBeInTheDocument();
+        screen.getByRole("img", { name: "Permission mode: Auto" }),
+      ).toHaveAttribute("title", c.modeFromSpec);
+      expect(
+        screen.queryByRole("button", { name: /^Permission mode:/ }),
+      ).toBeNull();
+      expect(screen.queryByRole("region", ideas)).toBeNull();
       // Out and in again: the chip's button, then the shelf's.
       fireEvent.click(
         screen.getByRole("button", {
@@ -1236,6 +1257,7 @@ describe("NewSession", () => {
       expect(
         screen.getByRole("button", { name: "Permission mode: Plan" }),
       ).toBeInTheDocument();
+      expect(screen.getByRole("region", ideas)).toBeInTheDocument();
       fireEvent.click(buildFrom("Rate limits"));
 
       // A message only adds to the plan.
@@ -1355,9 +1377,9 @@ describe("NewSession", () => {
       expect(modelButton()).toHaveAccessibleName(
         `Model: ${orchestrated}, Claude Code`,
       );
-      // An orchestrated start from a spec keeps the normal mode picker.
+      // An orchestrated start from a spec runs in auto too, not a choice.
       expect(
-        screen.getByRole("button", { name: "Permission mode: Auto" }),
+        screen.getByRole("img", { name: "Permission mode: Auto" }),
       ).toBeInTheDocument();
 
       // Without the spec the composition gives way; back with it, it returns.

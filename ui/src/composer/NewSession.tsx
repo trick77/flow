@@ -411,19 +411,17 @@ export function NewSession({
         choiceKey(unstored.provider.provider, unstored.model.id) ===
           choiceKey(choice.provider.provider, choice.model.id)));
   const modes = (catalog?.modes ?? []).filter((m) => m in modeKeys);
-  // A build from a spec has its plan already: it begins in auto where the
-  // catalog offers it, orchestrated or not.
   const chosenMode =
-    mode ??
-    (fromSpec && modes.includes("auto")
-      ? "auto"
-      : catalog
-        ? defaultMode({ ...catalog, modes })
-        : undefined);
+    mode ?? (catalog ? defaultMode({ ...catalog, modes }) : undefined);
   const composition = choice?.composition;
-  // A spec session plans, whatever was picked for a build: the server holds
-  // it there anyway.
-  const sentMode: PermissionMode | undefined = spec ? "plan" : chosenMode;
+  // A spec session plans, whatever was picked for a build; a build from a
+  // spec has its plan already and runs in auto, orchestrated or not. The
+  // server holds both there anyway.
+  const sentMode: PermissionMode | undefined = spec
+    ? "plan"
+    : fromSpec
+      ? "auto"
+      : chosenMode;
   const auths = choice?.provider.claudeAuths ?? [];
   const chosenAuth =
     choice?.provider.provider === "claude"
@@ -790,7 +788,8 @@ export function NewSession({
       </div>
     );
   } else {
-    ideaList = !revised && (
+    // A revision and a build from a spec have their task: the spec's plan.
+    ideaList = !revised && !fromSpec && (
       <IdeaList
         project={project.name}
         ideas={ideas}
@@ -971,7 +970,23 @@ export function NewSession({
                 )}
               </>
             ) : (
-              sentMode && (
+              sentMode &&
+              (fromSpec ? (
+                // A build from a spec runs in auto: not a choice.
+                <span
+                  className="picker picker-ro"
+                  role="img"
+                  aria-label={t("modeOf", {
+                    mode: t(modeKeys[sentMode].label),
+                  })}
+                  title={t("modeFromSpec")}
+                >
+                  <Icon name="shield" />
+                  <span className="mode-t" aria-hidden="true">
+                    {t(modeKeys[sentMode].label)}
+                  </span>
+                </span>
+              ) : (
                 <Picker
                   label={t("modeOf", { mode: t(modeKeys[sentMode].label) })}
                   heading={t("mode")}
@@ -982,7 +997,7 @@ export function NewSession({
                   <Icon name="shield" />
                   <span className="mode-t">{t(modeKeys[sentMode].label)}</span>
                 </Picker>
-              )
+              ))
             )}
             {authOptions.length > 1 && chosenAuth && (
               <Picker

@@ -160,6 +160,7 @@ describe("notice texts", () => {
     "auth_required",
     "provider_error",
     "mode_change_failed",
+    "plan_refused",
     "model_change_failed",
     "effort_change_failed",
     "draft_too_large",

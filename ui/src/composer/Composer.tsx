@@ -96,6 +96,7 @@ export function Composer({
   effort,
   mode,
   modeCap,
+  fromSpec = false,
   catalog,
   queue = [],
   toolSince,
@@ -144,6 +145,8 @@ export function Composer({
   effort?: Effort;
   mode?: PermissionMode;
   modeCap?: PermissionMode;
+  // A build from a spec runs in auto, never in plan: nothing to switch to.
+  fromSpec?: boolean;
   catalog?: AgentCatalog;
   queue?: readonly Queued[];
   // The earliest start of a foreground tool the running turn still runs.
@@ -554,7 +557,7 @@ export function Composer({
       catalog
         ? toggledMode(settings.pending.mode ?? mode, catalog.modes, modeCap)
         : undefined;
-    if (!next) return false;
+    if (!next || (fromSpec && next === "plan")) return false;
     if (!settingsBusy(settings.pending)) settings.change({ mode: next });
     return true;
   };
@@ -743,6 +746,7 @@ export function Composer({
             model={model}
             mode={mode}
             modeCap={modeCap}
+            fromSpec={fromSpec}
             catalog={catalog}
             turnRunning={running}
             settings={settings}
