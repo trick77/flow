@@ -319,6 +319,25 @@ func (s SQL) SessionFacts(ctx context.Context, from, to string) (map[string]Sess
 	return out, rows.Err()
 }
 
+// ChatTitles implements Ledger: every chat row's title by id. The chats table is the only one that names a chat:
+// it has no session row, and its title is what the usage report shows for its rows.
+func (s SQL) ChatTitles(ctx context.Context) (map[string]string, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT id, title FROM chats`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]string{}
+	for rows.Next() {
+		var id, title string
+		if err := rows.Scan(&id, &title); err != nil {
+			return nil, err
+		}
+		out[id] = title
+	}
+	return out, rows.Err()
+}
+
 // projectNamesQuery reads the names of the window's turn, helper and status change projects.
 const projectNamesQuery = `SELECT id, name FROM projects WHERE id IN (
 	SELECT project_id FROM metering_turns WHERE ended_at >= ? AND ended_at < ?

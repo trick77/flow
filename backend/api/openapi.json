@@ -2189,10 +2189,10 @@
       },
       "AppEventKind": {
         "type": "string",
-        "enum": ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded", "schedule.updated", "schedule.removed", "egress.asked", "egress.settled", "egress.described"]
+        "enum": ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded", "schedule.updated", "schedule.removed", "egress.asked", "egress.settled", "egress.described", "chats.updated"]
       },
       "AppEvent": {
-        "type": "object", "description": "One frame of /api/events; the field named by kind is set. egress.described carries none: hosts got descriptions, re-read the egress lists.",
+        "type": "object", "description": "One frame of /api/events; the field named by kind is set. egress.described and chats.updated carry none: hosts got descriptions / the chat list changed, re-read it.",
         "required": ["kind"],
         "properties": {
           "kind": { "$ref": "#/components/schemas/AppEventKind" },
@@ -2451,13 +2451,13 @@
           "sessionId": { "type": "string", "description": "The session's id." },
           "projectId": { "type": "string", "description": "The session's project's id." },
           "provider": { "type": "string", "description": "The provider of model." },
-          "title": { "type": "string", "description": "Its title. Absent: none, or the session is deleted." },
+          "title": { "type": "string", "description": "Its title. Absent: none, or a deleted session whose title is gone. A chat's row keeps its chat's title; one whose chat is gone shows \"Flow chat\"." },
           "projectName": { "type": "string", "description": "Its project's name. Absent: the project is deleted or there is none." },
           "model": { "type": "string", "description": "The model with the highest cost in the window; without any cost, the one with the most tokens." },
           "turns": { "type": "integer", "description": "Its ended turns in the window." },
           "usage": { "$ref": "#/components/schemas/TokenUsage", "description": "Its tokens in the window." },
           "archived": { "type": "boolean", "description": "It is archived; false for a deleted one." },
-          "deleted": { "type": "boolean", "description": "Its session row is gone; the ledger's rows stay." },
+          "deleted": { "type": "boolean", "description": "Its session row is gone; the ledger's rows stay. The Flow chat's rows have it too: they never had one, so nothing links to a session." },
           "costUsd": { "type": "number", "description": "The sum of the reported costs. Absent: none reported, not zero." }
         }
       },

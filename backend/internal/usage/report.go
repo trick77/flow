@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/chats"
 	"github.com/trick77/flow/internal/helper"
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/metering"
@@ -95,6 +96,13 @@ func (a *API) report(ctx context.Context, days int) (apitypes.UsageReport, error
 	if err != nil {
 		return none, err
 	}
+	// The Flow chat has no project and no project row: its reserved id is the line its usage gets in the report,
+	// named here (server-side: the UI holds no string for it).
+	names[chats.UsageProject] = chats.UsageName
+	titles, err := a.Ledger.ChatTitles(ctx)
+	if err != nil {
+		return none, err
+	}
 	return apitypes.UsageReport{
 		From:     from,
 		To:       to,
@@ -106,8 +114,8 @@ func (a *API) report(ctx context.Context, days int) (apitypes.UsageReport, error
 		Projects: projectsOf(rows, names),
 		Roles:    rolesOf(rows, facts),
 		Helpers:  helperTotals(helpers),
-		Sessions: sessionsOf(rows, turns, facts, names),
-		Time:     timeOf(changes, turns, started, from, to, loc, facts, names),
+		Sessions: sessionsOf(rows, turns, facts, names, titles),
+		Time:     timeOf(changes, turns, started, from, to, loc, facts, names, titles),
 	}, nil
 }
 
@@ -415,9 +423,10 @@ func helperTotals(helpers []metering.HelperCall) apitypes.UsageHelpers {
 }
 
 // sessionsOf groups the turn rows by session: its turns, tokens, cost and busiest model, highest cost first,
-// absent last, then tokens, session id; the first eight.
+// absent last, then tokens, session id; the first eight. A chat's rows carry its title (titles, from the chats
+// table) and stay unlinked (deleted): they name no session.
 func sessionsOf(rows []usageRow, turns []WindowTurn, facts map[string]SessionFact,
-	names map[string]string) []apitypes.UsageSessionRow {
+	names map[string]string, titles map[string]string) []apitypes.UsageSessionRow {
 	turnsOf := map[string]int{}
 	for _, t := range turns {
 		turnsOf[t.SessionID]++
@@ -441,7 +450,15 @@ func sessionsOf(rows []usageRow, turns []WindowTurn, facts map[string]SessionFac
 		if fact, ok := facts[id]; ok {
 			u.Title, u.Archived = fact.Title, fact.ArchivedAt != nil
 		} else {
+			// No session row: a deleted session, or a chat's (its row is in the chats table alone). The chat's own
+			// title goes out; one whose row is gone keeps its line's name.
 			u.Deleted = true
+			switch {
+			case titles[id] != "":
+				u.Title = titles[id]
+			case u.ProjectID == chats.UsageProject:
+				u.Title = chats.UsageName
+			}
 		}
 		u.ProjectName = names[u.ProjectID]
 		out = append(out, u)

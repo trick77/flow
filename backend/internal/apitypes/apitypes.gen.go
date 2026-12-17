@@ -2051,13 +2051,14 @@ const (
 	AppEventKindEgressAsked        AppEventKind = "egress.asked"
 	AppEventKindEgressSettled      AppEventKind = "egress.settled"
 	AppEventKindEgressDescribed    AppEventKind = "egress.described"
+	AppEventKindChatsUpdated       AppEventKind = "chats.updated"
 )
 
 // AppEventKindValues lists every AppEventKind.
-var AppEventKindValues = []AppEventKind{AppEventKindSessionUpdated, AppEventKindSessionRemoved, AppEventKindProjectUpdated, AppEventKindProjectRemoved, AppEventKindSandboxUpdated, AppEventKindConnectionsUpdated, AppEventKindProfileUpdated, AppEventKindLogRecorded, AppEventKindScheduleUpdated, AppEventKindScheduleRemoved, AppEventKindEgressAsked, AppEventKindEgressSettled, AppEventKindEgressDescribed}
+var AppEventKindValues = []AppEventKind{AppEventKindSessionUpdated, AppEventKindSessionRemoved, AppEventKindProjectUpdated, AppEventKindProjectRemoved, AppEventKindSandboxUpdated, AppEventKindConnectionsUpdated, AppEventKindProfileUpdated, AppEventKindLogRecorded, AppEventKindScheduleUpdated, AppEventKindScheduleRemoved, AppEventKindEgressAsked, AppEventKindEgressSettled, AppEventKindEgressDescribed, AppEventKindChatsUpdated}
 
-// AppEvent: One frame of /api/events; the field named by kind is set. egress.described carries none: hosts got
-// descriptions, re-read the egress lists.
+// AppEvent: One frame of /api/events; the field named by kind is set. egress.described and chats.updated carry
+// none: hosts got descriptions / the chat list changed, re-read it.
 type AppEvent struct {
 	Kind      AppEventKind    `json:"kind"`
 	Session   *SessionSummary `json:"session,omitempty"`
@@ -2466,7 +2467,8 @@ type UsageSessionRow struct {
 	ProjectID string `json:"projectId"`
 	// The provider of model.
 	Provider string `json:"provider"`
-	// Its title. Absent: none, or the session is deleted.
+	// Its title. Absent: none, or a deleted session whose title is gone. A chat's row keeps its chat's title; one
+	// whose chat is gone shows "Flow chat".
 	Title string `json:"title,omitempty"`
 	// Its project's name. Absent: the project is deleted or there is none.
 	ProjectName string `json:"projectName,omitempty"`
@@ -2478,7 +2480,8 @@ type UsageSessionRow struct {
 	Usage TokenUsage `json:"usage"`
 	// It is archived; false for a deleted one.
 	Archived bool `json:"archived"`
-	// Its session row is gone; the ledger's rows stay.
+	// Its session row is gone; the ledger's rows stay. The Flow chat's rows have it too: they never had one, so
+	// nothing links to a session.
 	Deleted bool `json:"deleted"`
 	// The sum of the reported costs. Absent: none reported, not zero.
 	CostUSD *float64 `json:"costUsd,omitempty"`

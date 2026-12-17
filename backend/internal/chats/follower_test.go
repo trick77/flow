@@ -1,0 +1,226 @@
+package chats
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/trick77/ship/kit/waittest"
+
+	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/sandboxes"
+)
+
+// The end of an answer: running off, answered at the turn's end, the unit stopped after it, the owner told. A turn
+// that ended interrupted is no failure; one in error or lost is.
+func TestFollower_endsTheAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		outcome event.TurnOutcome
+		failed  bool
+	}{
+		{"completed", event.TurnOutcomeCompleted, false},
+		{"interrupted", event.TurnOutcomeInterrupted, false},
+		{"error", event.TurnOutcomeError, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.fake.Script = endScript(t, tc.outcome)
+			h.start(t)
+			c, err := h.svc.Create(t.Context(), "Why?")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := h.waitRow(t, c.ID, "the answer", func(c Chat) bool { return !c.Running })
+			if got.Failed != tc.failed || got.AnsweredSeq == 0 || got.FollowedSeq != got.AnsweredSeq {
+				t.Errorf("row %+v", got)
+			}
+			if !got.Unread() {
+				t.Errorf("row %+v: want unread until seen", got)
+			}
+			if st, err := h.fake.Session(t.Context(), c.ID); err != nil || st.Unit != flowdproto.UnitInactive {
+				t.Errorf("unit after the answer: %+v, %v", st, err)
+			}
+			if h.published() < 2 { // create, then the end
+				t.Errorf("%d chats.updated, want the create's and the end's", h.published())
+			}
+		})
+	}
+}
+
+// A unit that dies without a turn end leaves nothing in the log and its stream goes on: the follower's unit check
+// is all that sees it, and the chat fails. The next question works: the turn the crash left open is logged lost at
+// the start and is not this answer's end.
+func TestFollower_unitDiesWithoutATurnEnd(t *testing.T) {
+	h := newHarness(t)
+	h.fake.Script = askScript(t)
+	h.start(t)
+	c, err := h.svc.Create(t.Context(), "Why?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.waitRow(t, c.ID, "the turn", func(c Chat) bool { return c.FollowedSeq > 0 })
+	before := h.published()
+	h.fake.KillUnit(c.ID)
+	got := h.waitRow(t, c.ID, "the failure", func(c Chat) bool { return !c.Running })
+	if !got.Failed || !got.Unread() {
+		t.Errorf("row %+v, want failed and unread", got)
+	}
+	if got.AnsweredSeq != got.FollowedSeq {
+		t.Errorf("row %+v: answered_seq %d, want the follower's %d (unread until seen)", got, got.AnsweredSeq,
+			got.FollowedSeq)
+	}
+	if h.published() != before+1 {
+		t.Errorf("%d chats.updated for the failure, want 1", h.published()-before)
+	}
+
+	// The next question clears the failure and answers.
+	h.fake.Script = endScript(t, event.TurnOutcomeCompleted)
+	if err := h.svc.Ask(t.Context(), c.ID, "And?"); err != nil {
+		t.Fatal(err)
+	}
+	got = h.waitRow(t, c.ID, "the second answer", func(c Chat) bool { return !c.Running && c.AnsweredSeq > got.AnsweredSeq })
+	if got.Failed {
+		t.Errorf("row %+v: the answer of the second question failed the chat", got)
+	}
+}
+
+// The unit check spares a healthy answer: a turn that runs on (its stream quiet) is never failed by a check that
+// ran while it did.
+func TestFollower_checkSparesAHealthyTurn(t *testing.T) {
+	h := newHarness(t)
+	h.fake.Script = askScript(t)
+	h.start(t)
+	c, err := h.svc.Create(t.Context(), "Why?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.waitRow(t, c.ID, "the turn", func(c Chat) bool { return c.FollowedSeq > 0 })
+	// A check must have run before the assertion: the unit was proven while the turn ran.
+	waittest.For(t, "a unit check", func() bool { return h.counted.looked.Load() > 0 })
+	if got := h.row(t, c.ID); !got.Running || got.Failed {
+		t.Errorf("row %+v: a healthy turn was judged failed", got)
+	}
+}
+
+// A restart before the turn end catches the end up: each event reaches the meter once (nothing twice) and the end
+// is set once.
+func TestFollower_restartBeforeTheTurnEnd(t *testing.T) {
+	h := newHarness(t)
+	log, last := seededLog(t, "c1", event.TurnOutcomeCompleted)
+	h.fake.Seed("c1", log, last)
+	if err := h.svc.Store.Insert(t.Context(), Chat{ID: "c1", Title: "Why?", CreatedAt: h.clock,
+		UpdatedAt: h.clock, Running: true, FollowedSeq: 2}); err != nil {
+		t.Fatal(err)
+	}
+	h.start(t)
+	got := h.waitRow(t, "c1", "the caught-up end", func(c Chat) bool { return !c.Running })
+	if got.AnsweredSeq != last || got.Failed {
+		t.Errorf("row %+v, want the end at %d", got, last)
+	}
+	for seq := range int64(4) {
+		if n := h.meter.once(seq + 1); n > 1 {
+			t.Errorf("seq %d metered %d times", seq+1, n)
+		}
+	}
+	if h.meter.once(1) != 0 || h.meter.once(2) != 0 {
+		t.Errorf("events before followed_seq were metered")
+	}
+}
+
+// A restart after the turn end reached the log but before it was processed catches up on it.
+func TestFollower_restartAfterTheTurnEnd(t *testing.T) {
+	h := newHarness(t)
+	log, last := seededLog(t, "c1", event.TurnOutcomeError)
+	h.fake.Seed("c1", log, last)
+	if err := h.svc.Store.Insert(t.Context(), Chat{ID: "c1", Title: "Why?", CreatedAt: h.clock,
+		UpdatedAt: h.clock, Running: true, FollowedSeq: last - 1}); err != nil {
+		t.Fatal(err)
+	}
+	h.start(t)
+	got := h.waitRow(t, "c1", "the caught-up end", func(c Chat) bool { return !c.Running })
+	if got.AnsweredSeq != last || !got.Failed {
+		t.Errorf("row %+v, want the failed end at %d", got, last)
+	}
+}
+
+// A chat seen before the restart stays seen: no follower starts for one whose answer ended.
+func TestFollower_seenStaysSeen(t *testing.T) {
+	h := newHarness(t)
+	h.fake.Script = endScript(t, event.TurnOutcomeCompleted)
+	h.start(t)
+	c, err := h.svc.Create(t.Context(), "Why?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := h.waitRow(t, c.ID, "the answer", func(c Chat) bool { return !c.Running })
+	if err := h.svc.Seen(t.Context(), c.ID); err != nil {
+		t.Fatal(err)
+	}
+	// A restart: the row goes on as it was, no follower for a chat whose answer ended.
+	restart := &Service{Store: h.svc.Store, Sandboxes: h.sbx, Meter: h.meter,
+		Log: slog.New(slog.DiscardHandler), Now: h.svc.Now}
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := restart.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cancel()
+		restart.Wait()
+	})
+	if again := h.row(t, c.ID); again.SeenSeq != got.AnsweredSeq || again.Unread() {
+		t.Errorf("row after the restart: %+v", again)
+	}
+}
+
+// A sandbox that does not run keeps the chat running: the follower asks again and the answer lands once it is
+// back. Nothing is failed for a sandbox that is down.
+func TestFollower_sandboxDown(t *testing.T) {
+	h := newHarness(t)
+	h.fake.Script = askScript(t)
+	h.sbx.setWarm(sandboxes.ErrNotWarm)
+	h.start(t)
+	c, err := h.svc.Create(t.Context(), "Why?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waittest.For(t, "the follower asking again", func() bool { return h.sbx.warmCount() > 2 })
+	if got := h.row(t, c.ID); !got.Running || got.Failed {
+		t.Errorf("row %+v: a down sandbox failed the chat", got)
+	}
+	h.sbx.setWarm(nil)
+	if err := h.svc.Interrupt(t.Context(), c.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.waitRow(t, c.ID, "the answer", func(c Chat) bool { return !c.Running })
+}
+
+// seededLog is a chat's log as a start finds it: the start, the question and its turn through to the end at the
+// outcome, every event numbered in order.
+func seededLog(t *testing.T, id string, outcome event.TurnOutcome) ([]event.Event, int64) {
+	t.Helper()
+	kinds := []struct {
+		kind    event.EventKind
+		payload any
+	}{
+		{event.KindSessionStarted, event.SessionStarted{Provider: event.ProviderClaude, Model: Model,
+			Effort: Effort, Mode: event.PermissionModeAuto, ProviderSessionID: id}},
+		{event.KindMessageUser, event.UserMessage{MessageID: "m1", Text: "Why?", Origin: event.MessageOriginUser}},
+		{event.KindTurnStarted, event.TurnStarted{}},
+		{event.KindAssistantText, event.AssistantText{BlockID: "b1", Text: "Because."}},
+		{event.KindTurnEnded, event.TurnEnded{Outcome: outcome, DurationMs: 10}},
+	}
+	var out []event.Event
+	for i, k := range kinds {
+		b, err := json.Marshal(k.payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, event.Event{V: event.Version, TS: time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC),
+			Session: id, Kind: k.kind, Data: b, Seq: int64(i + 1)})
+	}
+	return out, int64(len(out))
+}

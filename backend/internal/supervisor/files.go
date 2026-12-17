@@ -42,7 +42,11 @@ func (s *Supervisor) filesRoute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	segs := strings.Split(name, "/")
-	dir := layout.SessionDir(sp.Session.ProjectDir, sp.Session.Name)
+	dir, ok := specSessionDir(sp) // a chat's own directory (layout.ChatDir), else the session's
+	if !ok {
+		notFound()
+		return
+	}
 	if layout.ValidName(segs[0]) &&
 		slices.ContainsFunc(sp.Worktrees, func(wt flowdproto.WorktreeState) bool { return path.Base(wt.Path) == segs[0] }) {
 		dir = layout.Worktree(sp.Session.ProjectDir, sp.Session.Name, segs[0])

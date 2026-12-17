@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/chats"
 	"github.com/trick77/flow/internal/metering"
 )
 
@@ -73,7 +74,8 @@ type piece struct {
 // got no merge says little about how long work takes, and a merge from before the window is not this window's work.
 // turns are the window's ended turns.
 func timeOf(changes []metering.StatusChange, turns []WindowTurn, started map[string]bool, from, to time.Time,
-	loc *time.Location, facts map[string]SessionFact, names map[string]string) apitypes.UsageTime {
+	loc *time.Location, facts map[string]SessionFact, names map[string]string,
+	titles map[string]string) apitypes.UsageTime {
 	out := apitypes.UsageTime{Daily: []apitypes.UsageTimeDay{}, Longest: []apitypes.UsageTimeSession{}}
 	isStarted := func(id string) bool {
 		f, ok := facts[id]
@@ -192,6 +194,12 @@ func timeOf(changes []metering.StatusChange, turns []WindowTurn, started map[str
 			row.Title, row.Archived = fact.Title, fact.ArchivedAt != nil
 		} else {
 			row.Deleted = true
+			switch {
+			case titles[id] != "":
+				row.Title = titles[id]
+			case row.ProjectID == chats.UsageProject:
+				row.Title = chats.UsageName
+			}
 		}
 		out.Longest = append(out.Longest, row)
 	}

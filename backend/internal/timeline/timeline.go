@@ -28,6 +28,7 @@ import (
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/redact"
+	"github.com/trick77/flow/internal/relay"
 	sbx "github.com/trick77/flow/internal/sandboxes"
 	"github.com/trick77/flow/internal/sessions"
 	"github.com/trick77/flow/internal/ssewire"
@@ -66,100 +67,25 @@ func (a *API) heartbeat() time.Duration {
 	return 15 * time.Second
 }
 
-// position is where a stream starts: the larger of ?after and Last-Event-ID, 0 without either. An EventSource that
-// reconnects by itself keeps the URL it opened with, so its ?after lags behind the Last-Event-ID it sends.
-func position(r *http.Request) (int64, bool) {
-	var pos int64
-	for _, v := range []string{r.URL.Query().Get("after"), r.Header.Get("Last-Event-ID")} {
-		if v == "" {
-			continue
-		}
-		n, err := strconv.ParseInt(v, 10, 64)
-		if err != nil || n < 0 {
-			return 0, false
-		}
-		pos = max(pos, n)
-	}
-	return pos, true
-}
-
 // StreamSessionEvents implements httpapi.Timeline: the durable events after the position, then live, as SSE
-// events named "flow" with the seq as id. When the stream from flowd breaks (flowd restart, sandbox restart) it is
-// dialled again from the last seq sent, so the browser sees neither a gap nor a repeat. flowd's stream.caught_up
-// passes through like any ephemeral event, again after every redial. A log flowd does not know ends the stream once
-// the session is archived or gone (logGone); a live session's is dialled again.
+// events named "flow" with the seq as id (relay.Stream, which the chat stream shares). When the stream from flowd
+// breaks (flowd restart, sandbox restart) it is dialled again from the last seq sent, so the browser sees neither a
+// gap nor a repeat. flowd's stream.caught_up passes through like any ephemeral event, again after every redial. A
+// log flowd does not know ends the stream once the session is archived or gone (logGone); a live session's is
+// dialled again.
 func (a *API) StreamSessionEvents(w http.ResponseWriter, r *http.Request) {
 	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
 		return
 	}
-	last, ok := position(r)
-	if !ok {
-		httpapi.WriteError(w, apitypes.Invalid("after"))
-		return
-	}
-	sw, err := ssewire.Open(w)
-	if err != nil {
-		return
-	}
-	defer sw.Close()
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
-	go func() {
-		t := time.NewTicker(a.heartbeat())
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				if sw.Comment() != nil {
-					cancel()
-					return
-				}
-			}
-		}
-	}()
-	// A sandbox that does not run (stopped, failed, none: the browser shows its state from the app stream and offers
-	// the start) is asked again ever more rarely, each time a lock and a look at the instance; a change of the
-	// sandbox (a start) asks at once.
-	changes, unsubscribe := sessions.SandboxChanges(a.Hub)
-	defer unsubscribe()
-	wait := a.retry()
-	for ctx.Err() == nil {
-		sessions.DrainChanges(changes) // only changes after this look count
-		api, err := a.Sessions.Sandboxes.Warm(ctx)
-		if err != nil {
-			sessions.WaitForSandbox(ctx, changes, wait)
-			if sessions.NotRunning(err) {
-				wait = min(wait*2, a.maxRetry())
-			} // any other failure (a busy store) is asked again at the plain retry
-			continue
-		}
-		wait = a.retry()
-		for e, err := range api.Events(ctx, se.ID, last) {
-			if err != nil {
-				if errors.Is(err, flowdproto.ErrNotFound) && a.logGone(ctx, se.ID) {
-					return
-				}
-				a.Sessions.Log.Debug("session stream broke", "session", se.ID, "after", last, "err", err)
-				break
-			}
-			if e.Seq > 0 && e.Seq <= last {
-				continue
-			}
-			if send(sw, e) != nil {
-				return
-			}
-			if e.Seq > 0 {
-				last = e.Seq
-			}
-		}
-		select {
-		case <-ctx.Done():
-		case <-time.After(a.retry()):
-		}
-	}
+	a.relay(func(ctx context.Context) bool { return a.logGone(ctx, se.ID) }).Serve(w, r, se.ID)
+}
+
+// relay is the SSE relay of the session id's log (relay.Stream): the shared loop, with the timeline's waits and its
+// gone rule (logGone).
+func (a *API) relay(gone func(ctx context.Context) bool) relay.Stream {
+	return relay.Stream{Hub: a.Hub, Warm: a.Sessions.Sandboxes.Warm, Gone: gone, Log: a.Sessions.Log,
+		Retry: a.retry(), MaxRetry: a.maxRetry(), Heartbeat: a.heartbeat()}
 }
 
 // logGone: flowd knows no log of the session and its row, read now, is archived or gone, so none will come back (an
@@ -327,18 +253,6 @@ func redactStrings(v any) any {
 		return out
 	}
 	return v
-}
-
-func send(sw *ssewire.Writer, e event.Event) error {
-	b, err := json.Marshal(e)
-	if err != nil {
-		return err
-	}
-	f := ssewire.Frame{Event: "flow", Data: string(b)}
-	if e.Seq > 0 {
-		f.ID = strconv.FormatInt(e.Seq, 10)
-	}
-	return sw.Send(f)
 }
 
 // StreamAppEvents implements httpapi.Timeline: AppEvents as SSE events named "app"; no replay.
