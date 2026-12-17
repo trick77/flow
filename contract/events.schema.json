@@ -991,12 +991,12 @@
     },
     "CourseStepId": {
       "type": "string",
-      "description": "A step of an orchestrated session's course, in course order. mock (a mock round being built) and mock_review (the owner looks at it) appear only once a mock round ran. A spec session's course has only mock, mock_review, plan and plan_check. spec: the approved spec an orchestrator session was started from, in place of mock, mock_review, plan and plan_check; only in such a session's course, done from the start.",
-      "enum": ["spec", "mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release", "deploy"]
+      "description": "A step of an orchestrated session's course, in course order. mock (a mock round being built) and mock_review (the owner looks at it) appear only once a mock round ran. A spec session's course has only mock, mock_review, plan and plan_check. spec: the approved spec an orchestrator session was started from, in place of mock, mock_review, plan and plan_check; only in such a session's course, done from the start. acceptance: what was built, checked against that spec's acceptance criteria; only in such a course, while the spec in force has criteria. A model's judgement: the merge guard never asks for it.",
+      "enum": ["spec", "mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "acceptance", "gate", "merge", "release", "deploy"]
     },
     "CourseState": {
       "type": "string",
-      "description": "A step's stamp. stale: stamped for a commit HEAD has moved past (gate), or, in a spec session, the last plan check read an older plan version than the one proposed since (plan_check). missing: the merge needs it and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let the merge through without it. off: the step does not apply (no pre-push hook, so no gate). none: the step does not happen in this cycle: a round of work that began without a plan (plan, plan_check); it blocks nothing. ci: release of a repository whose own CI releases on every push to its default branch, merged and no version tag on origin holds the merge yet; or a release whose workflow a command of the session dispatched, its run still to end. failed: the last gate run on HEAD failed (gate), or the run of a dispatched release workflow ended without success (release).",
+      "description": "A step's stamp. stale: stamped for a commit HEAD has moved past (gate), or, in a spec session, the last plan check read an older plan version than the one proposed since (plan_check), or work or a revised spec came after the check (acceptance). missing: the merge needs it and Flow did not see it; acceptance, which no merge needs: the branch went on without a check, or its answer was not readable. refused: Flow stopped the merge. overridden: the owner let the merge through without it. off: the step does not apply (no pre-push hook, so no gate). none: the step does not happen in this cycle: a round of work that began without a plan (plan, plan_check); it blocks nothing. ci: release of a repository whose own CI releases on every push to its default branch, merged and no version tag on origin holds the merge yet; or a release whose workflow a command of the session dispatched, its run still to end. failed: the last gate run on HEAD failed (gate), or the run of a dispatched release workflow ended without success (release).",
       "enum": ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none", "ci", "failed"]
     },
     "CourseStep": {
@@ -1018,7 +1018,7 @@
         "spec": { "$ref": "#/$defs/CourseSpec", "description": "spec: the spec session, as the session's first message named it; absent until that message is logged." },
         "selfRelease": { "type": "boolean", "description": "release: the repository's own CI cuts the release on merge, as the host read its workflows; set from the moment that is known, before the merge too, whatever the state. Absent otherwise." },
         "provider": { "$ref": "#/$defs/Provider", "description": "The provider of model." },
-        "model": { "type": "string", "description": "The model the step's latest pass ran on: plan, code_review the turn's; units, fixes, mock the implementer's (subagent or started session) or the turn's; plan_check the plan-reviewer subagent's or its review session's. Absent on steps no model runs (gate, merge, release, deploy, mock_review), before a pass began, or when the host could not tell." }
+        "model": { "type": "string", "description": "The model the step's latest pass ran on: plan, code_review the turn's; units, fixes, mock the implementer's (subagent or started session) or the turn's; plan_check the plan-reviewer subagent's or its review session's; acceptance the acceptance-reviewer subagent's. Absent on steps no model runs (gate, merge, release, deploy, mock_review), before a pass began, or when the host could not tell." }
       }
     },
     "CourseSpec": {
@@ -1124,6 +1124,41 @@
         "findings": { "type": "array", "items": { "$ref": "#/$defs/CourseFinding" }, "description": "Its findings in the order reported; at most 32, the first ones kept (count still says how many there were); absent while it runs or when it had none." }
       }
     },
+    "CourseAcceptanceResult": {
+      "type": "string",
+      "description": "What the acceptance check says of a criterion. met: the code does it. not_met: missing, partial or wrong. changed: done another way than the spec says. not_checked: it could not tell, or its answer left the criterion out.",
+      "enum": ["met", "not_met", "changed", "not_checked"]
+    },
+    "CourseCriterion": {
+      "type": "object",
+      "description": "One acceptance criterion of the approved spec with the check's word on it.",
+      "required": ["id", "text", "result"],
+      "properties": {
+        "id": { "type": "string", "description": "Its number in the spec (AC-3)." },
+        "text": { "type": "string", "description": "The criterion as the spec words it, cut to 300 bytes." },
+        "result": { "$ref": "#/$defs/CourseAcceptanceResult" },
+        "note": { "type": "string", "description": "What the check found, cut to 300 bytes; absent when it gave none." },
+        "evidence": { "type": "string", "description": "Where it saw it (file:line, a test's name), cut to 200 bytes; absent when it named none." }
+      }
+    },
+    "CourseExtra": {
+      "type": "object",
+      "description": "Something built the approved spec does not ask for.",
+      "required": ["what"],
+      "properties": {
+        "what": { "type": "string", "description": "What it is, cut to 300 bytes." },
+        "where": { "type": "string", "description": "Where it is, cut to 200 bytes; absent when none was given." }
+      }
+    },
+    "CourseAcceptance": {
+      "type": "object",
+      "description": "The last acceptance check's answer: every criterion of the spec, in its order.",
+      "required": ["criteria"],
+      "properties": {
+        "criteria": { "type": "array", "items": { "$ref": "#/$defs/CourseCriterion" }, "description": "At most 20." },
+        "extras": { "type": "array", "items": { "$ref": "#/$defs/CourseExtra" }, "description": "At most 5; absent when there are none." }
+      }
+    },
     "CourseMergeMethod": {
       "type": "string",
       "description": "How gh pr merge merged a pull request: the flag it was given (--merge, --squash, --rebase).",
@@ -1207,6 +1242,7 @@
         "mocks": { "type": "array", "items": { "$ref": "#/$defs/CourseMockFile" }, "description": "The .html files the mock rounds of the current cycle wrote, in write order; at most 32, the oldest dropped; absent while there is none." },
         "objections": { "type": "array", "items": { "$ref": "#/$defs/CourseObjection" }, "description": "The plan check passes' objections of the cycle, oldest pass first, each pass's in its order (pass); at most 5 per pass and 20 in all, the oldest pass's dropped first; absent when none had any or their answers were not readable." },
         "passes": { "type": "array", "items": { "$ref": "#/$defs/CoursePass" }, "description": "The code review passes of the current cycle, in order; at most 8, the oldest dropped; absent while there is none." },
+        "acceptance": { "$ref": "#/$defs/CourseAcceptance", "description": "What the cycle's last acceptance check answered; absent while none did. Still there while the step is stale or runs again." },
         "gateLine": { "type": "string", "description": "The last non-empty line the pre-push hook of the push that passed the gate printed (the output before git's own report from its To <url> line on, git's progress lines skipped), ANSI escapes stripped, cut to 200 bytes; absent when that push ran in the background, its hook printed nothing, ran other commands after it, or the gate is not done on the current HEAD." },
         "pull": { "$ref": "#/$defs/CoursePull", "description": "The cycle's pull request; absent while there is none." },
         "release": { "$ref": "#/$defs/CourseRelease", "description": "The cycle's release; absent while none ended ok." },

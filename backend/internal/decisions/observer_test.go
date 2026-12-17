@@ -10,6 +10,7 @@ import (
 
 	"github.com/trick77/ship/kit/waittest"
 
+	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/coursemachine"
 	"github.com/trick77/flow/internal/decide"
 	"github.com/trick77/flow/internal/event"
@@ -347,7 +348,7 @@ func TestUnitReport(t *testing.T) {
 	f.send(event.KindToolStarted, event.ToolStarted{ToolID: "t1", Kind: event.ToolKindSubagent, AgentType: "implementer"})
 	f.send(event.KindCourseUpdated, unitsCourse([]string{"t1"}, nil))
 	// The run reports through its handback; its tool.finished only points there and asks nothing more.
-	seq := f.sendIn("t1", event.KindToolStarted, event.ToolStarted{ToolID: "h1", Name: handbackTool,
+	seq := f.sendIn("t1", event.KindToolStarted, event.ToolStarted{ToolID: "h1", Name: adapterkit.HandbackTool,
 		Kind: event.ToolKindOther, Input: []byte(`{"message":"Done the parser; the gate is red on two tests."}`)})
 	f.send(event.KindToolFinished, event.ToolFinished{ToolID: "t1", Status: event.ToolStatusOk,
 		Output: `This agent's report was delivered to you as a message (its SubagentHandback call).`})
@@ -408,7 +409,7 @@ func TestUnitReportBackgroundAndOutput(t *testing.T) {
 		t.Fatalf("the launch asked: %d rows", n)
 	}
 	// A cut input is the first part of its JSON as a string: taken as it is.
-	seq := f.sendIn("bg", event.KindToolStarted, event.ToolStarted{ToolID: "h", Name: handbackTool,
+	seq := f.sendIn("bg", event.KindToolStarted, event.ToolStarted{ToolID: "h", Name: adapterkit.HandbackTool,
 		Kind: event.ToolKindOther, InputTruncated: true, Input: []byte(`"{\"message\":\"Parser done, tests gr"`)})
 	f.answered(seq, coursemachine.UnitReport)
 	if in := f.ask.input("unit_report"); !strings.Contains(in, "Parser done") {

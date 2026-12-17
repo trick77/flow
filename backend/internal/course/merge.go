@@ -561,11 +561,34 @@ func skipsGate(a string) bool {
 }
 
 // pushArgs are the words after push, when the git words (git's own options first) run push.
-func pushArgs(words []string) ([]string, bool) {
+func pushArgs(words []string) ([]string, bool) { return gitArgs(words, "push") }
+
+// changesWork reports whether a command line runs a git command that changes what the branch itself holds: a commit, a
+// revert, commits or patches taken in, a hard reset. Not a rebase, merge or pull: those bring the base up to date
+// before a push.
+func changesWork(command string) bool {
+	return slices.ContainsFunc(adapterkit.Segments(command), func(seg string) bool {
+		words := launched(strings.Fields(seg))
+		if len(words) < 2 || words[0] != "git" {
+			return false
+		}
+		if slices.ContainsFunc([]string{"commit", "revert", "cherry-pick", "am"}, func(sub string) bool {
+			_, ok := gitArgs(words[1:], sub)
+			return ok
+		}) {
+			return true
+		}
+		args, ok := gitArgs(words[1:], "reset")
+		return ok && slices.Contains(args, "--hard")
+	})
+}
+
+// gitArgs are the words after sub, when the git words (git's own options first) run that subcommand.
+func gitArgs(words []string, sub string) ([]string, bool) {
 	for i := 0; i < len(words); i++ {
 		w := words[i]
 		switch {
-		case w == "push":
+		case w == sub:
 			return words[i+1:], true
 		case w == "-C" || w == "-c" || w == "--git-dir" || w == "--work-tree" || w == "--namespace" ||
 			w == "--super-prefix" || w == "--config-env":

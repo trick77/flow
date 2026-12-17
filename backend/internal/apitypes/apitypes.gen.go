@@ -1458,6 +1458,7 @@ const (
 	CourseStepIdUnits      CourseStepId = "units"
 	CourseStepIdCodeReview CourseStepId = "code_review"
 	CourseStepIdFixes      CourseStepId = "fixes"
+	CourseStepIdAcceptance CourseStepId = "acceptance"
 	CourseStepIdGate       CourseStepId = "gate"
 	CourseStepIdMerge      CourseStepId = "merge"
 	CourseStepIdRelease    CourseStepId = "release"
@@ -1465,7 +1466,7 @@ const (
 )
 
 // CourseStepIdValues lists every CourseStepId.
-var CourseStepIdValues = []CourseStepId{CourseStepIdSpec, CourseStepIdMock, CourseStepIdMockReview, CourseStepIdPlan, CourseStepIdPlanCheck, CourseStepIdUnits, CourseStepIdCodeReview, CourseStepIdFixes, CourseStepIdGate, CourseStepIdMerge, CourseStepIdRelease, CourseStepIdDeploy}
+var CourseStepIdValues = []CourseStepId{CourseStepIdSpec, CourseStepIdMock, CourseStepIdMockReview, CourseStepIdPlan, CourseStepIdPlanCheck, CourseStepIdUnits, CourseStepIdCodeReview, CourseStepIdFixes, CourseStepIdAcceptance, CourseStepIdGate, CourseStepIdMerge, CourseStepIdRelease, CourseStepIdDeploy}
 
 // CourseState is part of the contract.
 type CourseState string
@@ -1601,6 +1602,44 @@ type CoursePass struct {
 	Findings []CourseFinding `json:"findings,omitempty"`
 }
 
+// CourseAcceptanceResult is part of the contract.
+type CourseAcceptanceResult string
+
+// CourseAcceptanceResult values.
+const (
+	CourseAcceptanceResultMet        CourseAcceptanceResult = "met"
+	CourseAcceptanceResultNotMet     CourseAcceptanceResult = "not_met"
+	CourseAcceptanceResultChanged    CourseAcceptanceResult = "changed"
+	CourseAcceptanceResultNotChecked CourseAcceptanceResult = "not_checked"
+)
+
+// CourseAcceptanceResultValues lists every CourseAcceptanceResult.
+var CourseAcceptanceResultValues = []CourseAcceptanceResult{CourseAcceptanceResultMet, CourseAcceptanceResultNotMet, CourseAcceptanceResultChanged, CourseAcceptanceResultNotChecked}
+
+// CourseCriterion: One acceptance criterion with the check's word on it, as course.updated logs it
+// (contract/events.schema.json, CourseCriterion).
+type CourseCriterion struct {
+	ID       string                 `json:"id"`
+	Text     string                 `json:"text"`
+	Result   CourseAcceptanceResult `json:"result"`
+	Note     string                 `json:"note,omitempty"`
+	Evidence string                 `json:"evidence,omitempty"`
+}
+
+// CourseExtra: Something built the approved spec does not ask for, as course.updated logs it
+// (contract/events.schema.json, CourseExtra).
+type CourseExtra struct {
+	What  string `json:"what"`
+	Where string `json:"where,omitempty"`
+}
+
+// CourseAcceptance: The last acceptance check's answer, as course.updated logs it (contract/events.schema.json,
+// CourseAcceptance).
+type CourseAcceptance struct {
+	Criteria []CourseCriterion `json:"criteria"`
+	Extras   []CourseExtra     `json:"extras,omitempty"`
+}
+
 // CourseMergeMethod is part of the contract.
 type CourseMergeMethod string
 
@@ -1687,6 +1726,7 @@ type Course struct {
 	Mocks      []CourseMockFile  `json:"mocks,omitempty"`
 	Objections []CourseObjection `json:"objections,omitempty"`
 	Passes     []CoursePass      `json:"passes,omitempty"`
+	Acceptance *CourseAcceptance `json:"acceptance,omitempty"`
 	GateLine   string            `json:"gateLine,omitempty"`
 	Pull       *CoursePull       `json:"pull,omitempty"`
 	Release    *CourseRelease    `json:"release,omitempty"`
