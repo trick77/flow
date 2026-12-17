@@ -1,0 +1,410 @@
+/* Flow chat: the panel behind the speech-bubble icon at the right end of every
+   header. It folds down beneath the button over the view, shifting nothing.
+   Built from the app's own parts: .icon-btn, the popover surface, the
+   timeline's bubble, answer and meta row, the activity fold. */
+
+.fc-wrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.fc-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  width: 460px;
+  max-width: calc(100vw - 24px);
+  /* The header (48px), the gap under the button and a margin at the foot. */
+  max-height: min(680px, calc(100vh - 72px));
+  overflow: hidden;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 12px;
+  background: var(--color-popover);
+  box-shadow: 0 18px 32px rgba(0, 0, 0, 0.38);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  transform-origin: top right;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fc-pop {
+    animation: fc-fold var(--dur) var(--ease-settle);
+  }
+}
+/* Folds down from the button: grows from its top edge. */
+@keyframes fc-fold {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scaleY(0.92);
+  }
+}
+
+/* The panel's head: what it is and which chat, then recent chats, new chat
+   and close. */
+.fc-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  flex: 0 0 auto;
+  padding: 0 6px 0 14px;
+  border-bottom: 1px solid var(--color-border-strong);
+}
+.fc-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink-bright);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.25rem;
+}
+.fc-title .fc-chat {
+  color: var(--color-muted);
+  font-weight: 400;
+}
+.fc-head .icon-btn svg.i {
+  width: 16px;
+  height: 16px;
+}
+.fc-head .icon-btn:hover {
+  background: var(--color-track);
+}
+.fc-head .icon-btn[aria-pressed="true"] {
+  background: var(--color-track);
+}
+
+.fc-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* Empty: one line and the example questions. */
+.fc-empty {
+  padding: 14px 10px 6px;
+}
+.fc-lead {
+  padding: 0 4px 10px;
+  color: var(--color-ink-dim);
+}
+.fc-sug {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: 8px;
+  color: var(--color-ink-bright);
+  text-align: left;
+  transition: background-color 0.12s;
+}
+.fc-sug:hover,
+.fc-sug:focus-visible {
+  background: var(--color-active);
+}
+.fc-sug svg.i {
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  color: var(--color-muted);
+}
+.fc-sug .d {
+  display: block;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+/* A chat: the session timeline's parts, a size smaller for the panel. */
+.fc-tl {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px 14px 10px;
+}
+.fc-tl > * {
+  min-width: 0;
+}
+.fc-tl:empty {
+  display: none;
+}
+.fc-pop .bubble {
+  max-width: 88%;
+  padding: 9px 13px;
+  font-size: 0.9375rem;
+}
+.fc-pop .answer {
+  font-size: 0.9375rem;
+}
+.fc-pop .answer code {
+  background: var(--color-active);
+}
+.fc-pop .code-copy:hover,
+.fc-pop .code-copy:focus-visible,
+.fc-pop .code-copy.speaking {
+  background: var(--color-track);
+}
+.fc-pop .a-msg > * + * {
+  margin-top: 12px;
+}
+.fc-pop .a-msg > .a-meta {
+  margin-top: 6px;
+}
+
+/* The search step: "Searched 3 projects", its list folded under it. */
+.fc-projs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 18px;
+  padding-left: 2px;
+}
+.fc-projs li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 22px;
+  color: var(--color-trace-title);
+  font-size: 0.8125rem;
+}
+.fc-projs .nm {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The archive, named in place of a project. */
+.fc-projs svg.fc-ar {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  color: var(--color-trace-title);
+}
+/* The steps themselves: the calls, tool and pattern or path, short. */
+.fc-steps {
+  padding: 2px 0 0 2px;
+}
+.fc-steps li {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  color: var(--color-trace);
+  font-size: 0.8125rem;
+  line-height: 1.35rem;
+}
+.fc-steps .verb {
+  flex: 0 0 auto;
+  margin-right: 6px;
+}
+.fc-steps .mono {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+
+/* The failed answer, under its question. */
+.fc-fail {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--color-danger);
+  font-size: 0.8125rem;
+}
+
+/* A session id in an answer: a link to the session, in code's dress. */
+.fc-sess {
+  padding: 0.1rem 0.28rem;
+  border-radius: 0.25rem;
+  background: var(--color-active);
+  color: var(--color-accent-strong);
+  font-family: var(--font-mono);
+  font-size: 0.875em;
+  text-decoration: none;
+}
+.fc-sess:hover {
+  text-decoration: underline;
+}
+
+/* A diagram in an answer: on the code block's ground, a block of its own. */
+.fc-fig {
+  margin: var(--md-gap, 0.75rem) 0;
+  padding: 12px 10px;
+  border: 1px solid var(--color-code-border);
+  border-radius: 8px;
+  background: var(--color-code-bg);
+}
+.fc-fig img {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  height: auto;
+  margin: 0 auto;
+}
+
+/* Recent chats: in place of the chat, under the same head. */
+.fc-recent {
+  padding: 6px 6px 8px;
+}
+.fc-new {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 34px;
+  padding: 0 8px;
+  border-radius: 8px;
+  color: var(--color-ink-dim);
+  text-align: left;
+  transition:
+    background-color 0.12s,
+    color 0.12s;
+}
+.fc-new:hover,
+.fc-new:focus-visible {
+  background: var(--color-active);
+  color: var(--color-ink);
+}
+.fc-recent .pop-h {
+  padding: 10px 8px 4px;
+}
+.fc-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 8px;
+  text-align: left;
+  transition: background-color 0.12s;
+}
+.fc-row + .fc-row {
+  margin-top: 2px;
+}
+.fc-row:hover,
+.fc-row:focus-visible {
+  background: var(--color-active);
+}
+.fc-row[aria-current="true"] {
+  background: var(--color-sel);
+}
+.fc-row .grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.fc-row .t {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink-bright);
+}
+.fc-row .d {
+  display: block;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+.fc-row .now {
+  flex: 0 0 auto;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+.fc-kept {
+  padding: 10px 8px 2px;
+  color: var(--color-faint);
+  font-size: 0.75rem;
+}
+
+/* The foot: the question field. */
+.fc-foot {
+  flex: 0 0 auto;
+  padding: 8px 10px 10px;
+}
+.fc-err {
+  margin: 0 2px 6px;
+  color: var(--color-danger);
+  font-size: 0.75rem;
+}
+.fc-field {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 5px 5px 5px 12px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 14px;
+  background: var(--color-raised);
+}
+.fc-field:focus-within {
+  border-color: var(--color-faint);
+}
+.fc-field textarea {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 28px;
+  max-height: 120px;
+  padding: 4px 0;
+  outline: none;
+  resize: none;
+  color: var(--color-ink-bright);
+  font-size: 0.9375rem;
+  line-height: 1.25rem;
+  field-sizing: content;
+}
+.fc-field textarea::placeholder {
+  color: var(--color-ink-icon);
+}
+.fc-field .send {
+  width: 28px;
+  height: 28px;
+  margin: 0;
+}
+
+/* The dot on the icon: an answer arrived, or one is being written. The
+   sidebar's .rail-dot geometry (sidebar.css), in the unread marker's colour;
+   against the button it sits on, narrow or not. */
+.fc-wrap > .icon-btn {
+  position: relative;
+}
+.fc-dot {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--color-panel);
+  border-radius: 50%;
+  background: var(--color-unread);
+}
+
+/* Narrow: the panel leaves its button and spans the width beneath the
+   header (.hdr is the anchor: position relative). */
+@media (max-width: 900px) {
+  .fc-wrap {
+    position: static;
+  }
+  .fc-pop {
+    top: 100%;
+    left: 0;
+    right: 0;
+    width: auto;
+    max-width: none;
+    max-height: calc(100vh - 48px - 20px);
+    border-width: 0 0 1px;
+    border-radius: 0 0 14px 14px;
+    transform-origin: top center;
+  }
+  .fc-projs {
+    grid-template-columns: 1fr;
+  }
+}

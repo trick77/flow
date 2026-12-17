@@ -20,6 +20,7 @@ import type {
   SessionKind,
   SessionSummary,
 } from "../api/types.gen";
+import { ChatButton } from "../chat";
 import { clear, show, useOwnedSlots } from "../notify";
 import { useAgentName, useCompositionName } from "../shell/agents";
 import { ProjectBadge } from "../shell/ProjectBadge";
@@ -1029,6 +1030,10 @@ export function NewSession({
             </>
           )}
           <h2 className="ttl">{t("newTitle")}</h2>
+        </div>
+        <span className="hdr-spacer" />
+        <div className="hdr-icons">
+          <ChatButton />
         </div>
       </header>
       <div className="center-body">

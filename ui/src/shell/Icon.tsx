@@ -94,6 +94,10 @@ const paths = {
     </>
   ),
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
+  // The Flow chat's speech bubble.
+  chat: (
+    <path d="M6 4.5h12A2.5 2.5 0 0 1 20.5 7v7.5A2.5 2.5 0 0 1 18 17h-6.5l-4.5 3.5V17H6a2.5 2.5 0 0 1-2.5-2.5V7A2.5 2.5 0 0 1 6 4.5z" />
+  ),
   copy: (
     <>
       <rect x="8.5" y="8.5" width="12" height="12" rx="2.5" />

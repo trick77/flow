@@ -4,7 +4,7 @@ import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
 import { PreviewProvider } from "../preview";
 
-import { Markdown } from "./Markdown";
+import { Markdown, MarkdownExtras } from "./Markdown";
 
 function html(text: string): HTMLElement {
   return render(<Markdown text={text} />).container;
@@ -224,5 +224,70 @@ describe("Markdown addresses", () => {
       (await screen.findByRole("alert")).querySelector(".tx")?.textContent,
     ).toBe(resources.en.preview.popupBlocked);
     expect(link?.getAttribute("href")).toBe(url);
+  });
+});
+
+describe("Markdown extras", () => {
+  const extras = {
+    inlineCode: (text: string) =>
+      text === "known" ? <a className="made-code">{text}</a> : undefined,
+    image: (src: string, alt: string) =>
+      /^[A-Za-z0-9._-]+\.svg$/.test(src) ? (
+        <figure className="made-fig">
+          <img src={`/files/${src}`} alt={alt} />
+        </figure>
+      ) : undefined,
+  };
+
+  it("renders what a caller takes of inline code, the rest as code", () => {
+    const el = render(
+      <MarkdownExtras.Provider value={extras}>
+        <Markdown text="Ask `known` or `other`." />
+      </MarkdownExtras.Provider>,
+    ).container;
+    expect(el.querySelector("a.made-code")?.textContent).toBe("known");
+    const codes = el.querySelectorAll("code");
+    expect(codes).toHaveLength(1);
+    expect(codes[0].textContent).toBe("other");
+  });
+
+  it("renders what a caller takes of images, the rest as always", () => {
+    const el = render(
+      <MarkdownExtras.Provider value={extras}>
+        <Markdown text="![Dia](dia.svg) ![Pic](https://example.com/x.svg) ![File](../x.svg)" />
+      </MarkdownExtras.Provider>,
+    ).container;
+    const figs = el.querySelectorAll("figure.made-fig");
+    expect(figs).toHaveLength(1);
+    expect(figs[0].querySelector("img")?.getAttribute("src")).toBe(
+      "/files/dia.svg",
+    );
+    expect(figs[0].querySelector("img")?.getAttribute("alt")).toBe("Dia");
+    expect(el.querySelector("a")?.getAttribute("href")).toBe(
+      "https://example.com/x.svg",
+    );
+    expect(el.textContent).toContain("File (../x.svg)");
+  });
+
+  it("stands a picture it takes alone, out of any paragraph", () => {
+    const el = render(
+      <MarkdownExtras.Provider value={extras}>
+        <Markdown text={"Before.\n\n![Dia](dia.svg)\n\nAfter."} />
+      </MarkdownExtras.Provider>,
+    ).container;
+    // No <p> around the figure (a figure may not live in one).
+    expect(el.querySelector("p figure")).toBeNull();
+    expect(el.querySelector("figure.made-fig")?.parentElement).toBe(el);
+    expect([...el.querySelectorAll("p")].map((p) => p.textContent)).toEqual([
+      "Before.",
+      "After.",
+    ]);
+  });
+
+  it("renders code and images as always without the caller's context", () => {
+    const el = html("Ask `known` and ![Dia](dia.svg).");
+    expect(el.querySelector("code")?.textContent).toBe("known");
+    expect(el.querySelector("img")).toBeNull();
+    expect(el.textContent).toContain("Dia (dia.svg)");
   });
 });

@@ -1,0 +1,527 @@
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { useEffect } from "react";
+
+import type { AppEvent, Chat, Project, SessionSummary } from "../api/types.gen";
+import type { ToolKind, TurnOutcome } from "../contract/events.gen";
+import { resources } from "../i18n/resources";
+import { FakeEventSource } from "../test/fakeEventSource";
+import { mk } from "../test/flowEvents";
+import { json, routeFetch } from "../test/routeFetch";
+import { ChatButton, ChatProvider, useChats, type ChatsState } from "./index";
+import { forgetArchived } from "./sessionLinks";
+
+const en = resources.en.chat;
+const errs = resources.en.errors;
+
+const QUESTION = "Why is the sky blue?";
+const ANSWER = "Rayleigh scattering, in short.";
+const A_ID = "0193a8f2-0000-7000-8000-000000000aaa";
+const B_ID = "0193a8f2-0000-7000-8000-000000000bbb";
+const C_ID = "0193a8f2-0000-7000-8000-000000000ccc";
+
+function chat(over: Partial<Chat> & { id: string }): Chat {
+  return {
+    title: QUESTION,
+    createdAt: "2026-12-16T10:00:00Z",
+    updatedAt: "2026-12-16T11:32:00Z",
+    running: false,
+    failed: false,
+    unread: false,
+    ...over,
+  };
+}
+
+function project(id: string, name: string): Project {
+  return {
+    id,
+    name,
+    repos: [],
+    setup: { state: "done", repos: [] },
+    createdAt: "2026-12-16T10:00:00Z",
+    defaultModel: "",
+  };
+}
+
+function summary(
+  over: Partial<SessionSummary> & { id: string },
+): SessionSummary {
+  return {
+    projectId: "p1",
+    title: "A session",
+    titlePending: false,
+    provider: "claude",
+    model: "claude-opus-5-5",
+    mode: "auto",
+    status: "done",
+    unseen: false,
+    repos: [],
+    branch: "",
+    backgroundTasks: 0,
+    lastActivityAt: "2026-12-16T10:00:00Z",
+    createdAt: "2026-12-16T10:00:00Z",
+    ...over,
+  };
+}
+
+// The chat state the provider holds, for tests to drive its followers.
+let state: ChatsState | null = null;
+
+function Harness({
+  listed = new Map<string, SessionSummary>(),
+  projects = [],
+  onSelect = vi.fn(),
+  openArchived = vi.fn(),
+}: {
+  listed?: Map<string, SessionSummary>;
+  projects?: Project[];
+  onSelect?: (id: string) => void;
+  openArchived?: (target?: { id?: string }) => void;
+}) {
+  const chats = useChats();
+  // The chat state the provider holds, for tests to drive its followers.
+  useEffect(() => {
+    state = chats;
+  });
+  return (
+    <ChatProvider
+      chats={chats}
+      listed={listed}
+      projects={projects}
+      onSelect={onSelect}
+      openArchived={openArchived}
+      EventSource={FakeEventSource}
+    >
+      <header className="hdr">
+        <ChatButton />
+      </header>
+    </ChatProvider>
+  );
+}
+
+type Routes = Parameters<typeof routeFetch>[0];
+
+function setup(
+  routes: Routes = {},
+  props: Parameters<typeof Harness>[0] = {},
+): ReturnType<typeof routeFetch> {
+  const calls = routeFetch({ "GET /api/chats": json(200, []), ...routes });
+  render(<Harness {...props} />);
+  return calls;
+}
+
+const button = () => screen.getByRole("button", { name: en.button });
+
+function openPanel(): HTMLElement {
+  fireEvent.click(button());
+  return screen.getByRole("dialog", { name: en.title });
+}
+
+const field = () =>
+  screen.getByRole("textbox", { name: en.question }) as HTMLTextAreaElement;
+
+function type(text: string): void {
+  fireEvent.change(field(), { target: { value: text } });
+}
+
+// pick clicks a chat in the recent list by its title, once it is listed.
+async function pick(title: string): Promise<void> {
+  fireEvent.click((await screen.findByText(title)).closest("button")!);
+}
+
+function toRecent(): void {
+  fireEvent.click(screen.getByRole("button", { name: en.recent }));
+}
+
+async function openChat(title: string): Promise<void> {
+  toRecent();
+  await pick(title);
+}
+
+const userEvent = (text: string, seq = 1) =>
+  mk("message.user", { messageId: `m${seq}`, text, origin: "user" }, { seq });
+
+const textEvent = (text: string, seq: number) =>
+  mk("assistant.text", { blockId: `b${seq}`, text }, { seq });
+
+const turnEnd = (seq: number, outcome: TurnOutcome = "completed") =>
+  mk("turn.ended", { outcome, durationMs: 100 }, { seq });
+
+const tool = (
+  toolId: string,
+  name: string,
+  kind: ToolKind,
+  seq: number,
+  on: { pattern?: string; path?: string },
+) => mk("tool.started", { toolId, name, kind, ...on }, { seq });
+
+// chatStream is the chat's open stream; fail the test when there is none.
+function chatStream(id: string): FakeEventSource {
+  const es = FakeEventSource.forUrl(`/api/chats/${id}/events`)[0];
+  if (!es) throw new Error(`no stream for ${id}`);
+  return es;
+}
+
+// send opens a chat's stream and emits frames on it.
+const send = (id: string, ...events: unknown[]) =>
+  act(() => {
+    const es = chatStream(id);
+    es.open();
+    for (const e of events) es.emit("flow", e);
+  });
+
+beforeEach(() => {
+  FakeEventSource.reset();
+  forgetArchived();
+  state = null;
+});
+
+describe("Flow chat panel", () => {
+  it("opens and closes with the icon, Escape (focus back on the icon), a click outside and Close", async () => {
+    setup();
+    await waitFor(() => expect(state?.loaded).toBe(true));
+    const icon = button();
+    fireEvent.click(icon);
+    expect(icon).toHaveAttribute("aria-expanded", "true");
+    expect(icon).toHaveAttribute("aria-haspopup", "dialog");
+    expect(field()).toHaveFocus();
+    // The icon toggles it shut.
+    fireEvent.click(icon);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // Escape closes it from anywhere inside and gives focus back.
+    fireEvent.click(icon);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(icon).toHaveFocus();
+    // A click outside closes it.
+    fireEvent.click(icon);
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // And the Close button says so.
+    fireEvent.click(icon);
+    fireEvent.click(screen.getByRole("button", { name: en.close }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(icon).toHaveFocus();
+  });
+
+  it("asks a suggestion in a new chat and shows the streamed answer", async () => {
+    const calls = setup({ "POST /api/chats": json(201, chat({ id: "c1" })) });
+    openPanel();
+    fireEvent.click(screen.getByText(en.sugSearch));
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.method === "POST" && c.url === "/api/chats"),
+      ).toBe(true),
+    );
+    expect(
+      calls.find((c) => c.method === "POST" && c.url === "/api/chats")?.body,
+    ).toEqual({ text: en.sugSearch });
+    await waitFor(() => {
+      chatStream("c1");
+    });
+    send(
+      "c1",
+      userEvent(en.sugSearch, 1),
+      mk("turn.started", { messageId: "m1" }, { seq: 2 }),
+      textEvent(ANSWER, 3),
+      turnEnd(4),
+    );
+    expect(await screen.findByText(en.sugSearch)).toBeInTheDocument();
+    expect(screen.getByText(ANSWER)).toBeInTheDocument();
+  });
+
+  it("sends on Enter but not on Shift+Enter", async () => {
+    const calls = setup({ "POST /api/chats": json(201, chat({ id: "c1" })) });
+    openPanel();
+    type(QUESTION);
+    fireEvent.keyDown(field(), { key: "Enter", shiftKey: true });
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
+    expect(field().value).toBe(QUESTION);
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.method === "POST" && c.url === "/api/chats"),
+      ).toBe(true),
+    );
+    await waitFor(() => expect(field().value).toBe(""));
+  });
+
+  it("turns Send into Stop while an answer runs and interrupts it", async () => {
+    const calls = setup({
+      "POST /api/chats": json(201, chat({ id: "c1", running: true })),
+      "POST /api/chats/c1/interrupt": json(204),
+    });
+    openPanel();
+    type(QUESTION);
+    fireEvent.keyDown(field(), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("button", { name: en.stop }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === "/api/chats/c1/interrupt")).toBe(true),
+    );
+  });
+
+  it("asks a follow-up in the chat it belongs to", async () => {
+    const calls = setup({
+      "GET /api/chats": json(200, [chat({ id: "c1" })]),
+      "POST /api/chats/c1/messages": json(204),
+    });
+    openPanel();
+    await openChat(QUESTION);
+    type("And at night?");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === "/api/chats/c1/messages")).toBe(true),
+    );
+    expect(calls.find((c) => c.url === "/api/chats/c1/messages")?.body).toEqual(
+      { text: "And at night?" },
+    );
+    await waitFor(() => expect(field().value).toBe(""));
+  });
+
+  it("says why a request was refused and keeps the question", async () => {
+    const calls = setup({
+      "GET /api/chats": json(200, [chat({ id: "c1" })]),
+      "POST /api/chats/c1/messages": json(409, { code: "conflict" }),
+    });
+    openPanel();
+    await openChat(QUESTION);
+    type("And at night?");
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(await screen.findByText(errs.conflict)).toBeInTheDocument();
+    expect(field().value).toBe("And at night?");
+    expect(calls.some((c) => c.url === "/api/chats/c1/messages")).toBe(true);
+  });
+
+  it("says why a chat could not be started and keeps the question", async () => {
+    setup({ "POST /api/chats": json(503, { code: "sandbox_unavailable" }) });
+    openPanel();
+    type(QUESTION);
+    fireEvent.keyDown(field(), { key: "Enter" });
+    expect(
+      await screen.findByText(errs.sandbox_unavailable),
+    ).toBeInTheDocument();
+    expect(field().value).toBe(QUESTION);
+  });
+
+  it("names the projects the turn searched, and the archive, with no counts", async () => {
+    setup(
+      {
+        "GET /api/chats": json(200, [chat({ id: "c1" })]),
+      },
+      {
+        projects: [
+          project("aaaaaaaaaaaaaaa123456", "loom"),
+          project("bbbbbbbbbbbbbb654321", "trakk"),
+        ],
+      },
+    );
+    openPanel();
+    await openChat(QUESTION);
+    send(
+      "c1",
+      userEvent(QUESTION, 1),
+      mk("turn.started", { messageId: "m1" }, { seq: 2 }),
+      tool("t1", "Grep", "search", 3, {
+        pattern: "rate limit",
+        path: "/srv/flow-work/work/loom-123456/backend",
+      }),
+      tool("t2", "Read", "read", 4, {
+        path: "/srv/flow-work/work/trakk-654321/web/x.go",
+      }),
+      tool("t3", "Glob", "search", 5, {
+        pattern: "**/*.md",
+        path: "/srv/flow-work/work/loom-123456/.history/2026-12-01-x.md",
+      }),
+      turnEnd(6),
+    );
+    const dialog = screen.getByRole("dialog");
+    await waitFor(() => expect(dialog.textContent).toContain("3 projects"));
+    expect(dialog.textContent).toContain("Searched");
+    expect(dialog.textContent).toContain("loom");
+    expect(dialog.textContent).toContain("trakk");
+    expect(dialog.textContent).toContain(en.archive);
+    expect(dialog.textContent).toContain("rate limit");
+    expect(dialog.textContent).not.toMatch(/hits/i);
+  });
+
+  it("renders a bare .svg as the chat's file, every other picture as always", async () => {
+    setup({ "GET /api/chats": json(200, [chat({ id: "c1" })]) });
+    openPanel();
+    await openChat(QUESTION);
+    send(
+      "c1",
+      textEvent(
+        "![Dia](dia.svg) ![Pic](https://example.com/x.svg) ![File](../x.svg)",
+        1,
+      ),
+    );
+    const dialog = screen.getByRole("dialog");
+    await waitFor(() =>
+      expect(dialog.querySelectorAll("figure.fc-fig img")).toHaveLength(1),
+    );
+    const img = dialog.querySelector("figure.fc-fig img")!;
+    expect(img.getAttribute("src")).toBe("/api/chats/c1/files/dia.svg");
+    expect(img.getAttribute("alt")).toBe("Dia");
+    expect(dialog.querySelector("a")?.getAttribute("href")).toBe(
+      "https://example.com/x.svg",
+    );
+    expect(dialog.textContent).toContain("File (../x.svg)");
+  });
+
+  it("keeps an unknown session id plain, and says nothing of models", async () => {
+    setup({ "GET /api/chats": json(200, [chat({ id: "c1" })]) });
+    openPanel();
+    await openChat(QUESTION);
+    send("c1", textEvent(`See \`${C_ID}\`.`, 1));
+    const dialog = screen.getByRole("dialog");
+    await waitFor(() =>
+      expect(dialog.querySelector("code")?.textContent).toBe(C_ID),
+    );
+    expect(dialog.querySelector("a")).toBeNull();
+    expect(dialog.textContent).not.toMatch(/Opus|model|effort/i);
+  });
+
+  it("marks an unread chat on the icon and clears it after seen", async () => {
+    const calls = setup({
+      "GET /api/chats": json(200, [chat({ id: "c1", unread: true })]),
+      "POST /api/chats/c1/seen": json(204),
+    });
+    await waitFor(() =>
+      expect(button().querySelector(".fc-dot")).not.toBeNull(),
+    );
+    openPanel();
+    await openChat(QUESTION);
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === "/api/chats/c1/seen")).toBe(true),
+    );
+    await waitFor(() => expect(button().querySelector(".fc-dot")).toBeNull());
+  });
+
+  it("marks a running chat on the icon", async () => {
+    setup({
+      "GET /api/chats": json(200, [chat({ id: "c1", running: true })]),
+    });
+    await waitFor(() =>
+      expect(button().querySelector(".fc-dot")).not.toBeNull(),
+    );
+  });
+
+  it("reloads the chats when the app stream says chats.updated", async () => {
+    const calls = setup({
+      "GET /api/chats": [json(200, []), json(200, [chat({ id: "c1" })])],
+    });
+    await waitFor(() =>
+      expect(calls.filter((c) => c.url === "/api/chats")).toHaveLength(1),
+    );
+    act(() => {
+      state!.follower.onEvent({ kind: "chats.updated" } as AppEvent);
+    });
+    await waitFor(() =>
+      expect(calls.filter((c) => c.url === "/api/chats")).toHaveLength(2),
+    );
+  });
+
+  it("lists the recent chats, marks the open one and never mixes chats up", async () => {
+    const chats = [1, 2, 3, 4, 5].map((i) =>
+      chat({ id: `c${i}`, title: `Question ${i}` }),
+    );
+    setup({ "GET /api/chats": json(200, chats) });
+    openPanel();
+    toRecent();
+    const dialog = screen.getByRole("dialog");
+    await waitFor(() =>
+      expect([...dialog.querySelectorAll(".fc-row")]).toHaveLength(5),
+    );
+    expect(dialog.textContent).toContain(en.kept);
+    expect(dialog.querySelector(".fc-row[aria-current]")).toBeNull();
+    // The first chat opens, and the list marks it once shown again.
+    await pick("Question 1");
+    send("c1", userEvent("Asked one", 1));
+    expect(await screen.findByText("Asked one")).toBeInTheDocument();
+    toRecent();
+    const first = dialog.querySelector(".fc-row[aria-current]");
+    expect(first?.textContent).toContain("Question 1");
+    expect(first?.textContent).toContain(en.open);
+    // The fourth takes over; the first's late frames land nowhere.
+    await pick("Question 4");
+    send("c4", userEvent("Asked four", 1));
+    expect(await screen.findByText("Asked four")).toBeInTheDocument();
+    act(() => {
+      FakeEventSource.forUrl("/api/chats/c1/events")[0].emit(
+        "flow",
+        userEvent("Left behind", 2),
+      );
+    });
+    expect(screen.queryByText("Left behind")).toBeNull();
+    expect(screen.queryByText("Asked one")).toBeNull();
+    toRecent();
+    const current = dialog.querySelector(".fc-row[aria-current]");
+    expect(current?.textContent).toContain("Question 4");
+    expect(current?.textContent).toContain(en.open);
+  });
+
+  it("says a failed answer and asks its question again", async () => {
+    const calls = setup({
+      "GET /api/chats": json(200, [chat({ id: "c1", failed: true })]),
+      "POST /api/chats/c1/messages": json(204),
+    });
+    openPanel();
+    await openChat(QUESTION);
+    send("c1", userEvent(QUESTION, 1));
+    expect(await screen.findByText(en.answerFailed)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: en.retry }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === "/api/chats/c1/messages")).toBe(true),
+    );
+    expect(calls.find((c) => c.url === "/api/chats/c1/messages")?.body).toEqual(
+      { text: QUESTION },
+    );
+  });
+});
+
+describe("Flow chat session links", () => {
+  it("opens a listed session and closes the panel", async () => {
+    const onSelect = vi.fn();
+    setup(
+      { "GET /api/chats": json(200, [chat({ id: "c1" })]) },
+      {
+        listed: new Map([
+          [A_ID, summary({ id: A_ID, title: "Sidebar width" })],
+        ]),
+        onSelect,
+      },
+    );
+    openPanel();
+    await openChat(QUESTION);
+    send("c1", textEvent(`Ran in \`${A_ID}\`.`, 1));
+    fireEvent.click(await screen.findByRole("link", { name: "Sidebar width" }));
+    expect(onSelect).toHaveBeenCalledWith(A_ID);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens an archived session on its row and closes the panel", async () => {
+    const openArchived = vi.fn();
+    setup(
+      {
+        "GET /api/chats": json(200, [chat({ id: "c1" })]),
+        "GET /api/sessions": json(200, {
+          items: [summary({ id: B_ID, title: "Old chat notes" })],
+        }),
+      },
+      { openArchived },
+    );
+    openPanel();
+    await openChat(QUESTION);
+    send("c1", textEvent(`Ran in \`${B_ID}\`.`, 1));
+    fireEvent.click(
+      await screen.findByRole("link", { name: "Old chat notes" }),
+    );
+    expect(openArchived).toHaveBeenCalledWith({ id: B_ID });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});

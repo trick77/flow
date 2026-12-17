@@ -237,6 +237,9 @@ function serve(server: Server) {
       if (url === "/api/projects") {
         return new Response(JSON.stringify({ items: server.projects }));
       }
+      if (url === "/api/chats" && init?.method === "GET") {
+        return new Response(JSON.stringify([]));
+      }
       if (url === "/api/sandbox") {
         return new Response(
           JSON.stringify(server.sandbox ?? { state: "warm" }),
