@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useId,
+  useMemo,
   useState,
   type MouseEvent,
   type ReactNode,
@@ -78,6 +79,22 @@ function Link({ href, children }: { href: string; children: ReactNode }) {
 }
 
 const HTTP = /^https?:\/\//i;
+
+// MarkdownExtras lets a caller take over an inline code span or an image:
+// the first that returns something wins, undefined falls through to the
+// usual rendering. Consulted by Markdown's code (inline only) and img; a
+// picture a caller renders itself is kept past the rewrite below for its img
+// to see. No provider (the timeline's own): everything renders as always.
+export interface MarkdownExtras {
+  inlineCode?: (text: string) => ReactNode | undefined;
+  image?: (src: string, alt: string) => ReactNode | undefined;
+}
+
+export const MarkdownExtras = createContext<MarkdownExtras | undefined>(
+  undefined,
+);
+
+type ImageHook = (src: string, alt: string) => ReactNode | undefined;
 
 // Inside a link's own text, which must not hold a second link.
 const InLink = createContext(false);
@@ -200,14 +217,32 @@ function CodeBlock({ lang, code }: { lang: string; code: string }) {
 
 const H5: Components["h3"] = ({ children }) => <h5>{children}</h5>;
 
+// InlineCode is an inline code span: a caller's take on its text first, else
+// the plain code. Fenced blocks never get here (pre renders their text).
+function InlineCode({ children }: { children?: ReactNode }) {
+  const extras = useContext(MarkdownExtras);
+  if (typeof children === "string") {
+    const made = extras?.inlineCode?.(children);
+    if (made !== undefined) return <>{made}</>;
+  }
+  return <code>{children}</code>;
+}
+
+// Img is a Markdown picture: never an <img> of the agent's choosing (its text
+// must not make the browser fetch an address), a caller's own figure first.
+function Img({ src, alt }: { src?: unknown; alt?: string }) {
+  const extras = useContext(MarkdownExtras);
+  const address = typeof src === "string" ? src : "";
+  const made = extras?.image?.(address, alt ?? "");
+  if (made !== undefined) return <>{made}</>;
+  const http = HTTP.test(address) ? address : undefined;
+  return <WebLink href={http}>{alt || http}</WebLink>;
+}
+
 const components: Components = {
   a: ({ href, children }) => <WebLink href={href}>{children}</WebLink>,
-  // Never an <img>: the agent's text must not make the browser fetch an
-  // address.
-  img: ({ src, alt }) => {
-    const address = typeof src === "string" && HTTP.test(src) ? src : undefined;
-    return <WebLink href={address}>{alt || address}</WebLink>;
-  },
+  img: Img,
+  code: InlineCode,
   pre: ({ node }) => {
     const code = node?.children[0];
     if (code?.type !== "element") return null;
@@ -298,12 +333,54 @@ function target(n: Node): Node[] {
   return [...label, textNode(` (${url})`)];
 }
 
-function rewrite(parent: Node, source: string, depth: number): void {
+// takes is whether a caller renders this picture itself (a figure: a block,
+// no paragraph around it).
+function takes(n: Node, image?: ImageHook): boolean {
+  return n.type === "image" && image?.(n.url ?? "", n.alt ?? "") !== undefined;
+}
+
+// splitTaken lifts such pictures out of the paragraph they sit in: one alone
+// loses its paragraph, one among text splits the paragraph around it (a
+// figure may not live in a paragraph).
+function splitTaken(n: Node, image?: ImageHook): Node[] {
+  if (n.type !== "paragraph" || image === undefined) return [n];
+  const kids = n.children ?? [];
+  if (!kids.some((c) => takes(c, image))) return [n];
+  const out: Node[] = [];
+  let text: Node[] = [];
+  const flush = () => {
+    if (text.length > 0) {
+      out.push({ ...n, children: text });
+      text = [];
+    }
+  };
+  for (const c of kids) {
+    if (takes(c, image)) {
+      flush();
+      out.push(c);
+    } else {
+      text.push(c);
+    }
+  }
+  flush();
+  return out;
+}
+
+function rewrite(
+  parent: Node,
+  source: string,
+  depth: number,
+  image?: ImageHook,
+): void {
   if (depth > MAX_DEPTH) throw new Error("Markdown nested too deeply");
   parent.children = parent.children?.flatMap((n) => {
-    rewrite(n, source, depth + 1);
-    if (n.type !== "link" && n.type !== "image") return [n];
-    if (!HTTP.test(n.url ?? "")) return target(n);
+    rewrite(n, source, depth + 1, image);
+    if (n.type !== "link" && n.type !== "image") return splitTaken(n, image);
+    if (!HTTP.test(n.url ?? "")) {
+      // A picture a caller renders itself stays for its img; every other one
+      // leads nowhere in the browser and becomes its text.
+      return takes(n, image) ? [n] : target(n);
+    }
     if (n.type === "image") return [n];
     // A bare address has no bracket of its own; one found after parsing
     // has no position.
@@ -328,11 +405,34 @@ const agentText: Plugin = function () {
     rewrite(tree, file.toString(), 0);
 };
 
+// The same plugin with a caller's image hook: it decides which pictures stay
+// for the img renderer.
+function agentTextWith(image: ImageHook): Plugin {
+  const plugin: Plugin = function () {
+    const data = this.data() as { micromarkExtensions?: unknown[] };
+    (data.micromarkExtensions ??= []).push({
+      disable: {
+        null: ["setextUnderline", "htmlFlow", "htmlText", "definition"],
+      },
+    });
+    return (tree: Node, file: { toString(): string }) =>
+      rewrite(tree, file.toString(), 0, image);
+  };
+  return plugin;
+}
+
 // A single tilde is no strikethrough: "~4 min, ~5 min".
 const plugins: Options["remarkPlugins"] = [
   [remarkGfm, { singleTilde: false }],
   agentText,
 ];
+
+// pluginsFor is plugins, with the rewrite told which images a caller takes.
+function pluginsFor(image: ImageHook | undefined): Options["remarkPlugins"] {
+  return image === undefined
+    ? plugins
+    : [[remarkGfm, { singleTilde: false }], agentTextWith(image)];
+}
 
 // A footnote has no way back: its "#" links are text.
 const rehypeOptions: Options["remarkRehypeOptions"] = {
@@ -343,6 +443,9 @@ const rehypeOptions: Options["remarkRehypeOptions"] = {
 // render (nested too deeply) shows as written. Raw HTML in it is literal
 // text. Memoized: an unchanged message is not parsed again.
 export const Markdown = memo(function Markdown({ text }: { text: string }) {
+  const extras = useContext(MarkdownExtras);
+  const image = extras?.image;
+  const remarkPlugins = useMemo(() => pluginsFor(image), [image]);
   return (
     <ErrorBoundary
       label="Markdown"
@@ -350,7 +453,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
       fallback={() => <div className="md-plain">{text}</div>}
     >
       <ReactMarkdown
-        remarkPlugins={plugins}
+        remarkPlugins={remarkPlugins}
         remarkRehypeOptions={rehypeOptions}
         components={components}
       >

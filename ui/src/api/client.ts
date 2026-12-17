@@ -9,6 +9,8 @@ import {
   type ArchiveCheck,
   type Attachment,
   type AuthSession,
+  type Chat,
+  type ChatQuestion,
   type ConfigSync,
   type Connections,
   type CourseOverride,
@@ -955,6 +957,35 @@ export function listLogs(q: LogQuery = {}): Promise<LogPage> {
   }
   const qs = params.toString();
   return request<LogPage>("GET", `/api/logs${qs ? `?${qs}` : ""}`);
+}
+
+// listChats is the Flow chats, at most 5, newest first.
+export function listChats(): Promise<Chat[]> {
+  return request<Chat[]>("GET", "/api/chats");
+}
+
+// createChat starts a chat and asks its first question; the answer follows on
+// the chat's event stream. sandbox_unavailable while the sandbox is not
+// running.
+export function createChat(body: ChatQuestion): Promise<Chat> {
+  return request<Chat>("POST", "/api/chats", body);
+}
+
+// askChat asks a chat the next question; conflict while an answer runs (wait
+// for it, or interrupt it).
+export function askChat(chatId: string, body: ChatQuestion): Promise<void> {
+  return request<void>("POST", `/api/chats/${seg(chatId)}/messages`, body);
+}
+
+// interruptChat stops the answer being produced; without one running it does
+// nothing.
+export function interruptChat(chatId: string): Promise<void> {
+  return request<void>("POST", `/api/chats/${seg(chatId)}/interrupt`);
+}
+
+// markChatSeen clears the chat's unread mark: the owner has seen its answers.
+export function markChatSeen(chatId: string): Promise<void> {
+  return request<void>("POST", `/api/chats/${seg(chatId)}/seen`);
 }
 
 export function listSchedules(): Promise<ScheduleList> {

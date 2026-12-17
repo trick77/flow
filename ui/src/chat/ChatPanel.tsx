@@ -1,0 +1,229 @@
+import { useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
+
+import { formatDate, formatTime } from "../i18n/format";
+import { Icon, type IconName } from "../shell";
+import { useChatState } from "./ChatProvider";
+import { ChatTimeline } from "./ChatTimeline";
+
+// EmptyView: one line and the example questions; a click asks one.
+function EmptyView() {
+  const chat = useChatState();
+  const { t } = useTranslation("chat");
+  const sugs: { key: string; sub: string; icon: IconName }[] = [
+    { key: "sugSearch", sub: "sugSearchSub", icon: "search" },
+    { key: "sugFlow", sub: "sugFlowSub", icon: "info" },
+    { key: "sugShot", sub: "sugShotSub", icon: "info" },
+  ];
+  return (
+    <div className="fc-empty">
+      <p className="fc-lead">{t("lead")}</p>
+      {sugs.map((s) => (
+        <button
+          key={s.key}
+          type="button"
+          className="fc-sug"
+          onClick={() => chat.ask(t(s.key as "sugSearch"))}
+        >
+          <Icon name={s.icon} />
+          <span>
+            {t(s.key as "sugSearch")}
+            <span className="d">{t(s.sub as "sugSearchSub")}</span>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// RecentList: the chats the server keeps (at most 5), newest first.
+function RecentList() {
+  const chat = useChatState();
+  const { t } = useTranslation("chat");
+  return (
+    <div className="fc-recent">
+      <button
+        type="button"
+        className="fc-new"
+        onClick={() => chat.openChat(null)}
+      >
+        <span className="plus-disc" aria-hidden="true">
+          <Icon name="plus" />
+        </span>
+        <span>{t("newChat")}</span>
+      </button>
+      <div className="pop-h">{t("recent")}</div>
+      {chat.chats.map((c) => {
+        const current = c.id === chat.chatId;
+        return (
+          <button
+            key={c.id}
+            type="button"
+            className="fc-row"
+            aria-current={current ? "true" : undefined}
+            onClick={() => chat.openChat(c.id)}
+          >
+            <span className="grow">
+              <span className="t">{c.title}</span>
+              <span className="d">
+                {t("when", {
+                  date: formatDate(new Date(c.updatedAt)),
+                  time: formatTime(new Date(c.updatedAt)),
+                })}
+              </span>
+            </span>
+            {current && <span className="now">{t("open")}</span>}
+          </button>
+        );
+      })}
+      <p className="fc-kept">{t("kept")}</p>
+    </div>
+  );
+}
+
+// ChatPanel is the panel under the header's icon: its head (what it is and
+// which chat), the body (the chat, the empty state or the recent list) and
+// the foot (the question field).
+export function ChatPanel({
+  id,
+  onClose,
+}: {
+  id: string;
+  onClose: () => void;
+}) {
+  const chat = useChatState();
+  const { t } = useTranslation("chat");
+  const input = useRef<HTMLTextAreaElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+
+  // Opening the panel puts the question in reach at once.
+  useEffect(() => {
+    if (chat.view !== "recent") input.current?.focus();
+  }, [chat.view, chat.chatId]);
+
+  // A chat switch shows its newest; then the body stays at the bottom while
+  // the answer streams, unless the owner scrolled up.
+  useEffect(() => {
+    stick.current = true;
+    const el = body.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [chat.view, chat.chatId]);
+  useEffect(() => {
+    const el = body.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  });
+
+  const onScroll = () => {
+    const el = body.current;
+    if (!el) return;
+    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+  };
+
+  const running = chat.running;
+  return (
+    <div className="fc-pop" id={id} role="dialog" aria-label={t("title")}>
+      <div className="fc-head">
+        <h2 className="fc-title">
+          <span>{t("title")}</span>
+          {(chat.view === "recent" || chat.chatId !== null) && (
+            <>
+              <span aria-hidden="true">&ensp;·&ensp;</span>
+              <span className="fc-chat">
+                {chat.view === "recent" ? t("recent") : chat.title}
+              </span>
+            </>
+          )}
+        </h2>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label={t("recent")}
+          aria-pressed={chat.view === "recent"}
+          title={t("recent")}
+          onClick={() =>
+            chat.setView((v) => (v === "recent" ? "chat" : "recent"))
+          }
+        >
+          <Icon name="clock" />
+        </button>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label={t("newChat")}
+          title={t("newChat")}
+          onClick={() => chat.openChat(null)}
+        >
+          <Icon name="plus" />
+        </button>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label={t("close")}
+          title={t("closeTitle")}
+          onClick={onClose}
+        >
+          <Icon name="x" />
+        </button>
+      </div>
+      <div className="fc-body" ref={body} onScroll={onScroll}>
+        {chat.view === "recent" ? (
+          <RecentList />
+        ) : chat.chatId === null ? (
+          <EmptyView />
+        ) : (
+          <ChatTimeline />
+        )}
+      </div>
+      {chat.view !== "recent" && (
+        <div className="fc-foot">
+          {chat.error !== null && (
+            <p className="fc-err">{t(chat.error, { ns: "errors" })}</p>
+          )}
+          <div className="fc-field">
+            <textarea
+              ref={input}
+              rows={1}
+              value={chat.draft}
+              placeholder={t("placeholder")}
+              aria-label={t("question")}
+              onChange={(e) => chat.setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (
+                  e.key !== "Enter" ||
+                  e.shiftKey ||
+                  e.nativeEvent.isComposing
+                )
+                  return;
+                e.preventDefault();
+                chat.ask(chat.draft);
+              }}
+            />
+            {running ? (
+              <button
+                type="button"
+                className="send"
+                aria-label={t("stop")}
+                title={t("stop")}
+                onClick={chat.interrupt}
+              >
+                <Icon name="stop" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="send"
+                aria-label={t("send")}
+                title={t("send")}
+                disabled={chat.draft.trim() === ""}
+                onClick={() => chat.ask(chat.draft)}
+              >
+                <Icon name="arrowUp" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

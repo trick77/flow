@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { errorCode, sendMessage, type EventSourceCtor } from "./api";
 import type { Session, SessionStatus } from "./api/types.gen";
+import { ChatButton, ChatProvider, useChats } from "./chat";
 import { NewSession, useKnownCatalog } from "./composer";
 import type { SpecPick } from "./composer/NewSession";
 import type { BuildWay } from "./course/BuildChoice";
@@ -88,9 +89,11 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const sched = useSchedules();
   // The open network questions follow the same stream.
   const egressAsks = useEgressAsks();
+  // The Flow chats do too (their list; the panel's own stream is its own).
+  const chats = useChats();
   const follower = useMemo(
-    () => joinFollowers(sched.follower, egressAsks.follower),
-    [sched.follower, egressAsks.follower],
+    () => joinFollowers(sched.follower, egressAsks.follower, chats.follower),
+    [sched.follower, egressAsks.follower, chats.follower],
   );
   const {
     sessions,
@@ -812,7 +815,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   ]
     .filter(Boolean)
     .join(" ");
-  return (
+  // Everything the app shows, wrapped below in the Flow chat's provider: it
+  // holds the panel's state wherever a header renders its button.
+  const tree = (
     <DrawerContext.Provider value={drawer}>
       <div className={appClass}>
         <ErrorBoundary
@@ -1084,6 +1089,10 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             <section className="view" aria-label={t("session")}>
               <header className="hdr">
                 <MenuButton />
+                <span className="hdr-spacer" />
+                <div className="hdr-icons">
+                  <ChatButton />
+                </div>
               </header>
               {loaded && !error && (
                 <div className="empty-start">
@@ -1103,6 +1112,18 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
         </main>
       </div>
     </DrawerContext.Provider>
+  );
+  return (
+    <ChatProvider
+      chats={chats}
+      listed={listed}
+      projects={projects}
+      onSelect={onSelect}
+      openArchived={openArchived}
+      EventSource={EventSource}
+    >
+      {tree}
+    </ChatProvider>
   );
 }
 

@@ -182,6 +182,31 @@ export function streamSessionEvents(
   });
 }
 
+export interface ChatStreamOptions extends StreamOptions {
+  // Resume after this seq (default 0: the whole log).
+  after?: number;
+  onEvent: (event: TypedEvent) => void;
+  // Each (re)open: live blocks are stale until the next snapshot or delta.
+  onOpen?: () => void;
+}
+
+// streamChatEvents follows GET /api/chats/{id}/events: the session stream's
+// wire format (SSE frames named "flow", one Flow event each; durable events
+// deduped by seq, ephemeral ones passed through).
+export function streamChatEvents(
+  chatId: string,
+  opts: ChatStreamOptions,
+): () => void {
+  const path = `/api/chats/${encodeURIComponent(chatId)}/events`;
+  return openStream<TypedEvent>({
+    ...opts,
+    url: (lastSeq) => (lastSeq > 0 ? `${path}?after=${lastSeq}` : path),
+    eventName: "flow",
+    parse: parseEvent,
+    seqOf: (e) => (isDurable(e.kind) ? e.seq : undefined),
+  });
+}
+
 export interface AppStreamOptions extends StreamOptions {
   onEvent: (event: AppEvent) => void;
   // Each (re)open: the stream has no replay, so reload the lists.

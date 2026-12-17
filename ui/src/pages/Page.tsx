@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { sandboxBusy } from "../api";
 import type { Sandbox } from "../api/types.gen";
+import { ChatButton } from "../chat";
 import { Icon, MenuButton, SandboxChip } from "../shell";
 import "./pages.css";
 
@@ -51,6 +52,9 @@ export function Page({
             stepRepo={sandbox.stepRepo}
           />
         )}
+        <div className="hdr-icons">
+          <ChatButton />
+        </div>
       </header>
       <div className="pg-body">
         <div className="page">

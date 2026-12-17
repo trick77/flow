@@ -27,6 +27,7 @@ import type {
   SessionStatus,
   SessionSummary,
 } from "../api/types.gen";
+import { ChatButton } from "../chat";
 import type { MessageSpec } from "../contract/events.gen";
 import { Composer } from "../composer";
 import type { FailedDraft } from "../composer/attachments";
@@ -944,6 +945,7 @@ function ChildView({
               >
                 <Icon name="panelRight" />
               </button>
+              <ChatButton />
             </div>
           }
         />
@@ -1491,6 +1493,7 @@ function MainView({
                       <Icon name="panelRight" />
                     </button>
                   )}
+                  <ChatButton />
                 </div>
               </>
             }

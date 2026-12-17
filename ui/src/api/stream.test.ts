@@ -1,7 +1,12 @@
 import { FakeEventSource } from "../test/fakeEventSource";
 import type { TypedEvent } from "../contract/events.gen";
 import type { AppEvent } from "./types.gen";
-import { onStreamGaveUp, streamAppEvents, streamSessionEvents } from ".";
+import {
+  onStreamGaveUp,
+  streamAppEvents,
+  streamChatEvents,
+  streamSessionEvents,
+} from ".";
 import { forgetBackoffs } from "./stream";
 
 function ev(seq: number | undefined, kind: string, data: unknown) {
@@ -152,5 +157,37 @@ describe("streamAppEvents", () => {
     es.emit("app", "null");
     expect(got).toHaveLength(1);
     expect(onOpen).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("streamChatEvents", () => {
+  beforeEach(() => {
+    FakeEventSource.reset();
+    forgetBackoffs();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("reads a chat's log on the session stream's wire format, resuming after its last seq", () => {
+    const got: number[] = [];
+    streamChatEvents("c1", {
+      EventSource: FakeEventSource,
+      backoffMs: 100,
+      onEvent: (e) => got.push(e.seq ?? -1),
+    });
+    const first = FakeEventSource.last();
+    expect(first.url).toBe("/api/chats/c1/events");
+    first.open();
+    first.emit("flow", status(1));
+    first.emit("flow", status(2));
+    first.fail(true);
+    vi.advanceTimersByTime(100);
+    const second = FakeEventSource.last();
+    expect(second.url).toBe("/api/chats/c1/events?after=2");
+    second.emit("flow", status(3));
+    expect(got).toEqual([1, 2, 3]);
   });
 });

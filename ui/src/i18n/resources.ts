@@ -1,3 +1,4 @@
+import { chat } from "./locales/en/chat";
 import { common } from "./locales/en/common";
 import { composer } from "./locales/en/composer";
 import { course } from "./locales/en/course";
@@ -23,6 +24,7 @@ import { usage } from "./locales/en/usage";
 // file and an entry here in one change.
 export const resources = {
   en: {
+    chat,
     common,
     composer,
     course,
@@ -46,6 +48,7 @@ export const resources = {
 } as const;
 
 export const namespaces = [
+  "chat",
   "common",
   "composer",
   "course",
