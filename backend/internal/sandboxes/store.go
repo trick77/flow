@@ -30,8 +30,13 @@ type Store interface {
 	Put(ctx context.Context, s Sandbox) error
 	// SetState sets the state and error code.
 	SetState(ctx context.Context, id, state, errorCode string) error
-	// SetAutoUpdateRun records an auto-update run under way, with the harness versions before it.
+	// SetAutoUpdateRun records an auto-update run under way, with the harness versions before it; a run begun marks
+	// its instance not created yet.
 	SetAutoUpdateRun(ctx context.Context, id string, from map[string]string) error
+	// SetAutoUpdateRunCreated records that the run's instance was made from the new image (a create succeeded while
+	// a run is set): the next warm bring-up reports the update even when this one fails past the create. No run, no
+	// change.
+	SetAutoUpdateRunCreated(ctx context.Context, id string) error
 	// ClearAutoUpdateRun ends a run without a notice.
 	ClearAutoUpdateRun(ctx context.Context, id string) error
 	// FinishAutoUpdate ends a run with its notice (at): a notice already unseen keeps its own from, so it shows

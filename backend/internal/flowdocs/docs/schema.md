@@ -901,6 +901,7 @@ Go types:
 | `updated_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
 | `auto_update_running` | INTEGER | no | `0` |  |
 | `auto_update_run_from` | TEXT | no | `''` |  |
+| `auto_update_run_created` | INTEGER | no | `0` |  |
 | `auto_update_at` | TEXT | yes |  |  |
 | `auto_update_from` | TEXT | no | `''` |  |
 
@@ -912,6 +913,7 @@ Checks:
 
 - `CHECK (state IN ('none', 'setup', 'warm', 'stopping', 'stopped', 'failed'))`
 - `CHECK (auto_update_running IN (0, 1))`
+- `CHECK (auto_update_run_created IN (0, 1))`
 
 ## schedule_projects
 
@@ -1716,6 +1718,7 @@ erDiagram
         TEXT updated_at
         INTEGER auto_update_running
         TEXT auto_update_run_from
+        INTEGER auto_update_run_created
         TEXT auto_update_at
         TEXT auto_update_from
     }

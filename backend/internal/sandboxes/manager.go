@@ -821,6 +821,11 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart bool, touched
 		m.Log.Info("sandbox created", "sandbox", sb.Instance, "address", addr, "ms", time.Since(t0).Milliseconds())
 		m.setImageStale(false) // made from the image the alias names now
 		created = true
+		// The run's instance stands even when this bring-up fails past here: the row remembers it (only while a run
+		// is set) and the next warm bring-up reports the update.
+		if err := m.Store.SetAutoUpdateRunCreated(ctx, sb.ID); err != nil {
+			return cachedAPI{}, err
+		}
 		// A new instance has no flowd, whatever the row says about one deleted before: deliver, do not wait. Kept in
 		// the row at once, so a bring-up that fails later does not make the next one wait either.
 		sb.FlowdVersion, sb.Harnesses = "", nil
@@ -983,9 +988,10 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 	if err := m.Store.Put(ctx, *sb); err != nil {
 		return nil, err
 	}
-	// The auto-update run ends here (its columns go only through these methods, past any stale Put): a fresh
-	// instance is the run's end and carries its notice, a kept one never reports an update.
-	if created {
+	// The auto-update run ends here (its columns go only through these methods, past any stale Put): the run's
+	// instance — made in this call or in one that failed past its create — carries its notice; a kept one never
+	// reports an update.
+	if sb.AutoUpdateRunning && (created || sb.AutoUpdateRunCreated) {
 		err = m.Store.FinishAutoUpdate(ctx, sb.ID, now)
 	} else {
 		err = m.Store.ClearAutoUpdateRun(ctx, sb.ID)
@@ -1491,20 +1497,22 @@ func (m *Manager) dropInstance(ctx context.Context) error {
 
 // refreshImage reads whether the instance was created from an older base image than Image names now
 // (Runtime.ImageStale) and keeps the answer for Lookup. A read that fails leaves the last answer, logged at Warn
-// unless ctx ended; a missing instance is not outdated (nothing to compare) and is not logged.
-func (m *Manager) refreshImage(ctx context.Context, instance string, log *slog.Logger) {
-	stale, err := m.Runtime.ImageStale(ctx, instance, m.Image)
+// unless ctx ended (ok false: nothing was read, so nothing may act on the answer); a missing instance is not
+// outdated (nothing to compare) and is not logged.
+func (m *Manager) refreshImage(ctx context.Context, instance string, log *slog.Logger) (stale, ok bool) {
+	res, err := m.Runtime.ImageStale(ctx, instance, m.Image)
 	if errors.Is(err, sandbox.ErrNotFound) {
 		m.setImageStale(false)
-		return
+		return false, true
 	}
 	if err != nil {
 		if ctx.Err() == nil {
 			log.Warn("sandbox base image not compared", "sandbox", instance, "image", m.Image, "err", err)
 		}
-		return
+		return false, false
 	}
-	m.setImageStale(stale)
+	m.setImageStale(res)
+	return res, true
 }
 
 // setImageStale records the base image comparison and tells Changed when it changed.
@@ -1667,10 +1675,10 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 			return err
 		}
 	}
-	// A run left by an operation cut off is reset when its instance still stands: the update did not happen or is
-	// past knowing. One whose instance is gone stays: the next bring-up makes it from the new image and reports
-	// the update rightly.
-	if err == nil && sb.AutoUpdateRunning {
+	// A run left by an operation cut off is reset when its instance still stands and was not made for it: the
+	// update did not happen or is past knowing. One whose instance is gone, or was made from the new image before
+	// the cut-off, stays: the next warm bring-up reports the update rightly.
+	if err == nil && sb.AutoUpdateRunning && !sb.AutoUpdateRunCreated {
 		if _, serr := m.Runtime.State(ctx, sb.Instance); serr == nil {
 			if err := m.Store.ClearAutoUpdateRun(ctx, sb.ID); err != nil {
 				return err

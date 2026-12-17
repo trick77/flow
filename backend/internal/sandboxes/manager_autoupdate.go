@@ -47,26 +47,35 @@ func (m *Manager) GoAutoUpdate(ctx context.Context) {
 func (m *Manager) WaitAutoUpdate() { m.autoUpdating.Wait() }
 
 // AutoUpdatePass rebuilds the sandbox by itself when the moment is good: the owner's switch is on, nothing works
-// (Busy, Quiet) and the instance was made from an older base image than the alias names now (refreshImage, under
-// the lock, so a published image shows within one pass). Only the image staleness triggers it, never the harness
-// pins: newer pins than the published image would loop against it. A sandbox that is not warm is never started or
-// touched for it. The run is recorded before the instance goes (a failed drop resets it, a failed bring-up keeps
-// it: the next warm one reports the update rightly).
+// (Busy, Quiet) and the instance was made from an older base image than the alias names now — read in this pass
+// under the lock (refreshImage), never the last answer and never the harness pins: newer pins than the published
+// image would loop against it. A sandbox that is not warm is never started or touched for it. The run is recorded
+// before the instance goes (a failed drop resets it, a failed bring-up keeps it: the next warm one reports the
+// update rightly).
 func (m *Manager) AutoUpdatePass(ctx context.Context) {
-	if m.AutoUpdateOn == nil || m.Quiet == nil || !m.AutoUpdateOn(ctx) || m.Busy() {
+	if m.AutoUpdateOn == nil || m.Quiet == nil || m.Busy() || !m.AutoUpdateOn(ctx) {
 		return
 	}
 	unlock, err := m.tryLock()
 	if err != nil {
 		return // something works on the sandbox after all: no noise
 	}
+	// Busy again with the lock held: an operation may have begun while this one waited (a project's setup holds no
+	// sandbox lock). Before this pass's own operation begins, so it never counts itself.
+	if m.Busy() {
+		unlock()
+		return
+	}
 	sb, err := m.Store.Get(ctx)
 	if err != nil || sb.State != StateWarm {
 		unlock()
 		return
 	}
-	m.refreshImage(ctx, sb.Instance, m.Log)
-	if !m.isImageStale() || !m.Quiet(ctx) {
+	// Only a comparison of this pass may trigger: a failed one keeps the last answer, and one recorded stale from
+	// before would drop the instance under a runtime that is briefly unreachable (the drop fails and settles a
+	// healthy sandbox failed).
+	stale, ok := m.refreshImage(ctx, sb.Instance, m.Log)
+	if !ok || !stale || !m.Quiet(ctx) {
 		unlock()
 		return
 	}

@@ -6,8 +6,8 @@ import "context"
 
 // Patch changes the fields that are set.
 type Patch struct {
-	GitName, GitEmail, Language, FormatLocale, TimeZone, SidebarGrouping, ConfigRepo, AgentLanguage *string
-	AgentInstructions, DefaultModel                                                                 *string
+	GitName, GitEmail, Language, FormatLocale, TimeZone, SidebarGrouping, ConfigRepo, AgentLanguage      *string
+	AgentInstructions, DefaultModel                                                                      *string
 	ClaudeAttribution, NotifyNeedsYou, NotifyTurnDone, NotifyTurnFailed, NotifySystem, SandboxAutoUpdate *bool
 }
 
