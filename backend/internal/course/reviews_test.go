@@ -272,10 +272,10 @@ func TestCheckModel_ofTheLatestPass(t *testing.T) {
 	if got := model(l); got != ds {
 		t.Fatalf("further pass by message names %+v, want %+v", got, ds)
 	}
-	// A new cycle forgets it until its first pass.
+	// A new cycle keeps it for the last pass's marker until its own first pass.
 	l.approved().proposed()
-	if got := model(l); got != (Model{}) {
-		t.Fatalf("new cycle names %+v", got)
+	if got := model(l); got != ds {
+		t.Fatalf("new cycle names %+v, want the last pass's %+v", got, ds)
 	}
 	// A review session of the approved plan's check that starts late names nothing on the next plan's pass 1.
 	l2 := newLog(t)
