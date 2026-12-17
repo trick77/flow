@@ -9,9 +9,9 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 )
 
-// The Flow chat's tools: read-only views of what Flow keeps of the sandbox. Every call is relayed to flowd over
-// layout.FlowdSocket as one chat.tool control request and answered with the text of Flow's reply; the arguments go
-// along as they came, what they may ask is Flow's to decide.
+// The Flow chat's tools: read-only views of what Flow keeps of the sandbox, and propose_action, whose proposal only
+// the owner applies. Every call is relayed to flowd over layout.FlowdSocket as one chat.tool control request and
+// answered with the text of Flow's reply; the arguments go along as they came, what they may ask is Flow's to decide.
 
 const (
 	// chatArgs answers arguments that are no object.
@@ -63,9 +63,29 @@ var chatTable = []chatTool{
 		}},
 	{name: "egress", description: "Reports the egress mode, the hosts recently blocked, the open asks and the " +
 		"number of rules."},
+	{name: "propose_action", description: "Proposes one action for the owner to apply with a click; does " +
+		"nothing itself. Sessions: archive, settle, unsettle, seen, pin, unpin by `ids` or a filter (`project`, " +
+		"`status`, `settled`, `idleDays`). Schedules: schedule_run, schedule_enable, schedule_disable, " +
+		"schedule_acknowledge by `ids`. Ideas: idea_create (`project`, `texts`), idea_done, idea_reopen by `ids`.",
+		properties: map[string]any{
+			"action":   stringProp("The action."),
+			"ids":      stringsProp("Ids."),
+			"project":  stringProp("Project name or id."),
+			"status":   stringProp("Run status; `done` = last turn ended."),
+			"settled":  map[string]any{"type": "boolean", "description": "On the Done shelf."},
+			"idleDays": map[string]any{"type": "integer", "description": "Idle over n days."},
+			"texts":    stringsProp("Idea texts."),
+		}},
 }
 
-// chatTools are the chat's tools: one per row of chatTable, every call built alike (chatCall), all read-only.
+// stringsProp is a list-of-strings property with its description.
+func stringsProp(desc string) map[string]any {
+	return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": desc}
+}
+
+// chatTools are the chat's tools: one per row of chatTable, every call built alike (chatCall). All are read-only to
+// the client (readOnlyHint): propose_action writes only a proposal, which changes nothing of the owner's until the
+// owner applies it through Flow's API; the agent has no way to apply it.
 func (s *server) chatTools() []tool {
 	tools := make([]tool, 0, len(chatTable))
 	for _, c := range chatTable {

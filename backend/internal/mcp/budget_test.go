@@ -38,6 +38,7 @@ var approved = map[string]int{
 	"schedules":         77,
 	"flaky_tests":       134,
 	"egress":            91,
+	"propose_action":    480,
 }
 
 // No one session is offered every tool (end_session and report_run exclude each other), so the count is held per
@@ -90,7 +91,7 @@ func TestEndSession_onlyWithTheSwitch(t *testing.T) {
 	sessions := []string{"create_session", "send_message", "get_status", "list_sessions", "wait_for_sessions"}
 	child := slices.Concat(base, []string{"send_message", "get_status", "list_sessions"})
 	chatNames := []string{"flow_status", "system_load", "usage_costs", "list_activity", "sandbox_log", "schedules",
-		"flaky_tests", "egress"}
+		"flaky_tests", "egress", "propose_action"}
 	for _, c := range []struct {
 		plan, lead, report, deploy, child, chat string
 		want                                    []string
