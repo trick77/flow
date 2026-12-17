@@ -1805,7 +1805,7 @@
           "course": { "$ref": "#/components/schemas/Course", "description": "The session's stamps (an orchestrator's, a spec's, or with ship an owner's own session's), as its last course.updated had them; kept after archive. Absent: no course logged." }
         }
       },
-      "CourseStepId": { "type": "string", "enum": ["spec", "mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release", "deploy"] },
+      "CourseStepId": { "type": "string", "enum": ["spec", "mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "acceptance", "gate", "merge", "release", "deploy"] },
       "CourseState": { "type": "string", "enum": ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none", "ci", "failed"] },
       "CourseStep": {
         "type": "object", "required": ["id", "state", "round"],
@@ -1920,6 +1920,31 @@
           "findings": { "type": "array", "items": { "$ref": "#/components/schemas/CourseFinding" } }
         }
       },
+      "CourseAcceptanceResult": { "type": "string", "enum": ["met", "not_met", "changed", "not_checked"] },
+      "CourseCriterion": {
+        "type": "object", "required": ["id", "text", "result"],
+        "description": "One acceptance criterion with the check's word on it, as course.updated logs it (contract/events.schema.json, CourseCriterion).",
+        "properties": {
+          "id": { "type": "string" },
+          "text": { "type": "string" },
+          "result": { "$ref": "#/components/schemas/CourseAcceptanceResult" },
+          "note": { "type": "string" },
+          "evidence": { "type": "string" }
+        }
+      },
+      "CourseExtra": {
+        "type": "object", "required": ["what"],
+        "description": "Something built the approved spec does not ask for, as course.updated logs it (contract/events.schema.json, CourseExtra).",
+        "properties": { "what": { "type": "string" }, "where": { "type": "string" } }
+      },
+      "CourseAcceptance": {
+        "type": "object", "required": ["criteria"],
+        "description": "The last acceptance check's answer, as course.updated logs it (contract/events.schema.json, CourseAcceptance).",
+        "properties": {
+          "criteria": { "type": "array", "items": { "$ref": "#/components/schemas/CourseCriterion" } },
+          "extras": { "type": "array", "items": { "$ref": "#/components/schemas/CourseExtra" } }
+        }
+      },
       "CourseMergeMethod": { "type": "string", "enum": ["merge", "squash", "rebase"] },
       "CoursePull": {
         "type": "object", "required": ["number"],
@@ -1992,6 +2017,7 @@
           "mocks": { "type": "array", "items": { "$ref": "#/components/schemas/CourseMockFile" } },
           "objections": { "type": "array", "items": { "$ref": "#/components/schemas/CourseObjection" } },
           "passes": { "type": "array", "items": { "$ref": "#/components/schemas/CoursePass" } },
+          "acceptance": { "$ref": "#/components/schemas/CourseAcceptance" },
           "gateLine": { "type": "string" },
           "pull": { "$ref": "#/components/schemas/CoursePull" },
           "release": { "$ref": "#/components/schemas/CourseRelease" },

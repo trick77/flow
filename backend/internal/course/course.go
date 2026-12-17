@@ -1,5 +1,5 @@
 // Package course folds an orchestrated session's log into its course: mock, mock review, plan, plan check, units,
-// code review, fixes, gate, merge, release, deploy, each with a stamp Flow saw for itself (a plan approval, a subagent
+// code review, fixes, acceptance, gate, merge, release, deploy, each with a stamp Flow saw for itself (a plan approval, a subagent
 // or session it ran, a skill call and its end, a commit, git's own refs, a deploy agent's answer Flow relayed), never
 // the agent's word. The session host keeps one Fold per orchestrator session (a spec session's: NewSpec, its first
 // part up to the plan check; an orchestrator's from an approved spec: NewFromSpec, the spec in place of that part),
@@ -38,6 +38,7 @@ const (
 	toolDeploy       = "mcp__flow__deploy"
 	agentImplementer = "implementer"
 	agentPlanReview  = "plan-reviewer"
+	agentAcceptance  = "acceptance-reviewer"
 	agentMockWriter  = "mock-writer" // a spec session's mock subagent
 	skillReview      = "code-review"
 )
@@ -126,6 +127,7 @@ type begun struct {
 	pass   event.CourseStepId // the step whose pass it opened ("": one ran already)
 	seq    int                // that pass's seq
 	step   event.CourseStepId // the step it counted for: units or fixes
+	staled bool               // it made the acceptance stale
 }
 
 // run is an implementer Agent call of a cycle with no unit yet: what it writes tells whether it builds a unit or a
@@ -183,9 +185,13 @@ type Fold struct {
 	// Implementer is the model the implementer subagent runs on, stamped on the units, fixes or mock its call begins;
 	// zero: not known, the turn's model stands in (as for a spec session's mock-writer, which inherits it).
 	Implementer Model
+	// AcceptanceReviewer is the model the acceptance-reviewer subagent runs on, stamped on the acceptance step; zero:
+	// the session has no such subagent, its course no such step.
+	AcceptanceReviewer Model
 	// turnModel is the model the latest turn.started names: the session's own, stamped on the plan, the code review
 	// and a mock it writes itself (zero: an older log that names none).
 	turnModel Model
+	turnOpen  bool // a turn runs
 	// spec: a spec session's course (NewSpec): mock, mock review, plan and plan check only. Its mock is a mock-writer
 	// run; nothing it runs is a unit, a review, a push, a merge, a release or a deploy, and the guard never stops it.
 	spec bool
@@ -285,6 +291,7 @@ type Fold struct {
 	now    time.Time          // the time of the last event applied
 	starts []started          // main-thread tool calls not yet ended, oldest first: a pass a call makes begins there
 	fig    figures            // the cycle's runs and mock pages (Units, Mocks)
+	acc    acceptance         // the check of what was built against the spec (Acceptance)
 	rv     reviews            // what the plan check and the code review answered (Objections, Passes)
 	sh     ship               // what the push, the pull request and the release printed or named (GateLine, Pull, Release)
 	// earlier is the finished cycles before this one, oldest first (Earlier); never cleared.
@@ -795,6 +802,7 @@ func (f *Fold) apply(e event.Event) {
 					f.steps[event.CourseStepIdSpec].at = at
 				}
 				f.specRef = &event.CourseSpec{SessionID: p.Spec.SessionID, Title: p.Spec.Title, Version: p.Spec.Version}
+				f.acceptanceSpec(p.Spec.Plan)
 			}
 			return
 		}
@@ -862,8 +870,10 @@ func (f *Fold) apply(e event.Event) {
 		// The next plan needs a check attempt of its own; a call still open tried the approved one.
 		f.tried, f.tryCalls = false, nil
 	case *event.TurnStarted:
-		f.turnModel = Model{p.Provider, p.Model}
+		f.turnModel, f.turnOpen = Model{p.Provider, p.Model}, true
 	case *event.TurnEnded:
+		f.turnOpen = false
+		f.acceptanceGone() // a check still open ended with its turn, unanswered
 		// A reviewer call still open ended with its turn.
 		if len(f.tryCalls) > 0 {
 			f.tried, f.tryCalls = true, nil
@@ -1064,6 +1074,8 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			// From here the calls tell how the check ends (checkOK): the session before it no longer stands for one.
 			f.checkTool, f.checkChild = p.ToolID, false
 			f.checkSessionsGone()
+		case agentAcceptance:
+			f.acceptanceBegan(p, at)
 		case agentMockWriter:
 			// A spec session names its mock: the run is a mock round from its start, whatever it writes. An
 			// orchestrator's runs tell by their writes alone. The round is built with the turn that ran it, as the
@@ -1433,6 +1445,7 @@ func (f *Fold) mockWrote(at time.Time, turn string) {
 func (f *Fold) childEvent(e event.Event) {
 	f.childFigures(e)
 	f.childWrite(e)
+	f.acceptanceHandback(e)
 	f.runRound(e.ParentTool)
 }
 
@@ -1613,7 +1626,7 @@ func (f *Fold) unitStarted(m mark, model Model) begun {
 	if id == event.CourseStepIdFixes {
 		f.fixed = true
 	}
-	b := begun{step: id}
+	b := begun{step: id, staled: f.acceptanceStale()}
 	s := f.steps[id]
 	if s.state != event.CourseStateRunning {
 		b.pass, b.seq = id, m.seq
@@ -1721,6 +1734,8 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		if f.checkOK {
 			f.checkAnswered(p.Output, f.checkPass)
 		}
+	case p.ToolID == f.acc.tool:
+		f.acceptanceEnded(at, p)
 	case p.ToolID == f.reviewTool:
 		f.reviewTool = ""
 		s := f.steps[event.CourseStepIdCodeReview]
@@ -1776,6 +1791,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 			}
 			f.fixed = s.fixed || f.fixRuns()
 			f.unstarted(s.begun.mended)
+			f.acceptanceHolds(s.begun)
 			f.unitEnded(at)
 		}
 	case f.ends[p.ToolID] != "":
@@ -1821,6 +1837,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		if c.unit {
 			f.fixed = c.fixed || f.fixRuns()
 			f.unstarted(c.begun.mended)
+			f.acceptanceHolds(c.begun)
 			// The pass its start opened, unless another unit runs in it.
 			if c.begun.pass != "" && !f.unitRuns() {
 				f.dropSpan(c.begun.pass, c.begun.seq)
@@ -1876,6 +1893,9 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		}
 		if !ok || p.Status != event.ToolStatusOk {
 			break
+		}
+		if changesWork(cmd) {
+			f.acceptanceStale()
 		}
 		if strings.Contains(cmd, "push") {
 			f.pushFailed = false // a push through a wrapper (make push, a script) passed
@@ -2023,7 +2043,8 @@ func (f *Fold) mainSteps(all []Git) []event.CourseStep {
 		if id == event.CourseStepIdSpec && !f.fromSpec || f.fromSpec && slices.Contains(specSteps, id) {
 			continue
 		}
-		if id == event.CourseStepIdDeploy && !f.deploySeen {
+		if id == event.CourseStepIdDeploy && !f.deploySeen ||
+			id == event.CourseStepIdAcceptance && !f.acceptanceShown() {
 			continue
 		}
 		cs := event.CourseStep{ID: id, State: s.state, Round: max(s.rounds, 1), Commit: s.commit, Count: s.count,
@@ -2069,6 +2090,10 @@ func (f *Fold) mainSteps(all []Git) []event.CourseStep {
 		case event.CourseStepIdMerge:
 			if s.state == event.CourseStateRefused && f.overrides[head] {
 				cs.State = event.CourseStateOverridden // the owner's pass, the agent's next try still to come
+			}
+		case event.CourseStepIdAcceptance:
+			if f.acceptanceSkipped(all) {
+				cs.State = event.CourseStateMissing
 			}
 		case event.CourseStepIdCodeReview:
 			if s.state != event.CourseStateDone && s.state != event.CourseStateRunning && f.work(all) {

@@ -1222,8 +1222,8 @@ export interface SessionSummary {
   course?: Course;
 }
 
-export type CourseStepId = "spec" | "mock" | "mock_review" | "plan" | "plan_check" | "units" | "code_review" | "fixes" | "gate" | "merge" | "release" | "deploy";
-export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["spec", "mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release", "deploy"];
+export type CourseStepId = "spec" | "mock" | "mock_review" | "plan" | "plan_check" | "units" | "code_review" | "fixes" | "acceptance" | "gate" | "merge" | "release" | "deploy";
+export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["spec", "mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "acceptance", "gate", "merge", "release", "deploy"];
 
 export type CourseState = "pending" | "running" | "done" | "stale" | "missing" | "refused" | "overridden" | "off" | "none" | "ci" | "failed";
 export const COURSE_STATE_VALUES: readonly CourseState[] = ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none", "ci", "failed"];
@@ -1343,6 +1343,39 @@ export interface CoursePass {
   findings?: CourseFinding[];
 }
 
+export type CourseAcceptanceResult = "met" | "not_met" | "changed" | "not_checked";
+export const COURSE_ACCEPTANCE_RESULT_VALUES: readonly CourseAcceptanceResult[] = ["met", "not_met", "changed", "not_checked"];
+
+/**
+ * One acceptance criterion with the check's word on it, as course.updated logs it
+ * (contract/events.schema.json, CourseCriterion).
+ */
+export interface CourseCriterion {
+  id: string;
+  text: string;
+  result: CourseAcceptanceResult;
+  note?: string;
+  evidence?: string;
+}
+
+/**
+ * Something built the approved spec does not ask for, as course.updated logs it
+ * (contract/events.schema.json, CourseExtra).
+ */
+export interface CourseExtra {
+  what: string;
+  where?: string;
+}
+
+/**
+ * The last acceptance check's answer, as course.updated logs it (contract/events.schema.json,
+ * CourseAcceptance).
+ */
+export interface CourseAcceptance {
+  criteria: CourseCriterion[];
+  extras?: CourseExtra[];
+}
+
 export type CourseMergeMethod = "merge" | "squash" | "rebase";
 export const COURSE_MERGE_METHOD_VALUES: readonly CourseMergeMethod[] = ["merge", "squash", "rebase"];
 
@@ -1410,6 +1443,7 @@ export interface Course {
   mocks?: CourseMockFile[];
   objections?: CourseObjection[];
   passes?: CoursePass[];
+  acceptance?: CourseAcceptance;
   gateLine?: string;
   pull?: CoursePull;
   release?: CourseRelease;

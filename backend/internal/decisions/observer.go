@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/coursemachine"
 	"github.com/trick77/flow/internal/decide"
 	"github.com/trick77/flow/internal/event"
@@ -312,27 +313,6 @@ type run struct {
 	told bool
 }
 
-// handbackTool is the tool an implementer reports through; its call's envelope names the run (parentTool).
-const handbackTool = "SubagentHandback"
-
-// handbackMessage is the report a handback call carries, "" for none. An input the writer cut is its JSON's first
-// part as a string: that part is taken as it is.
-func handbackMessage(p *event.ToolStarted) string {
-	var in struct {
-		Message string `json:"message"`
-	}
-	if err := jsonUnmarshal(string(p.Input), &in); err == nil && in.Message != "" {
-		return strings.TrimSpace(in.Message)
-	}
-	if p.InputTruncated {
-		var cut string
-		if err := jsonUnmarshal(string(p.Input), &cut); err == nil {
-			return strings.TrimSpace(cut)
-		}
-	}
-	return ""
-}
-
 // observed reports whether the session's course is one the questions are about.
 func (st *state) observed() bool {
 	return !st.info.Worker && (st.info.Kind == "spec" || st.info.FromSpec)
@@ -385,7 +365,7 @@ func (o *Observer) apply(st *state, e event.Event, p any) []askNow {
 			// In a build from a spec every implementer run is a unit (docs/events.md "Course").
 			st.implementers[p.ToolID] = &run{background: p.Background}
 			o.act(st, e, coursemachine.ScopeChange, coursemachine.Build)
-		case p.Name == handbackTool && e.ParentTool != "":
+		case p.Name == adapterkit.HandbackTool && e.ParentTool != "":
 			// The run's report: its tool.finished only points here, and a background run's says only that it began.
 			r := st.implementers[e.ParentTool]
 			if r == nil || r.told {
@@ -395,7 +375,7 @@ func (o *Observer) apply(st *state, e event.Event, p any) []askNow {
 			if r.background {
 				delete(st.implementers, e.ParentTool)
 			}
-			if msg := handbackMessage(p); msg != "" {
+			if msg := adapterkit.HandbackMessage(p); msg != "" {
 				asks = append(asks, askNow{q: coursemachine.UnitReport, input: msg,
 					facts: coursemachine.Facts{OpenUnits: st.openUnits(e.ParentTool)}})
 			}
@@ -407,7 +387,7 @@ func (o *Observer) apply(st *state, e event.Event, p any) []askNow {
 		}
 		delete(st.implementers, p.ToolID)
 		// A run that handed back nothing (an older agent): its output is the report unless it points elsewhere.
-		if out := strings.TrimSpace(p.Output); !r.told && out != "" && !strings.Contains(out, handbackTool) {
+		if out := strings.TrimSpace(p.Output); !r.told && out != "" && !strings.Contains(out, adapterkit.HandbackTool) {
 			asks = append(asks, askNow{q: coursemachine.UnitReport, input: out,
 				facts: coursemachine.Facts{OpenUnits: st.openUnits(p.ToolID)}})
 		}

@@ -91,6 +91,7 @@ func (f *Fold) openCycle(m mark, planned bool) {
 	f.mockRan = slices.Contains(kept, event.CourseStepIdMock)
 	f.newCycle(f.mockRan)
 	f.reviewsNewCycle(slices.Contains(kept, event.CourseStepIdPlanCheck))
+	f.acceptanceNewCycle()
 	f.shipNewCycle()
 	f.others = nil // a repository joins the new cycle with its next push, merge or release
 	clear(f.pushRepos)

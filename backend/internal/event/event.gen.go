@@ -1336,7 +1336,9 @@ type PullRequestsSet struct {
 // CourseStepId: A step of an orchestrated session's course, in course order. mock (a mock round being built) and
 // mock_review (the owner looks at it) appear only once a mock round ran. A spec session's course has only mock,
 // mock_review, plan and plan_check. spec: the approved spec an orchestrator session was started from, in place
-// of mock, mock_review, plan and plan_check; only in such a session's course, done from the start.
+// of mock, mock_review, plan and plan_check; only in such a session's course, done from the start. acceptance:
+// what was built, checked against that spec's acceptance criteria; only in such a course, while the spec in
+// force has criteria. A model's judgement: the merge guard never asks for it.
 type CourseStepId string
 
 // CourseStepId values.
@@ -1349,6 +1351,7 @@ const (
 	CourseStepIdUnits      CourseStepId = "units"
 	CourseStepIdCodeReview CourseStepId = "code_review"
 	CourseStepIdFixes      CourseStepId = "fixes"
+	CourseStepIdAcceptance CourseStepId = "acceptance"
 	CourseStepIdGate       CourseStepId = "gate"
 	CourseStepIdMerge      CourseStepId = "merge"
 	CourseStepIdRelease    CourseStepId = "release"
@@ -1356,17 +1359,18 @@ const (
 )
 
 // CourseStepIdValues lists every CourseStepId.
-var CourseStepIdValues = []CourseStepId{CourseStepIdSpec, CourseStepIdMock, CourseStepIdMockReview, CourseStepIdPlan, CourseStepIdPlanCheck, CourseStepIdUnits, CourseStepIdCodeReview, CourseStepIdFixes, CourseStepIdGate, CourseStepIdMerge, CourseStepIdRelease, CourseStepIdDeploy}
+var CourseStepIdValues = []CourseStepId{CourseStepIdSpec, CourseStepIdMock, CourseStepIdMockReview, CourseStepIdPlan, CourseStepIdPlanCheck, CourseStepIdUnits, CourseStepIdCodeReview, CourseStepIdFixes, CourseStepIdAcceptance, CourseStepIdGate, CourseStepIdMerge, CourseStepIdRelease, CourseStepIdDeploy}
 
 // CourseState: A step's stamp. stale: stamped for a commit HEAD has moved past (gate), or, in a spec session,
-// the last plan check read an older plan version than the one proposed since (plan_check). missing: the merge
-// needs it and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let the merge through
-// without it. off: the step does not apply (no pre-push hook, so no gate). none: the step does not happen in
-// this cycle: a round of work that began without a plan (plan, plan_check); it blocks nothing. ci: release of a
-// repository whose own CI releases on every push to its default branch, merged and no version tag on origin
-// holds the merge yet; or a release whose workflow a command of the session dispatched, its run still to end.
-// failed: the last gate run on HEAD failed (gate), or the run of a dispatched release workflow ended without
-// success (release).
+// the last plan check read an older plan version than the one proposed since (plan_check), or work or a revised
+// spec came after the check (acceptance). missing: the merge needs it and Flow did not see it; acceptance, which
+// no merge needs: the branch went on without a check, or its answer was not readable. refused: Flow stopped the
+// merge. overridden: the owner let the merge through without it. off: the step does not apply (no pre-push hook,
+// so no gate). none: the step does not happen in this cycle: a round of work that began without a plan (plan,
+// plan_check); it blocks nothing. ci: release of a repository whose own CI releases on every push to its default
+// branch, merged and no version tag on origin holds the merge yet; or a release whose workflow a command of the
+// session dispatched, its run still to end. failed: the last gate run on HEAD failed (gate), or the run of a
+// dispatched release workflow ended without success (release).
 type CourseState string
 
 // CourseState values.
@@ -1422,9 +1426,9 @@ type CourseStep struct {
 	// The provider of model.
 	Provider Provider `json:"provider,omitempty"`
 	// The model the step's latest pass ran on: plan, code_review the turn's; units, fixes, mock the implementer's
-	// (subagent or started session) or the turn's; plan_check the plan-reviewer subagent's or its review session's.
-	// Absent on steps no model runs (gate, merge, release, deploy, mock_review), before a pass began, or when the
-	// host could not tell.
+	// (subagent or started session) or the turn's; plan_check the plan-reviewer subagent's or its review session's;
+	// acceptance the acceptance-reviewer subagent's. Absent on steps no model runs (gate, merge, release, deploy,
+	// mock_review), before a pass began, or when the host could not tell.
 	Model string `json:"model,omitempty"`
 }
 
@@ -1570,6 +1574,51 @@ type CoursePass struct {
 	Findings []CourseFinding `json:"findings,omitempty"`
 }
 
+// CourseAcceptanceResult: What the acceptance check says of a criterion. met: the code does it. not_met:
+// missing, partial or wrong. changed: done another way than the spec says. not_checked: it could not tell, or
+// its answer left the criterion out.
+type CourseAcceptanceResult string
+
+// CourseAcceptanceResult values.
+const (
+	CourseAcceptanceResultMet        CourseAcceptanceResult = "met"
+	CourseAcceptanceResultNotMet     CourseAcceptanceResult = "not_met"
+	CourseAcceptanceResultChanged    CourseAcceptanceResult = "changed"
+	CourseAcceptanceResultNotChecked CourseAcceptanceResult = "not_checked"
+)
+
+// CourseAcceptanceResultValues lists every CourseAcceptanceResult.
+var CourseAcceptanceResultValues = []CourseAcceptanceResult{CourseAcceptanceResultMet, CourseAcceptanceResultNotMet, CourseAcceptanceResultChanged, CourseAcceptanceResultNotChecked}
+
+// CourseCriterion: One acceptance criterion of the approved spec with the check's word on it.
+type CourseCriterion struct {
+	// Its number in the spec (AC-3).
+	ID string `json:"id"`
+	// The criterion as the spec words it, cut to 300 bytes.
+	Text   string                 `json:"text"`
+	Result CourseAcceptanceResult `json:"result"`
+	// What the check found, cut to 300 bytes; absent when it gave none.
+	Note string `json:"note,omitempty"`
+	// Where it saw it (file:line, a test's name), cut to 200 bytes; absent when it named none.
+	Evidence string `json:"evidence,omitempty"`
+}
+
+// CourseExtra: Something built the approved spec does not ask for.
+type CourseExtra struct {
+	// What it is, cut to 300 bytes.
+	What string `json:"what"`
+	// Where it is, cut to 200 bytes; absent when none was given.
+	Where string `json:"where,omitempty"`
+}
+
+// CourseAcceptance: The last acceptance check's answer: every criterion of the spec, in its order.
+type CourseAcceptance struct {
+	// At most 20.
+	Criteria []CourseCriterion `json:"criteria"`
+	// At most 5; absent when there are none.
+	Extras []CourseExtra `json:"extras,omitempty"`
+}
+
 // CourseMergeMethod: How gh pr merge merged a pull request: the flag it was given (--merge, --squash, --rebase).
 type CourseMergeMethod string
 
@@ -1705,6 +1754,9 @@ type CourseUpdated struct {
 	// The code review passes of the current cycle, in order; at most 8, the oldest dropped; absent while there is
 	// none.
 	Passes []CoursePass `json:"passes,omitempty"`
+	// What the cycle's last acceptance check answered; absent while none did. Still there while the step is stale or
+	// runs again.
+	Acceptance *CourseAcceptance `json:"acceptance,omitempty"`
 	// The last non-empty line the pre-push hook of the push that passed the gate printed (the output before git's
 	// own report from its To <url> line on, git's progress lines skipped), ANSI escapes stripped, cut to 200 bytes;
 	// absent when that push ran in the background, its hook printed nothing, ran other commands after it, or the

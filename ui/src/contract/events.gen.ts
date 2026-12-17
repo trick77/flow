@@ -1071,21 +1071,25 @@ export interface PullRequestsSet {
  * mock_review (the owner looks at it) appear only once a mock round ran. A spec session's course has
  * only mock, mock_review, plan and plan_check. spec: the approved spec an orchestrator session was
  * started from, in place of mock, mock_review, plan and plan_check; only in such a session's course,
- * done from the start.
+ * done from the start. acceptance: what was built, checked against that spec's acceptance criteria;
+ * only in such a course, while the spec in force has criteria. A model's judgement: the merge guard
+ * never asks for it.
  */
-export type CourseStepId = "spec" | "mock" | "mock_review" | "plan" | "plan_check" | "units" | "code_review" | "fixes" | "gate" | "merge" | "release" | "deploy";
-export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["spec", "mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "gate", "merge", "release", "deploy"];
+export type CourseStepId = "spec" | "mock" | "mock_review" | "plan" | "plan_check" | "units" | "code_review" | "fixes" | "acceptance" | "gate" | "merge" | "release" | "deploy";
+export const COURSE_STEP_ID_VALUES: readonly CourseStepId[] = ["spec", "mock", "mock_review", "plan", "plan_check", "units", "code_review", "fixes", "acceptance", "gate", "merge", "release", "deploy"];
 
 /**
  * A step's stamp. stale: stamped for a commit HEAD has moved past (gate), or, in a spec session, the
- * last plan check read an older plan version than the one proposed since (plan_check). missing: the
- * merge needs it and Flow did not see it. refused: Flow stopped the merge. overridden: the owner let
- * the merge through without it. off: the step does not apply (no pre-push hook, so no gate). none: the
- * step does not happen in this cycle: a round of work that began without a plan (plan, plan_check); it
- * blocks nothing. ci: release of a repository whose own CI releases on every push to its default
- * branch, merged and no version tag on origin holds the merge yet; or a release whose workflow a
- * command of the session dispatched, its run still to end. failed: the last gate run on HEAD failed
- * (gate), or the run of a dispatched release workflow ended without success (release).
+ * last plan check read an older plan version than the one proposed since (plan_check), or work or a
+ * revised spec came after the check (acceptance). missing: the merge needs it and Flow did not see it;
+ * acceptance, which no merge needs: the branch went on without a check, or its answer was not
+ * readable. refused: Flow stopped the merge. overridden: the owner let the merge through without it.
+ * off: the step does not apply (no pre-push hook, so no gate). none: the step does not happen in this
+ * cycle: a round of work that began without a plan (plan, plan_check); it blocks nothing. ci: release
+ * of a repository whose own CI releases on every push to its default branch, merged and no version tag
+ * on origin holds the merge yet; or a release whose workflow a command of the session dispatched, its
+ * run still to end. failed: the last gate run on HEAD failed (gate), or the run of a dispatched
+ * release workflow ended without success (release).
  */
 export type CourseState = "pending" | "running" | "done" | "stale" | "missing" | "refused" | "overridden" | "off" | "none" | "ci" | "failed";
 export const COURSE_STATE_VALUES: readonly CourseState[] = ["pending", "running", "done", "stale", "missing", "refused", "overridden", "off", "none", "ci", "failed"];
@@ -1144,8 +1148,9 @@ export interface CourseStep {
   /**
    * The model the step's latest pass ran on: plan, code_review the turn's; units, fixes, mock the
    * implementer's (subagent or started session) or the turn's; plan_check the plan-reviewer subagent's
-   * or its review session's. Absent on steps no model runs (gate, merge, release, deploy, mock_review),
-   * before a pass began, or when the host could not tell.
+   * or its review session's; acceptance the acceptance-reviewer subagent's. Absent on steps no model
+   * runs (gate, merge, release, deploy, mock_review), before a pass began, or when the host could not
+   * tell.
    */
   model?: string;
 }
@@ -1309,6 +1314,43 @@ export interface CoursePass {
   findings?: CourseFinding[];
 }
 
+/**
+ * What the acceptance check says of a criterion. met: the code does it. not_met: missing, partial or
+ * wrong. changed: done another way than the spec says. not_checked: it could not tell, or its answer
+ * left the criterion out.
+ */
+export type CourseAcceptanceResult = "met" | "not_met" | "changed" | "not_checked";
+export const COURSE_ACCEPTANCE_RESULT_VALUES: readonly CourseAcceptanceResult[] = ["met", "not_met", "changed", "not_checked"];
+
+/** One acceptance criterion of the approved spec with the check's word on it. */
+export interface CourseCriterion {
+  /** Its number in the spec (AC-3). */
+  id: string;
+  /** The criterion as the spec words it, cut to 300 bytes. */
+  text: string;
+  result: CourseAcceptanceResult;
+  /** What the check found, cut to 300 bytes; absent when it gave none. */
+  note?: string;
+  /** Where it saw it (file:line, a test's name), cut to 200 bytes; absent when it named none. */
+  evidence?: string;
+}
+
+/** Something built the approved spec does not ask for. */
+export interface CourseExtra {
+  /** What it is, cut to 300 bytes. */
+  what: string;
+  /** Where it is, cut to 200 bytes; absent when none was given. */
+  where?: string;
+}
+
+/** The last acceptance check's answer: every criterion of the spec, in its order. */
+export interface CourseAcceptance {
+  /** At most 20. */
+  criteria: CourseCriterion[];
+  /** At most 5; absent when there are none. */
+  extras?: CourseExtra[];
+}
+
 /** How gh pr merge merged a pull request: the flag it was given (--merge, --squash, --rebase). */
 export type CourseMergeMethod = "merge" | "squash" | "rebase";
 export const COURSE_MERGE_METHOD_VALUES: readonly CourseMergeMethod[] = ["merge", "squash", "rebase"];
@@ -1459,6 +1501,11 @@ export interface CourseUpdated {
    * there is none.
    */
   passes?: CoursePass[];
+  /**
+   * What the cycle's last acceptance check answered; absent while none did. Still there while the step
+   * is stale or runs again.
+   */
+  acceptance?: CourseAcceptance;
   /**
    * The last non-empty line the pre-push hook of the push that passed the gate printed (the output
    * before git's own report from its To <url> line on, git's progress lines skipped), ANSI escapes
