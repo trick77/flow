@@ -1587,6 +1587,18 @@ describe("passed-through messages", () => {
       "provider.passthrough",
       "hidden",
     ],
+    ...[
+      "permission_check_status",
+      "background_tasks_changed",
+      "vcs_state_changed",
+      "code_change_published",
+      "permission_denied",
+    ].map((subtype): [string, object, string, string] => [
+      `system/${subtype}`,
+      { ...base, type: "system", subtype },
+      "provider.passthrough",
+      "hidden",
+    ]),
     [
       "a rate limit warning",
       {

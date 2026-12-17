@@ -172,12 +172,19 @@ function interruptMarker(raw: unknown): boolean {
 // passthroughDisplay says how a passed-through message shows: no row for the
 // CLI's bookkeeping (a queued command's lifecycle, the interrupt marker, a
 // rate limit check whatever its status: one comes per API response, and a
-// refusal or a warning is a notice), the thinking indicator for the live
+// refusal or a warning is a notice; a permission check's progress; a denied
+// call, whose own row failed; changed tasks, pushes and pull requests, which
+// Flow follows itself), the thinking indicator for the live
 // thinking estimate, the generic row for every other message.
 function passthroughDisplay(name: string, raw: unknown): PassthroughDisplay {
   switch (name) {
     case "command_lifecycle":
     case "rate_limit_event":
+    case "system/permission_check_status":
+    case "system/background_tasks_changed":
+    case "system/vcs_state_changed":
+    case "system/code_change_published":
+    case "system/permission_denied":
       return "hidden";
     case "user":
       return interruptMarker(raw) ? "hidden" : "row";
