@@ -70,7 +70,7 @@ func newCourse(spec Spec) *course.Fold {
 	default:
 		f = course.New()
 	}
-	// The plan-reviewer and implementer subagents run in the session's process, on its provider.
+	// The orchestrator's subagents run in the session's process, on its provider.
 	agent := func(name string) course.Model {
 		i := slices.IndexFunc(spec.Session.Agents, func(a flowdproto.AgentSpec) bool { return a.Name == name })
 		if i < 0 {
@@ -79,6 +79,7 @@ func newCourse(spec Spec) *course.Fold {
 		return course.Model{Provider: spec.Session.Provider, Model: spec.Session.Agents[i].Model}
 	}
 	f.PlanReviewer, f.Implementer = agent("plan-reviewer"), agent("implementer")
+	f.AcceptanceReviewer = agent(claude.AcceptanceReviewer)
 	return f
 }
 
@@ -98,10 +99,11 @@ func (h *Host) courseApply(e event.Event) {
 		return
 	}
 	if e.Kind == event.KindCourseUpdated {
-		h.courseLast = bytes.Clone(e.Data)
+		h.courseLast = bytes.Clone(h.secrets.MaskFields(e.Data, idKey))
 		return
 	}
 	h.courseDiscover(e)
+	h.sawSpec(e)
 	h.course.Apply(e)
 }
 
@@ -393,8 +395,9 @@ func clears(text string) bool {
 func (h *Host) courseNow() event.CourseUpdated {
 	return event.CourseUpdated{Steps: h.course.Steps(h.courseGit), Backs: h.course.Backs(h.courseGit),
 		Head: h.course.Head(h.courseGit), Spans: h.course.Spans(), Units: h.course.Units(), Mocks: h.course.Mocks(),
-		Objections: h.course.Objections(), Passes: h.course.Passes(), GateLine: h.course.GateLine(h.courseGit),
-		Pull: h.course.Pull(), Release: h.course.Release(), Pulls: h.course.Pulls(), Releases: h.course.Releases(),
+		Objections: h.course.Objections(), Passes: h.course.Passes(), Acceptance: h.course.Acceptance(),
+		GateLine: h.course.GateLine(h.courseGit),
+		Pull:     h.course.Pull(), Release: h.course.Release(), Pulls: h.course.Pulls(), Releases: h.course.Releases(),
 		Earlier: h.course.Earlier(), Ship: h.course.Ship(), Work: h.course.Work(h.courseGit),
 		Deploy: h.course.Deploy(), Go: h.course.Go(), Deployable: h.deployable()}
 }
@@ -423,14 +426,18 @@ func (h *Host) courseNote(text string) string {
 	return n
 }
 
-// courseWrite logs course.updated when the steps differ from the last one logged. Callers hold mu.
+// courseWrite logs course.updated when the steps differ from the last one logged, both as the log has them: masked,
+// or a course that quotes a secret would be logged again on every start. Callers hold mu.
 func (h *Host) courseWrite() {
 	if h.course == nil || h.stopped {
 		return
 	}
 	c := h.courseNow()
 	b, err := json.Marshal(c)
-	if err != nil || bytes.Equal(b, h.courseLast) {
+	if err != nil {
+		return
+	}
+	if b = h.secrets.MaskFields(b, idKey); bytes.Equal(b, h.courseLast) {
 		return
 	}
 	h.courseLast = b

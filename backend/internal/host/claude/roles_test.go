@@ -333,6 +333,30 @@ func TestRole_fromSpec(t *testing.T) {
 	}
 }
 
+// A build from a spec has the acceptance-reviewer and the rule when to call it, whoever implements; any other
+// orchestrator, and one whose server names no such agent, has neither. It reads only.
+func TestRole_acceptance(t *testing.T) {
+	t.Parallel()
+	accept := flowdproto.AgentSpec{Name: AcceptanceReviewer, Model: "a"}
+	for _, agents := range [][]flowdproto.AgentSpec{{{Name: "implementer", Model: "i"}, accept}, {accept}} {
+		prompt, defs, _ := Role(RoleOrchestrator, agents, true)
+		if d, ok := defs[AcceptanceReviewer]; !ok || d.Model != "a" || slices.Contains(d.Tools, "Write") ||
+			slices.Contains(d.Tools, "Edit") || !strings.HasSuffix(prompt, "\n"+acceptanceRules) {
+			t.Errorf("agents %v: definition %+v, prompt %q", agents, d, prompt)
+		}
+		planned, defs, _ := Role(RoleOrchestrator, agents, false)
+		if _, ok := defs[AcceptanceReviewer]; ok || strings.Contains(planned, AcceptanceReviewer) {
+			t.Errorf("agents %v: an acceptance check without a spec", agents)
+		}
+		if prompt, _, _ := Role(RoleOrchestrator, agents[:len(agents)-1], true); strings.Contains(prompt, AcceptanceReviewer) {
+			t.Error("the rule without the subagent")
+		}
+	}
+	if prompt, _ := SpecRole(); !strings.Contains(prompt, "`## Acceptance criteria`") || !strings.Contains(prompt, "- AC-<n>:") {
+		t.Error("the spec session is not told to write criteria")
+	}
+}
+
 // Agents without an implementer (a composition that implements by started sessions): the sessions text and no plan
 // reviewer subagent, even if sent; with one, both subagents and the subagent text.
 func TestRole_composition(t *testing.T) {

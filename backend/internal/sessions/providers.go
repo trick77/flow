@@ -52,7 +52,8 @@ var providerSpecs = providerTable{
 		DefaultEffort: apitypes.EffortDefault,
 		Capabilities: apitypes.ProviderCapabilities{TaskStop: true, TaskStopInTurn: true, AutoAsks: true,
 			PlanApproval: true, Steer: true},
-		// An orchestrator session, a search subagent, an implementer and a plan reviewer. They differ in the last two:
+		// An orchestrator session, a search subagent, an implementer, a plan reviewer and an acceptance reviewer. They
+		// differ in the implementer and the plan reviewer:
 		// subagents of the orchestrator's own process, or OpenCode sessions the orchestrator starts, the implementer's
 		// working in its worktrees. The orchestrator plans and runs the loop on Fable; another model checks the plan once,
 		// from its text alone, and writes the code. No role names an effort: each runs at its model's own, the owner's
@@ -66,6 +67,7 @@ var providerSpecs = providerTable{
 					exploreRole,
 					{Name: implementerName, Model: apitypes.ModelOpus},
 					{Name: planReviewerName, Model: apitypes.ModelOpus},
+					acceptanceRole,
 				},
 			},
 			{
@@ -77,6 +79,7 @@ var providerSpecs = providerTable{
 						Model: opencodeDefaultModel},
 					{Name: planReviewerName, Provider: apitypes.ProviderOpencode, Session: true,
 						Model: opencodeDefaultModel},
+					acceptanceRole,
 				},
 			},
 			{
@@ -88,6 +91,7 @@ var providerSpecs = providerTable{
 						Model: opencodeMimoModel},
 					{Name: planReviewerName, Provider: apitypes.ProviderOpencode, Session: true,
 						Model: opencodeMimoModel},
+					acceptanceRole,
 				},
 			},
 		},
@@ -126,6 +130,9 @@ const (
 var (
 	orchestratorRole = apitypes.CompositionRole{Name: "orchestrator", Model: apitypes.ModelFable}
 	exploreRole      = apitypes.CompositionRole{Name: "Explore", Model: apitypes.ModelSonnet}
+	// acceptanceRole checks a build from a spec against it: a subagent of the orchestrator's process in every
+	// composition, as every orchestrator runs on Claude.
+	acceptanceRole = apitypes.CompositionRole{Name: "acceptance-reviewer", Model: apitypes.ModelOpus}
 )
 
 // The names of a composition's implementer and plan reviewer roles.

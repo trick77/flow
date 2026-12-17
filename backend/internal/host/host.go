@@ -291,6 +291,7 @@ type Host struct {
 	course        *course.Fold
 	courseGit     []course.Git
 	courseLast    []byte
+	specPlan      string // the approved spec in force of an orchestrator session started from one (specfile.go)
 	courseReading bool
 	courseAgain   bool
 	// courseTold is the course as the agent was told it last (courseNote), from the log's turn.started; "" once
@@ -485,7 +486,7 @@ func maskedKind(k event.EventKind) bool {
 		event.KindToolStarted, event.KindToolFinished, event.KindProviderPassthrough,
 		event.KindPermissionRequested, event.KindQuestionAsked, event.KindPlanProposed,
 		event.KindTodoUpdated, event.KindScheduleUpdated, event.KindChildReported,
-		event.KindPullRequestsUpdated, event.KindLiveSnapshot,
+		event.KindPullRequestsUpdated, event.KindLiveSnapshot, event.KindCourseUpdated,
 		event.KindNotice, event.KindQuestionResolved, event.KindPlanResolved, event.KindPermissionResolved,
 		event.KindChildStarted, event.KindTaskStarted, event.KindTaskUpdated, event.KindTaskEnded:
 		return true
@@ -1819,6 +1820,7 @@ func (h *Host) startTurn(cmd string, m event.MessageSend, reports []event.Messag
 			h.cfg.Log.Error("child.reported", "message", r.MessageID, "err", err)
 		}
 	}
+	h.writeSpec()
 	text := agentText(m, delivered, forkFirst)
 	note := h.courseNote(text)
 	h.openTurn(turn, cmd, m, note)

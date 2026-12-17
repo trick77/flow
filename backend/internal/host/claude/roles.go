@@ -56,6 +56,8 @@ var orchestratorAgents = map[string]roleAgent{
 	"implementer": {description: implementerDescription, prompt: implementerPrompt,
 		disallowedTools: []string{"Agent", "Task", endSessionTool, deployTool}},
 	"plan-reviewer": {description: planReviewerDescription, prompt: adapterkit.PlanReviewerPrompt, tools: []string{}},
+	AcceptanceReviewer: {description: acceptanceDescription, prompt: adapterkit.AcceptancePrompt,
+		tools: []string{"Read", "Grep", "Glob", "Bash"}, disallowedTools: []string{endSessionTool, deployTool}},
 }
 
 // Role is what a session's role adds to its start: the role's text, its subagents' definitions (one per entry whose
@@ -64,7 +66,8 @@ var orchestratorAgents = map[string]roleAgent{
 // in started sessions (the server leaves a role that runs as a session out), the text says so and there is neither an
 // implementer subagent nor a plan-reviewer one; with an implementer there are both. fromSpec: a session from an
 // approved spec (SessionSpec.FromSpec), whose spec is its plan: the text without planning or a plan check, and no
-// plan-reviewer subagent.
+// plan-reviewer subagent, but an acceptance-reviewer one, whatever the composition (every orchestrator runs on Claude),
+// and the rule when to call it; only where agents name it (an older server does not).
 func Role(role string, agents []flowdproto.AgentSpec, fromSpec bool) (prompt string, defs map[string]Agent,
 	policy *SubagentPolicy) {
 	if role != RoleOrchestrator {
@@ -84,8 +87,11 @@ func Role(role string, agents []flowdproto.AgentSpec, fromSpec bool) (prompt str
 	for _, a := range agents {
 		ra, ok := orchestratorAgents[a.Name]
 		if !ok || inSessions && (a.Name == "implementer" || a.Name == "plan-reviewer") ||
-			fromSpec && a.Name == "plan-reviewer" {
+			fromSpec && a.Name == "plan-reviewer" || !fromSpec && a.Name == AcceptanceReviewer {
 			continue
+		}
+		if a.Name == AcceptanceReviewer {
+			prompt += "\n" + acceptanceRules
 		}
 		if defs == nil {
 			defs = map[string]Agent{}
@@ -134,6 +140,15 @@ const (
 		"the `code-review` skill, once per worktree with changes: name its path, `<base>...HEAD` and that the " +
 		"repository's AGENTS.md counts as rules. None for a branch holding only your own one-line changes. All findings " +
 		"that hold go out as ONE brief; their fixes get no new review unless the owner's rules ask for one.\n"
+	// acceptanceRules ends the text of a session from an approved spec. The orchestrator wrote the briefs, so it would
+	// miss again what they miss: a fresh context judges, the orchestrator acts on it.
+	acceptanceRules = "- Acceptance, for a spec with acceptance criteria (AC-1, …): the code review's fixes committed → before you push, " +
+		"the `" + AcceptanceReviewer + "` subagent, once for all worktrees. Its brief: the approved spec is in `" + SpecFile +
+		"` in the worktree's parent directory (Flow keeps it there; give the absolute path), each worktree's path and " +
+		"`<base>...HEAD`, the owner's corrections since the spec word for word; no view of your own, no summary of the " +
+		"work. What is `not_met` and holds goes out as ONE brief; committed, the check runs once more, never a third time. " +
+		"`changed`, `not_checked` and extras: change nothing for them, name them to the owner when you call the work done. " +
+		"The check never holds a push or merge: failed twice → go on and say so."
 	deployRules       = "- " + adapterkit.DeployRule + "\n"
 	orchestratorOutro = "- Never set `run_in_background`, `model` or `effort` on a subagent call."
 )
@@ -224,6 +239,16 @@ const implementerPrompt = `You get one brief (Goal / Files / Change / Constraint
 
 const planReviewerDescription = "Checks a finished plan once, from its text alone, no tools. Reports OBJECTIONS: n."
 
+// AcceptanceReviewer is the subagent that checks what was built against the approved spec.
+const AcceptanceReviewer = "acceptance-reviewer"
+
+// SpecFile is where the host keeps the approved spec of a session started from one, below the session directory: the
+// acceptance-reviewer reads the owner's approved words there, not the orchestrator's account of them.
+const SpecFile = ".scratch/spec.md"
+
+const acceptanceDescription = "Checks what was built against the approved spec's acceptance criteria, read-only. " +
+	"Reports ACCEPTANCE: n and EXTRAS: n."
+
 // MockWriter is the subagent that writes a spec session's UI mock.
 const MockWriter = "mock-writer"
 
@@ -252,6 +277,9 @@ const specPrompt = "## Spec session\n\n" +
 	"no longer hold there.\n\n" +
 	"- Plan: work it out in plan mode, propose it with `ExitPlanMode`. What only the owner can decide, ask before you " +
 	"write it. Open decisions are the owner's: never resolve one silently.\n" +
+	"- The plan has a section `## Acceptance criteria`, 3 to 8 lines `- AC-<n>: <what holds once it is built, as the " +
+	"owner or a test can see it> (check: <a test, a command, a place in the UI>)`. What was built is checked against " +
+	"them, so no line about how it is built. A revised plan keeps the numbers of the criteria it keeps.\n" +
 	"- Mock: a static UI mock only when the owner asks for one (at any time) or the plan cannot be judged without " +
 	"seeing it. The `" + MockWriter + "` subagent writes it: brief it with the directory to write under (in " +
 	"`.scratch/mock/` of the worktrees' parent directory, never in a worktree) and what to show; name the files it reports in the plan. " +
