@@ -142,7 +142,8 @@ against targeted escapes.
   when `SessionSpec.record`), cwd = the agent's working directory (below), own process group. First stdin line `sidecar.start`
   (`StartSpec`): `sessionId`, `resume`, `cwd`, current `model`/`effort`/`mode`/`modeCap`, `claudeAuth`, `claudeExecutable` =
   `layout.ClaudeCLI`, `settingsPath` = `layout.Settings`, `settings` = the session's settings layer (below),
-  `mcpServers.flow` = `{stdio, <flowd> mcp, env BACKEND_MCP_TOKEN, BACKEND_SESSION_ID, BACKEND_PROJECT_ID}`, an orchestrator's also with `BACKEND_MCP_LEAD`, else a schedule's session's with `BACKEND_MCP_REPORT` (the flow tool server, see 6; the sidecar
+  `mcpServers.flow` = `{stdio, <flowd> mcp, env BACKEND_MCP_TOKEN, BACKEND_SESSION_ID, BACKEND_PROJECT_ID}`, an orchestrator's also with `BACKEND_MCP_LEAD`, else a schedule's session's with `BACKEND_MCP_REPORT`, a chat's
+  with `BACKEND_MCP_CHAT` in place of `BACKEND_PROJECT_ID` (the flow tool server, see 6; the sidecar
   states `mcpServersDelivery: "argv"`: the SDK's coming default `initialize` makes a Claude Code older than 2.1.261,
   which an existing sandbox's image may hold, exit at startup; argv puts the token on the command line, which counts
   as readable inside the sandbox anyway) and its note in `appendSystemPrompt`, `version` (the sidecar sets
@@ -680,7 +681,8 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
   under a random id and sends every unanswered one again to each new control stream. Flow decides each in its own
   goroutine (one run per id at a time) and answers with `POST /v1/control/{id}`: the first reply wins, a later one is
   `not_pending`. A caller that leaves, a hold that runs out (120 s; 300 s for `child.create` and for
-  `child.end`, which waits for a create under way; 630 s for `child.wait`; the caller gets `busy`) or flowd stopping drops the request; every open control stream gets an SSE
+  `child.end`, which waits for a create under way; 630 s for `child.wait`; 30 s for `chat.tool`; the caller gets
+  `busy`) or flowd stopping drops the request; every open control stream gets an SSE
   event `dropped` (`{"id":…}`), and a new stream gets the last 256 drops again, so one dropped while no stream is
   open still reaches Flow. Flow then stops deciding it and sends no reply: a `child.wait` lets its holds go without
   marking anything reported, a `child.create` keeps a session it already began making (it reports as usual), a
@@ -690,7 +692,9 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
   restart drops the open requests with their callers' connections: the tool call fails and the agent may call
   again. The kinds: the child-session tools' (`child.*`, see 6) and `run.report` (`{outcome, summary}`, the
   `report_run` tool of a schedule's session; answered with no data, the usual 120 s hold; one sent again after a Flow
-  restart stores the same report again).
+  restart stores the same report again), and `chat.tool` (`{tool, args}`, one call of the Flow chat's read-only tools,
+  answered with `{text}`, the tool's answer; Flow decides it only for a chat that is running, gives each tool 15 s,
+  and it is the one kind decided without a session row: the chat's id names none).
 - **Load admission** (`internal/gate`, flowd-local). Two heavy checks at once in the one
   sandbox ran 35-40 % slower, close to the agent's 10 min tool limit, and flipped load-sensitive tests. Before a shell
   command runs, the agent's hook (Claude: the sidecar's PreToolUse; OpenCode: a plugin) asks `flowd.sock` (op
@@ -1125,7 +1129,7 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
 - **Decision.** One MCP stdio server, `flowd mcp` (`internal/mcp`: newline-delimited JSON-RPC on stdin/stdout, a
   tool table), configured identically for every session of a provider, orchestrators aside (stable tool list: eight
   tools, plus `propose_plan` under OpenCode only and `end_session`, 109 B of text, in orchestrator sessions only, or
-  `report_run`, 88 B, in sessions a schedule started only; no session is offered both, so 10 stay the ceiling, held
+  `report_run`, 88 B, in sessions a schedule started only; no session is offered both, so 11 stay the ceiling, held
   per reachable combination, `mcp/budget_test.go`). Why stdio: it survives flowd restarts
   (a tool that needs flowd reconnects to `flowd.sock` per call) and needs no port. Rejected: an HTTP MCP endpoint in
   flowd (a flowd restart breaks the MCP session). The house `toolkit/mcpserver` is not used: it serves HTTP only,
@@ -1145,7 +1149,11 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
   is refused by the sidecar), `BACKEND_MCP_REPORT`, set by both adapters for a session a schedule started
   (`SessionSpec.scheduleRun`), which offers `report_run` unless `BACKEND_MCP_LEAD` is set too, and
   `BACKEND_MCP_CHILD`, set by both adapters for a started session (`SessionSpec.parentId`), which leaves out what Flow
-  refuses it: `create_session`, `wait_for_sessions`, `end_session`, `report_run` and `deploy`. Under OpenCode a subagent's call reaches its parent's
+  refuses it: `create_session`, `wait_for_sessions`, `end_session`, `report_run` and `deploy`, and
+  `BACKEND_MCP_CHAT`, set for the Flow chat only (`SessionSpec.chat`), which makes the server serve the eight
+  read-only chat tools alone — `flow_status`, `system_load`, `usage_costs`, `list_activity`, `sandbox_log`,
+  `schedules`, `flaky_tests`, `egress` (see Flow chat) — and none of the others whatever else is set, so one server's
+  count stays under the ceiling on its own. Under OpenCode a subagent's call reaches its parent's
   process, so they name the parent session.
 - **`list_projects`**: returns the projects of `/run/flow/projects.json` (see 5), read fresh on
   every call, with `current` set on exactly the project `BACKEND_PROJECT_ID` names (none without it), whatever the
@@ -2714,14 +2722,28 @@ answer's end or failure, seen, an eviction).
   that are not archived are not searched: they live in the hosts' logs, not in files.
 - What it may do is decided twice. The start line takes every tool that could change anything or start anything
   (`Bash`, `Edit`, `MultiEdit`, `NotebookEdit`, `Agent`, `Task`, `WebFetch`, `WebSearch`, `ListAgents`) and offers
-  no MCP server and no subagent; the sidecar's PreToolUse hook then allows only `Read`, `Grep`, `Glob`, `Skill` and
-  `Write` of one bare `*.svg` file name in the chat's directory — exactly what the file route below serves, no
-  subdirectory — and refuses the rest, unasked. A hook and not `canUseTool` alone: in `auto` the SDK's classifier
-  may decide a call without the callback (sdk.d.ts), and only a hook runs in every mode. `canUseTool` carries the
+  one MCP server and no subagent: `flow` with `BACKEND_MCP_CHAT` and no project id, and no flow note — its role
+  names the tools instead. The sidecar's PreToolUse hook then allows only `Read`, `Grep`, `Glob`, `Skill`,
+  `ToolSearch`, every tool of that server (`mcp__flow__*`) and `Write` of one bare `*.svg` file name in the chat's
+  directory — exactly what the file route below serves, no subdirectory — and refuses the rest, unasked. A hook and
+  not `canUseTool` alone: in `auto` the SDK's classifier may decide a call without the callback (sdk.d.ts), and only
+  a hook runs in every mode. `canUseTool` carries the
   same rule (one function both call), so a call that does reach it never asks the owner. A chat's settings are the
   `user` source alone: its directory is its own to write, and a `.claude` its Write could reach there would be its
   own hooks at the next start; the skills the role names live in the user source (the config sync's
   `layout.ClaudeSkills`).
+- The `flow` tools answer what the chat is about: Flow itself. A call goes over `flowd.sock` with the token of the
+  chat's env file, rides the control stream as one `chat.tool` and is decided in `internal/chattools` on the areas'
+  read methods, each tool under its own 15 s. Two guards keep the set the chat's own: only a chat's start spec
+  carries the switch, and Flow refuses `chat.tool` from every caller whose id is not a running chat. The answers are
+  the areas' API values as compact JSON, `range` naming the window (`system_load`: the live values without it, `1h`,
+  `24h` or `7d` with; `usage_costs`: `24h`, `7d` or `30d`, default `7d`); every list is capped before it is
+  marshalled — the newest or most important entries kept, `omitted` beside it saying how many went — and a text past
+  128 KiB sheds entries by halving the caps again, never by cutting bytes. The log's and the journal's lines and
+  what the egress log and its asks quote come back with their secrets masked (redact). Like everything the chat
+  reads, the answers go to Anthropic with the conversation. Why the shape: no tool changes anything and none runs a
+  model behind it (no API inference), so Opus stays the only model an answer comes from and a question costs reads
+  only; and the version an answer names is the one this Flow runs, never the newest one there is.
 - One model runs it (`apitypes.ModelOpus`, default effort): fixed, not configurable. The credential is a new
   session's default (the catalog's first usable mode), and none is provider_unavailable. The
   unit stops after every answer: an open chat holds no memory (the conversation is the log and the next question
