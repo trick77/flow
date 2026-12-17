@@ -1911,7 +1911,7 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 	if err != nil {
 		return apitypes.Session{}, err
 	}
-	if se.ArchivedAt != nil {
+	if over(se) {
 		return apitypes.Session{}, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
 	}
 	pin, settle := f.Pinned != nil && *f.Pinned, f.Settled != nil && *f.Settled
@@ -2117,7 +2117,7 @@ func (s *Service) changeSettings(ctx context.Context, id string, set event.Setti
 	if err != nil {
 		return err
 	}
-	if se.ArchivedAt != nil {
+	if over(se) {
 		return apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
 	}
 	if err := s.Store.HoldSettings(ctx, PendingSettings{SessionID: id, CmdID: cmdID, Model: set.Model,
@@ -2322,6 +2322,9 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 	}
 	if se.ArchivedAt != nil {
 		return nil, false, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
+	}
+	if se.EndedAt != nil {
+		return nil, false, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "session "+id+" has ended")
 	}
 	// A held start (a reason) leaves the queue alone and takes no message: an interrupt, a reply or a setting may go.
 	if reason == "" {
@@ -3141,6 +3144,44 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 	return nil
 }
 
+// endLocked ends a started session for good, with its lock held: terminals and host stopped, mid-turn too, nothing
+// removed. It never starts again (ensureHost), but its row stays listed under the session that started it until the
+// owner archives that one: only the owner archives, and an archive takes every child along (archiveLocked). One ended or
+// archived already is left as it is. A sandbox that does not run has nothing to stop.
+func (s *Service) endLocked(ctx context.Context, id string) error {
+	se, err := s.Store.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return apitypes.Fail(apitypes.ErrorCodeNotFound, "")
+	}
+	if err != nil || over(se) {
+		return err
+	}
+	api, err := s.Sandboxes.Warm(ctx)
+	switch {
+	case err == nil:
+		if err := s.stop(ctx, api, id, false); err != nil {
+			return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+		}
+	case errors.Is(err, sandboxes.ErrMayRun):
+		return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+	case !errors.Is(err, sandboxes.ErrNotWarm) && !errors.Is(err, sandboxes.ErrNotFound):
+		return err
+	}
+	if err := s.Store.End(ctx, id); err != nil {
+		return err
+	}
+	if n, err := s.Store.FailRequestsTo(ctx, id, replyArchived); err != nil {
+		s.Log.Warn("answering the messages to an ended session", "session", id, "err", err)
+	} else if n > 0 {
+		s.kickReports()
+	}
+	s.Publish(ctx, id)
+	return nil
+}
+
+// over reports whether the session never runs again: archived, or ended by the one that started it or by Flow.
+func over(se Session) bool { return se.ArchivedAt != nil || se.EndedAt != nil }
+
 // CheckArchive reports what archiving the session, and with it its group and the sessions each member started, would
 // lose now (checkLoss). An archived session is session_archived, one a live session started conflict (ownerArchives).
 func (s *Service) CheckArchive(ctx context.Context, id string) (apitypes.ArchiveCheck, error) {
@@ -3448,7 +3489,7 @@ func (s *Service) closeLostTurn(ctx context.Context, api flowdproto.API, id stri
 	ctx, cancel := context.WithTimeout(ctx, lostTurnWait)
 	defer cancel()
 	se, err := s.Store.Get(ctx, id)
-	if err != nil || se.ArchivedAt != nil || se.TurnStartedAt == nil {
+	if err != nil || over(se) || se.TurnStartedAt == nil {
 		return
 	}
 	spec, err := s.Spec(ctx, se)
@@ -3544,7 +3585,7 @@ func sessionBranch(b string) bool {
 	return ok && layout.ValidName(name)
 }
 
-// hostForCommand is Host that marks the session active before it lets the lock go: after a slow start, archiveFinished
+// hostForCommand is Host that marks the session active before it lets the lock go: after a slow start, endStuck
 // waiting for the lock still sees the command that is about to be sent. A message of the owner's is written on the
 // row there too (ownerWrites), for the archive that asks before it stops the host (ArchiveUnlessLossIf), and the
 // first one of a session from a spec gets the approved plan (withSpec), which changes c, or fails while the plan
@@ -3766,7 +3807,7 @@ func summary(se Session, branch string, wts []Worktree) apitypes.SessionSummary 
 		Role: rowRole(se), Kind: rowKind(se), SpecApprovedAt: se.SpecApprovedAt,
 		Status: apitypes.SessionStatus(se.Status), Unseen: se.Unseen && se.ParentID == nil, Repos: []string{}, Branch: branch, Composition: se.Composition,
 		TurnStartedAt: se.TurnStartedAt, LastSeq: int(se.LastSeq), LastActivityAt: se.LastActivityAt,
-		CreatedAt: se.CreatedAt, Pinned: se.Pinned, Settled: se.SettledAt != nil, ArchivedAt: se.ArchivedAt,
+		CreatedAt: se.CreatedAt, Pinned: se.Pinned, Settled: se.SettledAt != nil, ArchivedAt: se.ArchivedAt, EndedAt: se.EndedAt,
 		Recap: se.Recap, RecapAt: se.RecapAt, BackgroundTasks: max(se.BackgroundTasks, 0),
 		ReviewRole: apitypes.ReviewRole(se.ReviewRole), ScheduleID: se.ScheduleID, FromSpec: se.FromSpec}
 	if se.ParentID != nil {
@@ -4277,7 +4318,7 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			s.reviewing.Go(func() { s.settleSent(ctx, se.ID) })
 		}
 		if m.SpecApproved != nil {
-			// Beside the mirror: the archive stops a host and waits for the children lock, which a create holds across a
+			// Beside the mirror: the end stops a host and waits for the children lock, which a create holds across a
 			// sandbox start.
 			s.reviewing.Go(func() { s.endSpecReview(ctx, se.ID) })
 			if se.RevisionOf != nil {

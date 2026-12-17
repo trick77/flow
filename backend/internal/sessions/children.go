@@ -544,7 +544,7 @@ func (s *Service) infoOf(ctx context.Context, se Session, worktrees func() ([]Wo
 	}
 	return flowdproto.ChildInfo{Session: se.ID, Title: se.Title, Repos: repos, Mode: event.PermissionMode(se.Mode),
 		Status: event.SessionStatus(childStatus(se)), ReviewRole: se.ReviewRole, LastText: childText(se),
-		Ended: se.ArchivedAt != nil}, nil
+		Ended: over(se)}, nil
 }
 
 // peerInfo is what any session is told of another: infoOf plus its project, task and recap.
@@ -658,7 +658,7 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	}
 	// A spec session keeps its review session, finished or not, until the owner approves: it holds the version it read
 	// and its objections, so a further check goes to it.
-	if i := slices.IndexFunc(children, func(c Session) bool { return c.ReviewRole != "" }); spec && i >= 0 {
+	if i := slices.IndexFunc(children, func(c Session) bool { return c.ReviewRole != "" && !over(c) }); spec && i >= 0 {
 		return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeTooManySessions, "your review session "+
 			children[i].ID+" is still open: send_message to it with what changed, then wait_for_sessions")
 	}
@@ -769,49 +769,13 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		s.Log.Warn("control: telling the parent of its started session", "session", caller.ID, "child", child.ID,
 			"err", err)
 	}
-	// A spec session's review session is kept for a further check; Flow ends it at the approval (endSpecReview).
-	if !inWorktree || spec {
-		return info, nil
-	}
-	// Only now: a create that fails leaves them as they were. Read again: a create can take minutes, and one may have
-	// finished meanwhile.
-	children, err = s.Store.Children(ctx, caller.ID)
-	if err != nil {
-		s.Log.Warn("reading the started sessions to archive", "session", caller.ID, "err", err)
-		return info, nil
-	}
-	if in.Role != "" {
-		// No implementer session: they go with the next create without a role.
-		children = slices.DeleteFunc(children, func(c Session) bool { return c.ReviewRole == "" })
-	}
-	s.archiveFinished(ctx, children)
 	return info, nil
 }
 
-// archiveFinished archives those of an orchestrator's started sessions that are finished (finishedWorker: never one
-// with its own worktrees): their work is the orchestrator's to review, nothing of theirs is left. One a child.wait still names may go: the wait reads its
-// row. A failure is logged only.
-func (s *Service) archiveFinished(ctx context.Context, children []Session) {
-	for _, c := range children {
-		if !s.finishedWorker(c) {
-			continue
-		}
-		if err := s.archiveIfFinished(ctx, c.ID); err != nil {
-			s.Log.Warn("archiving a finished started session", "session", c.ID, "err", err)
-		}
-	}
-}
-
-// archiveIfFinished is archiveUnlessQueued without the reason a session was left for.
-func (s *Service) archiveIfFinished(ctx context.Context, id string) error {
-	_, err := s.archiveUnlessQueued(ctx, id)
-	return err
-}
-
-// archiveUnlessQueued archives the session if no message waits in its queue and it is still finished under its lock: a
+// endUnlessQueued ends the review session if no message waits in its queue and it is still abandoned under its lock: a
 // message may have come since. The log is read before the lock; a message queued after that counts as activity. queued:
-// it was left for a message in its queue; one left as no longer finished is neither queued nor an error.
-func (s *Service) archiveUnlessQueued(ctx context.Context, id string) (queued bool, err error) {
+// it was left for a message in its queue; one left as no longer abandoned is neither queued nor an error.
+func (s *Service) endUnlessQueued(ctx context.Context, id string) (queued bool, err error) {
 	api, err := s.Sandboxes.Warm(ctx)
 	if err != nil {
 		return false, err
@@ -821,10 +785,10 @@ func (s *Service) archiveUnlessQueued(ctx context.Context, id string) (queued bo
 	}
 	defer s.Lock(id)()
 	se, err := s.Store.Get(ctx, id)
-	if err != nil || !s.finishedWorker(se) {
+	if err != nil || !s.abandoned(se) {
 		return false, err
 	}
-	return false, s.archiveLocked(ctx, id, nil, true)
+	return false, s.endLocked(ctx, id)
 }
 
 // hasQueued reports whether the session's log leaves a message queued; a log flowd does not know has none.
@@ -888,15 +852,10 @@ func childText(se Session) string {
 	return interruptedText + "\n\n" + se.LastText
 }
 
-// finishedWorker reports whether the row is a session that worked in another's worktrees, done (its turn not
-// interrupted) or failed, that status reported, with no command sent and no event logged within doneQuiet: a follow-up message may be about to start its
-// turn. A failure without a seq (a sandbox stop cut the turn off) has not been reported yet. An orchestrator's review
-// session is never used again: one interrupted or cut off counts as finished too, and one waiting for the owner
-// (stuckReview). A spec session's is used again, but no create of its archives it (childCreate).
-func (s *Service) finishedWorker(se Session) bool {
-	mayGoOn := se.ReviewRole == "" && (se.TurnInterrupted || se.StatusSeq == 0)
-	if !isWorker(se) || se.ArchivedAt != nil || mayGoOn || se.ReportedSeq < se.StatusSeq ||
-		se.Status != string(event.SessionStatusDone) && se.Status != string(event.SessionStatusFailed) && !stuckReview(se) {
+// abandoned reports whether the row is a review session waiting for the owner (stuckReview) whose wait counts as
+// reported, with no command sent and no event logged within doneQuiet: the owner's answer may be in flight.
+func (s *Service) abandoned(se Session) bool {
+	if over(se) || !isWorker(se) || !stuckReview(se) || se.ReportedSeq < se.StatusSeq {
 		return false
 	}
 	s.mu.Lock()
@@ -905,9 +864,9 @@ func (s *Service) finishedWorker(se Session) bool {
 	return !ok || s.now().Sub(at) >= cmp.Or(s.doneQuiet, doneQuiet)
 }
 
-// endSpecReview archives the review session of spec session id once the owner approved its plan, as childEnd ends one
+// endSpecReview ends the review session of spec session id once the owner approved its plan, as childEnd ends one
 // working in an orchestrator's worktrees: mid-turn too, whatever its queue holds. It reports nothing, so no report is
-// held or withdrawn. Locks as childEnd's. A failure is logged: the spec session's own archive takes it along.
+// held or withdrawn. Locks as childEnd's. A failure is logged only.
 func (s *Service) endSpecReview(ctx context.Context, id string) {
 	defer s.Lock("children-" + id)()
 	reviews, err := s.worksIn(ctx, id)
@@ -916,12 +875,12 @@ func (s *Service) endSpecReview(ctx context.Context, id string) {
 		return
 	}
 	for _, c := range reviews {
-		if c.ReviewRole == "" || c.ArchivedAt != nil {
+		if c.ReviewRole == "" {
 			continue
 		}
 		func() {
 			defer s.Lock(c.ID)()
-			if err := s.archiveLocked(ctx, c.ID, nil, true); err != nil {
+			if err := s.endLocked(ctx, c.ID); err != nil {
 				s.Log.Warn("ending an approved spec's review session", "session", id, "review", c.ID, "err", err)
 			}
 		}()
@@ -1031,32 +990,33 @@ func (s *Service) stopWorker(ctx context.Context, api flowdproto.API, id string)
 	return nil
 }
 
-// worksIn lists the workers (isWorker) of the session not archived: the sessions it started that work in its
+// worksIn lists the workers (isWorker) of the session neither archived nor ended: the sessions it started that work in its
 // worktrees. A build forked from it works there too and is none of them.
 func (s *Service) worksIn(ctx context.Context, id string) ([]Session, error) {
 	list, err := s.Store.Children(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(list, func(c Session) bool { return !isWorker(c) || *c.WorksIn != id }), nil
+	return slices.DeleteFunc(list, func(c Session) bool { return over(c) || !isWorker(c) || *c.WorksIn != id }), nil
 }
 
 // isWorker reports whether the session works in the worktrees of the session that started it: an implementer or a
-// review session, whose work, plan check, stop for plan, auto-archive and messaging follow from its starter. A build
+// review session, whose work, plan check, stop for plan, end and messaging follow from its starter. A build
 // forked from its spec session works in that one's worktrees as well (forkOf), but the owner started it: it shares
 // the workplace (directory, diff, branch shown) and nothing else.
 func isWorker(se Session) bool {
 	return se.WorksIn != nil && se.ParentID != nil && *se.ParentID == *se.WorksIn
 }
 
-// unfinished counts the started sessions that hold a place under MaxChildren: all but done and failed ones (idle,
+// unfinished counts the started sessions that hold a place under MaxChildren: all but ended, done and failed ones (idle,
 // working, queued and those waiting for the owner count). A review session never does: there is one per review round,
 // never used again, and one its orchestrator gave up on but did not end (childEnd) must not keep implementers from
 // starting. unfinishedReviews counts those.
 func unfinished(children []Session) int {
 	n := 0
 	for _, c := range children {
-		if c.ReviewRole == "" && c.Status != string(event.SessionStatusDone) && c.Status != string(event.SessionStatusFailed) {
+		if !over(c) && c.ReviewRole == "" && c.Status != string(event.SessionStatusDone) &&
+			c.Status != string(event.SessionStatusFailed) {
 			n++
 		}
 	}
@@ -1068,7 +1028,7 @@ func unfinished(children []Session) int {
 func unfinishedReviews(children []Session) int {
 	n := 0
 	for _, c := range children {
-		if c.ReviewRole != "" && c.Status != string(event.SessionStatusDone) &&
+		if !over(c) && c.ReviewRole != "" && c.Status != string(event.SessionStatusDone) &&
 			c.Status != string(event.SessionStatusFailed) && !stuckReview(c) {
 			n++
 		}
@@ -1342,8 +1302,8 @@ func (s *Service) startedSend(ctx context.Context, reqID string, caller Session,
 			return nil, err
 		}
 	}
-	if target.ArchivedAt != nil {
-		return nil, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "session "+target.ID+" is archived")
+	if over(target) {
+		return nil, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "session "+target.ID+" has ended")
 	}
 	if _, err := s.Command(ctx, target.ID, reqID, event.CmdMessageSend, event.MessageSend{MessageID: reqID,
 		Text: in.Text, Origin: event.MessageOriginParentSession, FromSession: caller.ID,
@@ -1353,9 +1313,9 @@ func (s *Service) startedSend(ctx context.Context, reqID string, caller Session,
 	return struct{}{}, nil
 }
 
-// childEnd archives a session the orchestrator caller started, whatever its turn and its queue hold; one with worktrees
-// of its own only when that loses no work (endUnlessLoss). One archived already is answered as it is. The caller hears no report of it: held while the stop may end the
-// turn, then marked told, also when refused after the stop. Once it is archived (by this end or before), a report of it
+// childEnd ends a session the orchestrator caller started (endLocked), whatever its turn and its queue hold; one with worktrees
+// of its own only when they hold no work (endUnlessLoss). One over already is answered as it is. The caller hears no report of it: held while the stop may end the
+// turn, then marked told, also when refused after the stop. Once it is over (by this end or before), a report of it
 // already queued in the caller's host is withdrawn (id withdraw-end-<reqID>); refused, the queued report stays: the
 // refusal does not carry the session's result. An owner's interrupt of the caller during the end may drain the queue
 // first: that report is delivered. Locks as archive's: children-<caller>, then the session; a create under way is waited for.
@@ -1380,7 +1340,7 @@ func (s *Service) childEnd(ctx context.Context, reqID string, caller Session, in
 	if err != nil {
 		return none, err
 	}
-	if target.ArchivedAt != nil {
+	if over(target) {
 		ended = true
 		return s.childInfo(ctx, target)
 	}
@@ -1396,11 +1356,11 @@ func (s *Service) childEnd(ctx context.Context, reqID string, caller Session, in
 	if target, err = s.childTarget(ctx, caller, target.ID); err != nil {
 		return none, err
 	}
-	if target.ArchivedAt != nil {
+	if over(target) {
 		ended = true
 		return s.childInfo(ctx, target)
 	}
-	// From here on a drop of the request no longer stops it: no archive is left half done.
+	// From here on a drop of the request no longer stops it: no end is left half done.
 	if err := ctx.Err(); err != nil {
 		return none, err
 	}
@@ -1409,7 +1369,7 @@ func (s *Service) childEnd(ctx context.Context, reqID string, caller Session, in
 	s.holdReports(ids)
 	defer func() { s.releaseReports(ctx, ids, told) }()
 	if isWorker(target) {
-		err = s.archiveLocked(ctx, target.ID, nil, true)
+		err = s.endLocked(ctx, target.ID)
 	} else {
 		var stopped bool
 		if stopped, err = s.endUnlessLoss(ctx, target.ID); stopped {
@@ -1426,7 +1386,7 @@ func (s *Service) childEnd(ctx context.Context, reqID string, caller Session, in
 	if err != nil {
 		return none, err
 	}
-	// Archived: told and withdrawn even when the row cannot be read again.
+	// Ended: told and withdrawn even when the row cannot be read again.
 	ended = true
 	told = map[string]int64{target.ID: max(told[target.ID], target.StatusSeq)}
 	if target, err = s.Store.Get(ctx, target.ID); err != nil {
@@ -1436,9 +1396,11 @@ func (s *Service) childEnd(ctx context.Context, reqID string, caller Session, in
 	return s.childInfo(ctx, target)
 }
 
-// endUnlessLoss is ArchiveUnlessLoss with the session's lock held and a sentence for the agent in its refusal. It also
-// checks before the stop: a session with work to lose goes on working. stopped: it failed with the host stopped, be it
-// for work that appeared after that check or any other failure; err says so to the agent.
+// endUnlessLoss is endLocked, refused with a sentence for the agent while the session's worktrees hold work: nothing of
+// it is removed, but no turn of it could finish that work any more, and the owner's archive would drop it. Checked
+// before the stop, so a session with work goes on working, and after it, once nothing writes any more. stopped: it
+// failed with the host stopped, be it for work that appeared after the first check or any other failure; err says so
+// to the agent.
 func (s *Service) endUnlessLoss(ctx context.Context, id string) (stopped bool, err error) {
 	check, err := s.checkLoss(ctx, []groupMember{{id: id}})
 	if err != nil {
@@ -1448,15 +1410,20 @@ func (s *Service) endUnlessLoss(ctx context.Context, id string) (stopped bool, e
 		return false, &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, Detail: lossText(id, check),
 			ArchiveCheck: &check}
 	}
-	// Stopped here, not left to archiveLocked (whose own stop then finds nothing running): its error does not tell
-	// whether it came before or after the stop. A sandbox not warm is archiveLocked's to refuse.
+	// Stopped here, not left to endLocked (whose own stop then finds nothing running), for the second check.
 	if api, werr := s.Sandboxes.Warm(ctx); werr == nil {
 		if err := s.stop(ctx, api, id, false); err != nil {
 			return false, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
 		}
 		stopped = true
 	}
-	err = s.archiveLocked(ctx, id, nil, false)
+	check, err = s.checkLoss(ctx, []groupMember{{id: id}})
+	if err == nil && (losesWork(check) || !check.Reachable) {
+		err = &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, ArchiveCheck: &check}
+	}
+	if err == nil {
+		err = s.endLocked(ctx, id)
+	}
 	if err == nil {
 		return false, nil
 	}
@@ -1692,11 +1659,11 @@ func (s *Service) childLook(ctx context.Context, ids []string, last map[string]f
 	return out, ready, seqs, nil
 }
 
-// childReady reports whether a parent waiting on the session wakes up for it: archived, failed, waiting for the
+// childReady reports whether a parent waiting on the session wakes up for it: archived, ended, failed, waiting for the
 // owner, or done for at least quiet (a queued message starts the next turn within it).
 func childReady(se Session, now time.Time, quiet time.Duration) bool {
 	switch {
-	case se.ArchivedAt != nil:
+	case over(se):
 		return true
 	case se.Status == string(event.SessionStatusFailed) || waitsForOwner(se.Status):
 		return true

@@ -190,34 +190,19 @@ func TestReview_leadInPlan(t *testing.T) {
 	failsWith(t, "implementer in plan", err, apitypes.ErrorCodeInvalidRequest)
 }
 
-// A create with a role that succeeds archives the orchestrator's finished review session and stops its host; a refused
-// or failed one leaves it. An implementer session that is done stays and takes messages.
-func TestReview_archivesFinished(t *testing.T) {
-	r, lead := leadRig(t, apitypes.Orchestrated)
+// A create archives and ends none of the orchestrator's finished sessions: they stay listed and take messages.
+func TestChildCreate_keepsFinished(t *testing.T) {
+	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
 	ctx := t.Context()
 	w, old := worker(t, r, "c1", lead), reviewer(t, r, "c2", lead)
 	finish(t, r, w.ID)
 	finish(t, r, old.ID)
-	in := flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "plan-reviewer"}
-	bad := in
-	bad.Model = "m"
-	_, err := r.svc.childCreate(ctx, "c3", lead, bad)
-	failsWith(t, "refused", err, apitypes.ErrorCodeInvalidRequest)
-	sandboxes := r.svc.Sandboxes
-	r.svc.Sandboxes = &fakeSandboxesAPI{api: &unavailableEnsure{failingCommand: failingCommand{Fake: r.sb.api}}}
-	_, err = r.svc.childCreate(ctx, "c4", lead, in)
-	failsWith(t, "failed", err, apitypes.ErrorCodeProviderUnavailable)
-	r.svc.Sandboxes = sandboxes
-	if row(t, r, old.ID).ArchivedAt != nil {
-		t.Error("archived by a create that did not succeed")
-	}
-	next := reviewer(t, r, "c5", lead)
-	if st, err := r.sb.api.Session(ctx, old.ID); row(t, r, old.ID).ArchivedAt == nil || err != nil ||
-		st.Unit != flowdproto.UnitInactive {
-		t.Errorf("the finished reviewer stays, its host runs or its log went: %v, %v", st.Unit, err)
-	}
-	if row(t, r, next.ID).ArchivedAt != nil || row(t, r, w.ID).ArchivedAt != nil {
-		t.Error("the new reviewer or the implementer went")
+	reviewer(t, r, "c3", lead)
+	worker(t, r, "c4", lead)
+	for _, id := range []string{w.ID, old.ID} {
+		if over(row(t, r, id)) {
+			t.Errorf("%s was put away by a create", id)
+		}
 	}
 	if _, err := r.svc.childSend(ctx, "m1", lead, flowdproto.ChildSend{Session: w.ID, Text: "more"}); err != nil {
 		t.Errorf("message to the implementer: %v", err)
@@ -296,14 +281,21 @@ func TestReview_noReport(t *testing.T) {
 	pass("after a wait")
 }
 
-// The report loop archives a review session waiting for the owner with no further create and no report.
-func TestReview_stuckArchived(t *testing.T) {
+// The report loop ends a review session waiting for the owner with no further create and no report; ended, it waits
+// for nobody and the loop does not list it again.
+func TestReview_stuckEnded(t *testing.T) {
 	r, lead := leadRig(t, apitypes.Orchestrated)
 	shortReports(r.svc)
 	rev := reviewer(t, r, "c1", lead)
 	move(t, r, rev.ID, "question", 100, "which?")
 	goReports(t, r.svc)
-	eventually(t, "the review session archived", func() bool { return row(t, r, rev.ID).ArchivedAt != nil })
+	eventually(t, "the review session ended", func() bool { return row(t, r, rev.ID).EndedAt != nil })
+	if list, err := r.svc.Store.StuckReviews(t.Context()); err != nil || len(list) != 0 {
+		t.Errorf("still stuck: %+v, %v", list, err)
+	}
+	if got := row(t, r, rev.ID); got.ArchivedAt != nil || got.Status != "done" {
+		t.Errorf("row %+v", got)
+	}
 	if n, q := len(reportsIn(t, r, lead.ID)), queuedIn(t, r, lead.ID); n != 0 || q != 0 {
 		t.Errorf("%d reports, %d queued", n, q)
 	}

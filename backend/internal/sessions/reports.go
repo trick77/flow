@@ -261,14 +261,14 @@ func reportOutcome(status string) event.ReportOutcome {
 	return event.ReportOutcomeNeedsUser
 }
 
-// runStuck is archiveStuck at once and every reportTick until ctx ends. Not part of reportPass: an archive stops a host,
+// runStuck is endStuck at once and every reportTick until ctx ends. Not part of reportPass: an end stops a host,
 // which takes its time, and no report waits for that.
 func (s *Service) runStuck(ctx context.Context) {
 	tick := time.NewTicker(cmp.Or(s.reportTick, reportTick))
 	defer tick.Stop()
 	backoff := map[string]reportBackoff{}
 	for {
-		s.archiveStuck(ctx, backoff)
+		s.endStuck(ctx, backoff)
 		select {
 		case <-ctx.Done():
 			return
@@ -277,10 +277,11 @@ func (s *Service) runStuck(ctx context.Context) {
 	}
 }
 
-// archiveStuck archives the review sessions waiting for the owner (stuckReview) that count as finished. One that fails
+// endStuck ends the review sessions waiting for the owner that nobody will use again (abandoned). One that fails
 // or is left for a message in its queue is tried again after its back-off (by session id, gone with the session's wait);
-// one no longer finished under its lock at the next tick. A sandbox not warm is left alone.
-func (s *Service) archiveStuck(ctx context.Context, backoff map[string]reportBackoff) {
+// one no longer abandoned under its lock at the next tick. A sandbox not warm is left alone. An ended one waits no more
+// (Store.End), so it is never listed again.
+func (s *Service) endStuck(ctx context.Context, backoff map[string]reportBackoff) {
 	if _, err := s.Sandboxes.Warm(ctx); err != nil {
 		return // reportPass logs it
 	}
@@ -295,15 +296,15 @@ func (s *Service) archiveStuck(ctx context.Context, backoff map[string]reportBac
 	for _, se := range list {
 		stuck[se.ID] = true
 		b := backoff[se.ID]
-		if !s.finishedWorker(se) || s.now().Before(b.until) {
+		if !s.abandoned(se) || s.now().Before(b.until) {
 			continue
 		}
-		queued, err := s.archiveUnlessQueued(ctx, se.ID)
+		queued, err := s.endUnlessQueued(ctx, se.ID)
 		if ctx.Err() != nil {
 			return
 		}
 		if err != nil {
-			s.Log.Warn("archiving a review session waiting for the owner", "session", se.ID, "err", err)
+			s.Log.Warn("ending a review session waiting for the owner", "session", se.ID, "err", err)
 		}
 		// Queued took reading the whole log: not again at the next tick.
 		if queued || err != nil {
@@ -329,7 +330,7 @@ func (s *Service) report(ctx context.Context, api flowdproto.API, child Session)
 		return true
 	}
 	cur, err := s.Store.Get(ctx, child.ID)
-	if err != nil || cur.ArchivedAt != nil || cur.StatusSeq != child.StatusSeq || cur.ReportedSeq >= cur.StatusSeq {
+	if err != nil || over(cur) || cur.StatusSeq != child.StatusSeq || cur.ReportedSeq >= cur.StatusSeq {
 		return true
 	}
 	child = cur

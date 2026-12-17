@@ -241,8 +241,7 @@ against targeted escapes.
   is waited for 120 s in the same turn, then ended, with or without a result), that the orchestrator ends the sessions
   it started with `end_session` (an implementer session once no further unit needs the code it has read, or when it hangs, undoing what that one left; one
   with its own branch after its work is merged or pushed; none left open when it calls the work done), that a fix or the
-  next unit on the same code goes to the same session before another one starts (that create puts a finished session
-  away), and the code review: when the last unit is committed and the check is green, before a push or "done", once per
+  next unit on the same code goes to the same session before another one starts, and the code review: when the last unit is committed and the check is green, before a push or "done", once per
   worktree with changes (none for only the orchestrator's own one-line changes), the findings in one brief, their fixes
   not reviewed again unless the owner's rules ask for it. Not enforced either: a sandbox whose flowd is older than the server runs the session
   without the role (no text, no definitions, no policy) while the row still says `orchestrator`.
@@ -346,7 +345,7 @@ against targeted escapes.
   mock copy; its turn facts (`files.changed`, `commits.added`, `check.ran`) are read in those worktrees
   (`host.Spec.shared`; a worker's stay with its starter), and a session it starts with no repository named gets the
   spec session's repositories (`childRepos`, by `workplaceID`). It is no worker (`isWorker`: works in the session that started it): no plan check against the spec's
-  plan mode, no auto-archive as finished, not stopped by `stopWorkers`, messaged as any owner's session, usage role
+  plan mode, not stopped by `stopWorkers`, messaged as any owner's session, usage role
   `standard`. `SessionSpec.forkOf` → `claude.Session.ForkOf` → start line `forkOf` on the first start only (no
   `notice {provider_session}` yet); the sidecar then passes `resume` = forkOf, `forkSession`, `sessionId` = the
   fork's own (the SDK takes `sessionId` with `resume` only with `forkSession`), later starts resume the fork's own id.
@@ -693,7 +692,7 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
   event `dropped` (`{"id":…}`), and a new stream gets the last 256 drops again, so one dropped while no stream is
   open still reaches Flow. Flow then stops deciding it and sends no reply: a `child.wait` lets its holds go without
   marking anything reported, a `child.create` keeps a session it already began making (it reports as usual), a
-  `child.end` finishes an archive it already began. Waiting requests take slots of their own (64), apart from the credential
+  `child.end` finishes an end it already began. Waiting requests take slots of their own (64), apart from the credential
   helper's 32, so they never hold up a `get`. A Flow restart loses nothing while the caller still waits: the next
   stream carries the request again, and a `child.create` sent twice answers the session the first made. A flowd
   restart drops the open requests with their callers' connections: the tool call fails and the agent may call
@@ -1279,7 +1278,7 @@ write the address there.
   `sessions.project_id` of the session the MCP token maps to (not from the sandbox, which every project shares); the
   target was started by the caller (`sessions.parent_id`; a foreign and a missing id get the same `not_found`); the
   caller has no parent (depth 1) and is not archived; at most `BACKEND_MAX_CHILD_SESSIONS` (default 5, 1 to 50)
-  children neither archived nor finished (`done` and `failed` free their place; idle, working, queued and waiting
+  children neither archived, ended nor finished (`done` and `failed` free their place; idle, working, queued and waiting
   for the owner hold it), review sessions counted apart: they take no place from the others, and a create with `role`
   is refused only when as many of them are neither archived, finished nor waiting for the owner. A missing title or
   prompt is refused before the limit, and so is what `role` refuses (below). The child's mode is `min(requested, caller's mode)`, the caller's mode as it is at the
@@ -1327,11 +1326,9 @@ write the address there.
   No `flow` tool server: a registration belongs to a directory and carries one session's id, so sessions sharing the
   directory would replace and remove each other's. No turn facts: the snapshot store is per worktree and holds one
   turn at a time, and a session without worktrees takes none.
-  Those done or failed, reported and quiet for 3 s, whose last turn was not interrupted and whose queue is empty, are
-  archived once the orchestrator's next `create_session` without `role` succeeded (a failure is only logged): one with
-  `role` archives no implementer session. They go with the
-  orchestrator's archive, as every started session does (see "Session" below). Their own archive leaves
-  the shared worktrees or directory alone, and leftover processes and containers in the shared directory too: those are found by a
+  A finished one stays open for a further `send_message` until the orchestrator ends it ("Ending" below), and listed
+  until the orchestrator's archive, which takes every started session along (see "Session" below). That archive of
+  theirs leaves the shared worktrees or directory alone, and leftover processes and containers in the shared directory too: those are found by a
   session's own directory, so they go with the orchestrator's. Therefore every archive, a Claude session's too, ends
   the processes of opencode serve's unit in the session's directory.
   The API shows `worksIn`, the orchestrator's repositories and branch, read from its row so that a rename shows, no
@@ -1345,29 +1342,24 @@ write the address there.
   (`adapterkit`); a stored role other than `plan-reviewer` fails its turn. Every tool is denied, in every mode, by its one
   rule `{*, *, deny}`; measured, opencode 2.4.5: the model's request then carries no tools. So it changes nothing and
   asks the owner nothing.
-  Archived with its orchestrator, and once finished (as an implementer session is) after that one's next successful
-  `create_session` with a `role` (in `orchestrated-opencode` and `orchestrated-mimo`, any); none archives a working one.
-  One waiting for the owner counts as finished: the orchestrator goes on without it, so nobody may ever answer. It needs no
-  create: a loop beside the reports archives it once its waiting counts as reported and it is quiet for 3 s, so an
+  Archived with its orchestrator. The orchestrator ends it, working or hung, with `end_session` ("Ending" below). One
+  waiting for the owner Flow ends itself (`endStuck`): the orchestrator goes on without it, so nobody may ever answer. A
+  loop beside the reports does it once its waiting counts as reported and it is quiet for 3 s, so an
   owner's answer in flight is not cut off (a failure, and one left for a message in its queue, is tried again after a back-off, one no longer
-  finished at the next tick; a sandbox not warm is left alone).
-  Its result is read with `wait_for_sessions` alone: it reports nothing by message ("Reports" below). The
-  orchestrator ends it, working or hung, with `end_session` ("Ending" below); Flow's own archiving above
-  (`archiveFinished`, `archiveStuck`) is the net for one left open.
+  waiting at the next tick; a sandbox not warm is left alone).
+  Its result is read with `wait_for_sessions` alone: it reports nothing by message ("Reports" below).
   Sidecar: in a session with a role, the main thread's `create_session` with `role: plan-reviewer`, its `wait_for_sessions`,
   its `get_status` and its `end_session` are allowed without asking the owner, in every mode. Measured: in plan mode Claude Code asks
   `canUseTool` for the `flow` tools, so every plan would cost the owner clicks.
   Known limit: the unasked `get_status` holds for any session id, not only those this one started.
   A spec session ("Session kind") starts one too, its only kind of child: a create without `role` is refused
   (`invalid_request`). It runs on `specReviewer` (OpenCode's default with the stored keys), refused `provider_unavailable`
-  before any row when that cannot run. One at a time, kept warm: while one is not archived, finished or not, a
-  further create with `role` is `too_many_sessions`, naming it and telling the agent to `send_message` to it; no
-  create of a spec session archives a finished one (`archiveFinished`), so a later `send_message` ("Check again")
+  before any row when that cannot run. One at a time, kept warm: while one has not ended, finished or not, a
+  further create with `role` is `too_many_sessions`, naming it and telling the agent to `send_message` to it. A later `send_message` ("Check again")
   starts its next turn with the version it read and its objections still in its context. A spec session has no
-  `end_session`: at the owner's approval (`plan.resolved` approved, mirrored) Flow archives it as `childEnd` would,
-  mid-turn too, beside the mirror (`endSpecReview`); a failure is logged, the spec session's own archive takes it
-  along. The owner's model change (Opus → Sonnet) leaves it warm: the reviewer does not follow the writer's model.
-  A waiting one is still archived by the loop above. The sidecar's unasked calls hold for it (it has role
+  `end_session`: at the owner's approval (`plan.resolved` approved, mirrored) Flow ends it as `childEnd` would,
+  mid-turn too, beside the mirror (`endSpecReview`); a failure is only logged. The owner's model change (Opus → Sonnet) leaves it warm: the reviewer does not follow the writer's model.
+  A waiting one is still ended by the loop above. The sidecar's unasked calls hold for it (it has role
   text). Its main thread's `send_message` to its own review session is allowed unasked too ("Check again"), any other
   target asked like any session's in plan, since it can reach the owner's other sessions. The sidecar takes that id
   from the session line of the last successful `create_session` with `role: plan-reviewer` it saw in the message
@@ -1377,12 +1369,17 @@ write the address there.
   resume) no create succeeds while the review session is open, so only a refused create teaches the id again. The
   agent tries one only on its own: the role text sends it straight to `send_message` with the id from its context, so
   after a restart that `send_message` usually asks the owner, until the approval.
-- **Ending.** `end_session` (`session`; control request `child.end`) stops a session and archives it for good. Offered
+- **Ending.** `end_session` (`session`; control request `child.end`) stops a session for good (`sessions.ended_at`, `endLocked`).
+  It is no archive: only the owner archives, only a main session, and that takes every child along (a schedule archives
+  its own runs as a whole). An ended session keeps its log, directory and worktrees and stays listed under its parent
+  until then; its host never starts again (`session_archived` for a message or a setting), it holds no place, is not
+  reported, and its row is never in a busy status: ended mid-turn or waiting, it is `done` with its turn interrupted,
+  whatever the follower still reads of its log. Why not an archive: the sidebar drops an archived session and the
+  archived list leaves children out, so the owner could see nowhere what a build had started. Offered
   only to orchestrator sessions: the Claude start spec sets `BACKEND_MCP_LEAD` in the MCP server's `env`; every other
   session's tool list goes without it, and Flow refuses `child.end` from any other caller, a started session too
-  (`forbidden`). Target: only a session the caller started (else `not_found`); one already archived is answered as it is.
-  One working in the orchestrator's worktrees (implementer or review session) is stopped mid-turn and archived as by an
-  owner's drop, whatever its queue holds; other sessions' open requests to it are answered `failed`. One with worktrees
+  (`forbidden`). Target: only a session the caller started (else `not_found`); one ended or archived already is answered as it is.
+  One working in the orchestrator's worktrees (implementer or review session) is stopped mid-turn, whatever its queue holds; other sessions' open requests to it are answered `failed`. One with worktrees
   of its own is ended only when nothing would be lost, else `work_would_be_lost` and it goes on working (the check runs
   again after the stop: work written in between refuses too, and leaves it stopped, which the refusal says; the turn
   that stop ended counts as reported, up to the log's end at the stop). The refusal names the repositories with work,
@@ -1393,9 +1390,8 @@ write the address there.
   sessions. It frees its place under the limit,
   in either count. No report follows: its reports are held while it stops and its last state counts as reported. A
   `wait_for_sessions` in flight on it returns (one for all its sessions once the others are ready too). The tool prints
-  `Ended.`, then the session's line with `ended` and its last text; one archived mid-turn (stored status
-  `working` or `queued`) is told as `failed`, its text starting with the interruption, there and in every later look.
-  Once the end succeeded (or found the session archived already), a report of the session still queued in the caller's
+  `Ended.`, then the session's line with `ended` and its last text; one ended mid-turn is told as `failed`, its text starting with the interruption, there and in every later look.
+  Once the end succeeded (or found the session ended already), a report of the session still queued in the caller's
   host is withdrawn: one `report.withdraw` (id `withdraw-end-<end request id>`), sent after the end's locks are gone and
   the state is marked reported, under the session's report lock, so a report already past its hold check is queued
   first, then withdrawn. Refused, the queued report stays: the refusal does not carry the session's result. Left open:
@@ -1857,7 +1853,7 @@ sandbox, so a token reader cannot bring one up.
 host → `session.started` → turns → idle, the host alive until the 60 min idle stop (see "Session idle") → archive (`DELETE /api/sessions/{id}`)
 closes the session's terminal (a shell would keep its credential), stops the host and drops the session's work,
 then publishes `session.removed` and ends the session's follower. The owner archives main sessions only: a child is
-`conflict`, it goes with its parent or is ended by it (`end_session`); one whose parent is archived or gone the owner
+`conflict`, it goes with its parent, ended before (`end_session`) or not; one whose parent is archived or gone the owner
 archives like a main session, nothing else would. The archive takes every session the main session
 started along, with worktrees of its own or not: it waits for a `create_session` under way (one that waited for the
 archive is `session_archived`), stops them all, removes the main session's directory, archives each of them, then the

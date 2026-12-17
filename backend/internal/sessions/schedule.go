@@ -158,12 +158,12 @@ func (s *Service) RecoverScheduled(ctx context.Context, id string) {
 // parent yet: not sent (status_seq above reported_seq, as RunReports reads what is due), or sent after parent's
 // status last changed. A report starts a turn, which moves the parent's status past the child's; until the follower
 // has mirrored that turn's start the rows say sent, and the parent looks as done as before. A review session reports
-// nothing, and a status written without an event (a turn a sandbox stop cut off) is not reported by itself.
+// nothing, nor does an ended one, and a status written without an event (a turn a sandbox stop cut off) is not reported by itself.
 func pendingReports(parent Session, children []Session) int {
 	n := 0
 	for _, c := range children {
 		finished := c.Status == string(event.SessionStatusDone) || c.Status == string(event.SessionStatusFailed)
-		if c.ReviewRole != "" || !finished || c.StatusSeq == 0 {
+		if over(c) || c.ReviewRole != "" || !finished || c.StatusSeq == 0 {
 			continue
 		}
 		if c.StatusSeq > c.ReportedSeq || c.StatusAt.After(parent.StatusAt) {
