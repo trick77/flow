@@ -1419,10 +1419,12 @@ type CourseStep struct {
 	// release: the repository's own CI cuts the release on merge, as the host read its workflows; set from the
 	// moment that is known, before the merge too, whatever the state. Absent otherwise.
 	SelfRelease bool `json:"selfRelease,omitempty"`
-	// plan_check: the provider of model.
+	// The provider of model.
 	Provider Provider `json:"provider,omitempty"`
-	// plan_check: the model that read the plan in the latest pass (the plan-reviewer subagent's, or its review
-	// session's). Absent before a pass began, or when the host could not tell.
+	// The model the step's latest pass ran on: plan, code_review the turn's; units, fixes, mock the implementer's
+	// (subagent or started session) or the turn's; plan_check the plan-reviewer subagent's or its review session's.
+	// Absent on steps no model runs (gate, merge, release, deploy, mock_review), before a pass began, or when the
+	// host could not tell.
 	Model string `json:"model,omitempty"`
 }
 

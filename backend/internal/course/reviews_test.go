@@ -241,15 +241,15 @@ func TestReviews_replay(t *testing.T) {
 // The plan check names the model of its latest pass: the subagent's, a review session's from its child.started, a
 // further pass by message its session's.
 func TestCheckModel_ofTheLatestPass(t *testing.T) {
-	model := func(l *log) Checker {
+	model := func(l *log) Model {
 		t.Helper()
 		s, ok := stepOf(l.f.Steps(nil), event.CourseStepIdPlanCheck)
 		if !ok {
 			t.Fatal("no plan check")
 		}
-		return Checker{s.Provider, s.Model}
+		return Model{s.Provider, s.Model}
 	}
-	sub := Checker{event.ProviderClaude, "claude-sonnet-5-5"}
+	sub := Model{event.ProviderClaude, "claude-sonnet-5-5"}
 	l := newLog(t)
 	l.f.PlanReviewer = sub
 	l.checked("pr1", "OBJECTIONS: 0")
@@ -259,10 +259,10 @@ func TestCheckModel_ofTheLatestPass(t *testing.T) {
 	// A review session's create names none until its child.started.
 	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "c1", Name: "mcp__flow__create_session",
 		Kind: event.ToolKindMCP, Input: raw(map[string]string{"prompt": "check", "role": "plan-reviewer"})})
-	if got := model(l); got != (Checker{}) {
+	if got := model(l); got != (Model{}) {
 		t.Fatalf("starting review session names %+v", got)
 	}
-	ds := Checker{event.ProviderOpencode, "deepseek/deepseek-v4"}
+	ds := Model{event.ProviderOpencode, "deepseek/deepseek-v4"}
 	l.add(event.KindChildStarted, event.ChildStarted{Session: "rv1", Provider: ds.Provider, Model: ds.Model}).
 		waited("w1", "rv1", "OBJECTIONS: 0")
 	if got := model(l); got != ds {
@@ -274,7 +274,7 @@ func TestCheckModel_ofTheLatestPass(t *testing.T) {
 	}
 	// A new cycle forgets it until its first pass.
 	l.approved().proposed()
-	if got := model(l); got != (Checker{}) {
+	if got := model(l); got != (Model{}) {
 		t.Fatalf("new cycle names %+v", got)
 	}
 	// A review session of the approved plan's check that starts late names nothing on the next plan's pass 1.

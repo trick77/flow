@@ -87,11 +87,11 @@ type step struct {
 	cut    bool
 	level  string
 	pr     int
-	model  Checker // plan_check: what its latest pass ran on
+	model  Model // what its latest pass ran on (zero: not known, or a step no model runs)
 }
 
-// Checker is the model a plan check pass runs on.
-type Checker struct {
+// Model is the model a step's pass runs on.
+type Model struct {
 	Provider event.Provider
 	Model    string
 }
@@ -133,6 +133,7 @@ type run struct {
 	tool  string
 	turn  string   // the turn its Agent call ran in
 	start mark     // its Agent call's event
+	model Model    // what it runs on
 	mock  bool     // it wrote an HTML page and nothing else so far: a mock round
 	was   *mockWas // what its mock round changed, put back when it turns out a unit (nil: it changed nothing)
 }
@@ -177,7 +178,13 @@ type Fold struct {
 	Defaults []string
 	// PlanReviewer is the model the plan-reviewer subagent runs on, stamped on the plan check its call begins; zero:
 	// not known, the check names none.
-	PlanReviewer Checker
+	PlanReviewer Model
+	// Implementer is the model the implementer subagent runs on, stamped on the units, fixes or mock its call begins;
+	// zero: not known, the turn's model stands in (as for a spec session's mock-writer, which inherits it).
+	Implementer Model
+	// turnModel is the model the latest turn.started names: the session's own, stamped on the plan, the code review
+	// and a mock it writes itself (zero: an older log that names none).
+	turnModel Model
 	// spec: a spec session's course (NewSpec): mock, mock review, plan and plan check only. Its mock is a mock-writer
 	// run; nothing it runs is a unit, a review, a push, a merge, a release or a deploy, and the guard never stops it.
 	spec bool
@@ -215,19 +222,19 @@ type Fold struct {
 	checkSeq int
 	// cycle facts: since the latest plan approval
 	approved   bool
-	unitsOpen  map[string]bool // implementer Agent calls not finished, by tool id
-	creates    []create        // create_session calls waiting for their child.started, in order
-	children   map[string]bool // implementer sessions started and not ended (done or failed), by session id
-	implement  map[string]bool // implementer sessions ever started, ended too: a message runs one again
-	reviewTool string          // the open code-review skill call
-	reviewWas  step            // the review step before its open call began: back to it when the call fails
-	checkTool  string          // the open plan-reviewer Agent call
-	checkChild bool            // a plan review session started and not yet waited for
-	mockTurn   string          // the turn of a round built with its turn's end while it runs ("": none): own write, spec mock-writer
-	runs       []*run          // implementer Agent calls not yet known as unit or mock round, in start order
-	unitSeen   bool            // a unit counted in this cycle: every implementer run is one from its start
-	mockSeq    int             // mock rounds that changed the course (mockWas.seq)
-	committed  bool            // the session added commits (commits.added), in any cycle
+	unitsOpen  map[string]bool  // implementer Agent calls not finished, by tool id
+	creates    []create         // create_session calls waiting for their child.started, in order
+	children   map[string]bool  // implementer sessions started and not ended (done or failed), by session id
+	implement  map[string]Model // implementer sessions ever started, ended too, and their model: a message runs one again
+	reviewTool string           // the open code-review skill call
+	reviewWas  step             // the review step before its open call began: back to it when the call fails
+	checkTool  string           // the open plan-reviewer Agent call
+	checkChild bool             // a plan review session started and not yet waited for
+	mockTurn   string           // the turn of a round built with its turn's end while it runs ("": none): own write, spec mock-writer
+	runs       []*run           // implementer Agent calls not yet known as unit or mock round, in start order
+	unitSeen   bool             // a unit counted in this cycle: every implementer run is one from its start
+	mockSeq    int              // mock rounds that changed the course (mockWas.seq)
+	committed  bool             // the session added commits (commits.added), in any cycle
 	bash       map[string]string
 	sends      map[string]send       // send_message calls that started a unit, by tool id
 	checkSends map[string]checkWas   // send_message calls to a plan review session, by tool id
@@ -516,7 +523,7 @@ func (f *Fold) work(git []Git) bool {
 // New is an empty course.
 func New() *Fold {
 	f := &Fold{steps: map[event.CourseStepId]*step{}, unitsOpen: map[string]bool{}, children: map[string]bool{},
-		implement: map[string]bool{}, sends: map[string]send{}, checkSends: map[string]checkWas{}, waits: map[string]bool{}, ends: map[string]string{}, deploys: map[string]deployCall{},
+		implement: map[string]Model{}, sends: map[string]send{}, checkSends: map[string]checkWas{}, waits: map[string]bool{}, ends: map[string]string{}, deploys: map[string]deployCall{},
 		deployRuns: map[string]time.Time{}, runsSeen: map[string]time.Time{},
 		bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
 		pushing: map[string]time.Time{}, backs: map[way]int{}, bgPushes: map[string]bool{},
@@ -735,7 +742,7 @@ func (f *Fold) reset(ids ...event.CourseStepId) {
 	for _, id := range ids {
 		s := f.steps[id]
 		s.state, s.at, s.commit, s.count, s.cut, s.level, s.pr = event.CourseStatePending, time.Time{}, "", 0, false, "", 0
-		s.model = Checker{}
+		s.model = Model{}
 	}
 }
 
@@ -825,7 +832,7 @@ func (f *Fold) apply(e event.Event) {
 				f.addSpan(event.CourseStepIdPlan, start)
 			}
 		}
-		f.beginAt(event.CourseStepIdPlan, start, at)
+		f.beginAt(event.CourseStepIdPlan, start, at).model = f.turnModel
 		f.planVersion++
 		f.planWaiting = true
 		f.versionProposed()
@@ -852,6 +859,8 @@ func (f *Fold) apply(e event.Event) {
 		f.checkSessionsGone()
 		// The next plan needs a check attempt of its own; a call still open tried the approved one.
 		f.tried, f.tryCalls = false, nil
+	case *event.TurnStarted:
+		f.turnModel = Model{p.Provider, p.Model}
 	case *event.TurnEnded:
 		// A reviewer call still open ended with its turn.
 		if len(f.tryCalls) > 0 {
@@ -909,11 +918,15 @@ func (f *Fold) apply(e event.Event) {
 			switch {
 			case c.none:
 			case c.unit:
+				m := Model{p.Provider, p.Model}
 				f.children[p.Session] = true
-				f.implement[p.Session] = true
+				f.implement[p.Session] = m
 				f.sessionBegan(p.Session, p.Title, c.begun.step, c.at)
+				if s := f.steps[c.begun.step]; c.begun.step != "" && s.state == event.CourseStateRunning {
+					s.model = m
+				}
 			default:
-				f.checkSession(p.Session, c.pass, c.seq == f.checkSeq, Checker{p.Provider, p.Model})
+				f.checkSession(p.Session, c.pass, c.seq == f.checkSeq, Model{p.Provider, p.Model})
 			}
 		}
 	case *event.ChildReported:
@@ -1035,11 +1048,11 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			if !f.unitSeen && !fresh && !f.fromSpec {
 				// The cycle's first runs may build a mock: their writes tell (childWrote, runEnded). A course from a
 				// spec has its mock in the spec session: every run is a unit.
-				f.runs = append(f.runs, &run{tool: p.ToolID, turn: e.Turn, start: here})
+				f.runs = append(f.runs, &run{tool: p.ToolID, turn: e.Turn, start: here, model: f.implementer()})
 				break
 			}
 			f.unitsOpen[p.ToolID] = true
-			f.unitBegan(p.ToolID, f.unitStarted(here).step)
+			f.unitBegan(p.ToolID, f.unitStarted(here, f.implementer()).step)
 		case agentPlanReview:
 			if f.fromSpec {
 				break // the spec was checked in its spec session: a check anyway counts for nothing
@@ -1055,7 +1068,7 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			// session's own write is: the lead renders and links the mock after the run, the owner looks then.
 			if f.spec {
 				f.follow(p.ToolID, p.Description, at)
-				r := &run{tool: p.ToolID, turn: e.Turn, start: here, mock: true}
+				r := &run{tool: p.ToolID, turn: e.Turn, start: here, mock: true, model: f.turnModel}
 				f.runs = append(f.runs, r)
 				f.runMock(r)
 				f.mockTurn = e.Turn
@@ -1080,7 +1093,7 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			f.tryCall(p.ToolID)
 			was := f.checkCall(at, e.Turn)
 			// Its model comes with its child.started.
-			f.steps[event.CourseStepIdPlanCheck].model = Checker{}
+			f.steps[event.CourseStepIdPlanCheck].model = Model{}
 			f.creates = append(f.creates, create{tool: p.ToolID, pass: was.pass, seq: f.checkSeq, check: was})
 			f.checkChild = true
 			break
@@ -1090,8 +1103,9 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		}
 		f.nextRound(here)
 		fixed := f.fixed
-		f.creates = append(f.creates, create{tool: p.ToolID, unit: true, begun: f.unitStarted(here), fixed: fixed,
-			at: at})
+		// Its model comes with its child.started.
+		f.creates = append(f.creates, create{tool: p.ToolID, unit: true, begun: f.unitStarted(here, Model{}),
+			fixed: fixed, at: at})
 	case toolSend:
 		if f.ship {
 			break
@@ -1114,7 +1128,8 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			f.checkAwait(in.Session, was.pass)
 			break
 		}
-		if f.spec || !f.implement[in.Session] || f.children[in.Session] {
+		model, ok := f.implement[in.Session]
+		if f.spec || !ok || f.children[in.Session] {
 			break
 		}
 		// Runs not yet known are units from here, whether the message goes out or not: counted before the steps are
@@ -1128,8 +1143,8 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		}
 		f.children[in.Session] = true
 		fixed, mockTurn := f.fixed, f.mockTurn
-		f.sends[p.ToolID] = send{session: in.Session, was: was, mockTurn: mockTurn, begun: f.unitStarted(here),
-			fixed: fixed}
+		f.sends[p.ToolID] = send{session: in.Session, was: was, mockTurn: mockTurn,
+			begun: f.unitStarted(here, model), fixed: fixed}
 	case toolWait:
 		f.waits[p.ToolID] = true
 	case toolEnd:
@@ -1164,7 +1179,7 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		// The fixes are reviewed again: counted when this call ends ok.
 		f.reviewBack = f.fixed && f.reviewWas.state == event.CourseStateDone
 		s := f.begin(event.CourseStepIdCodeReview, at)
-		s.count, s.cut, s.level, s.commit = 0, false, firstWord(in.Args), ""
+		s.count, s.cut, s.level, s.commit, s.model = 0, false, firstWord(in.Args), "", f.turnModel
 		f.passBegan(s.level, at)
 	default:
 		switch p.Kind {
@@ -1345,15 +1360,15 @@ func (f *Fold) mockBuilding() bool {
 }
 
 // nextMock begins a mock round at at, its span at m. One while the owner looks at the last one went back from that
-// look.
-func (f *Fold) nextMock(m mark, at time.Time) (back bool) {
+// look. model is what writes it.
+func (f *Fold) nextMock(m mark, at time.Time, model Model) (back bool) {
 	if f.steps[event.CourseStepIdMockReview].state == event.CourseStateRunning {
 		f.back(event.CourseStepIdMockReview, event.CourseStepIdMock)
 		f.finish(event.CourseStepIdMockReview, at)
 		back = true
 	}
 	f.mockRan = true
-	f.beginAt(event.CourseStepIdMock, m, at)
+	f.beginAt(event.CourseStepIdMock, m, at).model = model
 	return back
 }
 
@@ -1403,7 +1418,7 @@ func (f *Fold) mockWrote(at time.Time, turn string) {
 		return
 	}
 	f.mockTurn = turn
-	f.nextMock(mark{f.seq, at}, at)
+	f.nextMock(mark{f.seq, at}, at, f.turnModel)
 }
 
 // childEvent reads a subagent's own event: its writes and their ends count for its run's figures; for the course
@@ -1473,7 +1488,7 @@ func (f *Fold) runMock(r *run) {
 		f.approved = false
 		f.planVersion = max(f.planVersion-1, 0)
 		pl := f.steps[event.CourseStepIdPlan]
-		pl.state, pl.at, pl.rounds = event.CourseStatePending, time.Time{}, max(pl.rounds-1, 0)
+		pl.state, pl.at, pl.rounds, pl.model = event.CourseStatePending, time.Time{}, max(pl.rounds-1, 0), Model{}
 		if i := f.lastSpan(event.CourseStepIdPlan); i >= 0 {
 			m = mark{f.spans[i].Seq, f.spans[i].At}
 			f.spans = slices.Delete(f.spans, i, i+1)
@@ -1487,7 +1502,7 @@ func (f *Fold) runMock(r *run) {
 			})
 		}
 	}
-	was.back = f.nextMock(m, r.start.at)
+	was.back = f.nextMock(m, r.start.at, r.model)
 }
 
 // mockSteps are the steps a run's mock round changes (mockWas).
@@ -1538,7 +1553,7 @@ func (f *Fold) decide(at time.Time) {
 	}
 	for _, r := range runs {
 		f.unitsOpen[r.tool] = true
-		f.unitBegan(r.tool, f.unitStarted(r.start).step)
+		f.unitBegan(r.tool, f.unitStarted(r.start, r.model).step)
 	}
 }
 
@@ -1570,8 +1585,9 @@ func (f *Fold) built() bool {
 // unitStarted counts an implementer run: a unit before the cycle's review, a fix after it. It returns the way back
 // from the gate it counted, if any, and the pass it opened: taken back when the run never came about (unstarted).
 // Runs not yet known as unit or mock are units from here, counted first. A mock round and the owner's look at it end
-// here: the course builds. A unit that starts once the merge is done begins a new cycle (nextRound).
-func (f *Fold) unitStarted(m mark) begun {
+// here: the course builds. A unit that starts once the merge is done begins a new cycle (nextRound). model is what it
+// runs on, stamped on its step; zero: not known yet (a session's comes with its child.started).
+func (f *Fold) unitStarted(m mark, model Model) begun {
 	f.nextRound(m)
 	f.decide(m.at)
 	f.overByUnits()
@@ -1591,8 +1607,13 @@ func (f *Fold) unitStarted(m mark) begun {
 		f.fixed = true
 	}
 	b := begun{step: id}
-	if f.steps[id].state != event.CourseStateRunning {
+	s := f.steps[id]
+	if s.state != event.CourseStateRunning {
 		b.pass, b.seq = id, m.seq
+		s.model = Model{} // the last pass's: this one's is model
+	}
+	if model != (Model{}) {
+		s.model = model
 	}
 	f.beginAt(id, m, at).count++
 	if !f.pushFailed {
@@ -1602,6 +1623,14 @@ func (f *Fold) unitStarted(m mark) begun {
 	f.back(event.CourseStepIdGate, id) // the push failed, a unit mends it
 	b.mended = &way{event.CourseStepIdGate, id}
 	return b
+}
+
+// implementer is the model an implementer subagent call runs on: its definition's, else the turn's.
+func (f *Fold) implementer() Model {
+	if f.Implementer.Model == "" {
+		return f.turnModel
+	}
+	return f.Implementer
 }
 
 // unitRuns: an implementer runs, or a session for one is being started.
