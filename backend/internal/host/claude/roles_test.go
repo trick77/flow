@@ -275,6 +275,27 @@ func TestRole_deployRules(t *testing.T) {
 	}
 }
 
+// Every orchestrator text ends a finished work order with the same short answer: release notes, own decisions, open
+// points, the acceptance check's leftovers among the open ones, nothing after it.
+func TestRole_wrapUp(t *testing.T) {
+	t.Parallel()
+	wanted := []string{"when you call a work order that changed code done",
+		"any deploy, release or merge the owner wanted has passed", "a failed one is not done",
+		"your last answer is three short blocks", "at most 5 each", "Release notes (",
+		"Decisions (what you decided on your own", "Open (what is left", "changed, not_checked and extras, follow-ups), every item",
+		"Nothing after it.", "An answer to a question is no wrap-up."}
+	for _, agents := range [][]flowdproto.AgentSpec{{{Name: "implementer", Model: "m"}}, nil} {
+		for _, fromSpec := range []bool{false, true} {
+			prompt, _, _ := Role(RoleOrchestrator, agents, fromSpec)
+			for _, want := range wanted {
+				if !strings.Contains(prompt, want) {
+					t.Errorf("agents %v, from a spec %v: prompt lacks %q", agents, fromSpec, want)
+				}
+			}
+		}
+	}
+}
+
 // Every orchestrator text starts independent units together: an allowance alone left them running one by one.
 func TestRole_independentUnitsTogether(t *testing.T) {
 	t.Parallel()
