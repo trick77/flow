@@ -63,6 +63,9 @@ export const sidebar = {
   asksWaiting_one: "Network: {{n}} host waiting",
   asksWaiting_other: "Network: {{n}} hosts waiting",
   sectionWorking: "Working",
+  // By project: the line a project's working sessions fold behind.
+  workingLine_one: "{{n}} working",
+  workingLine_other: "{{n}} working",
   sectionDone: "Unseen",
   sectionIdle: "Seen",
   // Sessions the owner pinned: above the sections, in both groupings.
