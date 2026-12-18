@@ -1185,15 +1185,16 @@ function FoldHeading({
 }
 
 // FoldedHint is what a folded project head hides, the most urgent kind
-// only: rows that need the owner, else working ones, else unseen ones.
+// only: rows that need the owner, else unseen ones, else working ones (they
+// need nothing from the owner, as Working's place last says).
 function FoldedHint({ rows }: { rows: readonly Row[] }) {
   const { t } = useTranslation("sidebar");
   const count = (id: SectionId) =>
     rows.filter((r) => rowSection(r) === id).length;
   const kinds = [
     ["needs", "st-approval", "foldedNeeds"],
-    ["working", "st-working", "foldedWorking"],
     ["done", "st-unseen", "foldedUnseen"],
+    ["working", "st-working", "foldedWorking"],
   ] as const;
   for (const [id, cls, key] of kinds) {
     const n = count(id);
