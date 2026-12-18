@@ -545,7 +545,8 @@ func (h *Host) readGit(wts []event.WorktreeAdded) []course.Git {
 			h.cfg.Log.Warn("course: git not read", "repo", wt.Repo, "err", err)
 			return nil
 		}
-		out = append(out, course.Git{Repo: wt.Repo, Head: s.Head, Pushed: s.Pushed, Hook: s.Hook, Ahead: s.Ahead})
+		out = append(out, course.Git{Repo: wt.Repo, Head: s.Head, Pushed: s.Pushed, Hook: s.Hook, Gated: s.Gated,
+			Ahead: s.Ahead})
 	}
 	return out
 }
@@ -631,19 +632,26 @@ func (h *Host) CourseCheckIn(command, cwd string) hostproto.CourseVerdict {
 	// The gate holds on every worktree with commits of its own whose HEAD is not pushed: name those, not head (the
 	// first such worktree, which may be pushed), so the agent pushes the branch that lacks it. Only the repository the
 	// command merges in, when the guard knew it.
+	// No hook in any of them while one has a gate (ship.yaml): pushing runs nothing, the hook is what is missing.
 	var unpushed []string
+	hook, gated := false, false
 	for _, g := range h.courseGit {
-		if g.Ahead > 0 && g.Head != "" && g.Hook && g.Pushed != g.Head && (v.Repo == "" || g.Repo == v.Repo) {
+		if g.Ahead == 0 || g.Head == "" || (v.Repo != "" && g.Repo != v.Repo) {
+			continue
+		}
+		hook, gated = hook || g.Hook, gated || g.Gated
+		if g.Hook && g.Pushed != g.Head {
 			unpushed = append(unpushed, short(g.Head)+" of "+g.Repo)
 		}
 	}
-	return hostproto.CourseVerdict{Deny: true, Reason: refusal(v.Missing, v.Head, unpushed, command)}
+	return hostproto.CourseVerdict{Deny: true, Reason: refusal(v.Missing, v.Head, unpushed, !hook && gated, command)}
 }
 
 // refusal is the sentence the agent gets for a refused command: what is missing, what to do about it, and that the
 // owner decides otherwise. unpushed are the HEADs ("<sha> of <repo>") the gate waits on, empty when git did not say:
-// a merge in one repo may be held by another one's gate.
-func refusal(missing []event.CourseStepId, head string, unpushed []string, command string) string {
+// a merge in one repo may be held by another one's gate. noHook: the repository has a gate but no pre-push hook runs
+// it, so a push alone does not pass it.
+func refusal(missing []event.CourseStepId, head string, unpushed []string, noHook bool, command string) string {
 	m, _ := course.Merging(command, nil)
 	var parts []string
 	for _, id := range missing {
@@ -653,6 +661,9 @@ func refusal(missing []event.CourseStepId, head string, unpushed []string, comma
 		case event.CourseStepIdGate:
 			if m.NoVerify {
 				parts = append(parts, "git push --no-verify skips the pre-push gate (push without it)")
+			} else if noHook {
+				parts = append(parts, "the repository has a gate (ship.yaml) but no pre-push hook: run `make hooks` "+
+					"(no Makefile: `go run github.com/trick77/ship@master hooks`), then push")
 			} else {
 				on := short(head)
 				if len(unpushed) > 0 {

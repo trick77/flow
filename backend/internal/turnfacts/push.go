@@ -11,11 +11,14 @@ import (
 // pre-push hook is installed, and the commits on HEAD the base does not have (1 when the base does not resolve: the
 // guard then counts the worktree as one with work). An unpushed HEAD whose changes the base already holds counts 0:
 // GitHub's rebase merge writes new SHAs, and the fetch after it drops the branch's remote-tracking ref, so a merged
-// branch would read as unpushed work and the guard would refuse every later merge of the session.
+// branch would read as unpushed work and the guard would refuse every later merge of the session. Gated is true when
+// ship.yaml is in HEAD's tree (the repository has a gate): read from HEAD, not the working tree, so an uncommitted
+// deletion does not flip it.
 type PushState struct {
 	Head   string
 	Pushed string
 	Hook   bool
+	Gated  bool
 	Ahead  int
 }
 
@@ -34,6 +37,13 @@ func Push(ctx context.Context, dir, base string) (PushState, error) {
 			args: []string{"rev-parse", "--verify", "-q", "refs/remotes/origin/" + s.Branch + "^{commit}"}}); err != nil {
 			return PushState{}, err
 		}
+	}
+	if s.Head != "" {
+		blob, err := answer(ctx, gitCall{dir: dir, limit: 1 << 10, args: []string{"rev-parse", "--verify", "-q", "HEAD:ship.yaml"}})
+		if err != nil {
+			return PushState{}, err
+		}
+		out.Gated = blob != ""
 	}
 	if s.Head == "" {
 		out.Ahead = 0

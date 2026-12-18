@@ -250,12 +250,34 @@ func TestCourse_fromSpec(t *testing.T) {
 // Two repos ahead, the first pushed: the refusal names the one the gate waits on, not the first.
 func TestRefusal_namesTheUnpushedRepos(t *testing.T) {
 	t.Parallel()
-	r := refusal([]event.CourseStepId{event.CourseStepIdGate}, "a1", []string{"b1 of o/b"}, "gh pr merge 3")
+	r := refusal([]event.CourseStepId{event.CourseStepIdGate}, "a1", []string{"b1 of o/b"}, false, "gh pr merge 3")
 	if !strings.Contains(r, "HEAD b1 of o/b (") || strings.Contains(r, "a1") {
 		t.Fatalf("refusal %q", r)
 	}
-	if r := refusal([]event.CourseStepId{event.CourseStepIdGate}, "a1", nil, "gh pr merge 3"); !strings.Contains(r, "HEAD a1 (") {
+	if r := refusal([]event.CourseStepId{event.CourseStepIdGate}, "a1", nil, false, "gh pr merge 3"); !strings.Contains(r, "HEAD a1 (") {
 		t.Fatalf("without git: %q", r)
+	}
+}
+
+// A repository with a gate but no hook: a push runs nothing, so the refusal asks for the hook.
+func TestRefusal_noHookAsksForTheHook(t *testing.T) {
+	t.Parallel()
+	r := refusal([]event.CourseStepId{event.CourseStepIdGate}, "a1", nil, true, "gh pr merge 3")
+	if !strings.Contains(r, "make hooks") || !strings.Contains(r, "ship.yaml") || strings.Contains(r, "the gate has not passed") {
+		t.Fatalf("refusal %q", r)
+	}
+}
+
+func TestCourse_gatedWithoutAHookRefuses(t *testing.T) {
+	g := &fakeGit{}
+	g.set(turnfacts.PushState{Head: "c1", Pushed: "c1", Gated: true, Ahead: 1})
+	f := newFake()
+	r := startCfg(t, Config{Spec: orchestrator(), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f,
+		Push: g.read})
+	r.waitKind(event.KindCourseUpdated, 1)
+	v := r.h.CourseCheck("gh pr merge 12 --rebase")
+	if !v.Deny || !strings.Contains(v.Reason, "make hooks") {
+		t.Fatalf("verdict %+v", v)
 	}
 }
 
