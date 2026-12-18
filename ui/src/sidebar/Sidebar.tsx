@@ -2086,6 +2086,46 @@ export function Sidebar({
     </section>
   );
 
+  // Working, in both groupings one fold (key working), folded until the owner
+  // opens it: a working session needs nothing from the owner. Folded, the row
+  // being read stays under the heading. Without rows it folds nothing, the
+  // owner's own fold kept for when rows are back.
+  const workingSection = (list: Row[]) => {
+    const empty = list.length === 0;
+    const open = !empty && !folds.isFolded("working", true);
+    const reading = open
+      ? undefined
+      : list.find(
+          (r) =>
+            r.session.id === selectedId ||
+            r.children.some((c) => c.id === selectedId) ||
+            unitShown(r),
+        );
+    return foldable(
+      "working",
+      "",
+      t("sectionWorking"),
+      <FoldHeading
+        label={t("sectionWorking")}
+        count={list.length}
+        open={open}
+        onToggle={() => folds.toggle("working", true)}
+        disabled={empty}
+      />,
+      <>
+        <Roll open={open}>
+          {() =>
+            rows(
+              "working",
+              list.filter((r) => r !== reading),
+            )
+          }
+        </Roll>
+        {reading && rowView(reading, false)}
+      </>,
+    );
+  };
+
   // The Done shelf at the end, folded until opened.
   const settledSection = (settled: Row[]) => {
     if (settled.length === 0) return null;
@@ -2158,8 +2198,10 @@ export function Sidebar({
       return (
         <>
           {pinnedSection(layout.pinned)}
+          {layout.working.length > 0 && workingSection(layout.working)}
           {layout.projects.map((g) => {
-            if (g.open === 0) return null;
+            // A project whose open rows all work: they stand in Working.
+            if (g.open === 0 || g.open === g.working) return null;
             const key = `project:${g.projectId ?? "other"}`;
             const open = !folds.isFolded(key);
             return foldable(
@@ -2199,6 +2241,7 @@ export function Sidebar({
         {SECTION_ORDER.map((id) => {
           const key = `section:${id}`;
           const list = layout.sections[id];
+          if (id === "working") return workingSection(list);
           // Open network questions count in Needs you, one each, as a line
           // of their own above its rows.
           const waiting = id === "needs" ? asks : 0;

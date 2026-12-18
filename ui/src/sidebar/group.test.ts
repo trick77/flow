@@ -489,15 +489,45 @@ describe("layouts", () => {
     ]);
   });
 
-  it("lays out by project: empty project kept, unknown project last", () => {
+  it("lays out by project: empty project kept, unknown project last, working rows apart", () => {
     const got = layoutByProject(list, [proj("p"), proj("pc"), proj("pb")]);
     expect(
-      got.projects.map((g) => [g.projectId, ids(g.sessions), g.open]),
+      got.projects.map((g) => [
+        g.projectId,
+        ids(g.sessions),
+        g.open,
+        g.working,
+      ]),
     ).toEqual([
-      ["pb", [["quiet", []]], 1],
-      ["p", [["op", ["op-child"]]], 2],
-      ["pc", [], 0],
-      [null, [["lost", []]], 1],
+      ["pb", [["quiet", []]], 1, 0],
+      ["p", [], 2, 1],
+      ["pc", [], 0, 0],
+      [null, [["lost", []]], 1, 0],
+    ]);
+    expect(ids(got.working)).toEqual([["op", ["op-child"]]]);
+  });
+
+  it("gathers working rows by activity, a working child raising its row; a pinned one stays pinned", () => {
+    const got = layoutByProject(
+      [
+        s("a", "working", "2026-11-26T09:00:00Z", { projectId: "pb" }),
+        s("b", "idle", "2026-11-26T10:00:00Z"),
+        s("b-kid", "working", "2026-11-26T10:00:00Z", { parentId: "b" }),
+        s("pw", "working", "2026-11-26T11:00:00Z", { pinned: true }),
+        s("c", "question", "2026-11-26T12:00:00Z"),
+      ],
+      [proj("p"), proj("pb")],
+    );
+    expect(ids(got.working)).toEqual([
+      ["b", ["b-kid"]],
+      ["a", []],
+    ]);
+    expect(ids(got.pinned)).toEqual([["pw", []]]);
+    expect(
+      got.projects.map((g) => [g.projectId, ids(g.sessions), g.working]),
+    ).toEqual([
+      ["p", [["c", []]], 1],
+      ["pb", [], 1],
     ]);
   });
 
