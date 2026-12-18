@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 )
@@ -36,8 +37,8 @@ type targetedCall struct {
 	err  error
 }
 
-// Targeted reports whether a project has a target on a registered server, as Targets reads them, answered from what a
-// lookup within targetedTTL found. Callers asking while one runs wait for it. The lookup is not the caller's: it
+// Targeted reports whether a project has a target labelled for deploys (Target.Labelled) on a registered server, as
+// Targets reads them, answered from what a lookup within targetedTTL found. Callers asking while one runs wait for it. The lookup is not the caller's: it
 // runs on when the caller gives up (ctx), so a slow server answers the next caller. A failed lookup, or one with a
 // server that could not be asked and no target found, is an error and kept for nobody: the next call asks again.
 func (s *Service) Targeted(ctx context.Context, projectID string) (bool, error) {
@@ -74,7 +75,7 @@ func (s *Service) lookTargeted(ctx context.Context, projectID string, gen uint64
 	targets, failed, err := lookup(ctx, projectID)
 	switch {
 	case err != nil:
-	case len(targets) > 0:
+	case slices.ContainsFunc(targets, func(t ProjectTarget) bool { return t.Target.Labelled() }):
 		call.yes = true
 	case len(failed) > 0:
 		err = errUnasked

@@ -359,8 +359,8 @@ its own project; Claude's subagents cannot call the tool, OpenCode's can (their 
 server, which cannot tell them apart). A release the owner asked for is deployed too, without asking again (an
 orchestrator's role text says so, any other session gets the rule beside the flow note): the session waits for the
 release's run (a failed run deploys nothing), lists the targets and deploys, one after another, each deployable one
-that runs the released image, with the released version; the others it names. A deploy without a release happens only on the owner's word; once an orchestrator called `deploy`, its
-course shows `deploy` after `release` (other sessions have no course).
+that runs the released image, with the released version; the others it names. A deploy without a release happens only on the owner's word; once a session called `deploy`, its
+course shows `deploy` after `release`, only in a project with a labelled target.
 
 Flow itself: `compose.yaml` labels Flow's service `ship.deploy=true`, so an agent on Flow's host is all it takes. Flow
 restarts in the middle of the run; the session reads the result afterwards with `server` + `id`.

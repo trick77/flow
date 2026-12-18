@@ -200,6 +200,9 @@ type Fold struct {
 	// AcceptanceReviewer is the model the acceptance-reviewer subagent runs on, stamped on the acceptance step; zero:
 	// the session has no such subagent, its course no such step.
 	AcceptanceReviewer Model
+	// Deployable: the session may deploy and its project has a target on a deploy server, as Flow read it for this
+	// host's start. Without it a deploy call alone shows no deploy step (deployShown).
+	Deployable bool
 	// turnModel is the model the latest turn.started names: the session's own, stamped on the plan, the code review
 	// and a mock it writes itself (zero: an older log that names none).
 	turnModel Model
@@ -263,7 +266,8 @@ type Fold struct {
 	deployRuns map[string]time.Time  // runs a start call of this session answered first, by run id: the call's begin
 	lostStart  *deployCall           // the last start whose answer named no run (Flow restarted under it), unclaimed
 	runsSeen   map[string]time.Time  // every run id a deploy answer named, by id: when it was first named
-	deploySeen bool                  // the session called deploy: the step is shown from then on
+	deploySeen bool                  // the session called deploy, in any form, answered or not (deployShown)
+	targetSeen bool                  // a deploy answer proved a target of the project's: never reset (deployShown)
 	unreleased bool                  // a merge put the done release back to pending: no deploy stamps until a new one
 	heads      map[string]string     // HEAD by repo from commits.added
 	repos      []string              // repos in the order their worktrees were added (head)
@@ -2096,8 +2100,8 @@ func findings(out string) int {
 
 // Steps is the course to show, given what git says now (nil: not read, the gate stays as the log left it) and
 // whether the guard is on. A step the course never reached in a way the owner would look for stays out: the mock
-// and its review unless a mock round ran, the fixes unless any ran, the deploy until the session called deploy (in any
-// form; shown from then on, pending again after a reset).
+// and its review unless a mock round ran, the fixes unless any ran, the deploy as deployShown
+// says (pending again after a reset).
 func (f *Fold) Steps(git []Git) []event.CourseStep {
 	out := f.mainSteps(git)
 	if f.spec || len(f.others) == 0 {
@@ -2125,7 +2129,7 @@ func (f *Fold) mainSteps(all []Git) []event.CourseStep {
 		if id == event.CourseStepIdSpec && !f.fromSpec || f.fromSpec && slices.Contains(specSteps, id) {
 			continue
 		}
-		if id == event.CourseStepIdDeploy && !f.deploySeen ||
+		if id == event.CourseStepIdDeploy && !f.deployShown() ||
 			id == event.CourseStepIdAcceptance && !f.acceptanceShown() {
 			continue
 		}

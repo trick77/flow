@@ -79,6 +79,23 @@ func TestTargeted_keptForTTL(t *testing.T) {
 	})
 }
 
+// A service without the deploy label is no target; a labelled one the agent would not deploy now is.
+func TestTargeted_onlyLabelled(t *testing.T) {
+	for _, c := range []struct {
+		target Target
+		want   bool
+	}{
+		{Target{Deployable: true}, true},
+		{Target{Reason: "no_label"}, false},
+		{Target{Reason: "self"}, false},
+		{Target{Reason: "not_running"}, false},
+		{Target{Reason: "not_running", LastDeploy: &LastDeploy{ID: "r1", State: StateFailed}}, true},
+		{Target{Reason: "outside_stacks"}, true},
+	} {
+		mustTargeted(t, targetedSvc(&fakeLookup{targets: []ProjectTarget{{Target: c.target}}}), "p1", c.want)
+	}
+}
+
 func TestTargeted_callersShareOneLookup(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := &fakeLookup{targets: aTarget, hold: make(chan struct{})}

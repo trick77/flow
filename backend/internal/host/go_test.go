@@ -241,3 +241,33 @@ func TestGo_deployable(t *testing.T) {
 		t.Errorf("spec session's course deployable: %+v", c)
 	}
 }
+
+// A deploy call lists the deploy step only in a project with a target, in a ship course and an orchestrator's.
+func TestCourse_deployStepNeedsATarget(t *testing.T) {
+	for name, spec := range map[string]Spec{"ship": shipSpec(), "orchestrator": orchestrator()} {
+		for _, target := range []bool{false, true} {
+			spec.Session.Deploy, spec.Session.DeployTarget = true, target
+			f := newFake()
+			r := startCfg(t, Config{Spec: spec, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f})
+			if _, err := r.h.Command(sendGo(t, "m1", "x", nil)); err != nil {
+				t.Fatal(err)
+			}
+			nextSend(t, f)
+			f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "ls", Name: "mcp__flow__deploy",
+				Kind: event.ToolKindMCP, Input: []byte("{}")})
+			f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "ls", Status: event.ToolStatusOk,
+				Output: "no target of this project runs on a deploy server"})
+			waittest.For(t, "the deploy call's end", func() bool {
+				return slices.ContainsFunc(r.events(), func(e event.Event) bool { return e.Kind == event.KindToolFinished })
+			})
+			r.h.mu.Lock()
+			c := r.h.courseNow()
+			r.h.mu.Unlock()
+			listed := slices.ContainsFunc(c.Steps, func(s event.CourseStep) bool { return s.ID == event.CourseStepIdDeploy })
+			if listed != target || c.Deployable != target {
+				t.Errorf("%s, target %v: listed %v, deployable %v", name, target, listed, c.Deployable)
+			}
+			r.stop()
+		}
+	}
+}

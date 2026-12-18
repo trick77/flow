@@ -427,7 +427,8 @@ its server, project/service and asked version (a start without one claims nothin
 call begun before the start named; a later start's answer ends that), begun after the
 current release and no merge since (a run of another session, or started before that release, counts for nothing; a
 call still out when a release, merge or new plan comes records nothing; after a merge put a done release back to
-pending, none stamps until the next release; shown once the session called `deploy` at all), read from
+pending, none stamps until the next release; shown once the session called `deploy` in a project with a target
+(`deployable`, or an answer that listed one or ran there), read from
 the answer's first line `deploy <id> <state> …` (the agent's word, relayed by Flow; not what the orchestrator says; a
 `failed` or `running` run changes nothing), back to pending with the session's next release or merge, never guarded; gate =
 git at check time: every worktree with commits ahead of its base has HEAD equal to `refs/remotes/origin/<branch>` and
