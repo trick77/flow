@@ -427,14 +427,15 @@ the answer's first line `deploy <id> <state> …` (the agent's word, relayed by 
 `failed` or `running` run changes nothing), back to pending with the session's next release or merge, never guarded; gate =
 git at check time: every worktree with commits ahead of its base has HEAD equal to `refs/remotes/origin/<branch>` and
 an executable `pre-push` hook (`off` without one where HEAD has no `ship.yaml`: only the review counts; `missing`
-where it has, a merge refused until the hook is installed); shown `running` while a `git push` call
+where it has, whatever another worktree's hook did, a merge refused until the hook is installed); shown `running` while a `git push` call
 runs (the hook runs inside it; not with `--no-verify`, a dry run, a delete, no hook) and until git is read after it,
 its time the end of the push that passed it (none for a HEAD pushed outside the orchestrator's own calls; a host
 restart drops it, but a kept gate carries its push's end through one); a turn's
 end ends a push whose call never finished; git is read again after every shell command that runs git or names a push.
 Once the cycle's merge is `done`, the gate keeps what it was at the merge (`done` bound to the merged HEAD with its
-time, or `off`) while no worktree has a pushed ref again or a HEAD other than the merged one, and git's `off` (no
-hook, no `ship.yaml` in HEAD) decides over it. The kept commit is the one the merge found; a replay takes it from
+time, `off`, or `missing` without commit and time for a merge the owner's override let past a gate no hook ran)
+while no worktree has a pushed ref again or a HEAD other than the merged one, and git's `off` or `missing` (no hook)
+decides over it. The kept commit is the one the merge found; a replay takes it from
 the log's last head, or from the first git read after it, and carries the push's end that passed it only when the last push call ended ok
 with nothing committed since. A default push that skipped the gate (`--no-verify`, a dry run) keeps no pass of its
 own. A new plan proposed after an approval opens a new round: later steps go back to pending, a plan

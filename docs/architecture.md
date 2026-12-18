@@ -2923,8 +2923,9 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
 - The guard checks the code review for the session and the gate only for the repository the command merges in; where
   that is unknown, every repository's with commits of its own. A clone without a pre-push hook reads gate `off` only
   when the repository has no gate (no `ship.yaml` in HEAD; read from HEAD, so an uncommitted deletion does not
-  count): the guard then checks only the review. With `ship.yaml` in HEAD the gate is `missing` and the guard refuses
-  with the `make hooks` hint; the owner's override per commit is the only way past. A committed deletion of
+  count): the guard then checks only the review. With `ship.yaml` in HEAD the gate is `missing`, whatever another
+  repository's hook did, and the guard refuses with the `make hooks` hint; the owner's override per commit is the only
+  way past, and the merge it lets through keeps the gate `missing`, never `done`: no hook ran. A committed deletion of
   `ship.yaml` reads `off` again; it shows in the pull request's diff.
 - A repository whose own CI releases on a push to its default branch (its workflows: such a trigger plus a release
   job) shows release `ci` once merged, no release button: no command of the agent's releases it. Its release step

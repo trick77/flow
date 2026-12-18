@@ -2142,19 +2142,19 @@ func (f *Fold) settled(out []event.CourseStep) []event.CourseStep {
 	return out
 }
 
-// gateStep reads the gate from git, over the worktrees with commits of their own (none: as the log left it): off
-// without a pre-push hook and without ship.yaml in any of them, missing without a hook where one of them has a gate
-// (ship.yaml in HEAD), done when every one's remote-tracking ref is HEAD, stale when one was pushed at another
+// gateStep reads the gate from git, over the worktrees with commits of their own (none: as the log left it): missing
+// when one of them has a gate (ship.yaml in HEAD) but no pre-push hook, whatever the others' hooks did; off without a
+// hook in any of them, done when every one's remote-tracking ref is HEAD, stale when one was pushed at another
 // commit, pending before its first push.
 func gateStep(cs event.CourseStep, git []Git) event.CourseStep {
 	git = ahead(git)
 	if len(git) == 0 {
 		return cs
 	}
-	hook, gated, stale, pending := false, false, "", false
+	hook, hookless, stale, pending := false, false, "", false
 	for _, g := range git {
 		hook = hook || g.Hook
-		gated = gated || g.Gated
+		hookless = hookless || g.Gated && !g.Hook
 		switch {
 		case g.Pushed == "":
 			pending = true
@@ -2164,7 +2164,7 @@ func gateStep(cs event.CourseStep, git []Git) event.CourseStep {
 	}
 	cs.Round = 1
 	switch {
-	case !hook && gated:
+	case hookless:
 		cs.State, cs.Commit = event.CourseStateMissing, ""
 	case !hook:
 		cs.State, cs.Commit = event.CourseStateOff, ""
@@ -2178,7 +2178,8 @@ func gateStep(cs event.CourseStep, git []Git) event.CourseStep {
 	return cs
 }
 
-// keptGate is the gate as a cycle's merge found it: done with the commit it passed on and its time, or off. It is
+// keptGate is the gate as a cycle's merge found it: done with the commit it passed on and its time, off, or missing
+// (a gate in HEAD that no hook ran, the merge let through by the owner's override; no time of its own). It is
 // kept while git can no longer tell it (the merged branch's remote-tracking ref deleted, the SHA a rebase rewrote):
 // the strip shows it until git speaks again; the next cycle's gate reads git as before.
 type keptGate struct {
@@ -2188,13 +2189,13 @@ type keptGate struct {
 }
 
 // holds: nothing git says now contradicts the kept gate: no worktree with a pushed ref again, none at a HEAD other
-// than the kept commit, and no gate of its own to say (worktrees ahead without a hook: git's `off` decides then).
-// An empty read holds as well; git that says anything else decides the gate as before.
+// than the kept commit, and no gate of its own to say (worktrees ahead without a hook: git's `off` or `missing`
+// decides then). An empty read holds as well; git that says anything else decides the gate as before.
 func (k *keptGate) holds(git []Git) bool {
 	if k == nil {
 		return false
 	}
-	if g := gateStep(event.CourseStep{}, git); g.State == event.CourseStateOff {
+	if g := gateStep(event.CourseStep{}, git); g.State == event.CourseStateOff || g.State == event.CourseStateMissing {
 		return false
 	}
 	return !slices.ContainsFunc(ahead(git), func(g Git) bool {
@@ -2202,9 +2203,13 @@ func (k *keptGate) holds(git []Git) bool {
 	})
 }
 
-// shown is the gate step as the kept gate shows it: its state and commit, its time when it has one.
+// shown is the gate step as the kept gate shows it: its state and commit (none for missing: nothing passed on it),
+// its time when it has one.
 func (k *keptGate) shown(cs event.CourseStep) event.CourseStep {
 	cs.State, cs.Commit, cs.At = k.state, k.commit, nil
+	if k.state == event.CourseStateMissing {
+		cs.Commit = ""
+	}
 	if !k.at.IsZero() {
 		at := k.at
 		cs.At = &at
@@ -2214,8 +2219,9 @@ func (k *keptGate) shown(cs event.CourseStep) event.CourseStep {
 
 // keptGateOf is the gate as a merge in one repository found it (repo "" the first). What git last said about it
 // decides (none read: a replay keeps done on the head the log knows, at pushed); a default push that ran the gate
-// in its own call is done at that push's end at. pushed is the end of the repository's last push call that ended ok
-// with nothing committed since (zero: none). A gate in any other state keeps nothing.
+// in its own call is done at that push's end at, missing when a worktree had a gate but no hook to run it. pushed is
+// the end of the repository's last push call that ended ok with nothing committed since (zero: none). A gate in any
+// other state keeps nothing.
 func (f *Fold) keptGateOf(repo string, mg Merge, cmd string, pushed, at time.Time) *keptGate {
 	head := f.heads[repo]
 	if repo == "" {
@@ -2225,11 +2231,13 @@ func (f *Fold) keptGateOf(repo string, mg Merge, cmd string, pushed, at time.Tim
 	if mg.DefaultPush && pushes(cmd) && !mg.NoVerify {
 		// The push that is the merge ran the gate in its own call: done at that push's end. One that skipped it
 		// (--no-verify, a dry run) keeps no pass of its own: what git said decides, as for a gh pr merge.
-		state, commit := event.CourseStateDone, headOf(git, head)
-		if g := gateStep(event.CourseStep{}, git); g.State == event.CourseStateOff {
-			state, commit = event.CourseStateOff, ""
+		switch g := gateStep(event.CourseStep{}, git); g.State {
+		case event.CourseStateOff:
+			return &keptGate{state: event.CourseStateOff, at: at}
+		case event.CourseStateMissing:
+			return &keptGate{state: event.CourseStateMissing}
 		}
-		return &keptGate{state: state, commit: commit, at: at}
+		return &keptGate{state: event.CourseStateDone, commit: headOf(git, head), at: at}
 	}
 	if f.git == nil {
 		if pushed.IsZero() {
@@ -2238,7 +2246,11 @@ func (f *Fold) keptGateOf(repo string, mg Merge, cmd string, pushed, at time.Tim
 		return &keptGate{state: event.CourseStateDone, commit: head, at: pushed}
 	}
 	g := gateStep(event.CourseStep{}, git)
-	if g.State != event.CourseStateDone && g.State != event.CourseStateOff {
+	switch g.State {
+	case event.CourseStateDone, event.CourseStateOff:
+	case event.CourseStateMissing:
+		return &keptGate{state: event.CourseStateMissing}
+	default:
 		return nil
 	}
 	// The time is the gate's own pass on the kept commit (SawGit), zero included: a HEAD pushed outside this
