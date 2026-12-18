@@ -90,20 +90,23 @@ against targeted escapes.
   `worktree.added` itself; an adapter's own `session.started` draft is dropped. Ids an adapter puts into drafts
   (`toolId`, `requestId`, `blockId`) must be unique across the whole log, also across host restarts: Flow derives
   reply command ids from request ids, so a reused one turns a new reply into a duplicate. The host holds one
-  request slot and resolves requests itself on the owner's reply; an interrupt expires the open request at once
-  (the adapter answers it as the interrupt, so a later reply is `not_pending`, never logged as accepted). A plan
-  stays open until it is answered or something else follows: a turn that ends by no doing of the owner's (the idle
-  stop's `host.shutdown {stop}`, a host that died) leaves its plan unresolved, status `plan`, and the next host
-  reads it back from the log (a `plan.proposed` with no `plan.resolved` at its `turn.ended`, no `turn.started`
-  since). The owner's answer then starts a turn of the host's own message (`message.user` origin `plan_reply`), an
-  approval's mode put in force first. Only the owner or the provider takes the plan away: a turn of the owner's
-  message (or a queued one sent now) or one the provider starts expires it. What another session sends (its message,
-  a report) is queued and starts no turn, and the queue does not drain while the plan waits, whatever the host was
-  started for; it drains behind the answer's turn, or at once behind an approval that starts none (a cap of `plan`).
-  A host that died behind the answer's `plan.resolved` left it unfinished, with the reply's command already seen: the
-  next host finishes it at its start, once (the turn, or the status `done`). An archive expires the plan: Flow starts
-  the host, held, when none runs, for the archive's `host.shutdown` to reach one; in a stopped sandbox nothing is
-  started and Flow sets the row `done` itself (`docs/events.md`, commands). The only
+  request slot (a turn never ends with a plan and a question open) and resolves requests itself on the owner's
+  reply; an interrupt expires the open request at once (the adapter answers it as the interrupt, so a later reply is
+  `not_pending`, never logged as accepted). A plan or question stays open until it is answered or something else
+  follows: a turn that ends by no doing of the owner's (the idle stop's `host.shutdown {stop}`, a host that died)
+  leaves it unresolved, status `plan`/`question`, and the next host
+  reads it back from the log (a `plan.proposed`/`question.asked` with no `plan.resolved`/`question.resolved` at its
+  `turn.ended`, no `turn.started` since). The owner's answer then starts a turn of the host's own message
+  (`message.user` origin `plan_reply` or `question_reply`), an approval's mode put in force first; a question's
+  answer changes no mode and always starts its turn. Only the owner or the provider takes the request away: a turn
+  of the owner's message (or a queued one sent now) or one the provider starts expires it. What another session
+  sends (its message, a report) is queued and starts no turn, and the queue does not drain while the request waits,
+  whatever the host was started for; it drains behind the answer's turn, or at once behind an approval that starts
+  none (a cap of `plan`). A host that died behind the answer's `plan.resolved` or `question.resolved` left it
+  unfinished, with the reply's command already seen: the next host finishes it at its start, once (the turn, or the
+  status `done`). An archive expires the request: Flow starts the host, held, when none runs, for the archive's
+  `host.shutdown` to reach one; in a stopped sandbox nothing is started and Flow sets the row `done` itself
+  (`docs/events.md`, commands). The only
   resolution it takes from an adapter is
   `expired` for the open request (the provider withdrew it, e.g. the SDK aborted `canUseTool`), which frees the
   slot and sets the session working again. The sidecar shows no next request while a withdrawn one is still open on
@@ -624,8 +627,8 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
   first read) and follow by polling every 250 ms, woken early by the host's `appended` frames (so a live session's
   events arrive without the poll delay; the poll alone serves a log with no host running). inotify was left out: the
   wake-ups already cover the live case, and polling has no per-platform code. Requests that died with a process are closed in the log: a host that starts and finds an open turn
-  writes `permission.resolved`/`question.resolved` with `expired`, then `turn.ended {lost}`. An open plan is not
-  closed: it stays open after the lost turn, status `plan` instead of `failed`, for the owner's answer.
+  writes `permission.resolved` with `expired`, then `turn.ended {lost}`. An open plan or question is not
+  closed: it stays open after the lost turn, status `plan`/`question` instead of `failed`, for the owner's answer.
 
 ### 3. Flow↔flowd transport
 
@@ -660,7 +663,7 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
   leftover branch of its name resets it to the fresh base when it has no commits of its own, and is refused when it
   has some. Session ids that are no `layout.ValidName` are refused before they become paths.
 - **Session end:** `POST /v1/sessions/{id}/end` is a stop for good that keeps every file (`end_session`): terminals
-  closed, an open plan expired, OpenCode session dropped, processes and containers of the session's own directory
+  closed, an open plan or question expired, OpenCode session dropped, processes and containers of the session's own directory
   ended, since they would hold their ports until the owner archives, days later. Worktrees, branch, directory, claim
   and log stay for that archive. What did not end is logged and left to it. A flowd without the route gets a plain stop.
 - **Branch rename:** `POST /v1/sessions/{id}/branch` `{from, to}` renames the local branch in each worktree of the
@@ -1791,10 +1794,12 @@ background stop does not cancel (`noStop`). Bounded
 at 24 h without activity, so a count never brought back to 0 pins no host for ever. The count dropping to 0 is
 activity, so the session's own period starts again then.
 The sandbox stays up; a sandbox that does not run is never started for the rule. The stop is the host's graceful
-shutdown: a running turn ends `interrupted`, an open approval or question `expired` (a later answer is refused
-`request_not_pending`). An open plan stays open, status `plan`: its answer starts the host again and a turn that
-tells the agent, unless the owner's next message started a turn first and expired it; another session's message
-waits in the queue behind it. The host started for the answer stays up while it has a turn open; one whose answer
+shutdown: a running turn ends `interrupted`, an open approval `expired` (a later answer is refused
+`request_not_pending`). An open plan or question stays open, status `plan`/`question`: its answer starts the
+sandbox and the host again as for a message, and a turn that tells the agent, unless the owner's next message started
+a turn first and expired it; another session's message waits in the queue behind it. The host started for the answer
+stays up while it has a turn open, and is stopped again when the answer started none (a refused or duplicated reply,
+an approval that only resolves); one whose answer
 got no reply back (it may have been taken) is left running too. The clock lives in Flow's memory: a Flow restart restarts every clock, so a running host gets
 a full period from the first look after the start. The session resumes on the next message.
 After an upgrade, a host an older release started (flowd's session state names its unit's release, flowd's hello its
@@ -2162,9 +2167,10 @@ asked for; one pass at a time, a failing step is logged and tried by the next pa
   messages too. That is deliberately above the 3 s the session note waits for the same reason, so the note comes
   first and the reconcile is only the net. `approval`, `question` and `plan` are not over: the target stays
   `running`, the session shows under "Needs you" with its usual push, and the project takes no further run meanwhile.
-  One exception: a `plan` with no turn open (the idle stop ended the host and left the plan open) ends the target,
-  as `changed` when that was reported, else `unreported`, never by archiving the session: nothing runs any more
-  and the plan may never be answered, so later runs go on while the session stays answerable under "Needs you".
+  One exception: a `plan` or `question` with no turn open (the idle stop ended the host and left the request open)
+  ends the target, as `changed` when that was reported, else `unreported`, never by archiving the session: nothing
+  runs any more and the request may never be answered, so later runs go on while the session stays answerable under
+  "Needs you".
 - *Outcome.* A failed session → `failed` (the turn's code, else `session_failed`); else the report, `changed` or
   `nothing`; none → `unreported`. Duration (from the target's start) and cost (the sum of the session's metered
   turns; the follower meters a turn before it mirrors its end) are stored with it. A `changed` target's session is
@@ -2436,9 +2442,10 @@ OpenCode reports none.
   holding a slot. A turn a sandbox stop cut off (failed, its `turn_started_at` kept) runs nowhere and never blocks
   it. Nothing is stopped for it and there is no hard upper bound while something
   works: the passes skip and the image waits. What the by-hand rebuild loses, this one loses too: an open approval
-  or question expires, and the agent's own timers and wakeups, background tasks, Bash runs, dev servers and
-  previews and the Docker data die with the instance (the quiet rule is what leaves nobody to kill). A schedule's
-  slot that comes due during one is not lost: its session's create waits for the bring-up like every `Ensure` and
+  expires (an open plan or question stays open for the owner's answer), and the agent's own timers and wakeups,
+  background tasks, Bash runs, dev servers and previews and the Docker data die with the instance (the quiet rule is
+  what leaves nobody to kill). A schedule's slot that comes due during one is not lost: its session's create waits
+  for the bring-up like every `Ensure` and
   starts after it, never `sandbox_busy`. The run (`sandboxes.auto_update_running`, with the harness versions before
   it) and the notice (`auto_update_at`, `auto_update_from`: the agent CLI versions before the first unseen update)
   are separate columns, so a run never displaces a notice still unseen and the notice shows the whole jump; it goes
@@ -2844,14 +2851,14 @@ list changed (a create, an answer's end or failure, seen, an eviction, an applie
 | Browser disconnect | nothing in Flow or the sandbox changes | EventSource reconnects with `Last-Event-ID`; durable gap filled from the log, then `live.snapshot` |
 | Flow restart or update | hosts keep running turns; control requests wait in flowd | Flow reads `last_seq` per session, re-dials flowd, re-follows from there; flowd sends the pending control requests again on Flow's next control stream; reports still owed are read from the session rows (`status_seq`, `reported_seq`) |
 | flowd restart or update | no unit is its child; turns go on, logs keep growing; open control requests are dropped with their callers' connections (the tool call fails) | flowd reattaches by unit name and socket; Flow's streams reconnect; the agent may call the tool again |
-| host crash | sidecar dies with it; turn lost | flowd restarts it on the next message: `turn.ended {lost}`, an open approval or question `expired`, an open plan left open (status `plan`), `session.resumed` |
+| host crash | sidecar dies with it; turn lost | flowd restarts it on the next message: `turn.ended {lost}`, an open approval `expired`, an open plan or question left open (status `plan`/`question`), `session.resumed` |
 | sidecar exit or broken pipe | during a turn: `notice {message_may_not_have_run}` (not for a turn the provider began), `turn.ended {error, adapter_exited}`, open request `expired`; between turns: nothing | the host lives on; the owner re-sends if needed; the next message starts a sidecar with `resume` |
 | opencode serve restart | the host's event stream breaks; the turn stays open | once the stream is back the adapter reads the message list from the turn's prompt on (OpenCode's `/api/event` has no replay, [openapi.json](https://github.com/anomalyco/opencode/blob/dev/packages/protocol/openapi.json)), emits what it missed, takes usage and cost from the list and ends the turn if the list shows its end; after two minutes without the list the turn ends with `message_may_not_have_run` and `adapter_exited`; a steered message still held is settled from the list and the inbox |
 | sandbox stop | all units end | Flow sets a cut-off turn's row `failed` (not reported until the restarted host logs that `failed`) and keeps it open (`turn_started_at`); on start, only the hosts of those sessions start at once (two at a time, after the sandbox is warm), log the turn `lost` and `session.resumed {sandbox_start}`, leave queued messages queued and are stopped again; every other host starts when needed, and a message's start drains the queue |
 | host (machine) reboot | Incus starts nothing by default; Flow reconciles | the sandbox starts on demand |
 | Incus restart | units survive (spike 11) | Flow holds no exec, so Incus restarts in about 2 s |
 | setup script fails or runs past its limit | that repository's project is marked failed, its sessions blocked, its log kept; the sandbox and other projects run on | the owner reads `getSetupLog`, fixes the script (the changed hash runs it again) or uses "retry setup"; no rebuild |
-| session idle stop with an open approval, question or plan | the session's host shuts down gracefully (`BACKEND_SESSION_IDLE_STOP`, the clock in Flow's memory, restarted with Flow); the turn ends `interrupted`; an approval or question ends `expired`, a later answer is refused `request_not_pending`; a plan stays open | the owner's next message resumes the session and expires a plan still open (another session's message is queued behind it); the plan's answer resumes it with a turn that tells the agent |
+| session idle stop with an open approval, question or plan | the session's host shuts down gracefully (`BACKEND_SESSION_IDLE_STOP`, the clock in Flow's memory, restarted with Flow); the turn ends `interrupted`; an approval ends `expired`, a later answer is refused `request_not_pending`; a plan or question stays open | the owner's next message resumes the session and expires one still open (another session's message is queued behind it); its answer resumes the session with a turn that tells the agent |
 | Flow down over one or several slots of a schedule | running schedule sessions go on in flowd; nothing is claimed or started | the first pass ends the targets whose session ended meanwhile (from the mirrored rows), claims one run per due schedule, never one per slot missed, and creates the sessions of `pending` targets, a create cut off by the shutdown again under the same clientId |
 | sandbox stopped or unreachable when a `nothing` session is to be archived | the target stays `nothing`, the session unarchived and unseen | one try per pass, 5 in all, then the target counts as `changed` and the owner is told |
 | Flow or flowd restart during a setup script | the job's unit runs on; the sandbox row turns `failed` at Flow's start (`Reconcile`), the repository row stays `running` | the next start finds the same job id and waits for it, never runs it twice |
