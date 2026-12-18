@@ -22,8 +22,7 @@ function readFolds(): Folds {
 
 // useFolds is which sidebar sections, project heads and groups of started
 // sessions are folded, kept per browser. Keys: section:<SectionId>,
-// project:<projectId>, project:other, working (by status),
-// working:project:<projectId> (by project), settled, idle,
+// project:<projectId>, project:other, working (by status), settled, idle,
 // children:<sessionId>.
 // byDefault is a key's state until the owner toggles it; unfold opens a key
 // whatever it was; forget puts keys back to their default; keys are those

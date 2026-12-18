@@ -48,7 +48,6 @@ import {
   endedSpec,
   endedUnseen,
   hasLines,
-  heldSection,
   holdInProject,
   holdInStatus,
   isBusy,
@@ -2143,49 +2142,6 @@ export function Sidebar({
     );
   };
 
-  // A project's rows by project: the working ones behind one line at the end
-  // ("2 working"), folded until the owner opens it, per project (key
-  // working:<project key>); folded, keptFolded's rows stay below the line.
-  const projectRows = (key: string, list: readonly Row[]) => {
-    const working = list.filter(
-      (r) => heldSection(r, holds.project) === "working",
-    );
-    const rest = list.filter((r) => !working.includes(r));
-    if (working.length === 0) return rows(key, list, true);
-    const fold = `working:${key}`;
-    const open = !folds.isFolded(fold, true);
-    const kept = open ? [] : keptFolded(working);
-    return (
-      <>
-        {rest.length > 0 && rows(key, rest, true)}
-        <button
-          type="button"
-          className="sb-more sb-working"
-          aria-expanded={open}
-          onClick={() => folds.toggle(fold, true)}
-        >
-          <Chevron open={open} />
-          <span>
-            {t("workingLine", {
-              count: working.length,
-              n: formatNumber(working.length),
-            })}
-          </span>
-        </button>
-        <Roll open={open}>
-          {() =>
-            rows(
-              fold,
-              working.filter((r) => !kept.includes(r)),
-              true,
-            )
-          }
-        </Roll>
-        {kept.map((r) => rowView(r, true))}
-      </>
-    );
-  };
-
   // The Done shelf at the end, folded until opened.
   const settledSection = (settled: Row[]) => {
     if (settled.length === 0) return null;
@@ -2276,7 +2232,7 @@ export function Sidebar({
                 onToggle={() => folds.toggle(key)}
                 onAdd={startNew}
               />,
-              <Roll open={open}>{() => projectRows(key, g.sessions)}</Roll>,
+              <Roll open={open}>{() => rows(key, g.sessions, true)}</Roll>,
             );
           })}
           {idle.length > 0 && (
