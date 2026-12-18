@@ -25,15 +25,21 @@ export function splitRecommended(label: string): {
 function Resolved({ item }: { item: QuestionItem }) {
   const { t } = useTranslation("timeline");
   const r = item.resolved;
-  if (r?.outcome !== "answered") {
+  if (r?.outcome === "declined") {
     return (
       <div className="resolved denied">
         <Icon name="x" />
-        <span className="what">
-          {r?.outcome === "declined"
-            ? t("questionDeclined")
-            : t("questionExpired")}
-        </span>
+        <span className="what">{t("questionDeclined")}</span>
+      </div>
+    );
+  }
+  if (r?.outcome !== "answered") {
+    // Expired, or closed with no resolution: another turn started before the
+    // owner answered. No failure.
+    return (
+      <div className="resolved note">
+        <Icon name="help" />
+        <span className="what">{t("questionExpired")}</span>
       </div>
     );
   }
@@ -189,8 +195,10 @@ function Choices({
 // several per question, as asked) and an optional free answer; Send answer
 // replies with them. Answer in the composer sends the text already in the
 // composer as the answer, or with an empty box hands over to the composer,
-// whose next message answers the question as text. Once resolved, or once
-// its turn ended unanswered, it shrinks to one line.
+// whose next message answers the question as text. It keeps them after its
+// turn ended (a stopped host): the answer starts the session again. Once
+// resolved, or once another turn started with the question unanswered, it
+// shrinks to one line.
 export function QuestionCard({
   item,
   sessionId,

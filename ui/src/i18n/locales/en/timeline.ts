@@ -331,7 +331,7 @@ export const timeline = {
   // The badge for the option the agent marked "(Recommended)".
   recommended: "Recommended",
   answeredInComposer: "Answered in the composer",
-  questionExpired: "Question expired",
+  questionExpired: "Question not answered",
   declineQuestion: "Decline",
   questionDeclined: "Question declined",
   // Plan card.

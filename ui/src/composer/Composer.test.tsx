@@ -425,6 +425,34 @@ describe("Composer", () => {
     ).toBeNull();
   });
 
+  // The turn a late plan or question answer started is steered into like
+  // the owner's own.
+  it.each(["plan_reply", "question_reply"] as const)(
+    "steers into the turn a late %s started",
+    (turnFrom) => {
+      fetchMock.mockImplementation(() =>
+        Promise.resolve(reply(202, { messageId: "m", queued: false })),
+      );
+      render(
+        <Composer
+          sessionId="s1"
+          running
+          provider="claude"
+          catalog={steerCatalog(true)}
+          turnFrom={turnFrom}
+        />,
+      );
+      const box = screen.getByLabelText(en.composer.placeholder);
+      fireEvent.change(box, { target: { value: "Use sqlite" } });
+      expect(button(en.composer.steer)).toBeInTheDocument();
+      fireEvent.keyDown(box, { key: "Enter" });
+      expect(sentBody()).toMatchObject({
+        text: "Use sqlite",
+        whenBusy: "steer",
+      });
+    },
+  );
+
   it("queues while a turn runs and stops the turn", async () => {
     fetchMock.mockResolvedValueOnce(reply(204));
     fetchMock.mockResolvedValueOnce(reply(501, { code: "not_implemented" }));
@@ -474,6 +502,33 @@ describe("Composer", () => {
       "/api/sessions/s1/questions/req%201",
     ]);
     expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
+      text: "Key on the tree",
+    });
+    // An answer is no message: nothing to echo.
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  // A question outlives its turn (a stopped host): no turn runs while it
+  // waits, and the answer still goes to it, never as a message.
+  it("answers the waiting question with no turn running", async () => {
+    fetchMock.mockResolvedValueOnce(reply(204));
+    const onSend = vi.fn();
+    render(
+      <Composer
+        sessionId="s1"
+        running={false}
+        questionId="req 1"
+        onSend={onSend}
+      />,
+    );
+    const box = screen.getByLabelText(en.composer.answerPlaceholder);
+    fireEvent.change(box, { target: { value: " Key on the tree " } });
+    fireEvent.click(screen.getByRole("button", { name: en.composer.answer }));
+    await waitFor(() => expect(box).toHaveValue(""));
+    expect(fetchMock.mock.calls.map((c) => c[0])).toEqual([
+      "/api/sessions/s1/questions/req%201",
+    ]);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
       text: "Key on the tree",
     });
     // An answer is no message: nothing to echo.

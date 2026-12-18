@@ -74,6 +74,27 @@ describe("QueueBar", () => {
     ]);
   });
 
+  // Flow's own line for a plan or question answered late, should one ever
+  // wait: the host delivers it, so no buttons.
+  it.each(["plan_reply", "question_reply"] as const)(
+    "shows a %s line with no buttons",
+    (origin) => {
+      render(
+        <QueueBar
+          sessionId="s1"
+          queue={[{ messageId: "m-r", text: "The owner answered.", origin }]}
+        />,
+      );
+      expect(screen.getByText("The owner answered.")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: en.composer.sendNow }),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: en.composer.remove }),
+      ).not.toBeInTheDocument();
+    },
+  );
+
   it("asks before interrupting a long-running tool", () => {
     const now = Date.parse("2026-12-03T10:00:00Z");
     vi.useFakeTimers({ toFake: ["Date"] });

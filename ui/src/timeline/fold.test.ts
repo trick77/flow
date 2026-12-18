@@ -393,7 +393,7 @@ describe("foldEvents: questions, plans, the queue", () => {
       { seq, turn: id },
     );
 
-  it("closes requests that were resolved or whose turn ended", () => {
+  it("closes requests that were resolved", () => {
     const answered = foldRaw([
       turn("t1", 1),
       mk("question.asked", question, { seq: 2, turn: "t1" }),
@@ -427,13 +427,13 @@ describe("foldEvents: questions, plans, the queue", () => {
       mk("plan.proposed", plan, { seq: 3, turn: "t1" }),
       end("t1", 4),
     ]);
-    expect(cut.pendingQuestion).toBeUndefined();
+    expect(cut.pendingQuestion).toBeDefined();
     const cutItems = cut.items.filter(
       (i) => i.type === "question" || i.type === "plan",
     );
-    // The question went with its turn; the plan can still be answered.
+    // Both outlive their turn: the answer starts the session again.
     expect(cutItems.map((i) => [i.type, i.open, i.resolved])).toEqual([
-      ["question", false, undefined],
+      ["question", true, undefined],
       ["plan", true, undefined],
     ]);
   });
@@ -604,6 +604,148 @@ describe("foldEvents: questions, plans, the queue", () => {
       expect(f.queue).toEqual([]);
       expect(f.items.filter((i) => i.type === "user")).toHaveLength(1);
     });
+  });
+
+  describe("a question whose turn ended without a resolution", () => {
+    const questionOf = (f: Folded) =>
+      f.items.find((i) => i.type === "question") as QuestionItem;
+    const said = (messageId: string, text: string, seq: number) =>
+      mk("message.user", { messageId, text, origin: "user" }, { seq });
+    const stopped = [
+      said("m-t1", "Ask it", 1),
+      turn("t1", 2),
+      mk("question.asked", question, { seq: 3, turn: "t1" }),
+      end("t1", 4),
+    ];
+
+    it.each(["interrupted", "lost"] as const)(
+      "stays open after a turn that ended %s",
+      (outcome) => {
+        const f = foldGrown([
+          ...stopped.slice(0, 3),
+          mk("turn.ended", { outcome, durationMs: 5 }, { seq: 4, turn: "t1" }),
+        ]);
+        expect(questionOf(f)).toMatchObject({ open: true });
+        expect(questionOf(f).resolved).toBeUndefined();
+        expect(f.turnOpen).toBe(false);
+      },
+    );
+
+    it("stays the pending question after the turn ended", () => {
+      const f = foldGrown(stopped);
+      expect(questionOf(f)).toMatchObject({ open: true });
+      expect(f.pendingQuestion).toMatchObject({ open: true });
+    });
+
+    it("closes when a later turn starts with no resolution (an old log)", () => {
+      let s = stateOf(stopped);
+      const before = questionOf(foldEvents(s));
+      expect(before.open).toBe(true);
+      s = reduceStream(s, {
+        type: "event",
+        event: said("m-t2", "resume", 5),
+      });
+      // The message alone closes nothing: the host says expired, or a turn
+      // starts.
+      expect(questionOf(foldEvents(s))).toBe(before);
+      s = reduceStream(s, { type: "event", event: turn("t2", 6) });
+      const after = questionOf(foldEvents(s));
+      expect(after).not.toBe(before);
+      expect(after).toMatchObject({ open: false });
+      expect(after.resolved).toBeUndefined();
+      // Closed stays closed, whatever follows.
+      s = reduceStream(s, { type: "event", event: end("t2", 7) });
+      expect(questionOf(foldEvents(s)).open).toBe(false);
+      foldGrown([...stopped, turn("t2", 6), end("t2", 7)]);
+    });
+
+    it("stays open when its own turn's start is written again", () => {
+      const f = foldGrown([
+        turn("t1", 1),
+        mk("question.asked", question, { seq: 2, turn: "t1" }),
+        turn("t1", 3),
+      ]);
+      expect(questionOf(f).open).toBe(true);
+    });
+
+    it("closes on the host's expired before the next turn", () => {
+      const f = foldGrown([
+        ...stopped,
+        mk(
+          "question.resolved",
+          { requestId: "q1", outcome: "expired" },
+          { seq: 5 },
+        ),
+        said("m-t2", "resume", 6),
+        turn("t2", 7),
+      ]);
+      expect(questionOf(f)).toMatchObject({
+        open: false,
+        resolved: { outcome: "expired" },
+      });
+    });
+
+    it("is never open when logged after another turn began", () => {
+      const f = foldRaw([
+        turn("t1", 1),
+        end("t1", 2),
+        turn("t2", 3),
+        mk("question.asked", question, { seq: 4, turn: "t1" }),
+      ]);
+      expect(questionOf(f).open).toBe(false);
+    });
+
+    it.each([
+      [
+        "answer",
+        {
+          requestId: "q1",
+          outcome: "answered",
+          text: "Key on the tree",
+        },
+        "The owner answered the question: Key on the tree",
+      ],
+      [
+        "decline",
+        { requestId: "q1", outcome: "declined" },
+        "The owner declined the question. Continue without it.",
+      ],
+    ] as const)(
+      "shows a late %s on the card, Flow's line to the agent nowhere",
+      (_, resolved, text) => {
+        const f = foldGrown([
+          ...stopped,
+          mk("question.resolved", resolved, { seq: 5 }),
+          mk(
+            "message.user",
+            { messageId: "m-r", text, origin: "question_reply" },
+            { seq: 6 },
+          ),
+          turn("t2", 7),
+          mk(
+            "tool.started",
+            { toolId: "x", name: "Edit", kind: "edit" },
+            { seq: 8, turn: "t2" },
+          ),
+        ]);
+        expect(questionOf(f)).toMatchObject({
+          open: false,
+          resolved: { outcome: resolved.outcome },
+        });
+        // One bubble: the owner's. The reply makes none, and no card: the
+        // ended turn's clock and the new turn's group follow the question.
+        expect(f.items.map((i) => i.key)).toEqual([
+          "msg:m-t1:1",
+          "question:q1",
+          "turn:t1",
+          "turn:t2",
+        ]);
+        expect(JSON.stringify(f.items)).not.toContain(text);
+        // The turn it starts is named by its origin: the composer steers
+        // into it like into the owner's.
+        expect(f.turnFrom).toBe("question_reply");
+      },
+    );
   });
 
   it("keeps the queue in order, front first, each id once", () => {
