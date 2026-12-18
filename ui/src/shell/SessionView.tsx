@@ -34,7 +34,7 @@ import { modelLabel } from "../composer/catalog";
 import type { FailedDraft } from "../composer/attachments";
 import type { SendOutcome } from "../composer/Composer";
 import { PANEL_ID, PlanPanel, ReviewPanel } from "../panel";
-import { formatNumber } from "../i18n/format";
+import { formatList, formatNumber } from "../i18n/format";
 import { clear, show, useOwnedSlots } from "../notify";
 import {
   PreviewAskNotice,
@@ -1337,13 +1337,14 @@ function MainView({
   const modes = catalog?.modes;
   const modeCap = session.modeCap;
   const spec = session.kind === "spec";
-  // The model that reads a spec session's plan, as the catalog names it for
-  // the session's model.
-  const reviewer = spec
+  // The models that read a spec session's plan, as the catalog names them
+  // for the session's model.
+  const reviewers = spec
     ? catalog?.providers
         .find((p) => p.provider === session.provider)
-        ?.models.find((m) => m.id === session.model)?.specReviewer
+        ?.models.find((m) => m.id === session.model)?.specReviewers
     : undefined;
+  const reviewer = reviewers?.length ? formatList(reviewers) : undefined;
   // How the session was started, in its recap's meta line.
   const way = useWayView(session, catalog);
   const busy = status === "working" || status === "queued";

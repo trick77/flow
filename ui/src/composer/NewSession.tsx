@@ -21,6 +21,7 @@ import type {
   SessionSummary,
 } from "../api/types.gen";
 import { ChatButton } from "../chat";
+import { formatList } from "../i18n/format";
 import { clear, show, useOwnedSlots } from "../notify";
 import { useAgentName, useCompositionName } from "../shell/agents";
 import { ProjectBadge } from "../shell/ProjectBadge";
@@ -958,13 +959,15 @@ export function NewSession({
                   <Icon name="lock" />
                   <span className="spec-chip-t">{t("specTools")}</span>
                 </span>
-                {choice.model.specReviewer && (
+                {!!choice.model.specReviewers?.length && (
                   <span
                     className="picker picker-ro spec-chip"
                     title={t("specCheckedByTitle")}
                   >
                     <span className="spec-chip-t">
-                      {t("specCheckedBy", { model: choice.model.specReviewer })}
+                      {t("specCheckedBy", {
+                        model: formatList(choice.model.specReviewers),
+                      })}
                     </span>
                   </span>
                 )}

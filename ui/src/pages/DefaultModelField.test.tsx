@@ -37,6 +37,14 @@ const catalog: AgentCatalog = {
           subagents: [
             { name: "explore", model: "sonnet" },
             { name: "implementation", model: "opus", effort: "xhigh" },
+            // A role run on several models: one entry each.
+            {
+              name: "plan-reviewer",
+              provider: "opencode",
+              session: true,
+              model: "deepseek-chat",
+            },
+            { name: "plan-reviewer", model: "sonnet" },
           ],
         },
       ],
@@ -144,12 +152,20 @@ describe("DefaultModelSelect", () => {
     }
   });
 
-  it("shows a chosen composition's models, read-only", async () => {
+  it("shows a chosen composition's models, read-only, a role once per model", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     await renderField("orchestrated");
-    expect(
-      within(screen.getByLabelText(en.compositionLabel))
-        .getAllByRole("definition")
-        .map((x) => x.textContent),
-    ).toEqual(["Opus, effort High", "Sonnet", "Opus, effort Extra high"]);
+    const list = within(screen.getByLabelText(en.compositionLabel));
+    expect(list.getAllByRole("definition").map((x) => x.textContent)).toEqual([
+      "Opus, effort High",
+      "Sonnet",
+      "Opus, effort Extra high",
+      "DeepSeek Chat",
+      "Sonnet",
+    ]);
+    expect(list.getAllByText("plan-reviewer")).toHaveLength(2);
+    // No duplicate React keys for the role named twice.
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
   });
 });

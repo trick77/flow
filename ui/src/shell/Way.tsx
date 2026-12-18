@@ -120,13 +120,13 @@ export function useWayView(
     roles = [
       { name: t("wayRoleModel"), model: own, via: agentName(session.provider) },
     ];
-    const reviewer =
+    const reviewers =
       way === "spec"
         ? catalog?.providers
             .find((p) => p.provider === session.provider)
-            ?.models.find((m) => m.id === session.model)?.specReviewer
+            ?.models.find((m) => m.id === session.model)?.specReviewers
         : undefined;
-    if (reviewer)
+    for (const reviewer of reviewers ?? [])
       roles.push({
         name: t("wayRolePlanReviewer"),
         model: reviewer,
