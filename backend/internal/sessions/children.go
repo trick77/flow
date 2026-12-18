@@ -616,24 +616,10 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		if se.ParentID == nil || *se.ParentID != caller.ID {
 			return flowdproto.ChildInfo{}, refuse("request id %s is taken", reqID)
 		}
-		info, err := s.childInfo(ctx, se)
-		if err != nil || se.ReviewRole == "" {
-			return info, err
+		if se.ReviewRole == "" {
+			return s.childInfo(ctx, se)
 		}
-		for i := 1; ; i++ {
-			r, err := s.Store.ByClientID(ctx, roundID(reqID, i))
-			if errors.Is(err, ErrNotFound) || (err == nil && (r.ParentID == nil || *r.ParentID != caller.ID)) {
-				return info, nil
-			}
-			if err != nil {
-				return flowdproto.ChildInfo{}, err
-			}
-			ri, err := s.childInfo(ctx, r)
-			if err != nil {
-				return flowdproto.ChildInfo{}, err
-			}
-			info.Reviews = append(info.Reviews, ri)
-		}
+		return s.replayRound(ctx, reqID, caller.ID, se, in)
 	} else if !errors.Is(err, ErrNotFound) {
 		return flowdproto.ChildInfo{}, err
 	}
@@ -673,40 +659,20 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
 	}
-	// The whole round is checked before any of it is made: its models, the limit, an open round.
+	// The whole round is checked before any of it is made: its models, an open round, the limit.
 	var reviewers []apitypes.CompositionRole
 	if in.Role != "" {
-		var ok bool
-		reviewers, ok = table.planReviewers(keyed)
-		switch {
-		case ok:
-		case spec:
-			return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,
-				"the model that reads a spec of "+caller.Model+" has no stored key")
-		case s.Keys == nil:
-			// No credentials to go by: OpenCode's default model alone.
-			reviewers = []apitypes.CompositionRole{{Name: planReviewerName, Provider: apitypes.ProviderOpencode,
-				Session: true, Model: table.defaultModel(apitypes.ProviderOpencode)}}
-		default:
-			return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,
-				"no key of an OpenCode model is stored: no model can read the plan")
+		if reviewers, err = s.roundReviewers(table, keyed, spec, caller); err != nil {
+			return flowdproto.ChildInfo{}, err
 		}
 	}
 	children, err := s.Store.Children(ctx, caller.ID)
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
 	}
-	limit := cmp.Or(s.MaxChildren, defaultMaxChildren)
-	count, what, n := unfinished(children), "started", 1
-	if in.Role != "" {
-		count, what, n = unfinishedReviews(children), "review", len(reviewers)
-	}
-	if count+n > limit {
-		return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeTooManySessions,
-			fmt.Sprintf("at most %d %s sessions at a time", limit, what))
-	}
 	// A spec session keeps its review round, finished or not, until the owner approves: each session holds the version
-	// it read and its objections, so a further check goes to them.
+	// it read and its objections, so a further check goes to them. Asked before the limit: an open round is the answer
+	// whatever the count.
 	if spec {
 		var open []string
 		for _, c := range children {
@@ -724,6 +690,16 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 				strings.Join(open, ", ")+" are still open: send_message to each with what changed, then "+
 				"wait_for_sessions with all of them")
 		}
+	}
+	limit := cmp.Or(s.MaxChildren, defaultMaxChildren)
+	count, what, n := unfinished(children), "started", 1
+	if in.Role != "" {
+		count, what, n = unfinishedReviews(children), "review", len(reviewers)
+	}
+	// A round larger than the limit still starts when no review is unfinished: it is refused only for those that are.
+	if count+n > max(limit, n) {
+		return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeTooManySessions,
+			fmt.Sprintf("at most %d %s sessions at a time", limit, what))
 	}
 	// Never above the caller's mode as it is now; the caller's mode is the cap the started session keeps.
 	mode := cmp.Or(in.Mode, event.PermissionMode(caller.Mode))
@@ -794,36 +770,138 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		return flowdproto.ChildInfo{}, err
 	}
 	ctx = undropped(ctx)
-	link := &parentLink{ID: caller.ID, ModeCap: caller.Mode, WorksIn: inWorktree, ReviewRole: in.Role}
-	if in.Role != "" {
-		link.ModeCap = string(event.PermissionModePlan) // nobody raises a reviewer, the owner neither
-	}
 	if in.Role == "" {
-		info, _, err := s.startChild(ctx, caller, create, link)
+		info, _, err := s.startChild(ctx, caller, create,
+			&parentLink{ID: caller.ID, ModeCap: caller.Mode, WorksIn: inWorktree})
 		return info, err
 	}
-	// One after another under the caller's lock: each is made in milliseconds, their turns then run at once. A round
-	// stands whole or not at all: one that fails ends those made before it.
-	var first flowdproto.ChildInfo
-	var made []string
+	infos, err := s.startReviews(ctx, caller, create, reviewLink(caller.ID, in.Role), reviewers, reqID, 0, in.Prompt, nil)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	first := infos[0]
+	first.Reviews = infos[1:]
+	return first, nil
+}
+
+// reviewLink ties a review session to the session that starts it: in its worktrees, in plan for good (nobody raises a
+// reviewer, the owner neither).
+func reviewLink(caller, role string) *parentLink {
+	return &parentLink{ID: caller, ModeCap: string(event.PermissionModePlan), WorksIn: true, ReviewRole: role}
+}
+
+// roundReviewers are the models a review round of caller's runs on, one session each (planReviewers).
+func (s *Service) roundReviewers(table providerTable, keyed map[string]bool, spec bool, caller Session) (
+	[]apitypes.CompositionRole, error) {
+	reviewers, ok := table.planReviewers(keyed)
+	switch {
+	case ok:
+		return reviewers, nil
+	case spec:
+		return nil, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,
+			"the model that reads a spec of "+caller.Model+" has no stored key")
+	case s.Keys == nil:
+		// No credentials to go by: OpenCode's default model alone.
+		return []apitypes.CompositionRole{{Name: planReviewerName, Provider: apitypes.ProviderOpencode,
+			Session: true, Model: table.defaultModel(apitypes.ProviderOpencode)}}, nil
+	default:
+		return nil, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,
+			"no key of an OpenCode model is stored: no model can read the plan")
+	}
+}
+
+// startReviews makes a review session per reviewer, the first at index from of reqID's round (roundID), one after
+// another under the caller's lock: each is made in milliseconds, their turns then run at once. A round stands whole or
+// not at all: one that fails ends those made before it and the round's sessions in made.
+func (s *Service) startReviews(ctx context.Context, caller Session, create apitypes.SessionCreate, link *parentLink,
+	reviewers []apitypes.CompositionRole, reqID string, from int, prompt string, made []string) (
+	[]flowdproto.ChildInfo, error) {
+	var out []flowdproto.ChildInfo
 	for i, r := range reviewers {
 		create.Provider, create.Model = r.Provider, r.Model
-		create.Message = &apitypes.MessageCreate{ClientID: roundID(reqID, i), Text: in.Prompt}
+		create.Message = &apitypes.MessageCreate{ClientID: roundID(reqID, from+i), Text: prompt}
 		info, id, err := s.startChild(ctx, caller, create, link)
 		if id != "" {
 			made = append(made, id)
 		}
 		if err != nil {
 			s.endRound(ctx, caller.ID, made)
+			return nil, err
+		}
+		out = append(out, info)
+	}
+	return out, nil
+}
+
+// replayRound answers a request id sent again whose first session, first, is a review session of callerID's: the
+// whole round. A round whose first session is over did not start (its create failed and ended it). A round cut short
+// (the server stopped between its sessions) gets the sessions it lacks of those that can run now.
+func (s *Service) replayRound(ctx context.Context, reqID, callerID string, first Session, in flowdproto.ChildCreate) (
+	flowdproto.ChildInfo, error) {
+	if over(first) {
+		return flowdproto.ChildInfo{}, refuse("the review round of request %s did not start: create it again", reqID)
+	}
+	rows := []Session{first}
+	for i := 1; ; i++ {
+		r, err := s.Store.ByClientID(ctx, roundID(reqID, i))
+		if errors.Is(err, ErrNotFound) || (err == nil && (r.ParentID == nil || *r.ParentID != callerID)) {
+			break
+		}
+		if err != nil {
 			return flowdproto.ChildInfo{}, err
 		}
-		if i == 0 {
-			first = info
-		} else {
-			first.Reviews = append(first.Reviews, info)
+		rows = append(rows, r)
+	}
+	info, err := s.childInfo(ctx, first)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	for _, r := range rows[1:] {
+		ri, err := s.childInfo(ctx, r)
+		if err != nil {
+			return flowdproto.ChildInfo{}, err
+		}
+		info.Reviews = append(info.Reviews, ri)
+	}
+	caller, err := s.childCaller(ctx, callerID)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	_, keyed, err := storedKeys(ctx, s.Keys)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	table := s.providers()
+	// None can run now: the round is what was made.
+	reviewers, _ := s.roundReviewers(table, keyed, rowKind(caller) == apitypes.SessionKindSpec, caller)
+	have := map[string]bool{}
+	var made []string
+	for _, r := range rows {
+		have[r.Provider+"/"+r.Model] = true
+		made = append(made, r.ID)
+	}
+	var missing []apitypes.CompositionRole
+	for _, r := range reviewers {
+		if !have[string(r.Provider)+"/"+r.Model] {
+			missing = append(missing, r)
 		}
 	}
-	return first, nil
+	if len(missing) == 0 {
+		return info, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	ctx = undropped(ctx)
+	create := apitypes.SessionCreate{ProjectID: caller.ProjectID, Mode: apitypes.PermissionMode(event.PermissionModePlan),
+		Title: cmp.Or(in.Title, first.Title)}
+	infos, err := s.startReviews(ctx, caller, create, reviewLink(caller.ID, first.ReviewRole), missing, reqID,
+		len(rows), in.Prompt, made)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	info.Reviews = append(info.Reviews, infos...)
+	return info, nil
 }
 
 // startChild makes the session create describes for caller and tells caller's log; id is the session's once its row

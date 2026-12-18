@@ -173,6 +173,16 @@ func TestReview_roundLimit(t *testing.T) {
 	}
 }
 
+// A round larger than the limit starts when no review is unfinished: a limit of one takes a round of two.
+func TestReview_roundAboveLimit(t *testing.T) {
+	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
+	r.svc.MaxChildren = 1
+	r.svc.Keys = bothKeys
+	if revs := round(t, r, "c1", lead); len(revs) != 2 {
+		t.Errorf("round %+v", revs)
+	}
+}
+
 // Implementers and review sessions each have the limit to themselves; a review session done, failed or waiting for the
 // owner holds no place.
 func TestReview_limit(t *testing.T) {

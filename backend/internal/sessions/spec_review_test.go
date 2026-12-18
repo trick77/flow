@@ -195,6 +195,76 @@ func TestSpecReview_roundFails(t *testing.T) {
 	}
 }
 
+// A spec session's open round is named whatever the limit: two working review sessions at a limit of two answer with
+// both ids, not the limit.
+func TestSpecReview_openRoundBeforeLimit(t *testing.T) {
+	r, spec := specRig(t)
+	r.svc.Keys = bothKeys
+	r.svc.MaxChildren = 2
+	revs := round(t, r, "c1", spec)
+	for _, rev := range revs {
+		move(t, r, rev.ID, "working", row(t, r, rev.ID).LastSeq+1, "x")
+	}
+	_, err := r.svc.childCreate(t.Context(), "c2", spec, flowdproto.ChildCreate{Title: "t", Prompt: "p",
+		Role: "plan-reviewer"})
+	failsWith(t, "a second round", err, apitypes.ErrorCodeTooManySessions)
+	if want := "your review sessions " + revs[0].ID + ", " + revs[1].ID + " are still open"; err == nil ||
+		!strings.Contains(err.Error(), want) {
+		t.Errorf("refusal %v, want %s", err, want)
+	}
+}
+
+// A request id sent again answers the whole round: one cut short (a key stored since stands in for a server stopped
+// between its sessions) gets the session it lacks, once; one whose create failed is refused, and so is one whose
+// missing session cannot be made, which then ends the round.
+func TestSpecReview_replay(t *testing.T) {
+	r, spec := specRig(t)
+	ctx := t.Context()
+	one := round(t, r, "c1", spec)
+	if len(one) != 1 || one[0].Model != opencodeDefaultModel {
+		t.Fatalf("one key: %+v", one)
+	}
+	r.svc.Keys = bothKeys
+	for range 2 {
+		got := round(t, r, "c1", spec)
+		if len(got) != 2 || got[0].ID != one[0].ID || got[1].Model != opencodeMimoModel {
+			t.Fatalf("sent again: %+v", got)
+		}
+		if p := firstPrompt(t, r, got[1].ID); p != "look at it" || got[1].Title != "Review c1" {
+			t.Errorf("the missing session %+v, prompt %q", got[1], p)
+		}
+	}
+	if children, err := r.svc.Store.Children(ctx, spec.ID); err != nil || len(children) != 2 {
+		t.Errorf("children %d, %v", len(children), err)
+	}
+	r.svc.endSpecReview(ctx, spec.ID)
+
+	store := r.svc.Store
+	r.svc.Store = &failingCreate{Store: store, fail: 2}
+	if _, err := r.svc.childCreate(ctx, "c2", spec, flowdproto.ChildCreate{Title: "t", Prompt: "p",
+		Role: "plan-reviewer"}); err == nil {
+		t.Fatal("the round stood")
+	}
+	_, err := r.svc.childCreate(ctx, "c2", spec, flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "plan-reviewer"})
+	failsWith(t, "a failed round sent again", err, apitypes.ErrorCodeInvalidRequest)
+	if err == nil || !strings.Contains(err.Error(), "did not start") {
+		t.Errorf("refusal %v", err)
+	}
+
+	r.svc.Store = store
+	r.svc.Keys = keyList{{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "deepseek"}}
+	cut := round(t, r, "c3", spec)
+	r.svc.Keys = bothKeys
+	r.svc.Store = &failingCreate{Store: store, fail: 1}
+	if _, err := r.svc.childCreate(ctx, "c3", spec, flowdproto.ChildCreate{Title: "Review c3", Prompt: "look at it",
+		Role: "plan-reviewer"}); err == nil {
+		t.Fatal("the missing session stood")
+	}
+	if !over(row(t, r, cut[0].ID)) {
+		t.Error("the cut round was left open")
+	}
+}
+
 // A spec session's review session survives its answer: once that turn ended, was told and the quiet time is over, a further create is refused and leaves it, and a further send_message
 // reaches it and starts its next turn.
 func TestSpecReview_keptWarm(t *testing.T) {

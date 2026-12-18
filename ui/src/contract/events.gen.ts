@@ -1277,7 +1277,8 @@ export interface CourseObjection {
   change?: string;
   /**
    * The check pass of the cycle that raised it, from 1 (the plan_check step's count when that pass
-   * began): the highest is the last check's, lower ones an earlier pass's.
+   * began): the highest is the last check's, lower ones an earlier pass's; every review session of a
+   * round reads the same pass.
    */
   pass?: number;
 }
@@ -1491,9 +1492,11 @@ export interface CourseUpdated {
    */
   mocks?: CourseMockFile[];
   /**
-   * The plan check passes' objections of the cycle, oldest pass first, each pass's in its order (pass);
-   * at most 5 per pass and 20 in all, the oldest pass's dropped first; absent when none had any or their
-   * answers were not readable.
+   * The plan check passes' objections of the cycle, oldest pass first, each pass's in the order its
+   * reviewers' answers came (pass; the review sessions of a round each answer the same pass, an answer
+   * replaces its own reviewer's of that pass); at most 5 per reviewer of a pass; past 20 in all whole
+   * passes are dropped, the oldest first, never the latest, which alone may hold more; absent when none
+   * had any or their answers were not readable.
    */
   objections?: CourseObjection[];
   /**

@@ -384,11 +384,14 @@ wrote changed; a run that wrote nothing is a unit at its end; a round whose own 
 joined it turn out units); a first run that changes only HTML reads as a mock
 round; once a unit counted in the cycle, every run is a unit. Plan = the owner's approval, `version` the plans
 proposed in the cycle (each `plan.proposed` the next, from 1; a short plan a mock round takes back is taken back with
-it; a revision's spec session counts on from the `version` of the base spec on its first `message.user`); plan check = a `plan-reviewer` run (Claude composition) or the review session's report (Mixed: a
-`create_session` with role `plan-reviewer`); a `send_message` to such a session (any cycle) is a further pass,
-counted as one (way back plan check → plan as for any check), answered by its next report in a `wait_for_sessions`
-answer; such a call, the `create_session` too, that does not end `ok` (refused while a reviewer is open, not
-delivered) counts nothing, the check stays as it was before it. `read` = the version the cycle's latest check read: the first plan proposed after its start (a check runs
+it; a revision's spec session counts on from the `version` of the base spec on its first `message.user`); plan check = a `plan-reviewer` run (Claude composition) or the reports of the review sessions a `create_session`
+with role `plan-reviewer` starts (Mixed: a round, one session per OpenCode model with a stored key, all reading the
+same pass); a `send_message` to such a session (any cycle) is a further pass, counted as one (way back plan check →
+plan as for any check), answered by its next report in a `wait_for_sessions` answer; messages to several of a round's
+sessions in one turn, another's answer to that turn's pass still due, are one pass, the first counts it; such a
+call, the `create_session` too, that does not end `ok` (refused while a reviewer is open, not delivered) counts
+nothing, the check stays as it was before it (messages of one pass none of which is delivered, whatever the order of
+their ends, count nothing together; one delivered keeps the pass, its answer due). `read` = the version the cycle's latest check read: the first plan proposed after its start (a check runs
 before the proposal it belongs to; one while a plan waits reads the re-proposal that works its objections in); until
 one follows, the plan waiting for the owner, else the one the next proposal gets (1 after an approval). A review
 session's report ends the pass, before the plan it checked is proposed, once no other reviewer of it is due (one
@@ -400,8 +403,8 @@ only when every session the pass waited for is at status `done` with an `OBJECTI
 pass is a retry, no way back), and a
 plan proposed with a higher version than a finished check's `read` makes the check `stale` until the next pass; an
 orchestrator's check keeps its state (it does not check twice). `provider`/`model` = what the latest pass ran on: the
-`plan-reviewer` subagent's from the host's agent specs, a review session's from its `child.started` (none until it
-comes), a further pass by message its session's. Every other step a model runs names its latest pass's the same way:
+`plan-reviewer` subagent's from the host's agent specs, a round's from its first session's `child.started` (none
+until it comes; the step names one model), a further pass by message the session of the message that counted it. Every other step a model runs names its latest pass's the same way:
 plan and code review the turn's (`turn.started`), units, fixes and a mock round of an implementer run the subagent's
 (none in the agent specs: the turn's), a started session's from its `child.started` (none until it comes; a message
 that runs it again, the same), a mock the orchestrator or a spec session's `mock-writer` writes the turn's; gate,
@@ -548,10 +551,13 @@ Objections (`objections`) are the cycle's plan check passes', `pass` the plan ch
 `PlanReviewerPrompt` asks for (`OBJECTIONS: <n>`, then `<k>. <claim> → <why> → <change>`; text around the block, an
 objection wrapped over lines and `->` tolerated): a `plan-reviewer` Agent call's output when it ends `ok`, or a review
 session's last text in a `wait_for_sessions` answer telling it at rest (the indented lines under its head line). Each
-part at most 300 bytes, a missing `why`/`change` absent; at most 5 a pass, 20 in all (whole passes dropped, the oldest first, never
-the latest: a pass present is complete, one below the lowest `pass` present may have been dropped).
+part at most 300 bytes, a missing `why`/`change` absent; at most 5 per reviewer of a pass (the review sessions of a
+round each answer the same pass, in the order their answers came); past 20 in all whole passes are dropped, the oldest
+first, never the latest (a pass present is complete, one below the lowest `pass` present may have been dropped; the
+latest alone may hold more, 5 for each of its reviewers, at most 8 review sessions waited for at once).
 A further pass keeps the earlier passes'; the cycle's first check (count 1 again) clears them; an answer replaces its
-own pass's, one without an `OBJECTIONS:` line adds none. A new cycle keeps them exactly when it keeps the plan check
+own reviewer's objections of its pass, another reviewer's of that pass stay; one without an `OBJECTIONS:` line adds
+none. A new cycle keeps them exactly when it keeps the plan check
 step. This is the
 reviewer's word, relayed: no stamp depends on what it says, only a review session's check on whether it could be read.
 

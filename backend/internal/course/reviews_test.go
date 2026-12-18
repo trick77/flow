@@ -3,6 +3,7 @@ package course
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -479,4 +480,81 @@ func TestRound_checkAgainIsOnePass(t *testing.T) {
 	l.sendFailed("s5", "rv1").send("s6", "rv2")
 	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 4)
 	wantReplay(t, l)
+}
+
+// sendStarted is a send_message call to session whose end has not come.
+func (l *log) sendStarted(tool, session string) *log {
+	return l.add(event.KindToolStarted, event.ToolStarted{ToolID: tool, Name: "mcp__flow__send_message",
+		Kind: event.ToolKindMCP, Input: raw(map[string]string{"session": session, "text": "check again"})})
+}
+
+// sendEnded ends send_message call tool with st.
+func (l *log) sendEnded(tool string, st event.ToolStatus) *log {
+	return l.add(event.KindToolFinished, event.ToolFinished{ToolID: tool, Status: st, Output: "archived"})
+}
+
+// checkedOnce is a spec session whose round of two read the plan once (pass 1, done) and whose plan the owner
+// rejected; the next turn has begun.
+func checkedOnce(t *testing.T) *log {
+	l := newSpecLog(t).roundStart("c1", []string{"rv1", "rv2"}, []Model{flash, mimo})
+	pcFinished(l, "c1", event.ToolStatusOk)
+	l.waitedAll("w1", map[string]string{"rv1": "OBJECTIONS: 1\n1. a → b", "rv2": "OBJECTIONS: 0"}, "rv1", "rv2")
+	l.proposed().rejected().turnEnded()
+	l.turn = "t2"
+	return l
+}
+
+// Messages side by side to both reviewers of a round, neither delivered, in either order: no pass was opened. The
+// check is as before them, and the approval after them ends no second pass.
+func TestRound_checkAgainNeitherDelivered(t *testing.T) {
+	for _, order := range [][]string{{"s1", "s2"}, {"s2", "s1"}} {
+		l := checkedOnce(t)
+		steps, spans, objections := l.f.Steps(nil), l.f.Spans(), l.f.Objections()
+		due, child := slices.Clone(l.f.rv.sessions), l.f.checkChild
+		l.sendStarted("s1", "rv1").sendStarted("s2", "rv2")
+		want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 2)
+		for _, tool := range order {
+			l.sendEnded(tool, event.ToolStatusError)
+		}
+		if got := l.f.Steps(nil); !reflect.DeepEqual(got, steps) {
+			t.Fatalf("%v: steps %+v, want %+v", order, got, steps)
+		}
+		if !reflect.DeepEqual(l.f.Spans(), spans) || !reflect.DeepEqual(l.f.Objections(), objections) ||
+			!reflect.DeepEqual(l.f.rv.sessions, due) || l.f.checkChild != child || len(l.f.checkSends) != 0 {
+			t.Fatalf("%v: spans %+v objections %+v due %+v child %v sends %+v", order, l.f.Spans(), l.f.Objections(),
+				l.f.rv.sessions, l.f.checkChild, l.f.checkSends)
+		}
+		wantReplay(t, l)
+		// The new plan was read by no pass: the first's check is stale, no second one is done.
+		l.proposed().approved()
+		want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateStale, 1)
+		wantReplay(t, l)
+	}
+}
+
+// Messages side by side to both reviewers, one delivered and one not, in either order of their ends: the pass stands
+// on the delivered one's answer.
+func TestRound_checkAgainOneDelivered(t *testing.T) {
+	for _, c := range []struct {
+		failed, delivered, session string
+		failFirst                  bool
+	}{
+		{"s1", "s2", "rv2", true}, {"s1", "s2", "rv2", false}, {"s2", "s1", "rv1", true}, {"s2", "s1", "rv1", false},
+	} {
+		l := checkedOnce(t)
+		l.sendStarted("s1", "rv1").sendStarted("s2", "rv2")
+		if c.failFirst {
+			l.sendEnded(c.failed, event.ToolStatusError).sendEnded(c.delivered, event.ToolStatusOk)
+		} else {
+			l.sendEnded(c.delivered, event.ToolStatusOk).sendEnded(c.failed, event.ToolStatusError)
+		}
+		want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 2)
+		if want := []checkWait{{c.session, 2}}; !reflect.DeepEqual(l.f.rv.sessions, want) {
+			t.Fatalf("%+v: answers due %+v, want %+v", c, l.f.rv.sessions, want)
+		}
+		wantReplay(t, l)
+		l.waited("w2", c.session, "OBJECTIONS: 0")
+		want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 2)
+		wantReplay(t, l)
+	}
 }

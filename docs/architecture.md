@@ -1290,7 +1290,8 @@ write the address there.
   caller has no parent (depth 1) and is not archived; at most `BACKEND_MAX_CHILD_SESSIONS` (default 5, 1 to 50)
   children neither archived, ended nor finished (`done` and `failed` free their place; idle, working, queued and waiting
   for the owner hold it), review sessions counted apart: they take no place from the others, and a create with `role`
-  is refused when those neither archived, finished nor waiting for the owner plus its whole round would pass the limit. A missing title or
+  is refused when those neither archived, finished nor waiting for the owner plus its whole round would pass the limit
+  (a round larger than the limit itself still starts when none of those is left). A missing title or
   prompt is refused before the limit, and so is what `role` refuses (below). The child's mode is `min(requested, caller's mode)`, the caller's mode as it is at the
   call, and that mode is stored as `mode_cap`; later mode changes above the cap are `mode_above_cap`. Provider, model, effort, `ClaudeAuth`
   and repositories come from the caller unless the call names them (repositories by id, `owner/name` or bare name,
@@ -1302,10 +1303,12 @@ write the address there.
   `provider`, `model` and `repos`. Such a create starts a round: one review session per OpenCode model whose key is
   stored (`planReviewers`, every composition alike; none stored → `provider_unavailable`, or OpenCode's default
   alone when Flow has no key store), all on the same title and prompt, made one after another under the caller's
-  lock (milliseconds; their turns then run at once). The whole round is checked first (keys, limit, an open round),
-  then made; a later session that fails to start ends the round's earlier ones and the create fails. Request ids:
-  the first session takes the request's (its first message's `clientId`), the next `<reqID>/2`, `<reqID>/3`…, so a
-  request sent again answers the whole round. The reply names every session; each has its own `child.started`. Each
+  lock (milliseconds; their turns then run at once). The whole round is checked first (keys, a spec session's open
+  round, which is named before the limit is asked, the limit), then made; a later session that fails to start ends the
+  round's earlier ones and the create fails. Request ids: the first session takes the request's (its first message's
+  `clientId`), the next `<reqID>/2`, `<reqID>/3`…, so a request sent again answers the whole round: one cut short (a
+  stop between its sessions) gets the sessions it lacks of the models that can run now, one whose first session is
+  over (its create failed) is `invalid_request`. The reply names every session; each has its own `child.started`. Each
   runs in mode `plan`, whatever mode was asked for, its `mode_cap` `plan` too, so nobody raises it,
   the owner included; it works in the orchestrator's worktrees (`sessions.works_in`, `sessions.review_role`). A refusal carries an API error code and one sentence for
   the agent (`ControlReply.data`, a JSON string; the tool prints `code: sentence`). Because every session's
