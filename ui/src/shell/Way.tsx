@@ -9,7 +9,7 @@ import type {
 } from "../api/types.gen";
 import { anyModelLabel, modelLabel } from "../composer/catalog";
 import { ORCHESTRATED, useAgentName } from "./agents";
-import { compositionShortKey, ladderOf, wayOf, type Way } from "./way";
+import { compositionShortKey, ladderOf, wayOf, type Way } from "./wayOf";
 
 // WayRole is a line of the way's roles: who works, on which model, and how.
 export interface WayRole {
