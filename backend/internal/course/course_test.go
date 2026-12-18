@@ -393,6 +393,37 @@ func TestGateOfAGateSkippingDefaultPush(t *testing.T) {
 	}
 }
 
+// A default-branch push in a repository with a gate but no hook ran nothing: the owner's override let it through,
+// and the gate after it stays missing, with no commit and no time of a pass.
+func TestGateMissingKeptAfterAnOverriddenDefaultPush(t *testing.T) {
+	hookless := []Git{{Repo: "o/r", Head: "c3", Pushed: "", Gated: true, Ahead: 1}}
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3").review("r", twoFindings)
+	l.saw(hookless)
+	cmd := "git push origin HEAD:master"
+	missing, head, _ := l.f.Check(cmd, hookless)
+	if !slices.Equal(missing, []event.CourseStepId{event.CourseStepIdGate}) {
+		t.Fatalf("missing %v", missing)
+	}
+	l.add(event.KindCourseRefused, event.CourseRefused{Command: cmd, Missing: missing, Head: head})
+	l.add(event.KindCourseOverridden, event.CourseOverridden{Head: head})
+	l.bash("m", cmd, event.ToolStatusOk)
+	l.saw(hookless)
+	want(t, l.f.Steps(nil), event.CourseStepIdMerge, event.CourseStateDone, 1)
+	for _, c := range []struct {
+		name string
+		git  []Git
+	}{
+		{"not read", nil},
+		{"nothing ahead", []Git{{Repo: "o/r", Head: "c3", Pushed: "", Gated: true, Ahead: 0}}},
+		{"still ahead", hookless},
+	} {
+		s := want(t, l.f.Steps(c.git), event.CourseStepIdGate, event.CourseStateMissing, 1)
+		if s.Commit != "" || s.At != nil {
+			t.Fatalf("%s: gate %+v, want no pass", c.name, s)
+		}
+	}
+}
+
 // The kept gate follows the last push: a commit after it, or a push call that ends in error, takes the pass back.
 // A replay then keeps nothing, not the old push's end, and neither does the Earlier entry it closes.
 func TestGateNotKeptFromAnOldPush(t *testing.T) {
@@ -554,7 +585,9 @@ func TestGateFromGit(t *testing.T) {
 		{"no pre-push hook", []Git{{Head: "c2", Ahead: 1}}, event.CourseStateOff, false},
 		{"no pre-push hook, gated", []Git{{Head: "c2", Ahead: 1, Gated: true}}, event.CourseStateMissing, true},
 		{"a hook in one, a gate without one in the other", []Git{{Repo: "o/a", Head: "c2", Pushed: "c2", Hook: true, Ahead: 1},
-			{Repo: "o/b", Head: "c3", Pushed: "c3", Gated: true, Ahead: 1}}, event.CourseStateDone, false},
+			{Repo: "o/b", Head: "c3", Pushed: "c3", Gated: true, Ahead: 1}}, event.CourseStateMissing, true},
+		{"a hook in one, neither hook nor gate in the other", []Git{{Repo: "o/a", Head: "c2", Pushed: "c2", Hook: true, Ahead: 1},
+			{Repo: "o/b", Head: "c3", Pushed: "c3", Ahead: 1}}, event.CourseStateDone, false},
 		{"one repo of two changed", []Git{{Head: "x0", Hook: true}, {Head: "c2", Pushed: "c2", Hook: true, Ahead: 2}},
 			event.CourseStateDone, false},
 	}

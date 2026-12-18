@@ -281,6 +281,29 @@ func TestCourse_gatedWithoutAHookRefuses(t *testing.T) {
 	}
 }
 
+// A merge in a repository with a gate but no hook, beside a hooked one: the refusal asks for the hook.
+func TestCourse_gatedWithoutAHookBesideAHookedRepo(t *testing.T) {
+	s := orchestrator()
+	s.Worktrees = append(s.Worktrees, flowdproto.WorktreeState{Repo: "trick77/other", Branch: "flow/demo",
+		Path: "/home/flow/work/.sessions/demo/other", BaseRef: "origin/master", BaseSHA: "abc"})
+	hooked, hookless := &fakeGit{}, &fakeGit{}
+	hooked.set(turnfacts.PushState{Head: "c1", Pushed: "c1", Hook: true, Ahead: 1})
+	hookless.set(turnfacts.PushState{Head: "d1", Pushed: "d1", Gated: true, Ahead: 1})
+	read := func(ctx context.Context, path, base string) (turnfacts.PushState, error) {
+		if path == s.Worktrees[1].Path {
+			return hookless.read(ctx, path, base)
+		}
+		return hooked.read(ctx, path, base)
+	}
+	f := newFake()
+	r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f, Push: read})
+	r.waitKind(event.KindCourseUpdated, 1)
+	v := r.h.CourseCheck("gh pr merge 12 --rebase -R trick77/other")
+	if !v.Deny || !strings.Contains(v.Reason, "make hooks") {
+		t.Fatalf("verdict %+v", v)
+	}
+}
+
 func TestCourse_recoveredAfterRestart(t *testing.T) {
 	g := &fakeGit{}
 	g.set(turnfacts.PushState{Head: "c1", Pushed: "c1", Hook: true, Ahead: 1})

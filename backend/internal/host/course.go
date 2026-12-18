@@ -632,19 +632,20 @@ func (h *Host) CourseCheckIn(command, cwd string) hostproto.CourseVerdict {
 	// The gate holds on every worktree with commits of its own whose HEAD is not pushed: name those, not head (the
 	// first such worktree, which may be pushed), so the agent pushes the branch that lacks it. Only the repository the
 	// command merges in, when the guard knew it.
-	// No hook in any of them while one has a gate (ship.yaml): pushing runs nothing, the hook is what is missing.
+	// One of them with a gate (ship.yaml) but no hook, whatever the others' hooks: pushing it runs nothing, the hook is
+	// what is missing.
 	var unpushed []string
-	hook, gated := false, false
+	noHook := false
 	for _, g := range h.courseGit {
 		if g.Ahead == 0 || g.Head == "" || (v.Repo != "" && g.Repo != v.Repo) {
 			continue
 		}
-		hook, gated = hook || g.Hook, gated || g.Gated
+		noHook = noHook || g.Gated && !g.Hook
 		if g.Hook && g.Pushed != g.Head {
 			unpushed = append(unpushed, short(g.Head)+" of "+g.Repo)
 		}
 	}
-	return hostproto.CourseVerdict{Deny: true, Reason: refusal(v.Missing, v.Head, unpushed, !hook && gated, command)}
+	return hostproto.CourseVerdict{Deny: true, Reason: refusal(v.Missing, v.Head, unpushed, noHook, command)}
 }
 
 // refusal is the sentence the agent gets for a refused command: what is missing, what to do about it, and that the
