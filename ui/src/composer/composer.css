@@ -42,6 +42,16 @@ button.picker:hover,
   height: 13px;
   color: var(--color-muted);
 }
+/* No default: the pick the start waits on stands out. */
+.picker.must-pick {
+  border: 1.5px solid var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+  color: var(--color-ink);
+  font-weight: 600;
+}
+.picker.must-pick svg.i {
+  color: var(--color-ink);
+}
 /* Model, then agent: short of room, the agent name is cut first, down to a
    few letters, then the model. The dot sits before the agent, inside its
    box, and goes with it when the agent is hidden. */

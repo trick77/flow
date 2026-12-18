@@ -431,6 +431,10 @@ export const composer = {
   // The model menu's note while no spec is picked: its compositions are
   // disabled.
   compositionsNeedSpec: "Orchestrating starts from a ready spec",
+  // An orchestrated build from the Build step has no default composition:
+  // the model picker asks for one, the start waits on it.
+  compositionChoose: "Choose a composition",
+  compositionChooseFirst: "Choose a composition first",
   specQuestion: "What needs a spec in <name>{{project}}</name>?",
   specPlaceholder: "Describe what the spec should cover",
   specIn: "Write a spec in {{project}}",

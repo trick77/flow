@@ -362,6 +362,9 @@ export function NewSession({
   // spec_required): without one a composition is no choice for a build.
   const buildable = (c: Choice) => !!fromSpec || !c.composition;
   const buildPick = byHand && buildable(byHand) ? byHand : undefined;
+  // An orchestrated build from the Build step has no default: the owner
+  // picks its composition (or a model) before it can start.
+  const mustPick = !spec && !!fromSpec && way === "orchestrated" && !buildPick;
   // A spec's own model, for a build from it or a revision of it.
   const startsFrom = fromSpec ?? revised;
   const ownModel =
@@ -465,6 +468,7 @@ export function NewSession({
     !!project &&
     !!choice &&
     !!sentMode &&
+    !mustPick &&
     !busy &&
     !checking &&
     !attach.busy;
@@ -904,6 +908,9 @@ export function NewSession({
             <button
               className="send labeled"
               type="submit"
+              title={
+                !idea && mustPick ? t("compositionChooseFirst") : undefined
+              }
               disabled={
                 idea
                   ? busy || keeping || ideaText(text) === null
@@ -931,13 +938,20 @@ export function NewSession({
         ) : (
           <div className="comp-under" {...drop.dropHandlers}>
             <Picker
-              label={modelName}
+              label={mustPick ? t("compositionChoose") : modelName}
               note={modelNote}
-              value={choiceKey(choice.provider.provider, choice.model.id)}
+              value={
+                mustPick
+                  ? undefined
+                  : choiceKey(choice.provider.provider, choice.model.id)
+              }
               options={modelOptions}
               onChange={setModel}
+              className={mustPick ? "picker must-pick" : "picker"}
             >
-              {composition ? (
+              {mustPick ? (
+                <span>{t("compositionChoose")}</span>
+              ) : composition ? (
                 <span>{compositionName(composition.id)}</span>
               ) : (
                 <span className="pick-label" title={choice.model.label}>
