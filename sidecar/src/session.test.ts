@@ -961,24 +961,30 @@ describe("stdio loop against a stand-in SDK", () => {
     });
     // Exactly this: SendMessage stays, it continues the session's subagents.
     expect(o.disallowedTools).toEqual(["ListAgents"]);
-    // One PreToolUse matcher for both names of the subagent tool, and the
-    // one that notes where a Bash call runs, last.
+    // The irreversible guard's Bash matcher, one PreToolUse matcher for both
+    // names of the subagent tool, and the one that notes where a Bash call
+    // runs, last.
     const pre = o.hooks?.PreToolUse;
-    expect(pre).toHaveLength(2);
-    expect(pre?.[0].matcher).toBe("Agent|Task");
-    expect(pre?.[0].hooks).toHaveLength(1);
-    expect(pre?.[1].matcher).toBe("Bash");
+    expect(pre).toHaveLength(3);
+    expect(pre?.[0].matcher).toBe("Bash");
+    expect(pre?.[1].matcher).toBe("Agent|Task");
+    expect(pre?.[1].hooks).toHaveLength(1);
+    expect(pre?.[2].matcher).toBe("Bash");
     // A failed hook blocks the call instead of letting it run as the model
     // wrote it.
     expect(pre?.[0].onFailure).toBe("block");
+    expect(pre?.[1].onFailure).toBe("block");
   });
 
   it("asks flowd before a shell command and releases it with the turn, the task or the query", async () => {
     const f = await FakeFlowd.start();
     try {
       const signal = new AbortController().signal;
+      // The first Bash matcher past the guards, which block on failure.
       const hookOf = (o: Options, event: "PreToolUse" | "PostToolUse") => {
-        const m = o.hooks?.[event]?.find((x) => x.matcher === "Bash");
+        const m = o.hooks?.[event]?.find(
+          (x) => x.matcher === "Bash" && x.onFailure !== "block",
+        );
         if (m === undefined) throw new Error(`no Bash ${event} hook`);
         return m.hooks[0];
       };
@@ -1070,7 +1076,7 @@ describe("stdio loop against a stand-in SDK", () => {
             ]),
           );
           const m = ctx.options.hooks?.PreToolUse?.find(
-            (x) => x.matcher === "Bash",
+            (x) => x.matcher === "Bash" && x.onFailure !== "block",
           );
           if (m === undefined) throw new Error("no Bash PreToolUse hook");
           const p = m.hooks[0](
@@ -1136,7 +1142,9 @@ describe("stdio loop against a stand-in SDK", () => {
     h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
     await h.kind("turn.ended");
     await h.close();
-    const hook = sdk.calls[0].options.hooks?.PreToolUse?.[0].hooks[0];
+    const hook = sdk.calls[0].options.hooks?.PreToolUse?.find(
+      (m) => m.matcher === "Agent|Task",
+    )?.hooks[0];
     expect(hook).toBeDefined();
     const signal = new AbortController().signal;
     const call = (
@@ -2818,9 +2826,10 @@ describe("a spec session's commit guard", () => {
       async (ctx) => {
         const u = await ctx.next();
         ctx.emit(init());
-        const bash = ctx.options.hooks?.PreToolUse?.find(
+        // The spec guard: the Bash matcher after the irreversible guard's.
+        const bash = ctx.options.hooks?.PreToolUse?.filter(
           (m) => m.matcher === "Bash",
-        );
+        )[1];
         if (bash === undefined) throw new Error("no spec guard");
         got.before = await bash.hooks[0](COMMIT, "toolu_b", { signal });
         ctx.emit(

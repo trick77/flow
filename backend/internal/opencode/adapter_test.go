@@ -1850,12 +1850,13 @@ var (
 	planDeny   = opencode.Rule{Action: "flow_propose_plan", Resource: "*", Effect: "deny"}
 )
 
-// planRules is what plan sends: file changes denied, nothing else but the flow tools' rules, since the plan agent
-// decides what it touches and its children inherit the deny.
-var planRules = []opencode.Rule{{Action: "edit", Resource: "*", Effect: "deny"}, secretRule, planAsk}
+// planRules is what plan sends: file changes denied, nothing else but the irreversible git denies and the flow tools'
+// rules, since the plan agent decides what it touches and its children inherit the deny.
+var planRules = slices.Concat([]opencode.Rule{{Action: "edit", Resource: "*", Effect: "deny"}},
+	opencode.WantIrreversibleDenies(), []opencode.Rule{secretRule, planAsk})
 
-// autoRules is auto's: the flow tools' rules alone.
-var autoRules = []opencode.Rule{secretRule, planDeny}
+// autoRules is auto's: the irreversible git denies and the flow tools' rules alone.
+var autoRules = slices.Concat(opencode.WantIrreversibleDenies(), []opencode.Rule{secretRule, planDeny})
 
 // findNotice is the first notice with the code, nil without one.
 func findNotice(t *testing.T, evs []event.Event, code string) *event.Notice {
@@ -2381,7 +2382,7 @@ func TestPlanApproved(t *testing.T) {
 			}
 			if tc.decision == "once" {
 				lists, agents := f.ruleLists(), f.agentCalls()
-				if !slices.Equal(lists[len(lists)-1], []opencode.Rule{secretRule, planDeny}) ||
+				if !slices.Equal(lists[len(lists)-1], autoRules) ||
 					agents[len(agents)-1] != "build" {
 					t.Errorf("rules %+v, agents %v, want auto's", lists, agents)
 				}
@@ -2468,14 +2469,16 @@ func TestPlanApprovedBeforeRestart(t *testing.T) {
 		t.Errorf("replies %v %q", d, m)
 	}
 	if lists, agents := f.ruleLists(), f.agentCalls(); len(lists) != 1 ||
-		!slices.Equal(lists[0], []opencode.Rule{secretRule, planDeny}) || !slices.Equal(agents, []string{"build"}) {
+		!slices.Equal(lists[0], autoRules) || !slices.Equal(agents, []string{"build"}) {
 		t.Errorf("rules %+v, agents %v, want auto's", lists, agents)
 	}
 }
 
-// implementerRules are an implementer's rules in a mode: the mode's own, the git denies, the flow tools' rules.
+// implementerRules are an implementer's rules in a mode: the mode's own, the git denies, the irreversible git denies,
+// the flow tools' rules.
 func implementerRules(own ...opencode.Rule) []opencode.Rule {
-	return append(append(slices.Clone(own), opencode.WantImplementerDenies()...), secretRule, planDeny)
+	return slices.Concat(own, opencode.WantImplementerDenies(), opencode.WantIrreversibleDenies(),
+		[]opencode.Rule{secretRule, planDeny})
 }
 
 // An implementer gets the owner's entry and its own rules, never the tools entry, and never touches the registration in

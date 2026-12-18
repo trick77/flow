@@ -1328,6 +1328,19 @@ write the address there.
   worktree, in every mode and for its subagents. The rules stop slips and are no boundary: measured, a command behind
   a variable, another command, a path or a git option other than `-C`, `-c` and `--no-pager` (`A=1 git commit`,
   `sh -c`, `/usr/bin/git`, `git --git-dir=x`) passes.
+  Every session, whatever its kind, mode or provider, and its subagents, is refused what cannot be taken back:
+  `git reset --hard`, `git clean` with `-f`/`--force`, `git stash clear`, `git stash pop`/`drop` without a ref (the
+  stash stack is shared between sessions), `git checkout -- .`/`git checkout .`, `git restore .` (but `--staged`
+  alone). Narrower forms run: `git stash drop stash@{n}`, `git checkout -- <file>`, `git restore --staged …`,
+  `git reset --soft`/`--mixed`. Unasked and hard: no permission request, the agent gets the reason and goes on,
+  narrower or by asking the owner, who runs the command in a terminal if it must be. Claude Code: a PreToolUse Bash
+  hook of the sidecar (`guard.ts`, `irreversibleRefuses`) on every query, parsing each simple command like the spec
+  guard (after `cd x &&`, `git -C x`, `sudo`); a hook and not a `permissions.deny` rule, since Claude Code's prefix
+  rules miss `git -C x reset --hard` and wrappers. Quotes are not parsed: a quoted `; git reset --hard` is refused
+  too. OpenCode has no hooks: deny globs (`modes.go`, `irreversibleGit`) as the last shell rules of every rule list;
+  its wildcard knows only `*` and `?`, so `git clean`'s flag clusters are spelled out. Gaps a glob cannot close: flags
+  separated before `-f` (`git clean -d -f`), `git stash pop`/`drop` with other options, a path list containing `.`.
+  A slip guard like the denies above, no boundary.
   No `flow` tool server: a registration belongs to a directory and carries one session's id, so sessions sharing the
   directory would replace and remove each other's. No turn facts: the snapshot store is per worktree and holds one
   turn at a time, and a session without worktrees takes none.

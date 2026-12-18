@@ -7,6 +7,9 @@ import {
   BUILD_STAYS_AUTO,
   check,
   guardHook,
+  IRREVERSIBLE_REFUSED,
+  irreversibleHook,
+  irreversibleRefuses,
   mayMerge,
   PLAN_UNCHECKED,
   planChecked,
@@ -227,6 +230,123 @@ describe("specGuardHook", () => {
   });
 });
 
+describe("irreversibleHook", () => {
+  const deny = {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: IRREVERSIBLE_REFUSED,
+    },
+  };
+
+  it.each([
+    "git reset --hard",
+    "git reset --hard HEAD~1",
+    "cd x && git reset --hard",
+    "git -C x clean -fd",
+    "git clean -f",
+    "git clean -xdf",
+    "git clean --force -d",
+    "git clean -d -f",
+    "sudo git stash clear",
+    "git stash pop",
+    "git stash drop",
+    "git stash drop -q",
+    "git checkout -- .",
+    "git checkout .",
+    "git checkout HEAD -- .",
+    "git restore .",
+    "git restore -- .",
+    "git restore --staged --worktree .",
+    "/usr/bin/git reset --hard",
+    "git -c a=b reset --hard",
+    "if true; then git clean -f; fi",
+    "env -u HOME git stash clear",
+  ])("denies %s", async (cmd) => {
+    expect(irreversibleRefuses(cmd)).toBe(true);
+    expect(await irreversibleHook()(pre(cmd), "tu1", opts())).toEqual(deny);
+  });
+
+  it.each([
+    "git stash drop stash@{0}",
+    "git stash pop stash@{1}",
+    "git checkout -- a.go",
+    "git checkout main",
+    "git restore --staged .",
+    "git restore --staged a.go",
+    "git restore a.go",
+    "git reset --soft HEAD~1",
+    "git reset --mixed HEAD~1",
+    "git reset",
+    "git clean -n",
+    "git stash",
+    "git stash push -u -m tag",
+    "git stash list",
+    "git stash apply stash@{0}",
+    "git status",
+    "echo git reset --hard",
+    'git log --grep "reset --hard"',
+    "git commit -m x",
+  ])("allows %s", async (cmd) => {
+    expect(irreversibleRefuses(cmd)).toBe(false);
+    expect(await irreversibleHook()(pre(cmd), "tu1", opts())).toEqual({});
+  });
+
+  it("leaves other tools alone", async () => {
+    const write = {
+      ...pre("git reset --hard"),
+      tool_name: "Write",
+    } as HookInput;
+    expect(await irreversibleHook()(write, "tu1", opts())).toEqual({});
+  });
+});
+
+// Every session carries the irreversible guard: a plain one, a spec session
+// and a chat.
+describe("buildOptions for any session", () => {
+  const state = {
+    resume: false,
+    mode: "auto" as const,
+    canUseTool: () =>
+      Promise.resolve({ behavior: "deny" as const, message: "" }),
+    lostAgents: () => new Set<string>(),
+    sessionCrons: () => Promise.resolve(),
+    env: {},
+    stderr: () => {},
+  };
+  const start = {
+    sessionId: "s",
+    resume: false,
+    cwd: "/w",
+    mode: "auto" as const,
+    claudeExecutable: "/c",
+    settingsPath: "/s",
+  };
+
+  it.each([
+    ["a plain session", {}],
+    ["a spec session", { specSession: true, mode: "plan" }],
+    ["a chat", { chat: true }],
+  ])("refuses what cannot be undone in %s", async (_name, extra) => {
+    const parsed = parseStartSpec({ ...start, ...extra });
+    if (typeof parsed === "string") throw new Error(parsed);
+    const o = buildOptions(parsed, state);
+    const reasons = await Promise.all(
+      (o.hooks?.PreToolUse ?? [])
+        .filter((m) => m.matcher === "Bash")
+        .flatMap((m) => m.hooks)
+        .map((h) => h(pre("git reset --hard"), "tu1", opts())),
+    );
+    expect(reasons).toContainEqual({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: IRREVERSIBLE_REFUSED,
+      },
+    });
+  });
+});
+
 function tool(name: string, input: object = {}): HookInput {
   return { ...pre(""), tool_name: name, tool_input: input } as HookInput;
 }
@@ -351,11 +471,17 @@ describe("buildOptions for a spec session", () => {
       tools: ["Read", "Write"],
       permissionMode: "acceptEdits",
     });
+    // The irreversible guard's and the spec guard's.
     const bash = o.hooks?.PreToolUse?.filter((m) => m.matcher === "Bash");
-    expect(bash).toHaveLength(1);
+    expect(bash).toHaveLength(2);
     expect(
-      await bash![0].hooks[0](pre("git commit -m x"), "tu1", opts()),
-    ).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+      await bash![1].hooks[0](pre("git commit -m x"), "tu1", opts()),
+    ).toMatchObject({
+      hookSpecificOutput: {
+        permissionDecision: "deny",
+        permissionDecisionReason: SPEC_REFUSED,
+      },
+    });
   });
 
   it("guards a spec session's ExitPlanMode and SendMessage", async () => {
@@ -399,10 +525,10 @@ describe("buildOptions for a spec session", () => {
       expect(o.hooks?.PreToolUse?.some((h) => h.matcher === m)).toBe(false);
     }
     // A guard socket alone brings the merge guard's Bash hook, never the
-    // spec guard's.
+    // spec guard's; the irreversible guard's is there either way.
     expect(
       o.hooks?.PreToolUse?.filter((h) => h.matcher === "Bash").length,
-    ).toBe("guardSocket" in extra ? 1 : 0);
+    ).toBe("guardSocket" in extra ? 2 : 1);
   });
 
   it("refuses another subagent mode and a specSession that is no boolean", () => {
