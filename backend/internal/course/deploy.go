@@ -27,6 +27,32 @@ var listedRun = regexp.MustCompile(` last deploy (\S+)`)
 // version=<version> <state>[...] last deploy <id> <state>, the version the target runs now.
 var listedTarget = regexp.MustCompile(`^(.+) (\S*)/(\S*) \S+ version=(\S+) .* last deploy (\S+) (.+)$`)
 
+// targetLine is any target's line in that list, with a last run or without. The list names only the project's own.
+var targetLine = regexp.MustCompile(`^.+ \S*/\S* \S+ version=\S+ `)
+
+// unlabelled is in the line of a target not known to carry the deploy label, by the agent's reason; stopped in one
+// that is only when it was never deployed (deploy's Target.Labelled).
+var (
+	unlabelled = regexp.MustCompile(` not deployable: (?:self|no_label)(?: |$)`)
+	stopped    = regexp.MustCompile(` not deployable: not_running(?: |$)`)
+)
+
+// provesTarget reports whether the answer of call c says the project has a target: a start had a run, or a call that
+// is no run's answer listed a labelled one.
+func provesTarget(c deployCall, output string) bool {
+	if _, run := deployRun(output); run {
+		return c.start
+	}
+	for l := range strings.Lines(output) {
+		l = strings.TrimRight(l, "\r\n")
+		if targetLine.MatchString(l) && !unlabelled.MatchString(l) &&
+			(!stopped.MatchString(l) || listedRun.MatchString(l)) {
+			return true
+		}
+	}
+	return false
+}
+
 // lostAnswer is in the deploy tool's answer when flowd dropped the call unanswered (mcp's childUnreachable): the
 // start may have started a run all the same. A refusal (busy, not deployable, …) started none.
 const lostAnswer = "(flowd_unreachable)"
@@ -129,7 +155,7 @@ func (f *Fold) seeRuns(output string, at time.Time) {
 // deployFinished takes a deploy call's end: a start's answer makes its run this session's (from the call's begin);
 // a run of this session reported done stamps the step, its pass from m (the call's start), unless its start began
 // before the release it would deploy, or a merge put the release back to pending and no new one is done. A stale
-// call's answer records nothing.
+// call's answer records nothing but that the project has a target (targetSeen).
 //
 // A start whose answer names no run may still have started one: Flow deploying itself restarts under the call, the
 // new flowd drops it and the tool answers flowd_unreachable while the run goes on. The next run of its server,
@@ -137,6 +163,9 @@ func (f *Fold) seeRuns(output string, at time.Time) {
 // start's (claims).
 func (f *Fold) deployFinished(c deployCall, ok bool, output string, m mark, at time.Time) {
 	defer f.seeRuns(output, c.at) // after the claim: a run first named in this answer is not one seen before
+	if provesTarget(c, output) {
+		f.targetSeen = true
+	}
 	if c.stale {
 		return
 	}
@@ -166,6 +195,7 @@ func (f *Fold) deployFinished(c deployCall, ok bool, output string, m mark, at t
 	}
 	began, mine := f.deployRuns[id]
 	if mine {
+		f.targetSeen = true // a lost start's run, claimed from a query
 		// The tool writes a version it does not know as "?": the event leaves it out.
 		version := r.after
 		if version == "?" {
@@ -186,6 +216,14 @@ func (f *Fold) deployFinished(c deployCall, ok bool, output string, m mark, at t
 		return
 	}
 	f.finishFrom(event.CourseStepIdDeploy, m, at)
+}
+
+// deployShown reports whether the course lists the deploy step: once the session called deploy in a project with a
+// target. The call alone says nothing: the agent lists the targets after every release, in a project that deploys
+// nowhere too. An answer that proves a target counts without Deployable, which stays false for the host's life when a
+// deploy server did not answer at its start or the target came later.
+func (f *Fold) deployShown() bool {
+	return f.deploySeen && (f.Deployable || f.targetSeen)
 }
 
 // deploying reports whether tool is a deploy call running.

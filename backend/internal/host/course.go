@@ -59,6 +59,15 @@ func shipOn(spec Spec) bool {
 // from an approved spec begins with it, a session without a course of its own keeps ship's (a build forked from its
 // spec session too). A session logged before FromSpec existed has no flag: the shape it had.
 func newCourse(spec Spec) *course.Fold {
+	f := shapedCourse(spec)
+	// A spec session is offered the deploy tool for its prompt cache alone, and Flow refuses the call.
+	s := spec.Session
+	f.Deployable = s.Deploy && s.DeployTarget && s.ParentID == "" && !f.Spec()
+	return f
+}
+
+// shapedCourse is newCourse's empty course in its shape, with the models of the session's subagents.
+func shapedCourse(spec Spec) *course.Fold {
 	var f *course.Fold
 	switch {
 	case !courseOn(spec):
@@ -404,10 +413,9 @@ func (h *Host) courseNow() event.CourseUpdated {
 
 // deployable reports whether the agent is offered the deploy tool (adapter.go's condition), its project has a target
 // on a deploy server (SessionSpec.DeployTarget, as Flow read it for this host's start) and its course has a deploy
-// step: a spec session is offered the tool for its prompt cache alone, and Flow refuses the call. Callers hold mu.
+// step (newCourse). Callers hold mu.
 func (h *Host) deployable() bool {
-	s := h.cfg.Spec.Session
-	return s.Deploy && s.DeployTarget && s.ParentID == "" && h.course != nil && !h.course.Spec()
+	return h.course != nil && h.course.Deployable
 }
 
 // courseNote is the course the agent is told ahead of a turn's message whose text for the agent is text: what

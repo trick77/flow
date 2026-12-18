@@ -68,6 +68,19 @@ type Target struct {
 	LastDeploy *LastDeploy `json:"last_deploy,omitempty"`
 }
 
+// Labelled reports whether the target is known to carry ship.deploy=true, as the settings page tells it (labeled in
+// DeployServers.tsx). The agent checks self and not_running before the label, so a stopped service counts only once
+// it was deployed, the agent itself never.
+func (t Target) Labelled() bool {
+	switch t.Reason {
+	case "self", "no_label":
+		return false
+	case "not_running":
+		return t.LastDeploy != nil
+	}
+	return true
+}
+
 // LastDeploy is the agent's latest run for a target.
 type LastDeploy struct {
 	ID      string     `json:"id"`

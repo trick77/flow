@@ -41,8 +41,10 @@ func (l *log) deploy(id string, st event.ToolStatus, out string) *log {
 	return l.add(event.KindToolFinished, event.ToolFinished{ToolID: id, Status: st, Output: out})
 }
 
+// released is a released cycle of a project with a deploy target.
 func released(t *testing.T) *log {
 	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3").review("r", twoFindings)
+	l.f.Deployable = true
 	l.bash("m", "gh pr merge 12 --rebase", event.ToolStatusOk)
 	l.bash("rel", "gh workflow run Release -f bump=patch", event.ToolStatusOk)
 	return l
@@ -180,7 +182,8 @@ func TestDeployCallStaleAcrossARelease(t *testing.T) {
 	want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
 }
 
-// The deploy step shows once the session called deploy, in any form; a reset leaves it shown, pending.
+// In a project with a target the deploy step shows once the session called deploy, in any form; a reset leaves it
+// shown, pending.
 func TestDeployHiddenUntilCalled(t *testing.T) {
 	l := released(t)
 	if _, ok := stepOf(l.f.Steps(pushed), event.CourseStepIdDeploy); ok {
@@ -190,9 +193,76 @@ func TestDeployHiddenUntilCalled(t *testing.T) {
 		Input: raw(map[string]string{})})
 	want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
 	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "ls", Status: event.ToolStatusOk,
-		Output: "no target of this project runs on a deploy server"})
+		Output: "prod app/web ghcr.io/o/app:1 version=1 running"})
 	l.proposed()
 	want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+}
+
+// Without a target known at the host's start no deploy call shows the step, answered, denied or refused; an answer that
+// lists a target or a run of the session's does (the targets could not be read then), past the next release too.
+func TestDeployHiddenWithoutATarget(t *testing.T) {
+	undeployable := func(t *testing.T) *log {
+		l := released(t)
+		l.f.Deployable = false
+		return l
+	}
+	hidden := func(t *testing.T, l *log) {
+		t.Helper()
+		if s, ok := stepOf(l.f.Steps(pushed), event.CourseStepIdDeploy); ok {
+			t.Fatalf("deploy shown: %+v", s)
+		}
+	}
+	t.Run("calls without a run", func(t *testing.T) {
+		l := undeployable(t)
+		for _, c := range []struct {
+			status event.ToolStatus
+			out    string
+		}{
+			{event.ToolStatusOk, "no target of this project runs on a deploy server"},
+			{event.ToolStatusError, "Permission for this action was denied"},
+			{event.ToolStatusOk, "prod: unreachable"}, // a server that could not be asked
+			{event.ToolStatusOk, "prod app/web ghcr.io/o/app:1 version=1 running not deployable: no_label\n" +
+				"prod app/agent ghcr.io/o/app-agent:1 version=1 running not deployable: self last deploy r1 done\n" +
+				"prod app/db ghcr.io/o/app-db:1 version=1 exited not deployable: not_running"},
+		} {
+			l.add(event.KindToolStarted, event.ToolStarted{ToolID: "ls", Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
+				Input: raw(map[string]string{})})
+			hidden(t, l)
+			l.add(event.KindToolFinished, event.ToolFinished{ToolID: "ls", Status: c.status, Output: c.out})
+			hidden(t, l)
+		}
+		l.deploy("d", event.ToolStatusError, "not_found: no such target or run")
+		l.query("q", "r9", "deploy r9 done prod app/web 1 -> 2") // another session's run
+		hidden(t, l)
+	})
+	for name, line := range map[string]string{
+		"target listed":                "prod app/web ghcr.io/o/app:1 version=1 running",
+		"labelled, not deployable now": "edge: unreachable\nprod app/web ghcr.io/o/app:1 version=? running not deployable: outside_stacks",
+		"stopped, deployed before":     "prod app/web ghcr.io/o/app:1 version=1 exited not deployable: not_running last deploy r1 failed",
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := undeployable(t)
+			l.add(event.KindToolStarted, event.ToolStarted{ToolID: "ls", Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
+				Input: raw(map[string]string{})})
+			l.add(event.KindToolFinished, event.ToolFinished{ToolID: "ls", Status: event.ToolStatusOk, Output: line})
+			want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+		})
+	}
+	t.Run("own run", func(t *testing.T) {
+		l := undeployable(t).deploy("d", event.ToolStatusOk, "deploy r1 done prod app/web 1 -> 2")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
+		l.bash("rel2", "gh workflow run Release -f bump=patch", event.ToolStatusOk)
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+	})
+	t.Run("own run answered after the next release", func(t *testing.T) {
+		l := undeployable(t)
+		l.add(event.KindToolStarted, event.ToolStarted{ToolID: "d", Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
+			Input: raw(map[string]string{"server": "prod", "project": "app", "service": "web"})})
+		l.bash("rel2", "gh workflow run Release -f bump=patch", event.ToolStatusOk)
+		l.add(event.KindToolFinished, event.ToolFinished{ToolID: "d", Status: event.ToolStatusOk,
+			Output: "deploy r1 done prod app/web 1 -> 2"})
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+	})
 }
 
 func TestDeployBackToPending(t *testing.T) {

@@ -2993,8 +2993,9 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   read after a push or merge, the guard's read before a merge, and the last read when the go comes) and logs
   `course.moved`, which the fold judges again. A message with a go is never steered into a running turn: it waits
   for its own. Through deploy only where the agent is offered the deploy tool and the project has a target on a
-  deploy server (`deployable`, as Flow read the targets for the host's start: a target added or gone later counts
-  from the host's next start); the deploy step itself shows only once the tool was called.
+  deploy server labelled `ship.deploy=true` (`deployable`, as Flow read the targets for the host's start: a target added or gone later counts
+  from the host's next start); the deploy step itself shows only once the tool was called there,
+  or an answer of it named a target the host's start did not know.
 - Not a security boundary. The host and the agent run as the same uid, so the agent can reach the host socket, and
   the guard is a lock on the standard paths only: a merge through the terminal, `gh api` or a renamed binary passes.
   It catches the agent forgetting a step, not an agent working around it.
