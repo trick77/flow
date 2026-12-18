@@ -23,11 +23,12 @@ const (
 // reviews is what the fold keeps for Objections and Passes: what the plan check and the code review answered. Nothing
 // here changes a step but a check pass, which ends with its review session's answer.
 type reviews struct {
-	objections []event.CourseObjection // the cycle's check passes', oldest pass first
-	passes     []event.CoursePass      // the cycle's code review passes, in order
-	sessions   []checkWait             // plan review sessions whose answer is due (Fold.checkChild)
+	objections []objection        // the cycle's check passes', oldest pass first
+	passes     []event.CoursePass // the cycle's code review passes, in order
+	sessions   []checkWait        // plan review sessions whose answer is due (Fold.checkChild)
 	// unread: a review session at rest gave the current pass no answer Flow could read (it failed, it is not done,
-	// no OBJECTIONS: line): the pass then ends missing, never reviewed.
+	// no OBJECTIONS: line): the pass then ends missing, never reviewed, also when another reviewer of its round
+	// answered (its objections stay); a message to the one that failed checks again.
 	unread bool
 	// reviewers are the plan review sessions the session started, oldest first: a message to one is a further check
 	// pass. Kept across cycles: the session is a reviewer whatever plan it checks.
@@ -38,6 +39,13 @@ type reviews struct {
 type reviewerSession struct {
 	id    string
 	model Model
+}
+
+// objection is a plan check objection and the review session that raised it ("": the plan-reviewer subagent): the
+// reviewers of a round each answer the same pass.
+type objection struct {
+	event.CourseObjection
+	by string
 }
 
 // checkWait is a plan review session whose answer to a check pass is due.
@@ -104,27 +112,28 @@ func (f *Fold) checkAwait(id string, pass int) {
 // off). The sessions stay reviewers.
 func (f *Fold) checkSessionsGone() { f.rv.sessions = nil }
 
-// checkAnswered takes a plan reviewer's answer to check pass pass: its objections are that pass's, when it is
-// readable (ok). The cap drops the oldest pass's first.
-func (f *Fold) checkAnswered(answer string, pass int) (ok bool) {
+// checkAnswered takes plan reviewer by's answer to check pass pass ("": the subagent's): its objections are its share
+// of that pass's, when it is readable (ok); another reviewer's of the same pass stay. The cap drops the oldest pass's
+// first.
+func (f *Fold) checkAnswered(answer string, pass int, by string) (ok bool) {
 	list, ok := adapterkit.Objections(answer)
 	if !ok {
 		return false
 	}
-	f.rv.objections = slices.DeleteFunc(f.rv.objections, func(o event.CourseObjection) bool { return o.Pass == pass })
+	f.rv.objections = slices.DeleteFunc(f.rv.objections, func(o objection) bool { return o.Pass == pass && o.by == by })
 	for _, o := range list {
-		f.rv.objections = append(f.rv.objections, event.CourseObjection{Claim: cutTitle(o.Claim, maxReviewText),
-			Why: cutTitle(o.Why, maxReviewText), Change: cutTitle(o.Change, maxReviewText), Pass: pass})
+		f.rv.objections = append(f.rv.objections, objection{event.CourseObjection{Claim: cutTitle(o.Claim, maxReviewText),
+			Why: cutTitle(o.Why, maxReviewText), Change: cutTitle(o.Change, maxReviewText), Pass: pass}, by})
 	}
-	slices.SortStableFunc(f.rv.objections, func(a, b event.CourseObjection) int { return a.Pass - b.Pass })
-	// Whole passes go, the oldest first, never the latest: a pass the list holds is all of it. A pass holds at most 5
-	// (Objections), so the latest alone always fits.
+	slices.SortStableFunc(f.rv.objections, func(a, b objection) int { return a.Pass - b.Pass })
+	// Whole passes go, the oldest first, never the latest: a pass the list holds is all of it. A reviewer's answer holds
+	// at most 5 (Objections), a round's at most maxCheckSessions of them: the latest stays whole even beyond the cap.
 	for len(f.rv.objections) > maxObjections {
 		oldest := f.rv.objections[0].Pass
 		if oldest == f.rv.objections[len(f.rv.objections)-1].Pass {
 			break
 		}
-		f.rv.objections = slices.DeleteFunc(f.rv.objections, func(o event.CourseObjection) bool { return o.Pass == oldest })
+		f.rv.objections = slices.DeleteFunc(f.rv.objections, func(o objection) bool { return o.Pass == oldest })
 	}
 	return true
 }
@@ -165,15 +174,16 @@ func (f *Fold) checkWaited(output string, at time.Time) {
 			text = append(text, strings.TrimPrefix(lines[i], "  "))
 		}
 		f.rv.sessions = slices.Delete(f.rv.sessions, w, w+1)
-		if !f.checkAnswered(strings.Join(text, "\n"), pass) || event.SessionStatus(m[2]) != event.SessionStatusDone {
+		if !f.checkAnswered(strings.Join(text, "\n"), pass, m[1]) || event.SessionStatus(m[2]) != event.SessionStatusDone {
 			f.rv.unread = true
 		}
 		answered = true
 	}
 	if !answered || len(f.rv.sessions) > 0 || f.checkTool != "" ||
 		slices.ContainsFunc(f.creates, func(c create) bool {
-			// A reviewer of this pass still starting; one of an earlier pass whose child.started never came holds none.
-			return !c.unit && !c.none && c.pass == f.steps[event.CourseStepIdPlanCheck].count
+			// A reviewer of this pass still starting; one of an earlier pass whose child.started never came holds none,
+			// nor a round whose sessions began (their answers are due as sessions).
+			return !c.unit && !c.none && len(c.got) == 0 && c.pass == f.steps[event.CourseStepIdPlanCheck].count
 		}) ||
 		f.steps[event.CourseStepIdPlanCheck].state != event.CourseStateRunning {
 		return
@@ -285,7 +295,11 @@ func (f *Fold) Objections() []event.CourseObjection {
 	if len(f.rv.objections) == 0 {
 		return nil
 	}
-	return slices.Clone(f.rv.objections)
+	out := make([]event.CourseObjection, len(f.rv.objections))
+	for i, o := range f.rv.objections {
+		out[i] = o.CourseObjection
+	}
+	return out
 }
 
 // Passes is the cycle's code review passes, in order (nil: none).

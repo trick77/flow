@@ -289,3 +289,194 @@ func TestCheckModel_ofTheLatestPass(t *testing.T) {
 		t.Fatalf("late review session names %+v, want %+v", got, sub)
 	}
 }
+
+var (
+	flash = Model{event.ProviderOpencode, "deepseek/deepseek-flash"}
+	mimo  = Model{event.ProviderOpencode, "xiaomi-token-plan-sgp/mimo-v2.6-pro"}
+)
+
+// roundStart is a create_session call with role plan-reviewer and the child.started of each review session its round
+// started (one per model, plan mode, the same title); the call has not ended.
+func (l *log) roundStart(tool string, ids []string, models []Model) *log {
+	pcStarted(l, tool, "mcp__flow__create_session", pcReviewer)
+	for i, id := range ids {
+		l.add(event.KindChildStarted, event.ChildStarted{Session: id, Title: "plan check", Mode: event.PermissionModePlan,
+			Provider: models[i].Provider, Model: models[i].Model})
+	}
+	return l
+}
+
+// waitedAll is a wait_for_sessions call whose answer tells each session done with its answer.
+func (l *log) waitedAll(tool string, answers map[string]string, order ...string) *log {
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: tool, Name: "mcp__flow__wait_for_sessions", Kind: event.ToolKindMCP})
+	var out []string
+	for _, id := range order {
+		out = append(out, id+" \"plan check\" status=done mode=plan review=plan-reviewer\n  "+
+			strings.ReplaceAll(answers[id], "\n", "\n  "))
+	}
+	return l.add(event.KindToolFinished, event.ToolFinished{ToolID: tool, Status: event.ToolStatusOk,
+		Output: strings.Join(out, "\n")})
+}
+
+// wantReplay: the log replayed into a fresh fold has the same steps, objections and reviewers.
+func wantReplay(t *testing.T, l *log) {
+	t.Helper()
+	r := New()
+	if l.f.spec {
+		r = NewSpec()
+	}
+	r.Defaults = l.f.Defaults
+	for _, e := range l.events {
+		r.Apply(e)
+	}
+	if !reflect.DeepEqual(r.Steps(nil), l.f.Steps(nil)) || !reflect.DeepEqual(r.Objections(), l.f.Objections()) ||
+		!reflect.DeepEqual(r.rv.reviewers, l.f.rv.reviewers) || !reflect.DeepEqual(r.rv.sessions, l.f.rv.sessions) {
+		t.Fatalf("replay %+v %+v, live %+v %+v", r.Steps(nil), r.Objections(), l.f.Steps(nil), l.f.Objections())
+	}
+}
+
+// One create starts a round of two reviewers: both are its pass's, each with its model; the pass ends once both
+// answered, and each one's objections stay.
+func TestRound_twoReviewersOnePass(t *testing.T) {
+	for _, spec := range []bool{false, true} {
+		l := newLog(t)
+		if spec {
+			l = newSpecLog(t)
+		}
+		l.roundStart("c1", []string{"rv1", "rv2"}, []Model{flash, mimo})
+		pcFinished(l, "c1", event.ToolStatusOk)
+		if l.f.reviewerModel("rv1") != flash || l.f.reviewerModel("rv2") != mimo {
+			t.Fatalf("reviewers %+v", l.f.rv.reviewers)
+		}
+		if want := []checkWait{{"rv1", 1}, {"rv2", 1}}; !reflect.DeepEqual(l.f.rv.sessions, want) {
+			t.Fatalf("answers due %+v, want %+v", l.f.rv.sessions, want)
+		}
+		// The step names one model: the round's first.
+		wantModel(t, l, event.CourseStepIdPlanCheck, flash)
+		wantReplay(t, l)
+
+		l.waited("w1", "rv1", "OBJECTIONS: 1\n  1. a → b → c")
+		want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 1)
+		l.waited("w2", "rv2", "OBJECTIONS: 2\n  1. d → e → f\n  2. a → b → c")
+		want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 1)
+		wantObjections := []event.CourseObjection{{Claim: "a", Why: "b", Change: "c", Pass: 1},
+			{Claim: "d", Why: "e", Change: "f", Pass: 1}, {Claim: "a", Why: "b", Change: "c", Pass: 1}}
+		if got := l.f.Objections(); !reflect.DeepEqual(got, wantObjections) {
+			t.Fatalf("spec %v: objections %+v, want %+v", spec, got, wantObjections)
+		}
+		wantReplay(t, l)
+	}
+}
+
+// Both answers in one wait: both reviewers' objections stay, and an answer read again replaces only its own.
+func TestRound_bothAnswersInOneWait(t *testing.T) {
+	l := newSpecLog(t).roundStart("c1", []string{"rv1", "rv2"}, []Model{flash, mimo})
+	pcFinished(l, "c1", event.ToolStatusOk)
+	l.waitedAll("w1", map[string]string{"rv1": "OBJECTIONS: 1\n1. a → b", "rv2": "OBJECTIONS: 1\n1. c → d"}, "rv1", "rv2")
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 1)
+	if got := l.f.Objections(); len(got) != 2 || got[0].Claim != "a" || got[1].Claim != "c" {
+		t.Fatalf("objections %+v", got)
+	}
+	l.f.checkAnswered("OBJECTIONS: 0", 1, "rv1")
+	if got := l.f.Objections(); len(got) != 1 || got[0].Claim != "c" {
+		t.Fatalf("objections after rv1 answered again %+v", got)
+	}
+}
+
+// A create after a round pairs with its own child: a unit started later, and one whose create ran beside the round's.
+func TestRound_laterCreatePairsWithItsChild(t *testing.T) {
+	l := newLog(t).proposed().roundStart("c1", []string{"rv1", "rv2"}, []Model{flash, mimo})
+	pcFinished(l, "c1", event.ToolStatusOk).waited("w1", "rv1", "OBJECTIONS: 0").waited("w2", "rv2", "OBJECTIONS: 0")
+	l.approved().session("c2", "u1", "")
+	if !l.f.children["u1"] || l.f.reviewer("u1") {
+		t.Fatalf("later unit: children %v reviewers %+v", l.f.children, l.f.rv.reviewers)
+	}
+	wantReplay(t, l)
+
+	// Side by side: the unit's child comes after the round's, before the round's call ends.
+	l = newLog(t).proposed().approved()
+	pcStarted(l, "c1", "mcp__flow__create_session", pcReviewer)
+	pcStarted(l, "c2", "mcp__flow__create_session", map[string]string{"prompt": "unit"})
+	for _, c := range []event.ChildStarted{
+		{Session: "rv1", Title: "plan check", Mode: event.PermissionModePlan, Provider: flash.Provider, Model: flash.Model},
+		{Session: "rv2", Title: "plan check", Mode: event.PermissionModePlan, Provider: mimo.Provider, Model: mimo.Model},
+		{Session: "u1", Title: "unit", Mode: event.PermissionModeAuto, Provider: impl.Provider, Model: impl.Model},
+	} {
+		l.add(event.KindChildStarted, c)
+	}
+	pcFinished(pcFinished(l, "c1", event.ToolStatusOk), "c2", event.ToolStatusOk)
+	if !l.f.children["u1"] || l.f.implement["u1"] != impl || !l.f.reviewer("rv2") || l.f.reviewer("u1") {
+		t.Fatalf("side by side: children %v reviewers %+v", l.f.children, l.f.rv.reviewers)
+	}
+	if len(l.f.creates) != 0 {
+		t.Fatalf("creates left %+v", l.f.creates)
+	}
+	wantReplay(t, l)
+}
+
+// A round whose call's end never came (a lost turn) is whole with its turn: the next turn's round has its own child.
+func TestRound_lostCallEndsWithItsTurn(t *testing.T) {
+	l := newLog(t).proposed().roundStart("c1", []string{"rv1"}, []Model{flash}).turnEnded()
+	l.turn = "t2"
+	l.roundStart("c2", []string{"rv2"}, []Model{mimo})
+	if want := []checkWait{{"rv1", 1}, {"rv2", 2}}; !reflect.DeepEqual(l.f.rv.sessions, want) {
+		t.Fatalf("answers due %+v, want %+v", l.f.rv.sessions, want)
+	}
+	wantModel(t, l, event.CourseStepIdPlanCheck, mimo)
+	wantReplay(t, l)
+}
+
+// A round whose later session failed to start: the server ended the earlier one, the call failed. No pass, no answer
+// due, as for a refused create.
+func TestRound_failedRoundCountsNoPass(t *testing.T) {
+	l := newSpecLog(t).proposed()
+	before, spans := l.f.Steps(nil), l.f.Spans()
+	l.roundStart("c1", []string{"rv1"}, []Model{flash})
+	pcFinished(l, "c1", event.ToolStatusError)
+	if got := l.f.Steps(nil); !reflect.DeepEqual(got, before) {
+		t.Fatalf("steps %+v, want %+v", got, before)
+	}
+	if !reflect.DeepEqual(l.f.Spans(), spans) || len(l.f.rv.sessions) != 0 || len(l.f.creates) != 0 {
+		t.Fatalf("spans %+v due %+v creates %+v", l.f.Spans(), l.f.rv.sessions, l.f.creates)
+	}
+	wantReplay(t, l)
+}
+
+// "Check again" in a spec session: a message to each reviewer of the round side by side is one pass, ended once both
+// answered; one not delivered leaves the other's.
+func TestRound_checkAgainIsOnePass(t *testing.T) {
+	l := newSpecLog(t).roundStart("c1", []string{"rv1", "rv2"}, []Model{flash, mimo})
+	pcFinished(l, "c1", event.ToolStatusOk)
+	l.waitedAll("w1", map[string]string{"rv1": "OBJECTIONS: 0", "rv2": "OBJECTIONS: 0"}, "rv1", "rv2").proposed().rejected()
+	l.turnEnded()
+	l.turn = "t2"
+	l.send("s1", "rv1").send("s2", "rv2")
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 2)
+	if want := []checkWait{{"rv1", 2}, {"rv2", 2}}; !reflect.DeepEqual(l.f.rv.sessions, want) {
+		t.Fatalf("answers due %+v, want %+v", l.f.rv.sessions, want)
+	}
+	wantReplay(t, l)
+	l.waited("w2", "rv1", "OBJECTIONS: 0")
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 2)
+	l.waited("w3", "rv2", "OBJECTIONS: 1\n  1. x → y")
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 2)
+	if got := l.f.Objections(); len(got) != 1 || got[0].Claim != "x" || got[0].Pass != 2 {
+		t.Fatalf("objections %+v", got)
+	}
+	wantReplay(t, l)
+
+	// The second message not delivered: the pass stands on the first one's answer.
+	l.proposed().rejected().turnEnded()
+	l.turn = "t3"
+	l.send("s3", "rv1").sendFailed("s4", "rv2")
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 3)
+	if want := []checkWait{{"rv1", 3}}; !reflect.DeepEqual(l.f.rv.sessions, want) {
+		t.Fatalf("answers due %+v, want %+v", l.f.rv.sessions, want)
+	}
+	// The first one not delivered, the second is: the pass stands on the second's.
+	l.waited("w4", "rv1", "OBJECTIONS: 0").proposed().rejected().turnEnded()
+	l.turn = "t4"
+	l.sendFailed("s5", "rv1").send("s6", "rv2")
+	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 4)
+	wantReplay(t, l)
+}

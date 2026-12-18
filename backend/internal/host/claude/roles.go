@@ -165,10 +165,10 @@ const (
 // orchestratorSessionsPrompt is the text of an orchestrator whose implementers and plan reviewer are sessions it
 // starts, the implementers working in its own worktree.
 const orchestratorSessionsPrompt = orchestratorIntro +
-	"- Plan check: before a request's `ExitPlanMode`, in a message of its own, `create_session` with " +
-	"`role: plan-reviewer` (allowed in plan mode), then `wait_for_sessions` (`timeout_seconds: 600`), then " +
-	"`end_session`. No `ExitPlanMode` unchecked: refused/failed/hung: `end_session`, one retry, then ask " +
-	"the owner. " +
+	"- Plan check: before a request's `ExitPlanMode`, in a message of its own, ONE `create_session` with " +
+	"`role: plan-reviewer` (allowed in plan mode), then `wait_for_sessions` on ALL its ids " +
+	"(`timeout_seconds: 600`). An objection twice counts once. Answers stand; `send_message` the rest once; " +
+	"none: `end_session` each, one retry, then ask the owner. No `ExitPlanMode` unchecked. Then `end_session` each. " +
 	planCheckRules +
 	sessionsWork
 
@@ -190,13 +190,12 @@ const sessionsWork = "- Implementation: a session you start with `create_session
 	"started in one message; the rest one after another. " +
 	"While ANY unit runs: no commit, no repo-wide check, no edits of your own. When all have reported: one full " +
 	"check, then commit per unit.\n" +
-	"- A fix for a unit and the next unit on the same code go with `send_message` to the same session (it has read " +
-	"the code), before you start another one. The code review's brief: a session " +
+	"- A fix for a unit and the next unit on the same code go with `send_message` to the same session, before you " +
+	"start another one. The code review's brief: a session " +
 	"still open on that code, else ONE new one. No further unit needs that code → `end_session`. " +
 	"A session that hangs (its `get_status` text does not move) → `end_session`, undo what it left (`git status`), " +
 	"then a new one with the same brief. " +
-	"Two failed fixes on the same defect: stop and tell the user. When you call the work done, no session you started " +
-	"is left open.\n" +
+	"Two failed fixes on the same defect: stop and tell the user. Work done: no session you started is left open.\n" +
 	reviewRules +
 	deployRules +
 	wrapUpRules +
@@ -297,16 +296,19 @@ const specPrompt = "## Spec session\n\n" +
 	"A mock needs no plan and no `ExitPlanMode`: brief the `" + MockWriter + "` straight from plan mode. A change to " +
 	"a mock is a new `" + MockWriter + "` run, never `SendMessage` to the last one.\n" +
 	"- Never commit, push, merge, tag or open a pull request: the owner builds the plan in another session.\n" +
-	"- Plan check: before a plan's FIRST `ExitPlanMode`, in a message of its own, `create_session` with " +
-	"`role: plan-reviewer` (allowed in plan mode), then `wait_for_sessions` (`timeout_seconds: 600`). " +
-	"Its brief, all it knows since it has no tools: the owner's request and answers word for word, the whole plan. " +
-	"Judge each objection yourself and work in what holds: no new search for it, no second check for it. " +
-	"No `ExitPlanMode` unchecked: refused/failed/hung: one retry (`send_message` to a review session that is open), " +
-	"then ask the owner.\n" +
-	"- The review session stays open: Flow ends it once the owner approves. One at a time: never a second " +
-	"`create_session` while it is open. Check again only when the owner asks: `send_message` to the SAME session with " +
-	"what changed since the version it read (it still holds that version and its objections), then " +
-	"`wait_for_sessions`.\n" +
+	"- Plan check: before a plan's FIRST `ExitPlanMode`, in a message of its own, ONE `create_session` with " +
+	"`role: plan-reviewer` (allowed in plan mode). It starts the round: one review session per model, each named in " +
+	"its answer. Then `wait_for_sessions` with ALL of them (`timeout_seconds: 600`). " +
+	"Its brief, all they know since they have no tools: the owner's request and answers word for word, the whole plan. " +
+	"Judge each reviewer's objections one by one and work in what holds: an objection raised twice counts once, no " +
+	"new search for it, no second check for it. " +
+	"No `ExitPlanMode` unchecked: one failed or hung but another answered: that answer stands, the failed one gets one " +
+	"retry (`send_message` to it). All refused/failed/hung: one retry (`send_message` to each review session that is " +
+	"open), then ask the owner.\n" +
+	"- The round's review sessions stay open: Flow ends them once the owner approves. One round at a time: never a " +
+	"second `create_session` while it is open. Check again only when the owner asks: `send_message` to EACH session " +
+	"of the round, all as parallel calls in one message, with what changed since the version it read (each still " +
+	"holds that version and its objections), then `wait_for_sessions` with all of them.\n" +
 	"- Start no other session.\n" +
 	"- Approved: end your turn; nothing is implemented here. A change the owner asks for afterwards is a new plan."
 
