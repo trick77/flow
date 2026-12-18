@@ -159,7 +159,7 @@ describe("SessionPickers", () => {
                   id: "claude-opus-5-5",
                   label: "Opus 5.5",
                   spec: true,
-                  specReviewer: "DeepSeek Flash",
+                  specReviewers: ["DeepSeek Flash"],
                 },
                 { id: "claude-haiku-5-5", label: "Haiku 5.5" },
               ],

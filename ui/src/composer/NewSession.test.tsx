@@ -873,13 +873,13 @@ describe("NewSession", () => {
               id: "claude-opus-5-5",
               label: "Opus 5.5",
               spec: true,
-              specReviewer: "DeepSeek Flash",
+              specReviewers: ["DeepSeek Flash", "MiMo-V2.6-Pro"],
             },
             {
               id: SONNET,
               label: "Sonnet 5.5",
               spec: true,
-              specReviewer: "DeepSeek Flash",
+              specReviewers: ["DeepSeek Flash"],
             },
             { id: "claude-haiku-5-5", label: "Haiku 5.5" },
           ],
@@ -1011,7 +1011,10 @@ describe("NewSession", () => {
         screen.queryByRole("button", { name: /^Permission mode/ }),
       ).toBeNull();
       expect(screen.getByText(c.specTools)).toBeInTheDocument();
-      expect(screen.getByText("Checked by DeepSeek Flash")).toBeInTheDocument();
+      // Every model that reads the plan, joined in a sentence.
+      expect(
+        screen.getByText("Checked by DeepSeek Flash and MiMo-V2.6-Pro"),
+      ).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
       const items = within(screen.getByRole("menu"))
@@ -1515,7 +1518,7 @@ describe("NewSession", () => {
                 id: "claude-opus-5-5",
                 label: "Opus 5.5",
                 spec: true,
-                specReviewer: "DeepSeek Flash",
+                specReviewers: ["DeepSeek Flash"],
               },
             ],
           },

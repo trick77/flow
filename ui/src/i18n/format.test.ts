@@ -5,6 +5,7 @@ import {
   formatDateTime,
   formatDay,
   formatDuration,
+  formatList,
   formatNumber,
   formatShare,
   formatTimeSpan,
@@ -30,6 +31,14 @@ describe("format", () => {
     expect(formatDate(new Date(2026, 0, 3))).toBe("03.01.2026");
     // A calendar-day string is read at UTC, so midnight cannot move it.
     expect(formatDay("2026-03-29")).toBe("29.03.2026");
+  });
+
+  it("joins names in a sentence", () => {
+    expect(formatList(["DeepSeek Flash"])).toBe("DeepSeek Flash");
+    expect(formatList(["DeepSeek Flash", "MiMo-V2.6-Pro"])).toBe(
+      "DeepSeek Flash and MiMo-V2.6-Pro",
+    );
+    expect(formatList(["A", "B", "C"])).toBe("A, B and C");
   });
 
   it("never rounds a tiny amount or share to nothing", () => {

@@ -36,6 +36,22 @@ const dateTimeFormat = new Intl.DateTimeFormat(LOCALE, {
   ...timeFields,
 });
 
+// Intl.ListFormat is ES2021, past the ES2020 lib the app compiles against;
+// every browser Flow supports has it.
+const listFormat = new (
+  Intl as unknown as {
+    ListFormat: new (
+      locale: string,
+      options: { style: "long"; type: "conjunction" },
+    ) => { format(items: Iterable<string>): string };
+  }
+).ListFormat(LOCALE, { style: "long", type: "conjunction" });
+
+// formatList joins names in a sentence: "A", "A and B", "A, B and C".
+export function formatList(items: readonly string[]): string {
+  return listFormat.format(items);
+}
+
 // formatNumber groups thousands with an apostrophe; options as Intl takes
 // them (maximumFractionDigits, style: "percent", ...).
 export function formatNumber(

@@ -37,7 +37,7 @@ const catalog = {
           id: "claude-opus-5-5",
           label: "Opus 5.5",
           spec: true,
-          specReviewer: "DeepSeek Flash",
+          specReviewers: ["DeepSeek Flash", "MiMo-V2.6-Pro"],
         },
         { id: "claude-fable-5-2", label: "Fable 5.2" },
         { id: "claude-sonnet-5-5", label: "Sonnet 5.5" },
@@ -55,6 +55,19 @@ const catalog = {
               session: true,
               model: "deepseek-flash",
             },
+            // One entry per model that reads the plan.
+            {
+              name: "plan-reviewer",
+              provider: "opencode",
+              session: true,
+              model: "deepseek-flash",
+            },
+            {
+              name: "plan-reviewer",
+              provider: "opencode",
+              session: true,
+              model: "mimo-v2.6-pro",
+            },
             { name: "acceptance-reviewer", model: "claude-opus-5-5" },
           ],
         },
@@ -64,7 +77,10 @@ const catalog = {
       provider: "opencode",
       available: true,
       capabilities: {},
-      models: [{ id: "deepseek-flash", label: "DeepSeek Flash" }],
+      models: [
+        { id: "deepseek-flash", label: "DeepSeek Flash" },
+        { id: "mimo-v2.6-pro", label: "MiMo-V2.6-Pro" },
+      ],
     },
   ],
 } as unknown as AgentCatalog;
@@ -123,6 +139,18 @@ describe("useWayView", () => {
         note: "own session per unit",
       },
       {
+        name: "Plan reviewer",
+        model: "DeepSeek Flash",
+        via: "OpenCode",
+        note: "own session per unit",
+      },
+      {
+        name: "Plan reviewer",
+        model: "MiMo-V2.6-Pro",
+        via: "OpenCode",
+        note: "own session per unit",
+      },
+      {
         name: "Acceptance",
         model: "Opus 5.5",
         via: "subagent",
@@ -132,6 +160,31 @@ describe("useWayView", () => {
     expect(view({ kind: "spec" })?.roles).toEqual([
       { name: "Model", model: "Opus 5.5", via: "Claude Code" },
       { name: "Plan reviewer", model: "DeepSeek Flash", via: "OpenCode" },
+      { name: "Plan reviewer", model: "MiMo-V2.6-Pro", via: "OpenCode" },
+    ]);
+  });
+
+  it("shows every plan reviewer of a composition in its detail", () => {
+    render(
+      <RecapNote
+        recap={{
+          way: view({
+            fromSpec: true,
+            role: "orchestrator",
+            composition: "orchestrated-opencode",
+          }),
+        }}
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: `Reviewed${sep}DeepSeek` }),
+    );
+    const reviewers = screen
+      .getAllByText("Plan reviewer")
+      .map((dt) => dt.nextElementSibling?.querySelector(".way-model"));
+    expect(reviewers.map((m) => m?.textContent)).toEqual([
+      "DeepSeek Flash",
+      "MiMo-V2.6-Pro",
     ]);
   });
 });

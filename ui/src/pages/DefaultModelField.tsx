@@ -165,7 +165,7 @@ export function CompositionList({ value }: { value: string }) {
       <dt>{t("roleOrchestrator")}</dt>
       <dd>{role(composition.orchestrator)}</dd>
       {composition.subagents.map((s) => (
-        <Fragment key={s.name}>
+        <Fragment key={`${s.name}/${s.provider ?? ""}/${s.model}`}>
           <dt>{s.name}</dt>
           <dd>{role(s)}</dd>
         </Fragment>
