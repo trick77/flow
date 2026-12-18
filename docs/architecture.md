@@ -208,9 +208,11 @@ against targeted escapes.
   both on `claude-opus-5-5`. No role names an effort: each runs at its model's own (the orchestrator row at
   `default`), the owner's decision.
   `orchestrated-opencode` and `orchestrated-mimo`: neither of these two; sessions the orchestrator starts implement, in its
-  worktrees, and check the plan (see 6, "Implementer sessions", "Review sessions"), at the model's default effort, on
-  `deepseek/deepseek-flash` and `xiaomi-token-plan-sgp/mimo-v2.6-pro`. A composition is available only with the
-  provider key of each of its session roles' models. The spec leaves a session role out of `agents`; `claude.Role`
+  worktrees, and check the plan (see 6, "Implementer sessions", "Review sessions"), at the model's default effort; the
+  implementer on `deepseek/deepseek-flash` and `xiaomi-token-plan-sgp/mimo-v2.6-pro`. Their `plan-reviewer` role
+  names no model: every OpenCode model whose key is stored reads the plan, each in a session of its own, all at once
+  (`planReviewers`); the catalog lists the role once per such model (each OpenCode model when none is stored). A
+  composition is available only with the implementer's key and at least one reviewer that can run. The spec leaves a session role out of `agents`; `claude.Role`
   reads "no `implementer` among them" as implementing in sessions. The UI labels `orchestrated`
   "Orchestrated · Claude only", `orchestrated-opencode` "Orchestrated · Mixed (DeepSeek)" and `orchestrated-mimo`
   "Orchestrated · Mixed (MiMo)": stored default models name the id `orchestrated` and must keep their mode. The plan review session is started in a message of its
@@ -238,8 +240,9 @@ against targeted escapes.
   `notice {agents_missing}`, once. What is only the role's text, kept by the model or not: who searches and who
   writes, one brief one commit, that the orchestrator commits, planning again for new work, that only the briefed
   files change, that `Explore` is read-only (its tools include Bash, and subagents run in the session's permission mode),
-  the plan check (once per request, before its `ExitPlanMode`, none for a plan revised within it; a review session
-  is waited for 120 s in the same turn, then ended, with or without a result), that the orchestrator ends the sessions
+  the plan check (once per request, before its `ExitPlanMode`, none for a plan revised within it; one create starts
+  the round, all its review sessions are waited for in the same turn (600 s), then each ended, with or without a
+  result; one answer stands when another reviewer failed, which gets one retry), that the orchestrator ends the sessions
   it started with `end_session` (an implementer session once no further unit needs the code it has read, or when it hangs, undoing what that one left; one
   with its own branch after its work is merged or pushed; none left open when it calls the work done), that a fix or the
   next unit on the same code goes to the same session before another one starts, and the code review: when the last unit is committed and the check is green, before a push or "done", once per
@@ -253,24 +256,26 @@ against targeted escapes.
   it. Only the owner creates one: a session started by another one or by a schedule is refused (`invalid_request`,
   field `kind`). It runs on Claude only: its model is one whose catalog entry writes specs (`ModelInfo.spec` in the
   table: the Claude models but Haiku, no OpenCode model; any other is `invalid_request`, field `model`) while the spec
-  reviewer can run; a later model change keeps to the same rule (`conflict`, field `model`) and leaves the open review
-  session ("Review sessions" (6)). Spec rows from before on OpenCode became build sessions with no approval (0074, as
+  reviewers can run; a later model change keeps to the same rule (`conflict`, field `model`) and leaves the open review
+  sessions ("Review sessions" (6)). Spec rows from before on OpenCode became build sessions with no approval (0074, as
   0072 the continued ones), and a build's `spec_id` naming a row that is no spec any more was cleared there
   (`from_spec` kept): the group archive reads `spec_id` and would take a full build session along.
-  The reviewer (`specReviewer`) is always an OpenCode model, because review sessions are OpenCode sessions: OpenCode's
-  default with the stored keys (`keyedDefault`), whatever Claude model writes, so no model reads its own plan. Without
-  that model's key a spec session is `provider_unavailable`, and the catalog clears `spec` on the writer and names the
-  reviewer's label in `specReviewer` while it can run.
+  The reviewers (`specReviewers`) are OpenCode models, because review sessions are OpenCode sessions: every OpenCode
+  model whose key is stored, in table order, whatever Claude model writes, so no model reads its own plan. With none
+  stored a spec session is `provider_unavailable`, and the catalog clears `spec` on the writer; while one can run it
+  lists their labels in `specReviewers` (the UI joins them, "Checked by DeepSeek Flash and MiMo-V2.6-Pro").
   `sessions.spec_approved_at` holds when the owner approved the plan (NULL: not yet): the mirror stamps it with the
   time of a `plan.resolved` approved and clears it at every `plan.proposed`, so a new plan after an approval (a change
   the owner asked for) is unapproved until its own approval. `SessionSpec.spec` → `claude.Session.Spec` → the start
   line's `rolePrompt` and `agents` (`claude.SpecRole`, `host/claude/roles.go`) and `specSession`; no subagent policy,
   the session runs on one model. Role text, kept by the model or not: plan mode and `ExitPlanMode` as any session; a
   UI mock only when the owner asks or the plan cannot be judged without it; never commit, push, merge, tag or open a
-  PR; before a plan's first `ExitPlanMode` a review session (`create_session`, `role: plan-reviewer`, then
-  `wait_for_sessions`), its brief the owner's request and answers word for word and the whole plan, objections that
-  hold worked in with no further check; a further check only when the owner asks ("Check again"): `send_message` to
-  the same review session with what changed since the version it read, then `wait_for_sessions`; after the approval
+  PR; before a plan's first `ExitPlanMode` one review round (one `create_session`, `role: plan-reviewer`, then
+  `wait_for_sessions` with every session it names), its brief the owner's request and answers word for word and the
+  whole plan, each reviewer's objections judged one by one (one raised twice counts once), those that hold worked in
+  with no further check; one answer stands when another reviewer failed, which gets one retry; a further check only
+  when the owner asks ("Check again"): `send_message` to each review session of the round, side by side in one
+  message, with what changed since the version it read, then `wait_for_sessions` with all; after the approval
   end the turn. Subagent `mock-writer` (tools Read, Glob, Grep, Write, Edit; `inherit`, the session's model) writes
   the mock: the session is held in plan for good, where Claude Code writes nothing but the plan, and runs a subagent
   in plan too, its definition's `permissionMode` ignored (measured on Claude Code 2.1.341: the mock-writer got the
@@ -288,7 +293,7 @@ against targeted escapes.
   without a plan check in the cycle and Claude Code's `SendMessage` are denied ("Course and merge guard"). Its tool server is a
   standard session's, `deploy` and its rule included, for the prompt cache alone: a build forked from it must start
   with the same tool list and system prompt, one tool less loses the whole cache (measured). The control request
-  `deploy` is refused `forbidden`. Its review session: "Review sessions" (6).
+  `deploy` is refused `forbidden`. Its review sessions: "Review sessions" (6).
   **From a spec.** The owner starts a build session from an approved spec session (`SessionCreate.specId`, row
   `sessions.spec_id`): same project, kind spec, `spec_approved_at` set, archived or not; anything else is
   `invalid_request` (field `specId`), an unknown id and another project's alike. A spec session, a started session and
@@ -392,7 +397,7 @@ against targeted escapes.
   to it as told, unsent. The create also stops the spec session's host unless a turn of it runs: a cron or wake-up
   the agent scheduled dies with it (the idle stop keeps a host with scheduled work). The owner's build (not a child's)
 then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refusal is logged, the build starts anyway; see
-"Session flags"). Its review session is reached
+"Session flags"). Its review sessions are reached
   only from a turn of its own. A turn still open on a built spec (one that began before the freeze, a host from
   before the status in its hello) keeps Stop on the read-only bar.
   **Revision.** A change of scope to a built spec is a new spec session (`SessionCreate.revises`, kind spec only,
@@ -1285,7 +1290,7 @@ write the address there.
   caller has no parent (depth 1) and is not archived; at most `BACKEND_MAX_CHILD_SESSIONS` (default 5, 1 to 50)
   children neither archived, ended nor finished (`done` and `failed` free their place; idle, working, queued and waiting
   for the owner hold it), review sessions counted apart: they take no place from the others, and a create with `role`
-  is refused only when as many of them are neither archived, finished nor waiting for the owner. A missing title or
+  is refused when those neither archived, finished nor waiting for the owner plus its whole round would pass the limit. A missing title or
   prompt is refused before the limit, and so is what `role` refuses (below). The child's mode is `min(requested, caller's mode)`, the caller's mode as it is at the
   call, and that mode is stored as `mode_cap`; later mode changes above the cap are `mode_above_cap`. Provider, model, effort, `ClaudeAuth`
   and repositories come from the caller unless the call names them (repositories by id, `owner/name` or bare name,
@@ -1294,9 +1299,14 @@ write the address there.
   always has session role `standard` and runs on its composition's implementer (`implementer()`, read from the composition's
   table); the orchestrator may name neither provider nor model. Exception: `role` on `create_session` (only
   `plan-reviewer`), refused unless an orchestrator or a spec session calls ("Review sessions"), and with it
-  `provider`, `model` and `repos`. That session runs on
-  the composition's `plan-reviewer` model when that role is a session, else (`orchestrated`) on OpenCode's default
-  model the stored keys run (`planReviewer()`), in mode `plan`, whatever mode was asked for, its `mode_cap` `plan` too, so nobody raises it,
+  `provider`, `model` and `repos`. Such a create starts a round: one review session per OpenCode model whose key is
+  stored (`planReviewers`, every composition alike; none stored → `provider_unavailable`, or OpenCode's default
+  alone when Flow has no key store), all on the same title and prompt, made one after another under the caller's
+  lock (milliseconds; their turns then run at once). The whole round is checked first (keys, limit, an open round),
+  then made; a later session that fails to start ends the round's earlier ones and the create fails. Request ids:
+  the first session takes the request's (its first message's `clientId`), the next `<reqID>/2`, `<reqID>/3`…, so a
+  request sent again answers the whole round. The reply names every session; each has its own `child.started`. Each
+  runs in mode `plan`, whatever mode was asked for, its `mode_cap` `plan` too, so nobody raises it,
   the owner included; it works in the orchestrator's worktrees (`sessions.works_in`, `sessions.review_role`). A refusal carries an API error code and one sentence for
   the agent (`ControlReply.data`, a JSON string; the tool prints `code: sentence`). Because every session's
   processes run as the same uid and can read each other's environment and files (see 3), the project rule, the
@@ -1351,9 +1361,10 @@ write the address there.
   the processes of opencode serve's unit in the session's directory.
   The API shows `worksIn`, the orchestrator's repositories and branch, read from its row so that a rename shows, no
   worktrees and no diff: the panel links to the orchestrator, which has it (or, without repositories, says so).
-- **Review sessions.** What an orchestrator starts with `role: plan-reviewer`: Flow takes it from every composition, only
+- **Review sessions.** What an orchestrator starts with `role: plan-reviewer`, one round per create, a session per
+  OpenCode model with a stored key (see above): Flow takes it from every composition, only
   the session compositions' role text asks for it. The start is refused (`provider_unavailable`): before any row when
-  the key of the model it runs on is not stored, naming the provider; by flowd when no OpenCode provider key is stored
+  no OpenCode model's key is stored; by flowd when no OpenCode provider key is stored
   at all or opencode serve does not come up. As an implementer session, except:
   it may start and get messages while the orchestrator is in plan, and the orchestrator's change to plan does not stop
   it. Its instruction entry is `flow-reviewer`, also mandatory: the role's text, the same source as the Claude subagent's
@@ -1370,22 +1381,25 @@ write the address there.
   its `get_status` and its `end_session` are allowed without asking the owner, in every mode. Measured: in plan mode Claude Code asks
   `canUseTool` for the `flow` tools, so every plan would cost the owner clicks.
   Known limit: the unasked `get_status` holds for any session id, not only those this one started.
-  A spec session ("Session kind") starts one too, its only kind of child: a create without `role` is refused
-  (`invalid_request`). It runs on `specReviewer` (OpenCode's default with the stored keys), refused `provider_unavailable`
-  before any row when that cannot run. One at a time, kept warm: while one has not ended, finished or not, a
-  further create with `role` is `too_many_sessions`, naming it and telling the agent to `send_message` to it. A later `send_message` ("Check again")
-  starts its next turn with the version it read and its objections still in its context. A spec session has no
-  `end_session`: at the owner's approval (`plan.resolved` approved, mirrored) Flow ends it as `childEnd` would,
-  mid-turn too, beside the mirror (`endSpecReview`); a failure is only logged. The owner's model change (Opus → Sonnet) leaves it warm: the reviewer does not follow the writer's model.
+  A spec session ("Session kind") starts a round too, its only kind of child: a create without `role` is refused
+  (`invalid_request`). Its sessions run on `specReviewers` (every OpenCode model with a stored key), refused
+  `provider_unavailable` before any row when none can run. One round at a time, kept warm: while any of its sessions
+  has not ended, finished or not, a further create with `role` is `too_many_sessions`, naming every open one and
+  telling the agent to `send_message` to each. A later `send_message` ("Check again", one to each session of the
+  round, side by side) starts each one's next turn with the version it read and its objections still in its context.
+  A spec session has no `end_session`: at the owner's approval (`plan.resolved` approved, mirrored) Flow ends every
+  session of the round as `childEnd` would,
+  mid-turn too, beside the mirror (`endSpecReview`); a failure is only logged. The owner's model change (Opus → Sonnet) leaves them warm: the reviewers do not follow the writer's model.
   A waiting one is still ended by the loop above. The sidecar's unasked calls hold for it (it has role
-  text). Its main thread's `send_message` to its own review session is allowed unasked too ("Check again"), any other
-  target asked like any session's in plan, since it can reach the owner's other sessions. The sidecar takes that id
-  from the session line of the last successful `create_session` with `role: plan-reviewer` it saw in the message
-  stream, or from Flow's `too_many_sessions` refusal of such a create, which names the open one (matched on the
+  text). Its main thread's `send_message` to one of its own review sessions is allowed unasked too ("Check again"), any other
+  target asked like any session's in plan, since it can reach the owner's other sessions. The sidecar keeps a set of
+  ids: the session lines of the last successful `create_session` with `role: plan-reviewer` it saw in the message
+  stream (one line per session of the round), or Flow's `too_many_sessions` refusal of such a create, which names the
+  open ones in either wording, one session or several (matched on the
   server's wording, nothing taken from another error); a request asked before that result came through waits for its
   tool row and is checked again then. Held in the sidecar's memory alone: after a sidecar restart (host idle stop,
-  resume) no create succeeds while the review session is open, so only a refused create teaches the id again. The
-  agent tries one only on its own: the role text sends it straight to `send_message` with the id from its context, so
+  resume) no create succeeds while the round is open, so only a refused create teaches the ids again. The
+  agent tries one only on its own: the role text sends it straight to `send_message` with the ids from its context, so
   after a restart that `send_message` usually asks the owner, until the approval.
 - **Ending.** `end_session` (`session`; control request `child.end`) stops a session for good (`sessions.ended_at`, `endLocked`).
   It is no archive: only the owner archives, only a main session, and that takes every child along (a schedule archives
@@ -2852,9 +2866,12 @@ What happens between the owner's request and the merge, in order. The wording th
    what only the owner can decide, it asks before writing the plan. A session built from an approved spec does not
    plan: the spec is its plan.
 2. **Plan check.** Before the plan goes to the owner (`ExitPlanMode`) a `plan-reviewer` reads the plan's text
-   alone, no tools, and answers `OBJECTIONS: n` (`internal/adapterkit`): a subagent in `orchestrated`, a started
-   session in the other compositions ("Review sessions", 6). Objections that hold are worked in; no plan is
-   proposed unchecked.
+   alone, no tools, and answers `OBJECTIONS: n` (`internal/adapterkit`): a subagent in `orchestrated`, in the other
+   compositions a round of started sessions, one per OpenCode model with a stored key, all reading the same plan at
+   once ("Review sessions", 6). Each reviewer's objections are judged one by one, one raised twice counts once; those
+   that hold are worked in; no plan is proposed unchecked. The course's plan check is one pass per round: it ends once
+   every session of the round answered (missing when one gave no readable answer, its objections kept per reviewer),
+   names the round's first model, and messages to the round's sessions side by side in one turn are one pass.
 3. **Briefs.** One brief per unit of work, one unit is one commit: Goal, Files (the exact paths, nothing else may
    be touched), Change, Constraints, Check (one command), Report (CHANGED / CHECK / OPEN).
 4. **Implementation.** In `orchestrated` the `implementer` subagent takes one brief per call and writes the code in
@@ -2904,8 +2921,8 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
 - Spec session, two more hooks with the spec guard (`specSession`; off where it is off, a forked build too), both
   rules broken in production while they were role text only. `ExitPlanMode` asks the host (`plan_check`, no payload,
   answer `{plan: {checked}}`): whether a plan reviewer session call ended in the current cycle (`Fold.PlanChecked`: a
-  `create_session` with role plan-reviewer or a `send_message` to its review session, ended ok, refused, undelivered
-  or open at its turn's end; not one in flight, not an `Agent` plan-reviewer call, which a spec session does not
+  `create_session` with role plan-reviewer or a `send_message` to one of its review sessions, ended ok, refused, undelivered
+  or open at its turn's end; calls, not sessions: a create that started a round of several counts once; not one in flight, not an `Agent` plan-reviewer call, which a spec session does not
   define; an approval resets it, a rejection does not). An attempt, not a pass: a refused reviewer (no key for its
   model) counted as no pass denied the plan for good, the owner's "propose it anyway" included; the course shows the
   check missing, the role text governs retry and asking. None: denied, the agent told a mock needs no `ExitPlanMode`
