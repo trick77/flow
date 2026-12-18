@@ -46,3 +46,48 @@ func TestTurnEndedKeepsTheCodeUnlessInterrupted(t *testing.T) {
 		}
 	}
 }
+
+func TestQuestionAnswer(t *testing.T) {
+	qs := []event.Question{
+		{ID: "q1", Text: "Which one?", Options: []event.QuestionOption{{ID: "o1", Label: "First"},
+			{ID: "o2", Label: "Second"}}},
+		{ID: "q2", Text: "How far?", Options: []event.QuestionOption{{ID: "o3", Label: "All the way"}}},
+	}
+	for name, tc := range map[string]struct {
+		answers []event.Answer
+		text    string
+		want    string
+	}{
+		"one option": {[]event.Answer{{QuestionID: "q1", OptionIds: []string{"o1"}}}, "",
+			"The owner answered your question.\nWhich one?: First"},
+		"options and free text": {[]event.Answer{{QuestionID: "q1", OptionIds: []string{"o1", "o2"},
+			Text: "or the other"}}, "",
+			"The owner answered your question.\nWhich one?: First, Second, or the other"},
+		"free text alone": {[]event.Answer{{QuestionID: "q1", Text: " neither "}}, "",
+			"The owner answered your question.\nWhich one?: neither"},
+		"every question": {[]event.Answer{{QuestionID: "q2", OptionIds: []string{"o3"}},
+			{QuestionID: "q1", OptionIds: []string{"o2"}}}, "",
+			"The owner answered your question.\nHow far?: All the way\nWhich one?: Second"},
+		"typed in the composer": {[]event.Answer{{QuestionID: "q1", OptionIds: []string{"o1"}}},
+			"and one line\nand another",
+			"The owner answered your question.\nWhich one?: First\nand one line\nand another"},
+		"typed in the composer alone": {nil, "mine",
+			"The owner answered your question.\nmine"},
+		"nothing at all": {nil, "  ", "The owner answered your question."},
+		"a question the request does not have": {[]event.Answer{{QuestionID: "q9", OptionIds: []string{"o1"}},
+			{QuestionID: "q1", OptionIds: []string{"o2"}}}, "",
+			"The owner answered your question.\nWhich one?: Second"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := adapterkit.QuestionAnswer(qs, tc.answers, tc.text); got != tc.want {
+				t.Errorf("QuestionAnswer() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestQuestionDeclined(t *testing.T) {
+	if want := "The owner declined to answer your question. Go on with your best judgement."; adapterkit.QuestionDeclined != want {
+		t.Errorf("QuestionDeclined = %q, want %q", adapterkit.QuestionDeclined, want)
+	}
+}

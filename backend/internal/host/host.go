@@ -216,14 +216,21 @@ type Host struct {
 	pendingQuestions []event.Question
 	// pendingPerm is the open permission request (nil while none is open).
 	pendingPerm *event.PermissionRequested
-	// latePlan is the request id of a plan the owner has not answered and whose turn has ended (the host stopped with
-	// it open, or died): the plan stays open, with no turn. The owner's answer starts a turn that tells the agent
-	// (lateReply); a turn of the owner's or the provider's that starts first closes it as expired (expireLate), and
-	// nothing else starts one: another session's message or report waits in the queue behind it, and the queue does
-	// not drain. Rebuilt from the log on start.
-	latePlan string
-	// owed is the late plan's answer the log holds without what follows it (finishLate): the host before died behind
-	// its plan.resolved. Read from the log on start (recover), finished once by this host (settleOwed). nil for none.
+	// lateID is the request id of a plan or a question the owner has not answered and whose turn has ended (the host
+	// stopped with it open, or died): the request stays open, with no turn. The owner's answer starts a turn that
+	// tells the agent (lateReply, lateQuestionReply); a turn of the owner's or the provider's that starts first
+	// closes it as expired (expireLate), and nothing else starts one: another session's message or report waits in
+	// the queue behind it, and the queue does not drain. "" with no such request. Rebuilt from the log on start.
+	lateID string
+	// lateKind is the kind of the late request: a plan (KindPlanProposed) or a question (KindQuestionAsked), both
+	// set together with lateID. A permission never is: its answer could reach no one, so it expires with its turn.
+	lateKind event.EventKind
+	// lateQuestions are the late question's own questions (its question.asked), what the owner's answer is read
+	// against and what the agent is told; nil for a late plan.
+	lateQuestions []event.Question
+	// owed is the late request's answer the log holds without what follows it (finishLate, finishLateQuestion): the
+	// host before died behind its plan.resolved or question.resolved. Read from the log on start (recover), finished
+	// once by this host (settleOwed). nil for none.
 	owed *owedReply
 	// allowed: the requests (rememberKey) the owner allowed for this session although the provider offered no rule
 	// to remember; the host answers them itself. Rebuilt from the log on start, gone with the session.
@@ -314,16 +321,24 @@ type Host struct {
 	pinning     map[string]bool // merges whose pin is read or logged, by repo and merge time
 }
 
-// owedReply is a late plan's logged answer still to be finished: the reply's command id and its plan.resolved as the
-// log holds it (masked).
+// owedReply is a late request's logged answer still to be finished: the reply's command id and its plan.resolved or
+// question.resolved as the log holds it (masked). questions are the answered question's own (its question.asked in
+// the log), what the agent is told with the answer.
 type owedReply struct {
-	cmd      string
-	resolved event.PlanResolved
+	cmd       string
+	resolved  event.PlanResolved
+	question  *event.QuestionResolved
+	questions []event.Question
 }
 
 // turn reports whether the answer owes a turn that tells the agent; an approval that leaves plan in force owes only
-// the status.
-func (o *owedReply) turn() bool { return !resolvesOnly(o.resolved) }
+// the status. A question's answer always owes a turn: answered and declined both tell the agent what to do next.
+func (o *owedReply) turn() bool {
+	if o.question != nil {
+		return true
+	}
+	return !resolvesOnly(o.resolved)
+}
 
 // resolvesOnly reports an answer to a late plan that starts no turn: approved with plan left in force (a cap of
 // plan), so there is nothing to implement.
@@ -346,8 +361,8 @@ func (h *Host) waitReplies() {
 }
 
 // New opens the log, rebuilds the state from it, closes a turn that died with the previous host and announces the
-// session (session.started on first start, session.resumed after). A plan that turn left unanswered stays open
-// (keepPlan): the session still reads as waiting for the owner's answer, not as failed.
+// session (session.started on first start, session.resumed after). A plan or question that turn left unanswered
+// stays open (keepLate): the session still reads as waiting for the owner's answer, not as failed.
 func New(cfg Config) (*Host, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -402,7 +417,7 @@ func New(cfg Config) (*Host, error) {
 	// The provider process that ran the logged tasks is gone: the new one reports its own, never the old count.
 	h.setBackground(0)
 	if h.turn != "" {
-		h.keepPlan()
+		h.keepLate()
 		h.endTurn(event.TurnEnded{Outcome: event.TurnOutcomeLost}, "")
 	}
 	s := cfg.Spec
@@ -438,9 +453,10 @@ func New(cfg Config) (*Host, error) {
 	if s.Session.FromSpec && h.mode == event.PermissionModePlan {
 		h.append(event.KindSessionSettings, "", event.SessionSettings{Mode: event.PermissionModeAuto})
 	}
-	if h.status == event.SessionStatusPlan && h.latePlan == "" && h.owed == nil {
-		// The log closes the plan and says nothing after it (the host before died there, e.g. behind the expiry a
-		// turn's start wrote): no plan is open, so the session waits for none.
+	if (h.status == event.SessionStatusPlan || h.status == event.SessionStatusQuestion) &&
+		h.lateID == "" && h.owed == nil {
+		// The log closes the request and says nothing after it (the host before died there, e.g. behind the expiry a
+		// turn's start wrote): no request is open, so the session waits for none.
 		h.setStatus(event.SessionStatusDone)
 	}
 	return h, nil
@@ -503,11 +519,12 @@ func idKey(key string) bool {
 
 // recover replays the log into the host's state: the seen command ids, status, the open turn and request, the queue.
 // A report's child.reported alone does not make its command seen: only its message.user (or message.queued) proves
-// the report was delivered, and a retry of one without it must still run its turn. A plan still open when its
-// turn.ended comes is the late plan, until its plan.resolved or the next turn.started. The owner's answer to it
-// (plan.resolved approved or rejected, under the reply's command id) is owed its end until the reply's message.user
-// follows, or, for an approval that leaves plan in force, a status: the command is seen either way, so a retry of
-// the reply is a duplicate and only the host can still finish it (settleOwed).
+// the report was delivered, and a retry of one without it must still run its turn. A plan or question still open
+// when its turn.ended comes is the late request (keepLate), until its plan.resolved or question.resolved, or the
+// next turn.started. The owner's answer to it (plan.resolved or question.resolved under the reply's command id) is
+// owed its end until the reply's message.user follows, or, for an approval that leaves plan in force, a status: the
+// command is seen either way, so a retry of the reply is a duplicate and only the host can still finish it
+// (settleOwed).
 func (h *Host) recover(events []event.Event) {
 	for _, e := range events {
 		switch {
@@ -537,7 +554,7 @@ func (h *Host) recover(events []event.Event) {
 		case *event.TurnStarted:
 			h.turns++
 			h.turn, h.turnStart = e.Turn, e.TS
-			h.latePlan, h.owed = "", nil
+			h.lateID, h.lateKind, h.lateQuestions, h.owed = "", "", nil, nil
 			if h.providerTurn = p.Origin == event.TurnOriginProvider; h.providerTurn {
 				h.turnFrom = ""
 			}
@@ -552,9 +569,7 @@ func (h *Host) recover(events []event.Event) {
 		case *event.TurnEnded:
 			h.turn, h.providerTurn, h.turnFrom = "", false, ""
 			h.turnEnd = e.TS
-			if h.pendingKind == event.KindPlanProposed {
-				h.latePlan = h.pendingID
-			}
+			h.keepLate()
 			h.pendingID, h.pendingKind, h.pendingPerm = "", "", nil
 		case *event.PermissionRequested:
 			h.pendingID, h.pendingKind, h.pendingPerm = p.RequestID, e.Kind, p
@@ -571,8 +586,8 @@ func (h *Host) recover(events []event.Event) {
 			}
 			h.pendingID, h.pendingKind, h.pendingPerm = "", "", nil
 		case *event.PlanResolved:
-			if h.latePlan != "" && p.RequestID == h.latePlan {
-				h.latePlan = ""
+			if h.lateKind == event.KindPlanProposed && p.RequestID == h.lateID {
+				h.lateID, h.lateKind, h.lateQuestions = "", "", nil
 				if e.Cmd != "" && p.Decision != event.PlanDecisionExpired {
 					h.owed = &owedReply{cmd: e.Cmd, resolved: *p}
 				}
@@ -580,6 +595,14 @@ func (h *Host) recover(events []event.Event) {
 			}
 			h.pendingID, h.pendingKind, h.pendingPerm = "", "", nil
 		case *event.QuestionResolved:
+			if h.lateKind == event.KindQuestionAsked && p.RequestID == h.lateID {
+				questions := h.lateQuestions // the request's question.asked, recovered already
+				h.lateID, h.lateKind, h.lateQuestions = "", "", nil
+				if e.Cmd != "" && p.Outcome != event.QuestionOutcomeExpired {
+					h.owed = &owedReply{cmd: e.Cmd, question: p, questions: questions}
+				}
+				break // the late question's end, written with no turn open: there is no request to close
+			}
 			h.pendingID, h.pendingKind, h.pendingPerm = "", "", nil
 		case *event.MessageQueued:
 			// A message queued again (sent now) moves: its id is in the queue once, where the last entry put it. One
@@ -1116,6 +1139,9 @@ func (h *Host) apply(c event.Command, p any) error {
 		h.setStatus(h.goingOn())
 		h.send(c)
 	case *event.QuestionReply:
+		if h.turn == "" && h.lateKind == event.KindQuestionAsked && h.lateID == p.RequestID {
+			return h.lateQuestionReply(cmd, p)
+		}
 		if h.pendingKind == event.KindQuestionAsked && h.pendingID == p.RequestID {
 			if bad := unknownAnswer(h.pendingQuestions, p.Answers); bad != "" {
 				// The agent would hear "no answer" for it while the log said answered.
@@ -1135,7 +1161,7 @@ func (h *Host) apply(c event.Command, p any) error {
 		h.setStatus(h.goingOn())
 		h.send(c)
 	case *event.PlanReply:
-		if h.turn == "" && h.latePlan != "" && h.latePlan == p.RequestID {
+		if h.turn == "" && h.lateKind == event.KindPlanProposed && h.lateID == p.RequestID {
 			return h.lateReply(cmd, p)
 		}
 		if err := h.resolve(event.KindPlanProposed, p.RequestID); err != nil {
@@ -1175,9 +1201,9 @@ func (h *Host) apply(c event.Command, p any) error {
 		m := event.MessageSend{MessageID: cmd, Text: r.Summary, Origin: event.MessageOriginChildReport,
 			FromSession: r.Session, Report: &r}
 		switch {
-		case h.turn != "" || h.latePlan != "":
+		case h.turn != "" || h.lateID != "":
 			// Never an interrupt and never ahead: the parent's turn, and a request it waits on, go on undisturbed. So
-			// does a plan that waits with no turn open: the report waits behind the owner's answer.
+			// does a plan or question that waits with no turn open: the report waits behind the owner's answer.
 			return h.enqueue(cmd, m, false)
 		case len(h.queue) > 0:
 			if err := h.enqueue(cmd, m, false); err != nil {
@@ -1204,18 +1230,18 @@ func (h *Host) apply(c event.Command, p any) error {
 			} else {
 				// The agent is told to stop, and the host records the end now: the adapter's own turn.ended would
 				// arrive after the host is gone, and the next start would call the turn lost (failed, with the
-				// downtime in its duration). A stop leaves an unanswered plan open (keepPlan): the owner did not
-				// stop the session, Flow did. An archive ends the session, and the plan with it.
+				// downtime in its duration). A stop leaves an unanswered plan or question open (keepLate): the
+				// owner did not stop the session, Flow did. An archive ends the session, and the request with it.
 				if p.Reason == event.ShutdownReasonStop {
-					h.keepPlan()
+					h.keepLate()
 				}
 				h.interrupt(cmd)
 				h.endTurn(event.TurnEnded{Outcome: event.TurnOutcomeInterrupted}, cmd)
 			}
 		}
-		if p.Reason == event.ShutdownReasonArchive && (h.latePlan != "" || h.owed != nil) {
-			// A plan an earlier stop left open: nobody answers it in an archived session. Nor is an answer the log
-			// still owes its turn finished there.
+		if p.Reason == event.ShutdownReasonArchive && (h.lateID != "" || h.owed != nil) {
+			// A plan or question an earlier stop left open: nobody answers it in an archived session. Nor is an
+			// answer the log still owes its turn finished there.
 			h.expireLate(cmd)
 			h.owed = nil
 			h.setStatus(event.SessionStatusDone)
@@ -1263,11 +1289,35 @@ func (h *Host) lateReply(cmd string, p *event.PlanReply) error {
 	if err := h.tryAppend(event.KindPlanResolved, cmd, "", resolved); err != nil {
 		return &CommandError{Code: hostproto.CodeInvalid, Detail: err.Error()}
 	}
-	h.latePlan = ""
+	h.lateID, h.lateKind, h.lateQuestions = "", "", nil
 	return h.finishLate(cmd, resolved, before)
 }
 
-// settleOwed finishes the answer to a late plan the host before logged and did not finish (owed); callers hold mu.
+// lateQuestionReply runs the owner's answer to the late question; callers hold mu, no turn is open. The adapter no
+// longer holds the request, so it gets no question.reply: the answer is logged, and finishLateQuestion does the
+// rest. question.resolved carries the command's id, so a retry is a duplicate in this host's life and the next; a
+// host that dies behind it leaves the rest owed to the next one (recover, settleOwed). An answer naming a question
+// or option the request does not have is refused (like the live path) and leaves the question open.
+func (h *Host) lateQuestionReply(cmd string, p *event.QuestionReply) error {
+	if bad := unknownAnswer(h.lateQuestions, p.Answers); bad != "" {
+		// The agent would hear "no answer" for it while the log said answered.
+		return &CommandError{Code: hostproto.CodeInvalid, Detail: "answer names " + bad}
+	}
+	resolved := event.QuestionResolved{RequestID: p.RequestID, Outcome: event.QuestionOutcomeAnswered,
+		Answers: p.Answers, Text: p.Text}
+	if p.Declined {
+		// The owner answered nothing: the log says declined, never an answer the command happened to carry.
+		resolved = event.QuestionResolved{RequestID: p.RequestID, Outcome: event.QuestionOutcomeDeclined}
+	}
+	if err := h.tryAppend(event.KindQuestionResolved, cmd, "", resolved); err != nil {
+		return &CommandError{Code: hostproto.CodeInvalid, Detail: err.Error()}
+	}
+	questions := h.lateQuestions
+	h.lateID, h.lateKind, h.lateQuestions = "", "", nil
+	return h.finishLateQuestion(cmd, questions, resolved)
+}
+
+// settleOwed finishes the answer to a late request the host before logged and did not finish (owed); callers hold mu.
 // Once per log: the turn's message.user, or the status, ends the debt for every later host. The agent of this host
 // started in the approved mode already (observe took it from the logged plan.resolved), so no mode change is sent.
 func (h *Host) settleOwed() {
@@ -1276,6 +1326,12 @@ func (h *Host) settleOwed() {
 		return
 	}
 	h.owed = nil
+	if q := o.question; q != nil {
+		if err := h.finishLateQuestion(o.cmd, o.questions, *q); err != nil {
+			h.cfg.Log.Error("late question answer: turn not started", "request", q.RequestID, "err", err)
+		}
+		return
+	}
 	if err := h.finishLate(o.cmd, o.resolved, capped(h.mode, h.modeCap)); err != nil {
 		h.cfg.Log.Error("late plan answer: turn not started", "request", o.resolved.RequestID, "err", err)
 	}
@@ -1317,17 +1373,37 @@ func (h *Host) finishLate(cmd string, resolved event.PlanResolved, before event.
 	return nil
 }
 
+// finishLateQuestion is what follows a late question's logged answer (resolved, under the reply's command cmd);
+// callers hold mu, no turn is open. A turn of Flow's own message (origin question_reply) tells the agent what the
+// owner answered or that they declined, and the queue drains behind it as behind any turn. No mode change: a
+// question's answer never changes the one the session runs in.
+func (h *Host) finishLateQuestion(cmd string, questions []event.Question, resolved event.QuestionResolved) error {
+	text := adapterkit.QuestionDeclined
+	if resolved.Outcome == event.QuestionOutcomeAnswered {
+		text = adapterkit.QuestionAnswer(questions, resolved.Answers, resolved.Text)
+	}
+	// question.resolved is masked as written, message.user is not: the text is masked here.
+	text = h.maskString(text)
+	// The message's id is the command's, as a report's is: the adapter hears one id for both.
+	if err := h.startTurn(cmd, event.MessageSend{MessageID: cmd, Text: text,
+		Origin: event.MessageOriginQuestionReply}, nil); err != nil {
+		h.setStatus(event.SessionStatusDone) // answered, and no turn runs: the session waits for nothing
+		return err
+	}
+	return nil
+}
+
 // message runs a message.send: a turn of its own when idle, else as its whenBusy says; callers hold mu.
 func (h *Host) message(cmd string, p *event.MessageSend) error {
-	if h.turn == "" && h.latePlan != "" {
-		// A plan waits for the owner with no turn open. Only the owner's own message goes ahead of the answer, which
-		// expires the plan (openTurn); a message of another session must not cost the owner the plan and waits in
-		// the queue, as it would behind a turn that waits.
+	if h.turn == "" && h.lateID != "" {
+		// A plan or question waits for the owner with no turn open. Only the owner's own message goes ahead of the
+		// answer, which expires the request (openTurn); a message of another session must not cost the owner the
+		// request and waits in the queue, as it would behind a turn that waits.
 		if p.Origin != event.MessageOriginUser {
 			return h.enqueue(cmd, *p, false)
 		}
 		if len(h.queue) > 0 {
-			// Queued first: a message that cannot be logged leaves the plan open. Then the queue moves again.
+			// Queued first: a message that cannot be logged leaves the request open. Then the queue moves again.
 			if err := h.enqueue(cmd, *p, p.WhenBusy == event.WhenBusyInterrupt); err != nil {
 				return err
 			}
@@ -1623,7 +1699,7 @@ func cut(v any) bool {
 
 // interrupt tells the adapter to stop the turn. The open request expires at once: the adapter answers it as the
 // interrupt it is, so a reply that comes before turn.ended would reach no one, and must be refused (not pending)
-// instead of being logged as accepted. A plan the caller kept open before (keepPlan) is no open request any more.
+// instead of being logged as accepted. A request the caller kept open before (keepLate) is no open request any more.
 //
 // A turn the agent already finished is not interrupted: withFacts holds that turn's turn.ended while it reads the
 // end facts, so the adapter has no turn left to stop, and the interrupt's id would make the end read as one the host
@@ -1961,16 +2037,17 @@ func queued(m event.MessageSend, front bool) event.MessageQueued {
 
 // steers reports whether m is handed into the open turn rather than queued behind it; callers hold mu. Not while the
 // turn waits for the owner or has ended at the adapter (its end facts are being read). Only
-// into a turn the owner's own message or answer to a late plan started: what a turn of another session's message or
-// report says last is that session's answer, and an adapter hands a message back that meets a turn the provider started. The replay plays a
-// turn for every message. Nor one with the owner's go: the course ends a go with the turn begun after its message,
-// and a steered one is logged inside a turn begun before it.
+// into a turn the owner's own message or answer to a late plan or question started: what a turn of another session's
+// message or report says last is that session's answer, and an adapter hands a message back that meets a turn the
+// provider started. The replay plays a turn for every message. Nor one with the owner's go: the course ends a go with
+// the turn begun after its message, and a steered one is logged inside a turn begun before it.
 func (h *Host) steers(m event.MessageSend) bool {
 	s := h.cfg.Spec.Session
 	return m.WhenBusy == event.WhenBusySteer && m.Origin == event.MessageOriginUser && len(m.Attachments) == 0 &&
 		m.Spec == nil && m.Go == nil &&
 		(s.Provider == event.ProviderClaude || s.Provider == event.ProviderOpencode) && !s.Replay && h.turn != "" &&
-		!h.providerTurn && (h.turnFrom == event.MessageOriginUser || h.turnFrom == event.MessageOriginPlanReply) &&
+		!h.providerTurn && (h.turnFrom == event.MessageOriginUser || h.turnFrom == event.MessageOriginPlanReply ||
+		h.turnFrom == event.MessageOriginQuestionReply) &&
 		h.ending == nil && h.pendingID == ""
 }
 
@@ -2012,7 +2089,7 @@ func (h *Host) sendNow(cmd, id string) error {
 	if h.turn != "" {
 		h.interrupt(cmd)
 	} else {
-		h.expireLate("") // the owner's act, as their message: it goes ahead of the plan's answer
+		h.expireLate("") // the owner's act, as their message: it goes ahead of the request's answer
 		h.drain()
 	}
 	return nil
@@ -2167,11 +2244,12 @@ func processGone(t event.TurnEnded) bool {
 
 // drain starts the next queued message when no turn runs. A report at the head goes in one turn with every report
 // queued directly behind it. Nothing starts while the adapter holds a steered message: the provider may start that
-// one's turn by itself at any moment, and a message sent then would meet a busy sidecar. Nor while a plan waits for
-// the owner with no turn open (latePlan), as nothing drains while a turn waits on the owner: the answer's turn goes
-// first, and what expires the plan (the owner's message or send now) does so before it drains.
+// one's turn by itself at any moment, and a message sent then would meet a busy sidecar. Nor while a plan or
+// question waits for the owner with no turn open (lateID), as nothing drains while a turn waits on the owner: the
+// answer's turn goes first, and what expires the request (the owner's message or send now) does so before it
+// drains.
 func (h *Host) drain() {
-	if h.turn != "" || len(h.queue) == 0 || len(h.handed) > 0 || h.stopped || h.latePlan != "" {
+	if h.turn != "" || len(h.queue) == 0 || len(h.handed) > 0 || h.stopped || h.lateID != "" {
 		return
 	}
 	m := h.queue[0]
@@ -2195,8 +2273,8 @@ func (h *Host) drain() {
 	}
 }
 
-// endTurn closes the open request and the turn; callers hold mu. A plan kept open before (keepPlan) outlives the
-// turn: the session's status then stays plan, whatever the turn's outcome.
+// endTurn closes the open request and the turn; callers hold mu. A plan or question kept open before (keepLate)
+// outlives the turn: the session's status then stays plan or question, whatever the turn's outcome.
 func (h *Host) endTurn(t event.TurnEnded, cmd string) {
 	h.expire(cmd)
 	if t.DurationMs == 0 && !h.turnStart.IsZero() {
@@ -2221,8 +2299,11 @@ func (h *Host) endTurn(t event.TurnEnded, cmd string) {
 	if t.Outcome == event.TurnOutcomeError || t.Outcome == event.TurnOutcomeLost {
 		status = event.SessionStatusFailed
 	}
-	if h.latePlan != "" {
+	if h.lateID != "" {
 		status = event.SessionStatusPlan
+		if h.lateKind == event.KindQuestionAsked {
+			status = event.SessionStatusQuestion
+		}
 	}
 	h.gateWaits = nil
 	for id := range h.turnTools {
@@ -2235,25 +2316,36 @@ func (h *Host) endTurn(t event.TurnEnded, cmd string) {
 	}
 }
 
-// keepPlan takes an open plan out of its turn before the turn ends by no doing of the owner's (the host stops, or the
-// host before died): nothing is logged, so the plan stays open, and the owner's answer is taken later (lateReply).
-// Any other open request is left for endTurn to expire: its answer could reach no one. Callers hold mu.
-func (h *Host) keepPlan() {
-	if h.pendingKind == event.KindPlanProposed {
-		h.latePlan = h.pendingID
-		h.endRequest()
-	}
-}
-
-// expireLate closes the late plan as expired: something else follows it (a turn starts, the session is archived), so
-// its answer would no longer say what the agent does next. Callers hold mu.
-func (h *Host) expireLate(cmd string) {
-	if h.latePlan == "" {
+// keepLate takes an open plan or question out of its turn before the turn ends by no doing of the owner's (the host
+// stops, or the host before died): nothing is logged, so the request stays open, and the owner's answer is taken
+// later (lateReply, lateQuestionReply). Any other open request, a permission above all, is left for endTurn to
+// expire: its answer could reach no one. Callers hold mu.
+func (h *Host) keepLate() {
+	if h.pendingKind != event.KindPlanProposed && h.pendingKind != event.KindQuestionAsked {
 		return
 	}
-	h.append(event.KindPlanResolved, cmd, event.PlanResolved{RequestID: h.latePlan,
-		Decision: event.PlanDecisionExpired})
-	h.latePlan = ""
+	h.lateID, h.lateKind = h.pendingID, h.pendingKind
+	h.lateQuestions = nil
+	if h.pendingKind == event.KindQuestionAsked {
+		h.lateQuestions = h.pendingQuestions // the question's own, what its answer is read against
+	}
+	h.endRequest()
+}
+
+// expireLate closes the late request as expired: something else follows it (a turn starts, the session is
+// archived), so its answer would no longer say what the agent does next. Callers hold mu.
+func (h *Host) expireLate(cmd string) {
+	if h.lateID == "" {
+		return
+	}
+	if h.lateKind == event.KindQuestionAsked {
+		h.append(event.KindQuestionResolved, cmd, event.QuestionResolved{RequestID: h.lateID,
+			Outcome: event.QuestionOutcomeExpired})
+	} else {
+		h.append(event.KindPlanResolved, cmd, event.PlanResolved{RequestID: h.lateID,
+			Decision: event.PlanDecisionExpired})
+	}
+	h.lateID, h.lateKind, h.lateQuestions = "", "", nil
 }
 
 // expire closes the open request as expired; callers hold mu.
@@ -2591,8 +2683,8 @@ func (h *Host) Pump(ctx context.Context) error {
 	// Messages queued when the previous host died run first, in their order; a newer one queues behind them. Not
 	// for a host started only to log a lost turn after a sandbox start, or to take a held command (stop, reply,
 	// queue removal, settings): nobody asked for a turn, so they wait for the owner (Flow stops that host again at
-	// once; the next start drains). Whatever the reason, a late plan's answer the host before left unfinished is
-	// finished first (settleOwed), and a queue behind a plan still open stays (drain).
+	// once; the next start drains). Whatever the reason, a late request's answer the host before left unfinished is
+	// finished first (settleOwed), and a queue behind a request still open stays (drain).
 	h.mu.Lock()
 	h.settleOwed()
 	if h.cfg.ResumeReason != event.ResumeReasonSandboxStart && h.cfg.ResumeReason != event.ResumeReasonCommand {

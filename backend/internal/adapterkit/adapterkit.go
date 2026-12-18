@@ -4,6 +4,8 @@ package adapterkit
 
 import (
 	"encoding/json"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -116,6 +118,42 @@ func PlanRejection(feedback string) string {
 	}
 	return "The owner sent the plan back: " + feedback
 }
+
+// QuestionAnswer is what the agent is told when the owner answered a question: one line per answered question with
+// the question's text and the chosen option labels and free text behind it, then what the owner typed in the
+// composer instead of the options. An adapter as the answer to the question's call, the host as its own message for
+// a question whose turn has ended.
+func QuestionAnswer(questions []event.Question, answers []event.Answer, text string) string {
+	out := "The owner answered your question."
+	for _, a := range answers {
+		i := slices.IndexFunc(questions, func(q event.Question) bool { return q.ID == a.QuestionID })
+		if i < 0 {
+			continue // a question the request does not have: those answers are refused before this is told
+		}
+		var parts []string
+		for _, oid := range a.OptionIds {
+			for _, o := range questions[i].Options {
+				if o.ID == oid {
+					parts = append(parts, o.Label)
+				}
+			}
+		}
+		if t := strings.TrimSpace(a.Text); t != "" {
+			parts = append(parts, t)
+		}
+		if len(parts) > 0 {
+			out += "\n" + questions[i].Text + ": " + strings.Join(parts, ", ")
+		}
+	}
+	if t := strings.TrimSpace(text); t != "" {
+		out += "\n" + t
+	}
+	return out
+}
+
+// QuestionDeclined is what the agent is told when the owner declined to answer a question: an adapter as the answer
+// to the question's call, the host as its own message for a question whose turn has ended.
+const QuestionDeclined = "The owner declined to answer your question. Go on with your best judgement."
 
 // Refusal answers a request of kind (permission.requested, question.asked, anything else as a plan) for an owner
 // who never saw it: deny, an empty answer that says so, or reject. Host and adapter refuse alike.
