@@ -1,4 +1,4 @@
-import { compositionShortKey, ladderOf, wayOf } from "./way";
+import { compositionShortKey, ladderOf, wayOf } from "./wayOf";
 
 describe("wayOf", () => {
   it("names the way the owner started a session", () => {
