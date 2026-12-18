@@ -398,6 +398,12 @@ func (q *requests) pendingForm(ctx context.Context, sid string, data json.RawMes
 	if d.ID == "" || d.Metadata.Kind != "question" || !expire {
 		return false, nil
 	}
+	if q.held(d.ID) {
+		return false, nil // this life shows it already: form.created adds no second card
+	}
+	if q.replied[d.ID] {
+		return true, nil // settled here already: nothing to take away
+	}
 	q.log.Warn("opencode question form of an earlier host refused", "request", d.ID)
 	q.markReplied(d.ID)
 	return true, q.withdraw(ctx, sid, d.ID)

@@ -66,6 +66,9 @@ export interface CardContext {
   onAnswerInComposer?: (requestId: string) => void;
   // The course's wait line decides the open plan: its card has no buttons.
   planBelow?: boolean;
+  // A question whose turn has ended is answered only while the session's
+  // status waits on the owner (SessionView): its card then has no buttons.
+  questionBare?: boolean;
 }
 
 // waits: the item is a request the owner has not answered yet.
@@ -95,6 +98,7 @@ export const Item = memo(function Item({
   modeCap,
   onAnswerInComposer,
   planBelow,
+  questionBare,
   full = false,
 }: {
   item: TimelineItem;
@@ -118,6 +122,7 @@ export const Item = memo(function Item({
           sessionId={sessionId}
           provider={provider}
           onAnswerInComposer={onAnswerInComposer}
+          bare={questionBare}
         />
       );
     case "plan":
@@ -1019,6 +1024,7 @@ export function Timeline({
         modeCap={ctx.modeCap}
         onAnswerInComposer={onAnswerInComposer}
         planBelow={ctx.planBelow}
+        questionBare={ctx.questionBare}
         full={full}
       />
     );

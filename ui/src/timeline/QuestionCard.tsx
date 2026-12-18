@@ -204,11 +204,15 @@ export function QuestionCard({
   sessionId,
   provider,
   onAnswerInComposer,
+  bare = false,
 }: {
   item: QuestionItem;
   sessionId: string;
   provider?: Provider;
   onAnswerInComposer?: (requestId: string) => void;
+  // Decided elsewhere (the session's status and the composer's answer mode):
+  // no buttons, no choices to fill in.
+  bare?: boolean;
 }) {
   const { t } = useTranslation("timeline");
   const agent = useAgentName(provider);
@@ -310,7 +314,7 @@ export function QuestionCard({
           name={`${item.key}:${q.id}`}
           picked={picked[q.id] ?? []}
           other={other[q.id] ?? ""}
-          disabled={sent}
+          disabled={sent || bare}
           onPick={(id) => pick(q, id)}
           onOther={(text) => setOther((o) => ({ ...o, [q.id]: text }))}
           onEnter={() => enter(i)}
@@ -326,34 +330,36 @@ export function QuestionCard({
           {t(error, { ns: "errors" })}
         </p>
       )}
-      <div className="card-foot">
-        <button
-          className="btn primary"
-          type="button"
-          disabled={!complete || sent}
-          onClick={send}
-        >
-          {t("sendAnswer")}
-        </button>
-        {onAnswerInComposer && (
+      {!bare && (
+        <div className="card-foot">
+          <button
+            className="btn primary"
+            type="button"
+            disabled={!complete || sent}
+            onClick={send}
+          >
+            {t("sendAnswer")}
+          </button>
+          {onAnswerInComposer && (
+            <button
+              className="btn ghost"
+              type="button"
+              disabled={sent}
+              onClick={() => onAnswerInComposer(item.request.requestId)}
+            >
+              {t("answerInComposer")}
+            </button>
+          )}
           <button
             className="btn ghost"
             type="button"
             disabled={sent}
-            onClick={() => onAnswerInComposer(item.request.requestId)}
+            onClick={decline}
           >
-            {t("answerInComposer")}
+            {t("declineQuestion")}
           </button>
-        )}
-        <button
-          className="btn ghost"
-          type="button"
-          disabled={sent}
-          onClick={decline}
-        >
-          {t("declineQuestion")}
-        </button>
-      </div>
+        </div>
+      )}
     </div>
   );
 }

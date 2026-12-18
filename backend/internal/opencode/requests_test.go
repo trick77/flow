@@ -624,3 +624,62 @@ func TestRequests_unreadableRequestFrames(t *testing.T) {
 		}
 	})
 }
+
+// A pending question form of a run this life has taken up is its own: the pending list of a reconnect must not take
+// it away from the owner, and one answered here is settled already. One this code never saw is an earlier host's and
+// goes.
+func TestPendingForm_keepsWhatThisLifeShows(t *testing.T) {
+	t.Parallel()
+	element := func(id string) json.RawMessage {
+		b, _ := json.Marshal(map[string]any{"id": id, "metadata": map[string]any{"kind": "question"}})
+		return b
+	}
+	ask := func(t *testing.T, q *requests) {
+		t.Helper()
+		if ds := q.frame(t.Context(), questionForm(t, "q0", "Which one?", "", "string", "o1"), true); len(ds) != 1 ||
+			ds[0].Kind != event.KindQuestionAsked {
+			t.Fatalf("form.created: %v", ds)
+		}
+	}
+	t.Run("shown here", func(t *testing.T) {
+		r := &fakeReplier{}
+		q := newRequests(r, nil)
+		ask(t, q)
+		handled, err := q.pendingForm(t.Context(), requestSID, element("frm_1"), true)
+		if handled || err != nil {
+			t.Errorf("a form this code shows: handled %v, %v", handled, err)
+		}
+		if len(r.calls) != 0 {
+			t.Errorf("calls %+v, want none: the form stays open for the owner", r.calls)
+		}
+		if ds := q.frame(t.Context(), questionForm(t, "q0", "Which one?", "", "string", "o1"), true); len(ds) != 0 {
+			t.Errorf("the same form again: %v, want no second card", ds)
+		}
+	})
+	t.Run("answered here", func(t *testing.T) {
+		r := &fakeReplier{}
+		q := newRequests(r, nil)
+		ask(t, q)
+		q.questionReply(t.Context(), event.QuestionReply{RequestID: "frm_1",
+			Answers: []event.Answer{{QuestionID: "q0", OptionIds: []string{"o1"}}}})
+		handled, err := q.pendingForm(t.Context(), requestSID, element("frm_1"), true)
+		if !handled || err != nil {
+			t.Errorf("a form answered here: handled %v, %v", handled, err)
+		}
+		if !reflect.DeepEqual(r.calls, []replyCall{{kind: "form", id: "frm_1",
+			answer: map[string]any{"q0": "o1"}}}) {
+			t.Errorf("calls %+v, want the reply alone", r.calls)
+		}
+	})
+	t.Run("of an earlier host", func(t *testing.T) {
+		r := &fakeReplier{}
+		q := newRequests(r, nil)
+		handled, err := q.pendingForm(t.Context(), requestSID, element("frm_1"), true)
+		if !handled || err != nil {
+			t.Errorf("handled %v, %v", handled, err)
+		}
+		if !reflect.DeepEqual(r.calls, []replyCall{{kind: "withdraw", id: "frm_1"}}) {
+			t.Errorf("calls %+v, want the form withdrawn", r.calls)
+		}
+	})
+}

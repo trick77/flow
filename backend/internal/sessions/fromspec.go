@@ -23,13 +23,13 @@ func errFrozen() error {
 }
 
 // changesSpec reports whether a command would start or steer a turn of the session or change how it runs: a message
-// (the owner's, another session's, a report), a queued one sent now, a shell command, a plan reply, a settings
-// change. What only ends something (an interrupt, a queued message's removal, a permission or question reply) does
-// not.
+// (the owner's, another session's, a report), a queued one sent now, a shell command, a plan or question reply (a
+// request a stop left open gets its own turn of theirs), a settings change. What only ends something (an interrupt,
+// a queued message's removal, a permission reply) does not.
 func changesSpec(k event.CommandKind) bool {
 	switch k {
-	case event.CmdMessageSend, event.CmdMessageSendNow, event.CmdShellRun, event.CmdPlanReply, event.CmdSettingsSet,
-		event.CmdChildReport:
+	case event.CmdMessageSend, event.CmdMessageSendNow, event.CmdShellRun, event.CmdPlanReply, event.CmdQuestionReply,
+		event.CmdSettingsSet, event.CmdChildReport:
 		return true
 	}
 	return false
@@ -58,8 +58,10 @@ func errSpecBusy() error {
 }
 
 // specBusy reports whether spec session id has a turn open (its host's live status: one may have started since the
-// row's mirror) or a command on its way to its host (sending): frozen now, that turn would run on a built spec, and a
-// plan it proposed again would take the approval back while plan replies are refused. A message left queued in its
+// row's mirror), a command on its way to its host (sending) or a plan or question of its own still waiting for the
+// owner's answer: frozen now, that turn would run on a built spec, and a
+// plan it proposed again would take the approval back while plan and question replies are refused. A message left
+// queued in its
 // log counts too, its host down or idle (a host stopped mid-turn, one started held): frozen, it would wait unseen
 // until some later start of the host ran it on the built spec; a log that cannot be read counts as busy, the owner
 // tries again. Callers hold id's lock, which every send takes from its freeze check until it is on its way
@@ -67,6 +69,12 @@ func errSpecBusy() error {
 // is not read: only a send on its way counts then. A host from before the status in its hello: the row's open turn.
 func (s *Service) specBusy(ctx context.Context, se Session) bool {
 	if s.isSending(se.ID) {
+		return true
+	}
+	// A plan or question the owner has not answered yet waits for their answer, which starts a turn (a plan's
+	// approval or a question's reply). Frozen now, that answer would be refused (refuseFrozen), so the build waits
+	// until the request is answered or gone, as the UI's build step does (buildWaits).
+	if se.Status == string(event.SessionStatusPlan) || se.Status == string(event.SessionStatusQuestion) {
 		return true
 	}
 	api, err := s.Sandboxes.Warm(ctx)

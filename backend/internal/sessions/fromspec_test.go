@@ -520,3 +520,56 @@ func TestFromSpec_buildFromAnArchivedSpec(t *testing.T) {
 		t.Errorf("spec built by %v", se.BuiltBy)
 	}
 }
+
+// No build while the spec session waits for the owner's answer to a plan or question: its answer starts a turn on
+// the spec session, which a build would refuse or run on the built spec. Once the wait is over, the build is made.
+func TestBuild_specWaitingForTheOwner(t *testing.T) {
+	for _, status := range []event.SessionStatus{event.SessionStatusPlan, event.SessionStatusQuestion} {
+		t.Run(string(status), func(t *testing.T) {
+			r := newRig(t)
+			spec := approvedSpec(t, r, "p1")
+			seedSpecLog(t, r, spec)
+			ctx := t.Context()
+			if err := r.svc.Store.ApplyMirror(ctx, spec, Mirror{Status: string(status), WaitingFor: "the owner",
+				SetWaitingFor: true}); err != nil {
+				t.Fatal(err)
+			}
+			if w := create(t, r, buildBody(spec, "b1")); w.Code != http.StatusConflict ||
+				!strings.Contains(w.Body.String(), "still working") {
+				t.Fatalf("build while the spec waits: %d %s", w.Code, w.Body)
+			}
+			if se := row(t, r, spec); se.BuiltBy != nil {
+				t.Fatalf("built by %v", se.BuiltBy)
+			}
+			if err := r.svc.Store.ApplyMirror(ctx, spec, Mirror{Status: string(event.SessionStatusDone),
+				SetWaitingFor: true}); err != nil {
+				t.Fatal(err)
+			}
+			if w := create(t, r, buildBody(spec, "b2")); w.Code != http.StatusCreated {
+				t.Errorf("build once the wait is over: %d %s", w.Code, w.Body)
+			}
+		})
+	}
+}
+
+// A built spec takes no question reply, waiting for one or not, and its host is not started for it: its answer
+// would start a turn on the built spec, as a plan's would.
+func TestReplyQuestion_frozenSpec(t *testing.T) {
+	r := newRig(t)
+	spec := approvedSpec(t, r, "p1")
+	seedSpecLog(t, r, spec)
+	if w := create(t, r, buildBody(spec, "b1")); w.Code != http.StatusCreated {
+		t.Fatalf("build: %d %s", w.Code, w.Body)
+	}
+	ctx := t.Context()
+	if err := r.svc.Store.ApplyMirror(ctx, spec, Mirror{Status: "question", WaitingFor: "Which one?",
+		SetWaitingFor: true}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := r.svc.ReplyQuestion(ctx, spec, "q1", event.QuestionReply{RequestID: "q1",
+		Answers: []event.Answer{{QuestionID: "q0", OptionIds: []string{"o1"}}}})
+	failsWith(t, "reply to a built spec", err, apitypes.ErrorCodeConflict)
+	if running, err := hostRunning(ctx, r.sb.api, spec); running {
+		t.Errorf("the refused reply started the spec's host (%v)", err)
+	}
+}

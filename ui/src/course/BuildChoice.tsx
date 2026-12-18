@@ -40,7 +40,9 @@ export function buildFoot(
 // plan approved and none waiting, neither built nor a revision. The
 // approval comes within the spec session's turn, which the server lets no
 // build interrupt: not while it runs one (running), so the choice shows
-// once it can be clicked.
+// once it can be clicked. Nor while a plan or question waits for the
+// owner's answer (status): its answer starts a turn on the spec session,
+// which the server refuses once it is built.
 export function buildWaits(s: SpecState, running: boolean): boolean {
   return (
     isSpec(s) &&
@@ -48,6 +50,7 @@ export function buildWaits(s: SpecState, running: boolean): boolean {
     !s.builtBy &&
     specReady(s) &&
     s.status !== "plan" &&
+    s.status !== "question" &&
     !running
   );
 }

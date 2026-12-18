@@ -221,6 +221,72 @@ describe("SessionView", () => {
   });
 
   it.each([
+    ["question", true],
+    ["done", false],
+  ] as const)(
+    "a question whose turn ended is answered while the status is %s",
+    async (status, answers) => {
+      render(
+        <SessionView
+          session={{ ...session, status } as SessionSummary}
+          sandbox={{ state: "warm" }}
+          EventSource={FakeEventSource}
+        />,
+      );
+      const es = FakeEventSource.forUrl("/api/sessions/s1/events")[0];
+      act(() => {
+        es.open();
+        for (const e of [
+          mk(
+            "message.user",
+            { messageId: "m1", text: "Build it", origin: "user" },
+            { seq: 1, turn: "t1" },
+          ),
+          mk("turn.started", { messageId: "m1" }, { seq: 2, turn: "t1" }),
+          mk(
+            "question.asked",
+            {
+              requestId: "q1",
+              questions: [
+                {
+                  id: "q0",
+                  text: "Which one?",
+                  multiSelect: false,
+                  options: [{ id: "o1", label: "One" }],
+                },
+              ],
+            },
+            { seq: 3, turn: "t1" },
+          ),
+          mk(
+            "turn.ended",
+            { outcome: "completed", durationMs: 1000 },
+            { seq: 4, turn: "t1" },
+          ),
+        ])
+          es.emit("flow", e);
+      });
+      // The question outlives its turn: the composer answers it while the
+      // status waits on the owner, and sends a message once it does not (a log
+      // whose expiry was never written).
+      await screen.findAllByRole("radio");
+      const box = screen.queryByPlaceholderText(
+        resources.en.composer.answerPlaceholder,
+      );
+      const decline = screen.queryByRole("button", {
+        name: resources.en.timeline.declineQuestion,
+      });
+      if (answers) {
+        expect(box).toBeInTheDocument();
+        expect(decline).toBeInTheDocument();
+      } else {
+        expect(box).toBeNull();
+        expect(decline).toBeNull();
+      }
+    },
+  );
+
+  it.each([
     ["live", undefined, true],
     ["ended", "2026-11-26T09:00:00Z", false],
   ])(

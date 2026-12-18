@@ -113,3 +113,33 @@ func TestLateQuestion_formOfAnEarlierHostIsRefused(t *testing.T) {
 		t.Errorf("%d question.asked, want the earlier one alone: no card under the same id again", n)
 	}
 }
+
+// A question the agent asks in a run this life took up is shown to the owner; the pending list a reconnect reads
+// must not take that form away again.
+func TestLateQuestion_formShownHereSurvivesAReconnect(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.messageList = readMessages(t, backgroundShellMessages)[1:]
+	f.active = true
+	r := newRig(t, opts{serve: f, mcpCommand: flowdMCP})
+	waitFor(t, "the connect", func() bool { return f.connectedCount() >= 1 })
+	f.closeStreams()
+	waitFor(t, "the run to be taken up", func() bool {
+		return count(r.events(), event.KindTurnStarted) >= 1
+	})
+	// The agent asks its question in that run: the owner sees the card.
+	f.push(jsonFrame("form.created", map[string]any{"form": questionFormPrompt(f.sid)}))
+	waitFor(t, "the question asked", func() bool { return count(r.events(), event.KindQuestionAsked) == 1 })
+	// The server still holds the form, and the reconnect reads the pending list.
+	f.mu.Lock()
+	f.pendingForms = []map[string]any{questionFormPrompt(f.sid)}
+	f.mu.Unlock()
+	f.closeStreams()
+	waitFor(t, "the lists read again", func() bool { return len(f.pendingAskedSessions()) >= 2 })
+	if slices.Contains(f.requests(), "form withdraw") {
+		t.Error("the form the owner sees was taken away")
+	}
+	if n := count(r.events(), event.KindQuestionAsked); n != 1 {
+		t.Errorf("%d question.asked, want the one card", n)
+	}
+}
