@@ -29,7 +29,12 @@ import {
 } from "./contract/events.gen.js";
 import type { Admission } from "./admit.js";
 import type { BashCwds } from "./cwds.js";
-import { fromSpecMatcher, guardMatcher, specMatchers } from "./guard.js";
+import {
+  fromSpecMatcher,
+  guardMatcher,
+  irreversibleMatcher,
+  specMatchers,
+} from "./guard.js";
 import { toSDKMode } from "./modes.js";
 import { toolKind } from "./tools.js";
 import { obj } from "./util.js";
@@ -802,6 +807,9 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
             // A chat's own rule first: it decides every call before anything
             // else may (chatGuardMatcher).
             ...(spec.chat === true ? [chatGuardMatcher(spec.cwd)] : []),
+            // Every session: what cannot be undone is refused
+            // (irreversibleMatcher).
+            irreversibleMatcher(),
             ...(spec.guardSocket !== undefined
               ? [guardMatcher(spec.guardSocket)]
               : []),

@@ -217,14 +217,20 @@ const SPEC_WRAPPERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ["xargs", new Set(["-I", "-n", "-L", "-P", "-d", "-E", "-s", "-a"])],
 ]);
 
-// specRefuses reports whether one of the command's simple commands (split
-// at ;, &, |, newlines, parentheses and backquotes; leading VAR=value words,
-// shell keywords and wrappers with their options skipped) runs git with a
-// SPEC_GIT subcommand, after git's options (-C and -c with their value), or
-// gh with a SPEC_GH one. git and gh by path count too. Quotes are not
-// parsed: a quoted separator may make a quoted command count, never hide a
-// plain one.
-export function specRefuses(command: string): boolean {
+export interface SimpleCommand {
+  name: string;
+  args: string[];
+}
+
+// simpleCommands splits the command into its simple commands (at ;, &, |,
+// newlines, parentheses and backquotes), words at whitespace, with leading
+// VAR=value words, shell keywords and wrappers with their options skipped:
+// name is the command word's basename (git by path is git), args the words
+// after it. A part with no command word is left out. Quotes are not parsed:
+// a quoted separator may make a quoted command count, never hide a plain
+// one.
+export function simpleCommands(command: string): SimpleCommand[] {
+  const out: SimpleCommand[] = [];
   for (const part of command.split(/[;&|\n()`]|\$\(/)) {
     const words = part.split(/\s+/).filter((w) => w !== "");
     let i = 0;
@@ -243,16 +249,35 @@ export function specRefuses(command: string): boolean {
       }
     }
     const name = words[i]?.split("/").pop();
-    i++;
+    if (name === undefined) continue;
+    out.push({ name, args: words.slice(i + 1) });
+  }
+  return out;
+}
+
+// gitSub skips git's own options in args (-C and -c with their value) and
+// returns the subcommand and the words after it; undefined when none is left.
+export function gitSub(
+  args: string[],
+): { sub: string; rest: string[] } | undefined {
+  let i = 0;
+  while (i < args.length && args[i].startsWith("-")) {
+    i += args[i] === "-C" || args[i] === "-c" ? 2 : 1;
+  }
+  const sub = args[i];
+  return sub === undefined ? undefined : { sub, rest: args.slice(i + 1) };
+}
+
+// specRefuses reports whether one of the command's simple commands runs git
+// with a SPEC_GIT subcommand, after git's options, or gh with a SPEC_GH one.
+export function specRefuses(command: string): boolean {
+  for (const { name, args } of simpleCommands(command)) {
     if (name === "gh") {
-      if (SPEC_GH.has(words[i] ?? "")) return true;
+      if (SPEC_GH.has(args[0] ?? "")) return true;
       continue;
     }
     if (name !== "git") continue;
-    while (i < words.length && words[i].startsWith("-")) {
-      i += words[i] === "-C" || words[i] === "-c" ? 2 : 1;
-    }
-    if (SPEC_GIT.has(words[i] ?? "")) return true;
+    if (SPEC_GIT.has(gitSub(args)?.sub ?? "")) return true;
   }
   return false;
 }
@@ -280,6 +305,82 @@ export function specGuardHook(): HookCallback {
 // specGuardMatcher is the spec guard's matcher; a failed hook blocks the call.
 export function specGuardMatcher(): HookCallbackMatcher {
   return { matcher: "Bash", hooks: [specGuardHook()], onFailure: "block" };
+}
+
+// Irreversible guard: every session and its subagents, in every mode, has
+// its Bash calls denied, without asking anyone, that cannot be taken back:
+// `git reset --hard`, `git clean -f`, `git stash clear`, a `git stash pop` or
+// `drop` with no stash entry named, `git checkout .` and `git restore .` on
+// the worktree. They wipe uncommitted work, and the stash stack is shared
+// between all sessions in a clone: a bare pop or drop takes another
+// session's entry. A hook, not a permissions.deny rule: Claude Code's prefix
+// rules do not catch `git -C x reset --hard` or a wrapper. It stops a slip,
+// it is not a boundary: the same commands pass as past the spec guard (a
+// variable, `sh -c`, `eval`, an alias, a wrapper not in SPEC_WRAPPERS, a git
+// option with a separate value other than -C and -c). Quotes are not parsed,
+// so a quoted `; git reset --hard` inside a commit message is refused too.
+
+export const IRREVERSIBLE_REFUSED =
+  "This git command cannot be undone (it wipes uncommitted work or stash entries other sessions may own): it is refused. Do it narrower (name the files, or the stash entry as stash@{n}), or ask the owner to run it in a terminal.";
+
+// gitIrreversible reports whether git's subcommand sub with the words rest
+// after it is one irreversibleRefuses denies.
+function gitIrreversible(sub: string, rest: string[]): boolean {
+  switch (sub) {
+    case "reset":
+      return rest.includes("--hard");
+    case "clean":
+      return rest.some(
+        (w) => w === "--force" || /^-[A-Za-z]*f[A-Za-z]*$/.test(w),
+      );
+    case "stash": {
+      const [op, ...more] = rest;
+      if (op === "clear") return true;
+      if (op !== "pop" && op !== "drop") return false;
+      return more.every((w) => w.startsWith("-"));
+    }
+    case "checkout":
+      return rest.includes(".");
+    case "restore": {
+      if (!rest.includes(".")) return false;
+      const staged = rest.includes("--staged") || rest.includes("-S");
+      const worktree = rest.includes("--worktree") || rest.includes("-W");
+      return !staged || worktree;
+    }
+    default:
+      return false;
+  }
+}
+
+// irreversibleRefuses reports whether one of the command's simple commands
+// runs git with a subcommand that cannot be undone (see above).
+export function irreversibleRefuses(command: string): boolean {
+  for (const { name, args } of simpleCommands(command)) {
+    if (name !== "git") continue;
+    const g = gitSub(args);
+    if (g !== undefined && gitIrreversible(g.sub, g.rest)) return true;
+  }
+  return false;
+}
+
+// irreversibleHook denies the Bash calls irreversibleRefuses.
+export function irreversibleHook(): HookCallback {
+  return (input): Promise<HookJSONOutput> => {
+    if (input.hook_event_name !== "PreToolUse" || input.tool_name !== "Bash") {
+      return Promise.resolve({});
+    }
+    const command = str(obj(input.tool_input)?.command);
+    if (command === undefined || !irreversibleRefuses(command)) {
+      return Promise.resolve({});
+    }
+    return Promise.resolve(deny(IRREVERSIBLE_REFUSED));
+  };
+}
+
+// irreversibleMatcher is the irreversible guard's matcher; a failed hook
+// blocks the call.
+export function irreversibleMatcher(): HookCallbackMatcher {
+  return { matcher: "Bash", hooks: [irreversibleHook()], onFailure: "block" };
 }
 
 // The spec guard's two course rules (docs/architecture.md, "Course and merge

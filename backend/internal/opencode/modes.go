@@ -2,6 +2,7 @@ package opencode
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/trick77/flow/internal/event"
 )
@@ -25,11 +26,12 @@ func agentFor(mode event.PermissionMode, agent string) string {
 // serve 2.4.2: a parent's `shell: ask` made the child ask), so no rule needs a copy for the child, and plan's edit deny
 // holds for a child of plan as well (planRules). A child keeps what it inherited at its creation, so a mode change sends its rules
 // to every running child too, and a change to plan stops the running children instead (modeToChildren). Every list
-// ends with the rules of the flow tools (withSecretAsk, withPlanRule), the empty one of auto included:
-// every caller that sends rules takes them from here, for a child from childRulesFor, for an implementer from
-// implementerRulesFor, or for a reviewer from reviewerRules (run.rules, run.childRules).
+// ends with the irreversible git denies (irreversibleDenies), the last shell rules, and then the rules of the flow
+// tools (withSecretAsk, withPlanRule), the list of auto included: every caller that sends rules takes them from here,
+// for a child from childRulesFor, for an implementer from implementerRulesFor, or for a reviewer from reviewerRules,
+// which denies everything (run.rules, run.childRules).
 func rulesFor(mode event.PermissionMode) []Rule {
-	return withPlanRule(withSecretAsk(modeRules(mode)), planEffect(mode))
+	return withPlanRule(withSecretAsk(slices.Concat(modeRules(mode), irreversibleDenies())), planEffect(mode))
 }
 
 // planEffect is the effect of the session's propose_plan rule in a mode: only plan mode has a plan to propose.
@@ -42,7 +44,7 @@ func planEffect(mode event.PermissionMode) string {
 
 // childRulesFor is rulesFor for a subagent's session: only the session itself proposes a plan.
 func childRulesFor(mode event.PermissionMode) []Rule {
-	return withPlanRule(withSecretAsk(modeRules(mode)), "deny")
+	return withPlanRule(withSecretAsk(slices.Concat(modeRules(mode), irreversibleDenies())), "deny")
 }
 
 // modeRules are a mode's own rules, before the rules of the flow tools.
@@ -72,9 +74,10 @@ func planRules() []Rule {
 }
 
 // implementerRulesFor is rulesFor for an implementer (Config.Implementer): the git denies follow the mode's rules, so
-// they win over a mode's shell ask. It proposes no plan in any mode: it has no flow tool server.
+// they win over a mode's shell ask, and the irreversible denies follow them. It proposes no plan in any mode: it has
+// no flow tool server.
 func implementerRulesFor(mode event.PermissionMode) []Rule {
-	return withPlanRule(withSecretAsk(append(modeRules(mode), implementerDenies()...)), "deny")
+	return withPlanRule(withSecretAsk(slices.Concat(modeRules(mode), implementerDenies(), irreversibleDenies())), "deny")
 }
 
 // reviewerRules is rulesFor for a reviewer (Config.Reviewer), in every mode: no tools. Measured, opencode serve 2.4.5:
@@ -110,6 +113,33 @@ func implementerDenies() []Rule {
 	rules := make([]Rule, 0, len(implementerGitForms)*len(implementerGit))
 	for _, c := range implementerGit {
 		for _, form := range implementerGitForms {
+			rules = append(rules, Rule{Action: "shell", Resource: fmt.Sprintf(form, c), Effect: "deny"})
+		}
+	}
+	return rules
+}
+
+// irreversibleGit are the git commands, with the arguments that make them so, whose loss cannot be taken back: a hard
+// reset, a forced clean, the shared stash stack emptied or its top dropped, every file's changes discarded. OpenCode's
+// wildcard knows only "*" and "?" ("[" is a literal, opencode 2.4.5), so the clusters of clean are spelled out.
+var irreversibleGit = []string{"reset --hard*", "clean -f*", "clean -df*", "clean -xf*", "clean -dxf*", "clean -xdf*",
+	"clean -Xf*", "clean -dXf*", "clean --force*", "stash clear*", "stash pop", "stash pop -q", "stash pop --quiet",
+	"stash drop", "stash drop -q", "stash drop --quiet", "checkout -- .", "checkout .", "restore .", "restore -- ."}
+
+// irreversibleGitForms are implementerGitForms without the trailing " *": the patterns carry their own.
+var irreversibleGitForms = []string{"git %s", "git -C * %s", "git -c * %s", "git --no-pager %s"}
+
+// irreversibleDenies deny irreversibleGit in each of irreversibleGitForms, in every session, every mode and for
+// children. Deny, not ask: the agent sees the call fail, nobody is asked, the turn goes on. Narrower forms stay
+// allowed ("git stash drop stash@{0}", "git checkout -- file", "git restore --staged .", "git reset --soft"). A glob
+// cannot parse arguments, so these pass: flags separated before -f ("git clean -d -f"), "git stash pop"/"drop" with
+// other options, "git restore"/"checkout" with a path list that contains ".", and what passes implementerDenies (a
+// variable, another command, a path, another git option). They stop a slip, they are no boundary. They must be the
+// last shell rules: a later allow would win.
+func irreversibleDenies() []Rule {
+	rules := make([]Rule, 0, len(irreversibleGitForms)*len(irreversibleGit))
+	for _, c := range irreversibleGit {
+		for _, form := range irreversibleGitForms {
 			rules = append(rules, Rule{Action: "shell", Resource: fmt.Sprintf(form, c), Effect: "deny"})
 		}
 	}

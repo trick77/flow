@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/event"
-	"github.com/trick77/flow/internal/opencode"
 )
 
 // earlierPlan is the log of a session in plan mode whose turn proposed the plan per_plan and got no answer: ended, the
@@ -78,7 +77,7 @@ func TestLatePlan_approvedAfterAStop(t *testing.T) {
 		t.Errorf("requests %v, want the agent set before the prompt", order)
 	}
 	if lists, agents := f.ruleLists(), f.agentCalls(); len(lists) == 0 ||
-		!slices.Equal(lists[len(lists)-1], []opencode.Rule{secretRule, planDeny}) || agents[len(agents)-1] != "build" {
+		!slices.Equal(lists[len(lists)-1], autoRules) || agents[len(agents)-1] != "build" {
 		t.Errorf("rules %+v, agents %v, want auto's", lists, agents)
 	}
 	if d, _ := f.permissionReplies(); len(d) != 0 {
