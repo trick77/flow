@@ -99,7 +99,8 @@ type Model struct {
 	Model    string
 }
 
-// create is a create_session call whose child.started has not come yet.
+// create is a create_session call whose child.started has not come yet, or a plan reviewer's whose call has not
+// ended: it starts a round, one review session per model, each with its child.started before the call's end.
 type create struct {
 	tool  string
 	unit  bool     // an implementer, not a plan reviewer
@@ -111,6 +112,15 @@ type create struct {
 	fixed bool     // Fold.fixed before it
 	model Model    // a unit's: its step's model before it, put back when no session came of it
 	at    time.Time
+	// A plan reviewer's round so far: the sessions its child.started named, and their title (a round shares it).
+	got   []string
+	title string
+}
+
+// joins: child.started p is a further review session of the round c started, not the next call's child. A round's
+// sessions share their title and run in plan mode.
+func (c create) joins(p *event.ChildStarted) bool {
+	return !c.unit && len(c.got) > 0 && p.Mode == event.PermissionModePlan && p.Title == c.title
 }
 
 // send is a send_message call that started a unit: its session, and the steps it changed as they were before, put back
@@ -880,6 +890,9 @@ func (f *Fold) apply(e event.Event) {
 		if len(f.tryCalls) > 0 {
 			f.tried, f.tryCalls = true, nil
 		}
+		// A round is whole by its call's end, in the call's turn: one whose tool.finished never came takes no later
+		// child.started.
+		f.creates = slices.DeleteFunc(f.creates, func(c create) bool { return len(c.got) > 0 })
 		// The turn's own calls end with it, whether their tool.finished came or not (a lost turn, a dead adapter). A
 		// push's read still due (pushRead) stays: it may land after the turn's end.
 		if len(f.pushing) > 0 || f.pushRead {
@@ -925,10 +938,18 @@ func (f *Fold) apply(e event.Event) {
 			f.cwdLost = f.lastCwd == ""
 		}
 	case *event.ChildStarted:
-		// child.started follows its create_session call: the oldest one still waiting is this child's.
+		// child.started follows its create_session call: the oldest one still waiting is this child's. A plan
+		// reviewer's call stays first until its round is whole: its call ended, or a child not of its round came.
+		if len(f.creates) > 0 && len(f.creates[0].got) > 0 && !f.creates[0].joins(p) {
+			f.creates = f.creates[1:]
+		}
 		if len(f.creates) > 0 {
 			c := f.creates[0]
-			f.creates = f.creates[1:]
+			if c.unit {
+				f.creates = f.creates[1:]
+			} else {
+				f.creates[0].got, f.creates[0].title = append(c.got, p.Session), p.Title
+			}
 			switch {
 			case c.none:
 			case c.unit:
@@ -940,7 +961,8 @@ func (f *Fold) apply(e event.Event) {
 					s.model = m
 				}
 			default:
-				f.checkSession(p.Session, c.pass, c.seq == f.checkSeq, Model{p.Provider, p.Model})
+				// The step names the round's first model: a step names one.
+				f.checkSession(p.Session, c.pass, c.seq == f.checkSeq && len(c.got) == 0, Model{p.Provider, p.Model})
 			}
 		}
 	case *event.ChildReported:
@@ -1141,6 +1163,14 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			// A message to a plan review session asks it to check again: a further pass, answered in the next
 			// wait_for_sessions answer that tells it at rest. A message not delivered asked for nothing (toolFinished).
 			f.tryCall(p.ToolID)
+			pc := f.steps[event.CourseStepIdPlanCheck]
+			if f.checkChild && f.checkTurn == e.Turn && pc.state == event.CourseStateRunning &&
+				slices.ContainsFunc(f.rv.sessions, func(w checkWait) bool { return w.pass == pc.count && w.id != in.Session }) {
+				// Messages to a round's reviewers side by side, another's answer to this turn's pass still due: one pass.
+				f.checkSends[p.ToolID] = checkWas{session: in.Session, pass: pc.count, joined: true}
+				f.checkAwait(in.Session, pc.count)
+				break
+			}
 			was := f.checkCall(at, e.Turn)
 			was.session = in.Session
 			f.steps[event.CourseStepIdPlanCheck].model = f.reviewerModel(in.Session)
@@ -1288,6 +1318,7 @@ func (f *Fold) checkStarted(at time.Time, turn string) int {
 type checkWas struct {
 	session    string // a message's review session ("": a create)
 	pass       int    // the pass the call counted
+	joined     bool   // a message's that joined the pass another of the round's messages began: it counted none
 	span       int    // the seq of the pass's span it opened (0: the check ran already)
 	back       bool   // it counted the way plan check → plan
 	step       step
@@ -1296,7 +1327,7 @@ type checkWas struct {
 	check      checkRead
 	child      bool
 	sessions   []checkWait
-	objections []event.CourseObjection
+	objections []objection
 	unread     bool
 }
 
@@ -1317,7 +1348,11 @@ func (f *Fold) checkCall(at time.Time, turn string) checkWas {
 // checkUndone puts the check back as it was before a call to a review session that did not end ok. A pass begun since
 // stands: then only the call's own answer is no longer due.
 func (f *Fold) checkUndone(w checkWas) {
-	if f.steps[event.CourseStepIdPlanCheck].count != w.pass {
+	// A pass another message of the round shares stands too: its answer is still due.
+	shared := w.session != "" && slices.ContainsFunc(f.rv.sessions, func(c checkWait) bool {
+		return c.pass == w.pass && c.id != w.session
+	})
+	if f.steps[event.CourseStepIdPlanCheck].count != w.pass || w.joined || shared {
 		f.rv.sessions = slices.DeleteFunc(f.rv.sessions, func(c checkWait) bool {
 			return c.id == w.session && c.pass == w.pass
 		})
@@ -1734,7 +1769,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		f.checkTool, f.checkOK = "", p.Status == event.ToolStatusOk
 		f.finish(event.CourseStepIdPlanCheck, at)
 		if f.checkOK {
-			f.checkAnswered(p.Output, f.checkPass)
+			f.checkAnswered(p.Output, f.checkPass, "")
 		}
 	case p.ToolID == f.acc.tool:
 		f.acceptanceEnded(at, p)
@@ -1830,6 +1865,18 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		// (pending, or done from an earlier run of this release), a running one has not ended yet. Its pass begins
 		// with the call.
 		f.deployFinished(c, p.Status == event.ToolStatusOk, p.Output, f.startOf(p.ToolID, at), at)
+	case f.roundStarted(p.ToolID):
+		// A plan reviewer's call whose round began: whole now. One that failed ended the sessions made before the
+		// failure: no pass, no answer due.
+		i := slices.IndexFunc(f.creates, func(c create) bool { return c.tool == p.ToolID })
+		c := f.creates[i]
+		f.creates = slices.Delete(f.creates, i, i+1)
+		if p.Status != event.ToolStatusOk && !c.none {
+			for _, id := range c.got {
+				f.checkEnded(id)
+			}
+			f.checkUndone(c.check)
+		}
 	case p.Status != event.ToolStatusOk && f.createWaiting(p.ToolID):
 		// A create_session call that failed before its child.started: no session ran. One that ended ok waits on: its
 		// child.started may come after the call's end.
@@ -1989,6 +2036,11 @@ func (f *Fold) head() string {
 		}
 	}
 	return ""
+}
+
+// roundStarted: tool is a plan reviewer's create_session call a child.started came for.
+func (f *Fold) roundStarted(tool string) bool {
+	return slices.ContainsFunc(f.creates, func(c create) bool { return c.tool == tool && len(c.got) > 0 })
 }
 
 func (f *Fold) createWaiting(tool string) bool {

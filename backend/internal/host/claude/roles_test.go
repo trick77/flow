@@ -97,7 +97,9 @@ func TestSpecRole(t *testing.T) {
 	prompt, defs := SpecRole()
 	for _, want := range []string{"## Spec session", "never build it", "Never commit, push, merge, tag or open a pull request",
 		"`role: plan-reviewer`", "`wait_for_sessions`", "the owner's request and answers word for word, the whole plan",
-		"Flow ends it once the owner approves", "`send_message` to the SAME session", "Start no other session",
+		"Flow ends them once the owner approves", "ONE `create_session`", "`wait_for_sessions` with ALL of them",
+		"an objection raised twice counts once", "that answer stands", "`send_message` to EACH session of the round, " +
+			"all as parallel calls in one message", "never a second `create_session` while it is open", "Start no other session",
 		"`mock-writer`", "in `.scratch/mock/` of the worktrees' parent directory, never in a worktree", "Approved: end your turn",
 		"A mock needs no plan and no `ExitPlanMode`", "a new `mock-writer` run, never `SendMessage` to the last one",
 		"A session forked from this one to build the approved plan is told so by a `[Flow: …]` note: these rules " +
@@ -253,6 +255,22 @@ func TestNewStartSpec_fromSpec(t *testing.T) {
 	s.FromSpec = false
 	if got := NewStartSpec(s, adapterkit.AgentState{}); got.RolePrompt != orchestratorSessionsPrompt {
 		t.Errorf("not from a spec: prompt %q", got.RolePrompt)
+	}
+}
+
+// An orchestrator whose plan reviewers are sessions checks with one create that starts every reviewer, waits for all,
+// lets an answer stand when another reviewer failed and ends each.
+func TestRole_sessionsPlanCheckRound(t *testing.T) {
+	t.Parallel()
+	for _, want := range []string{"ONE `create_session` with `role: plan-reviewer`", "`wait_for_sessions` on ALL its ids",
+		"An objection twice counts once", "Answers stand; `send_message` the rest once",
+		"none: `end_session` each, one retry, then ask the owner", "Then `end_session` each"} {
+		if !strings.Contains(orchestratorSessionsPrompt, want) {
+			t.Errorf("prompt lacks %q", want)
+		}
+	}
+	if strings.Contains(orchestratorPrompt, "ONE `create_session`") {
+		t.Error("the subagent orchestrator's plan check names a review round")
 	}
 }
 

@@ -87,6 +87,18 @@ func TestPlanChecked_sendAndTurnEnd(t *testing.T) {
 	wantChecked(t, l2, false, "message to no review session")
 }
 
+// A create that starts a round of two review sessions is one call: its end sets the fact.
+func TestPlanChecked_round(t *testing.T) {
+	l := newSpecLog(t)
+	pcStarted(l, "c1", "mcp__flow__create_session", pcReviewer)
+	for _, id := range []string{"rv1", "rv2"} {
+		l.add(event.KindChildStarted, event.ChildStarted{Session: id, Title: "plan check", Mode: event.PermissionModePlan})
+	}
+	wantChecked(t, l, false, "round started, its call not ended")
+	pcFinished(l, "c1", event.ToolStatusOk)
+	wantChecked(t, l, true, "round's call ended ok")
+}
+
 // Outside a spec course the fact is never set: the guard asks only a spec session's host.
 func TestPlanChecked_orchestrator(t *testing.T) {
 	l := newLog(t)
