@@ -598,8 +598,17 @@ func refuse(format string, args ...any) error {
 	return apitypes.Fail(apitypes.ErrorCodeInvalidRequest, fmt.Sprintf(format, args...))
 }
 
+// roundID is the request id of the review session at index i of a round (0: the first): reqID, then reqID/2, reqID/3…
+func roundID(reqID string, i int) string {
+	if i == 0 {
+		return reqID
+	}
+	return reqID + "/" + strconv.Itoa(i+1)
+}
+
 // childCreate starts a session for caller; reqID is the request's id, the first message's clientId, so a request
-// flowd sends again answers the session it made.
+// flowd sends again answers the session it made. A create with a role starts a round: one review session per model
+// that can read the plan (planReviewers), all on the same prompt; the reply is the first, the others in its Reviews.
 func (s *Service) childCreate(ctx context.Context, reqID string, caller Session, in flowdproto.ChildCreate) (
 	flowdproto.ChildInfo, error) {
 	defer s.Lock("children-" + caller.ID)()
@@ -607,7 +616,24 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		if se.ParentID == nil || *se.ParentID != caller.ID {
 			return flowdproto.ChildInfo{}, refuse("request id %s is taken", reqID)
 		}
-		return s.childInfo(ctx, se)
+		info, err := s.childInfo(ctx, se)
+		if err != nil || se.ReviewRole == "" {
+			return info, err
+		}
+		for i := 1; ; i++ {
+			r, err := s.Store.ByClientID(ctx, roundID(reqID, i))
+			if errors.Is(err, ErrNotFound) || (err == nil && (r.ParentID == nil || *r.ParentID != caller.ID)) {
+				return info, nil
+			}
+			if err != nil {
+				return flowdproto.ChildInfo{}, err
+			}
+			ri, err := s.childInfo(ctx, r)
+			if err != nil {
+				return flowdproto.ChildInfo{}, err
+			}
+			info.Reviews = append(info.Reviews, ri)
+		}
 	} else if !errors.Is(err, ErrNotFound) {
 		return flowdproto.ChildInfo{}, err
 	}
@@ -643,24 +669,61 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	if strings.TrimSpace(in.Prompt) == "" {
 		return flowdproto.ChildInfo{}, refuse("a prompt is required")
 	}
+	_, keyed, err := storedKeys(ctx, s.Keys)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	// The whole round is checked before any of it is made: its models, the limit, an open round.
+	var reviewers []apitypes.CompositionRole
+	if in.Role != "" {
+		var ok bool
+		reviewers, ok = table.planReviewers(keyed)
+		switch {
+		case ok:
+		case spec:
+			return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,
+				"the model that reads a spec of "+caller.Model+" has no stored key")
+		case s.Keys == nil:
+			// No credentials to go by: OpenCode's default model alone.
+			reviewers = []apitypes.CompositionRole{{Name: planReviewerName, Provider: apitypes.ProviderOpencode,
+				Session: true, Model: table.defaultModel(apitypes.ProviderOpencode)}}
+		default:
+			return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,
+				"no key of an OpenCode model is stored: no model can read the plan")
+		}
+	}
 	children, err := s.Store.Children(ctx, caller.ID)
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
 	}
 	limit := cmp.Or(s.MaxChildren, defaultMaxChildren)
-	count, what := unfinished(children), "started"
+	count, what, n := unfinished(children), "started", 1
 	if in.Role != "" {
-		count, what = unfinishedReviews(children), "review"
+		count, what, n = unfinishedReviews(children), "review", len(reviewers)
 	}
-	if count >= limit {
+	if count+n > limit {
 		return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeTooManySessions,
 			fmt.Sprintf("at most %d %s sessions at a time", limit, what))
 	}
-	// A spec session keeps its review session, finished or not, until the owner approves: it holds the version it read
-	// and its objections, so a further check goes to it.
-	if i := slices.IndexFunc(children, func(c Session) bool { return c.ReviewRole != "" && !over(c) }); spec && i >= 0 {
-		return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeTooManySessions, "your review session "+
-			children[i].ID+" is still open: send_message to it with what changed, then wait_for_sessions")
+	// A spec session keeps its review round, finished or not, until the owner approves: each session holds the version
+	// it read and its objections, so a further check goes to them.
+	if spec {
+		var open []string
+		for _, c := range children {
+			if c.ReviewRole != "" && !over(c) {
+				open = append(open, c.ID)
+			}
+		}
+		switch len(open) {
+		case 0:
+		case 1:
+			return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeTooManySessions, "your review session "+
+				open[0]+" is still open: send_message to it with what changed, then wait_for_sessions")
+		default:
+			return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeTooManySessions, "your review sessions "+
+				strings.Join(open, ", ")+" are still open: send_message to each with what changed, then "+
+				"wait_for_sessions with all of them")
+		}
 	}
 	// Never above the caller's mode as it is now; the caller's mode is the cap the started session keeps.
 	mode := cmp.Or(in.Mode, event.PermissionMode(caller.Mode))
@@ -677,23 +740,9 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		return flowdproto.ChildInfo{}, refuse("composition %s has no leading provider", comp.ID)
 	}
 	_, composed := table.compositionByID(in.Model)
-	_, keyed, err := storedKeys(ctx, s.Keys)
-	if err != nil {
-		return flowdproto.ChildInfo{}, err
-	}
 	switch {
-	case spec:
-		// The OpenCode model that reads a spec session's plan; no effort: the model's default.
-		r, ok := table.specReviewer(keyed)
-		if !ok {
-			return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,
-				"the model that reads a spec of "+caller.Model+" has no stored key")
-		}
-		create.Provider, create.Model = apitypes.ProviderOpencode, r.ID
 	case in.Role != "":
-		// No effort: the model's default.
-		r := table.planReviewer(comp, keyed)
-		create.Provider, create.Model = r.Provider, r.Model
+		// Each reviewer's model, set as its session is made; no effort: the model's default.
 	case inWorktree:
 		if in.Provider != "" || in.Model != "" || len(in.Repos) > 0 {
 			return flowdproto.ChildInfo{}, refuse("leave provider, model and repos out: a session started here " +
@@ -727,7 +776,7 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	}
 	// The composition's model, not the agent's choice: without its key the session would start (flowd refuses only
 	// when no provider key is stored at all) and fail its first turn.
-	if s.Keys != nil && (inWorktree || orchestrates) {
+	if s.Keys != nil && in.Role == "" && (inWorktree || orchestrates) {
 		if via := table.missingKey(create.Provider, create.Model, keyed); via != "" {
 			return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,
 				fmt.Sprintf("no key of the provider %s is stored: %s cannot run", via, create.Model))
@@ -749,18 +798,51 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	if in.Role != "" {
 		link.ModeCap = string(event.PermissionModePlan) // nobody raises a reviewer, the owner neither
 	}
+	if in.Role == "" {
+		info, _, err := s.startChild(ctx, caller, create, link)
+		return info, err
+	}
+	// One after another under the caller's lock: each is made in milliseconds, their turns then run at once. A round
+	// stands whole or not at all: one that fails ends those made before it.
+	var first flowdproto.ChildInfo
+	var made []string
+	for i, r := range reviewers {
+		create.Provider, create.Model = r.Provider, r.Model
+		create.Message = &apitypes.MessageCreate{ClientID: roundID(reqID, i), Text: in.Prompt}
+		info, id, err := s.startChild(ctx, caller, create, link)
+		if id != "" {
+			made = append(made, id)
+		}
+		if err != nil {
+			s.endRound(ctx, caller.ID, made)
+			return flowdproto.ChildInfo{}, err
+		}
+		if i == 0 {
+			first = info
+		} else {
+			first.Reviews = append(first.Reviews, info)
+		}
+	}
+	return first, nil
+}
+
+// startChild makes the session create describes for caller and tells caller's log; id is the session's once its row
+// is made, set with an error after that too.
+func (s *Service) startChild(ctx context.Context, caller Session, create apitypes.SessionCreate, link *parentLink) (
+	info flowdproto.ChildInfo, id string, err error) {
 	created, err := s.create(ctx, create, link)
 	if err != nil {
-		return flowdproto.ChildInfo{}, err
+		return flowdproto.ChildInfo{}, "", err
 	}
-	child, err := s.Store.Get(ctx, created.Summary.ID)
+	id = created.Summary.ID
+	child, err := s.Store.Get(ctx, id)
 	if err != nil {
-		return flowdproto.ChildInfo{}, err
+		return flowdproto.ChildInfo{}, id, err
 	}
 	s.Publish(ctx, child.ID)
-	info, err := s.childInfo(ctx, child)
+	info, err = s.childInfo(ctx, child)
 	if err != nil {
-		return flowdproto.ChildInfo{}, err
+		return flowdproto.ChildInfo{}, id, err
 	}
 	// The parent's log tells the owner what it started; the create stands without it.
 	if _, err := s.Command(ctx, caller.ID, "child-"+child.ID, event.CmdChildStart, event.ChildStart{
@@ -769,7 +851,20 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		s.Log.Warn("control: telling the parent of its started session", "session", caller.ID, "child", child.ID,
 			"err", err)
 	}
-	return info, nil
+	return info, id, nil
+}
+
+// endRound ends the review sessions of a round whose create failed, as endSpecReview does, with the caller's
+// children lock held. A failure is logged only.
+func (s *Service) endRound(ctx context.Context, caller string, ids []string) {
+	for _, id := range ids {
+		func() {
+			defer s.Lock(id)()
+			if err := s.endLocked(ctx, id); err != nil {
+				s.Log.Warn("ending a review session of a failed round", "session", caller, "review", id, "err", err)
+			}
+		}()
+	}
 }
 
 // endUnlessQueued ends the review session if no message waits in its queue and it is still abandoned under its lock: a

@@ -38,6 +38,9 @@ const (
 		"else is left to do."
 	childReviewCreated = "It checks the plan and sends no report. Call `wait_for_sessions` with it in this " +
 		"turn; the answer holds its result."
+	// childReviewsCreated is childReviewCreated for a round of several review sessions.
+	childReviewsCreated = "They check the plan in parallel and send no report. Call `wait_for_sessions` with all of " +
+		"them in this turn; the answer holds their results."
 	childSent     = "Sent."
 	childSentPeer = "Sent. It answers by itself with a message when its turn ends: do not wait for it, end your turn " +
 		"when nothing else is left to do."
@@ -273,7 +276,14 @@ func (s *server) createSessionTool() tool {
 				return childBadReply, true
 			}
 			if a.Role != "" {
-				return infoLine(info) + "\n" + childReviewCreated, false
+				if len(info.Reviews) == 0 {
+					return infoLine(info) + "\n" + childReviewCreated, false
+				}
+				b := infoLine(info)
+				for _, r := range info.Reviews {
+					b += "\n" + infoLine(r)
+				}
+				return b + "\n" + childReviewsCreated, false
 			}
 			return infoLine(info) + "\n" + childCreated, false
 		},

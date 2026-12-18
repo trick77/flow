@@ -223,7 +223,7 @@ func TestComposition_efforts(t *testing.T) {
 		for _, c := range spec.Compositions {
 			for _, role := range append([]apitypes.CompositionRole{c.Orchestrator}, c.Subagents...) {
 				p := cmp.Or(role.Provider, lead)
-				if _, ok := providerSpecs[p].model(role.Model); !ok {
+				if _, ok := providerSpecs[p].model(role.Model); !ok && !reviewerRole(role) {
 					t.Errorf("%s: %s does not list %s's model %s", c.ID, p, role.Name, role.Model)
 				}
 				if !providerSpecs.takesEffort(p, role.Model, string(role.Effort)) {

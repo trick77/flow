@@ -68,29 +68,33 @@ func (t providerTable) implementer(c apitypes.Composition) (r apitypes.Compositi
 	return r, true
 }
 
-// planReviewer is what a review session started by an orchestrator of this composition runs on: its plan-reviewer role
-// when that is a session, else (a Claude subagent's, as in orchestrated) OpenCode's default model with these provider
-// keys stored (keyedDefault). No effort ("") is the model's default.
-func (t providerTable) planReviewer(c apitypes.Composition, keyed map[string]bool) apitypes.CompositionRole {
-	i := slices.IndexFunc(c.Subagents, func(r apitypes.CompositionRole) bool { return r.Name == planReviewerName })
-	if i >= 0 && c.Subagents[i].Session {
-		return c.Subagents[i]
+// specReviewers are the models that read the plan of a spec session, each in a review session of its own, all at
+// once: every OpenCode model whose key is stored, in table order (review sessions are OpenCode sessions). A spec session
+// runs on Claude, so the spec is never read by the model that wrote it. ok false when none can run.
+func (t providerTable) specReviewers(keyed map[string]bool) (rs []apitypes.ModelInfo, ok bool) {
+	for _, m := range t[apitypes.ProviderOpencode].Models {
+		if t.missingKey(apitypes.ProviderOpencode, m.ID, keyed) == "" {
+			rs = append(rs, m)
+		}
 	}
-	return apitypes.CompositionRole{Name: planReviewerName, Provider: apitypes.ProviderOpencode,
-		Model: t.keyedDefault(apitypes.ProviderOpencode, keyed)}
+	return rs, len(rs) > 0
 }
 
-// specReviewer is the model that reads the plan of a spec session: an OpenCode one, as review sessions are OpenCode
-// sessions, its default with these keys stored (keyedDefault). A spec session runs on Claude, so the spec is never read
-// by the model that wrote it. ok false when that model cannot run: its key is not stored.
-func (t providerTable) specReviewer(keyed map[string]bool) (r apitypes.ModelInfo, ok bool) {
-	id := t.keyedDefault(apitypes.ProviderOpencode, keyed)
-	r, listed := t[apitypes.ProviderOpencode].model(id)
-	if !listed || t.missingKey(apitypes.ProviderOpencode, id, keyed) != "" {
-		return apitypes.ModelInfo{}, false
+// planReviewers are what the review sessions an orchestrator starts run on, one session per role: the models of
+// specReviewers, the same for every composition (orchestrated's Claude subagent plan-reviewer is no session and stays
+// its own). No effort ("") is the model's default. ok false when none can run.
+func (t providerTable) planReviewers(keyed map[string]bool) (rs []apitypes.CompositionRole, ok bool) {
+	ms, ok := t.specReviewers(keyed)
+	for _, m := range ms {
+		rs = append(rs, apitypes.CompositionRole{Name: planReviewerName, Provider: apitypes.ProviderOpencode,
+			Session: true, Model: m.ID})
 	}
-	return r, true
+	return rs, ok
 }
+
+// reviewerRole reports whether the role is a review session whose model the stored keys decide (planReviewers): a
+// session role that names no model.
+func reviewerRole(r apitypes.CompositionRole) bool { return r.Session && r.Model == "" }
 
 // writesSpec reports whether the provider lists the model as one that writes specs (its entry's Spec): the table's
 // fact alone, whether its reviewer can run or not.
@@ -120,8 +124,9 @@ type Keys interface {
 // runs one of its models. An unavailable provider still lists its models, so the picker can show them disabled and say
 // a key is missing: the contract's available=false means "no key", not "not built". A provider's default model is the
 // one the stored keys run (keyedDefault). A composition is available when its leading provider is, its implementer's
-// model is listed and can run, and the key of every role's model that runs as a session is stored. A model offers spec
-// when its entry writes specs and the specReviewer can run.
+// model is listed and can run, the key of every role's model that runs as a session is stored, and, for a reviewer role
+// the keys decide (reviewerRole), a reviewer can run. A model offers spec when its entry writes specs and a
+// specReviewers model can run.
 func (t providerTable) catalog(ctx context.Context, keys Keys, signedIn func(context.Context) bool) (
 	apitypes.AgentCatalog, error) {
 	list, keyed, err := storedKeys(ctx, keys)
@@ -130,7 +135,20 @@ func (t providerTable) catalog(ctx context.Context, keys Keys, signedIn func(con
 	}
 	out := apitypes.AgentCatalog{Modes: catalogModes}
 	available := map[apitypes.Provider]bool{}
-	reviewer, reviewed := t.specReviewer(keyed)
+	reviewers, reviewed := t.specReviewers(keyed)
+	var labels []string
+	for _, r := range reviewers {
+		labels = append(labels, r.Label)
+	}
+	// A served role always names its model: with no reviewer that can run, the plan reviewer is listed on every OpenCode
+	// model (the composition is unavailable then).
+	shown, _ := t.planReviewers(keyed)
+	if !reviewed {
+		for _, m := range t[apitypes.ProviderOpencode].Models {
+			shown = append(shown, apitypes.CompositionRole{Name: planReviewerName, Provider: apitypes.ProviderOpencode,
+				Session: true, Model: m.ID})
+		}
+	}
 	for _, p := range apitypes.ProviderValues {
 		spec, ok := t[p]
 		if !ok {
@@ -141,13 +159,13 @@ func (t providerTable) catalog(ctx context.Context, keys Keys, signedIn func(con
 		if info.Models == nil {
 			info.Models = []apitypes.ModelInfo{} // required by the contract: never null
 		}
-		// A clone: the table is never written. The entry's Spec says the model writes specs; offered only while the
+		// A clone: the table is never written. The entry's Spec says the model writes specs; offered only while a
 		// reviewer can run.
 		for i := range info.Models {
 			m := &info.Models[i]
 			m.Spec = m.Spec && reviewed
 			if m.Spec {
-				m.SpecReviewer = reviewer.Label
+				m.SpecReviewers = slices.Clone(labels)
 			}
 		}
 		// By name, sign-in: Claude has its own credential modes, OpenCode a key per model's provider.
@@ -170,7 +188,17 @@ func (t providerTable) catalog(ctx context.Context, keys Keys, signedIn func(con
 			c.Available = known && listed && info.Available && available[r.Provider] && (m.Via == "" || keyed[m.Via]) &&
 				!slices.ContainsFunc(c.Subagents, func(r apitypes.CompositionRole) bool {
 					return r.Session && t.missingKey(r.Provider, r.Model, keyed) != ""
-				})
+				}) && (reviewed || !slices.ContainsFunc(c.Subagents, reviewerRole))
+			// A new slice: the table's is shared. A reviewer role comes once per model it runs on.
+			roles := make([]apitypes.CompositionRole, 0, len(c.Subagents)+len(shown))
+			for _, r := range c.Subagents {
+				if reviewerRole(r) {
+					roles = append(roles, shown...)
+					continue
+				}
+				roles = append(roles, r)
+			}
+			c.Subagents = roles
 			info.Compositions = append(info.Compositions, c)
 		}
 	}

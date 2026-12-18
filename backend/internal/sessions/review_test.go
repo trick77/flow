@@ -89,35 +89,87 @@ func TestReview_create(t *testing.T) {
 	}
 }
 
-// A reviewer runs on its composition's plan-reviewer model, refused while that model's key is missing; where the
-// plan reviewer is a subagent (orchestrated), on OpenCode's default model the stored keys run.
+// A review round runs on every OpenCode model whose key is stored, whatever the composition (orchestrated's subagent
+// plan reviewer included): orchestrated-mimo's reviewer runs on DeepSeek with only that key, whether the composition
+// can run being the catalog's matter. No key: refused, nothing made.
 func TestReview_compositionModel(t *testing.T) {
 	deepseek := storedKey{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "deepseek"}
 	xiaomi := storedKey{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "xiaomi"}
-	const mimo = "xiaomi-token-plan-sgp/mimo-v2.6-pro"
+	const mimo = opencodeMimoModel
 
 	r, lead := leadRig(t, apitypes.OrchestratedMimo)
-	r.svc.Keys = keyList{deepseek}
+	r.svc.Keys = keyList{}
 	_, err := r.svc.childCreate(t.Context(), "c0", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p",
 		Role: flowdproto.ReviewRolePlan})
-	failsWith(t, "no xiaomi key", err, apitypes.ErrorCodeProviderUnavailable)
+	failsWith(t, "no OpenCode key", err, apitypes.ErrorCodeProviderUnavailable)
 	if children, err := r.svc.Store.Children(t.Context(), lead.ID); err != nil || len(children) != 0 {
 		t.Errorf("children %+v, %v", children, err)
 	}
+	r.svc.Keys = keyList{deepseek}
+	if revs := round(t, r, "c1", lead); len(revs) != 1 || revs[0].Model != opencodeDefaultModel {
+		t.Errorf("orchestrated-mimo reviewers with only deepseek %+v", revs)
+	}
 	r.svc.Keys = keyList{xiaomi}
-	if c := reviewer(t, r, "c1", lead); c.Provider != "opencode" || c.Model != mimo || c.Effort != "default" {
+	if c := reviewer(t, r, "c2", lead); c.Provider != "opencode" || c.Model != mimo || c.Effort != "default" {
 		t.Errorf("orchestrated-mimo reviewer %+v", c)
 	}
 
 	r, lead = leadRig(t, apitypes.Orchestrated)
 	r.svc.Keys = keyList{xiaomi}
-	if c := reviewer(t, r, "c1", lead); c.Provider != "opencode" || c.Model != mimo {
-		t.Errorf("orchestrated reviewer with only xiaomi %+v", c)
+	if revs := round(t, r, "c1", lead); len(revs) != 1 || revs[0].Model != mimo {
+		t.Errorf("orchestrated reviewers with only xiaomi %+v", revs)
 	}
 	r.svc.Keys = keyList{deepseek, xiaomi}
-	if c := reviewer(t, r, "c2", lead); c.Provider != "opencode" ||
-		c.Model != providerSpecs.defaultModel(apitypes.ProviderOpencode) {
-		t.Errorf("orchestrated reviewer with both keys %+v", c)
+	if revs := round(t, r, "c2", lead); len(revs) != 2 || revs[0].Model != opencodeDefaultModel ||
+		revs[1].Model != mimo {
+		t.Errorf("orchestrated reviewers with both keys %+v", revs)
+	}
+}
+
+// With both keys an orchestrator's create starts a round of two review sessions, one per OpenCode model, on the same
+// prompt in plan in its worktrees; the same request again answers the same two.
+func TestReview_round(t *testing.T) {
+	for _, id := range []string{apitypes.OrchestratedOpencode, apitypes.OrchestratedMimo} {
+		r, lead := leadRig(t, id)
+		r.svc.Keys = bothKeys
+		lead = setMode(t, r, lead.ID, "auto")
+		revs := round(t, r, "c1", lead)
+		var models []string
+		for _, rev := range revs {
+			models = append(models, rev.Model)
+			if rev.Provider != "opencode" || rev.Mode != "plan" || rev.ModeCap != "plan" ||
+				rev.ReviewRole != "plan-reviewer" || rev.WorksIn == nil || *rev.WorksIn != lead.ID ||
+				rev.ParentID == nil || *rev.ParentID != lead.ID {
+				t.Errorf("%s reviewer %+v", id, rev)
+			}
+			if p := firstPrompt(t, r, rev.ID); p != "look at it" {
+				t.Errorf("%s %s prompt %q", id, rev.ID, p)
+			}
+		}
+		if strings.Join(models, ",") != opencodeDefaultModel+","+opencodeMimoModel {
+			t.Errorf("%s models %v", id, models)
+		}
+		if again := round(t, r, "c1", lead); len(again) != 2 || again[0].ID != revs[0].ID || again[1].ID != revs[1].ID {
+			t.Errorf("%s sent again: %v", id, again)
+		}
+	}
+}
+
+// A round counts against the review limit whole: four unfinished reviews and a round of two exceed five.
+func TestReview_roundLimit(t *testing.T) {
+	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
+	for _, id := range []string{"r1", "r2", "r3", "r4"} {
+		move(t, r, reviewer(t, r, id, lead).ID, "working", 100, "x")
+	}
+	r.svc.Keys = bothKeys
+	_, err := r.svc.childCreate(t.Context(), "c", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p",
+		Role: flowdproto.ReviewRolePlan})
+	failsWith(t, "a round of two", err, apitypes.ErrorCodeTooManySessions)
+	if err == nil || !strings.Contains(err.Error(), "at most 5 review sessions at a time") {
+		t.Errorf("refusal %v", err)
+	}
+	if children, err := r.svc.Store.Children(t.Context(), lead.ID); err != nil || len(children) != 4 {
+		t.Errorf("children %d, %v", len(children), err)
 	}
 }
 

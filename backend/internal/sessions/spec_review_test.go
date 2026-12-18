@@ -1,8 +1,11 @@
 package sessions
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -60,6 +63,136 @@ func TestSpecReview_create(t *testing.T) {
 	failsWith(t, "no OpenCode key", err, apitypes.ErrorCodeProviderUnavailable)
 	r.svc.Keys = keyList{{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "deepseek"}}
 	reviewer(t, r, "c4", spec)
+}
+
+// bothKeys are the keys of both OpenCode models: a review round of two.
+var bothKeys = keyList{{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "deepseek"},
+	{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "xiaomi"}}
+
+// round starts a review round of lead's and returns its sessions' rows, the first first.
+func round(t *testing.T, r *rig, reqID string, lead Session) []Session {
+	t.Helper()
+	got, err := r.svc.childCreate(t.Context(), reqID, lead, flowdproto.ChildCreate{Title: "Review " + reqID,
+		Prompt: "look at it", Role: flowdproto.ReviewRolePlan})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := []Session{row(t, r, got.Session)}
+	for _, c := range got.Reviews {
+		if len(c.Reviews) > 0 || c.ReviewRole != "plan-reviewer" || c.Mode != event.PermissionModePlan {
+			t.Errorf("further review %+v", c)
+		}
+		out = append(out, row(t, r, c.Session))
+	}
+	return out
+}
+
+// firstPrompt is the text of the session's first message.
+func firstPrompt(t *testing.T, r *rig, id string) string {
+	t.Helper()
+	var text string
+	eventually(t, "the first message of "+id, func() bool {
+		for _, e := range logOf(t, r, id) {
+			if e.Kind != event.KindMessageUser {
+				continue
+			}
+			if p, err := e.Payload(); err == nil {
+				text = p.(*event.UserMessage).Text
+				return true
+			}
+		}
+		return false
+	})
+	return text
+}
+
+// With both OpenCode keys one create starts a round of two review sessions, one per model, on the same prompt in plan;
+// the same request again answers the same two. A further create names both, each takes a message, the owner's approval
+// ends both. With one key the round is one session on its model.
+func TestSpecReview_round(t *testing.T) {
+	r, spec := specRig(t)
+	r.svc.Keys = bothKeys
+	ctx := t.Context()
+	revs := round(t, r, "c1", spec)
+	var models []string
+	for _, rev := range revs {
+		models = append(models, rev.Model)
+		if rev.Provider != "opencode" || rev.Mode != "plan" || rev.ModeCap != "plan" ||
+			rev.ReviewRole != "plan-reviewer" || rev.Title != "Review c1" || rev.WorksIn == nil ||
+			*rev.WorksIn != spec.ID || rev.ParentID == nil || *rev.ParentID != spec.ID {
+			t.Errorf("reviewer %+v", rev)
+		}
+		if p := firstPrompt(t, r, rev.ID); p != "look at it" {
+			t.Errorf("%s prompt %q", rev.ID, p)
+		}
+	}
+	if strings.Join(models, ",") != opencodeDefaultModel+","+opencodeMimoModel {
+		t.Fatalf("models %v", models)
+	}
+	again := round(t, r, "c1", spec)
+	if len(again) != 2 || again[0].ID != revs[0].ID || again[1].ID != revs[1].ID {
+		t.Errorf("sent again: %v, want %v", again, revs)
+	}
+	_, err := r.svc.childCreate(ctx, "c2", spec, flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "plan-reviewer"})
+	failsWith(t, "a second round", err, apitypes.ErrorCodeTooManySessions)
+	if want := "your review sessions " + revs[0].ID + ", " + revs[1].ID + " are still open: send_message to each " +
+		"with what changed, then wait_for_sessions with all of them"; err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("refusal %v, want %s", err, want)
+	}
+	for i, rev := range revs {
+		if _, err := r.svc.childSend(ctx, "m"+strconv.Itoa(i), spec, flowdproto.ChildSend{Session: rev.ID,
+			Text: "Changed since: step 2."}); err != nil {
+			t.Errorf("message to %s: %v", rev.ID, err)
+		}
+	}
+	r.svc.endSpecReview(ctx, spec.ID)
+	for _, rev := range revs {
+		if !over(row(t, r, rev.ID)) {
+			t.Errorf("%s not ended", rev.ID)
+		}
+	}
+	r.svc.Keys = keyList{{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "xiaomi"}}
+	if one := round(t, r, "c3", spec); len(one) != 1 || one[0].Model != opencodeMimoModel {
+		t.Errorf("one key: %+v", one)
+	}
+}
+
+// failingCreate fails the store's create number fail, counted from 1.
+type failingCreate struct {
+	Store
+	n, fail int
+}
+
+func (f *failingCreate) Create(ctx context.Context, se Session, wts []Worktree) error {
+	f.n++
+	if f.n == f.fail {
+		return errors.New("disk full")
+	}
+	return f.Store.Create(ctx, se, wts)
+}
+
+// A round whose second session cannot be made leaves none open: the first is ended, and the create fails.
+func TestSpecReview_roundFails(t *testing.T) {
+	r, spec := specRig(t)
+	r.svc.Keys = bothKeys
+	r.svc.Store = &failingCreate{Store: r.svc.Store, fail: 2}
+	ctx := t.Context()
+	_, err := r.svc.childCreate(ctx, "c1", spec, flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "plan-reviewer"})
+	if err == nil {
+		t.Fatal("the round stood")
+	}
+	children, err := r.svc.Store.Children(ctx, spec.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(children) != 1 || children[0].ReviewRole == "" {
+		t.Fatalf("children %+v", children)
+	}
+	for _, c := range children {
+		if !over(c) {
+			t.Errorf("review session %s left open", c.ID)
+		}
+	}
 }
 
 // A spec session's review session survives its answer: once that turn ended, was told and the quiet time is over, a further create is refused and leaves it, and a further send_message

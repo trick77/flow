@@ -799,6 +799,9 @@ type ChildInfo struct {
 	Project string `json:"project,omitempty"` // the project's name
 	Task    string `json:"task,omitempty"`    // head of the message that started the current or last turn
 	Recap   string `json:"recap,omitempty"`
+	// Reviews are the further review sessions of the same round, set only in child.create's reply to a create with a
+	// role: one review session per model that can read the plan, this one the first.
+	Reviews []ChildInfo `json:"reviews,omitempty"`
 }
 
 // JobKind is a long sandbox-wide task flowd runs as its own unit (layout.JobUnit), logging to layout.JobLog: it

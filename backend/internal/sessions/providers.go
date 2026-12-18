@@ -11,8 +11,8 @@ import (
 type providerSpec struct {
 	// Models are the models the composer offers, kept by hand: a provider accepts any model id, and Flow asks no API for
 	// a list. Via names the key that runs a model; a model without one runs on the provider's own sign-in. Spec: the
-	// model writes specs (a spec session may run on it), Claude models only; the catalog clears it while the
-	// specReviewer cannot run.
+	// model writes specs (a spec session may run on it), Claude models only; the catalog clears it while no
+	// specReviewers model can run.
 	Models []apitypes.ModelInfo
 	// DefaultModel is the model a new session gets unless the owner picks another; one of Models.
 	DefaultModel string
@@ -57,7 +57,8 @@ var providerSpecs = providerTable{
 		// subagents of the orchestrator's own process, or OpenCode sessions the orchestrator starts, the implementer's
 		// working in its worktrees. The orchestrator plans and runs the loop on Fable; another model checks the plan once,
 		// from its text alone, and writes the code. No role names an effort: each runs at its model's own, the owner's
-		// decision. Fixed by decision, not configurable; read by session creation, the
+		// decision. A plan reviewer that is a session names no model: every OpenCode model with a stored key reads the plan,
+		// each in a session of its own (planReviewers). Fixed by decision, not configurable; read by session creation, the
 		// host's spec and the child-session rules.
 		Compositions: []apitypes.Composition{
 			{
@@ -77,8 +78,7 @@ var providerSpecs = providerTable{
 					exploreRole,
 					{Name: implementerName, Provider: apitypes.ProviderOpencode, Session: true,
 						Model: opencodeDefaultModel},
-					{Name: planReviewerName, Provider: apitypes.ProviderOpencode, Session: true,
-						Model: opencodeDefaultModel},
+					{Name: planReviewerName, Provider: apitypes.ProviderOpencode, Session: true},
 					acceptanceRole,
 				},
 			},
@@ -89,8 +89,7 @@ var providerSpecs = providerTable{
 					exploreRole,
 					{Name: implementerName, Provider: apitypes.ProviderOpencode, Session: true,
 						Model: opencodeMimoModel},
-					{Name: planReviewerName, Provider: apitypes.ProviderOpencode, Session: true,
-						Model: opencodeMimoModel},
+					{Name: planReviewerName, Provider: apitypes.ProviderOpencode, Session: true},
 					acceptanceRole,
 				},
 			},
@@ -120,7 +119,7 @@ var providerSpecs = providerTable{
 }
 
 // opencodeDefaultModel is OpenCode's default model while its key is stored or none is, which the
-// orchestrated-opencode composition's OpenCode roles run on too; opencodeMimoModel the orchestrated-mimo one's.
+// orchestrated-opencode composition's implementer runs on too; opencodeMimoModel the orchestrated-mimo one's.
 const (
 	opencodeDefaultModel = "deepseek/deepseek-flash"
 	opencodeMimoModel    = "xiaomi-token-plan-sgp/mimo-v2.6-pro"
