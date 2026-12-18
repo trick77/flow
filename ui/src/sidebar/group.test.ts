@@ -10,16 +10,24 @@ import {
   byLastUse,
   cutRows,
   endedSpec,
+  heldSection,
+  holdInProject,
+  holdInStatus,
   layoutByProject,
   layoutByStatus,
   nest,
+  orderRows,
   orderSessions,
+  placeInProject,
+  placeInStatus,
   rowSection,
   rowStatus,
   sectionOf,
   shelved,
   shownEnded,
   type Row,
+  type SectionId,
+  type StatusLayout,
 } from "./group";
 import { applyAnswer, applyAppEvent } from "./useSessions";
 
@@ -637,5 +645,90 @@ describe("applyAnswer", () => {
         session: b,
       }).sessions,
     ).toEqual([lists.sessions[0], b]);
+  });
+});
+
+describe("the selected row's hold", () => {
+  const at = (m: number) => `2026-11-26T10:${String(m).padStart(2, "0")}:00Z`;
+  const list = [
+    s("a", "idle", at(5)),
+    s("b", "idle", at(4)),
+    s("c", "idle", at(3)),
+    s("w", "working", at(2)),
+  ];
+  const section = (l: StatusLayout, id: SectionId) =>
+    l.sections[id].map((r) => r.session.id);
+
+  it("keeps section and index while status and activity change", () => {
+    const hold = placeInStatus(layoutByStatus(list), "b");
+    expect(hold).toEqual({ rowId: "b", section: "idle", index: 1 });
+    const sent = list.map((x) =>
+      x.id === "b"
+        ? { ...x, status: "working" as const, lastActivityAt: at(9) }
+        : x,
+    );
+    expect(section(layoutByStatus(sent), "working")).toEqual(["b", "w"]);
+    const held = holdInStatus(layoutByStatus(sent), hold);
+    expect(section(held, "idle")).toEqual(["a", "b", "c"]);
+    expect(section(held, "working")).toEqual(["w"]);
+    expect(orderRows(sent, hold).map((r) => r.session.id)).toEqual([
+      "a",
+      "b",
+      "c",
+      "w",
+    ]);
+  });
+
+  it("clamps the index and leaves a pinned, shelved or gone row alone", () => {
+    const hold = { rowId: "w", section: "idle" as const, index: 9 };
+    expect(section(holdInStatus(layoutByStatus(list), hold), "idle")).toEqual([
+      "a",
+      "b",
+      "c",
+      "w",
+    ]);
+    for (const extra of [{ pinned: true }, { settled: true }]) {
+      const moved = list.map((x) => (x.id === "w" ? { ...x, ...extra } : x));
+      const l = layoutByStatus(moved);
+      expect(holdInStatus(l, hold)).toBe(l);
+      expect(placeInStatus(l, "w")).toBeUndefined();
+    }
+    const l = layoutByStatus(list.filter((x) => x.id !== "w"));
+    expect(holdInStatus(l, hold)).toBe(l);
+  });
+
+  it("lets a row that needs the owner into Needs you", () => {
+    const hold = { rowId: "w", section: "idle" as const, index: 0 };
+    const asks = list.map((x) =>
+      x.id === "w" ? { ...x, status: "approval" as const } : x,
+    );
+    const l = layoutByStatus(asks);
+    expect(holdInStatus(l, hold)).toBe(l);
+    expect(
+      heldSection(
+        nest(asks).find((r) => r.session.id === "w")!,
+        hold,
+      ),
+    ).toBe("needs");
+  });
+
+  it("keeps the index by project and the section behind the working line", () => {
+    const projects = [proj("p")];
+    const hold = placeInProject(layoutByProject(list, projects), "c");
+    expect(hold).toEqual({ rowId: "c", section: "idle", index: 2 });
+    const sent = list.map((x) =>
+      x.id === "c"
+        ? { ...x, status: "working" as const, lastActivityAt: at(9) }
+        : x,
+    );
+    const held = holdInProject(layoutByProject(sent, projects), hold);
+    const rows = held.projects[0].sessions;
+    expect(rows.map((r) => r.session.id)).toEqual(["a", "b", "c", "w"]);
+    expect(rows.map((r) => heldSection(r, hold))).toEqual([
+      "idle",
+      "idle",
+      "idle",
+      "working",
+    ]);
   });
 });
