@@ -1446,17 +1446,26 @@ describe("NewSession", () => {
       );
     });
 
-    it("starts the way the Build step picked", async () => {
+    it("starts an orchestrated build only once a composition is picked", async () => {
       serve(compCatalog);
       const props = view({
         sessions,
         specPick: { id: "limits", seq: 1, as: "orchestrated" },
       });
-      await waitFor(() =>
-        expect(modelButton()).toHaveAccessibleName(
-          `Model: ${orchestrated}, Claude Code`,
-        ),
+      // No default: the picker asks, the start waits on it.
+      const ask = await screen.findByRole("button", {
+        name: c.compositionChoose,
+      });
+      expect(ask).toHaveClass("must-pick");
+      expect(startButton()).toBeDisabled();
+      fireEvent.click(ask);
+      expect(composition()).toHaveAttribute("aria-checked", "false");
+      fireEvent.click(composition());
+      expect(modelButton()).toHaveAccessibleName(
+        `Model: ${orchestrated}, Claude Code`,
       );
+      expect(modelButton()).not.toHaveClass("must-pick");
+      await waitFor(() => expect(startButton()).toBeEnabled());
       fireEvent.click(startButton());
       await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
       expect(posted()).toMatchObject({
@@ -1472,11 +1481,7 @@ describe("NewSession", () => {
         sessions,
         specPick: { id: "limits", seq: 1, as: "orchestrated" },
       });
-      await waitFor(() =>
-        expect(modelButton()).toHaveAccessibleName(
-          `Model: ${orchestrated}, Claude Code`,
-        ),
-      );
+      await screen.findByRole("button", { name: c.compositionChoose });
       fireEvent.click(screen.getByRole("button", { name: c.specInBox }));
       fireEvent.click(buildFrom("Rate limits"));
       expect(modelButton()).toHaveAccessibleName(
