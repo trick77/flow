@@ -210,12 +210,16 @@ export function ChatPanel({
                 chat.ask(chat.draft);
               }}
             />
+            {/* Both buttons leave the focus in the field: on iOS a tap that
+                takes it shuts the keyboard and shifts the page under the
+                tap. */}
             {running ? (
               <button
                 type="button"
                 className="send"
                 aria-label={t("stop")}
                 title={t("stop")}
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={chat.interrupt}
               >
                 <Icon name="stop" />
@@ -227,6 +231,7 @@ export function ChatPanel({
                 aria-label={t("send")}
                 title={t("send")}
                 disabled={chat.draft.trim() === "" || chat.pending}
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => chat.ask(chat.draft)}
               >
                 <Icon name="arrowUp" />

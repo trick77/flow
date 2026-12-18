@@ -306,6 +306,34 @@ describe("Flow chat panel", () => {
     await waitFor(() => expect(field().value).toBe(""));
   });
 
+  // iOS: a tap that takes the field's focus shuts the keyboard, the page
+  // shifts and the click lands outside the panel, which closes it unsent.
+  it("leaves the focus in the field when Send or Stop is pressed", async () => {
+    setup({ "POST /api/chats": json(201, chat({ id: "c1", running: true })) });
+    openPanel();
+    type(QUESTION);
+    const sendBtn = screen.getByRole("button", { name: en.send });
+    expect(fireEvent.mouseDown(sendBtn)).toBe(false);
+    fireEvent.click(sendBtn);
+    const stop = await screen.findByRole("button", { name: en.stop });
+    expect(fireEvent.mouseDown(stop)).toBe(false);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("stays open when a touch inside sends its mousedown outside", async () => {
+    setup();
+    await waitFor(() => expect(state?.loaded).toBe(true));
+    openPanel();
+    const dialog = screen.getByRole("dialog");
+    fireEvent.pointerDown(dialog, { pointerType: "touch" });
+    fireEvent.mouseDown(document.body);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    // A touch that started outside still closes it.
+    fireEvent.pointerDown(document.body, { pointerType: "touch" });
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("turns Send into Stop while an answer runs and interrupts it", async () => {
     const calls = setup({
       "POST /api/chats": json(201, chat({ id: "c1", running: true })),
