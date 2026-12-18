@@ -496,6 +496,21 @@ describe("Sidebar", () => {
     );
   });
 
+  it("says a folded project's unseen rows before its working ones", () => {
+    renderSidebar({
+      grouping: "project",
+      sessions: [
+        s({ id: "w", title: "Works", status: "working" }),
+        s({ id: "u", title: "Ended", status: "done", unseen: true }),
+      ],
+    });
+    fireEvent.click(
+      within(head("alpha")).getByRole("button", { name: /^alpha/ }),
+    );
+    expect(within(head("alpha")).getByTitle("1 unseen")).toBeInTheDocument();
+    expect(within(head("alpha")).queryByTitle("1 working")).toBeNull();
+  });
+
   it("cuts a long quiet list to Show N more and back", () => {
     renderSidebar({
       sessions: Array.from({ length: 8 }, (_, i) =>
