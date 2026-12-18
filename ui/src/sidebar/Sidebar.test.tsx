@@ -393,6 +393,24 @@ describe("Sidebar", () => {
     ).toBeNull();
   });
 
+  it("keeps a row that ended unseen under a folded Working heading while its child runs", () => {
+    renderSidebar({
+      sessions: [
+        s({ id: "m", title: "Main ended", status: "done", unseen: true }),
+        s({ id: "c", title: "Kid runs", parentId: "m", status: "working" }),
+        s({ id: "w", title: "Plain work", status: "working" }),
+      ],
+    });
+    const working = screen.getByRole("region", { name: en.sectionWorking });
+    expect(
+      within(working).getByRole("button", { name: /^Working/ }),
+    ).toHaveAttribute("aria-expanded", "false");
+    expect(
+      within(working).getByRole("button", { name: /Main ended/ }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Plain work/ })).toBeNull();
+  });
+
   it("keeps a pinned working session in Pinned", () => {
     const pinned = [
       s({ id: "pw", title: "Pinned work", status: "working", pinned: true }),

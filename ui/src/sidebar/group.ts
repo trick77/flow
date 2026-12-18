@@ -342,12 +342,23 @@ export function orderRows(sessions: readonly SessionSummary[]): Row[] {
   return [...pinned, ...SECTION_ORDER.flatMap((id) => sections[id])];
 }
 
-// orderSessions is orderRows' main sessions: the default selection's order.
+// orderSessions is orderRows' main sessions, the working ones last (their
+// section is folded until the owner opens it): the default selection's
+// order. The sort is stable.
 export function orderSessions(
   sessions: readonly SessionSummary[],
 ): SessionSummary[] {
-  return orderRows(sessions).map((r) => r.session);
+  const working = (r: Row) =>
+    !isPinned(r.session) && rowSection(r) === "working" ? 1 : 0;
+  return orderRows(sessions)
+    .sort((a, b) => working(a) - working(b))
+    .map((r) => r.session);
 }
+
+// endedUnseen: the row's main session or an open revision ended while the
+// owner did not look; a running child keeps it in Working all the same.
+export const endedUnseen = (row: Row) =>
+  sectionOf(row.session) === "done" || endedSpec(row) !== undefined;
 
 export interface ProjectRows {
   // The project's id; null for sessions of projects the list does not hold

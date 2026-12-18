@@ -13,6 +13,7 @@ import {
   layoutByProject,
   layoutByStatus,
   nest,
+  orderRows,
   orderSessions,
   rowSection,
   rowStatus,
@@ -98,13 +99,22 @@ describe("sidebar grouping", () => {
       s("pin", "idle", "2026-11-26T08:00:00Z", { pinned: true }),
       s("gone", "question", "2026-11-26T15:00:00Z", { settled: true }),
     ];
-    expect(orderSessions(list).map((x) => x.id)).toEqual([
+    expect(orderRows(list).map((r) => r.session.id)).toEqual([
       "pin",
       "ask",
       "run",
       "done-new",
       "done-old",
       "idle",
+    ]);
+    // The default selection takes a working row (folded away) last.
+    expect(orderSessions(list).map((x) => x.id)).toEqual([
+      "pin",
+      "ask",
+      "done-new",
+      "done-old",
+      "idle",
+      "run",
     ]);
   });
 
