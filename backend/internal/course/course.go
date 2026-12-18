@@ -1348,15 +1348,43 @@ func (f *Fold) checkCall(at time.Time, turn string) checkWas {
 // checkUndone puts the check back as it was before a call to a review session that did not end ok. A pass begun since
 // stands: then only the call's own answer is no longer due.
 func (f *Fold) checkUndone(w checkWas) {
-	// A pass another message of the round shares stands too: its answer is still due.
-	shared := w.session != "" && slices.ContainsFunc(f.rv.sessions, func(c checkWait) bool {
-		return c.pass == w.pass && c.id != w.session
-	})
-	if f.steps[event.CourseStepIdPlanCheck].count != w.pass || w.joined || shared {
+	drop := func() {
 		f.rv.sessions = slices.DeleteFunc(f.rv.sessions, func(c checkWait) bool {
 			return c.id == w.session && c.pass == w.pass
 		})
+	}
+	if f.steps[event.CourseStepIdPlanCheck].count != w.pass || w.joined {
+		drop()
 		return
+	}
+	if w.session != "" {
+		// A pass another message of the round shares: delivered (or any other answer of the pass due), it stands. Still
+		// on its way, that message takes the pass's opening over: not delivered either, the pass was never opened.
+		pending := map[string]string{} // session → the tool of a joined message of the pass not yet ended
+		for tool, s := range f.checkSends {
+			if s.joined && s.pass == w.pass && (pending[s.session] == "" || tool < pending[s.session]) {
+				pending[s.session] = tool
+			}
+		}
+		if slices.ContainsFunc(f.rv.sessions, func(c checkWait) bool {
+			return c.pass == w.pass && c.id != w.session && pending[c.id] == ""
+		}) {
+			drop()
+			return
+		}
+		if len(pending) > 0 {
+			drop()
+			var heir string
+			for _, tool := range pending {
+				if heir == "" || tool < heir {
+					heir = tool
+				}
+			}
+			h := w
+			h.session = f.checkSends[heir].session
+			f.checkSends[heir] = h
+			return
+		}
 	}
 	if w.span != 0 {
 		f.dropSpan(event.CourseStepIdPlanCheck, w.span)
