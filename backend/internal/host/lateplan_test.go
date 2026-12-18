@@ -122,8 +122,8 @@ func TestLatePlan_stopLeavesThePlanOpen(t *testing.T) {
 	}
 }
 
-// An archive ends the plan with the session, and a stop still expires a permission or a question: their answer
-// could reach no one.
+// An archive ends the plan with the session, and a stop still expires a permission: its answer could reach no one.
+// A question outlives the stop like the plan does (latequestion_test.go).
 func TestLatePlan_whatStillExpiresOnShutdown(t *testing.T) {
 	for name, tc := range map[string]struct {
 		request  event.EventDraft
@@ -135,8 +135,6 @@ func TestLatePlan_whatStillExpiresOnShutdown(t *testing.T) {
 		"permission, stop": {draft(event.KindPermissionRequested, event.PermissionRequested{RequestID: "p1",
 			Tool: "Bash", Kind: event.PermissionKindCommand, Mode: event.PermissionModeAuto}),
 			event.ShutdownReasonStop, event.KindPermissionResolved},
-		"question, stop": {draft(event.KindQuestionAsked, event.QuestionAsked{RequestID: "q1",
-			Questions: []event.Question{}}), event.ShutdownReasonStop, event.KindQuestionResolved},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "events.jsonl")
@@ -606,11 +604,11 @@ func cutAfter(t *testing.T, sp Spec, res event.PlanResolved) string {
 	return path
 }
 
-// told counts the logged messages of the answer to a late plan.
-func told(t *testing.T, evs []event.Event) (n int, text string) {
+// told counts the logged messages of the answer to a late plan or question, by the origin that tells of it.
+func told(t *testing.T, evs []event.Event, origin event.MessageOrigin) (n int, text string) {
 	t.Helper()
 	for _, u := range payloads[event.UserMessage](t, evs, event.KindMessageUser) {
-		if u.Origin == event.MessageOriginPlanReply {
+		if u.Origin == origin {
 			n, text = n+1, u.Text
 		}
 	}
@@ -663,7 +661,7 @@ func TestLatePlan_answerLoggedTurnOwed(t *testing.T) {
 			pumped(t, r, f)
 			nothingSent(t, r, f)
 			evs = r.events()
-			if n, _ := told(t, evs); n != 1 || count(evs, event.KindTurnStarted) != 2 ||
+			if n, _ := told(t, evs, event.MessageOriginPlanReply); n != 1 || count(evs, event.KindTurnStarted) != 2 ||
 				count(evs, event.KindPlanResolved) != 1 {
 				t.Errorf("after a third life: %d messages of the reply, log %v", n, kinds(evs))
 			}
@@ -708,7 +706,7 @@ func TestLatePlan_answerLoggedStatusOwed(t *testing.T) {
 	if s := lastStatus(t, evs); s != event.SessionStatusDone {
 		t.Errorf("status %s, want done", s)
 	}
-	if n, _ := told(t, evs); n != 0 || count(evs, event.KindTurnStarted) != 1 {
+	if n, _ := told(t, evs, event.MessageOriginPlanReply); n != 0 || count(evs, event.KindTurnStarted) != 1 {
 		t.Errorf("%d messages of the reply, log %v, want no turn", n, kinds(evs))
 	}
 	if dup, err := r.h.Command(planReply(t, event.PlanReplyDecisionApproved, "")); !dup || err != nil {
