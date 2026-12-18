@@ -300,7 +300,9 @@ The count is the adapter's task table's: the adapter sends `session.background` 
 and the host logs it only when it differs from the last one logged.
 
 Sidebar sections (UI derivation, mock): Needs you = approval, question, plan; Working = working, queued, or idle/done with
-`backgroundTasks` > 0 (the row says Working, its status word and dot too); Unseen
+`backgroundTasks` > 0 (the row says Working, its status word and dot too), folded until the owner opens it (one fold for
+both groupings; By project gathers its rows above the projects, out of theirs; folded, the row being read still shows);
+Unseen
 (id `done`) = done, failed while `unseen`; Seen (id `idle`) = the rest. The spec's "waiting" is `question`/`plan`;
 "needs approval" is `approval`. Two owner flags on the summary sit above the status: `pinned` sessions lead the list in
 their own section, `settled` ones (set aside, not archived) sit in a folded section below it. A child (`parentId`) is
