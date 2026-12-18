@@ -13,9 +13,9 @@ GO_SHA256_amd64=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 GO_SHA256_arm64=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
 
 # Node: nodejs.org/dist/v<version>/SHASUMS256.txt (Node calls amd64 x64).
-NODE_VERSION=26.15.0
-NODE_SHA256_amd64=8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6
-NODE_SHA256_arm64=9e5b85bcf94d014fa1790a3215f9d72974ad5832fa9f9b9459fa01d415fd30af
+NODE_VERSION=26.15.1
+NODE_SHA256_amd64=382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae
+NODE_SHA256_arm64=47740c479c839dec174bfffccda8207540211c4d33031759fa168472f2fa6420
 
 # npm, its own pin, installed over the one Node bundles. SHA-256 of registry.npmjs.org/npm/-/npm-<version>.tgz,
 # computed from the download: the registry publishes only sha512 (dist.integrity). A Node whose bundled npm is
@@ -26,14 +26,14 @@ NPM_SHA256=fa0711dd513fa1386bbad3962a292cb813461cb57dedf07d6eb7efe76dffe897
 # Claude Code CLI, the native build: its release bucket's <version>/manifest.json. The version the sidecar's
 # Claude Agent SDK names as claudeCodeVersion (sidecar/package-lock.json, the SDK's package.json);
 # sidecar/src/pins.test.ts fails when the two differ.
-CLAUDE_VERSION=2.1.351
-CLAUDE_SHA256_amd64=cfd667c3c11e5d8678bc2230a69553bd3941332fb163b201dca7187584440850
-CLAUDE_SHA256_arm64=32892dd1415644a5d5ddf9ff3ff0a362ae8f33d93f35a6bbd01abbe520e3b8d9
+CLAUDE_VERSION=2.1.352
+CLAUDE_SHA256_amd64=8bc94a846d365351c589c3e249b3c15de0f4fa7b17e32b903ad137d9cfdfa2fa
+CLAUDE_SHA256_arm64=c8cb45c2b0d99c8ff8c8d5c82bee3164a367da500de74635afb656278edf8588
 
 # OpenCode v2: GitHub releases of anomalyco/opencode, SHA256SUMS (v2 is not on npm, whose latest is 1.x).
-OPENCODE_VERSION=2.5.1
-OPENCODE_SHA256_amd64=44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def
-OPENCODE_SHA256_arm64=6afc1b953127381518082622e338aec53d4f11f4840d99c3123e3b8845f23372
+OPENCODE_VERSION=2.6.3
+OPENCODE_SHA256_amd64=26959fd66d96c5d9241d308725a98abfdece1937174198f5a400418b2f4a7d30
+OPENCODE_SHA256_arm64=f540910c70ee7c5e2cc866c2bf7c2877a1f53bdf40e2b110ec0fdc8c643915b0
 
 # No pin: gh, shellcheck, uv and yq come as their latest GitHub release at build time (provision.sh latest), checked
 # against GitHub's asset digest, their versions in the inventory. Standalone tools nothing in Flow depends on: a
@@ -45,7 +45,7 @@ SHELLCHECK_MIN=0.11.0
 
 # Playwright, installed globally from npm (npm checks the registry's integrity), with its Chromium and WebKit
 # builds and their system dependencies (playwright install --with-deps).
-PLAYWRIGHT_VERSION=1.66.0
+PLAYWRIGHT_VERSION=1.66.1
 
 # Docker Engine from Docker's apt repository for trixie. The repository's signing key, checked by its SHA-256
 # (fingerprint 9DC8 5822 9FC7 DD38 854A E2D8 8D81 803C 0EBF CD88, checked once with gpg; Docker publishes the
