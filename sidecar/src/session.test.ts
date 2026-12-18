@@ -3098,8 +3098,10 @@ describe("a spec session's review session", () => {
   const SEND = "mcp__flow__send_message";
   const SPEC = { ...ROLE, specSession: true, mode: "plan" };
   const REVIEW = { prompt: "p", title: "Review", role: "plan-reviewer" };
-  const LINE = (id: string) =>
-    `${id} "Review" status=working mode=plan review=plan-reviewer\nIt checks the plan.`;
+  // LINE is a create's result: one session line per started session, then a
+  // sentence.
+  const LINE = (...ids: string[]) =>
+    `${ids.map((id) => `${id} "Review" status=working mode=plan review=plan-reviewer\n`).join("")}It checks the plan.`;
 
   interface Call {
     name: string;
@@ -3199,10 +3201,70 @@ describe("a spec session's review session", () => {
     expect(t.answers[3]).toMatchObject({ behavior: "allow" });
   });
 
-  // Flow's refusal of a further create while the review session is open, as
-  // the tool server prints it (backend/internal/sessions/children.go).
-  const STILL_OPEN = (id: string) =>
-    `too_many_sessions: your review session ${id} is still open: send_message to it with what changed, then wait_for_sessions`;
+  it("lets a send_message to each review session of a round through unasked", async () => {
+    const t = await turn(SPEC, [
+      { name: CREATE, input: REVIEW, text: LINE("s-ds", "s-mimo") },
+      { name: SEND, input: { session: "s-ds", text: "t" } },
+      { name: SEND, input: { session: "s-mimo", text: "t" } },
+    ]);
+    expect(t.asked).toEqual([]);
+    expect(t.answers[1]).toMatchObject({ behavior: "allow" });
+    expect(t.answers[2]).toMatchObject({ behavior: "allow" });
+  });
+
+  it("replaces a whole round with the next one it started", async () => {
+    const t = await turn(SPEC, [
+      { name: CREATE, input: REVIEW, text: LINE("s-old1", "s-old2") },
+      { name: CREATE, input: REVIEW, text: LINE("s-new") },
+      { name: SEND, input: { session: "s-old1", text: "t" } },
+      { name: SEND, input: { session: "s-old2", text: "t" } },
+      { name: SEND, input: { session: "s-new", text: "t" } },
+    ]);
+    expect(t.asked).toEqual([SEND, SEND]);
+    expect(t.answers[2]).toMatchObject({ behavior: "deny" });
+    expect(t.answers[3]).toMatchObject({ behavior: "deny" });
+    expect(t.answers[4]).toMatchObject({ behavior: "allow" });
+  });
+
+  // Flow's refusals of a further create while the review round is open, as
+  // the tool server prints them (backend/internal/sessions/children.go).
+  const STILL_OPEN = (...ids: string[]) =>
+    ids.length === 1
+      ? `too_many_sessions: your review session ${ids[0]} is still open: send_message to it with what changed, then wait_for_sessions`
+      : `too_many_sessions: your review sessions ${ids.join(", ")} are still open: send_message to each with what changed, then wait_for_sessions with all of them`;
+
+  it("learns every open review session from Flow's refusal of a create", async () => {
+    const t = await turn(SPEC, [
+      {
+        name: CREATE,
+        input: REVIEW,
+        text: STILL_OPEN("s-ds", "s-mimo"),
+        error: true,
+      },
+      { name: SEND, input: { session: "s-ds", text: "t" } },
+      { name: SEND, input: { session: "s-mimo", text: "t" } },
+    ]);
+    expect(t.asked).toEqual([]);
+    expect(t.answers[1]).toMatchObject({ behavior: "allow" });
+    expect(t.answers[2]).toMatchObject({ behavior: "allow" });
+  });
+
+  it("keeps its round when a create is refused with another text", async () => {
+    const t = await turn(SPEC, [
+      { name: CREATE, input: REVIEW, text: LINE("s-ds", "s-mimo") },
+      {
+        name: CREATE,
+        input: REVIEW,
+        text: "too_many_sessions: at most 2 sessions; s-other",
+        error: true,
+      },
+      { name: SEND, input: { session: "s-ds", text: "t" } },
+      { name: SEND, input: { session: "s-other", text: "t" } },
+    ]);
+    expect(t.asked).toEqual([SEND]);
+    expect(t.answers[2]).toMatchObject({ behavior: "allow" });
+    expect(t.answers[3]).toMatchObject({ behavior: "deny" });
+  });
 
   // Each turn starts a fresh session, as a restarted sidecar: it has seen no
   // successful create, only the refusal that names the open one.
