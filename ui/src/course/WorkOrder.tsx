@@ -332,6 +332,9 @@ const COL_GAP_PX = 16;
 // The six lines fit only beside that share: a slip shorter than it still
 // counts for these 160px, or the note would get its lines and be clipped.
 const SLIP_MIN_PX = 160;
+// shell.css: the way's line in the note's foot (.recap-meta's mono line),
+// on top of the foot above; workorder.css raises --recap-floor by as much.
+const WAY_LINE_PX = 16;
 
 // WorkOrder is the order and the recap around the stream (children).
 export function WorkOrder({
@@ -373,7 +376,11 @@ export function WorkOrder({
       const full =
         scroller.scrollHeight + (slipEl.offsetHeight - scroller.offsetHeight);
       setRoomy(
-        el.clientHeight >= RECAP6_PX + COL_GAP_PX + Math.max(full, SLIP_MIN_PX),
+        el.clientHeight >=
+          RECAP6_PX +
+            (recap.way ? WAY_LINE_PX : 0) +
+            COL_GAP_PX +
+            Math.max(full, SLIP_MIN_PX),
       );
     };
     measure();

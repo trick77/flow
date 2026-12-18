@@ -577,6 +577,28 @@ describe("WorkOrder", () => {
       expect(col).not.toHaveClass("roomy");
     });
 
+    it("counts the way's line in the six lines' foot", () => {
+      const lead = ses({ id: "b", course: mergeCourse(), status: "done" });
+      const way = {
+        way: "adhoc" as const,
+        line: "Ad hoc",
+        text: "",
+        ladder: { plan: false, check: false, review: false },
+        roles: [],
+      };
+      const { container } = render(
+        <WorkOrder {...of(lead)} recap={{ text: "Gate green.", way }} />,
+      );
+      const col = container.querySelector(".wo-col") as HTMLElement;
+      // 192.5px and the way's 16px, the gap and the slip's 200px: 424.5px.
+      size(container, 424, 200);
+      resize();
+      expect(col).not.toHaveClass("roomy");
+      size(container, 425, 200);
+      resize();
+      expect(col).toHaveClass("roomy");
+    });
+
     it("holds the six lines off a column shorter than the note's slip share", () => {
       const lead = ses({ id: "b", course: mergeCourse(), status: "done" });
       const { container } = render(

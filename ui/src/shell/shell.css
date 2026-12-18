@@ -522,3 +522,136 @@
     right: 0;
   }
 }
+/* The way a session was started (Way.tsx): a line of the recap's meta,
+   low-key, its words dotted. Beside the stream a click floats the detail
+   left over the stream, a line below, so the time stays readable; in the
+   narrow panel it folds out below. Alone (no recap yet) on the column's
+   top, in the note's foot look. */
+.recap-way {
+  position: relative;
+}
+.recap-way-only .recap-meta {
+  margin: 0;
+  font: 400 0.625rem/1rem var(--font-mono);
+}
+.way-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline dotted;
+  text-decoration-color: var(--color-border-strong);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.way-btn:hover,
+.way-btn[aria-expanded="true"] {
+  color: var(--color-ink-dim);
+}
+.way-btn .chev {
+  padding: 0.12rem;
+  transform: translateY(-2px) rotate(45deg);
+}
+.way-btn[aria-expanded="true"] .chev {
+  transform: translateY(1px) rotate(-135deg);
+}
+.way-pop {
+  position: absolute;
+  top: calc(100% + 1rem + 6px);
+  right: -8px;
+  z-index: 40;
+  width: 340px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 10px;
+  background: var(--color-popover);
+  box-shadow: 0 18px 32px rgba(0, 0, 0, 0.38);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .way-pop {
+    animation: pop-in var(--dur-fast) var(--ease-settle);
+  }
+}
+.way-pop,
+.way-detail {
+  color: var(--color-ink-dim);
+  font: 400 0.75rem/1.15rem var(--font-sans);
+  font-variant-numeric: normal;
+}
+.way-detail {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border);
+}
+.way-title {
+  color: var(--color-ink-bright);
+  font-weight: 600;
+}
+.way-text {
+  margin: 2px 0 8px;
+  color: var(--color-muted);
+}
+.way-ladder {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 8px 0;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+  list-style: none;
+}
+.way-ladder li {
+  display: flex;
+  gap: 8px;
+  color: var(--color-muted);
+}
+.way-ladder li.done {
+  color: var(--color-ink);
+}
+.way-mark {
+  flex: 0 0 1em;
+  color: var(--color-faint);
+}
+.way-ladder li.done .way-mark {
+  color: var(--color-success);
+}
+.way-note,
+.way-role-note {
+  color: var(--color-faint);
+}
+.way-note::before {
+  content: "· ";
+}
+.way-roles-lbl {
+  margin-top: 8px;
+  color: var(--color-faint);
+  font-size: 0.6875rem;
+}
+.way-roles {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 4px 0 0;
+}
+.way-roles > div {
+  display: contents;
+}
+.way-roles dt {
+  color: var(--color-muted);
+}
+.way-roles dd {
+  margin: 0;
+  color: var(--color-muted);
+}
+.way-model {
+  color: var(--color-ink);
+}
+.way-role-note {
+  display: block;
+  font-size: 0.6875rem;
+}
