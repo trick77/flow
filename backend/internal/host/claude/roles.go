@@ -149,7 +149,16 @@ const (
 		"work. What is `not_met` and holds goes out as ONE brief; committed, the check runs once more, never a third time. " +
 		"`changed`, `not_checked` and extras: change nothing for them, name them to the owner when you call the work done. " +
 		"The check never holds a push or merge: failed twice → go on and say so."
-	deployRules       = "- " + adapterkit.DeployRule + "\n"
+	deployRules = "- " + adapterkit.DeployRule + "\n"
+	// wrapUpRules is the owner's fixed last answer of a finished work order: short release notes, the decisions the
+	// orchestrator took on its own and what is left, no wall of text. The acceptance check's leftovers go to Open, so
+	// acceptanceRules' "name them when you call the work done" adds no fourth block.
+	wrapUpRules = "- Wrap-up: when you call a work order that changed code done (any deploy, release or merge the " +
+		"owner wanted has passed; a failed one is not done) → your last answer is three short blocks, one line per " +
+		"item: Release notes (what changed for the user, by area, no file or commit detail) and Decisions (what you " +
+		"decided on your own, with the reason), at most 5 each; Open (what is left: findings not fixed, the " +
+		"acceptance check's changed, not_checked and extras, follow-ups), every item. An empty block says \"none\". " +
+		"Nothing after it. An answer to a question is no wrap-up.\n"
 	orchestratorOutro = "- Never set `run_in_background`, `model` or `effort` on a subagent call."
 )
 
@@ -190,6 +199,7 @@ const sessionsWork = "- Implementation: a session you start with `create_session
 	"is left open.\n" +
 	reviewRules +
 	deployRules +
+	wrapUpRules +
 	orchestratorOutro
 
 // orchestratorPrompt is the text of an orchestrator whose implementer and plan reviewer are subagents.
@@ -216,6 +226,7 @@ const subagentsWork = "- Implementation: the `implementer` subagent writes code.
 	"it holds work no remote has.\n" +
 	reviewRules +
 	deployRules +
+	wrapUpRules +
 	orchestratorOutro
 
 const exploreDescription = "Read-only search across the codebase: finds code, patterns and facts, reports them " +
