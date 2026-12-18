@@ -367,7 +367,7 @@
 }
 /* The note: no card, text on the margin (the work order's .wo-col-in, its
    only place). Label, scroller and foot stack, so the foot ("Show less")
-   never scrolls away. The text in serif, as marginalia beside the stream. */
+   never scrolls away. */
 .recap-note {
   display: flex;
   flex-direction: column;
@@ -385,7 +385,7 @@
 }
 .recap-note .recap-text {
   color: var(--color-ink-dim);
-  font: 360 0.8125rem/1.25rem var(--font-serif);
+  font: 400 0.8125rem/1.25rem var(--font-sans);
 }
 /* --recap-lines: the closed note's lines, read by clamped() (Recap.tsx);
    the work order's column lowers it on a short pane and raises it to six
