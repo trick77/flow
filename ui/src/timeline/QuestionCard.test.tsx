@@ -219,6 +219,15 @@ describe("QuestionCard", () => {
     );
   });
 
+  it("shows no buttons when the session no longer waits for the answer", () => {
+    render(
+      <QuestionCard item={item(one, { turn: "t1" })} sessionId="s1" bare />,
+    );
+    expect(screen.getByText(one.questions[0].text)).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getByRole("radio", { name: /SHA only/ })).toBeDisabled();
+  });
+
   it("shrinks to the answer once resolved", () => {
     const resolved = item(one, {
       open: false,

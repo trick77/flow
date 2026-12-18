@@ -1182,9 +1182,19 @@ function MainView({
   // The timeline shows the preview (its rule): the composer answers and
   // waits as the preview does then.
   const previewing = previewShown !== undefined && !shown.ended;
-  const pendingQuestion = previewing
-    ? previewShown.pendingQuestion
-    : folded.pendingQuestion;
+  // A question whose turn has ended is the composer's to answer while the
+  // session's status says it waits on the owner (shownPreview's rule): a log
+  // that lost its question.resolved must not leave the composer answering a
+  // request nobody holds, nor its card's buttons answering it. One in its
+  // still-open turn is answerable whatever the status says.
+  const questionAnswerable =
+    (previewing ? previewShown : folded).turnOpen ||
+    session.status === "question";
+  const pendingQuestion = questionAnswerable
+    ? previewing
+      ? previewShown.pendingQuestion
+      : folded.pendingQuestion
+    : undefined;
   // The files of the session's preview cards, in the header's list.
   const files = useMemo(() => previewFiles(shown.items), [shown.items]);
   // The bar follows the sidebar's clock: one truth for both.
@@ -1575,6 +1585,7 @@ function MainView({
                   waitsAt={waitsAt}
                   rests={frozen}
                   planBelow={planBelow !== undefined}
+                  questionBare={!questionAnswerable}
                   onAnswerInComposer={(requestId) => {
                     // The box takes the focus; text already typed in it is
                     // the answer, sent as the composer would send it. Only

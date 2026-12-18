@@ -388,15 +388,17 @@ against targeted escapes.
   session, and the undo of a failed one again. Refused `conflict` ("the spec session is still working") while the
   spec session works (`specBusy`): its host's live status shows a turn, its log leaves a message queued (a host
   stopped mid-turn or started held: frozen, it would wait unseen and run at some later host start; a log that cannot
-  be read counts as busy; a sandbox not warm is not looked at), or a
+  be read counts as busy; a sandbox not warm is not looked at), a plan or question of its own waits for the owner's
+  answer (its row's status: the answer starts a turn, which the build would refuse or run on the built spec), or a
   send passed the freeze check under its lock and has not had the host's answer yet (`Service.sending`, counted from
   inside the lock): frozen then, that turn would run on a built spec, and a plan it proposed again would clear the
-  approval while plan replies are refused. The Build station's buttons are off with that sentence while a turn runs. A built spec is frozen: the owner talks to the build session. Refused
+  approval while plan and question replies are refused. The Build station's buttons are off with that sentence while a turn runs or a plan or question waits for the owner. A built spec is frozen: the owner talks to the build session. Refused
   `conflict` ("the spec is built: write to its build session"), under the spec session's lock as the build's create,
   before any host start: `message.send` of any origin (the owner's, a peer's `send_message`, a report), `send_now`,
-  `shell.run`, `plan.reply`, `settings.set` (`Update`'s model, effort, mode; `changeSettings` again under the lock,
+  `shell.run`, `plan.reply`, `question.reply`, `settings.set` (`Update`'s model, effort, mode; `changeSettings`
+  again under the lock,
   a held change too) and an image upload. Open: reading, the title, flags, an interrupt, a queued message's removal,
-  permission and question replies (they end what runs), archive. A peer's reply to it counts as delivered, a report
+  permission replies (they end what runs), archive. A peer's reply to it counts as delivered, a report
   to it as told, unsent. The create also stops the spec session's host unless a turn of it runs: a cron or wake-up
   the agent scheduled dies with it (the idle stop keeps a host with scheduled work). The owner's build (not a child's)
 then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refusal is logged, the build starts anyway; see

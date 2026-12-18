@@ -21,8 +21,9 @@ describe("buildWaits", () => {
     expect(buildWaits(spec, true)).toBe(false);
   });
 
-  it("is still to come while a plan waits, and before the approval", () => {
+  it("is still to come while a plan or question waits, and before the approval", () => {
     expect(buildWaits({ ...spec, status: "plan" }, false)).toBe(false);
+    expect(buildWaits({ ...spec, status: "question" }, false)).toBe(false);
     expect(buildWaits({ ...spec, specApprovedAt: undefined }, false)).toBe(
       false,
     );
