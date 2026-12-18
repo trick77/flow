@@ -46,6 +46,7 @@ import {
   childBusy,
   cutRows,
   endedSpec,
+  endedUnseen,
   hasLines,
   isBusy,
   isSettled,
@@ -2088,18 +2089,20 @@ export function Sidebar({
 
   // Working, in both groupings one fold (key working), folded until the owner
   // opens it: a working session needs nothing from the owner. Folded, the row
-  // being read stays under the heading. Without rows it folds nothing, the
-  // owner's own fold kept for when rows are back.
+  // being read and a row that ended unseen (a child still running keeps it
+  // here; the badge counts it) stay under the heading. Without rows it folds
+  // nothing, the owner's own fold kept for when rows are back.
   const workingSection = (list: Row[]) => {
     const empty = list.length === 0;
     const open = !empty && !folds.isFolded("working", true);
-    const reading = open
-      ? undefined
-      : list.find(
+    const kept = open
+      ? []
+      : list.filter(
           (r) =>
             r.session.id === selectedId ||
             r.children.some((c) => c.id === selectedId) ||
-            unitShown(r),
+            unitShown(r) ||
+            endedUnseen(r),
         );
     return foldable(
       "working",
@@ -2117,11 +2120,11 @@ export function Sidebar({
           {() =>
             rows(
               "working",
-              list.filter((r) => r !== reading),
+              list.filter((r) => !kept.includes(r)),
             )
           }
         </Roll>
-        {reading && rowView(reading, false)}
+        {kept.map((r) => rowView(r, false))}
       </>,
     );
   };
