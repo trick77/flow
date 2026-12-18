@@ -2908,8 +2908,11 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   the command's `cd <dir>`, `git -C <dir>`, `gh … -R owner/name`; a directory is a worktree's, a clone below the
   session directory the host found (its own clone), or else the first repository's (`docs/events.md` "Repositories").
 - The guard checks the code review for the session and the gate only for the repository the command merges in; where
-  that is unknown, every repository's with commits of its own. A clone without a pre-push hook reads gate `off`: the
-  guard then checks only the review.
+  that is unknown, every repository's with commits of its own. A clone without a pre-push hook reads gate `off` only
+  when the repository has no gate (no `ship.yaml` in HEAD; read from HEAD, so an uncommitted deletion does not
+  count): the guard then checks only the review. With `ship.yaml` in HEAD the gate is `missing` and the guard refuses
+  with the `make hooks` hint; the owner's override per commit is the only way past. A committed deletion of
+  `ship.yaml` reads `off` again; it shows in the pull request's diff.
 - A repository whose own CI releases on a push to its default branch (its workflows: such a trigger plus a release
   job) shows release `ci` once merged, no release button: no command of the agent's releases it. Its release step
   says so (`selfRelease`) as soon as the host read the workflows, before the merge too, so the slip's go never

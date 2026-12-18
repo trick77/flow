@@ -552,6 +552,9 @@ func TestGateFromGit(t *testing.T) {
 		{"pushed before the last commit", []Git{{Head: "c2", Pushed: "c1", Hook: true, Ahead: 1}}, event.CourseStateStale, true},
 		{"never pushed", []Git{{Head: "c2", Hook: true, Ahead: 1}}, event.CourseStatePending, true},
 		{"no pre-push hook", []Git{{Head: "c2", Ahead: 1}}, event.CourseStateOff, false},
+		{"no pre-push hook, gated", []Git{{Head: "c2", Ahead: 1, Gated: true}}, event.CourseStateMissing, true},
+		{"a hook in one, a gate without one in the other", []Git{{Repo: "o/a", Head: "c2", Pushed: "c2", Hook: true, Ahead: 1},
+			{Repo: "o/b", Head: "c3", Pushed: "c3", Gated: true, Ahead: 1}}, event.CourseStateDone, false},
 		{"one repo of two changed", []Git{{Head: "x0", Hook: true}, {Head: "c2", Pushed: "c2", Hook: true, Ahead: 2}},
 			event.CourseStateDone, false},
 	}

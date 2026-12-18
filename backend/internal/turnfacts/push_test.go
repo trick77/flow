@@ -61,6 +61,31 @@ func TestPushRebaseMerged(t *testing.T) {
 	}
 }
 
+// The gate is read from HEAD's tree: an uncommitted deletion of ship.yaml leaves it in place.
+func TestPushGated(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a", []byte("1"))
+	commit(t, dir, "one")
+	if push(t, dir).Gated {
+		t.Fatal("gated without ship.yaml")
+	}
+	write(t, dir, "ship.yaml", []byte("gate: {}\n"))
+	commit(t, dir, "two")
+	if !push(t, dir).Gated {
+		t.Fatal("ship.yaml in HEAD did not count")
+	}
+	if err := os.Remove(filepath.Join(dir, "ship.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if !push(t, dir).Gated {
+		t.Fatal("an uncommitted deletion counted")
+	}
+	commit(t, dir, "three")
+	if push(t, dir).Gated {
+		t.Fatal("the committed deletion did not count")
+	}
+}
+
 func TestPush(t *testing.T) {
 	dir := repo(t)
 	remote := t.TempDir()

@@ -56,14 +56,16 @@ type checkRead struct {
 }
 
 // Git is what the host read from one worktree's git when it asked: HEAD, the commit its branch's remote-tracking
-// ref points at (empty: never pushed), whether a pre-push hook is installed (the gate), and the commits on HEAD its
-// base does not have. Only a worktree with commits of its own is merged, so only those count for the gate; read at
-// check time, so a turn's commits count before its commits.added (logged at the turn's end).
+// ref points at (empty: never pushed), whether a pre-push hook is installed (the gate), whether the repository has a
+// gate (ship.yaml in HEAD), and the commits on HEAD its base does not have. Only a worktree with commits of its own
+// is merged, so only those count for the gate; read at check time, so a turn's commits count before its
+// commits.added (logged at the turn's end).
 type Git struct {
 	Repo   string
 	Head   string
 	Pushed string
 	Hook   bool
+	Gated  bool
 	Ahead  int
 }
 
@@ -2141,16 +2143,18 @@ func (f *Fold) settled(out []event.CourseStep) []event.CourseStep {
 }
 
 // gateStep reads the gate from git, over the worktrees with commits of their own (none: as the log left it): off
-// without a pre-push hook in any of them, done when every one's remote-tracking ref is HEAD, stale when one was
-// pushed at another commit, pending before its first push.
+// without a pre-push hook and without ship.yaml in any of them, missing without a hook where one of them has a gate
+// (ship.yaml in HEAD), done when every one's remote-tracking ref is HEAD, stale when one was pushed at another
+// commit, pending before its first push.
 func gateStep(cs event.CourseStep, git []Git) event.CourseStep {
 	git = ahead(git)
 	if len(git) == 0 {
 		return cs
 	}
-	hook, stale, pending := false, "", false
+	hook, gated, stale, pending := false, false, "", false
 	for _, g := range git {
 		hook = hook || g.Hook
+		gated = gated || g.Gated
 		switch {
 		case g.Pushed == "":
 			pending = true
@@ -2160,6 +2164,8 @@ func gateStep(cs event.CourseStep, git []Git) event.CourseStep {
 	}
 	cs.Round = 1
 	switch {
+	case !hook && gated:
+		cs.State, cs.Commit = event.CourseStateMissing, ""
 	case !hook:
 		cs.State, cs.Commit = event.CourseStateOff, ""
 	case stale != "":
