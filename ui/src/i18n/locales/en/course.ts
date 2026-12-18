@@ -271,10 +271,10 @@ export const course = {
   // A spec session's Build step, kept in the UI (the course has no such
   // step): the ways to build the approved plan, and where it went.
   build: {
-    simple: "New session, simple",
+    simple: "New session, planned",
     simpleText:
       "One model builds from the spec. On the spec's model, within an hour of this session's last turn, it goes on from its warm context. No steps: you ask for release or deploy when you want them.",
-    orchestrated: "New session, orchestrated",
+    orchestrated: "New session, reviewed",
     orchestratedText:
       "An orchestrator briefs units, has them reviewed and takes them to the merge. Worth it for larger work.",
     start: "Start",

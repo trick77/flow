@@ -197,7 +197,7 @@ export const composer = {
   kindDiaOrderDesc:
     "Your message becomes a work order that, planned first, passes four stations: Planning, a spec session that ends in a ready spec you approve, then Workshop, Inspection, whose findings go back to the Workshop as fixes, and Shipping. A build with one model, straight from your message or from a ready spec, goes from the Workshop to Shipping without the code review; only an orchestrated build passes Inspection's code review.",
   kindDiaOrderSpecFirst: "SPEC FIRST",
-  kindDiaOrderDirect: "DIRECT",
+  kindDiaOrderDirect: "AD HOC",
   kindDiaOrderNoInspection: "NO INSPECTION",
   kindDiaOrderFixes: "FIXES",
   kindDiaOrderStation: "STATION",

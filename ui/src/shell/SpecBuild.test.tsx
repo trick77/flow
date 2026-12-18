@@ -165,8 +165,8 @@ describe("a spec session's Build step", () => {
   it("offers two ways once approved, each a new session", async () => {
     mount(spec());
     const ways = await screen.findByRole("group", { name: "Ways to build it" });
-    expect(within(ways).getByText("New session, simple")).toBeVisible();
-    expect(within(ways).getByText("New session, orchestrated")).toBeVisible();
+    expect(within(ways).getByText("New session, planned")).toBeVisible();
+    expect(within(ways).getByText("New session, reviewed")).toBeVisible();
     expect(within(ways).getAllByRole("button")).toHaveLength(2);
   });
 
@@ -176,12 +176,12 @@ describe("a spec session's Build step", () => {
     mount(s, { onBuild });
     fireEvent.click(
       await screen.findByRole("button", {
-        name: "Start: New session, orchestrated",
+        name: "Start: New session, reviewed",
       }),
     );
     expect(onBuild).toHaveBeenLastCalledWith(s.id, "orchestrated");
     fireEvent.click(
-      screen.getByRole("button", { name: "Start: New session, simple" }),
+      screen.getByRole("button", { name: "Start: New session, planned" }),
     );
     expect(onBuild).toHaveBeenLastCalledWith(s.id, "simple");
   });
