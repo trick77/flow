@@ -354,7 +354,7 @@ func TestPlanReplyStops(t *testing.T) {
 		"refused, stopped whatever the caller asked": {st: done, stopAfter: false, err: refusal, want: true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := planReplyStops(t.Context(), stateAPI{st: tc.st, err: tc.stErr}, "s1", tc.stopAfter, tc.res, tc.err)
+			got := replyStops(t.Context(), stateAPI{st: tc.st, err: tc.stErr}, "s1", tc.stopAfter, tc.res, tc.err)
 			if got != tc.want {
 				t.Errorf("stops %v, want %v", got, tc.want)
 			}

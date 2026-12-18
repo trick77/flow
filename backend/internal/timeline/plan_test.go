@@ -90,6 +90,8 @@ func (r *rig) hostLog(t *testing.T) []string {
 		switch p := p.(type) {
 		case *event.PlanResolved:
 			s += ":" + strings.TrimSpace(string(p.Decision)+" "+p.Feedback)
+		case *event.QuestionResolved:
+			s += ":" + string(p.Outcome)
 		case *event.SessionResumed:
 			s += ":" + string(p.Reason)
 		case *event.UserMessage:

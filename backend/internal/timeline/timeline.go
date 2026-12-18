@@ -501,9 +501,9 @@ func (a *API) ReplyPermission(w http.ResponseWriter, r *http.Request) {
 		Decision: event.ReplyDecision(in.Decision), Message: in.Message})
 }
 
-// reply sends one owner reply to a permission or question request: one per request (the command id is the
-// request's), so a second click or a retry changes nothing; in a stopped sandbox no such request is pending
-// (request_not_pending), and the sandbox is not started for it. A plan's reply goes its own way (ReplyPlan).
+// reply sends one owner reply to a permission request: one per request (the command id is the request's), so a
+// second click or a retry changes nothing; in a stopped sandbox no such request is pending (request_not_pending),
+// and the sandbox is not started for it. A plan's or question's reply goes its own way (ReplyPlan, ReplyQuestion).
 func (a *API) reply(w http.ResponseWriter, r *http.Request, se sessions.Session, req string, kind event.CommandKind, payload any) {
 	_, ran, err := a.Sessions.CommandIfRunning(r.Context(), se.ID, "reply-"+req, kind, payload)
 	replied(w, ran, err)
@@ -636,6 +636,9 @@ func decodeSecret(r *http.Request, v *apitypes.SecretValue) error {
 // the composer; the sidecar turns them into AskUserQuestion's answers (keyed by question text). A decline is the one
 // reply that answers nothing: it carries no answers and no text and is logged as declined, not answered. Any other
 // reply that answers nothing is refused: the agent would hear "no answer" while the log says answered.
+// Unlike a permission's reply it reaches a session that waits for it with no host running (an idle stop and a sandbox
+// stop leave a question open): sandbox and host start as for a message (sessions.Service.ReplyQuestion). A session
+// that does not wait for a question answer starts nothing: request_not_pending.
 func (a *API) ReplyQuestion(w http.ResponseWriter, r *http.Request) {
 	se, ok := a.Sessions.FromRequest(w, r)
 	if !ok {
@@ -652,7 +655,9 @@ func (a *API) ReplyQuestion(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		req := r.PathValue("requestId")
-		a.reply(w, r, se, req, event.CmdQuestionReply, event.QuestionReply{RequestID: req, Declined: true})
+		ran, err := a.Sessions.ReplyQuestion(r.Context(), se.ID, req,
+			event.QuestionReply{RequestID: req, Declined: true})
+		replied(w, ran, err)
 		return
 	}
 	answered := strings.TrimSpace(in.Text) != ""
@@ -684,7 +689,8 @@ func (a *API) ReplyQuestion(w http.ResponseWriter, r *http.Request) {
 	if len(answers) > 0 {
 		reply.Answers = answers
 	}
-	a.reply(w, r, se, req, event.CmdQuestionReply, reply)
+	ran, err := a.Sessions.ReplyQuestion(r.Context(), se.ID, req, reply)
+	replied(w, ran, err)
 }
 
 // maxReplyText bounds the free text of a question or plan reply: the host logs the resolution before the agent hears
@@ -693,7 +699,7 @@ const maxReplyText = 64 << 10
 
 // ReplyPlan implements httpapi.Timeline: approve (optionally with the mode to go on in: the session's mode changes,
 // held to its cap by the host, which names one when the owner did not) or reject with feedback, which the agent reads as the reason to keep planning.
-// Unlike the other replies it reaches a session that waits for it with no host running (an idle stop and a sandbox
+// Unlike a permission's reply it reaches a session that waits for it with no host running (an idle stop and a sandbox
 // stop leave a plan open): sandbox and host start as for a message (sessions.Service.ReplyPlan). A session that does
 // not wait for a plan answer starts nothing: request_not_pending.
 func (a *API) ReplyPlan(w http.ResponseWriter, r *http.Request) {

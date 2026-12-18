@@ -231,12 +231,13 @@ func waits(st sessions.RunState) bool {
 	return !st.Archived && (st.Waiting || st.ChildrenWaiting)
 }
 
-// parked reports whether the session of a running target waits for the owner's answer to a plan with no turn open:
-// Flow stopped its host (idle) or the host died, and a plan outlives that, so nothing runs and nothing ends the run
-// until the owner answers, which may be never. Its target is over (finalize, end.parked), or the schedule would
-// claim no later run for the project; the session stays as it is, answerable.
+// parked reports whether the session of a running target waits for the owner's answer to a plan or question with no
+// turn open: Flow stopped its host (idle) or the host died, and the request outlives that, so nothing runs and
+// nothing ends the run until the owner answers, which may be never. Its target is over (finalize, end.parked), or
+// the schedule would claim no later run for the project; the session stays as it is, answerable.
 func parked(st sessions.RunState) bool {
-	return !st.Archived && event.SessionStatus(st.Status) == event.SessionStatusPlan && !st.TurnOpen
+	return !st.Archived && (event.SessionStatus(st.Status) == event.SessionStatusPlan ||
+		event.SessionStatus(st.Status) == event.SessionStatusQuestion) && !st.TurnOpen
 }
 
 // start makes one pending target's session. A create that fails fails the target with the error's code, and the

@@ -277,6 +277,8 @@ func messageFrom(d event.UserMessage) string {
 		from = "From another session"
 	case event.MessageOriginPlanReply:
 		return "Flow, on the owner's answer to the plan" // Flow's line behind a plan answered after its turn ended
+	case event.MessageOriginQuestionReply:
+		return "Flow, on the owner's answer to the question" // the same for a question answered then
 	default:
 		return from
 	}

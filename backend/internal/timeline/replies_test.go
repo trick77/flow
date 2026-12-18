@@ -12,6 +12,7 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto/flowdfake"
 )
 
 func (r *rig) do(t *testing.T, method, path, body string) (int, []byte) {
@@ -28,10 +29,28 @@ func (r *rig) do(t *testing.T, method, path, body string) (int, []byte) {
 }
 
 // Question and plan replies become the host's commands, one per request (the command id is the request's), and
-// refuse what the agent could not use.
+// refuse what the agent could not use. A reply needs its request open: the host holds none for a stale one and
+// refuses it (request_not_pending), as it does a plan's.
 func TestReplies_questionAndPlan(t *testing.T) {
 	r := newRig(t)
 	base := "/s/" + r.id
+	// Each of the two messages asks its own question, so each reply answers a request its turn waits on.
+	r.fake.Script = func(text string) []event.EventDraft {
+		id := map[string]string{"ask": "q1", "ask2": "q2"}[text]
+		if id == "" {
+			return flowdfake.Echo(text)
+		}
+		b, _ := json.Marshal(event.QuestionAsked{RequestID: id, Questions: []event.Question{}})
+		return []event.EventDraft{{Kind: event.KindQuestionAsked, Data: b}}
+	}
+	for _, text := range []string{"ask", "ask2"} {
+		if c := r.post(t, base+"/messages", `{"clientId":"m-`+text+`","text":"`+text+`"}`); c != http.StatusAccepted {
+			t.Fatalf("message %s: %d", text, c)
+		}
+	}
+	waittest.For(t, "the turn waiting on the question", func() bool {
+		return r.hostState(t).Status == event.SessionStatusQuestion
+	})
 	if c := r.post(t, base+"/questions/q1", `{"answers":[{"questionId":"q0","optionIds":["o1"]}]}`); c != http.StatusNoContent {
 		t.Fatalf("question reply: %d", c)
 	}
@@ -46,11 +65,14 @@ func TestReplies_questionAndPlan(t *testing.T) {
 		t.Errorf("empty question reply: %d", code)
 	}
 	// A decline is the one reply that answers nothing.
-	if code := r.post(t, base+"/questions/q4", `{"declined":true}`); code != http.StatusNoContent {
+	waittest.For(t, "the second turn waiting on its question", func() bool {
+		return strings.Count(strings.Join(r.hostLog(t), " "), "question.asked") == 2
+	})
+	if code := r.post(t, base+"/questions/q2", `{"declined":true}`); code != http.StatusNoContent {
 		t.Fatalf("decline: %d", code)
 	}
 	qr = event.QuestionReply{}
-	if c := r.fake.last(); json.Unmarshal(c.Data, &qr) != nil || qr.RequestID != "q4" || !qr.Declined {
+	if c := r.fake.last(); json.Unmarshal(c.Data, &qr) != nil || qr.RequestID != "q2" || !qr.Declined {
 		t.Errorf("decline command %s %s", c.Kind, c.Data)
 	}
 

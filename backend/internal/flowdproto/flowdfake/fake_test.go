@@ -364,6 +364,175 @@ func TestPlanSurvivesAPlainStop(t *testing.T) {
 	})
 }
 
+// A plain stop leaves a turn's open question open: the turn ends, the status stays question, and the reply, with no
+// turn open, resolves it and starts a turn of origin question_reply (what the owner answered, named by the question
+// and the option they chose, or the decline's line). A turn that starts first expires it, an archive too, and a
+// reply to a question not open is not pending.
+func TestQuestionSurvivesAPlainStop(t *testing.T) {
+	ctx := context.Background()
+	question := func(t *testing.T) *Fake {
+		t.Helper()
+		f := newSession(t)
+		f.Script = func(text string) []event.EventDraft {
+			if text != "ask" {
+				return nil
+			}
+			return []event.EventDraft{draft(t, event.KindQuestionAsked, event.QuestionAsked{RequestID: "q1",
+				Questions: []event.Question{{ID: "q0", Text: "Which one?", Options: []event.QuestionOption{
+					{ID: "o1", Label: "Option A"}, {ID: "o2", Label: "Option B"}}}}})}
+		}
+		send(t, f, cmd(t, "a", event.CmdMessageSend, event.MessageSend{MessageID: "a", Text: "ask",
+			Origin: event.MessageOriginUser}))
+		return f
+	}
+	stopped := func(t *testing.T) *Fake {
+		t.Helper()
+		f := question(t)
+		if err := f.StopSession(ctx, sid, false); err != nil {
+			t.Fatal(err)
+		}
+		if st, _ := f.Session(ctx, sid); st.Unit != flowdproto.UnitInactive || st.Status != event.SessionStatusQuestion {
+			t.Fatalf("after the stop: %+v", st)
+		}
+		if _, err := f.EnsureSession(ctx, flowdproto.SessionSpec{ID: sid,
+			ResumeReason: event.ResumeReasonCommand}); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	const open = "question.asked status:question turn.ended session.resumed"
+	ends := func(t *testing.T, f *Fake, want string) {
+		t.Helper()
+		if got := strings.Join(kinds(t, f), " "); !strings.HasSuffix(got, want) {
+			t.Errorf("log:\n got %s\nwant it to end in %s", got, want)
+		}
+	}
+	told := func(t *testing.T, f *Fake) (event.UserMessage, event.QuestionResolved) {
+		t.Helper()
+		var msg event.UserMessage
+		var resolved event.QuestionResolved
+		for e, err := range f.Events(ctx, sid, 0) {
+			if err != nil || e.Kind == event.KindStreamCaughtUp {
+				break
+			}
+			switch e.Kind {
+			case event.KindMessageUser:
+				_ = json.Unmarshal(e.Data, &msg)
+			case event.KindQuestionResolved:
+				_ = json.Unmarshal(e.Data, &resolved)
+			}
+		}
+		return msg, resolved
+	}
+	answer := event.QuestionReply{RequestID: "q1", Answers: []event.Answer{{QuestionID: "q0",
+		OptionIds: []string{"o2"}}}}
+	t.Run("answer", func(t *testing.T) {
+		f := stopped(t)
+		ends(t, f, open)
+		send(t, f, cmd(t, "r", event.CmdQuestionReply, answer))
+		ends(t, f, open+" question.resolved message.user turn.started status:working turn.ended status:done")
+		msg, resolved := told(t, f)
+		if msg.Origin != event.MessageOriginQuestionReply ||
+			msg.Text != "The owner answered your question.\nWhich one?: Option B" ||
+			resolved.Outcome != event.QuestionOutcomeAnswered {
+			t.Errorf("message %+v, resolved %+v", msg, resolved)
+		}
+	})
+	t.Run("decline", func(t *testing.T) {
+		f := stopped(t)
+		send(t, f, cmd(t, "r", event.CmdQuestionReply, event.QuestionReply{RequestID: "q1", Declined: true}))
+		ends(t, f, open+" question.resolved message.user turn.started status:working turn.ended status:done")
+		msg, resolved := told(t, f)
+		if msg.Origin != event.MessageOriginQuestionReply ||
+			msg.Text != "The owner declined to answer your question. Go on with your best judgement." ||
+			resolved.Outcome != event.QuestionOutcomeDeclined {
+			t.Errorf("message %+v, resolved %+v", msg, resolved)
+		}
+	})
+	t.Run("reply to another question", func(t *testing.T) {
+		f := stopped(t)
+		_, err := f.Command(ctx, cmd(t, "r", event.CmdQuestionReply, event.QuestionReply{RequestID: "other",
+			Declined: true}))
+		if !errors.Is(err, flowdproto.ErrNotPending) {
+			t.Errorf("reply to a question not open: %v", err)
+		}
+		ends(t, f, open)
+	})
+	t.Run("a message first", func(t *testing.T) {
+		f := stopped(t)
+		send(t, f, cmd(t, "b", event.CmdMessageSend, event.MessageSend{MessageID: "b", Text: "x",
+			Origin: event.MessageOriginUser}))
+		ends(t, f, open+" message.user question.resolved turn.started status:working turn.ended status:done")
+		if _, err := f.Command(ctx, cmd(t, "r", event.CmdQuestionReply, answer)); !errors.Is(err, flowdproto.ErrNotPending) {
+			t.Errorf("reply after the question expired: %v", err)
+		}
+	})
+	t.Run("archive", func(t *testing.T) {
+		f := stopped(t)
+		if err := f.StopSession(ctx, sid, true); err != nil {
+			t.Fatal(err)
+		}
+		ends(t, f, open+" question.resolved status:done")
+	})
+	t.Run("archive with no host running", func(t *testing.T) {
+		f := question(t)
+		if err := f.StopSession(ctx, sid, false); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.StopSession(ctx, sid, true); err != nil {
+			t.Fatal(err)
+		}
+		ends(t, f, "question.asked status:question turn.ended") // nobody was there to write
+	})
+	t.Run("another session's message and a report wait behind it", func(t *testing.T) {
+		f := stopped(t)
+		r := send(t, f, cmd(t, "b", event.CmdMessageSend, event.MessageSend{MessageID: "b", Text: "x",
+			Origin: event.MessageOriginPeerSession, FromSession: "other", WhenBusy: event.WhenBusyInterrupt}))
+		if !r.Queued {
+			t.Error("the peer's message is not queued")
+		}
+		send(t, f, cmd(t, "c", event.CmdChildReport, event.ChildReport{Session: "kid", Title: "k",
+			Outcome: event.ReportOutcomeDone, Summary: "s"}))
+		ends(t, f, open+" message.queued message.queued")
+		if st, _ := f.Session(ctx, sid); st.Status != event.SessionStatusQuestion || st.Busy {
+			t.Errorf("state %+v, want question and no turn", st)
+		}
+		send(t, f, cmd(t, "r", event.CmdQuestionReply, answer))
+		ends(t, f, open+" message.queued message.queued question.resolved message.user turn.started status:working "+
+			"turn.ended status:done message.dequeued message.user turn.started status:working turn.ended status:done "+
+			"message.dequeued message.user child.reported turn.started status:working turn.ended status:done")
+	})
+	t.Run("the owner's message behind a queued one", func(t *testing.T) {
+		f := stopped(t)
+		send(t, f, cmd(t, "b", event.CmdMessageSend, event.MessageSend{MessageID: "b", Text: "x",
+			Origin: event.MessageOriginParentSession}))
+		send(t, f, cmd(t, "c", event.CmdMessageSend, event.MessageSend{MessageID: "c", Text: "y",
+			Origin: event.MessageOriginUser}))
+		ends(t, f, open+" message.queued message.queued question.resolved message.dequeued message.user turn.started "+
+			"status:working turn.ended status:done message.dequeued message.user turn.started status:working "+
+			"turn.ended status:done")
+		if _, err := f.Command(ctx, cmd(t, "r", event.CmdQuestionReply, answer)); !errors.Is(err, flowdproto.ErrNotPending) {
+			t.Errorf("reply after the question expired: %v", err)
+		}
+	})
+	t.Run("a lost reply was taken", func(t *testing.T) {
+		f := stopped(t)
+		f.LoseReply("r")
+		if _, err := f.Command(ctx, cmd(t, "r", event.CmdQuestionReply, answer)); !errors.Is(err, flowdproto.ErrUnavailable) {
+			t.Fatalf("the lost reply: %v", err)
+		}
+		ends(t, f, open+" question.resolved message.user turn.started status:working turn.ended status:done")
+		if r := send(t, f, cmd(t, "r", event.CmdQuestionReply, answer)); !r.Duplicate {
+			t.Error("the retry is no duplicate")
+		}
+	})
+	t.Run("host.shutdown stop", func(t *testing.T) {
+		f := question(t)
+		send(t, f, cmd(t, "s", event.CmdHostShutdown, event.HostShutdown{Reason: event.ShutdownReasonStop}))
+		ends(t, f, "question.asked status:question turn.ended")
+	})
+}
+
 // DropSessionLog refuses while the archive is left incomplete; after the archive it removes the session.
 func TestDropSessionLog(t *testing.T) {
 	f := newSession(t)
