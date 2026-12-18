@@ -58,7 +58,7 @@ import {
   QUIET_LIMIT,
   rowSection,
   rowStatus,
-  SECTION_ORDER,
+  SHOWN_ORDER,
   sectionOf,
   shelved,
   shownEnded,
@@ -2087,23 +2087,26 @@ export function Sidebar({
     </section>
   );
 
-  // Working, in both groupings one fold (key working), folded until the owner
-  // opens it: a working session needs nothing from the owner. Folded, the row
-  // being read and a row that ended unseen (a child still running keeps it
-  // here; the badge counts it) stay under the heading. Without rows it folds
-  // nothing, the owner's own fold kept for when rows are back.
+  // keptFolded are the working rows that show while their fold is shut: the
+  // row being read, and one that ended unseen (a child still running keeps it
+  // working; the badge counts it).
+  const keptFolded = (list: readonly Row[]) =>
+    list.filter(
+      (r) =>
+        r.session.id === selectedId ||
+        r.children.some((c) => c.id === selectedId) ||
+        unitShown(r) ||
+        endedUnseen(r),
+    );
+
+  // Working by status, last of the sections and folded until the owner opens
+  // it (key working): a working session needs nothing from the owner. Folded,
+  // keptFolded's rows stay under the heading. Without rows it folds nothing,
+  // the owner's own fold kept for when rows are back.
   const workingSection = (list: Row[]) => {
     const empty = list.length === 0;
     const open = !empty && !folds.isFolded("working", true);
-    const kept = open
-      ? []
-      : list.filter(
-          (r) =>
-            r.session.id === selectedId ||
-            r.children.some((c) => c.id === selectedId) ||
-            unitShown(r) ||
-            endedUnseen(r),
-        );
+    const kept = open ? [] : keptFolded(list);
     return foldable(
       "working",
       "",
@@ -2126,6 +2129,47 @@ export function Sidebar({
         </Roll>
         {kept.map((r) => rowView(r, false))}
       </>,
+    );
+  };
+
+  // A project's rows by project: the working ones behind one line at the end
+  // ("2 working"), folded until the owner opens it, per project (key
+  // working:<project key>); folded, keptFolded's rows stay below the line.
+  const projectRows = (key: string, list: readonly Row[]) => {
+    const working = list.filter((r) => rowSection(r) === "working");
+    const rest = list.filter((r) => !working.includes(r));
+    if (working.length === 0) return rows(key, list, true);
+    const fold = `working:${key}`;
+    const open = !folds.isFolded(fold, true);
+    const kept = open ? [] : keptFolded(working);
+    return (
+      <>
+        {rest.length > 0 && rows(key, rest, true)}
+        <button
+          type="button"
+          className="sb-more sb-working"
+          aria-expanded={open}
+          onClick={() => folds.toggle(fold, true)}
+        >
+          <Chevron open={open} />
+          <span>
+            {t("workingLine", {
+              count: working.length,
+              n: formatNumber(working.length),
+            })}
+          </span>
+        </button>
+        <Roll open={open}>
+          {() =>
+            rows(
+              fold,
+              working.filter((r) => !kept.includes(r)),
+              true,
+            )
+          }
+        </Roll>
+        {kept.map((r) => rowView(r, true))}
+      </>
     );
   };
 
@@ -2201,10 +2245,8 @@ export function Sidebar({
       return (
         <>
           {pinnedSection(layout.pinned)}
-          {layout.working.length > 0 && workingSection(layout.working)}
           {layout.projects.map((g) => {
-            // A project whose open rows all work: they stand in Working.
-            if (g.open === 0 || g.open === g.working) return null;
+            if (g.open === 0) return null;
             const key = `project:${g.projectId ?? "other"}`;
             const open = !folds.isFolded(key);
             return foldable(
@@ -2218,7 +2260,7 @@ export function Sidebar({
                 onToggle={() => folds.toggle(key)}
                 onAdd={startNew}
               />,
-              <Roll open={open}>{() => rows(key, g.sessions, true)}</Roll>,
+              <Roll open={open}>{() => projectRows(key, g.sessions)}</Roll>,
             );
           })}
           {idle.length > 0 && (
@@ -2241,7 +2283,7 @@ export function Sidebar({
     return (
       <>
         {pinnedSection(layout.pinned)}
-        {SECTION_ORDER.map((id) => {
+        {SHOWN_ORDER.map((id) => {
           const key = `section:${id}`;
           const list = layout.sections[id];
           if (id === "working") return workingSection(list);

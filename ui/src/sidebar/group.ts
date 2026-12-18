@@ -10,11 +10,22 @@ import { shownStatus, type RowState, type Shown } from "./status";
 
 export type SectionId = "needs" | "working" | "done" | "idle";
 
+// SECTION_ORDER is the sections by urgency: the most urgent of a row's
+// sessions places it (rowSection).
 export const SECTION_ORDER: readonly SectionId[] = [
   "needs",
   "working",
   "done",
   "idle",
+];
+
+// SHOWN_ORDER is the sections top to bottom: Working last, folded until the
+// owner opens it; a working session needs nothing from the owner.
+export const SHOWN_ORDER: readonly SectionId[] = [
+  "needs",
+  "done",
+  "idle",
+  "working",
 ];
 
 // sectionOf follows docs/events.md: Needs you = approval, question, plan;
@@ -339,20 +350,14 @@ export function layoutByStatus(
 // pinned rows first, then the sections; the shelf is left out.
 export function orderRows(sessions: readonly SessionSummary[]): Row[] {
   const { pinned, sections } = layoutByStatus(sessions);
-  return [...pinned, ...SECTION_ORDER.flatMap((id) => sections[id])];
+  return [...pinned, ...SHOWN_ORDER.flatMap((id) => sections[id])];
 }
 
-// orderSessions is orderRows' main sessions, the working ones last (their
-// section is folded until the owner opens it): the default selection's
-// order. The sort is stable.
+// orderSessions is orderRows' main sessions: the default selection's order.
 export function orderSessions(
   sessions: readonly SessionSummary[],
 ): SessionSummary[] {
-  const working = (r: Row) =>
-    !isPinned(r.session) && rowSection(r) === "working" ? 1 : 0;
-  return orderRows(sessions)
-    .sort((a, b) => working(a) - working(b))
-    .map((r) => r.session);
+  return orderRows(sessions).map((r) => r.session);
 }
 
 // endedUnseen: the row's main session or an open revision ended while the
@@ -369,24 +374,17 @@ export interface ProjectRows {
   // The project's main sessions not on the shelf, pinned ones included: a
   // project with none is idle; one whose open sessions are all pinned is not.
   open: number;
-  // Of those, the ones in the working rows: a project whose open rows all
-  // work has nothing to show under its head.
-  working: number;
 }
 
 export interface ProjectLayout {
   pinned: Row[];
-  // The open rows that work (rowSection), out of their project: the owner has
-  // no use for them while they do.
-  working: Row[];
   projects: ProjectRows[];
   settled: Row[];
 }
 
-// layoutByProject is the "By project" layout: pinned rows, the working rows,
-// one section per project (an empty one too; a project whose rows all work
-// counts them as open all the same, it is not idle), the rows of unknown
-// projects last and only when they have open sessions, settled rows apart. Projects lead with the one the
+// layoutByProject is the "By project" layout: pinned rows, one section per
+// project (an empty one too), the rows of unknown projects last and only when
+// they have open sessions, settled rows apart. Projects lead with the one the
 // owner last started a main session in, shelved or not: only the owner moves
 // a section, never an agent's work, a schedule's run or the shelf, so the list
 // stays calm while sessions run. Projects without such a session follow in
@@ -399,25 +397,13 @@ export function layoutByProject(
   const known = new Map<string, ProjectRows>(
     projects.map((p) => [
       p.id,
-      { projectId: p.id, project: p, sessions: [], open: 0, working: 0 },
+      { projectId: p.id, project: p, sessions: [], open: 0 },
     ]),
   );
-  const other: ProjectRows = {
-    projectId: null,
-    sessions: [],
-    open: 0,
-    working: 0,
-  };
+  const other: ProjectRows = { projectId: null, sessions: [], open: 0 };
   const of = (projectId: string) => known.get(projectId) ?? other;
   for (const r of [...pinned, ...open]) of(r.session.projectId).open++;
-  const working: Row[] = [];
-  for (const r of open) {
-    const sec = of(r.session.projectId);
-    if (rowSection(r) === "working") {
-      working.push(r);
-      sec.working++;
-    } else sec.sessions.push(r);
-  }
+  for (const r of open) of(r.session.projectId).sessions.push(r);
   const started = new Map<ProjectRows, number>();
   for (const s of sessions) {
     if (isChild(s) || s.scheduleId) continue;
@@ -434,12 +420,7 @@ export function layoutByProject(
   const out = [...byStart, other]
     .filter((sec) => sec.projectId !== null || sec.open > 0)
     .map((sec) => ({ ...sec, sessions: sec.sessions.sort(byRowActivity) }));
-  return {
-    pinned,
-    working: working.sort(byRowActivity),
-    projects: out,
-    settled,
-  };
+  return { pinned, projects: out, settled };
 }
 
 export const QUIET_LIMIT = 5;

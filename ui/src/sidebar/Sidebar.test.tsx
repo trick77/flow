@@ -169,8 +169,7 @@ describe("Sidebar", () => {
     const heads = screen
       .getAllByRole("heading", { level: 2 })
       .map((h) => h.querySelector(".nm")?.textContent ?? h.textContent);
-    // beta's one session works: it stands in Working, beta shows no head.
-    expect(heads).toEqual([`${en.sectionWorking}1`, "alpha", en.otherProjects]);
+    expect(heads).toEqual(["alpha", "beta", en.otherProjects]);
   });
 
   it("lists projects without sessions by project, each a new session there", () => {
@@ -236,7 +235,8 @@ describe("Sidebar", () => {
       "alpha: Needs an answer (Question)",
     );
     expect(items[0]).toHaveAttribute("aria-current", "true");
-    fireEvent.click(items[1]);
+    // Working comes last, as in the list.
+    fireEvent.click(items[items.length - 1]);
     expect(props.onSelect).toHaveBeenCalledWith("b1");
     fireEvent.click(screen.getByRole("button", { name: "Account: owner" }));
     expect(props.onOpenSettings).toHaveBeenCalled();
@@ -307,13 +307,22 @@ describe("Sidebar", () => {
     ).toBeInTheDocument();
   });
 
-  it("folds Working until the owner opens it, keeps the choice in both groupings", () => {
+  it("folds Working, last of the sections, until the owner opens it, and keeps the choice", () => {
     // An old fold of the section by its former key opens nothing.
     window.localStorage.setItem(
       "flow.sidebar.folds",
       JSON.stringify({ "section:working": false }),
     );
     const { unmount } = renderSidebar();
+    const names = screen
+      .getAllByRole("region")
+      .map((r) => r.getAttribute("aria-label"));
+    expect(names).toEqual([
+      en.sectionNeeds,
+      en.sectionDone,
+      en.sectionIdle,
+      en.sectionWorking,
+    ]);
     const fold = screen.getByRole("button", { name: /^Working/ });
     expect(fold).toHaveAttribute("aria-expanded", "false");
     expect(fold).not.toHaveAttribute("aria-disabled");
@@ -326,37 +335,69 @@ describe("Sidebar", () => {
     ).toBeInTheDocument();
     unmount();
 
-    // A reload, by project: still open.
-    const { unmount: gone } = renderSidebar({ grouping: "project" });
-    const working = screen.getByRole("region", { name: en.sectionWorking });
-    expect(
-      within(working).getByRole("button", { name: /Beta work/ }),
-    ).toBeInTheDocument();
-    fireEvent.click(within(working).getByRole("button", { name: /^Working/ }));
-    expect(screen.queryByRole("button", { name: /Beta work/ })).toBeNull();
-    gone();
-
+    // A reload: still open.
     renderSidebar();
+    expect(screen.getByRole("button", { name: /^Working/ })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+  });
+
+  it("folds a project's working rows behind one line, per project, its head and count kept", () => {
+    const list = [
+      ...sessions,
+      s({ id: "w2", title: "Alpha work", status: "working" }),
+    ];
+    const { unmount } = renderSidebar({
+      sessions: list,
+      grouping: "project",
+      selectedId: "ask",
+    });
+    const line = (name: string) =>
+      within(screen.getByRole("region", { name })).getByRole("button", {
+        name: /1 working/,
+      });
+    // beta's only session works: its head and "+" stay, the line below.
+    expect(head("beta")).not.toBeNull();
+    expect(head("alpha").querySelector(".n")).toHaveTextContent("4");
+    expect(line("beta")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: /Beta work/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Alpha work/ })).toBeNull();
+    expect(screen.queryByRole("region", { name: en.noSessionsYet })).toBeNull();
+
+    fireEvent.click(line("beta"));
+    expect(line("beta")).toHaveAttribute("aria-expanded", "true");
+    expect(
+      screen.getByRole("button", { name: /Beta work/ }),
+    ).toBeInTheDocument();
+    // alpha's line stays folded.
+    expect(line("alpha")).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: /Alpha work/ })).toBeNull();
+    unmount();
+
+    // Kept across a reload; by status Working stays folded.
+    const { unmount: gone } = renderSidebar({
+      sessions: list,
+      grouping: "project",
+    });
+    expect(line("beta")).toHaveAttribute("aria-expanded", "true");
+    gone();
+    renderSidebar({ sessions: list });
     expect(screen.getByRole("button", { name: /^Working/ })).toHaveAttribute(
       "aria-expanded",
       "false",
     );
   });
 
-  it("folds Working by project above the projects, a project of working rows only without a head", () => {
-    renderSidebar({ grouping: "project" });
-    const working = screen.getByRole("region", { name: en.sectionWorking });
+  it("keeps the session being read below a project's folded working line", () => {
+    renderSidebar({ grouping: "project", selectedId: "b1" });
+    const beta = screen.getByRole("region", { name: "beta" });
     expect(
-      within(working).getByRole("button", { name: /^Working/ }),
+      within(beta).getByRole("button", { name: /1 working/ }),
     ).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("button", { name: /Beta work/ })).toBeNull();
     expect(
-      screen.queryByRole("heading", { level: 2, name: /^beta/ }),
-    ).toBeNull();
-    // Not idle either: it has a session open.
-    expect(screen.queryByRole("region", { name: en.noSessionsYet })).toBeNull();
-    // alpha's head counts only the rows under it.
-    expect(head("alpha").querySelector(".n")).toHaveTextContent("3");
+      within(beta).getByRole("button", { name: /Beta work/ }),
+    ).toHaveAttribute("aria-current", "true");
   });
 
   it("keeps the session being read under a folded Working heading", () => {
