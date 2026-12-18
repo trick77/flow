@@ -220,6 +220,10 @@ const SPEC_WRAPPERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
 export interface SimpleCommand {
   name: string;
   args: string[];
+  // subst is true when the part was cut at a command substitution opening
+  // (`$(` or an opening backquote) right after its last word: its output is
+  // one more argument the split does not show.
+  subst: boolean;
 }
 
 // simpleCommands splits the command into its simple commands (at ;, &, |,
@@ -231,7 +235,21 @@ export interface SimpleCommand {
 // one.
 export function simpleCommands(command: string): SimpleCommand[] {
   const out: SimpleCommand[] = [];
-  for (const part of command.split(/[;&|\n()`]|\$\(/)) {
+  const parts: { part: string; subst: boolean }[] = [];
+  let from = 0;
+  let backquotes = 0;
+  for (const m of command.matchAll(/[;&|\n()`]|\$\(/g)) {
+    const part = command.slice(from, m.index);
+    let subst = m[0] === "$(";
+    if (m[0] === "`") {
+      subst = backquotes % 2 === 0;
+      backquotes++;
+    }
+    parts.push({ part, subst: subst && /\S\s*$/.test(part) });
+    from = m.index + m[0].length;
+  }
+  parts.push({ part: command.slice(from), subst: false });
+  for (const { part, subst } of parts) {
     const words = part.split(/\s+/).filter((w) => w !== "");
     let i = 0;
     for (;;) {
@@ -250,7 +268,7 @@ export function simpleCommands(command: string): SimpleCommand[] {
     }
     const name = words[i]?.split("/").pop();
     if (name === undefined) continue;
-    out.push({ name, args: words.slice(i + 1) });
+    out.push({ name, args: words.slice(i + 1), subst });
   }
   return out;
 }
@@ -310,7 +328,8 @@ export function specGuardMatcher(): HookCallbackMatcher {
 // Irreversible guard: every session and its subagents, in every mode, has
 // its Bash calls denied, without asking anyone, that cannot be taken back:
 // `git reset --hard`, `git clean -f`, `git stash clear`, a `git stash pop` or
-// `drop` with no stash entry named, `git checkout .` and `git restore .` on
+// `drop` with no stash entry named (a redirection or a comment names none, a
+// command substitution counts as one), `git checkout .` and `git restore .` on
 // the worktree. They wipe uncommitted work, and the stash stack is shared
 // between all sessions in a clone: a bare pop or drop takes another
 // session's entry. A hook, not a permissions.deny rule: Claude Code's prefix
@@ -323,9 +342,26 @@ export function specGuardMatcher(): HookCallbackMatcher {
 export const IRREVERSIBLE_REFUSED =
   "This git command cannot be undone (it wipes uncommitted work or stash entries other sessions may own): it is refused. Do it narrower (name the files, or the stash entry as stash@{n}), or ask the owner to run it in a terminal.";
 
+// namesEntry reports whether the words after `git stash pop` or `drop` name
+// a stash entry: a word that is no option, before a comment, with
+// redirections (`2>&1`, `>/dev/null`, `> out.txt` with its target) skipped.
+// A part cut at a command substitution (subst) counts as naming one.
+function namesEntry(words: string[], subst: boolean): boolean {
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (w.startsWith("#")) return false;
+    if (/^\d*[<>]/.test(w)) {
+      if (/^\d*(<|>>?)$/.test(w)) i++;
+      continue;
+    }
+    if (!w.startsWith("-")) return true;
+  }
+  return subst;
+}
+
 // gitIrreversible reports whether git's subcommand sub with the words rest
-// after it is one irreversibleRefuses denies.
-function gitIrreversible(sub: string, rest: string[]): boolean {
+// after it is one irreversibleRefuses denies; subst as in SimpleCommand.
+function gitIrreversible(sub: string, rest: string[], subst: boolean): boolean {
   switch (sub) {
     case "reset":
       return rest.includes("--hard");
@@ -337,7 +373,7 @@ function gitIrreversible(sub: string, rest: string[]): boolean {
       const [op, ...more] = rest;
       if (op === "clear") return true;
       if (op !== "pop" && op !== "drop") return false;
-      return more.every((w) => w.startsWith("-"));
+      return !namesEntry(more, subst);
     }
     case "checkout":
       return rest.includes(".");
@@ -355,10 +391,10 @@ function gitIrreversible(sub: string, rest: string[]): boolean {
 // irreversibleRefuses reports whether one of the command's simple commands
 // runs git with a subcommand that cannot be undone (see above).
 export function irreversibleRefuses(command: string): boolean {
-  for (const { name, args } of simpleCommands(command)) {
+  for (const { name, args, subst } of simpleCommands(command)) {
     if (name !== "git") continue;
     const g = gitSub(args);
-    if (g !== undefined && gitIrreversible(g.sub, g.rest)) return true;
+    if (g !== undefined && gitIrreversible(g.sub, g.rest, subst)) return true;
   }
   return false;
 }
