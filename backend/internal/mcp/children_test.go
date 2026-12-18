@@ -138,6 +138,17 @@ func TestChildTools(t *testing.T) {
 			`{"session":"c1","title":"Fix \"x\"","repos":["o/a","o/b"],"mode":"plan","status":"idle"}`,
 			flowdproto.ControlChildCreate, `{"title":"Fix \"x\"","prompt":"Do it.","repos":["o/a","o/b"],"mode":"plan"}`,
 			`c1 "Fix \"x\"" status=idle mode=plan repos=o/a,o/b` + "\n" + childCreated},
+		{"create_session", `{"title":"Review","prompt":"Check it.","role":"plan-reviewer"}`,
+			`{"session":"c1","title":"Review","repos":[],"mode":"plan","status":"idle","reviewRole":"plan-reviewer"}`,
+			flowdproto.ControlChildCreate, `{"title":"Review","prompt":"Check it.","repos":null,"role":"plan-reviewer"}`,
+			`c1 "Review" status=idle mode=plan review=plan-reviewer` + "\n" + childReviewCreated},
+		{"create_session", `{"title":"Review","prompt":"Check it.","role":"plan-reviewer"}`,
+			`{"session":"c1","title":"Review","repos":[],"mode":"plan","status":"idle","reviewRole":"plan-reviewer",` +
+				`"reviews":[{"session":"c2","title":"Review","repos":[],"mode":"plan","status":"idle",` +
+				`"reviewRole":"plan-reviewer"}]}`,
+			flowdproto.ControlChildCreate, `{"title":"Review","prompt":"Check it.","repos":null,"role":"plan-reviewer"}`,
+			`c1 "Review" status=idle mode=plan review=plan-reviewer` + "\n" +
+				`c2 "Review" status=idle mode=plan review=plan-reviewer` + "\n" + childReviewsCreated},
 		{"send_message", `{"session":"c1","text":"Go on."}`, `null`, flowdproto.ControlChildSend,
 			`{"session":"c1","text":"Go on."}`, childSent},
 		{"get_status", `{"session":"c1"}`,

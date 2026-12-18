@@ -977,15 +977,15 @@ export interface ModelInfo {
   /** The effort a new session on this model gets unless the owner picks another. */
   defaultEffort?: Effort;
   /**
-   * A spec session (kind spec) may run on this model now: the model writes specs and the model that
-   * reads its plan (specReviewer) can run. Absent: false.
+   * A spec session (kind spec) may run on this model now: the model writes specs and at least one model
+   * that reads its plan (specReviewers) can run. Absent: false.
    */
   spec?: boolean;
   /**
-   * Label of the model that reads the plan of a spec session on this model, always an OpenCode one. Only
-   * with spec.
+   * Labels of the models that read the plan of a spec session on this model, each an OpenCode one with a
+   * stored key. Only with spec.
    */
-  specReviewer?: string;
+  specReviewers?: string[];
 }
 
 export interface ProviderInfo {
@@ -1084,6 +1084,11 @@ export interface Composition {
   id: string;
   available: boolean;
   orchestrator: CompositionRole;
+  /**
+   * A role may come once per model: the plan-reviewer sessions of orchestrated-opencode and
+   * orchestrated-mimo are one entry per OpenCode model with a stored key (each OpenCode model when none
+   * is stored), all reading the same plan in parallel.
+   */
   subagents: CompositionRole[];
 }
 

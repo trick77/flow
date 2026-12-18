@@ -506,7 +506,7 @@ func (s *Service) settings(in apitypes.SessionCreate, single bool, keyed map[str
 		if composed || !s.providers().writesSpec(in.Provider, in.Model) {
 			return settings{}, apitypes.Invalid("model")
 		}
-		if _, ok := s.providers().specReviewer(keyed); keyed != nil && !ok {
+		if _, ok := s.providers().specReviewers(keyed); keyed != nil && !ok {
 			return settings{}, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,
 				"the model that reads a spec of "+in.Model+" has no stored key")
 		}
@@ -1984,7 +1984,7 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 			if err != nil {
 				return apitypes.Session{}, err
 			}
-			if _, ok := s.providers().specReviewer(keyed); !ok {
+			if _, ok := s.providers().specReviewers(keyed); !ok {
 				return apitypes.Session{}, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,
 					"the model that reads a spec of "+model+" has no stored key")
 			}

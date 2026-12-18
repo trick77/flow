@@ -1230,12 +1230,12 @@ type ModelInfo struct {
 	Efforts []Effort `json:"efforts,omitempty"`
 	// The effort a new session on this model gets unless the owner picks another.
 	DefaultEffort Effort `json:"defaultEffort,omitempty"`
-	// A spec session (kind spec) may run on this model now: the model writes specs and the model that reads its plan
-	// (specReviewer) can run. Absent: false.
+	// A spec session (kind spec) may run on this model now: the model writes specs and at least one model that reads
+	// its plan (specReviewers) can run. Absent: false.
 	Spec bool `json:"spec,omitempty"`
-	// Label of the model that reads the plan of a spec session on this model, always an OpenCode one. Only with
-	// spec.
-	SpecReviewer string `json:"specReviewer,omitempty"`
+	// Labels of the models that read the plan of a spec session on this model, each an OpenCode one with a stored
+	// key. Only with spec.
+	SpecReviewers []string `json:"specReviewers,omitempty"`
 }
 
 // ProviderInfo is part of the contract.
@@ -1337,10 +1337,13 @@ type CompositionRole struct {
 // not configurable. orchestrated: code is written by a subagent. orchestrated-opencode and orchestrated-mimo: by
 // OpenCode sessions the orchestrator starts, which work in its worktrees, on DeepSeek and MiMo.
 type Composition struct {
-	ID           string            `json:"id"`
-	Available    bool              `json:"available"`
-	Orchestrator CompositionRole   `json:"orchestrator"`
-	Subagents    []CompositionRole `json:"subagents"`
+	ID           string          `json:"id"`
+	Available    bool            `json:"available"`
+	Orchestrator CompositionRole `json:"orchestrator"`
+	// A role may come once per model: the plan-reviewer sessions of orchestrated-opencode and orchestrated-mimo are
+	// one entry per OpenCode model with a stored key (each OpenCode model when none is stored), all reading the same
+	// plan in parallel.
+	Subagents []CompositionRole `json:"subagents"`
 }
 
 // AgentCatalog is part of the contract.
