@@ -53,7 +53,8 @@ export function buildWaits(s: SpecState, running: boolean): boolean {
 }
 
 // BuildChoice is the waiting Build step's body: two cards, each a way to
-// build the approved spec, opening the new session page on this spec. It
+// build the approved spec, opening the new session page on this spec; the
+// orchestrated way first, the default (primary button). It
 // shows only while the spec session runs no turn (buildWaits).
 export function BuildChoice({
   onStart,
@@ -68,7 +69,7 @@ export function BuildChoice({
       <div className="bc-a">
         <button
           type="button"
-          className={way === "simple" ? "btn primary" : "btn"}
+          className={way === "orchestrated" ? "btn primary" : "btn"}
           aria-label={`${t("build.start")}: ${t(`build.${way}`)}`}
           onClick={() => onStart?.(way)}
         >
@@ -79,8 +80,8 @@ export function BuildChoice({
   );
   return (
     <div className="bc" role="group" aria-label={t("build.choices")}>
-      {card("simple")}
       {card("orchestrated")}
+      {card("simple")}
     </div>
   );
 }
