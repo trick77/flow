@@ -15,6 +15,10 @@ export const common = {
   agentOrchestratedMimo: `Orchestrated${EN}·${EN}Mixed (MiMo)`,
   agentOrchestratedClaude: `Orchestrated${EN}·${EN}Claude only`,
   agentOrchestratedOther: "Orchestrated {{id}}",
+  // A composition's short name after "Reviewed" in a recap's meta line.
+  wayCompositionClaude: "Claude",
+  wayCompositionDeepseek: "DeepSeek",
+  wayCompositionMimo: "MiMo",
   // A spec session (kind spec): the sheet's tooltip, the word on its header
   // and before its model in the composer.
   specSession: "Spec session: writes a plan, never builds",

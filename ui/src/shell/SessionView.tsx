@@ -100,6 +100,7 @@ import {
   type BuildWay,
 } from "../course/BuildChoice";
 import { FrozenBar, SpecMark } from "./SpecBar";
+import { useWayView } from "./Way";
 import { buildOf, specFrozen, type SpecLinks } from "./specs";
 import { useSay, waitOf, WaitingOn, WaitLine } from "../course/WaitLine";
 import { useRevealAsk } from "../timeline/reveal";
@@ -1343,6 +1344,8 @@ function MainView({
         .find((p) => p.provider === session.provider)
         ?.models.find((m) => m.id === session.model)?.specReviewer
     : undefined;
+  // How the session was started, in its recap's meta line.
+  const way = useWayView(session, catalog);
   const busy = status === "working" || status === "queued";
   // A spec session's Build step: what builds the approved plan.
   const { t: tc } = useTranslation("course");
@@ -1540,6 +1543,7 @@ function MainView({
                 text: session.recap,
                 at: session.recapAt,
                 pinned: Boolean(downState),
+                way,
               }}
               onStep={onStep}
               canStep={canStep}

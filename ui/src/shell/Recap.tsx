@@ -10,23 +10,37 @@ import { useTranslation } from "react-i18next";
 
 import { timeOf } from "../course/model";
 import { formatDateTime } from "../i18n/format";
+import { WayMeta, type WayView } from "./Way";
 
 // Recap is a session's own recap as the work order shows it. pinned: the
 // sandbox is down, the timeline cannot be read, so the narrow form's panel
-// starts open and stands in the page instead of floating over it.
+// starts open and stands in the page instead of floating over it. way: how
+// the session was started, a line of the meta above the time.
 export interface Recap {
   text?: string;
   at?: string;
   pinned?: boolean;
+  way?: WayView;
 }
 
-function Meta({ at }: { at?: string }) {
+function Meta({
+  at,
+  way,
+  inline = false,
+}: {
+  at?: string;
+  way?: WayView;
+  inline?: boolean;
+}) {
   const { t } = useTranslation("shell");
-  if (!at) return null;
+  if (!at && !way) return null;
   return (
-    <p className="recap-meta">
-      {t("recapUpdated", { at: formatDateTime(new Date(at)) })}
-    </p>
+    <div className="recap-meta">
+      {way && <WayMeta view={way} inline={inline} />}
+      {at && (
+        <div>{t("recapUpdated", { at: formatDateTime(new Date(at)) })}</div>
+      )}
+    </div>
   );
 }
 
@@ -103,8 +117,14 @@ export function RecapNote({ recap }: { recap: Recap }) {
       fonts?.removeEventListener?.("loadingdone", measure);
     };
   }, [recap.text, open]);
-  if (!recap.text) return null;
-  const foot = more || recap.at;
+  // No recap yet, a column already (the slip): the way stands alone on top.
+  if (!recap.text)
+    return recap.way ? (
+      <div className="recap-way-only">
+        <Meta way={recap.way} />
+      </div>
+    ) : null;
+  const foot = more || recap.at || recap.way;
   return (
     <aside
       className={open ? "recap-note open" : "recap-note"}
@@ -134,7 +154,7 @@ export function RecapNote({ recap }: { recap: Recap }) {
               <span className="chev" aria-hidden="true" />
             </button>
           )}
-          <Meta at={recap.at} />
+          <Meta at={recap.at} way={recap.way} />
         </div>
       )}
     </aside>
@@ -206,7 +226,7 @@ export function RecapLine({ recap }: { recap: Recap }) {
           aria-label={t("recap")}
         >
           <p className="recap-text">{recap.text}</p>
-          <Meta at={recap.at} />
+          <Meta at={recap.at} way={recap.way} inline />
         </div>
       )}
     </div>

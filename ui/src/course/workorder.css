@@ -404,6 +404,10 @@ button.wo-row:hover {
     container: wo-col / size;
     pointer-events: none;
   }
+  /* The way's line adds 16px to the foot (WAY_LINE_PX in WorkOrder.tsx). */
+  .wo-col:has(.recap-note .recap-way) {
+    --recap-floor: 109px;
+  }
   /* The margin: a 1px hairline and 16px to the text, 4px on the right the
      rows' hover reaches into (.wo-row's -4px). */
   .wo-col-in {

@@ -1,3 +1,6 @@
+// EN is an en space, as a literal one trips eslint.
+const EN = String.fromCharCode(0x2002);
+
 // The app shell: header, the start page, sign-in and the account menu.
 export const shell = {
   empty: "No sessions yet.",
@@ -140,6 +143,41 @@ export const shell = {
   recapUpdated: "Updated {{at}}",
   recapMore: "Show more",
   recapLess: "Show less",
+  // The way a session was started, low-key in the recap's meta line: the
+  // way, then its model or composition; a click shows what guards it.
+  wayLine: "{{way}}{{sep}}{{what}}",
+  waySeparator: `${EN}·${EN}`,
+  waySpec: "Spec",
+  wayAdhoc: "Ad hoc",
+  wayPlanned: "Planned",
+  wayReviewed: "Reviewed",
+  wayTextSpec:
+    "A spec session: writes a plan and has it checked, builds nothing.",
+  wayTextAdhoc:
+    "Built straight from your message on one model: no plan up front, no plan check, no code review.",
+  wayTextPlanned:
+    "Built on one model from an approved spec. The plan was checked; the code gets no review.",
+  wayTextReviewed:
+    "Built from an approved spec by a composition. The plan was checked; the orchestrator reviews the code.",
+  wayTextReviewedNoSpec:
+    "Built by a composition, started before an orchestrated build needed a spec: no plan up front, the orchestrator reviews the code.",
+  wayPlan: "Plan up front",
+  wayCheck: "Plan check",
+  wayReview: "Code review",
+  wayCheckWhere: "in the spec session",
+  wayReviewWho: "by the orchestrator",
+  // For a screen reader, in place of ✓ and –.
+  wayYes: "yes",
+  wayNo: "no",
+  wayRoles: "Roles",
+  wayRoleModel: "Model",
+  wayRoleOrchestrator: "Orchestrator",
+  wayRoleImplementer: "Implementer",
+  wayRolePlanReviewer: "Plan reviewer",
+  wayRoleAcceptance: "Acceptance",
+  wayRoleExplore: "Explore",
+  waySubagent: "subagent",
+  wayOwnSession: "own session per unit",
   // In place of a part that failed to render; the button renders it again.
   panelBroken: "The diff could not be shown.",
   viewBroken: "This view could not be shown.",
