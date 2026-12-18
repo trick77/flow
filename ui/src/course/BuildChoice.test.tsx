@@ -65,7 +65,14 @@ describe("BuildChoice", () => {
   it("offers two ways, each starting its own", () => {
     const onStart = vi.fn();
     render(<BuildChoice onStart={onStart} />);
-    expect(screen.getAllByRole("button")).toHaveLength(2);
+    const buttons = screen.getAllByRole("button");
+    expect(buttons).toHaveLength(2);
+    // The orchestrated way comes first and is the default.
+    expect(buttons[0]).toHaveAccessibleName(
+      `${en.build.start}: ${en.build.orchestrated}`,
+    );
+    expect(buttons[0]).toHaveClass("primary");
+    expect(buttons[1]).not.toHaveClass("primary");
     fireEvent.click(
       screen.getByRole("button", {
         name: `${en.build.start}: ${en.build.simple}`,
