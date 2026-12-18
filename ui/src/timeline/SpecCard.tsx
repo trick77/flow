@@ -49,7 +49,7 @@ export function SpecCard({ spec }: { spec: MessageSpec }) {
       {open && (
         <>
           <div className="card-b answer plan-body">
-            <Markdown text={spec.plan} />
+            <Markdown text={spec.plan} criteria />
           </div>
           <div className="card-foot u-spec-foot">
             <SessionLink id={spec.sessionId} className="u-spec-link">

@@ -1758,6 +1758,87 @@ a.spec-mark:hover {
 .card .plan-body {
   --md-h-top: 0.25rem;
 }
+/* A plan's acceptance criteria (timeline/criteria.ts): rows, the id as a
+   badge where the bullet was, the text beside it (wrapped lines under the
+   text), the check on a quiet line below. A thin divider between rows, as
+   the acceptance check's own list. */
+.answer ul.ac-list,
+.answer ol.ac-list {
+  padding-left: 0;
+}
+.answer li.ac-item {
+  display: grid;
+  grid-template-columns: 3.1rem minmax(0, 1fr);
+  column-gap: 10px;
+  align-items: baseline;
+  list-style: none;
+  padding: 8px 0;
+}
+.answer li.ac-item + li.ac-item {
+  margin-top: 0;
+  border-top: 1px solid var(--color-border-faint);
+}
+.answer li.ac-item:first-child {
+  padding-top: 2px;
+}
+.answer li.ac-item:last-child {
+  padding-bottom: 2px;
+}
+.ac-id {
+  justify-self: start;
+  position: relative;
+  top: -1px;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--color-code-border);
+  border-radius: 9999px;
+  background: var(--color-raised);
+  color: var(--color-ink-dim);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.ac-txt {
+  min-width: 0;
+}
+.answer .ac-txt > :is(p, ul, ol) {
+  margin: 0.25rem 0 0;
+}
+.answer .ac-txt > p:first-child {
+  margin-top: 0;
+}
+/* Label and text side by side: a wrapped check stays under its text. */
+.ac-check {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin-top: 3px;
+  color: var(--color-muted);
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 400;
+  line-height: 1.35;
+}
+.ac-check-k {
+  flex: 0 0 auto;
+  color: var(--color-faint);
+  font-size: 0.625rem;
+  font-weight: 560;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+.ac-check-t {
+  min-width: 0;
+}
+.ac-check code {
+  font-size: 0.95em;
+  color: var(--color-ink-dim);
+}
 /* A report's summary: an answer's blocks at the card's own font and size;
    a heading one step up, bold. */
 .answer.report-body {

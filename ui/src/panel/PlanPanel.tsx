@@ -72,7 +72,7 @@ export function PlanPanel({
       </div>
       <ErrorBoundary label={t("planBroken")} resetKey={plan.key}>
         <div className="answer plan-body rp-plan">
-          <Markdown text={text} />
+          <Markdown text={text} criteria />
         </div>
       </ErrorBoundary>
     </PanelFrame>

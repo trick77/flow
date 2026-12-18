@@ -337,6 +337,8 @@ export const timeline = {
   // Plan card.
   plan: "Plan",
   awaitingApproval: "Awaiting approval",
+  // Leads an acceptance criterion's check in a plan.
+  acCheck: "Check",
   approvePlan: "Approve plan",
   keepPlanning: "Keep planning",
   planFeedback: "What should the agent change?",

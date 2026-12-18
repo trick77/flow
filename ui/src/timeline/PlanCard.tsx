@@ -136,7 +136,7 @@ export function PlanCard({
         <span className="label-pill pill-sun">{t("awaitingApproval")}</span>
       </div>
       <div className="card-b answer plan-body">
-        <Markdown text={item.request.plan} />
+        <Markdown text={item.request.plan} criteria />
       </div>
       {error && (
         <p className="card-error q-error" role="alert">

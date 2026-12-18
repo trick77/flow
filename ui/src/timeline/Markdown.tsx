@@ -20,6 +20,7 @@ import { SessionByShort, usePreviewSession } from "../preview/PreviewContext";
 import { BARE_URL, parsePreviewUrl, trimUrl } from "../preview/previewLink";
 import { ErrorBoundary } from "../shell/ErrorBoundary";
 import { Icon } from "../shell/Icon";
+import { markCriteria, type CriteriaNode } from "./criteria";
 
 // Link opens an address in a new tab. A preview host of the session, or of
 // another listed one (a started session's report names its own), opens through openPreview instead, on a click and a middle click: signed
@@ -120,7 +121,9 @@ function ListItem({
   children?: ReactNode;
 }) {
   const id = useId();
-  if (className !== "task-list-item") return <li>{children}</li>;
+  if (className !== "task-list-item") {
+    return <li className={className}>{children}</li>;
+  }
   return (
     <TaskItem.Provider value={id}>
       <li id={id} className={className}>
@@ -427,11 +430,27 @@ const plugins: Options["remarkPlugins"] = [
   agentText,
 ];
 
-// pluginsFor is plugins, with the rewrite told which images a caller takes.
-function pluginsFor(image: ImageHook | undefined): Options["remarkPlugins"] {
-  return image === undefined
-    ? plugins
-    : [[remarkGfm, { singleTilde: false }], agentTextWith(image)];
+// acceptanceRows is the plugin that shows a plan's acceptance criteria as
+// rows (criteria.ts), its check line labelled with label.
+function acceptanceRows(label: string): Plugin {
+  const plugin: Plugin = function () {
+    return (tree: CriteriaNode) => markCriteria(tree, label);
+  };
+  return plugin;
+}
+
+// pluginsFor is plugins, with the rewrite told which images a caller takes,
+// and a plan's criteria as rows when criteria holds the check's label.
+function pluginsFor(
+  image: ImageHook | undefined,
+  criteria: string | undefined,
+): Options["remarkPlugins"] {
+  const base: NonNullable<Options["remarkPlugins"]> = [
+    [remarkGfm, { singleTilde: false }],
+    image === undefined ? agentText : agentTextWith(image),
+  ];
+  if (criteria === undefined) return image === undefined ? plugins : base;
+  return [...base, acceptanceRows(criteria)];
 }
 
 // A footnote has no way back: its "#" links are text.
@@ -441,11 +460,20 @@ const rehypeOptions: Options["remarkRehypeOptions"] = {
 
 // Markdown renders an agent's text, half-written text too; one it cannot
 // render (nested too deeply) shows as written. Raw HTML in it is literal
-// text. Memoized: an unchanged message is not parsed again.
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
+// text. Memoized: an unchanged message is not parsed again. criteria: a
+// plan, whose acceptance criteria show as rows.
+export const Markdown = memo(function Markdown({
+  text,
+  criteria = false,
+}: {
+  text: string;
+  criteria?: boolean;
+}) {
+  const { t } = useTranslation("timeline");
   const extras = useContext(MarkdownExtras);
   const image = extras?.image;
-  const remarkPlugins = useMemo(() => pluginsFor(image), [image]);
+  const label = criteria ? t("acCheck") : undefined;
+  const remarkPlugins = useMemo(() => pluginsFor(image, label), [image, label]);
   return (
     <ErrorBoundary
       label="Markdown"
