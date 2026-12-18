@@ -346,10 +346,67 @@ export function layoutByStatus(
   return { pinned, sections, settled };
 }
 
+// Hold is where the selected row stood when the owner picked it: its section
+// and its index there. While it stays selected it keeps that place, whatever
+// its status and activity do; its dot and word stay live. The row the owner
+// works in must not move under the hand: sending would drop it into Working,
+// last and folded. Only the owner moves it (pin, shelf, another pick).
+export interface Hold {
+  rowId: string;
+  section: SectionId;
+  index: number;
+}
+
+// placeInStatus is a row's place by status; undefined when it is pinned, on
+// the shelf or not listed (no hold there).
+export function placeInStatus(
+  layout: StatusLayout,
+  rowId: string,
+): Hold | undefined {
+  for (const section of SECTION_ORDER) {
+    const index = layout.sections[section].findIndex(
+      (r) => r.session.id === rowId,
+    );
+    if (index >= 0) return { rowId, section, index };
+  }
+  return undefined;
+}
+
+// moveTo puts the row with id at index in list (clamped), taken out of where
+// it is; the list unchanged without it.
+function moveTo(list: Row[], row: Row, index: number): Row[] {
+  const rest = list.filter((r) => r !== row);
+  rest.splice(Math.min(index, rest.length), 0, row);
+  return rest;
+}
+
+// holdInStatus puts the held row back at its place; nothing changes while it
+// is pinned, on the shelf or not listed, nor while it needs the owner: then
+// it must stand in Needs you, counted there (and in the title's badge), back
+// at its place once answered.
+export function holdInStatus(
+  layout: StatusLayout,
+  hold: Hold | undefined,
+): StatusLayout {
+  if (hold === undefined) return layout;
+  const now = placeInStatus(layout, hold.rowId);
+  if (now === undefined || now.section === "needs") return layout;
+  if (now.section === hold.section && now.index === hold.index) return layout;
+  const row = layout.sections[now.section][now.index];
+  const sections = { ...layout.sections };
+  sections[now.section] = sections[now.section].filter((r) => r !== row);
+  sections[hold.section] = moveTo(sections[hold.section], row, hold.index);
+  return { ...layout, sections };
+}
+
 // orderRows is the sidebar's top-to-bottom order by status (also the rail's):
-// pinned rows first, then the sections; the shelf is left out.
-export function orderRows(sessions: readonly SessionSummary[]): Row[] {
-  const { pinned, sections } = layoutByStatus(sessions);
+// pinned rows first, then the sections; the shelf is left out. hold keeps the
+// selected row where it stood.
+export function orderRows(
+  sessions: readonly SessionSummary[],
+  hold?: Hold,
+): Row[] {
+  const { pinned, sections } = holdInStatus(layoutByStatus(sessions), hold);
   return [...pinned, ...SHOWN_ORDER.flatMap((id) => sections[id])];
 }
 
@@ -421,6 +478,48 @@ export function layoutByProject(
     .filter((sec) => sec.projectId !== null || sec.open > 0)
     .map((sec) => ({ ...sec, sessions: sec.sessions.sort(byRowActivity) }));
   return { pinned, projects: out, settled };
+}
+
+// placeInProject is a row's place by project: index among its project's rows,
+// section its rowSection (whether it stands behind the working line);
+// undefined when it is pinned, on the shelf or not listed.
+export function placeInProject(
+  layout: ProjectLayout,
+  rowId: string,
+): Hold | undefined {
+  for (const p of layout.projects) {
+    const index = p.sessions.findIndex((r) => r.session.id === rowId);
+    if (index >= 0) {
+      return { rowId, section: rowSection(p.sessions[index]), index };
+    }
+  }
+  return undefined;
+}
+
+// holdInProject puts the held row back at its index among its project's
+// rows (a row never changes project); whether it stands behind the working
+// line is heldSection's.
+export function holdInProject(
+  layout: ProjectLayout,
+  hold: Hold | undefined,
+): ProjectLayout {
+  if (hold === undefined) return layout;
+  const projects = layout.projects.map((p) => {
+    const row = p.sessions.find((r) => r.session.id === hold.rowId);
+    return row === undefined
+      ? p
+      : { ...p, sessions: moveTo(p.sessions, row, hold.index) };
+  });
+  return { ...layout, projects };
+}
+
+// heldSection is a row's section as the list places it: the held row's from
+// its hold, unless it needs the owner (holdInStatus).
+export function heldSection(row: Row, hold: Hold | undefined): SectionId {
+  const own = rowSection(row);
+  return hold !== undefined && row.session.id === hold.rowId && own !== "needs"
+    ? hold.section
+    : own;
 }
 
 export const QUIET_LIMIT = 5;

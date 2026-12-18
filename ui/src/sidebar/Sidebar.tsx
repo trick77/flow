@@ -48,6 +48,9 @@ import {
   endedSpec,
   endedUnseen,
   hasLines,
+  heldSection,
+  holdInProject,
+  holdInStatus,
   isBusy,
   isSettled,
   layoutByProject,
@@ -64,6 +67,7 @@ import {
   shownEnded,
   startedLines,
   subagentUnits,
+  type Hold,
   type Row,
   type SectionId,
 } from "./group";
@@ -81,6 +85,7 @@ import {
   type RowState,
 } from "./status";
 import { useFolds } from "./useFolds";
+import { useHold } from "./useHold";
 import "./sidebar.css";
 
 const sectionKeys = {
@@ -1399,12 +1404,15 @@ function RailList({
   sessions,
   projects,
   selectedId,
+  hold,
   onSelect,
   card,
 }: {
   sessions: SessionSummary[];
   projects: Map<string, Project>;
   selectedId?: string;
+  // Where the selected row stands by status while it stays selected.
+  hold?: Hold;
   onSelect: (id: string) => void;
   // The recap card, in place of a native title: the project and title, and
   // the recap when there is one.
@@ -1413,7 +1421,7 @@ function RailList({
   const { t } = useTranslation("sidebar");
   const titleOf = useSessionTitle();
   // The selected session shows when it is on the shelf too, after the others.
-  const ordered = orderRows(sessions);
+  const ordered = orderRows(sessions, hold);
   const onShelf = shelved(sessions);
   const holds = (r: Row) =>
     r.session.id === selectedId || r.children.some((c) => c.id === selectedId);
@@ -1652,6 +1660,8 @@ export function Sidebar({
     if (stale.length > 0) forget(stale);
   }, [sessions, hidden, foldKeys, forget]);
   const used = useMemo(() => lastUse(sessions), [sessions]);
+  // The selected row keeps its place while it stays selected.
+  const holds = useHold(sessions, projects, selectedId);
   // The cut lists the owner expanded, keyed like the folds; not kept.
   const [more, setMore] = useState<Record<string, boolean>>({});
   // The row whose actions menu is open, the one whose title is asked for.
@@ -2137,7 +2147,9 @@ export function Sidebar({
   // ("2 working"), folded until the owner opens it, per project (key
   // working:<project key>); folded, keptFolded's rows stay below the line.
   const projectRows = (key: string, list: readonly Row[]) => {
-    const working = list.filter((r) => rowSection(r) === "working");
+    const working = list.filter(
+      (r) => heldSection(r, holds.project) === "working",
+    );
     const rest = list.filter((r) => !working.includes(r));
     if (working.length === 0) return rows(key, list, true);
     const fold = `working:${key}`;
@@ -2217,7 +2229,10 @@ export function Sidebar({
 
   const sectionList = () => {
     if (grouping === "project") {
-      const layout = layoutByProject(sessions, projects);
+      const layout = holdInProject(
+        layoutByProject(sessions, projects),
+        holds.project,
+      );
       // Idle: no session that is not set aside. A project whose open
       // sessions are all pinned keeps its head (no rows under it); a scratch
       // project is not listed here.
@@ -2280,7 +2295,7 @@ export function Sidebar({
     }
     // By status stays as it was without sessions: New session sits right
     // above, and the centre says "No sessions yet" with its own button.
-    const layout = layoutByStatus(sessions);
+    const layout = holdInStatus(layoutByStatus(sessions), holds.status);
     return (
       <>
         {pinnedSection(layout.pinned)}
@@ -2411,6 +2426,7 @@ export function Sidebar({
               sessions={sessions}
               projects={projectOf}
               selectedId={selectedId}
+              hold={holds.status}
               onSelect={select}
               card={card}
             />

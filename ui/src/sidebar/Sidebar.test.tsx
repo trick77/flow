@@ -400,6 +400,54 @@ describe("Sidebar", () => {
     ).toHaveAttribute("aria-current", "true");
   });
 
+  it("keeps the selected row in place while its turn runs", () => {
+    const { update } = renderSidebar({ selectedId: "seen" });
+    const seenRow = () =>
+      within(screen.getByRole("region", { name: en.sectionIdle })).queryByRole(
+        "button",
+        { name: /Tidy seen/ },
+      );
+    expect(seenRow()).not.toBeNull();
+
+    // The owner sends: it works and is the latest, still under Seen.
+    const sent = sessions.map((x) =>
+      x.id === "seen"
+        ? { ...x, status: "working" as const, lastActivityAt: ago(0) }
+        : x,
+    );
+    update({ sessions: sent });
+    expect(seenRow()).toHaveTextContent(en.statusWorking);
+
+    // A page shows (nothing selected): it still holds.
+    update({ sessions: sent, selectedId: undefined });
+    expect(seenRow()).toHaveTextContent(en.statusWorking);
+
+    // It asks: it stands in Needs you, back at its place once answered.
+    const asks = sent.map((x) =>
+      x.id === "seen" ? { ...x, status: "approval" as const } : x,
+    );
+    update({ sessions: asks, selectedId: "seen" });
+    expect(seenRow()).toBeNull();
+    expect(
+      within(screen.getByRole("region", { name: en.sectionNeeds })).getByRole(
+        "button",
+        { name: /Tidy seen/ },
+      ),
+    ).toBeInTheDocument();
+    update({ sessions: sent, selectedId: "seen" });
+    expect(seenRow()).toHaveTextContent(en.statusWorking);
+
+    // Picking another sends it to Working.
+    update({ sessions: sent, selectedId: "ask" });
+    expect(seenRow()).toBeNull();
+    expect(
+      within(screen.getByRole("region", { name: en.sectionWorking })).getByRole(
+        "button",
+        { name: /^Working/ },
+      ),
+    ).toHaveTextContent("2");
+  });
+
   it("keeps the session being read under a folded Working heading", () => {
     const more = [
       ...sessions,
@@ -415,12 +463,19 @@ describe("Sidebar", () => {
     ).toHaveAttribute("aria-current", "true");
     expect(screen.queryByRole("button", { name: /Other work/ })).toBeNull();
 
-    // Its turn ends: it leaves Working for where it stands now.
-    update({
-      sessions: more.map((x) =>
-        x.id === "b1" ? { ...x, status: "done", unseen: true } : x,
+    // Its turn ends: it keeps its place while it stays selected, its word
+    // live; another pick sends it where it stands now.
+    const ended = more.map((x) =>
+      x.id === "b1" ? { ...x, status: "done" as const, unseen: true } : x,
+    );
+    update({ sessions: ended });
+    expect(
+      within(screen.getByRole("region", { name: en.sectionWorking })).getByRole(
+        "button",
+        { name: /Beta work/ },
       ),
-    });
+    ).toHaveTextContent(en.statusDone);
+    update({ sessions: ended, selectedId: "w2" });
     expect(
       within(screen.getByRole("region", { name: en.sectionDone })).getByRole(
         "button",
