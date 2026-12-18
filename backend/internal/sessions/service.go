@@ -1266,9 +1266,9 @@ func (s *Service) dropChecked(id string) {
 }
 
 // noActivity are the event kinds that do not refresh the idle clock: a session waiting for the owner is idle, and
-// what an idle stop logs must not restart the clock: the permission or question it expires, the status behind the
-// turn it ends. A plan it does not expire: that one stays open for the owner's answer, which starts the host again
-// (ReplyPlan). A schedule snapshot is no work either, nor is a
+// what an idle stop logs must not restart the clock: the permission it expires, the status behind the turn it ends.
+// A plan or question it does not expire: those stay open for the owner's answer, which starts the host again
+// (ReplyPlan, ReplyQuestion). A schedule snapshot is no work either, nor is a
 // context window value (an adapter may report a limit it learned between turns), nor the course the host logs after
 // reading git.
 var noActivity = []event.EventKind{event.KindPermissionRequested, event.KindQuestionAsked, event.KindPlanProposed,
@@ -2562,7 +2562,7 @@ func (s *Service) CommandHeld(ctx context.Context, id, cmdID string, kind event.
 // (status plan) gets it wherever it is: an idle stop or a sandbox stop ends the host but leaves the plan open, so
 // sandbox and host are started as for a message, held (the queued messages stay behind the turn the answer
 // starts). Any other status takes CommandIfRunning's way: a stale reply starts nothing (ran false in a stopped
-// sandbox). A host started for the reply stays up as long as it has a turn open behind it (planReplyStops). The row
+// sandbox). A host started for the reply stays up as long as it has a turn open behind it (replyStops). The row
 // is read under the session's lock, so a stop that waited for it is seen. One reply per request: the command id is
 // the request's.
 //
@@ -2570,7 +2570,28 @@ func (s *Service) CommandHeld(ctx context.Context, id, cmdID string, kind event.
 // waits for the owner (plan) until the mirror shows the turn the answer started, so nothing takes the session for
 // finished in between; and an answered plan alone does not make a scheduled run's session the owner's to keep.
 func (s *Service) ReplyPlan(ctx context.Context, id, req string, reply event.PlanReply) (bool, error) {
-	c, err := event.NewCommand("reply-"+req, id, event.CmdPlanReply, reply)
+	return s.replyLate(ctx, id, req, event.CmdPlanReply, reply, event.SessionStatusPlan, func(se Session) bool {
+		// An approval under a cap of plan only resolves (the agent stays in plan, no turn of its own): a host
+		// started for it is stopped again, as for any held command, unless the queue behind the plan started a turn.
+		return reply.Decision == event.PlanReplyDecisionApproved && se.ModeCap == string(event.PermissionModePlan)
+	})
+}
+
+// ReplyQuestion sends the owner's answer to question request req, an answer or the decline. As ReplyPlan: a session
+// whose row says it waits for a question answer (status question), with its host stopped or running, gets it
+// wherever it is, and any other status takes CommandIfRunning's way. Both answers start a turn of their own (the
+// agent is told what the owner chose or that they declined), so a host started for one is never stopped under it.
+func (s *Service) ReplyQuestion(ctx context.Context, id, req string, reply event.QuestionReply) (bool, error) {
+	return s.replyLate(ctx, id, req, event.CmdQuestionReply, reply, event.SessionStatusQuestion, nil)
+}
+
+// replyLate sends the owner's answer to a request a plain stop leaves open (a plan or a question), one per request:
+// the command id is the request's. waitsFor is the row status that says the session waits for that answer; onlyResolves
+// reports, with the row read under the lock, whether the answer starts no turn of its own (an approval that leaves
+// plan in force): a host started for one is then stopped again, as for any held command.
+func (s *Service) replyLate(ctx context.Context, id, req string, kind event.CommandKind, payload any,
+	waitsFor event.SessionStatus, onlyResolves func(se Session) bool) (bool, error) {
+	c, err := event.NewCommand("reply-"+req, id, kind, payload)
 	if err != nil {
 		return false, err
 	}
@@ -2580,25 +2601,22 @@ func (s *Service) ReplyPlan(ctx context.Context, id, req string, reply event.Pla
 	if err != nil {
 		return false, err
 	}
-	waits := event.SessionStatus(se.Status) == event.SessionStatusPlan
-	// An approval under a cap of plan only resolves (the agent stays in plan, no turn of its own): a host started
-	// for it is stopped again, as for any held command, unless the queue behind the plan started a turn.
-	resolvesOnly := reply.Decision == event.PlanReplyDecisionApproved && se.ModeCap == string(event.PermissionModePlan)
-	_, ran, err := s.commandHeldLocked(ctx, id, c, waits, !waits || resolvesOnly)
+	waits := event.SessionStatus(se.Status) == waitsFor
+	_, ran, err := s.commandHeldLocked(ctx, id, c, waits, !waits || onlyResolves != nil && onlyResolves(se))
 	return ran, err
 }
 
-// planReplyStops reports whether the host this call started for a plan reply is stopped again; stopAfter is what the
-// caller asked for, res and err the host's answer.
+// replyStops reports whether the host this call started for a plan or question reply is stopped again; stopAfter is
+// what the caller asked for, res and err the host's answer.
 //   - An answer that says nothing (no definite refusal: the request went out and no reply came back, so the host may
-//     have logged the approval and started the turn) leaves it running; the idle stop takes it later.
+//     have logged the reply and started the turn) leaves it running; the idle stop takes it later.
 //   - A reply it took with a turn of its own to come (not stopAfter) leaves it running for that turn, ended already
 //     or not, as a message does.
 //   - Any other (one that only resolves, a refusal, a duplicate) has no turn of its own, and the host is stopped, its
 //     queue still held, unless it says a turn is open: the cap alone does not tell, as an approval that only
 //     resolves sets the queue behind the plan moving, and a retry (duplicate) meets the turn the host owed the first
 //     try and started by itself. A host that cannot be asked is left running.
-func planReplyStops(ctx context.Context, api flowdproto.API, id string, stopAfter bool, res flowdproto.CommandResult,
+func replyStops(ctx context.Context, api flowdproto.API, id string, stopAfter bool, res flowdproto.CommandResult,
 	err error) bool {
 	if err != nil && !errors.Is(err, flowdproto.ErrNotPending) && !errors.Is(err, flowdproto.ErrInvalid) {
 		return false
@@ -2627,10 +2645,10 @@ func (s *Service) commandHeldLocked(ctx context.Context, id string, c event.Comm
 	if err := s.refuseRevisionRemoval(ctx, id, c); err != nil {
 		return flowdproto.CommandResult{}, false, err
 	}
-	// The held commands that start a turn: a queued message sent now, and the answer to a plan (the agent goes on
-	// in the turn that waits, or, for a plan a stop left open, in a turn of its own). ensureHost asks only for a
-	// start with no reason.
-	if kind == event.CmdMessageSendNow || kind == event.CmdPlanReply {
+	// The held commands that start a turn: a queued message sent now, and the answer to a plan or question (the
+	// agent goes on in the turn that waits, or, for a request a stop left open, in a turn of its own). ensureHost
+	// asks only for a start with no reason.
+	if kind == event.CmdMessageSendNow || kind == event.CmdPlanReply || kind == event.CmdQuestionReply {
 		se, err := s.Store.Get(ctx, id)
 		if err == nil {
 			err = s.checkPlan(ctx, se)
@@ -2654,8 +2672,8 @@ func (s *Service) commandHeldLocked(ctx context.Context, id string, c event.Comm
 		}
 		s.Log.Info("session command", attrs...)
 	}
-	if kind == event.CmdPlanReply && started {
-		stopAfter = planReplyStops(ctx, api, id, stopAfter, res, err)
+	if (kind == event.CmdPlanReply || kind == event.CmdQuestionReply) && started {
+		stopAfter = replyStops(ctx, api, id, stopAfter, res, err)
 	}
 	if started && stopAfter {
 		if serr := api.StopSession(ctx, id, false); serr != nil && !errors.Is(serr, flowdproto.ErrNotFound) {
@@ -2998,15 +3016,15 @@ func (s *Service) cutOff(ctx context.Context, started []Session) map[string]int6
 	return told
 }
 
-// closePlan lets an archive end a plan the session's log still holds open (flowd's status plan), and reports whether
-// there is one. A plain stop leaves a plan open (the idle stop's, or this archive's own before its loss check), and
-// only a host told to shut down for an archive expires it: when none runs, one is started held, as for a held
-// command (it leaves the queue alone), for the remove stop that follows to tell. A start that fails is logged and the
-// archive goes on: the log then ends in the open plan, the row is set all the same. Never called for a sandbox that
-// does not run. The session's lock is held.
+// closePlan lets an archive end a plan or question the session's log still holds open (flowd's status plan or
+// question), and reports whether there is one. A plain stop leaves the request open (the idle stop's, or this
+// archive's own before its loss check), and only a host told to shut down for an archive expires it: when none runs,
+// one is started held, as for a held command (it leaves the queue alone), for the remove stop that follows to tell.
+// A start that fails is logged and the archive goes on: the log then ends in the open request, the row is set all
+// the same. Never called for a sandbox that does not run. The session's lock is held.
 func (s *Service) closePlan(ctx context.Context, api flowdproto.API, id string) bool {
 	st, err := api.Session(ctx, id)
-	if err != nil || st.Status != event.SessionStatusPlan {
+	if err != nil || (st.Status != event.SessionStatusPlan && st.Status != event.SessionStatusQuestion) {
 		return false
 	}
 	if st.Unit == flowdproto.UnitActive || st.Unit == flowdproto.UnitActivating {
@@ -3021,8 +3039,8 @@ func (s *Service) closePlan(ctx context.Context, api flowdproto.API, id string) 
 		}
 	}
 	if err != nil {
-		s.Log.Warn("starting a host to close an archived session's plan: left open in its log", "session", id,
-			"err", err)
+		s.Log.Warn("starting a host to close an archived session's plan or question: left open in its log",
+			"session", id, "err", err)
 	}
 	return true
 }
@@ -3072,7 +3090,7 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 			return &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, ArchiveCheck: &check}
 		}
 	}
-	// Nothing refuses the archive any more: a plan still open ends with the session (closePlan).
+	// Nothing refuses the archive any more: a plan or question still open ends with the session (closePlan).
 	planOpen := !pending && s.closePlan(ctx, api, id)
 	if !drop {
 		// Terminals and host are stopped already: only the remove is left. From here the worktrees may go while the
@@ -3123,10 +3141,12 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 	}
 	// The follower goes first: it must never be attached to a log being removed.
 	s.unfollow(id)
-	// The row of a session that waited on a plan is set here: the follower may be gone before it mirrors what the
-	// stopping host logged for the plan, and in a stopped sandbox nothing is logged at all (no sandbox is started to
-	// close a plan). Written without an event, so it is no status to report to a session that started this one.
-	if cur, err := s.Store.Get(ctx, id); err == nil && (planOpen || cur.Status == string(event.SessionStatusPlan)) {
+	// The row of a session that waited on a plan or question is set here: the follower may be gone before it mirrors
+	// what the stopping host logged for the request, and in a stopped sandbox nothing is logged at all (no sandbox is
+	// started to close one). Written without an event, so it is no status to report to a session that started this
+	// one.
+	if cur, err := s.Store.Get(ctx, id); err == nil && (planOpen ||
+		cur.Status == string(event.SessionStatusPlan) || cur.Status == string(event.SessionStatusQuestion)) {
 		if err := s.Store.ApplyMirror(ctx, id, Mirror{Status: string(event.SessionStatusDone), At: cur.LastActivityAt,
 			SetWaitingFor: true}); err != nil {
 			s.Log.Warn("closing an archived session's plan on its row", "session", id, "err", err)
@@ -3144,9 +3164,9 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 	return nil
 }
 
-// stopForGood is the stop of endLocked: an open plan expires (closePlan), the host, its terminals and what else runs in
-// the session's directory stop, every file stays (flowdproto.API's EndSession). What did not go is logged: the owner's
-// archive looks again. A flowd older than the route gets a plain stop.
+// stopForGood is the stop of endLocked: an open plan or question expires (closePlan), the host, its terminals and
+// what else runs in the session's directory stop, every file stays (flowdproto.API's EndSession). What did not go is
+// logged: the owner's archive looks again. A flowd older than the route gets a plain stop.
 func (s *Service) stopForGood(ctx context.Context, api flowdproto.API, id string) error {
 	s.closePlan(ctx, api, id)
 	// As stop: a terminal that fails to close does not keep the host running.
@@ -4081,14 +4101,14 @@ func WaitForSandbox(ctx context.Context, changes <-chan apitypes.AppEvent, d tim
 // The stop ended the session's background tasks too, whatever its status (a session with background work is done,
 // not running): its count goes to 0 without touching the session's last activity.
 //
-// A session waiting for a plan answer keeps waiting: a stop leaves a plan open (the host that closes the lost turn
-// logs neither plan.resolved nor failed), and the owner's answer starts sandbox and host (ReplyPlan). Its row stays
-// as it is, status, waiting_for and all.
+// A session waiting for a plan or question answer keeps waiting: a stop leaves the request open (the host that
+// closes the lost turn logs neither its resolution nor failed), and the owner's answer starts sandbox and host
+// (ReplyPlan, ReplyQuestion). Its row stays as it is, status, waiting_for and all.
 func (s *Service) turnCutOff(ctx context.Context, se Session) {
 	cut := true
 	switch event.SessionStatus(se.Status) {
-	case event.SessionStatusFailed, event.SessionStatusPlan:
-		cut = false // cut off already, or the turn failed; or its plan stays open
+	case event.SessionStatusFailed, event.SessionStatusPlan, event.SessionStatusQuestion:
+		cut = false // cut off already, or the turn failed; or its plan or question stays open
 	case event.SessionStatusIdle, event.SessionStatusDone:
 		cut = se.TurnStartedAt != nil
 	}
@@ -4215,10 +4235,12 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 		case event.KindMessageUser:
 			// Logged right before its turn.started, which publishes the row. A started session's report is no task: the
 			// one before it stands. Nor is a message of a turn already open: it was steered into it. Nor the line
-			// behind the owner's answer to a plan a stop left open (plan_reply): the agent goes on with the task it had.
+			// behind the owner's answer to a plan or question a stop left open (plan_reply, question_reply): the
+			// agent goes on with the task it had.
 			if p, err := e.Payload(); err == nil {
 				um := p.(*event.UserMessage)
 				if um.Origin != event.MessageOriginChildReport && um.Origin != event.MessageOriginPlanReply &&
+					um.Origin != event.MessageOriginQuestionReply &&
 					(!turnOpen || e.Turn == "") {
 					m.TurnPrompt, m.SetTurnPrompt = turnPrompt(messageText(um)), true
 				}

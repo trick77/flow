@@ -382,6 +382,27 @@ func (q *requests) pendingPlan(ctx context.Context, sid string, data json.RawMes
 	return true, q.reject(ctx, d.ID, sid, planExpired, "opencode plan request of an earlier host refused")
 }
 
+// pendingForm answers a pending form of the session sid that is a question form not to be shown (expire: the caller
+// knows that this life posted nothing, so an earlier host may have shown it): a question a stop left open outlives
+// the host, and its owner's answer may have started the turn this life runs already; an id already answered cannot be
+// shown again. The form is taken away unseen (refuse's way), and the agent hears the answer from the turn the host
+// starts for it (question_reply). handled when the form was one; err when it still waits for one.
+func (q *requests) pendingForm(ctx context.Context, sid string, data json.RawMessage, expire bool) (bool, error) {
+	var d struct {
+		ID       string `json:"id"`
+		Metadata struct {
+			Kind string `json:"kind"`
+		} `json:"metadata"`
+	}
+	_ = json.Unmarshal(data, &d) // a frame that does not parse names no question
+	if d.ID == "" || d.Metadata.Kind != "question" || !expire {
+		return false, nil
+	}
+	q.log.Warn("opencode question form of an earlier host refused", "request", d.ID)
+	q.markReplied(d.ID)
+	return true, q.withdraw(ctx, sid, d.ID)
+}
+
 // rememberPlan keeps how the plan with that id was answered, for the run's life: the log has it resolved, so it is
 // never proposed again.
 func (q *requests) rememberPlan(id, decision, message string) {
@@ -514,7 +535,11 @@ func (q *requests) formCreated(ctx context.Context, e Envelope, live bool) []eve
 	}
 	if d.Form.Metadata.Kind != "question" {
 		q.log.Warn("opencode form withdrawn", "kind", d.Form.Metadata.Kind)
-		q.withdraw(ctx, sid, d.Form.ID)
+		_ = q.withdraw(ctx, sid, d.Form.ID)
+		return nil
+	}
+	if q.held(d.Form.ID) || q.replied[d.Form.ID] {
+		// Shown already or settled here: the same form arriving again adds no card (as a plan's call).
 		return nil
 	}
 	req := &entry{kind: questionRequest, id: d.Form.ID, sid: sid}
@@ -803,7 +828,7 @@ func (q *requests) refuse(ctx context.Context, req *entry) {
 	}
 	q.markReplied(req.id)
 	if req.kind == questionRequest {
-		q.withdraw(ctx, req.sid, req.id)
+		_ = q.withdraw(ctx, req.sid, req.id)
 		return
 	}
 	// A frame arrives from the stream's reader, which has no caller's context; the client bounds every call.
@@ -825,11 +850,17 @@ func (q *requests) refuseUnreadable(ctx context.Context, e Envelope, id, sid str
 	q.refuse(ctx, &entry{kind: kind, id: id, sid: sid})
 }
 
-// withdraw takes a form of the session sid away unanswered.
-func (q *requests) withdraw(ctx context.Context, sid, id string) {
-	if err := q.r.WithdrawForm(ctx, sid, id); err != nil {
+// withdraw takes a form of the session sid away unanswered; an error other than its being gone says it still waits
+// for one.
+func (q *requests) withdraw(ctx context.Context, sid, id string) error {
+	err := q.r.WithdrawForm(ctx, sid, id)
+	if gone(err) {
+		return nil // already gone: what took it away did what this would
+	}
+	if err != nil {
 		q.log.Warn("opencode form not withdrawn", "form", id, "err", err)
 	}
+	return err
 }
 
 // clear drops everything the turn held: the host expires the request it showed when its turn ends, so nothing is

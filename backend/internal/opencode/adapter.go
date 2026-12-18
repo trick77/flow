@@ -1472,7 +1472,8 @@ func (r *run) pendingRequests(retry bool) {
 }
 
 // pendingFor asks one session's two pending lists and routes what they hold as that session's frames; false when a
-// read failed, or the answer to a plan not to be shown (pendingPlan). t is the turn open, nil for none: then what the lists hold is refused, as such a frame would be.
+// read failed, or the answer to a plan or question form not to be shown (pendingPlan, pendingForm). t is the turn
+// open, nil for none: then what the lists hold is refused, as such a frame would be.
 func (r *run) pendingFor(id string, t *turn) bool {
 	message := ""
 	if t != nil {
@@ -1495,11 +1496,18 @@ func (r *run) pendingFor(id string, t *turn) bool {
 	if formsErr != nil {
 		r.a.cfg.Log.Warn("opencode pending forms not read", "session", id, "message", message, "err", formsErr)
 	}
+	var formErr error
 	for _, f := range forms {
+		// The same for a question form: an earlier host may have shown it, under an id its owner's answer may have
+		// taken already.
+		if handled, err := r.requests.pendingForm(r.ctx, id, f, !r.ensured || r.unposted); handled {
+			formErr = errors.Join(formErr, err)
+			continue
+		}
 		// A form frame carries the form inside its data, where the request code looks for the session it belongs to.
 		r.requestFrame(Envelope{Type: "form.created", Data: json.RawMessage(`{"form":` + string(f) + `}`)})
 	}
-	return permsErr == nil && formsErr == nil && planErr == nil
+	return permsErr == nil && formsErr == nil && planErr == nil && formErr == nil
 }
 
 // ownSessions are the sessions whose requests are the owner's to answer: this one, and every subagent session the run

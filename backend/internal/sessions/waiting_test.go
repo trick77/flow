@@ -52,7 +52,8 @@ func TestMirror_waitingFor(t *testing.T) {
 	}
 }
 
-// A stored text never shows at a status that waits for nothing, and a turn cut off by a sandbox stop clears it.
+// A stored text never shows at a status that waits for nothing, and a turn cut off by a sandbox stop clears it. A
+// question the stop leaves open for the owner's answer keeps its text (turnCutOff).
 func TestMirror_waitingForCutOff(t *testing.T) {
 	r, _, _ := noteRig(t)
 	se := followed(t, r, turnStarted(t, 1), ev(t, 2, 0, event.KindQuestionAsked, event.QuestionAsked{RequestID: "q1",
@@ -74,6 +75,17 @@ func TestMirror_waitingForCutOff(t *testing.T) {
 	// A status the contract does not list is not mirrored: the row still waits, for the same.
 	if se = followed(t, r, ev(t, 5, 0, event.KindSessionStatus, event.SessionStatusChanged{Status: "frozen"})); se.Status != string(event.SessionStatusQuestion) || se.WaitingFor != "which branch?" {
 		t.Errorf("unknown status: %q %q", se.Status, se.WaitingFor)
+	}
+	// The question outlives the cut-off: the owner may still answer it (ReplyQuestion), which starts the host.
+	r.svc.turnCutOff(t.Context(), row(t, r, "s1"))
+	if se = row(t, r, "s1"); se.Status != string(event.SessionStatusQuestion) || se.WaitingFor != "which branch?" {
+		t.Errorf("cut off with the question open: %q %q", se.Status, se.WaitingFor)
+	}
+	// A permission's answer could reach no one: its turn cut off fails the row and clears the text.
+	se = followed(t, r, ev(t, 6, 0, event.KindPermissionRequested, event.PermissionRequested{RequestID: "p1",
+		Tool: "Bash", Command: "rm -rf build"}), status(t, 7, event.SessionStatusApproval))
+	if se.WaitingFor != "Bash: rm -rf build" {
+		t.Fatalf("stored %q", se.WaitingFor)
 	}
 	r.svc.turnCutOff(t.Context(), row(t, r, "s1"))
 	if se = row(t, r, "s1"); se.Status != string(event.SessionStatusFailed) || se.WaitingFor != "" {
