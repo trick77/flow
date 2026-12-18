@@ -15,7 +15,8 @@ const ITEM = '[role^="menuitem"]:not(:disabled)';
 // A popup's open state held outside (one of several rows' menus, say).
 export type PopupState = [boolean, Dispatch<SetStateAction<boolean>>];
 
-// usePopup is a popup's open state: a mousedown outside wrap closes it.
+// usePopup is a popup's open state: a mousedown outside wrap closes it,
+// unless a touch that started inside sent it.
 // state: held outside, else the hook holds its own. portal: a popup put
 // outside wrap (createPortal) counts as inside too; a pointerdown closes
 // then, a tap sends it before any mouse event.
@@ -40,14 +41,36 @@ export function usePopup({
   });
   useEffect(() => {
     if (!open) return;
-    const event = portal ? "pointerdown" : "mousedown";
-    const onDown = (e: Event) => {
+    const inside = (e: Event) => {
       const at = e.target as Node;
-      if (wrap.current?.contains(at) || portal?.current?.contains(at)) return;
-      close.current(false);
+      return !!(wrap.current?.contains(at) || portal?.current?.contains(at));
     };
-    document.addEventListener(event, onDown);
-    return () => document.removeEventListener(event, onDown);
+    if (portal) {
+      const onDown = (e: Event) => {
+        if (!inside(e)) close.current(false);
+      };
+      document.addEventListener("pointerdown", onDown);
+      return () => document.removeEventListener("pointerdown", onDown);
+    }
+    // A touch is judged where it started: iOS sends a tap's mousedown after
+    // the touch ends, and a keyboard shut by the tap may have shifted the
+    // page meanwhile, so the mousedown can land outside a popup tapped
+    // inside.
+    let touchedInside = false;
+    const onPointer = (e: PointerEvent) => {
+      touchedInside = e.pointerType !== "mouse" && inside(e);
+    };
+    const onDown = (e: Event) => {
+      const taken = touchedInside;
+      touchedInside = false;
+      if (!taken && !inside(e)) close.current(false);
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("mousedown", onDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("mousedown", onDown);
+    };
   }, [open, portal]);
   return [open, setOpen, wrap];
 }
