@@ -7,6 +7,9 @@ import { PlanCard } from "./PlanCard";
 
 const en = resources.en;
 
+const CRIT =
+  "## Acceptance criteria\n\n- AC-1: Merge is refused (check: Go-Test gateStep).\n\n## Risks\n\n- AC-2 depends on the sidecar";
+
 function item(over: Partial<PlanItem> = {}): PlanItem {
   return {
     type: "plan",
@@ -169,5 +172,28 @@ describe("PlanCard", () => {
     expect(line).toHaveClass("note");
     expect(line).not.toHaveClass("denied");
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("shows the plan's acceptance criteria as rows", () => {
+    render(
+      <PlanCard
+        item={item({ request: { requestId: "p-1", plan: CRIT } })}
+        sessionId="s1"
+        modes={ALL}
+      />,
+    );
+    const row = screen.getByText("AC-1").closest("li");
+    expect(row).toHaveClass("ac-item");
+    expect(screen.getByText("AC-1")).toHaveClass("ac-id");
+    expect(row?.querySelector(".ac-check-k")).toHaveTextContent(
+      en.timeline.acCheck,
+    );
+    expect(row?.querySelector(".ac-check-t")).toHaveTextContent(
+      "Go-Test gateStep",
+    );
+    expect(row).toHaveTextContent(/Merge is refused\.Check/);
+    expect(screen.getByText("AC-2 depends on the sidecar")).not.toHaveClass(
+      "ac-item",
+    );
   });
 });
