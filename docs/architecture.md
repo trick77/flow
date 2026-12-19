@@ -2875,25 +2875,36 @@ What happens between the owner's request and the merge, in order. The wording th
 "Session role" above.
 
 1. **Plan.** The orchestrator plans itself from what its `Explore` subagent (Read, Grep, Glob, Bash) found;
-   what only the owner can decide, it asks before writing the plan. A session built from an approved spec does not
-   plan: the spec is its plan.
+   what only the owner can decide, it asks before writing the plan. A plan of more than one unit lists its units in
+   a table: unit, files (exact paths), needs (the units it waits for). Units that share no file and need none of
+   each other form a wave. A session built from an approved spec does not plan: the spec is its plan, carries the
+   same table, and the session takes its waves from it.
 2. **Plan check.** Before the plan goes to the owner (`ExitPlanMode`) a `plan-reviewer` reads the plan's text
    alone, no tools, and answers `OBJECTIONS: n` (`internal/adapterkit`): a subagent in `orchestrated`, in the other
    compositions a round of started sessions, one per OpenCode model with a stored key, all reading the same plan at
-   once ("Review sessions", 6). Each reviewer's objections are judged one by one, one raised twice counts once; those
-   that hold are worked in; no plan is proposed unchecked. The course's plan check is one pass per round: it ends once
-   every session of the round answered (missing when one gave no readable answer, its objections kept per reviewer),
-   names the round's first model, and messages to the round's sessions side by side in one turn are one pass.
+   once ("Review sessions", 6). The reviewers also check the waves: units of one wave that share a file or
+   need another's result, units run one after another that could share a wave. Each reviewer's objections are
+   judged one by one, one raised twice counts once; those that hold are worked in; no plan is proposed unchecked.
+   The course's plan check is one pass per round: it ends once every session of the round answered (missing when one
+   gave no readable answer, its objections kept per reviewer), names the round's first model, and messages to the
+   round's sessions side by side in one turn are one pass.
 3. **Briefs.** One brief per unit of work, one unit is one commit: Goal, Files (the exact paths, nothing else may
    be touched), Change, Constraints, Check (one command), Report (CHANGED / CHECK / OPEN).
 4. **Implementation.** In `orchestrated` the `implementer` subagent takes one brief per call and writes the code in
    the orchestrator's own worktree; it never commits — the orchestrator runs the Check itself and commits. In
    `orchestrated-opencode` and `orchestrated-mimo` the implementers are sessions the orchestrator starts, each
-   working in the orchestrator's worktrees the same way, never committing ("Implementer sessions", 6). Units on
-   disjoint files that need nothing of each other run at once, the rest one after another; while any unit runs there
-   is no commit and no repo-wide check. A session started with no role is a unit that runs on its own while the
-   orchestrator goes on: its own worktree and branch, its own turns, visible to the owner; its report arrives as a
-   message, and once its work is merged or pushed the orchestrator ends it.
+   working in the orchestrator's worktrees the same way, never committing ("Implementer sessions", 6). The units of
+   one wave run at once, the rest one after another (a plan without a table, a spec approved before it: units on
+   disjoint files that need nothing of each other run at once); while any unit runs there is no commit and no
+   repo-wide check. A file several units would touch (route table, API spec, lockfile, generated code, golden,
+   locale) is a unit of its own before the wave, or after it when it needs the units' code: parallel implementers
+   share one worktree, each would see the others' half-done changes to it and its Check would go red from foreign
+   work. When no unit's Check needs that file (a golden, the embedded docs copy), it is in no unit's brief instead:
+   the plan names it and its command below the table, the orchestrator runs that one command itself before every
+   full check and again when a later fix changes its source, and once the last wave has reported commits the result
+   as a commit of its own. A session started with no role is a unit that runs on its own while the orchestrator goes
+   on: its own worktree and branch, its own turns, visible to the owner; its report arrives as a message, and once
+   its work is merged or pushed the orchestrator ends it.
 5. **Code review.** Once per worktree with changes, Claude Code's own `code-review` skill (the findings all go back
    as one brief; their fixes get no new review).
 6. **Acceptance** (from an approved spec that names acceptance criteria). The review's fixes committed, before the
