@@ -137,7 +137,11 @@ func (i *Interceptor) handle(ctx context.Context, c net.Conn) {
 			return
 		}
 	}
-	egress.Splice(ctx, c, c, up)
+	var in io.Reader = c
+	if early.eof {
+		in = bytes.NewReader(nil) // the client's side ended after its early bytes: upstream is half-closed at once
+	}
+	egress.Splice(ctx, c, in, up)
 }
 
 // connect opens the tunnel at Flow's proxy; rest is what the proxy sent after its answer.
@@ -175,11 +179,14 @@ func (i *Interceptor) connect(ctx context.Context, target string) (net.Conn, []b
 	return up, bytes.Clone(rest), nil
 }
 
-// earlyReader reads the client's first bytes while the tunnel is being opened, until a read deadline ends it.
+// earlyReader reads the client's first bytes while the tunnel is being opened, until a read deadline ends it. A
+// clean end (the client shut its write side: a request sent whole) is no client gone: eof, the answer still goes
+// back.
 type earlyReader struct {
 	c    net.Conn
 	buf  bytes.Buffer
 	gone bool
+	eof  bool
 	done chan struct{}
 }
 
@@ -190,7 +197,9 @@ func (e *earlyReader) run(cancel context.CancelFunc) {
 		n, err := e.c.Read(b)
 		e.buf.Write(b[:n])
 		if err != nil {
-			if !errors.Is(err, os.ErrDeadlineExceeded) {
+			if errors.Is(err, io.EOF) {
+				e.eof = true
+			} else if !errors.Is(err, os.ErrDeadlineExceeded) {
 				e.gone = true
 				cancel()
 			}
