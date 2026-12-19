@@ -597,8 +597,7 @@ const MOCK_WRITES = "Write|Edit|MultiEdit";
 
 // mockDialogHook denies a question or a plan from a mock-writer's launch to
 // the owner's next message: the dialog asked for a verdict before the owner
-// could look, and the header's Preview lists only addresses in the agent's
-// text. Role text alone loses to Claude Code's plan-mode reminder, which
+// could look, and an address in a question makes no preview card. Role text alone loses to Claude Code's plan-mode reminder, which
 // wants every turn to end with one of the two. Not disallowedTools: a forked
 // build shares the tool list (the prompt cache).
 export function mockDialogHook(w: MockWriterWindow): HookCallback {

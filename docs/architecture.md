@@ -3038,8 +3038,8 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
 - `AskUserQuestion` and `ExitPlanMode` are denied while a mock-writer runs and, once it wrote a file, until the
   owner's next message (`mockDialogHook`; another session's report is none): Claude Code's plan-mode reminder wants
   every turn to end with one of them, so the owner got a dialog about a mock not looked at yet. A plan therefore never
-  comes in the turn that built its mock. Kept in the sidecar's memory: a restart forgets it. The mock review begins with the turn's end, and the header's Preview lists only addresses in the
-  agent's text, never one in a question.
+  comes in the turn that built its mock. Kept in the sidecar's memory: a restart forgets it. The mock review begins with the turn's end, and the header's Preview lists the newest mock
+  round's pages from the course, beside the addresses in the agent's text (one in a question makes no preview card).
 - Per repository: gate, merge and release are kept per repository, every other step once for the session. Sessions
   routinely work in more than one (a flow session also changing trick77/ship, the base all projects build on); with
   all of it on the first repository, another repository's merge reopened a done release and the guard refused a merge

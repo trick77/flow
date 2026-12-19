@@ -34,7 +34,12 @@ import type {
   TurnTrigger,
   TypedEvent,
 } from "../contract/events.gen";
-import type { Course, CourseSpan, CourseStepId } from "../api/types.gen";
+import type {
+  Course,
+  CourseMockFile,
+  CourseSpan,
+  CourseStepId,
+} from "../api/types.gen";
 import { stepKey } from "../course/model";
 import { resultData, resultPrint } from "../course/results/data";
 import { fileLabel, findUrls, parsePreviewLink } from "../preview/previewLink";
@@ -2790,12 +2795,23 @@ export function withPreviews(folded: Folded, short: string): Folded {
   return items ? { ...folded, items } : folded;
 }
 
-// previewFiles lists the files of a timeline's preview cards, newest first,
-// each path once.
+// previewFiles lists the newest mock round's written pages (mocks, the
+// course's), then the files of a timeline's preview cards, newest first, each
+// path once. The mocks come from what Flow saw: an agent that does not write
+// the address in its text left the header's list empty.
 export function previewFiles(
   items: readonly TimelineItem[],
+  mocks: readonly CourseMockFile[] = [],
 ): { label: string; path: string }[] {
   const out: { label: string; path: string }[] = [];
+  const round = Math.max(0, ...mocks.map((m) => m.round));
+  for (const m of mocks) {
+    if (m.round !== round || m.open || m.to === undefined) continue;
+    const path = m.to;
+    if (!out.some((o) => o.path === path)) {
+      out.push({ label: fileLabel(path), path });
+    }
+  }
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i];
     if (item.type !== "preview") continue;
