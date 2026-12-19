@@ -2795,8 +2795,8 @@ export function withPreviews(folded: Folded, short: string): Folded {
   return items ? { ...folded, items } : folded;
 }
 
-// previewFiles lists the newest mock round's written pages (mocks, the
-// course's), then the files of a timeline's preview cards, newest first, each
+// previewFiles lists the mock rounds' written pages (mocks, the course's),
+// newest round first: a later round may touch only some of them. Then the files of a timeline's preview cards, newest first, each
 // path once. The mocks come from what Flow saw: an agent that does not write
 // the address in its text left the header's list empty.
 export function previewFiles(
@@ -2804,9 +2804,8 @@ export function previewFiles(
   mocks: readonly CourseMockFile[] = [],
 ): { label: string; path: string }[] {
   const out: { label: string; path: string }[] = [];
-  const round = Math.max(0, ...mocks.map((m) => m.round));
-  for (const m of mocks) {
-    if (m.round !== round || m.open || m.to === undefined) continue;
+  for (const m of [...mocks].sort((a, b) => b.round - a.round)) {
+    if (m.open || m.to === undefined) continue;
     const path = m.to;
     if (!out.some((o) => o.path === path)) {
       out.push({ label: fileLabel(path), path });

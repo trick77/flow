@@ -2772,12 +2772,13 @@ describe("previewFiles", () => {
     ...(open && { open }),
   });
 
-  it("lists the newest mock round's written pages with no card in the timeline", () => {
+  it("lists every round's written mock pages once, the newest first, with no card", () => {
     expect(
       previewFiles(
         [],
         [
-          mock(1, "/.scratch/mock/old.html"),
+          mock(1, "/.scratch/mock/app/index.html"),
+          mock(1, "/.scratch/mock/app/settings.html"),
           mock(2, "/.scratch/mock/app/index.html"),
           mock(2, "/.scratch/mock/app/busy.html", true),
           mock(2),
@@ -2785,6 +2786,7 @@ describe("previewFiles", () => {
       ),
     ).toEqual([
       { label: "app/index.html", path: "/.scratch/mock/app/index.html" },
+      { label: "app/settings.html", path: "/.scratch/mock/app/settings.html" },
     ]);
   });
 
