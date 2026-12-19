@@ -137,6 +137,53 @@ describe("useSandboxUpdateNotice", () => {
     expect(alert).toHaveTextContent(errors.internal);
   });
 
+  it("leaves a newer rebuild's notice alone when the older one's ask answers", async () => {
+    let answer: (r: Response) => void = () => undefined;
+    routeFetch({
+      "POST /api/sandbox/auto-update/seen": (() =>
+        new Promise<Response>(
+          (resolve) => (answer = resolve),
+        )) as unknown as () => Response,
+    });
+    const { again } = mount(updated());
+    fireEvent.click(
+      within(slot()!).getByRole("button", {
+        name: resources.en.notify.dismiss,
+      }),
+    );
+    const newer = updated({
+      autoUpdate: { at: AT2, from: [{ id: "claude", version: "2.1.3" }] },
+      harnesses: [{ id: "claude", version: "2.2.0" }],
+    });
+    again(newer);
+    expect(slot()).toHaveTextContent("Claude Code 2.1.3 → 2.2.0");
+    await act(async () => answer(json(500, { code: "internal" })));
+    await screen.findByRole("alert");
+    expect(slot()).toHaveTextContent("Claude Code 2.1.3 → 2.2.0");
+    expect(slot()).not.toHaveTextContent("2.1.0");
+  });
+
+  it("shows no notice again after unmount when the ask is refused", async () => {
+    let answer: (r: Response) => void = () => undefined;
+    routeFetch({
+      "POST /api/sandbox/auto-update/seen": (() =>
+        new Promise<Response>(
+          (resolve) => (answer = resolve),
+        )) as unknown as () => Response,
+    });
+    const hook = render(<Bare sandbox={updated()} />);
+    render(<Notifications />);
+    fireEvent.click(
+      within(slot()!).getByRole("button", {
+        name: resources.en.notify.dismiss,
+      }),
+    );
+    hook.unmount();
+    await act(async () => answer(json(500, { code: "internal" })));
+    await screen.findByRole("alert");
+    expect(slot()).toBeNull();
+  });
+
   it("takes the notice down when the stream marks it seen", () => {
     const { again } = mount(updated());
     expect(slot()).not.toBeNull();
