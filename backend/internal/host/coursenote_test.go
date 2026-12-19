@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/turnfacts"
@@ -136,6 +137,9 @@ func TestCourseNote_aTagFoundBetweenTurns(t *testing.T) {
 // A release made long after the session's last turn, when no clock reads origin any more: the message itself has the
 // tags read, so the agent is told with it and not one message late.
 func TestCourseNote_readsTheTagsAheadOfTheMessage(t *testing.T) {
+	was := tagFreshWait
+	tagFreshWait = 30 * time.Second // a busy machine; still well below tagReadWait, by which the fake tells the reads apart
+	t.Cleanup(func() { tagFreshWait = was })
 	s := spec()
 	s.Session.Replay, s.Session.ProjectID = false, "p1"
 	g := &fakeGit{}
@@ -156,24 +160,35 @@ func TestCourseNote_readsTheTagsAheadOfTheMessage(t *testing.T) {
 	r.waitKind(event.KindCoursePinned, 1)
 	endTurn(f, event.TurnOutcomeCompleted)
 	r.waitKind(event.KindTurnEnded, 1)
-	// The reads of the merge and the turn's end are through: nothing reads origin until a message comes.
+	// The merge waits for its tag. The turn's end has the watch read once more, at any time from here on.
 	waittest.For(t, "the watch read origin's tags", func() bool { _, listed := repos.counts(); return listed >= 1 })
 	if n := count(r.events(), event.KindCourseTagged); n != 0 {
 		t.Fatalf("tagged %d times with no tag on origin", n)
 	}
 	// Flow's retry of a message already applied is a duplicate: it does not read origin first.
-	_, before := repos.counts()
+	ahead := func() (n int) { repos.set(func(r *fakeRepos) { n = r.ahead }); return n }
+	before := ahead()
 	if dup, err := r.h.Command(send(t, "m1", "ship it")); err != nil || !dup {
 		t.Fatalf("retry: duplicate %v, %v", dup, err)
 	}
-	if _, after := repos.counts(); after != before {
+	if after := ahead(); after != before {
 		t.Errorf("a duplicate read origin's tags: %d lists, %d before", after, before)
 	}
+	// A new message does, while the merge still waits.
+	if _, err := r.h.Command(send(t, "m2", "not yet?")); err != nil {
+		t.Fatal(err)
+	}
+	if after := ahead(); after != before+1 {
+		t.Errorf("a new message read origin's tags: %d lists, %d before", after, before)
+	}
+	nextSend(t, f)
+	endTurn(f, event.TurnOutcomeCompleted)
+	r.waitKind(event.KindTurnEnded, 2)
 	repos.set(func(r *fakeRepos) {
 		r.tags = []turnfacts.Tag{{Name: "1.2.3", SHA: "t1"}}
 		r.holds["m1>t1"] = true
 	})
-	if _, err := r.h.Command(send(t, "m2", "released?")); err != nil {
+	if _, err := r.h.Command(send(t, "m3", "released?")); err != nil {
 		t.Fatal(err)
 	}
 	if got := nextSend(t, f).Text; !strings.Contains(got, "released 1.2.3 (tag on origin") {
