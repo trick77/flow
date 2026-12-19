@@ -1061,6 +1061,37 @@ describe("system messages and signals", () => {
     ]);
   });
 
+  it("passes a warning's other limit windows on, hidden, beside the notice", () => {
+    const out = valid(
+      translator().translate({
+        ...base,
+        type: "rate_limit_event",
+        rate_limit_info: {
+          status: "allowed_warning",
+          rateLimitType: "seven_day",
+          utilization: 0.8,
+          unifiedWindows: {
+            seven_day: { status: "allowed_warning", utilization: 0.8 },
+            seven_day_overage_included: {
+              status: "allowed",
+              utilization: 0.97,
+            },
+          },
+        } as never,
+      }).drafts,
+    );
+    expect(out.map((d) => d.kind)).toEqual(["notice", "provider.passthrough"]);
+    expect(out[1].data).toMatchObject({
+      name: "rate_limit_event",
+      display: "hidden",
+      raw: {
+        rate_limit_info: {
+          unifiedWindows: { seven_day_overage_included: { utilization: 0.97 } },
+        },
+      },
+    });
+  });
+
   it("[docs only] a mode change the CLI reports becomes session.settings", () => {
     const tr = translator({ mode: "plan" });
     const out = valid(

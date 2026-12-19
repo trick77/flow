@@ -849,15 +849,22 @@ export class Translator {
           utilization: i.utilization,
           surpassedThreshold: i.surpassedThreshold,
         };
+        // The notice names one window; the ledger reads the others from the
+        // message (hidden), or they would stand still while one warns.
+        const windows = (i as { unifiedWindows?: object }).unifiedWindows;
+        const all =
+          windows && Object.keys(windows).length > 0
+            ? [passthrough(messageName(m), m)]
+            : [];
         if (i.status === "rejected") {
           return {
-            drafts: [notice("rate_limited", "error", params)],
+            drafts: [notice("rate_limited", "error", params), ...all],
             endsTurn: false,
           };
         }
         if (i.status === "allowed_warning") {
           return {
-            drafts: [notice("rate_limit_warning", "warning", params)],
+            drafts: [notice("rate_limit_warning", "warning", params), ...all],
             endsTurn: false,
           };
         }
