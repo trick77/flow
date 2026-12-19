@@ -1,31 +1,18 @@
 // The usage page's figures: windows, buckets, ticks and rankings over a
 // UsageReport. Pure, so the page, the chart and the tests share one reading.
 import type {
-  TokenUsage,
   UsageDay,
   UsageDayModel,
   UsageModel,
   UsageReport,
 } from "../api/types.gen";
+import { tokenTotal } from "../composer/usage";
 
 // Measure is what the page ranks and draws by.
 export type Measure = "cost" | "tokens";
 
 // Breakdown is the table under the hero.
 export type Breakdown = "model" | "day";
-
-// total is all four token lanes added up.
-export function total(u: TokenUsage): number {
-  return (
-    u.inputTokens + u.outputTokens + u.cacheReadTokens + u.cacheWriteTokens
-  );
-}
-
-// cacheShare is the cached part of the prompt lanes; 0 without a prompt.
-export function cacheShare(u: TokenUsage): number {
-  const prompt = u.inputTokens + u.cacheReadTokens + u.cacheWriteTokens;
-  return prompt === 0 ? 0 : u.cacheReadTokens / prompt;
-}
 
 // modelKey names a model across the report: provider and model id.
 export function modelKey(m: Pick<UsageModel, "provider" | "model">): string {
@@ -97,7 +84,7 @@ export function buckets(report: UsageReport, measure: Measure): Bucket[] {
   return bucketed(report, (day) =>
     (byDay.get(day)?.models ?? []).map((m) => [
       modelKey(m),
-      measure === "cost" ? (m.costUsd ?? 0) : total(m.usage),
+      measure === "cost" ? (m.costUsd ?? 0) : tokenTotal(m.usage),
     ]),
   );
 }
@@ -213,7 +200,7 @@ export function rankModels(
         return b.costUsd - a.costUsd;
       }
     } else {
-      const diff = total(b.usage) - total(a.usage);
+      const diff = tokenTotal(b.usage) - tokenTotal(a.usage);
       if (diff !== 0) return diff;
     }
     return modelKey(a).localeCompare(modelKey(b));
@@ -244,7 +231,7 @@ export function dayRows(report: UsageReport): DayRow[] {
       let tokens = 0;
       for (const m of row?.models ?? []) {
         models.set(modelKey(m), m);
-        tokens += total(m.usage);
+        tokens += tokenTotal(m.usage);
         if (m.costUsd !== undefined) cost = (cost ?? 0) + m.costUsd;
       }
       return { day, models, cost, tokens };

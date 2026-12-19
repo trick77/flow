@@ -42,18 +42,15 @@ import {
   type UsageTurn,
 } from "./usagePopup";
 
-// The token kinds in the order the bar and the legend show them.
+// The token kinds in the order the bar and the legend show them, named as
+// the usage page names them.
 const KINDS = [
-  { tokens: "inputTokens", name: "usageKindInput", cls: "usage-k-in" },
-  { tokens: "outputTokens", name: "usageKindOutput", cls: "usage-k-out" },
-  {
-    tokens: "cacheReadTokens",
-    name: "usageKindCacheRead",
-    cls: "usage-k-read",
-  },
+  { tokens: "inputTokens", name: "kindInput", cls: "usage-k-in" },
+  { tokens: "outputTokens", name: "kindOutput", cls: "usage-k-out" },
+  { tokens: "cacheReadTokens", name: "kindCacheRead", cls: "usage-k-read" },
   {
     tokens: "cacheWriteTokens",
-    name: "usageKindCacheWrite",
+    name: "kindCacheWrite",
     cls: "usage-k-write",
   },
 ] as const satisfies readonly {
@@ -579,7 +576,8 @@ function Tokens({
         className="usage-seg"
         role="img"
         aria-label={KINDS.map(
-          (k) => `${t(k.name)} ${formatCompact(tokens[k.tokens])}`,
+          (k) =>
+            `${t(k.name, { ns: "usage" })} ${formatCompact(tokens[k.tokens])}`,
         ).join(", ")}
       >
         {KINDS.filter((k) => tokens[k.tokens] > 0).map((k) => (
@@ -594,7 +592,7 @@ function Tokens({
         {KINDS.map((k) => (
           <div key={k.tokens}>
             <i className={k.cls} />
-            <span className="n">{t(k.name)}</span>
+            <span className="n">{t(k.name, { ns: "usage" })}</span>
             <span className="v">{formatCompact(tokens[k.tokens])}</span>
             <span className="p">
               {formatShare(total === 0 ? 0 : tokens[k.tokens] / total)}

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import type { TokenUsage, UsageModel, UsageReport } from "../api/types.gen";
 import { anyModelLabel, useKnownCatalog } from "../composer/catalog";
+import { cacheShare, tokenTotal as total } from "../composer/usage";
 import {
   formatCompact,
   formatNumber,
@@ -13,14 +14,7 @@ import {
 import { Icon } from "../shell";
 import { useModal } from "../shell/useModal";
 import { UsageChart, type Series } from "./UsageChart";
-import {
-  buckets,
-  cacheShare,
-  modelKey,
-  share,
-  total,
-  type Measure,
-} from "./report";
+import { buckets, modelKey, share, type Measure } from "./report";
 import "./usage.css";
 
 // providerLabel names a provider with the shell's own names.
@@ -210,7 +204,7 @@ export function UsageModelDialog({
             </div>
             <div>
               <div className="l">{t("statCache")}</div>
-              <div className="v">{formatShare(cacheShare(kindUsage))}</div>
+              <div className="v">{formatShare(cacheShare(kindUsage) ?? 0)}</div>
             </div>
           </div>
           <section className="up-dlg-sec">
@@ -234,7 +228,9 @@ export function UsageModelDialog({
             <div className="up-sec-h">
               <h3 className="up-h3">{t("tokensByType")}</h3>
               <span className="up-aside">
-                {t("cacheShare", { value: formatShare(cacheShare(kindUsage)) })}
+                {t("cacheShare", {
+                  value: formatShare(cacheShare(kindUsage) ?? 0),
+                })}
               </span>
             </div>
             <TokenKinds usage={kindUsage} />

@@ -13,6 +13,7 @@ import { useTranslation } from "react-i18next";
 import { errorCode, getUsage } from "../api";
 import type { ErrorCode, UsageModel, UsageReport } from "../api/types.gen";
 import { anyModelLabel, useKnownCatalog } from "../composer/catalog";
+import { cacheShare, tokenTotal as total } from "../composer/usage";
 import {
   formatCompact,
   formatDay,
@@ -26,13 +27,11 @@ import { Segment, useMediaQuery } from "../shell";
 import { seriesColors, stackOrder } from "./colors";
 import {
   buckets,
-  cacheShare,
   dayRows,
   days as windowDays,
   modelKey,
   rankModels,
   share,
-  total,
   type Breakdown,
   type Measure,
 } from "./report";
@@ -541,7 +540,9 @@ export function UsagePage({ onBack }: { onBack?: () => void }) {
                     </h3>
                     <span className="up-aside">
                       {t("cacheShare", {
-                        value: formatShare(cacheShare(report.totals.usage)),
+                        value: formatShare(
+                          cacheShare(report.totals.usage) ?? 0,
+                        ),
                       })}
                     </span>
                   </div>
