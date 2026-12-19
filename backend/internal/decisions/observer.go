@@ -7,6 +7,7 @@ package decisions
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -103,6 +104,8 @@ type state struct {
 	// implementers are the open implementer runs, by tool id.
 	implementers map[string]*run
 	pending      []pend
+	// asked is the latest question dialog, for the words its answer stands for.
+	asked *event.QuestionAsked
 	// seq is the last event taken in: the follower hands an event on again after a failed pass, and one taken twice
 	// would act on the decision it asked itself.
 	seq int64
@@ -359,6 +362,18 @@ func (o *Observer) apply(st *state, e event.Event, p any) []askNow {
 		case st.info.Kind != "spec" && st.info.FromSpec:
 			asks = append(asks, askNow{q: coursemachine.ScopeChange, input: p.Text})
 		}
+	case *event.QuestionAsked:
+		st.asked = p
+	case *event.QuestionResolved:
+		// The dialog about a mock is the usual way the owner answers it.
+		if p.Outcome != event.QuestionOutcomeAnswered || st.info.Kind != "spec" ||
+			st.stepState(event.CourseStepIdMockReview) != event.CourseStateRunning {
+			break
+		}
+		if text := answerText(st.asked, p); text != "" {
+			o.act(st, e, coursemachine.MockReviewReply, coursemachine.Stay)
+			asks = append(asks, askNow{q: coursemachine.MockReviewReply, input: text})
+		}
 	case *event.ToolStarted:
 		switch {
 		case p.Kind == event.ToolKindSubagent && p.AgentType == "implementer" && st.info.Kind != "spec":
@@ -410,6 +425,40 @@ func (o *Observer) apply(st *state, e event.Event, p any) []askNow {
 		st.text = ""
 	}
 	return asks
+}
+
+// answerText is the owner's answer to a question dialog in words: per question its text and the chosen labels and
+// free text, then what was typed in the composer. asked nil or another dialog's (its event was not seen): the free
+// text alone.
+func answerText(asked *event.QuestionAsked, r *event.QuestionResolved) string {
+	var lines []string
+	for _, a := range r.Answers {
+		var parts []string
+		question := ""
+		if asked != nil && asked.RequestID == r.RequestID {
+			for _, q := range asked.Questions {
+				if q.ID != a.QuestionID {
+					continue
+				}
+				question = q.Text + "\n"
+				for _, opt := range q.Options {
+					if slices.Contains(a.OptionIds, opt.ID) {
+						parts = append(parts, opt.Label)
+					}
+				}
+			}
+		}
+		if t := strings.TrimSpace(a.Text); t != "" {
+			parts = append(parts, t)
+		}
+		if len(parts) > 0 {
+			lines = append(lines, question+"Answer: "+strings.Join(parts, ", "))
+		}
+	}
+	if t := strings.TrimSpace(r.Text); t != "" {
+		lines = append(lines, t)
+	}
+	return strings.Join(lines, "\n\n")
 }
 
 // begin records a question as pending and queues it; a question the event already asked (a replay) is not asked

@@ -370,7 +370,7 @@ end facts, so within the go's own turn it is `course.moved` that tells HEAD move
 Facts, never claims: mock = a mock round being built: an implementer Agent run of a cycle with no unit yet whose
 subagent writes (Edit/Write) only `*.html` paths, from its start to its end, or the orchestrator's own `*.html` write
 before the approval, until its turn ends (in a spec session: a `mock-writer` Agent run from its start, whatever it
-writes, until the first question to the owner after it or the end of the turn that ran it, as the lead renders and links the mock after the run (any outcome; a
+writes, until the first question to the owner after it wrote a page or the end of the turn that ran it, as the lead renders and links the mock after the run (any outcome; a
 run still open then ends the round at its own end; the runs of one turn are one round), or the session's own write
 of a page or an asset: `.htm(l)`, `.css`, `.js`, `.mjs`, `.svg`, `.png`, `.jp(e)g`, `.gif`, `.webp`, `.avif`,
 `.ico`; after the approval too, as it builds nothing: such a round leaves

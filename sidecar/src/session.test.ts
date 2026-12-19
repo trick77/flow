@@ -3140,7 +3140,7 @@ describe("a spec session's mock-writer", () => {
   // likewise. End: the turn ends and a message of the origin named begins the
   // next one; Steer: one is read into the running turn;
   // Steered, Read: the same in two steps. Answer: a question is
-  // put to the owner, who answers with replyToQuestion.
+  // put to the owner, who answers with replyToQuestion; Asked, Reply: the same in two steps.
   type Step = [
     (
       | "PreToolUse"
@@ -3156,6 +3156,8 @@ describe("a spec session's mock-writer", () => {
       | "Steered"
       | "Read"
       | "Answer"
+      | "Asked"
+      | "Reply"
     ),
     string,
     string,
@@ -3183,6 +3185,8 @@ describe("a spec session's mock-writer", () => {
       async (ctx) => {
         let u = await ctx.next();
         let steered: typeof u;
+        let asked: Promise<unknown> | undefined;
+        let question: EventDraft | undefined;
         ctx.emit(init());
         for (const [event, id, type] of steps) {
           if (event === "Result") {
@@ -3215,8 +3219,8 @@ describe("a spec session's mock-writer", () => {
             after.push([...ctx.modes]);
             continue;
           }
-          if (event === "Answer") {
-            const asked = ctx.ask(
+          if (event === "Answer" || event === "Asked") {
+            asked = ctx.ask(
               "AskUserQuestion",
               {
                 questions: [
@@ -3233,9 +3237,15 @@ describe("a spec session's mock-writer", () => {
               },
               { toolUseID: id, requestId: `req_${id}` },
             );
-            const q = await h.kind("question.asked");
+            question = await h.kind("question.asked");
+            if (event === "Asked") {
+              after.push([...ctx.modes]);
+              continue;
+            }
+          }
+          if (event === "Answer" || event === "Reply") {
             h.send("question.reply", {
-              requestId: (q.data as { requestId: string }).requestId,
+              requestId: (question!.data as { requestId: string }).requestId,
               ...replyToQuestion,
             });
             await asked;
@@ -3501,9 +3511,21 @@ describe("a spec session's mock-writer", () => {
     expect(t.writes).toEqual([REFUSED]);
   });
 
+  it("takes the answer to a question asked before the mock for none to it", async () => {
+    replyToQuestion = { answers: [{ questionId: "q0", optionIds: ["o0"] }] };
+    const t = await turn({}, [
+      ["Asked", "q1", ""],
+      ...BUILT,
+      ["Reply", "q1", ""],
+      ["Plan", "p1", ""],
+    ]);
+    expect(t.writes).toEqual([REFUSED]);
+  });
+
   it.each([
     ["answered", { answers: [{ questionId: "q0", optionIds: ["o0"] }] }, []],
     ["declined", { declined: true }, [REFUSED]],
+    ["replied to with nothing", { answers: [] }, [REFUSED]],
   ])("a question %s in the mock's turn", async (_, reply, writes) => {
     replyToQuestion = reply;
     const t = await turn({}, [

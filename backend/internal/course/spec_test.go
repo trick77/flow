@@ -182,6 +182,17 @@ func TestSpec_mockReviewWithAQuestion(t *testing.T) {
 	want(t, l.f.Steps(nil), event.CourseStepIdMockReview, event.CourseStateRunning, 2)
 }
 
+// A question after a run that wrote no page ends no round: there is nothing to look at, and the retry is the same round.
+func TestSpec_questionWithNoMockPage(t *testing.T) {
+	l := newSpecLog(t)
+	l.agent("m1", "mock-writer").done("m1")
+	l.add(event.KindQuestionAsked, event.QuestionAsked{RequestID: "r1", ToolID: "q1"})
+	want(t, l.f.Steps(nil), event.CourseStepIdMock, event.CourseStateRunning, 1)
+	noLook(t, l.f.Steps(nil))
+	l.agent("m2", "mock-writer").edit("m2", "w2", "m/x.html", 1, 0).done("m2").turnEnded()
+	want(t, l.f.Steps(nil), event.CourseStepIdMock, event.CourseStateDone, 1)
+}
+
 // A page whose every write failed or never ended is listed while its run goes on, and gone with the run's end.
 func TestSpec_mockPageNeverWritten(t *testing.T) {
 	l := newSpecLog(t)

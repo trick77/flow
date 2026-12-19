@@ -214,6 +214,9 @@ interface Pending {
   shown: boolean;
   // main: the main thread's request, not a subagent's.
   main: boolean;
+  // mockWrites: the mock's writes when it was asked; an answer to it is none
+  // to a mock written since.
+  mockWrites: number;
   resolve: (r: PermissionResult) => void;
 }
 
@@ -589,10 +592,12 @@ export class Session {
         });
         return;
       case "question.reply":
-        this.settle(c.id, "question", c.data.requestId, (req) => {
+        this.settle(c.id, "question", c.data.requestId, (req, asked) => {
           if (c.data.declined) this.turn?.denied.add(req.toolUseID);
-          else this.mockSeen = this.mockWrites;
-          return questionResult(req, c.data);
+          const r = questionResult(req, c.data);
+          if (r.behavior === "allow")
+            this.mockSeen = Math.max(this.mockSeen, asked.mockWrites);
+          return r;
         });
         return;
       case "plan.reply":
@@ -2202,6 +2207,7 @@ export class Session {
         kind: requestKind(toolName),
         shown: false,
         main: opts.agentID === undefined,
+        mockWrites: this.mockWrites,
         resolve: (r) => {
           if (done) return;
           done = true;
@@ -2355,7 +2361,7 @@ export class Session {
     cmd: string,
     kind: RequestKind,
     requestId: string,
-    answer: (req: ToolRequest) => PermissionResult,
+    answer: (req: ToolRequest, p: Pending) => PermissionResult,
   ): void {
     const p = this.active;
     if (
@@ -2373,7 +2379,7 @@ export class Session {
     }
     this.active = undefined;
     this.answered.add(requestId);
-    p.resolve(answer(p.req));
+    p.resolve(answer(p.req, p));
     this.nextRequest();
   }
 
