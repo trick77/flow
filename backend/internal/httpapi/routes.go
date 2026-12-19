@@ -131,6 +131,13 @@ var Routes = []Route{
 	{"POST", "/api/deploy/servers", "createDeployServer", "deploy", false, false, func(a *Areas) http.HandlerFunc { return a.Deploy.CreateDeployServer }},
 	{"DELETE", "/api/deploy/servers/{serverId}", "deleteDeployServer", "deploy", false, false, func(a *Areas) http.HandlerFunc { return a.Deploy.DeleteDeployServer }},
 
+	{"GET", "/api/mcp/servers", "listMcpServers", "mcp", false, false, func(a *Areas) http.HandlerFunc { return a.MCPServers.ListMcpServers }},
+	{"POST", "/api/mcp/servers", "createMcpServer", "mcp", false, false, func(a *Areas) http.HandlerFunc { return a.MCPServers.CreateMcpServer }},
+	{"PATCH", "/api/mcp/servers/{mcpServerId}", "updateMcpServer", "mcp", false, false, func(a *Areas) http.HandlerFunc { return a.MCPServers.UpdateMcpServer }},
+	{"DELETE", "/api/mcp/servers/{mcpServerId}", "deleteMcpServer", "mcp", false, false, func(a *Areas) http.HandlerFunc { return a.MCPServers.DeleteMcpServer }},
+	{"PUT", "/api/projects/{projectId}/mcp-servers/{mcpServerId}", "activateProjectMcpServer", "mcp", false, false, func(a *Areas) http.HandlerFunc { return a.MCPServers.ActivateProjectMcpServer }},
+	{"DELETE", "/api/projects/{projectId}/mcp-servers/{mcpServerId}", "deactivateProjectMcpServer", "mcp", false, false, func(a *Areas) http.HandlerFunc { return a.MCPServers.DeactivateProjectMcpServer }},
+
 	{"GET", "/api/push", "getPush", "notifications", false, false, func(a *Areas) http.HandlerFunc { return a.Notifications.GetPush }},
 	{"PUT", "/api/push/subscription", "savePushSubscription", "notifications", false, false, func(a *Areas) http.HandlerFunc { return a.Notifications.SavePushSubscription }},
 	{"DELETE", "/api/push/subscription", "deletePushSubscription", "notifications", false, false, func(a *Areas) http.HandlerFunc { return a.Notifications.DeletePushSubscription }},
@@ -220,6 +227,9 @@ func withDefaults(a Areas) *Areas {
 	}
 	if a.Deploy == nil {
 		a.Deploy = n
+	}
+	if a.MCPServers == nil {
+		a.MCPServers = n
 	}
 	if a.Notifications == nil {
 		a.Notifications = n

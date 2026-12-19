@@ -375,6 +375,66 @@ export interface DeployServerCreate {
   token: string;
 }
 
+export interface McpServerHeader {
+  name: string;
+  /** The value of a header that is not sensitive; absent for a sensitive one. */
+  value?: string;
+  /** Its value is stored sealed and never shown. */
+  sensitive: boolean;
+  /** A value is stored and withheld (every sensitive header). */
+  valueRedacted: boolean;
+}
+
+export interface McpServer {
+  id: string;
+  /** The server's name in the sessions' MCP configuration. */
+  name: string;
+  /** The server's http endpoint. */
+  url: string;
+  /** In the order they were given. */
+  headers: McpServerHeader[];
+  /** The projects it is active in, sorted. */
+  projectIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface McpServers {
+  servers: McpServer[];
+}
+
+export interface McpServerHeaderInput {
+  /** An HTTP token (RFC 7230), unique in the server case-insensitively. */
+  name: string;
+  /**
+   * Not blank, no line break; write-only when sensitive. Absent on a sensitive header in
+   * updateMcpServer: the stored value stays.
+   */
+  value?: string;
+  /** Store the value sealed and never show it (a token). */
+  sensitive: boolean;
+}
+
+export interface McpServerCreate {
+  /** a-z first, then up to 47 of a-z, 0-9, _ and -; not flow. */
+  name: string;
+  /**
+   * https to a host name; http only to localhost or a private address; no user info, no public IP
+   * address.
+   */
+  url: string;
+  headers: McpServerHeaderInput[];
+}
+
+export interface McpServerUpdate {
+  /** As for McpServerCreate. */
+  name?: string;
+  /** As for McpServerCreate. */
+  url?: string;
+  /** Replaces every header; an empty list removes them all. */
+  headers?: McpServerHeaderInput[];
+}
+
 export interface DeployLast {
   /** The agent's run id. */
   id: string;
@@ -873,6 +933,8 @@ export interface Project {
   color?: ProjectColor;
   /** Absent reads as standard; the server always sends it. */
   kind?: ProjectKind;
+  /** The MCP servers active in the project (listMcpServers), sorted; empty when none. */
+  mcpServerIds: string[];
 }
 
 /**

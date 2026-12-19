@@ -2,7 +2,7 @@
 
 # Database schema
 
-45 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+48 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -313,6 +313,41 @@ Indexes:
 Checks:
 
 - `CHECK (level IN ('INFO', 'WARN', 'ERROR'))`
+
+## mcp_server_headers
+
+Go types:
+
+- `mcpservers.Header` (internal/mcpservers): Header is one header a server is asked with. Value is sealed when Sensitive, the plain bytes otherwise.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `server_id` | TEXT | no |  | 1 |
+| `name` | TEXT | no |  | 2 |
+| `value` | BLOB | no |  |  |
+| `sensitive` | INTEGER | no |  |  |
+
+Foreign keys:
+
+- `server_id` → `mcp_servers` (`id`), on delete CASCADE
+
+## mcp_servers
+
+Go types:
+
+- `mcpservers.Server` (internal/mcpservers): Server is an http MCP server the owner defined once; Headers are its own, in the order they were given.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | no |  | 1 |
+| `name` | TEXT | no |  |  |
+| `url` | TEXT | no |  |  |
+| `created_at` | TEXT | no |  |  |
+| `updated_at` | TEXT | no |  |  |
+
+Indexes:
+
+- `sqlite_autoindex_mcp_servers_2` (`name`) unique
 
 ## metering_commits
 
@@ -809,6 +844,26 @@ Foreign keys:
 Indexes:
 
 - `project_ideas_project` (`project_id`, `created_at`)
+
+## project_mcp_servers
+
+Go types:
+
+- `mcpservers.ProjectServer` (internal/mcpservers): ProjectServer is a server active in a project: its sessions get it at their next agent start.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `project_id` | TEXT | no |  | 1 |
+| `server_id` | TEXT | no |  | 2 |
+
+Foreign keys:
+
+- `server_id` → `mcp_servers` (`id`), on delete CASCADE
+- `project_id` → `projects` (`id`), on delete CASCADE
+
+Indexes:
+
+- `project_mcp_servers_server` (`server_id`)
 
 ## project_repos
 
@@ -1446,6 +1501,19 @@ erDiagram
         TEXT sandbox
         TEXT session
     }
+    mcp_server_headers {
+        TEXT server_id PK, FK
+        TEXT name PK
+        BLOB value
+        INTEGER sensitive
+    }
+    mcp_servers {
+        TEXT id PK
+        TEXT name
+        TEXT url
+        TEXT created_at
+        TEXT updated_at
+    }
     metering_commits {
         TEXT id PK
         TEXT session_id
@@ -1699,6 +1767,10 @@ erDiagram
         TEXT created_at
         TEXT done_at
     }
+    project_mcp_servers {
+        TEXT project_id PK, FK
+        TEXT server_id PK, FK
+    }
     project_repos {
         TEXT id PK
         TEXT project_id FK
@@ -1932,7 +2004,10 @@ erDiagram
     course_decisions }o--|| projects : "project_id"
     egress_log }o--o| projects : "project_id"
     egress_rules }o--o| projects : "project_id"
+    mcp_server_headers }o--|| mcp_servers : "server_id"
     project_ideas }o--|| projects : "project_id"
+    project_mcp_servers }o--|| mcp_servers : "server_id"
+    project_mcp_servers }o--|| projects : "project_id"
     project_repos }o--|| projects : "project_id"
     schedule_projects }o--|| projects : "project_id"
     schedule_projects }o--|| schedules : "schedule_id"

@@ -48,6 +48,7 @@ import (
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/ideas"
 	"github.com/trick77/flow/internal/logstore"
+	"github.com/trick77/flow/internal/mcpservers"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/notify"
 	"github.com/trick77/flow/internal/preview"
@@ -728,8 +729,10 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		Sync: func(ctx context.Context) (profile.ConfigSync, bool, error) { return cs.Start(ctx, nil) }}
 	areas.Connections = &credentials.API{Service: creds, GitHub: gh}
 	areas.Deploy = &deploy.API{Service: deploySvc}
+	// Saving an MCP server allows its host:port in egress for every project before it is stored.
+	mcpSvc := &mcpservers.Service{Store: mcpservers.SQL{DB: db}, Sealer: sealer, Egress: eg.svc, Log: areaLog("mcp")}
 	projectsAPI := &projects.API{Store: projectStore, Sandboxes: manager, DefaultBranch: gh.DefaultBranch,
-		ActiveSessions: active, Retry: manager.RetrySetup, Publish: func(e apitypes.AppEvent) {
+		ActiveSessions: active, Retry: manager.RetrySetup, MCP: mcpSvc, Publish: func(e apitypes.AppEvent) {
 			publish(e)
 			// The pushed set carries the project list: the warm sandbox gets a change of it at once.
 			if e.Kind == apitypes.AppEventKindProjectUpdated || e.Kind == apitypes.AppEventKindProjectRemoved {
@@ -749,6 +752,12 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		defer cancel()
 		projectsAPI.PublishProject(pctx, projectID)
 	}
+	// An activation changes Project.mcpServerIds: the owner's other tabs see it through project.updated.
+	areas.MCPServers = &mcpservers.API{Service: mcpSvc, ProjectChanged: func(ctx context.Context, projectID string) {
+		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeLookupTimeout)
+		defer cancel()
+		projectsAPI.PublishProject(pctx, projectID)
+	}}
 	areas.Sandboxes = sandboxesAPI
 	areas.Harnesses = harnessesAPI
 	areas.Sessions = sessionsAPI

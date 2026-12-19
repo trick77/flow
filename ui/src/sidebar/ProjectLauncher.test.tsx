@@ -13,6 +13,7 @@ const proj = (id: string, name: string, createdAt: string): Project => ({
   setup: { state: "none", repos: [] },
   createdAt,
   defaultModel: "",
+  mcpServerIds: [],
 });
 
 const at = (day: number) => `2026-11-${String(day).padStart(2, "0")}T12:00:00Z`;

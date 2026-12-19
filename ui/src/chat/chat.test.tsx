@@ -51,6 +51,7 @@ function project(id: string, name: string): Project {
     setup: { state: "done", repos: [] },
     createdAt: "2026-12-16T10:00:00Z",
     defaultModel: "",
+    mcpServerIds: [],
   };
 }
 

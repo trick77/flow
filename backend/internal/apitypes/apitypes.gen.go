@@ -488,6 +488,67 @@ type DeployServerCreate struct {
 	Token string `json:"token"`
 }
 
+// McpServerHeader is part of the contract.
+type McpServerHeader struct {
+	Name string `json:"name"`
+	// The value of a header that is not sensitive; absent for a sensitive one.
+	Value string `json:"value,omitempty"`
+	// Its value is stored sealed and never shown.
+	Sensitive bool `json:"sensitive"`
+	// A value is stored and withheld (every sensitive header).
+	ValueRedacted bool `json:"valueRedacted"`
+}
+
+// McpServer is part of the contract.
+type McpServer struct {
+	ID string `json:"id"`
+	// The server's name in the sessions' MCP configuration.
+	Name string `json:"name"`
+	// The server's http endpoint.
+	URL string `json:"url"`
+	// In the order they were given.
+	Headers []McpServerHeader `json:"headers"`
+	// The projects it is active in, sorted.
+	ProjectIds []string  `json:"projectIds"`
+	CreatedAt  time.Time `json:"createdAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+}
+
+// McpServers is part of the contract.
+type McpServers struct {
+	Servers []McpServer `json:"servers"`
+}
+
+// McpServerHeaderInput is part of the contract.
+type McpServerHeaderInput struct {
+	// An HTTP token (RFC 7230), unique in the server case-insensitively.
+	Name string `json:"name"`
+	// Not blank, no line break; write-only when sensitive. Absent on a sensitive header in updateMcpServer: the
+	// stored value stays.
+	Value string `json:"value,omitempty"`
+	// Store the value sealed and never show it (a token).
+	Sensitive bool `json:"sensitive"`
+}
+
+// McpServerCreate is part of the contract.
+type McpServerCreate struct {
+	// a-z first, then up to 47 of a-z, 0-9, _ and -; not flow.
+	Name string `json:"name"`
+	// https to a host name; http only to localhost or a private address; no user info, no public IP address.
+	URL     string                 `json:"url"`
+	Headers []McpServerHeaderInput `json:"headers"`
+}
+
+// McpServerUpdate is part of the contract.
+type McpServerUpdate struct {
+	// As for McpServerCreate.
+	Name string `json:"name,omitempty"`
+	// As for McpServerCreate.
+	URL string `json:"url,omitempty"`
+	// Replaces every header; an empty list removes them all.
+	Headers []McpServerHeaderInput `json:"headers,omitempty"`
+}
+
 // DeployLast is part of the contract.
 type DeployLast struct {
 	// The agent's run id.
@@ -1050,6 +1111,8 @@ type Project struct {
 	Color ProjectColor `json:"color,omitempty"`
 	// Absent reads as standard; the server always sends it.
 	Kind ProjectKind `json:"kind,omitempty"`
+	// The MCP servers active in the project (listMcpServers), sorted; empty when none.
+	MCPServerIds []string `json:"mcpServerIds"`
 }
 
 // SetupState: none: no setup script, or not run yet. running: a script runs (or waits to run again). done: every

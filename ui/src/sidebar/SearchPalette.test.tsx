@@ -37,6 +37,7 @@ const project = (id: string, name: string): Project => ({
   setup: { state: "none", repos: [] },
   createdAt: "2026-11-01T00:00:00Z",
   defaultModel: "",
+  mcpServerIds: [],
 });
 const projects = [project("p1", "riptide"), project("p2", "harbor")];
 
