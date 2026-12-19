@@ -10,7 +10,8 @@
 # run logs `unchanged (manifest …), nothing published` and leaves the alias and its fingerprint, so no sandbox
 # rebuild follows. host-setup.sh installs the timer flow-sandbox-image.timer (daily, 04:00) that runs this with
 # PULL=1; a run by hand skips an unchanged image too. One build at a time (/run/flow-sandbox-image.lock): a second
-# run stops with `another build is running`. yq on the host reads the published key. Downloads come from the cache
+# run stops with `another build is running`. mikefarah's yq (v4) on the host reads the published key (Debian's own
+# yq prints it with quotes). Downloads come from the cache
 # volume flow-image-cache in the pool (made by the first run; what changed is fetched again, the rest is reused); to
 # empty it: incus storage volume delete <pool> flow-image-cache.
 #
@@ -56,8 +57,10 @@ if [ "${PULL:-1}" = 1 ] && [ -z "${SANDBOX_IMAGE_PULLED:-}" ]; then
 	if [ -e "$repo/.git" ]; then
 		owner="$(stat -c %U "$repo")"
 		as_owner() {
+			# HOME from the passwd database on both branches: a root system service has none, and git under the
+			# timer would then read no ~/.gitconfig while a run by hand reads root's.
 			if [ "$owner" = "$(id -un)" ]; then
-				"$@"
+				HOME="$(getent passwd "$owner" | cut -d: -f6)" "$@"
 			else
 				runuser -u "$owner" -- env HOME="$(getent passwd "$owner" | cut -d: -f6)" "$@"
 			fi
@@ -105,8 +108,14 @@ ip link show "$BRIDGE" >/dev/null 2>&1 || die "bridge $BRIDGE missing: run host-
 # children inherit it and end with the script.
 exec 9>/run/flow-sandbox-image.lock
 flock -n 9 || die "another build is running"
-# The published key is read with yq: without it every run would see no key and publish.
-command -v yq >/dev/null 2>&1 || die "yq is missing on the host: install mikefarah's yq (yq --version names it)"
+# This script's hash, taken once now: a pull between here and the publish must not let the key claim a script that
+# did not build this image.
+script_sha="$(sha256sum "$0" | cut -c1-64)"
+# The published key is read with mikefarah's yq (v4): without it every run sees no key and publishes, and Debian's
+# own yq (a Python wrapper around jq) prints the value with quotes, so the keys would never match either.
+command -v yq >/dev/null 2>&1 || die "yq is missing on the host: install mikefarah's yq (v4)"
+yq --version 2>/dev/null | grep -q mikefarah ||
+	die "the host's yq is not mikefarah's yq (v4): install mikefarah's yq (v4), not Debian's yq"
 
 started="$(date +%s)"
 unit="$(mktemp /tmp/flow-image-net.XXXXXX)"
@@ -173,7 +182,7 @@ unpinned="$(printf '%s\n' "$inventory" |
 # This build's manifest (provision.sh) with this script appended: its post-processing is part of the content, so
 # the key covers it too. Appended at the end, the file stays as provision.sh sorted it.
 incus file pull "$BUILDER$SHARE/manifest" - </dev/null >"$manifest"
-printf 'script\tsandbox-image.sh\t%s\n' "$(sha256sum "$0" | cut -c1-64)" >>"$manifest"
+printf 'script\tsandbox-image.sh\t%s\n' "$script_sha" >>"$manifest"
 key="$(sha256sum "$manifest" | cut -c1-64)"
 # The published key (image property user.flow.manifest): no alias or a failed call reads as empty = changed.
 published="$(incus image show "$ALIAS" </dev/null 2>/dev/null | yq '.properties["user.flow.manifest"] // ""' || true)"
