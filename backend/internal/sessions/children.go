@@ -966,26 +966,39 @@ func (s *Service) endUnlessQueued(ctx context.Context, id string) (queued bool, 
 
 // hasQueued reports whether the session's log leaves a message queued; a log flowd does not know has none.
 func hasQueued(ctx context.Context, api flowdproto.API, id string) (bool, error) {
-	queued := map[string]bool{}
-	err := readTurn(ctx, api, id, 0, math.MaxInt64, func(e event.Event) {
-		if e.Kind != event.KindMessageQueued && e.Kind != event.KindMessageDequeued {
-			return
-		}
-		p, err := e.Payload()
-		if err != nil {
-			return
-		}
-		switch p := p.(type) {
-		case *event.MessageQueued:
-			queued[p.MessageID] = true
-		case *event.MessageDequeued:
-			delete(queued, p.MessageID)
-		}
-	})
+	queued, err := loggedQueue(ctx, api, id, math.MaxInt64)
 	if errors.Is(err, flowdproto.ErrNotFound) {
 		return false, nil
 	}
 	return len(queued) > 0, err
+}
+
+// loggedQueue is the ids of the messages the session's log leaves queued before seq upTo, read from its start.
+func loggedQueue(ctx context.Context, api flowdproto.API, id string, upTo int64) ([]string, error) {
+	queued := []string{}
+	err := readTurn(ctx, api, id, 0, upTo, func(e event.Event) { queued = queueAfter(queued, e) })
+	return queued, err
+}
+
+// queueAfter is the ids of the messages queued after event e. A message logged queued again (it moved in the queue,
+// docs/events.md) is in it once; any event but message.queued and message.dequeued changes nothing.
+func queueAfter(queued []string, e event.Event) []string {
+	if e.Kind != event.KindMessageQueued && e.Kind != event.KindMessageDequeued {
+		return queued
+	}
+	p, err := e.Payload()
+	if err != nil {
+		return queued
+	}
+	switch p := p.(type) {
+	case *event.MessageQueued:
+		if !slices.Contains(queued, p.MessageID) {
+			queued = append(queued, p.MessageID)
+		}
+	case *event.MessageDequeued:
+		queued = slices.DeleteFunc(queued, func(id string) bool { return id == p.MessageID })
+	}
+	return queued
 }
 
 // interruptedText stands before the last text of a started session whose turn was interrupted.
@@ -1039,24 +1052,56 @@ func (s *Service) abandoned(se Session) bool {
 
 // endSpecReview ends the review session of spec session id once the owner approved its plan, as childEnd ends one
 // working in an orchestrator's worktrees: mid-turn too, whatever its queue holds. It reports nothing, so no report is
-// held or withdrawn. Locks as childEnd's. A failure is logged only.
-func (s *Service) endSpecReview(ctx context.Context, id string) {
+// held or withdrawn. Locks as childEnd's. False: an end failed (logged). A plan no longer approved (a new one was
+// proposed meanwhile), an archived spec session or ctx's end: nothing to do, the new plan's review session goes on.
+func (s *Service) endSpecReview(ctx context.Context, id string) bool {
 	defer s.Lock("children-" + id)()
-	reviews, err := s.worksIn(ctx, id)
-	if err != nil {
-		s.Log.Warn("reading a spec session's review session to end", "session", id, "err", err)
-		return
+	spec, err := s.Store.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) || err == nil && (spec.ArchivedAt != nil || spec.SpecApprovedAt == nil) {
+		return true
 	}
+	var reviews []Session
+	if err == nil {
+		reviews, err = s.worksIn(ctx, id)
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			s.Log.Warn("reading a spec session's review session to end", "session", id, "err", err)
+		}
+		return ctx.Err() != nil
+	}
+	ok := true
 	for _, c := range reviews {
 		if c.ReviewRole == "" {
 			continue
 		}
 		func() {
 			defer s.Lock(c.ID)()
-			if err := s.endLocked(ctx, c.ID); err != nil {
+			if err := s.endLocked(ctx, c.ID); err != nil && ctx.Err() == nil {
 				s.Log.Warn("ending an approved spec's review session", "session", id, "review", c.ID, "err", err)
+				ok = false
 			}
 		}()
+	}
+	return ok
+}
+
+// keepEndingSpecReview is endSpecReview, tried again ever more rarely while it fails. Until ctx, the follower's, ends and
+// not the pass's as keepWorkersStopped: no later pass sees the approval again.
+func (s *Service) keepEndingSpecReview(ctx context.Context, id string) {
+	s.keepTrying(ctx, func() bool { return s.endSpecReview(ctx, id) })
+}
+
+// keepTrying calls do until it says it is done or ctx ends, waiting ever longer (Retry up to MaxRetry) in between.
+func (s *Service) keepTrying(ctx context.Context, do func() bool) {
+	wait, maxWait := cmp.Or(s.Retry, 2*time.Second), cmp.Or(s.MaxRetry, 30*time.Second)
+	for !do() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, maxWait)
 	}
 }
 
@@ -1123,15 +1168,7 @@ func (s *Service) stopWorkers(ctx context.Context, id string) bool {
 // keepWorkersStopped is stopWorkers, tried again ever more rarely while it fails and the follower's pass goes on; the
 // next pass starts it anew.
 func (s *Service) keepWorkersStopped(ctx, pass context.Context, id string) {
-	wait, maxWait := cmp.Or(s.Retry, 2*time.Second), cmp.Or(s.MaxRetry, 30*time.Second)
-	for !s.stopWorkers(ctx, id) {
-		select {
-		case <-pass.Done():
-			return
-		case <-time.After(wait):
-		}
-		wait = min(wait*2, maxWait)
-	}
+	s.keepTrying(pass, func() bool { return s.stopWorkers(ctx, id) })
 }
 
 // checkPlan refuses work for an implementer whose worktrees' owner is in plan: no host start, no message. What its

@@ -249,8 +249,9 @@ func ClaudeAuths(keys []apitypes.ApiKey, login bool) []apitypes.ClaudeAuth {
 	return out
 }
 
-// DefaultClaudeAuth is the credential mode a session that names none runs on: the first ClaudeAuths gives (a new
-// session's and the composer's default), false where the stored keys and the login give none.
+// DefaultClaudeAuth is the credential mode a Flow chat, which names none, runs on: the first ClaudeAuths gives (also
+// the composer's default), false where the stored keys and the login give none. A session created with none runs on
+// subscription_token whatever is stored (createFor).
 func DefaultClaudeAuth(keys []apitypes.ApiKey, login bool) (apitypes.ClaudeAuth, bool) {
 	modes := ClaudeAuths(keys, login)
 	if len(modes) == 0 {

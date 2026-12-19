@@ -422,6 +422,27 @@ func TestPutAttachment(t *testing.T) {
 	}
 }
 
+// A held command whose answer is lost goes out once more, as every command does, and the host takes it once: no error,
+// one change in the log, and the host started for it stopped again.
+func TestCommandHeld_lostReply(t *testing.T) {
+	r := newRig(t)
+	id := newSession(t, r)
+	if err := r.sb.api.StopSession(t.Context(), id, false); err != nil {
+		t.Fatal(err)
+	}
+	r.sb.api.LoseReply("set1")
+	res, ran, err := r.svc.CommandHeld(t.Context(), id, "set1", event.CmdSettingsSet, event.SettingsSet{Model: "m2"}, true, true)
+	if err != nil || !ran || !res.Duplicate {
+		t.Errorf("held command: %+v, ran %v, %v", res, ran, err)
+	}
+	if got := settingsOf(t, r, id); len(got) != 1 || got[0].Model != "m2" {
+		t.Errorf("settings logged %+v, want one change", got)
+	}
+	if u := hostUnit(t, r, id); u != flowdproto.UnitInactive {
+		t.Errorf("host %s, want it stopped again", u)
+	}
+}
+
 // unavailablePut answers its first fails PutAttachment calls as a restarting flowd does.
 type unavailablePut struct {
 	*flowdfake.Fake

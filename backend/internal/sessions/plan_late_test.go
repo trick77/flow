@@ -281,18 +281,17 @@ func TestReplyPlan_anotherSessionsMessageWaitsBehindThePlan(t *testing.T) {
 	}
 }
 
-// A reply whose answer is lost on the way may have been taken: the host Flow started for it is left running, with
-// the turn the approval started. The owner's second click is then a duplicate and changes nothing.
+// A reply whose answer is lost on the way was taken: sent once more it is a duplicate, the owner sees no error, and the
+// host Flow started for it is left running, with the turn the approval started. The owner's second click is a duplicate
+// too and changes nothing.
 func TestReplyPlan_lostAnswerLeavesTheHost(t *testing.T) {
 	r, clock, _, id := planRig(t)
 	idleStopPlan(t, r, clock, id)
 	r.sb.api.LoseReply("reply-pl1")
 	reply := event.PlanReply{RequestID: "pl1", Decision: event.PlanReplyDecisionApproved}
-	ran, err := r.svc.ReplyPlan(t.Context(), id, "pl1", reply)
-	if !ran {
-		t.Error("ran false: the host was asked")
+	if ran, err := r.svc.ReplyPlan(t.Context(), id, "pl1", reply); err != nil || !ran {
+		t.Errorf("a reply whose answer is lost: ran %v, %v", ran, err)
 	}
-	failsWith(t, "a reply whose answer is lost", err, apitypes.ErrorCodeSandboxUnavailable)
 	if u := hostUnit(t, r, id); u != flowdproto.UnitActive {
 		t.Fatalf("host after the lost answer: %s, want it left running", u)
 	}

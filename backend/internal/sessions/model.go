@@ -48,8 +48,9 @@ type Session struct {
 	// RevisionSentAt is when this revision's approved plan was sent to its build session (deliverRevision); nil: not
 	// yet. A revision sent is frozen as a built spec is.
 	RevisionSentAt *time.Time
-	// WorksIn is the session in whose worktrees (or plain directory, when that one has no repository) this one works,
-	// always its parent; it has no worktree rows. nil: a session in its own directory, which may have none either.
+	// WorksIn is the session in whose worktrees (or plain directory, when that one has no repository) this one works:
+	// its parent (isWorker), or for a forked build its spec session, with no parent (forkOf); it has no worktree rows.
+	// nil: a session in its own directory, which may have none either.
 	WorksIn *string
 	// ReviewRole is plan-reviewer or reviewer for a session that reviews for the orchestrator it works in, fixed at
 	// creation; "" for any other session.
@@ -86,6 +87,10 @@ type Session struct {
 	LogDropped bool
 	// BackgroundTasks is the last session.background count: the background tasks that run now, 0 when none or unknown.
 	BackgroundTasks int
+	// QueuedIDs are the ids of the messages waiting in the session's queue, as its log leaves them (queueAfter); nil: not
+	// known, a session from before the column that logged no queue event since. Left as it was by an archive or an end,
+	// where nothing waits any more: the summary counts none then.
+	QueuedIDs []string
 	// Course is the data of the last course.updated (an orchestrator's stamps), "" before any: kept for the sidebar
 	// and for after archive, when the log is dropped.
 	Course string

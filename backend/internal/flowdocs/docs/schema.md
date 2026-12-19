@@ -537,7 +537,7 @@ Indexes:
 
 Go types:
 
-- `metering.PullRequest` (internal/metering): PullRequest is one state change of a session's pull request: every open, close, reopen and merge is a row.
+- `metering.PullRequest` (internal/metering): PullRequest is a pull request a session opened, one row per session, repo and number.
 
 | Column | Type | Null | Default | PK |
 | --- | --- | --- | --- | --- |
@@ -1314,6 +1314,7 @@ Go types:
 | `revision_of` | TEXT | yes |  |  |
 | `revision_sent_at` | TEXT | yes |  |  |
 | `ended_at` | TEXT | yes |  |  |
+| `queued_ids` | TEXT | yes |  |  |
 
 Foreign keys:
 
@@ -1990,6 +1991,7 @@ erDiagram
         TEXT revision_of FK
         TEXT revision_sent_at
         TEXT ended_at
+        TEXT queued_ids
     }
     system_samples {
         TEXT at PK

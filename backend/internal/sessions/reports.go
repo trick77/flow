@@ -54,7 +54,7 @@ func (s *Service) WaitReports() { s.reporting.Wait() }
 // session.updated, every reportTick, and when the earliest done held for its quiet time is due. The first pass runs
 // one tick after the start, not at once: after a Flow restart flowd first sends the waits still open again, so
 // their holds are known before a report could tell the same state. Beside the passes, and over
-// with them, runStuck archives stuck review sessions.
+// with them, runStuck ends stuck review sessions.
 func (s *Service) RunReports(ctx context.Context) {
 	kick := s.reportKicks()
 	var updates <-chan apitypes.AppEvent

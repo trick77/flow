@@ -61,6 +61,9 @@ type Mirror struct {
 	SetWaitingFor bool
 	// Background is written as background_tasks when set (session.background's count); nil keeps.
 	Background *int
+	// QueuedIDs is written as queued_ids when not nil (an empty one too): the whole queue after the event, so an event
+	// applied twice counts once.
+	QueuedIDs []string
 	// Course is written as course when not empty (a course.updated's data).
 	Course string
 	// OwnerWrote sets owner_wrote: the event is a message of the owner's other than the session's first.

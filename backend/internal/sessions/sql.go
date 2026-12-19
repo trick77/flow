@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -19,7 +20,7 @@ var _ Store = SQL{}
 
 const cols = `id, project_id, parent_id, name, title, title_source, title_pending, provider, claude_auth, provider_session_id, model,
 	effort, role, composition, kind, spec_approved_at, spec_id, from_spec, revision_of, revision_sent_at, works_in, review_role, mode, mode_cap, branch, status, status_at, status_seq, reported_seq, unseen, seen_seq, last_seq, turn_end_seq, turn_interrupted, recap, recap_seq,
-	recap_at, recap_pending_at, recap_closed, last_text, turn_prompt, waiting_for, background_tasks, course, turn_started_at, last_activity_at, archived_at, ended_at, cleanup_pending, log_dropped,
+	recap_at, recap_pending_at, recap_closed, last_text, turn_prompt, waiting_for, background_tasks, queued_ids, course, turn_started_at, last_activity_at, archived_at, ended_at, cleanup_pending, log_dropped,
 	pinned, settled_at, unsettled_at, client_id, schedule_target_id, owner_wrote, created_at, updated_at,
 	(SELECT t.schedule_id FROM schedule_run_targets t WHERE t.id = sessions.schedule_target_id),
 	(SELECT b.id FROM sessions b WHERE b.spec_id = sessions.id
@@ -28,14 +29,17 @@ const cols = `id, project_id, parent_id, name, title, title_source, title_pendin
 func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	var s Session
 	var parent, worksIn, recapAt, recapPending, turn, archived, ended, settled, unsettled, clientID, target, schedule,
-		specApproved, specID, builtBy, revisionOf, revisionSent sql.NullString
+		specApproved, specID, builtBy, revisionOf, revisionSent, queued sql.NullString
 	var statusAt, activity, created, updated string
 	err := sc.Scan(&s.ID, &s.ProjectID, &parent, &s.Name, &s.Title, &s.TitleSource, &s.TitlePending, &s.Provider, &s.ClaudeAuth,
 		&s.ProviderSessionID, &s.Model, &s.Effort, &s.Role, &s.Composition, &s.Kind, &specApproved, &specID, &s.FromSpec,
 		&revisionOf, &revisionSent, &worksIn, &s.ReviewRole, &s.Mode, &s.ModeCap, &s.Branch, &s.Status, &statusAt,
 		&s.StatusSeq, &s.ReportedSeq, &s.Unseen, &s.SeenSeq, &s.LastSeq, &s.TurnEndSeq, &s.TurnInterrupted, &s.Recap, &s.RecapSeq, &recapAt, &recapPending, &s.RecapClosed, &s.LastText,
-		&s.TurnPrompt, &s.WaitingFor, &s.BackgroundTasks, &s.Course, &turn, &activity, &archived, &ended, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &clientID, &target, &s.OwnerWrote, &created, &updated, &schedule,
+		&s.TurnPrompt, &s.WaitingFor, &s.BackgroundTasks, &queued, &s.Course, &turn, &activity, &archived, &ended, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &clientID, &target, &s.OwnerWrote, &created, &updated, &schedule,
 		&builtBy)
+	if queued.Valid && json.Unmarshal([]byte(queued.String), &s.QueuedIDs) != nil {
+		s.QueuedIDs = nil // not known: read from the log again
+	}
 	s.ScheduleID = schedule.String
 	if builtBy.Valid {
 		s.BuiltBy = &builtBy.String
@@ -273,8 +277,8 @@ func (s SQL) Create(ctx context.Context, se Session, worktrees []Worktree) error
 	_, err = tx.ExecContext(ctx, `INSERT INTO sessions (id, project_id, parent_id, name, title, title_source, title_pending,
 		provider, claude_auth, provider_session_id, model, effort, role, composition, kind, spec_approved_at, spec_id, from_spec,
 		revision_of, revision_sent_at, works_in,
-		review_role, mode, mode_cap, branch, status, pinned, settled_at, unsettled_at, client_id, schedule_target_id)
-		VALUES (?, ?,?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		review_role, mode, mode_cap, branch, status, pinned, settled_at, unsettled_at, client_id, schedule_target_id, queued_ids)
+		VALUES (?, ?,?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]')`,
 		se.ID, se.ProjectID, se.ParentID, se.Name, se.Title, se.TitleSource, se.TitlePending, se.Provider, se.ClaudeAuth,
 		se.ProviderSessionID, se.Model, se.Effort, se.Role, se.Composition, se.Kind, nullTime(se.SpecApprovedAt), se.SpecID,
 		se.FromSpec, se.RevisionOf, nullTime(se.RevisionSentAt), se.WorksIn, se.ReviewRole, se.Mode, se.ModeCap, se.Branch,
@@ -522,6 +526,13 @@ func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 	}
 	if m.Background != nil {
 		q, args = q+`, background_tasks = ?`, append(args, max(*m.Background, 0))
+	}
+	if m.QueuedIDs != nil {
+		ids, err := json.Marshal(m.QueuedIDs)
+		if err != nil {
+			return err
+		}
+		q, args = q+`, queued_ids = ?`, append(args, string(ids))
 	}
 	if m.Course != "" {
 		q, args = q+`, course = ?`, append(args, m.Course)
