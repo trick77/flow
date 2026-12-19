@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useCallback, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorCode, getUsageLimits } from "../api";
@@ -12,6 +12,7 @@ import {
   formatTime,
 } from "../i18n/format";
 import { useReveal } from "../pages/useReveal";
+import { usePoll } from "../shell/usePoll";
 import { LineChart, type LineSeries } from "../system/LineChart";
 import { Meter } from "../system/Meter";
 
@@ -86,39 +87,22 @@ function useLimits(fixedNow?: number) {
   const [failed, setFailed] = useState<ErrorCode | null>(null);
   // When the last answer came: the tab's "now" for ages and the chart.
   const [now, setNow] = useState(() => fixedNow ?? Date.now());
-  useEffect(() => {
-    let alive = true;
-    let asking = false;
-    const ask = () => {
-      if (asking) return;
-      asking = true;
+  const read = useCallback(
+    (current: () => boolean) =>
       getUsageLimits().then(
         (answer) => {
-          asking = false;
-          if (!alive) return;
+          if (!current()) return;
           setNow(fixedNow ?? Date.now());
           setData(answer);
           setFailed(null);
         },
         (err: unknown) => {
-          asking = false;
-          if (!alive) return;
-          setFailed(errorCode(err));
+          if (current()) setFailed(errorCode(err));
         },
-      );
-    };
-    const tick = () => {
-      if (!document.hidden) ask();
-    };
-    ask();
-    const timer = setInterval(tick, POLL);
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, [fixedNow]);
+      ),
+    [fixedNow],
+  );
+  usePoll(read, POLL);
   return { data, failed, now };
 }
 

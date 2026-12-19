@@ -8,6 +8,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { errorCode, getSetupLog } from "../api";
+import { usePoll } from "../shell/usePoll";
 import type {
   ErrorCode,
   SetupLine,
@@ -184,19 +185,13 @@ export function SetupLog({
     }
     // A run that goes live starts the log over.
     if (!was) run(readTail);
-    const tick = () => {
-      if (!document.hidden && pending.current === 0) run(readNewer);
-    };
-    const timer = setInterval(tick, POLL);
-    const shown = () => {
-      if (!document.hidden) tick();
-    };
-    document.addEventListener("visibilitychange", shown);
-    return () => {
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", shown);
-    };
   }, [live, run, readNewer, readTail]);
+  // While live, what came since: only when nothing else is queued.
+  const poll = useCallback(() => {
+    if (pending.current === 0) run(readNewer);
+    return queue.current;
+  }, [run, readNewer]);
+  usePoll(live ? poll : null, POLL, false);
 
   const all = state.kind === "ready" ? state.lines : [];
   const shown = project ? ofProject(all, project) : all;
