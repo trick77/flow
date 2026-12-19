@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -34,6 +34,7 @@ import {
 import { Page } from "../pages/Page";
 import { useReveal } from "../pages/useReveal";
 import { Segment } from "../shell";
+import { usePoll } from "../shell/usePoll";
 import { extremes, uptime, type Point } from "./history";
 import { LineChart } from "./LineChart";
 import { Meter } from "./Meter";
@@ -99,15 +100,10 @@ function useStatus() {
   const [failed, setFailed] = useState<ErrorCode | null>(null);
   // When the last answer came: the page's "now" for ages and uptime.
   const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    let alive = true;
-    let asking = false;
-    const ask = () => {
-      if (asking) return;
-      asking = true;
-      void Promise.allSettled([getSystem(), getSandbox()]).then(([s, sb]) => {
-        asking = false;
-        if (!alive) return;
+  const read = useCallback(
+    (current: () => boolean) =>
+      Promise.allSettled([getSystem(), getSandbox()]).then(([s, sb]) => {
+        if (!current()) return;
         setNow(Date.now());
         if (s.status === "fulfilled") {
           setStatus(s.value);
@@ -116,20 +112,10 @@ function useStatus() {
           setFailed(errorCode(s.reason));
         }
         if (sb.status === "fulfilled") setSandbox(sb.value);
-      });
-    };
-    const tick = () => {
-      if (!document.hidden) ask();
-    };
-    ask();
-    const timer = setInterval(tick, POLL);
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, []);
+      }),
+    [],
+  );
+  usePoll(read, POLL);
   return { status, sandbox, failed, now };
 }
 
@@ -150,15 +136,14 @@ function useRanged<R extends string, T>(
   every: number,
 ): Loaded<R, T> | null {
   const [loaded, setLoaded] = useState<Loaded<R, T> | null>(null);
-  useEffect(() => {
-    let alive = true;
-    const load = () => {
+  const load = useCallback(
+    (current: () => boolean) =>
       read(range).then(
         (data) => {
-          if (alive) setLoaded({ range, data });
+          if (current()) setLoaded({ range, data });
         },
         (err: unknown) => {
-          if (!alive) return;
+          if (!current()) return;
           // The failure shows, the range's last good answer stays.
           setLoaded((l) => ({
             range,
@@ -166,20 +151,10 @@ function useRanged<R extends string, T>(
             failed: errorCode(err),
           }));
         },
-      );
-    };
-    const tick = () => {
-      if (!document.hidden) load();
-    };
-    load();
-    const timer = setInterval(tick, every);
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, [range, read, every]);
+      ),
+    [range, read],
+  );
+  usePoll(load, every);
   return loaded;
 }
 

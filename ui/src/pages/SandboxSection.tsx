@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -17,6 +17,7 @@ import { formatDateTime } from "../i18n/format";
 import { clear, showFailure } from "../notify";
 import { Icon } from "../shell";
 import { useSandboxStep } from "../shell/sandboxStep";
+import { usePoll } from "../shell/usePoll";
 import { SettingLine } from "./SettingRow";
 import { SetupLog } from "./SetupLog";
 
@@ -74,45 +75,21 @@ function useSetupLogHasLines(enabled: boolean, live: boolean): boolean {
     setWasEnabled(enabled);
     setRun(null);
   }
-  useEffect(() => {
-    if (!enabled) return;
-    let alive = true;
-    let asking = false;
-    const ask = () => {
-      if (asking) return;
-      asking = true;
-      getSetupLog(0, 1)
-        .then(
-          (got) => {
-            if (!alive) return;
-            if (got.lines.length > 0) setRun(got.run);
-            else if (got.run !== "") {
-              setRun((r) => (r === got.run ? r : null));
-            }
-          },
-          () => {},
-        )
-        .finally(() => {
-          asking = false;
-        });
-    };
-    ask();
-    if (!live) {
-      return () => {
-        alive = false;
-      };
-    }
-    const tick = () => {
-      if (!document.hidden) ask();
-    };
-    const timer = setInterval(tick, POLL);
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-      document.removeEventListener("visibilitychange", tick);
-    };
-  }, [enabled, live]);
+  const ask = useCallback(
+    (current: () => boolean) =>
+      getSetupLog(0, 1).then(
+        (got) => {
+          if (!current()) return;
+          if (got.lines.length > 0) setRun(got.run);
+          else if (got.run !== "") {
+            setRun((r) => (r === got.run ? r : null));
+          }
+        },
+        () => {},
+      ),
+    [],
+  );
+  usePoll(enabled ? ask : null, live ? POLL : null);
   return enabled && run !== null;
 }
 
