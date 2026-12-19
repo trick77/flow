@@ -4,7 +4,7 @@
 // the agent's word. The session host keeps one Fold per orchestrator session (a spec session's: NewSpec, its first
 // part up to the plan check; an orchestrator's from an approved spec: NewFromSpec, the spec in place of that part),
 // writes course.updated when a stamp
-// changes and asks Check before a merge command runs (docs/architecture.md, "Course and merge guard").
+// changes and asks CheckIn before a merge command runs (docs/architecture.md, "Course and merge guard").
 //
 // The course is not a line: the owner's look at a mock asks for another round, a plan check's objections send the
 // plan back, a new plan approval after units opens a new cycle, and so does a unit that starts after the merge (a
@@ -2362,13 +2362,6 @@ func (f *Fold) bindKept(git []Git) {
 	}
 }
 
-// Check is the merge guard's answer for a command line: the steps it lacks for HEAD (none: let it run). A command
-// that merges nothing needs nothing.
-func (f *Fold) Check(command string, git []Git) (missing []event.CourseStepId, head string, merge bool) {
-	v := f.CheckIn(command, "", git)
-	return v.Missing, v.Head, v.Merge
-}
-
 // Verdict is the merge guard's answer for a command: the steps it lacks (none: let it run), the HEAD they are
 // lacked for, the repository it merges in ("": unknown, or the session has one), and whether it merges at all.
 type Verdict struct {
@@ -2378,7 +2371,8 @@ type Verdict struct {
 	Merge   bool
 }
 
-// CheckIn is Check for a command started in cwd ("": unknown). The code review is the session's; the gate is the
+// CheckIn is the merge guard's answer for a command line started in cwd ("": unknown): the steps it lacks for HEAD
+// (none: let it run); a command that merges nothing needs nothing. The code review is the session's; the gate is the
 // repository's the command merges in (TargetOf, repoAt; a directory no worktree or clone holds is the first
 // repository's). Where it merges is not known: the gate of every repository with commits of its own, but those whose
 // HEAD is still what their merge took.

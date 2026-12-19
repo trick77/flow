@@ -59,35 +59,6 @@ func (s SQL) Get(ctx context.Context, id string) (Project, error) {
 	return p, notFound(err, "project "+id)
 }
 
-// FillDirs gives every project without a directory (made before projects had one) its layout.ProjectDir. Run once at
-// Flow's start, before anything reaches a sandbox.
-func (s SQL) FillDirs(ctx context.Context) error {
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, name FROM projects WHERE dir = ''`)
-	if err != nil {
-		return err
-	}
-	type row struct{ id, name string }
-	var todo []row
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.id, &r.name); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		todo = append(todo, r)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return err
-	}
-	for _, r := range todo {
-		if _, err := s.DB.ExecContext(ctx, `UPDATE projects SET dir = ? WHERE id = ? AND dir = ''`,
-			layout.ProjectDir(r.name, r.id), r.id); err != nil {
-			return fmt.Errorf("project %s: %w", r.id, err)
-		}
-	}
-	return nil
-}
-
 // Create implements Store: the project and its repositories in one transaction. An empty kind is stored as standard.
 func (s SQL) Create(ctx context.Context, p Project, repos []Repo) error {
 	if p.Kind == "" {

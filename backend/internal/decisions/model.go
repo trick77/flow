@@ -38,9 +38,3 @@ type Decision struct {
 // session text outlives it.
 const TextDays = 90
 
-// States of a Decision.
-const (
-	StatePending  = "pending"
-	StateAnswered = "answered"
-	StateFailed   = "failed"
-)

@@ -260,8 +260,8 @@ func TestReviewAfterAMockRoundCounts(t *testing.T) {
 	mockRound(l, "m1")
 	l.commit("c3").bash("p", "git push origin x", event.ToolStatusOk).review("r1", twoFindings)
 	want(t, l.f.Steps(pushed), event.CourseStepIdCodeReview, event.CourseStateDone, 1)
-	if missing, _, merge := l.f.Check("gh pr merge 812 --rebase", pushed); !merge || len(missing) != 0 {
-		t.Fatalf("check: %v %v", missing, merge)
+	if v := l.f.CheckIn("gh pr merge 812 --rebase", "", pushed); !v.Merge || len(v.Missing) != 0 {
+		t.Fatalf("check: %v %v", v.Missing, v.Merge)
 	}
 }
 

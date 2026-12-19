@@ -138,8 +138,8 @@ func TestFullCourse(t *testing.T) {
 	}
 	want(t, steps, event.CourseStepIdCodeReview, event.CourseStateDone, 1)
 	want(t, steps, event.CourseStepIdGate, event.CourseStateDone, 1)
-	if missing, head, merge := l.f.Check("gh pr merge 812 --rebase", pushed); !merge || len(missing) != 0 || head != "c3" {
-		t.Fatalf("check: %v %s %v", missing, head, merge)
+	if v := l.f.CheckIn("gh pr merge 812 --rebase", "", pushed); !v.Merge || len(v.Missing) != 0 || v.Head != "c3" {
+		t.Fatalf("check: %v %s %v", v.Missing, v.Head, v.Merge)
 	}
 	l.bash("m1", "gh pr merge 812 --rebase", event.ToolStatusOk)
 	if m := want(t, l.f.Steps(pushed), event.CourseStepIdMerge, event.CourseStateDone, 1); m.Pr != 812 {
@@ -400,7 +400,8 @@ func TestGateMissingKeptAfterAnOverriddenDefaultPush(t *testing.T) {
 	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3").review("r", twoFindings)
 	l.saw(hookless)
 	cmd := "git push origin HEAD:master"
-	missing, head, _ := l.f.Check(cmd, hookless)
+	v := l.f.CheckIn(cmd, "", hookless)
+	missing, head := v.Missing, v.Head
 	if !slices.Equal(missing, []event.CourseStepId{event.CourseStepIdGate}) {
 		t.Fatalf("missing %v", missing)
 	}
@@ -528,7 +529,7 @@ func TestNewPlanAfterUnitsOpensACycle(t *testing.T) {
 	want(t, steps, event.CourseStepIdCodeReview, event.CourseStatePending, 1)
 	l.approved().agent("u2", "implementer").done("u2").commit("c2")
 	// The old cycle's review does not cover the new units.
-	missing, _, _ := l.f.Check("gh pr merge 3", []Git{{Repo: "o/r", Head: "c2", Pushed: "c2", Hook: true, Ahead: 1}})
+	missing := l.f.CheckIn("gh pr merge 3", "", []Git{{Repo: "o/r", Head: "c2", Pushed: "c2", Hook: true, Ahead: 1}}).Missing
 	if !slices.Equal(missing, []event.CourseStepId{event.CourseStepIdCodeReview}) {
 		t.Fatalf("missing %v", missing)
 	}
@@ -551,7 +552,8 @@ func TestReleaseAfterMerge(t *testing.T) {
 
 func TestRefusedThenOverridden(t *testing.T) {
 	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3")
-	missing, head, _ := l.f.Check("gh pr merge 5", pushed)
+	v := l.f.CheckIn("gh pr merge 5", "", pushed)
+	missing, head := v.Missing, v.Head
 	if !slices.Equal(missing, []event.CourseStepId{event.CourseStepIdCodeReview}) || head != "c3" {
 		t.Fatalf("missing %v head %s", missing, head)
 	}
@@ -561,13 +563,13 @@ func TestRefusedThenOverridden(t *testing.T) {
 	want(t, steps, event.CourseStepIdMerge, event.CourseStateRefused, 1)
 	l.add(event.KindCourseOverridden, event.CourseOverridden{Head: "c3"})
 	want(t, l.f.Steps(pushed), event.CourseStepIdMerge, event.CourseStateOverridden, 0)
-	if missing, _, _ := l.f.Check("gh pr merge 5", pushed); len(missing) != 0 {
-		t.Fatalf("override not taken: %v", missing)
+	if v := l.f.CheckIn("gh pr merge 5", "", pushed); len(v.Missing) != 0 {
+		t.Fatalf("override not taken: %v", v.Missing)
 	}
 	// The override holds for its commit only.
 	l.commit("c4")
-	if missing, _, _ := l.f.Check("gh pr merge 5", []Git{{Repo: "o/r", Head: "c4", Pushed: "c4", Hook: true, Ahead: 1}}); len(missing) != 1 {
-		t.Fatalf("override carried to a new commit: %v", missing)
+	if v := l.f.CheckIn("gh pr merge 5", "", []Git{{Repo: "o/r", Head: "c4", Pushed: "c4", Hook: true, Ahead: 1}}); len(v.Missing) != 1 {
+		t.Fatalf("override carried to a new commit: %v", v.Missing)
 	}
 }
 
@@ -593,12 +595,12 @@ func TestGateFromGit(t *testing.T) {
 	}
 	for _, c := range cases {
 		want(t, l.f.Steps(c.git), event.CourseStepIdGate, c.state, 0)
-		missing, _, _ := l.f.Check("gh pr merge 1", c.git)
+		missing := l.f.CheckIn("gh pr merge 1", "", c.git).Missing
 		if got := slices.Contains(missing, event.CourseStepIdGate); got != c.miss {
 			t.Errorf("%s: gate missing %v, want %v", c.name, got, c.miss)
 		}
 	}
-	missing, _, _ := l.f.Check("git push --no-verify origin x", pushed)
+	missing := l.f.CheckIn("git push --no-verify origin x", "", pushed).Missing
 	if !slices.Contains(missing, event.CourseStepIdGate) {
 		t.Fatal("--no-verify let through")
 	}
@@ -612,7 +614,8 @@ func TestReviewRequiredWithinTheTurn(t *testing.T) {
 		t.Fatal("a unit's end asked for no git read")
 	}
 	git := []Git{{Repo: "o/r", Head: "c1", Pushed: "c1", Hook: true, Ahead: 1}}
-	missing, head, _ := l.f.Check("gh pr merge 4", git)
+	v := l.f.CheckIn("gh pr merge 4", "", git)
+	missing, head := v.Missing, v.Head
 	if !slices.Equal(missing, []event.CourseStepId{event.CourseStepIdCodeReview}) || head != "c1" {
 		t.Fatalf("missing %v head %s", missing, head)
 	}
@@ -633,8 +636,8 @@ func TestMixedComposition(t *testing.T) {
 	l.add(event.KindChildReported, event.ChildReported{Session: "b", Outcome: event.ReportOutcomeFailed})
 	want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateDone, 1)
 	// Units ran in started sessions, whose worktrees this host does not read: a merge still needs the review.
-	if missing, _, _ := l.f.Check("gh pr merge 12 --rebase", nil); !slices.Contains(missing, event.CourseStepIdCodeReview) {
-		t.Fatalf("merge of a started session's work without review: missing %v", missing)
+	if v := l.f.CheckIn("gh pr merge 12 --rebase", "", nil); !slices.Contains(v.Missing, event.CourseStepIdCodeReview) {
+		t.Fatalf("merge of a started session's work without review: missing %v", v.Missing)
 	}
 }
 

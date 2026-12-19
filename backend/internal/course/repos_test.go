@@ -264,12 +264,12 @@ func TestCourse_aCloneBesideTheWorktree(t *testing.T) {
 		t.Fatalf("ship's merge held by flow's gate: %+v", v)
 	}
 	// Not knowing where it runs, the guard reads every repository's gate, but flow's merged HEAD counts no more.
-	if missing, _, _ := l.f.Check("gh pr merge 130 --rebase", git); len(missing) != 0 {
-		t.Fatalf("strict check: %v", missing)
+	if v := l.f.CheckIn("gh pr merge 130 --rebase", "", git); len(v.Missing) != 0 {
+		t.Fatalf("strict check: %v", v.Missing)
 	}
 	moved := []Git{{Repo: flow, Head: "f2", Hook: true, Ahead: 2}, git[1]}
-	if missing, _, _ := l.f.Check("gh pr merge 130 --rebase", moved); !slices.Contains(missing, event.CourseStepIdGate) {
-		t.Fatalf("strict check with flow moved on: %v", missing)
+	if v := l.f.CheckIn("gh pr merge 130 --rebase", "", moved); !slices.Contains(v.Missing, event.CourseStepIdGate) {
+		t.Fatalf("strict check with flow moved on: %v", v.Missing)
 	}
 	l.f.CheckIn("cd /w/s/ship && gh pr merge 130 --rebase", "/w/s/flow", git)
 	l.bashIn("m3", "cd /w/s/ship && gh pr merge 130 --rebase", "/w/s/flow", event.ToolStatusOk)

@@ -73,8 +73,8 @@ func TestAcceptance_step(t *testing.T) {
 		}
 	}
 	// The merge guard never asks for it, whatever it says.
-	if missing, _, merge := l.f.Check("gh pr merge 7 --rebase", gatedC1); !merge || len(missing) != 0 {
-		t.Fatalf("guard: %v %v", missing, merge)
+	if v := l.f.CheckIn("gh pr merge 7 --rebase", "", gatedC1); !v.Merge || len(v.Missing) != 0 {
+		t.Fatalf("guard: %v %v", v.Missing, v.Merge)
 	}
 }
 

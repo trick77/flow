@@ -203,13 +203,13 @@ func TestCycle_unitAfterTheMerge(t *testing.T) {
 	// The round's merge is judged like a planned cycle's from units on: no plan needed, its own review is.
 	l.done("u2").commit("c4")
 	git := []Git{{Repo: "o/r", Head: "c4", Pushed: "c4", Hook: true, Ahead: 1}}
-	if missing, _, _ := l.f.Check("gh pr merge 8 --rebase", git); !slices.Equal(missing,
+	if v := l.f.CheckIn("gh pr merge 8 --rebase", "", git); !slices.Equal(v.Missing,
 		[]event.CourseStepId{event.CourseStepIdCodeReview}) {
-		t.Fatalf("missing %v", missing)
+		t.Fatalf("missing %v", v.Missing)
 	}
 	l.review("r3", twoFindings)
-	if missing, _, merge := l.f.Check("gh pr merge 8 --rebase", git); !merge || len(missing) != 0 {
-		t.Fatalf("missing %v", missing)
+	if v := l.f.CheckIn("gh pr merge 8 --rebase", "", git); !v.Merge || len(v.Missing) != 0 {
+		t.Fatalf("missing %v", v.Missing)
 	}
 	wantBacks(t, l.f.Backs(git), backs...)
 
@@ -357,9 +357,9 @@ func TestCycle_gateWaitsForTheRoundsOwnHead(t *testing.T) {
 	wantGatePending(t, l, pushed)
 
 	// The guard judges a merge with nothing new as before: git says the gate passed, only the round's review lacks.
-	if missing, head, merge := l.f.Check("gh pr merge 8 --rebase", pushed); !merge || head != "c3" ||
-		!slices.Equal(missing, []event.CourseStepId{event.CourseStepIdCodeReview}) {
-		t.Fatalf("missing %v head %q", missing, head)
+	if v := l.f.CheckIn("gh pr merge 8 --rebase", "", pushed); !v.Merge || v.Head != "c3" ||
+		!slices.Equal(v.Missing, []event.CourseStepId{event.CourseStepIdCodeReview}) {
+		t.Fatalf("missing %v head %q", v.Missing, v.Head)
 	}
 
 	// A commit not pushed yet: the gate as git says, stale on the old push.

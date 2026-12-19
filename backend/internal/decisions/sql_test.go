@@ -8,6 +8,13 @@ import (
 	"github.com/trick77/flow/internal/store"
 )
 
+// States of a Decision, as sql.go writes them.
+const (
+	StatePending  = "pending"
+	StateAnswered = "answered"
+	StateFailed   = "failed"
+)
+
 func TestSQL(t *testing.T) {
 	ctx := t.Context()
 	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "flow.db"))
