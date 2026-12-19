@@ -623,7 +623,7 @@ func (c *Client) Port(port int) http.Handler {
 			http.Error(w, "port out of range", http.StatusBadRequest)
 		})
 	}
-	prefix := "/v1/ports/" + strconv.Itoa(port)
+	prefix := flowdproto.PortPrefix + strconv.Itoa(port)
 	return c.proxy(prefix, prefix, "port "+strconv.Itoa(port))
 }
 

@@ -580,7 +580,7 @@ func (c *cookieFilter) Flush() {
 
 // headerPortRefused marks flowd's own 404 for a port its scan does not list (flowd's supervisor sets it and strips
 // it from every app answer, so an app's own 404 never carries it).
-const headerPortRefused = "Flow-Port-Refused"
+const headerPortRefused = flowdproto.HeaderPortRefused
 
 // portRefused reports flowd's own 404 for a port it does not reach (headerPortRefused), not an app's.
 func portRefused(code int, hd http.Header) bool {

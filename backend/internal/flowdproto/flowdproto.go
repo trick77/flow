@@ -42,6 +42,13 @@ const Port = 7433
 // HeaderProtocol carries the sender's protocol version on every request and response.
 const HeaderProtocol = "Flow-Protocol"
 
+// HeaderPortRefused marks flowd's own 404 on RoutePort for a port its scan does not list, so Flow tells it from an
+// app's 404: flowd strips it from every app answer.
+const HeaderPortRefused = "Flow-Port-Refused"
+
+// PortPrefix starts RoutePort's paths: PortPrefix + <port> + the path below it.
+const PortPrefix = "/v1/ports/"
+
 // Routes, as net/http patterns. The SSE routes send "id: <seq>" on durable events (Events) or the request id
 // (Control) and honour Last-Event-ID.
 const (
