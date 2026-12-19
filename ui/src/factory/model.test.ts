@@ -1,0 +1,1100 @@
+import type {
+  Course,
+  CourseSpan,
+  CourseStep,
+  CourseStepId,
+  CourseUnit,
+  SessionSummary,
+  SessionUsage,
+  TokenUsage,
+  UsageModel,
+  UsageStarted,
+  UsageSubagent,
+  UsageTotals,
+  UsageTurn,
+} from "../api/types.gen";
+import type {
+  FoldItem,
+  TextItem,
+  TimelineItem,
+  ToolRow,
+  UserItem,
+} from "../timeline/fold";
+import { latest, liveTokens, runModel } from "./model";
+
+const T = (hhmm: string) => `2026-12-19T${hhmm}:00Z`;
+const NOW = Date.parse(T("14:00"));
+
+const step = (
+  id: CourseStepId,
+  state: CourseStep["state"],
+  more: Partial<CourseStep> = {},
+): CourseStep => ({ id, state, round: 1, ...more });
+
+const span = (
+  id: CourseStepId,
+  seq: number,
+  at: string,
+  end?: string,
+  repo?: string,
+): CourseSpan => ({
+  step: id,
+  seq,
+  at,
+  ...(end !== undefined && { end }),
+  ...(repo !== undefined && { repo }),
+});
+
+const ses = (
+  over: Partial<SessionSummary> & { id: string },
+): SessionSummary => ({
+  projectId: "p",
+  title: over.id,
+  titlePending: false,
+  provider: "claude",
+  model: "orch-model",
+  mode: "auto",
+  status: "idle",
+  unseen: false,
+  repos: ["flow"],
+  branch: "b",
+  backgroundTasks: 0,
+  lastActivityAt: T("13:00"),
+  createdAt: T("13:00"),
+  ...over,
+});
+
+const tokens: TokenUsage = {
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
+};
+
+const totals = (more: Partial<UsageTotals> = {}): UsageTotals => ({
+  turns: 1,
+  unreportedTurns: 0,
+  durationMs: 1000,
+  usage: tokens,
+  ...more,
+});
+
+const umodel = (
+  model: string,
+  costUsd: number | undefined,
+  label?: string,
+): UsageModel => ({
+  provider: "claude",
+  model,
+  ...(label !== undefined && { label }),
+  turns: 1,
+  usage: tokens,
+  ...(costUsd !== undefined && { costUsd }),
+});
+
+const startedUsage = (
+  sessionId: string,
+  more: Partial<UsageStarted> = {},
+): UsageStarted => ({
+  sessionId,
+  provider: "claude",
+  model: "child-model",
+  archived: false,
+  totals: totals({ costUsd: 0 }),
+  models: [],
+  ...more,
+});
+
+const subagent = (
+  more: Partial<UsageSubagent> & { toolId: string },
+): UsageSubagent => ({
+  agentType: "implementer",
+  background: false,
+  startedAt: T("13:40"),
+  durationMs: 1000,
+  status: "ok",
+  ...more,
+});
+
+const turn = (more: Partial<UsageTurn> & { seq: number }): UsageTurn => ({
+  turn: `t${more.seq}`,
+  startedAt: T("13:30"),
+  endedAt: T("13:50"),
+  durationMs: 1000,
+  outcome: "ok",
+  provider: "claude",
+  model: "orch-model",
+  effort: "high",
+  usage: tokens,
+  models: [],
+  subagents: [],
+  ...more,
+});
+
+const usageOf = (more: Partial<SessionUsage> = {}): SessionUsage => ({
+  sessionId: "orch",
+  provider: "claude",
+  totals: totals(),
+  models: [],
+  helpers: { calls: 0, inputTokens: 0, outputTokens: 0 },
+  started: [],
+  linked: [],
+  turns: [],
+  ...more,
+});
+
+const unit = (
+  more: Partial<CourseUnit> & { id: string; step: CourseUnit["step"] },
+): CourseUnit => ({
+  state: "done",
+  at: T("13:36"),
+  ...more,
+});
+
+describe("runModel steps and passes", () => {
+  it("gives each shown step its time, duration, model, version and passes", () => {
+    const course: Course = {
+      steps: [
+        step("plan", "done", { model: "fable", version: 2, at: T("13:25") }),
+        step("gate", "done", { model: "gate-model" }),
+        step("merge", "pending"),
+      ],
+      spans: [
+        span("plan", 1, T("13:14"), T("13:19")),
+        span("plan", 2, T("13:19"), T("13:25")),
+        span("gate", 3, T("13:40"), T("13:42")),
+      ],
+    };
+    const session = ses({ id: "orch", role: "orchestrator", course });
+    const m = runModel(session, [], undefined, new Map(), NOW);
+    expect(m.steps.map((s) => s.step.id)).toEqual(["plan", "gate", "merge"]);
+
+    const plan = m.steps[0];
+    expect(plan.at).toBe(T("13:14"));
+    expect(plan.ms).toBe(11 * 60_000);
+    expect(plan.model).toBe("fable");
+    expect(plan.version).toBe(2);
+    expect(plan.times).toBe(2);
+    expect(plan.passes).toHaveLength(2);
+    expect(plan.passes[0]).toMatchObject({
+      n: 1,
+      at: T("13:14"),
+      end: T("13:19"),
+      ms: 5 * 60_000,
+      version: 1,
+    });
+    expect(plan.passes[1]).toMatchObject({
+      n: 2,
+      at: T("13:19"),
+      end: T("13:25"),
+      ms: 6 * 60_000,
+      version: 2,
+    });
+    expect(plan.cost).toBeUndefined();
+
+    const gate = m.steps[1];
+    expect(gate.at).toBe(T("13:40"));
+    expect(gate.ms).toBe(2 * 60_000);
+    expect(gate.model).toBe("gate-model");
+    expect(gate.version).toBeUndefined();
+    expect(gate.times).toBe(1);
+    expect(gate.passes).toEqual([]);
+    expect(gate.cost).toBeUndefined();
+
+    const merge = m.steps[2];
+    expect(merge.at).toBeUndefined();
+    expect(merge.ms).toBeUndefined();
+    expect(merge.times).toBe(0);
+    expect(merge.passes).toEqual([]);
+  });
+
+  it("measures an open span up to now", () => {
+    const course: Course = {
+      steps: [step("units", "running")],
+      spans: [span("units", 1, T("13:36"))],
+    };
+    const m = runModel(
+      ses({ id: "orch", role: "orchestrator", course }),
+      [],
+      undefined,
+      new Map(),
+      NOW,
+    );
+    expect(m.steps[0].ms).toBe(24 * 60_000);
+  });
+
+  it("expands plan, plan check, code review and gate runs into passes", () => {
+    const course: Course = {
+      steps: [
+        step("plan", "done", { version: 2 }),
+        step("plan_check", "done", { read: 2 }),
+        step("code_review", "done"),
+        step("gate", "done"),
+      ],
+      spans: [
+        span("plan", 1, T("13:00"), T("13:02")),
+        span("plan", 2, T("13:04"), T("13:06")),
+        span("plan_check", 3, T("13:19"), T("13:23")),
+        span("plan_check", 4, T("13:29"), T("13:33")),
+        span("code_review", 5, T("13:49"), T("13:58")),
+        span("code_review", 6, T("14:00"), T("14:08")),
+        span("gate", 7, T("14:10"), T("14:12")),
+        span("gate", 8, T("14:14"), T("14:16")),
+      ],
+      objections: [
+        { claim: "a", pass: 1 },
+        { claim: "b", pass: 1 },
+        { claim: "c", pass: 1 },
+      ],
+      passes: [
+        {
+          at: T("13:49"),
+          end: T("13:58"),
+          level: "high",
+          count: 2,
+          cut: false,
+        },
+        { at: T("14:00"), end: T("14:08"), level: "low", count: 0, cut: true },
+      ],
+    };
+    const m = runModel(
+      ses({ id: "orch", role: "orchestrator", course }),
+      [],
+      undefined,
+      new Map(),
+      NOW,
+    );
+    const [plan, check, review, gate] = m.steps;
+
+    expect(plan.passes).toHaveLength(2);
+    expect(plan.passes[0]).toMatchObject({ n: 1, version: 1, objections: 3 });
+    expect(plan.passes[1]).toMatchObject({ n: 2, version: 2, objections: 0 });
+
+    expect(check.passes).toHaveLength(2);
+    expect(check.passes[0]).toMatchObject({
+      n: 1,
+      at: T("13:19"),
+      end: T("13:23"),
+      ms: 4 * 60_000,
+      read: 1,
+      objections: 3,
+    });
+    expect(check.passes[1]).toMatchObject({
+      n: 2,
+      at: T("13:29"),
+      end: T("13:33"),
+      ms: 4 * 60_000,
+      read: 2,
+      objections: 0,
+    });
+
+    expect(review.passes).toHaveLength(2);
+    expect(review.passes[0]).toMatchObject({
+      n: 1,
+      at: T("13:49"),
+      end: T("13:58"),
+      ms: 9 * 60_000,
+      level: "high",
+      count: 2,
+      cut: false,
+    });
+    expect(review.passes[1]).toMatchObject({
+      n: 2,
+      at: T("14:00"),
+      end: T("14:08"),
+      ms: 8 * 60_000,
+      level: "low",
+      count: 0,
+      cut: true,
+    });
+
+    expect(gate.passes).toHaveLength(2);
+    expect(gate.passes[0]).toMatchObject({
+      n: 1,
+      at: T("14:10"),
+      end: T("14:12"),
+      ms: 2 * 60_000,
+    });
+    expect(gate.passes[1]).toMatchObject({
+      n: 2,
+      at: T("14:14"),
+      end: T("14:16"),
+      ms: 2 * 60_000,
+    });
+  });
+
+  it("expands a plan version without enough spans into passes", () => {
+    const course: Course = {
+      steps: [step("plan", "done", { version: 2, at: T("13:25") })],
+      spans: [span("plan", 1, T("13:14"), T("13:25"))],
+    };
+    const m = runModel(
+      ses({ id: "orch", role: "orchestrator", course }),
+      [],
+      undefined,
+      new Map(),
+      NOW,
+    );
+    expect(m.steps[0].version).toBe(2);
+    expect(m.steps[0].passes).toHaveLength(2);
+  });
+});
+
+describe("runModel runs", () => {
+  const course: Course = {
+    steps: [
+      step("units", "running", { model: "claude-sonnet" }),
+      step("fixes", "done", { model: "claude-sonnet" }),
+    ],
+    spans: [
+      span("units", 1, T("13:36")),
+      span("fixes", 2, T("14:00"), T("14:05")),
+    ],
+    units: [
+      unit({
+        id: "u-done",
+        step: "units",
+        title: "U1: Run card",
+        session: true,
+        ms: 14 * 60_000,
+        added: 412,
+        removed: 18,
+      }),
+      unit({
+        id: "u-work",
+        step: "units",
+        title: "U2: Stat strip",
+        session: true,
+        state: "running",
+        at: T("13:37"),
+      }),
+      unit({
+        id: "toolu_done",
+        step: "units",
+        title: "U3: Child tree",
+        ms: 16 * 60_000,
+        added: 188,
+        removed: 9,
+        at: T("13:38"),
+      }),
+      unit({
+        id: "toolu_live",
+        step: "units",
+        title: "U4: Cost",
+        state: "running",
+        at: T("13:39"),
+      }),
+      unit({
+        id: "toolu_nolive",
+        step: "units",
+        state: "running",
+        at: T("13:40"),
+      }),
+      unit({
+        id: "fix-1",
+        step: "fixes",
+        session: true,
+        at: T("14:00"),
+        ms: 5 * 60_000,
+      }),
+    ],
+  };
+
+  it("expands units and fixes into child sessions and subagent units", () => {
+    const session = ses({ id: "orch", role: "orchestrator", course });
+    const started = [
+      ses({
+        id: "u-done",
+        parentId: "orch",
+        model: "claude-opus",
+        status: "done",
+        createdAt: T("13:36"),
+      }),
+      ses({
+        id: "u-work",
+        parentId: "orch",
+        model: "claude-opus",
+        status: "working",
+        doing: "editing ui/src/factory/Run.tsx",
+        createdAt: T("13:37"),
+      }),
+      ses({
+        id: "fix-1",
+        parentId: "orch",
+        model: "claude-haiku",
+        status: "done",
+        createdAt: T("14:00"),
+      }),
+    ];
+    const usage = usageOf({
+      started: [
+        startedUsage("u-done", {
+          model: "usage-model",
+          totals: totals({ costUsd: 1.21 }),
+        }),
+        startedUsage("u-work", {
+          totals: totals({ costUsd: 0.7, unreportedTurns: 1 }),
+        }),
+        startedUsage("fix-1", { totals: totals({ costUsd: 2 }) }),
+      ],
+      turns: [
+        turn({
+          seq: 1,
+          subagents: [
+            subagent({
+              toolId: "toolu_done",
+              startedAt: T("13:38"),
+              tokens: 9000,
+              costUsd: 0.58,
+            }),
+          ],
+        }),
+      ],
+    });
+    const live = new Map([["toolu_live", 1234]]);
+    const m = runModel(session, started, usage, live, NOW);
+    const units = m.steps[0];
+    const fixes = m.steps[1];
+
+    expect(units.units).toEqual({ done: 2, total: 5 });
+    expect(units.runs.map((r) => r.id)).toEqual([
+      "u-done",
+      "u-work",
+      "toolu_done",
+      "toolu_live",
+      "toolu_nolive",
+    ]);
+
+    const done = units.runs[0];
+    expect(done).toMatchObject({
+      kind: "session",
+      id: "u-done",
+      sessionId: "u-done",
+      title: "U1: Run card",
+      model: "claude-opus",
+      state: "done",
+      at: T("13:36"),
+      ms: 14 * 60_000,
+      added: 412,
+      removed: 18,
+      cost: { usd: 1.21, approx: false, atLeast: false },
+    });
+
+    const working = units.runs[1];
+    expect(working).toMatchObject({
+      kind: "session",
+      id: "u-work",
+      sessionId: "u-work",
+      model: "claude-opus",
+      state: "running",
+      doing: "editing ui/src/factory/Run.tsx",
+      cost: { usd: 0.7, approx: false, atLeast: true },
+    });
+
+    const subDone = units.runs[2];
+    expect(subDone).toMatchObject({
+      kind: "unit",
+      id: "toolu_done",
+      title: "U3: Child tree",
+      model: "claude-sonnet",
+      state: "done",
+      ms: 16 * 60_000,
+      added: 188,
+      removed: 9,
+      cost: { usd: 0.58, approx: true, atLeast: false },
+    });
+    expect(subDone.sessionId).toBeUndefined();
+    expect(subDone.tokens).toBeUndefined();
+
+    const subLive = units.runs[3];
+    expect(subLive).toMatchObject({
+      kind: "unit",
+      id: "toolu_live",
+      title: "U4: Cost",
+      model: "claude-sonnet",
+      state: "running",
+      tokens: 1234,
+    });
+    expect(subLive.cost).toBeUndefined();
+
+    const subNoLive = units.runs[4];
+    expect(subNoLive.cost).toBeUndefined();
+    expect(subNoLive.tokens).toBeUndefined();
+
+    expect(units.cost?.usd).toBeCloseTo(2.49, 10);
+    expect(units.cost?.approx).toBe(true);
+    expect(units.cost?.atLeast).toBe(true);
+
+    expect(fixes.runs).toHaveLength(1);
+    expect(fixes.runs[0]).toMatchObject({
+      kind: "session",
+      id: "fix-1",
+      sessionId: "fix-1",
+      model: "claude-haiku",
+      cost: { usd: 2, approx: false, atLeast: false },
+    });
+    expect(fixes.cost).toEqual({ usd: 2, approx: false, atLeast: false });
+  });
+
+  it("puts review sessions under their step and places strays by span", () => {
+    const c: Course = {
+      steps: [
+        step("mock", "done", { model: "mock-model" }),
+        step("plan_check", "done", { model: "gpt-codex" }),
+        step("code_review", "done", { model: "opus" }),
+        step("acceptance", "done", { model: "accept-model" }),
+        step("merge", "pending"),
+      ],
+      spans: [
+        span("mock", 1, T("13:00"), T("13:09")),
+        span("plan_check", 2, T("13:19"), T("13:33")),
+        span("code_review", 3, T("13:49"), T("13:59")),
+        span("acceptance", 4, T("14:00"), T("14:05")),
+      ],
+    };
+    const session = ses({ id: "orch", role: "orchestrator", course: c });
+    const started = [
+      ses({
+        id: "rev",
+        parentId: "orch",
+        reviewRole: "plan-reviewer",
+        model: "plan-rev-model",
+        status: "done",
+        createdAt: T("13:20"),
+      }),
+      ses({
+        id: "cr",
+        parentId: "orch",
+        reviewRole: "reviewer",
+        model: "rev-model",
+        status: "done",
+        createdAt: T("13:50"),
+      }),
+      ses({
+        id: "extra",
+        parentId: "orch",
+        model: "extra-model",
+        status: "done",
+        createdAt: T("13:03"),
+      }),
+      ses({
+        id: "stray",
+        parentId: "orch",
+        model: "stray-model",
+        status: "done",
+        createdAt: T("15:00"),
+      }),
+    ];
+    const usage = usageOf({
+      started: [
+        startedUsage("rev", { totals: totals({ costUsd: 0.41 }) }),
+        startedUsage("cr", { totals: totals({ costUsd: 0.33 }) }),
+        startedUsage("extra", { totals: totals({ costUsd: 0.2 }) }),
+        startedUsage("stray", { totals: totals({ costUsd: 0.9 }) }),
+      ],
+      turns: [
+        turn({
+          seq: 1,
+          costUsd: 5,
+          subagents: [
+            subagent({
+              toolId: "sa-plan",
+              agentType: "plan-review",
+              startedAt: T("13:25"),
+              durationMs: 60_000,
+              costUsd: 0.11,
+            }),
+            subagent({
+              toolId: "sa-accept",
+              agentType: "acceptance-agent",
+              startedAt: T("14:02"),
+              costUsd: 0.22,
+            }),
+            subagent({
+              toolId: "sa-stray",
+              agentType: "other",
+              startedAt: T("15:30"),
+              costUsd: 0.05,
+            }),
+          ],
+        }),
+      ],
+    });
+    const m = runModel(session, started, usage, new Map(), NOW);
+    const [mock, check, review, acceptance] = m.steps;
+
+    expect(check.runs.map((r) => r.id)).toEqual(["rev", "sa-plan"]);
+    expect(check.runs[0]).toMatchObject({
+      kind: "session",
+      id: "rev",
+      sessionId: "rev",
+      model: "plan-rev-model",
+      cost: { usd: 0.41, approx: false, atLeast: false },
+    });
+    expect(check.runs[1]).toMatchObject({
+      kind: "unit",
+      id: "sa-plan",
+      title: "plan-review",
+      model: "gpt-codex",
+      state: "done",
+      at: T("13:25"),
+      ms: 60_000,
+      cost: { usd: 0.11, approx: true, atLeast: false },
+    });
+    expect(check.cost?.usd).toBeCloseTo(0.52, 10);
+    expect(check.cost?.approx).toBe(true);
+
+    expect(review.runs.map((r) => r.id)).toEqual(["cr"]);
+    expect(review.runs[0]).toMatchObject({
+      kind: "session",
+      id: "cr",
+      sessionId: "cr",
+      model: "rev-model",
+      cost: { usd: 0.33, approx: false, atLeast: false },
+    });
+
+    expect(mock.runs.map((r) => r.id)).toEqual(["extra"]);
+    expect(mock.runs[0]).toMatchObject({
+      kind: "session",
+      id: "extra",
+      sessionId: "extra",
+      model: "extra-model",
+      at: T("13:03"),
+      cost: { usd: 0.2, approx: false, atLeast: false },
+    });
+
+    expect(acceptance.runs.map((r) => r.id)).toEqual(["sa-accept"]);
+    expect(acceptance.runs[0]).toMatchObject({
+      kind: "unit",
+      title: "acceptance-agent",
+      cost: { usd: 0.22, approx: true, atLeast: false },
+    });
+
+    const placedIds = m.steps.flatMap((s) => s.runs.map((r) => r.id));
+    expect(placedIds).not.toContain("stray");
+    expect(placedIds).not.toContain("sa-stray");
+  });
+
+  it("leaves a step's own runs without cost", () => {
+    const c: Course = {
+      steps: [
+        step("plan", "done", { model: "fable" }),
+        step("gate", "done"),
+        step("merge", "done"),
+        step("release", "done"),
+        step("deploy", "done"),
+      ],
+      spans: [
+        span("plan", 1, T("13:00"), T("13:05")),
+        span("gate", 2, T("13:06"), T("13:08")),
+        span("merge", 3, T("13:09"), T("13:10")),
+        span("release", 4, T("13:11"), T("13:12")),
+        span("deploy", 5, T("13:13"), T("13:14")),
+      ],
+    };
+    const usage = usageOf({
+      totals: totals({ costUsd: 10 }),
+      turns: [turn({ seq: 1, costUsd: 10 })],
+    });
+    const m = runModel(
+      ses({ id: "orch", role: "orchestrator", course: c }),
+      [],
+      usage,
+      new Map(),
+      NOW,
+    );
+    for (const s of m.steps) expect(s.cost).toBeUndefined();
+    expect(m.orchestrating.cost?.usd).toBe(10);
+    expect(m.total?.usd).toBe(10);
+  });
+});
+
+describe("runModel costs", () => {
+  const baseCourse = (): Course => ({
+    steps: [
+      step("plan", "done", { model: "fable", version: 1 }),
+      step("units", "running", { model: "claude-sonnet" }),
+      step("gate", "done"),
+    ],
+    spans: [
+      span("plan", 1, T("13:00"), T("13:05")),
+      span("units", 2, T("13:36")),
+      span("gate", 3, T("13:50"), T("13:52")),
+    ],
+    units: [
+      unit({
+        id: "u1",
+        step: "units",
+        title: "U1: child",
+        session: true,
+      }),
+      unit({
+        id: "toolu_1",
+        step: "units",
+        title: "U2: sub",
+        at: T("13:40"),
+        ms: 1000,
+      }),
+    ],
+  });
+
+  const u1Summary = () =>
+    ses({
+      id: "u1",
+      parentId: "orch",
+      model: "claude-opus",
+      status: "done",
+      createdAt: T("13:36"),
+    });
+
+  const currentTurn = () =>
+    turn({
+      seq: 2,
+      startedAt: T("13:30"),
+      endedAt: T("13:50"),
+      costUsd: 8,
+      subagents: [
+        subagent({
+          toolId: "toolu_1",
+          startedAt: T("13:44"),
+          tokens: 100,
+          costUsd: 0.58,
+        }),
+      ],
+    });
+
+  it("keeps steps + orchestrating + earlier === total without an earlier cycle", () => {
+    const course = baseCourse();
+    const session = ses({
+      id: "orch",
+      role: "orchestrator",
+      course,
+      model: "orch-model",
+    });
+    const u1 = startedUsage("u1", {
+      model: "claude-opus",
+      totals: totals({ costUsd: 1.21 }),
+      models: [umodel("claude-opus", 1.21, "Opus 5.5")],
+    });
+    const usage = usageOf({
+      totals: totals({ turns: 2, costUsd: 10 }),
+      models: [
+        umodel("claude-fable", 10, "Fable 5.2"),
+        umodel("gpt-5.2-codex", 0.74, "gpt-5.2-codex"),
+      ],
+      started: [u1],
+      turns: [currentTurn()],
+      asOf: T("13:59"),
+    });
+    const m = runModel(session, [u1Summary()], usage, new Map(), NOW);
+    const units = m.steps[1];
+
+    expect(units.runs.map((r) => r.id)).toEqual(["u1", "toolu_1"]);
+    expect(units.cost?.usd).toBeCloseTo(1.79, 10);
+    expect(units.cost?.approx).toBe(true);
+    expect(units.cost?.atLeast).toBe(false);
+    expect(m.steps[0].cost).toBeUndefined();
+    expect(m.steps[2].cost).toBeUndefined();
+
+    expect(m.total).toEqual({ usd: 11.21, approx: false, atLeast: false });
+    expect(m.total?.usd).toBeCloseTo(
+      usage.totals.costUsd! +
+        usage.started.reduce((n, s) => n + s.totals.costUsd!, 0),
+      10,
+    );
+    expect(m.earlier).toBeUndefined();
+    expect(m.orchestrating).toEqual({
+      model: "orch-model",
+      cost: { usd: expect.closeTo(9.42, 10), approx: true, atLeast: false },
+    });
+    const stepCost = m.steps.reduce((n, s) => n + (s.cost?.usd ?? 0), 0);
+    expect(stepCost + m.orchestrating.cost!.usd).toBeCloseTo(m.total!.usd, 10);
+
+    expect(m.sessions).toBe(1);
+    expect(m.asOf).toBe(T("13:59"));
+    expect(m.byModel).toEqual([
+      {
+        model: "claude-fable",
+        label: "Fable 5.2",
+        cost: { usd: 10, approx: false, atLeast: false },
+      },
+      {
+        model: "claude-opus",
+        label: "Opus 5.5",
+        cost: { usd: 1.21, approx: false, atLeast: false },
+      },
+      {
+        model: "gpt-5.2-codex",
+        label: "gpt-5.2-codex",
+        cost: { usd: 0.74, approx: false, atLeast: false },
+      },
+    ]);
+  });
+
+  it("keeps the identity with an earlier cycle and leaves earlier costs out of steps", () => {
+    const course = baseCourse();
+    course.earlier = [
+      {
+        seq: 1,
+        version: "0.1.2",
+        releasedAt: T("12:00"),
+        spans: [span("gate", 1, T("11:50"), T("11:58"))],
+      },
+      { seq: 2, version: "0.1.1" },
+    ];
+    const session = ses({
+      id: "orch",
+      role: "orchestrator",
+      course,
+      model: "orch-model",
+    });
+    const oldSummary = ses({
+      id: "old",
+      parentId: "orch",
+      status: "done",
+      createdAt: T("11:40"),
+      endedAt: T("11:55"),
+    });
+    const u1 = startedUsage("u1", {
+      totals: totals({ costUsd: 1.21 }),
+    });
+    const usage = usageOf({
+      totals: totals({ turns: 2, costUsd: 10 }),
+      started: [
+        u1,
+        startedUsage("old", { totals: totals({ costUsd: 0.75 }) }),
+        startedUsage("ghost", { totals: totals({ costUsd: 0.4 }) }),
+      ],
+      turns: [
+        turn({
+          seq: 1,
+          startedAt: T("11:45"),
+          endedAt: T("11:59"),
+          costUsd: 2,
+          subagents: [
+            subagent({
+              toolId: "old-sub",
+              startedAt: T("11:50"),
+              costUsd: 0.3,
+            }),
+          ],
+        }),
+        currentTurn(),
+      ],
+    });
+    const m = runModel(
+      session,
+      [u1Summary(), oldSummary],
+      usage,
+      new Map(),
+      NOW,
+    );
+
+    expect(m.earlier).toEqual({
+      cycles: 2,
+      cost: { usd: expect.closeTo(3.15, 10), approx: false, atLeast: false },
+    });
+    expect(m.total?.usd).toBeCloseTo(12.36, 10);
+    expect(m.steps[1].cost?.usd).toBeCloseTo(1.79, 10);
+    expect(m.steps[1].runs.map((r) => r.id)).toEqual(["u1", "toolu_1"]);
+    const placedIds = m.steps.flatMap((s) => s.runs.map((r) => r.id));
+    expect(placedIds).not.toContain("old-sub");
+    expect(placedIds).not.toContain("old");
+    expect(placedIds).not.toContain("ghost");
+
+    const stepCost = m.steps.reduce((n, s) => n + (s.cost?.usd ?? 0), 0);
+    expect(
+      stepCost + m.orchestrating.cost!.usd + m.earlier!.cost!.usd,
+    ).toBeCloseTo(m.total!.usd, 10);
+    expect(m.orchestrating.cost?.usd).toBeCloseTo(7.42, 10);
+    expect(m.orchestrating.cost?.approx).toBe(true);
+    expect(m.orchestrating.cost?.atLeast).toBe(false);
+  });
+
+  it("marks atLeast when an unpriced turn is in the figures", () => {
+    const course = baseCourse();
+    const usage = usageOf({
+      totals: totals({ costUsd: 5, unreportedTurns: 1 }),
+      started: [startedUsage("u1", { totals: totals({ costUsd: 1 }) })],
+      turns: [turn({ seq: 1, costUsd: 5 })],
+    });
+    const m = runModel(
+      ses({ id: "orch", role: "orchestrator", course }),
+      [u1Summary()],
+      usage,
+      new Map(),
+      NOW,
+    );
+    expect(m.total).toEqual({ usd: 6, approx: false, atLeast: true });
+    expect(m.steps[1].cost).toEqual({
+      usd: 1,
+      approx: false,
+      atLeast: false,
+    });
+    expect(m.orchestrating.cost).toEqual({
+      usd: 5,
+      approx: false,
+      atLeast: true,
+    });
+    expect(m.steps.reduce((n, s) => n + (s.cost?.usd ?? 0), 0) + 5).toBe(6);
+  });
+
+  it("builds the same rows without costs when usage is undefined", () => {
+    const course = baseCourse();
+    const m = runModel(
+      ses({ id: "orch", role: "orchestrator", course }),
+      [u1Summary()],
+      undefined,
+      new Map([["toolu_live", 50]]),
+      NOW,
+    );
+    expect(m.total).toBeUndefined();
+    expect(m.earlier).toBeUndefined();
+    expect(m.asOf).toBeUndefined();
+    expect(m.byModel).toEqual([]);
+    expect(m.orchestrating.cost).toBeUndefined();
+    expect(m.sessions).toBe(1);
+    for (const s of m.steps) {
+      expect(s.cost).toBeUndefined();
+      for (const r of s.runs) expect(r.cost).toBeUndefined();
+    }
+  });
+});
+
+describe("liveTokens", () => {
+  const toolRow = (
+    over: Partial<ToolRow> & Pick<ToolRow, "toolId" | "kind">,
+  ): ToolRow => ({
+    type: "tool",
+    key: over.toolId,
+    name: "Agent",
+    nested: false,
+    ...over,
+  });
+  const fold = (rows: ToolRow[]): FoldItem => ({
+    type: "fold",
+    key: `${rows[0]?.toolId ?? "empty"}:fold`,
+    running: true,
+    latest: true,
+    rows,
+  });
+
+  it("collects live tokens of unfinished subagent tool rows", () => {
+    const items: TimelineItem[] = [
+      fold([
+        toolRow({
+          toolId: "t1",
+          kind: "subagent",
+          task: {
+            taskId: "a1",
+            background: true,
+            ambient: false,
+            usage: { tokens: 500 },
+          },
+        }),
+      ]),
+      fold([
+        toolRow({
+          toolId: "t2",
+          kind: "subagent",
+          task: {
+            taskId: "a2",
+            background: true,
+            ambient: false,
+            usage: { tokens: 300 },
+          },
+          finished: { status: "ok" },
+        }),
+      ]),
+      fold([
+        toolRow({
+          toolId: "t3",
+          kind: "bash",
+          task: {
+            taskId: "a3",
+            background: true,
+            ambient: false,
+            usage: { tokens: 200 },
+          },
+        }),
+      ]),
+      fold([
+        toolRow({
+          toolId: "t4",
+          kind: "subagent",
+          task: {
+            taskId: "a4",
+            background: true,
+            ambient: false,
+            usage: { tokens: 0 },
+          },
+        }),
+      ]),
+      fold([
+        toolRow({
+          toolId: "t5",
+          kind: "subagent",
+          task: { taskId: "a5", background: true, ambient: false },
+        }),
+      ]),
+    ];
+    expect(liveTokens({ items })).toEqual(
+      new Map([
+        ["t1", 500],
+        ["t4", 0],
+      ]),
+    );
+  });
+});
+
+describe("latest", () => {
+  const userItem = (
+    over: Partial<UserItem> & Pick<UserItem, "text">,
+  ): UserItem => ({
+    type: "user",
+    key: over.text,
+    ts: T("13:00"),
+    origin: "user",
+    ...over,
+  });
+  const textItem = (text: string, ts?: string): TextItem => ({
+    type: "text",
+    key: text,
+    text,
+    live: ts === undefined,
+    ...(ts !== undefined && { ts }),
+  });
+
+  it("takes the last owner message and the last assistant text", () => {
+    const items: TimelineItem[] = [
+      userItem({ text: "first", ts: T("13:00") }),
+      textItem("answer 1", T("13:01")),
+      userItem({
+        text: "from child",
+        origin: "child_report",
+        fromSession: "c1",
+        ts: T("13:02"),
+      }),
+      userItem({
+        text: "from parent",
+        origin: "parent_session",
+        fromSession: "p1",
+        ts: T("13:03"),
+      }),
+      userItem({ text: "" }),
+      userItem({ text: "keep the composer on the page", ts: T("13:58") }),
+      textItem("Noted: the composer stays docked.", T("13:59")),
+    ];
+    expect(latest(items)).toEqual({
+      you: { text: "keep the composer on the page", ts: T("13:58") },
+      said: { text: "Noted: the composer stays docked.", ts: T("13:59") },
+    });
+
+    // A live assistant text has no time yet.
+    expect(latest([...items, textItem("still writing")])).toEqual({
+      you: { text: "keep the composer on the page", ts: T("13:58") },
+      said: { text: "still writing" },
+    });
+    expect(latest([])).toEqual({});
+  });
+});
