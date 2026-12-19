@@ -60,9 +60,12 @@ type checkRead struct {
 // ref points at (empty: never pushed), whether a pre-push hook is installed (the gate), whether the repository has a
 // gate (ship.yaml in HEAD), and the commits on HEAD its base does not have. Only a worktree with commits of its own
 // is merged, so only those count for the gate; read at check time, so a turn's commits count before its
-// commits.added (logged at the turn's end).
+// commits.added (logged at the turn's end). Dir is where it lies, Branch what it has checked out ("": detached): a
+// bare push there sends that branch.
 type Git struct {
 	Repo   string
+	Dir    string
+	Branch string
 	Head   string
 	Pushed string
 	Hook   bool
@@ -590,7 +593,7 @@ func NewShip() *Fold {
 // Spec reports whether this is a spec session's course: no git, no repositories, no merge guard.
 func (f *Fold) Spec() bool { return f.spec }
 
-// Ship reports whether this is a ship course (NewShip): no merge guard, no override, no tag watch.
+// Ship reports whether this is a ship course (NewShip): no merge guard, no override.
 func (f *Fold) Ship() bool { return f.ship }
 
 // shipSteps are the steps a ship course has.
@@ -931,6 +934,9 @@ func (f *Fold) apply(e event.Event) {
 		f.closeBgGate(at)
 		clear(f.bgPushes)
 		f.refusedCmd = "" // the refused call ended with its turn
+		if p.Outcome == event.TurnOutcomeLost || p.ErrorCode == "adapter_exited" {
+			f.unitsGone(at)
+		}
 		// The orchestrator's own mock (a spec session's mock-writer round) is built with the turn that wrote it, also
 		// one that ended by interrupt or error: the owner looks at it now.
 		if f.mockTurn != "" {
@@ -1009,7 +1015,7 @@ func (f *Fold) apply(e event.Event) {
 	case *event.CourseRefused:
 		f.refusedCmd = p.Command
 		// A push --no-verify to a feature branch is refused for its gate, but no merge was tried.
-		if m, ok := f.merging(p.Command, ""); ok && !m.PRMerge && !m.DefaultPush {
+		if m, ok := f.merging(p.Command, "", ""); ok && !m.PRMerge && !m.DefaultPush {
 			break
 		}
 		if o := f.join(p.Repo); o != nil {
@@ -1660,6 +1666,26 @@ func (f *Fold) runEnded(at time.Time, tool string) {
 	f.mockBuilt(at)
 }
 
+// unitsGone ends every implementer and reviewer call still open: their agent process died, no tool.finished comes. One
+// left open would keep the round from ever being over (roundOver), and the next one would merge on this one's review.
+// Sessions the turn started run on (children).
+func (f *Fold) unitsGone(at time.Time) {
+	for _, r := range slices.Clone(f.runs) {
+		if slices.Contains(f.runs, r) { // one that was a unit made the others units too (decide)
+			f.runEnded(at, r.tool)
+		}
+	}
+	if len(f.unitsOpen) > 0 {
+		clear(f.unitsOpen)
+		f.unitEnded(at)
+	}
+	if f.checkTool != "" {
+		f.checkTool, f.checkOK = "", false
+		f.finish(event.CourseStepIdPlanCheck, at)
+	}
+	f.reviewsGone(at, func(openReview) bool { return true })
+}
+
 // built: units ran in this cycle (or a fix did), so a code review now reviews them.
 func (f *Fold) built() bool {
 	u := f.steps[event.CourseStepIdUnits]
@@ -1950,7 +1976,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		if strings.Contains(cmd, "push") {
 			f.pushFailed = false // a push through a wrapper (make push, a script) passed
 		}
-		m, found := f.merging(cmd, cmp.Or(p.Cwd, f.shellCwd()))
+		m, found := f.merging(cmd, cmp.Or(p.Cwd, f.shellCwd()), p.Output)
 		// A push says where it went (git's "To <remote>"), wherever its directory: one to a repository not the
 		// session's (cd $TMP/other && git push origin HEAD:master) merges nothing here, nor undoes a release.
 		pushedTo, named := "", false
@@ -1958,7 +1984,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		// after the call): that push counts where its directory says.
 		if found && m.DefaultPush && !m.PRMerge && f.mainRepo() != "" {
 			if r, ok := PushedTo(p.Output); ok {
-				t, _ := TargetOf(cmp.Or(p.Cwd, f.shellCwd()), cmd, f.mergeSeg)
+				t, _ := TargetOf(cmp.Or(p.Cwd, f.shellCwd()), cmd, f.mergeSeg(m))
 				switch c := f.canonical(r); {
 				case c != "":
 					pushedTo, named = c, true
@@ -1969,7 +1995,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		}
 		// A merge or release counts for the repository it runs in (repos.go): another one than the first keeps its own.
 		if found && (m.PRMerge || m.DefaultPush) {
-			repo := f.repoOf(cmd, p.Cwd, f.mergeSeg, m.PR)
+			repo := f.repoOf(cmd, p.Cwd, f.mergeSeg(m), m.PR)
 			if named {
 				repo = pushedTo
 			}
@@ -2067,10 +2093,9 @@ func findings(out string) int {
 	return len(finding.FindAllStringIndex(out, -1))
 }
 
-// Steps is the course to show, given what git says now (nil: not read, the gate stays as the log left it) and
-// whether the guard is on. A step the course never reached in a way the owner would look for stays out: the mock
-// and its review unless a mock round ran, the fixes unless any ran, the deploy as deployShown
-// says (pending again after a reset).
+// Steps is the course to show, given what git says now (nil: not read, the gate stays as the log left it). A step the
+// course never reached in a way the owner would look for stays out: the mock and its review unless a mock round ran,
+// the fixes unless any ran, the deploy as deployShown says (pending again after a reset).
 func (f *Fold) Steps(git []Git) []event.CourseStep {
 	out := f.mainSteps(git)
 	if f.spec || len(f.others) == 0 {
@@ -2358,11 +2383,11 @@ type Verdict struct {
 // repository's). Where it merges is not known: the gate of every repository with commits of its own, but those whose
 // HEAD is still what their merge took.
 func (f *Fold) CheckIn(command, cwd string, git []Git) Verdict {
-	m, ok := f.merging(command, cwd)
+	m, ok := f.merging(command, cwd, "")
 	if !ok || f.spec {
 		return Verdict{} // a spec session's course has no review or gate to ask for
 	}
-	repo, known := f.guardRepo(cwd, command)
+	repo, known := f.guardRepo(cwd, command, m)
 	if !known && f.multi() {
 		return f.checkEvery(m, git)
 	}

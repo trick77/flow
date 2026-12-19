@@ -488,7 +488,8 @@ segment; `gh … -R/--repo owner/name` names the repository outright. A director
 `remote.origin.url` as owner/name, default branch from `refs/remotes/origin/HEAD`, else master, else main; logged
 as `course.repo`, so a restart reads the same); any other counts for the session's first repository (worktree
 order). A push merges when it lands on the default branch of the repository it runs in; one in no known repository
-against any default the session knows. A `gh pr merge <n>` that names no repository in no known directory is the cycle's pull
+against any default the session knows. One that names no branch sent the one its output names (`master -> master`),
+else the one checked out. A `gh pr merge <n>` that names no repository in no known directory is the cycle's pull
 request `n`'s repository, else the first. A repository joins the cycle when a command pushes, merges or releases in
 it; the first one is always in it. With more than one in the cycle, `steps` lists gate, merge, release per
 repository (`repo`; worktree repositories in worktree order, then the others by first touch), `spans` of those

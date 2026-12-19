@@ -22,6 +22,7 @@ import type {
   HookJSONOutput,
 } from "@anthropic-ai/claude-agent-sdk";
 
+import { commandParts, joinLines, shellWords } from "./shell.js";
 import { obj, str } from "./util.js";
 
 // GUARD_DEADLINE_MS: the host reads git in every worktree (bounded at 5 s)
@@ -38,11 +39,14 @@ const TOO_LONG =
 
 // mayMerge is the cheap prefilter: false only for a command that can name
 // neither `gh … merge` nor `git … push`. It must never be false for a command
-// the host's Merging reads as a merge (contract/fixtures/merge.jsonl).
+// the host's Merging reads as a merge (contract/fixtures/merge.jsonl), so the
+// words are looked for with quotes, backslashes and joined lines taken out too
+// (`git pu\⏎sh`, `git "push"`).
 export function mayMerge(command: string): boolean {
-  return (
-    (/\bgh\b/.test(command) && /\bmerge\b/.test(command)) ||
-    (/\bgit\b/.test(command) && /\bpush\b/.test(command))
+  return [command, joinLines(command).replace(/["'\\]/g, "")].some(
+    (c) =>
+      (/\bgh\b/.test(c) && /\bmerge\b/.test(c)) ||
+      (/\bgit\b/.test(c) && /\bpush\b/.test(c)),
   );
 }
 
@@ -142,14 +146,7 @@ export function guardHook(socket: string, deadlineMs?: number): HookCallback {
     const command = str(obj(input.tool_input)?.command);
     if (command === undefined || !mayMerge(command)) return {};
     const v = await check(socket, command, o.signal, deadlineMs, input.cwd);
-    if (!v.deny) return {};
-    return {
-      hookSpecificOutput: {
-        hookEventName: "PreToolUse",
-        permissionDecision: "deny",
-        permissionDecisionReason: v.reason,
-      },
-    };
+    return v.deny ? deny(v.reason ?? UNREACHABLE) : {};
   };
 }
 
@@ -161,9 +158,8 @@ export function guardHook(socket: string, deadlineMs?: number): HookCallback {
 // (backend/internal/opencode/modes.go, implementerGit), narrowed to what
 // publishes or moves history: a spec session's mock files are its own. It
 // stops a slip, it is not a boundary: a command behind a variable, `sh -c`,
-// `eval` or an alias, `gh api`, a git option with a separate value other
-// than -C and -c, a wrapper not in SPEC_WRAPPERS (`nice`, `timeout`) or a
-// wrapper option with a separate value it does not list passes.
+// `eval` or an alias, `gh api`, a wrapper not in SPEC_WRAPPERS or a wrapper
+// option with a separate value it does not list passes.
 
 export const SPEC_REFUSED =
   "A spec session never commits, pushes, merges, tags or opens a pull request: this command is refused. Leave the plan to the owner; another session builds it.";
@@ -215,6 +211,19 @@ const SPEC_WRAPPERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ["exec", new Set(["-a"])],
   ["time", new Set(["-f", "-o"])],
   ["xargs", new Set(["-I", "-n", "-L", "-P", "-d", "-E", "-s", "-a"])],
+  ["nice", new Set(["-n"])],
+  ["timeout", new Set(["-s", "-k"])],
+]);
+
+// GIT_VALUED are git's own options that take the next word as their value.
+const GIT_VALUED: ReadonlySet<string> = new Set([
+  "-C",
+  "-c",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--super-prefix",
+  "--config-env",
 ]);
 
 export interface SimpleCommand {
@@ -226,31 +235,15 @@ export interface SimpleCommand {
   subst: boolean;
 }
 
-// simpleCommands splits the command into its simple commands (at ;, &, |,
-// newlines, parentheses and backquotes), words at whitespace, with leading
-// VAR=value words, shell keywords and wrappers with their options skipped:
-// name is the command word's basename (git by path is git), args the words
-// after it. A part with no command word is left out. Quotes are not parsed:
-// a quoted separator may make a quoted command count, never hide a plain
-// one.
+// simpleCommands reads the command's simple commands (commandParts), with
+// leading VAR=value words, shell keywords and wrappers with their options
+// skipped: name is the command word's basename (git by path is git), args the
+// words after it, quotes taken off. A part with no command word is left out.
+// A quoted separator may make a quoted command count, never hide a plain one.
 export function simpleCommands(command: string): SimpleCommand[] {
   const out: SimpleCommand[] = [];
-  const parts: { part: string; subst: boolean }[] = [];
-  let from = 0;
-  let backquotes = 0;
-  for (const m of command.matchAll(/[;&|\n()`]|\$\(/g)) {
-    const part = command.slice(from, m.index);
-    let subst = m[0] === "$(";
-    if (m[0] === "`") {
-      subst = backquotes % 2 === 0;
-      backquotes++;
-    }
-    parts.push({ part, subst: subst && /\S\s*$/.test(part) });
-    from = m.index + m[0].length;
-  }
-  parts.push({ part: command.slice(from), subst: false });
-  for (const { part, subst } of parts) {
-    const words = part.split(/\s+/).filter((w) => w !== "");
+  for (const { text, subst } of commandParts(command)) {
+    const words = shellWords(text);
     let i = 0;
     for (;;) {
       const w = words[i];
@@ -259,12 +252,14 @@ export function simpleCommands(command: string): SimpleCommand[] {
         i++;
         continue;
       }
-      const valued = SPEC_WRAPPERS.get(w.split("/").pop() ?? "");
+      const wrapper = w.split("/").pop() ?? "";
+      const valued = SPEC_WRAPPERS.get(wrapper);
       if (valued === undefined) break;
       i++;
       while (i < words.length && words[i].startsWith("-")) {
         i += valued.has(words[i]) ? 2 : 1;
       }
+      if (wrapper === "timeout") i++; // its duration
     }
     const name = words[i]?.split("/").pop();
     if (name === undefined) continue;
@@ -273,17 +268,27 @@ export function simpleCommands(command: string): SimpleCommand[] {
   return out;
 }
 
-// gitSub skips git's own options in args (-C and -c with their value) and
+// gitSub skips git's own options in args (GIT_VALUED with their value) and
 // returns the subcommand and the words after it; undefined when none is left.
 export function gitSub(
   args: string[],
 ): { sub: string; rest: string[] } | undefined {
   let i = 0;
   while (i < args.length && args[i].startsWith("-")) {
-    i += args[i] === "-C" || args[i] === "-c" ? 2 : 1;
+    i += GIT_VALUED.has(args[i]) ? 2 : 1;
   }
   const sub = args[i];
   return sub === undefined ? undefined : { sub, rest: args.slice(i + 1) };
+}
+
+// ghGroup is gh's command group in args (pr, release), after its flags
+// (`gh -R owner/name pr create`); undefined when there is none.
+function ghGroup(args: string[]): string | undefined {
+  let i = 0;
+  while (i < args.length && args[i].startsWith("-")) {
+    i += args[i] === "-R" || args[i] === "--repo" ? 2 : 1;
+  }
+  return args[i];
 }
 
 // specRefuses reports whether one of the command's simple commands runs git
@@ -291,7 +296,7 @@ export function gitSub(
 export function specRefuses(command: string): boolean {
   for (const { name, args } of simpleCommands(command)) {
     if (name === "gh") {
-      if (SPEC_GH.has(args[0] ?? "")) return true;
+      if (SPEC_GH.has(ghGroup(args) ?? "")) return true;
       continue;
     }
     if (name !== "git") continue;
@@ -310,13 +315,7 @@ export function specGuardHook(): HookCallback {
     if (command === undefined || !specRefuses(command)) {
       return Promise.resolve({});
     }
-    return Promise.resolve({
-      hookSpecificOutput: {
-        hookEventName: "PreToolUse",
-        permissionDecision: "deny",
-        permissionDecisionReason: SPEC_REFUSED,
-      },
-    });
+    return Promise.resolve(deny(SPEC_REFUSED));
   };
 }
 
@@ -335,9 +334,9 @@ export function specGuardMatcher(): HookCallbackMatcher {
 // session's entry. A hook, not a permissions.deny rule: Claude Code's prefix
 // rules do not catch `git -C x reset --hard` or a wrapper. It stops a slip,
 // it is not a boundary: the same commands pass as past the spec guard (a
-// variable, `sh -c`, `eval`, an alias, a wrapper not in SPEC_WRAPPERS, a git
-// option with a separate value other than -C and -c). Quotes are not parsed,
-// so a quoted `; git reset --hard` inside a commit message is refused too.
+// variable, `sh -c`, `eval`, an alias, a wrapper not in SPEC_WRAPPERS). A
+// quoted separator splits too (commandParts), so a quoted
+// `; git reset --hard` inside a commit message is refused as well.
 
 export const IRREVERSIBLE_REFUSED =
   "This git command cannot be undone (it wipes uncommitted work or stash entries other sessions may own): it is refused. Do it narrower (name the files, or the stash entry as stash@{n}), or ask the owner to run it in a terminal.";

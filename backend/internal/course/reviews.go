@@ -226,9 +226,10 @@ func (f *Fold) reviewBegan(p *event.ToolStarted, at time.Time, in string, model 
 		Args  string `json:"args"`
 	}
 	_ = json.Unmarshal(p.Input, &args)
-	// Any review after the approval counts: the orchestrator may commit a fix itself, no unit. A unit that starts
-	// after it takes the stamp back (unitStarted). After a mock round the approval is taken back, but the round's
-	// commits are work a merge takes: a review of them counts too. A ship course has no code review step.
+	// Any review after the approval counts: the orchestrator may commit a fix itself, no unit. One review per build: the
+	// fixes after it keep its stamp, only the build's first unit takes back one that ran before it (unitStarted). After
+	// a mock round the approval is taken back, but the round's commits are work a merge takes: a review of them counts
+	// too. A ship course has no code review step.
 	if f.ship || f.spec || !isReviewSkill(args.Skill) || (!f.approved && !f.built() && !f.mockRan) {
 		return
 	}

@@ -535,7 +535,7 @@ func TestCourse_aPushMergesOnlyOnItsRepositorysDefault(t *testing.T) {
 		{"cd \"$X\" && git push origin HEAD:main", "/w/s/a", true}, // not known where: any default
 		{"git push origin HEAD:master", "", true},
 	} {
-		m, ok := l.f.merging(c.cmd, c.cwd)
+		m, ok := l.f.merging(c.cmd, c.cwd, "")
 		if (ok && m.DefaultPush) != c.merge {
 			t.Errorf("%s in %q: %+v %v", c.cmd, c.cwd, m, ok)
 		}
@@ -543,6 +543,91 @@ func TestCourse_aPushMergesOnlyOnItsRepositorysDefault(t *testing.T) {
 	// The guard reads it the same: b's push to master is no merge, so nothing is checked.
 	if v := l.f.CheckIn("cd /w/s/b && git push origin HEAD:master", "/w/s/a", nil); v.Merge {
 		t.Fatalf("b's push to master guarded as a merge: %+v", v)
+	}
+}
+
+// A push that names no branch sends the one checked out: it merges from a clone on its default branch, not from a
+// worktree on the session's.
+func TestCourse_aBarePushMergesFromTheDefaultBranch(t *testing.T) {
+	l := newLog(t).add(event.KindSessionStarted, event.SessionStarted{Cwd: "/w/s/a"}).
+		add(event.KindWorktreeAdded, event.WorktreeAdded{Repo: "o/a", Branch: "agent", Path: "/w/s/a", BaseRef: "origin/master"}).
+		add(event.KindCourseRepo, event.CourseRepo{Path: "/w/s/b", Repo: "o/b", Default: "main"}).
+		proposed().approved().agent("u1", "implementer").done("u1")
+	git := []Git{{Repo: "o/a", Dir: "/w/s/a", Branch: "agent", Head: "a1", Hook: true, Ahead: 1},
+		{Repo: "o/b", Dir: "/w/s/b", Branch: "main", Head: "b1", Hook: true, Ahead: 1}}
+	l.saw(git)
+	for _, c := range []struct {
+		cmd, cwd string
+		merge    bool
+	}{
+		{"git push", "/w/s/a", false},
+		{"git push -u origin HEAD", "/w/s/a", false},
+		{"git push", "/w/s/b/sub", true},
+		{"git push origin", "/w/s/b", true},
+		{"git push origin HEAD 2>&1 | tail -3", "/w/s/b", true},
+		{"git push -u origin @", "/w/s/b", true},
+		{"cd ../b && git commit -qam x && git push", "/w/s/a", true},
+		{"git -C /w/s/b push", "/w/s/a", true},
+		{"out=$(git push)", "/w/s/b", true},
+		{"git push --dry-run", "/w/s/b", false},
+		{"git push --tags", "/w/s/b", false},
+		{"git push origin --delete old", "/w/s/b", false},
+		{"git push -u origin feature", "/w/s/b", false},
+		{"git switch -c feature && git push -u origin HEAD", "/w/s/b", false},
+		{"git checkout -b feature origin/main; git push origin HEAD", "/w/s/b", false},
+		{"git checkout main && git push", "/w/s/b", true},
+		{"git checkout -- a.go && git push", "/w/s/b", true},
+		{"git checkout a.go && git push", "/w/s/b", true},
+		{"cd \"$X\" && git push", "/w/s/a", true}, // not known where: a clone stands on its default
+	} {
+		v := l.f.CheckIn(c.cmd, c.cwd, git)
+		if v.Merge != c.merge || v.Merge && len(v.Missing) == 0 {
+			t.Errorf("%s in %q: %+v, want a merge held: %v", c.cmd, c.cwd, v, c.merge)
+		}
+	}
+	if v := l.f.CheckIn("git push", "/w/s/b", git); v.Repo != "o/b" {
+		t.Errorf("repository %q", v.Repo)
+	}
+}
+
+// What git printed tells which branch a bare push took, whatever is checked out when the log is read again.
+func TestCourse_aBarePushsOutputNamesTheBranch(t *testing.T) {
+	for out, merged := range map[string]event.CourseState{
+		"To https://github.com/o/a.git\n   a1..a2  master -> master\n":             event.CourseStateDone,
+		"To https://github.com/o/a.git\n * [new branch]      agent -> agent\n":     event.CourseStatePending,
+		"To https://github.com/o/a.git\n + a1...a2 agent -> agent (forced update)": event.CourseStatePending,
+	} {
+		l := newLog(t).add(event.KindSessionStarted, event.SessionStarted{Cwd: "/w/s/a"}).
+			add(event.KindWorktreeAdded, event.WorktreeAdded{Repo: "o/a", Branch: "agent", Path: "/w/s/a", BaseRef: "origin/master"}).
+			proposed().approved().agent("u1", "implementer").done("u1").bashOut("p1", "git push", "/w/s/a", out)
+		if s := repoStep(t, l.f.Steps(nil), event.CourseStepIdMerge, ""); s.State != merged {
+			t.Errorf("%q: merge %s, want %s", out, s.State, merged)
+		}
+	}
+}
+
+// An implementer and a review whose agent process died get no tool.finished: their turn's end closes them, so the
+// unit after the merge opens the next round and needs a review of its own.
+func TestCourse_aLostTurnEndsItsUnits(t *testing.T) {
+	for _, end := range []event.TurnEnded{{Outcome: event.TurnOutcomeLost},
+		{Outcome: event.TurnOutcomeError, ErrorCode: "adapter_exited"}} {
+		l := newLog(t).proposed().approved().agent("u0", "implementer").done("u0").agent("u1", "implementer")
+		if l.add(event.KindTurnEnded, end); l.f.unitRuns() || len(l.f.runs) > 0 {
+			t.Fatalf("%+v: a unit still runs", end)
+		}
+		l.review("r1", twoFindings).bash("m1", "gh pr merge 1", event.ToolStatusOk).agent("u2", "implementer").done("u2")
+		if len(l.f.Earlier()) != 1 {
+			t.Fatalf("%+v: no new round after the merge", end)
+		}
+		git := []Git{{Repo: "o/r", Head: "c2", Pushed: "c2", Hook: true, Ahead: 1}}
+		if v := l.f.CheckIn("gh pr merge 2", "", git); !slices.Contains(v.Missing, event.CourseStepIdCodeReview) {
+			t.Fatalf("%+v: the next round merges on the last one's review: %+v", end, v)
+		}
+	}
+	// A turn that ends by itself leaves a background unit running.
+	l := newLog(t).proposed().approved().agent("u0", "implementer").done("u0").agent("u1", "implementer").turnEnded()
+	if !l.f.unitRuns() {
+		t.Fatal("a completed turn ended a unit that still runs")
 	}
 }
 

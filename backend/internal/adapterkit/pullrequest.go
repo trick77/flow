@@ -65,14 +65,36 @@ func lastURLOnItsOwnLine(output string) (repo, digits string, ok bool) {
 }
 
 // Segments are the commands of a command line as this package reads them: split at &&, ||, ;, |, & and the newlines,
-// each with what may stand in front of its command skipped (skipCommandPrefix). A shell runs the segments one after
-// another, so a multi-line command line holds one command per line. Not a shell parser: quotes are not read.
+// each with what may stand in front of its command skipped (SkipPrefix). A shell runs the segments one after
+// another, so a multi-line command line holds one command per line; a line ended by a backslash goes on in the next
+// (JoinLines). Not a shell parser: a separator inside quotes splits too, so an apostrophe in a heredoc or a comment
+// never hides the commands after it.
 func Segments(command string) []string {
-	segs := strings.FieldsFunc(command, isShellSeparator)
+	segs := strings.FieldsFunc(JoinLines(command), isShellSeparator)
 	for i, seg := range segs {
-		segs[i] = skipCommandPrefix(seg)
+		segs[i] = SkipPrefix(seg)
 	}
 	return segs
+}
+
+// JoinLines takes a backslash before a newline out with it, as the shell does. An escaped backslash before one joins
+// nothing.
+func JoinLines(command string) string {
+	if !strings.Contains(command, "\\\n") {
+		return command
+	}
+	var b strings.Builder
+	for i := 0; i < len(command); i++ {
+		if command[i] == '\\' && i+1 < len(command) {
+			i++
+			if command[i] != '\n' {
+				b.WriteString(command[i-1 : i+1])
+			}
+			continue
+		}
+		b.WriteByte(command[i])
+	}
+	return b.String()
 }
 
 // runsPRCreate reports whether some segment of the command line runs gh pr create.
@@ -90,11 +112,11 @@ func runsPRCreate(command string) bool {
 	return false
 }
 
-// skipCommandPrefix drops what may stand in front of the command that starts a segment: the opening parentheses of a
+// SkipPrefix drops what may stand in front of the command that starts a segment: the opening parentheses of a
 // subshell, environment assignments (GH_TOKEN=$T gh pr create: the shell hands the command its environment), and the
 // words a command may follow in a segment (then, do, else, if, elif, while, until, !, {, time: if gh pr create --fill;
 // then echo ok; fi). It is read off the words, not by parsing the shell.
-func skipCommandPrefix(seg string) string {
+func SkipPrefix(seg string) string {
 	s := strings.TrimLeft(seg, " \t\r(")
 	for {
 		word, rest := cutWord(s)
@@ -105,9 +127,25 @@ func skipCommandPrefix(seg string) string {
 	}
 }
 
-// cutWord splits s at its first blank: the word, and the rest beginning with that blank (empty when there is none).
+// cutWord splits s at its first blank outside quotes: the word, and the rest beginning with that blank (empty when
+// there is none). A quote that is not closed is none: the word ends at the first blank.
 func cutWord(s string) (word, rest string) {
-	if i := strings.IndexFunc(s, isBlank); i >= 0 {
+	quote := byte(0)
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\' && quote != '\'':
+			i++
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '\'':
+			quote = c
+		case isBlank(rune(c)):
+			return s[:i], s[i:]
+		}
+	}
+	if i := strings.IndexFunc(s, isBlank); quote != 0 && i >= 0 {
 		return s[:i], s[i:]
 	}
 	return s, ""
@@ -120,10 +158,12 @@ func isBlank(r rune) bool {
 }
 
 // isAssignment reports whether w is a shell variable assignment, NAME=value: NAME is an identifier (a letter or _
-// first, then letters, digits and _), and the value holds no space, so a quoted value is several words.
+// first, then letters, digits and _). One whose value opens a substitution that the word does not close
+// (out=$(git push)) is none: what it runs is in the words after it.
 func isAssignment(w string) bool {
-	name, _, found := strings.Cut(w, "=")
-	if !found || name == "" {
+	name, value, found := strings.Cut(w, "=")
+	if !found || name == "" || strings.Count(value, "$(") > strings.Count(value, ")") ||
+		strings.Count(value, "`")%2 != 0 {
 		return false
 	}
 	for i, r := range name {

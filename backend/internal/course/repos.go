@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -78,19 +79,27 @@ func segTargets(cwd, command string, act func(seg string) bool, first bool) []se
 			continue
 		}
 		t := Target{Dir: dir}
-		plain := make([]string, len(words))
-		for i, w := range words {
-			plain[i] = w.text
-		}
-		at := len(plain) - len(launched(slices.Clone(plain)))
-		switch {
-		case at < len(words) && words[at].text == "git":
-			t.Dir = gitDir(t.Dir, words[at+1:])
-		case at < len(words) && words[at].text == "gh":
-			t.Repo, t.Unnamed = ghRepo(words[at+1:])
+		if at := len(words) - len(launched(texts(words))); at < len(words) {
+			switch path.Base(words[at].text) {
+			case "git":
+				t.Dir = gitDir(t.Dir, words[at+1:])
+			case "gh":
+				t.Repo, t.Unnamed = ghRepo(words[at+1:])
+			}
 		}
 		if out = append(out, segTarget{seg, t}); first {
 			return out
+		}
+	}
+	if len(out) > 0 {
+		return out
+	}
+	// One the segments cut apart (hidden) acts in a directory nobody can tell.
+	for _, seg := range hidden(command) {
+		if act(seg) {
+			if out = append(out, segTarget{seg: seg}); first {
+				return out
+			}
 		}
 	}
 	return out
@@ -112,15 +121,21 @@ func (f *Fold) sawDefault(repo, def string) {
 
 // merging is Merging with each segment's push judged against the default branch of the repository it runs in;
 // one the fold cannot place against every default it knows (a push to any of them merges, today's strict reading).
-// cwd is where the command started ("": not known).
-func (f *Fold) merging(command, cwd string) (Merge, bool) {
+// cwd is where the command started ("": not known). output is what it printed ("": it has not run). A bare push merges
+// when it took a default branch along: its output names the branch, before it ran git does (checkedOut); Bare then
+// says that such a push merges.
+func (f *Fold) merging(command, cwd, output string) (Merge, bool) {
 	var m Merge
-	for _, st := range segTargets(cwd, command, func(string) bool { return true }, false) {
+	var branches map[string]string // by directory, the branch a switch of this command left checked out
+	take := func(seg string, t Target) {
 		defs := f.Defaults
-		if r, ok := f.repoOfTarget(st.t); ok && f.defs[r] != "" {
+		if r, ok := f.repoOfTarget(t); ok && f.defs[r] != "" {
 			defs = []string{f.defs[r]}
 		}
-		sm, _ := Merging(st.seg, defs)
+		sm, _ := Merging(seg, defs)
+		if sm.Bare && f.pushesDefault(t.Dir, branches, defs, output) {
+			m.Bare, sm.DefaultPush = true, true
+		}
 		m.PRMerge, m.Auto = m.PRMerge || sm.PRMerge, m.Auto || sm.Auto
 		m.DefaultPush, m.NoVerify = m.DefaultPush || sm.DefaultPush, m.NoVerify || sm.NoVerify
 		if m.PR == 0 {
@@ -128,7 +143,59 @@ func (f *Fold) merging(command, cwd string) (Merge, bool) {
 		}
 		m.Method = cmp.Or(sm.Method, m.Method)
 	}
+	for _, st := range segTargets(cwd, command, func(string) bool { return true }, false) {
+		if w := commandWords(st.seg); len(w) > 1 && w[0] == "git" {
+			if b := branchAfter(w, ""); b != "" {
+				if branches == nil {
+					branches = map[string]string{}
+				}
+				branches[st.t.Dir] = b
+			}
+		}
+		take(st.seg, st.t)
+	}
+	if !m.PRMerge && !m.DefaultPush && !m.NoVerify {
+		for _, seg := range hidden(command) {
+			take(seg, Target{})
+		}
+	}
 	return m, m.PRMerge || m.DefaultPush || m.NoVerify
+}
+
+// pushesDefault reports whether a push of the branch checked out in dir sends one of defs.
+func (f *Fold) pushesDefault(dir string, branches map[string]string, defs []string, output string) bool {
+	if output != "" {
+		for _, m := range pushedBranch.FindAllStringSubmatch(output, -1) {
+			if slices.Contains(defs, m[1]) {
+				return true
+			}
+		}
+		if pushedBranch.MatchString(output) {
+			return false
+		}
+	}
+	if b := branches[dir]; b != "" {
+		return slices.Contains(defs, b)
+	}
+	return f.checkedOut(dir, defs)
+}
+
+// pushedBranch is git's line for a branch a push updated or made: "   a1..b2  master -> master".
+var pushedBranch = regexp.MustCompile(`(?m)^ [ +*].*\S -> (\S+)`)
+
+// checkedOut reports whether the worktree or clone that holds dir stands on one of defs, as git last said; with dir in
+// none (or not known) whether any of them does.
+func (f *Fold) checkedOut(dir string, defs []string) bool {
+	best := -1
+	for i, g := range f.git {
+		if g.Dir != "" && (dir == g.Dir || strings.HasPrefix(dir, g.Dir+"/")) && (best < 0 || len(g.Dir) > len(f.git[best].Dir)) {
+			best = i
+		}
+	}
+	if best >= 0 {
+		return slices.Contains(defs, f.git[best].Branch)
+	}
+	return slices.ContainsFunc(f.git, func(g Git) bool { return g.Branch != "" && slices.Contains(defs, g.Branch) })
 }
 
 // repoOfTarget is the repository a target acts in (owner/name, the first's included); false when not known.
@@ -175,8 +242,8 @@ func (f *Fold) canonical(repo string) string {
 // guardRepo is the repository the guard checks a command's merge in ("": the first), false when it cannot tell:
 // a directory or -R it cannot place, a directory of the session no repository of it holds (the session directory
 // itself), or segments that merge in different repositories. A directory outside the session is the first's.
-func (f *Fold) guardRepo(cwd, command string) (string, bool) {
-	ts := targetsOf(cwd, command, f.guardSeg, false)
+func (f *Fold) guardRepo(cwd, command string, m Merge) (string, bool) {
+	ts := targetsOf(cwd, command, f.guardSeg(m), false)
 	repo := ""
 	for i, t := range ts {
 		r := ""
@@ -238,20 +305,17 @@ func join(dir, p string) string {
 
 // gitDir is the directory git runs in, given its words after git: each -C before the subcommand moves it.
 func gitDir(dir string, words []shellWord) string {
-	for i := 0; i < len(words); i++ {
-		w := words[i].text
+	opts := words[:gitSubAt(texts(words))]
+	for i := 0; i+1 < len(opts); i++ {
 		switch {
-		case w == "-C" && i+1 < len(words):
+		case opts[i].text == "-C":
 			i++
-			if !words[i].readable || strings.ContainsAny(words[i].text, "$`~*?") {
+			if !opts[i].readable || strings.ContainsAny(opts[i].text, "$`~*?") {
 				return ""
 			}
-			dir = join(dir, words[i].text)
-		case w == "-c" || w == "--git-dir" || w == "--work-tree" || w == "--namespace" || w == "--config-env":
+			dir = join(dir, opts[i].text)
+		case slices.Contains(gitValued, opts[i].text):
 			i++
-		case strings.HasPrefix(w, "-"):
-		default:
-			return dir
 		}
 	}
 	return dir
@@ -310,10 +374,6 @@ func cwdAfter(cwd, command string) string {
 	return dir
 }
 
-// ghValueFlags are gh pr flags that take the next word as their value: that word is no pull request.
-var ghValueFlags = map[string]bool{"-b": true, "--body": true, "-t": true, "--subject": true, "-F": true,
-	"--body-file": true, "--match-head-commit": true, "-A": true, "--author-email": true, "-R": true, "--repo": true}
-
 // ghRepo is the owner/name gh names in its words: by -R/--repo, or by a pull request's URL; "" when none. unnamed:
 // one it names cannot be read (built at run time, or not owner/name), so where it acts is not known.
 func ghRepo(words []shellWord) (repo string, unnamed bool) {
@@ -324,7 +384,7 @@ func ghRepo(words []shellWord) (repo string, unnamed bool) {
 			unnamed = true
 		}
 	}
-	pr := len(words) > 0 && words[0].text == "pr"
+	group, plain := "", 0 // pr, and how many words that are no flag came before (pr merge <n>)
 	for i := 0; i < len(words); i++ {
 		w := words[i]
 		switch {
@@ -335,9 +395,15 @@ func ghRepo(words []shellWord) (repo string, unnamed bool) {
 			name(strings.TrimPrefix(w.text, "--repo="), w.readable)
 		case strings.HasPrefix(w.text, "-R") && len(w.text) > 2:
 			name(w.text[2:], w.readable)
-		case ghValueFlags[w.text]:
+		case ghValued("pr", w.text):
 			i++
-		case !pr || i < 2 || strings.HasPrefix(w.text, "-"):
+		case strings.HasPrefix(w.text, "-"):
+		case plain < 2:
+			if plain == 0 {
+				group = w.text
+			}
+			plain++
+		case group != "pr":
 		case !w.readable:
 			unnamed = true // a pull request given at run time may be a URL of any repository
 		default:
@@ -376,14 +442,22 @@ func ownerName(v string) string {
 	return o + "/" + n
 }
 
-// Acts on a segment: merging (a gh pr merge or a push to a default branch), pushing through the gate, releasing.
-func (f *Fold) mergeSeg(seg string) bool {
-	m, ok := Merging(seg, f.Defaults)
-	return ok && (m.PRMerge || m.DefaultPush)
+// Acts on a segment: merging (a gh pr merge or a push to a default branch; a bare push when the command m merges by
+// one), pushing through the gate, releasing.
+func (f *Fold) mergeSeg(m Merge) func(seg string) bool {
+	return func(seg string) bool {
+		s, _ := Merging(seg, f.Defaults)
+		return s.PRMerge || s.DefaultPush || m.Bare && s.Bare
+	}
 }
-func (f *Fold) guardSeg(seg string) bool { _, ok := Merging(seg, f.Defaults); return ok }
-func pushSeg(seg string) bool            { return pushes(seg) }
-func releaseSeg(seg string) bool         { return Releasing(seg) }
+func (f *Fold) guardSeg(m Merge) func(seg string) bool {
+	return func(seg string) bool {
+		s, ok := Merging(seg, f.Defaults)
+		return ok || m.Bare && s.Bare
+	}
+}
+func pushSeg(seg string) bool    { return pushes(seg) }
+func releaseSeg(seg string) bool { return Releasing(seg) }
 
 // tree is a worktree's directory and repository (worktree.added).
 type tree struct{ path, repo string }
@@ -903,7 +977,6 @@ func (f *Fold) pushStarted(o *other, tool string, here mark, background bool) {
 	f.openRepoSpan(event.CourseStepIdGate, o.repo, here)
 }
 
-// pushFinished takes the end of a push in a repository beside the first.
 // stillToMerge: a repository of the cycle whose merge is not done has commits of its own git last told, other than
 // the ones a merge of it took.
 func (f *Fold) stillToMerge() bool {
@@ -984,6 +1057,7 @@ func (f *Fold) pushMoved(tool, cmd, cwd string) {
 	}
 }
 
+// pushFinished takes the end of a push in a repository beside the first.
 func (f *Fold) pushFinished(o *other, tool string, ok bool, at time.Time) {
 	if _, running := o.pushing[tool]; running {
 		if ok {

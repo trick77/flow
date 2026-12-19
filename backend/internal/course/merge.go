@@ -3,6 +3,7 @@ package course
 import (
 	"cmp"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -18,9 +19,13 @@ type Merge struct {
 	PR      int
 	// Auto: gh pr merge --auto, which only turns auto-merge on: guarded like a merge, but nothing merged yet.
 	Auto bool
-	// DefaultPush: a git push whose refspec targets a default branch (a stack fast-forwarded to master).
+	// DefaultPush: a git push whose refspec targets a default branch (a stack fast-forwarded to master), or of every
+	// branch (--all, --mirror).
 	DefaultPush bool
-	// NoVerify: a git push --no-verify, which skips the pre-push gate.
+	// Bare: a git push of whatever is checked out (git push, git push origin HEAD). Only where it runs tells whether
+	// it merges (Fold.merging), so Merging alone matches none.
+	Bare bool
+	// NoVerify: a git push that skips the pre-push gate: --no-verify, or the hooks path moved for the call.
 	NoVerify bool
 	// Method: how the gh pr merge merges, by its flag (merge, squash, rebase; "": none named).
 	Method string
@@ -49,84 +54,191 @@ func shortMethod(w string) string {
 }
 
 // Merging reads a command line for the commands the guard stops: gh pr merge, a git push whose refspec names one of
-// defaults as its target (git push origin top:master, HEAD:main), and a git push --no-verify. Not a shell parser:
-// the words of each segment (adapterkit.Segments) are read, so a command only mentioned in a string (echo "gh pr
-// merge") does not count, and one hidden in a variable or an alias is not seen. Those are the guard's holes, along
-// with gh api and the owner's terminal: it locks the standard paths, it is no sandbox. contract/fixtures/merge.jsonl
-// holds the cases; the sidecar's prefilter must pass every one that matches.
+// defaults as its target (git push origin top:master, HEAD:main), and a git push past the gate (--no-verify). Not a
+// shell parser: the words of each segment (adapterkit.Segments) and of the commands those miss (hidden) are read, so a
+// command only mentioned in a string (echo "gh pr merge") does not count, and one in a variable, an alias or sh -c is
+// not seen. Those are the guard's holes, along with gh api and the owner's terminal: it locks the standard paths, it
+// is no sandbox. contract/fixtures/merge.jsonl holds the cases; the sidecar's prefilter must pass every one that
+// matches.
 func Merging(command string, defaults []string) (Merge, bool) {
 	var m Merge
-	for _, seg := range adapterkit.Segments(command) {
-		words := launched(strings.Fields(seg))
-		switch {
-		case len(words) >= 3 && words[0] == "gh" && words[1] == "pr" && words[2] == "merge":
+	for _, seg := range slices.Concat(adapterkit.Segments(command), hidden(command)) {
+		words := commandWords(seg)
+		if len(words) < 2 {
+			continue
+		}
+		switch words[0] {
+		case "gh":
+			c := ghCallOf(words[1:])
+			if c.group != "pr" || c.verb != "merge" {
+				continue
+			}
 			m.PRMerge = true
-			for _, w := range words[3:] {
+			for _, w := range c.flags {
 				if w == "--auto" {
 					m.Auto = true
 				}
-				if method, ok := mergeMethods[w]; ok {
-					m.Method = method
-				} else if method := shortMethod(w); method != "" {
+				if method := cmp.Or(mergeMethods[w], shortMethod(w)); method != "" {
 					m.Method = method
 				}
+			}
+			for _, w := range c.args {
 				if n, err := strconv.Atoi(strings.TrimPrefix(w, "#")); err == nil && n > 0 && m.PR == 0 {
 					m.PR = n
 				}
 			}
-		case len(words) >= 2 && words[0] == "git":
-			args, ok := pushArgs(words[1:])
+		case "git":
+			args, ok := gitArgs(words[1:], "push")
 			if !ok {
 				continue
 			}
-			if slices.Contains(args, "--no-verify") { // push's -n is --dry-run, not this
-				m.NoVerify = true
-			}
-			if pushesTo(args, defaults) {
-				m.DefaultPush = true
-			}
+			// push's -n is --dry-run, not --no-verify.
+			m.NoVerify = m.NoVerify || slices.Contains(args, "--no-verify") || movesHooks(words)
+			m.DefaultPush = m.DefaultPush || pushesTo(args, defaults)
+			m.Bare = m.Bare || pushesHead(args)
 		}
 	}
 	return m, m.PRMerge || m.DefaultPush || m.NoVerify
 }
 
-// launched drops what runs a command without being it: env with its assignments and options, command, exec,
-// nohup, nice, time, sudo and its options (sudo -u x: the -u value too), timeout with its options and duration.
-func launched(words []string) []string {
-	// A subshell's parentheses: (cd w && git push origin HEAD:master).
-	if len(words) > 0 {
-		words[0] = strings.TrimLeft(words[0], "(")
-		last := len(words) - 1
-		words[last] = strings.TrimRight(words[last], ")")
-		words = slices.DeleteFunc(words, func(w string) bool { return w == "" })
+// hidden are the commands of a command line that adapterkit.Segments cuts apart or leaves inside a word: one with a
+// separator in its quotes (X="a;b" git push), and what a substitution runs (out=$(git push), "$(gh pr merge 5)").
+func hidden(command string) []string {
+	s := adapterkit.JoinLines(command)
+	var out []string
+	from, inDouble, quoted := 0, false, false
+	cut := func(to int) {
+		if quoted {
+			out = append(out, adapterkit.SkipPrefix(s[from:to]))
+		}
+		from, quoted = to+1, false
 	}
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\':
+			i++
+		case c == '"':
+			inDouble = !inDouble
+		case c == '\'' && !inDouble:
+			j := strings.IndexByte(s[i+1:], '\'')
+			if j < 0 {
+				continue
+			}
+			quoted = quoted || strings.ContainsAny(s[i+1:i+1+j], ";&|\n")
+			i += j + 1
+		case c == '`' || c == '$' && i+1 < len(s) && s[i+1] == '(':
+			j := substEnd(s, i)
+			end := j
+			if j == i || s[j] != '`' && s[j] != ')' {
+				end = len(s) // not closed: cut off by a separator
+			}
+			body := strings.TrimLeft(s[i+1:end], "(")
+			out = append(append(out, adapterkit.Segments(body)...), hidden(body)...)
+			quoted = quoted || strings.ContainsAny(body, ";&|\n")
+			i = j
+		case c == ';' || c == '&' || c == '|' || c == '\n':
+			if inDouble {
+				quoted = true
+			} else {
+				cut(i)
+			}
+		}
+	}
+	cut(len(s))
+	return out
+}
+
+// commandWords are a segment's words as its command gets them: quotes taken off, what only launches the command
+// dropped (launched), the command by its name (/usr/bin/git is git).
+func commandWords(seg string) []string {
+	words := launched(texts(shellWords(seg)))
+	if len(words) > 0 {
+		words[0] = path.Base(words[0])
+	}
+	return words
+}
+
+func texts(words []shellWord) []string {
+	out := make([]string, len(words))
+	for i, w := range words {
+		out[i] = w.text
+	}
+	return out
+}
+
+// wrappers are commands that run the command after them, with their options that take the next word as a value. The
+// sidecar's guards know the same ones (guard.ts, SPEC_WRAPPERS).
+var wrappers = map[string][]string{
+	"env": {"-u", "-C", "-S"}, "command": nil, "exec": {"-a"}, "nohup": nil, "nice": {"-n"}, "time": {"-f", "-o"},
+	"sudo":    {"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U"},
+	"xargs":   {"-I", "-n", "-L", "-P", "-d", "-E", "-s", "-a"},
+	"timeout": {"-s", "-k"},
+}
+
+// launched drops what runs a command without being it: wrappers with their options, the assignments after env or
+// sudo, timeout's duration.
+func launched(words []string) []string {
 	for len(words) > 0 {
-		switch words[0] {
-		case "timeout":
-			words = words[1:]
-			for len(words) > 0 && strings.HasPrefix(words[0], "-") {
-				if (words[0] == "-s" || words[0] == "-k") && len(words) > 1 {
-					words = words[1:]
-				}
-				words = words[1:]
-			}
-			if len(words) > 0 {
-				words = words[1:] // the duration
-			}
-		case "env", "command", "exec", "nohup", "nice", "time", "sudo":
-			sudo := words[0] == "sudo"
-			words = words[1:]
-			for len(words) > 0 && (strings.HasPrefix(words[0], "-") || strings.Contains(words[0], "=")) {
-				if sudo && (words[0] == "-u" || words[0] == "-g") && len(words) > 1 {
-					words = words[1:]
-				}
-				words = words[1:]
-			}
-		default:
+		name := path.Base(words[0])
+		valued, ok := wrappers[name]
+		if !ok {
 			return words
+		}
+		words = words[1:]
+		for len(words) > 0 && (strings.HasPrefix(words[0], "-") || strings.Contains(words[0], "=")) {
+			if slices.Contains(valued, words[0]) && len(words) > 1 {
+				words = words[1:]
+			}
+			words = words[1:]
+		}
+		if name == "timeout" && len(words) > 0 {
+			words = words[1:]
 		}
 	}
 	return words
+}
+
+// ghCall is a gh command's words told apart: gh [-R owner/name] <group> [flags] <verb> …, args the words after the
+// verb that are no flag and no flag's value.
+type ghCall struct {
+	group, verb string
+	args, flags []string
+}
+
+// ghValues are, per group, the flags that take the next word as their value; every group has -R/--repo.
+var ghValues = map[string][]string{
+	"pr": {"-b", "--body", "-t", "--subject", "-F", "--body-file", "--match-head-commit", "-A", "--author-email"},
+	"release": {"-t", "--title", "-n", "--notes", "-F", "--notes-file", "--target", "--discussion-category",
+		"--notes-start-tag"},
+	"workflow": {"-r", "--ref", "-f", "--raw-field", "-F", "--field"},
+	"run":      {"-j", "--job", "--json"},
+}
+
+// ghValued: in group's commands the flag w takes the next word as its value.
+func ghValued(group, w string) bool {
+	return w == "-R" || w == "--repo" || slices.Contains(ghValues[group], w)
+}
+
+// ghCallOf reads the words after gh.
+func ghCallOf(words []string) ghCall {
+	var c ghCall
+	for i := 0; i < len(words); i++ {
+		w := words[i]
+		switch {
+		case strings.HasPrefix(w, "-") && len(w) > 1:
+			c.flags = append(c.flags, w)
+			if ghValued(c.group, w) {
+				i++
+			}
+		case c.group == "":
+			c.group = w
+		case c.verb == "":
+			c.verb = w
+		default:
+			c.args = append(c.args, w)
+		}
+	}
+	return c
 }
 
 // version is a tag that reads as a release: 1.2.3, v0.1.166, v2.0.0-rc.1 (three parts: a branch v2.0-migration or
@@ -156,15 +268,17 @@ func Dispatching(command string) bool {
 // job in its place (--job <job id>): the host's read of the failed run finds that one.
 func Rerun(command string) string {
 	for _, seg := range adapterkit.Segments(command) {
-		w := launched(strings.Fields(seg))
-		if len(w) < 2 || w[0] != "gh" ||
-			slices.ContainsFunc(w, func(a string) bool { return a == "-j" || strings.HasPrefix(a, "--job") }) {
+		w := commandWords(seg)
+		if len(w) < 2 || w[0] != "gh" {
 			continue
 		}
-		if plain := ghPlain(w[1:]); len(plain) >= 3 && plain[0] == "run" && plain[1] == "rerun" {
-			if _, err := strconv.ParseUint(plain[2], 10, 64); err == nil {
-				return plain[2]
-			}
+		c := ghCallOf(w[1:])
+		if c.group != "run" || c.verb != "rerun" || len(c.args) == 0 || slices.ContainsFunc(c.flags,
+			func(a string) bool { return a == "-j" || strings.HasPrefix(a, "--job") }) {
+			continue
+		}
+		if _, err := strconv.ParseUint(c.args[0], 10, 64); err == nil {
+			return c.args[0]
 		}
 	}
 	return ""
@@ -173,20 +287,19 @@ func Rerun(command string) string {
 // releases reads a command line for Releasing: dispatched, a release workflow it starts; made, a release of its own.
 func releases(command string) (dispatched, made bool) {
 	for _, seg := range adapterkit.Segments(command) {
-		w := launched(strings.Fields(seg))
+		w := commandWords(seg)
 		if len(w) < 2 {
 			continue
 		}
 		switch w[0] {
 		case "gh":
-			plain := ghPlain(w[1:])
-			switch {
-			case len(plain) >= 3 && plain[0] == "workflow" && plain[1] == "run":
-				if name := strings.ToLower(plain[2]); strings.Contains(name, "release") &&
+			switch c := ghCallOf(w[1:]); {
+			case c.group == "workflow" && c.verb == "run" && len(c.args) > 0:
+				if name := strings.ToLower(c.args[0]); strings.Contains(name, "release") &&
 					!strings.Contains(name, "draft") && !strings.Contains(name, "prerelease") {
 					dispatched = true
 				}
-			case len(plain) >= 2 && plain[0] == "release" && plain[1] == "create" && !slices.Contains(w, "--draft"):
+			case c.group == "release" && c.verb == "create" && !slices.Contains(w, "--draft"):
 				made = true
 			}
 		case "make":
@@ -198,43 +311,67 @@ func releases(command string) (dispatched, made bool) {
 				made = true
 			}
 		case "git":
-			args, ok := pushArgs(w[1:])
-			if !ok || slices.ContainsFunc(args, skipsGate) {
-				continue // a dry run or a delete sends no release
-			}
-			var refs []string
-			for _, a := range args {
-				if !strings.HasPrefix(a, "-") {
-					refs = append(refs, a)
-				}
-			}
-			for _, r := range refs[min(1, len(refs)):] { // the first is the remote
-				_, dst, ok := strings.Cut(strings.TrimPrefix(r, "+"), ":")
-				if !ok {
-					dst = strings.TrimPrefix(r, "+")
-				}
-				if strings.HasPrefix(dst, "refs/tags/") || version.MatchString(dst) {
-					made = true
-				}
-			}
+			made = made || slices.ContainsFunc(pushedRefs(w), isReleaseRef)
 		}
 	}
 	return dispatched, made
+}
+
+// pushedRefs are the names a git push (w, the words from git on) sets on the remote; none for a dry run or a delete.
+func pushedRefs(w []string) []string {
+	args, ok := gitArgs(w[1:], "push")
+	if !ok || slices.ContainsFunc(args, skipsGate) {
+		return nil
+	}
+	refs := refspecs(args)
+	for i, r := range refs {
+		r = strings.TrimPrefix(r, "+")
+		if _, dst, ok := strings.Cut(r, ":"); ok {
+			r = dst
+		}
+		refs[i] = r
+	}
+	return refs
+}
+
+// refspecs are the refspecs among a push's arguments: its words that are no option and no redirection, without the
+// first, the remote.
+func refspecs(args []string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case strings.HasPrefix(a, "-"):
+		case redirect.MatchString(a):
+			if strings.HasSuffix(a, "<") || strings.HasSuffix(a, ">") {
+				i++ // its target is the next word
+			}
+		default:
+			out = append(out, a)
+		}
+	}
+	return out[min(1, len(out)):]
+}
+
+var redirect = regexp.MustCompile(`^\d*[<>]`)
+
+// isReleaseRef: a pushed name that is a tag: refs/tags/…, or one that reads as a release.
+func isReleaseRef(ref string) bool {
+	return strings.HasPrefix(ref, "refs/tags/") || version.MatchString(ref)
 }
 
 // releaseTag is the tag a release command names: gh release create <tag> (its first argument that is no flag or a
 // flag's value), or a tag a git push sends as Releasing reads it (refs/tags/<tag>, a version tag). "" when it names
 // none or the name is built at run time: never a guess.
 func releaseTag(command string) string {
+	command = adapterkit.JoinLines(command) // the segments are looked up in it
 	for _, seg := range adapterkit.Segments(command) {
-		w := launched(strings.Fields(seg))
+		w := commandWords(seg)
 		if len(w) < 2 {
 			continue
 		}
 		switch w[0] {
 		case "gh":
-			plain := ghPlain(w[1:])
-			if len(plain) < 2 || plain[0] != "release" || plain[1] != "create" || slices.Contains(w, "--draft") {
+			if c := ghCallOf(w[1:]); c.group != "release" || c.verb != "create" || slices.Contains(w, "--draft") {
 				continue
 			}
 			if i := strings.Index(command, seg); i >= 0 {
@@ -243,23 +380,8 @@ func releaseTag(command string) string {
 				}
 			}
 		case "git":
-			args, ok := pushArgs(w[1:])
-			if !ok || slices.ContainsFunc(args, skipsGate) {
-				continue
-			}
-			var refs []string
-			for _, a := range args {
-				if !strings.HasPrefix(a, "-") {
-					refs = append(refs, a)
-				}
-			}
-			for _, r := range refs[min(1, len(refs)):] {
-				_, dst, ok := strings.Cut(strings.TrimPrefix(r, "+"), ":")
-				if !ok {
-					dst = strings.TrimPrefix(r, "+")
-				}
-				tag, isRef := strings.CutPrefix(dst, "refs/tags/")
-				if (isRef || version.MatchString(dst)) && plainName(tag) {
+			for _, ref := range pushedRefs(w) {
+				if tag := strings.TrimPrefix(ref, "refs/tags/"); isReleaseRef(ref) && plainName(tag) {
 					return tag
 				}
 			}
@@ -267,11 +389,6 @@ func releaseTag(command string) string {
 	}
 	return ""
 }
-
-// releaseValueFlags are gh release create's flags that take a value as the next word.
-var releaseValueFlags = map[string]bool{"-t": true, "--title": true, "-n": true, "--notes": true, "-F": true,
-	"--notes-file": true, "--target": true, "--discussion-category": true, "--notes-start-tag": true, "-R": true,
-	"--repo": true}
 
 // ghReleaseTag is the tag of the gh release create the command begins with: the first word after create that is no
 // flag or a flag's value.
@@ -290,7 +407,7 @@ func ghReleaseTag(command string) string {
 			}
 			return ""
 		case strings.HasPrefix(w.text, "-"):
-			if releaseValueFlags[w.text] {
+			if ghValued("release", w.text) {
 				i++
 			}
 		case w.readable && plainName(w.text):
@@ -313,8 +430,9 @@ type shellWord struct {
 	readable bool
 }
 
-// shellWords reads the words of the first command in a command line, up to an unquoted ;, &, |, newline or comment.
-// Not a shell: no aliases, globs, brace or tilde expansion; enough to read a flag's quoted value.
+// shellWords reads the words of the first command in a command line, up to an unquoted ;, &, |, newline or comment
+// (# before a digit is none: gh pr merge #77). A subshell's parentheses end a word and are in none. Not a shell: no
+// aliases, globs, brace or tilde expansion; enough to read a flag's quoted value.
 func shellWords(s string) []shellWord {
 	var out []shellWord
 	var b strings.Builder
@@ -329,12 +447,12 @@ func shellWords(s string) []shellWord {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch {
-		case c == ' ' || c == '\t' || c == '\r':
+		case c == ' ' || c == '\t' || c == '\r' || c == '(' || c == ')':
 			flush()
 		case c == ';' || c == '&' || c == '|' || c == '\n':
 			flush()
 			return out
-		case c == '#' && !open:
+		case c == '#' && !open && (i+1 == len(s) || s[i+1] < '0' || s[i+1] > '9'):
 			return out
 		case c == '\\':
 			open = true
@@ -473,23 +591,6 @@ func flagValue(command string, names ...string) (string, bool) {
 	return value, true
 }
 
-// ghPlain are gh's words without its flags and their values (-R owner/repo, --ref master, -f k=v).
-func ghPlain(words []string) []string {
-	var out []string
-	for i := 0; i < len(words); i++ {
-		w := words[i]
-		switch {
-		case w == "-R" || w == "--repo" || w == "--ref" || w == "-r" || w == "-f" || w == "-F" ||
-			w == "--field" || w == "--raw-field" || w == "--json":
-			i++
-		case strings.HasPrefix(w, "-"):
-		default:
-			out = append(out, w)
-		}
-	}
-	return out
-}
-
 // MovesGit reports whether a command line may have moved HEAD or a remote-tracking ref: a git command that does
 // (commit, rebase, reset, push), or a push or merge through a wrapper (make push, a script).
 func MovesGit(command string) bool {
@@ -500,11 +601,11 @@ func MovesGit(command string) bool {
 // a reading one (status, log, diff), not a word that only contains "git" (.gitignore, github.com).
 func runsGit(command string) bool {
 	for _, seg := range adapterkit.Segments(command) {
-		w := launched(strings.Fields(seg))
+		w := commandWords(seg)
 		if len(w) < 2 || w[0] != "git" {
 			continue
 		}
-		if sub := gitSubcommand(w[1:]); moving[sub] {
+		if i := gitSubAt(w[1:]); i < len(w)-1 && moving[w[i+1]] {
 			return true
 		}
 	}
@@ -516,30 +617,39 @@ var moving = map[string]bool{"commit": true, "rebase": true, "reset": true, "mer
 	"fetch": true, "checkout": true, "switch": true, "cherry-pick": true, "am": true, "revert": true, "push": true,
 	"branch": true, "update-ref": true, "worktree": true, "stash": true}
 
-// gitSubcommand is the first word after git's own options.
-func gitSubcommand(words []string) string {
+// gitValued are git's own options that take the next word as their value.
+var gitValued = []string{"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
+
+// gitSubAt is the index of the subcommand in the words after git, past git's own options; len(words) when there is
+// none.
+func gitSubAt(words []string) int {
 	for i := 0; i < len(words); i++ {
 		switch w := words[i]; {
-		case w == "-C" || w == "-c" || w == "--git-dir" || w == "--work-tree" || w == "--namespace" ||
-			w == "--super-prefix" || w == "--config-env":
+		case slices.Contains(gitValued, w):
 			i++
-		case strings.HasPrefix(w, "-"):
-		default:
-			return w
+		case !strings.HasPrefix(w, "-"):
+			return i
 		}
 	}
-	return ""
+	return len(words)
+}
+
+// movesHooks: git's own options (w, the words from git on) move the hooks path, so no pre-push gate runs.
+func movesHooks(w []string) bool {
+	return slices.ContainsFunc(w[1:1+gitSubAt(w[1:])], func(o string) bool {
+		return strings.Contains(strings.ToLower(o), "core.hookspath")
+	})
 }
 
 // pushes reports whether a command line runs a git push that the pre-push gate runs in: not --no-verify, not with
 // the hooks path moved, not a dry run, not a delete (--delete, -d, or a :<dst> refspec).
 func pushes(command string) bool {
 	for _, seg := range adapterkit.Segments(command) {
-		words := launched(strings.Fields(seg))
-		if len(words) < 2 || words[0] != "git" || strings.Contains(seg, "core.hooksPath") {
+		words := commandWords(seg)
+		if len(words) < 2 || words[0] != "git" || movesHooks(words) {
 			continue
 		}
-		args, ok := pushArgs(words[1:])
+		args, ok := gitArgs(words[1:], "push")
 		if ok && !slices.ContainsFunc(args, skipsGate) {
 			return true
 		}
@@ -560,15 +670,12 @@ func skipsGate(a string) bool {
 	return false
 }
 
-// pushArgs are the words after push, when the git words (git's own options first) run push.
-func pushArgs(words []string) ([]string, bool) { return gitArgs(words, "push") }
-
 // changesWork reports whether a command line runs a git command that changes what the branch itself holds: a commit, a
 // revert, commits or patches taken in, a hard reset. Not a rebase, merge or pull: those bring the base up to date
 // before a push.
 func changesWork(command string) bool {
 	return slices.ContainsFunc(adapterkit.Segments(command), func(seg string) bool {
-		words := launched(strings.Fields(seg))
+		words := commandWords(seg)
 		if len(words) < 2 || words[0] != "git" {
 			return false
 		}
@@ -585,47 +692,72 @@ func changesWork(command string) bool {
 
 // gitArgs are the words after sub, when the git words (git's own options first) run that subcommand.
 func gitArgs(words []string, sub string) ([]string, bool) {
-	for i := 0; i < len(words); i++ {
-		w := words[i]
-		switch {
-		case w == sub:
-			return words[i+1:], true
-		case w == "-C" || w == "-c" || w == "--git-dir" || w == "--work-tree" || w == "--namespace" ||
-			w == "--super-prefix" || w == "--config-env":
-			i++ // the option's value
-		case strings.HasPrefix(w, "-"):
-		default:
-			return nil, false
-		}
+	if i := gitSubAt(words); i < len(words) && words[i] == sub {
+		return words[i+1:], true
 	}
 	return nil, false
 }
 
-// pushesTo reports whether a push's refspecs name a default branch as target: <src>:<dst> with dst a default (or
-// refs/heads/<default>), or a bare <default> refspec after the remote.
+// pushesTo reports whether a push sends a default branch: a refspec <src>:<dst> with dst a default (or
+// refs/heads/<default>), a bare <default> one, or every branch (--all, --branches, --mirror).
 func pushesTo(args, defaults []string) bool {
-	var plain []string
-	for _, a := range args {
-		if !strings.HasPrefix(a, "-") {
-			plain = append(plain, a)
-		}
+	if slices.ContainsFunc(args, allBranches) {
+		return !slices.ContainsFunc(args, dryPush)
 	}
-	for i, a := range plain {
-		a = strings.TrimPrefix(a, "+")
-		dst := a
-		if _, d, ok := strings.Cut(a, ":"); ok {
-			dst = d
-		} else if i == 0 {
-			continue // the remote
+	return slices.ContainsFunc(refspecs(args), func(r string) bool {
+		r = strings.TrimPrefix(r, "+")
+		if _, dst, ok := strings.Cut(r, ":"); ok {
+			r = dst
 		}
-		dst = strings.TrimPrefix(dst, "refs/heads/")
-		for _, d := range defaults {
-			if d != "" && dst == d {
-				return true
+		r = strings.TrimPrefix(r, "refs/heads/")
+		return r != "" && slices.Contains(defaults, r)
+	})
+}
+
+// pushesHead reports whether a push sends the checked-out branch under its own name: it names no refspec, or HEAD.
+// Not a dry run, a delete, the tags alone or every branch (pushesTo).
+func pushesHead(args []string) bool {
+	if slices.ContainsFunc(args, func(a string) bool {
+		return dryPush(a) || allBranches(a) || a == "--delete" || a == "-d" || a == "--tags"
+	}) {
+		return false
+	}
+	refs := refspecs(args)
+	return len(refs) == 0 || slices.ContainsFunc(refs, func(r string) bool {
+		r = strings.TrimPrefix(r, "+")
+		return r == "HEAD" || r == "@"
+	})
+}
+
+func dryPush(a string) bool { return a == "--dry-run" || a == "-n" }
+
+func allBranches(a string) bool { return a == "--all" || a == "--branches" || a == "--mirror" }
+
+// branchAfter is the branch checked out after a git command (w, the words from git on) that began on branch: a
+// switch or checkout names the next one. A checkout of files keeps it, and so does one that reads as a file.
+func branchAfter(w []string, branch string) string {
+	i := gitSubAt(w[1:])
+	if i >= len(w)-1 || (w[i+1] != "switch" && w[i+1] != "checkout") {
+		return branch
+	}
+	sub, args := w[i+1], w[i+2:]
+	var names []string
+	for j := 0; j < len(args); j++ {
+		switch a := args[j]; {
+		case a == "--":
+			return branch
+		case slices.Contains([]string{"-c", "-C", "-b", "-B", "--create", "--force-create", "--orphan"}, a):
+			if j+1 < len(args) {
+				return args[j+1]
 			}
+		case !strings.HasPrefix(a, "-") && !redirect.MatchString(a):
+			names = append(names, a)
 		}
 	}
-	return false
+	if len(names) != 1 || sub == "checkout" && strings.Contains(names[0], ".") {
+		return branch
+	}
+	return names[0]
 }
 
 // PushedTo is the repository (owner/name) a push's output names: git's "To <remote>" line, a URL

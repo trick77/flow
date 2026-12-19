@@ -14,6 +14,7 @@ import type {
   ToolStarted,
 } from "./contract/events.gen.js";
 import { headBytes } from "./limits.js";
+import { joinLines } from "./shell.js";
 import { numOf, obj, str } from "./util.js";
 
 const KINDS: Record<string, ToolKind> = {
@@ -247,7 +248,7 @@ export function pullRequestRef(
 // newlines one after another, so a multi-line command line holds one command
 // per line.
 function runsPRCreate(command: string): boolean {
-  for (const seg of command.split(SHELL_SEPARATORS)) {
+  for (const seg of joinLines(command).split(SHELL_SEPARATORS)) {
     if (startsPRCreate(seg)) return true;
   }
   return false;
@@ -269,9 +270,13 @@ const COMMAND_KEYWORDS = new Set([
 ]);
 
 // ASSIGNMENT is a shell variable assignment, NAME=value: NAME is an
-// identifier (a letter or _ first, then letters, digits and _), and the value
-// holds no space, so a quoted value is several words.
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=[^ \t\r]*$/;
+// identifier (a letter or _ first, then letters, digits and _).
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+
+// FIRST_WORD is a segment's first word with the blanks after it: blanks
+// inside closed quotes belong to the word.
+const FIRST_WORD =
+  /^((?:"(?:[^"\\]|\\[^])*"|'[^']*'|\\[^]|[^ \t\r"'\\])+)(?:[ \t\r]+|$)/;
 
 // startsPRCreate reports whether the segment's command is gh pr create once
 // what may stand in front of it is dropped: the opening parentheses of a
@@ -283,7 +288,7 @@ const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=[^ \t\r]*$/;
 function startsPRCreate(seg: string): boolean {
   let s = seg.replace(/^[ \t\r(]+/, "");
   for (;;) {
-    const m = /^([^ \t\r]+)(?:[ \t\r]+|$)/.exec(s);
+    const m = FIRST_WORD.exec(s);
     if (m === null) break;
     if (!COMMAND_KEYWORDS.has(m[1]) && !ASSIGNMENT.test(m[1])) break;
     s = s.slice(m[0].length).replace(/^[ \t\r(]+/, "");

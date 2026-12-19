@@ -36,3 +36,34 @@
 {"case":"repo named with -R","command":"cd /w/s/flow && gh pr merge 7 -R trick77/ship --squash","defaults":["master"],"cwd":"/w/s/flow","dir":"/w/s/flow","repo":"trick77/ship","out":{"prMerge":true,"pr":7}}
 {"case":"cd into a variable","command":"cd $REPO && gh pr merge 3","defaults":["master"],"cwd":"/w/s/flow","dir":"","out":{"prMerge":true,"pr":3}}
 {"case":"cd home","command":"cd ~/ship && git push origin HEAD:master","defaults":["master"],"cwd":"/w/s/flow","dir":"","out":{"defaultPush":true}}
+{"case":"quoted refspec","command":"git push origin \"HEAD:master\"","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"single-quoted refspec","command":"git push origin 'HEAD:master'","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"gh flag before the group","command":"gh -R o/r pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"gh flag before the verb","command":"gh pr --repo o/r merge 5 --rebase","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a flag's number is no pull request","command":"gh pr merge --subject 7 12","defaults":["master"],"out":{"prMerge":true,"pr":12}}
+{"case":"gh by path","command":"/usr/bin/gh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"git by path behind sudo","command":"sudo /usr/bin/git push origin HEAD:master","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"behind a quoted assignment","command":"X=\"a b\" git push origin HEAD:master","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"behind an assignment with a quoted separator","command":"X=\"a;b\" git push origin HEAD:master","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"over two lines","command":"git push \\\n  origin HEAD:master","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"a word over two lines","command":"git pu\\\nsh origin HEAD:master","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"hooks path moved","command":"git -c core.hooksPath=/dev/null push origin feature","defaults":["master"],"out":{"noVerify":true}}
+{"case":"hooks path moved, other case","command":"git -c core.hookspath= push origin feature","defaults":["master"],"out":{"noVerify":true}}
+{"case":"behind xargs","command":"echo 5 | xargs gh pr merge","defaults":["master"],"out":{"prMerge":true}}
+{"case":"behind env -u","command":"env -u X gh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"behind nice -n","command":"nice -n 5 git push origin HEAD:master","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"in a substitution","command":"out=$(git push origin HEAD:master 2>&1); echo \"$out\"","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"in a quoted substitution","command":"echo \"$(gh pr merge 5)\"","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"in backquotes","command":"echo `git push origin HEAD:master`","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"after a heredoc with an apostrophe","command":"cat > m <<EOF\ndon't\nEOF\ngit push origin HEAD:master","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"after a comment with an apostrophe","command":"# don't wait\ngh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a subshell with a redirect","command":"(git push origin HEAD:master) 2>&1 | tail -3","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"every branch","command":"git push --all","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"a mirror","command":"git push --mirror origin","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"a quoted directory with a blank","command":"git -C \"/w/s/my repo\" push origin HEAD:master","defaults":["master"],"cwd":"/w/s/flow","dir":"/w/s/my repo","out":{"defaultPush":true}}
+{"case":"repo named before the group","command":"gh -R trick77/ship pr merge 7","defaults":["master"],"cwd":"/w/s/flow","dir":"/w/s/flow","repo":"trick77/ship","out":{"prMerge":true,"pr":7}}
+{"case":"merge only mentioned in quotes","command":"echo \"gh pr merge 5\"","defaults":["master"],"out":null}
+{"case":"merge in a commit message","command":"git commit -m \"gh pr merge comes later\"","defaults":["master"],"out":null}
+{"case":"an escaped backslash joins nothing","command":"echo \\\\\ngit status","defaults":["master"],"out":null}
+{"case":"gh of another repository viewed","command":"gh -R o/r pr view 5","defaults":["master"],"out":null}
+{"case":"tags only","command":"git push --tags","defaults":["master"],"out":null}
