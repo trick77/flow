@@ -637,6 +637,22 @@ describe("Sidebar", () => {
     expect(kids()).toEqual(["Kid a"]);
   });
 
+  it("keeps the saved folds while the list has not loaded, though a stream frame already listed a session", () => {
+    const list = [lead(), kid("a"), s({ id: "plain", title: "Plain" })];
+    const first = renderSidebar({ sessions: list });
+    fireEvent.click(chevron());
+    first.unmount();
+    // Before the first load answers only the frame's session is known; a
+    // failed load knows no more.
+    const early = renderSidebar({
+      sessions: [s({ id: "plain", title: "Plain" })],
+      loaded: false,
+    });
+    early.update({ loaded: true, error: "internal" });
+    early.update({ sessions: list, loaded: true, error: null });
+    expect(kids()).toEqual(["Kid a"]);
+  });
+
   it("selects a main session on the first click, folds its children on a click on the selected row", () => {
     const plainRow = () =>
       document.querySelector('[data-session="plain"] > .srow') as HTMLElement;
