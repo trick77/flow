@@ -70,7 +70,8 @@ func Merging(command string, defaults []string) (Merge, bool) {
 		switch words[0] {
 		case "gh":
 			c := ghCallOf(words[1:])
-			if c.group != "pr" || c.verb != "merge" {
+			// --disable-auto only turns auto-merge off: it merges nothing.
+			if c.group != "pr" || c.verb != "merge" || slices.Contains(c.flags, "--disable-auto") {
 				continue
 			}
 			m.PRMerge = true
@@ -600,6 +601,32 @@ func flagValue(command string, names ...string) (string, bool) {
 // (commit, rebase, reset, push), or a push or merge through a wrapper (make push, a script).
 func MovesGit(command string) bool {
 	return runsGit(command) || strings.Contains(command, "push") || strings.Contains(command, "merge")
+}
+
+// taskRunners run a named target: make push, npm run push.
+var taskRunners = map[string]bool{"make": true, "just": true, "task": true, "npm": true, "pnpm": true, "yarn": true}
+
+// pushesAny reports whether a command line pushes in one of its segments: a git push, a command named for it
+// (./scripts/push.sh, git-push-all) or a task runner's push target (make push). Not git stash push, nor a word that
+// only mentions it (grep push).
+func pushesAny(command string) bool {
+	for _, seg := range slices.Concat(adapterkit.Segments(command), hidden(command)) {
+		w := commandWords(seg)
+		switch {
+		case len(w) == 0:
+		case w[0] == "git":
+			if _, ok := gitArgs(w[1:], "push"); ok {
+				return true
+			}
+		case strings.Contains(w[0], "push"):
+			return true
+		case taskRunners[w[0]] && slices.ContainsFunc(w[1:], func(a string) bool {
+			return !strings.HasPrefix(a, "-") && strings.Contains(a, "push")
+		}):
+			return true
+		}
+	}
+	return false
 }
 
 // runsGit reports whether a command line runs a git command that can move HEAD or a ref in one of its segments: not

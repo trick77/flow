@@ -162,3 +162,23 @@ func TestReleaseTag(t *testing.T) {
 		}
 	}
 }
+
+// A push passed clears a failed one only when the command pushed: git push, a push script, a task runner's target.
+func TestPushesAny(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		"git push origin feature":         true,
+		"cd w && git -C x push":           true,
+		"make push":                       true,
+		"npm run push":                    true,
+		"./scripts/push.sh":               true,
+		"out=$(git push 2>&1)":            true,
+		"git stash push -m wip":           false,
+		"grep -rn push src":               false,
+		"echo git push":                   false,
+		"make test && grep push Makefile": false,
+	} {
+		if got := pushesAny(cmd); got != want {
+			t.Errorf("pushesAny(%q) = %v, want %v", cmd, got, want)
+		}
+	}
+}

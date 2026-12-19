@@ -1973,7 +1973,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		if changesWork(cmd) {
 			f.acceptanceStale()
 		}
-		if strings.Contains(cmd, "push") {
+		if pushesAny(cmd) {
 			f.pushFailed = false // a push through a wrapper (make push, a script) passed
 		}
 		m, found := f.merging(cmd, cmp.Or(p.Cwd, f.shellCwd()), p.Output, false)
