@@ -303,7 +303,7 @@ func (s *Service) lookup(ctx context.Context, short string, gen uint64) (lookup,
 		l.id, l.archived = list[0].ID, over(list[0]) || stale
 	}
 	if l.archived {
-		s.forget(l.id)
+		s.Forget(l.id)
 	}
 	if stale {
 		return l, nil

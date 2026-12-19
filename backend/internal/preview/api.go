@@ -159,15 +159,6 @@ const (
 // on the same port is another session's and never shows under this one's address.
 func over(se sessions.Session) bool { return se.ArchivedAt != nil || se.EndedAt != nil }
 
-// forget drops what the service keeps of a session that is gone or archived, its request log included.
-func (s *Service) forget(id string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.opened, id)
-	delete(s.strays, id)
-	delete(s.touched, id)
-	s.dropLogLocked(id)
-}
 
 // logFor is the session's request log, made when it has none; nil when Forget named the session since begin
 // returned gen. Taken while the request's begin holds (its end comes before a proxied stream ends): record later
@@ -240,10 +231,16 @@ func (s *Service) sweep(now time.Time) {
 // its request log included: the next preview request asks the store again and answers as for an archived session, instead of
 // passing through for up to lookupTTL.
 // A request in flight meanwhile (begin) may have read the session before the archive: it learns from forgotten that
-// the session is gone, and neither caches, serves, touches, logs nor opens a port for it.
+// the session is gone, and neither caches, serves, touches, logs nor opens a port for it. Every path that finds a
+// session gone or archived (a lookup, a list, a log read) forgets it so.
 func (s *Service) Forget(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.forgetLocked(id)
+}
+
+// forgetLocked is Forget; s.mu is held.
+func (s *Service) forgetLocked(id string) {
 	delete(s.opened, id)
 	delete(s.strays, id)
 	delete(s.touched, id)
@@ -487,7 +484,7 @@ func (a *API) ReadPreviewLog(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("sessionId")
 	se, err := a.s.sessions.Get(r.Context(), id)
 	if errors.Is(err, sessions.ErrNotFound) {
-		a.s.forget(id)
+		a.s.Forget(id)
 		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeNotFound, ""))
 		return
 	}
@@ -498,7 +495,7 @@ func (a *API) ReadPreviewLog(w http.ResponseWriter, r *http.Request) {
 	items := []apitypes.PreviewRequest{}
 	if over(se) {
 		// Its log went with the archive or the end.
-		a.s.forget(id)
+		a.s.Forget(id)
 		httpapi.WriteJSON(w, http.StatusOK, apitypes.PreviewLog{Items: items})
 		return
 	}
@@ -515,14 +512,14 @@ func (a *API) ReadPreviewLog(w http.ResponseWriter, r *http.Request) {
 func (s *Service) ready(ctx context.Context, id string, warm func(context.Context) (flowdproto.API, error)) (flowdproto.API, error) {
 	se, err := s.sessions.Get(ctx, id)
 	if errors.Is(err, sessions.ErrNotFound) {
-		s.forget(id)
+		s.Forget(id)
 		return nil, apitypes.Fail(apitypes.ErrorCodeNotFound, "")
 	}
 	if err != nil {
 		return nil, err
 	}
 	if over(se) {
-		s.forget(id)
+		s.Forget(id)
 		return nil, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
 	}
 	api, err := warm(ctx)

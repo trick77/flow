@@ -363,6 +363,23 @@ func TestService_Forget(t *testing.T) {
 	}
 }
 
+// A session found archived by another path than Forget (the list, no archive told) drops its host's cached lookup
+// too: the preview host answers as archived at once, not after lookupTTL.
+func TestService_foundArchivedDropsTheLookup(t *testing.T) {
+	r := newRig(t)
+	if w := r.get(hostA, "/", true, nil); w.Code == http.StatusNotFound {
+		t.Fatalf("live session: %d", w.Code)
+	}
+	archived := time.Now()
+	r.store.m[idA] = sessions.Session{ID: idA, ArchivedAt: &archived}
+	if w := r.call(r.s.API().ListPreviews, "GET", idA, "", ""); errCode(t, w) != apitypes.ErrorCodeSessionArchived {
+		t.Fatalf("list: %d %s", w.Code, w.Body)
+	}
+	if w := r.get(hostA, "/", true, nil); w.Code != http.StatusNotFound {
+		t.Errorf("preview host after the list found it archived: %d", w.Code)
+	}
+}
+
 // An ended session serves no preview: whatever listens on its port by now is another session's.
 func TestPreview_ended(t *testing.T) {
 	r := newRig(t)
