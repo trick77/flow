@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 
-import type { Effort, Schedule, SchedulePreview } from "../api/types.gen";
+import type { Schedule, SchedulePreview } from "../api/types.gen";
 import { resetCatalog } from "../composer/catalog";
 import { resources } from "../i18n/resources";
 import { json, routeFetch, type Answer } from "../test/routeFetch";
@@ -35,17 +35,6 @@ const preview = (over: Partial<SchedulePreview> = {}): SchedulePreview => ({
 });
 
 const PARSE = "POST /api/schedules/parse";
-
-// leveled is the catalog with an agent that names efforts: still no effort
-// is offered, every schedule runs on its model's default.
-const leveled = {
-  ...catalog,
-  providers: catalog.providers.map((p) => ({
-    ...p,
-    efforts: ["low", "medium", "high", "xhigh", "max"] as Effort[],
-    defaultEffort: "high" as const,
-  })),
-};
 
 function renderDialog(
   routes: Record<string, Answer | Answer[]>,
@@ -152,12 +141,12 @@ describe("ScheduleDialog", () => {
   it("creates with the text and the slot shown, on the model's default effort", async () => {
     const made = schedule({ id: "new" });
     const { sent, onSaved } = renderDialog({
-      "GET /api/agents": json(200, leveled),
+      "GET /api/agents": json(200, catalog),
       [PARSE]: json(200, preview()),
       "POST /api/schedules": json(201, made),
     });
     await ready();
-    // The agent names efforts, yet none is offered.
+    // No effort is offered: every schedule runs on its model's default.
     expect(screen.queryByRole("button", { name: /^Effort/ })).toBeNull();
     expect(screen.queryByText("Effort")).toBeNull();
     type(en.name, "  Versions ");
@@ -226,13 +215,12 @@ describe("ScheduleDialog", () => {
     });
   });
 
-  // editLeveled opens a schedule stored with an effort, on a catalog whose
-  // agent names efforts.
+  // editLeveled opens a schedule stored with an effort.
   const editLeveled = async () => {
     const edited = schedule({ effort: "max" });
     const { sent } = renderDialog(
       {
-        "GET /api/agents": json(200, leveled),
+        "GET /api/agents": json(200, catalog),
         "PATCH /api/schedules/sc1": json(200, edited),
       },
       edited,

@@ -1863,8 +1863,6 @@
           "id": { "type": "string" },
           "label": { "type": "string" },
           "via": { "type": "string", "description": "Provider of the stored key the model runs on (sets its env var); can differ from the provider id in the model id." },
-          "efforts": { "type": "array", "items": { "$ref": "#/components/schemas/Effort" }, "description": "The effort levels this model takes, least to most, without default (always offered), in place of the provider's. Absent: the provider's efforts apply." },
-          "defaultEffort": { "$ref": "#/components/schemas/Effort", "description": "The effort a new session on this model gets unless the owner picks another." },
           "spec": { "type": "boolean", "description": "A spec session (kind spec) may run on this model now: the model writes specs and at least one model that reads its plan (specReviewers) can run. Absent: false." },
           "specReviewers": { "type": "array", "items": { "type": "string" }, "description": "Labels of the models that read the plan of a spec session on this model, each an OpenCode one with a stored key. Only with spec." }
         }
@@ -1878,8 +1876,6 @@
           "claudeAuths": { "type": "array", "items": { "$ref": "#/components/schemas/ClaudeAuth" }, "description": "For claude, the credential modes usable now: subscription_token when a token is stored, subscription_login when the home volume holds a login, api_key when a key is stored." },
           "models": { "type": "array", "items": { "$ref": "#/components/schemas/ModelInfo" } },
           "defaultModel": { "type": "string", "description": "Id of the model a new session gets unless the owner picks another; one of models." },
-          "efforts": { "type": "array", "items": { "$ref": "#/components/schemas/Effort" }, "description": "The effort levels the agent takes, least to most, without default (always offered). A model may name its own in their place. Absent: the agent takes no effort, except on a model that names its own. A model without a level runs it lowered (Claude Code downgrades it)." },
-          "defaultEffort": { "$ref": "#/components/schemas/Effort", "description": "The effort a new session gets unless the owner picks another." },
           "compositions": { "type": "array", "items": { "$ref": "#/components/schemas/Composition" } }
         }
       },

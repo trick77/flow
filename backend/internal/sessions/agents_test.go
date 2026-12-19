@@ -281,18 +281,12 @@ func TestCatalog_planReviewers(t *testing.T) {
 	}
 }
 
-// Every effort an OpenCode model offers has a variant the adapter runs it at; its default is default, which sends none.
+// Every effort an OpenCode model takes has a variant the adapter runs it at.
 func TestOpencodeEffortsHaveVariants(t *testing.T) {
-	for _, m := range providerSpecs[apitypes.ProviderOpencode].Models {
-		if len(m.Efforts) == 0 {
-			continue
-		}
-		if m.DefaultEffort != apitypes.EffortDefault {
-			t.Errorf("%s starts at %q, want default", m.ID, m.DefaultEffort)
-		}
-		for _, e := range m.Efforts {
-			if opencode.Variant(m.ID, event.Effort(e)) == "" {
-				t.Errorf("%s offers %q, the adapter has no variant for it", m.ID, e)
+	for id, efforts := range providerSpecs[apitypes.ProviderOpencode].ModelEfforts {
+		for _, e := range efforts {
+			if opencode.Variant(id, event.Effort(e)) == "" {
+				t.Errorf("%s takes %q, the adapter has no variant for it", id, e)
 			}
 		}
 	}

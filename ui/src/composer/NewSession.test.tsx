@@ -600,18 +600,6 @@ describe("NewSession", () => {
     expect(props.onCreated).not.toHaveBeenCalled();
   });
 
-  const withEfforts: AgentCatalog = {
-    ...catalog,
-    providers: [
-      {
-        ...catalog.providers[0],
-        efforts: ["low", "medium", "high", "xhigh", "max"],
-        defaultEffort: "default",
-      },
-      catalog.providers[1],
-    ],
-  };
-
   it("offers no effort, sends none and remembers none, whatever was stored", async () => {
     window.localStorage.setItem(
       PREFS_KEY,
@@ -622,7 +610,7 @@ describe("NewSession", () => {
         modelEfforts: { "claude:claude-opus-5-5": "max" },
       }),
     );
-    serve(withEfforts);
+    serve(catalog);
     const props = view();
     await box();
     const model = screen.getByRole("button", {
