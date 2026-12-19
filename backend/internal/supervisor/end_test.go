@@ -179,3 +179,28 @@ func TestEndSession_processes(t *testing.T) {
 		}
 	}
 }
+
+// A terminal that does not close fails the end, but every later step runs all the same: the host stops and the
+// directory's processes are looked for. The answer is a plain error, never ErrCleanupIncomplete (Flow takes that as
+// ended).
+func TestEndSession_terminalFailsStepsRun(t *testing.T) {
+	r := newTermRig(t)
+	ctx := context.Background()
+	writeDemoSpec(t, r.sv)
+	startTerminals(t, r, map[string]string{"s-s1-1": "s1"})
+	// The exit status cannot be removed: CloseTerminal fails after the unit stopped.
+	exit := filepath.Join(r.root, layout.TerminalExitFile("s-s1-1"))
+	if err := os.MkdirAll(exit, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(exit, "x"), "")
+	looked := 0
+	r.sv.killProcs = func(context.Context, []string) error { looked++; return nil }
+	err := r.sv.EndSession(ctx, "s1")
+	if err == nil || errors.Is(err, flowdproto.ErrCleanupIncomplete) {
+		t.Errorf("end with a terminal left: %v, want a plain error", err)
+	}
+	if looked != 1 {
+		t.Errorf("processes looked for %d times, want 1", looked)
+	}
+}
