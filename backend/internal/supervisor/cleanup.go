@@ -57,7 +57,7 @@ func (s *Supervisor) startCleanup(ctx context.Context, j flowdproto.JobSpec) (fl
 				return nil, nil, fmt.Errorf("session %s: %w", id, err)
 			}
 		}
-		if err := s.closeProjectTerminals(ctx, pd, j.SessionIDs); err != nil {
+		if err := s.closeTerminalsIn(ctx, layout.ProjectWork(pd), j.SessionIDs); err != nil {
 			return nil, nil, err
 		}
 		root := s.o.Root
@@ -101,7 +101,7 @@ func (s *Supervisor) startRepoCleanup(ctx context.Context, j flowdproto.JobSpec)
 				return nil, nil, fmt.Errorf("session %s: %w", id, err)
 			}
 		}
-		if err := s.closeTerminalsIn(ctx, layout.Checkout(pd, dir)); err != nil {
+		if err := s.closeTerminalsIn(ctx, layout.Checkout(pd, dir), nil); err != nil {
 			return nil, nil, err
 		}
 		root := s.o.Root
@@ -180,7 +180,7 @@ func (s *Supervisor) stopJobUnit(ctx context.Context, id string) error {
 
 // dropArchivedSession removes what an archived session left in the sandbox before a repository cleanup removes a
 // checkout: as an archive does (StopSession with remove, its worktrees in every repository while their checkouts still
-// exist), then flowd forgets it (dropSession). Flow deletes the session before the cleanup, which frees its name: when
+// exist; flowd forgets it there too). Flow deletes the session before the cleanup, which frees its name: when
 // its directory now belongs to another session (inUseByAnother), or its spec is missing or unreadable, only what is
 // keyed by the session id goes (dropSessionByID), nothing by the directory. Leftovers are logged, not returned: a
 // worktree of the checkout left behind makes the job keep the checkout.
@@ -191,7 +191,7 @@ func (s *Supervisor) dropArchivedSession(ctx context.Context, id string) error {
 			s.o.Log.Warn("repo cleanup: session spec unreadable: only what its id names goes", "session", id,
 				"err", err)
 		}
-		return s.dropSessionByID(ctx, id, false)
+		return s.dropSessionByID(ctx, id, true)
 	}
 	if s.inUseByAnother(ctx, id, sp) {
 		s.o.Log.Warn("repo cleanup: session directory belongs to another session: only what its id names goes",
@@ -204,11 +204,6 @@ func (s *Supervisor) dropArchivedSession(ctx context.Context, id string) error {
 	case errors.Is(err, flowdproto.ErrCleanupIncomplete):
 		s.o.Log.Warn("repo cleanup: session leftovers not all removed", "session", id, "err", err)
 	default:
-		return err
-	}
-	if err := s.dropSession(ctx, id); errors.Is(err, flowdproto.ErrCleanupIncomplete) {
-		s.o.Log.Warn("repo cleanup: session leftovers not all removed", "session", id, "err", err)
-	} else if err != nil {
 		return err
 	}
 	return nil
@@ -250,29 +245,30 @@ func (s *Supervisor) inUseByAnother(ctx context.Context, id string, sp host.Spec
 	return false
 }
 
-// dropSessionByID is what goes of a session by its id alone: its terminals, its host unit with its env file and
-// secrets, flowd's log and notices of it, its preview log and Claude state, and on opencode serve the OpenCode session
-// of that id. Nothing found by its directory: containers, processes, worktrees, the directory and its claim stay.
-func (s *Supervisor) dropSessionByID(ctx context.Context, id string, opencode bool) error {
-	defer s.lock(layout.HostUnit(id))()
+// endByID is a removal's first step, under the host unit's lock: the session's terminals close (found by unit name, so
+// a wedged one goes too, with its env file and credential), then its host stops. A terminal that does not close fails
+// it with the host untouched.
+func (s *Supervisor) endByID(ctx context.Context, id string) error {
 	if err := s.closeSessionTerminals(ctx, id); err != nil {
 		return err
 	}
-	if err := s.stopHost(ctx, id, event.ShutdownReasonArchive); err != nil {
+	return s.stopHost(ctx, id, event.ShutdownReasonArchive)
+}
+
+// dropSessionByID is what goes of a session by its id alone: endByID, then dropOwnedByID. Nothing found by its
+// directory: containers, processes, worktrees, the directory and its claim stay.
+func (s *Supervisor) dropSessionByID(ctx context.Context, id string, opencode bool) error {
+	defer s.lock(layout.HostUnit(id))()
+	if err := s.endByID(ctx, id); err != nil {
 		return err
 	}
-	s.forgetLog(id)
-	s.forgetNotices(id)
-	s.dropClaudeState(id)
-	s.dropPreviewLog(id)
-	if opencode {
-		s.dropOpenCodeSession(ctx, id)
-	}
+	s.dropOwnedByID(ctx, id, opencode)
 	return nil
 }
 
-// closeTerminalsIn closes every terminal opened in dir or below it.
-func (s *Supervisor) closeTerminalsIn(ctx context.Context, dir string) error {
+// closeTerminalsIn closes every terminal opened in dir or below it, or of one of sessions, as far as it answers which
+// (a terminal's own session goes by unit name in endByID).
+func (s *Supervisor) closeTerminalsIn(ctx context.Context, dir string, sessions []string) error {
 	qctx, cancel := context.WithTimeout(ctx, cleanupWait)
 	defer cancel()
 	list, err := s.terminals(ctx, qctx)
@@ -280,7 +276,7 @@ func (s *Supervisor) closeTerminalsIn(ctx context.Context, dir string) error {
 		return err
 	}
 	for _, t := range list {
-		if t.Dir != dir && !strings.HasPrefix(t.Dir, dir+"/") {
+		if !pathAtOrBelow(t.Dir, dir) && !slices.Contains(sessions, t.Session) {
 			continue
 		}
 		if err := s.CloseTerminal(ctx, t.ID); err != nil {
@@ -290,66 +286,37 @@ func (s *Supervisor) closeTerminalsIn(ctx context.Context, dir string) error {
 	return nil
 }
 
-// dropSession is StopSession(remove) without a spec, for a session whose project is gone: its host stops, flowd
-// forgets it, its env file, secrets, preview log and Claude state go, and an OpenCode session its spec names is dropped on
-// opencode serve. Its directories are the job's (runCleanup). Safe to run again. Containers or processes left behind
-// come back as ErrCleanupIncomplete after every step ran.
+// dropSession is StopSession(remove) for a session whose project is gone: dropSessionByID's steps, then its
+// containers and the processes left in its directory, when a spec flowd made names one. Its directories are the
+// job's (runCleanup). Safe to run again. Containers or processes left behind come back as ErrCleanupIncomplete after
+// every step ran.
 func (s *Supervisor) dropSession(ctx context.Context, id string) error {
-	unit := layout.HostUnit(id)
-	defer s.lock(unit)()
-	if err := s.stopHost(ctx, id, event.ShutdownReasonArchive); err != nil {
+	defer s.lock(layout.HostUnit(id))()
+	if err := s.endByID(ctx, id); err != nil {
 		return err
 	}
-	s.forgetLog(id)
-	s.forgetNotices(id)
-	s.dropClaudeState(id)
-	s.dropPreviewLog(id)
 	sp, err := s.readSpec(id)
+	// The OpenCode session goes from opencode serve first: the processes left in its directory in serve's unit end
+	// once serve dropped it, whatever the provider (as StopSession's).
+	s.dropOwnedByID(ctx, id, opencodeOrUnknown(sp, err))
 	if err != nil {
-		return nil //nolint:nilerr // no spec: no directory to find containers by, nothing ran on opencode serve
+		return nil //nolint:nilerr // no spec: no directory to find containers by
 	}
-	// The job removes the session directory next: containers mounting it go first. Only a directory flowd made
-	// (specSessionDir). Best effort, as an archive's: a step that fails does not stop the next.
-	var errs []error
 	dir, ok := specSessionDir(sp)
-	var dirs []string
-	if ok {
-		dirs = s.sessionDirs(dir)
-		if err := s.removeSessionContainers(ctx, dirs); err != nil {
-			errs = append(errs, fmt.Errorf("session containers: %w", err))
-		}
+	if !ok {
+		return nil
 	}
-	// An archive keeps the spec, so an archived OpenCode session is found here too; the processes left in its directory
-	// in opencode serve's unit end once serve dropped it, whatever the provider (as StopSession's).
-	if sp.Session.Provider == event.ProviderOpencode {
-		s.dropOpenCodeSession(ctx, id)
+	// The job removes the session directory next: containers mounting it go first. Best effort, as an archive's: a
+	// step that fails does not stop the next.
+	var errs []error
+	dirs := s.sessionDirs(dir)
+	if err := s.removeSessionContainers(ctx, dirs); err != nil {
+		errs = append(errs, fmt.Errorf("session containers: %w", err))
 	}
-	if ok {
-		if err := s.killProcs(ctx, dirs); err != nil {
-			errs = append(errs, fmt.Errorf("session processes: %w", err))
-		}
+	if err := s.killProcs(ctx, dirs); err != nil {
+		errs = append(errs, fmt.Errorf("session processes: %w", err))
 	}
 	return cleanupIncomplete(errs...)
-}
-
-// closeProjectTerminals closes every terminal of one of the sessions or opened in the project's directory.
-func (s *Supervisor) closeProjectTerminals(ctx context.Context, projectDir string, sessions []string) error {
-	qctx, cancel := context.WithTimeout(ctx, cleanupWait)
-	defer cancel()
-	list, err := s.terminals(ctx, qctx)
-	if err != nil {
-		return err
-	}
-	work := layout.ProjectWork(projectDir) + "/"
-	for _, t := range list {
-		if !slices.Contains(sessions, t.Session) && !strings.HasPrefix(t.Dir, work) {
-			continue
-		}
-		if err := s.CloseTerminal(ctx, t.ID); err != nil {
-			return fmt.Errorf("terminal %s: %w", t.ID, err)
-		}
-	}
-	return nil
 }
 
 // cleanupPaths are what a project cleanup removes, layout's paths only: each session's log directory, then the

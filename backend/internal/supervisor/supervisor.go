@@ -1457,7 +1457,7 @@ func (s *Supervisor) Session(ctx context.Context, id string) (flowdproto.Session
 // dirty or not, with its branch, own commits or not; then the session directory, its claim, Claude's transcripts and
 // session-env and the SDK recording. The log directory (events.jsonl, spec.json, committed attachments) stays: the
 // log stays readable, and a retry reads spec.json; DropSessionLog removes it later. A directory another session
-// claims, or one flowd did not make, is left alone; what the session id alone names goes all the same (dropByID). A
+// claims, or one flowd did not make, is left alone; what the session id alone names goes all the same (dropOwnedByID). A
 // terminal that cannot be closed fails the archive before anything goes; a removal step that fails after it does not
 // stop the others, and the archive ends in ErrCleanupIncomplete. Under the unit's lock, as EnsureSession.
 func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) error {
@@ -1485,11 +1485,6 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 	// Committed attachments stay with the log, an archive's too; a stop prunes stale pending ones, an archive drops
 	// every pending one.
 	s.pruneAttachments(id)
-	if remove {
-		// Before the spec: an archive whose spec cannot be read still drops the log, as dropSession does.
-		s.dropPreviewLog(id)
-		s.dropPendingAttachments(id)
-	}
 	sp, err := s.readSpec(id)
 	if !remove {
 		if errors.Is(err, flowdproto.ErrNotFound) {
@@ -1497,27 +1492,22 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 		}
 		return nil
 	}
+	// What the session id alone names goes whatever the spec read found: a missing or unreadable spec must not keep
+	// it. The OpenCode session goes from opencode serve first, so no new turn starts there before its processes end.
+	s.dropOwnedByID(ctx, id, opencodeOrUnknown(sp, err))
 	if notFlowdsSpec(err) {
 		// A link or file the agent put on the spec's way, or a spec it overwrote, holds nothing flowd made: as no spec
-		// (DropSessionLog removes it itself), after what the session id alone names (dropByID's steps). No spec names
-		// the provider: OpenCode's drop is asked either way, serve answers a session it never had as gone.
-		s.forgetLog(id)
-		s.forgetNotices(id)
-		s.dropOpenCodeSession(ctx, id)
-		s.dropClaudeState(id)
+		// (DropSessionLog removes it itself).
 		return noSpecOf(id, err)
 	}
 	if err != nil {
 		return err
 	}
-	s.forgetLog(id)
-	s.forgetNotices(id)
 	// Checked here again before anything goes (specSessionDir).
 	sessionDir, ok := specSessionDir(sp)
 	if !ok {
 		s.o.Log.Warn("session spec names a directory flowd did not make: only what the session id names removed",
 			"session", id, "dir", sp.Dir)
-		s.dropByID(ctx, id, sp)
 		return nil
 	}
 	// The directory's claim decides whose work lies there: one another session holds is never touched. A chat has
@@ -1532,7 +1522,6 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 		if owner != "" && owner != id {
 			s.o.Log.Warn("session directory belongs to another session: only what the session id names removed",
 				"session", id, "dir", sp.Dir, "owner", owner)
-			s.dropByID(ctx, id, sp)
 			return nil
 		}
 	}
@@ -1541,13 +1530,10 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 	var errs []error
 	// Processes and containers report the directory resolved: its forms are taken while it still exists.
 	dirs := s.sessionDirs(sessionDir)
-	// An OpenCode session goes from opencode serve first, so no new turn starts there, then the processes left in
-	// serve's unit end: found by their cwd, best while the session directory still exists (a retry finds them by the
-	// cwd " (deleted)" too). Whatever the provider: an OpenCode session that worked in this one (WorkIn) left its own
-	// there, and its spec may be gone by now.
-	if sp.Session.Provider == event.ProviderOpencode {
-		s.dropOpenCodeSession(ctx, id)
-	}
+	// The OpenCode session went from opencode serve (dropOwnedByID), so the processes left in serve's unit end now:
+	// found by their cwd, best while the session directory still exists (a retry finds them by the cwd " (deleted)"
+	// too). Whatever the provider: an OpenCode session that worked in this one (WorkIn) left its own there, and its spec
+	// may be gone by now.
 	if err := s.killProcs(ctx, dirs); err != nil {
 		errs = append(errs, fmt.Errorf("session processes: %w", err))
 	}
@@ -1590,7 +1576,6 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 			errs = append(errs, fmt.Errorf("session claim: %w", err))
 		}
 	}
-	s.dropClaudeState(id)
 	// The log's directory is the agent's (the host writes there): the same guard.
 	if err := removeTreeNoFollow(s.o.Root, path.Join(path.Dir(layout.EventLog(id)), layout.SDKRecording)); err != nil {
 		s.o.Log.Warn("archive: SDK recording not removed", "session", id, "err", err)
@@ -1666,15 +1651,24 @@ func (s *Supervisor) DropSessionLog(ctx context.Context, id string, h flowdproto
 	return nil
 }
 
-// dropByID is what an archive that leaves the session directory alone still removes: what the session id alone names
-// and the archive's normal end removes too (the OpenCode session on opencode serve, Claude Code's transcripts and
-// session-env). The preview log, pending attachments, reader and notices are gone already; nothing is found by
-// directory. Best effort, like those steps on the normal path.
-func (s *Supervisor) dropByID(ctx context.Context, id string, sp host.Spec) {
-	if sp.Session.Provider == event.ProviderOpencode {
+// dropOwnedByID is what every removal of a session drops by its id alone, after its host stopped: flowd's reader and
+// notices of it, its preview log and pending attachments, Claude Code's transcripts and session-env, and with opencode
+// the OpenCode session on opencode serve (asked whenever no readable spec names the provider: serve answers a
+// session it never had as gone). Nothing is found by directory. Best effort: each step logs its own failure.
+func (s *Supervisor) dropOwnedByID(ctx context.Context, id string, opencode bool) {
+	s.forgetLog(id)
+	s.forgetNotices(id)
+	s.dropPreviewLog(id)
+	s.dropPendingAttachments(id)
+	s.dropClaudeState(id)
+	if opencode {
 		s.dropOpenCodeSession(ctx, id)
 	}
-	s.dropClaudeState(id)
+}
+
+// opencodeOrUnknown is dropOwnedByID's opencode for a spec read: the spec's provider, or true when it was not read.
+func opencodeOrUnknown(sp host.Spec, readErr error) bool {
+	return readErr != nil || sp.Session.Provider == event.ProviderOpencode
 }
 
 // dropLogDir removes the session's log directory (events.jsonl, spec.json, the SDK recording, attachments). It is
