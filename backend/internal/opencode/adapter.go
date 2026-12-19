@@ -367,6 +367,9 @@ type run struct {
 	// turn of its own (coverChild).
 	running    map[string]bool
 	parentRuns bool
+	// idle are the children that left the running set and did not start again: no run of theirs waits on the owner
+	// (ownSessions).
+	idle map[string]bool
 	// muting: a run this session's server woke for a cancelled job's result was stopped (muteRun) and has not ended
 	// yet; a subagent's frame opens no turn meanwhile, as that run's end would end it. mutingDropped: a reconnect found
 	// that run ended and cleared muting while its end frame may still be on its way (dropMuting).
@@ -1504,7 +1507,7 @@ func (r *run) executeRunning(t *turn) (runs, ok bool) {
 
 // pendingRequests shows the requests the server raised while the stream was down: a permission prompt and a form are
 // the agent's own frames, and the record holds neither, so only the server's pending lists can say what still waits
-// for the owner. Every subagent session's too (see childCreated). Each goes through the frame routing a request frame takes, so it is shown, queued or refused the same way;
+// for the owner. The subagent sessions' too (see childCreated, ownSessions). Each goes through the frame routing a request frame takes, so it is shown, queued or refused the same way;
 // one the requests already hold is not shown a second time. retry says whether a failed read may be asked once more
 // after the reconnect wait, since a server the break left may not answer the first time.
 func (r *run) pendingRequests(retry bool) {
@@ -1562,10 +1565,36 @@ func (r *run) pendingFor(id string, t *turn) bool {
 	return permsErr == nil && formsErr == nil && planErr == nil && formErr == nil
 }
 
-// ownSessions are the sessions whose requests are the owner's to answer: this one, and every subagent session the run
-// has seen created under it.
+// ownSessions are the sessions whose requests are the owner's to answer: this one, and the subagent sessions created
+// under it that may be waiting on one. Each child costs two calls, and a long session gathers many that ended long
+// ago (idle), so an idle child is asked only when the job list holds it running again (woken in the break, its start
+// frame lost); a list that cannot be read asks every idle child too.
 func (r *run) ownSessions() []string {
-	return append([]string{r.sid}, slices.Sorted(maps.Keys(r.children))...)
+	ids := []string{r.sid}
+	var idle []string
+	for _, id := range slices.Sorted(maps.Keys(r.children)) {
+		if r.idle[id] {
+			idle = append(idle, id)
+		} else {
+			ids = append(ids, id)
+		}
+	}
+	if len(idle) == 0 {
+		return ids
+	}
+	ctx, cancel := context.WithTimeout(r.ctx, r.a.cfg.JobListTimeout)
+	jobs, err := r.a.cfg.Client.Jobs(ctx, r.sid)
+	cancel()
+	if err != nil {
+		r.a.cfg.Log.Warn("opencode background jobs not listed for the pending requests", "err", err)
+		return append(ids, idle...)
+	}
+	for _, id := range idle {
+		if slices.ContainsFunc(jobs, func(j Job) bool { return j.Kind == "subagent" && j.Status == "running" && j.ID == id }) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // deliveryTimeout is a turn whose prompt was never seen delivered. A prompt id the server already knew is answered
@@ -2693,6 +2722,7 @@ func (r *run) childDeleted(id string, now int64) {
 	}
 	delete(r.subs, id)
 	delete(r.children, id)
+	delete(r.idle, id)
 	delete(r.childAnchors, id)
 	delete(r.childItems, id)
 	delete(r.stoppedChildren, id)
@@ -2796,6 +2826,7 @@ func (r *run) mapRecordChildren(calls []recordCall) {
 		r.running = map[string]bool{}
 	}
 	r.running[child] = true
+	delete(r.idle, child)
 	// Mapped now: its rows come from here, and its job row runs under the call (mapChild), not as a listed job.
 	delete(r.missing, child)
 	r.mapChild(child, call.id, call.input)
@@ -2894,6 +2925,7 @@ func (r *run) coverChild(env Envelope) {
 			r.running = map[string]bool{}
 		}
 		r.running[id] = true
+		delete(r.idle, id)
 		r.stopReport()
 	}
 	switch {
@@ -3006,6 +3038,12 @@ func (r *run) leaveRunning(id string, now int64) {
 		return
 	}
 	delete(r.running, id)
+	if r.child(id) {
+		if r.idle == nil {
+			r.idle = map[string]bool{}
+		}
+		r.idle[id] = true
+	}
 	r.lastChild(id, now)
 }
 
