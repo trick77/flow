@@ -18,14 +18,14 @@ var _ Store = SQL{}
 
 // cols are every column; the sandbox's address is no column, it is Manager.Address.
 const cols = `id, instance, state, error_code, flowd_version, harnesses, flowd_token, last_used_at, created_at,
-	updated_at, auto_update_running, auto_update_run_from, auto_update_run_created, auto_update_at, auto_update_from`
+	updated_at, auto_update_running, auto_update_run_created, auto_update_at, auto_update_from`
 
 func scan(sc interface{ Scan(...any) error }) (Sandbox, error) {
 	var s Sandbox
 	var lastUsed, autoAt sql.NullString
-	var created, updated, harnesses, runFrom, autoFrom string
+	var created, updated, harnesses, autoFrom string
 	err := sc.Scan(&s.ID, &s.Instance, &s.State, &s.ErrorCode, &s.FlowdVersion, &harnesses, &s.FlowdToken,
-		&lastUsed, &created, &updated, &s.AutoUpdateRunning, &runFrom, &s.AutoUpdateRunCreated, &autoAt, &autoFrom)
+		&lastUsed, &created, &updated, &s.AutoUpdateRunning, &s.AutoUpdateRunCreated, &autoAt, &autoFrom)
 	if err != nil {
 		return s, err
 	}
@@ -33,9 +33,6 @@ func scan(sc interface{ Scan(...any) error }) (Sandbox, error) {
 	// reconcile at start included; the next Hello overwrites it.
 	if harnesses != "" && json.Unmarshal([]byte(harnesses), &s.Harnesses) != nil {
 		s.Harnesses = nil
-	}
-	if runFrom != "" && json.Unmarshal([]byte(runFrom), &s.AutoUpdateRunFrom) != nil {
-		s.AutoUpdateRunFrom = nil
 	}
 	if autoFrom != "" && json.Unmarshal([]byte(autoFrom), &s.AutoUpdateFrom) != nil {
 		s.AutoUpdateFrom = nil

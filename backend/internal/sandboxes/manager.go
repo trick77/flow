@@ -1395,7 +1395,7 @@ func (m *Manager) removeInstance(ctx context.Context, name string) error {
 	return nil
 }
 
-// Delete removes a project's rows (rows, nil: none) under the sandbox's lock and the project's, refused with
+// Delete removes a project's rows (rows) under the sandbox's lock and the project's, refused with
 // sandbox_busy while a bring-up or a setup of the project holds one, so no bring-up reads a half-removed project and
 // no checkout or setup job of it runs during or after the removal (they look for the row under the project's lock).
 // The sandbox itself stays: the other projects live in it. The rows commit the project's cleanup record; its job
@@ -1412,9 +1412,6 @@ func (m *Manager) Delete(ctx context.Context, projectID string, rows func(contex
 		return err
 	}
 	defer unlockProject()
-	if rows == nil {
-		return nil
-	}
 	if err := rows(context.WithoutCancel(ctx)); err != nil {
 		return err
 	}

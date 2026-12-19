@@ -31,6 +31,23 @@ func runFrom() map[string]string {
 	return map[string]string{harness.Claude: "2.0.0", harness.OpenCode: "1.0.0"}
 }
 
+// storedRunFrom is the row's auto_update_run_from: the versions a run records before it starts (no Sandbox field
+// reads them; FinishAutoUpdate moves them to the notice).
+func storedRunFrom(t *testing.T, r *rig) map[string]string {
+	t.Helper()
+	var s string
+	if err := r.db.QueryRowContext(t.Context(), `SELECT auto_update_run_from FROM sandboxes ORDER BY created_at, id LIMIT 1`).Scan(&s); err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]string
+	if s != "" {
+		if err := json.Unmarshal([]byte(s), &m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return m
+}
+
 // wantFrom is runFrom as the API lists it, in harness.IDs order.
 func wantFrom() []apitypes.HarnessVersion {
 	return []apitypes.HarnessVersion{{ID: harness.Claude, Version: "2.0.0"},
@@ -110,7 +127,7 @@ func TestAutoUpdate_store(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := s.Get(ctx)
-	if !got.AutoUpdateRunning || !maps.Equal(got.AutoUpdateRunFrom, runFrom()) || got.AutoUpdateRunCreated {
+	if !got.AutoUpdateRunning || !maps.Equal(storedRunFrom(t, r), runFrom()) || got.AutoUpdateRunCreated {
 		t.Errorf("SetAutoUpdateRun: %+v", got)
 	}
 	if err := s.SetAutoUpdateRunCreated(ctx, sb.ID); err != nil {
@@ -129,14 +146,14 @@ func TestAutoUpdate_store(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ = s.Get(ctx)
-	if got.AutoUpdateRunning || len(got.AutoUpdateRunFrom) != 0 || got.AutoUpdateRunCreated || got.AutoUpdateAt == nil ||
+	if got.AutoUpdateRunning || len(storedRunFrom(t, r)) != 0 || got.AutoUpdateRunCreated || got.AutoUpdateAt == nil ||
 		!got.AutoUpdateAt.Equal(at) || !maps.Equal(got.AutoUpdateFrom, runFrom()) {
 		t.Errorf("Finish: %+v", got)
 	}
 	if err := s.ClearAutoUpdateRun(ctx, sb.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.Get(ctx); got.AutoUpdateRunning || len(got.AutoUpdateRunFrom) != 0 ||
+	if got, _ := s.Get(ctx); got.AutoUpdateRunning || len(storedRunFrom(t, r)) != 0 ||
 		got.AutoUpdateAt == nil {
 		t.Errorf("Clear with a notice went on to the notice: %+v", got)
 	}
@@ -192,7 +209,7 @@ func TestAutoUpdate_rebuildNotices(t *testing.T) {
 		t.Errorf("from = %+v, want %+v", d.AutoUpdate.From, wantFrom())
 	}
 	after, _ := r.m.Store.Get(ctx)
-	if after.AutoUpdateRunning || len(after.AutoUpdateRunFrom) != 0 {
+	if after.AutoUpdateRunning || len(storedRunFrom(t, r)) != 0 {
 		t.Errorf("run not reset: %+v", after)
 	}
 	if after.AutoUpdateAt == nil || !after.AutoUpdateAt.Equal(d.AutoUpdate.At) {
@@ -220,7 +237,7 @@ func TestAutoUpdate_runSurvivesAFailedBringUp(t *testing.T) {
 	}
 	waitIdle(t, r.m)
 	after, _ := r.m.Store.Get(ctx)
-	if !after.AutoUpdateRunning || !maps.Equal(after.AutoUpdateRunFrom, runFrom()) {
+	if !after.AutoUpdateRunning || !maps.Equal(storedRunFrom(t, r), runFrom()) {
 		t.Fatalf("run after a failed bring-up: %+v", after)
 	}
 	if d := r.m.Describe(ctx); d.AutoUpdate != nil {
@@ -256,7 +273,7 @@ func TestAutoUpdate_failedDropResetsTheRun(t *testing.T) {
 		t.Fatalf("rebuild with a delete that fails: %v", err)
 	}
 	after, _ := r.m.Store.Get(ctx)
-	if after.AutoUpdateRunning || len(after.AutoUpdateRunFrom) != 0 {
+	if after.AutoUpdateRunning || len(storedRunFrom(t, r)) != 0 {
 		t.Errorf("run after a failed drop: %+v", after)
 	}
 	if d := r.m.Describe(ctx); d.AutoUpdate != nil {
@@ -284,7 +301,7 @@ func TestAutoUpdate_keptInstanceHasNoNotice(t *testing.T) {
 		t.Error("the sandbox was started again")
 	}
 	after, _ := r.m.Store.Get(ctx)
-	if after.AutoUpdateRunning || len(after.AutoUpdateRunFrom) != 0 {
+	if after.AutoUpdateRunning || len(storedRunFrom(t, r)) != 0 {
 		t.Errorf("run after a warm on the kept instance: %+v", after)
 	}
 	if d := r.m.Describe(ctx); d.AutoUpdate != nil {
@@ -369,7 +386,7 @@ func TestAutoUpdate_seen(t *testing.T) {
 	if after.AutoUpdateAt != nil || len(after.AutoUpdateFrom) != 0 {
 		t.Errorf("notice after a matching seen: %+v", after)
 	}
-	if !after.AutoUpdateRunning || !maps.Equal(after.AutoUpdateRunFrom, runFrom()) {
+	if !after.AutoUpdateRunning || !maps.Equal(storedRunFrom(t, r), runFrom()) {
 		t.Errorf("the run was touched: %+v", after)
 	}
 	if changes(r) != before+1 {
@@ -411,7 +428,7 @@ func TestAutoUpdate_stalePut(t *testing.T) {
 		t.Fatal(err)
 	}
 	after, _ = r.m.Store.Get(ctx)
-	if !after.AutoUpdateRunning || !maps.Equal(after.AutoUpdateRunFrom, runFrom()) {
+	if !after.AutoUpdateRunning || !maps.Equal(storedRunFrom(t, r), runFrom()) {
 		t.Errorf("a stale Put wiped the run: %+v", after)
 	}
 }
@@ -448,7 +465,7 @@ func TestAutoUpdate_reconcile(t *testing.T) {
 		t.Fatal(err)
 	}
 	after, _ = r.m.Store.Get(ctx)
-	if !after.AutoUpdateRunning || !maps.Equal(after.AutoUpdateRunFrom, runFrom()) {
+	if !after.AutoUpdateRunning || !maps.Equal(storedRunFrom(t, r), runFrom()) {
 		t.Errorf("a run whose instance is gone was reset: %+v", after)
 	}
 }
@@ -617,7 +634,7 @@ func TestAutoUpdatePass_rebuilds(t *testing.T) {
 		t.Error("Quiet was asked without the sandbox's lock")
 	}
 	got, _ := r.m.Store.Get(ctx)
-	if !got.AutoUpdateRunning || !maps.Equal(got.AutoUpdateRunFrom, runFrom()) {
+	if !got.AutoUpdateRunning || !maps.Equal(storedRunFrom(t, r), runFrom()) {
 		t.Fatalf("run after the pass: %+v", got)
 	}
 	close(gated.release)
@@ -656,7 +673,7 @@ func TestAutoUpdatePass_failedBringUp(t *testing.T) {
 	r.m.AutoUpdatePass(ctx)
 	waitIdle(t, r.m)
 	got, _ := r.m.Store.Get(ctx)
-	if !got.AutoUpdateRunning || !maps.Equal(got.AutoUpdateRunFrom, runFrom()) {
+	if !got.AutoUpdateRunning || !maps.Equal(storedRunFrom(t, r), runFrom()) {
 		t.Fatalf("run after a failed bring-up: %+v", got)
 	}
 	if d := r.m.Describe(ctx); d.AutoUpdate != nil {
@@ -692,7 +709,7 @@ func TestAutoUpdatePass_failedDrop(t *testing.T) {
 	switches(r, true, true)
 	r.m.AutoUpdatePass(ctx)
 	got, _ := r.m.Store.Get(ctx)
-	if got.AutoUpdateRunning || len(got.AutoUpdateRunFrom) != 0 {
+	if got.AutoUpdateRunning || len(storedRunFrom(t, r)) != 0 {
 		t.Errorf("run after a failed drop: %+v", got)
 	}
 	if d := r.m.Describe(ctx); d.AutoUpdate != nil {

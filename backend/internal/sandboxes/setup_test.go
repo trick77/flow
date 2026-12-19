@@ -290,13 +290,13 @@ func TestWaitJob_flowdAwayAndCutOff(t *testing.T) {
 	}
 	api.left = 3
 	r.d.fake.FinishJob(spec.ID)
-	st, err := r.m.waitJob(t.Context(), api, spec)
+	st, err := r.m.RunJob(t.Context(), api, spec)
 	if err != nil || !st.Done || len(r.d.fake.JobSpecs()) != 1 {
 		t.Errorf("wait: %+v, %v, %d starts", st, err, len(r.d.fake.JobSpecs()))
 	}
 
 	cut := &cutOff{API: r.d.fake}
-	if _, err := r.m.waitJob(t.Context(), cut, flowdproto.JobSpec{ID: "setup-x"}); !errors.Is(err, errJobCutOff) {
+	if _, err := r.m.RunJob(t.Context(), cut, flowdproto.JobSpec{ID: "setup-x"}); !errors.Is(err, errJobCutOff) {
 		t.Errorf("cut-off job: %v", err)
 	}
 }

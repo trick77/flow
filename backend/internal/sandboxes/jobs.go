@@ -8,10 +8,14 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 )
 
-// RunJob starts a sandbox-wide job on api (or finds it: flowd starts a job id once) and waits until it ended, as a
-// bring-up waits for a setup script; ctx bounds the wait.
+// RunJob starts a sandbox-wide job on api (or finds it: flowd starts a job id once) and polls it until it ended, as a
+// bring-up waits for a setup script; ctx bounds the wait. flowd away for a moment (its restart) is waited out: the
+// start is asked again, which is idempotent, after the set is pushed again (a restarted flowd holds none and starts
+// no unit without it). A job that ended without a result is errJobCutOff: the next look starts it again. A running
+// job is looked at every setupPollFast for the first setupPollFastFor, then every setupPoll; flowd away is asked
+// again every setupPoll (jobPollWait).
 func (m *Manager) RunJob(ctx context.Context, api flowdproto.API, spec flowdproto.JobSpec) (flowdproto.JobState, error) {
-	return m.waitJob(ctx, api, spec)
+	return m.waitJobRunning(ctx, api, spec, nil)
 }
 
 // AnyWarm returns the sandbox's flowd when it is warm, never starting it (Warm): a job on the home volume (the config
