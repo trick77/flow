@@ -594,8 +594,8 @@ step gets them), `findings` read from the JSON array after `Result:` (`file` at 
 most 300 bytes; at most 32, the first ones kept, `count` still the whole). A cut output keeps the complete objects
 before the cut, no `count`. `count` is the array's length when the whole array parsed, else the `"summary":` keys
 counted. A call that failed or was stopped drops its pass. Calls that overlap (one per worktree, side by side) each have
-their pass; the step runs until the last ended, is done when one ended `ok`, and its `count` is theirs together. A
-subagent's call still open at its turn's end counts as stopped. At most 8, the oldest dropped; a new cycle clears them.
+their pass; the step runs until the last ended, is done when each ended `ok` (a failed one may run again meanwhile, on
+the same worktree: its args' second word), else as before them, and its `count` is theirs together. A subagent's call still open at its turn's end counts as stopped. At most 8, the oldest dropped; a new cycle clears them.
 
 The gate's line (`gateLine`) is the last non-empty line the pre-push hook of the orchestrator's last foreground push
 printed when that push ended `ok` (`tool.finished.output`, ANSI escapes stripped, of a line rewritten with carriage

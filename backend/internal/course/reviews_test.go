@@ -561,12 +561,15 @@ func TestRound_checkAgainOneDelivered(t *testing.T) {
 
 // reviewer is a code-reviewer Agent call whose subagent began the skill as id+"s"; out ends the skill ok, "" leaves
 // it open.
-func (l *log) reviewer(id, out string) *log {
+func (l *log) reviewer(id, out string) *log { return l.reviewerOf(id, "/w", out) }
+
+// reviewerOf is reviewer on the worktree dir.
+func (l *log) reviewerOf(id, dir, out string) *log {
 	l.agent(id, "code-reviewer")
 	l.parent = id
 	defer func() { l.parent = "" }()
 	l.add(event.KindToolStarted, event.ToolStarted{ToolID: id + "s", Name: "Skill", Kind: event.ToolKindOther,
-		Input: raw(map[string]string{"skill": "code-review", "args": "medium /w origin/master...HEAD"})})
+		Input: raw(map[string]string{"skill": "code-review", "args": "medium " + dir + " origin/master...HEAD"})})
 	if out != "" {
 		l.add(event.KindToolFinished, event.ToolFinished{ToolID: id + "s", Status: event.ToolStatusOk, Output: out})
 	}
@@ -619,8 +622,8 @@ func TestCodeReviewer_noReview(t *testing.T) {
 	}
 }
 
-// Reviews of two worktrees side by side: both count, the step is done once the last ended, in whatever order; one
-// that fails or is stopped takes nothing from the other.
+// Reviews of two worktrees side by side: both count, the step is done once the last ended, in whatever order. One that
+// fails leaves its worktree unreviewed, so the step is not done; the other's pass stays.
 func TestCodeReviewer_sideBySide(t *testing.T) {
 	end := func(l *log, id string, status event.ToolStatus, out string) {
 		l.parent = id
@@ -637,8 +640,8 @@ func TestCodeReviewer_sideBySide(t *testing.T) {
 	}{
 		"in order":     {"a", "b", true, true, event.CourseStateDone, 5, 2},
 		"in reverse":   {"b", "a", true, true, event.CourseStateDone, 5, 2},
-		"second fails": {"a", "b", true, false, event.CourseStateDone, 2, 1},
-		"first fails":  {"a", "b", false, true, event.CourseStateDone, 3, 1},
+		"second fails": {"a", "b", true, false, event.CourseStatePending, 0, 1},
+		"first fails":  {"a", "b", false, true, event.CourseStatePending, 0, 1},
 		"both fail":    {"a", "b", false, false, event.CourseStatePending, 0, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -657,6 +660,48 @@ func TestCodeReviewer_sideBySide(t *testing.T) {
 			s := want(t, l.f.Steps(nil), event.CourseStepIdCodeReview, c.state, 0)
 			if s.Count != c.count || len(l.f.Passes()) != c.passes {
 				t.Errorf("count %d, passes %+v", s.Count, l.f.Passes())
+			}
+		})
+	}
+}
+
+// A review that failed and is begun again takes the failed one's place, beside the others or after them; one of another
+// worktree does not.
+func TestCodeReviewer_failedAgain(t *testing.T) {
+	fail := func(l *log, id string) {
+		l.parent = id
+		l.add(event.KindToolFinished, event.ToolFinished{ToolID: id + "s", Status: event.ToolStatusError})
+		l.parent = ""
+		l.done(id)
+	}
+	for name, c := range map[string]struct {
+		dir   string
+		after bool // begun once the round is over
+		state event.CourseState
+		count int
+	}{
+		"beside the other": {"/b", false, event.CourseStateDone, 5},
+		"after the other":  {"/b", true, event.CourseStateDone, 3},
+		"another worktree": {"/c", false, event.CourseStatePending, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1")
+			l.reviewerOf("a", "/a", "").reviewerOf("b", "/b", "")
+			fail(l, "b")
+			again := func() { l.reviewerOf("b2", c.dir, result(3)).done("b2") }
+			if !c.after {
+				again()
+			}
+			l.parent = "a"
+			l.add(event.KindToolFinished, event.ToolFinished{ToolID: "as", Status: event.ToolStatusOk, Output: result(2)})
+			l.parent = ""
+			l.done("a")
+			if c.after {
+				want(t, l.f.Steps(nil), event.CourseStepIdCodeReview, event.CourseStatePending, 0)
+				again()
+			}
+			if s := want(t, l.f.Steps(nil), event.CourseStepIdCodeReview, c.state, 0); s.Count != c.count {
+				t.Errorf("count %d, want %d", s.Count, c.count)
 			}
 		})
 	}

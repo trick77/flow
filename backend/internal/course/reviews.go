@@ -242,26 +242,40 @@ func (f *Fold) reviewBegan(p *event.ToolStarted, at time.Time, in string, model 
 		s := f.begin(event.CourseStepIdCodeReview, at)
 		s.count, s.cut, s.level, s.commit, s.model = 0, false, level, "", model
 	}
-	f.review.open = append(f.review.open, openReview{tool: p.ToolID, in: in, turn: f.turnSeq})
+	of := reviewTarget(args.Args)
+	if i := slices.Index(f.review.lost, of); i >= 0 {
+		f.review.lost = slices.Delete(f.review.lost, i, i+1) // the failed one, again
+	}
+	f.review.open = append(f.review.open, openReview{tool: p.ToolID, in: in, of: of, turn: f.turnSeq})
 	f.passBegan(p.ToolID, level, at)
 }
 
 // reviewRound is the code reviews that overlap: the orchestrator starts one per worktree, side by side in one message.
-// The step runs until the last of them ended; it is done when one ended ok, as with the same reviews one by one.
+// The step runs until the last of them ended. It is done only when each ended ok, a failed one when run again: a
+// merge would else take a worktree nobody reviewed.
 type reviewRound struct {
 	open  []openReview
-	was   step // the step before the round: back to it when none ended ok
-	back  bool // the round reviews fixes: the way back from them counts when it ends ok
-	ok    bool // one ended ok
-	count int  // the findings of those that did
-	cut   bool // the output of one of them was cut
+	was   step     // the step before the round: back to it when one was lost
+	back  bool     // the round reviews fixes: the way back from them counts when it ends ok
+	lost  []string // the targets (reviewTarget) of those that failed or were stopped, not begun again since
+	count int      // the findings of those that ended ok
+	cut   bool     // the output of one of them was cut
 }
 
 // openReview is a code-review skill call not finished: in is the code-reviewer Agent call it runs in ("": the main
-// thread's own), turn the turn it began in.
+// thread's own), of what it reviews (reviewTarget), turn the turn it began in.
 type openReview struct {
-	tool, in string
-	turn     int
+	tool, in, of string
+	turn         int
+}
+
+// reviewTarget is what a code-review skill call reviews, from its args "<level> <worktree> <range> ...": the worktree;
+// "" when they name none.
+func reviewTarget(args string) string {
+	if w := strings.Fields(args); len(w) > 1 {
+		return w[1]
+	}
+	return ""
 }
 
 func (f *Fold) reviewOpen(tool string) bool {
@@ -285,7 +299,7 @@ func (f *Fold) reviewEnded(at time.Time, p *event.ToolFinished) {
 	f.passEnded(p.ToolID, at, n, p.OutputTruncated, list)
 	r := &f.review
 	r.open = slices.DeleteFunc(r.open, same)
-	r.ok, r.count, r.cut = true, r.count+n, r.cut || p.OutputTruncated
+	r.count, r.cut = r.count+n, r.cut || p.OutputTruncated
 	f.reviewRoundEnded(at)
 }
 
@@ -297,6 +311,7 @@ func (f *Fold) reviewsGone(at time.Time, gone func(openReview) bool) {
 			return false
 		}
 		f.passGone(r.tool)
+		f.review.lost = append(f.review.lost, r.of)
 		return true
 	})
 	if len(f.review.open) < n {
@@ -304,8 +319,8 @@ func (f *Fold) reviewsGone(at time.Time, gone func(openReview) bool) {
 	}
 }
 
-// reviewRoundEnded ends the step once no review of the round is open. A round without a review that ended ok leaves
-// the earlier review's stamp as it was; its round still counts.
+// reviewRoundEnded ends the step once no review of the round is open. A round that lost a review leaves the
+// earlier review's stamp as it was; its round still counts.
 func (f *Fold) reviewRoundEnded(at time.Time) {
 	r := f.review
 	if len(r.open) > 0 {
@@ -313,7 +328,7 @@ func (f *Fold) reviewRoundEnded(at time.Time) {
 	}
 	f.review = reviewRound{}
 	s := f.steps[event.CourseStepIdCodeReview]
-	if !r.ok {
+	if len(r.lost) > 0 {
 		rounds := s.rounds
 		*s = r.was
 		s.rounds = rounds

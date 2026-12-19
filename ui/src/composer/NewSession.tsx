@@ -477,10 +477,14 @@ export function NewSession({
   // A project with one repository has nothing to choose: that one goes in,
   // whatever was left out while it had more.
   // A build from a spec begins on the spec session's repositories (named
-  // without their owner there): on others it cannot go on from it.
+  // without their owner there, in lower case): on others it cannot go on
+  // from it.
   const leftKey = fromSpec?.id ?? project?.id ?? "";
   const notTheirs = (project?.repos ?? [])
-    .filter((r) => !fromSpec?.repos.includes(r.fullName.split("/").pop() ?? ""))
+    .filter((r) => {
+      const name = r.fullName.split("/").pop() ?? "";
+      return !fromSpec?.repos.includes(name.toLowerCase());
+    })
     .map((r) => r.id);
   const leftFirst =
     fromSpec && notTheirs.length < (project?.repos.length ?? 0)
