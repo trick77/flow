@@ -86,6 +86,18 @@ func TestQuestionAnswer(t *testing.T) {
 	}
 }
 
+// The sidecar words a rejection word for word the same (planRejection of sidecar/src/requests.ts, pinned by its own
+// test): the agent hears it alike whichever provider runs it.
+func TestPlanRejection(t *testing.T) {
+	if got, want := adapterkit.PlanRejection(""), "The owner wants you to keep planning."; got != want {
+		t.Errorf("PlanRejection(\"\") = %q, want %q", got, want)
+	}
+	if got, want := adapterkit.PlanRejection("split step 2"), "The owner sent the plan back: split step 2"; got != want {
+		t.Errorf("PlanRejection(feedback) = %q, want %q", got, want)
+	}
+}
+
+// The sidecar tells the host's late decline from an answer by this text (LATE_DECLINED, pinned by its own test).
 func TestQuestionDeclined(t *testing.T) {
 	if want := "The owner declined to answer your question. Go on with your best judgement."; adapterkit.QuestionDeclined != want {
 		t.Errorf("QuestionDeclined = %q, want %q", adapterkit.QuestionDeclined, want)

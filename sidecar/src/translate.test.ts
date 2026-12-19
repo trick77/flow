@@ -27,7 +27,9 @@ import type {
 import { BashCwds, MAX_CWDS } from "./cwds.js";
 import { CAP, LINE_BUDGET, byteLength, fitDraft, goSize } from "./limits.js";
 import {
+  LATE_DECLINED,
   permissionResult,
+  planRejection,
   planResult,
   planText,
   questionResult,
@@ -1312,8 +1314,32 @@ describe("permission callback", () => {
       }),
     ).toEqual({
       behavior: "deny",
-      message: "split step 2",
+      message: "The owner sent the plan back: split step 2",
     });
+  });
+
+  // Word for word adapterkit.PlanRejection (TestPlanRejection pins the Go side):
+  // the agent hears a rejection the same whichever provider runs it, and the host
+  // sends the Go one for a plan whose turn has ended.
+  it("a plan sent back is told as adapterkit.PlanRejection words it", () => {
+    const r = req("ExitPlanMode", { plan: "# Plan" });
+    expect(
+      planResult(r, { requestId: "req_9", decision: "rejected" }),
+    ).toEqual({
+      behavior: "deny",
+      message: "The owner wants you to keep planning.",
+    });
+    expect(planRejection("split step 2")).toBe(
+      "The owner sent the plan back: split step 2",
+    );
+  });
+
+  // Word for word adapterkit.QuestionDeclined (TestQuestionDeclined pins the Go
+  // side): the host's late decline is told from an answer by this text alone.
+  it("the late decline is adapterkit.QuestionDeclined", () => {
+    expect(LATE_DECLINED).toBe(
+      "The owner declined to answer your question. Go on with your best judgement.",
+    );
   });
 
   it("a plan approved in plan (a cap of plan) keeps the agent planning", () => {

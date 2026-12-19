@@ -201,7 +201,13 @@ export function requestDraft(
 }
 
 const DENIED = "The user denied this action.";
-const PLAN_REJECTED = "The user did not approve the plan. Keep planning.";
+// planRejection is what the agent hears when the owner sends a plan back, with
+// feedback or none. Word for word PlanRejection of backend/internal/adapterkit,
+// which the host sends for a plan whose turn has ended.
+export function planRejection(feedback: string | undefined): string {
+  if (!feedback) return "The owner wants you to keep planning.";
+  return "The owner sent the plan back: " + feedback;
+}
 const NO_ANSWER = "The user did not answer the question.";
 // LATE_DECLINED is the host's message for a question declined after its turn
 // ended. Word for word QuestionDeclined of backend/internal/adapterkit.
@@ -310,7 +316,7 @@ export function planResult(
   reply: PlanReply,
 ): PermissionResult {
   if (reply.decision !== "approved") {
-    return { behavior: "deny", message: reply.feedback || PLAN_REJECTED };
+    return { behavior: "deny", message: planRejection(reply.feedback) };
   }
   if (reply.mode === "plan") {
     return { behavior: "deny", message: PLAN_STAYS };
