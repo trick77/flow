@@ -16,7 +16,7 @@ import type { Project, SessionSummary } from "../api/types.gen";
 import { formatDateTime, formatNumber } from "../i18n/format";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { Icon } from "../shell/Icon";
-import { isComposingKey } from "../shell/composingKey";
+import { listboxKey } from "../shell/listbox";
 import { useSessionTitle } from "../shell/sessionTitle";
 import { NARROW, useMediaQuery } from "../shell/useMediaQuery";
 import { useModal } from "../shell/useModal";
@@ -297,23 +297,13 @@ export function SearchPalette({
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    switch (e.key) {
-      case "ArrowDown":
-      case "ArrowUp": {
-        e.preventDefault();
-        if (count === 0) return;
-        const step = e.key === "ArrowDown" ? 1 : -1;
-        setActive((current + step + count) % count);
-        return;
-      }
-      case "Enter":
-        if (isComposingKey(e)) return;
-        e.preventDefault();
-        choose(current);
-        return;
-      default:
-        onModalKey(e);
-    }
+    const took = listboxKey(e, {
+      count,
+      current,
+      onActive: setActive,
+      onPick: choose,
+    });
+    if (!took) onModalKey(e);
   };
 
   const typed = query.trim() !== "";
