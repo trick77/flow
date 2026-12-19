@@ -68,6 +68,9 @@ export function useSandboxUpdateNotice(
   // sandbox.updated takes autoUpdate away right after, but a render before
   // it may hold the notice still.
   const marked = useRef<string | null>(null);
+  // The newest run's put: an answer to an older run's ask shows the words
+  // of now, not of then.
+  const latest = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (at === undefined || body === "") {
@@ -90,14 +93,19 @@ export function useSandboxUpdateNotice(
             markSandboxUpdateSeen(at).then(
               () => {
                 marked.current = at;
+                // A newer showing (or none, after unmount) is not this one.
+                if (shownAt.current !== at) return;
                 shownAt.current = null;
                 clear(SLOT);
               },
               (err: unknown) => {
                 // A refused ask leaves the notice up: show it again, and
-                // say why in a notice of its own.
-                seq.current += 1;
-                put();
+                // say why in a notice of its own. Only while it is still
+                // the one shown: not over a newer one, not after unmount.
+                if (shownAt.current === at) {
+                  seq.current += 1;
+                  latest.current?.();
+                }
                 notify({
                   title: failedTitle,
                   body: t(errorCode(err), { ns: "errors" }),
@@ -110,8 +118,16 @@ export function useSandboxUpdateNotice(
         },
       );
     };
+    latest.current = put;
     put();
   }, [at, body, title, failedTitle, t]);
 
-  useEffect(() => () => clear(SLOT), []);
+  useEffect(
+    () => () => {
+      shownAt.current = null;
+      latest.current = null;
+      clear(SLOT);
+    },
+    [],
+  );
 }
