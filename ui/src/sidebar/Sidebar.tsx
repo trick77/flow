@@ -1635,8 +1635,9 @@ export function Sidebar({
   }
   const folds = useFolds();
   // A group on the Done shelf is folded when it comes back from there: its
-  // stored fold goes, and that of a session neither listed nor hidden. No
-  // session at all may be a list that has not loaded.
+  // stored fold goes, and that of a session neither listed nor hidden. Only
+  // on a loaded list: stream frames land before the first load answers, a
+  // list of those alone would forget every other fold.
   const { keys: foldKeys, forget, unfold } = folds;
   // Only once the session is listed: the clean-up below forgets the fold of
   // one that is not.
@@ -1649,6 +1650,7 @@ export function Sidebar({
     onUnfolded?.();
   }, [unfoldListed, unfoldId, unfold, onUnfolded]);
   useEffect(() => {
+    if (!loaded || error) return;
     const all = [...sessions, ...hidden];
     if (all.length === 0) return;
     const onShelf = shelved(all);
@@ -1657,7 +1659,7 @@ export function Sidebar({
     );
     const stale = foldKeys.filter((k) => isChildrenKey(k) && !kept.has(k));
     if (stale.length > 0) forget(stale);
-  }, [sessions, hidden, foldKeys, forget]);
+  }, [loaded, error, sessions, hidden, foldKeys, forget]);
   const used = useMemo(() => lastUse(sessions), [sessions]);
   // The selected row keeps its place while it stays selected.
   const holds = useHold(sessions, projects, selectedId);
