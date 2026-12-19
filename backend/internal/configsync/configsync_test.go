@@ -240,3 +240,82 @@ func TestRecover(t *testing.T) {
 		t.Errorf("profile %+v", p)
 	}
 }
+
+// brokenGets is the profile store whose Gets fail once armed, after skip more of them succeeded.
+type brokenGets struct {
+	profile.SQL
+	mu    sync.Mutex
+	armed bool
+	skip  int
+}
+
+func (b *brokenGets) arm(skip int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.armed, b.skip = true, skip
+}
+
+func (b *brokenGets) Get(ctx context.Context) (profile.Profile, error) {
+	b.mu.Lock()
+	fail := b.armed && b.skip == 0
+	if b.armed && b.skip > 0 {
+		b.skip--
+	}
+	b.mu.Unlock()
+	if fail {
+		return profile.Profile{}, fmt.Errorf("disk gone")
+	}
+	return b.SQL.Get(ctx)
+}
+
+// A run whose profile cannot be read at its end records failed (internal) instead of leaving syncing, and starts no
+// follow-up: it does not know the repository changed.
+func TestSync_profileUnreadableAtEnd(t *testing.T) {
+	r := newRig(t, "dev/a")
+	b := &brokenGets{SQL: r.store}
+	r.svc.Profile = b
+	r.jobs.release, r.jobs.started = make(chan struct{}), make(chan struct{}, 10)
+	if err := r.store.SetConfigSync(t.Context(), profile.ConfigSync{State: "synced", Commit: "old", Files: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := r.svc.Start(t.Context(), nil); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	<-r.jobs.started
+	b.arm(0)
+	close(r.jobs.release)
+	waittest.For(t, "the failure recorded", func() bool { return r.profile(t).ConfigSyncState != "syncing" })
+	if p := r.profile(t); p.ConfigSyncState != "failed" || p.ConfigErrorCode != "internal" || p.ConfigCommit != "old" {
+		t.Errorf("profile %+v", p)
+	}
+	waittest.For(t, "the failure published", func() bool { return r.events.Load() >= 2 })
+	if n := r.jobs.runs.Load(); n != 1 {
+		t.Errorf("%d jobs ran, want 1", n)
+	}
+}
+
+// A follow-up whose profile cannot be read records failed (internal): the row does not stay at syncing until a
+// restart.
+func TestSync_followUpProfileUnreadable(t *testing.T) {
+	r := newRig(t, "dev/a")
+	b := &brokenGets{SQL: r.store}
+	r.svc.Profile = b
+	r.jobs.release, r.jobs.started = make(chan struct{}), make(chan struct{}, 10)
+	if _, ok, err := r.svc.Start(t.Context(), nil); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	<-r.jobs.started
+	repo := "dev/b"
+	if _, err := r.store.Update(t.Context(), profile.Patch{ConfigRepo: &repo}); err != nil {
+		t.Fatal(err)
+	}
+	b.arm(1) // the run's own read sees dev/b; the follow-up's fails
+	close(r.jobs.release)
+	waittest.For(t, "the failure recorded", func() bool { return r.profile(t).ConfigSyncState != "syncing" })
+	if p := r.profile(t); p.ConfigSyncState != "failed" || p.ConfigErrorCode != "internal" {
+		t.Errorf("profile %+v", p)
+	}
+	if n := r.jobs.runs.Load(); n != 1 {
+		t.Errorf("%d jobs ran, want 1", n)
+	}
+}

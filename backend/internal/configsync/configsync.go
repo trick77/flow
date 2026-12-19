@@ -64,8 +64,6 @@ type Service struct {
 	running   *run
 	follow    *run
 	followAPI flowdproto.API
-	// followJoined counts the callers that joined the pending follow-up (tests wait on it).
-	followJoined int
 	// lastSeq is the last job id's number given out.
 	lastSeq int64
 	// okAt is when the last run that was recorded ended not failed, okRepo the repository it synced, okGen the gen
@@ -191,7 +189,6 @@ func (s *Service) begin(ctx context.Context, api flowdproto.API) (*run, error) {
 		if api != nil {
 			s.followAPI = api
 		}
-		s.followJoined++
 		return s.follow, nil
 	}
 	if !needed(p) {
@@ -239,8 +236,12 @@ func (s *Service) run(ctx context.Context, r *run, api flowdproto.API, spec flow
 	// Every run's end clears the mark: launch recorded syncing, and an outcome not recorded below (the profile
 	// unreadable, the write failed) leaves the row there, which an earlier mark must not answer from.
 	s.okAt, s.okRepo, s.okGen = time.Time{}, "", 0
-	p, err := s.Profile.Get(rctx)
-	current := err == nil && p.ConfigRepo == r.repo
+	p, rerr := s.Profile.Get(rctx)
+	current := rerr == nil && p.ConfigRepo == r.repo
+	if rerr != nil {
+		// Unknown whether the repository changed: no follow-up for it, but the row must not stay at syncing.
+		res = s.fail(rctx, r.start)
+	}
 	if current {
 		werr := s.Profile.SetConfigSync(rctx, res)
 		if werr != nil {
@@ -254,7 +255,7 @@ func (s *Service) run(ctx context.Context, r *run, api flowdproto.API, spec flow
 	}
 	r.result = res
 	s.running = nil
-	if !current && s.follow == nil {
+	if rerr == nil && !current && s.follow == nil {
 		// Nobody asked for the new repository yet: the state must not stay at syncing.
 		s.follow = &run{start: r.start, done: make(chan struct{})}
 	}
@@ -266,6 +267,9 @@ func (s *Service) run(ctx context.Context, r *run, api flowdproto.API, spec flow
 	attrs := []any{"job", spec.ID, "repo", spec.Repo, "state", res.State, "commit", res.Commit, "files", res.Files,
 		"ms", time.Since(t0).Milliseconds()}
 	switch {
+	case rerr != nil:
+		s.publish()
+		s.log().Error("config sync outcome not recorded: profile unreadable", append(attrs, "err", rerr)...)
 	case !current:
 		s.log().Info("config sync outcome dropped: the repository changed meanwhile", attrs...)
 	case res.State == stateFailed:
@@ -282,7 +286,7 @@ func (s *Service) run(ctx context.Context, r *run, api flowdproto.API, spec flow
 // startFollow starts the follow-up f for the profile's repository as it is now. The caller holds mu.
 func (s *Service) startFollow(ctx context.Context, f *run) {
 	api := s.followAPI
-	s.follow, s.followAPI, s.followJoined = nil, nil, 0
+	s.follow, s.followAPI = nil, nil
 	p, err := s.Profile.Get(ctx)
 	if err == nil && !needed(p) {
 		f.result = profile.ConfigSync{State: stateNever}
@@ -294,10 +298,22 @@ func (s *Service) startFollow(ctx context.Context, f *run) {
 	}
 	if err != nil {
 		s.log().Error("config sync follow-up not started", "err", err)
-		f.result = f.start
-		f.result.State, f.result.ErrorCode = stateFailed, string(apitypes.ErrorCodeInternal)
+		// The row reads syncing (the run before did not record its outcome): failed, as Recover would at a restart.
+		f.result = s.fail(ctx, f.start)
+		s.publish()
 		close(f.done)
 	}
+}
+
+// fail records start as failed (internal), its last good commit and files kept, and is that state; a write that
+// fails too is logged. The caller holds mu.
+func (s *Service) fail(ctx context.Context, start profile.ConfigSync) profile.ConfigSync {
+	res := start
+	res.State, res.ErrorCode = stateFailed, string(apitypes.ErrorCodeInternal)
+	if err := s.Profile.SetConfigSync(ctx, res); err != nil {
+		s.log().Error("config sync failure not recorded", "err", err)
+	}
+	return res
 }
 
 // job runs the sync on api (nil: the warm sandbox's flowd, asked once more when the one it gave is gone) and is its
