@@ -504,11 +504,24 @@ func TestDeploy_replayWhileTargetMissing(t *testing.T) {
 	if n := a.starts.Load(); n != 1 {
 		t.Errorf("%d new runs, want 1", n)
 	}
-	// An agent that starts a new run there anyway: not taken.
+	// An agent that would start a new run there: an id that never passed the check is not sent at all.
 	a.mu.Lock()
 	a.known = []string{"flow/flow"}
 	a.mu.Unlock()
-	if _, run, err := s.Deploy(ctx, "p1", "box", "flow", "flow", "1", "q3"); err == nil {
+	if _, run, err := s.Deploy(ctx, "p1", "box", "flow", "flow", "1", "q3"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("an unseen id for a missing target: %+v %v", run, err)
+	}
+	if _, run, err := s.Deploy(ctx, "p2", "box", "flow", "flow", "1", "q1"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a passed id from another project: %+v %v", run, err)
+	}
+	if n := a.starts.Load(); n != 1 {
+		t.Errorf("%d new runs, want 1", n)
+	}
+	// One that starts a new run for a passed id (it lost the id): not taken.
+	a.mu.Lock()
+	a.runs = map[string]Run{}
+	a.mu.Unlock()
+	if _, run, err := s.Deploy(ctx, "p1", "box", "flow", "flow", "1", "q1"); err == nil {
 		t.Errorf("a new run for a missing target taken: %+v", run)
 	}
 }

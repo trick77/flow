@@ -112,6 +112,44 @@ type Service struct {
 	Log    *slog.Logger
 
 	targeted targeted
+	passed   passedRequests
+}
+
+// passedTTL is how long a request id that passed Owns may be sent again for a target missing from the inventory: a
+// control request's repeat comes within it; after it (or a Flow restart) the repeat is ErrNotFound.
+const passedTTL = time.Hour
+
+// passedRequests are the request ids whose first send passed Owns, per server, target and project, with when.
+type passedRequests struct {
+	mu sync.Mutex
+	at map[string]time.Time
+}
+
+func passedKey(serverID, projectID, composeProject, service, requestID string) string {
+	return strings.Join([]string{serverID, projectID, composeProject, service, requestID}, "\x00")
+}
+
+// note keeps key; expired ones go here.
+func (p *passedRequests) note(key string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := time.Now()
+	for k, at := range p.at {
+		if now.Sub(at) >= passedTTL {
+			delete(p.at, k)
+		}
+	}
+	if p.at == nil {
+		p.at = map[string]time.Time{}
+	}
+	p.at[key] = now
+}
+
+func (p *passedRequests) seen(key string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	at, ok := p.at[key]
+	return ok && time.Since(at) < passedTTL
 }
 
 // ServerInfo is a server as shown: never its token.
@@ -357,8 +395,9 @@ func (s *Service) find(ctx context.Context, server string) (Server, error) {
 // agent answers a repeat with the same id (the control request sent again) with the run it started for it.
 //
 // A target missing from the inventory (compose recreating its container, a repeat arriving meanwhile) is still asked
-// with a request id: the agent answers the run it started for that id (a replay, whose first send passed the check
-// here) or 404s the unknown service. Only a replay is taken there: a new run would deploy a target unchecked.
+// with a request id whose first send passed the check here (passedTTL): the agent answers the run it started for it
+// or 404s the unknown service. Any other id is ErrNotFound unsent. Only a replay is taken there: a new run would
+// deploy a target unchecked.
 func (s *Service) Deploy(ctx context.Context, projectID, server, composeProject, service, expectVersion,
 	requestID string) (ServerInfo, Run, error) {
 	sv, err := s.find(ctx, server)
@@ -374,8 +413,11 @@ func (s *Service) Deploy(ctx context.Context, projectID, server, composeProject,
 		return info(sv), Run{}, err
 	}
 	i := slices.IndexFunc(inv.Targets, func(t Target) bool { return t.Project == composeProject && t.Service == service })
+	key := passedKey(sv.ID, projectID, composeProject, service, requestID)
 	if i < 0 {
-		if requestID == "" {
+		// Only a request id whose first send passed Owns here is sent: the agent may start a new run for any other
+		// before its answer says so.
+		if requestID == "" || !s.passed.seen(key) {
 			return info(sv), Run{}, ErrNotFound
 		}
 		r, replayed, err := s.Client.Start(ctx, sv.URL, token, composeProject, service, expectVersion, requestID)
@@ -395,6 +437,9 @@ func (s *Service) Deploy(ctx context.Context, projectID, server, composeProject,
 	}
 	if !Owns(inv.Targets[i].Image, projectID, repos) {
 		return info(sv), Run{}, ErrNotYours
+	}
+	if requestID != "" {
+		s.passed.note(key)
 	}
 	r, _, err := s.Client.Start(ctx, sv.URL, token, composeProject, service, expectVersion, requestID)
 	return info(sv), r, err
