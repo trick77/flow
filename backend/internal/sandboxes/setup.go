@@ -628,16 +628,7 @@ func (m *Manager) RetrySetup(ctx context.Context, projectID string) error {
 	return nil
 }
 
-// waitJob starts the job (or finds it) and polls it until it ended. flowd away for a moment (its restart) is waited
-// out: the start is asked again, which is idempotent, after the set is pushed again (a restarted flowd holds none
-// and starts no unit without it). A job that ended without a result is errJobCutOff: the next look starts it again.
-// A running job is looked at every setupPollFast for the first setupPollFastFor, then every setupPoll; flowd away
-// is asked again every setupPoll (jobPollWait).
-func (m *Manager) waitJob(ctx context.Context, api flowdproto.API, spec flowdproto.JobSpec) (flowdproto.JobState, error) {
-	return m.waitJobRunning(ctx, api, spec, nil)
-}
-
-// waitJobRunning is waitJob telling running (nil: nobody) once, when flowd first reports the job running: a job that
+// waitJobRunning is RunJob telling running (nil: nobody) once, when flowd first reports the job running: a job that
 // answers done at once (a kept result) never tells it.
 func (m *Manager) waitJobRunning(ctx context.Context, api flowdproto.API, spec flowdproto.JobSpec,
 	running func()) (flowdproto.JobState, error) {

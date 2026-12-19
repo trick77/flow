@@ -75,7 +75,7 @@ func (j cleanupJob) run(ctx context.Context, m *Manager, api flowdproto.API) (st
 		case got.Running():
 			// Its end decides; a failure makes the next pass's new attempt.
 			spec = prev
-			if st, err = m.waitJob(ctx, api, prev); err != nil {
+			if st, err = m.RunJob(ctx, api, prev); err != nil {
 				return prev.ID, err
 			}
 		}
@@ -86,7 +86,7 @@ func (j cleanupJob) run(ctx context.Context, m *Manager, api flowdproto.API) (st
 			return "", err
 		}
 		spec = j.spec(n)
-		if st, err = m.waitJob(ctx, api, spec); err != nil {
+		if st, err = m.RunJob(ctx, api, spec); err != nil {
 			return spec.ID, err
 		}
 	}

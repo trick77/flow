@@ -61,7 +61,7 @@ func TestDeleteAndRebuild_busy(t *testing.T) {
 	unlock := r.m.lock()
 	defer unlock()
 	done := make(chan [2]error)
-	go func() { done <- [2]error{r.m.Delete(t.Context(), pid, nil), r.m.Rebuild(t.Context())} }()
+	go func() { done <- [2]error{r.m.Delete(t.Context(), pid, r.deleteRows), r.m.Rebuild(t.Context())} }()
 	select {
 	case errs := <-done:
 		for _, err := range errs {

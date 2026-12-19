@@ -116,7 +116,7 @@ func TestBusy_whileASetupWaitsTheDeleteIsRefused(t *testing.T) {
 	if !r.m.Busy() || !r.m.Describe(ctx).Busy {
 		t.Fatal("a waiting setup is not busy")
 	}
-	err := r.m.Delete(ctx, pid, nil)
+	err := r.m.Delete(ctx, pid, r.deleteRows)
 	var ae *apitypes.Error
 	if !errors.As(err, &ae) || ae.Code != apitypes.ErrorCodeSandboxBusy {
 		t.Errorf("delete while busy: %v", err)
