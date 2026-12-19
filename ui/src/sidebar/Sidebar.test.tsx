@@ -26,6 +26,7 @@ const proj = (id: string, name: string): Project => ({
   setup: { state: "none", repos: [] },
   createdAt: ago(9000),
   defaultModel: "",
+  mcpServerIds: [],
 });
 
 const s = (over: Partial<SessionSummary>): SessionSummary => ({

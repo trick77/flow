@@ -265,6 +265,49 @@ func TestAPI(t *testing.T) {
 	}
 }
 
+// fakeMCP is the active MCP servers per project; calls counts the reads.
+type fakeMCP struct {
+	active map[string][]string
+	calls  int
+}
+
+func (f *fakeMCP) ActiveIDs(context.Context) (map[string][]string, error) {
+	f.calls++
+	return f.active, nil
+}
+
+// Each project carries its active MCP servers, [] without any or without the mcp area; a list reads them once.
+func TestAPI_mcpServerIDs(t *testing.T) {
+	s := open(t)
+	for _, id := range []string{"p1", "p2", "p3"} {
+		if err := s.Create(t.Context(), Project{ID: id, Name: id, Dir: id}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mcp := &fakeMCP{active: map[string][]string{"p1": {"m1", "m2"}, "p3": {"m2"}}}
+	a := &API{Store: s, Sandboxes: &fakeSandboxes{}, MCP: mcp}
+	w := call(t, a.ListProjects, "GET", "/api/projects", "", nil)
+	var list apitypes.ProjectList
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("list: %d %s", w.Code, w.Body)
+	}
+	got := map[string]string{}
+	for _, p := range list.Items {
+		got[p.ID] = strings.Join(p.MCPServerIds, ",")
+	}
+	if got["p1"] != "m1,m2" || got["p2"] != "" || got["p3"] != "m2" || mcp.calls != 1 {
+		t.Errorf("mcpServerIds %v after %d reads", got, mcp.calls)
+	}
+	if !strings.Contains(w.Body.String(), `"mcpServerIds":[]`) {
+		t.Errorf("a project without servers does not answer []: %s", w.Body)
+	}
+	a.MCP = nil
+	w = call(t, a.GetProject, "GET", "/", "", map[string]string{"projectId": "p1"})
+	if !strings.Contains(w.Body.String(), `"mcpServerIds":[]`) {
+		t.Errorf("without the mcp area: %s", w.Body)
+	}
+}
+
 // A repository added to a project: stored last, the answer lists both, the event goes out before the one setup.
 func TestAPI_AddProjectRepo(t *testing.T) {
 	s := open(t)

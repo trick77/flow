@@ -37,6 +37,12 @@ type Sandboxes interface {
 	RemoveRepo(ctx context.Context, projectID, repoID string, rows func(context.Context) error) error
 }
 
+// MCPServers is what the projects area needs of the mcp area.
+type MCPServers interface {
+	// ActiveIDs is project id → the ids of the servers active there, sorted; a project without any is absent.
+	ActiveIDs(ctx context.Context) (map[string][]string, error)
+}
+
 // API implements httpapi.Projects (list, create, get, rename, delete, add and remove a repository, retry the setup;
 // the rest answer not_implemented).
 type API struct {
@@ -53,6 +59,8 @@ type API struct {
 	// Retry gives a project's failed setup scripts a new attempt and starts them (sandboxes.Manager.RetrySetup): an
 	// *apitypes.Error conflict when none failed. nil: retrySetup answers not_implemented.
 	Retry func(ctx context.Context, projectID string) error
+	// MCP names the MCP servers active in each project (Project.mcpServerIds); nil: none anywhere.
+	MCP MCPServers
 
 	// mu guards writing, each project's lock (lock).
 	mu      sync.Mutex
@@ -230,7 +238,23 @@ func RemoteDefaultBranch(base string, client *http.Client) func(ctx context.Cont
 	}
 }
 
+// activeMCP is project id → its active MCP server ids, read once for a whole list.
+func (a *API) activeMCP(ctx context.Context) (map[string][]string, error) {
+	if a.MCP == nil {
+		return nil, nil
+	}
+	return a.MCP.ActiveIDs(ctx)
+}
+
 func (a *API) project(ctx context.Context, p Project) (apitypes.Project, error) {
+	mcp, err := a.activeMCP(ctx)
+	if err != nil {
+		return apitypes.Project{}, err
+	}
+	return a.projectWith(ctx, p, mcp)
+}
+
+func (a *API) projectWith(ctx context.Context, p Project, mcp map[string][]string) (apitypes.Project, error) {
 	repos, err := a.Store.Repos(ctx, p.ID)
 	if err != nil {
 		return apitypes.Project{}, err
@@ -241,7 +265,11 @@ func (a *API) project(ctx context.Context, p Project) (apitypes.Project, error) 
 	}
 	out := apitypes.Project{ID: p.ID, Name: p.Name, CreatedAt: p.CreatedAt, Repos: []apitypes.ProjectRepo{},
 		Setup: projectSetup(repos), DefaultModel: p.DefaultModel,
-		Color: apitypes.ProjectColor(p.Color), Kind: apitypes.ProjectKind(p.Kind)}
+		Color: apitypes.ProjectColor(p.Color), Kind: apitypes.ProjectKind(p.Kind),
+		MCPServerIds: slices.Clone(mcp[p.ID])}
+	if out.MCPServerIds == nil {
+		out.MCPServerIds = []string{}
+	}
 	for _, r := range repos {
 		out.Repos = append(out.Repos, apitypes.ProjectRepo{ID: r.ID, FullName: r.FullName, DefaultBranch: r.DefaultBranch,
 			ArchivedSessions: archived[r.ID]})
@@ -256,9 +284,14 @@ func (a *API) ListProjects(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
+	mcp, err := a.activeMCP(r.Context())
+	if err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
 	out := apitypes.ProjectList{Items: []apitypes.Project{}}
 	for _, p := range ps {
-		ap, err := a.project(r.Context(), p)
+		ap, err := a.projectWith(r.Context(), p, mcp)
 		if err != nil {
 			httpapi.WriteError(w, err)
 			return

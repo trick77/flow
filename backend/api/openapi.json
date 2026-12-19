@@ -28,6 +28,7 @@
     { "name": "checks", "description": "ship's gate runs in a project's sessions and the flaky tests they show." },
     { "name": "decisions", "description": "The decision model's readings at the course's transitions (shadow phase)." },
     { "name": "deploy", "description": "Deploy servers (Docker hosts running the deploy agent) and what runs on each." },
+    { "name": "mcp", "description": "http MCP servers the owner defines once and activates per project." },
     { "name": "notifications", "description": "Push notifications to the owner's browsers." },
     { "name": "egress", "description": "The sandbox's way out through Flow: mode, host rules, the target log and open questions." },
     { "name": "chats", "description": "The Flow chat: a question-and-answer thread across all projects." },
@@ -794,6 +795,46 @@
         "responses": { "204": { "description": "Removed." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
+    "/api/mcp/servers": {
+      "get": {
+        "tags": ["mcp"], "operationId": "listMcpServers", "x-flow-area": "mcp",
+        "summary": "MCP servers", "description": "Every MCP server the owner defined, by name, with the projects it is active in. A sensitive header never carries its value.",
+        "responses": { "200": { "description": "The servers.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/McpServers" } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      },
+      "post": {
+        "tags": ["mcp"], "operationId": "createMcpServer", "x-flow-area": "mcp",
+        "summary": "Add an MCP server", "description": "Stores an http MCP server, active in no project yet; sensitive header values are stored sealed and never shown again. Before it is stored, egress gets an allow rule for its host and port for every project (the transparent way out cannot tell a connection's project), whatever the egress mode; none for localhost or a private address. invalid_request with the rule's code as detail, for the UI to word: (field name) name_format (not a-z first, then up to 47 of a-z, 0-9, _ and -), name_reserved (flow); (field url) url_format, url_scheme (neither https nor http), url_host, url_userinfo, url_public_ip (a public IP address: egress allows host names only), url_http (http to a host that is not localhost or a private address), url_egress (a host egress takes no rule for, such as a single label); (field headers) header_name (no HTTP token), header_duplicate (names compare case-insensitively), header_value (a line break), header_missing (no value). conflict for a name already in use.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/McpServerCreate" } } } },
+        "responses": { "201": { "description": "Added.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/McpServer" } } } }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/mcp/servers/{mcpServerId}": {
+      "parameters": [{ "$ref": "#/components/parameters/McpServerID" }],
+      "patch": {
+        "tags": ["mcp"], "operationId": "updateMcpServer", "x-flow-area": "mcp",
+        "summary": "Change an MCP server", "description": "Sets the fields sent; an absent one stays. headers, when sent, replace the whole list: a sensitive header sent without a value keeps the stored value of the sensitive header of the same name, a header made non-sensitive needs its value. A new host or port gets its egress allow rule first, as for createMcpServer; the old rule stays. Sessions get the change at their next agent start. invalid_request as for createMcpServer, conflict for a name another server has.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/McpServerUpdate" } } } },
+        "responses": { "200": { "description": "The server.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/McpServer" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      },
+      "delete": {
+        "tags": ["mcp"], "operationId": "deleteMcpServer", "x-flow-area": "mcp",
+        "summary": "Remove an MCP server", "description": "Forgets the server, its headers and where it was active; sessions lose it at their next agent start. Its egress rule stays, shown in the egress view.",
+        "responses": { "204": { "description": "Removed." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/projects/{projectId}/mcp-servers/{mcpServerId}": {
+      "parameters": [{ "$ref": "#/components/parameters/ProjectID" }, { "$ref": "#/components/parameters/McpServerID" }],
+      "put": {
+        "tags": ["mcp"], "operationId": "activateProjectMcpServer", "x-flow-area": "mcp",
+        "summary": "Activate an MCP server in a project", "description": "The project's sessions get the server at their next agent start; already active is no change. not_found for a project or server that is not there.",
+        "responses": { "204": { "description": "Active." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      },
+      "delete": {
+        "tags": ["mcp"], "operationId": "deactivateProjectMcpServer", "x-flow-area": "mcp",
+        "summary": "Deactivate an MCP server in a project", "description": "The project's sessions lose the server at their next agent start; one not active is no change.",
+        "responses": { "204": { "description": "Inactive." }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
     "/api/push": {
       "get": {
         "tags": ["notifications"], "operationId": "getPush", "x-flow-area": "notifications",
@@ -993,6 +1034,7 @@
       "TokenID": { "name": "tokenId", "in": "path", "required": true, "description": "API token id.", "schema": { "type": "string" } },
       "IdeaID": { "name": "ideaId", "in": "path", "required": true, "description": "Idea id.", "schema": { "type": "string" } },
       "DeployServerID": { "name": "serverId", "in": "path", "required": true, "description": "Deploy server id.", "schema": { "type": "string" } },
+      "McpServerID": { "name": "mcpServerId", "in": "path", "required": true, "description": "MCP server id.", "schema": { "type": "string" } },
       "Port": { "name": "port", "in": "path", "required": true, "description": "Port in the sandbox; 0 is the files of the session's directory.", "schema": { "type": "integer" } },
       "RuleID": { "name": "ruleId", "in": "path", "required": true, "description": "Egress rule id.", "schema": { "type": "string" } },
       "AskID": { "name": "askId", "in": "path", "required": true, "description": "Egress question id.", "schema": { "type": "string" } },
@@ -1294,6 +1336,57 @@
           "name": { "type": "string", "description": "1 to 64 characters of a-z, 0-9 and -, not starting with -; lower-cased after trimming." },
           "url": { "type": "string", "description": "A host name alone, stored as https://<host>/ship-agent, or the agent's base URL: https, no user info, query or fragment, kept as typed." },
           "token": { "type": "string", "description": "The agent's bearer token, 32 to 4096 printable ASCII bytes; write-only." }
+        }
+      },
+      "McpServerHeader": {
+        "type": "object", "required": ["name", "sensitive", "valueRedacted"],
+        "properties": {
+          "name": { "type": "string" },
+          "value": { "type": "string", "description": "The value of a header that is not sensitive; absent for a sensitive one." },
+          "sensitive": { "type": "boolean", "description": "Its value is stored sealed and never shown." },
+          "valueRedacted": { "type": "boolean", "description": "A value is stored and withheld (every sensitive header)." }
+        }
+      },
+      "McpServer": {
+        "type": "object", "required": ["id", "name", "url", "headers", "projectIds", "createdAt", "updatedAt"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string", "description": "The server's name in the sessions' MCP configuration." },
+          "url": { "type": "string", "description": "The server's http endpoint." },
+          "headers": { "type": "array", "items": { "$ref": "#/components/schemas/McpServerHeader" }, "description": "In the order they were given." },
+          "projectIds": { "type": "array", "items": { "type": "string" }, "description": "The projects it is active in, sorted." },
+          "createdAt": { "type": "string", "format": "date-time" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        }
+      },
+      "McpServers": {
+        "type": "object", "required": ["servers"],
+        "properties": {
+          "servers": { "type": "array", "items": { "$ref": "#/components/schemas/McpServer" } }
+        }
+      },
+      "McpServerHeaderInput": {
+        "type": "object", "required": ["name", "sensitive"],
+        "properties": {
+          "name": { "type": "string", "description": "An HTTP token (RFC 7230), unique in the server case-insensitively." },
+          "value": { "type": "string", "description": "Not blank, no line break; write-only when sensitive. Absent on a sensitive header in updateMcpServer: the stored value stays." },
+          "sensitive": { "type": "boolean", "description": "Store the value sealed and never show it (a token)." }
+        }
+      },
+      "McpServerCreate": {
+        "type": "object", "required": ["name", "url", "headers"],
+        "properties": {
+          "name": { "type": "string", "description": "a-z first, then up to 47 of a-z, 0-9, _ and -; not flow." },
+          "url": { "type": "string", "description": "https to a host name; http only to localhost or a private address; no user info, no public IP address." },
+          "headers": { "type": "array", "items": { "$ref": "#/components/schemas/McpServerHeaderInput" } }
+        }
+      },
+      "McpServerUpdate": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "description": "As for McpServerCreate." },
+          "url": { "type": "string", "description": "As for McpServerCreate." },
+          "headers": { "type": "array", "items": { "$ref": "#/components/schemas/McpServerHeaderInput" }, "description": "Replaces every header; an empty list removes them all." }
         }
       },
       "DeployLast": {
@@ -1622,7 +1715,7 @@
         }
       },
       "Project": {
-        "type": "object", "required": ["id", "name", "repos", "setup", "createdAt", "defaultModel"],
+        "type": "object", "required": ["id", "name", "repos", "setup", "createdAt", "defaultModel", "mcpServerIds"],
         "properties": {
           "id": { "type": "string" },
           "name": { "type": "string" },
@@ -1631,7 +1724,8 @@
           "createdAt": { "type": "string", "format": "date-time" },
           "defaultModel": { "type": "string", "description": "This project's own default model for a new session: a model id of the agent catalog, orchestrated, or empty for the owner's default." },
           "color": { "$ref": "#/components/schemas/ProjectColor", "description": "Absent reads as auto; the server always sends it." },
-          "kind": { "$ref": "#/components/schemas/ProjectKind", "description": "Absent reads as standard; the server always sends it." }
+          "kind": { "$ref": "#/components/schemas/ProjectKind", "description": "Absent reads as standard; the server always sends it." },
+          "mcpServerIds": { "type": "array", "items": { "type": "string" }, "description": "The MCP servers active in the project (listMcpServers), sorted; empty when none." }
         }
       },
       "SetupState": {

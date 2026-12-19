@@ -132,6 +132,7 @@ describe("applyAnswer repos", () => {
     setup: { state: "running", repos: [] },
     createdAt: "2026-11-26T10:00:00Z",
     defaultModel: "",
+    mcpServerIds: [],
   });
 
   it("takes a removal's repositories unless the stream changed them meanwhile", () => {

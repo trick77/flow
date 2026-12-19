@@ -182,6 +182,16 @@ type Deploy interface {
 	DeleteDeployServer(w http.ResponseWriter, r *http.Request)
 }
 
+// MCPServers is the mcp area: the http MCP servers the owner defines and the projects each is active in.
+type MCPServers interface {
+	ListMcpServers(w http.ResponseWriter, r *http.Request)
+	CreateMcpServer(w http.ResponseWriter, r *http.Request)
+	UpdateMcpServer(w http.ResponseWriter, r *http.Request)
+	DeleteMcpServer(w http.ResponseWriter, r *http.Request)
+	ActivateProjectMcpServer(w http.ResponseWriter, r *http.Request)
+	DeactivateProjectMcpServer(w http.ResponseWriter, r *http.Request)
+}
+
 // Notifications is the notifications area: push subscriptions of the owner's browsers and the tabs in front.
 type Notifications interface {
 	GetPush(w http.ResponseWriter, r *http.Request)
@@ -239,6 +249,7 @@ type Areas struct {
 	Checks        Checks
 	Decisions     Decisions
 	Deploy        Deploy
+	MCPServers    MCPServers
 	Notifications Notifications
 	Egress        Egress
 	Chats         Chats
@@ -546,6 +557,26 @@ func (n NotImplemented) CreateDeployServer(w http.ResponseWriter, _ *http.Reques
 
 // DeleteDeployServer answers not_implemented.
 func (n NotImplemented) DeleteDeployServer(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ListMcpServers answers not_implemented.
+func (n NotImplemented) ListMcpServers(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// CreateMcpServer answers not_implemented.
+func (n NotImplemented) CreateMcpServer(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// UpdateMcpServer answers not_implemented.
+func (n NotImplemented) UpdateMcpServer(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// DeleteMcpServer answers not_implemented.
+func (n NotImplemented) DeleteMcpServer(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ActivateProjectMcpServer answers not_implemented.
+func (n NotImplemented) ActivateProjectMcpServer(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// DeactivateProjectMcpServer answers not_implemented.
+func (n NotImplemented) DeactivateProjectMcpServer(w http.ResponseWriter, _ *http.Request) {
+	n.answer(w)
+}
 
 // GetPush answers not_implemented.
 func (n NotImplemented) GetPush(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

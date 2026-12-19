@@ -105,6 +105,7 @@ const project: Project = {
   setup: { state: "done", repos: [] },
   createdAt: "2026-11-26T10:00:00Z",
   defaultModel: "",
+  mcpServerIds: [],
 };
 
 interface Server {
