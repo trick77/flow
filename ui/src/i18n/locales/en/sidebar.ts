@@ -220,6 +220,13 @@ export const sidebar = {
   schedulesAttention_other: "{{n}} schedule runs to look at",
   // A session a schedule started (not "scheduled": its own timers).
   fromSchedule: "Started by a schedule",
+  // The entry below it, opening the signals page, and what its number
+  // counts: the signals that wait for the owner until they are acknowledged.
+  signals: "Signals",
+  signalsAttention_one: "{{n}} signal to look at",
+  signalsAttention_other: "{{n}} signals to look at",
+  // A session a signal an outside scanner pushed started.
+  fromSignal: "Started by a Radar signal",
   // The rail's icons for the projects page and the server's log page.
   projects: "Projects",
   log: "Log",

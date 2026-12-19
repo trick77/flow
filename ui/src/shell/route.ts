@@ -8,6 +8,7 @@ export type View =
   | "network"
   | "archived"
   | "schedules"
+  | "signals"
   | "logs"
   | "usage"
   | "system";
@@ -20,13 +21,14 @@ const NETWORK_PATH = "/settings/network";
 export type SettingsTab = "general" | "agent" | "connections" | "sandbox";
 
 // Route is what the address names: a session, or a page. The schedules page
-// with an id is that schedule's own page; the settings page with a tab is
-// that tab's address (no tab: General).
+// with an id is that schedule's own page; so is a signal's own page; the
+// settings page with a tab is that tab's address (no tab: General).
 export type Route =
   | { view: "session"; id: string }
   | { view: "schedules"; id?: string }
+  | { view: "signals"; id?: string }
   | { view: "settings"; tab?: SettingsTab }
-  | { view: Exclude<View, "session" | "schedules" | "settings"> };
+  | { view: Exclude<View, "session" | "schedules" | "signals" | "settings"> };
 
 const pages: readonly Exclude<View, "session" | "network">[] = [
   "new",
@@ -34,6 +36,7 @@ const pages: readonly Exclude<View, "session" | "network">[] = [
   "settings",
   "archived",
   "schedules",
+  "signals",
   "logs",
   "usage",
   "system",
@@ -51,8 +54,9 @@ function decoded(segment: string): string | null {
 
 // routeFromPath reads a canonical path ("/session/<id>", "/new",
 // "/projects", "/settings", "/settings/<tab>", "/settings/network",
-// "/archived", "/schedules", "/schedules/<id>", "/logs", "/usage",
-// "/system"), one trailing slash tolerated; anything else is null.
+// "/archived", "/schedules", "/schedules/<id>", "/signals", "/signals/<id>",
+// "/logs", "/usage", "/system"), one trailing slash tolerated; anything else
+// is null.
 export function routeFromPath(pathname: string): Route | null {
   const path =
     pathname.length > 1 && pathname.endsWith("/")
@@ -77,6 +81,11 @@ export function routeFromPath(pathname: string): Route | null {
     return tab === "agent" || tab === "connections" || tab === "sandbox"
       ? { view: "settings", tab }
       : null;
+  }
+  const signal = /^\/signals\/([^/]+)$/.exec(path);
+  if (signal) {
+    const id = decoded(signal[1]);
+    return id === null ? null : { view: "signals", id };
   }
   const page = pages.find((p) => path === `/${p}`);
   return page ? { view: page } : null;
@@ -114,6 +123,9 @@ export function pathForRoute(route: Route): string {
   }
   if (route.view === "schedules" && route.id !== undefined) {
     return `/schedules/${encodeURIComponent(route.id)}`;
+  }
+  if (route.view === "signals" && route.id !== undefined) {
+    return `/signals/${encodeURIComponent(route.id)}`;
   }
   if (route.view === "network") return NETWORK_PATH;
   if (

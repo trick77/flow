@@ -3,6 +3,7 @@
 // (docs/ownership.md).
 export {
   acknowledgeSchedule,
+  acknowledgeSignal,
   activateProjectMcpServer,
   addProjectRepo,
   answerEgressAsk,
@@ -23,6 +24,7 @@ export {
   createPreviewTicket,
   createSchedule,
   createSession,
+  createSignalToken,
   deleteApiKey,
   deleteApiToken,
   deleteDeployServer,
@@ -46,6 +48,8 @@ export {
   getProject,
   getPushConfig,
   getSandbox,
+  getSignal,
+  getSignalSettings,
   getSession,
   getSessionDiff,
   readSessionLogBefore,
@@ -77,6 +81,7 @@ export {
   listArchivedSessions,
   listScheduleRuns,
   listSchedules,
+  listSignals,
   listSessions,
   LOGIN_PATH,
   logout,
@@ -114,9 +119,11 @@ export {
   updateProject,
   updateSchedule,
   updateSession,
+  updateSignalSettings,
   uploadAttachment,
   type LogQuery,
   type SandboxAction,
+  type SignalFilter,
 } from "./client";
 export {
   sandboxBusy,

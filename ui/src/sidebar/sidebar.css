@@ -876,6 +876,12 @@ button.sb-prow:hover {
   color: var(--color-muted-2);
 }
 
+/* The shield of a session an outside scanner's signal started: the clock's
+   place and size, the informational blue. */
+.s-branch .s-sched.radar svg.i {
+  color: var(--color-rain);
+}
+
 /* The search palette: centred over the app, its list as tall as its
    content up to 60% of the viewport, the height change animated. */
 .pal-scrim {

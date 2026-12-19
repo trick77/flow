@@ -85,6 +85,11 @@ import {
   type SessionUpdate,
   type SessionUsage,
   type SetupLog,
+  type SignalDetail,
+  type SignalList,
+  type SignalSettings,
+  type SignalSettingsUpdate,
+  type SignalToken,
   type SystemHistory,
   type SystemOperations,
   type SystemStatus,
@@ -1135,6 +1140,45 @@ export function listScheduleRuns(
 // acknowledgeSchedule marks its failed targets without a session as seen.
 export function acknowledgeSchedule(scheduleId: string): Promise<void> {
   return request<void>("POST", `/api/schedules/${seg(scheduleId)}/acknowledge`);
+}
+
+// SignalFilter is what a list of signals names: the open ones (pending,
+// running or counting on Signals), the ones that ended, or all of them.
+export type SignalFilter = "open" | "done" | "all";
+
+// listSignals is the signals an outside scanner pushed to Flow, newest
+// first.
+export function listSignals(filter?: SignalFilter): Promise<SignalList> {
+  const qs = filter === undefined ? "" : `?filter=${filter}`;
+  return request<SignalList>("GET", `/api/signals${qs}`);
+}
+
+// getSignal is one signal with the deliveries its findings came with.
+export function getSignal(signalId: string): Promise<SignalDetail> {
+  return request<SignalDetail>("GET", `/api/signals/${seg(signalId)}`);
+}
+
+// acknowledgeSignal marks a signal as looked at: it stops counting on
+// Signals.
+export function acknowledgeSignal(signalId: string): Promise<void> {
+  return request<void>("POST", `/api/signals/${seg(signalId)}/acknowledge`);
+}
+
+export function getSignalSettings(): Promise<SignalSettings> {
+  return request<SignalSettings>("GET", "/api/signals/settings");
+}
+
+// updateSignalSettings changes the fields sent; the rest stays as it is.
+export function updateSignalSettings(
+  body: SignalSettingsUpdate,
+): Promise<SignalSettings> {
+  return request<SignalSettings>("PUT", "/api/signals/settings", body);
+}
+
+// createSignalToken makes a new hook token and returns it once; Flow keeps
+// only its hash.
+export function createSignalToken(): Promise<SignalToken> {
+  return request<SignalToken>("POST", "/api/signals/settings/token");
 }
 
 // SandboxAction is what the owner can do with the sandbox.
