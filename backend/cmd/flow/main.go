@@ -192,7 +192,13 @@ func serve(logs *logstore.Store) (err error) {
 			return err
 		}
 		opts.Areas.Decisions = &decisions.API{Store: decisions.SQL{DB: db}}
-		svc, manager, notes, sched, sig, chatSvc, err := wire(base, cfg, db, hub, eg, obs, &opts.Areas,
+		// Before db.Close (defers run last first), also when wire fails after starting them: base ends first.
+		var bg sync.WaitGroup
+		defer func() {
+			cancel()
+			bg.Wait()
+		}()
+		svc, manager, notes, sched, sig, chatSvc, err := wire(base, cfg, db, hub, eg, obs, &opts.Areas, &bg,
 			func(svc *sessions.Service, manager *sandboxes.Manager) (*preview.Service, error) {
 				var err error
 				p, err = wirePreviews(cfg, sessions.SQL{DB: db}, manager, svc, &opts)
@@ -233,7 +239,8 @@ func serve(logs *logstore.Store) (err error) {
 		// sampler and the database copy end with base and are waited for, so none touches the database after it
 		// closed. A recap call cut off by base stores nothing and is redone after the restart, so it needs no flush
 		// like the titles. Push deliveries have their own timeouts and are waited for too. The workers go first:
-		// their pass starts sessions (title calls) and sends notes, which the waits after them cover.
+		// their pass starts sessions (title calls) and sends notes, which the waits after them cover. The followers
+		// and what they started beside the mirror, and the GitHub renewal (bg), are waited for too.
 		defer func() {
 			cancel()
 			sched.WaitSchedules()
@@ -243,6 +250,7 @@ func serve(logs *logstore.Store) (err error) {
 			svc.WaitRecap()
 			svc.WaitControl()
 			svc.WaitReports()
+			svc.WaitFollowers()
 			chatSvc.Wait()
 			manager.WaitAutoUpdate()
 			manager.WaitJanitor()
@@ -566,9 +574,10 @@ func notifyService(cfg config.Config, db *sql.DB, log *slog.Logger) *notify.Serv
 
 // wire builds the areas of the walking skeleton: projects, sandboxes on Incus, sessions, timeline, credentials,
 // notifications. previews builds the preview service (nil while previews are off) once the sessions and the sandbox
-// manager exist, before any of their hooks is set or can run.
+// manager exist, before any of their hooks is set or can run. bg holds the loops wire starts that end with ctx but
+// may write the database after it (the GitHub renewal): the caller waits for it before db.Close.
 func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apitypes.AppEvent], eg *egressParts,
-	obs *decisions.Observer, areas *httpapi.Areas,
+	obs *decisions.Observer, areas *httpapi.Areas, bg *sync.WaitGroup,
 	previews func(*sessions.Service, *sandboxes.Manager) (*preview.Service, error),
 ) (*sessions.Service, *sandboxes.Manager, *notify.Service, *schedules.Service, *signals.Service, *chats.Service, error) {
 	key, err := sealKey(cfg)
@@ -773,8 +782,9 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	}
 	// After the control loop: its first pass waits a tick, so the waits flowd sends again hold their reports first.
 	svc.GoReports(ctx)
-	// After Reconcile: a renewal due at start pushes to sandbox rows that are settled.
-	go gh.Run(ctx)
+	// After Reconcile: a renewal due at start pushes to sandbox rows that are settled. Waited for at shutdown: a renewal
+	// under way stores the rotated refresh token past ctx's end, and a lost one means signing in to GitHub again.
+	bg.Go(func() { gh.Run(ctx) })
 	svc.GoSettle(ctx)
 	svc.GoIdle(ctx)
 	svc.GoRecap(ctx)
