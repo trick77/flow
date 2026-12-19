@@ -327,15 +327,6 @@
         "responses": { "204": { "description": "Marked." }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
-    "/api/sessions/{sessionId}/repos": {
-      "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
-      "post": {
-        "tags": ["sessions"], "operationId": "addSessionRepo", "x-flow-area": "sessions",
-        "summary": "Add a repository", "description": "Adds a worktree on the session's branch.",
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionRepoAdd" } } } },
-        "responses": { "200": { "$ref": "#/components/responses/Session" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
-      }
-    },
     "/api/schedules": {
       "get": {
         "tags": ["schedules"], "operationId": "listSchedules", "x-flow-area": "schedules", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
@@ -1220,14 +1211,6 @@
           "noCode": { "type": "boolean", "description": "Poll answers only: Flow holds no device code (it ended: a Flow restart, another tab's poll, a disconnect); state is the connection as it stands. A disconnected answer with it is not a denial: the owner starts again." }
         }
       },
-      "ClaudeSignIn": {
-        "type": "object", "required": ["signedIn"],
-        "description": "Whether the home volume holds a Claude login; Flow never reads the token.",
-        "properties": {
-          "signedIn": { "type": "boolean" },
-          "checkedAt": { "type": "string", "format": "date-time" }
-        }
-      },
       "ApiKeyKind": {
         "type": "string",
         "description": "claude_token: the subscription token from claude setup-token. anthropic: an Anthropic API key. opencode_provider: an OpenCode provider key.",
@@ -1640,10 +1623,9 @@
       },
       "EgressOutcome": { "type": "string", "description": "How a question closed: allowed (always, an hour, a rule or the mode), blocked, expired (10 minutes unanswered).", "enum": ["allowed", "blocked", "expired"] },
       "Connections": {
-        "type": "object", "required": ["github", "claude", "apiKeys"],
+        "type": "object", "required": ["github", "apiKeys"],
         "properties": {
           "github": { "$ref": "#/components/schemas/GitHubConnection" },
-          "claude": { "$ref": "#/components/schemas/ClaudeSignIn" },
           "apiKeys": { "type": "array", "items": { "$ref": "#/components/schemas/ApiKey" } }
         }
       },
@@ -1848,7 +1830,6 @@
         "properties": {
           "id": { "type": "string" },
           "label": { "type": "string" },
-          "descriptionCode": { "type": "string", "description": "i18n key of the one-line description." },
           "via": { "type": "string", "description": "Provider of the stored key the model runs on (sets its env var); can differ from the provider id in the model id." },
           "efforts": { "type": "array", "items": { "$ref": "#/components/schemas/Effort" }, "description": "The effort levels this model takes, least to most, without default (always offered), in place of the provider's. Absent: the provider's efforts apply." },
           "defaultEffort": { "$ref": "#/components/schemas/Effort", "description": "The effort a new session on this model gets unless the owner picks another." },
@@ -2278,7 +2259,6 @@
         }
       },
       "SeenMark": { "type": "object", "required": ["seq"], "properties": { "seq": { "type": "integer", "format": "int64" } } },
-      "SessionRepoAdd": { "type": "object", "required": ["repoId"], "properties": { "repoId": { "type": "string" } } },
       "ScheduleNameSource": {
         "type": "string", "enum": ["owner", "prompt", "helper"],
         "description": "Who wrote a schedule's name. owner: the owner typed it. prompt: the prompt's first line. helper: the helper model, from the prompt."

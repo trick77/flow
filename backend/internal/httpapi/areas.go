@@ -68,7 +68,6 @@ type Sessions interface {
 	CheckArchive(w http.ResponseWriter, r *http.Request)
 	GetSessionRecap(w http.ResponseWriter, r *http.Request)
 	MarkSessionSeen(w http.ResponseWriter, r *http.Request)
-	AddSessionRepo(w http.ResponseWriter, r *http.Request)
 }
 
 // Timeline is the timeline area: event streams, messages, commands, replies.
@@ -392,9 +391,6 @@ func (n NotImplemented) GetSessionRecap(w http.ResponseWriter, _ *http.Request) 
 
 // MarkSessionSeen answers not_implemented.
 func (n NotImplemented) MarkSessionSeen(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
-
-// AddSessionRepo answers not_implemented.
-func (n NotImplemented) AddSessionRepo(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // StreamAppEvents answers not_implemented.
 func (n NotImplemented) StreamAppEvents(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

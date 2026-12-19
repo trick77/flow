@@ -127,7 +127,6 @@ function serve(
 const noGitHub = () =>
   json(200, {
     github: { state: "disconnected", available: false },
-    claude: { signedIn: false },
     apiKeys: [],
   });
 
@@ -337,7 +336,6 @@ describe("ProjectsPage", () => {
         held[0](
           json(200, {
             github: { state: "connected", available: true, login: "octo" },
-            claude: { signedIn: false },
             apiKeys: [],
           }),
         ),

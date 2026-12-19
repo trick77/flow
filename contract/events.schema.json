@@ -507,15 +507,11 @@
       "description": "Facts for the tool row's summary; each present only when the adapter knows it.",
       "properties": {
         "matches": { "type": "integer" },
-        "matchedRepos": { "type": "integer" },
         "added": { "type": "integer" },
         "removed": { "type": "integer" },
         "created": { "type": "boolean" },
         "exitCode": { "type": "integer" },
-        "testsPassed": { "type": "integer" },
-        "testsFailed": { "type": "integer" },
-        "pullRequest": { "$ref": "#/$defs/PullRequestRef" },
-        "sessionsStarted": { "type": "integer" }
+        "pullRequest": { "$ref": "#/$defs/PullRequestRef" }
       }
     },
     "ToolFinished": {

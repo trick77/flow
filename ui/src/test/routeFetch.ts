@@ -37,5 +37,5 @@ export function routeFetch(routes: Record<string, Answer | Answer[]>) {
 }
 
 export function connections(github: object) {
-  return json(200, { github, claude: { signedIn: false }, apiKeys: [] });
+  return json(200, { github, apiKeys: [] });
 }

@@ -283,12 +283,6 @@ type GitHubConnection struct {
 	NoCode bool `json:"noCode,omitempty"`
 }
 
-// ClaudeSignIn: Whether the home volume holds a Claude login; Flow never reads the token.
-type ClaudeSignIn struct {
-	SignedIn  bool       `json:"signedIn"`
-	CheckedAt *time.Time `json:"checkedAt,omitempty"`
-}
-
 // ApiKeyKind: claude_token: the subscription token from claude setup-token. anthropic: an Anthropic API key.
 // opencode_provider: an OpenCode provider key.
 type ApiKeyKind string
@@ -957,7 +951,6 @@ var EgressOutcomeValues = []EgressOutcome{EgressOutcomeAllowed, EgressOutcomeBlo
 // Connections is part of the contract.
 type Connections struct {
 	Github  GitHubConnection `json:"github"`
-	Claude  ClaudeSignIn     `json:"claude"`
 	APIKeys []ApiKey         `json:"apiKeys"`
 }
 
@@ -1344,8 +1337,6 @@ var SessionStatusValues = []SessionStatus{SessionStatusIdle, SessionStatusWorkin
 type ModelInfo struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
-	// i18n key of the one-line description.
-	DescriptionCode string `json:"descriptionCode,omitempty"`
 	// Provider of the stored key the model runs on (sets its env var); can differ from the provider id in the model
 	// id.
 	Via string `json:"via,omitempty"`
@@ -2015,11 +2006,6 @@ type SessionUpdate struct {
 // SeenMark is part of the contract.
 type SeenMark struct {
 	Seq int64 `json:"seq"`
-}
-
-// SessionRepoAdd is part of the contract.
-type SessionRepoAdd struct {
-	RepoID string `json:"repoId"`
 }
 
 // ScheduleNameSource: Who wrote a schedule's name. owner: the owner typed it. prompt: the prompt's first line.

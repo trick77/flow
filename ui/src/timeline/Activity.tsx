@@ -78,7 +78,7 @@ function knownKind(kind: string): ToolKind {
     : "other";
 }
 
-type Tone = "ok" | "bad" | undefined;
+type Tone = "bad" | undefined;
 
 function Summary({ tone, children }: { tone?: Tone; children: ReactNode }) {
   return <span className={tone ? `tsrc ${tone}` : "tsrc"}>{children}</span>;
@@ -115,63 +115,41 @@ export function Lines({
   );
 }
 
-// ToolSummary is the right-hand fact of a finished tool row: results, tests,
-// +/− lines, a failure. Its tone is rowFailed's, the rule the folded line
-// counts by.
+// ToolSummary is the right-hand fact of a finished tool row: results, +/−
+// lines, a failure. Its tone is rowFailed's, the rule the folded line counts
+// by.
 function ToolSummary({ row }: { row: ToolRow }) {
   const { t } = useTranslation("timeline");
   const fin = row.finished;
   if (!fin) return null;
   const failed = rowFailed(row);
+  const tone: Tone = failed ? "bad" : undefined;
   const task = row.task;
   // A task that failed, was stopped or paused says so over its call's own
   // result; a background one says whether it still runs.
   if (task?.status !== undefined && task.status !== "completed") {
-    return (
-      <Summary tone={failed ? "bad" : undefined}>
-        {t(`taskStatus.${task.status}`)}
-      </Summary>
-    );
+    return <Summary tone={tone}>{t(`taskStatus.${task.status}`)}</Summary>;
   }
   if (task?.background) {
     const runs = taskRuns(task);
     // An ambient task without an end shows nothing.
     if (!task.status && !runs) return null;
     return (
-      <Summary tone={failed ? "bad" : undefined}>
+      <Summary tone={tone}>
         {runs ? t("taskRunning") : t("taskStatus.completed")}
       </Summary>
     );
   }
   const r = fin.result ?? {};
-  const fact = (ok?: Tone): Tone => (failed ? "bad" : ok);
   if (fin.status === "denied" || row.refused !== undefined) {
-    return <Summary tone={fact()}>{t("toolDenied")}</Summary>;
+    return <Summary tone={tone}>{t("toolDenied")}</Summary>;
   }
   if (fin.status === "interrupted") {
-    return <Summary tone={fact()}>{t("toolInterrupted")}</Summary>;
-  }
-  if (r.testsFailed !== undefined && r.testsFailed > 0) {
-    const total = r.testsFailed + (r.testsPassed ?? 0);
-    return (
-      <Summary tone={fact()}>
-        {t("testsFailed", {
-          failed: formatNumber(r.testsFailed),
-          total: formatNumber(total),
-        })}
-      </Summary>
-    );
-  }
-  if (r.testsPassed !== undefined) {
-    return (
-      <Summary tone={fact("ok")}>
-        {t("testsPassed", { n: formatNumber(r.testsPassed) })}
-      </Summary>
-    );
+    return <Summary tone={tone}>{t("toolInterrupted")}</Summary>;
   }
   if (r.matches !== undefined) {
     return (
-      <Summary tone={fact()}>
+      <Summary tone={tone}>
         {t("results", { count: r.matches, n: formatNumber(r.matches) })}
       </Summary>
     );
@@ -179,14 +157,14 @@ function ToolSummary({ row }: { row: ToolRow }) {
   // A change without lines (a binary file) falls through to the rest.
   if ((r.added ?? 0) !== 0 || (r.removed ?? 0) !== 0) {
     return (
-      <Summary tone={fact()}>
+      <Summary tone={tone}>
         <Lines added={r.added} removed={r.removed} />
       </Summary>
     );
   }
   if (r.pullRequest) {
     return (
-      <Summary tone={fact()}>
+      <Summary tone={tone}>
         {t("pullRequest", { n: formatNumber(r.pullRequest.number) })}
       </Summary>
     );
@@ -1434,9 +1412,7 @@ function rowFailed(row: ActivityRow): boolean {
       const r = fin.result ?? {};
       const exited = r.exitCode !== undefined && r.exitCode !== 0;
       return (
-        (fin.status === "error" && !exited) ||
-        row.task?.status === "failed" ||
-        (r.testsFailed !== undefined && r.testsFailed > 0)
+        (fin.status === "error" && !exited) || row.task?.status === "failed"
       );
     }
   }

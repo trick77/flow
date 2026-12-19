@@ -229,8 +229,6 @@ export const timeline = {
   searchIn: "in",
   results_one: "{{n}} result",
   results_other: "{{n}} results",
-  testsFailed: "{{failed}} of {{total}} failed",
-  testsPassed: "{{n}} passed",
   linesAdded: "+{{n}}",
   linesRemoved: "−{{n}}",
   exitCode: "exit {{code}}",
