@@ -7,8 +7,8 @@ import {
   TIME_SERIES,
   timeBuckets,
   timeTicks,
-  total,
 } from "./report";
+import { tokenTotal as total } from "../composer/usage";
 
 const tok = (input = 0, output = 0): TokenUsage => ({
   inputTokens: input,

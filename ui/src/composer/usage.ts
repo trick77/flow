@@ -19,6 +19,7 @@ export function others(u: SessionUsage): UsageStarted[] {
 // Under half a cent an amount shows as nothing.
 const HALF_CENT = 0.005;
 
+// tokenTotal is all four token lanes added up (the usage page's too).
 export function tokenTotal(u: TokenUsage): number {
   return (
     u.inputTokens + u.outputTokens + u.cacheReadTokens + u.cacheWriteTokens

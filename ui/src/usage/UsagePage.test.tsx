@@ -10,7 +10,7 @@ import { resetCatalog } from "../composer/catalog";
 import { formatCompact, formatUsd } from "../i18n/format";
 import { resources } from "../i18n/resources";
 import { json, routeFetch } from "../test/routeFetch";
-import { total } from "./report";
+import { tokenTotal as total } from "../composer/usage";
 import { UsagePage } from "./UsagePage";
 
 const en = resources.en.usage;

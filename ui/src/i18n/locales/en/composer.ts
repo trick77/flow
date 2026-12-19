@@ -583,10 +583,6 @@ export const composer = {
   usageTokensTotal: "{{n}} in total",
   usageAllModels: "All models",
   usageShowModel: "Show the tokens of {{model}}",
-  usageKindInput: "Input",
-  usageKindOutput: "Output",
-  usageKindCacheRead: "Cache read",
-  usageKindCacheWrite: "Cache write",
   // After the share, shown large.
   usageCacheShare:
     "of what the models read came from the cache: {{read}} of {{prompt}} prompt tokens.",
