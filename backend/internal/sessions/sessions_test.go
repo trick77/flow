@@ -31,6 +31,12 @@ import (
 	"github.com/trick77/flow/internal/store"
 )
 
+// mirror is one mirrorPass with notes of its own, as a fresh follower's.
+func (s *Service) mirror(ctx context.Context, api flowdproto.API, se Session, unknown map[string]bool,
+	tools map[string]toolInfo) {
+	s.mirrorPass(ctx, api, se, unknown, tools, &noteState{})
+}
+
 type fakeSandboxes struct {
 	api *flowdfake.Fake
 	err error
@@ -284,6 +290,14 @@ func TestCloseLostTurns(t *testing.T) {
 	if st, _ := r.sb.api.Session(ctx, ids["cut"]); st.Unit == flowdproto.UnitActive {
 		t.Error("the host that closed the lost turn still runs")
 	}
+	// Recorded as every stop of Flow's: a schedule that host logged died with it.
+	r.svc.mu.Lock()
+	_, stopped := r.svc.stoppedSeq[ids["cut"]]
+	sched, known := r.svc.scheduled[ids["cut"]]
+	r.svc.mu.Unlock()
+	if !stopped || !known || sched.pending {
+		t.Errorf("stop not recorded: stoppedSeq %v, scheduled %+v (known %v)", stopped, sched, known)
+	}
 	// A reconnect: the host runs (a message started it), so it is neither stopped nor counted as started.
 	if _, err := r.sb.api.EnsureSession(ctx, flowdproto.SessionSpec{ID: ids["cut"]}); err != nil {
 		t.Fatal(err)
@@ -361,6 +375,74 @@ func TestCreate_failedHostRemovesTheSessionInTheSandbox(t *testing.T) {
 	}
 	if f.stopped != 1 || !f.removed {
 		t.Errorf("session stopped %d times (remove %v), want once with remove", f.stopped, f.removed)
+	}
+}
+
+// A creation whose first message fails is taken back after its host ran: what the host's start, the message and
+// the undo's stop left in memory goes with the row, as no follower ever ran to drop it.
+func TestCreate_failedMessageLeavesNothingInMemory(t *testing.T) {
+	r := newRig(t)
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: &failingCommand{Fake: r.sb.api}}
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto",
+		"message":{"clientId":"c1","text":"go"}}`)
+	if w.Code < 500 {
+		t.Fatalf("failing message: %d %s", w.Code, w.Body)
+	}
+	if list, _ := r.svc.Store.List(t.Context(), ListFilter{}); len(list) != 0 {
+		t.Fatalf("failed creation left %d sessions", len(list))
+	}
+	r.svc.mu.Lock()
+	defer r.svc.mu.Unlock()
+	if len(r.svc.scheduled) != 0 || len(r.svc.stoppedSeq) != 0 || len(r.svc.lastActive) != 0 {
+		t.Errorf("scheduled %v, stoppedSeq %v, lastActive %v", r.svc.scheduled, r.svc.stoppedSeq, r.svc.lastActive)
+	}
+}
+
+// Once followers run, a touch of a session nothing follows (archived, or an id that names nothing) keeps no clock.
+func TestTouch_unfollowedKeepsNoClock(t *testing.T) {
+	r := newRig(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(func() {
+		cancel()
+		r.svc.WaitFollowers()
+	})
+	if err := r.svc.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.Touch("nope")
+	if _, err := r.svc.Command(ctx, "nope", "c1", event.CmdMessageSend, event.MessageSend{Text: "hi"}); err == nil {
+		t.Fatal("a command to no session went out")
+	}
+	r.svc.mu.Lock()
+	defer r.svc.mu.Unlock()
+	if len(r.svc.lastActive) != 0 {
+		t.Errorf("lastActive %v", r.svc.lastActive)
+	}
+}
+
+// At shutdown WaitFollowers returns once every follower ended (each may still write the row), and none starts after.
+func TestWaitFollowers(t *testing.T) {
+	r := newRig(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	if err := r.svc.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"t"}`)
+	var s apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &s)
+	r.svc.mu.Lock()
+	followed := r.svc.follows[s.Summary.ID] != nil
+	r.svc.mu.Unlock()
+	if !followed {
+		t.Fatal("the new session is not followed")
+	}
+	cancel()
+	r.svc.WaitFollowers()
+	r.svc.Follow(s.Summary.ID)
+	r.svc.mu.Lock()
+	defer r.svc.mu.Unlock()
+	if len(r.svc.follows) != 0 {
+		t.Errorf("followers left: %v", r.svc.follows)
 	}
 }
 
