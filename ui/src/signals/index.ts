@@ -5,4 +5,5 @@ export { knownSignal, signalAttention } from "./parts";
 export { SignalDetailPage } from "./SignalDetailPage";
 export { SignalsPage } from "./SignalsPage";
 export { SignalsSection } from "./SignalsSection";
+export { useSignalNotice } from "./useSignalNotice";
 export { useSignals, type SignalsState } from "./useSignals";

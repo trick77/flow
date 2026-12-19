@@ -104,6 +104,11 @@ export const signals = {
   raw: "Raw payload",
   deliveries_one: "{{n}} delivery",
   deliveries_other: "{{n}} deliveries",
+  // The notice that new signals arrived
+  noticeOne: "New signal",
+  noticeMany_one: "{{n}} new signal",
+  noticeMany_other: "{{n}} new signals",
+  noticeOpen: "Open",
   // Between the parts of a line; the code puts an en space on each side.
   separator: "·",
 };

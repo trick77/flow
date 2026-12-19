@@ -67,7 +67,12 @@ import {
   type SettingsTab,
 } from "./shell/route";
 import { ScheduleDetailPage, SchedulesPage, useSchedules } from "./schedules";
-import { SignalDetailPage, SignalsPage, useSignals } from "./signals";
+import {
+  SignalDetailPage,
+  SignalsPage,
+  useSignals,
+  useSignalNotice,
+} from "./signals";
 import { ErrorBoundary, Fallback, ViewBoundary } from "./shell/ErrorBoundary";
 import { ArchiveConfirm, forgetSends, type Echo } from "./shell/SessionView";
 import {
@@ -562,6 +567,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   );
   // The sticky "Sandbox updated" while its rebuild by itself is unseen.
   useSandboxUpdateNotice(sandbox);
+  // The sticky "New signal" while signals the owner has not been told of
+  // are in the list.
+  useSignalNotice(sig.signals, sig.loaded, openSignals, view === "signals");
   // The reasons for the dot on Settings and the avatar.
   const outdated = sandbox?.outdated === true;
   const unseenHosts = egressUnseen.count;

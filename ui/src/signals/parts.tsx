@@ -66,6 +66,12 @@ export function leadFinding(
   return findings.find((f) => f.level === "now") ?? findings[0];
 }
 
+// findingLine is one finding as a plain line: the vulnerability, the
+// package and the version it moves, and the version that fixes it.
+export function findingLine(f: SignalFinding): string {
+  return `${f.vulnId} ${f.package} ${f.version} → ${f.fixedIn}`;
+}
+
 // LevelChip is a finding's level: now (due at once) or soon.
 export function LevelChip({ level }: { level: string }) {
   const { t } = useTranslation("signals");
