@@ -12,7 +12,6 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/httpapi"
-	"github.com/trick77/flow/internal/redact"
 )
 
 // publishTimeout bounds the read of a schedule for its schedule.updated.
@@ -119,17 +118,6 @@ func scheduleAPI(v View) apitypes.Schedule {
 	return out
 }
 
-// readerAPI is scheduleAPI as its reader gets it: the prompt, and the name, which can be the prompt's first line,
-// redacted for a token reader (httpapi.ViaToken), as the session log that repeats the prompt is; the signed-in owner's
-// browser edits them as written.
-func readerAPI(ctx context.Context, v View) apitypes.Schedule {
-	out := scheduleAPI(v)
-	if httpapi.ViaToken(ctx) {
-		out.Prompt, out.Name = redact.String(out.Prompt), redact.String(out.Name)
-	}
-	return out
-}
-
 func (a *API) publish(e apitypes.AppEvent) {
 	if a.Publish != nil {
 		a.Publish(e)
@@ -169,7 +157,7 @@ func (a *API) ListSchedules(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, out)
+	httpapi.WriteReader(w, r, out)
 }
 
 // List is every schedule with its last run, oldest first; its error is already mapped as the API answers it.
@@ -180,7 +168,7 @@ func (a *API) List(ctx context.Context) (apitypes.ScheduleList, error) {
 	}
 	out := apitypes.ScheduleList{Items: make([]apitypes.Schedule, 0, len(list))}
 	for _, v := range list {
-		out.Items = append(out.Items, readerAPI(ctx, v))
+		out.Items = append(out.Items, scheduleAPI(v))
 	}
 	return out, nil
 }
@@ -229,7 +217,7 @@ func (a *API) GetSchedule(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, readerAPI(r.Context(), v))
+	httpapi.WriteReader(w, r, scheduleAPI(v))
 }
 
 // UpdateSchedule implements httpapi.Schedules.
@@ -298,7 +286,7 @@ func (a *API) ListScheduleRuns(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, out)
+	httpapi.WriteReader(w, r, out)
 }
 
 // Runs is the schedule's runs newest first, a limit outside 1 to MaxRunsLimit clamped and not refused; its error is

@@ -52,11 +52,16 @@ func TestRecapEntries(t *testing.T) {
 	}
 }
 
-// A token reader gets every recap text redacted, in the recap itself and in the summaries of the list and the session;
-// the signed-in owner gets them as written.
+// A token reader gets every recap text and the title redacted, in the recap itself and in the summaries of the list and
+// the session; the signed-in owner gets them as written.
 func TestRecap_redactedViaToken(t *testing.T) {
 	r := newRig(t)
-	id := newSession(t, r)
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto","title":"Use ghp_AbC123xyz"}`)
+	var s apitypes.Session
+	if err := json.Unmarshal(w.Body.Bytes(), &s); err != nil || w.Code != http.StatusCreated {
+		t.Fatalf("create: %v %d %s", err, w.Code, w.Body)
+	}
+	id := s.Summary.ID
 	if ok, err := r.svc.Store.AddRecap(t.Context(), id, false, 0, 4, 4, "stage with ghp_AbC123xyz", "recap with ghp_AbC123xyz",
 		time.Now()); err != nil || !ok {
 		t.Fatalf("add: %v %v", ok, err)
@@ -65,7 +70,7 @@ func TestRecap_redactedViaToken(t *testing.T) {
 	for name, h := range map[string]struct {
 		handle http.HandlerFunc
 		texts  int
-	}{"recap": {api.GetSessionRecap, 2}, "session": {api.GetSession, 1}, "list": {api.ListSessions, 1}} {
+	}{"recap": {api.GetSessionRecap, 2}, "session": {api.GetSession, 2}, "list": {api.ListSessions, 2}} {
 		get := func(ctx context.Context) string {
 			req := httptest.NewRequestWithContext(ctx, "GET", "/", nil)
 			req.SetPathValue("sessionId", id)

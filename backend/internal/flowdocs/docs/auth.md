@@ -95,6 +95,8 @@ Read-only access without the cookie, for a client on another machine (an agent r
   `getEgress`, `listEgressRules`, `listEgressLog`. Anything else with a valid token is
   `403 forbidden`; an unknown, expired or malformed one is `401 unauthenticated`. Without a database (no
   `BACKEND_INCUS_URL`) every token request is `401`.
+- A token reads sessions, their logs and recaps, schedules and their runs with every secret Flow recognizes masked
+  (`httpapi.WriteReader`); the owner's browser gets them as written.
 - A request with the header is judged by the token alone: no cookie, no `Origin`/`Referer` rule (a browser never
   sends the header by itself, so there is no cross-site request to fend off). The preview-host refusal still
   applies, and in dev mode the loopback `Host` check too.

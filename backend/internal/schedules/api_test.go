@@ -135,6 +135,29 @@ func TestAPI_promptRedactedForATokenReader(t *testing.T) {
 	}
 }
 
+// What an agent reported of a run may hold a secret too: masked for a token reader in the schedule and in its runs.
+func TestAPI_reportRedactedForATokenReader(t *testing.T) {
+	r := newAPIRig(t)
+	addSchedule(t, r.st, "sc1", "p1")
+	r.pass()
+	secret := "ghp_" + strings.Repeat("a", 36)
+	if err := r.svc.Report(t.Context(), *r.of(r.runs("sc1")[0], "p1").SessionID, OutcomeNothing, "Cloned with "+secret); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/schedules", "/api/schedules/sc1", "/api/schedules/sc1/runs"} {
+		if body := r.do("GET", path, "").Body.String(); !strings.Contains(body, `"summary":"Cloned with `+secret) {
+			t.Errorf("%s for the browser: %s", path, body)
+		}
+		req := httptest.NewRequest("GET", path, nil)
+		w := httptest.NewRecorder()
+		r.h.ServeHTTP(w, req.WithContext(httpapi.WithToken(req.Context())))
+		if body := w.Body.String(); w.Code != http.StatusOK || strings.Contains(body, secret) ||
+			!strings.Contains(body, `"summary":"Cloned with `) {
+			t.Errorf("%s for a token: %d %s", path, w.Code, body)
+		}
+	}
+}
+
 // The parse route previews an interval through the helper model and saves nothing.
 func TestAPI_parse(t *testing.T) {
 	r := newAPIRig(t)
