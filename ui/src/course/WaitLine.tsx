@@ -165,11 +165,7 @@ function selfReleasing(c: Course, repo?: string): boolean {
 // while open and no other repository's merge or release is still to come
 // (one click must not deploy with another repository unmerged). Empty for a
 // wait that is no merge, release or deploy.
-function chainOf(
-  c: Course,
-  kind: WaitKind,
-  repo?: string,
-): CourseGoThrough[] {
+function chainOf(c: Course, kind: WaitKind, repo?: string): CourseGoThrough[] {
   if (kind === "deploy") return ["deploy"];
   if (kind !== "merge" && kind !== "release") return [];
   const chain: CourseGoThrough[] = kind === "merge" ? ["merge"] : [];

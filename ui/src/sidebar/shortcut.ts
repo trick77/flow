@@ -1,7 +1,5 @@
 // isMac: the platform names its command key ⌘.
-function isMac(
-  nav: Pick<Navigator, "platform" | "userAgent"> = navigator,
-) {
+function isMac(nav: Pick<Navigator, "platform" | "userAgent"> = navigator) {
   return /Mac|iPhone|iPad/.test(nav.platform || nav.userAgent);
 }
 

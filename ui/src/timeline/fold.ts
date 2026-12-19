@@ -126,8 +126,7 @@ export interface RawRow extends Placed {
 // Where a task stands: absent while it runs; how it ended (Claude's
 // task_notification status), or paused (task_updated); continued: a later
 // turn runs it again on a row of its own.
-type TaskStatus =
-  "completed" | "failed" | "stopped" | "paused" | "continued";
+type TaskStatus = "completed" | "failed" | "stopped" | "paused" | "continued";
 
 // What a task has used so far (Claude's task_progress and task_notification
 // usage): tokens, tool calls, run time.

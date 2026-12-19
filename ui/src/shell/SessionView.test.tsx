@@ -242,7 +242,9 @@ describe("SessionView", () => {
     );
     const refuseFirst = await tryRename();
     await refuseFirst(new Error("x"));
-    expect(await screen.findByText(/^The session was not renamed/)).toBeVisible();
+    expect(
+      await screen.findByText(/^The session was not renamed/),
+    ).toBeVisible();
     act(() => resetNotices());
     const refuseGone = await tryRename();
     first.unmount();

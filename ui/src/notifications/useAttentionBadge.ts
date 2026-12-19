@@ -33,10 +33,7 @@ function badgeLabel(count: number): string {
 // drawBadge paints the icon with a red dot carrying label in its top right
 // corner, as a PNG data URL: a raster renders as a favicon in every browser
 // (Safari ignores SVG favicons). null without a 2D canvas.
-function drawBadge(
-  icon: CanvasImageSource,
-  label: string,
-): string | null {
+function drawBadge(icon: CanvasImageSource, label: string): string | null {
   const canvas = document.createElement("canvas");
   canvas.width = SIZE;
   canvas.height = SIZE;
