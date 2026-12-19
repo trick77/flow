@@ -373,10 +373,15 @@ describe("App", () => {
     ).toBeInTheDocument();
     expect(server.calls).toContain("POST /api/sessions");
     expect(newButton).not.toHaveAttribute("aria-current");
-    const row = within(
+    // It works: its row stands in Working, folded until opened.
+    const list = within(
       screen.getByRole("navigation", { name: en.sidebar.listLabel }),
-    ).getByRole("button", { name: /Clamp the width/ });
-    expect(row).toHaveAttribute("aria-current", "true");
+    );
+    expect(list.queryByRole("button", { name: /Clamp the width/ })).toBeNull();
+    fireEvent.click(list.getByRole("button", { name: /^Working/ }));
+    expect(
+      list.getByRole("button", { name: /Clamp the width/ }),
+    ).toHaveAttribute("aria-current", "true");
     // The stream opens in a passive effect, which may run after the commit
     // that shows the heading.
     await waitFor(() =>

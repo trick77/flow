@@ -435,20 +435,22 @@ describe("Sidebar", () => {
     ).toHaveTextContent("2");
   });
 
-  it("keeps the session being read under a folded Working heading", () => {
+  it("hides the session being read under a folded Working heading, holds its place while open", () => {
     const more = [
       ...sessions,
       s({ id: "w2", title: "Other work", status: "working" }),
     ];
     const { update } = renderSidebar({ sessions: more, selectedId: "b1" });
     const working = screen.getByRole("region", { name: en.sectionWorking });
-    expect(
-      within(working).getByRole("button", { name: /^Working/ }),
-    ).toHaveAttribute("aria-expanded", "false");
+    const fold = within(working).getByRole("button", { name: /^Working/ });
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect(fold).toHaveTextContent("2");
+    expect(screen.queryByRole("button", { name: /Beta work/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Other work/ })).toBeNull();
+    fireEvent.click(fold);
     expect(
       within(working).getByRole("button", { name: /Beta work/ }),
     ).toHaveAttribute("aria-current", "true");
-    expect(screen.queryByRole("button", { name: /Other work/ })).toBeNull();
 
     // Its turn ends: it keeps its place while it stays selected, its word
     // live; another pick sends it where it stands now.
@@ -476,7 +478,7 @@ describe("Sidebar", () => {
     ).toBeNull();
   });
 
-  it("keeps a row that ended unseen under a folded Working heading while its child runs", () => {
+  it("hides a row that ended unseen under a folded Working heading while its child runs", () => {
     renderSidebar({
       sessions: [
         s({ id: "m", title: "Main ended", status: "done", unseen: true }),
@@ -485,13 +487,13 @@ describe("Sidebar", () => {
       ],
     });
     const working = screen.getByRole("region", { name: en.sectionWorking });
-    expect(
-      within(working).getByRole("button", { name: /^Working/ }),
-    ).toHaveAttribute("aria-expanded", "false");
+    const fold = within(working).getByRole("button", { name: /^Working/ });
+    expect(fold).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: /Main ended/ })).toBeNull();
+    fireEvent.click(fold);
     expect(
       within(working).getByRole("button", { name: /Main ended/ }),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Plain work/ })).toBeNull();
   });
 
   it("keeps a pinned working session in Pinned", () => {
@@ -1066,6 +1068,7 @@ describe("Sidebar", () => {
         );
 
     it("rolls an orchestrated build's specs, then its sessions, under it", () => {
+      openWorking();
       const course = {
         steps: [{ id: "units" as const, state: "running" as const, round: 1 }],
       };
@@ -1568,6 +1571,7 @@ describe("Sidebar", () => {
     });
 
     it("says a failed unit failed and a done one without figures nothing", () => {
+      openWorking();
       renderSidebar({
         sessions: [
           withUnits({
@@ -1593,6 +1597,7 @@ describe("Sidebar", () => {
     });
 
     it("unfolds a build shown at a unit, whose line is the current one; folding shows the build", () => {
+      openWorking();
       const { props } = renderSidebar({
         sessions: [withUnits({ specId: undefined })],
         selectedId: "bld",
@@ -1612,6 +1617,7 @@ describe("Sidebar", () => {
     });
 
     it("keeps a build's lines open when its row is picked away from a unit", () => {
+      openWorking();
       const { props, update } = renderSidebar({
         sessions: [withUnits({ specId: undefined })],
         selectedId: "bld",
