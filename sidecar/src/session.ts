@@ -150,7 +150,6 @@ class Channel<T> implements AsyncIterable<T> {
 }
 
 interface RunningTurn extends Turn {
-  cmd: string;
   startedAt: number;
   // own is the uuid of the message that began the turn (none for a provider's
   // turn); begun: Claude Code works on it. A turn stopped before that gets no
@@ -178,7 +177,6 @@ interface Held {
   // has cancelled, and one taken back is sent again.
   uuid: string;
   messageId: string;
-  cmd: string;
   // mockSeen: the owner wrote it (not another session), after that many
   // writes of the mock.
   mockSeen?: number;
@@ -656,7 +654,7 @@ export class Session {
       }
       // One with images is not pushed into a turn: it waits as queued.
       if (attachments.length === 0)
-        this.steer(this.turn, cmd, messageId, text, owner);
+        this.steer(this.turn, messageId, text, owner);
       else this.handBack(messageId);
       return;
     }
@@ -668,7 +666,6 @@ export class Session {
       // it and stamps its one result with this uuid.
       if (owner) this.mockSeen = this.mockWrites;
       this.turn.uuids = new Set([uuid]);
-      this.turn.cmd = cmd;
       this.turn.provider = false;
       // What Claude Code does until it reads the message is not for it.
       this.turn.own = uuid;
@@ -688,17 +685,16 @@ export class Session {
       return;
     }
     if (owner) this.mockSeen = this.mockWrites;
-    const turn = this.openTurn(uuid, cmd);
+    const turn = this.openTurn(uuid);
     // A steered message Claude Code has not read is ahead of this one.
     if (this.held.size > 0) turn.unread = uuid;
     this.deliver(turn, cmd, messageId, uuid, text, attachments, false);
   }
 
   // openTurn opens the turn of a user message.
-  private openTurn(uuid: string, cmd: string): RunningTurn {
+  private openTurn(uuid: string): RunningTurn {
     const turn: RunningTurn = {
       uuids: new Set([uuid]),
-      cmd,
       startedAt: this.now(),
       interrupted: false,
       denied: new Set(),
@@ -716,7 +712,6 @@ export class Session {
   // A turn that is being stopped, or whose query is gone, takes none.
   private steer(
     turn: RunningTurn,
-    cmd: string,
     messageId: string,
     text: string,
     owner: boolean,
@@ -725,7 +720,6 @@ export class Session {
     const h: Held = {
       uuid,
       messageId,
-      cmd,
       ...(owner && { mockSeen: this.mockWrites }),
       pushed: false,
       queued: false,
@@ -849,7 +843,7 @@ export class Session {
       this.mockSeen = Math.max(this.mockSeen, h.mockSeen);
     const turn = this.turn;
     if (turn === undefined) {
-      const own = this.openTurn(h.uuid, h.cmd);
+      const own = this.openTurn(h.uuid);
       own.begun = true;
       // A session that ends stops it at once (shutdown).
       own.interrupted = this.stopping;
@@ -861,8 +855,7 @@ export class Session {
     }
     turn.uuids.add(h.uuid);
     if (turn.provider === true) {
-      // As a message that joins it in send: the result is stamped now.
-      turn.cmd = h.cmd;
+      // As a message that joins it in send: the turn is the message's now.
       turn.provider = false;
     }
     await this.emit({
@@ -1378,7 +1371,6 @@ export class Session {
       // names the messages it answers.
       this.turn = {
         uuids: new Set(),
-        cmd: "",
         startedAt: this.now(),
         interrupted: false,
         denied: new Set(),
