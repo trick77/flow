@@ -1125,6 +1125,11 @@ func (h *Host) apply(c event.Command, p any) error {
 		if p.RunID == "" || strings.TrimSpace(p.Command) == "" {
 			return &CommandError{Code: hostproto.CodeInvalid, Detail: "shell run without runId or command"}
 		}
+		// shells is keyed by runId, its end (userTool) by the tool rows' command id: one key, or a run whose end
+		// misses it counts in Hello.UserRuns for ever (an upgrade waits for it).
+		if p.RunID != cmd {
+			return &CommandError{Code: hostproto.CodeInvalid, Detail: "shell run whose runId is not its command id"}
+		}
 		h.shells[p.RunID] = true
 		h.send(c)
 	case *event.PermissionReply:
