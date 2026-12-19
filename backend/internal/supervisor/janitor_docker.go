@@ -192,22 +192,9 @@ func liveContainer(c container, live [][]string) bool {
 // containerEnded is when the container id last ended (GET /containers/<id>/json State.FinishedAt), its creation for
 // one never started.
 func containerEnded(ctx context.Context, hc *http.Client, id string) (time.Time, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/containers/"+url.PathEscape(id)+"/json",
-		nil)
-	if err != nil {
-		return time.Time{}, err
-	}
-	resp, err := hc.Do(req)
-	if err != nil {
-		return time.Time{}, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return time.Time{}, fmt.Errorf("docker: inspect container %s: %s", id, resp.Status)
-	}
 	var ci containerInspect
-	if err := json.NewDecoder(io.LimitReader(resp.Body, runningContainersMax)).Decode(&ci); err != nil {
-		return time.Time{}, fmt.Errorf("docker: inspect container %s: %w", id, err)
+	if err := dockerGet(ctx, hc, "/containers/"+url.PathEscape(id)+"/json", runningContainersMax, &ci); err != nil {
+		return time.Time{}, err
 	}
 	if ended := ci.State.FinishedAt; !ended.IsZero() && ended.Year() > 1 {
 		return ended, nil

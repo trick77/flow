@@ -86,18 +86,6 @@ func (f *Fake) ExitTerminal(id string, code int) {
 	t.conns = map[*termConn]struct{}{}
 }
 
-// DropTerminalConns breaks every attached connection without ending the terminal, as a flowd restart does.
-func (f *Fake) DropTerminalConns(id string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if t, ok := f.terminals[id]; ok {
-		for c := range t.conns {
-			c.end(io.ErrUnexpectedEOF)
-		}
-		t.conns = map[*termConn]struct{}{}
-	}
-}
-
 // TerminalSize is the terminal's current window size.
 func (f *Fake) TerminalSize(id string) flowdproto.TerminalSize {
 	f.mu.Lock()

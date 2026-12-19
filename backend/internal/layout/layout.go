@@ -386,34 +386,9 @@ func HistoryFile(projectDir, date, slug, sessionID string) string {
 	return path.Join(HistoryDir(projectDir), name)
 }
 
-// historySlugRunes bounds HistorySlug: the name stays readable in a listing and well below a file name's limit.
-const historySlugRunes = 48
-
-// slugFold spells the letters of German and French titles in ASCII, as one would type them in a search: ä ae, ß ss.
-var slugFold = strings.NewReplacer("ä", "ae", "ö", "oe", "ü", "ue", "ß", "ss", "à", "a", "á", "a", "â", "a",
-	"ç", "c", "è", "e", "é", "e", "ê", "e", "ë", "e", "î", "i", "ï", "i", "ô", "o", "ù", "u", "û", "u", "ÿ", "y")
-
-// HistorySlug is title as a file name part: lower-case ASCII letters and digits (umlauts and accents spelt out,
-// slugFold), any run of other characters one "-", at most historySlugRunes long, "" for a title without any.
-func HistorySlug(title string) string {
-	var b strings.Builder
-	dash := false
-	for _, r := range slugFold.Replace(strings.ToLower(title)) {
-		if b.Len() >= historySlugRunes {
-			break
-		}
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
-			if dash && b.Len() > 0 {
-				b.WriteByte('-')
-			}
-			b.WriteRune(r)
-			dash = false
-			continue
-		}
-		dash = true
-	}
-	return strings.TrimSuffix(b.String()[:min(b.Len(), historySlugRunes)], "-")
-}
+// HistorySlug is title as a file name part: short enough to read in a listing, "" for a title without any letter or
+// digit.
+func HistorySlug(title string) string { return Slug(title, 48, "") }
 
 // EventLog is a session's append-only log.
 func EventLog(sessionID string) string { return path.Join(SessionLogDir(sessionID), "events.jsonl") }

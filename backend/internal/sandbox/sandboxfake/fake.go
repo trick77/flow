@@ -28,8 +28,6 @@ type Instance struct {
 	// HostIface is the host side of the NIC while running; Attached whether it is still a port of the bridge.
 	HostIface string
 	Attached  bool
-	// Processes is the process count State reports while running (SetProcessCount; 0: unknown).
-	Processes int
 }
 
 // Runtime is the fake. The zero value is not usable; call New.
@@ -266,18 +264,6 @@ func (r *Runtime) SetLiveLimits(_ context.Context, name string, l sandbox.LiveLi
 	return nil
 }
 
-// SetProcessCount sets the process count State reports for a running instance (0: unknown).
-func (r *Runtime) SetProcessCount(name string, n int) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	in, err := r.get(name)
-	if err != nil {
-		return err
-	}
-	in.Processes = n
-	return nil
-}
-
 // EnsureVolume implements sandbox.Runtime.
 func (r *Runtime) EnsureVolume(_ context.Context, v sandbox.Volume) error {
 	r.mu.Lock()
@@ -360,7 +346,6 @@ func (r *Runtime) state(in *Instance) sandbox.State {
 		Address: in.NIC.Address.Addr(), ProcessLimit: in.Limits.Processes}
 	if in.Status == sandbox.StatusRunning {
 		s.HostIface = in.HostIface
-		s.Processes = in.Processes
 	}
 	return s
 }

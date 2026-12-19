@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -528,25 +527,13 @@ const (
 
 // listContainers is GET /containers/json: the running containers, every one with all.
 func listContainers(ctx context.Context, hc *http.Client, all bool) ([]container, error) {
-	u, limit := "http://docker/containers/json", int64(runningContainersMax)
+	p, limit := "/containers/json", int64(runningContainersMax)
 	if all {
-		u, limit = u+"?all=1", allContainersMax
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := hc.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("docker: GET /containers/json: %s", resp.Status)
+		p, limit = p+"?all=1", allContainersMax
 	}
 	var cs []container
-	if err := json.NewDecoder(io.LimitReader(resp.Body, limit)).Decode(&cs); err != nil {
-		return nil, fmt.Errorf("docker: containers: %w", err)
+	if err := dockerGet(ctx, hc, p, limit, &cs); err != nil {
+		return nil, err
 	}
 	return cs, nil
 }

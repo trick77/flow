@@ -91,16 +91,17 @@ func TestSetupJob_runsOnceAndRecordsWhatRan(t *testing.T) {
 	r := newRig(t)
 	counter := filepath.Join(t.TempDir(), "count")
 	st := r.setupRepo("echo ran >> " + counter + "\npwd\necho to stderr >&2\n")
-	if len(st.SetupBlob) != 40 || st.SetupCommit != st.HeadSHA {
+	if len(st.SetupBlob) != 40 {
 		t.Fatalf("EnsureRepo did not report the setup script: %+v", st)
 	}
+	commit := gitOut(t, filepath.Join(r.root, st.Path), "rev-parse", "origin/master")
 	setupSpec := specOf(st)
 	ctx := context.Background()
 	if _, err := r.api.StartJob(ctx, setupSpec); err != nil {
 		t.Fatal(err)
 	}
 	done := r.waitJob(setupSpec.ID)
-	if done.ExitCode != 0 || done.TimedOut || done.Commit != st.SetupCommit || done.Script != st.SetupBlob {
+	if done.ExitCode != 0 || done.TimedOut || done.Commit != commit || done.Script != st.SetupBlob {
 		t.Errorf("job %+v, repo %+v", done, st)
 	}
 	wt := layout.SetupWorktree(testPD, "setup")
@@ -224,8 +225,8 @@ func TestEnsureRepo_emptyRemoteGetsARootCommit(t *testing.T) {
 		t.Fatalf("EnsureRepo of an empty remote: %v", err)
 	}
 	root := gitOut(t, bare, "rev-parse", "main")
-	if got.HeadSHA != root {
-		t.Errorf("HEAD %s, the remote's root commit %s", got.HeadSHA, root)
+	if head := gitOut(t, filepath.Join(r.root, got.Path), "rev-parse", "HEAD"); head != root {
+		t.Errorf("HEAD %s, the remote's root commit %s", head, root)
 	}
 	if a := gitOut(t, bare, "log", "-1", "--format=%an <%ae>|%cn <%ce>|%s"); a != "Jan <j@example.com>|Jan <j@example.com>|Initial commit" {
 		t.Errorf("root commit %q", a)

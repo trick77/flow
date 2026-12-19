@@ -1117,40 +1117,32 @@ func liveProcessLimit(n int, st sandbox.State) bool {
 
 // homeVolume makes the home volume once per Flow process and attaches it to the instance (a no-op when attached).
 func (m *Manager) homeVolume(ctx context.Context, instance string) error {
-	if m.HomeVolume == "" {
-		return nil
-	}
-	m.volMu.Lock()
-	if !m.volReady {
-		// Not shifted: idmapped mounts are not available on every pool (measured), and the sandbox uses the Incus
-		// project's one idmap, so Incus maps the volume like its root filesystem, across rebuilds too (layout.AgentUID).
-		if err := m.Runtime.EnsureVolume(ctx, sandbox.Volume{Name: m.HomeVolume}); err != nil {
-			m.volMu.Unlock()
-			return err
-		}
-		m.volReady = true
-	}
-	m.volMu.Unlock()
-	return m.Runtime.Attach(ctx, instance, sandbox.Mount{Volume: m.HomeVolume, Path: layout.HomeVolume})
+	return m.volume(ctx, instance, m.HomeVolume, layout.HomeVolume, &m.volReady)
 }
 
-// workVolume makes the work volume once per Flow process and attaches it to the instance (a no-op when attached).
-// Not shifted either, for homeVolume's reasons. flowd makes its directories (layout.WorkDirs), also when it appears
-// on a running instance.
+// workVolume is homeVolume for the work volume. flowd makes its directories (layout.WorkDirs), also when it appears on
+// a running instance.
 func (m *Manager) workVolume(ctx context.Context, instance string) error {
-	if m.WorkVolume == "" {
+	return m.volume(ctx, instance, m.WorkVolume, layout.WorkVolume, &m.workReady)
+}
+
+// volume makes the volume name unless *ready (guarded by volMu) says it exists, and attaches it at path; "" is none.
+// Not shifted: idmapped mounts are not available on every pool (measured), and the sandbox uses the Incus project's
+// one idmap, so Incus maps the volume like its root filesystem, across rebuilds too (layout.AgentUID).
+func (m *Manager) volume(ctx context.Context, instance, name, path string, ready *bool) error {
+	if name == "" {
 		return nil
 	}
 	m.volMu.Lock()
-	if !m.workReady {
-		if err := m.Runtime.EnsureVolume(ctx, sandbox.Volume{Name: m.WorkVolume}); err != nil {
+	if !*ready {
+		if err := m.Runtime.EnsureVolume(ctx, sandbox.Volume{Name: name}); err != nil {
 			m.volMu.Unlock()
 			return err
 		}
-		m.workReady = true
+		*ready = true
 	}
 	m.volMu.Unlock()
-	return m.Runtime.Attach(ctx, instance, sandbox.Mount{Volume: m.WorkVolume, Path: layout.WorkVolume})
+	return m.Runtime.Attach(ctx, instance, sandbox.Mount{Volume: name, Path: path})
 }
 
 // Release is the release directory name a sandbox of arch gets: the version and a hash of the flowd binary and the

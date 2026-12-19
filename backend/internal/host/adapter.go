@@ -70,7 +70,7 @@ func newClaudeAdapter(spec Spec, paths Paths, logPath, version string, environ [
 		Session: claude.Session{ID: s.ID, Cwd: spec.AgentDir(), ClaudeAuth: s.ClaudeAuth, ClaudeExecutable: paths.Claude,
 			SettingsPath: paths.Settings, Version: version, MCPCommand: exe, MCPToken: lookup(environ, claude.MCPTokenVar),
 			ProjectID: s.ProjectID, Attribution: prefs.Attribution, OwnerPrompt: OwnerPrompt(prefs), Role: s.Role,
-			Composition: s.Composition, Agents: s.Agents, Spec: s.Spec, Chat: s.Chat, FromSpec: s.FromSpec,
+			Agents: s.Agents, Spec: s.Spec, Chat: s.Chat, FromSpec: s.FromSpec,
 			ScheduleRun: s.ScheduleRun, Deploy: s.Deploy, Child: s.ParentID != "", AttachmentsDir: attachmentsDir(logPath),
 			AdmitSocket: layout.FlowdSocket, NoteDirs: noteDirs(s.ProjectDir, spec.AgentDir()), ForkOf: s.ForkOf,
 			Shared: sharedWorktrees(spec.Shared), MCPServers: claudeRemote(remoteServers(s.MCPServers, environ))},
