@@ -273,7 +273,8 @@ against targeted escapes.
   the owner asked for) is unapproved until its own approval. `SessionSpec.spec` → `claude.Session.Spec` → the start
   line's `rolePrompt` and `agents` (`claude.SpecRole`, `host/claude/roles.go`) and `specSession`; no subagent policy,
   the session runs on one model. Role text, kept by the model or not: plan mode and `ExitPlanMode` as any session; a
-  UI mock only when the owner asks or the plan cannot be judged without it; never commit, push, merge, tag or open a
+  UI mock only when the owner asks or the plan cannot be judged without it, shown before anything is asked: the turn
+  that built it ends with its preview address in the answer, and the owner replies in chat; never commit, push, merge, tag or open a
   PR; before a plan's first `ExitPlanMode` one review round (one `create_session`, `role: plan-reviewer`, then
   `wait_for_sessions` with every session it names), its brief the owner's request and answers word for word and the
   whole plan, each reviewer's objections judged one by one (one raised twice counts once), those that hold worked in
@@ -3034,6 +3035,10 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   (`mockWriterHook` opens one at an `Agent` launch only), in plan, every edit refused, no mock round counted; a
   change is a new mock-writer run. Flow's `send_message` (check again) is another tool. Hooks, not `disallowedTools`:
   a forked build shares the spec session's tool list (prompt cache).
+- `AskUserQuestion` is denied from a mock-writer run that ended ok to its turn's end (`mockQuestionHook`): Claude
+  Code's plan-mode reminder wants every turn to end with it or `ExitPlanMode`, so the owner got a dialog about a mock
+  not looked at yet. The mock review begins with the turn's end, and the header's Preview lists only addresses in the
+  agent's text, never one in a question.
 - Per repository: gate, merge and release are kept per repository, every other step once for the session. Sessions
   routinely work in more than one (a flow session also changing trick77/ship, the base all projects build on); with
   all of it on the first repository, another repository's merge reopened a done release and the guard refused a merge

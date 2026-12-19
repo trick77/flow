@@ -25,7 +25,7 @@ import type {
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { EventDraft, TypedCommand } from "./contract/events.gen.js";
-import { parseStartSpec } from "./options.js";
+import { MOCK_UNSEEN, parseStartSpec } from "./options.js";
 import type { QueryFn } from "./session.js";
 import { messageUUID, Session } from "./session.js";
 import { parseLine, runSidecar } from "./stdio.js";
@@ -3135,9 +3135,18 @@ describe("a spec session's mock-writer", () => {
   // matching hook of the event, all awaited. modes is what the SDK was set to
   // once they finished. Result: the call's result message alone (a refused
   // launch). Write: a Write's PreToolUse hooks, by the agent type named (""
-  // the lead); their decisions go to writes.
+  // the lead); their decisions go to writes. Ask: the lead's AskUserQuestion,
+  // likewise. End: the turn ends and the next one begins.
   type Step = [
-    "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "Result" | "Write",
+    (
+      | "PreToolUse"
+      | "PostToolUse"
+      | "PostToolUseFailure"
+      | "Result"
+      | "Write"
+      | "Ask"
+      | "End"
+    ),
     string,
     string,
   ];
@@ -3154,7 +3163,7 @@ describe("a spec session's mock-writer", () => {
     const writes: unknown[] = [];
     const sdk = fakeSDK([
       async (ctx) => {
-        const u = await ctx.next();
+        let u = await ctx.next();
         ctx.emit(init());
         for (const [event, id, type] of steps) {
           if (event === "Result") {
@@ -3178,20 +3187,36 @@ describe("a spec session's mock-writer", () => {
             after.push([...ctx.modes]);
             continue;
           }
-          if (event === "Write") {
+          if (event === "End") {
+            ctx.emit(result(u));
+            await h.kind("turn.ended");
+            h.send("message.send", {
+              messageId: "m2",
+              text: "fine",
+              origin: "user",
+            });
+            u = await ctx.next();
+            after.push([...ctx.modes]);
+            continue;
+          }
+          if (event === "Write" || event === "Ask") {
+            const name = event === "Ask" ? "AskUserQuestion" : "Write";
             const input = {
               session_id: SID,
               transcript_path: "/t",
               cwd: CWD,
               hook_event_name: "PreToolUse",
-              tool_name: "Write",
-              tool_input: { file_path: `${CWD}/x.html`, content: "x" },
+              tool_name: name,
+              tool_input:
+                event === "Ask"
+                  ? { questions: [] }
+                  : { file_path: `${CWD}/x.html`, content: "x" },
               tool_use_id: id,
               ...(type !== "" && { agent_id: "ag1", agent_type: type }),
             } as HookInput;
             const out = await Promise.all(
               (ctx.options.hooks?.PreToolUse ?? [])
-                .filter((m) => m.matcher?.split("|").includes("Write"))
+                .filter((m) => m.matcher?.split("|").includes(name))
                 .flatMap((m) => m.hooks.map((hk) => hk(input, id, { signal }))),
             );
             writes.push(...out.filter((o) => Object.keys(o).length > 0));
@@ -3231,7 +3256,11 @@ describe("a spec session's mock-writer", () => {
     const h = harness(sdk.query);
     h.start({ ...SPEC, ...over });
     h.send("message.send", { messageId: "m", text: "mock it", origin: "user" });
-    await h.kind("turn.ended");
+    const turns = 1 + steps.filter(([event]) => event === "End").length;
+    await waitFor(
+      () => h.drafts.filter((d) => d.kind === "turn.ended").length === turns,
+      "the turns' ends",
+    );
     await h.close();
     return { after, writes, modes: sdk.calls[0].modes, drafts: h.drafts };
   }
@@ -3303,6 +3332,32 @@ describe("a spec session's mock-writer", () => {
     ]);
     // Outside the window plan's own rules decide: no answer from the hook.
     expect(t.writes).toEqual([ASK, ASK]);
+  });
+
+  it("refuses a question dialog in the turn that built a mock, until it ends", async () => {
+    const t = await turn({}, [
+      ["Ask", "q0", ""],
+      ["PreToolUse", "a1", "mock-writer"],
+      ["PostToolUseFailure", "a1", "mock-writer"],
+      ["Ask", "q1", ""],
+      ["PreToolUse", "a2", "mock-writer"],
+      ["PostToolUse", "a2", "mock-writer"],
+      ["Ask", "q2", ""],
+      ["End", "", ""],
+      ["Ask", "q3", ""],
+    ]);
+    // Only q2: before a mock, after a failed run and in the next turn the
+    // hook has no say.
+    expect(t.writes).toEqual([
+      {
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: MOCK_UNSEEN,
+        },
+      },
+    ]);
+    expect(t.after).toHaveLength(9);
   });
 
   it("puts plan back at the turn's end when no result came", async () => {

@@ -463,6 +463,9 @@ export class Session {
   // that mode is set.
   private mockWriting = new Set<string>();
   private mockOpened: Promise<void> = Promise.resolve();
+  // mockUnseen: this turn built a mock, which the owner sees at its end
+  // (mockQuestionHook).
+  private mockUnseen = false;
   // deliveryChain passes user messages waiting for their attachments' files
   // to the prompt stream in order; deliveries counts those still on it.
   private deliveryChain: Promise<void> = Promise.resolve();
@@ -1098,6 +1101,10 @@ export class Session {
         start: (id) => this.mockWriterStart(id),
         end: (id) => this.mockWriterEnd(id),
         open: () => this.mockWriting.size > 0,
+        built: () => {
+          this.mockUnseen = true;
+        },
+        unseen: () => this.mockUnseen,
       },
       env: this.deps.env,
       stderr: this.deps.stderr,
@@ -1684,6 +1691,7 @@ export class Session {
 
   private endTurn(): void {
     this.turn = undefined;
+    this.mockUnseen = false;
     if (this.interruptTimer !== undefined) clearTimeout(this.interruptTimer);
     this.interruptTimer = undefined;
     // Requests still open belong to the ended turn.

@@ -34,6 +34,7 @@ import {
   fromSpecMatcher,
   guardMatcher,
   irreversibleMatcher,
+  deny,
   specMatchers,
 } from "./guard.js";
 import { toSDKMode } from "./modes.js";
@@ -517,11 +518,14 @@ export const MOCK_WRITER = "mock-writer";
 // MockWriterWindow: start opens a mock-writer run's window (the session
 // leaves plan for acceptEdits) and resolves once the mode is set; end closes
 // it with the call's result and resolves once plan is back. open: a window is
-// open now. The session decides whether a window opens.
+// open now. The session decides whether a window opens. built notes that a
+// run ended ok; unseen: one did in this turn, the owner has not looked yet.
 export interface MockWriterWindow {
   start: (toolUseId: string) => Promise<void>;
   end: (toolUseId: string) => Promise<void>;
   open: () => boolean;
+  built: () => void;
+  unseen: () => boolean;
 }
 
 // MOCK_WINDOW_ASKS: the calls acceptEdits would run unasked (edits, a
@@ -577,11 +581,38 @@ export function mockWriterHook(w: MockWriterWindow): HookCallback {
       input.hook_event_name === "PostToolUse" ||
       input.hook_event_name === "PostToolUseFailure"
     ) {
+      if (
+        input.hook_event_name === "PostToolUse" &&
+        (input.tool_input as Record<string, unknown> | null)?.subagent_type ===
+          MOCK_WRITER
+      ) {
+        w.built();
+      }
       // Awaited: a call queued behind the launch runs in plan again.
       await w.end(input.tool_use_id);
     }
     return {};
   };
+}
+
+export const MOCK_UNSEEN =
+  "Flow refused this question: the owner has not looked at the mock yet. Put the mock's preview address in your answer, say to tell you what to change or that it is fine, and end the turn without a question dialog. Other questions wait for the owner's reply.";
+
+// mockQuestionHook denies AskUserQuestion in the turn that built a mock: the
+// dialog asked for a verdict before the owner could look, and the header's
+// Preview lists only addresses in the agent's text. Role text alone loses to
+// Claude Code's plan-mode reminder, which wants every turn to end with
+// AskUserQuestion or ExitPlanMode. Not disallowedTools: a forked build shares
+// the tool list (the prompt cache).
+export function mockQuestionHook(w: MockWriterWindow): HookCallback {
+  return (input) =>
+    Promise.resolve(
+      input.hook_event_name === "PreToolUse" &&
+        input.tool_name === "AskUserQuestion" &&
+        w.unseen()
+        ? deny(MOCK_UNSEEN)
+        : {},
+    );
 }
 
 // stopHook hands the Stop hook's session_crons to the session: every prompt
@@ -784,7 +815,14 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
       : [];
   const mockScope: HookCallbackMatcher[] =
     window !== undefined
-      ? [{ matcher: MOCK_WINDOW_ASKS, hooks: [mockWindowScopeHook(window)] }]
+      ? [
+          { matcher: MOCK_WINDOW_ASKS, hooks: [mockWindowScopeHook(window)] },
+          {
+            matcher: "AskUserQuestion",
+            hooks: [mockQuestionHook(window)],
+            onFailure: "block",
+          },
+        ]
       : [];
   const o: Options = {
     cwd: spec.cwd,
