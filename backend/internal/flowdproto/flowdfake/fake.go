@@ -1182,7 +1182,7 @@ func (f *Fake) resume(h *host) {
 		}
 		e := event.Event{V: event.Version, TS: f.Now().UTC(), Session: h.spec.ID, Kind: d.Kind, Turn: h.turn,
 			ParentTool: d.ParentTool, Cmd: d.Cmd, Data: d.Data}
-		if !d.Kind.Durable() {
+		if i, ok := d.Kind.Info(); ok && i.Ephemeral {
 			continue // the fake has no live channel
 		}
 		f.appendEvent(h, e)

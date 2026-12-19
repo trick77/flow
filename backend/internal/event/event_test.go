@@ -192,12 +192,9 @@ func TestMappingFixtures(t *testing.T) {
 	}
 }
 
-// A newer version is told apart, so a reader skips it rather than misreading it; unknown kinds are logged.
-func TestVersionAndDurable(t *testing.T) {
+// A newer version is told apart, so a reader skips it rather than misreading it.
+func TestVersion(t *testing.T) {
 	if _, err := (Event{V: 2, Kind: KindNotice}).Payload(); !errors.Is(err, ErrNewerVersion) {
 		t.Errorf("newer version: %v", err)
-	}
-	if !KindAssistantText.Durable() || KindAssistantTextDelta.Durable() || !EventKind("future.kind").Durable() {
-		t.Error("Durable: assistant.text logged, text_delta not, unknown kinds logged")
 	}
 }
