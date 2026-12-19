@@ -59,30 +59,15 @@ func (s *Supervisor) writeHistory(id string, sp host.Spec, h flowdproto.SessionH
 	if err := agentDirIn(root, dir, privileged); err != nil {
 		return err
 	}
-	tmp := dir + "/.tmp-" + id
-	_ = root.Remove(tmp) // one a failed write left; drops of a session are serialised
-	out, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
-	if err != nil {
+	var b strings.Builder
+	w := bufio.NewWriter(&b)
+	writeHistoryHead(w, id, string(sp.Session.Provider), at, h)
+	th.write(w)
+	if err := w.Flush(); err != nil {
 		return err
 	}
-	err = out.Chmod(0o640)
-	if err == nil && privileged {
-		err = out.Chown(layout.AgentUID, layout.AgentGID)
-	}
-	if err == nil {
-		w := bufio.NewWriter(out)
-		writeHistoryHead(w, id, string(sp.Session.Provider), at, h)
-		th.write(w)
-		err = w.Flush()
-	}
-	if cerr := out.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = root.Rename(tmp, dir+"/"+path.Base(file))
-	}
-	if err != nil {
-		_ = root.Remove(tmp)
+	uid, gid := agentOwner(privileged)
+	if err := writeInRoot(root, dir+"/"+path.Base(file), b.String(), 0o640, uid, gid); err != nil {
 		return err
 	}
 	dropOtherHistory(root, dir, path.Base(file), id)

@@ -69,29 +69,8 @@ func stageSecret(dir, key string, value []byte) error {
 	if err := root.Chmod(pending, 0o700); err != nil {
 		return err
 	}
-	tmp := pending + "/.tmp-" + key
-	_ = root.Remove(tmp) // one a failed put left; puts of a session are serialised
-	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	err = f.Chmod(0o600)
-	if err == nil && privileged {
-		err = f.Chown(layout.AgentUID, layout.AgentGID)
-	}
-	if err == nil {
-		_, err = f.Write(value)
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = root.Rename(tmp, pending+"/"+key)
-	}
-	if err != nil {
-		_ = root.Remove(tmp)
-	}
-	return err
+	uid, gid := agentOwner(privileged)
+	return writeInRoot(root, pending+"/"+key, string(value), 0o600, uid, gid)
 }
 
 // DropSecret implements flowdproto.API: it removes a staged value; one that is not there is no error.
