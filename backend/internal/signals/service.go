@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/trick77/flow/internal/notify"
 	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/sessions"
+	"github.com/trick77/flow/internal/store"
 )
 
 // MaxSummaryLength is how many characters of a reported sentence are kept.
@@ -88,8 +90,12 @@ type Service struct {
 	kick chan struct{}
 	// prunedAt is the last prune (zero: none yet), owned by the pass.
 	prunedAt time.Time
+	// shown is, per running target, the fingerprint of what its page last showed of the run (viewFingerprint): the
+	// worker publishes when one of those moves and not otherwise. Under mu. Dropped when the target ends or is
+	// pruned.
+	shown map[string]string
 
-	// mu guards kick.
+	// mu guards kick and shown.
 	mu sync.Mutex
 	// passing lets one pass run at a time.
 	passing sync.Mutex
@@ -116,6 +122,39 @@ func (s *Service) publish(signalID string) {
 	if s.Publish != nil {
 		s.Publish(signalID)
 	}
+}
+
+// viewFingerprint is what the page shows of a running target beside what its row says: the facts Flow sees of the
+// run and whether its session waits or is archived. Two looks that agree carry no news.
+func viewFingerprint(st sessions.RunState, facts sessions.SignalFacts) string {
+	return strings.Join([]string{factAt(facts.PlanCheckAt), factAt(facts.BuildingAt), factAt(facts.GateAt),
+		strconv.FormatBool(waits(st)), strconv.FormatBool(st.Archived)}, "|")
+}
+
+func factAt(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return store.Format(*t)
+}
+
+// seedView starts a target's shown fingerprint at a run that has just begun: the publish that follows shows that
+// state, so the first look that finds it unchanged carries no news.
+func (s *Service) seedView(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.shown == nil {
+		s.shown = map[string]string{}
+	}
+	s.shown[id] = viewFingerprint(sessions.RunState{}, sessions.SignalFacts{})
+}
+
+// forgetView drops a target's shown fingerprint: its end publishes all there is to show, and nothing compares
+// against a target that is gone.
+func (s *Service) forgetView(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.shown, id)
 }
 
 // Settings is the inbound's settings as the settings page shows them: the switch, the token's prefix (never the
@@ -149,14 +188,23 @@ func (s *Service) Settings(ctx context.Context) (apitypes.SignalSettings, error)
 	return out, nil
 }
 
-// UpdateSettings writes what the update names and answers the settings after it: Enabled and MCPServerID as given
-// ("" clears the MCP server), the listed projects' switches (in.Projects nil keeps them). The caller fills the
-// fields an update left out with the stored ones (apitypes.SignalSettingsUpdate cannot tell an absent field from
-// its zero). Its errors: apitypes.Invalid("mcpServerId") for an MCP server that does not exist,
-// apitypes.Invalid("projects") for an unknown project id, and nothing is written then.
-func (s *Service) UpdateSettings(ctx context.Context, in apitypes.SignalSettingsUpdate) (apitypes.SignalSettings, error) {
-	if in.MCPServerID != "" && s.MCPKnown != nil {
-		ok, err := s.MCPKnown(ctx, in.MCPServerID)
+// Update is what UpdateSettings writes: the fields it names and only those. A JSON body cannot tell an absent field
+// from its zero, so the caller carries that distinction here.
+type Update struct {
+	// Enabled is the inbound's switch; nil: it stays as it is.
+	Enabled *bool
+	// MCPServerID is the MCP server signal sessions load; nil keeps the choice, "" clears it.
+	MCPServerID *string
+	// Projects change the listed projects' switches; nil keeps every switch.
+	Projects []apitypes.SignalProjectShip
+}
+
+// UpdateSettings writes the named fields of the settings in one transaction and answers the settings after them.
+// Its errors: apitypes.Invalid("mcpServerId") for an MCP server that does not exist, apitypes.Invalid("projects")
+// for an unknown project id; nothing is written then.
+func (s *Service) UpdateSettings(ctx context.Context, in Update) (apitypes.SignalSettings, error) {
+	if in.MCPServerID != nil && *in.MCPServerID != "" && s.MCPKnown != nil {
+		ok, err := s.MCPKnown(ctx, *in.MCPServerID)
 		if err != nil {
 			return apitypes.SignalSettings{}, err
 		}
@@ -164,24 +212,18 @@ func (s *Service) UpdateSettings(ctx context.Context, in apitypes.SignalSettings
 			return apitypes.SignalSettings{}, apitypes.Invalid("mcpServerId")
 		}
 	}
-	for _, p := range in.Projects {
+	switches := make([]ProjectSwitch, len(in.Projects))
+	for i, p := range in.Projects {
 		if _, err := s.Projects.Get(ctx, p.ProjectID); err != nil {
 			if errors.Is(err, projects.ErrNotFound) {
 				return apitypes.SignalSettings{}, apitypes.Invalid("projects")
 			}
 			return apitypes.SignalSettings{}, err
 		}
+		switches[i] = ProjectSwitch{ProjectID: p.ProjectID, Ship: p.Ship}
 	}
-	if err := s.Store.SetEnabled(ctx, in.Enabled); err != nil {
+	if err := s.Store.SaveSettings(ctx, in.Enabled, in.MCPServerID, switches); err != nil {
 		return apitypes.SignalSettings{}, err
-	}
-	if err := s.Store.SetMCPServer(ctx, in.MCPServerID); err != nil {
-		return apitypes.SignalSettings{}, err
-	}
-	for _, p := range in.Projects {
-		if err := s.Store.SetShip(ctx, p.ProjectID, p.Ship); err != nil {
-			return apitypes.SignalSettings{}, err
-		}
 	}
 	return s.Settings(ctx)
 }

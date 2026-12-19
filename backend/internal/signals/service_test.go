@@ -18,38 +18,47 @@ func isInvalid(err error, field string) bool {
 	return errors.As(err, &ae) && ae.Code == apitypes.ErrorCodeInvalidRequest && ae.Field == field
 }
 
-// The update writes what it names: the projects' switches (an unknown project refuses the field), the MCP
-// server's ("" clears it, an unknown id refuses the field), and leaves what it does not name alone.
+// The update writes the fields it names and only those, in one transaction: an update naming one field cannot undo
+// a change of another that landed meanwhile. An unknown MCP server or project refuses its field and writes nothing.
 func TestUpdateSettings(t *testing.T) {
 	r := newWorkerRig(t)
 	known := map[string]bool{"m1": true}
 	r.svc.MCPKnown = func(_ context.Context, id string) (bool, error) { return known[id], nil }
-	if _, err := r.svc.UpdateSettings(t.Context(), apitypes.SignalSettingsUpdate{
+	// The inbound's switch, then one change of the MCP server and one of a project's switch.
+	if _, err := r.svc.UpdateSettings(t.Context(), Update{Enabled: ptr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.UpdateSettings(t.Context(), Update{MCPServerID: ptr("m1")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.UpdateSettings(t.Context(), Update{
 		Projects: []apitypes.SignalProjectShip{{ProjectID: "p1", Ship: true}}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.svc.UpdateSettings(t.Context(), apitypes.SignalSettingsUpdate{
+	st, err := r.svc.Settings(t.Context())
+	if err != nil || !st.Enabled || st.MCPServerID != "m1" || !st.Projects[0].Ship || st.Projects[1].Ship {
+		t.Fatalf("settings %+v, %v; want the switch and the project's kept through the other updates", st, err)
+	}
+	// The store writes no field that is not named: clearing the MCP server leaves the switch and the switches.
+	if err := r.st.SaveSettings(t.Context(), nil, ptr(""), nil); err != nil {
+		t.Fatal(err)
+	}
+	if st, err = r.svc.Settings(t.Context()); err != nil || !st.Enabled || st.MCPServerID != "" || !st.Projects[0].Ship {
+		t.Errorf("settings %+v, %v; want the rest kept", st, err)
+	}
+	// Unknown ones refuse their field before anything is written.
+	if _, err := r.svc.UpdateSettings(t.Context(), Update{
 		Projects: []apitypes.SignalProjectShip{{ProjectID: "nope", Ship: true}}}); !isInvalid(err, "projects") {
 		t.Errorf("unknown project: %v", err)
 	}
-	st, err := r.svc.Settings(t.Context())
-	if err != nil || !st.Projects[0].Ship || st.Projects[1].Ship {
-		t.Fatalf("settings %+v, %v", st, err)
-	}
-	// The MCP server: set, an unknown one refused without changing it, then cleared.
-	if _, err := r.svc.UpdateSettings(t.Context(), apitypes.SignalSettingsUpdate{MCPServerID: "m1"}); err != nil {
-		t.Fatal(err)
-	}
-	if id := r.svc.MCPServerID(t.Context()); id != "m1" {
-		t.Errorf("MCPServerID = %q, want m1", id)
-	}
-	if _, err := r.svc.UpdateSettings(t.Context(), apitypes.SignalSettingsUpdate{MCPServerID: "nope"}); !isInvalid(err, "mcpServerId") {
+	if _, err := r.svc.UpdateSettings(t.Context(), Update{MCPServerID: ptr("nope")}); !isInvalid(err, "mcpServerId") {
 		t.Errorf("unknown MCP server: %v", err)
 	}
-	if id := r.svc.MCPServerID(t.Context()); id != "m1" {
+	if id := r.svc.MCPServerID(t.Context()); id != "" {
 		t.Errorf("a refused update changed it to %q", id)
 	}
-	if _, err := r.svc.UpdateSettings(t.Context(), apitypes.SignalSettingsUpdate{MCPServerID: ""}); err != nil {
+	// "" clears the choice, whatever is named beside it.
+	if _, err := r.svc.UpdateSettings(t.Context(), Update{MCPServerID: ptr("")}); err != nil {
 		t.Fatal(err)
 	}
 	if id := r.svc.MCPServerID(t.Context()); id != "" {

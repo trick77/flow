@@ -105,7 +105,8 @@ func TestSignalModel(t *testing.T) {
 	}
 }
 
-// A signal session starts its plan's review session as a spec session does and no second one while one is open,
+// A signal session starts its plan's review session as a spec session does, and a new round while one is open ends
+// the open one and takes over (no end_session of its own: a hanging reviewer must not block every round after it),
 // while it still starts ordinary children; a normal build session is refused as before. EndReviews ends the round.
 func TestSignalReview_create(t *testing.T) {
 	r := newRig(t)
@@ -124,9 +125,15 @@ func TestSignalReview_create(t *testing.T) {
 		rev.WorksIn == nil || *rev.WorksIn != sig.ID {
 		t.Errorf("reviewer %+v", rev)
 	}
-	_, err = r.svc.childCreate(ctx, "c2", sig, flowdproto.ChildCreate{Title: "t", Prompt: "p",
+	next, err := r.svc.childCreate(ctx, "c2", sig, flowdproto.ChildCreate{Title: "t", Prompt: "p",
 		Role: "plan-reviewer"})
-	failsWith(t, "a second reviewer", err, apitypes.ErrorCodeTooManySessions)
+	if err != nil {
+		t.Fatalf("a second round beside an open one: %v", err)
+	}
+	if !over(row(t, r, rev.ID)) {
+		t.Error("the new round left the open review session")
+	}
+	rev = row(t, r, next.Session)
 	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto",
 		"title":"plain"}`)
 	var s apitypes.Session

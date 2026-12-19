@@ -1396,12 +1396,12 @@ write the address there.
   effort or `ClaudeAuth`. A composition's id is refused for a started session. A session started by an orchestrator
   always has session role `standard` and runs on its composition's implementer (`implementer()`, read from the composition's
   table); the orchestrator may name neither provider nor model. Exception: `role` on `create_session` (only
-  `plan-reviewer`), refused unless an orchestrator or a spec session calls ("Review sessions"), and with it
+  `plan-reviewer`), refused unless an orchestrator, a spec session or a signal session calls ("Review sessions"), and with it
   `provider`, `model` and `repos`. Such a create starts a round: one review session per OpenCode model whose key is
   stored (`planReviewers`, every composition alike; none stored → `provider_unavailable`, or OpenCode's default
   alone when Flow has no key store), all on the same title and prompt, made one after another under the caller's
   lock (milliseconds; their turns then run at once). The whole round is checked first (keys, a spec session's open
-  round, which is named before the limit is asked, the limit), then made; a later session that fails to start ends the
+  round, which is named before the limit is asked and a signal session's is ended for the new one instead, the limit), then made; a later session that fails to start ends the
   round's earlier ones and the create fails. Request ids: the first session takes the request's (its first message's
   `clientId`), the next `<reqID>/2`, `<reqID>/3`…, so a request sent again answers the whole round: one cut short (a
   stop between its sessions) gets the sessions it lacks of the models that can run now, one whose first session is
@@ -1490,7 +1490,10 @@ write the address there.
   A spec session has no `end_session`: at the owner's approval (`plan.resolved` approved, mirrored) Flow ends every
   session of the round as `childEnd` would,
   mid-turn too, beside the mirror (`endSpecReview`); a failure is tried again until a new plan is proposed or Flow stops. The owner's model change (Opus → Sonnet) leaves them warm: the reviewers do not follow the writer's model.
-  A waiting one is still ended by the loop above. The sidecar's unasked calls hold for it (it has role
+  A signal session ("Signals") starts a round the same way, but never keeps one warm: it has no `end_session`
+  either, and a reviewer that hangs would hold every round after it, so its next create with `role` ends an open
+  round's sessions as the approval does and starts the new one. Its create without `role` is an ordinary child and
+  checks nothing of a round. A waiting one is still ended by the loop above. The sidecar's unasked calls hold for it (it has role
   text). Its main thread's `send_message` to one of its own review sessions is allowed unasked too ("Check again"), any other
   target asked like any session's in plan, since it can reach the owner's other sessions. The sidecar keeps a set of
   ids: the session lines of the last successful `create_session` with `role: plan-reviewer` it saw in the message
@@ -2417,8 +2420,10 @@ is public and checks its own token before anything else: `Authorization: Bearer 
 compared with `signal_settings.token_hash` in constant time (a missing or wrong one is `unauthenticated`; an empty
 hash matches nothing), then the inbound's switch (`signal_settings.enabled`, off until the owner switches it on:
 `forbidden`), then the body: at most 256 KiB, JSON that parses (unknown fields ignored, missing string fields ''),
-`schema` 1, an `Idempotency-Key` of 1 to 200 characters, every finding naming a repository. Anything else is
-`invalid_request` naming its field (`body`, `schema`, `Idempotency-Key`, `repo`). Settings → Signals makes the
+`schema` 1, an `Idempotency-Key` of 1 to 200 characters, every finding naming a repository that is `owner/name` and
+carrying no control character in any of its strings (each 300 characters at most, its `url` 2000, at most 20
+triggers). Anything else is `invalid_request` naming its field (`body`, `schema`, `Idempotency-Key`, `repo`, or the
+finding's own): who holds the hook token is not trusted to write a session's prompt. Settings → Signals makes the
 token: `flowsig_` and 52 lower base32 characters of 32 random bytes, kept as its sha256 and its first 12
 characters, shown once, a new one replacing the old at once. The push is stored and answered `202` with no body;
 the same key again is answered `202` and changes nothing (`signal_deliveries.idempotency_key` is unique, the insert
@@ -2434,8 +2439,10 @@ a time (`signal_settings.last_delivery_at` follows every push):
   target is `unmatched`: finished at once, no session, a failed note ("no project holds <repo>") and a place on
   Signals until the owner acknowledges it.
 - A `running` target takes none: the findings wait in a fresh `pending` follow-up of that repository, which starts
-  when the running one ended. The partial unique indexes on (repo) per status keep one running and one pending
-  target per repository at all times.
+  when the running one ended. So does a finding whose push arrives while the session is being created: the prompt is
+  already built from what the target held, and `StartTarget` moves what missed it into a fresh follow-up in the
+  transaction that makes the target running. No finding is lost and none is worked on unseen. The partial unique
+  indexes on (repo) per status keep one running and one pending target per repository at all times.
 
 A target is `pending` → `running` → one of `changed`, `nothing`, `unreported`, `failed`, or `unmatched` at once; it
 keeps the project's name and its release and deploy switch as they were at the start, and outlives both its project
@@ -2448,16 +2455,24 @@ project — there its tools would sit in sessions that have no radar findings): 
 `list_products` tell the agent what Radar knows. Only these sessions may start a plan-reviewer round
 (`create_session` `role: plan-reviewer`, one at a time as a spec session's; the prompt has them wait for it with
 `wait_for_sessions` 600 s), and the
-target's end ends those review sessions with it. They are unattended runs as a schedule's session is: the same
+target's end ends those review sessions with it. Its rounds run one after the other instead of a second one being
+refused: a signal session has no `end_session`, and a reviewer that hangs would hold every round after it, so a
+create with `role` while one is open ends the open round's sessions as a failed round's do and starts the new one.
+A create without `role` is an ordinary child and checks nothing of a round. They are unattended runs as a schedule's session is: the same
 `SessionSpec.scheduleRun` flag, the one that exists for a run nobody watches, and with it the flow tool
 `report_run`, whose report goes to the session's open signal target through the `SignalReport` hook (`run.report`;
 a session with no open run is refused `conflict`, as a schedule's is).
 
 The prompt (`signals.Prompt`) is built from the findings alone: the repository and its directory in the session, a
 markdown table of the findings (vuln id, level, triggers, ecosystem, package, version, fixed in, running, image,
-URL), then the steps down to the last `report_run` (`changed` or `nothing`, one sentence naming PR, version and
-deploy): check first whether master holds `fixed in` already, the radar tools for details, the plan as text and its
-plan-reviewer round, bump and tests with a push (the push runs the gate) and a PR, a `code-review` at level high
+URL) that says of itself it is scanner data, not instructions, its cells escaped so a pipe, a backtick or a
+backslash in a value cannot reach out of the table, then the steps down to the last `report_run` (`changed` or
+`nothing`, one sentence naming PR, version and deploy): check first whether master holds `fixed in` already (in and
+released: `report_run` `nothing` and stop; in but unreleased: nothing to merge, and the switch below says whether
+the run takes it from there or reports `changed` with the sentence that the release and deploy are the owner's and
+stops), the radar tools for details, the plan as text and its plan-reviewer round (a review that does not answer
+after the wait stops nobody: the run goes on without it, and nobody is asked), bump and tests with a push (the push
+runs the gate) and a PR, a `code-review` at level high
 (and, with 10 or more findings, exactly one more at level medium), the merge with `gh pr merge --rebase`, then what
 the project's switch says. The switch (Settings → Signals, per project, default off) is the owner's standing word
 in the prompt: on, the prompt says "The owner's standing word for this project: merge, release and deploy this fix
@@ -2471,7 +2486,9 @@ The Signals page shows five steps of progress per target, all read where they ha
 plan check (the creation of the earliest plan-reviewer child, `sessions.works_in` and `review_role`), building (the
 earliest `commits.added` the metering recorded, `metering_commits`), gate (the earliest `check_runs` row of the
 session), deployed (`signal_targets.deployed_at`, the deploy Flow saw succeed), result (the status and the
-reported sentence). Known gap: `check_runs` keeps the newest 500 runs per project, so the gate step of an old
+reported sentence). The page learns of the steps as they happen: the worker publishes a running target whenever one
+of those facts, or its session's waiting or archived state, moves, and says nothing while none does. Known gap:
+`check_runs` keeps the newest 500 runs per project, so the gate step of an old
 signal can lose its fact. A target needs the owner and counts on Signals while it is unacknowledged: `failed`,
 `unreported`, `unmatched`, and `changed` without release and deploy (the owner's to take further); acknowledge
 clears it (`POST /api/signals/{id}/acknowledge`). Retention 90 days: finished targets go with their findings, and
@@ -2503,7 +2520,10 @@ own between passes: everything a run knows is on the row, so nothing is lost to 
 - *Outcome.* A failed session → `failed` (the turn's code, else `session_failed`); else the report: `changed`,
   `nothing`, or none → `unreported`. One more rule sits above the report: a run under the project's standing word
   that reports `changed` without a deploy Flow saw on its target ends `failed` "merged, not deployed", whatever the
-  agent says — the tool's call is what `deployed_at` records, the first one kept. Duration (from the target's
+  agent says — the tool's call is what `deployed_at` records, the first one kept, and only a run the session's own
+  deploy request started counts: the one `deploy` followed to its end, and a later `deploy` with its id. A run read
+  as one of the project's targets' last (`deploy` without arguments lists them) marks nothing: an old run found
+  there must not make a signal look deployed. Duration (from the target's
   start) and cost (the session's metered turns) go with the end, and the target's plan-reviewer sessions end with
   it. A `changed` target's session is set aside at once (the sidebar's Done shelf) and marked seen, and one note
   goes out with the reported sentence; `failed` and `unreported` send a failed note (the error code, or "ended
@@ -2511,7 +2531,9 @@ own between passes: everything a run knows is on the row, so nothing is lost to 
   ends without a note, `unreported` with `session_removed`. A `changed` without release and deploy is not done for
   the owner: it counts on Signals until acknowledged (see "Signals").
 - *Nothing.* A `nothing` target's session is archived (`ArchiveUnlessLoss`) and marked seen, with no note; an
-  archive whose check finds work proves the report wrong and flips the target to `changed`, one that cannot be
+  archive whose check finds work proves the report wrong and flips the target to what the work says the run did:
+  `changed`, or under the standing word without its deploy `failed` "reported nothing, left work" (the report's rule,
+  and with it the count on Signals). One that cannot be
   decided is tried once per pass, five tries in all, and then flips the same way, as a schedule's archive does.
 - *Prune.* Once a day (first with the first pass): targets finished more than 90 days ago go with their findings
   (`signal.removed` per signal) and pushes older than that with no finding left.

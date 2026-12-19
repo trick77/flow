@@ -289,6 +289,10 @@ type Service struct {
 	// inflight holds the control requests a run is under way for, by request id: flowd sends an unanswered one again
 	// on every new stream. An entry goes when its run replied.
 	inflight map[string]bool
+	// deploys holds, per session, the deploy runs its own deploy requests started (the ones a signal session's
+	// deploy counts for), in memory only: a restart counts such a run as not deployed, the safe side. An entry goes
+	// when the session is archived, deleted or ended.
+	deploys map[string]map[string]bool
 	// waitHolds counts, per session, what holds its report: the child.waits running that name it, as a wait's answer
 	// may tell the parent the same state, its end by the parent and its parent's archive. An entry goes with the last.
 	waitHolds map[string]int
@@ -869,6 +873,7 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 			}
 		}
 		// Gone like an archived one: the previews area drops what a request in the meantime left of it.
+		s.forgetDeploys(se.ID)
 		if s.Archived != nil {
 			s.Archived(se.ID)
 		}
@@ -3235,6 +3240,7 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 		s.dropLogOf(ctx, api, id)
 	}
 	s.Publish(ctx, id)
+	s.forgetDeploys(id)
 	if s.Archived != nil {
 		s.Archived(id)
 	}
@@ -3296,6 +3302,7 @@ func (s *Service) endLocked(ctx context.Context, id string) error {
 		s.kickReports()
 	}
 	s.Publish(ctx, id)
+	s.forgetDeploys(id)
 	if s.Archived != nil {
 		s.Archived(id)
 	}

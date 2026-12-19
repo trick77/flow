@@ -718,3 +718,50 @@ func TestSpec_deploy(t *testing.T) {
 		t.Error("unreadable register: deploy offered")
 	}
 }
+
+// Only a run the session's own deploy request started marks a signal deployed: `deploy` without arguments lists
+// each target's last run, and a status read of a run this session never started must not. A session's runs are
+// forgotten with the session.
+func TestSignalDeployed_ownRunsOnly(t *testing.T) {
+	var mu sync.Mutex
+	var got []string
+	svc := &Service{Log: slog.New(slog.DiscardHandler), SignalDeployed: func(_ context.Context, id string) {
+		mu.Lock()
+		defer mu.Unlock()
+		got = append(got, id)
+	}}
+	target := "t1"
+	sig := Session{ID: "sig", ProjectID: "p1", SignalTargetID: &target}
+	other := Session{ID: "sig2", ProjectID: "p1", SignalTargetID: &target}
+	q := flowdproto.ControlRequest{ID: "q1", Created: time.Now()}
+	// A status read of a done run this session never started tells nothing.
+	svc.Deploy = &fakeDeployer{statuses: []deploy.Run{run("d-foreign", deploy.StateDone)}}
+	if _, err := svc.deploy(t.Context(), q, sig, flowdproto.Deploy{Server: "edge", ID: "d-foreign"}); err != nil {
+		t.Fatal(err)
+	}
+	// Its own deploy marks it, followed to its end...
+	svc.Deploy = &fakeDeployer{started: run("d-own", deploy.StateDone), statuses: []deploy.Run{run("d-own", deploy.StateDone)}}
+	if _, err := svc.deploy(t.Context(), q, sig, deployWeb); err != nil {
+		t.Fatal(err)
+	}
+	// ...and read again by a later status call of the same session.
+	svc.Deploy = &fakeDeployer{statuses: []deploy.Run{run("d-own", deploy.StateDone)}}
+	if _, err := svc.deploy(t.Context(), q, sig, flowdproto.Deploy{Server: "edge", ID: "d-own"}); err != nil {
+		t.Fatal(err)
+	}
+	// Another signal session's read of that run is not its own deploy.
+	if _, err := svc.deploy(t.Context(), q, other, flowdproto.Deploy{Server: "edge", ID: "d-own"}); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	if want := []string{"sig", "sig"}; !slices.Equal(got, want) {
+		t.Errorf("told on %v, want %v", got, want)
+	}
+	mu.Unlock()
+	// A gone session's runs are forgotten with it: no run of it marks anything later.
+	svc.startedDeploy(sig, "d-9")
+	svc.forgetDeploys(sig.ID)
+	if svc.ownDeploy(sig.ID, "d-own") || svc.ownDeploy(sig.ID, "d-9") {
+		t.Error("a gone session's runs were kept")
+	}
+}
