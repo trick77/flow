@@ -29,6 +29,7 @@ type figures struct {
 	mocks  []event.CourseMockFile // pages of mock rounds that ended or the orchestrator wrote, in write order
 	tracks []*track               // implementer Agent calls running, oldest first
 	calls  map[string]mockCall    // the orchestrator's own mock writes not yet ended, by tool id
+	wrote  int                    // the latest mock round a spec session's run ended a write ok in, assets too (0: none)
 	cwd    string                 // the session's working directory (session.started)
 	dirs   []string               // session directories: the parents of the worktrees
 }
@@ -230,10 +231,11 @@ func (f *Fold) mockWrite(tool, file string) {
 	f.fig.calls[tool] = mockCall{k, added}
 }
 
-// mockPageDone reports whether the mock round running has a page whose write ended.
+// mockPageDone reports whether the mock round running has something to look at: a page whose write ended, or any file
+// a run wrote (a round may change only a style sheet).
 func (f *Fold) mockPageDone() bool {
 	round := max(f.steps[event.CourseStepIdMock].rounds, 1)
-	return slices.ContainsFunc(f.Mocks(), func(m event.CourseMockFile) bool { return m.Round == round && !m.Open })
+	return f.fig.wrote == round || slices.ContainsFunc(f.Mocks(), func(m event.CourseMockFile) bool { return m.Round == round && !m.Open })
 }
 
 // mockAt is the index of a page's entry in the mocks, -1: none.
@@ -305,6 +307,9 @@ func (f *Fold) childFigures(e event.Event) {
 		delete(t.pending, p.ToolID)
 		if i >= 0 && p.Status == event.ToolStatusOk {
 			t.files[i].ok = true
+			if f.spec {
+				f.fig.wrote = max(f.steps[event.CourseStepIdMock].rounds, 1)
+			}
 		}
 		if p.Result == nil {
 			return
@@ -372,7 +377,7 @@ func (f *Fold) previewPath(file string) string {
 func (f *Fold) newCycle(keepMocks bool) {
 	f.fig.units, f.fig.tracks, f.fig.calls = nil, nil, nil
 	if !keepMocks {
-		f.fig.mocks = nil
+		f.fig.mocks, f.fig.wrote = nil, 0
 	}
 }
 

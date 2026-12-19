@@ -47,8 +47,10 @@ import {
 } from "./mcpstatus.js";
 import { toSDKMode, fromSDKMode } from "./modes.js";
 import {
+  answeredAll,
   BAD_SECRET_REQUEST,
   badSecretRequest,
+  LATE_DECLINED,
   permissionResult,
   planResult,
   questionResult,
@@ -572,7 +574,12 @@ export class Session {
           c.data.text,
           c.data.attachments ?? [],
           c.data.whenBusy,
-          OWNER_ORIGINS.has(c.data.origin),
+          // A late question declined comes as a message too, and is no answer.
+          OWNER_ORIGINS.has(c.data.origin) &&
+            !(
+              c.data.origin === "question_reply" &&
+              c.data.text === LATE_DECLINED
+            ),
         );
         return;
       case "message.remove":
@@ -595,7 +602,7 @@ export class Session {
         this.settle(c.id, "question", c.data.requestId, (req, asked) => {
           if (c.data.declined) this.turn?.denied.add(req.toolUseID);
           const r = questionResult(req, c.data);
-          if (r.behavior === "allow")
+          if (answeredAll(req, r))
             this.mockSeen = Math.max(this.mockSeen, asked.mockWrites);
           return r;
         });

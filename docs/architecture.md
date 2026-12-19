@@ -3130,8 +3130,8 @@ question per call: a choice with a confidence, or a predicate's probability; `in
 Shadow phase (now): Flow asks, records what it would do and what the agent did, and steers nothing. The pairs set
 the thresholds before Flow takes a transition itself (then the course-wide guard refuses out-of-order calls).
 
-- Questions (`internal/coursemachine`): `mock_review_reply`, the owner's message or answered question dialog in a
-  spec session while the mock review runs (approve → plan, change → mock, question → stay); `scope_change`, the owner's message in a build from a
+- Questions (`internal/coursemachine`): `mock_review_reply`, the owner's message in a spec session while the mock
+  review runs, or the question dialog answered first in that round (approve → plan, change → mock, question → stay); `scope_change`, the owner's message in a build from a
   spec, not the first one that carries the spec (correction → build, scope_change → revision); `unit_report`, an
   implementer's handback or the report of a started session the course counts as a unit (a review session's verdict
   is none) in a build from a spec (complete → code review, or units while others run; partial, failed → units;

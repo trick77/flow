@@ -11,7 +11,8 @@ import (
 var instructions = map[coursemachine.Question]string{
 	coursemachine.MockReviewReply: "The text is the owner's reply after looking at a UI mock a coding agent built " +
 		"for a planned change. Does the owner approve the mock, ask for a change to it, or only ask a question " +
-		"about it?",
+		"about it? A line \"Answer:\" marks the owner's answer to a dialog: what stands before it is the agent's " +
+		"question, only what follows is the owner's.",
 	coursemachine.UnitReport: "The text is the report a coding agent gave when it ended one unit of work of an " +
 		"approved plan (its own words, possibly with the status Flow read). Judge from the report what state the " +
 		"unit's work is in. A report that says checks or tests are red, or that work is left, is not complete.",
