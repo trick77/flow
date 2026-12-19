@@ -1073,13 +1073,6 @@ export interface ModelInfo {
    */
   via?: string;
   /**
-   * The effort levels this model takes, least to most, without default (always offered), in place of the
-   * provider's. Absent: the provider's efforts apply.
-   */
-  efforts?: Effort[];
-  /** The effort a new session on this model gets unless the owner picks another. */
-  defaultEffort?: Effort;
-  /**
    * A spec session (kind spec) may run on this model now: the model writes specs and at least one model
    * that reads its plan (specReviewers) can run. Absent: false.
    */
@@ -1108,14 +1101,6 @@ export interface ProviderInfo {
   models: ModelInfo[];
   /** Id of the model a new session gets unless the owner picks another; one of models. */
   defaultModel?: string;
-  /**
-   * The effort levels the agent takes, least to most, without default (always offered). A model may name
-   * its own in their place. Absent: the agent takes no effort, except on a model that names its own. A
-   * model without a level runs it lowered (Claude Code downgrades it).
-   */
-  efforts?: Effort[];
-  /** The effort a new session gets unless the owner picks another. */
-  defaultEffort?: Effort;
   compositions?: Composition[];
 }
 

@@ -16,10 +16,10 @@ type providerSpec struct {
 	Models []apitypes.ModelInfo
 	// DefaultModel is the model a new session gets unless the owner picks another; one of Models.
 	DefaultModel string
-	// Efforts are the efforts, least to most, of every model that names none of its own; DefaultEffort is the one a new
-	// session on such a model starts at ("": the provider has no efforts of its own).
-	Efforts       []apitypes.Effort
-	DefaultEffort apitypes.Effort
+	// Efforts are the efforts, least to most, of every model ModelEfforts names none for; ModelEfforts those of the
+	// models with their own, by id. A session names one of them or default.
+	Efforts      []apitypes.Effort
+	ModelEfforts map[string][]apitypes.Effort
 	// Capabilities are what the provider's harness can do, whether or not a credential is stored.
 	Capabilities apitypes.ProviderCapabilities
 	// Compositions are the compositions a session of this provider can lead, in the catalog's order. A role without a
@@ -49,7 +49,6 @@ var providerSpecs = providerTable{
 		// runs as high). A new session starts on Claude Code's own effort (default).
 		Efforts: []apitypes.Effort{apitypes.EffortLow, apitypes.EffortMedium, apitypes.EffortHigh,
 			apitypes.EffortXhigh, apitypes.EffortMax},
-		DefaultEffort: apitypes.EffortDefault,
 		Capabilities: apitypes.ProviderCapabilities{TaskStop: true, TaskStopInTurn: true, AutoAsks: true,
 			PlanApproval: true, Steer: true},
 		// An orchestrator session, a search subagent, an implementer, a plan reviewer and an acceptance reviewer. They
@@ -107,11 +106,11 @@ var providerSpecs = providerTable{
 		// at the provider's default. MiMo has no variants in OpenCode: no efforts, it runs at the provider's default. None
 		// writes a spec, by decision: a spec session runs on Claude.
 		Models: []apitypes.ModelInfo{
-			{ID: opencodeDefaultModel, Label: "DeepSeek Flash", Via: "deepseek",
-				Efforts:       []apitypes.Effort{apitypes.EffortLow, apitypes.EffortHigh, apitypes.EffortMax},
-				DefaultEffort: apitypes.EffortDefault},
+			{ID: opencodeDefaultModel, Label: "DeepSeek Flash", Via: "deepseek"},
 			{ID: opencodeMimoModel, Label: "MiMo-V2.6-Pro", Via: "xiaomi"},
 		},
+		ModelEfforts: map[string][]apitypes.Effort{
+			opencodeDefaultModel: {apitypes.EffortLow, apitypes.EffortHigh, apitypes.EffortMax}},
 		DefaultModel: opencodeDefaultModel,
 		// The adapter stops a background job by id, but drops that stop during the owner's turn
 		// (TestTaskStopInTurnIgnored); auto sends OpenCode no ask rules; a plan is proposed through the flow tool propose_plan;
@@ -181,12 +180,12 @@ func (t providerTable) keyedDefault(p apitypes.Provider, keyed map[string]bool) 
 	return spec.DefaultModel
 }
 
-// modelEfforts are the efforts a model takes: those its catalog entry names, else its provider's (a model the catalog
-// does not list included).
+// modelEfforts are the efforts a model takes: its own (ModelEfforts), else its provider's (a model the catalog does
+// not list included).
 func (t providerTable) modelEfforts(p apitypes.Provider, model string) []apitypes.Effort {
 	spec := t[p]
-	if m, _ := spec.model(model); len(m.Efforts) > 0 {
-		return m.Efforts
+	if e := spec.ModelEfforts[model]; len(e) > 0 {
+		return e
 	}
 	return spec.Efforts
 }

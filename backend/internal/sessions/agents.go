@@ -155,7 +155,7 @@ func (t providerTable) catalog(ctx context.Context, keys Keys, signedIn func(con
 			continue
 		}
 		info := apitypes.ProviderInfo{Provider: p, Models: slices.Clone(spec.Models), DefaultModel: t.keyedDefault(p, keyed),
-			Efforts: spec.Efforts, DefaultEffort: spec.DefaultEffort, Capabilities: spec.Capabilities}
+			Capabilities: spec.Capabilities}
 		if info.Models == nil {
 			info.Models = []apitypes.ModelInfo{} // required by the contract: never null
 		}

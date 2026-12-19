@@ -34,8 +34,6 @@ const catalog: AgentCatalog = {
         { id: "claude-opus-5-5", label: "Opus 5.5" },
         { id: "claude-haiku-5-5", label: "Haiku 5.5" },
       ],
-      efforts: ["low", "medium", "high", "xhigh", "max"],
-      defaultEffort: "default",
     },
     {
       provider: "opencode",
@@ -113,8 +111,7 @@ describe("SessionPickers", () => {
     expect(model.textContent).toMatch(/Opus 5\.5.*Claude Code/);
     expect(model.querySelector(".prov")).toBeNull();
     fireEvent.click(model);
-    // Only the session's own agent's models, and no effort, though the
-    // agent names efforts.
+    // Only the session's own agent's models, and no effort.
     expect(screen.queryByRole("menuitemradio", { name: /Qwen/ })).toBeNull();
     expect(
       screen.queryByRole("menuitemradio", { name: /Extra high/ }),

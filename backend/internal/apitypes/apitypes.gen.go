@@ -1332,11 +1332,6 @@ type ModelInfo struct {
 	// Provider of the stored key the model runs on (sets its env var); can differ from the provider id in the model
 	// id.
 	Via string `json:"via,omitempty"`
-	// The effort levels this model takes, least to most, without default (always offered), in place of the
-	// provider's. Absent: the provider's efforts apply.
-	Efforts []Effort `json:"efforts,omitempty"`
-	// The effort a new session on this model gets unless the owner picks another.
-	DefaultEffort Effort `json:"defaultEffort,omitempty"`
 	// A spec session (kind spec) may run on this model now: the model writes specs and at least one model that reads
 	// its plan (specReviewers) can run. Absent: false.
 	Spec bool `json:"spec,omitempty"`
@@ -1358,14 +1353,8 @@ type ProviderInfo struct {
 	ClaudeAuths []ClaudeAuth `json:"claudeAuths,omitempty"`
 	Models      []ModelInfo  `json:"models"`
 	// Id of the model a new session gets unless the owner picks another; one of models.
-	DefaultModel string `json:"defaultModel,omitempty"`
-	// The effort levels the agent takes, least to most, without default (always offered). A model may name its own
-	// in their place. Absent: the agent takes no effort, except on a model that names its own. A model without a
-	// level runs it lowered (Claude Code downgrades it).
-	Efforts []Effort `json:"efforts,omitempty"`
-	// The effort a new session gets unless the owner picks another.
-	DefaultEffort Effort        `json:"defaultEffort,omitempty"`
-	Compositions  []Composition `json:"compositions,omitempty"`
+	DefaultModel string        `json:"defaultModel,omitempty"`
+	Compositions []Composition `json:"compositions,omitempty"`
 }
 
 // ProviderCapabilities is part of the contract.
