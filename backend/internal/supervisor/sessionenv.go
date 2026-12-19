@@ -3,6 +3,7 @@ package supervisor
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -28,7 +29,8 @@ func checkProvider(sp flowdproto.SessionSpec) error {
 // in a root 0700 directory; layout.SessionEnvFile for a session or terminal, layout.JobEnvFile for a job) and
 // returns its path: the one Claude credential of the session's mode (never another: Claude Code prefers an API key
 // over a token over a stored login, so a second one would switch who pays), the sandbox's OpenCode password for an
-// OpenCode session, and a fresh MCP token (the git identity is in the system config: writeGitIdentity). Written on
+// OpenCode session, a fresh MCP token (the git identity is in the system config: writeGitIdentity) and the headers of
+// the session's central MCP servers (mcpHeaders). Written on
 // every host start, so a replaced credential reaches the session then. Never in spec.json, which is on disk. While
 // egress runs through Flow it also names Flow's proxy (proxyEnv), with session as its origin ("" for a unit of no
 // session: a job).
@@ -61,6 +63,9 @@ func (s *Supervisor) writeSessionEnv(rel string, sp flowdproto.SessionSpec, sess
 		return "", err
 	}
 	vars = append(vars, [2]string{claude.MCPTokenVar, hex.EncodeToString(tok)})
+	if v, ok := mcpHeaders(sp.MCPServers, e.MCPHeaders); ok {
+		vars = append(vars, [2]string{flowdproto.MCPHeadersVar, v})
+	}
 	// The agent's rootless Docker daemon, when the image runs one: claude.Env passes both on.
 	for _, kv := range s.agentDockerEnv() {
 		k, v, _ := strings.Cut(kv, "=")
@@ -77,6 +82,26 @@ func (s *Supervisor) writeSessionEnv(rel string, sp flowdproto.SessionSpec, sess
 	}
 	path := s.p(rel)
 	return path, writeRootFile(path, b.String(), 0o600)
+}
+
+// mcpHeaders is flowdproto.MCPHeadersVar's value: the held headers of the servers the spec names, nothing of any
+// other server (all sessions' units read the same set). false when none of them has a header. A terminal's or job's
+// spec names no server, so their units never get it.
+func mcpHeaders(servers []flowdproto.MCPServerRef, held map[string]map[string]string) (string, bool) {
+	out := map[string]map[string]string{}
+	for _, sv := range servers {
+		if h := held[sv.Name]; len(h) > 0 {
+			out[sv.Name] = h
+		}
+	}
+	if len(out) == 0 {
+		return "", false
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		return "", false // strings only
+	}
+	return string(b), true
 }
 
 // envQuote is a value for a systemd EnvironmentFile: double quotes, inside which systemd unescapes \" \\ \` \$, and

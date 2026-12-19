@@ -69,6 +69,35 @@ func TestService(t *testing.T) {
 	}
 }
 
+// Env carries the MCP servers' headers; one that cannot be read leaves them out, never the rest of the set.
+func TestService_mcpHeaders(t *testing.T) {
+	s, _, logged := newService(t)
+	ctx := t.Context()
+	if _, err := s.Set(ctx, apitypes.ApiKeyCreate{Kind: apitypes.ApiKeyKindClaudeToken, Value: "fake-token"}); err != nil {
+		t.Fatal(err)
+	}
+	headers := map[string]map[string]string{"github": {"Authorization": "Bearer fake-pat"}}
+	var fail error
+	s.MCPHeaders = func(context.Context) (map[string]map[string]string, error) {
+		if fail != nil {
+			return nil, fail
+		}
+		return headers, nil
+	}
+	e, err := s.Env(ctx)
+	if err != nil || e.MCPHeaders["github"]["Authorization"] != "Bearer fake-pat" || e.ClaudeOAuthToken != "fake-token" {
+		t.Fatalf("env %+v, %v", e, err)
+	}
+	fail = errors.New("db gone")
+	e, err = s.Env(ctx)
+	if err != nil || e.MCPHeaders != nil || e.ClaudeOAuthToken != "fake-token" {
+		t.Errorf("env with unreadable headers %+v, %v", e, err)
+	}
+	if out := logged.String(); !strings.Contains(out, "db gone") || strings.Contains(out, "fake-pat") {
+		t.Errorf("log %s", out)
+	}
+}
+
 // A refused key is invalid_request, never quotes the value, and announces no change. A provider may not take a
 // variable Claude reads.
 func TestService_refusals(t *testing.T) {

@@ -147,9 +147,9 @@ against targeted escapes.
   `layout.ClaudeCLI`, `settingsPath` = `layout.Settings`, `settings` = the session's settings layer (below),
   `mcpServers.flow` = `{stdio, <flowd> mcp, env BACKEND_MCP_TOKEN, BACKEND_SESSION_ID, BACKEND_PROJECT_ID}`, an orchestrator's also with `BACKEND_MCP_LEAD`, else a schedule's session's with `BACKEND_MCP_REPORT`, a chat's
   with `BACKEND_MCP_CHAT` in place of `BACKEND_PROJECT_ID` (the flow tool server, see 6; the sidecar
-  states `mcpServersDelivery: "argv"`: the SDK's coming default `initialize` makes a Claude Code older than 2.1.261,
-  which an existing sandbox's image may hold, exit at startup; argv puts the token on the command line, which counts
-  as readable inside the sandbox anyway) and its note in `appendSystemPrompt`, `version` (the sidecar sets
+  states `mcpServersDelivery: "initialize"`: the servers go over stdin, so the token and an http server's headers stay
+  off Claude Code's command line, where argv would put them; it needs Claude Code 2.1.326 or newer, the image pins the
+  SDK's own `claudeCodeVersion`) and its note in `appendSystemPrompt`, `version` (the sidecar sets
   `CLAUDE_AGENT_SDK_CLIENT_APP=flow/<version>` from it; `CLAUDE_CODE_ENTRYPOINT=sdk-ts` it always sets itself),
   `priorCostUsd` and `priorModelUsage` on a resume, `forkOf` on a fork's first start (with the prior ones: "From a
   spec", "Fork"). All of it is read from the log at each sidecar start, never from

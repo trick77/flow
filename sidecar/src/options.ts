@@ -10,6 +10,7 @@ import type {
   HookCallback,
   HookCallbackMatcher,
   HookEvent,
+  McpHttpServerConfig,
   McpStdioServerConfig,
   Options,
   PermissionResult,
@@ -69,8 +70,9 @@ export interface StartSpec {
   // attribution-off object unless the session keeps the attribution), passed
   // in place of settingsPath.
   settings?: Settings;
-  // mcpServers: the flow server (flowd mcp), as the host configures it.
-  mcpServers?: Record<string, McpStdioServerConfig>;
+  // mcpServers: the flow server (flowd mcp, stdio), as the host configures
+  // it, and the project's active central servers (http, url and headers).
+  mcpServers?: Record<string, McpStdioServerConfig | McpHttpServerConfig>;
   // env is added over the sidecar's own environment for Claude Code.
   env?: Record<string, string>;
   // additionalDirectories: worktrees outside cwd (a repository added later).
@@ -265,8 +267,18 @@ export function parseStartSpec(v: unknown): StartSpec | string {
     if (s.mcpServers === null || typeof s.mcpServers !== "object")
       return "mcpServers";
     for (const c of Object.values(s.mcpServers)) {
+      if (c === null || typeof c !== "object" || Array.isArray(c))
+        return "mcpServers";
       const m = c as Record<string, unknown>;
-      if (typeof m?.command !== "string") return "mcpServers";
+      if (m.type === "http") {
+        if (typeof m.url !== "string" || m.url === "") return "mcpServers";
+        if (m.headers !== undefined && !isStringRecord(m.headers))
+          return "mcpServers";
+        if (m.command !== undefined) return "mcpServers";
+        continue;
+      }
+      if (m.type !== undefined && m.type !== "stdio") return "mcpServers";
+      if (typeof m.command !== "string") return "mcpServers";
       if (
         m.args !== undefined &&
         !(Array.isArray(m.args) && m.args.every((a) => typeof a === "string"))
@@ -909,7 +921,7 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
   // server named flow__x where chatPermission's prefix reads its own server's
   // tool x__y. Which of its flow server's tools a chat may call is
   // chatPermission's rule, not this one.
-  const servers: Record<string, McpStdioServerConfig> | undefined =
+  const servers: StartSpec["mcpServers"] =
     spec.chat === true
       ? spec.mcpServers?.flow !== undefined
         ? { flow: spec.mcpServers.flow }
@@ -917,15 +929,15 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
       : spec.mcpServers;
   if (servers !== undefined) {
     o.mcpServers = servers;
-    // mcpServersDelivery stated: the SDK (0.3.332) warns
-    // CLAUDE_SDK_MCP_SERVERS_ARGV_DEPRECATED while it is unset and will
-    // switch the default to "initialize", which a Claude Code older than
-    // 2.1.261 answers with an unknown-option exit at startup. The CLI comes
-    // from the sandbox image, not from the release, so an existing sandbox
-    // may hold an older one. argv puts the server's env on Claude Code's
-    // command line: that is BACKEND_MCP_TOKEN, which the architecture already
-    // treats as readable inside the sandbox.
-    o.mcpServersDelivery = "argv";
+    // initialize, stated rather than left to the default: the servers go over
+    // stdin, so an http server's headers and the flow server's
+    // BACKEND_MCP_TOKEN stay off Claude Code's command line (argv puts env
+    // and headers into --mcp-config, readable in /proc/<pid>/cmdline). The
+    // SDK needs Claude Code 2.1.326 or newer for it and ends the session at
+    // startup on an older one. The CLI comes from the sandbox image, which
+    // pins the SDK's own claudeCodeVersion (pins.test.ts); an existing
+    // sandbox here runs 2.1.352.
+    o.mcpServersDelivery = "initialize";
   }
   if (spec.additionalDirectories !== undefined) {
     o.additionalDirectories = spec.additionalDirectories;

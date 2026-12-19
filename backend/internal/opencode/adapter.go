@@ -119,6 +119,10 @@ type Config struct {
 	// token), sent with every
 	// registration; nil sends none.
 	MCPEnv map[string]string
+	// RemoteMCP are the session's central http MCP servers, registered with serve for Dir beside flow on every connect
+	// (registerRemote); none for an implementer or a reviewer, as flow (New). One named flow is dropped: that name is
+	// Flow's own server's.
+	RemoteMCP []RemoteMCP
 	// Deploy: the flow tool server offers deploy (mcp.DeployVar in MCPEnv), so the tools entry carries the deploy rule
 	// too (toolsText).
 	Deploy bool
@@ -157,6 +161,12 @@ type Config struct {
 	Log             *slog.Logger
 }
 
+// RemoteMCP is a central http MCP server (SessionSpec.MCPServers), its headers opened.
+type RemoteMCP struct {
+	Name, URL string
+	Headers   map[string]string
+}
+
 // defaultReportTimeout is Config.ReportTimeout when unset: measured, the server starts the report run in the same
 // millisecond the child ends, so the bound only has to outlast a slow server.
 const defaultReportTimeout = 5 * time.Second
@@ -175,8 +185,11 @@ func New(cfg Config) *Adapter {
 	if cfg.Implementer || cfg.Reviewer != "" {
 		// A registration is per directory, with one session's id in its environment: this one's would replace that of
 		// the session whose directory it shares, and its removal would take it away.
-		cfg.MCPCommand, cfg.MCPEnv = nil, nil
+		cfg.MCPCommand, cfg.MCPEnv, cfg.RemoteMCP = nil, nil, nil
 	}
+	cfg.RemoteMCP = slices.DeleteFunc(slices.Clone(cfg.RemoteMCP), func(s RemoteMCP) bool {
+		return s.Name == "" || s.Name == mcpName
+	})
 	if cfg.Reconnect <= 0 {
 		cfg.Reconnect = defaultReconnect
 	}
@@ -296,6 +309,14 @@ type run struct {
 	mcpHint    int
 	planHint   int
 	mcpKeep    bool
+	// remoteOK: every central MCP server is registered since the last connect (registerRemote, syncRemote);
+	// remoteGen counts the connects as mcpGen does, remoteBusy the remote registrations in flight (held in mcpWG too).
+	// remoteDone are the names this run registered, which unregisterMCP removes; guarded by remoteMu.
+	remoteOK   atomic.Bool
+	remoteGen  atomic.Uint64
+	remoteBusy atomic.Int32
+	remoteMu   sync.Mutex
+	remoteDone map[string]bool
 	// openFailed: the current run of failed opens was already logged.
 	openFailed bool
 	// ensured: EnsureSession succeeded once this life; started: the session.started draft was emitted.
@@ -1785,8 +1806,10 @@ func (a *Adapter) toolsText() string {
 // Only an idle session's host removes it (mcpKeep): when the host stops or restarts with something of the session
 // still running on serve, that run goes on until the stop's interrupt lands, and its tool call in flight must not
 // lose the process under it; the next host's connect registers again and finds the process running.
+// The central servers go by the same rule, and only those this run registered: a name it never got through is not
+// its to remove (serve may hold the directory's opencode.json entry under it).
 func (r *run) unregisterMCP() {
-	if r.a.cfg.MCPCommand == nil {
+	if r.a.cfg.MCPCommand == nil && len(r.a.cfg.RemoteMCP) == 0 {
 		return
 	}
 	r.mcpWG.Wait()
@@ -1795,9 +1818,89 @@ func (r *run) unregisterMCP() {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), mcpUnregisterTimeout)
 	defer cancel()
-	if err := r.a.cfg.Client.UnregisterMCP(ctx, r.a.cfg.Dir, mcpName); err != nil {
-		r.a.cfg.Log.Debug("opencode flow tool server not unregistered", "err", err)
+	if r.a.cfg.MCPCommand != nil {
+		if err := r.a.cfg.Client.UnregisterMCP(ctx, r.a.cfg.Dir, mcpName); err != nil {
+			r.a.cfg.Log.Debug("opencode flow tool server not unregistered", "err", err)
+		}
 	}
+	r.remoteMu.Lock()
+	names := slices.Sorted(maps.Keys(r.remoteDone))
+	r.remoteMu.Unlock()
+	for _, name := range names {
+		if err := r.a.cfg.Client.UnregisterMCP(ctx, r.a.cfg.Dir, name); err != nil {
+			r.a.cfg.Log.Debug("opencode MCP server not unregistered", append([]any{"server", name}, remoteErr(err)...)...)
+		}
+	}
+}
+
+// registerRemote registers the session's central MCP servers with serve for its directory at a connect, beside
+// flow and off the frame path, in a goroutine of their own: a slow or refused one holds up neither flow's
+// registration nor a turn. Serve answers at once and connects behind it (RegisterRemoteMCP), so a server that is down
+// or refuses its headers is no failure here; one is a serve that did not take the registration, tried again before
+// the next turn (syncRemote).
+func (r *run) registerRemote() {
+	if len(r.a.cfg.RemoteMCP) == 0 {
+		return
+	}
+	r.remoteOK.Store(false)
+	gen := r.remoteGen.Add(1)
+	r.remoteBusy.Add(1)
+	r.mcpWG.Go(func() {
+		defer r.remoteBusy.Add(-1)
+		if r.registerRemoteAll(r.ctx) && r.remoteGen.Load() == gen {
+			r.remoteOK.Store(true)
+		}
+	})
+}
+
+// syncRemote registers the central servers again before a turn when the connect's registration of one failed and
+// none is in flight, bounded by mcpRetryTimeout; a failure is logged and the turn goes on without that server.
+func (r *run) syncRemote() {
+	if len(r.a.cfg.RemoteMCP) == 0 || r.remoteOK.Load() || r.remoteBusy.Load() > 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.ctx, mcpRetryTimeout)
+	defer cancel()
+	if r.registerRemoteAll(ctx) {
+		r.remoteOK.Store(true) // on the loop, as syncMCP's: no newer connect came between
+	}
+}
+
+// registerRemoteAll registers every central server, each on its own: one refused leaves the others registered. true
+// when all were taken. A name counts as this run's (remoteDone) unless serve answered with a refusal: a call cut off
+// by the stop may have landed all the same.
+func (r *run) registerRemoteAll(ctx context.Context) bool {
+	ok := true
+	for _, s := range r.a.cfg.RemoteMCP {
+		err := r.a.cfg.Client.RegisterRemoteMCP(ctx, r.a.cfg.Dir, s.Name, s.URL, s.Headers)
+		var refused *APIError
+		if !errors.As(err, &refused) {
+			r.remoteMu.Lock()
+			if r.remoteDone == nil {
+				r.remoteDone = map[string]bool{}
+			}
+			r.remoteDone[s.Name] = true
+			r.remoteMu.Unlock()
+		}
+		if err != nil {
+			ok = false
+			if ctx.Err() == nil {
+				r.a.cfg.Log.Warn("opencode MCP server not registered",
+					append([]any{"server", s.Name}, remoteErr(err)...)...)
+			}
+		}
+	}
+	return ok
+}
+
+// remoteErr is a registration's error as logged: serve's refusal by status and tag only, as its message may quote the
+// body, headers included.
+func remoteErr(err error) []any {
+	var ae *APIError
+	if errors.As(err, &ae) {
+		return []any{"status", ae.Status, "tag", ae.Tag}
+	}
+	return []any{"err", err}
 }
 
 // frame routes one frame: server.connected makes the stream usable; inside a turn, a frame of this session or of a
@@ -1810,6 +1913,7 @@ func (r *run) frame(env Envelope) {
 		r.connected = true
 		r.delay = r.a.cfg.Reconnect
 		r.registerMCP()
+		r.registerRemote()
 		r.sweepInbox()
 		if !r.jobsListed {
 			// A life's start: the server's background jobs outlive a host, so the jobs of the session that still run
@@ -4009,6 +4113,7 @@ func (r *run) send(c event.Command) {
 			// was last touched: both brought in line before every turn.
 			r.syncMCP()
 		}
+		r.syncRemote()
 	}
 	// Decided here, after the wait for the stream: the frames read during it may have opened a run of the server's
 	// own, or ended the one open before.

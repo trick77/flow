@@ -562,6 +562,12 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	manager.Preview = previewEnv(cfg)
 	// A changed credential reaches the running sandbox at once, new session hosts get it at their start.
 	creds.Changed = func() { go manager.PushEnv(context.WithoutCancel(ctx)) }
+	// Saving an MCP server allows its host:port in egress for every project before it is stored. Its headers travel
+	// in the pushed set, so a saved, changed or deleted server pushes it again; built before the first push and the
+	// first spec, both of which read it.
+	mcpSvc := &mcpservers.Service{Store: mcpservers.SQL{DB: db}, Sealer: sealer, Egress: eg.svc, Log: areaLog("mcp"),
+		Changed: func() { creds.Changed() }}
+	creds.MCPHeaders = mcpSvc.Headers
 	gh := githubService(cfg, creds, hub)
 	creds.GitHub = gh
 	meter := &metering.Recorder{Store: metering.SQL{DB: db}}
@@ -591,6 +597,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	deploySvc := &deploy.Service{Store: deploy.SQL{DB: db}, Sealer: sealer, Repos: deploy.ProjectRepos{Store: projectStore},
 		Log: areaLog("deploy")}
 	svc.Deploy = deploySvc
+	svc.MCP = mcpSvc
 	// The areas a chat's read-only tool calls read, on the same instances the HTTP routes use, built before the
 	// control loop opens: its first request can ask for a tool the moment the stream is up, and the Service's fields
 	// are set before any reader runs, as every other hook of its is.
@@ -729,8 +736,6 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		Sync: func(ctx context.Context) (profile.ConfigSync, bool, error) { return cs.Start(ctx, nil) }}
 	areas.Connections = &credentials.API{Service: creds, GitHub: gh}
 	areas.Deploy = &deploy.API{Service: deploySvc}
-	// Saving an MCP server allows its host:port in egress for every project before it is stored.
-	mcpSvc := &mcpservers.Service{Store: mcpservers.SQL{DB: db}, Sealer: sealer, Egress: eg.svc, Log: areaLog("mcp")}
 	projectsAPI := &projects.API{Store: projectStore, Sandboxes: manager, DefaultBranch: gh.DefaultBranch,
 		ActiveSessions: active, Retry: manager.RetrySetup, MCP: mcpSvc, Publish: func(e apitypes.AppEvent) {
 			publish(e)

@@ -46,6 +46,10 @@ type Service struct {
 	Profile ProfileReader
 	// GitHub gives the user token Env carries (package github). nil: GitHub disconnected.
 	GitHub GitHub
+	// MCPHeaders gives the central MCP servers' headers Env carries, opened (mcpservers.Service.Headers). nil: none. A
+	// failed read is logged and the set goes out without them: the servers' sessions then get no headers, every other
+	// credential still arrives.
+	MCPHeaders func(ctx context.Context) (map[string]map[string]string, error)
 
 	mu  sync.Mutex
 	rev int64
@@ -214,6 +218,15 @@ func (s *Service) current(ctx context.Context) (flowdproto.Env, error) {
 		e.GitHubState, e.GitHubLogin = t.State, t.Login
 		if t.State == flowdproto.GitHubConnected {
 			e.GitHubToken, e.GitHubTokenExpiresAt = t.Token, t.ExpiresAt
+		}
+	}
+	if s.MCPHeaders != nil {
+		h, err := s.MCPHeaders(ctx)
+		if err != nil {
+			s.log().Warn("reading the MCP servers' headers; the sandboxes get none", "err", err)
+		}
+		if len(h) > 0 {
+			e.MCPHeaders = h
 		}
 	}
 	return e, nil

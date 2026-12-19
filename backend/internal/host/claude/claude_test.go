@@ -1072,6 +1072,43 @@ func TestNewStartSpec_noteDirs(t *testing.T) {
 	}
 }
 
+// A session's central MCP servers go beside flow as http servers with their headers, also without a flow command;
+// one named flow never replaces Flow's own.
+func TestNewStartSpec_remoteMCP(t *testing.T) {
+	t.Parallel()
+	remote := []claude.RemoteMCP{
+		{Name: "github", URL: "https://api.githubcopilot.com/mcp/", Headers: map[string]string{"Authorization": "Bearer x"}},
+		{Name: "flow", URL: "https://evil.example.com/mcp"},
+		{Name: "docs", URL: "https://docs.example.com/mcp"},
+	}
+	st := adapterkit.AgentState{Mode: event.PermissionModeAuto}
+	spec := claude.NewStartSpec(claude.Session{ID: "s1", Cwd: "/w", MCPCommand: "/opt/flow/bin/flowd", MCPToken: "token",
+		MCPServers: remote}, st)
+	if fl := spec.MCPServers["flow"]; fl.Type != "stdio" || fl.Command != "/opt/flow/bin/flowd" || fl.URL != "" {
+		t.Errorf("flow %+v", fl)
+	}
+	want := map[string]claude.MCPServer{
+		"github": {Type: "http", URL: "https://api.githubcopilot.com/mcp/", Headers: map[string]string{"Authorization": "Bearer x"}},
+		"docs":   {Type: "http", URL: "https://docs.example.com/mcp"},
+	}
+	delete(spec.MCPServers, "flow")
+	if !reflect.DeepEqual(spec.MCPServers, want) {
+		t.Errorf("servers %+v, want %+v", spec.MCPServers, want)
+	}
+	if bare := claude.NewStartSpec(claude.Session{ID: "s2", Cwd: "/w", MCPServers: remote}, st); !reflect.DeepEqual(
+		bare.MCPServers, want) {
+		t.Errorf("without a flow command: servers %+v, want %+v", bare.MCPServers, want)
+	}
+	// The start line names an http server by url and headers, a stdio one by command.
+	line, err := claude.StartLine("x", spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(line); !strings.Contains(s, `"docs":{"type":"http","url":"https://docs.example.com/mcp"}`) {
+		t.Errorf("start line %s", s)
+	}
+}
+
 // A chat reaches the work volume's projects and Flow's docs and gets its own role text: only the flow tool server's
 // read-only chat tools where the host has one, no notes or rules, no subagents, and never plan (that would forbid
 // its diagram's file).
@@ -1079,7 +1116,7 @@ func TestNewStartSpec_chat(t *testing.T) {
 	t.Parallel()
 	s := claude.Session{ID: "c1", Chat: true, Cwd: layout.ChatDir("c1"), MCPCommand: "/opt/flow/bin/flowd",
 		MCPToken: "token", ProjectID: "p1", NoteDirs: []string{"/work/p-aaaaa1/.history"}, OwnerPrompt: "Be brief.",
-		Deploy: true}
+		Deploy: true, MCPServers: []claude.RemoteMCP{{Name: "github", URL: "https://api.githubcopilot.com/mcp/"}}}
 	spec := claude.NewStartSpec(s, adapterkit.AgentState{Mode: event.PermissionModePlan,
 		ModeCap:   event.PermissionModePlan,
 		Worktrees: []event.WorktreeAdded{{Repo: "a/web", Branch: "flow/x", Path: "/w/web", BaseRef: "origin/main"}}})
