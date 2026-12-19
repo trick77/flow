@@ -65,15 +65,6 @@ func parseDraft(line []byte) (event.EventDraft, string) {
 	return d, ""
 }
 
-// ParseDraft is parseDraft for tests of the real sidecar's output.
-func ParseDraft(line []byte) (event.EventDraft, error) {
-	d, why := parseDraft(line)
-	if why != "" {
-		return d, errors.New("draft refused: " + why)
-	}
-	return d, nil
-}
-
 // logStderr copies the sidecar's stderr (its own diagnostics and Claude Code's) into the journal line by line, at
 // most max bytes per process; beyond that it keeps reading, so the child never blocks on a full pipe, and drops.
 // Lines are cut at 4 KiB.

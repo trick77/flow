@@ -13,36 +13,45 @@ type Spent struct {
 
 // SpentIn is Spent of a session's log events.
 func SpentIn(evs []event.Event) Spent {
-	var out Spent
-	provider := false
+	var f spentFold
 	for _, e := range evs {
 		switch e.Kind {
 		case event.KindNotice, event.KindTurnEnded:
 		default:
 			continue
 		}
-		p, err := e.Payload()
-		if err != nil {
-			continue
-		}
-		switch p := p.(type) {
-		case *event.Notice:
-			if p.Code == NoticeProviderSession && e.Turn != "" {
-				provider = true
-			}
-		case *event.TurnEnded:
-			if !provider {
-				continue
-			}
-			if p.CostUSD != nil {
-				out.CostUSD += *p.CostUSD
-			}
-			if len(p.ModelTotals) > 0 {
-				out.ModelTotals = p.ModelTotals
-			}
+		if p, err := e.Payload(); err == nil {
+			f.note(e.Turn, p)
 		}
 	}
-	return out
+	return f.Spent
+}
+
+// spentFold is the one cost rule, for a resume (observe) and a fork's base (SpentIn): provider is set by the
+// provider_session notice inside a turn; only turns ended after it count.
+type spentFold struct {
+	Spent
+	provider bool
+}
+
+// note folds one logged event's payload, in turn.
+func (f *spentFold) note(turn string, p any) {
+	switch p := p.(type) {
+	case *event.Notice:
+		if p.Code == NoticeProviderSession && turn != "" {
+			f.provider = true
+		}
+	case *event.TurnEnded:
+		if !f.provider {
+			return
+		}
+		if p.CostUSD != nil {
+			f.CostUSD += *p.CostUSD
+		}
+		if len(p.ModelTotals) > 0 {
+			f.ModelTotals = p.ModelTotals
+		}
+	}
 }
 
 // forkText is the agent's text of the owner's first message in a build forked from its spec session: the approved
