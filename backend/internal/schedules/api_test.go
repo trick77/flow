@@ -115,6 +115,26 @@ func TestAPI_createListGet(t *testing.T) {
 		apitypes.ErrorCodeNotFound, "")
 }
 
+// A token reader gets the prompt, and the name taken from it, with its secrets masked; the browser as written.
+func TestAPI_promptRedactedForATokenReader(t *testing.T) {
+	r := newAPIRig(t)
+	secret := "ghp_" + strings.Repeat("a", 36)
+	sch := into[apitypes.Schedule](t, r.do("POST", "/api/schedules", strings.NewReplacer("Check the deps",
+		"Check the deps with "+secret, "Nightly deps", "").Replace(createBody)), http.StatusCreated)
+	for _, path := range []string{"/api/schedules", "/api/schedules/" + sch.ID} {
+		if body := r.do("GET", path, "").Body.String(); !strings.Contains(body, `"prompt":"Check the deps with `+secret) {
+			t.Errorf("%s for the browser: %s", path, body)
+		}
+		req := httptest.NewRequest("GET", path, nil)
+		w := httptest.NewRecorder()
+		r.h.ServeHTTP(w, req.WithContext(httpapi.WithToken(req.Context())))
+		if body := w.Body.String(); w.Code != http.StatusOK || strings.Contains(body, secret) ||
+			!strings.Contains(body, `"prompt":"Check the deps with `) {
+			t.Errorf("%s for a token: %d %s", path, w.Code, body)
+		}
+	}
+}
+
 // The parse route previews an interval through the helper model and saves nothing.
 func TestAPI_parse(t *testing.T) {
 	r := newAPIRig(t)

@@ -54,6 +54,8 @@ type Proxy struct {
 	// Dial connects to a checked address (tests); nil: a net.Dialer with a 10 s timeout.
 	Dial func(ctx context.Context, network, address string) (net.Conn, error)
 	Log  *slog.Logger
+	// listen opens Run's listener (tests); nil: net.ListenConfig.
+	listen func(ctx context.Context, network, address string) (net.Listener, error)
 
 	mu        sync.Mutex
 	projects  map[string]string
@@ -71,13 +73,18 @@ func (p *Proxy) Status() (bool, error) {
 // Run listens on addr until ctx ends. A listen that fails (the bridge not there yet) is retried every 5 s and
 // logged once per distinct error: the sandbox has no way out meanwhile, the rest of Flow runs on.
 func (p *Proxy) Run(ctx context.Context, addr string) {
+	listen := p.listen
+	if listen == nil {
+		listen = (&net.ListenConfig{}).Listen
+	}
 	var lastErr string
 	for {
-		l, err := (&net.ListenConfig{}).Listen(ctx, "tcp4", addr)
+		l, err := listen(ctx, "tcp4", addr)
 		if err == nil {
+			lastErr = "" // the same failure after a good listen is news again
 			p.setStatus(true, nil)
 			p.Log.Info("egress proxy listening", "addr", addr, "sandbox", p.Sandbox)
-			if err := p.Serve(ctx, l); err != nil {
+			if err = p.Serve(ctx, l); err != nil {
 				p.Log.Error("egress proxy stopped", "addr", addr, "err", err)
 			}
 			p.setStatus(false, err)

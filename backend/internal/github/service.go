@@ -912,6 +912,9 @@ func (s *Service) read(ctx context.Context, token string, limit int) ([]Repo, er
 		if len(out) >= limit {
 			break
 		}
+		if in.SuspendedAt != nil {
+			continue // GitHub refuses its repositories, which would fail the whole list
+		}
 		list, err := s.Client.InstallationRepos(ctx, token, in.ID, limit-len(out))
 		if err != nil {
 			s.log().Warn("listing GitHub repositories failed", "err", err)

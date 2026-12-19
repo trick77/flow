@@ -64,8 +64,8 @@ func (a *API) Report(ctx context.Context, days int) (apitypes.UsageReport, error
 		now = a.Now()
 	}
 	today := now.In(loc)
-	from := time.Date(today.Year(), today.Month(), today.Day()-(days-1), 0, 0, 0, 0, loc)
-	to := time.Date(today.Year(), today.Month(), today.Day()+1, 0, 0, 0, 0, loc)
+	from := dayStart(today.Year(), today.Month(), today.Day()-(days-1), loc)
+	to := dayStart(today.Year(), today.Month(), today.Day()+1, loc)
 	fromS, toS := store.Format(from.UTC()), store.Format(to.UTC())
 	turns, err := a.Ledger.WindowTurns(ctx, fromS, toS)
 	if err != nil {
@@ -175,11 +175,29 @@ func windowRows(turns []WindowTurn, models []metering.TurnModel, helpers []meter
 					CacheReadTokens: t.CacheReadTokens, CacheWriteTokens: t.CacheWriteTokens}})
 			continue
 		}
+		first := len(rows)
+		var sum apitypes.TokenUsage
 		for _, m := range own {
 			rows = append(rows, usageRow{sessionID: t.SessionID, projectID: t.ProjectID, provider: m.Provider,
 				model: m.Model, at: t.EndedAt, usage: modelTokens(m), cost: m.CostUSD, turn: true,
 				parent: t.ParentSessionID != nil})
+			addTokens(&sum, modelTokens(m))
 		}
+		// The rows can be incomplete (turnTokens): what the turn's own figure has beyond them goes to its own model.
+		rest := apitypes.TokenUsage{InputTokens: max(0, t.InputTokens-sum.InputTokens),
+			OutputTokens:     max(0, t.OutputTokens-sum.OutputTokens),
+			CacheReadTokens:  max(0, t.CacheReadTokens-sum.CacheReadTokens),
+			CacheWriteTokens: max(0, t.CacheWriteTokens-sum.CacheWriteTokens)}
+		if tokenTotal(rest) == 0 {
+			continue
+		}
+		i := slices.IndexFunc(rows[first:], func(r usageRow) bool { return r.provider == t.Provider && r.model == t.Model })
+		if i < 0 {
+			i = len(rows) - first
+			rows = append(rows, usageRow{sessionID: t.SessionID, projectID: t.ProjectID, provider: t.Provider,
+				model: t.Model, at: t.EndedAt, turn: true, parent: t.ParentSessionID != nil})
+		}
+		addTokens(&rows[first+i].usage, rest)
 	}
 	for _, h := range helpers {
 		row := usageRow{projectID: h.ProjectID, provider: h.Provider, model: h.Model, at: h.StartedAt,

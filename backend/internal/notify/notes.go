@@ -92,6 +92,8 @@ func SessionNote(what string, d SessionDetail) (Note, bool) {
 // sentence as written: the note cleans and cuts it.
 type ScheduleDetail struct {
 	ScheduleID, Name, Project string
+	// ProjectID tells the schedule's notes apart by project; "" for a project deleted meanwhile (Project does then).
+	ProjectID string
 	// SessionID is the run's session; "" for a run that failed before it had one.
 	SessionID string
 	// Failed: the run failed, with ErrorCode; else it ended, with or without a report.
@@ -104,7 +106,8 @@ type ScheduleDetail struct {
 // ended without a report, or failed. It stands in for the session's own done or failed note, under their switches
 // (a failed run under Profile.NotifyTurnFailed, any other under Profile.NotifyTurnDone). The title is the schedule's
 // name and the project's; the body the reported sentence, else a fixed one. It links to the session, and shares its
-// tag, or to /schedules/<id> for a run without one.
+// tag, or to /schedules/<id> for a run without one, with a tag per project: a run that fails in several projects is
+// several notes, none in another's place.
 func ScheduleNote(d ScheduleDetail) Note {
 	title := "Untitled schedule"
 	if d.Name != "" {
@@ -115,6 +118,9 @@ func ScheduleNote(d ScheduleDetail) Note {
 	}
 	n := Note{Kind: KindTurnDone, Title: title, Body: excerpt(d.Summary, false),
 		URL: "/schedules/" + url.PathEscape(d.ScheduleID), Tag: "schedule-" + d.ScheduleID}
+	if p := cmp.Or(d.ProjectID, d.Project); p != "" {
+		n.Tag += "-" + p
+	}
 	if d.SessionID != "" {
 		n.URL, n.Tag = "/session/"+url.PathEscape(d.SessionID), "session-"+d.SessionID
 	}

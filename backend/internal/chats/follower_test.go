@@ -3,6 +3,7 @@ package chats
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"testing"
 	"time"
@@ -240,6 +241,90 @@ func TestFollower_turnEndWriteRetried(t *testing.T) {
 	got := h.waitRow(t, c.ID, "the answer retried", func(c Chat) bool { return !c.Running })
 	if got.AnsweredSeq == 0 || got.Failed {
 		t.Errorf("row %+v", got)
+	}
+}
+
+// A unit whose stop after the answer fails is stopped on a later try, also by the server started after this one; the
+// answer does not wait for it.
+func TestFollower_unitStopRetried(t *testing.T) {
+	active := func(h *harness, id string) bool {
+		st, err := h.fake.Session(context.Background(), id)
+		return err == nil && st.Unit == flowdproto.UnitActive
+	}
+	for _, restart := range []bool{false, true} {
+		h := newHarness(t)
+		h.counted.failStops(errors.New("flowd went away"))
+		h.fake.Script = endScript(t, event.TurnOutcomeCompleted)
+		ctx, cancel := context.WithCancel(context.Background())
+		if err := h.svc.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cancel(); h.svc.Wait() })
+		c, err := h.svc.Create(t.Context(), "Why?")
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.waitRow(t, c.ID, "the answer", func(c Chat) bool { return !c.Running })
+		waittest.For(t, "the stop tried again", func() bool { return h.counted.stopCount() >= 2 })
+		if !active(h, c.ID) {
+			t.Fatal("the unit stopped though every stop failed")
+		}
+		if restart {
+			cancel()
+			h.svc.Wait()
+			next := &Service{Store: h.svc.Store, Sandboxes: h.sbx, Meter: h.meter, Log: h.svc.Log, Now: h.svc.Now,
+				Retry: h.svc.Retry, MaxRetry: h.svc.MaxRetry}
+			nctx, ncancel := context.WithCancel(context.Background())
+			if err := next.Start(nctx); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { ncancel(); next.Wait() })
+		}
+		h.counted.failStops(nil)
+		waittest.For(t, "the unit stopped", func() bool { return !active(h, c.ID) })
+	}
+}
+
+// The retried stop spares a chat that was asked again meanwhile, and one that is gone.
+func TestService_stopIfIdle(t *testing.T) {
+	h := newHarness(t)
+	h.fake.Script = askScript(t)
+	h.start(t)
+	c, err := h.svc.Create(t.Context(), "Why?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{c.ID, "gone"} {
+		if err := h.svc.stopIfIdle(t.Context(), id); err != nil {
+			t.Errorf("stopIfIdle(%s) = %v", id, err)
+		}
+	}
+	if n := h.counted.stopCount(); n != 0 {
+		t.Errorf("%d stops of a chat whose answer runs", n)
+	}
+}
+
+// A unit that dies before it logs anything new leaves the chat unread all the same: the owner saw the log up to
+// its end. Seen then takes it back, and a chat with no event at all works alike.
+func TestSetFailed_unreadWithoutANewEvent(t *testing.T) {
+	for _, seq := range []int64{0, 7} {
+		h := newHarness(t)
+		if err := h.store.Insert(t.Context(), Chat{ID: "c1", Title: "Why?", CreatedAt: h.clock, UpdatedAt: h.clock,
+			Running: true, FollowedSeq: seq, AnsweredSeq: seq, SeenSeq: seq}); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.store.SetFailed(t.Context(), "c1", h.clock); err != nil {
+			t.Fatal(err)
+		}
+		if got := h.row(t, "c1"); !got.Unread() || !got.Failed {
+			t.Errorf("row %+v, want failed and unread", got)
+		}
+		if err := h.svc.Seen(t.Context(), "c1"); err != nil {
+			t.Fatal(err)
+		}
+		if got := h.row(t, "c1"); got.Unread() {
+			t.Errorf("row %+v, want read once seen", got)
+		}
 	}
 }
 

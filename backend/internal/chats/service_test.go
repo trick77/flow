@@ -45,6 +45,36 @@ type countedAPI struct {
 	commandErr   error
 	ensureFails  int
 	onEnsureFail func(id string)
+	stopErr      error
+	stops        int
+}
+
+// StopSession counts the plain stops and fails them while stopErr is set.
+func (c *countedAPI) StopSession(ctx context.Context, id string, remove bool) error {
+	c.mu.Lock()
+	err := c.stopErr
+	if !remove {
+		c.stops++
+	}
+	c.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return c.API.StopSession(ctx, id, remove)
+}
+
+// failStops makes every StopSession answer the error (nil: the fake answers).
+func (c *countedAPI) failStops(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stopErr, c.stops = err, 0
+}
+
+// stopCount is how often a plain stop was asked since failStops.
+func (c *countedAPI) stopCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stops
 }
 
 func (c *countedAPI) Session(ctx context.Context, id string) (flowdproto.SessionState, error) {

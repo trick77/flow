@@ -183,6 +183,12 @@ func (f *fakeGitHub) rest(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/user/installations/"):
 		id, _ := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/user/installations/"),
 			"/repositories"), 10, 64)
+		for _, in := range f.installs {
+			if in["id"] == id && in["suspended_at"] != nil {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+		}
 		list := f.installations[id] // f.mu is held by serve
 		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(list), "repositories": list})
 	case strings.HasPrefix(r.URL.Path, "/repos/"):
@@ -598,6 +604,26 @@ func TestListRepos(t *testing.T) {
 	}
 	if strings.Contains(body, "ghu_") {
 		t.Error("token in the answer")
+	}
+}
+
+// A suspended installation, whose repositories GitHub refuses, is left out and does not fail the others' list.
+func TestListRepos_skipsASuspendedInstallation(t *testing.T) {
+	h := newHarness(t)
+	h.connect(t)
+	suspended := installation(2, "flow-app", "org", "Organization", allGranted())
+	suspended["suspended_at"] = "2026-12-01T10:00:00Z"
+	h.f.mu.Lock()
+	h.f.installs = []map[string]any{suspended, installation(1, "flow-app", "octo", "User", allGranted())}
+	h.f.mu.Unlock()
+	for _, q := range []string{"", "o"} {
+		w := httptest.NewRecorder()
+		h.s.ListRepos(w, httptest.NewRequest(http.MethodGet, "/api/github/repos?query="+q, nil))
+		var out apitypes.GitHubRepoList
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		if w.Code != http.StatusOK || len(out.Items) == 0 {
+			t.Errorf("query %q: %d %s", q, w.Code, w.Body)
+		}
 	}
 }
 

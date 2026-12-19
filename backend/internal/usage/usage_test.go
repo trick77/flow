@@ -447,6 +447,11 @@ func TestUsage_openCodeCostByItsModels(t *testing.T) {
 			}
 			want := apitypes.UsageTotals{Turns: 1, UnreportedTurns: c.unrep, DurationMs: 1000, CostUSD: c.want}
 			same(t, "own", r.get(t, "s1").Totals, want)
+			cost, err := SQL{DB: r.db}.SessionCost(t.Context(), "s1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			same(t, "SessionCost", cost, c.want)
 			u := r.get(t, parent)
 			if len(u.Started) != 1 {
 				t.Fatalf("started: %+v", u.Started)

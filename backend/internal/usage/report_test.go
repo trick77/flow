@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -125,14 +126,15 @@ func TestUsageReport_windowBounds(t *testing.T) {
 	}
 }
 
-// A turn's per-model rows replace its own usage and cost.
+// A turn's per-model rows replace its own usage and cost; tokens the turn has beyond its rows go to its own model,
+// so the report counts them as the session page does.
 func TestUsageReport_turnRows(t *testing.T) {
 	r := newRig(t)
 	r.api.Now = func() time.Time { return time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC) }
 	r.turnIn(t, metering.Turn{SessionID: "s1", Seq: 1, Turn: "own", Provider: "claude", Model: "own-model",
 		InputTokens: 100, OutputTokens: 10, CostUSD: usd(1)}, "p1", t0)
 	r.turnIn(t, metering.Turn{SessionID: "s1", Seq: 2, Turn: "rows", Provider: "claude", Model: "own-model",
-		InputTokens: 999, OutputTokens: 999, CostUSD: usd(9)}, "p1", t0.Add(time.Minute))
+		InputTokens: 8, CostUSD: usd(9)}, "p1", t0.Add(time.Minute))
 	r.model(t, metering.TurnModel{SessionID: "s1", Seq: 2, Turn: "rows", Provider: "claude", Model: "row-model",
 		InputTokens: 10, CostUSD: usd(2)})
 
@@ -144,7 +146,51 @@ func TestUsageReport_turnRows(t *testing.T) {
 		{Provider: "claude", Model: "own-model", Turns: 1,
 			Usage: apitypes.TokenUsage{InputTokens: 100, OutputTokens: 10}, CostUSD: usd(1)},
 	})
+
+	// Incomplete rows, the turn's own model among them, then not.
+	r.turnIn(t, metering.Turn{SessionID: "s1", Seq: 3, Turn: "short", Provider: "claude", Model: "row-model",
+		InputTokens: 25, OutputTokens: 4}, "p1", t0.Add(2*time.Minute))
+	r.model(t, metering.TurnModel{SessionID: "s1", Seq: 3, Turn: "short", Provider: "claude", Model: "row-model",
+		InputTokens: 5, OutputTokens: 9})
+	r.turnIn(t, metering.Turn{SessionID: "s1", Seq: 4, Turn: "missing", Provider: "claude", Model: "own-model",
+		InputTokens: 30}, "p1", t0.Add(3*time.Minute))
+	r.model(t, metering.TurnModel{SessionID: "s1", Seq: 4, Turn: "missing", Provider: "claude", Model: "row-model",
+		InputTokens: 10})
+	rep = r.usageReport(t, "?days=7")
+	same(t, "models", rep.Models, []apitypes.UsageModel{
+		{Provider: "claude", Model: "row-model", Turns: 3,
+			Usage: apitypes.TokenUsage{InputTokens: 10 + 25 + 10, OutputTokens: 9}, CostUSD: usd(2)},
+		{Provider: "claude", Model: "own-model", Turns: 2,
+			Usage: apitypes.TokenUsage{InputTokens: 100 + 20, OutputTokens: 10}, CostUSD: usd(1)},
+	})
 }
+
+// Where the clocks go forward at midnight the window ends and starts at that day's first moment, 1:00.
+func TestUsageReport_windowWithoutMidnight(t *testing.T) {
+	for zone, day := range map[string]time.Time{
+		"America/Santiago": time.Date(2026, 9, 6, 0, 0, 0, 0, time.UTC),
+		"America/Havana":   time.Date(2026, 3, 8, 0, 0, 0, 0, time.UTC),
+	} {
+		loc, err := time.LoadLocation(zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		first := time.Date(day.Year(), day.Month(), day.Day(), 1, 0, 0, 0, loc)
+		if got := dayStart(day.Year(), day.Month(), day.Day(), loc); !got.Equal(first) {
+			t.Errorf("%s starts %s at %v, want %v", zone, day.Format(time.DateOnly), got, first)
+		}
+		r := newRig(t)
+		r.api.Zone = fixedZone(zone)
+		r.api.Now = func() time.Time { return first.Add(-12 * time.Hour) }
+		if rep := r.usageReport(t, "?days=7"); !rep.To.Equal(first) {
+			t.Errorf("%s: window ends %v, want %v", zone, rep.To, first)
+		}
+	}
+}
+
+type fixedZone string
+
+func (z fixedZone) TimeZone(context.Context) (string, error) { return string(z), nil }
 
 func TestUsageReport_helpers(t *testing.T) {
 	r := newRig(t)

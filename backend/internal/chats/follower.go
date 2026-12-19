@@ -12,7 +12,8 @@ import (
 )
 
 // Start launches a follower for every chat that runs (one left running by a server that went down is caught up
-// here) and retries the sandbox cleanup of the removed ones. Its context is the server's: the followers outlive the
+// here), stops what still runs of the others (a server that went down between an answer's end and its unit's stop)
+// and retries the sandbox cleanup of the removed ones. Its context is the server's: the followers outlive the
 // requests that ask questions (net/http cancels a request's context when its handler returns).
 func (s *Service) Start(ctx context.Context) error {
 	s.mu.Lock()
@@ -22,8 +23,17 @@ func (s *Service) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	live, err := s.Store.List(ctx, maxList)
+	if err != nil {
+		return err
+	}
 	for _, c := range list {
 		s.follow(c.ID, c.WaitingMsg)
+	}
+	for _, c := range live {
+		if !c.Running {
+			s.stopIdle(c.ID)
+		}
 	}
 	s.wg.Add(1)
 	go func() {
@@ -86,13 +96,7 @@ func (s *Service) run(ctx context.Context, f *follower, id string) {
 		}
 		s.mu.Unlock()
 	}()
-	retry, maxRetry := s.Retry, s.MaxRetry
-	if retry == 0 {
-		retry = 2 * time.Second
-	}
-	if maxRetry == 0 {
-		maxRetry = 30 * time.Second
-	}
+	retry, maxRetry := s.waits()
 	// A sandbox that does not run is asked again ever more rarely; a change of the sandbox (a start) asks at once.
 	changes, unsubscribe := sessions.SandboxChanges(s.Hub)
 	defer unsubscribe()
@@ -113,6 +117,18 @@ func (s *Service) run(ctx context.Context, f *follower, id string) {
 		}
 		sessions.WaitForSandbox(ctx, changes, next)
 	}
+}
+
+// waits are the follower's plain retry and its longest wait for a sandbox that does not run.
+func (s *Service) waits() (retry, maxRetry time.Duration) {
+	retry, maxRetry = s.Retry, s.MaxRetry
+	if retry == 0 {
+		retry = 2 * time.Second
+	}
+	if maxRetry == 0 {
+		maxRetry = 30 * time.Second
+	}
+	return retry, maxRetry
 }
 
 // passEnd is how a mirror pass ended.
@@ -326,7 +342,8 @@ func (p *pass) judge() passEnd {
 // answered records the end of the chat's answer at seq and stops its unit: nothing runs between two questions. A
 // turn that ended interrupted is no failure. Under the chat's lock, and the follower's place is freed in it, before
 // the row says the run is over: an ask right after starts its own follower, and its host is not stopped here. An
-// error comes back: the pass breaks and the turn end is read again (the meter is idempotent by session and seq).
+// error comes back: the pass breaks and the turn end is read again (the meter is idempotent by session and seq). A
+// stop that fails is stopIdle's: the answer is there, the chat does not read as running for it.
 func (s *Service) answered(ctx context.Context, id string, seq int64, failed bool, self *follower) error {
 	unlock := s.lock(id)
 	defer unlock()
@@ -335,7 +352,8 @@ func (s *Service) answered(ctx context.Context, id string, seq int64, failed boo
 		return err
 	}
 	if err := s.stopUnit(ctx, id); err != nil {
-		s.log().Warn("stopping the chat's unit after its answer", "chat", id, "err", err)
+		s.log().Warn("stopping the chat's unit after its answer (trying again)", "chat", id, "err", err)
+		s.stopIdle(id)
 	}
 	s.publish()
 	return nil
@@ -375,6 +393,62 @@ func (s *Service) stopUnit(ctx context.Context, id string) error {
 		return err
 	}
 	return nil
+}
+
+// stopIdle stops the unit of a chat no answer runs for, in the background and until it does not run: a unit left
+// behind holds its memory until the chat's eviction. It ends with the chat asked again (the next answer's end stops
+// the unit) or removed (the cleanup does).
+func (s *Service) stopIdle(id string) {
+	s.mu.Lock()
+	ctx := s.base
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.wg.Add(1)
+	s.mu.Unlock()
+	go func() {
+		defer s.wg.Done()
+		changes, unsubscribe := sessions.SandboxChanges(s.Hub)
+		defer unsubscribe()
+		retry, maxRetry := s.waits()
+		wait := retry
+		for ctx.Err() == nil {
+			sessions.DrainChanges(changes) // only changes after this look count
+			err := s.stopIfIdle(ctx, id)
+			if err == nil {
+				return
+			}
+			next := retry
+			if sessions.NotRunning(err) {
+				next, wait = wait, min(wait*2, maxRetry)
+			} else {
+				wait = retry
+				s.log().Debug("stopping the idle chat's unit", "chat", id, "err", err)
+			}
+			sessions.WaitForSandbox(ctx, changes, next)
+		}
+	}()
+}
+
+// stopIfIdle is one try of stopIdle, under the chat's lock: an ask never loses the unit it started. nil: nothing is
+// left to stop.
+func (s *Service) stopIfIdle(ctx context.Context, id string) error {
+	defer s.lock(id)()
+	c, err := s.Store.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) || err == nil && c.Running {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	api, err := s.Sandboxes.Warm(ctx)
+	if err != nil {
+		return err
+	}
+	if running, known := unitRunning(ctx, api, id); known && !running {
+		return nil
+	}
+	return s.stopUnit(ctx, id)
 }
 
 // unitRunning is the chat's unit state; known false when flowd cannot say (an unreachable one is no dead unit). A
