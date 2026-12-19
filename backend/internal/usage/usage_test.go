@@ -217,10 +217,18 @@ func TestUsage_subagents(t *testing.T) {
 		}
 	}
 	u := r.get(t, "s1")
-	same(t, "by type", u.Subagents, []apitypes.UsageSubagentType{
-		{AgentType: "coder", Calls: 1, Turns: 1, DurationMs: 400},
-		{AgentType: "explore", Calls: 2, Turns: 2, DurationMs: 400},
-	})
+	if len(u.Turns) != 2 {
+		t.Fatalf("turns %+v", u.Turns)
+	}
+	var got [][]string
+	for _, turn := range u.Turns {
+		var ids []string
+		for _, x := range turn.Subagents {
+			ids = append(ids, x.ToolID+" "+x.AgentType)
+		}
+		got = append(got, ids)
+	}
+	same(t, "by turn", got, [][]string{{"c1 explore"}, {"c3 explore", "c4 coder"}})
 }
 
 // A session's helper calls count apart from its turns; a call with a prompt total counts that, its cache included.

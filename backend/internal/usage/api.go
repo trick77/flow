@@ -131,10 +131,6 @@ func (a *API) usage(ctx context.Context, se sessions.Session, withTurns bool, ta
 		return none, err
 	}
 	partial := dropUnpriced(turns, models)
-	subagents, err := a.Ledger.Subagents(ctx, se.ID)
-	if err != nil {
-		return none, err
-	}
 	calls, in, out, cost, err := a.Ledger.Helpers(ctx, se.ID)
 	if err != nil {
 		return none, err
@@ -160,7 +156,6 @@ func (a *API) usage(ctx context.Context, se sessions.Session, withTurns bool, ta
 		Composition: se.Composition,
 		Totals:      totals(turns, tokensByTurn(models), partial),
 		Models:      byModel(models),
-		Subagents:   byAgentType(subagents),
 		Helpers:     apitypes.UsageHelpers{Calls: calls, InputTokens: in, OutputTokens: out, CostUSD: cost},
 		Started:     started,
 		Linked:      linked,
@@ -170,6 +165,10 @@ func (a *API) usage(ctx context.Context, se sessions.Session, withTurns bool, ta
 		listed := turns
 		if tail > 0 {
 			listed = turns[max(0, len(turns)-tail):]
+		}
+		subagents, err := a.Ledger.Subagents(ctx, se.ID)
+		if err != nil {
+			return none, err
 		}
 		ans.Turns = turnList(listed, models, subagents)
 	}
@@ -365,28 +364,6 @@ func costDescending(x, y *float64) int {
 		return -1
 	}
 	return cmp.Compare(*y, *x)
-}
-
-func byAgentType(rows []metering.Subagent) []apitypes.UsageSubagentType {
-	out := []apitypes.UsageSubagentType{}
-	type key struct{ agentType, turn string }
-	seen := map[key]bool{}
-	for _, x := range rows {
-		i := slices.IndexFunc(out, func(u apitypes.UsageSubagentType) bool { return u.AgentType == x.AgentType })
-		if i < 0 {
-			i = len(out)
-			out = append(out, apitypes.UsageSubagentType{AgentType: x.AgentType})
-		}
-		u := &out[i]
-		u.Calls++
-		u.DurationMs += x.DurationMs
-		if k := (key{x.AgentType, x.Turn}); x.Turn != "" && !seen[k] {
-			seen[k] = true
-			u.Turns++
-		}
-	}
-	slices.SortFunc(out, func(x, y apitypes.UsageSubagentType) int { return cmp.Compare(x.AgentType, y.AgentType) })
-	return out
 }
 
 // turnList gives each turn its model rows, by seq (both come from its turn.ended), and its subagent calls, by turn

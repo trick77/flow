@@ -83,7 +83,6 @@ const standard: SessionUsage = {
   provider: "claude",
   totals,
   models: [opus, haiku],
-  subagents: [],
   helpers: { calls: 0, inputTokens: 0, outputTokens: 0 },
   started: [],
   linked: [],
