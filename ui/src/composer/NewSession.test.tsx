@@ -14,10 +14,12 @@ import type {
   Profile,
   Project,
   SessionSummary,
+  UsageLimit,
 } from "../api/types.gen";
 import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
 import { resetCatalog } from "./catalog";
+import { resetFableLimit } from "./fableLimit";
 import { resetStartProfile } from "./identity";
 import { NewSession } from "./NewSession";
 import { PREFS_KEY } from "./prefs";
@@ -139,6 +141,7 @@ describe("NewSession", () => {
   beforeEach(() => {
     resetCatalog();
     resetStartProfile();
+    resetFableLimit();
     window.localStorage.clear();
     fetchMock.mockReset();
     vi.stubGlobal("fetch", fetchMock);
@@ -161,16 +164,33 @@ describe("NewSession", () => {
   let ownerProfile: Partial<Profile> | undefined;
   // profileHold, when set, holds the profile read until it resolves.
   let profileHold: Promise<void> | undefined;
+  // fableLimit, when set, is Fable's weekly limit as the limits read answers;
+  // unset, the read fails. limitHold holds it until it resolves.
+  let fableLimit: Partial<UsageLimit> | null | undefined;
+  let limitHold: Promise<void> | undefined;
   beforeEach(() => {
     ownerDefault = undefined;
     ownerProfile = undefined;
     profileHold = undefined;
+    fableLimit = undefined;
+    limitHold = undefined;
   });
 
   function serve(cat: AgentCatalog | { code: string } = catalog, status = 200) {
     fetchMock.mockImplementation(async (input, init) => {
       const url = String(input);
       if (url === "/api/agents") return json(status, cat);
+      if (url === "/api/usage/limits") await limitHold;
+      if (url === "/api/usage/limits" && fableLimit !== undefined) {
+        const limit = {
+          provider: "claude",
+          limitType: "seven_day_overage_included",
+          status: "allowed",
+          changedAt: "2026-12-19T10:00:00Z",
+          ...fableLimit,
+        };
+        return json(200, { limits: fableLimit ? [limit] : [], history: [] });
+      }
       if (url === "/api/profile") await profileHold;
       if (
         url === "/api/profile" &&
@@ -1271,6 +1291,86 @@ describe("NewSession", () => {
       expect(
         await screen.findByRole("button", { name: `Model: ${label}` }),
       ).toBeInTheDocument();
+    });
+
+    describe("on Fable or Opus", () => {
+      const FABLE = "claude-fable-5-2";
+      const withFable: AgentCatalog = {
+        ...specCatalog,
+        providers: [
+          {
+            ...specCatalog.providers[0],
+            models: [
+              ...specCatalog.providers[0].models,
+              { id: FABLE, label: "Fable 5.2", spec: true },
+            ],
+          },
+          specCatalog.providers[1],
+        ],
+      };
+      const model = (label: string) =>
+        screen.findByRole("button", { name: `Model: ${label}, Claude Code` });
+
+      it.each([
+        ["below 90 %", { utilization: 0.89 }, "Fable 5.2"],
+        ["at 90 %", { utilization: 0.9 }, "Opus 5.5"],
+        ["refused", { status: "rejected" }, "Opus 5.5"],
+        ["not reported", null, "Fable 5.2"],
+        ["not readable", undefined, "Fable 5.2"],
+      ])("begins by Fable's limit: %s", async (_, limit, label) => {
+        // Sonnet as the stored default is a build's: the rule stands over it.
+        ownerDefault = SONNET;
+        fableLimit = limit;
+        serve(withFable);
+        const props = view();
+        fireEvent.change(await specBox(), { target: { value: "Go" } });
+        const send = screen.getByRole("button", { name: specIn("riptide") });
+        await waitFor(() => expect(send).toBeEnabled());
+        // A build keeps its own default.
+        fireEvent.click(await buildTab());
+        expect(await model("Sonnet 5.5")).toBeInTheDocument();
+        fireEvent.click(await specTab());
+        expect(await model(label)).toBeInTheDocument();
+        fireEvent.click(
+          screen.getByRole("button", { name: specIn("riptide") }),
+        );
+        await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+        expect(posted()).toMatchObject({
+          kind: "spec",
+          model: label === "Fable 5.2" ? FABLE : "claude-opus-5-5",
+        });
+      });
+
+      it("leaves the owner's pick alone and waits for the limit", async () => {
+        let answer = () => {};
+        limitHold = new Promise((r) => (answer = r));
+        fableLimit = { utilization: 0.95 };
+        serve(withFable);
+        view();
+        fireEvent.change(await specBox(), { target: { value: "Go" } });
+        fireEvent.click(await model("Fable 5.2"));
+        fireEvent.click(
+          screen.getByRole("menuitemradio", { name: /Sonnet 5.5/ }),
+        );
+        const send = screen.getByRole("button", { name: specIn("riptide") });
+        expect(send).toBeDisabled();
+        answer();
+        await waitFor(() => expect(send).toBeEnabled());
+        expect(await model("Sonnet 5.5")).toBeInTheDocument();
+      });
+
+      it("keeps the usual default on an API key, which has no such limit", async () => {
+        fableLimit = { utilization: 0.1 };
+        serve({
+          ...withFable,
+          providers: [
+            { ...withFable.providers[0], claudeAuths: ["api_key"] },
+            withFable.providers[1],
+          ],
+        });
+        view();
+        expect(await model("Opus 5.5")).toBeInTheDocument();
+      });
     });
 
     it("blocks the start when no model can write a spec", async () => {

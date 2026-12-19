@@ -78,3 +78,25 @@ func TestGetUsageLimits(t *testing.T) {
 		{Provider: "anthropic", LimitType: "tokens", At: now.Add(-20 * time.Minute), Utilization: 0.4},
 	})
 }
+
+// A Claude limit from before the stored subscription token was set may be another account's; another provider's and a
+// later one stay.
+func TestGetUsageLimits_newToken(t *testing.T) {
+	r := newRig(t)
+	now := t0
+	r.api.Now = func() time.Time { return now }
+	r.limitRow(t, "a1", "claude", "seven_day", usd(0.95), nil, "allowed", now.Add(-2*time.Hour))
+	r.limitRow(t, "a2", "claude", "five_hour", usd(0.2), nil, "allowed", now.Add(-time.Minute))
+	r.limitRow(t, "b1", "anthropic", "tokens", usd(0.4), nil, "allowed", now.Add(-2*time.Hour))
+	if n := len(serveLimits(t, r.api).Limits); n != 3 {
+		t.Fatalf("without a token %d limits, want 3", n)
+	}
+	set := store.Format(now.Add(-time.Hour))
+	r.exec(t, `INSERT INTO credentials (id, kind, sealed, created_at, updated_at) VALUES ('c1', 'claude_token', x'00', ?, ?)`,
+		set, set)
+	var got []string
+	for _, l := range serveLimits(t, r.api).Limits {
+		got = append(got, l.Provider+"/"+l.LimitType)
+	}
+	same(t, "limits", got, []string{"anthropic/tokens", "claude/five_hour"})
+}

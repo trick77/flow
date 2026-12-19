@@ -2753,7 +2753,8 @@ type UsageTimeSession struct {
 
 // UsageLimits: The providers' subscription limits from the usage ledger.
 type UsageLimits struct {
-	// The last report per provider and limit type whose reset is not past, by provider, then limit type.
+	// The last report per provider and limit type whose reset is not past, by provider, then limit type; none of
+	// claude from before its subscription token was set.
 	Limits []UsageLimit `json:"limits"`
 	// The reports with a utilization in the last 7 days, oldest first.
 	History []UsageLimitPoint `json:"history"`
