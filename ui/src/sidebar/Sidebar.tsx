@@ -46,7 +46,6 @@ import {
   childBusy,
   cutRows,
   endedSpec,
-  endedUnseen,
   hasLines,
   holdInProject,
   holdInStatus,
@@ -2133,26 +2132,14 @@ export function Sidebar({
     </section>
   );
 
-  // keptFolded are the working rows that show while their fold is shut: the
-  // row being read, and one that ended unseen (a child still running keeps it
-  // working; the badge counts it).
-  const keptFolded = (list: readonly Row[]) =>
-    list.filter(
-      (r) =>
-        r.session.id === selectedId ||
-        r.children.some((c) => c.id === selectedId) ||
-        unitShown(r) ||
-        endedUnseen(r),
-    );
-
   // Working by status, last of the sections and folded until the owner opens
   // it (key working): a working session needs nothing from the owner. Folded,
-  // keptFolded's rows stay under the heading. Without rows it folds nothing,
-  // the owner's own fold kept for when rows are back.
+  // it hides every row, the one being read too, like any other section.
+  // Without rows it folds nothing, the owner's own fold kept for when rows
+  // are back.
   const workingSection = (list: Row[]) => {
     const empty = list.length === 0;
     const open = !empty && !folds.isFolded("working", true);
-    const kept = open ? [] : keptFolded(list);
     return foldable(
       "working",
       "",
@@ -2164,17 +2151,7 @@ export function Sidebar({
         onToggle={() => folds.toggle("working", true)}
         disabled={empty}
       />,
-      <>
-        <Roll open={open}>
-          {() =>
-            rows(
-              "working",
-              list.filter((r) => !kept.includes(r)),
-            )
-          }
-        </Roll>
-        {kept.map((r) => rowView(r, false))}
-      </>,
+      <Roll open={open}>{() => rows("working", list)}</Roll>,
     );
   };
 

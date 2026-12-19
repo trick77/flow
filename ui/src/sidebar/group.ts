@@ -417,11 +417,6 @@ export function orderSessions(
   return orderRows(sessions).map((r) => r.session);
 }
 
-// endedUnseen: the row's main session or an open revision ended while the
-// owner did not look; a running child keeps it in Working all the same.
-export const endedUnseen = (row: Row) =>
-  sectionOf(row.session) === "done" || endedSpec(row) !== undefined;
-
 export interface ProjectRows {
   // The project's id; null for sessions of projects the list does not hold
   // (not loaded, or failed to load): they must not vanish.
