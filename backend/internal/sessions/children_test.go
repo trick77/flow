@@ -1118,3 +1118,46 @@ func TestChildCreate_specRoundRefuses(t *testing.T) {
 		t.Error("the refused create ended the reviewer")
 	}
 }
+
+// An ended session's follower mirrors what the stop logged and then goes, with its stream: it no longer waits for
+// the parent's archive.
+func TestEndLocked_followerCatchesUpAndGoes(t *testing.T) {
+	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(func() {
+		cancel()
+		r.svc.WaitFollowers()
+	})
+	if err := r.svc.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The worker's turn stays open, waiting for an answer: the end logs it lost.
+	r.sb.api.Script = func(string) []event.EventDraft { return holdScript(t)("hold") }
+	c := worker(t, r, "c1", lead)
+	before := len(logOf(t, r, c.ID))
+	if err := r.svc.endLocked(t.Context(), c.ID); err != nil {
+		t.Fatal(err)
+	}
+	log := logOf(t, r, c.ID)
+	var last int64
+	for _, e := range log {
+		last = max(last, e.Seq)
+	}
+	if len(log) <= before {
+		t.Fatalf("the end logged nothing: %d events, %d before", len(log), before)
+	}
+	eventually(t, "the ended session's follower stays", func() bool {
+		r.svc.mu.Lock()
+		defer r.svc.mu.Unlock()
+		return r.svc.follows[c.ID] == nil
+	})
+	if got := row(t, r, c.ID); got.LastSeq != last || got.TurnStartedAt != nil {
+		t.Errorf("row at seq %d, turn open %v; log ends at %d", got.LastSeq, got.TurnStartedAt != nil, last)
+	}
+	r.svc.mu.Lock()
+	_, clock := r.svc.lastActive[c.ID]
+	r.svc.mu.Unlock()
+	if clock {
+		t.Error("the idle clock stays")
+	}
+}

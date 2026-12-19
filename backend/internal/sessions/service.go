@@ -223,6 +223,8 @@ type Service struct {
 	// doings are the running turns' words by session (doing.go), guarded by doingMu; never held while taking mu.
 	doingMu sync.Mutex
 	doings  map[string]*doing
+	// following holds the followers (WaitFollowers waits for them).
+	following sync.WaitGroup
 	// recovering holds the read-backs of the sessions' schedules after Start (tests wait for them); recoverOne lets
 	// one read a log at a time.
 	recovering sync.WaitGroup
@@ -331,8 +333,9 @@ var NoteValues = []string{NoteApproval, NoteSecret, NoteQuestion, NotePlan, Note
 // noteMaxAge: a status event older than this is history (a follower catching up after an outage), not news.
 const noteMaxAge = 2 * time.Minute
 
-// follower is one session's running follow; cancel ends it (Archive).
-type follower struct{ cancel context.CancelFunc }
+// follower is one session's running follow; cancel ends it (Archive), stopStream (guarded by Service.mu) the
+// stream of its pass (cutStream).
+type follower struct{ cancel, stopStream context.CancelFunc }
 
 // Lock serializes, per session, whatever starts something of the session in its sandbox (Host, the creation of its
 // terminal) with Archive: a start that read the row before an archive would otherwise recreate the host, worktrees
@@ -872,6 +875,8 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 				s.Publish(ctx, *se.SpecID) // no longer built
 			}
 		}
+		// No follower ever ran for it: what the host's start and stop and the first message left in memory goes here.
+		s.forgetSession(se.ID)
 		// Gone like an archived one: the previews area drops what a request in the meantime left of it.
 		s.forgetDeploys(se.ID)
 		if s.Archived != nil {
@@ -1251,9 +1256,17 @@ const DefaultIdleTick = time.Minute
 
 // Touch marks the session active now, pushing its host's idle stop out by IdleStopAfter: a message, a reply or any
 // other use of the session (a preview request) calls it.
+//
+// Once Start runs only a followed session's clock is kept: its follower's end drops it (forgetSession). Callers touch
+// before the session's lock, so before the row is read: an archived session, an id that names nothing or one whose
+// follower ended would otherwise keep an entry for good. One not followed yet (a create, before its first message's
+// answer) loses nothing: idleClock starts its clock at first sight.
 func (s *Service) Touch(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.base != nil && s.follows[id] == nil {
+		return
+	}
 	if s.lastActive == nil {
 		s.lastActive = map[string]time.Time{}
 	}
@@ -1657,12 +1670,26 @@ func (s *Service) knownNew(id string) {
 	s.scheduled[id] = schedState{at: s.now()}
 }
 
-func (s *Service) dropScheduled(id string) {
+// forgetSession drops what Flow keeps in memory for a session that is archived, gone or never mirrored again: its
+// follower's end, a failed create's undo (whose host start and first message filled some of it before any follower).
+// Read from the log again should it come back.
+func (s *Service) forgetSession(id string) {
+	if s.Meter != nil {
+		s.Meter.Forget(id)
+	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	delete(s.renames, id) // no branch to rename
+	delete(s.settleOwed, id)
 	delete(s.scheduled, id)
 	delete(s.stoppedSeq, id)
 	delete(s.recoverRetry, id)
+	delete(s.lastActive, id)
+	delete(s.releaseChecked, id)
+	s.mu.Unlock()
+	s.doingEnd(id) // its running turn's words, and a call waiting for its minute
+	s.toolSetsMu.Lock()
+	delete(s.toolSets, id)
+	s.toolSetsMu.Unlock()
 }
 
 // isScheduled is what the sidebar shows of the session's scheduled work: false for one not looked at yet.
@@ -3296,6 +3323,7 @@ func (s *Service) endLocked(ctx context.Context, id string) error {
 	if err := s.Store.End(ctx, id); err != nil {
 		return err
 	}
+	s.cutStream(id) // its follower catches up with what the stop logged, then goes
 	if n, err := s.Store.FailRequestsTo(ctx, id, replyArchived); err != nil {
 		s.Log.Warn("answering the messages to an ended session", "session", id, "err", err)
 	} else if n > 0 {
@@ -3647,6 +3675,8 @@ func (s *Service) closeLostTurn(ctx context.Context, api flowdproto.API, id stri
 		s.Log.Warn("stopping the host that closed a lost turn", "session", id, "err", err)
 		return
 	}
+	// A schedule the started host logged died with it, as at every stop.
+	s.hostStopped(ctx, api, id)
 	s.Log.Info("host started and stopped to close a lost turn", "session", id)
 }
 
@@ -4033,7 +4063,8 @@ func (s *Service) Follow(id string) { s.follow1(id, false) }
 func (s *Service) follow1(id string, recoverSchedule bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.base == nil || s.follows[id] != nil {
+	// Once Start's context ended no follower starts: WaitFollowers may be waiting already.
+	if s.base == nil || s.base.Err() != nil || s.follows[id] != nil {
 		return
 	}
 	if s.follows == nil {
@@ -4042,7 +4073,7 @@ func (s *Service) follow1(id string, recoverSchedule bool) {
 	ctx, cancel := context.WithCancel(s.base)
 	f := &follower{cancel: cancel}
 	s.follows[id] = f
-	go s.follow(ctx, id, f, recoverSchedule)
+	s.following.Go(func() { s.follow(ctx, id, f, recoverSchedule) })
 }
 
 // unfollow ends a session's follower, also one blocked in a stream (flowd keeps following an archived session's
@@ -4055,6 +4086,25 @@ func (s *Service) unfollow(id string) {
 	}
 }
 
+// cutStream ends the stream a session's follower reads (between two events), so it reads the row again: an end
+// (endLocked) turns it into a follower that catches up with the log and stops.
+func (s *Service) cutStream(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f := s.follows[id]; f != nil && f.stopStream != nil {
+		f.stopStream()
+	}
+}
+
+// WaitFollowers waits, after Start's context ended, for the followers and what they started beside the mirror (the
+// schedules' read-backs, the implementers' stops, the reviews' ends): each may still write the database.
+func (s *Service) WaitFollowers() {
+	s.following.Wait()
+	s.recovering.Wait()
+	s.planning.Wait()
+	s.reviewing.Wait()
+}
+
 func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSchedule bool) {
 	retry := s.Retry
 	if retry == 0 {
@@ -4064,22 +4114,15 @@ func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSch
 	// one could) starts a new follower.
 	defer func() {
 		f.cancel()
-		if s.Meter != nil {
-			s.Meter.Forget(id)
-		}
 		s.mu.Lock()
-		if s.follows[id] == f {
+		mine := s.follows[id] == f
+		if mine {
 			delete(s.follows, id)
-			delete(s.renames, id) // archived or gone: no branch to rename
-			delete(s.settleOwed, id)
 		}
 		s.mu.Unlock()
-		s.dropScheduled(id) // archived or gone; read from the log again should it come back
-		s.dropClock(id)     // here, not at the archive: an event still mirrored after it would touch it again
-		s.doingEnd(id)      // its running turn's words, and a call waiting for its minute
-		s.toolSetsMu.Lock()
-		delete(s.toolSets, id)
-		s.toolSetsMu.Unlock()
+		if mine {
+			s.forgetSession(id) // here, not at the archive: an event still mirrored after it would touch it again
+		}
 	}()
 	maxRetry := s.MaxRetry
 	if maxRetry == 0 {
@@ -4096,6 +4139,12 @@ func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSch
 	for ctx.Err() == nil {
 		DrainChanges(changes) // only changes after this look count
 		next := retry
+		// The pass's stream is cut by an end (cutStream): set up before the row is read, so an end after the read
+		// cuts it and one before shows in the row.
+		stream, stopStream := context.WithCancel(ctx)
+		s.mu.Lock()
+		f.stopStream = stopStream
+		s.mu.Unlock()
 		se, err := s.Store.Get(ctx, id)
 		switch {
 		case errors.Is(err, ErrNotFound) || err == nil && se.ArchivedAt != nil:
@@ -4107,12 +4156,23 @@ func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSch
 			api, err := s.Sandboxes.Warm(ctx)
 			switch {
 			case err == nil:
-				if recoverSchedule {
+				// An ended session's host never runs again: nothing of it is scheduled, and a read-back landing after
+				// the follower's end would leave an entry behind.
+				if recoverSchedule && !over(se) {
 					// Beside the mirror, which reads on from the row's last seq: the snapshot may lie before it.
 					recoverSchedule = false
 					s.recovering.Go(func() { s.recoverScheduled(ctx, api, id) })
 				}
-				s.mirrorPass(ctx, api, se, unknown, tools, notes)
+				// An ended session's host never starts again and its stop is logged before the row ends: once a pass
+				// caught up with the log, nothing is left to mirror, and the follower (with flowd's stream) goes.
+				if s.mirrorStream(ctx, stream, api, se, unknown, tools, notes, over(se)) {
+					stopStream()
+					return
+				}
+				if stream.Err() != nil && ctx.Err() == nil {
+					stopStream()
+					continue // cut for an end: read the row again at once
+				}
 			case errors.Is(err, sandboxes.ErrNotWarm):
 				s.clearScheduled(ctx, id) // a stopped sandbox ended the host and its schedules
 				s.turnCutOff(ctx, se)
@@ -4123,6 +4183,7 @@ func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSch
 				wait = retry
 			}
 		}
+		stopStream()
 		WaitForSandbox(ctx, changes, next)
 	}
 }
@@ -4248,16 +4309,17 @@ func (s *Service) dropUnknown(id string, m *Mirror, unknown map[string]bool) {
 	drop("effort", &m.Effort, validEffort(m.Effort))
 }
 
-// mirror follows one stream from the row's last seq until it fails; unknown is dropUnknown's, tools logEvent's,
-// both kept by the follower. Its notes start afresh: mirrorPass with the follower's noteState keeps them.
-func (s *Service) mirror(ctx context.Context, api flowdproto.API, se Session, unknown map[string]bool,
-	tools map[string]toolInfo) {
-	s.mirrorPass(ctx, api, se, unknown, tools, &noteState{})
-}
-
-// mirrorPass is mirror with the follower's noteState, kept across passes as unknown and tools are.
+// mirrorPass follows one stream from the row's last seq until it fails; unknown is dropUnknown's, tools logEvent's,
+// ns the notes', all kept by the follower across passes.
 func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session, unknown map[string]bool,
 	tools map[string]toolInfo, ns *noteState) {
+	s.mirrorStream(ctx, ctx, api, se, unknown, tools, ns, false)
+}
+
+// mirrorStream is mirrorPass reading from a stream that ends with stream (between two events; ctx ends the rest);
+// untilCaughtUp: the pass ends once it mirrored the log's durable events, and says so with true.
+func (s *Service) mirrorStream(ctx, stream context.Context, api flowdproto.API, se Session, unknown map[string]bool,
+	tools map[string]toolInfo, ns *noteState, untilCaughtUp bool) bool {
 	last := se.LastSeq
 	ms := metering.Session{ID: se.ID, ProjectID: se.ProjectID, ParentID: se.ParentID, Provider: se.Provider,
 		Model: se.Model, Effort: rowEffort(se)}
@@ -4281,12 +4343,15 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 	// A held note waits for the stream to go quiet in this pass too; the quiet timer ends with the pass.
 	s.armHeld(ctx, se.ID, ns)
 	defer ns.endPass()
-	for e, err := range api.Events(ctx, se.ID, last) {
+	for e, err := range api.Events(stream, se.ID, last) {
 		if err != nil {
-			if ctx.Err() == nil {
+			if stream.Err() == nil {
 				s.Log.Debug("follow", "session", se.ID, "err", err)
 			}
-			return
+			return false
+		}
+		if untilCaughtUp && e.Kind == event.KindStreamCaughtUp {
+			return true
 		}
 		if e.Seq <= last {
 			continue
@@ -4451,7 +4516,7 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 				if ctx.Err() == nil { // a shutdown cutting a write off is no error
 					s.Log.Error("meter", "session", se.ID, "seq", e.Seq, "err", err)
 				}
-				return
+				return false
 			}
 		}
 		// Before the apply: one that fails replays the event, which repeats this harmlessly.
@@ -4459,11 +4524,11 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			if ctx.Err() == nil {
 				s.Log.Error("mirror: requests", "session", se.ID, "seq", e.Seq, "err", err)
 			}
-			return
+			return false
 		}
 		if err := s.Store.ApplyMirror(ctx, se.ID, m); err != nil {
 			s.Log.Error("mirror", "session", se.ID, "err", err)
-			return
+			return false
 		}
 		// After the apply: a failed one replays the event from the stored seq, which would log it twice.
 		s.logEvent(se, e, tools)
@@ -4505,6 +4570,7 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 		}
 		s.armHeld(ctx, se.ID, ns)
 	}
+	return false
 }
 
 // noteState is what a follower keeps for its notes across stream passes. secret: the last permission.requested
