@@ -327,11 +327,15 @@ func (h *harness) removed(t *testing.T, id string) (Chat, bool) {
 	return Chat{}, false
 }
 
-// waitRow waits until the chat's row answers want.
+// waitRow waits until the chat's row answers want. The row is read under the chat's lock: an answer's end writes
+// the row before it stops the unit and publishes, all under that lock, so a row read in between would say the run is
+// over while its unit still runs.
 func (h *harness) waitRow(t *testing.T, id string, what string, want func(Chat) bool) Chat {
 	t.Helper()
 	var c Chat
 	waittest.For(t, what, func() bool {
+		unlock := h.svc.lock(id)
+		defer unlock()
 		var err error
 		c, err = h.svc.Store.Get(context.Background(), id)
 		return err == nil && want(c)
