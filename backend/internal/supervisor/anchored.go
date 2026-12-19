@@ -135,8 +135,9 @@ func (s *Supervisor) writeAnchored(p, content string, mode fs.FileMode, uid, gid
 	return writeInRoot(root, name, content, mode, uid, gid)
 }
 
-// writeInRoot writes content to name in root: a new file (O_EXCL) beside it, its mode and owner (uid >= 0) set
-// through the descriptor, renamed over name, so a link or hard link at name is replaced, never written through.
+// writeInRoot writes content to name in root (a slash path below it): a new file (O_EXCL) beside it, its mode and
+// owner (uid >= 0) set through the descriptor, renamed over name, so a link or hard link at name is replaced, never
+// written through, and a reader sees the old bytes or the new.
 func writeInRoot(root *os.Root, name, content string, mode fs.FileMode, uid, gid int) error {
 	var (
 		f   *os.File
@@ -144,7 +145,7 @@ func writeInRoot(root *os.Root, name, content string, mode fs.FileMode, uid, gid
 		err error
 	)
 	for range 10 {
-		tmp = ".tmp-" + rand.Text()
+		tmp = path.Join(path.Dir(name), ".tmp-"+rand.Text())
 		f, err = root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if !errors.Is(err, fs.ErrExist) {
 			break

@@ -121,29 +121,17 @@ func stageAttachment(root *os.Root, id string, data []byte) error {
 			return err
 		}
 	}
-	tmp := pendingRel + "/.tmp-" + id
-	_ = root.Remove(tmp) // one a failed put left; puts of a session are serialised
-	f, err := root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
-	if err != nil {
-		return err
+	uid, gid := agentOwner(privileged)
+	return writeInRoot(root, pendingFileRel(id), string(data), 0o640, uid, gid)
+}
+
+// agentOwner is writeInRoot's owner of a file in the agent's directories: the agent user when flowd is root, else as
+// created.
+func agentOwner(privileged bool) (uid, gid int) {
+	if privileged {
+		return layout.AgentUID, layout.AgentGID
 	}
-	err = f.Chmod(0o640)
-	if err == nil && privileged {
-		err = f.Chown(layout.AgentUID, layout.AgentGID)
-	}
-	if err == nil {
-		_, err = f.Write(data)
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = root.Rename(tmp, pendingFileRel(id))
-	}
-	if err != nil {
-		_ = root.Remove(tmp)
-	}
-	return err
+	return -1, -1
 }
 
 // agentDirIn makes dir below root a directory with mode 0750, the agent's when flowd is root; a link or anything

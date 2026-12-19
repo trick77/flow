@@ -291,28 +291,12 @@ func writeRootFile(path, content string, mode fs.FileMode) error {
 // writeOwnedFile is writeRootFile with the new file chowned to uid:gid through its descriptor before the rename,
 // never through the name; uid -1 leaves the owner as created.
 func writeOwnedFile(path, content string, mode fs.FileMode, uid, gid int) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	root, err := os.OpenRoot(filepath.Dir(path))
 	if err != nil {
 		return err
 	}
-	tmp := f.Name()
-	err = f.Chmod(mode)
-	if err == nil && uid >= 0 {
-		err = f.Chown(uid, gid)
-	}
-	if err == nil {
-		_, err = f.WriteString(content)
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp, path) //nolint:gosec // flowd's own path; request-supplied elements passed layout.ValidName
-	}
-	if err != nil {
-		_ = os.Remove(tmp) //nolint:gosec // see above
-	}
-	return err
+	defer func() { _ = root.Close() }()
+	return writeInRoot(root, filepath.Base(path), content, mode, uid, gid)
 }
 
 // gitToken answers the helper: the current token when it has more than tokenMargin left; else it waits up to
