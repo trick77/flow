@@ -345,3 +345,24 @@ func TestControlHoldFor(t *testing.T) {
 		}
 	}
 }
+
+// Only a session's own env file carries an MCP token: a terminal's (its id a valid session name too) or a job's never
+// does, so neither passes controlTokenOK as a session.
+func TestWriteSessionEnv_mcpTokenOnlyForSessions(t *testing.T) {
+	t.Parallel()
+	s, _, _ := controlSetup(t)
+	sp := flowdproto.SessionSpec{Provider: event.ProviderClaude, ClaudeAuth: event.ClaudeAuthSubscriptionLogin}
+	for rel, session := range map[string]string{layout.SessionEnvFile("s-s1-1"): "s1", layout.JobEnvFile("j1"): ""} {
+		path, err := s.writeSessionEnv(rel, sp, session)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(path) //nolint:gosec // the test's own file
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), claude.MCPTokenVar+"=") {
+			t.Errorf("%s carries an MCP token", rel)
+		}
+	}
+}
