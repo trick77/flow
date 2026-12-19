@@ -98,6 +98,9 @@ func TestLatePlan_approvedAfterAHostDied(t *testing.T) {
 	f.messageList = readMessages(t, backgroundShellMessages)[1:]
 	f.active = true
 	f.pendingPermissions = []map[string]any{planPrompt(f.sid)}
+	// The turn is the frames below alone: the recorded turn a prompt plays otherwise would end it, racing the second
+	// call, which then finds no turn open.
+	f.onPrompt = func(int, string) {}
 	r, _ := buildRig(t, opts{serve: f, mode: event.PermissionModePlan, mcpCommand: flowdMCP,
 		earlier: earlierPlan(t, false)})
 	approveLate(t, r) // before the adapter runs: the turn is the reply's, not one the adapter announces
@@ -108,6 +111,8 @@ func TestLatePlan_approvedAfterAHostDied(t *testing.T) {
 	waitFor(t, "the connect and the prompt", func() bool { return f.connectedCount() >= 1 && f.promptCount() >= 1 })
 	f.closeStreams()
 	waitFor(t, "the old call's answer", func() bool { d, _ := f.permissionReplies(); return len(d) >= 1 })
+	// The frames go out on the stream after the break: one pushed before the reconnect is lost.
+	waitFor(t, "the reconnect", func() bool { return f.connectedCount() >= 2 })
 	f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": f.promptIDs()[0]}))
 	again := planPrompt(f.sid)
 	again["id"] = "per_again"
