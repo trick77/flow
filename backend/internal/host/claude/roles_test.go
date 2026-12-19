@@ -457,3 +457,27 @@ func TestRole_composition(t *testing.T) {
 		t.Errorf("prompt %q", prompt)
 	}
 }
+
+// The code review runs in the code-reviewer subagent, on its model, in every shape of the role; a server that names
+// no such agent leaves the skill to the orchestrator.
+func TestRole_codeReviewer(t *testing.T) {
+	t.Parallel()
+	review := flowdproto.AgentSpec{Name: CodeReviewer, Model: "r"}
+	for _, agents := range [][]flowdproto.AgentSpec{{{Name: "implementer", Model: "i"}, review}, {review}} {
+		for _, fromSpec := range []bool{true, false} {
+			prompt, defs, _ := Role(RoleOrchestrator, agents, fromSpec)
+			d, ok := defs[CodeReviewer]
+			if !ok || d.Model != "r" || d.Tools != nil || !slices.Contains(d.DisallowedTools, "Edit") ||
+				!slices.Contains(d.DisallowedTools, endSessionTool) {
+				t.Errorf("agents %v: definition %+v", agents, d)
+			}
+			if !strings.Contains(prompt, reviewByAgent) || strings.Contains(prompt, reviewBySkill) {
+				t.Errorf("agents %v, from spec %v: the rule does not name the subagent", agents, fromSpec)
+			}
+			old, _, _ := Role(RoleOrchestrator, agents[:len(agents)-1], fromSpec)
+			if strings.Contains(old, CodeReviewer) || !strings.Contains(old, reviewBySkill) {
+				t.Errorf("agents %v, from spec %v: the subagent named without its definition", agents, fromSpec)
+			}
+		}
+	}
+}

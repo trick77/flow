@@ -23,9 +23,9 @@ const (
 // reviews is what the fold keeps for Objections and Passes: what the plan check and the code review answered. Nothing
 // here changes a step but a check pass, which ends with its review session's answer.
 type reviews struct {
-	objections []objection        // the cycle's check passes', oldest pass first
-	passes     []event.CoursePass // the cycle's code review passes, in order
-	sessions   []checkWait        // plan review sessions whose answer is due (Fold.checkChild)
+	objections []objection  // the cycle's check passes', oldest pass first
+	passes     []reviewPass // the cycle's code review passes, in order of their start
+	sessions   []checkWait  // plan review sessions whose answer is due (Fold.checkChild)
 	// unread: a review session at rest gave the current pass no answer Flow could read (it failed, it is not done,
 	// no OBJECTIONS: line): the pass then ends missing, never reviewed, also when another reviewer of its round
 	// answered (its objections stay); a message to the one that failed checks again.
@@ -195,24 +195,164 @@ func (f *Fold) checkWaited(output string, at time.Time) {
 	}
 }
 
-// passBegan adds a code review pass at level, begun at at. One still open never ends: its call's end is not read.
-func (f *Fold) passBegan(level string, at time.Time) {
-	if n := len(f.rv.passes); n > 0 && f.rv.passes[n-1].End == nil {
-		f.rv.passes = f.rv.passes[:n-1]
+// childReview follows the code-review skill inside a code-reviewer run. The skill runs on the model of whoever calls
+// it, so the subagent is there for its model alone: the skill's own call is the review, its output holds the
+// findings, not the subagent's account of them. A run that never calls the skill reviewed nothing.
+func (f *Fold) childReview(e event.Event) {
+	if !f.reviewers[e.ParentTool] || e.Kind != event.KindToolStarted && e.Kind != event.KindToolFinished {
+		return
 	}
-	f.rv.passes = append(f.rv.passes, event.CoursePass{Level: level, At: at})
+	p, err := e.Payload()
+	if err != nil {
+		return
+	}
+	switch p := p.(type) {
+	case *event.ToolStarted:
+		if p.Name == toolSkill {
+			f.reviewBegan(p, e.TS, e.ParentTool, f.CodeReviewer)
+		}
+	case *event.ToolFinished:
+		if f.reviewOpen(p.ToolID) {
+			f.reviewEnded(e.TS, p)
+		}
+	}
+}
+
+// reviewBegan begins a code review when the Skill call p is one; in is the code-reviewer Agent call it runs in, ""
+// for the main thread's own, model what it runs on.
+func (f *Fold) reviewBegan(p *event.ToolStarted, at time.Time, in string, model Model) {
+	var args struct {
+		Skill string `json:"skill"`
+		Args  string `json:"args"`
+	}
+	_ = json.Unmarshal(p.Input, &args)
+	// Any review after the approval counts: the orchestrator may commit a fix itself, no unit. A unit that starts
+	// after it takes the stamp back (unitStarted). After a mock round the approval is taken back, but the round's
+	// commits are work a merge takes: a review of them counts too. A ship course has no code review step.
+	if f.ship || f.spec || !isReviewSkill(args.Skill) || (!f.approved && !f.built() && !f.mockRan) {
+		return
+	}
+	// One of an earlier turn never ends any more: its call's end was lost.
+	f.reviewsGone(at, func(r openReview) bool { return r.turn != f.turnSeq })
+	level := firstWord(args.Args)
+	if len(f.review.open) == 0 {
+		was := *f.steps[event.CourseStepIdCodeReview]
+		// The fixes are reviewed again: counted when the round ends ok.
+		f.review = reviewRound{was: was, back: f.fixed && was.state == event.CourseStateDone}
+		s := f.begin(event.CourseStepIdCodeReview, at)
+		s.count, s.cut, s.level, s.commit, s.model = 0, false, level, "", model
+	}
+	f.review.open = append(f.review.open, openReview{tool: p.ToolID, in: in, turn: f.turnSeq})
+	f.passBegan(p.ToolID, level, at)
+}
+
+// reviewRound is the code reviews that overlap: the orchestrator starts one per worktree, side by side in one message.
+// The step runs until the last of them ended; it is done when one ended ok, as with the same reviews one by one.
+type reviewRound struct {
+	open  []openReview
+	was   step // the step before the round: back to it when none ended ok
+	back  bool // the round reviews fixes: the way back from them counts when it ends ok
+	ok    bool // one ended ok
+	count int  // the findings of those that did
+	cut   bool // the output of one of them was cut
+}
+
+// openReview is a code-review skill call not finished: in is the code-reviewer Agent call it runs in ("": the main
+// thread's own), turn the turn it began in.
+type openReview struct {
+	tool, in string
+	turn     int
+}
+
+func (f *Fold) reviewOpen(tool string) bool {
+	return slices.ContainsFunc(f.review.open, func(r openReview) bool { return r.tool == tool })
+}
+
+// reviewEnded ends an open code review with its skill call's result.
+func (f *Fold) reviewEnded(at time.Time, p *event.ToolFinished) {
+	same := func(r openReview) bool { return r.tool == p.ToolID }
+	if p.Status != event.ToolStatusOk {
+		f.reviewsGone(at, same)
+		return
+	}
+	list, n, full := reviewFindings(p.Output)
+	switch {
+	case p.OutputTruncated:
+		n = 0
+	case !full:
+		n = findings(p.Output)
+	}
+	f.passEnded(p.ToolID, at, n, p.OutputTruncated, list)
+	r := &f.review
+	r.open = slices.DeleteFunc(r.open, same)
+	r.ok, r.count, r.cut = true, r.count+n, r.cut || p.OutputTruncated
+	f.reviewRoundEnded(at)
+}
+
+// reviewsGone takes the open code reviews back that gone names: they failed or were stopped.
+func (f *Fold) reviewsGone(at time.Time, gone func(openReview) bool) {
+	n := len(f.review.open)
+	f.review.open = slices.DeleteFunc(f.review.open, func(r openReview) bool {
+		if !gone(r) {
+			return false
+		}
+		f.passGone(r.tool)
+		return true
+	})
+	if len(f.review.open) < n {
+		f.reviewRoundEnded(at)
+	}
+}
+
+// reviewRoundEnded ends the step once no review of the round is open. A round without a review that ended ok leaves
+// the earlier review's stamp as it was; its round still counts.
+func (f *Fold) reviewRoundEnded(at time.Time) {
+	r := f.review
+	if len(r.open) > 0 {
+		return
+	}
+	f.review = reviewRound{}
+	s := f.steps[event.CourseStepIdCodeReview]
+	if !r.ok {
+		rounds := s.rounds
+		*s = r.was
+		s.rounds = rounds
+		if s.state == event.CourseStateRunning {
+			s.state = event.CourseStatePending
+		}
+		return
+	}
+	if r.back {
+		// Once per round of fixes, however often the review runs.
+		f.fixed = false
+		f.back(event.CourseStepIdFixes, event.CourseStepIdCodeReview)
+	}
+	f.finish(event.CourseStepIdCodeReview, at)
+	s.count, s.cut = r.count, r.cut
+	s.commit, f.gitMoved = "", true // HEAD from git (SawGit): the log's lags a turn behind
+}
+
+// reviewPass is a code review pass and the skill call it is.
+type reviewPass struct {
+	event.CoursePass
+	tool string
+}
+
+// passBegan adds skill call tool's code review pass at level, begun at at.
+func (f *Fold) passBegan(tool, level string, at time.Time) {
+	f.rv.passes = append(f.rv.passes, reviewPass{event.CoursePass{Level: level, At: at}, tool})
 	if n := len(f.rv.passes) - maxPasses; n > 0 {
 		f.rv.passes = slices.Delete(f.rv.passes, 0, n)
 	}
 }
 
-// passEnded ends the open pass with its count (0 when cut) and the findings read from the output.
-func (f *Fold) passEnded(at time.Time, count int, cut bool, list []event.CourseFinding) {
-	n := len(f.rv.passes)
-	if n == 0 || f.rv.passes[n-1].End != nil {
+// passEnded ends tool's open pass with its count (0 when cut) and the findings read from the output.
+func (f *Fold) passEnded(tool string, at time.Time, count int, cut bool, list []event.CourseFinding) {
+	i := slices.IndexFunc(f.rv.passes, func(p reviewPass) bool { return p.tool == tool && p.End == nil })
+	if i < 0 {
 		return
 	}
-	p := &f.rv.passes[n-1]
+	p := &f.rv.passes[i]
 	end := at
 	p.End, p.Count, p.Cut = &end, count, cut
 	if len(list) > maxFindings {
@@ -221,11 +361,9 @@ func (f *Fold) passEnded(at time.Time, count int, cut bool, list []event.CourseF
 	p.Findings = list
 }
 
-// passGone takes the open pass back: its call failed or was stopped.
-func (f *Fold) passGone() {
-	if n := len(f.rv.passes); n > 0 && f.rv.passes[n-1].End == nil {
-		f.rv.passes = f.rv.passes[:n-1]
-	}
+// passGone takes tool's open pass back: its call failed or was stopped.
+func (f *Fold) passGone(tool string) {
+	f.rv.passes = slices.DeleteFunc(f.rv.passes, func(p reviewPass) bool { return p.tool == tool && p.End == nil })
 }
 
 // countBefore is the findings of the last pass that ended before at (0: none, or its output was cut).
@@ -307,8 +445,9 @@ func (f *Fold) Passes() []event.CoursePass {
 	if len(f.rv.passes) == 0 {
 		return nil
 	}
-	out := slices.Clone(f.rv.passes)
-	for i := range out {
+	out := make([]event.CoursePass, len(f.rv.passes))
+	for i, p := range f.rv.passes {
+		out[i] = p.CoursePass
 		if out[i].End != nil {
 			end := *out[i].End
 			out[i].End = &end

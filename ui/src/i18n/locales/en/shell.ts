@@ -178,14 +178,14 @@ export const shell = {
   wayTextPlanned:
     "Built on one model from an approved spec. The plan was checked; the code gets no review.",
   wayTextReviewed:
-    "Built from an approved spec by a composition. The plan was checked; the orchestrator reviews the code.",
+    "Built from an approved spec by a composition. The plan was checked; a reviewer of its own reads the code.",
   wayTextReviewedNoSpec:
-    "Built by a composition, started before an orchestrated build needed a spec: no plan up front, the orchestrator reviews the code.",
+    "Built by a composition, started before an orchestrated build needed a spec: no plan up front, a reviewer of its own reads the code.",
   wayPlan: "Plan up front",
   wayCheck: "Plan check",
   wayReview: "Code review",
   wayCheckWhere: "in the spec session",
-  wayReviewWho: "by the orchestrator",
+  wayReviewWho: "by a reviewer of its own",
   // For a screen reader, in place of ✓ and –.
   wayYes: "yes",
   wayNo: "no",
@@ -194,6 +194,7 @@ export const shell = {
   wayRoleOrchestrator: "Orchestrator",
   wayRoleImplementer: "Implementer",
   wayRolePlanReviewer: "Plan reviewer",
+  wayRoleCodeReview: "Code review",
   wayRoleAcceptance: "Acceptance",
   wayRoleExplore: "Explore",
   waySubagent: "subagent",
