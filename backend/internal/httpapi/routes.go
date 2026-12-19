@@ -104,7 +104,6 @@ var Routes = []Route{
 
 	{"POST", "/api/terminals", "createTerminal", "terminals", false, false, func(a *Areas) http.HandlerFunc { return a.Terminals.CreateTerminal }},
 	{"GET", "/api/terminals/{terminalId}/ws", "attachTerminal", "terminals", false, false, func(a *Areas) http.HandlerFunc { return a.Terminals.AttachTerminal }},
-	{"DELETE", "/api/terminals/{terminalId}", "closeTerminal", "terminals", false, false, func(a *Areas) http.HandlerFunc { return a.Terminals.CloseTerminal }},
 
 	{"GET", "/api/sessions/{sessionId}/previews", "listPreviews", "previews", false, false, func(a *Areas) http.HandlerFunc { return a.Previews.ListPreviews }},
 	{"POST", "/api/sessions/{sessionId}/previews", "openPreview", "previews", false, false, func(a *Areas) http.HandlerFunc { return a.Previews.OpenPreview }},
