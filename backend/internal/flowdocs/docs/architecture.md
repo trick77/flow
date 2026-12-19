@@ -273,8 +273,8 @@ against targeted escapes.
   the owner asked for) is unapproved until its own approval. `SessionSpec.spec` → `claude.Session.Spec` → the start
   line's `rolePrompt` and `agents` (`claude.SpecRole`, `host/claude/roles.go`) and `specSession`; no subagent policy,
   the session runs on one model. Role text, kept by the model or not: plan mode and `ExitPlanMode` as any session; a
-  UI mock only when the owner asks or the plan cannot be judged without it, shown before anything is asked: the turn
-  that built it ends with its preview address in the answer, and the owner replies in chat; never commit, push, merge, tag or open a
+  UI mock only when the owner asks or the plan cannot be judged without it; once its run ended, its preview address in
+  the answer and a question dialog about it, the plan only after the answer; never commit, push, merge, tag or open a
   PR; before a plan's first `ExitPlanMode` one review round (one `create_session`, `role: plan-reviewer`, then
   `wait_for_sessions` with every session it names), its brief the owner's request and answers word for word and the
   whole plan, each reviewer's objections judged one by one (one raised twice counts once), those that hold worked in
@@ -3045,13 +3045,13 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   (`mockWriterHook` opens one at an `Agent` launch only), in plan, every edit refused, no mock round counted; a
   change is a new mock-writer run. Flow's `send_message` (check again) is another tool. Hooks, not `disallowedTools`:
   a forked build shares the spec session's tool list (prompt cache).
-- `AskUserQuestion` and `ExitPlanMode` are denied while a mock-writer runs and, once it wrote a file, until a message
-  of the owner's sent after that write (`mockDialogHook`; another session's report is none, nor one steered in before
-  it; one queued at the host carries no send time, it counts when its turn starts): Claude Code's plan-mode reminder
-  wants every turn to end with one of them, so the owner got a dialog about a mock not looked at yet. A plan therefore
-  never comes in the turn that built its mock. Kept in the sidecar's memory: a restart forgets it. The mock review
-  begins with the turn's end, and the header's Preview lists the mock rounds' pages from the course, beside the
-  addresses in the agent's text (one in a question makes no preview card).
+- `AskUserQuestion` is denied while a mock-writer runs, `ExitPlanMode` until the owner's answer to the mock too
+  (`mockDialogHook`): a message of the owner's sent after the last write of it or a question answered; another
+  session's report is none, nor one steered in before the write; one queued at the host carries no send time, it counts
+  when its turn starts. Why: the owner got a dialog about a mock that could not be opened from the header's Preview
+  yet. That lists the mock rounds' pages from the course once their run ended, beside the addresses in the agent's text
+  (one in a question makes no preview card). From then on the dialog is wanted at once; the mock review begins with it,
+  else with the turn's end. Kept in the sidecar's memory: a restart forgets it.
 - Per repository: gate, merge and release are kept per repository, every other step once for the session. Sessions
   routinely work in more than one (a flow session also changing trick77/ship, the base all projects build on); with
   all of it on the first repository, another repository's merge reopened a done release and the guard refused a merge

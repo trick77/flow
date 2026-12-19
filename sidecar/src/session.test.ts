@@ -25,7 +25,7 @@ import type {
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { EventDraft, TypedCommand } from "./contract/events.gen.js";
-import { MOCK_UNSEEN, parseStartSpec } from "./options.js";
+import { MOCK_RUNNING, MOCK_UNSEEN, parseStartSpec } from "./options.js";
 import type { QueryFn } from "./session.js";
 import { messageUUID, Session } from "./session.js";
 import { parseLine, runSidecar } from "./stdio.js";
@@ -3139,7 +3139,8 @@ describe("a spec session's mock-writer", () => {
   // PostToolUse hooks. Ask, Plan: the lead's AskUserQuestion, ExitPlanMode,
   // likewise. End: the turn ends and a message of the origin named begins the
   // next one; Steer: one is read into the running turn;
-  // Steered, Read: the same in two steps.
+  // Steered, Read: the same in two steps. Answer: a question is
+  // put to the owner, who answers with replyToQuestion.
   type Step = [
     (
       | "PreToolUse"
@@ -3154,10 +3155,13 @@ describe("a spec session's mock-writer", () => {
       | "Steer"
       | "Steered"
       | "Read"
+      | "Answer"
     ),
     string,
     string,
   ];
+
+  let replyToQuestion: Record<string, unknown> = {};
 
   // turn plays one turn of steps, then ends it, and returns the SDK's modes
   // after each step and at the end, and the drafts.
@@ -3208,6 +3212,33 @@ describe("a spec session's mock-writer", () => {
             await turnsEnded(ends);
             h.send("message.send", { messageId: id, text: "x", origin: type });
             u = await ctx.next();
+            after.push([...ctx.modes]);
+            continue;
+          }
+          if (event === "Answer") {
+            const asked = ctx.ask(
+              "AskUserQuestion",
+              {
+                questions: [
+                  {
+                    question: "Fits?",
+                    header: "Look",
+                    multiSelect: false,
+                    options: [
+                      { label: "Yes", description: "" },
+                      { label: "No", description: "" },
+                    ],
+                  },
+                ],
+              },
+              { toolUseID: id, requestId: `req_${id}` },
+            );
+            const q = await h.kind("question.asked");
+            h.send("question.reply", {
+              requestId: (q.data as { requestId: string }).requestId,
+              ...replyToQuestion,
+            });
+            await asked;
             after.push([...ctx.modes]);
             continue;
           }
@@ -3404,41 +3435,45 @@ describe("a spec session's mock-writer", () => {
     ["PostToolUse", "a1", "mock-writer"],
   ];
 
-  it("refuses a question and a plan once a mock is written", async () => {
-    const t = await turn({}, [
-      ["Ask", "q0", ""],
-      ...BUILT,
-      ["Ask", "q1", ""],
-      ["Plan", "p1", ""],
-    ]);
-    expect(t.writes).toEqual([REFUSED, REFUSED]);
-  });
+  const RUNNING = {
+    hookSpecificOutput: {
+      ...REFUSED.hookSpecificOutput,
+      permissionDecisionReason: MOCK_RUNNING,
+    },
+  };
 
-  it("refuses a question beside the running mock-writer", async () => {
-    const t = await turn({}, [
-      ["PreToolUse", "a1", "mock-writer"],
-      ["Ask", "q1", ""],
-      ["PostToolUse", "a1", "mock-writer"],
-    ]);
+  it("lets a question through once the mock is written, a plan not", async () => {
+    const t = await turn({}, [...BUILT, ["Ask", "q1", ""], ["Plan", "p1", ""]]);
     expect(t.writes).toEqual([REFUSED]);
   });
 
-  it("lets a question through after a run that wrote nothing", async () => {
+  it("refuses a question and a plan beside the running mock-writer", async () => {
+    const t = await turn({}, [
+      ["PreToolUse", "a1", "mock-writer"],
+      ["Wrote", "w1", "mock-writer"],
+      ["Ask", "q1", ""],
+      ["Plan", "p1", ""],
+      ["PostToolUse", "a1", "mock-writer"],
+    ]);
+    expect(t.writes).toEqual([RUNNING, RUNNING]);
+  });
+
+  it("lets a plan through after a run that wrote nothing", async () => {
     const t = await turn({}, [
       ["PreToolUse", "a1", "mock-writer"],
       ["PostToolUse", "a1", "mock-writer"],
-      ["Ask", "q1", ""],
+      ["Plan", "p1", ""],
     ]);
     expect(t.writes).toEqual([]);
   });
 
-  it("asks again only after the owner's message, not another session's", async () => {
+  it("lets a plan through only after the owner's message, not another session's", async () => {
     const t = await turn({}, [
       ...BUILT,
       ["End", "m2", "child_report"],
-      ["Ask", "q1", ""],
+      ["Plan", "p1", ""],
       ["End", "m3", "user"],
-      ["Ask", "q2", ""],
+      ["Plan", "p2", ""],
     ]);
     expect(t.writes).toEqual([REFUSED]);
   });
@@ -3450,20 +3485,33 @@ describe("a spec session's mock-writer", () => {
       ["Wrote", "w1", "mock-writer"],
       ["PostToolUse", "a1", "mock-writer"],
       ["Read", "m2", ""],
-      ["Ask", "q1", ""],
+      ["Plan", "p1", ""],
     ]);
     expect(t.writes).toEqual([REFUSED]);
   });
 
-  it("asks again once the owner's steered message is read", async () => {
+  it("lets a plan through once the owner's steered message is read", async () => {
     const t = await turn({}, [
       ...BUILT,
       ["Steer", "m2", "child_report"],
-      ["Ask", "q1", ""],
+      ["Plan", "p1", ""],
       ["Steer", "m3", "user"],
-      ["Ask", "q2", ""],
+      ["Plan", "p2", ""],
     ]);
     expect(t.writes).toEqual([REFUSED]);
+  });
+
+  it.each([
+    ["answered", { answers: [{ questionId: "q0", optionIds: ["o0"] }] }, []],
+    ["declined", { declined: true }, [REFUSED]],
+  ])("a question %s in the mock's turn", async (_, reply, writes) => {
+    replyToQuestion = reply;
+    const t = await turn({}, [
+      ...BUILT,
+      ["Answer", "q1", ""],
+      ["Plan", "p1", ""],
+    ]);
+    expect(t.writes).toEqual(writes);
   });
 
   it("puts plan back at the turn's end when no result came", async () => {

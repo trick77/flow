@@ -309,10 +309,9 @@ const specPrompt = "## Spec session\n\n" +
 	"`.scratch/mock/` of the worktrees' parent directory, never in a worktree) and what to show; name the files it reports in the plan. " +
 	"A mock needs no plan and no `ExitPlanMode`: brief the `" + MockWriter + "` straight from plan mode. A change to " +
 	"a mock is a new `" + MockWriter + "` run, never `SendMessage` to the last one. " +
-	"The owner looks at a mock in peace before anything is asked: after the run put its `preview` address in your " +
-	"answer, say in a sentence to tell you what to change or that it is fine, and end the turn there, whatever plan " +
-	"mode says about how a turn ends: no `AskUserQuestion`, no `ExitPlanMode`, no plan yet. Other open questions " +
-	"wait for the owner's reply.\n" +
+	"The owner can open a mock once its run ended: then put its `preview` address in your answer and, below it, ask " +
+	"with `AskUserQuestion` whether it fits or what to change, other open questions in the same call. Never before " +
+	"or beside the run, and no `ExitPlanMode` before the owner's answer.\n" +
 	"- Never commit, push, merge, tag or open a pull request: the owner builds the plan in another session.\n" +
 	"- Plan check: before a plan's FIRST `ExitPlanMode`, in a message of its own, ONE `create_session` with " +
 	"`role: plan-reviewer` (allowed in plan mode). It starts the round: one review session per model, each named in " +

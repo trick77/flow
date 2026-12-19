@@ -519,7 +519,8 @@ export const MOCK_WRITER = "mock-writer";
 // leaves plan for acceptEdits) and resolves once the mode is set; end closes
 // it with the call's result and resolves once plan is back. open: a window is
 // open now. The session decides whether a window opens. wrote notes a
-// mock file written; unseen: one was since the owner's last message.
+// mock file written; unseen: one was since the owner's last message
+// or answer.
 export interface MockWriterWindow {
   start: (toolUseId: string) => Promise<void>;
   end: (toolUseId: string) => Promise<void>;
@@ -588,27 +589,33 @@ export function mockWriterHook(w: MockWriterWindow): HookCallback {
   };
 }
 
+export const MOCK_RUNNING =
+  "Flow refused this: the mock is still being written, the owner cannot open it yet. Ask again once the mock-writer has ended.";
 export const MOCK_UNSEEN =
-  "Flow refused this: the owner has not looked at the mock yet. Put the mock's preview address in your answer, say to tell you what to change or that it is fine, and end the turn without a question dialog or a plan. Other questions and the plan wait for the owner's reply.";
+  "Flow refused this ExitPlanMode: the owner has not answered the mock yet. Put the mock's preview address in your answer and ask with AskUserQuestion whether it fits or what to change; the plan follows the answer.";
 
 // MOCK_DIALOGS: the calls that ask the owner for a verdict.
 const MOCK_DIALOGS = "AskUserQuestion|ExitPlanMode";
 const MOCK_WRITES = "Write|Edit|MultiEdit";
 
-// mockDialogHook denies a question or a plan from a mock-writer's launch to
-// the owner's next message: the dialog asked for a verdict before the owner
-// could look, and an address in a question makes no preview card. Role text alone loses to Claude Code's plan-mode reminder, which
-// wants every turn to end with one of the two. Not disallowedTools: a forked
-// build shares the tool list (the prompt cache).
+// mockDialogHook denies a question while a mock-writer runs: the header's
+// Preview has the mock only once the run ended, and a question before that
+// asks about something the owner cannot open. A plan waits longer, for the
+// owner's answer to the mock. Not disallowedTools: a forked build shares the
+// tool list (the prompt cache).
 export function mockDialogHook(w: MockWriterWindow): HookCallback {
-  return (input) =>
-    Promise.resolve(
-      input.hook_event_name === "PreToolUse" &&
-        MOCK_DIALOGS.split("|").includes(input.tool_name) &&
-        (w.open() || w.unseen())
-        ? deny(MOCK_UNSEEN)
-        : {},
+  return (input) => {
+    if (
+      input.hook_event_name !== "PreToolUse" ||
+      !MOCK_DIALOGS.split("|").includes(input.tool_name)
+    ) {
+      return Promise.resolve({});
+    }
+    if (w.open()) return Promise.resolve(deny(MOCK_RUNNING));
+    return Promise.resolve(
+      input.tool_name === "ExitPlanMode" && w.unseen() ? deny(MOCK_UNSEEN) : {},
     );
+  };
 }
 
 // mockWroteHook notes a file the mock-writer wrote. Not the run's result: a

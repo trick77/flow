@@ -166,6 +166,22 @@ func specReplay(l *log) *Fold {
 	return f
 }
 
+// A question in the mock's turn begins the owner's look; a mock written after its answer, in the same turn, is the
+// next round.
+func TestSpec_mockReviewWithAQuestion(t *testing.T) {
+	l := newSpecLog(t)
+	l.agent("m1", "mock-writer").edit("m1", "w1", "m/x.html", 1, 0).done("m1")
+	want(t, l.f.Steps(nil), event.CourseStepIdMock, event.CourseStateRunning, 1)
+	l.add(event.KindQuestionAsked, event.QuestionAsked{RequestID: "r1", ToolID: "q1"})
+	want(t, l.f.Steps(nil), event.CourseStepIdMock, event.CourseStateDone, 1)
+	want(t, l.f.Steps(nil), event.CourseStepIdMockReview, event.CourseStateRunning, 1)
+	l.agent("m2", "mock-writer").edit("m2", "w2", "m/x.html", 1, 0).done("m2")
+	want(t, l.f.Steps(nil), event.CourseStepIdMock, event.CourseStateRunning, 2)
+	want(t, l.f.Steps(nil), event.CourseStepIdMockReview, event.CourseStateDone, 1)
+	l.turnEnded()
+	want(t, l.f.Steps(nil), event.CourseStepIdMockReview, event.CourseStateRunning, 2)
+}
+
 // A page whose every write failed or never ended is listed while its run goes on, and gone with the run's end.
 func TestSpec_mockPageNeverWritten(t *testing.T) {
 	l := newSpecLog(t)
