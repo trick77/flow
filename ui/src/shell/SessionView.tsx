@@ -958,7 +958,7 @@ function ChildView({
               >
                 <Icon name="panelRight" />
               </button>
-              <ChatButton />
+              <ChatButton hidden={hidden} />
             </div>
           }
         />
@@ -1537,7 +1537,7 @@ function MainView({
                       <Icon name="panelRight" />
                     </button>
                   )}
-                  <ChatButton />
+                  <ChatButton hidden={hidden} />
                 </div>
               </>
             }

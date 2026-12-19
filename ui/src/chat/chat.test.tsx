@@ -84,11 +84,15 @@ function Harness({
   projects = [],
   onSelect = vi.fn(),
   openArchived = vi.fn(),
+  hiddenView = false,
 }: {
   listed?: Map<string, SessionSummary>;
   projects?: Project[];
   onSelect?: (id: string) => void;
   openArchived?: (target?: { id?: string }) => void;
+  // A view kept mounted out of sight, its header's button before the shown
+  // one's (New session under a session).
+  hiddenView?: boolean;
 }) {
   const chats = useChats();
   // The chat state the provider holds, for tests to drive its followers.
@@ -104,6 +108,13 @@ function Harness({
       openArchived={openArchived}
       EventSource={FakeEventSource}
     >
+      {hiddenView && (
+        <section hidden>
+          <header className="hdr">
+            <ChatButton hidden />
+          </header>
+        </section>
+      )}
       <header className="hdr">
         <ChatButton />
       </header>
@@ -331,6 +342,18 @@ describe("Flow chat panel", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     // A touch that started outside still closes it.
     fireEvent.pointerDown(document.body, { pointerType: "touch" });
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("stays open on a click inside while a hidden view holds a button too", async () => {
+    setup({}, { hiddenView: true });
+    await waitFor(() => expect(state?.loaded).toBe(true));
+    const dialog = openPanel();
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
+    fireEvent.mouseDown(screen.getByText(en.lead));
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    // A click outside still closes it.
     fireEvent.mouseDown(document.body);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
