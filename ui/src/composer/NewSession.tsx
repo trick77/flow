@@ -1065,7 +1065,7 @@ export function NewSession({
         </div>
         <span className="hdr-spacer" />
         <div className="hdr-icons">
-          <ChatButton />
+          <ChatButton hidden={hidden} />
         </div>
       </header>
       <div className="center-body">
