@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -422,6 +423,40 @@ func TestProxy_statusKeepsWhyItStopped(t *testing.T) {
 		if got := strings.Count(logs.String(), "not listening, retrying"); got != 2 {
 			t.Errorf("listen failure logged %d times, want once before and once after the good listen:\n%s", got, &logs)
 		}
+	})
+}
+
+// Changed is told at the first listen's outcome and whenever listening flips, never for a retry that fails again: the
+// watch shows proxy_down at once.
+func TestProxy_changedOnAFlip(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		broke, noBridge := errors.New("accept: bad file descriptor"), errors.New("no such address")
+		n := 0
+		var told atomic.Int32
+		p := &Proxy{Sandbox: netip.MustParseAddr("127.0.0.1"), Log: slog.New(slog.DiscardHandler),
+			Changed: func() { told.Add(1) },
+			listen: func(context.Context, string, string) (net.Listener, error) {
+				if n++; n == 3 {
+					return brokenListener{broke}, nil
+				}
+				return nil, noBridge
+			}}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			p.Run(ctx, "127.0.0.1:0")
+		}()
+		// Tries: fail (first: told), fail (not), listen (told) and break (told), fail (not).
+		for i, want := range []int32{1, 1, 3, 3} {
+			synctest.Wait()
+			if got := told.Load(); got != want {
+				t.Errorf("after try %d: told %d, want %d", i+1, got, want)
+			}
+			time.Sleep(5 * time.Second)
+		}
+		cancel()
+		<-done
 	})
 }
 
