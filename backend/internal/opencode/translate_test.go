@@ -3,8 +3,10 @@ package opencode
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -705,24 +708,30 @@ func TestTurn_userShellFixture(t *testing.T) {
 // a closed command is forgotten, and only the last few runIds are kept, for a start frame that still comes.
 func TestUserShellsClosedForgotten(t *testing.T) {
 	t.Parallel()
-	client := NewClient(deadURL(t), "pw").WithCallTimeout(20 * time.Millisecond) // every call fails
-	a := New(Config{Client: client, Session: "s1", Log: slog.New(slog.DiscardHandler)})
-	out := make(chan event.EventDraft, 1024)
-	r := &run{a: a, ctx: t.Context(), out: out, sid: sessionID("s1"), delay: time.Hour,
-		shellAnswers: make(chan shellAnswer, 16)}
-	defer r.closeStream()
-	for i := range maxClosedRuns + 8 {
-		run := "run-" + strconv.Itoa(i)
-		data, _ := json.Marshal(event.ShellRun{RunID: run, Command: "!cmd"})
-		r.command(event.Command{ID: run, Kind: event.CmdShellRun, Data: data})
-	}
-	if len(r.userShells) != 0 || len(r.shellRows) != 0 || len(r.closedRuns) != maxClosedRuns {
-		t.Errorf("userShells %d, shellRows %d, closedRuns %d (want 0, 0, %d)", len(r.userShells), len(r.shellRows),
-			len(r.closedRuns), maxClosedRuns)
-	}
-	if n := len(out); n != 2*(maxClosedRuns+8) {
-		t.Errorf("%d drafts, want a start and an error end per command", n)
-	}
+	// The wait for a stream that never connects is the call timeout per command: the bubble's clock runs it out.
+	synctest.Test(t, func(t *testing.T) {
+		client := NewClient("http://serve.invalid", "pw")
+		client.http.Transport = roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("connection refused") // every call fails
+		})
+		a := New(Config{Client: client, Session: "s1", Log: slog.New(slog.DiscardHandler)})
+		out := make(chan event.EventDraft, 1024)
+		r := &run{a: a, ctx: t.Context(), out: out, sid: sessionID("s1"), delay: time.Hour,
+			shellAnswers: make(chan shellAnswer, 16)}
+		defer r.closeStream()
+		for i := range maxClosedRuns + 8 {
+			run := "run-" + strconv.Itoa(i)
+			data, _ := json.Marshal(event.ShellRun{RunID: run, Command: "!cmd"})
+			r.command(event.Command{ID: run, Kind: event.CmdShellRun, Data: data})
+		}
+		if len(r.userShells) != 0 || len(r.shellRows) != 0 || len(r.closedRuns) != maxClosedRuns {
+			t.Errorf("userShells %d, shellRows %d, closedRuns %d (want 0, 0, %d)", len(r.userShells), len(r.shellRows),
+				len(r.closedRuns), maxClosedRuns)
+		}
+		if n := len(out); n != 2*(maxClosedRuns+8) {
+			t.Errorf("%d drafts, want a start and an error end per command", n)
+		}
+	})
 }
 
 // A deleted subagent is forgotten whole, the mark of the owner's stop included: its result never comes to clear it.

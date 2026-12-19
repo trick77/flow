@@ -5700,7 +5700,7 @@ func (r *run) awaitConnected() bool {
 	if r.connected {
 		return true
 	}
-	deadline := time.NewTimer(r.a.cfg.Client.callTimeout())
+	deadline := time.NewTimer(CallTimeout)
 	defer deadline.Stop()
 	for !r.connected {
 		if r.frames == nil && r.retryC == nil {

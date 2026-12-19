@@ -58,14 +58,13 @@ func (c *Client) Events(ctx context.Context) (*Stream, error) {
 		return nil, err
 	}
 	req.Header.Set("Accept", "text/event-stream")
-	timeout := c.callTimeout()
-	stop := time.AfterFunc(timeout, cancel)
+	stop := time.AfterFunc(CallTimeout, cancel)
 	resp, err := c.http.Do(req)
 	if !stop.Stop() {
 		// The deadline won the race with the headers: the stream's context is done and its body unusable.
 		if err == nil {
 			_ = resp.Body.Close()
-			err = fmt.Errorf("opencode: no event stream headers within %s", timeout)
+			err = fmt.Errorf("opencode: no event stream headers within %s", CallTimeout)
 		}
 		cancel()
 		return nil, err

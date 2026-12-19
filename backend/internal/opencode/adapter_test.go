@@ -1650,8 +1650,6 @@ type opts struct {
 	reportTimeout time.Duration
 	// attachmentsDir is the attachments directory the adapter gets; "" for none.
 	attachmentsDir string
-	// callTimeout bounds each of the client's calls; zero is opencode.CallTimeout.
-	callTimeout time.Duration
 	// admitSocket is flowd's socket the adapter sends admit.cancel to; "" for none.
 	admitSocket string
 	// The adapter's bounds (the opencode.Config fields of the same name); zero is the package's default.
@@ -1722,9 +1720,6 @@ func buildRig(t *testing.T, o opts) (*rig, *opencode.Adapter) {
 		m = o.staticModel
 	}
 	client := opencode.NewClient(o.serve.URL(), password)
-	if o.callTimeout != 0 {
-		client = client.WithCallTimeout(o.callTimeout)
-	}
 	logPath := filepath.Join(dir, "events.jsonl")
 	var h *host.Host
 	if len(o.earlier) > 0 {
@@ -3481,10 +3476,10 @@ func TestPasswordNeverLogged(t *testing.T) {
 
 // Run returns when ctx ends, also with a stream open and while it waits to reconnect.
 func TestRunEnds(t *testing.T) {
-	// Every bound a stop could wait out is a minute, the wait to reconnect 30 s (the adapter's most): a stop that
+	// Every bound a stop could wait out is a minute, the call timeout and the wait to reconnect 30 s: a stop that
 	// waits for any of them takes longer than limit.
 	const limit = 20 * time.Second
-	far := opts{callTimeout: time.Minute, deliverTimeout: time.Minute, interruptGrace: time.Minute,
+	far := opts{deliverTimeout: time.Minute, interruptGrace: time.Minute,
 		resyncTimeout: time.Minute, jobListTimeout: time.Minute, reportTimeout: time.Minute,
 		reportStopBound: time.Minute, shellStopWait: time.Minute, shellKillGrace: time.Minute,
 		reconnect: 30 * time.Second}

@@ -18,7 +18,7 @@ import (
 	"github.com/trick77/flow/internal/adapterkit"
 )
 
-// CallTimeout bounds every call but the event stream, which lives until its context ends: a Client's default.
+// CallTimeout bounds every call but the event stream, which lives until its context ends.
 const CallTimeout = 30 * time.Second
 
 // authUser is the one HTTP Basic user opencode serve takes; the password is the caller's, from flowd.
@@ -231,8 +231,6 @@ type Client struct {
 	base     string
 	password string
 	http     *http.Client
-	// timeout bounds each call but the event stream (callTimeout: CallTimeout when WithCallTimeout set none).
-	timeout time.Duration
 }
 
 // NewClient returns a Client for the opencode serve at base (http://127.0.0.1:<port>). It keeps its own connection
@@ -241,21 +239,6 @@ type Client struct {
 func NewClient(base, password string) *Client {
 	return &Client{base: base, password: password,
 		http: &http.Client{Transport: http.DefaultTransport.(*http.Transport).Clone()}}
-}
-
-// callTimeout is the bound of each of c's calls: its own timeout, CallTimeout when none was set.
-func (c *Client) callTimeout() time.Duration {
-	if c.timeout <= 0 {
-		return CallTimeout
-	}
-	return c.timeout
-}
-
-// WithCallTimeout returns a copy of c whose calls are bounded by d instead of CallTimeout; c itself is unchanged.
-func (c *Client) WithCallTimeout(d time.Duration) *Client {
-	cp := *c
-	cp.timeout = d
-	return &cp
 }
 
 // APIError is a refusal opencode serve answered with: its _tag and message, or the status text when the body is not
@@ -310,7 +293,7 @@ func (c *Client) request(ctx context.Context, method, path string, body any) (*h
 }
 
 func (c *Client) call(ctx context.Context, method, path string, body, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, c.callTimeout())
+	ctx, cancel := context.WithTimeout(ctx, CallTimeout)
 	defer cancel()
 	return c.do(ctx, method, path, body, out)
 }
