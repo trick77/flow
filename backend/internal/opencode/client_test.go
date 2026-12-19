@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -27,6 +28,27 @@ func testClient(t *testing.T, handler http.HandlerFunc) *Client {
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
 	return NewClient(srv.URL, "s3cret")
+}
+
+// deadURL is a serve that answers nothing: every connection is closed at once. The port stays held for the test, so a
+// parallel test's server cannot take it over and receive these calls, as it could after a server's Close.
+func deadURL(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			_ = c.Close()
+		}
+	}()
+	return "http://" + l.Addr().String()
 }
 
 func record(t *testing.T, r *http.Request) request {
@@ -472,9 +494,7 @@ func TestAPIError(t *testing.T) {
 func TestPasswordNeverInAnError(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	dead := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	dead.Close()
-	if err := NewClient(dead.URL, "s3cret").EnsureSession(ctx, NewSession{ID: "ses_1"}); err == nil {
+	if err := NewClient(deadURL(t), "s3cret").EnsureSession(ctx, NewSession{ID: "ses_1"}); err == nil {
 		t.Fatal("a call to a closed server succeeded")
 	} else if strings.Contains(err.Error(), "s3cret") {
 		t.Errorf("error carries the password: %v", err)

@@ -235,9 +235,12 @@ type Client struct {
 	timeout time.Duration
 }
 
-// NewClient returns a Client for the opencode serve at base (http://127.0.0.1:<port>).
+// NewClient returns a Client for the opencode serve at base (http://127.0.0.1:<port>). It keeps its own connection
+// pool: on the process's shared http.DefaultTransport, anyone's CloseIdleConnections (httptest.Server.Close calls
+// it) breaks a call that is just taking an idle connection, and a POST is not retried.
 func NewClient(base, password string) *Client {
-	return &Client{base: base, password: password, http: &http.Client{}}
+	return &Client{base: base, password: password,
+		http: &http.Client{Transport: http.DefaultTransport.(*http.Transport).Clone()}}
 }
 
 // callTimeout is the bound of each of c's calls: its own timeout, CallTimeout when none was set.

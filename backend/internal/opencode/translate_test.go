@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"log/slog"
 	"math"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -725,9 +723,7 @@ func TestTurn_userShellFixture(t *testing.T) {
 // a closed command is forgotten, and only the last few runIds are kept, for a start frame that still comes.
 func TestUserShellsClosedForgotten(t *testing.T) {
 	t.Parallel()
-	srv := httptest.NewServer(http.NotFoundHandler())
-	srv.Close() // nothing answers there: every connect fails
-	client := NewClient(srv.URL, "pw").WithCallTimeout(20 * time.Millisecond)
+	client := NewClient(deadURL(t), "pw").WithCallTimeout(20 * time.Millisecond) // every call fails
 	a := New(Config{Client: client, Session: "s1", Log: slog.New(slog.DiscardHandler)})
 	out := make(chan event.EventDraft, 1024)
 	r := &run{a: a, ctx: t.Context(), out: out, sid: sessionID("s1"), delay: time.Hour,
