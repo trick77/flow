@@ -2563,18 +2563,6 @@ type UsageModel struct {
 	CostUSD *float64 `json:"costUsd,omitempty"`
 }
 
-// UsageSubagentType: A session's finished calls of one kind of subagent.
-type UsageSubagentType struct {
-	// The kind of subagent; empty when the provider named none.
-	AgentType string `json:"agentType"`
-	// Finished calls, a running turn's included.
-	Calls int `json:"calls"`
-	// Distinct turns with such a call.
-	Turns int `json:"turns"`
-	// The calls' durations added up; a background call counts its launch only.
-	DurationMs int64 `json:"durationMs"`
-}
-
 // UsageHelpers: The backend's own model calls (titles, recaps, commit text); charged to the helper model's key.
 // A session report keeps them outside its totals; a window report has them in its totals, whose token lanes
 // carry the cache parts, while inputTokens stays the prompt total.
@@ -2676,8 +2664,6 @@ type SessionUsage struct {
 	Totals UsageTotals `json:"totals"`
 	// Highest cost first, those without one last. Need not add up to totals.
 	Models []UsageModel `json:"models"`
-	// The subagent calls by type.
-	Subagents []UsageSubagentType `json:"subagents"`
 	// The backend's own model calls for the session.
 	Helpers UsageHelpers `json:"helpers"`
 	// The sessions it started, by their first turn's start.

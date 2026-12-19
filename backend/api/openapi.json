@@ -2643,15 +2643,6 @@
           "costUsd": { "type": "number", "description": "The sum of the costs the provider reported for this model. Absent: none reported, not zero." }
         }
       },
-      "UsageSubagentType": {
-        "type": "object", "description": "A session's finished calls of one kind of subagent.", "required": ["agentType", "calls", "turns", "durationMs"],
-        "properties": {
-          "agentType": { "type": "string", "description": "The kind of subagent; empty when the provider named none." },
-          "calls": { "type": "integer", "description": "Finished calls, a running turn's included." },
-          "turns": { "type": "integer", "description": "Distinct turns with such a call." },
-          "durationMs": { "type": "integer", "format": "int64", "description": "The calls' durations added up; a background call counts its launch only." }
-        }
-      },
       "UsageHelpers": {
         "type": "object", "description": "The backend's own model calls (titles, recaps, commit text); charged to the helper model's key. A session report keeps them outside its totals; a window report has them in its totals, whose token lanes carry the cache parts, while inputTokens stays the prompt total.", "required": ["calls", "inputTokens", "outputTokens"],
         "properties": {
@@ -2701,7 +2692,7 @@
         }
       },
       "SessionUsage": {
-        "type": "object", "description": "What a session used, from the usage ledger.", "required": ["sessionId", "provider", "totals", "models", "subagents", "helpers", "started", "linked"],
+        "type": "object", "description": "What a session used, from the usage ledger.", "required": ["sessionId", "provider", "totals", "models", "helpers", "started", "linked"],
         "properties": {
           "sessionId": { "type": "string", "description": "The session's id." },
           "provider": { "type": "string", "description": "The session's provider." },
@@ -2709,7 +2700,6 @@
           "baseline": { "$ref": "#/components/schemas/UsageBaseline", "description": "Present only for an orchestrator session with at least one compared turn." },
           "totals": { "$ref": "#/components/schemas/UsageTotals", "description": "The session's own turns; neither helpers nor started sessions." },
           "models": { "type": "array", "items": { "$ref": "#/components/schemas/UsageModel" }, "description": "Highest cost first, those without one last. Need not add up to totals." },
-          "subagents": { "type": "array", "items": { "$ref": "#/components/schemas/UsageSubagentType" }, "description": "The subagent calls by type." },
           "helpers": { "$ref": "#/components/schemas/UsageHelpers", "description": "The backend's own model calls for the session." },
           "started": { "type": "array", "items": { "$ref": "#/components/schemas/UsageStarted" }, "description": "The sessions it started, by their first turn's start." },
           "linked": { "type": "array", "items": { "$ref": "#/components/schemas/UsageStarted" }, "description": "The other sessions of its spec and build group, archived ones too: the build, the spec it was started from and its revisions, by their first turn's start; then the sessions those started, by the same order. Empty: a session of no group, or a spec not built." },

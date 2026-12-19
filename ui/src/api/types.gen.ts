@@ -2227,18 +2227,6 @@ export interface UsageModel {
   costUsd?: number;
 }
 
-/** A session's finished calls of one kind of subagent. */
-export interface UsageSubagentType {
-  /** The kind of subagent; empty when the provider named none. */
-  agentType: string;
-  /** Finished calls, a running turn's included. */
-  calls: number;
-  /** Distinct turns with such a call. */
-  turns: number;
-  /** The calls' durations added up; a background call counts its launch only. */
-  durationMs: number;
-}
-
 /**
  * The backend's own model calls (titles, recaps, commit text); charged to the helper model's key. A
  * session report keeps them outside its totals; a window report has them in its totals, whose token
@@ -2348,8 +2336,6 @@ export interface SessionUsage {
   totals: UsageTotals;
   /** Highest cost first, those without one last. Need not add up to totals. */
   models: UsageModel[];
-  /** The subagent calls by type. */
-  subagents: UsageSubagentType[];
   /** The backend's own model calls for the session. */
   helpers: UsageHelpers;
   /** The sessions it started, by their first turn's start. */

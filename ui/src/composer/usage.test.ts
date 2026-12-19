@@ -52,7 +52,6 @@ const usage = (over: Partial<SessionUsage> = {}): SessionUsage => ({
   provider: "claude",
   totals: totals(),
   models: [],
-  subagents: [],
   helpers: { calls: 0, inputTokens: 0, outputTokens: 0 },
   started: [],
   linked: [],

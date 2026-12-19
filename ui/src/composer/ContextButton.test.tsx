@@ -46,7 +46,6 @@ function usageOf(contexts: (UsageContext | undefined)[]): SessionUsage {
       usage: tokens,
     },
     models: [],
-    subagents: [],
     linked: [],
     helpers: { calls: 0, inputTokens: 0, outputTokens: 0 },
     started: [],
