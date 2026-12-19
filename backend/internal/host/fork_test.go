@@ -35,7 +35,7 @@ func TestFork_firstMessage(t *testing.T) {
 		t.Errorf("adapter got %+v", m)
 	}
 	for _, want := range []string{"[Flow: ", "approved the plan above", "fork of the spec session \"Login\"",
-		"no longer hold", "Build it.]"} {
+		"no longer hold", "rebase onto the default branch", "Build it.]"} {
 		if !strings.Contains(m.Text, want) {
 			t.Errorf("text lacks %q: %q", want, m.Text)
 		}

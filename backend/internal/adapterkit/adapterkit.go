@@ -13,8 +13,8 @@ import (
 )
 
 // CacheLife is how long the provider's prompt cache of a conversation lives after its last request (the API's 1-hour
-// cache): a build forks its spec session only while the spec's cache can be warm (the server), and a fork keeps the spec
-// session's role text, for that cache alone, only while its own can be (AgentState.CacheCold).
+// cache): a fork keeps the spec session's role text, for that cache alone, only while its own can be warm
+// (AgentState.CacheCold).
 const CacheLife = time.Hour
 
 // Error codes of turns the adapter ends itself (docs/ownership.md lists them as the host's, not the provider's).
