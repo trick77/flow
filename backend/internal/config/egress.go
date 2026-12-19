@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"net/netip"
 	"slices"
 	"strings"
@@ -43,23 +42,6 @@ func loadEgress(r *env.Reader, n sandbox.Network) Egress {
 	}
 	return e
 }
-
-func parseIPv4Prefix(s string) (netip.Prefix, error) {
-	if !strings.Contains(s, "/") {
-		a, err := netip.ParseAddr(s)
-		if err != nil || !a.Is4() {
-			return netip.Prefix{}, errNotIPv4
-		}
-		return netip.PrefixFrom(a, 32), nil
-	}
-	p, err := netip.ParsePrefix(s)
-	if err != nil || !p.Addr().Is4() {
-		return netip.Prefix{}, errNotIPv4
-	}
-	return p.Masked(), nil
-}
-
-var errNotIPv4 = errors.New("not IPv4")
 
 // PublicHost is BACKEND_PUBLIC_FQDN's host name, "" without one (dev).
 func (c Config) PublicHost() string { return strings.TrimPrefix(c.OIDC.PublicURL, "https://") }

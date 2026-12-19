@@ -235,7 +235,7 @@ func serve(logs *logstore.Store) (err error) {
 			(&system.Sampler{Sandbox: manager, States: manager.Runtime, Store: system.SQL{DB: db},
 				Log: areaLog("system")}).Run(base)
 		}()
-		egressDone := eg.run(base, cfg, manager)
+		egressDone := eg.run(base, cfg)
 		obs.Start(base)
 		// Runs before db.Close (defers run last first): background title calls, the idle rule, the recap pass, the
 		// schedules' and the signals' worker, the janitor, the auto-update loop, the preview log push, the resource
@@ -397,7 +397,7 @@ func (eg *egressParts) attach(ctx context.Context, notes *notify.Service, manage
 // run starts the proxy and the target log (with a listen address) and, with the switch on, flowd's check every
 // egressCheckEvery while the sandbox is warm (and at each bring-up: the manager's Warmed). The channel closes once
 // all ended with ctx (the log's last write done).
-func (eg *egressParts) run(ctx context.Context, cfg config.Config, manager *sandboxes.Manager) <-chan struct{} {
+func (eg *egressParts) run(ctx context.Context, cfg config.Config) <-chan struct{} {
 	done := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Go(func() { eg.hosts.Run(ctx) })

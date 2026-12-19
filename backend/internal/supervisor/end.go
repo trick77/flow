@@ -65,7 +65,7 @@ func (s *Supervisor) endInDir(ctx context.Context, id string) (left []error, err
 	if !sp.Session.Chat {
 		owner, err := s.claimOwner(sp.Session.ProjectDir, sp.Session.Name)
 		if err != nil {
-			return []error{err}, nil
+			return []error{err}, nil //nolint:nilerr // a claim that does not read is a step left, not a spec error
 		}
 		if owner != "" && owner != id {
 			return nil, nil

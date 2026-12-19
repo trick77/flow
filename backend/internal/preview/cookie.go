@@ -64,8 +64,12 @@ func (c *Cookies) Name() string {
 func (c *Cookies) Issue(host string) *http.Cookie {
 	exp := c.now().Add(CookieTTL)
 	unix := strconv.FormatInt(exp.Unix(), 10)
-	return &http.Cookie{Name: c.Name(), Value: unix + "." + c.mac(host, unix), Path: "/", Expires: exp,
-		MaxAge: int(CookieTTL / time.Second), HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: c.secure}
+	ck := &http.Cookie{Name: c.Name(), Value: unix + "." + c.mac(host, unix), Path: "/", Expires: exp,
+		MaxAge: int(CookieTTL / time.Second), HttpOnly: true, SameSite: http.SameSiteLaxMode}
+	if c.secure {
+		ck.Secure = true
+	}
+	return ck
 }
 
 // Valid reports whether r carries an unexpired cookie signed for host.

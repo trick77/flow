@@ -138,7 +138,7 @@ func (t *turn) addSums(o sums) {
 	if o.steps == 0 {
 		return
 	}
-	t.sums.add(o)
+	t.add(o)
 	t.base.add(o)
 }
 
@@ -175,7 +175,7 @@ func (t *turn) handOff() {
 // to; the same anchor keeps it where it is and only takes the sums in.
 func (t *turn) rebase(anchor string) {
 	t.anchor = anchor
-	t.base = t.sums.clone()
+	t.base = t.clone()
 }
 
 // openTool is one tool call of the turn: the name from the frame that carries it, the input the call was made with,
@@ -738,7 +738,7 @@ func (t *turn) addStep(model string, tokens Tokens, cost *float64) {
 		total.cost, total.costed = *cost, true
 	}
 	step.models = []modelTotal{total}
-	t.sums.add(step)
+	t.add(step)
 }
 
 // modelUsage is the turn's sums per model as turn.ended lists them: one entry per model, in the order the models first
