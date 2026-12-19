@@ -25,7 +25,7 @@ func TestDecide(t *testing.T) {
 		{ModeStrict, "github.com", 443, Allow},
 	} {
 		p.Mode = c.mode
-		if got := Decide(c.host, c.port, Origin{}, p); got != c.want {
+		if got := Decide(c.host, c.port, p); got != c.want {
 			t.Errorf("%q Decide(%s, %d) = %s, want %s", c.mode, c.host, c.port, got, c.want)
 		}
 	}

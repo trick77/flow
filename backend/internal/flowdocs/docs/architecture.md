@@ -1717,7 +1717,7 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   (`internal/egress`), no TLS interception. The proxy listens whenever `BACKEND_EGRESS_LISTEN` is set, switch on or
   off: hosts started while it was on keep the proxy in their environment until they end, so switching off must not
   cut them; the switch only tells flowd what to do (below). One decision per target
-  (`egress.Decide`: host, port, origin): denying rules, the built-in list (agents' APIs, GitHub, the registries),
+  (`egress.Decide`: host, port; who asked changes nothing): denying rules, the built-in list (agents' APIs, GitHub, the registries),
   allowing rules, the hour's allowances, then the mode: `off` (allow, log as `unlisted`), `ask`, `strict` (refuse);
   one mode for the whole sandbox, `owner_profile.egress_mode`, default `off`. A rule without a port is 443 and 80; an
   answer for another port stores that port, or the retry would ask again.

@@ -471,15 +471,15 @@ func result(k hostPort, last Verdict, waiting bool, p Policy) apitypes.EgressRes
 	if waiting {
 		return apitypes.EgressResultWaiting
 	}
-	for _, r := range p.Rules {
-		if !r.Allow && r.matches(k.host, k.port) {
-			return apitypes.EgressResultBlocked
+	// Decide's order without the mode: a deny rule, then the built-in list, then an allowing rule or allowance.
+	p.Mode = ModeOff
+	switch Decide(k.host, k.port, p) {
+	case Deny:
+		return apitypes.EgressResultBlocked
+	case Allow:
+		if Builtin.match(k.host, k.port) {
+			return apitypes.EgressResultBuiltin
 		}
-	}
-	if Builtin.match(k.host, k.port) {
-		return apitypes.EgressResultBuiltin
-	}
-	if Rules(p.Rules).match(k.host, k.port) || Rules(p.Temporary).match(k.host, k.port) {
 		return apitypes.EgressResultAllowed
 	}
 	if last == Deny {

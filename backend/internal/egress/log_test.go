@@ -135,7 +135,7 @@ func TestRecorder_forget(t *testing.T) {
 	if err := r.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := st.Rows(t.Context())
+	rows, err := st.rows(t.Context(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,7 +232,7 @@ func TestSQL_logSurvivesAProjectDelete(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `DELETE FROM projects WHERE id = 'p1'`); err != nil {
 		t.Fatalf("project delete with log rows: %v", err)
 	}
-	rows, err := s.Rows(ctx)
+	rows, err := s.rows(ctx, "")
 	if err != nil || len(rows) != 1 || rows[0].ProjectID != "" || rows[0].Count != 6 {
 		t.Fatalf("after the delete %+v %v", rows, err)
 	}
