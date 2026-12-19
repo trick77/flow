@@ -1309,6 +1309,25 @@ func TestReplay_shellRun(t *testing.T) {
 	}
 }
 
+// A shell run whose runId is not its command id is refused: its end, found by the command id, would never clear it
+// and Hello would count it a user run for ever.
+func TestShellRun_runIDIsTheCommandID(t *testing.T) {
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), replay(t))
+	_, err := r.h.Command(cmd(t, "sh1", event.CmdShellRun, event.ShellRun{RunID: "other", Command: "ls"}))
+	var ce *CommandError
+	if !errors.As(err, &ce) || ce.Code != hostproto.CodeInvalid {
+		t.Fatalf("mismatched run id: %v", err)
+	}
+	if n := *r.h.Hello(0).UserRuns; n != 0 {
+		t.Errorf("user runs %d after a refused run", n)
+	}
+	if _, err := r.h.Command(cmd(t, "sh2", event.CmdShellRun, event.ShellRun{RunID: "sh2", Command: "ls"})); err != nil {
+		t.Fatal(err)
+	}
+	r.waitKind(event.KindToolFinished, 1)
+	waittest.For(t, "run ended", func() bool { return *r.h.Hello(0).UserRuns == 0 })
+}
+
 // Reports queued one behind the other go in one turn: each is dequeued, both cards follow the one message, the
 // logged text holds a block per report, and the adapter a header per report.
 func TestReport_consecutiveShareATurn(t *testing.T) {
