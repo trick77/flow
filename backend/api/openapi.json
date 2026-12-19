@@ -1168,7 +1168,7 @@
           "claudeAttribution": { "type": "boolean", "description": "Claude Code adds its attribution to commits and pull requests; off by default. New sessions get it." },
           "agentLanguage": { "$ref": "#/components/schemas/AgentLanguage" },
           "agentInstructions": { "type": "string", "description": "The owner's standing instructions, appended to the system prompt of every new session in every project. Empty: none." },
-          "defaultModel": { "type": "string", "description": "The model a new session is preselected with: a model id of the agent catalog, orchestrated, or empty for the catalog's default." },
+          "defaultModel": { "type": "string", "description": "The model a new build session is preselected with (a spec session begins on Fable, or on Opus near Fable's weekly limit): a model id of the agent catalog, orchestrated, or empty for the catalog's default." },
           "notifyNeedsYou": { "type": "boolean", "description": "A session waits for an approval, an answer or a plan decision. On by default." },
           "notifyTurnDone": { "type": "boolean", "description": "A session's turn ended. On by default." },
           "notifyTurnFailed": { "type": "boolean", "description": "A session's turn failed. On by default." },
@@ -1776,7 +1776,7 @@
           "repos": { "type": "array", "items": { "$ref": "#/components/schemas/ProjectRepo" } },
           "setup": { "$ref": "#/components/schemas/ProjectSetup" },
           "createdAt": { "type": "string", "format": "date-time" },
-          "defaultModel": { "type": "string", "description": "This project's own default model for a new session: a model id of the agent catalog, orchestrated, or empty for the owner's default." },
+          "defaultModel": { "type": "string", "description": "This project's own default model for a new build session: a model id of the agent catalog, orchestrated, or empty for the owner's default." },
           "color": { "$ref": "#/components/schemas/ProjectColor", "description": "Absent reads as auto; the server always sends it." },
           "kind": { "$ref": "#/components/schemas/ProjectKind", "description": "Absent reads as standard; the server always sends it." },
           "mcpServerIds": { "type": "array", "items": { "type": "string" }, "description": "The MCP servers active in the project (listMcpServers), sorted; empty when none." }
@@ -2259,7 +2259,7 @@
           "effort": { "$ref": "#/components/schemas/Effort", "description": "Absent: default." },
           "mode": { "$ref": "#/components/schemas/PermissionMode", "description": "Validated as given; a spec session starts in plan and stays capped at it, a build from a spec (specId) starts in auto." },
           "kind": { "$ref": "#/components/schemas/SessionKind", "description": "Absent: build. spec needs a model whose catalog entry has spec (a composition is invalid_request, field model) and is invalid_request (field kind) for a session another one or a schedule starts." },
-          "specId": { "type": "string", "description": "Start this build session from an approved spec session of the same project: its plan goes in front of the first message, whose text may then be blank. A Claude build on the spec session's model, not a composition, from a spec session whose agent ran and that is not archived forks that session's conversation instead (its prompt cache): it works in the spec session's worktrees (worksIn, repoIds unused, no branch of its own) and its first message tells the agent to build the plan above. The text may be blank either way (sent as none; the title is the spec's, without holdMessage only). A session that is not one (unknown, another project's, not a spec, not approved), a spec session and a session another one or a schedule starts are invalid_request (field specId). One spec session, one build: a spec that has a build session (builtBy), archived or not, is conflict (field specId); a deleted build frees it. A composition (model is a composition's id) needs it, else spec_required. A build from a spec starts in auto whatever mode is sent: it never runs in plan." },
+          "specId": { "type": "string", "description": "Start this build session from an approved spec session of the same project: its plan goes in front of the first message, whose text may then be blank. A Claude build, not a composition, on whatever model, from a spec session whose agent ran, that is not archived and whose last turn ended less than 24 hours ago forks that session's conversation instead, so it knows more than the plan: it works in the spec session's worktrees (worksIn, repoIds unused, no branch of its own) and its first message tells the agent to build the plan above. The text may be blank either way (sent as none; the title is the spec's, without holdMessage only). A session that is not one (unknown, another project's, not a spec, not approved), a spec session and a session another one or a schedule starts are invalid_request (field specId). One spec session, one build: a spec that has a build session (builtBy), archived or not, is conflict (field specId); a deleted build frees it. A composition (model is a composition's id) needs it, else spec_required. A build from a spec starts in auto whatever mode is sent: it never runs in plan." },
           "revises": { "type": "string", "description": "Only with kind spec: start a revision of a built spec session of the same project (builtBy set, or a revision sent): the new spec session belongs to that build (revisionOf), its first message carries the spec the build works by now as its starting point, and its approved plan is sent to the build session once, as a message. Unknown, another project's or not a spec, or with another kind: invalid_request (field revises). Not built, its build archived, or a revision of that build neither sent nor archived exists: conflict (field revises)." },
           "title": { "type": "string", "description": "Else the spec's title for a build from a spec (specId), with or without a text; else derived from the first message." },
           "message": { "$ref": "#/components/schemas/MessageCreate" },
@@ -2716,7 +2716,7 @@
       "UsageLimits": {
         "type": "object", "description": "The providers' subscription limits from the usage ledger.", "required": ["limits", "history"],
         "properties": {
-          "limits": { "type": "array", "items": { "$ref": "#/components/schemas/UsageLimit" }, "description": "The last report per provider and limit type whose reset is not past, by provider, then limit type; none of claude from before its subscription token was set." },
+          "limits": { "type": "array", "items": { "$ref": "#/components/schemas/UsageLimit" }, "description": "The last report per provider and limit type whose reset is not past, by provider, then limit type." },
           "history": { "type": "array", "items": { "$ref": "#/components/schemas/UsageLimitPoint" }, "description": "The reports with a utilization in the last 7 days, oldest first." }
         }
       },

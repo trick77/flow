@@ -269,7 +269,7 @@ against targeted escapes.
   The reviewers (`specReviewers`) are OpenCode models, because review sessions are OpenCode sessions: every OpenCode
   model whose key is stored, in table order, whatever Claude model writes, so no model reads its own plan. With none
   stored a spec session is `provider_unavailable`, and the catalog clears `spec` on the writer; while one can run it
-  lists their labels in `specReviewers` (the UI joins them, "Checked by DeepSeek Flash and MiMo-V2.6-Pro").
+  lists their labels in `specReviewers` (the UI joins them, "checked by DeepSeek Flash and MiMo-V2.6-Pro").
   `sessions.spec_approved_at` holds when the owner approved the plan (NULL: not yet): the mirror stamps it with the
   time of a `plan.resolved` approved and clears it at every `plan.proposed`, so a new plan after an approval (a change
   the owner asked for) is unapproved until its own approval. `SessionSpec.spec` → `claude.Session.Spec` → the start
@@ -343,13 +343,17 @@ against targeted escapes.
   `spec` with no `plan` (id and title as far as known): the host heads the agent's text with one sentence that the
   approved spec could not be attached and to ask the owner for it before building (`specText`), and logs
   `message.user` without `spec`, so neither the timeline nor the course shows an empty spec.
-  **Fork.** A build from a spec on the spec session's current model, provider Claude, no composition, from a spec
+  **Fork.** A build from a spec, provider Claude on whatever model, no composition, from a spec
   session whose agent ran (`provider_session_id` known, a turn ended), not archived, its log not dropped, whose last
-  turn ended less than an hour ago (`forkCacheLife`, the prompt cache's life; the row's `status_at`, which the turn's
-  end sets to done or failed and nothing moves before the next turn), forks the
-  spec session's conversation; any other build from a spec starts cold as above. Why, the only reason: the spec
-  session's prompt cache. Later the fork would read the whole conversation at full price and lean on a transcript
-  Claude Code may have cleaned up (its default: 30 days), and a fork that cannot resume fails every start. Measured on SDK 0.3.341 against the API: a query with `resume` = the spec's id and
+  turn ended less than 24 hours ago (`forkMaxAge`; the row's `status_at`, which the turn's end sets to done or failed
+  and nothing moves before the next turn), forks the spec session's conversation; any other build from a spec starts
+  cold as above. Why: the fork knows what the spec session read, ruled out and settled with the owner, a cold build
+  only the plan; so a large model can plan and a cheaper one build. On the spec's model within an hour the prompt cache
+  is warm and the conversation nearly free; on another model or later the first request writes it into the cache anew,
+  once (a few dollars at most, owner's call). Measured: a Sonnet build forked from an Opus spec ran several requests
+  without an error, knew a fact the plan did not hold and reported its own cost alone. Why not older: the fork works in
+  the spec session's worktrees, on their old base (its first note has it fetch and rebase), and leans on a transcript
+  Claude Code cleans up (its default: 30 days); a fork that cannot resume fails every start. Measured on SDK 0.3.341 against the API: a query with `resume` = the spec's id and
   `forkSession` reads the whole cached conversation exactly when the request prefix is the same (model, tool list,
   system prompt; one tool less, another role text or another cwd and it is all read again; plan → acceptEdits keeps
   the hit). The cache is keyed by the prefix, not by process or session id. No column of its own: the row has
@@ -366,8 +370,8 @@ against targeted escapes.
   worktrees (flowd hands a works-in session the other's in `host.Spec.shared`), flow note, deploy tool and rule, the
   spec session's kept preferences (flowd, at the fork's first start, not the profile's), model. Not: `specSession`
   (the guard), mode and cap, the id. The role text only at the first start and at a resume while the fork's own cache
-  can be warm: a resume whose last turn ended more than an hour ago (`adapterkit.CacheLife`, the same life as
-  `forkCacheLife`; `AgentState.cacheCold`, the host's clock against its log's last `turn.ended`) reads the whole
+  can be warm: a resume whose last turn ended more than an hour ago (`adapterkit.CacheLife`;
+  `AgentState.cacheCold`, the host's clock against its log's last `turn.ended`) reads the whole
   conversation anew anyway, so it starts with a standard session's role (no spec text, no `mock-writer`). The fork's
   first message, whoever sent it (the owner, a peer, a report) and with a spec or none, carries the note that this
   session is a fork started to build the plan and the spec rules no longer hold here (`forkNote`; the host's first
@@ -2436,7 +2440,8 @@ counted yet: the counters `flowd_restart` and `reconnect` and the waits `sandbox
 `rate_limit`, `provider_retry`, `credential_renewal` have no writer, so the System page does not list them.
 
 **Subscription limits.** The sidecar passes Claude's `rate_limit_event` through (hidden, no row) for every status but
-a refusal (`rejected`) or a warning (`allowed_warning`), which become notices instead and are not passed through. The
+a refusal (`rejected`) or a warning (`allowed_warning`), which become notices; those name one window, so the message
+is passed through beside them when it has `unifiedWindows`, or the other windows would stand still meanwhile. The
 ledger's `Observe` reads both and keeps a row per change in `metering_limits`. From the passthrough's
 `rate_limit_info`: per window in `unifiedWindows`, else the top-level window when it names a type and reports
 something beyond a bare `allowed`; a utilization out of range (negative, above 10) or an unreadable message yields
@@ -2449,11 +2454,10 @@ each). The cost: the server depends on the SDK's raw shape; `unifiedWindows` is 
 top-level fields are the fallback. The limit belongs to the account, not the session: all sessions' reports form one
 series per provider and limit type, ordered by event time; a report not newer than the series' newest row, or equal
 to the row before it, is dropped, in one statement so two sessions' followers cannot both write. `GET
-/api/usage/limits` answers the latest row per limit (a window whose reset time passed is left out, so is a Claude one
-from before the stored subscription token was set: the rows name no account, and it may be another's; a new `claude`
-login in the sandbox goes unnoticed) and 7 days of
+/api/usage/limits` answers the latest row per limit (a window whose reset time passed is left out) and 7 days of
 utilization history, each point with its window's reset. The latest row's time is `changedAt`: since an unchanged
-report writes no row, it is when the state last changed, not when it was last reported. The chart holds a value
+report writes no row, it is when the state last changed, not when it was last reported. The rows name no account:
+after a change of account the old one's limits stand until a session on the new one reports. The chart holds a value
 until the next point but ends it at its reset: from there it is 0 until the next report.
 OpenCode reports none.
 
@@ -2678,7 +2682,9 @@ OpenCode reports none.
   owner, last used in this browser, catalog default, skipping a value no available provider offers. A spec session
   begins on Fable instead, on Opus once the account's weekly Fable limit is used to 90 % or refuses (read each time the
   form shows; no report counts as room), whatever the stored defaults; a pick by hand stands over it. On an API key,
-  which has no such limit, or without that model in the catalog the order above holds.
+  which has no such limit, or without that model in the catalog the order above holds. A simple build from a Fable spec
+  begins on Opus, any other on the spec's model; an orchestrated one on a composition by the order above, else the
+  first available. A line under the pickers names which model does what (`WhoDoes`).
 
 ## Notifications
 

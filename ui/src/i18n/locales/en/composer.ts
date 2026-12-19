@@ -431,10 +431,15 @@ export const composer = {
   // The model menu's note while no spec is picked: its compositions are
   // disabled.
   compositionsNeedSpec: "Orchestrating starts from a ready spec",
-  // An orchestrated build from the Build step has no default composition:
-  // the model picker asks for one, the start waits on it.
-  compositionChoose: "Choose a composition",
-  compositionChooseFirst: "Choose a composition first",
+  // Under the pickers: which model does what in the session chosen.
+  whoOrchestrates: "{{model}} orchestrates",
+  whoBuilds: "{{model}} builds",
+  whoReviews: "{{model}} reviews the code",
+  whoAccepts: "{{model}} checks acceptance",
+  whoShips: "{{model}} builds and ships",
+  whoNoReview: "no code review",
+  whoPlans: "{{model}} writes the plan",
+  whoChecksPlan: "checked by {{models}}",
   specQuestion: "What needs a spec in <name>{{project}}</name>?",
   specPlaceholder: "Describe what the spec should cover",
   specIn: "Write a spec in {{project}}",
@@ -443,8 +448,6 @@ export const composer = {
   // Fixed for a spec session, shown where Build has the mode picker.
   specTools: "Writes mocks, no commit, no push",
   specToolsTitle: "Fixed for a spec session",
-  specCheckedBy: "Checked by {{model}}",
-  specCheckedByTitle: "Follows from the model, not a choice",
   specNoModel:
     "No model can write a spec right now: the model that reads it needs a key in Settings.",
   starting: "Starting…",

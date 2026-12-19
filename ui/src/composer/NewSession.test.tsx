@@ -250,6 +250,8 @@ describe("NewSession", () => {
   }
 
   const box = () => screen.findByLabelText(en.composer.startPlaceholder);
+  // The line under the pickers: which model does what.
+  const who = () => document.querySelector(".who-does");
   // The send button names the project: "Start in <project>".
   const startIn = (project: string) =>
     en.composer.startIn.replace("{{project}}", project);
@@ -1228,8 +1230,9 @@ describe("NewSession", () => {
       expect(screen.getByText(c.specTools)).toBeInTheDocument();
       // Every model that reads the plan, joined in a sentence.
       expect(
-        screen.getByText("Checked by DeepSeek Flash and MiMo-V2.6-Pro"),
+        screen.getByText("checked by DeepSeek Flash and MiMo-V2.6-Pro"),
       ).toBeInTheDocument();
+      expect(who()).toHaveTextContent(/^Opus 5.5 writes the plan · checked by/);
 
       fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
       const items = within(screen.getByRole("menu"))
@@ -1241,7 +1244,7 @@ describe("NewSession", () => {
       fireEvent.click(
         screen.getByRole("menuitemradio", { name: /Sonnet 5.5/ }),
       );
-      expect(screen.getByText("Checked by DeepSeek Flash")).toBeInTheDocument();
+      expect(screen.getByText("checked by DeepSeek Flash")).toBeInTheDocument();
 
       fireEvent.change(await specBox(), { target: { value: "Rate limits" } });
       const send = screen.getByRole("button", { name: specIn("riptide") });
@@ -1369,6 +1372,31 @@ describe("NewSession", () => {
           ],
         });
         view();
+        expect(await model("Opus 5.5")).toBeInTheDocument();
+      });
+
+      it("leaves Fable once the API key is picked in the form", async () => {
+        fableLimit = { utilization: 0.1 };
+        serve({
+          ...withFable,
+          providers: [
+            {
+              ...withFable.providers[0],
+              claudeAuths: ["subscription_token", "api_key"],
+            },
+            withFable.providers[1],
+          ],
+        });
+        view();
+        expect(await model("Fable 5.2")).toBeInTheDocument();
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: c.claudeAuthOf.replace("{{auth}}", c.authSubscriptionToken),
+          }),
+        );
+        fireEvent.click(
+          screen.getByRole("menuitemradio", { name: new RegExp(c.authApiKey) }),
+        );
         expect(await model("Opus 5.5")).toBeInTheDocument();
       });
     });
@@ -1740,25 +1768,18 @@ describe("NewSession", () => {
       );
     });
 
-    it("starts an orchestrated build only once a composition is picked", async () => {
+    it("starts the way the Build step picked, and says who does what", async () => {
       serve(compCatalog);
       const props = view({
         sessions,
         specPick: { id: "limits", seq: 1, as: "orchestrated" },
       });
-      // No default: the picker asks, the start waits on it.
-      const ask = await screen.findByRole("button", {
-        name: c.compositionChoose,
-      });
-      expect(ask).toHaveClass("must-pick");
-      expect(startButton()).toBeDisabled();
-      fireEvent.click(ask);
-      expect(composition()).toHaveAttribute("aria-checked", "false");
-      fireEvent.click(composition());
-      expect(modelButton()).toHaveAccessibleName(
-        `Model: ${orchestrated}, Claude Code`,
+      await waitFor(() =>
+        expect(modelButton()).toHaveAccessibleName(
+          `Model: ${orchestrated}, Claude Code`,
+        ),
       );
-      expect(modelButton()).not.toHaveClass("must-pick");
+      expect(who()).toHaveTextContent(/^Opus 5.5 orchestrates/);
       await waitFor(() => expect(startButton()).toBeEnabled());
       fireEvent.click(startButton());
       await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
@@ -1775,11 +1796,51 @@ describe("NewSession", () => {
         sessions,
         specPick: { id: "limits", seq: 1, as: "orchestrated" },
       });
-      await screen.findByRole("button", { name: c.compositionChoose });
+      await waitFor(() =>
+        expect(modelButton()).toHaveAccessibleName(
+          `Model: ${orchestrated}, Claude Code`,
+        ),
+      );
       fireEvent.click(screen.getByRole("button", { name: c.specInBox }));
       fireEvent.click(buildFrom("Rate limits"));
       expect(modelButton()).toHaveAccessibleName(
         "Model: Opus 5.5, Claude Code",
+      );
+    });
+
+    it("builds a Fable spec on Opus, unless picked otherwise", async () => {
+      const FABLE = "claude-fable-5-2";
+      serve({
+        ...compCatalog,
+        providers: [
+          {
+            ...compCatalog.providers[0],
+            models: [
+              { id: FABLE, label: "Fable 5.2", spec: true },
+              ...compCatalog.providers[0].models,
+            ],
+          },
+          ...compCatalog.providers.slice(1),
+        ],
+      });
+      view({
+        sessions: sessions.map((x) =>
+          x.id === "limits" ? { ...x, model: FABLE } : x,
+        ),
+        specPick: { id: "limits", seq: 1, as: "simple" },
+      });
+      await waitFor(() =>
+        expect(modelButton()).toHaveAccessibleName(
+          "Model: Opus 5.5, Claude Code",
+        ),
+      );
+      expect(who()).toHaveTextContent(
+        "Opus 5.5 builds and ships · no code review",
+      );
+      fireEvent.click(modelButton());
+      fireEvent.click(screen.getByRole("menuitemradio", { name: /Fable 5.2/ }));
+      expect(modelButton()).toHaveAccessibleName(
+        "Model: Fable 5.2, Claude Code",
       );
     });
 
