@@ -1497,7 +1497,6 @@ Go types:
 | --- | --- | --- | --- | --- |
 | `at` | TEXT | no |  | 1 |
 | `cpu_some_avg10` | REAL | no |  |  |
-| `cpu_full_avg10` | REAL | no |  |  |
 | `mem_current` | INTEGER | no |  |  |
 | `mem_max` | INTEGER | no |  |  |
 | `processes` | INTEGER | no |  |  |
@@ -2180,7 +2179,6 @@ erDiagram
     system_samples {
         TEXT at PK
         REAL cpu_some_avg10
-        REAL cpu_full_avg10
         INTEGER mem_current
         INTEGER mem_max
         INTEGER processes

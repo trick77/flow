@@ -112,7 +112,7 @@ func TestGetSystem_warm(t *testing.T) {
 	got := decode[apitypes.SystemStatus](t, serve(t, r.api.GetSystem, "/api/system"))
 	measured := sizedAt
 	same(t, "status", got, apitypes.SystemStatus{Version: "1.2.3", StartedAt: started, DatabaseBytes: 1234,
-		HostMemoryBytes: 64 << 30, Live: &apitypes.SystemLive{CPUSomeAvg10: 2.5, CPUFullAvg10: 0.5,
+		HostMemoryBytes: 64 << 30, Live: &apitypes.SystemLive{CPUSomeAvg10: 2.5,
 			MemCurrent: 100 << 20, MemMax: 2 << 30, Processes: 7, ProcessLimit: 4096,
 			Disks: []apitypes.SystemDisk{{Mount: "/", Total: 100 << 30, Used: 40 << 30}},
 			Sizes: []apitypes.SystemSize{{Kind: apitypes.SystemSizeKindProject, Name: "Demo", Bytes: 300},

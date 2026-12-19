@@ -115,7 +115,7 @@ func (s *Sampler) sample(ctx context.Context, at time.Time) {
 		s.fail(ctx, &s.sampleFail, "system sample failed", fmt.Errorf("stats: %w", err))
 		return
 	}
-	x := Sample{CPUSomeAvg10: st.CPUSomeAvg10, CPUFullAvg10: st.CPUFullAvg10, MemCurrent: st.MemCurrent,
+	x := Sample{CPUSomeAvg10: st.CPUSomeAvg10, MemCurrent: st.MemCurrent,
 		MemMax: st.MemMax}
 	// Without the count the load is still worth a row: 0 is unknown.
 	if is, err := s.States.State(sctx, s.instance()); err == nil {

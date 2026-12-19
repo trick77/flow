@@ -2894,10 +2894,9 @@
         }
       },
       "SystemLive": {
-        "type": "object", "description": "The warm sandbox's load now.", "required": ["cpuSomeAvg10", "cpuFullAvg10", "memCurrent", "memMax", "processes", "processLimit", "disks", "sizes"],
+        "type": "object", "description": "The warm sandbox's load now.", "required": ["cpuSomeAvg10", "memCurrent", "memMax", "processes", "processLimit", "disks", "sizes"],
         "properties": {
           "cpuSomeAvg10": { "type": "number", "description": "CPU pressure, some, avg10, percent." },
-          "cpuFullAvg10": { "type": "number", "description": "CPU pressure, full, avg10, percent." },
           "memCurrent": { "type": "integer", "format": "int64", "description": "Memory in use, bytes." },
           "memMax": { "type": "integer", "format": "int64", "description": "The memory limit, bytes; 0: no limit." },
           "processes": { "type": "integer", "description": "Processes in the instance; 0: unknown." },

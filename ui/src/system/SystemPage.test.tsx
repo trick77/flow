@@ -23,7 +23,6 @@ function status(over: Partial<SystemStatus> = {}): SystemStatus {
     hostMemoryBytes: 64 * GB,
     live: {
       cpuSomeAvg10: 12,
-      cpuFullAvg10: 3,
       memCurrent: 9.4 * GB,
       memMax: 16 * GB,
       processes: 412,

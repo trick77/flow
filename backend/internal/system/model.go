@@ -9,7 +9,6 @@ import "time"
 type Sample struct {
 	At           time.Time
 	CPUSomeAvg10 float64
-	CPUFullAvg10 float64
 	MemCurrent   int64
 	MemMax       int64
 	Processes    int
