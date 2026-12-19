@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs inside the builder instance as root (sandbox-image.sh pushes it with versions.sh and check.sh into
 # /usr/local/share/flow/ and runs it once): installs the toolchain, the agent user and the environment, then
-# writes the inventory. Not for a running sandbox.
+# writes the inventory and the manifest. Not for a running sandbox.
 set -eu
 
 SHARE=/usr/local/share/flow
@@ -455,6 +455,30 @@ first() { env DISABLE_AUTOUPDATER=1 OPENCODE_DISABLE_AUTOUPDATE=1 "$@" 2>&1 | he
 	dpkg-query -W -f='${Package}\tdebian\t${Version}\n' $DEBIAN_PACKAGES
 } >"$INVENTORY"
 chmod 0644 "$INVENTORY"
+
+# The manifest: the content a publish's key is hashed from (sandbox-image.sh appends its own hash). Deterministic,
+# no timestamps, the whole file sorted: two builds of the same content make the same key. What counts: the scripts'
+# hashes, the inventory, every installed package's version and the global npm tree.
+step "manifest"
+# npm's exit status is not its output's: it exits non-zero on extraneous or peer issues. A silently empty section
+# would hide changes, so it must hold at least one line. The root line (path:name@) has no version and goes; what
+# stays is name@version.
+npm_lines="$(npm ls -g --all --parseable --long | awk -F: '$2 ~ /@/ && $2 !~ /@$/ { print $2 }' | sort -u)"
+[ -n "$npm_lines" ] || {
+	echo "provision: the global npm tree is empty (the manifest would hide changes)" >&2
+	exit 1
+}
+{
+	for f in versions.sh provision.sh check.sh; do
+		printf 'script\t%s\t%s\n' "$f" "$(sha256sum "$SHARE/$f" | cut -c1-64)"
+	done
+	tail -n +2 "$INVENTORY"
+	# Every installed package (Status-Abbrev: 3 chars, "ii " is installed), so a security update counts as a change.
+	dpkg-query -W -f='${db:Status-Abbrev}\t${Package}\t${Version}\t${Architecture}\n' |
+		awk -F '\t' 'substr($1, 1, 2) == "ii" { printf "dpkg\t%s\t%s\t%s\n", $2, $3, $4 }'
+	printf '%s\n' "$npm_lines"
+} | LC_ALL=C sort >"$SHARE/manifest"
+chmod 0644 "$SHARE/manifest"
 
 # The inventory only records; this refuses: every pinned tool must start and report exactly its pin, every latest
 # one must start (check.sh's own comparison), else the build fails here and nothing is published.

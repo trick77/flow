@@ -6,8 +6,9 @@ as root on the host, from a checkout of this repository.
 
 ## Prerequisites
 
-- Debian 13 (systemd, cgroup v2), Docker with Compose 2.24+, firewalld; the rest `deploy/host-setup.sh` checks in
-  its preflight (header of that file).
+- Debian 13 (systemd, cgroup v2), Docker with Compose 2.24+, firewalld, yq on the host (the sandbox base image
+  build reads the published manifest key with it); the rest `deploy/host-setup.sh` checks in its preflight (header
+  of that file).
 - Traefik with the Docker provider, an entrypoint `websecure`, a certificate for Flow's host name (whichever
   Traefik serves for it: its own wildcard, a file provider's; Flow's router names no certresolver), and an
   external Docker network Traefik reaches containers on (`PROXY_NETWORK`, default `traefik`; it may have IPv6).
@@ -121,6 +122,8 @@ then removes that rule. Settings changed here
 `CERT_DIR`, `DOCKER_NETWORK`) must reach `.env` too (step 3). The pool's place: `POOL_PATH`
 ("Sizing a dedicated host"). A host set up before the listen address moved to the gateway: run it again, then `.env`'s `BACKEND_INCUS_URL` is `https://<INCUS_LISTEN>`, and `docker compose up -d`
 makes a running Flow container again with its static address (until then the firewall refuses its Incus calls).
+It also installs the service `flow-sandbox-image.service` and the timer `flow-sandbox-image.timer` (only the timer
+is enabled): the daily sandbox base image build (section 2).
 
 ## 2. Sandbox base image
 
@@ -129,15 +132,33 @@ sh deploy/sandbox-image.sh
 ```
 
 Builds the base image and publishes it as `flow-base` (`BACKEND_SANDBOX_IMAGE`). It pulls the checkout first
-(fast-forward only, as the checkout's owner) and stops when that fails; `PULL=0` builds what is checked out. Takes a while the first time;
-later runs fetch only what changed from the download cache, the custom volume `flow-image-cache` in the pool
-(`incus storage volume delete <pool> flow-image-cache` empties it). Repeat it to update the tools, then the running
-sandbox gets the new image by itself: after a publish it rebuilds onto it within minutes, once nothing works (the
-auto-update switch in Settings, on by default), keeping the home and work volumes and losing the Docker data
-inside. Rebuild by hand (Settings, or `POST /api/sandbox/rebuild`) stays possible and applies it at once; building
-and publishing the base image stays manual (`deploy/sandbox-image.sh`). The sandbox card shows the sandbox
-outdated meanwhile, at the latest after the janitor interval (`BACKEND_JANITOR_HOURS`; with the janitor off at the
-next bring-up).
+(fast-forward only, as the checkout's owner) and stops when that fails; `PULL=0` builds what is checked out. Takes
+a while the first time; later runs fetch only what changed from the download cache, the custom volume
+`flow-image-cache` in the pool (`incus storage volume delete <pool> flow-image-cache` empties it).
+
+host-setup.sh installs the timer `flow-sandbox-image.timer`: daily at 04:00 host time (up to 30 min random delay,
+caught up after downtime) it runs the script with `PULL=1`, from the checkout host-setup.sh ran from. Every run
+builds (minutes, most of it from the download cache) but publishes only when the content manifest differs from the
+published image's; the key is the image property `user.flow.manifest`. What counts: the hashes of `versions.sh`,
+`provision.sh`, `check.sh` and `sandbox-image.sh`, the inventory's tool versions, every installed Debian package's
+version (so security updates count) and the global npm tree. What does not: the fingerprint of
+`images:debian/13`, new upstream daily (it would force a publish every day); base-image content that changes
+without a package version change waits for the next real change. An unchanged run logs
+`unchanged (manifest …), nothing published` and keeps the alias and its fingerprint, so no sandbox rebuild
+follows; a run by hand skips an unchanged image too, `FORCE=1` publishes anyway. A second run during a build stops
+with `another build is running`. The manifest is in `/usr/local/share/flow/manifest` in every sandbox and in
+`/var/lib/flow-image/manifest` on the host (its diff is logged, only the property decides). A failed run is in the
+journal (`systemctl status flow-sandbox-image`, `journalctl -u flow-sandbox-image`), the old alias stays. Switch
+the daily build off with `systemctl disable --now flow-sandbox-image.timer`. The timer's pull needs no TTY and no
+agent: an https remote of the public repository needs no credentials, an ssh remote with a passphrase key fails.
+yq is needed on the host (it reads the published key).
+
+After a publish the running sandbox gets the new image by itself: it rebuilds onto it within minutes, once nothing
+works (the auto-update switch in Settings, on by default), keeping the home and work volumes and losing the Docker
+data inside. 04:00 only narrows the window in which a new image appears; the rebuild waits until nothing runs, so
+running work is never interrupted. Rebuild by hand (Settings, or `POST /api/sandbox/rebuild`) stays possible and
+applies it at once. The sandbox card shows the sandbox outdated meanwhile, at the latest after the janitor interval
+(`BACKEND_JANITOR_HOURS`; with the janitor off at the next bring-up).
 
 ## 3. Settings
 
@@ -427,7 +448,8 @@ those nothing runs from after each bring-up and, with Docker's old images and bu
 `BACKEND_JANITOR_HOURS` (default 24, 0 off) while the sandbox runs; a build cache past `BACKEND_JANITOR_CACHE_GB`
 (default 10, 0 off) it empties then, or at an hourly retry once nothing runs (docs/architecture.md, "Janitor"). Flow's own
 container logs through Docker's `local` driver (compose.yaml), which rotates them. After a change to `deploy/`, run
-`deploy/host-setup.sh` again (it completes what is missing) and `deploy/sandbox-image.sh` for new base images.
+`deploy/host-setup.sh` again (it completes what is missing) and `deploy/sandbox-image.sh` for new base images, or
+wait for the daily timer (section 2).
 An installation older than 0.1.26 updates to 0.1.28 first (that release moves the per-project sandboxes into the one
 sandbox), then further. A later release finding per-project sandboxes not yet moved refuses to start and says so.
 
@@ -441,5 +463,5 @@ sh deploy/host-teardown.sh --delete-sandboxes
 
 The teardown refuses while a container is attached to the sandbox network (`docker compose down` first) and while
 the Incus project still holds an instance (the sandbox) or a custom volume (home, work) unless `--delete-sandboxes`
-is given. It removes only what host-setup created; `./data`, `.env` and
-the image `flow-base` stay (`incus image delete flow-base`).
+is given. It removes only what host-setup created, the daily image build's timer and service included; `./data`,
+`.env`, the image `flow-base` and `/var/lib/flow-image/manifest` stay (`incus image delete flow-base`).

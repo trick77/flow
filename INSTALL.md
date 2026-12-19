@@ -70,8 +70,11 @@ To undo everything it made: `sh deploy/host-teardown.sh` (after `docker compose 
 sh deploy/sandbox-image.sh
 ```
 
-A few minutes. It pulls the checkout first (`PULL=0` skips that) and ends with `done ... flow-base`. Run it again later to refresh the tools; the running sandbox gets the new
-image through Rebuild (Settings), which keeps the home and work volumes and loses the Docker data inside.
+A few minutes. It pulls the checkout first (`PULL=0` skips that) and ends with `done ... flow-base`. Afterwards the
+daily timer (`flow-sandbox-image.timer`, 04:00, installed by `deploy/host-setup.sh`) rebuilds and publishes a new
+image only when something changed (`FORCE=1` publishes anyway). The running sandbox gets the new image by itself,
+once nothing works, or at once through Rebuild (Settings); both keep the home and work volumes and lose the Docker
+data inside.
 
 ## 5. Register Flow at the OIDC provider
 
@@ -138,7 +141,7 @@ docker compose pull && docker compose up -d
 ```
 
 The sandbox keeps running across the restart. After a change under `deploy/`, run `deploy/host-setup.sh` again (it
-completes what is missing) and `deploy/sandbox-image.sh` for new base images.
+completes what is missing) and `deploy/sandbox-image.sh` for new base images, or wait for the daily timer.
 
 ## When something does not work
 

@@ -58,6 +58,11 @@
 #      ("Only managed network devices are allowed", measured), and Incus has nothing narrower. $CERT_DIR (client
 #      certificate and key, Incus' server certificate) belongs to $CERT_OWNER, the uid Flow's container runs as and
 #      reads them with through a read-only mount; set again on every run.
+#   7. The daily sandbox base image build (docs/deploy.md, "Sandbox base image"): the service $IMAGE_UNIT runs
+#      deploy/sandbox-image.sh with PULL=1 from this checkout, the timer $IMAGE_TIMER starts it daily (04:00 plus
+#      up to 30 min random delay, caught up after downtime). Only the timer is enabled here: a build takes minutes
+#      and is never started by this setup. sandbox-image.sh reads the published manifest key with yq, so yq must be
+#      on the host.
 #   Flow's container (not made here) joins $DOCKER_NETWORK at $CONTAINER_ADDRESS (compose.yaml) to dial flowd and
 #   Incus, and must also be on the reverse proxy's network, where the proxy reaches it (Traefik: label
 #   traefik.docker.network=<the proxy's network>). Flow refuses every browser request arriving over $DOCKER_NETWORK,
@@ -94,6 +99,8 @@
 set -eu
 
 SCRIPT=host-setup
+# The checkout this runs from: the image build runs its deploy/sandbox-image.sh with the same deploy/image/.
+CHECKOUT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=deploy/host-lib.sh
 . "$(dirname "$0")/host-lib.sh"
 
@@ -547,6 +554,38 @@ WantedBy=docker.service"
 	fi
 fi
 
+# 7. The sandbox base image: its build as a service the timer starts (docs/deploy.md, "Sandbox base image"). No
+# [Install] on the service (the timer starts it) and no start or restart here: a build takes minutes and nothing
+# waits for it. The path is the checkout's, absolute: systemd runs it without this script's working directory.
+image_unit_text="[Unit]
+Description=Flow: build and publish the sandbox base image (deploy/sandbox-image.sh)
+Wants=network-online.target
+After=network-online.target incus.service docker.service
+
+[Service]
+Type=oneshot
+Environment=PULL=1
+ExecStart=/bin/sh $CHECKOUT/deploy/sandbox-image.sh"
+if put_file "$IMAGE_UNIT_FILE" 0644 "$image_unit_text" "unit $IMAGE_UNIT"; then
+	run systemctl daemon-reload
+fi
+# The timer alone is enabled: 04:00 narrows the window of a build, Persistent catches a downtime up.
+image_timer_text="[Timer]
+OnCalendar=*-*-* 04:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target"
+if put_file "$IMAGE_TIMER_FILE" 0644 "$image_timer_text" "unit $IMAGE_TIMER"; then
+	run systemctl daemon-reload
+	run systemctl restart "$IMAGE_TIMER"
+fi
+if ! systemctl is-enabled --quiet "$IMAGE_TIMER" 2>/dev/null || ! systemctl is-active --quiet "$IMAGE_TIMER"; then
+	log "enabling $IMAGE_TIMER"
+	run systemctl enable --now --quiet "$IMAGE_TIMER"
+fi
+
 [ "$DRY_RUN" = 1 ] && {
 	log "dry run: nothing changed"
 	exit 0
@@ -580,6 +619,7 @@ iptables -C DOCKER-USER $RULE_SPEC 2>/dev/null || fail "the DOCKER-USER rule is 
 ipv6_table_ok || fail "nftables table bridge $IPV6_TABLE does not hold its rules for $BRIDGE exactly once"
 ! ipv6_kernel || [ "$(cat "$sysctl_file" 2>/dev/null)" = 1 ] || fail "IPv6 is not off on $BRIDGE ($sysctl_file)"
 systemctl is-active --quiet "$IPV6_UNIT" || fail "$IPV6_UNIT is not active"
+systemctl is-active --quiet "$IMAGE_TIMER" || fail "$IMAGE_TIMER is not active"
 systemctl show -p After incus.service | grep -qw docker.service || fail "incus.service is not ordered after docker.service"
 if [ -n "$(listen_ip)" ]; then
 	systemctl is-active --quiet "$LISTEN_UNIT" || fail "$LISTEN_UNIT is not active"
