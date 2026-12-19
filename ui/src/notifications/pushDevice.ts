@@ -1,4 +1,5 @@
 import { deletePushSubscription, putPushSubscription } from "../api";
+import { readStored } from "../shell/storage";
 
 // This browser's push subscription: asking for permission, subscribing with
 // the server's key, telling the server, and undoing it. No React here.
@@ -131,9 +132,24 @@ export async function enablePush(publicKey: string): Promise<string> {
   return sub.endpoint;
 }
 
+// RENEWING marks a subscription given up for the server's new key whose
+// replacement is not made yet: without it a failed subscribe would leave a
+// browser that looks as if push had been turned off.
+const RENEWING = "flow.push.renewing";
+
+function setRenewing(on: boolean): void {
+  try {
+    if (on) window.localStorage.setItem(RENEWING, "1");
+    else window.localStorage.removeItem(RENEWING);
+  } catch {
+    // Without storage a failed renewal stays off until Turn on.
+  }
+}
+
 // disablePush forgets the subscription on the server (best effort) and in
 // the browser.
 export async function disablePush(): Promise<void> {
+  setRenewing(false);
   const sub = await existing();
   if (!sub) return;
   try {
@@ -156,7 +172,7 @@ export async function currentEndpoint(): Promise<string | null> {
 // when the server's key changed. One whose key the browser does not say is
 // left alone: storing it would claim a key that is not known (Turn on makes
 // it anew). It never prompts and never registers a worker; failures are
-// swallowed.
+// swallowed, and a renewal cut short is made up for on the next load.
 export async function syncPush(publicKey: string): Promise<void> {
   try {
     if (pushSupport() !== "supported") return;
@@ -164,14 +180,16 @@ export async function syncPush(publicKey: string): Promise<void> {
     const reg = await registration();
     if (!reg) return;
     const old = await reg.pushManager.getSubscription();
-    if (!old) return;
-    const made = madeWith(old, keyBytes(publicKey));
+    if (!old && readStored(RENEWING) === null) return;
+    const made = old ? madeWith(old, keyBytes(publicKey)) : "other";
     if (made === "unknown") return;
     let sub = old;
-    if (made === "other") {
-      await old.unsubscribe();
+    if (!sub || made === "other") {
+      setRenewing(true);
+      await old?.unsubscribe();
       sub = await subscribe(reg.pushManager, publicKey);
     }
+    setRenewing(false);
     await store(sub, publicKey);
   } catch {
     // Next load tries again.
@@ -183,6 +201,7 @@ export async function syncPush(publicKey: string): Promise<void> {
 // service reports the endpoint gone and the server forgets it at its next
 // send. Never rejects.
 export async function dropPush(): Promise<void> {
+  setRenewing(false);
   try {
     const sub = await existing();
     if (sub) await sub.unsubscribe();

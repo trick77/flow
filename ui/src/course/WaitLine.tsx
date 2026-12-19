@@ -18,6 +18,7 @@ import type {
 } from "../api/types.gen";
 import type { SendOutcome } from "../composer/Composer";
 import type { PermissionMode } from "../contract/events.gen";
+import { isComposingKey } from "../shell/composingKey";
 import type { PlanItem } from "../timeline/fold";
 import { continueMode, DEFAULT_MODES } from "../timeline/PlanCard";
 import { AcceptanceLine } from "./AcceptanceLine";
@@ -323,6 +324,15 @@ export function WaitLine({
   // The next plan's line is free.
   const [answered, setAnswered] = useState<string | null>(null);
   const [error, setError] = useState<ErrorCode | null>(null);
+  // The plan the note and the failure are for: the next plan starts without.
+  const planId = plan?.request.requestId;
+  const [notedFor, setNotedFor] = useState(planId);
+  if (planId !== undefined && planId !== notedFor) {
+    setNotedFor(planId);
+    setAsking(false);
+    setFeedback("");
+    setError(null);
+  }
   // How far the owner picked on the chain, for the wait it was picked on.
   const [pick, setPick] = useState<{
     wait: string;
@@ -598,10 +608,7 @@ export function WaitLine({
             onChange={(e) => setFeedback(e.target.value)}
             onKeyDown={(e) => {
               if (e.repeat) return;
-              // Safari: the Enter confirming an IME candidate comes after
-              // compositionend, isComposing false, keyCode 229.
-              if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229)
-                return;
+              if (isComposingKey(e)) return;
               if (e.key !== "Enter" || e.shiftKey) return;
               e.preventDefault();
               // A bare rejection goes only through the button.

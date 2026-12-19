@@ -118,12 +118,11 @@ export function useTaskOutput(
           setState("ended");
           return;
         }
-        if (code !== "not_found") {
-          setState("failed");
-          return;
-        }
+        // A failed read is told and tried again: the next one goes on where
+        // the last good one ended.
+        if (code !== "not_found") setState("failed");
         // No output file yet: the task may still write one.
-        if (kept === "") setState("empty");
+        else if (kept === "") setState("empty");
       }
       timer = setTimeout(() => void poll(), OUTPUT_POLL_MS);
     };

@@ -1,4 +1,5 @@
 import { waitFor } from "@testing-library/react";
+import { Terminal as XTerm } from "@xterm/xterm";
 
 import { createXterm } from "./emulator";
 
@@ -54,5 +55,41 @@ describe("createXterm", () => {
     key("x", true);
     emu.dispose();
     el.remove();
+    Reflect.deleteProperty(navigator, "clipboard");
+  });
+
+  it("copies the selection over plain HTTP, where the Clipboard API is missing", () => {
+    vi.spyOn(XTerm.prototype, "hasSelection").mockReturnValue(true);
+    vi.spyOn(XTerm.prototype, "getSelection").mockReturnValue("go test ./...");
+    let copied: string | undefined;
+    Object.defineProperty(document, "execCommand", {
+      value: () => {
+        // The hidden field copyText selects.
+        copied =
+          document.querySelector<HTMLTextAreaElement>(
+            "textarea[readonly]",
+          )?.value;
+        return true;
+      },
+      configurable: true,
+      writable: true,
+    });
+    const el = document.createElement("div");
+    document.body.appendChild(el);
+    const emu = createXterm(el);
+    el.querySelector("textarea")!.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "C",
+        ctrlKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    expect(copied).toBe("go test ./...");
+    emu.dispose();
+    el.remove();
+    Reflect.deleteProperty(document, "execCommand");
+    vi.restoreAllMocks();
   });
 });

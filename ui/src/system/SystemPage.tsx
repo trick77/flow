@@ -133,8 +133,8 @@ function useStatus() {
   return { status, sandbox, failed, now };
 }
 
-// Loaded is a read's last answer for the range it was asked for, or why it
-// failed.
+// Loaded is a read's last answer for the range it was asked for, and why the
+// newest read failed if it did.
 interface Loaded<R, T> {
   range: R;
   data?: T;
@@ -158,7 +158,13 @@ function useRanged<R extends string, T>(
           if (alive) setLoaded({ range, data });
         },
         (err: unknown) => {
-          if (alive) setLoaded({ range, failed: errorCode(err) });
+          if (!alive) return;
+          // The failure shows, the range's last good answer stays.
+          setLoaded((l) => ({
+            range,
+            data: l?.range === range ? l.data : undefined,
+            failed: errorCode(err),
+          }));
         },
       );
     };

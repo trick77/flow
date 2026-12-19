@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { checkEgress, errorCode, getEgress, setEgressMode } from "../api";
@@ -123,15 +123,26 @@ export function NetworkSection({
   const [modeError, setModeError] = useState(false);
   const [saving, setSaving] = useState(false);
 
+  // Only the newest read's answer counts, and none begun before an overview
+  // of our own (take): an older one never overwrites it.
+  const generation = useRef(0);
   const load = useCallback(() => {
+    const gen = ++generation.current;
     getEgress().then(
       (v) => {
+        if (gen !== generation.current) return;
         setO(v);
         setError(null);
       },
-      (err: unknown) => setError(errorCode(err)),
+      (err: unknown) => {
+        if (gen === generation.current) setError(errorCode(err));
+      },
     );
   }, []);
+  const take = (v: EgressOverview) => {
+    generation.current++;
+    setO(v);
+  };
   useEffect(() => {
     load();
   }, [load, waiting]);
@@ -154,7 +165,7 @@ export function NetworkSection({
     setModeError(false);
     setEgressMode(m).then(
       (v) => {
-        setO(v);
+        take(v);
         setSaving(false);
       },
       () => {
@@ -166,7 +177,7 @@ export function NetworkSection({
 
   return (
     <div className="eg-sec">
-      <EgressStatus o={o} onChecked={setO} />
+      <EgressStatus o={o} onChecked={take} />
       <p className="eg-today">
         {t("today", {
           connections: formatNumber(o.today.connections),

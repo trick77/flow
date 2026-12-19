@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { formatDate, formatTime } from "../i18n/format";
 import { Icon, type IconName } from "../shell";
+import { isComposingKey } from "../shell/composingKey";
 import { useChatState } from "./ChatProvider";
 import { ChatTimeline } from "./ChatTimeline";
 
@@ -196,11 +197,7 @@ export function ChatPanel({
               disabled={chat.pending}
               onChange={(e) => chat.setDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (
-                  e.key !== "Enter" ||
-                  e.shiftKey ||
-                  e.nativeEvent.isComposing
-                )
+                if (e.key !== "Enter" || e.shiftKey || isComposingKey(e))
                   return;
                 e.preventDefault();
                 // Nothing leaves while an answer runs (the server answers

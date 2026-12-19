@@ -665,6 +665,44 @@ describe("WaitLine", () => {
       });
     });
 
+    it("starts the next plan without the note of the one before", async () => {
+      const calls = routeFetch({
+        "POST /api/sessions/s1/plans/p-1": new Response(null, { status: 204 }),
+      });
+      const { rerender } = render(
+        <Line c={planning} p={plan()} now={at} idle={false} />,
+      );
+      const note = () =>
+        screen.queryByRole("textbox", {
+          name: "What should the agent change?",
+        });
+      fireEvent.click(screen.getByRole("button", { name: "Ask for changes" }));
+      fireEvent.change(note()!, { target: { value: "Split Uri out." } });
+      fireEvent.click(screen.getByRole("button", { name: "Send feedback" }));
+      await waitFor(() => expect(calls).toHaveLength(1));
+      const next: PlanItem = {
+        ...plan(),
+        key: "plan:p-2",
+        request: { requestId: "p-2", plan: "# v2" },
+      };
+      rerender(<Line c={planning} p={next} now={at} idle={false} />);
+      expect(note()).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Ask for changes" }));
+      expect(note()).toHaveValue("");
+    });
+
+    it("leaves an Enter that confirms an input method's candidate alone", () => {
+      const calls = routeFetch({});
+      render(<Line c={planning} p={plan()} now={at} idle={false} />);
+      fireEvent.click(screen.getByRole("button", { name: "Ask for changes" }));
+      const note = screen.getByRole("textbox", {
+        name: "What should the agent change?",
+      });
+      fireEvent.change(note, { target: { value: "東京" } });
+      fireEvent.keyDown(note, { key: "Enter", keyCode: 229 });
+      expect(calls).toHaveLength(0);
+    });
+
     it("approves a spec session's plan without a mode: it stays in plan", async () => {
       const calls = routeFetch({
         "POST /api/sessions/s1/plans/p-1": new Response(null, { status: 204 }),

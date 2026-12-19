@@ -101,6 +101,25 @@ describe("PreviewCard", () => {
     expect(screen.getByRole("button", { name: en.previewOpen })).toBeDisabled();
   });
 
+  it("copies an address over plain HTTP, where the Clipboard API is missing", async () => {
+    serve([]);
+    const exec = vi.fn(() => true);
+    Object.defineProperty(document, "execCommand", {
+      value: exec,
+      configurable: true,
+      writable: true,
+    });
+    inSession(port);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: en.previewCopy }));
+    });
+    expect(exec).toHaveBeenCalledWith("copy");
+    expect(
+      await screen.findByRole("button", { name: en.previewCopied }),
+    ).toBeInTheDocument();
+    Reflect.deleteProperty(document, "execCommand");
+  });
+
   it("offers six files and opens the header's list for the rest", async () => {
     serve([]);
     stubOpen();

@@ -12,6 +12,23 @@ export function left(at: string, now: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
+// TimeLeft is the time a question stays open, counting down. Mount it per
+// question (key): its clock starts at the question's arrival, not at the
+// last tick of the one before.
+function TimeLeft({ at }: { at: string }) {
+  const { t } = useTranslation("egress");
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return (
+    <span className="eg-left" aria-live="off">
+      {t("left", { time: left(at, now) })}
+    </span>
+  );
+}
+
 // ASK_BANNER_ID is the banner's element: the sidebar's network row brings it
 // into focus.
 export const ASK_BANNER_ID = "egress-asks";
@@ -35,17 +52,10 @@ export function AskBanner({
 }) {
   const { t } = useTranslation("egress");
   const ask = asks[0];
-  const [now, setNow] = useState(() => Date.now());
   const [sending, setSending] = useState<string | null>(null);
   const [failed, setFailed] = useState<{ id: string; text: string } | null>(
     null,
   );
-  const live = ask !== undefined;
-  useEffect(() => {
-    if (!live) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [live]);
   if (!ask) return null;
 
   const answer = (kind: EgressAnswerKind) => {
@@ -134,9 +144,7 @@ export function AskBanner({
         >
           {t("answerBlock")}
         </button>
-        <span className="eg-left" aria-live="off">
-          {t("left", { time: left(ask.expiresAt, now) })}
-        </span>
+        <TimeLeft key={ask.id} at={ask.expiresAt} />
         {asks.length > 1 && (
           <span className="eg-more">+{formatNumber(asks.length - 1)}</span>
         )}

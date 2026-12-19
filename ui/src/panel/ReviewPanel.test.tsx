@@ -181,6 +181,49 @@ describe("ReviewPanel: a changed HTML page", () => {
   const ID = "0190a1b2-c3d4-7e5f-8a9b-0123456789ab";
   const TICKET = `/api/sessions/${ID}/previews/0/ticket?to=%2Fapp-dir%2Fweb%2Fmy%2520page.html`;
 
+  it("opens pages of another session's worktrees by the ports of the one on screen", async () => {
+    serve({
+      [`/api/sessions/${ID}/repos/r1/diff`]: [
+        {
+          status: 200,
+          body: {
+            ...empty,
+            files: [
+              {
+                path: "web/my page.html",
+                change: "added",
+                added: 3,
+                removed: 0,
+                hunks: [],
+              },
+            ],
+          },
+        },
+      ],
+      "/api/sessions/s-build/previews": [{ status: 200, body: { items: [] } }],
+    });
+    render(
+      <PreviewProvider sessionId="s-build" enabled>
+        <ReviewPanel
+          sessionId={ID}
+          previewsOf="s-build"
+          branch="feat/x"
+          noRepos={false}
+          worktrees={[
+            { ...wt("r1", "org/app"), path: "/w/.sessions/s/app-dir" },
+          ]}
+          rev={0}
+          onRepo={vi.fn()}
+          onRefresh={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </PreviewProvider>,
+    );
+    expect(
+      await screen.findByRole("button", { name: en.openPage }),
+    ).toBeInTheDocument();
+  });
+
   it("opens a page that is still there in a new tab, signed in", async () => {
     const calls = serve({
       [`/api/sessions/${ID}/repos/r1/diff`]: [

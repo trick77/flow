@@ -296,6 +296,24 @@ describe("AskBanner", () => {
     expect(calls.map((c) => c.body)).toEqual([{ answer: "pattern" }]);
   });
 
+  it("counts from the moment a question arrives, not from the mount", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime("2026-12-11T09:00:00Z");
+      const { rerender } = render(
+        <AskBanner asks={[]} onAnswered={() => {}} />,
+      );
+      vi.setSystemTime("2026-12-11T10:00:00Z");
+      rerender(<AskBanner asks={[ask("a")]} onAnswered={() => {}} />);
+      const shown = () => document.querySelector(".eg-left");
+      expect(shown()).toHaveTextContent("10:00");
+      act(() => void vi.advanceTimersByTime(1000));
+      expect(shown()).toHaveTextContent("9:59");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows the description of the ask shown, none without one", () => {
     const { rerender } = render(
       <AskBanner
@@ -334,6 +352,42 @@ describe("NetworkSection", () => {
       { mode: "strict" },
       { mode: "off" },
     ]);
+  });
+
+  it("never lets an older read overwrite a newer one or the mode just set", async () => {
+    const held: ((r: Response) => void)[] = [];
+    const hold = () =>
+      new Promise<Response>((r) => {
+        held.push(r);
+      }) as unknown as Response;
+    routeFetch({
+      "GET /api/egress": [hold, hold, hold],
+      "PUT /api/egress/mode": json(200, overview({ mode: "strict" })),
+    });
+    const view = (waiting: number) => (
+      <NetworkSection waiting={waiting} onManage={() => {}} />
+    );
+    const { rerender } = render(view(0));
+    await waitFor(() => expect(held).toHaveLength(1));
+    rerender(view(1));
+    await waitFor(() => expect(held).toHaveLength(2));
+    const today = (connections: number) =>
+      json(200, overview({ today: { connections, blocked: 0, waiting: 0 } }));
+    act(() => {
+      held[1](today(22));
+      held[0](today(11));
+    });
+    await screen.findByText(/Today: 22 connections/);
+    expect(screen.queryByText(/Today: 11 connections/)).toBeNull();
+
+    // A read under way when the owner picks another mode.
+    rerender(view(2));
+    await waitFor(() => expect(held).toHaveLength(3));
+    fireEvent.click(screen.getByRole("radio", { name: /Strict/ }));
+    await screen.findByText(/Today: 1'284 connections/);
+    await act(async () => held[2](today(33)));
+    expect(screen.queryByText(/Today: 33 connections/)).toBeNull();
+    expect(screen.getByRole("radio", { name: /Strict/ })).toBeChecked();
   });
 
   it("marks unseen unapproved hosts by the way to the lists", async () => {

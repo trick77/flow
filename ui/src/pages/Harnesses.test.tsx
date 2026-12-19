@@ -39,6 +39,30 @@ describe("Harnesses", () => {
     expect(screen.queryByText(en.harnessRebuild)).not.toBeInTheDocument();
   });
 
+  it("takes the outdated pill down once the sandbox is rebuilt", async () => {
+    const claude = {
+      id: "claude",
+      name: "Claude Code",
+      pinned: "2.1.336",
+      updateAvailable: false,
+    };
+    routeFetch({
+      "GET /api/harnesses": [
+        json(200, [{ ...claude, outdated: true }]),
+        json(500, { code: "internal" }),
+        json(200, [{ ...claude, outdated: false }]),
+      ],
+    });
+    const { rerender } = render(<Harnesses sandbox={{ state: "warm" }} />);
+    await screen.findByText(en.harnessOutdated);
+    // A failed read keeps the list shown.
+    await act(async () => rerender(<Harnesses sandbox={{ state: "setup" }} />));
+    expect(screen.getByText(en.harnessOutdated)).toBeInTheDocument();
+    await act(async () => rerender(<Harnesses sandbox={{ state: "warm" }} />));
+    expect(screen.queryByText(en.harnessOutdated)).toBeNull();
+    expect(screen.getByText("Claude Code")).toBeInTheDocument();
+  });
+
   it("shows why the list failed", async () => {
     await renderList(json(500, { code: "internal" }));
     expect(screen.getByRole("alert")).toHaveTextContent(

@@ -254,13 +254,28 @@ function Device() {
 function KindSwitches({ initial }: { initial: Profile }) {
   const { t } = useTranslation("notifications");
   const [kinds, setKinds] = useState(() => kindsOf(initial));
+  // The switches whose save is in flight: each holds until its answer, and
+  // an answer sets its own switch alone (it may be older than another's).
+  const saving = useRef(new Set<Kind>());
+  const [held, setHeld] = useState<ReadonlySet<Kind>>(() => new Set());
+  const hold = (field: Kind, on: boolean) => {
+    if (on) saving.current.add(field);
+    else saving.current.delete(field);
+    setHeld(new Set(saving.current));
+  };
   const toggle = (field: Kind, value: boolean) => {
+    if (saving.current.has(field)) return;
     const slot = `push-kind-${field}`;
     clear(slot);
+    hold(field, true);
     setKinds((k) => ({ ...k, [field]: value }));
     updateProfile({ [field]: value }).then(
-      (p) => setKinds(kindsOf(p)),
+      (p) => {
+        hold(field, false);
+        setKinds((k) => ({ ...k, [field]: p[field] }));
+      },
       (err: unknown) => {
+        hold(field, false);
         setKinds((k) => ({ ...k, [field]: !value }));
         failed(
           slot,
@@ -290,6 +305,7 @@ function KindSwitches({ initial }: { initial: Profile }) {
             <input
               type="checkbox"
               checked={kinds[field]}
+              disabled={held.has(field)}
               onChange={(e) => toggle(field, e.target.checked)}
             />
             <span className="box" aria-hidden="true">

@@ -93,6 +93,41 @@ describe("NotificationsSection", () => {
     expect(screen.queryByRole("button", { name: en.turnOn })).toBeNull();
   });
 
+  it("holds a switch while it saves, and an answer sets no other switch", async () => {
+    const held: ((r: Response) => void)[] = [];
+    const hold = () =>
+      new Promise<Response>((r) => {
+        held.push(r);
+      }) as unknown as Response;
+    const calls = await renderSection({
+      "GET /api/push": json(200, on),
+      "PATCH /api/profile": hold,
+    });
+    fireEvent.click(kinds());
+    const done = screen.getByRole("checkbox", { name: en.turnDone });
+    const failed = screen.getByRole("checkbox", { name: en.turnFailed });
+    await act(async () => fireEvent.click(done));
+    await act(async () => fireEvent.click(failed));
+    expect(done).toBeDisabled();
+    expect(calls.filter((c) => c.method === "PATCH")).toHaveLength(2);
+    // The second save answers first; the first one's answer was read before it.
+    await act(async () =>
+      held[1](
+        json(200, {
+          ...profile,
+          notifyTurnDone: false,
+          notifyTurnFailed: false,
+        }),
+      ),
+    );
+    await act(async () =>
+      held[0](json(200, { ...profile, notifyTurnDone: false })),
+    );
+    expect(done).not.toBeChecked();
+    expect(failed).not.toBeChecked();
+    expect(done).toBeEnabled();
+  });
+
   it("saves a switch at once and puts it back when the save fails", async () => {
     const calls = await renderSection({
       "GET /api/push": json(200, on),

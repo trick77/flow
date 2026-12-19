@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import { Icon } from "../shell/Icon";
+import { isComposingKey } from "../shell/composingKey";
 import { usePopup } from "../shell/useMenu";
 
 export interface PickerOption<T extends string> {
@@ -180,7 +181,7 @@ function SearchList<T extends string>({
         move(e.key === "ArrowDown" ? 1 : -1);
         return;
       case "Enter": {
-        if (e.nativeEvent.isComposing) return;
+        if (isComposingKey(e)) return;
         e.preventDefault();
         const o = shown[current];
         if (o && !o.disabled) onPick(o.value);

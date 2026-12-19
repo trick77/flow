@@ -81,6 +81,17 @@ describe("LogPage", () => {
     expect(within(rowButton("boom")).getByText("project=alpha")).toBeVisible();
   });
 
+  it("reads the list again on a new record after its first read failed", async () => {
+    routeFetch({
+      "GET /api/logs": [json(500, { code: "internal" }), page([rec(1)])],
+    });
+    const view = renderPage();
+    await screen.findByText(resources.en.errors.internal);
+    view.rerender({ logRev: 1 });
+    await screen.findByText("message 1");
+    expect(screen.queryByText(resources.en.errors.internal)).toBeNull();
+  });
+
   it("reads again from the top when a filter changes", async () => {
     const calls = routeFetch({ "GET /api/logs": page([rec(1)]) });
     renderPage();

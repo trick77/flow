@@ -861,6 +861,7 @@ function RepoEditor({
     | { state: "failed" }
   >({ state: "loading" });
   const ask = (fullName: string) => {
+    if (sending) return;
     const r = project.repos.find(
       (x) => repoKey(x.fullName) === repoKey(fullName),
     );
@@ -926,7 +927,9 @@ function RepoEditor({
       role="group"
       aria-label={t("reposIn", { name: project.name })}
     >
-      <fieldset className="pcard-repos-ed" disabled={sending}>
+      {/* Not disabled while a request runs: that would take the focus out of
+          the search it was picked in. busy drops the picks instead. */}
+      <fieldset className="pcard-repos-ed" aria-busy={sending}>
         <span className="sr" id={labelId}>
           {t("reposIn", { name: project.name })}
         </span>
@@ -940,6 +943,7 @@ function RepoEditor({
               setSource({ kind: "offer", expired: true });
             }}
             onFailed={setListFailed}
+            busy={sending}
             labelId={labelId}
           />
         ) : (
@@ -949,6 +953,7 @@ function RepoEditor({
           <RepoByName
             chosen={chosen}
             onAdd={add}
+            busy={sending}
             label={connected ? t("byNameOr") : t("byName")}
           />
         )}

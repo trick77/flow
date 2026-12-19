@@ -123,6 +123,39 @@ describe("syncPush", () => {
     });
   });
 
+  it("makes up on the next load for a renewal whose subscribe failed", async () => {
+    const p = install({ permission: "granted", subscribed: KEY });
+    const calls = routeFetch({ "PUT /api/push/subscription": json(204) });
+    const reg = await navigator.serviceWorker.getRegistration();
+    vi.spyOn(reg!.pushManager, "subscribe").mockRejectedValueOnce(
+      new Error("push service unreachable"),
+    );
+    await syncPush(OTHER);
+    expect(p.subscription).toBeNull();
+    expect(calls).toEqual([]);
+    await syncPush(OTHER);
+    expect([...p.subscribeKeys[0]]).toEqual([251, 255, 254]);
+    expect(calls[0].body).toMatchObject({ applicationServerKey: OTHER });
+    // Made up for: a subscription turned off later stays off.
+    await p.subscription!.unsubscribe();
+    await syncPush(OTHER);
+    expect(p.subscription).toBeNull();
+  });
+
+  it("does not renew what was turned off meanwhile", async () => {
+    const p = install({ permission: "granted", subscribed: KEY });
+    routeFetch({});
+    const reg = await navigator.serviceWorker.getRegistration();
+    vi.spyOn(reg!.pushManager, "subscribe").mockRejectedValueOnce(
+      new Error("push service unreachable"),
+    );
+    await syncPush(OTHER);
+    await disablePush();
+    await syncPush(OTHER);
+    expect(p.subscription).toBeNull();
+    expect(p.subscribeKeys).toEqual([]);
+  });
+
   it("does nothing without permission", async () => {
     const calls = routeFetch({});
     const p = install({ permission: "default", subscribed: KEY });

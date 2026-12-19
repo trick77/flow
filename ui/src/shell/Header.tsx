@@ -7,6 +7,7 @@ import type { McpServerState } from "../contract/events.gen";
 import { formatNumber } from "../i18n/format";
 import { projectBadge } from "./badge";
 import { shortBranch } from "./branch";
+import { isComposingKey } from "./composingKey";
 import { MenuButton } from "./drawer";
 import { Icon } from "./Icon";
 import { McpChip } from "./McpChip";
@@ -62,7 +63,7 @@ function Title({
     setDraft(title);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+    if (e.key === "Enter" && !isComposingKey(e)) {
       e.preventDefault();
       done(true, true);
     } else if (e.key === "Escape") {

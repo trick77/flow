@@ -2,6 +2,8 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XTerm, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 
+import { copyText } from "../pages/clipboard";
+
 // Emulator is the drawer's view of the terminal emulator: xterm.js in the app,
 // a fake in tests (jsdom cannot lay out xterm).
 export interface Emulator {
@@ -80,7 +82,7 @@ export function createXterm(el: HTMLElement): Emulator {
     const key = ev.key.toLowerCase();
     if (key === "c" && term.hasSelection()) {
       ev.preventDefault();
-      void navigator.clipboard?.writeText(term.getSelection());
+      void copyText(term.getSelection());
       return false;
     }
     if (key === "v") {

@@ -6,6 +6,7 @@ import type { Answer, ErrorCode } from "../api/types.gen";
 import type { Provider, Question } from "../contract/events.gen";
 import { formatNumber } from "../i18n/format";
 import { Icon } from "../shell/Icon";
+import { isComposingKey } from "../shell/composingKey";
 import { useAgentName } from "./agentName";
 import type { QuestionItem } from "./fold";
 
@@ -176,11 +177,7 @@ function Choices({
           onChange={(e) => onOther(e.target.value)}
           onKeyDown={(e) => {
             if (e.repeat) return;
-            // Safari: the Enter confirming an IME candidate comes after
-            // compositionend, isComposing false, keyCode 229.
-            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
-              return;
-            }
+            if (isComposingKey(e)) return;
             if (e.key !== "Enter") return;
             e.preventDefault();
             onEnter();

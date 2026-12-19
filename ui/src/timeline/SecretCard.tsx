@@ -11,6 +11,7 @@ import { errorCode, provideSecret, replyPermission } from "../api";
 import type { ErrorCode } from "../api/types.gen";
 import type { PermissionDecision, Provider } from "../contract/events.gen";
 import { Icon } from "../shell/Icon";
+import { isComposingKey } from "../shell/composingKey";
 import { useAgentName } from "./agentName";
 import type { PermissionItem } from "./fold";
 
@@ -143,7 +144,7 @@ function Pending({
   };
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey)) return;
-    if (e.nativeEvent.isComposing) return;
+    if (isComposingKey(e)) return;
     e.preventDefault();
     handOver();
   };

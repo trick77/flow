@@ -170,6 +170,29 @@ describe("SystemPage", () => {
     });
   });
 
+  it("keeps a range's numbers through a failed poll and says why", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const calls = routes({
+        "GET /api/system/operations": [
+          json(200, operations),
+          json(503, { code: "sandbox_unavailable" }),
+        ],
+      });
+      await show();
+      const ops = section(en.operations);
+      expect(within(ops).getByText("248")).toBeInTheDocument();
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(urls(calls, "/api/system/operations")).toHaveLength(2);
+      expect(within(ops).getByRole("alert")).toBeVisible();
+      expect(within(ops).getByText("248")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("polls while visible, after a failure too, and stops on unmount", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {

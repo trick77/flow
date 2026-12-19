@@ -103,6 +103,23 @@ describe("TaskOutputView", () => {
     );
   });
 
+  it("goes on reading after a failed read, from where it was", async () => {
+    const calls = routeFetch({
+      [PATH]: [
+        page("a\n", 0, 2),
+        json(503, { code: "sandbox_unavailable" }),
+        page("b\n", 2, 4),
+      ],
+    });
+    render(view());
+    await settle();
+    await tick();
+    expect(output().textContent).toBe("a\n");
+    await tick();
+    expect(calls[2].url).toContain("offset=2");
+    expect(output().textContent).toBe("a\nb\n");
+  });
+
   it("reads an ended task's output to its end, then stops", async () => {
     const calls = routeFetch({
       [PATH]: [

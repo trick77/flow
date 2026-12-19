@@ -124,6 +124,12 @@ describe("SearchPalette", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("opens nothing on an Enter that confirms an input method's candidate", () => {
+    const { onSelect } = palette();
+    fireEvent.keyDown(input(), { key: "Enter", keyCode: 229 });
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
   it("closes on Escape and on a click beside it, not inside", () => {
     const { onClose } = palette();
     fireEvent.mouseDown(screen.getByRole("dialog"));

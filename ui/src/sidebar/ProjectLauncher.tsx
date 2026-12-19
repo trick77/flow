@@ -15,6 +15,7 @@ import { matches } from "../composer/Picker";
 import { formatNumber } from "../i18n/format";
 import { Icon } from "../shell/Icon";
 import { ProjectBadge } from "../shell/ProjectBadge";
+import { isComposingKey } from "../shell/composingKey";
 import { byLastUse, nest, shelved } from "./group";
 import { isScratch } from "./scratch";
 
@@ -158,7 +159,7 @@ export function ProjectLauncher({
         return;
       }
       case "Enter": {
-        if (e.nativeEvent.isComposing) return;
+        if (isComposingKey(e)) return;
         e.preventDefault();
         const o: Option | undefined = options[current];
         if (o?.project) onPick(o.project.id);

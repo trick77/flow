@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { overrideCourse, sendMessage } from "../api";
+import { overrideCourse } from "../api";
 import type { Course } from "../api/types.gen";
 import { Dot } from "./Dot";
 import { firstRepo, refused, repoName, short, stepOf } from "./model";
+import type { Say } from "./WaitLine";
 import "./course.css";
 
 // RefusalCard is the one place Flow stops the agent: shown while its merge
@@ -13,14 +14,26 @@ import "./course.css";
 export function RefusalCard({
   sessionId,
   course,
+  say,
 }: {
   sessionId: string;
   course: Course;
+  say: Say;
 }) {
   const { t } = useTranslation("course");
-  const [busy, setBusy] = useState(false);
+  const [passing, setPassing] = useState(false);
+  const [passFailed, setPassFailed] = useState(false);
+  // This card sent a message: say's failure is its own, not a wait line's.
+  const [told, setTold] = useState(false);
+  // say holds the buttons until the message shows, so a second click does
+  // not send it again.
+  const busy = passing || say.held;
   // What failed: the pass itself, or only the message telling the agent.
-  const [failed, setFailed] = useState<"override" | "message" | null>(null);
+  const failed = passFailed
+    ? "override"
+    : told && say.failed
+      ? "message"
+      : null;
   // The refused merge: with several repositories, the one of the repository
   // the command merges in. course.head is the first repository's HEAD;
   // another one's is the HEAD its merge was refused on (the step's commit).
@@ -65,27 +78,26 @@ export function RefusalCard({
       : []),
   ];
 
-  const say = (text: string) =>
-    sendMessage(sessionId, { clientId: crypto.randomUUID(), text });
-  const run = (f: () => Promise<unknown>) => {
-    setBusy(true);
-    setFailed(null);
-    f()
-      .catch(() => setFailed("message"))
-      .finally(() => setBusy(false));
+  const tell = (text: string) => {
+    setPassFailed(false);
+    setTold(true);
+    say.say(text);
   };
-  const pass = async () => {
-    try {
-      await overrideCourse(sessionId, at ?? "");
-    } catch {
-      setFailed("override");
-      return;
-    }
-    await say(
-      multi
-        ? t("overrideTextIn", { head, repo: name })
-        : t("overrideText", { head }),
-    );
+  const pass = () => {
+    setPassing(true);
+    setPassFailed(false);
+    setTold(false);
+    overrideCourse(sessionId, at ?? "")
+      .then(
+        () =>
+          tell(
+            multi
+              ? t("overrideTextIn", { head, repo: name })
+              : t("overrideText", { head }),
+          ),
+        () => setPassFailed(true),
+      )
+      .finally(() => setPassing(false));
   };
   const count = missing.length;
   const title = !multi
@@ -121,9 +133,7 @@ export function RefusalCard({
           type="button"
           className="cs-btn pri"
           disabled={busy}
-          onClick={() =>
-            run(() => say(reviewMissing ? t("askReviewText") : askPush))
-          }
+          onClick={() => tell(reviewMissing ? t("askReviewText") : askPush)}
         >
           {reviewMissing ? t("askReview") : t("askPush")}
         </button>
@@ -132,7 +142,7 @@ export function RefusalCard({
             type="button"
             className="cs-btn"
             disabled={busy}
-            onClick={() => run(pass)}
+            onClick={pass}
           >
             {t("override", { head })}
           </button>

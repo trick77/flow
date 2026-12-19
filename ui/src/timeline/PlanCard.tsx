@@ -7,6 +7,7 @@ import { aboveCap } from "../composer/catalog";
 import { modeKeys } from "../composer/modes";
 import type { PermissionMode } from "../contract/events.gen";
 import { Icon } from "../shell/Icon";
+import { isComposingKey } from "../shell/composingKey";
 import type { PlanItem } from "./fold";
 import { CopyButton, Markdown } from "./Markdown";
 
@@ -157,11 +158,7 @@ export function PlanCard({
             onChange={(e) => setFeedback(e.target.value)}
             onKeyDown={(e) => {
               if (e.repeat) return;
-              // Safari: the Enter confirming an IME candidate comes after
-              // compositionend, isComposing false, keyCode 229.
-              if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
-                return;
-              }
+              if (isComposingKey(e)) return;
               if (e.key !== "Enter" || e.shiftKey) return;
               e.preventDefault();
               // A bare rejection goes only through the button.

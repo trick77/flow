@@ -1,12 +1,33 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 
 import type { Course, CourseStep } from "../api/types.gen";
 import { json, routeFetch } from "../test/routeFetch";
 import i18n from "../i18n";
 import { current, shownSteps, summary } from "./model";
 import { RefusalCard } from "./RefusalCard";
+import { useSay } from "./WaitLine";
 
 const HEAD = "4f2a9c1d0e";
+
+// Card shows the refusal as the session view does, its sends through useSay.
+function Card({
+  course,
+  idle = true,
+  onSend,
+}: {
+  course: Course;
+  idle?: boolean;
+  onSend?: Parameters<typeof useSay>[3];
+}) {
+  const say = useSay("s1", course, idle, onSend);
+  return <RefusalCard sessionId="s1" course={course} say={say} />;
+}
 
 const step = (
   id: CourseStep["id"],
@@ -291,8 +312,7 @@ describe("shownSteps", () => {
 describe("RefusalCard", () => {
   it("is not there while the merge is not refused", () => {
     const { container } = render(
-      <RefusalCard
-        sessionId="s1"
+      <Card
         course={{ ...refusedCourse, steps: refusedCourse.steps.slice(0, 4) }}
       />,
     );
@@ -301,8 +321,7 @@ describe("RefusalCard", () => {
 
   it("counts a gate that failed on HEAD as the stamp the refusal missed", () => {
     render(
-      <RefusalCard
-        sessionId="s1"
+      <Card
         course={{
           ...refusedCourse,
           steps: refusedCourse.steps.map((s) =>
@@ -324,7 +343,7 @@ describe("RefusalCard", () => {
     const calls = routeFetch({
       "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
     });
-    render(<RefusalCard sessionId="s1" course={refusedCourse} />);
+    render(<Card course={refusedCourse} />);
     expect(
       screen.getByText("Merge refused: 1 stamp missing for 4f2a9c1"),
     ).toBeInTheDocument();
@@ -344,7 +363,7 @@ describe("RefusalCard", () => {
       }),
       "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
     });
-    render(<RefusalCard sessionId="s1" course={refusedCourse} />);
+    render(<Card course={refusedCourse} />);
     fireEvent.click(
       screen.getByRole("button", { name: "Merge anyway, once for 4f2a9c1" }),
     );
@@ -355,6 +374,38 @@ describe("RefusalCard", () => {
     });
   });
 
+  it("holds its buttons after the message went out, until its turn shows", async () => {
+    routeFetch({
+      "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
+    });
+    const onSend = vi.fn<NonNullable<Parameters<typeof useSay>[3]>>();
+    const { rerender } = render(
+      <Card course={refusedCourse} onSend={onSend} />,
+    );
+    const ask = screen.getByRole("button", { name: "Ask for the code review" });
+    fireEvent.click(ask);
+    // The message is out, its turn not shown yet.
+    await act(async () => {
+      expect(await onSend.mock.calls[0][1]).toEqual({ ok: true });
+    });
+    expect(ask).toBeDisabled();
+    rerender(<Card course={refusedCourse} idle={false} />);
+    expect(ask).toBeEnabled();
+  });
+
+  it("says so when the message does not reach the session", async () => {
+    routeFetch({
+      "POST /api/sessions/s1/messages": json(500, { code: "internal" }),
+    });
+    render(<Card course={refusedCourse} />);
+    const ask = screen.getByRole("button", { name: "Ask for the code review" });
+    fireEvent.click(ask);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      i18n.t("messageFailed", { ns: "course" }),
+    );
+    expect(ask).toBeEnabled();
+  });
+
   it("says so when the pass does not reach the session", async () => {
     routeFetch({
       "POST /api/sessions/s1/course/override": json(409, {
@@ -362,7 +413,7 @@ describe("RefusalCard", () => {
         message: "not running",
       }),
     });
-    render(<RefusalCard sessionId="s1" course={refusedCourse} />);
+    render(<Card course={refusedCourse} />);
     fireEvent.click(
       screen.getByRole("button", { name: "Merge anyway, once for 4f2a9c1" }),
     );

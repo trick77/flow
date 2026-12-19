@@ -60,6 +60,7 @@ export function McpServers() {
   // known shows as is.
   const [names, setNames] = useState<Map<string, string>>(new Map());
   const [editing, setEditing] = useState<string | null>(null);
+  const [reads, setReads] = useState(0);
 
   useEffect(() => {
     let live = true;
@@ -68,9 +69,19 @@ export function McpServers() {
         if (live) setListed({ kind: "ready", servers: answer.servers });
       },
       (err: unknown) => {
-        if (live) setListed({ kind: "failed", code: errorCode(err) });
+        if (live)
+          setListed((l) =>
+            l.kind === "ready" ? l : { kind: "failed", code: errorCode(err) },
+          );
       },
     );
+    return () => {
+      live = false;
+    };
+  }, [reads]);
+
+  useEffect(() => {
+    let live = true;
     listProjects().then(
       (answer) => {
         if (live)
@@ -83,9 +94,11 @@ export function McpServers() {
     };
   }, []);
 
-  const put = (server: McpServer) =>
+  const put = (server: McpServer) => {
+    // No list to put it into: it is read again, and holds the saved one.
+    if (listed.kind !== "ready") setReads((n) => n + 1);
     setListed((l) => {
-      if (l.kind !== "ready") return { kind: "ready", servers: [server] };
+      if (l.kind !== "ready") return l;
       const known = l.servers.some((s) => s.id === server.id);
       return {
         ...l,
@@ -94,6 +107,7 @@ export function McpServers() {
           : [...l.servers, server],
       };
     });
+  };
   const removed = (id: string) =>
     setListed((l) =>
       l.kind === "ready"
