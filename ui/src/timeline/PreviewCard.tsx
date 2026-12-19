@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { formatNumber } from "../i18n/format";
-import { copyText } from "../pages/clipboard";
 import {
   portStatus,
   readsOf,
@@ -10,6 +9,7 @@ import {
   usePreviewSession,
 } from "../preview";
 import type { PreviewItem } from "./fold";
+import { CopyButton } from "./Markdown";
 
 // MAX_FILES: file buttons on a card; the rest are in the header's list.
 export const MAX_FILES = 6;
@@ -56,7 +56,6 @@ export function PreviewCard({
 }) {
   const { t } = useTranslation("timeline");
   const session = usePreviewSession();
-  const [copied, setCopied] = useState<string | null>(null);
   const hasPorts = item.ports.length > 0;
   const root = useWatchPorts(hasPorts);
   // The reads before the card appeared do not count; one is asked for now.
@@ -71,11 +70,6 @@ export function PreviewCard({
     void preview.open(port, to).then((opened) => {
       // The header's list shows an opened stray at once.
       if (opened && port !== 0) refresh?.();
-    });
-  };
-  const copy = (url: string) => {
-    void copyText(url).then((ok) => {
-      if (ok) setCopied(url);
     });
   };
 
@@ -118,18 +112,11 @@ export function PreviewCard({
                 >
                   {t("previewOpen")}
                 </button>
-                <button
-                  type="button"
+                <CopyButton
+                  text={p.url}
+                  label={t("previewCopy")}
                   className="btn sm ghost"
-                  onClick={() => copy(p.url)}
-                >
-                  <span
-                    key={copied === p.url ? "copied" : "idle"}
-                    className={copied === p.url ? "swap" : undefined}
-                  >
-                    {copied === p.url ? t("previewCopied") : t("previewCopy")}
-                  </span>
-                </button>
+                />
               </span>
             </div>
           );
