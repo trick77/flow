@@ -8,7 +8,7 @@ export interface Part {
   hit: boolean;
 }
 
-interface SearchResult {
+export interface SearchResult {
   session: SessionSummary;
   title: Part[];
   project: Part[];
