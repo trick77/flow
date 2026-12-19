@@ -4,6 +4,7 @@
 package relay
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -39,26 +40,18 @@ type Stream struct {
 	Retry, MaxRetry, Heartbeat time.Duration
 }
 
-func (s Stream) retry() time.Duration {
-	if s.Retry > 0 {
-		return s.Retry
-	}
-	return time.Second
-}
+// The defaults of Stream's waits, for every stream a browser reads (sessions, chats, the app stream's keepalive).
+const (
+	DefaultRetry     = time.Second
+	DefaultMaxRetry  = 30 * time.Second
+	DefaultHeartbeat = 15 * time.Second
+)
 
-func (s Stream) maxRetry() time.Duration {
-	if s.MaxRetry > 0 {
-		return s.MaxRetry
-	}
-	return 30 * time.Second
-}
+func (s Stream) retry() time.Duration { return cmp.Or(s.Retry, DefaultRetry) }
 
-func (s Stream) heartbeat() time.Duration {
-	if s.Heartbeat > 0 {
-		return s.Heartbeat
-	}
-	return 15 * time.Second
-}
+func (s Stream) maxRetry() time.Duration { return cmp.Or(s.MaxRetry, DefaultMaxRetry) }
+
+func (s Stream) heartbeat() time.Duration { return cmp.Or(s.Heartbeat, DefaultHeartbeat) }
 
 // Position is where a stream starts: the larger of ?after and Last-Event-ID, 0 without either. An EventSource that
 // reconnects by itself keeps the URL it opened with, so its ?after lags behind the Last-Event-ID it sends.

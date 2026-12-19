@@ -4,6 +4,7 @@
 package timeline
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -38,30 +39,9 @@ type API struct {
 	httpapi.NotImplemented
 	Sessions *sessions.Service
 	Hub      *sse.Hub[apitypes.AppEvent]
-	// Retry is the wait before re-dialling flowd after a stream broke, and the first wait for a sandbox that does not
-	// run, doubling up to MaxRetry; Heartbeat the keepalive interval.
+	// Retry, MaxRetry and Heartbeat are the streams' redial waits and keepalive (relay.Stream's); zero takes relay's
+	// defaults.
 	Retry, MaxRetry, Heartbeat time.Duration
-}
-
-func (a *API) retry() time.Duration {
-	if a.Retry > 0 {
-		return a.Retry
-	}
-	return time.Second
-}
-
-func (a *API) maxRetry() time.Duration {
-	if a.MaxRetry > 0 {
-		return a.MaxRetry
-	}
-	return 30 * time.Second
-}
-
-func (a *API) heartbeat() time.Duration {
-	if a.Heartbeat > 0 {
-		return a.Heartbeat
-	}
-	return 15 * time.Second
 }
 
 // StreamSessionEvents implements httpapi.Timeline: the durable events after the position, then live, as SSE
@@ -82,7 +62,7 @@ func (a *API) StreamSessionEvents(w http.ResponseWriter, r *http.Request) {
 // gone rule (logGone).
 func (a *API) relay(gone func(ctx context.Context) bool) relay.Stream {
 	return relay.Stream{Hub: a.Hub, Warm: a.Sessions.Sandboxes.Warm, Gone: gone, Log: a.Sessions.Log,
-		Retry: a.retry(), MaxRetry: a.maxRetry(), Heartbeat: a.heartbeat()}
+		Retry: a.Retry, MaxRetry: a.MaxRetry, Heartbeat: a.Heartbeat}
 }
 
 // logGone: flowd knows no log of the session and its row, read now, is archived or gone, so none will come back (an
@@ -218,7 +198,7 @@ func (a *API) StreamAppEvents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer sw.Close()
-	t := time.NewTicker(a.heartbeat())
+	t := time.NewTicker(cmp.Or(a.Heartbeat, relay.DefaultHeartbeat))
 	defer t.Stop()
 	for {
 		select {

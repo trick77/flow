@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/deploy"
@@ -340,11 +339,7 @@ func clip(s string, n int) string {
 		return s
 	}
 	const cut = "…"
-	i := n - len(cut)
-	for i > 0 && !utf8.RuneStart(s[i]) {
-		i--
-	}
-	return s[:i] + cut
+	return apitypes.CutBytes(s, n-len(cut)) + cut
 }
 
 // breaks turns every line break an agent may send (CR LF, a lone CR, LF) into LF.

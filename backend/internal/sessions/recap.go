@@ -15,7 +15,6 @@ import (
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/helper"
-	"github.com/trick77/flow/internal/sandboxes"
 )
 
 const (
@@ -150,8 +149,7 @@ func (s *Service) RecapPass(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 	api, err := s.Sandboxes.Warm(ctx)
-	if errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound) ||
-		errors.Is(err, sandboxes.ErrMayRun) {
+	if NotRunning(err) {
 		return 0, nil
 	}
 	if err != nil {

@@ -121,14 +121,7 @@ func (s *Service) run(ctx context.Context, f *follower, id string) {
 
 // waits are the follower's plain retry and its longest wait for a sandbox that does not run.
 func (s *Service) waits() (retry, maxRetry time.Duration) {
-	retry, maxRetry = s.Retry, s.MaxRetry
-	if retry == 0 {
-		retry = 2 * time.Second
-	}
-	if maxRetry == 0 {
-		maxRetry = 30 * time.Second
-	}
-	return retry, maxRetry
+	return sessions.FollowWaits(s.Retry, s.MaxRetry)
 }
 
 // passEnd is how a mirror pass ended.
