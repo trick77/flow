@@ -969,8 +969,9 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
   revision 0) and starts no host or terminal unit before the first push: it answers `busy`, Flow forgets its
   connection, and the bring-up that follows pushes the set (a unit can never start without its credential). At
   every host start flowd writes the unit's `EnvironmentFile`
-  (`layout.SessionEnvFile`, tmpfs, root 0600; never `spec.json`, which is on disk) with that one variable and a
-  fresh `BACKEND_MCP_TOKEN`; a stop removes it. The host passes on only the variable of the session's
+  (`layout.SessionEnvFile`, tmpfs, root 0600; never `spec.json`, which is on disk) with that one variable, a
+  fresh `BACKEND_MCP_TOKEN` and the headers of the session's central MCP servers (`BACKEND_MCP_HEADERS`, see 6); a
+  stop removes it. The host passes on only the variable of the session's
   mode ("Sidecar environment"). Documented precedence, highest first: cloud-provider variables,
   `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`, `apiKeyHelper`, `CLAUDE_CODE_OAUTH_TOKEN`, profile credentials,
   `/login` credentials ([authentication](https://code.claude.com/docs/en/authentication),
@@ -1018,7 +1019,8 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
   strings become `[redacted]` (`internal/redact`). By exact value it knows the session's secrets (read once at their
   final place after it moved a staged value in, and from the session's secrets directory when it starts; a replaced
   value stays known until the host ends) and the credentials in its own environment (`CLAUDE_CODE_OAUTH_TOKEN` or
-  `ANTHROPIC_API_KEY`, `OPENCODE_PASSWORD`, `BACKEND_MCP_TOKEN`). Values under 10 bytes are not masked. Besides the
+  `ANTHROPIC_API_KEY`, `OPENCODE_PASSWORD`, `BACKEND_MCP_TOKEN`, every value of `BACKEND_MCP_HEADERS`, sensitive or
+  not, as the variable does not say, and its token after an auth scheme). Values under 10 bytes are not masked. Besides the
   whole value the host masks the key-material lines of a multi-line value (lines of 20+ base64-like characters with
   letters and digits, a PEM body); other lines of such a value (a config file given as one secret) are masked only
   when the value is printed whole. By shape, as the host does not hold them: GitHub tokens (`ghp_`, `gho_`, `ghu_`,
@@ -1030,7 +1032,7 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
   `assistant.text`, `assistant.thinking`, `assistant.text_delta`, `tool.started`, `tool.finished`,
   `provider.passthrough`, `notice`, `permission.requested`, `permission.resolved`, `question.asked`,
   `question.resolved`, `plan.proposed`, `plan.resolved`, the todo, schedule and pull-request-set events,
-  `child.started`, `child.reported`, `live.snapshot`. Not the owner's messages (`message.user`, `message.queued`: the
+  `child.started`, `child.reported`, `live.snapshot`, `mcp.status` (a server's error may echo its headers). Not the owner's messages (`message.user`, `message.queued`: the
   host rebuilds its queue from the log and delivers queued messages from it), not settings, worktree or status
   events. Assistant text deltas are masked as a stream per block: text that may still become a known value or a token
   is held back until it is decided (at most 512 bytes), so the live frames and the live snapshot never carry a split
@@ -1256,7 +1258,8 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
   with a turn still open keeps it, so a call in flight keeps its process. The next start registers again. An
   implementer or review session registers none ("Implementer sessions" below).
 - **Identical prefix.** A session started by another (an implementer or review session aside) gets exactly what any session
-  gets: the same system prompt preset, the same settings layer, the same MCP list and tools, the same MCP note; everything specific to it (the
+  gets: the same system prompt preset, the same settings layer, the same MCP list and tools (its project's central
+  MCP servers aside, below), the same MCP note; everything specific to it (the
   parent's instructions) is its first user message. So its prompt prefix matches the parent's and every other
   session's and hits the cache (an orchestrator's aside: role text, `end_session`; a schedule's session's too: `report_run`). The `preview` sentence keeps it so: it names the tool, never an address.
 
@@ -1265,6 +1268,59 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
 says which address was handed out. The UI therefore derives the preview card from preview addresses (hosts of the
 session on the preview domain) in the assistant's text, the same way under both agents; the agent's notes make it
 write the address there.
+
+**Central MCP servers** (`internal/mcpservers`):
+
+- **Decision.** The owner defines http MCP servers once in Settings (name, URL, headers; a sensitive header value
+  sealed like a credential, never answered by the API) and switches each on per project; default: on nowhere. A
+  session no session started (standard, spec, build and a build forked from its spec session, orchestrator) gets
+  its project's active ones beside `flow` at each host start; a started session (implementer or not), a review
+  session and the Flow chat get none: the first two work their parent's brief (implementer and review sessions also
+  share its directory, which under OpenCode holds one registration per name), the chat has no project. A toggle
+  reaches a session at its next host start, never a running agent: the tool list is part of the prompt prefix, so
+  the next request misses the cache once (accepted). A spec session and its fork are of one project, so they keep
+  one list and the fork reads the spec session's cache. Name `^[a-z][a-z0-9_-]{0,47}$`, `flow` reserved. URL https
+  to a host name; http and IP literals only to localhost or a private address (test servers): a header token must
+  not cross the internet in clear, and a public IP literal would never pass egress, which allows by host name only
+  (an address rule can only block). Header names RFC 7230 tokens, values without CR/LF/NUL (the env file below
+  would mangle them silently).
+- **Secret path.** The session spec (`SessionSpec.mcpServers`: name, URL, header names) carries no value:
+  `spec.json` is on disk and readable by the agent. The values travel in the sandbox-wide environment push
+  (`Env.mcpHeaders`, every server's, opened; a save or delete pushes again); flowd writes only the headers of the
+  servers the spec names into the session's env file (tmpfs, root 0600, see 5) as `BACKEND_MCP_HEADERS`; the host
+  puts them into the agent's start and adds every value (and the token after an auth scheme, `Bearer <token>`) to
+  the values it masks in events, `mcp.status` included. Claude: an http entry in the start spec's `mcpServers`,
+  delivered with `initialize` over stdin, off the command line (see 1). OpenCode: `PUT
+  /api/experimental/mcp/<name>?location[directory]=…` with `{type: "remote", url, headers}` beside `flow`, at every
+  connect, retried before a turn when one was refused; removed at an idle host end like `flow`, only the names this
+  run registered. A value that no longer opens (another `BACKEND_SEAL_KEY`) is left out and logged: the server
+  still reaches the session and its status shows it unauthorized.
+- **Residual risk (accepted, owner decision).** Every session of the sandbox runs as the same user `flow` (uid
+  65532), so any session can read the headers of every running session through `/proc` (environment, memory),
+  sessions of projects where the server is not active included. Per-project activation limits what an agent is
+  handed, it is no security boundary. "Sealed" protects the database, logs, `spec.json` and the event log; inside
+  the sandbox, as for the session secrets (see 5), only the sandbox is the boundary.
+- **Egress.** Saving a server (add, or a URL to a new host:port) first stores a global allow rule for host:port
+  (443 and 80 are one rule), egress on or off, so switching egress on later needs no follow-up; a failed rule stores
+  nothing. Global, because an agent's MCP client that ignores `HTTPS_PROXY` leaves through Way 2 (DNS + nftables →
+  `CONNECT`), which knows no origin ("Sandbox network"). The rule stays after a delete or URL change (it may serve
+  something else); the egress view shows it, the owner removes it there. localhost and IP literals get none: they
+  never pass the proxy (`NO_PROXY`).
+- **Same name as a manual entry** (`claude mcp add`, `.mcp.json`, `opencode.json`): the start spec wins, and the
+  headers go only to the central URL. Claude: measured, see the `mcpServersDelivery` note in 1. OpenCode: the
+  per-directory PUT replaces the same-named entry, and its removal at the host end takes that name away until serve
+  loads the directory's config again.
+- **Status.** `mcp.status` (`docs/events.md`): Claude from `system/init` and `mcpServerStatus()` after each turn,
+  OpenCode from serve's per-directory status after registration and after each turn. Flow keeps, per central
+  server name, the newest report across sessions in memory only, shown in Settings: empty after a server restart
+  until a session reports. No reconnect button: the next host start connects anew.
+- **Rejected.** stdio servers: processes and packages in the sandbox, a larger form; http covers token-in-header
+  servers. Writing the agents' config files (`~/.claude.json`, `opencode.json`): files the owner and agent edit too,
+  values on disk, one set for every project. Global activation: every session of every project would carry every
+  server's tools in its prefix and its headers. A project- or session-scoped egress rule: Way 2 has no origin, so
+  only a global rule holds. A flowd relay that inserts the headers itself, so no agent process ever holds them:
+  the scope (an MCP proxy per server and session in flowd); hence the residual risk above. OAuth: not in v1;
+  servers that demand it (Linear, Notion, Atlassian) wait for a later OAuth gateway.
 
 **Child-session tools:**
 
@@ -3080,6 +3136,8 @@ the thresholds before Flow takes a transition itself (then the course-wide guard
 | Push subscriptions | Flow SQLite, table `push_subscriptions` |
 | Schedules, their runs and targets (the agent's report included) | Flow SQLite (`schedules`, `schedule_projects`, `schedule_runs`, `schedule_run_targets`); nothing in memory but the day of the last prune |
 | Presence (a Flow tab in front) | Flow memory only |
+| Central MCP servers, their headers (sensitive ones sealed), where each is active | Flow SQLite (`mcp_servers`, `mcp_server_headers`, `project_mcp_servers`); opened values in flowd's memory (the push) and the session's env file (tmpfs) |
+| A central MCP server's last reported status | Flow memory only (empty after a restart until a session reports) |
 
 ## Security rules that follow
 
