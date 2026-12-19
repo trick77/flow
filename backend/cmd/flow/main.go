@@ -184,7 +184,7 @@ func serve(logs *logstore.Store) (err error) {
 		if err != nil {
 			return err
 		}
-		opts.Areas.Egress = eg.api()
+		opts.Areas.Egress = eg.api
 		var p *preview.Service
 		obs, err := decisionObserver(db)
 		if err != nil {
@@ -287,6 +287,7 @@ type egressParts struct {
 	watch *egress.Watch
 	own   *egress.Own
 	hosts *egress.Describer
+	api   *egress.API
 }
 
 // newEgress loads the rules and the mode and builds the proxy whenever BACKEND_EGRESS_LISTEN is set, the switch on or
@@ -313,6 +314,9 @@ func newEgress(ctx context.Context, cfg config.Config, db *sql.DB, publish func(
 		own: &egress.Own{Names: cfg.OwnNames(), Required: cfg.PublicHost(), Resolver: net.DefaultResolver,
 			Log: log},
 	}
+	// The API counts the unseen unapproved targets anew whenever the questions, the rules, the mode or the log changed.
+	eg.api = &egress.API{Service: eg.svc, Watch: eg.watch, Own: eg.own, Pending: eg.rec.Pending, Publish: publish}
+	eg.svc.Changed, eg.rec.Flushed = eg.api.Changed, eg.api.Changed
 	if err := eg.svc.Load(ctx); err != nil {
 		return nil, err
 	}
@@ -360,10 +364,6 @@ func newEgress(ctx context.Context, cfg config.Config, db *sql.DB, publish func(
 	return eg, nil
 }
 
-func (eg *egressParts) api() *egress.API {
-	return &egress.API{Service: eg.svc, Watch: eg.watch, Own: eg.own, Pending: eg.rec.Pending}
-}
-
 // attach hands the questions and the lock's alarms to the notes, follows a project's delete (its rules went with
 // it) and the sandbox's state.
 func (eg *egressParts) attach(ctx context.Context, notes *notify.Service, manager *sandboxes.Manager) {
@@ -391,6 +391,7 @@ func (eg *egressParts) run(ctx context.Context, cfg config.Config, manager *sand
 	done := make(chan struct{})
 	var wg sync.WaitGroup
 	wg.Go(func() { eg.hosts.Run(ctx) })
+	wg.Go(func() { eg.api.Run(ctx) })
 	if eg.proxy != nil {
 		wg.Go(func() { eg.own.Run(ctx, egress.OwnEvery, egress.OwnRetry) })
 		wg.Go(func() { eg.rec.Run(ctx) })

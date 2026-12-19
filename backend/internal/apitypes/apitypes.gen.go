@@ -862,11 +862,38 @@ type EgressLogEntry struct {
 	// Projects it was seen from, empty: origin unknown.
 	ProjectIds []string `json:"projectIds"`
 	// Connections in the 7 days.
-	Count    int64     `json:"count"`
-	LastSeen time.Time `json:"lastSeen"`
+	Count int64 `json:"count"`
+	// The first connection in the 7 days; the question's time for a host asked about with none logged yet.
+	FirstSeen time.Time `json:"firstSeen"`
+	LastSeen  time.Time `json:"lastSeen"`
 	// What runs over the host, a few words written by the helper model; absent when the model does not know the host
 	// or was not asked yet.
 	Description string `json:"description,omitempty"`
+}
+
+// EgressUnapproved is part of the contract.
+type EgressUnapproved struct {
+	// At most 500.
+	Entries []EgressLogEntry `json:"entries"`
+	// Every unapproved entry, beyond the 500 too.
+	Total int `json:"total"`
+	// The entries first seen after the owner last marked them seen.
+	Unseen int `json:"unseen"`
+	// Watermark of what this answer shows: the latest firstSeen of every unapproved entry, the 500 shown and those
+	// beyond; with none, the current mark, else the start of the 7 days. Post it to /api/egress/seen once shown.
+	Through time.Time `json:"through"`
+}
+
+// EgressUnseen is part of the contract.
+type EgressUnseen struct {
+	// Unapproved hosts and ports not seen yet.
+	Count int `json:"count"`
+}
+
+// EgressSeen is part of the contract.
+type EgressSeen struct {
+	// Seen up to here: the through of GET /api/egress/unapproved.
+	Through time.Time `json:"through"`
 }
 
 // EgressAsk is part of the contract.
@@ -2215,14 +2242,16 @@ const (
 	AppEventKindEgressAsked        AppEventKind = "egress.asked"
 	AppEventKindEgressSettled      AppEventKind = "egress.settled"
 	AppEventKindEgressDescribed    AppEventKind = "egress.described"
+	AppEventKindEgressUnseen       AppEventKind = "egress.unseen"
 	AppEventKindChatsUpdated       AppEventKind = "chats.updated"
 )
 
 // AppEventKindValues lists every AppEventKind.
-var AppEventKindValues = []AppEventKind{AppEventKindSessionUpdated, AppEventKindSessionRemoved, AppEventKindProjectUpdated, AppEventKindProjectRemoved, AppEventKindSandboxUpdated, AppEventKindConnectionsUpdated, AppEventKindProfileUpdated, AppEventKindLogRecorded, AppEventKindScheduleUpdated, AppEventKindScheduleRemoved, AppEventKindEgressAsked, AppEventKindEgressSettled, AppEventKindEgressDescribed, AppEventKindChatsUpdated}
+var AppEventKindValues = []AppEventKind{AppEventKindSessionUpdated, AppEventKindSessionRemoved, AppEventKindProjectUpdated, AppEventKindProjectRemoved, AppEventKindSandboxUpdated, AppEventKindConnectionsUpdated, AppEventKindProfileUpdated, AppEventKindLogRecorded, AppEventKindScheduleUpdated, AppEventKindScheduleRemoved, AppEventKindEgressAsked, AppEventKindEgressSettled, AppEventKindEgressDescribed, AppEventKindEgressUnseen, AppEventKindChatsUpdated}
 
 // AppEvent: One frame of /api/events; the field named by kind is set. egress.described and chats.updated carry
-// none: hosts got descriptions / the chat list changed, re-read it.
+// none: hosts got descriptions / the chat list changed, re-read it. egress.unseen carries egressUnseen, the
+// count of unapproved hosts and ports not seen yet, sent when it changes; absent means 0.
 type AppEvent struct {
 	Kind      AppEventKind    `json:"kind"`
 	Session   *SessionSummary `json:"session,omitempty"`
@@ -2244,6 +2273,8 @@ type AppEvent struct {
 	EgressAskID string `json:"egressAskId,omitempty"`
 	// Set for egress.settled.
 	EgressOutcome EgressOutcome `json:"egressOutcome,omitempty"`
+	// For egress.unseen: unapproved hosts and ports not seen yet (GET /api/egress/unseen); absent: 0.
+	EgressUnseen int `json:"egressUnseen,omitempty"`
 }
 
 // LogLevel is part of the contract.

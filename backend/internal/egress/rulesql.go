@@ -30,6 +30,10 @@ type RuleStore interface {
 	DeleteRule(ctx context.Context, id int64) error
 	Mode(ctx context.Context) (Mode, error)
 	SetMode(ctx context.Context, m Mode) error
+	// SeenAt is up to when the owner has seen the unapproved targets; ok false: never.
+	SeenAt(ctx context.Context) (t time.Time, ok bool, err error)
+	// SetSeenAt moves that mark to t, forward only.
+	SetSeenAt(ctx context.Context, t time.Time) error
 	// LogSince reads the target log from day (YYYY-MM-DD) on.
 	LogSince(ctx context.Context, day string) ([]LogRow, error)
 }
@@ -135,6 +139,26 @@ func (s SQL) Mode(ctx context.Context) (Mode, error) {
 // SetMode implements RuleStore.
 func (s SQL) SetMode(ctx context.Context, m Mode) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE owner_profile SET egress_mode = ?`, string(m))
+	return err
+}
+
+// SeenAt implements RuleStore.
+func (s SQL) SeenAt(ctx context.Context) (time.Time, bool, error) {
+	var at sql.NullString
+	if err := s.DB.QueryRowContext(ctx, `SELECT egress_seen_at FROM owner_profile`).Scan(&at); err != nil {
+		return time.Time{}, false, err
+	}
+	if !at.Valid {
+		return time.Time{}, false, nil
+	}
+	return store.Parse(at.String), true, nil
+}
+
+// SetSeenAt implements RuleStore. The stored format sorts as text.
+func (s SQL) SetSeenAt(ctx context.Context, t time.Time) error {
+	at := store.Format(t)
+	_, err := s.DB.ExecContext(ctx, `UPDATE owner_profile SET egress_seen_at = ?
+		WHERE egress_seen_at IS NULL OR egress_seen_at < ?`, at, at)
 	return err
 }
 

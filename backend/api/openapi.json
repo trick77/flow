@@ -938,6 +938,28 @@
         "responses": { "204": { "description": "Answered." }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
+    "/api/egress/unapproved": {
+      "get": {
+        "tags": ["egress"], "operationId": "getEgressUnapproved", "x-flow-area": "egress",
+        "summary": "Unapproved targets", "description": "The hosts of the last 7 days (UTC) no rule and no built-in pattern decides (result unlisted, refused or waiting), one entry per host and port: hosts asked about right now first, then the most recent first, at most 500. unseen counts those first seen after the owner last marked them seen (POST /api/egress/seen).",
+        "responses": { "200": { "description": "The entries.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EgressUnapproved" } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/egress/unseen": {
+      "get": {
+        "tags": ["egress"], "operationId": "getEgressUnseen", "x-flow-area": "egress",
+        "summary": "Unseen unapproved targets", "description": "How many unapproved hosts and ports were first seen after the owner last marked them seen; every one before the first mark. egress.unseen carries changes; re-read it whenever the event stream opens.",
+        "responses": { "200": { "description": "The count.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EgressUnseen" } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/egress/seen": {
+      "post": {
+        "tags": ["egress"], "operationId": "markEgressSeen", "x-flow-area": "egress",
+        "summary": "Mark unapproved targets seen", "description": "The owner has seen the unapproved hosts first seen up to through (the through of GET /api/egress/unapproved): they no longer count as unseen, on every device. A later one stays unseen. through never moves the mark back, and a time ahead of the server's clock counts as now.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EgressSeen" } } } },
+        "responses": { "204": { "description": "Marked." }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
     "/api/chats": {
       "get": {
         "tags": ["chats"], "operationId": "listChats", "x-flow-area": "chats",
@@ -1565,7 +1587,7 @@
       },
       "EgressResult": { "type": "string", "description": "builtin, allowed (a rule or an hour's allowance), unlisted (no rule, mode off let it through), blocked (a rule refuses it), refused (refused without a rule: unanswered, strict, or an address the sandbox may not reach), waiting (a question is open).", "enum": ["builtin", "allowed", "unlisted", "blocked", "refused", "waiting"] },
       "EgressLogEntry": {
-        "type": "object", "required": ["host", "port", "result", "projectIds", "count", "lastSeen", "ruleable"],
+        "type": "object", "required": ["host", "port", "result", "projectIds", "count", "firstSeen", "lastSeen", "ruleable"],
         "properties": {
           "host": { "type": "string" },
           "ruleable": { "type": "boolean", "description": "A rule can name it; false for an address or a single-label name, which the proxy refuses anyway." },
@@ -1573,9 +1595,27 @@
           "result": { "$ref": "#/components/schemas/EgressResult" },
           "projectIds": { "type": "array", "items": { "type": "string" }, "description": "Projects it was seen from, empty: origin unknown." },
           "count": { "type": "integer", "format": "int64", "description": "Connections in the 7 days." },
+          "firstSeen": { "type": "string", "format": "date-time", "description": "The first connection in the 7 days; the question's time for a host asked about with none logged yet." },
           "lastSeen": { "type": "string", "format": "date-time" },
           "description": { "type": "string", "description": "What runs over the host, a few words written by the helper model; absent when the model does not know the host or was not asked yet." }
         }
+      },
+      "EgressUnapproved": {
+        "type": "object", "required": ["entries", "total", "unseen", "through"],
+        "properties": {
+          "entries": { "type": "array", "items": { "$ref": "#/components/schemas/EgressLogEntry" }, "description": "At most 500." },
+          "total": { "type": "integer", "description": "Every unapproved entry, beyond the 500 too." },
+          "unseen": { "type": "integer", "description": "The entries first seen after the owner last marked them seen." },
+          "through": { "type": "string", "format": "date-time", "description": "Watermark of what this answer shows: the latest firstSeen of every unapproved entry, the 500 shown and those beyond; with none, the current mark, else the start of the 7 days. Post it to /api/egress/seen once shown." }
+        }
+      },
+      "EgressUnseen": {
+        "type": "object", "required": ["count"],
+        "properties": { "count": { "type": "integer", "description": "Unapproved hosts and ports not seen yet." } }
+      },
+      "EgressSeen": {
+        "type": "object", "required": ["through"],
+        "properties": { "through": { "type": "string", "format": "date-time", "description": "Seen up to here: the through of GET /api/egress/unapproved." } }
       },
       "EgressAsk": {
         "type": "object", "required": ["id", "host", "port", "askedAt", "expiresAt"],
@@ -2362,10 +2402,10 @@
       },
       "AppEventKind": {
         "type": "string",
-        "enum": ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded", "schedule.updated", "schedule.removed", "egress.asked", "egress.settled", "egress.described", "chats.updated"]
+        "enum": ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded", "schedule.updated", "schedule.removed", "egress.asked", "egress.settled", "egress.described", "egress.unseen", "chats.updated"]
       },
       "AppEvent": {
-        "type": "object", "description": "One frame of /api/events; the field named by kind is set. egress.described and chats.updated carry none: hosts got descriptions / the chat list changed, re-read it.",
+        "type": "object", "description": "One frame of /api/events; the field named by kind is set. egress.described and chats.updated carry none: hosts got descriptions / the chat list changed, re-read it. egress.unseen carries egressUnseen, the count of unapproved hosts and ports not seen yet, sent when it changes; absent means 0.",
         "required": ["kind"],
         "properties": {
           "kind": { "$ref": "#/components/schemas/AppEventKind" },
@@ -2380,7 +2420,8 @@
           "level": { "$ref": "#/components/schemas/LogLevel", "description": "Set for log.recorded: the highest level of the records stored in one batch." },
           "egressAsk": { "$ref": "#/components/schemas/EgressAsk", "description": "Set for egress.asked: a new question." },
           "egressAskId": { "type": "string", "description": "Set for egress.settled: the question that closed." },
-          "egressOutcome": { "$ref": "#/components/schemas/EgressOutcome", "description": "Set for egress.settled." }
+          "egressOutcome": { "$ref": "#/components/schemas/EgressOutcome", "description": "Set for egress.settled." },
+          "egressUnseen": { "type": "integer", "description": "For egress.unseen: unapproved hosts and ports not seen yet (GET /api/egress/unseen); absent: 0." }
         }
       },
       "LogLevel": { "type": "string", "enum": ["INFO", "WARN", "ERROR"] },

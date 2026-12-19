@@ -793,6 +793,7 @@ Go types:
 | `notify_system` | INTEGER | no | `1` |  |
 | `egress_mode` | TEXT | no | `'off'` |  |
 | `sandbox_auto_update` | INTEGER | no | `1` |  |
+| `egress_seen_at` | TEXT | yes |  |  |
 
 Checks:
 
@@ -1753,6 +1754,7 @@ erDiagram
         INTEGER notify_system
         TEXT egress_mode
         INTEGER sandbox_auto_update
+        TEXT egress_seen_at
     }
     project_cleanups {
         TEXT project_dir PK

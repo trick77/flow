@@ -171,6 +171,47 @@ func TestRecorder_runFlushesOnStop(t *testing.T) {
 	}
 }
 
+// tickStore never stores a forget and says so at each try: one per flush, the empty ones included.
+type tickStore struct {
+	chanStore
+	tried chan struct{}
+}
+
+func (s *tickStore) Forget(context.Context, func(string, int) bool, time.Time) (int64, error) {
+	select {
+	case s.tried <- struct{}{}:
+	default: // the test has stopped counting
+	}
+	return 0, errors.New("disk full")
+}
+
+// Run tells Flushed after a flush that wrote rows, not after an empty one.
+func TestRecorder_runTellsFlushed(t *testing.T) {
+	st := &tickStore{chanStore: chanStore{added: make(chan []LogRow, 64)}, tried: make(chan struct{}, 1024)}
+	flushed := make(chan struct{}, 64)
+	r := &Recorder{Store: st, Log: slog.New(slog.DiscardHandler), Every: time.Millisecond,
+		Flushed: func() { flushed <- struct{}{} }}
+	_ = r.Forget(t.Context(), func(string, int) bool { return false }, time.Now()) // retried at every flush
+	waittest.Recv(t, "forget tried", st.tried)
+	r.Record(Entry{Host: "c.example", Port: 443, Verdict: Unlisted, At: time.Now()})
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { r.Run(ctx); close(done) }()
+	defer func() { cancel(); waittest.Done(t, "run returns", done) }()
+	waittest.Recv(t, "flushed", flushed)
+	if rows := waittest.Recv(t, "added", st.added); len(rows) != 1 || rows[0].Host != "c.example" {
+		t.Errorf("added %+v", rows)
+	}
+	// Tries in order: the writing flush's, the next (empty) flush's, then the one after; with that third one the
+	// empty flush is done.
+	for range 3 {
+		waittest.Recv(t, "forget tried", st.tried)
+	}
+	if n := len(flushed); n != 0 {
+		t.Errorf("Flushed told %d times after empty flushes", n)
+	}
+}
+
 // A project's delete moves its log rows into the no-project row of their key, counts added.
 func TestSQL_logSurvivesAProjectDelete(t *testing.T) {
 	ctx := t.Context()
