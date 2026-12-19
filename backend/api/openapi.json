@@ -803,7 +803,7 @@
       },
       "post": {
         "tags": ["mcp"], "operationId": "createMcpServer", "x-flow-area": "mcp",
-        "summary": "Add an MCP server", "description": "Stores an http MCP server, active in no project yet; sensitive header values are stored sealed and never shown again. Before it is stored, egress gets an allow rule for its host and port for every project (the transparent way out cannot tell a connection's project), whatever the egress mode; none for localhost or a private address. invalid_request with the rule's code as detail, for the UI to word: (field name) name_format (not a-z first, then up to 47 of a-z, 0-9, _ and -), name_reserved (flow); (field url) url_format, url_scheme (neither https nor http), url_host, url_userinfo, url_public_ip (a public IP address: egress allows host names only), url_http (http to a host that is not localhost or a private address), url_egress (a host egress takes no rule for, such as a single label); (field headers) header_name (no HTTP token), header_duplicate (names compare case-insensitively), header_value (a line break), header_missing (no value). conflict for a name already in use.",
+        "summary": "Add an MCP server", "description": "Stores an http MCP server, active in no project yet; sensitive header values are stored sealed and never shown again. Before it is stored, egress gets an allow rule for its host and port for every project (the transparent way out cannot tell a connection's project), whatever the egress mode; none for localhost or a private address. invalid_request with the rule's code as detail, for the UI to word: (field name) name_format (not a letter first, then up to 47 of A-Z, a-z, 0-9, _ and -), name_reserved (flow in any case); (field url) url_format, url_scheme (neither https nor http), url_host, url_userinfo, url_public_ip (a public IP address: egress allows host names only), url_http (http to a host that is not localhost or a private address), url_egress (a host egress takes no rule for, such as a single label); (field headers) header_name (no HTTP token), header_duplicate (names compare case-insensitively), header_value (a line break), header_missing (no value). conflict for a name already in use in any case.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/McpServerCreate" } } } },
         "responses": { "201": { "description": "Added.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/McpServer" } } } }, "400": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -812,7 +812,7 @@
       "parameters": [{ "$ref": "#/components/parameters/McpServerID" }],
       "patch": {
         "tags": ["mcp"], "operationId": "updateMcpServer", "x-flow-area": "mcp",
-        "summary": "Change an MCP server", "description": "Sets the fields sent; an absent one stays. headers, when sent, replace the whole list: a sensitive header sent without a value keeps the stored value of the sensitive header of the same name, a header made non-sensitive needs its value. A new host or port gets its egress allow rule first, as for createMcpServer; the old rule stays. Sessions get the change at their next agent start. invalid_request as for createMcpServer, conflict for a name another server has.",
+        "summary": "Change an MCP server", "description": "Sets the fields sent; an absent one stays. headers, when sent, replace the whole list: a sensitive header sent without a value keeps the stored value of the sensitive header of the same name, a header made non-sensitive needs its value. A new host or port gets its egress allow rule first, as for createMcpServer; the old rule stays. Sessions get the change at their next agent start. invalid_request as for createMcpServer, conflict for a name another server has in any case; changing only the case of the server's own name is allowed.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/McpServerUpdate" } } } },
         "responses": { "200": { "description": "The server.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/McpServer" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       },
@@ -1390,7 +1390,7 @@
       "McpServerCreate": {
         "type": "object", "required": ["name", "url", "headers"],
         "properties": {
-          "name": { "type": "string", "description": "a-z first, then up to 47 of a-z, 0-9, _ and -; not flow." },
+          "name": { "type": "string", "description": "A letter first, then up to 47 of A-Z, a-z, 0-9, _ and -; not flow in any case. Stored and shown as typed; sessions get it lower-cased, so it is unique case-insensitively." },
           "url": { "type": "string", "description": "https to a host name; http only to localhost or a private address; no user info, no public IP address." },
           "headers": { "type": "array", "items": { "$ref": "#/components/schemas/McpServerHeaderInput" } }
         }

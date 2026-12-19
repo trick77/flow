@@ -11,9 +11,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/credentials"
 	"github.com/trick77/flow/internal/egress"
+	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/store"
 )
 
@@ -191,7 +193,9 @@ func TestAdd_validation(t *testing.T) {
 	}{
 		{"flow", ok, nil, "name"},
 		{"", ok, nil, "name"},
-		{"GitHub", ok, nil, "name"},
+		{"Flow", ok, nil, "name"},
+		{"FLOW", ok, nil, "name"},
+		{"_abc", ok, nil, "name"},
 		{"1abc", ok, nil, "name"},
 		{"a b", ok, nil, "name"},
 		{"a" + strings.Repeat("b", 48), ok, nil, "name"},
@@ -250,6 +254,78 @@ func TestAdd_validation(t *testing.T) {
 		if _, err := f.svc.Add(t.Context(), Input{Name: "ok-" + string(rune('a'+i)), URL: u}); err != nil {
 			t.Errorf("%s refused: %v", u, err)
 		}
+	}
+}
+
+// A name is kept as typed for the owner, handed to sessions lower-cased, and unique in any case: two names that
+// differ in case alone would reach a session as one.
+func TestName_caseShownAsTypedAgentsLower(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	in := github()
+	in.Name = "GitHub"
+	gh, err := f.svc.Add(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gh.Name != "GitHub" {
+		t.Errorf("added as %q", gh.Name)
+	}
+	docs, err := f.svc.Add(ctx, Input{Name: "docs", URL: "https://docs.example.com/mcp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := f.svc.List(ctx)
+	if err != nil || len(list) != 2 || list[0].Name != "docs" || list[1].Name != "GitHub" {
+		t.Fatalf("list %+v, %v; want docs, GitHub", list, err)
+	}
+	if err := f.svc.Activate(ctx, "p1", gh.ID); err != nil {
+		t.Fatal(err)
+	}
+	rs, err := f.svc.Resolved(ctx, "p1")
+	if err != nil || len(rs) != 1 || rs[0].Name != "github" {
+		t.Errorf("resolved %+v, %v; want github", rs, err)
+	}
+	h, err := f.svc.Headers(ctx)
+	if _, ok := h["github"]; err != nil || !ok || len(h) != 1 {
+		t.Errorf("headers %v, %v; want keyed github", h, err)
+	}
+
+	if _, err := f.svc.Add(ctx, Input{Name: "github", URL: "https://x.example.com/mcp"}); !errors.Is(err, ErrNameTaken) {
+		t.Errorf("Add github = %v, want ErrNameTaken", err)
+	}
+	if _, err := f.svc.Update(ctx, docs.ID, Patch{Name: ptr("GITHUB")}); !errors.Is(err, ErrNameTaken) {
+		t.Errorf("rename docs to GITHUB = %v, want ErrNameTaken", err)
+	}
+	// The store refuses too, for a save that races the service's check.
+	now := time.Now().UTC()
+	if err := f.st.Create(ctx, Server{ID: "x", Name: "gitHUB", URL: "https://x.example.com/mcp", CreatedAt: now,
+		UpdatedAt: now}); !errors.Is(err, ErrNameTaken) {
+		t.Errorf("store Create gitHUB = %v, want ErrNameTaken", err)
+	}
+	d, _, err := f.st.Get(ctx, docs.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Name = "Github"
+	if ok, err := f.st.Update(ctx, d); ok || !errors.Is(err, ErrNameTaken) {
+		t.Errorf("store Update docs to Github = %v, %v; want ErrNameTaken", ok, err)
+	}
+	if ok, err := f.st.Update(ctx, Server{ID: "none", Name: "zz", URL: "https://z.example.com"}); ok || err != nil {
+		t.Errorf("store Update of no server = %v, %v; want false, nil", ok, err)
+	}
+
+	// Sessions report the lower-cased name; a change of case alone keeps the status, a rename drops it.
+	f.svc.Seen("s1", now, event.McpServerState{Name: "github", Status: event.McpServerStatusConnected, Central: true})
+	if v, err := f.svc.Get(ctx, gh.ID); err != nil || v.LastSeen == nil || v.LastSeen.SessionID != "s1" {
+		t.Errorf("lastSeen %+v, %v; want s1's", v.LastSeen, err)
+	}
+	v, err := f.svc.Update(ctx, gh.ID, Patch{Name: ptr("Github")})
+	if err != nil || v.Name != "Github" || v.LastSeen == nil {
+		t.Errorf("case-only rename %+v, %v; want Github with its lastSeen", v, err)
+	}
+	if v, err := f.svc.Update(ctx, gh.ID, Patch{Name: ptr("gh")}); err != nil || v.LastSeen != nil {
+		t.Errorf("rename %+v, %v; want no lastSeen", v, err)
 	}
 }
 

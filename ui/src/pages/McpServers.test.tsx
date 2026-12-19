@@ -201,6 +201,29 @@ describe("McpServers", () => {
     expect(document.body).not.toHaveTextContent(SECRET);
   });
 
+  it("sends and shows a capital name as typed", async () => {
+    const created: McpServer = {
+      ...broken,
+      name: "GitHub",
+      lastSeen: undefined,
+    };
+    const calls = serve([], { "POST /api/mcp/servers": json(201, created) });
+    renderServers();
+    await screen.findByText(en.empty);
+    const form = addForm();
+    expect(within(form).getByText(en.nameHint)).toBeInTheDocument();
+    fireEvent.change(within(form).getByLabelText(en.name), {
+      target: { value: "GitHub" },
+    });
+    fireEvent.change(within(form).getByLabelText(en.url), {
+      target: { value: broken.url },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: en.add }));
+
+    expect(await screen.findByRole("group", { name: "GitHub" })).toBeVisible();
+    expect(sent(calls, "POST")[0]?.body).toMatchObject({ name: "GitHub" });
+  });
+
   it("edits without touching a secret: sent without a value", async () => {
     const calls = serve([github], {
       "PATCH /api/mcp/servers/m1": json(200, { ...github, name: "gh" }),
