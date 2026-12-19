@@ -288,3 +288,25 @@ func TestStopSession_terminalsOnlyOnArchive(t *testing.T) {
 		t.Error("closed terminal's env file kept")
 	}
 }
+
+// A project cleanup closes a session's terminal by its unit name, also one whose socket no longer answers: it would
+// otherwise survive the project with its env file.
+func TestDropSession_closesWedgedTerminal(t *testing.T) {
+	r := newTermRig(t)
+	ctx := context.Background()
+	writeDemoSpec(t, r.sv)
+	startTerminals(t, r, map[string]string{"s-s1-1": "s1"})
+	if err := os.Remove(r.sv.termSocket("s-s1-1")); err != nil {
+		t.Fatal(err)
+	}
+	r.sv.killProcs = func(context.Context, []string) error { return nil }
+	if err := r.sv.dropSession(ctx, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := r.units.State(ctx, layout.TerminalUnit("s-s1-1")); st == flowdproto.UnitActive {
+		t.Errorf("wedged terminal: %s", st)
+	}
+	if _, err := os.Stat(r.sv.p(layout.SessionEnvFile("s-s1-1"))); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("its env file: %v", err)
+	}
+}

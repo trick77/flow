@@ -444,3 +444,29 @@ func TestDropSessionLog_afterArchive(t *testing.T) {
 		}
 	}
 }
+
+// An archive of a session with no spec at all still drops what its id alone names: Claude Code's transcript and
+// session-env go, the answer is ErrNotFound.
+func TestStopWithRemove_noSpecDropsByID(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	ctx := context.Background()
+	const id = "3f2a6c1e"
+	claude := filepath.Join(r.root, layout.ClaudeConfig)
+	transcript := filepath.Join(claude, "projects", "-cwd", id+".jsonl")
+	env := filepath.Join(claude, "session-env", id)
+	for _, p := range []string{transcript, env} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, p, "x")
+	}
+	if err := r.api.StopSession(ctx, id, true); !errors.Is(err, flowdproto.ErrNotFound) {
+		t.Fatalf("archive without a spec: %v, want ErrNotFound", err)
+	}
+	for _, p := range []string{transcript, env} {
+		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s kept: %v", p, err)
+		}
+	}
+}
