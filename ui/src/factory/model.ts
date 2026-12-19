@@ -1,0 +1,717 @@
+import type {
+  Course,
+  CourseEarlier,
+  CoursePass,
+  CourseSpan,
+  CourseStep,
+  CourseStepId,
+  CourseUnit,
+  SessionSummary,
+  SessionUsage,
+  UsageModel,
+  UsageStarted,
+  UsageSubagent,
+  UsageTotals,
+  UsageTurn,
+} from "../api/types.gen";
+import {
+  checkPass,
+  planVersion,
+  shownSteps,
+  stepKey,
+  took,
+  unitCount,
+  unitsOf,
+} from "../course/model";
+import { startedLines } from "../sidebar/group";
+import type { Folded, TimelineItem, ToolRow } from "../timeline/fold";
+
+// Money is an amount in US dollars as the factory view shows it. approx: it
+// holds an estimated share (a subagent's share of a turn, marked ≈). atLeast:
+// an unpriced turn is in it (a lower bound, marked ≥).
+export interface Money {
+  usd: number;
+  approx: boolean;
+  atLeast: boolean;
+}
+
+// RunLine is a child session or a subagent unit under a step.
+export interface RunLine {
+  kind: "session" | "unit";
+  id: string;
+  // The openable child session (a session run, or a session unit).
+  sessionId?: string;
+  title?: string;
+  model?: string;
+  state: "running" | "done" | "failed";
+  doing?: string;
+  at: string;
+  ms?: number;
+  added?: number;
+  removed?: number;
+  cost?: Money;
+  // Live tokens of a running subagent, never with a cost.
+  tokens?: number;
+}
+
+// PassLine is one run-through of a step that ran more than once.
+export interface PassLine {
+  n: number;
+  at: string;
+  end?: string;
+  ms?: number;
+  // The plan version of a plan pass, or the version a plan check read.
+  version?: number;
+  read?: number;
+  // Plan check: objections of this pass; plan: objections its check raised.
+  objections?: number;
+  // Code review findings of this pass.
+  level?: string;
+  count?: number;
+  cut?: boolean;
+  // A gate pass's repository.
+  repo?: string;
+}
+
+// StepLine is one step row of the run.
+export interface StepLine {
+  step: CourseStep;
+  key: string;
+  at?: string;
+  ms?: number;
+  model?: string;
+  version?: number;
+  times?: number;
+  units?: { done: number; total: number };
+  passes: PassLine[];
+  runs: RunLine[];
+  cost?: Money;
+}
+
+// RunModel is the factory view's row model: the course's steps with their
+// passes and runs, the orchestration outside them, earlier cycles, the total,
+// and the cost broken down by model.
+export interface RunModel {
+  steps: StepLine[];
+  orchestrating: { model: string; cost?: Money };
+  earlier?: { cycles: number; cost?: Money };
+  total?: Money;
+  asOf?: string;
+  byModel: { model: string; label?: string; cost?: Money }[];
+  sessions: number;
+}
+
+// PLACED are the steps an unassigned subagent or started session is placed
+// under, by a span containing its start.
+const PLACED: readonly CourseStepId[] = [
+  "plan_check",
+  "code_review",
+  "acceptance",
+  "mock",
+  "units",
+  "fixes",
+];
+
+const isPlacedStep = (id: CourseStepId) => PLACED.includes(id);
+
+// spansOf are a step's spans in this cycle, in its repository.
+function spansOf(c: Course, s: Pick<CourseStep, "id" | "repo">): CourseSpan[] {
+  const key = stepKey(s);
+  return (c.spans ?? []).filter(
+    (sp) => stepKey({ id: sp.step, repo: sp.repo }) === key,
+  );
+}
+
+// passesOf is the slip's pass count for a step: its spans in its repository;
+// a step past pending ran at least once, a host without spans aside.
+function passesOf(s: CourseStep, spans: readonly CourseSpan[]): number {
+  return s.state === "pending" ? spans.length : Math.max(1, spans.length);
+}
+
+// objectionsIn returns the objections of one plan check pass. A host before
+// passes names none: they are the last check's (checkPass).
+function objectionsIn(c: Course, n: number): number {
+  const last = checkPass(c);
+  return (c.objections ?? []).filter((o) => (o.pass ?? last) === n).length;
+}
+
+function spanLine(
+  n: number,
+  at: string,
+  end: string | undefined,
+  step: CourseStep,
+  now: number,
+  sp: CourseSpan | undefined,
+): PassLine {
+  const line: PassLine = { n, at };
+  if (end !== undefined) line.end = end;
+  const ms =
+    sp !== undefined
+      ? took([sp], now)
+      : took(
+          [
+            {
+              step: step.id,
+              seq: 0,
+              at,
+              ...(end !== undefined && { end }),
+              ...(step.repo !== undefined && { repo: step.repo }),
+            },
+          ],
+          now,
+        );
+  if (ms !== undefined) line.ms = ms;
+  if (sp?.repo !== undefined) line.repo = sp.repo;
+  else if (step.repo !== undefined) line.repo = step.repo;
+  return line;
+}
+
+// passRows expands a step that ran more than once into one line per
+// run-through: an ordinary step from its spans, code review from course.passes
+// beside its spans, plan check from checkPass/objections beside its spans, and
+// plan from its version when the spans are fewer.
+function passRows(
+  c: Course,
+  s: CourseStep,
+  spans: readonly CourseSpan[],
+  now: number,
+): PassLine[] {
+  const reviews: CoursePass[] = c.passes ?? [];
+  let count = spans.length;
+  if (s.id === "plan") {
+    count = Math.max(count, planVersion(c) ?? 0);
+  } else if (s.id === "plan_check") {
+    count = Math.max(count, checkPass(c));
+  } else if (s.id === "code_review") {
+    count = Math.max(count, reviews.length);
+  }
+  if (count <= 1) return [];
+
+  const out: PassLine[] = [];
+  for (let i = 0; i < count; i++) {
+    const n = i + 1;
+    const sp = spans[i];
+    const review = s.id === "code_review" ? reviews[i] : undefined;
+    const at = review?.at ?? sp?.at ?? s.at ?? "";
+    const end = review?.end ?? sp?.end;
+    const line = spanLine(n, at, end, s, now, review ? undefined : sp);
+    if (s.id === "plan") {
+      line.version = n;
+      line.objections = objectionsIn(c, n);
+    } else if (s.id === "plan_check") {
+      line.read = n === count && s.read !== undefined ? s.read : n;
+      line.objections = objectionsIn(c, n);
+    } else if (s.id === "code_review" && review) {
+      if (review.level !== undefined) line.level = review.level;
+      if (review.count !== undefined) line.count = review.count;
+      if (review.cut !== undefined) line.cut = review.cut;
+    }
+    out.push(line);
+  }
+  return out;
+}
+
+// earlierBoundary is the latest time found in the earlier cycles: their spans'
+// end or at, their merge and release times.
+function earlierBoundary(
+  earlier: readonly CourseEarlier[],
+): number | undefined {
+  let max: number | undefined;
+  const take = (iso: string | undefined) => {
+    if (iso === undefined) return;
+    const t = Date.parse(iso);
+    if (Number.isNaN(t)) return;
+    max = max === undefined ? t : Math.max(max, t);
+  };
+  for (const e of earlier) {
+    for (const sp of e.spans ?? []) {
+      take(sp.at);
+      take(sp.end);
+    }
+    take(e.mergedAt);
+    take(e.releasedAt);
+  }
+  return max;
+}
+
+// earlierCost sums the own turns and started sessions that ended by boundary:
+// they belong to earlier cycles, not to the steps.
+function earlierCost(
+  c: Course,
+  started: readonly SessionSummary[],
+  usage: SessionUsage | undefined,
+  boundary: number | undefined,
+): {
+  cost?: Money;
+  sessionIds: Set<string>;
+  turnSubagentIds: Set<string>;
+} {
+  const listed = new Set(started.map((s) => s.id));
+  const units = new Set((c.units ?? []).map((u) => u.id));
+  const usageStarted = new Map(
+    (usage?.started ?? []).map((s) => [s.sessionId, s]),
+  );
+  const sessionIds = new Set<string>();
+  for (const s of started) {
+    if (boundary === undefined) continue;
+    const ended = Date.parse(s.endedAt ?? s.lastActivityAt);
+    if (!Number.isNaN(ended) && ended <= boundary) sessionIds.add(s.id);
+  }
+  for (const s of usage?.started ?? []) {
+    if (!listed.has(s.sessionId) && !units.has(s.sessionId)) {
+      sessionIds.add(s.sessionId);
+    }
+  }
+
+  const turns: UsageTurn[] = [];
+  const turnSubagentIds = new Set<string>();
+  if (boundary !== undefined) {
+    for (const turn of usage?.turns ?? []) {
+      const ended = Date.parse(turn.endedAt);
+      if (Number.isNaN(ended) || ended > boundary) continue;
+      turns.push(turn);
+      for (const sa of turn.subagents) turnSubagentIds.add(sa.toolId);
+    }
+  }
+
+  let sum: number | undefined;
+  let atLeast = false;
+  for (const turn of turns) {
+    if (turn.costUsd !== undefined) sum = (sum ?? 0) + turn.costUsd;
+    else atLeast = true;
+  }
+  const counted = new Set<string>();
+  const addSession = (u: UsageStarted | undefined) => {
+    if (!u) return;
+    counted.add(u.sessionId);
+    if (u.totals.costUsd !== undefined) sum = (sum ?? 0) + u.totals.costUsd;
+    if (u.totals.unreportedTurns > 0) atLeast = true;
+  };
+  for (const s of started) {
+    if (sessionIds.has(s.id) && usageStarted.has(s.id))
+      addSession(usageStarted.get(s.id));
+  }
+  for (const u of usage?.started ?? []) {
+    if (!sessionIds.has(u.sessionId) || counted.has(u.sessionId)) continue;
+    addSession(u);
+  }
+  const cost: Money | undefined =
+    sum !== undefined ? { usd: sum, approx: false, atLeast } : undefined;
+  return {
+    ...(cost !== undefined && { cost }),
+    sessionIds,
+    turnSubagentIds,
+  };
+}
+
+function sessionCost(u: UsageStarted | undefined): Money | undefined {
+  if (!u || u.totals.costUsd === undefined) return undefined;
+  return {
+    usd: u.totals.costUsd,
+    approx: false,
+    atLeast: u.totals.unreportedTurns > 0,
+  };
+}
+
+function sessionState(status: SessionSummary["status"]): RunLine["state"] {
+  if (status === "working" || status === "queued") return "running";
+  if (status === "failed") return "failed";
+  return "done";
+}
+
+// sessionRun is a started session as a run line of a step.
+function sessionRun(
+  s: SessionSummary,
+  at: string,
+  usage: UsageStarted | undefined,
+  extra: { title?: string; ms?: number; added?: number; removed?: number } = {},
+): RunLine {
+  const state = sessionState(s.status);
+  const model = s.model || usage?.model;
+  const title = extra.title ?? (s.title || undefined);
+  const cost = sessionCost(usage);
+  const doing = state === "running" ? s.doing : undefined;
+  return {
+    kind: "session",
+    id: s.id,
+    sessionId: s.id,
+    ...(title !== undefined && { title }),
+    ...(model !== undefined && { model }),
+    state,
+    ...(doing !== undefined && { doing }),
+    at,
+    ...(extra.ms !== undefined && { ms: extra.ms }),
+    ...(extra.added !== undefined && { added: extra.added }),
+    ...(extra.removed !== undefined && { removed: extra.removed }),
+    ...(cost !== undefined && { cost }),
+  };
+}
+
+// unitSessionRun is a unit run as a started child session.
+function unitSessionRun(
+  unit: CourseUnit,
+  summary: SessionSummary | undefined,
+  usage: UsageStarted | undefined,
+): RunLine {
+  const model = summary?.model || usage?.model;
+  const title = unit.title ?? summary?.title;
+  const state = unit.state;
+  const doing = state === "running" ? summary?.doing : undefined;
+  const cost = sessionCost(usage);
+  return {
+    kind: "session",
+    id: unit.id,
+    sessionId: unit.id,
+    ...(title !== undefined && { title }),
+    ...(model !== undefined && { model }),
+    state,
+    ...(doing !== undefined && { doing }),
+    at: unit.at,
+    ...(unit.ms !== undefined && { ms: unit.ms }),
+    ...(unit.added !== undefined && { added: unit.added }),
+    ...(unit.removed !== undefined && { removed: unit.removed }),
+    ...(cost !== undefined && { cost }),
+  };
+}
+
+// unitSubagentRun is a unit run as a subagent call: its cost is the estimated
+// share of its finished call; while it runs, its live tokens instead.
+function unitSubagentRun(
+  unit: CourseUnit,
+  step: CourseStep,
+  subagent: UsageSubagent | undefined,
+  live: ReadonlyMap<string, number>,
+): RunLine {
+  const running = unit.state === "running";
+  const tokens = running ? live.get(unit.id) : undefined;
+  const cost =
+    !running && subagent?.costUsd !== undefined
+      ? { usd: subagent.costUsd, approx: true, atLeast: false }
+      : undefined;
+  const title = unit.title ?? (subagent?.agentType || undefined);
+  const model = step.model || undefined;
+  return {
+    kind: "unit",
+    id: unit.id,
+    ...(title !== undefined && { title }),
+    ...(model !== undefined && { model }),
+    state: unit.state,
+    at: unit.at,
+    ...(unit.ms !== undefined && { ms: unit.ms }),
+    ...(unit.added !== undefined && { added: unit.added }),
+    ...(unit.removed !== undefined && { removed: unit.removed }),
+    ...(cost !== undefined && { cost }),
+    ...(tokens !== undefined && { tokens }),
+  };
+}
+
+function placedSubagentRun(sa: UsageSubagent, step: CourseStep): RunLine {
+  const state = sa.status === "ok" ? "done" : "failed";
+  const cost =
+    sa.costUsd !== undefined
+      ? { usd: sa.costUsd, approx: true, atLeast: false }
+      : undefined;
+  const model = step.model || undefined;
+  return {
+    kind: "unit",
+    id: sa.toolId,
+    ...(sa.agentType !== "" && { title: sa.agentType }),
+    ...(model !== undefined && { model }),
+    state,
+    at: sa.startedAt,
+    ms: sa.durationMs,
+    ...(cost !== undefined && { cost }),
+  };
+}
+
+function contains(sp: CourseSpan, at: number): boolean {
+  if (Number.isNaN(at)) return false;
+  const start = Date.parse(sp.at);
+  if (Number.isNaN(start) || at < start) return false;
+  if (sp.end === undefined) return true;
+  const end = Date.parse(sp.end);
+  return !Number.isNaN(end) && at <= end;
+}
+
+// stepAtStart is the step (of PLACED) whose span contains the time, if any.
+function stepAtStart(
+  c: Course,
+  steps: readonly StepLine[],
+  at: string,
+): StepLine | undefined {
+  const t = Date.parse(at);
+  if (Number.isNaN(t)) return undefined;
+  for (const line of steps) {
+    if (!isPlacedStep(line.step.id)) continue;
+    if (spansOf(c, line.step).some((sp) => contains(sp, t))) return line;
+  }
+  return undefined;
+}
+
+function totalMoney(usage: SessionUsage | undefined): Money | undefined {
+  if (!usage) return undefined;
+  let sum: number | undefined;
+  let atLeast = false;
+  const add = (t: UsageTotals) => {
+    if (t.unreportedTurns > 0) atLeast = true;
+    if (t.costUsd !== undefined) sum = (sum ?? 0) + t.costUsd;
+  };
+  add(usage.totals);
+  for (const s of usage.started) add(s.totals);
+  return sum !== undefined ? { usd: sum, approx: false, atLeast } : undefined;
+}
+
+function sumCosts(costs: readonly Money[]): Money | undefined {
+  if (costs.length === 0) return undefined;
+  return {
+    usd: costs.reduce((n, c) => n + c.usd, 0),
+    approx: costs.some((c) => c.approx),
+    atLeast: costs.some((c) => c.atLeast),
+  };
+}
+
+function byModel(usage: SessionUsage | undefined): RunModel["byModel"] {
+  if (!usage) return [];
+  const rows = new Map<string, { label?: string; usd?: number }>();
+  const add = (m: UsageModel) => {
+    const row = rows.get(m.model) ?? {};
+    if (row.label === undefined && m.label !== undefined) row.label = m.label;
+    if (m.costUsd !== undefined) row.usd = (row.usd ?? 0) + m.costUsd;
+    rows.set(m.model, row);
+  };
+  for (const m of usage.models) add(m);
+  for (const s of usage.started) for (const m of s.models) add(m);
+  return [...rows.entries()]
+    .map(([model, row]) => ({
+      model,
+      ...(row.label !== undefined && { label: row.label }),
+      ...(row.usd !== undefined && {
+        cost: { usd: row.usd, approx: false, atLeast: false },
+      }),
+    }))
+    .sort(
+      (a, b) =>
+        (b.cost?.usd ?? -Infinity) - (a.cost?.usd ?? -Infinity) ||
+        a.model.localeCompare(b.model),
+    );
+}
+
+// liveTokens maps each running subagent tool call to the tokens its task
+// reported so far.
+export function liveTokens(folded: Pick<Folded, "items">): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const item of folded.items) {
+    if (item.type !== "fold") continue;
+    for (const row of item.rows) {
+      if (row.type !== "tool") continue;
+      const tool = row as ToolRow;
+      if (tool.kind !== "subagent" || tool.finished !== undefined) continue;
+      const tokens = tool.task?.usage?.tokens;
+      if (tokens !== undefined) out.set(tool.toolId, tokens);
+    }
+  }
+  return out;
+}
+
+// latest is the last owner message and the last assistant text of the log.
+export function latest(items: readonly TimelineItem[]): {
+  you?: { text: string; ts: string };
+  said?: { text: string; ts?: string };
+} {
+  let you: { text: string; ts: string } | undefined;
+  let said: { text: string; ts?: string } | undefined;
+  for (const item of items) {
+    if (item.type === "user") {
+      if (item.origin !== "user" || item.fromSession !== undefined) continue;
+      if (item.text.trim() === "") continue;
+      you = { text: item.text, ts: item.ts };
+    } else if (item.type === "text") {
+      if (item.text.trim() === "") continue;
+      said = {
+        text: item.text,
+        ...(item.ts !== undefined && { ts: item.ts }),
+      };
+    }
+  }
+  return {
+    ...(you !== undefined && { you }),
+    ...(said !== undefined && { said }),
+  };
+}
+
+function compareAt(a: RunLine, b: RunLine): number {
+  const ta = Date.parse(a.at);
+  const tb = Date.parse(b.at);
+  if (Number.isNaN(ta) || Number.isNaN(tb)) return 0;
+  return ta - tb;
+}
+
+// runModel builds the factory view's rows from the session's course, the
+// sessions of the run, the usage ledger and the live subagent tokens. now is
+// the clock for open spans, in ms.
+export function runModel(
+  session: SessionSummary,
+  started: readonly SessionSummary[],
+  usage: SessionUsage | undefined,
+  live: ReadonlyMap<string, number>,
+  now: number,
+): RunModel {
+  const c: Course = session.course ?? { steps: [] };
+  const lines = startedLines({ session, children: [...started] });
+  const runSessions = lines.flatMap((l) =>
+    l.kind === "session" ? [l.session] : [],
+  );
+  const sessions = runSessions.length;
+  const usageStarted = new Map(
+    (usage?.started ?? []).map((s) => [s.sessionId, s]),
+  );
+  const subagents = new Map<string, UsageSubagent>();
+  for (const turn of usage?.turns ?? []) {
+    for (const sa of turn.subagents) {
+      if (!subagents.has(sa.toolId)) subagents.set(sa.toolId, sa);
+    }
+  }
+
+  const earlierEntries = c.earlier ?? [];
+  const hasEarlier = earlierEntries.length > 0;
+  const boundary = hasEarlier ? earlierBoundary(earlierEntries) : undefined;
+  const earlierInfo = hasEarlier
+    ? earlierCost(c, started, usage, boundary)
+    : undefined;
+
+  const stepLines: StepLine[] = shownSteps(c).map((s) => {
+    const spans = spansOf(c, s);
+    const at = spans[0]?.at ?? s.at;
+    const ms = spans.length > 0 ? took(spans, now) : undefined;
+    const v =
+      s.id === "plan"
+        ? (planVersion(c) ?? s.version)
+        : (s.version ?? (s.id === "spec" ? s.spec?.version : undefined));
+    const version = v !== undefined && v > 0 ? v : undefined;
+    const count =
+      s.id === "units" || s.id === "fixes" ? unitCount(c, s.id) : undefined;
+    const line: StepLine = {
+      step: s,
+      key: stepKey(s),
+      ...(at !== undefined && { at }),
+      ...(ms !== undefined && { ms }),
+      ...(s.model !== undefined && { model: s.model }),
+      ...(version !== undefined && { version }),
+      times: passesOf(s, spans),
+      ...(count !== undefined && { units: count }),
+      passes: passRows(c, s, spans, now),
+      runs: [],
+    };
+    return line;
+  });
+  const stepById = new Map<CourseStepId, StepLine>();
+  for (const line of stepLines) {
+    if (!stepById.has(line.step.id)) stepById.set(line.step.id, line);
+  }
+
+  const unitIds = new Set((c.units ?? []).map((u) => u.id));
+  const placedSessions = new Set<string>();
+  const placedSubagents = new Set<string>();
+
+  // Units and fixes expand into their runs.
+  for (const stepId of ["units", "fixes"] as const) {
+    const line = stepById.get(stepId);
+    if (!line) continue;
+    for (const unit of unitsOf(c, stepId)) {
+      if (unit.session) {
+        if (earlierInfo?.sessionIds.has(unit.id)) continue;
+        const summary = started.find((s) => s.id === unit.id);
+        line.runs.push(
+          unitSessionRun(unit, summary, usageStarted.get(unit.id)),
+        );
+        placedSessions.add(unit.id);
+      } else {
+        if (earlierInfo?.turnSubagentIds.has(unit.id)) continue;
+        line.runs.push(
+          unitSubagentRun(unit, line.step, subagents.get(unit.id), live),
+        );
+        placedSubagents.add(unit.id);
+      }
+    }
+  }
+
+  // Review sessions belong under their review step by their role.
+  for (const s of runSessions) {
+    if (earlierInfo?.sessionIds.has(s.id)) continue;
+    const stepId =
+      s.reviewRole === "plan-reviewer"
+        ? "plan_check"
+        : s.reviewRole === "reviewer"
+          ? "code_review"
+          : undefined;
+    if (stepId === undefined) continue;
+    const line = stepById.get(stepId);
+    if (!line) continue;
+    line.runs.push(sessionRun(s, s.createdAt, usageStarted.get(s.id)));
+    placedSessions.add(s.id);
+  }
+
+  // Any other started session belongs to the step its creation falls in.
+  for (const s of runSessions) {
+    if (earlierInfo?.sessionIds.has(s.id)) continue;
+    if (placedSessions.has(s.id) || unitIds.has(s.id)) continue;
+    if (s.reviewRole !== undefined) continue;
+    const line = stepAtStart(c, stepLines, s.createdAt);
+    if (!line) continue;
+    line.runs.push(sessionRun(s, s.createdAt, usageStarted.get(s.id)));
+    placedSessions.add(s.id);
+  }
+
+  // Any other subagent call is placed by the span containing its start.
+  for (const turn of usage?.turns ?? []) {
+    for (const sa of turn.subagents) {
+      if (earlierInfo?.turnSubagentIds.has(sa.toolId)) continue;
+      if (unitIds.has(sa.toolId) || placedSubagents.has(sa.toolId)) continue;
+      const line = stepAtStart(c, stepLines, sa.startedAt);
+      if (!line) continue;
+      line.runs.push(placedSubagentRun(sa, line.step));
+      placedSubagents.add(sa.toolId);
+    }
+  }
+
+  for (const line of stepLines) {
+    line.runs.sort(compareAt);
+    const cost = sumCosts(
+      line.runs.flatMap((r) => (r.cost !== undefined ? [r.cost] : [])),
+    );
+    if (cost !== undefined) line.cost = cost;
+  }
+
+  const total = totalMoney(usage);
+  const ear = earlierInfo?.cost;
+  let orchestratingCost: Money | undefined;
+  if (total !== undefined) {
+    const stepCosts = stepLines.flatMap((l) =>
+      l.cost !== undefined ? [l.cost] : [],
+    );
+    const subtracted = [...stepCosts, ...(ear !== undefined ? [ear] : [])];
+    orchestratingCost = {
+      usd: total.usd - subtracted.reduce((n, c) => n + c.usd, 0),
+      approx: subtracted.some((c) => c.approx),
+      atLeast: total.atLeast || subtracted.some((c) => c.atLeast),
+    };
+  }
+
+  return {
+    steps: stepLines,
+    orchestrating: {
+      model: session.model,
+      ...(orchestratingCost !== undefined && { cost: orchestratingCost }),
+    },
+    ...(hasEarlier && {
+      earlier: {
+        cycles: earlierEntries.length,
+        ...(ear !== undefined && { cost: ear }),
+      },
+    }),
+    ...(total !== undefined && { total }),
+    ...(usage?.asOf !== undefined && { asOf: usage.asOf }),
+    byModel: byModel(usage),
+    sessions,
+  };
+}
