@@ -12,10 +12,11 @@ function stored(): SidebarGrouping {
 
 // useGrouping is the sidebar's grouping. The owner profile holds it
 // (sidebarGrouping); this browser keeps a copy, shown before the profile
-// answers and used alone while the profile cannot be read or changed. A
-// profile answer never overrides a choice made after it was asked for or
-// while that choice is still being saved. profileRev changes on every
-// profile.updated of the app stream: the profile is read again then.
+// answers and used alone while the profile cannot be read. A profile answer
+// never overrides a choice made after it was asked for, while that choice is
+// still being saved, or once its save was refused (until a choice saves).
+// profileRev changes on every profile.updated of the app stream: the profile
+// is read again then.
 export function useGrouping(
   profileRev = 0,
 ): [SidebarGrouping, (g: SidebarGrouping) => void] {
@@ -23,6 +24,9 @@ export function useGrouping(
   // Bumped by every choice; a read started before the latest one is stale.
   const choices = useRef(0);
   const saving = useRef(0);
+  // The latest choice was refused: it stays in charge of this tab, a profile
+  // read does not take it back, until a later choice saves.
+  const unsaved = useRef(false);
 
   useEffect(() => {
     let live = true;
@@ -30,6 +34,7 @@ export function useGrouping(
     getProfile().then(
       (p) => {
         if (!live || asked !== choices.current || saving.current > 0) return;
+        if (unsaved.current) return;
         if (!isGrouping(p.sidebarGrouping)) return;
         setLocal(p.sidebarGrouping);
         writeStored(STORAGE_KEYS.grouping, p.sidebarGrouping);
@@ -44,13 +49,19 @@ export function useGrouping(
   }, [profileRev]);
 
   const choose = useCallback((g: SidebarGrouping) => {
-    choices.current++;
+    const choice = ++choices.current;
     saving.current++;
     setLocal(g);
     writeStored(STORAGE_KEYS.grouping, g);
-    // A refusal keeps the choice in this browser.
     updateProfile({ sidebarGrouping: g })
-      .catch(() => {})
+      .then(
+        () => {
+          if (choice === choices.current) unsaved.current = false;
+        },
+        () => {
+          if (choice === choices.current) unsaved.current = true;
+        },
+      )
       .finally(() => {
         saving.current--;
       });

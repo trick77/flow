@@ -58,6 +58,30 @@ describe("useGrouping", () => {
     );
   });
 
+  it("keeps a refused choice through the next profile read, until a choice saves", async () => {
+    const calls = serve(
+      [profile("status"), profile("status"), profile("status")],
+      [{ status: 500, body: { code: "internal" } }, profile("project")],
+    );
+    const { result, rerender } = renderHook(
+      ({ rev }) => useGrouping(rev),
+      { initialProps: { rev: 0 } },
+    );
+    await waitFor(() => expect(calls).toHaveLength(1));
+    act(() => result.current[1]("project"));
+    await waitFor(() => expect(calls).toHaveLength(2));
+    rerender({ rev: 1 });
+    await waitFor(() => expect(calls).toHaveLength(3));
+    await act(async () => {});
+    expect(result.current[0]).toBe("project");
+    // Saved: the profile is in charge again.
+    act(() => result.current[1]("project"));
+    await waitFor(() => expect(calls).toHaveLength(4));
+    await act(async () => {});
+    rerender({ rev: 2 });
+    await waitFor(() => expect(result.current[0]).toBe("status"));
+  });
+
   it("never lets an older profile read override a newer choice", async () => {
     let answer: (a: Answer) => void = () => {};
     const pending = new Promise<Answer>((r) => {
