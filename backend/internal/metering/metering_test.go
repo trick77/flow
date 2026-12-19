@@ -217,6 +217,78 @@ func TestObserve_subagentCall(t *testing.T) {
 	}
 }
 
+// A subagent's task end reports its tokens to the call's row: the task end and the call's finish arrive in either
+// order, a task without usage or with a non-subagent parent leaves no tokens or no row, and a replay keeps one row.
+func TestObserve_subagentTokens(t *testing.T) {
+	start := func(seq int64, toolID string, kind event.ToolKind) event.Event {
+		return mustTurnEvent(t, seq, event.KindToolStarted, event.ToolStarted{ToolID: toolID, Name: "Agent",
+			Kind: kind, AgentType: "general-purpose"})
+	}
+	finish := func(seq int64, toolID string) event.Event {
+		return mustTurnEvent(t, seq, event.KindToolFinished, event.ToolFinished{ToolID: toolID,
+			Status: event.ToolStatusOk, DurationMs: 1000})
+	}
+	end := func(seq int64, parentTool string, usage *event.TaskUsage) event.Event {
+		e := mustTurnEvent(t, seq, event.KindTaskEnded, event.TaskEnded{TaskID: "task1",
+			Status: event.TaskEndStatusCompleted, Usage: usage})
+		e.ParentTool = parentTool
+		return e
+	}
+	turnEnd := mustTurnEvent(t, 30, event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted,
+		DurationMs: 1000})
+	someTokens := &event.TaskUsage{Tokens: 1200}
+	cases := []struct {
+		name   string
+		events []event.Event
+		replay bool
+		rows   int
+		tokens sql.NullInt64
+	}{
+		{"task end before finish", []event.Event{start(10, "toolu_s1", event.ToolKindSubagent),
+			end(15, "toolu_s1", someTokens), finish(20, "toolu_s1"), turnEnd}, false, 1, sql.NullInt64{Int64: 1200, Valid: true}},
+		{"finish before task end", []event.Event{start(10, "toolu_s1", event.ToolKindSubagent),
+			finish(20, "toolu_s1"), end(25, "toolu_s1", someTokens), turnEnd}, false, 1, sql.NullInt64{Int64: 1200, Valid: true}},
+		{"no task end", []event.Event{start(10, "toolu_s1", event.ToolKindSubagent),
+			finish(20, "toolu_s1"), turnEnd}, false, 1, sql.NullInt64{}},
+		{"usage without tokens", []event.Event{start(10, "toolu_s1", event.ToolKindSubagent),
+			end(15, "toolu_s1", &event.TaskUsage{DurationMs: 500}), finish(20, "toolu_s1"), turnEnd},
+			false, 1, sql.NullInt64{}},
+		{"non-subagent task", []event.Event{start(10, "toolu_sh1", event.ToolKindBash),
+			end(15, "toolu_sh1", someTokens), finish(20, "toolu_sh1"), turnEnd}, false, 0, sql.NullInt64{}},
+		{"replay", []event.Event{start(10, "toolu_s1", event.ToolKindSubagent),
+			end(15, "toolu_s1", someTokens), finish(20, "toolu_s1"), turnEnd}, true, 1, sql.NullInt64{Int64: 1200, Valid: true}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, demoSession, "claude", "subscription_token")
+			rec := r.rec()
+			r.feed(t, rec, c.events)
+			if c.replay {
+				r.feed(t, rec, c.events)
+			}
+			if got := r.count(t, "metering_subagents"); got != c.rows {
+				t.Errorf("metering_subagents: %d rows, want %d", got, c.rows)
+			}
+			if c.rows > 0 {
+				var tokens sql.NullInt64
+				if err := r.db.QueryRowContext(t.Context(), `SELECT tokens FROM metering_subagents`).
+					Scan(&tokens); err != nil {
+					t.Fatal(err)
+				}
+				if tokens != c.tokens {
+					t.Errorf("tokens: %+v, want %+v", tokens, c.tokens)
+				}
+			}
+			rec.mu.Lock()
+			pending := len(rec.pending)
+			rec.mu.Unlock()
+			if pending != 0 {
+				t.Errorf("%d sessions hold pending tokens after the turn", pending)
+			}
+		})
+	}
+}
+
 // Commits, a held gate, a pull request from a tool result and changed files each write one row, once.
 func TestObserve_rowsPerEvent(t *testing.T) {
 	r := newRig(t, demoSession, "claude", "subscription_token")

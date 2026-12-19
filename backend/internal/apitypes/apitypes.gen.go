@@ -2503,6 +2503,11 @@ type UsageSubagent struct {
 	StartedAt time.Time `json:"startedAt"`
 	// How long the call took.
 	DurationMs int64 `json:"durationMs"`
+	// Absent: not reported, not zero.
+	Tokens int64 `json:"tokens,omitempty"`
+	// Its share of the turn's cost, split by tokens, by duration where none were reported: an estimate, never exact.
+	// Absent: none.
+	CostUSD *float64 `json:"costUsd,omitempty"`
 	// The call's status: ok, error, denied or interrupted.
 	Status string `json:"status"`
 }
@@ -2656,6 +2661,8 @@ type SessionUsage struct {
 	Provider string `json:"provider"`
 	// The id of the composition the session was created with. Absent: a standard session.
 	Composition string `json:"composition,omitempty"`
+	// The latest turn end over the session's own and its started sessions' turns: how current the figures are.
+	AsOf *time.Time `json:"asOf,omitempty"`
 	// Present only for an orchestrator session with at least one compared turn.
 	Baseline *UsageBaseline `json:"baseline,omitempty"`
 	// The session's own turns; neither helpers nor started sessions.

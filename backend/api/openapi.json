@@ -2608,6 +2608,8 @@
           "background": { "type": "boolean", "description": "The call returned at once and its task ran on: durationMs and status are the launch's, not the task's." },
           "startedAt": { "type": "string", "format": "date-time", "description": "When the call started." },
           "durationMs": { "type": "integer", "format": "int64", "description": "How long the call took." },
+          "tokens": { "type": "integer", "format": "int64", "description": "Absent: not reported, not zero." },
+          "costUsd": { "type": "number", "description": "Its share of the turn's cost, split by tokens, by duration where none were reported: an estimate, never exact. Absent: none." },
           "status": { "type": "string", "description": "The call's status: ok, error, denied or interrupted." }
         }
       },
@@ -2696,6 +2698,7 @@
           "sessionId": { "type": "string", "description": "The session's id." },
           "provider": { "type": "string", "description": "The session's provider." },
           "composition": { "type": "string", "description": "The id of the composition the session was created with. Absent: a standard session." },
+          "asOf": { "type": "string", "format": "date-time", "description": "The latest turn end over the session's own and its started sessions' turns: how current the figures are." },
           "baseline": { "$ref": "#/components/schemas/UsageBaseline", "description": "Present only for an orchestrator session with at least one compared turn." },
           "totals": { "$ref": "#/components/schemas/UsageTotals", "description": "The session's own turns; neither helpers nor started sessions." },
           "models": { "type": "array", "items": { "$ref": "#/components/schemas/UsageModel" }, "description": "Highest cost first, those without one last. Need not add up to totals." },

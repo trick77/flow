@@ -627,6 +627,7 @@ Go types:
 | `duration_ms` | INTEGER | no |  |  |
 | `status` | TEXT | no |  |  |
 | `recorded_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+| `tokens` | INTEGER | yes |  |  |
 
 Indexes:
 
@@ -1790,6 +1791,7 @@ erDiagram
         INTEGER duration_ms
         TEXT status
         TEXT recorded_at
+        INTEGER tokens
     }
     metering_turn_models {
         TEXT id PK

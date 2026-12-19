@@ -231,6 +231,71 @@ func TestUsage_subagents(t *testing.T) {
 	same(t, "by turn", got, [][]string{{"c1 explore"}, {"c3 explore", "c4 coder"}})
 }
 
+// A turn with two subagents on another model splits that model's cost between them by their tokens.
+func TestUsage_subagentShares(t *testing.T) {
+	r := newRig(t)
+	r.session(t, "s1", "claude", "api_key")
+	r.turn(t, metering.Turn{SessionID: "s1", Seq: 10, Turn: "t1", Provider: "claude", Model: "haiku",
+		CostUSD: usd(1)})
+	if err := r.meter.RecordTurnStart(t.Context(), metering.TurnStart{ID: "ts1", SessionID: "s1", ProjectID: "p1",
+		Seq: 1, Turn: "t1", Provider: "claude", Model: "opus", At: t0}); err != nil {
+		t.Fatal(err)
+	}
+	r.model(t, metering.TurnModel{SessionID: "s1", Seq: 10, Turn: "t1", Provider: "claude", Model: "opus",
+		InputTokens: 600, CostUSD: usd(0.6)})
+	r.model(t, metering.TurnModel{SessionID: "s1", Seq: 10, Turn: "t1", Provider: "claude", Model: "haiku",
+		InputTokens: 400, CostUSD: usd(0.4)})
+	for _, x := range []metering.Subagent{
+		{Seq: 2, Turn: "t1", ToolID: "c1", AgentType: "explore", DurationMs: 100, Tokens: intp(100)},
+		{Seq: 3, Turn: "t1", ToolID: "c2", AgentType: "coder", DurationMs: 200, Tokens: intp(300)},
+	} {
+		x.ID, x.SessionID, x.ProjectID, x.StartedAt, x.EndedAt, x.Status = x.ToolID, "s1", "p1", t0, t0, "ok"
+		if err := r.meter.RecordSubagent(t.Context(), x); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u := r.get(t, "s1")
+	if len(u.Turns) != 1 || len(u.Turns[0].Subagents) != 2 {
+		t.Fatalf("turns %+v", u.Turns)
+	}
+	s1, s2 := u.Turns[0].Subagents[0], u.Turns[0].Subagents[1]
+	if s1.Tokens != 100 || s2.Tokens != 300 {
+		t.Errorf("tokens: %d, %d", s1.Tokens, s2.Tokens)
+	}
+	if s1.CostUSD == nil || math.Abs(*s1.CostUSD-0.1) > 1e-9 ||
+		s2.CostUSD == nil || math.Abs(*s2.CostUSD-0.3) > 1e-9 {
+		t.Errorf("cost shares: %v, %v", s1.CostUSD, s2.CostUSD)
+	}
+}
+
+// asOf is the latest turn end over the session's own and its started sessions' turns, with or without turns; a
+// session with no turns has none.
+func TestUsage_asOf(t *testing.T) {
+	r := newRig(t)
+	r.session(t, "s1", "claude", "api_key")
+	r.session(t, "s2", "claude", "api_key")
+	if u := r.get(t, "s1"); u.AsOf != nil {
+		t.Errorf("no turns: asOf %v", *u.AsOf)
+	}
+	parent := "s1"
+	r.turn(t, metering.Turn{SessionID: parent, Seq: 1, Turn: "t1", Provider: "claude", StartedAt: t0,
+		CostUSD: usd(1)})
+	later := t0.Add(3 * time.Hour)
+	r.turn(t, metering.Turn{SessionID: "s2", ParentSessionID: &parent, Seq: 1, Turn: "t1", Provider: "claude",
+		StartedAt: later, CostUSD: usd(2)})
+	want := later.Add(time.Second)
+	for _, query := range []string{"?turns=true", ""} {
+		w := r.serve(t, parent, query)
+		var u apitypes.SessionUsage
+		if err := json.Unmarshal(w.Body.Bytes(), &u); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("%q: %d %s, %v", query, w.Code, w.Body, err)
+		}
+		if u.AsOf == nil || !u.AsOf.Equal(want) {
+			t.Errorf("%q: asOf %v, want %v", query, u.AsOf, want)
+		}
+	}
+}
+
 // A session's helper calls count apart from its turns; a call with a prompt total counts that, its cache included.
 func TestUsage_helpers(t *testing.T) {
 	r := newRig(t)
