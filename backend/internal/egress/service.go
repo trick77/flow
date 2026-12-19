@@ -130,6 +130,9 @@ type Service struct {
 	Asked func(Ask)
 	// Publish sends egress.asked and egress.settled; it must not block. nil: none.
 	Publish func(apitypes.AppEvent)
+	// Changed is told when a question opens or closes and after the rules or the mode changed (API.Changed); it may
+	// be called with the lock held, so it must not block nor call back. nil: none.
+	Changed func()
 	Log     *slog.Logger
 	// Now is the clock (tests); nil: time.Now. Open is how long a question stays open (0: AskOpen).
 	Now  func() time.Time
@@ -207,6 +210,7 @@ func (s *Service) Reload(ctx context.Context) error {
 	s.resettleLocked()
 	at := s.now()
 	s.mu.Unlock()
+	s.changed()
 	if len(gone) > 0 && s.Forget != nil {
 		// Not the caller's context: a request gone away must not leave the log half forgotten.
 		s.Forget(context.WithoutCancel(ctx), func(host string, port int) bool {
@@ -362,6 +366,7 @@ func (s *Service) announce(ctx context.Context, a *ask) {
 	snap.Pattern = s.suggestLocked(a)
 	s.publishLocked(apitypes.AppEvent{Kind: apitypes.AppEventKindEgressAsked, EgressAsk: askView(snap, desc)})
 	s.mu.Unlock()
+	s.changed()
 	s.log().Info("egress asked", "host", snap.Host, "port", snap.Port, "project", snap.ProjectID,
 		"session", snap.SessionID)
 	if s.Asked != nil {
@@ -372,6 +377,12 @@ func (s *Service) announce(ctx context.Context, a *ask) {
 func (s *Service) publishLocked(e apitypes.AppEvent) {
 	if s.Publish != nil {
 		s.Publish(e)
+	}
+}
+
+func (s *Service) changed() {
+	if s.Changed != nil {
+		s.Changed()
 	}
 }
 
@@ -391,6 +402,7 @@ func (s *Service) settleLocked(a *ask, v Verdict, outcome apitypes.EgressOutcome
 	close(a.done)
 	s.publishLocked(apitypes.AppEvent{Kind: apitypes.AppEventKindEgressSettled, EgressAskID: a.ID,
 		EgressOutcome: outcome})
+	s.changed()
 }
 
 // resettleLocked settles every open question the policy now decides.
@@ -681,9 +693,10 @@ func (s *Service) SetMode(ctx context.Context, m Mode) error {
 	}
 	s.log().Info("egress mode set", "mode", m)
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.mode = m
 	s.resettleLocked()
+	s.mu.Unlock()
+	s.changed()
 	return nil
 }
 

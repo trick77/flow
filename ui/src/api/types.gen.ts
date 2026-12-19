@@ -702,12 +702,39 @@ export interface EgressLogEntry {
   projectIds: string[];
   /** Connections in the 7 days. */
   count: number;
+  /** The first connection in the 7 days; the question's time for a host asked about with none logged yet. */
+  firstSeen: string;
   lastSeen: string;
   /**
    * What runs over the host, a few words written by the helper model; absent when the model does not
    * know the host or was not asked yet.
    */
   description?: string;
+}
+
+export interface EgressUnapproved {
+  /** At most 500. */
+  entries: EgressLogEntry[];
+  /** Every unapproved entry, beyond the 500 too. */
+  total: number;
+  /** The entries first seen after the owner last marked them seen. */
+  unseen: number;
+  /**
+   * Watermark of what this answer shows: the latest firstSeen of every unapproved entry, the 500 shown
+   * and those beyond; with none, the current mark, else the start of the 7 days. Post it to
+   * /api/egress/seen once shown.
+   */
+  through: string;
+}
+
+export interface EgressUnseen {
+  /** Unapproved hosts and ports not seen yet. */
+  count: number;
+}
+
+export interface EgressSeen {
+  /** Seen up to here: the through of GET /api/egress/unapproved. */
+  through: string;
 }
 
 export interface EgressAsk {
@@ -1881,12 +1908,14 @@ export interface SchedulePreview {
   nextRuns: string[];
 }
 
-export type AppEventKind = "session.updated" | "session.removed" | "project.updated" | "project.removed" | "sandbox.updated" | "connections.updated" | "profile.updated" | "log.recorded" | "schedule.updated" | "schedule.removed" | "egress.asked" | "egress.settled" | "egress.described" | "chats.updated";
-export const APP_EVENT_KIND_VALUES: readonly AppEventKind[] = ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded", "schedule.updated", "schedule.removed", "egress.asked", "egress.settled", "egress.described", "chats.updated"];
+export type AppEventKind = "session.updated" | "session.removed" | "project.updated" | "project.removed" | "sandbox.updated" | "connections.updated" | "profile.updated" | "log.recorded" | "schedule.updated" | "schedule.removed" | "egress.asked" | "egress.settled" | "egress.described" | "egress.unseen" | "chats.updated";
+export const APP_EVENT_KIND_VALUES: readonly AppEventKind[] = ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded", "schedule.updated", "schedule.removed", "egress.asked", "egress.settled", "egress.described", "egress.unseen", "chats.updated"];
 
 /**
  * One frame of /api/events; the field named by kind is set. egress.described and chats.updated carry
- * none: hosts got descriptions / the chat list changed, re-read it.
+ * none: hosts got descriptions / the chat list changed, re-read it. egress.unseen carries
+ * egressUnseen, the count of unapproved hosts and ports not seen yet, sent when it changes; absent
+ * means 0.
  */
 export interface AppEvent {
   kind: AppEventKind;
@@ -1911,6 +1940,8 @@ export interface AppEvent {
   egressAskId?: string;
   /** Set for egress.settled. */
   egressOutcome?: EgressOutcome;
+  /** For egress.unseen: unapproved hosts and ports not seen yet (GET /api/egress/unseen); absent: 0. */
+  egressUnseen?: number;
 }
 
 export type LogLevel = "INFO" | "WARN" | "ERROR";

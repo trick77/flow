@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -31,6 +32,15 @@ type API struct {
 	Pending func() []LogRow
 	// Now is the clock (tests); nil: time.Now.
 	Now func() time.Time
+	// Publish sends egress.unseen; it must not block. nil: none.
+	Publish func(apitypes.AppEvent)
+
+	nudgeOnce sync.Once
+	nudge     chan struct{}
+	// unseenMu orders the recounts: an older count published after a newer one would stand.
+	unseenMu sync.Mutex
+	unseen   int
+	counted  bool
 }
 
 var _ httpapi.Egress = (*API)(nil)
@@ -317,6 +327,30 @@ func (a *API) ListEgressLog(w http.ResponseWriter, r *http.Request) {
 // Recent is the log per host and port over RecentDays, its result now (open question, denying rule, built-in,
 // allowing rule or allowance), else what the newest row says.
 func (a *API) Recent(ctx context.Context) ([]apitypes.EgressLogEntry, error) {
+	out, err := a.entries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(out) > maxRecent {
+		out = out[:maxRecent]
+	}
+	a.describe(out)
+	return out, nil
+}
+
+// describe sets the entries' descriptions and wants the hosts not described yet.
+func (a *API) describe(out []apitypes.EgressLogEntry) {
+	hosts := a.Service.Hosts
+	want := make([]string, 0, len(out))
+	for i := range out {
+		out[i].Description = hosts.Description(out[i].Host)
+		want = append(want, out[i].Host)
+	}
+	hosts.Want(want...)
+}
+
+// entries is Recent uncut and undescribed: waiting first, then the most recent first.
+func (a *API) entries(ctx context.Context) ([]apitypes.EgressLogEntry, error) {
 	rows, err := a.log(ctx, a.since())
 	if err != nil {
 		return nil, err
@@ -335,6 +369,7 @@ func (a *API) Recent(ctx context.Context) ([]apitypes.EgressLogEntry, error) {
 			byKey[k] = g
 		}
 		g.e.Count += row.Count
+		g.e.FirstSeen = earliest(g.e.FirstSeen, row.FirstSeen)
 		if !row.LastSeen.Before(g.e.LastSeen) {
 			g.e.LastSeen, g.last = row.LastSeen, row.Verdict
 		}
@@ -350,6 +385,7 @@ func (a *API) Recent(ctx context.Context) ([]apitypes.EgressLogEntry, error) {
 			byKey[k] = &agg{e: apitypes.EgressLogEntry{Host: q.Host, Port: q.Port, LastSeen: q.AskedAt},
 				projects: map[string]bool{q.ProjectID: q.ProjectID != ""}}
 		}
+		byKey[k].e.FirstSeen = earliest(byKey[k].e.FirstSeen, q.AskedAt)
 	}
 	p := a.Service.Policy()
 	out := make([]apitypes.EgressLogEntry, 0, len(byKey))
@@ -363,6 +399,9 @@ func (a *API) Recent(ctx context.Context) ([]apitypes.EgressLogEntry, error) {
 		slices.Sort(g.e.ProjectIds)
 		g.e.Result = result(k, g.last, waiting[k], p)
 		g.e.Ruleable = ValidPattern(k.host)
+		if g.e.FirstSeen.IsZero() {
+			g.e.FirstSeen = earliest(time.Time{}, g.e.LastSeen)
+		}
 		out = append(out, g.e)
 	}
 	slices.SortFunc(out, func(x, y apitypes.EgressLogEntry) int {
@@ -374,17 +413,17 @@ func (a *API) Recent(ctx context.Context) ([]apitypes.EgressLogEntry, error) {
 		}
 		return cmp.Or(y.LastSeen.Compare(x.LastSeen), cmp.Compare(x.Host, y.Host), cmp.Compare(x.Port, y.Port))
 	})
-	if len(out) > maxRecent {
-		out = out[:maxRecent]
-	}
-	hosts := a.Service.Hosts
-	want := make([]string, 0, len(out))
-	for i := range out {
-		out[i].Description = hosts.Description(out[i].Host)
-		want = append(want, out[i].Host)
-	}
-	hosts.Want(want...)
 	return out, nil
+}
+
+// earliest is the earlier of the two, a zero one not counted. Milliseconds, as stored: a mark set from it (SeenAt)
+// compares equal, not before.
+func earliest(a, b time.Time) time.Time {
+	b = b.UTC().Truncate(time.Millisecond)
+	if a.IsZero() || !b.IsZero() && b.Before(a) {
+		return b
+	}
+	return a
 }
 
 // result is a host's result now: what the policy says when a rule, the built-in list or an allowance names it, else
@@ -442,4 +481,154 @@ func (a *API) AnswerEgressAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// unapproved is what no rule nor the built-in list decides.
+func unapproved(e apitypes.EgressLogEntry) bool {
+	switch e.Result {
+	case apitypes.EgressResultUnlisted, apitypes.EgressResultRefused, apitypes.EgressResultWaiting:
+		return true
+	}
+	return false
+}
+
+// snapshot is the unapproved entries in Recent's order, uncut and undescribed, and the owner's mark (ok false: none
+// set yet).
+type snapshot struct {
+	entries []apitypes.EgressLogEntry
+	seen    time.Time
+	marked  bool
+}
+
+func (a *API) snapshot(ctx context.Context) (snapshot, error) {
+	all, err := a.entries(ctx)
+	if err != nil {
+		return snapshot{}, err
+	}
+	var s snapshot
+	if s.seen, s.marked, err = a.Service.Store.SeenAt(ctx); err != nil {
+		return snapshot{}, err
+	}
+	s.entries = slices.DeleteFunc(all, func(e apitypes.EgressLogEntry) bool { return !unapproved(e) })
+	return s, nil
+}
+
+// unseen counts the entries first seen after the mark; every one without a mark.
+func (s snapshot) unseen() int {
+	n := 0
+	for _, e := range s.entries {
+		if !s.marked || e.FirstSeen.After(s.seen) {
+			n++
+		}
+	}
+	return n
+}
+
+// GetEgressUnapproved implements httpapi.Egress.
+func (a *API) GetEgressUnapproved(w http.ResponseWriter, r *http.Request) {
+	out, err := a.Unapproved(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
+}
+
+// Unapproved is the Unapproved tab: the unapproved entries, at most maxRecent described, the count of all, the
+// unseen ones, and the watermark to post back once shown. With no entry the watermark is the mark, else the window's
+// start: posted back it marks nothing the window holds.
+func (a *API) Unapproved(ctx context.Context) (apitypes.EgressUnapproved, error) {
+	s, err := a.snapshot(ctx)
+	if err != nil {
+		return apitypes.EgressUnapproved{}, err
+	}
+	out := apitypes.EgressUnapproved{Total: len(s.entries), Unseen: s.unseen(), Through: s.seen}
+	if !s.marked {
+		out.Through, _ = time.Parse(time.DateOnly, a.since())
+	}
+	for i, e := range s.entries {
+		if i == 0 || e.FirstSeen.After(out.Through) {
+			out.Through = e.FirstSeen
+		}
+	}
+	out.Entries = s.entries[:min(len(s.entries), maxRecent)]
+	a.describe(out.Entries)
+	return out, nil
+}
+
+// GetEgressUnseen implements httpapi.Egress.
+func (a *API) GetEgressUnseen(w http.ResponseWriter, r *http.Request) {
+	s, err := a.snapshot(r.Context())
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, apitypes.EgressUnseen{Count: s.unseen()})
+}
+
+// MarkEgressSeen implements httpapi.Egress: the mark moves to through, never back nor past now.
+func (a *API) MarkEgressSeen(w http.ResponseWriter, r *http.Request) {
+	var in apitypes.EgressSeen
+	if err := httpapi.Decode(r, &in); err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	if in.Through.IsZero() {
+		httpapi.WriteError(w, apitypes.Invalid("through"))
+		return
+	}
+	if err := a.Service.Store.SetSeenAt(r.Context(), minTime(in.Through, a.now())); err != nil {
+		fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+	a.Changed()
+}
+
+func (a *API) nudges() chan struct{} {
+	a.nudgeOnce.Do(func() { a.nudge = make(chan struct{}, 1) })
+	return a.nudge
+}
+
+// Changed asks Run to count the unseen entries again; it never blocks, nudges meanwhile fold into one.
+func (a *API) Changed() {
+	select {
+	case a.nudges() <- struct{}{}:
+	default:
+	}
+}
+
+// Run counts the unseen entries again after each Changed until ctx ends.
+func (a *API) Run(ctx context.Context) {
+	nudge := a.nudges()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-nudge:
+		}
+		if err := a.refreshUnseen(ctx); err != nil && ctx.Err() == nil {
+			a.Service.log().Warn("egress: unseen targets not counted", "err", err)
+		}
+	}
+}
+
+// refreshUnseen counts the unseen entries and publishes egress.unseen when the count is not the last one counted.
+// Never called from the Service's lock: the count reads its questions and policy.
+func (a *API) refreshUnseen(ctx context.Context) error {
+	a.unseenMu.Lock()
+	defer a.unseenMu.Unlock()
+	s, err := a.snapshot(ctx)
+	if err != nil {
+		return err
+	}
+	n := s.unseen()
+	if a.counted && n == a.unseen {
+		return nil
+	}
+	a.unseen, a.counted = n, true
+	if a.Publish != nil {
+		a.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindEgressUnseen, EgressUnseen: n})
+	}
+	return nil
 }

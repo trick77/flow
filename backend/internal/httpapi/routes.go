@@ -153,6 +153,9 @@ var Routes = []Route{
 	{"GET", "/api/egress/log", "listEgressLog", "egress", false, true, func(a *Areas) http.HandlerFunc { return a.Egress.ListEgressLog }},
 	{"GET", "/api/egress/asks", "listEgressAsks", "egress", false, false, func(a *Areas) http.HandlerFunc { return a.Egress.ListEgressAsks }},
 	{"POST", "/api/egress/asks/{askId}", "answerEgressAsk", "egress", false, false, func(a *Areas) http.HandlerFunc { return a.Egress.AnswerEgressAsk }},
+	{"GET", "/api/egress/unapproved", "getEgressUnapproved", "egress", false, false, func(a *Areas) http.HandlerFunc { return a.Egress.GetEgressUnapproved }},
+	{"GET", "/api/egress/unseen", "getEgressUnseen", "egress", false, false, func(a *Areas) http.HandlerFunc { return a.Egress.GetEgressUnseen }},
+	{"POST", "/api/egress/seen", "markEgressSeen", "egress", false, false, func(a *Areas) http.HandlerFunc { return a.Egress.MarkEgressSeen }},
 
 	{"GET", "/api/chats", "listChats", "chats", false, false, func(a *Areas) http.HandlerFunc { return a.Chats.ListChats }},
 	{"POST", "/api/chats", "createChat", "chats", false, false, func(a *Areas) http.HandlerFunc { return a.Chats.CreateChat }},

@@ -65,6 +65,8 @@ type Recorder struct {
 	Log   *slog.Logger
 	// Every is the flush interval (0: 30 s).
 	Every time.Duration
+	// Flushed is told after Run's flush wrote rows (not the final one); it must not block. nil: none.
+	Flushed func()
 
 	// wmu orders the writes: a forget never runs while a flush holds rows outside mu, or those would land after it.
 	wmu     sync.Mutex
@@ -156,6 +158,12 @@ func (r *Recorder) Pending() []LogRow {
 // Flush writes what was recorded since the last flush, and tries the forgets the store failed again. Rows a failed
 // write held are kept for the next one.
 func (r *Recorder) Flush(ctx context.Context) error {
+	_, err := r.flush(ctx)
+	return err
+}
+
+// flush is Flush; wrote: rows were written.
+func (r *Recorder) flush(ctx context.Context) (wrote bool, _ error) {
 	r.wmu.Lock()
 	defer r.wmu.Unlock()
 	ferr := r.storeForgets(ctx) // the pending rows are past every forget already: writing them stays right
@@ -168,7 +176,7 @@ func (r *Recorder) Flush(ctx context.Context) error {
 		r.Log.Warn("egress log: rows dropped, too many distinct targets between two writes", "dropped", dropped)
 	}
 	if len(batch) == 0 {
-		return ferr
+		return false, ferr
 	}
 	rows := make([]LogRow, 0, len(batch))
 	for _, row := range batch {
@@ -180,9 +188,9 @@ func (r *Recorder) Flush(ctx context.Context) error {
 			r.mergeLocked(row)
 		}
 		r.mu.Unlock()
-		return errors.Join(ferr, err)
+		return false, errors.Join(ferr, err)
 	}
-	return ferr
+	return true, ferr
 }
 
 func (r *Recorder) mergeLocked(row LogRow) {
@@ -223,8 +231,12 @@ func (r *Recorder) Run(ctx context.Context) {
 			return
 		case <-t.C:
 		}
-		if err := r.Flush(ctx); err != nil {
+		wrote, err := r.flush(ctx)
+		if err != nil {
 			r.Log.Warn("egress log: write", "err", err)
+		}
+		if wrote && r.Flushed != nil {
+			r.Flushed()
 		}
 		if today := time.Now().UTC().Format(time.DateOnly); today != pruned {
 			cut := time.Now().UTC().Add(-LogKeep).Format(time.DateOnly)

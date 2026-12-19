@@ -212,6 +212,9 @@ type Egress interface {
 	ListEgressLog(w http.ResponseWriter, r *http.Request)
 	ListEgressAsks(w http.ResponseWriter, r *http.Request)
 	AnswerEgressAsk(w http.ResponseWriter, r *http.Request)
+	GetEgressUnapproved(w http.ResponseWriter, r *http.Request)
+	GetEgressUnseen(w http.ResponseWriter, r *http.Request)
+	MarkEgressSeen(w http.ResponseWriter, r *http.Request)
 }
 
 // Chats is the chats area: the Flow chat, a question-and-answer thread across all projects.
@@ -619,6 +622,15 @@ func (n NotImplemented) ListEgressAsks(w http.ResponseWriter, _ *http.Request) {
 
 // AnswerEgressAsk answers not_implemented.
 func (n NotImplemented) AnswerEgressAsk(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// GetEgressUnapproved answers not_implemented.
+func (n NotImplemented) GetEgressUnapproved(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// GetEgressUnseen answers not_implemented.
+func (n NotImplemented) GetEgressUnseen(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// MarkEgressSeen answers not_implemented.
+func (n NotImplemented) MarkEgressSeen(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // ListChats answers not_implemented.
 func (n NotImplemented) ListChats(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
