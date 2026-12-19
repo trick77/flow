@@ -535,7 +535,7 @@ func TestCourse_aPushMergesOnlyOnItsRepositorysDefault(t *testing.T) {
 		{"cd \"$X\" && git push origin HEAD:main", "/w/s/a", true}, // not known where: any default
 		{"git push origin HEAD:master", "", true},
 	} {
-		m, ok := l.f.merging(c.cmd, c.cwd, "")
+		m, ok := l.f.merging(c.cmd, c.cwd, "", true)
 		if (ok && m.DefaultPush) != c.merge {
 			t.Errorf("%s in %q: %+v %v", c.cmd, c.cwd, m, ok)
 		}
@@ -578,7 +578,33 @@ func TestCourse_aBarePushMergesFromTheDefaultBranch(t *testing.T) {
 		{"git checkout main && git push", "/w/s/b", true},
 		{"git checkout -- a.go && git push", "/w/s/b", true},
 		{"git checkout a.go && git push", "/w/s/b", true},
-		{"cd \"$X\" && git push", "/w/s/a", true}, // not known where: a clone stands on its default
+		{"cd \"$X\" && git push", "/w/s/a", true}, // not known where
+		{"cd /srv/a && git push", "/w/s/a", true}, // in no worktree or clone: nobody read its branch
+		{"cd /srv/a && git switch -c x && git push", "/w/s/a", false},
+		{"git checkout Makefile && git push", "/w/s/b", true}, // a file or a branch: git's word stands
+		{"git checkout docs/sub && git push", "/w/s/b", true},
+		{"git checkout agent && git push", "/w/s/b", false}, // a branch a worktree stands on
+		{"git push origin HEAD --tags", "/w/s/b", true},
+		{"git push --tags origin HEAD", "/w/s/b", true},
+		{"git push origin --tags", "/w/s/b", false},
+		{"git push -o ci.skip origin", "/w/s/b", true},
+		{"git push origin --push-option ci.skip", "/w/s/b", true},
+		{"git push --repo origin", "/w/s/b", true},
+		{"git push -o ci.skip origin feature", "/w/s/b", false},
+		{"git checkout master && git merge agent && cd backend && git push", "/w/s/a", true},
+		{"git checkout -b x && cd sub && git push", "/w/s/b", false},
+		{"git checkout - && git push", "/w/s/a", true},
+		{"git switch @{-1} && git push", "/w/s/a", true},
+		{"git checkout --track origin/master && git push", "/w/s/a", true},
+		{"git checkout -t origin/feature && git push", "/w/s/b", false},
+		{"git switch --create=x && git push", "/w/s/b", false},
+		{"out=$(git checkout main && git push 2>&1); echo \"$out\"", "/w/s/a", true},
+		{"out=$(git checkout - && git push)", "/w/s/a", true},
+		{"out=$(git push 2>&1); echo \"$out\"", "/w/s/a", false},
+		{"cd /w/s/a && out=$(git push)", "/w/s/b", false},
+		{"out=$(cd ../b && git push)", "/w/s/a", true},
+		{"out=$(git -C ../b push)", "/w/s/a", true},
+		{"root=$(cd .. && pwd); git push", "/w/s/a", false},
 	} {
 		v := l.f.CheckIn(c.cmd, c.cwd, git)
 		if v.Merge != c.merge || v.Merge && len(v.Missing) == 0 {

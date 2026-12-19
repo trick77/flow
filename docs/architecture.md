@@ -3038,7 +3038,8 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   default branch, `git push --no-verify`; fixture `contract/fixtures/merge.jsonl`, read by Go and Node) and asks the
   host over its socket (`course_check`). A push that names no branch (`git push`, `git push origin HEAD`) merges
   where the default branch is checked out: a clone below the session directory stands on it, a session worktree on
-  the session's. Both sides split a command line at quoted separators too, on purpose: an apostrophe in a heredoc or a
+  the session's. Where nobody can tell the branch (a directory in no known worktree, `git checkout -`) the push counts
+  as one of the default branch; the refusal says to name the branch. Both sides split a command line at quoted separators too, on purpose: an apostrophe in a heredoc or a
   comment must not hide the commands after it; what that cuts apart (`X="a;b" git push`) is read a second time. The host reads git at that moment, so a unit and a merge in the same turn
   are judged on the commits as they are. Claude Code runs matching PreToolUse hooks side by side, so the check runs
   beside load admission, not before it.
