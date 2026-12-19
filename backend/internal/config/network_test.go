@@ -38,17 +38,6 @@ func TestSandboxNetwork(t *testing.T) {
 	}
 }
 
-// The per-sandbox memory settings are gone: set, they fail the start and name the replacement.
-func TestRetiredMemorySettings(t *testing.T) {
-	for _, name := range retiredMemory {
-		_, err := Load(lookup(devVars(map[string]string{name: "6144"})))
-		if err == nil || !strings.Contains(err.Error(), name) ||
-			!strings.Contains(err.Error(), "BACKEND_SANDBOX_MEMORY_RESERVE_MIB") {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
-}
-
 // A fault names its variable and says what is wrong; sandboxes must not reach the host or the LAN for DNS.
 func TestSandboxNetwork_faults(t *testing.T) {
 	for name, c := range map[string]struct {

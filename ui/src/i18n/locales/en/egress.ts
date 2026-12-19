@@ -62,7 +62,6 @@ export const egress = {
   // A rule answered in the banner for a question no session named.
   howAskedSandbox: "asked by the sandbox",
   howByHand: "added by hand",
-  howFromEnv: "from .env",
   anyPort: "443 and 80",
   port: "port {{port}}",
   remove: "Remove",

@@ -16,11 +16,6 @@ const exampleFile = "../../../deploy/flow.env.example"
 // notLoaded are settings the example lists that Load does not read: cmd/flow reads the log level itself.
 var notLoaded = []string{"BACKEND_LOG_LEVEL"}
 
-// retired are names Load reads only to refuse them; the example must not list them. The provider's old name is
-// helperOn's model's.
-var retired = append([]string{retiredHelperKey, retiredProviderKey("LLMWIRE_ZAI_API_KEY"), "BACKEND_EGRESS_DENY"},
-	retiredMemory...)
-
 // notDefaults are commented lines that show how to turn a feature on, not a default: the helper model.
 var notDefaults = []string{"BACKEND_HELPER_MODEL"}
 
@@ -77,12 +72,9 @@ func TestExample_listsEverySetting(t *testing.T) {
 		if !read[s.name] && !slices.Contains(notLoaded, s.name) {
 			t.Errorf("%s: listed in %s, but Load does not read it", s.name, exampleFile)
 		}
-		if slices.Contains(retired, s.name) {
-			t.Errorf("%s: retired, but listed in %s", s.name, exampleFile)
-		}
 	}
 	for name := range read {
-		if strings.HasPrefix(name, "BACKEND_") && !listed[name] && !slices.Contains(retired, name) {
+		if strings.HasPrefix(name, "BACKEND_") && !listed[name] {
 			t.Errorf("%s: Load reads it, %s does not list it", name, exampleFile)
 		}
 	}

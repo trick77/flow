@@ -1819,9 +1819,9 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
 - **Limits.** Sandbox memory = host RAM less `BACKEND_SANDBOX_MEMORY_RESERVE_MIB` (default 4096), host RAM read
   from Incus `GET /1.0/resources` at every create and start (the restricted certificate may read it, measured).
   Host RAM less the reserve below 2048 MiB, or host RAM unreadable: the bring-up fails (`sandbox_unavailable`), never
-  a limit of 0, which would mean none. `BACKEND_SANDBOX_MEMORY_MIB` is retired, refused at start. (One project's full check peaks at about 4 GiB, page cache
-  included, so a sandbox limit below 4 GiB fits no full check.) `BACKEND_SANDBOX_CPUS` 0 (no cap; a 4-CPU cap held a
-  race-enabled gate at its quota for about 10 min). With CPUS 0 the sandbox is pinned (an Incus CPU set, cpuset) to
+  a limit of 0, which would mean none. (One project's full check peaks at about 4 GiB, page cache included, so a
+  sandbox limit below 4 GiB fits no full check.) `BACKEND_SANDBOX_CPUS` 0 (no cap; a 4-CPU cap held a race-enabled
+  gate at its quota for about 10 min). With CPUS 0 the sandbox is pinned (an Incus CPU set, cpuset) to
   all host threads but the lowest `BACKEND_SANDBOX_RESERVED_CPUS` (default 1), so the host keeps a thread however
   much builds; an explicit count is a plain number, which Incus load-balances over every thread as before. Reading
   the host's threads needs /1.0/resources; without it, no reserve (no limit). Both limits are set at create and
@@ -1855,7 +1855,6 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   the default: the OpenCode agent's shell commands (builds, tests) are its children and would inherit a lower score,
   so the kernel would kill Claude sessions' processes first.
 - **No memory admission.** With one sandbox sized from host RAM there is nothing to admit:
-  `BACKEND_SANDBOX_MEMORY_TOTAL_MIB` and `BACKEND_SANDBOX_MEMORY_HEADROOM_MIB` are refused at start;
   the `sandbox_memory_full` error code is gone. Kept from
   their measurements: a limit is a cap, not a reservation (owner decision: no fixed allocation; measured idle: empty
   96 MiB, one idle session 240 MiB, three 763 MiB); the instance state's `memory.usage` is `memory.current` with the

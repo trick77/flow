@@ -41,13 +41,12 @@ type RuleStore interface {
 var _ RuleStore = SQL{}
 
 const ruleColumns = `id, kind, pattern, coalesce(port, 0), verdict, coalesce(project_id, ''),
-	coalesce(session_id, ''), from_env, asked, created_at`
+	coalesce(session_id, ''), asked, created_at`
 
 func scanRule(sc interface{ Scan(...any) error }) (RuleRow, error) {
 	var r RuleRow
 	var kind, verdict, created string
-	err := sc.Scan(&r.ID, &kind, &r.Pattern, &r.Port, &verdict, &r.ProjectID, &r.SessionID, &r.FromEnv, &r.Asked,
-		&created)
+	err := sc.Scan(&r.ID, &kind, &r.Pattern, &r.Port, &verdict, &r.ProjectID, &r.SessionID, &r.Asked, &created)
 	r.Kind, r.Verdict, r.CreatedAt = RuleKind(kind), Verdict(verdict), store.Parse(created)
 	return r, err
 }
@@ -103,13 +102,13 @@ func (s SQL) putRule(ctx context.Context, r RuleRow, owner string) (RuleRow, err
 		r.Kind = KindHost
 	}
 	out, err := scanRule(tx.QueryRowContext(ctx, `INSERT INTO egress_rules (kind, pattern, port, verdict, project_id,
-		session_id, from_env, asked, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		session_id, asked, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (pattern, coalesce(port, 0)) DO UPDATE SET verdict = excluded.verdict, `+owner+`,
 		asked = egress_rules.asked OR excluded.asked
 		RETURNING `+ruleColumns, string(r.Kind), r.Pattern, sql.NullInt64{Int64: int64(r.Port), Valid: r.Port != 0},
 		string(r.Verdict),
 		sql.NullString{String: r.ProjectID, Valid: r.ProjectID != ""},
-		sql.NullString{String: r.SessionID, Valid: r.SessionID != ""}, r.FromEnv, r.Asked,
+		sql.NullString{String: r.SessionID, Valid: r.SessionID != ""}, r.Asked,
 		store.Format(r.CreatedAt)))
 	if err != nil {
 		return RuleRow{}, err

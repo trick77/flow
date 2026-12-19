@@ -7,8 +7,6 @@ import (
 	"net/netip"
 	"sync"
 	"testing"
-
-	"github.com/trick77/flow/internal/apitypes"
 )
 
 // switchResolver answers from a map that can change; a missing name fails.
@@ -80,30 +78,5 @@ func TestService_netRules(t *testing.T) {
 	fresh := &Service{Store: SQL{DB: r.db}}
 	if err := fresh.Load(ctx); err != nil || !fresh.Refuses(netip.MustParseAddr("198.51.100.9")) {
 		t.Errorf("reload %v", err)
-	}
-}
-
-// Addresses from the environment are seeded once, marked as such, beside what the owner set.
-func TestService_seedEnvOnce(t *testing.T) {
-	r := newSvc(t, ModeOff)
-	ctx := t.Context()
-	if _, err := r.svc.Put(ctx, RuleRow{Pattern: "203.0.113.7", Verdict: Deny}); err != nil {
-		t.Fatal(err)
-	}
-	nets := []netip.Prefix{netip.MustParsePrefix("203.0.113.7/32"), netip.MustParsePrefix("198.51.100.9/24")}
-	for _, want := range []int{1, 0} { // a second start adds nothing
-		if n, err := r.svc.SeedEnv(ctx, nets); err != nil || n != want {
-			t.Fatalf("seeded %d %v, want %d", n, err, want)
-		}
-	}
-	a := &API{Service: r.svc}
-	views := decodeBody[[]apitypes.EgressRule](t, call(t, a.ListEgressRules, "GET", "/", "", nil))
-	if len(views) != 2 {
-		t.Fatalf("rules %+v", views)
-	}
-	for _, v := range views {
-		if v.FromEnv != (v.Pattern == "198.51.100.0/24") {
-			t.Errorf("view %+v", v)
-		}
 	}
 }

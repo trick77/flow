@@ -340,14 +340,6 @@ func newEgress(ctx context.Context, cfg config.Config, db *sql.DB, publish func(
 			log.Warn("egress log: a removed rule's hosts not forgotten yet, again at the next write", "err", err)
 		}
 	}
-	if cfg.Egress.LegacyDenySet {
-		n, err := eg.svc.SeedEnv(ctx, cfg.Egress.LegacyDeny)
-		if err != nil {
-			return nil, err
-		}
-		log.Warn("BACKEND_EGRESS_DENY is retired: its networks are blocked address rules now (Settings > Network); "+
-			"remove the line from .env", "added", n)
-	}
 	if cfg.Egress.Listen.IsValid() {
 		eg.proxy = &egress.Proxy{Sandbox: cfg.SandboxAddress,
 			Targets: egress.Targets{Resolver: net.DefaultResolver, Deny: []netip.Prefix{cfg.SandboxNetwork.Subnet},

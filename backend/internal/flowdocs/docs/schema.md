@@ -266,7 +266,6 @@ Go types:
 | `verdict` | TEXT | no |  |  |
 | `project_id` | TEXT | yes |  |  |
 | `session_id` | TEXT | yes |  |  |
-| `from_env` | INTEGER | no | `0` |  |
 | `created_at` | TEXT | no |  |  |
 | `asked` | INTEGER | no | `0` |  |
 
@@ -283,7 +282,6 @@ Checks:
 - `CHECK (kind IN ('host', 'net'))`
 - `CHECK (port BETWEEN 1 AND 65535)`
 - `CHECK (verdict IN ('allow', 'deny'))`
-- `CHECK (from_env IN (0, 1))`
 - `CHECK (asked IN (0, 1))`
 - `CHECK (kind = 'host' OR (verdict = 'deny' AND port IS NULL))`
 
@@ -1621,7 +1619,6 @@ erDiagram
         TEXT verdict
         TEXT project_id FK
         TEXT session_id
-        INTEGER from_env
         TEXT created_at
         INTEGER asked
     }

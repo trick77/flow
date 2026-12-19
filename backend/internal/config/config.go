@@ -5,7 +5,6 @@ package config
 
 import (
 	"encoding/base64"
-	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
@@ -128,16 +127,6 @@ type Config struct {
 type Helper struct {
 	// Model is an llmwire profile id (BACKEND_HELPER_MODEL); empty: no helper model.
 	Model string
-}
-
-// retiredHelperKey is the key's first name, refused at start: it did not say whose key it is, and a silent fallback
-// would keep it so.
-const retiredHelperKey = "BACKEND_HELPER_API_KEY"
-
-// retiredProviderKey is the name Flow read a provider's key from for one release, BACKEND_<PROVIDER>_API_KEY, for
-// llmwire's keyEnv (LLMWIRE_ZAI_API_KEY: BACKEND_ZAI_API_KEY); refused at start, never a fallback.
-func retiredProviderKey(keyEnv string) string {
-	return "BACKEND_" + strings.TrimPrefix(keyEnv, "LLMWIRE_")
 }
 
 // OIDC configures sign-in through the owner's identity provider (docs/auth.md).
@@ -266,7 +255,6 @@ func Load(getenv func(string) string) (Config, error) {
 	cfg.SandboxAddress = loadSandboxAddress(r, cfg.SandboxNetwork)
 	cfg.Egress = loadEgress(r, cfg.SandboxNetwork)
 	cfg.SandboxMemoryReserveMiB = loadSandboxMemoryReserve(r)
-	refuseRetiredMemory(r)
 	cfg.Session = loadSessionLimits(r, cfg.SandboxCPUs)
 	cfg.SandboxProcesses = loadSandboxProcesses(r, cfg.Session.Tasks)
 	if cfg.SandboxReservedCPUs < 0 {
@@ -348,37 +336,15 @@ func Load(getenv func(string) string) (Config, error) {
 // helper refuses (helper.Check), and whatever llmwire refuses for it (a missing LLMWIRE_<PROVIDER>_API_KEY, named),
 // are faults, so a half-made configuration fails the start rather than the first title. llmwire judges that itself:
 // the client is built once here through getenv and dropped, no network. A key without a model is no fault and is not
-// read: it may serve other features. The retired names fail the start, pointing at llmwire's variable. Faults never
-// carry a key's value.
+// read: it may serve other features. Faults never carry a key's value.
 func loadHelper(r *env.Reader, getenv func(string) string) Helper {
 	model := r.String("BACKEND_HELPER_MODEL", "")
-	retired := r.String(retiredHelperKey, "") != ""
 	if model == "" {
-		if retired {
-			r.Fail("%s is no longer read: set BACKEND_HELPER_MODEL and llmwire's key of its provider, "+
-				"LLMWIRE_<PROVIDER>_API_KEY (for glm-5.3-flash: LLMWIRE_ZAI_API_KEY)", retiredHelperKey)
-		}
 		return Helper{}
 	}
-	p, err := helper.Check(model)
-	if err != nil {
+	if _, err := helper.Check(model); err != nil {
 		r.Fail("BACKEND_HELPER_MODEL: %v", err)
-		if retired {
-			r.Fail("%s is no longer read: the key goes in LLMWIRE_<PROVIDER>_API_KEY, llmwire's variable named after "+
-				"the model's provider", retiredHelperKey)
-		}
 		return Helper{}
-	}
-	keyEnv := p.APIKeyEnv()
-	hint := fmt.Sprintf("set %s, llmwire's key of %s's provider %s", keyEnv, model, p.Provider)
-	if keyEnv == "" {
-		hint = fmt.Sprintf("%s's provider %s takes no key", model, p.Provider)
-	}
-	if retired {
-		r.Fail("%s is no longer read: %s", retiredHelperKey, hint)
-	}
-	if old := retiredProviderKey(keyEnv); keyEnv != "" && r.String(old, "") != "" {
-		r.Fail("%s is no longer read: %s", old, hint)
 	}
 	if _, err := helper.New(model, func(name string) (string, bool) { v := getenv(name); return v, v != "" }, nil,
 		nil); err != nil {
