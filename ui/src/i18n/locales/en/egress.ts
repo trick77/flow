@@ -112,7 +112,7 @@ export const egress = {
     "Every host the sandbox reached or tried, per day, kept 30 days; this list shows the last 7.",
   emptyUnapproved: "No host without a rule in the last 7 days.",
   unapprovedNote:
-    "Hosts no rule names that were let through unlisted, refused or are waiting, in the last 7 days. Allow or block them here.",
+    "Hosts without a rule from the last 7 days: let through unlisted, refused or waiting for an answer. Allow or block them here.",
   unapprovedCapped: "Showing {{shown}} of {{total}}.",
   resultBuiltin: "built-in",
   resultAllowed: "allowed",

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/trick77/ship/kit/waittest"
@@ -134,8 +135,8 @@ func TestAPI_unapprovedResults(t *testing.T) {
 			t.Errorf("entry %d %s %s ruleable %v first %s, want %+v", i, key(e), e.Result, e.Ruleable, e.FirstSeen, w)
 		}
 	}
-	if !got.Through.Equal(t0.Add(time.Second)) {
-		t.Errorf("through %s, want the latest firstSeen", got.Through)
+	if !got.Through.Equal(u.clock().Add(-time.Millisecond)) {
+		t.Errorf("through %s, want the read's time", got.Through)
 	}
 	// The Recent list still holds what Unapproved leaves out.
 	var recent []string
@@ -158,7 +159,7 @@ func TestAPI_unapprovedCut(t *testing.T) {
 	}
 	got := u.unapproved(t)
 	if len(got.Entries) != maxRecent || got.Total != maxRecent+3 || got.Unseen != maxRecent+3 ||
-		!got.Through.Equal(u.clock()) || got.Entries[0].Host != "h000.example" {
+		!got.Through.Equal(u.clock().Add(-time.Millisecond)) || got.Entries[0].Host != "h000.example" {
 		t.Errorf("entries %d total %d unseen %d through %s", len(got.Entries), got.Total, got.Unseen, got.Through)
 	}
 }
@@ -218,21 +219,174 @@ func TestAPI_unseen(t *testing.T) {
 	}
 }
 
-// With nothing unapproved through is the mark, else the window's start: posted back it marks nothing.
+// through is the read's time, a millisecond back, with nothing unapproved too: what is recorded after the read, in its
+// own millisecond included, stays unseen once it is posted back.
 func TestAPI_unapprovedThroughWhenEmpty(t *testing.T) {
 	u := newUnRig(t, ModeOff)
 	got := u.unapproved(t)
-	if start, _ := time.Parse(time.DateOnly, u.a.since()); len(got.Entries) != 0 || !got.Through.Equal(start) {
+	if len(got.Entries) != 0 || !got.Through.Equal(u.clock().Add(-time.Millisecond)) {
 		t.Fatalf("empty %+v", got)
 	}
 	u.seen(t, got.Through)
-	u.record("a.example", 443, Unlisted, -time.Hour)
+	u.record("a.example", 443, Unlisted, 0)
 	if n := u.count(t); n != 1 {
 		t.Errorf("unseen %d", n)
 	}
-	if again := u.unapproved(t); !again.Through.Equal(u.clock().Add(-time.Hour)) {
-		t.Errorf("through %s", again.Through)
+}
+
+// firstSeen is the start of the host:port's latest run over the kept log: a host knocking every day keeps day 1's
+// while the 7 days move past it, so seen once it stays seen. One silent for more than 7 days is new when it is back.
+func TestAPI_firstSeenRun(t *testing.T) {
+	u := newUnRig(t, ModeOff)
+	day1 := u.clock()
+	day := func(n int) {
+		t.Helper()
+		if n > 1 {
+			u.advance(24 * time.Hour)
+		}
+		u.record("daily.example", 443, Unlisted, 0)
+		u.flush(t)
 	}
+	u.record("back.example", 443, Unlisted, 0)
+	day(1)
+	day(2)
+	day(3)
+	u.seen(t, u.unapproved(t).Through)
+	if n := u.count(t); n != 0 {
+		t.Fatalf("seen on day 3: %d", n)
+	}
+	for n := 4; n <= 9; n++ {
+		day(n)
+		if c := u.count(t); c != 0 {
+			t.Errorf("day %d: unseen %d", n, c)
+		}
+	}
+	// back.example: silent since day 1, back on day 9.
+	u.record("back.example", 443, Unlisted, time.Second)
+	got := u.unapproved(t)
+	first := map[string]time.Time{}
+	for _, e := range got.Entries {
+		first[e.Host] = e.FirstSeen
+	}
+	if !first["daily.example"].Equal(day1) || !first["back.example"].Equal(u.clock().Add(time.Second)) {
+		t.Errorf("firstSeen %v, want daily.example %s", first, day1)
+	}
+	if got.Unseen != 1 || u.count(t) != 1 {
+		t.Errorf("unseen %d, want back.example alone", got.Unseen)
+	}
+	if e := got.Entries[len(got.Entries)-1]; e.Host != "daily.example" || e.Count != 7 {
+		t.Errorf("the 7 days count: %+v", e)
+	}
+}
+
+// A question shown waiting and posted back stays seen when its refused row lands later than the question's time and
+// the question runs out: the row starts where the connection came in (Entry.Since). A host recorded after the read
+// stays unseen.
+func TestAPI_throughCoversTheQuestion(t *testing.T) {
+	u := newUnRig(t, ModeAsk)
+	asked := u.clock()
+	held := u.hold(t.Context(), "q.example", 443, Origin{}, time.Hour)
+	u.nextEvent(t, apitypes.AppEventKindEgressAsked)
+	u.advance(5 * time.Second)
+	got := u.unapproved(t)
+	if len(got.Entries) != 1 || got.Entries[0].Result != apitypes.EgressResultWaiting ||
+		!got.Entries[0].FirstSeen.Equal(asked) {
+		t.Fatalf("waiting %+v", got.Entries)
+	}
+	u.seen(t, got.Through)
+	u.advance(20 * time.Second)
+	u.rec.Record(Entry{Host: "q.example", Port: 443, Verdict: Deny, Since: asked, Decided: u.clock(), At: u.clock()})
+	u.record("late.example", 443, Unlisted, 0)
+	u.svc.Close() // the question runs out
+	waittest.Recv(t, "verdict", held)
+	u.flush(t)
+	after := u.unapproved(t)
+	if len(after.Entries) != 2 || after.Unseen != 1 || u.count(t) != 1 {
+		t.Fatalf("after %+v", after)
+	}
+	for _, e := range after.Entries {
+		if e.Host == "q.example" && (e.Result != apitypes.EgressResultRefused || !e.FirstSeen.Equal(asked)) {
+			t.Errorf("refused %+v", e)
+		}
+	}
+}
+
+// A removed rule's hosts are forgotten before the count: the count published equals what GET says.
+func TestAPI_unseenAfterRemove(t *testing.T) {
+	u := newUnRig(t, ModeOff)
+	u.svc.Forget = func(ctx context.Context, match func(string, int) bool, at time.Time) {
+		if err := u.rec.Forget(ctx, match, at); err != nil {
+			t.Error(err)
+		}
+	}
+	// Counted right at the nudge, as Run would once it gets to it: a forget still to come would be missed.
+	u.svc.Changed = func() {
+		if err := u.a.refreshUnseen(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}
+	u.record("x.example", 443, Allow, -time.Hour)
+	u.flush(t)
+	rule, err := u.svc.Put(t.Context(), RuleRow{Pattern: "x.example", Verdict: Allow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := waittest.Recv(t, "egress.unseen", u.unseen); e.EgressUnseen != 0 {
+		t.Fatalf("with the rule %+v", e)
+	}
+	if err := u.svc.Remove(t.Context(), rule.ID); err != nil {
+		t.Fatal(err)
+	}
+	got := u.unapproved(t)
+	if got.Total != 0 || u.count(t) != 0 {
+		t.Fatalf("after the removal %+v", got)
+	}
+	select {
+	case e := <-u.unseen:
+		t.Errorf("published %+v, GET says 0", e)
+	default:
+	}
+}
+
+// A preview host the proxy lets through as Flow's own is no unapproved host; Recent still lists it.
+func TestAPI_previewHostNotUnapproved(t *testing.T) {
+	u := newUnRig(t, ModeOff)
+	const host = "preview-abc-3000.preview.example"
+	u.a.Preview = func(h string) bool { return h == host }
+	u.record(host, 443, Allow, -time.Minute)
+	if got := u.unapproved(t); got.Total != 0 || got.Unseen != 0 || len(got.Entries) != 0 || u.count(t) != 0 {
+		t.Errorf("unapproved %+v", got)
+	}
+	recent := decodeBody[[]apitypes.EgressLogEntry](t, call(t, u.a.ListEgressLog, "GET", "/", "", nil))
+	if len(recent) != 1 || recent[0].Host != host {
+		t.Errorf("recent %+v", recent)
+	}
+}
+
+// Run counts again every unseenEvery with no event: an entry gone out of the 7 days drops the count.
+func TestAPI_unseenTicker(t *testing.T) {
+	u := newUnRig(t, ModeOff)
+	u.record("a.example", 443, Unlisted, -time.Hour)
+	u.flush(t)
+	synctest.Test(t, func(t *testing.T) {
+		go u.a.Run(t.Context())
+		tick := func(want int) {
+			t.Helper()
+			time.Sleep(unseenEvery)
+			synctest.Wait()
+			select {
+			case e := <-u.unseen:
+				if e.Kind != apitypes.AppEventKindEgressUnseen || e.EgressUnseen != want {
+					t.Fatalf("event %+v, want %d", e, want)
+				}
+			default:
+				t.Fatalf("no egress.unseen, want %d", want)
+			}
+		}
+		tick(1)
+		u.advance(RecentDays * 24 * time.Hour)
+		tick(0)
+	})
 }
 
 // egress.unseen goes out when the count changes: a question asked and settled, a log write, a rule put and removed,

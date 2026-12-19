@@ -382,3 +382,71 @@ func TestProxy_statusFollowsTheListener(t *testing.T) {
 	cancel()
 	waittest.Done(t, "run ended", done)
 }
+
+// timedResolver answers from a map and notes when its last lookup began and ended.
+type timedResolver struct {
+	fakeResolver
+	start, end time.Time
+}
+
+func (r *timedResolver) LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error) {
+	r.start = time.Now()
+	defer func() { r.end = time.Now() }()
+	return r.fakeResolver.LookupNetIP(ctx, network, host)
+}
+
+// timedAsker allows and notes when it was asked.
+type timedAsker struct{ at time.Time }
+
+func (a *timedAsker) Hold(context.Context, string, int, Origin, time.Duration) Verdict {
+	a.at = time.Now()
+	return Allow
+}
+
+// A connection let through is recorded at its hand-over, after its lookup, decided before it; one held for a question
+// starts before the question.
+func TestProxy_recordTimes(t *testing.T) {
+	res := &timedResolver{fakeResolver: fakeResolver{"example.com": {"93.184.216.34"}}}
+	rec := &memRecorder{}
+	asker := &timedAsker{}
+	mode := ModeOff
+	p := &Proxy{Targets: Targets{Resolver: res}, Recorder: rec, Asker: asker, Log: slog.New(slog.DiscardHandler),
+		Policy: func() Policy { return Policy{Mode: mode} }}
+	if _, err := p.check(t.Context(), "example.com", 443, Origin{}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if e := rec.all(); len(e) != 1 || e[0].At.Before(res.end) || e[0].Decided.After(res.start) || !e[0].Since.IsZero() {
+		t.Fatalf("unheld %+v, lookup %s to %s", e, res.start, res.end)
+	}
+	mode = ModeAsk
+	if _, err := p.check(t.Context(), "example.com", 443, Origin{}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	e := rec.all()
+	if len(e) != 2 {
+		t.Fatalf("recorded %+v", e)
+	}
+	if e[1].At.Before(res.end) || e[1].Decided.After(res.start) || e[1].Decided.Before(asker.at) {
+		t.Errorf("held %+v, lookup %s to %s, asked %s", e[1], res.start, res.end, asker.at)
+	}
+	if e[1].Since.IsZero() || e[1].Since.After(asker.at) {
+		t.Errorf("held since %s, asked %s", e[1].Since, asker.at)
+	}
+}
+
+// The recorder takes a row's first seen from Since and drops an entry decided by a forget's time though recorded after
+// it.
+func TestRecorder_sinceAndDecided(t *testing.T) {
+	r := &Recorder{Store: SQL{DB: openDB(t)}, Log: slog.New(slog.DiscardHandler)}
+	t0 := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
+	if err := r.Forget(t.Context(), func(h string, _ int) bool { return h == "gone.example" }, t0); err != nil {
+		t.Fatal(err)
+	}
+	r.Record(Entry{Host: "gone.example", Port: 443, Verdict: Allow, Decided: t0.Add(-time.Second), At: t0.Add(time.Second)})
+	r.Record(Entry{Host: "held.example", Port: 443, Verdict: Deny, Since: t0, At: t0.Add(25 * time.Second)})
+	got := r.Pending()
+	if len(got) != 1 || got[0].Host != "held.example" || !got[0].FirstSeen.Equal(t0) ||
+		!got[0].LastSeen.Equal(t0.Add(25*time.Second)) || got[0].Day != "2026-12-11" {
+		t.Errorf("pending %+v", got)
+	}
+}

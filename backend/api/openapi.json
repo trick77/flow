@@ -941,7 +941,7 @@
     "/api/egress/unapproved": {
       "get": {
         "tags": ["egress"], "operationId": "getEgressUnapproved", "x-flow-area": "egress",
-        "summary": "Unapproved targets", "description": "The hosts of the last 7 days (UTC) no rule and no built-in pattern decides (result unlisted, refused or waiting), one entry per host and port: hosts asked about right now first, then the most recent first, at most 500. unseen counts those first seen after the owner last marked them seen (POST /api/egress/seen).",
+        "summary": "Unapproved targets", "description": "The hosts of the last 7 days (UTC) no rule and no built-in pattern decides (result unlisted, refused or waiting), one entry per host and port: hosts asked about right now first, then the most recent first, at most 500. A session's preview host, which the proxy lets through as Flow's own, is not one. unseen counts those first seen after the owner last marked them seen (POST /api/egress/seen).",
         "responses": { "200": { "description": "The entries.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EgressUnapproved" } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
@@ -1595,7 +1595,7 @@
           "result": { "$ref": "#/components/schemas/EgressResult" },
           "projectIds": { "type": "array", "items": { "type": "string" }, "description": "Projects it was seen from, empty: origin unknown." },
           "count": { "type": "integer", "format": "int64", "description": "Connections in the 7 days." },
-          "firstSeen": { "type": "string", "format": "date-time", "description": "The first connection in the 7 days; the question's time for a host asked about with none logged yet." },
+          "firstSeen": { "type": "string", "format": "date-time", "description": "Where the host and port's current run of connections began, read over the kept log (30 days): a silence of more than 7 days starts a new run, so a host knocking every day keeps its firstSeen and one back after a longer silence gets a new one. A connection held for a question counts from when it came in; the question's time for a host asked about with none logged yet." },
           "lastSeen": { "type": "string", "format": "date-time" },
           "description": { "type": "string", "description": "What runs over the host, a few words written by the helper model; absent when the model does not know the host or was not asked yet." }
         }
@@ -1606,7 +1606,7 @@
           "entries": { "type": "array", "items": { "$ref": "#/components/schemas/EgressLogEntry" }, "description": "At most 500." },
           "total": { "type": "integer", "description": "Every unapproved entry, beyond the 500 too." },
           "unseen": { "type": "integer", "description": "The entries first seen after the owner last marked them seen." },
-          "through": { "type": "string", "format": "date-time", "description": "Watermark of what this answer shows: the latest firstSeen of every unapproved entry, the 500 shown and those beyond; with none, the current mark, else the start of the 7 days. Post it to /api/egress/seen once shown." }
+          "through": { "type": "string", "format": "date-time", "description": "Watermark of what this answer shows: the server's time of the read, a millisecond back (the mark's precision), with no entry too. Every entry shown, the 500 and those beyond, was first seen up to it; one recorded after the read is first seen after it. Post it to /api/egress/seen once shown." }
         }
       },
       "EgressUnseen": {
@@ -1615,7 +1615,7 @@
       },
       "EgressSeen": {
         "type": "object", "required": ["through"],
-        "properties": { "through": { "type": "string", "format": "date-time", "description": "Seen up to here: the through of GET /api/egress/unapproved." } }
+        "properties": { "through": { "type": "string", "format": "date-time", "description": "Seen up to here: the through of GET /api/egress/unapproved, the time of the read whose entries were shown." } }
       },
       "EgressAsk": {
         "type": "object", "required": ["id", "host", "port", "askedAt", "expiresAt"],

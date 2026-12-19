@@ -210,13 +210,14 @@ func (s *Service) Reload(ctx context.Context) error {
 	s.resettleLocked()
 	at := s.now()
 	s.mu.Unlock()
-	s.changed()
 	if len(gone) > 0 && s.Forget != nil {
 		// Not the caller's context: a request gone away must not leave the log half forgotten.
 		s.Forget(context.WithoutCancel(ctx), func(host string, port int) bool {
 			return gone.match(host, port) && !left.match(host, port) && !Builtin.match(host, port)
 		}, at)
 	}
+	// After the forget: a count of the log before it would stand.
+	s.changed()
 	return nil
 }
 
