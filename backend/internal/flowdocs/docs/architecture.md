@@ -2449,7 +2449,9 @@ each). The cost: the server depends on the SDK's raw shape; `unifiedWindows` is 
 top-level fields are the fallback. The limit belongs to the account, not the session: all sessions' reports form one
 series per provider and limit type, ordered by event time; a report not newer than the series' newest row, or equal
 to the row before it, is dropped, in one statement so two sessions' followers cannot both write. `GET
-/api/usage/limits` answers the latest row per limit (a window whose reset time passed is left out) and 7 days of
+/api/usage/limits` answers the latest row per limit (a window whose reset time passed is left out, so is a Claude one
+from before the stored subscription token was set: the rows name no account, and it may be another's; a new `claude`
+login in the sandbox goes unnoticed) and 7 days of
 utilization history, each point with its window's reset. The latest row's time is `changedAt`: since an unchanged
 report writes no row, it is when the state last changed, not when it was last reported. The chart holds a value
 until the next point but ends it at its reset: from there it is 0 until the next report.
@@ -2673,7 +2675,10 @@ OpenCode reports none.
   an environment file.
 - **Default model** (`defaultModel` on the profile and on a project) is checked for syntax only. The server never
   applies it: `POST /api/sessions` requires `model`. The new-session form alone preselects, in the order project,
-  owner, last used in this browser, catalog default, skipping a value no available provider offers.
+  owner, last used in this browser, catalog default, skipping a value no available provider offers. A spec session
+  begins on Fable instead, on Opus once the account's weekly Fable limit is used to 90 % or refuses (read each time the
+  form shows; no report counts as room), whatever the stored defaults; a pick by hand stands over it. On an API key,
+  which has no such limit, or without that model in the catalog the order above holds.
 
 ## Notifications
 

@@ -55,6 +55,7 @@ import { IdeaSaved, IdeaTag } from "./IdeaNote";
 import { useSlashMenu } from "./SlashMenu";
 import { authKeys, modeKeys } from "./modes";
 import { Picker } from "./Picker";
+import { specDefault, useFableLimit } from "./fableLimit";
 import { useStartProfile } from "./identity";
 import { useSessionOptions } from "./sessionOptions";
 import { loadPrefs, savePrefs } from "./prefs";
@@ -175,6 +176,7 @@ export function NewSession({
   const options = useSessionOptions();
   const [catalogState, retry] = useCatalog(true);
   const profile = useStartProfile(hidden, profileRev);
+  const fable = useFableLimit(hidden);
   const noIdentity = profile.identityMissing;
   const [prefs] = useState(() => loadPrefs());
   const [projectId, setProjectId] = useState<string | undefined>(
@@ -421,16 +423,16 @@ export function NewSession({
       wayChoice ??
       defaultChoice(catalog, prefs, storedDefaults, buildable))
     : undefined;
-  // A spec session runs on a spec-capable model alone: the pick, else (a
-  // revision) the spec's own, else the first of the usual defaults that
-  // qualifies. The pick stays as it is, so Build gets it back (a composition
-  // included).
+  // A spec session runs on a spec-capable model alone: the pick, else Fable
+  // or Opus by Fable's limit (specDefault, over the stored defaults, which are
+  // a build's), else (a revision) the spec's own, else the first of the usual
+  // defaults that qualifies. The pick stays as it is, so Build gets it back (a
+  // composition included).
   const specChoice = catalog
     ? byHand && specCapable(byHand)
       ? byHand
-      : ownModel && revised && specCapable(ownModel)
-        ? ownModel
-        : specModel
+      : (specDefault(catalog, fable.full) ??
+        (ownModel && revised && specCapable(ownModel) ? ownModel : specModel))
     : undefined;
   const choice = spec ? specChoice : buildChoice;
   // Only a model picked by hand, or the one the browser would begin on
@@ -496,9 +498,11 @@ export function NewSession({
 
   // A start waits for this showing's profile read: before it answers, the
   // model shown may be the remembered one rather than the owner's default,
-  // and the session would run on the wrong model.
+  // and the session would run on the wrong model. A spec waits for Fable's
+  // limit likewise.
   const ready =
     profile.settled &&
+    (!spec || fable.settled) &&
     !!project &&
     !!choice &&
     !!sentMode &&

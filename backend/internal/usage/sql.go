@@ -362,10 +362,13 @@ func (s SQL) ProjectNames(ctx context.Context, from, to string) (map[string]stri
 	return out, rows.Err()
 }
 
-// LatestLimits implements Ledger. A series never holds two rows at the same at (metering.SQL.RecordLimit).
+// LatestLimits implements Ledger. A series never holds two rows at the same at (metering.SQL.RecordLimit). A Claude
+// limit from before the stored subscription token was set may be another account's: left out.
 func (s SQL) LatestLimits(ctx context.Context) ([]metering.Limit, error) {
 	return s.limits(ctx, `at = (SELECT MAX(m.at) FROM metering_limits m
-		WHERE m.provider = l.provider AND m.limit_type = l.limit_type) ORDER BY provider, limit_type`)
+		WHERE m.provider = l.provider AND m.limit_type = l.limit_type)
+		AND NOT (provider = 'claude' AND EXISTS (SELECT 1 FROM credentials c
+			WHERE c.kind = 'claude_token' AND c.updated_at > l.at)) ORDER BY provider, limit_type`)
 }
 
 // LimitHistory implements Ledger.

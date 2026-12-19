@@ -2716,7 +2716,7 @@
       "UsageLimits": {
         "type": "object", "description": "The providers' subscription limits from the usage ledger.", "required": ["limits", "history"],
         "properties": {
-          "limits": { "type": "array", "items": { "$ref": "#/components/schemas/UsageLimit" }, "description": "The last report per provider and limit type whose reset is not past, by provider, then limit type." },
+          "limits": { "type": "array", "items": { "$ref": "#/components/schemas/UsageLimit" }, "description": "The last report per provider and limit type whose reset is not past, by provider, then limit type; none of claude from before its subscription token was set." },
           "history": { "type": "array", "items": { "$ref": "#/components/schemas/UsageLimitPoint" }, "description": "The reports with a utilization in the last 7 days, oldest first." }
         }
       },

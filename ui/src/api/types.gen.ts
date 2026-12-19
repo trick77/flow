@@ -2427,7 +2427,10 @@ export interface UsageTimeSession {
 
 /** The providers' subscription limits from the usage ledger. */
 export interface UsageLimits {
-  /** The last report per provider and limit type whose reset is not past, by provider, then limit type. */
+  /**
+   * The last report per provider and limit type whose reset is not past, by provider, then limit type;
+   * none of claude from before its subscription token was set.
+   */
   limits: UsageLimit[];
   /** The reports with a utilization in the last 7 days, oldest first. */
   history: UsageLimitPoint[];
