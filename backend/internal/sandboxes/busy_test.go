@@ -128,6 +128,30 @@ func TestBusy_whileASetupWaitsTheDeleteIsRefused(t *testing.T) {
 	}
 }
 
+// A shutdown cuts a background setup off through Base, and WaitBackground returns only once it has ended: Flow closes
+// the database after it.
+func TestWaitBackground_cancelledSetupEnds(t *testing.T) {
+	r := newRig(t)
+	base, cancel := context.WithCancel(t.Context())
+	r.m.Base = base
+	unlock := r.m.lock()
+	defer unlock()
+	r.m.Setup()
+	if !r.m.Busy() {
+		t.Fatal("setup not started")
+	}
+	cancel()
+	done := make(chan struct{})
+	go func() {
+		r.m.WaitBackground()
+		close(done)
+	}()
+	waittest.Done(t, "background work", done)
+	if r.m.Busy() {
+		t.Error("the setup's operation still counts after WaitBackground")
+	}
+}
+
 // notBusyAs: no event shows the outcome state as busy (it is told once the operation ended).
 func notBusyAs(t *testing.T, what string, got []string, outcome string) {
 	t.Helper()

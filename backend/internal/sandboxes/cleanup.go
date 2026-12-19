@@ -194,7 +194,7 @@ func (m *Manager) cleanupIfWarm() {
 	m.cleaning.Add(1)
 	go func() {
 		defer m.cleaning.Done()
-		ctx := context.Background()
+		ctx := m.base()
 		api, err := m.Warm(ctx)
 		if err != nil {
 			m.Log.Debug("cleanup waits for the next bring-up", "err", err)
