@@ -16,7 +16,13 @@ import type {
 import { resources } from "../i18n/resources";
 import { json, routeFetch, type Answer } from "../test/routeFetch";
 import { UsageButton } from "./UsageButton";
-import type { UsageTurn } from "./usagePopup";
+import { useTurnEnded, type UsageTurn } from "./usagePopup";
+
+// Owned is the button as the composer holds it: the turn's ends counted
+// there.
+function Owned(props: Omit<Parameters<typeof UsageButton>[0], "ended">) {
+  return <UsageButton {...props} ended={useTurnEnded(props.turn)} />;
+}
 
 const en = resources.en.composer;
 const USAGE = "GET /api/sessions/s1/usage";
@@ -119,7 +125,7 @@ function show(
 ) {
   const calls = routeFetch({ [USAGE]: answer });
   const ui = (open: boolean) => (
-    <UsageButton
+    <Owned
       sessionId="s1"
       turn={{
         open,

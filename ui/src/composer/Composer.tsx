@@ -706,6 +706,7 @@ export function Composer({
             <UsageButton
               sessionId={sessionId}
               turn={turn}
+              ended={ended}
               role={role}
               catalog={catalog}
             />
