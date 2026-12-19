@@ -612,21 +612,34 @@ describe("Sidebar", () => {
     expect(kids()).toEqual(["Kid a"]);
   });
 
-  it("selects a main session and folds its children on a click anywhere on its row", () => {
-    const list = [lead(), kid("a"), s({ id: "plain", title: "Plain" })];
-    const { props } = renderSidebar({ sessions: list });
+  it("selects a main session on the first click, folds its children on a click on the selected row", () => {
+    const plainRow = () =>
+      document.querySelector('[data-session="plain"] > .srow') as HTMLElement;
+    render(
+      <Owned
+        list={[lead(), kid("a"), s({ id: "plain", title: "Plain" })]}
+        start="plain"
+      />,
+    );
     fireEvent.click(leadRow());
-    expect(props.onSelect).toHaveBeenLastCalledWith("lead");
+    expect(leadRow()).toHaveAttribute("aria-current", "true");
+    expect(kids()).toEqual([]);
+    fireEvent.click(leadRow());
     expect(kids()).toEqual(["Kid a"]);
     fireEvent.click(leadRow());
     expect(kids()).toEqual([]);
+    // Open, picked from elsewhere: the first click leaves it open.
+    fireEvent.click(chevron());
+    fireEvent.click(plainRow());
+    expect(kids()).toEqual(["Kid a"]);
+    fireEvent.click(leadRow());
+    expect(leadRow()).toHaveAttribute("aria-current", "true");
+    expect(kids()).toEqual(["Kid a"]);
     // A row without children only selects.
-    const plain = document.querySelector(
-      '[data-session="plain"] > .srow',
-    ) as HTMLElement;
-    fireEvent.click(plain);
-    expect(props.onSelect).toHaveBeenLastCalledWith("plain");
-    expect(kids()).toEqual([]);
+    fireEvent.click(plainRow());
+    fireEvent.click(plainRow());
+    expect(plainRow()).toHaveAttribute("aria-current", "true");
+    expect(kids()).toEqual(["Kid a"]);
   });
 
   it("leaves the fold to the chevron in the narrow drawer: picking a row closes it", () => {
@@ -641,14 +654,14 @@ describe("Sidebar", () => {
     expect(kids()).toEqual([]);
   });
 
-  it("folds a selected child's group on a click on its main row and selects the main session", () => {
+  it("keeps a selected child's group open on a click on its main row, which selects the main session", () => {
     render(<Owned list={[lead(), kid("a")]} start="a" />);
     expect(kids()).toEqual(["Kid a"]);
     fireEvent.click(leadRow());
-    expect(kids()).toEqual([]);
     expect(leadRow()).toHaveAttribute("aria-current", "true");
-    fireEvent.click(leadRow());
     expect(kids()).toEqual(["Kid a"]);
+    fireEvent.click(leadRow());
+    expect(kids()).toEqual([]);
   });
 
   it("keeps an ended child under its main session, quiet and without a menu; a failed one keeps its word", () => {
@@ -1130,6 +1143,16 @@ describe("Sidebar", () => {
       expect(kidsOf("bld")).toEqual([]);
     });
 
+    it("keeps a shelved build's group open when its row is picked away from its spec", () => {
+      render(<Owned list={[spec(), build({ settled: true })]} start="spec" />);
+      fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
+      fireEvent.click(row("bld"));
+      expect(row("bld")).toHaveAttribute("aria-current", "true");
+      expect(kidsOf("bld")).toEqual(["v3 · approved 27.11.2026"]);
+      fireEvent.click(row("bld"));
+      expect(kidsOf("bld")).toEqual([]);
+    });
+
     it("lifts the build by a revision that waits for the owner", () => {
       renderSidebar({
         sessions: [
@@ -1588,6 +1611,19 @@ describe("Sidebar", () => {
       expect(props.onSelect).toHaveBeenCalledWith("bld");
     });
 
+    it("keeps a build's lines open when its row is picked away from a unit", () => {
+      const { props, update } = renderSidebar({
+        sessions: [withUnits({ specId: undefined })],
+        selectedId: "bld",
+        unitId: "u2",
+      });
+      fireEvent.click(row("bld"));
+      expect(props.onSelect).toHaveBeenCalledWith("bld");
+      update({ unitId: undefined });
+      expect(lines("bld")).toEqual(["Remove segments", "Fix ids"]);
+      expect(row("bld")).toHaveAttribute("aria-current", "true");
+    });
+
     it("lets a unit left running rest under a build that works no more", () => {
       renderSidebar({
         sessions: [withUnits({ specId: undefined, status: "done" })],
@@ -1617,6 +1653,20 @@ describe("Sidebar", () => {
         "true",
       );
       expect(row("bld")).not.toHaveAttribute("aria-current");
+    });
+
+    it("leaves a shelved build's group folded when its row is picked away from a unit", () => {
+      const { props } = renderSidebar({
+        sessions: [
+          withUnits({ specId: undefined, status: "done", settled: true }),
+        ],
+        selectedId: "bld",
+        unitId: "u1",
+      });
+      fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
+      fireEvent.click(row("bld"));
+      expect(props.onSelect).toHaveBeenCalledWith("bld");
+      expect(unitLine("u1")).toBeNull();
     });
 
     it("shows the build for a unit's line when nothing takes the unit", () => {

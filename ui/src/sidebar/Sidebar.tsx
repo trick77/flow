@@ -640,16 +640,16 @@ function workText(t: TFunction<"sidebar">, w: Work): string {
 // chevron there that folds them (open, onToggle). A row on the Done shelf
 // (onShelf) is quiet and shows its time, as a built spec whose build is not
 // listed does: it rests, the owner talks to its build. A spec is a main row
-// only while not built or its build is not listed. The row is one button that
-// selects the session and folds its children too (foldOnClick): the chevron
-// alone is a small target. Not in the narrow drawer: picking closes it, the
-// fold would flip unseen. The chevron and its actions (handlers) sit beside it
-// in the wrapper, not inside.
+// only while not built or its build is not listed. The row is one button: a
+// click selects the session; while the session itself is shown it folds the
+// children too (foldOnClick), the chevron alone is a small target. Picking a
+// row neither opens nor folds its lines: the owner goes there to read it. The
+// chevron and its actions (handlers) sit beside it in the wrapper, not inside.
 function SessionRow({
   row,
   open,
   onToggle,
-  foldOnClick = true,
+  foldOnClick = false,
   project,
   selected,
   onSelect,
@@ -1023,7 +1023,8 @@ function ChildRow({
 // children's lines. On the Done shelf it is open while the group's own state
 // unfolded it, folded whenever it comes there, or one of its children is
 // selected; folding it then leaves that child (onLeave). Elsewhere it is the
-// sidebar's (open, onToggle). A build's specs come first, its superseded ones
+// sidebar's (open, onToggle). Picking the main row leaves the group as it
+// shows (keep): the lines a selected child holds open stay. A build's specs come first, its superseded ones
 // folded behind a line above them unless selected, then the sessions it
 // started and the units it ran as subagents (startedLines). Every part stands
 // oldest first: a new line comes in below and moves none.
@@ -1032,6 +1033,7 @@ function RowGroup({
   onShelf,
   open,
   onToggle,
+  onKeep,
   onLeave,
   selectedId,
   unitId,
@@ -1046,13 +1048,15 @@ function RowGroup({
   onShelf: boolean;
   open: boolean;
   onToggle: () => void;
+  // Off the shelf: keeps the lines open that the selection held open.
+  onKeep: () => void;
   onLeave: () => void;
   selectedId?: string;
   // The unit shown of the selected main session, when one is.
   unitId?: string;
   onSelect: (id: string) => void;
   onUnit: (sessionId: string, unitId: string) => void;
-  main: (open: boolean, onToggle: () => void) => ReactNode;
+  main: (open: boolean, onToggle: () => void, keep: () => void) => ReactNode;
   // The row actions, for the children that have any (ChildRow).
   handlers?: RowActionHandlers;
   actsFor?: string | null;
@@ -1065,6 +1069,9 @@ function RowGroup({
   const shelfToggle = () => {
     if (reading) onLeave();
     setShelfOpen(!shelfOpen && !reading);
+  };
+  const shelfKeep = () => {
+    if (reading) setShelfOpen(true);
   };
   const current = currentSpecId(row.session, row.children);
   const [older, setOlder] = useState(false);
@@ -1092,7 +1099,9 @@ function RowGroup({
   const mine = row.session.id === selectedId ? unitId : undefined;
   return (
     <>
-      {main(shown, onShelf ? shelfToggle : onToggle)}
+      {onShelf
+        ? main(shown, shelfToggle, shelfKeep)
+        : main(shown, onToggle, onKeep)}
       <Roll open={shown} className="kids-roll">
         {() => (
           <>
@@ -1986,13 +1995,25 @@ export function Sidebar({
         onShelf={onShelf}
         open={unfolded || reading}
         onToggle={toggle}
+        onKeep={() => {
+          if (reading) unfold(key);
+        }}
         onLeave={() => leaveChild(s.id)}
         selectedId={selectedId}
         unitId={unitId}
         onSelect={select}
         onUnit={selectUnit}
-        main={(open, onToggle) =>
-          sessionRow(row, { open, onToggle, inProject, onShelf })
+        main={(open, onToggle, keep) =>
+          sessionRow(row, {
+            open,
+            onToggle,
+            onPick: (id) => {
+              keep();
+              select(id);
+            },
+            inProject,
+            onShelf,
+          })
         }
         handlers={handlers}
         actsFor={actsFor}
@@ -2005,11 +2026,13 @@ export function Sidebar({
     {
       open,
       onToggle,
+      onPick,
       inProject,
       onShelf,
     }: {
       open: boolean;
       onToggle: () => void;
+      onPick: (id: string) => void;
       inProject: boolean;
       onShelf: boolean;
     },
@@ -2021,7 +2044,9 @@ export function Sidebar({
         row={row}
         open={open}
         onToggle={onToggle}
-        foldOnClick={!narrow}
+        // Only the session itself, shown: a click elsewhere picks it. Not in
+        // the narrow drawer: picking closes it, the fold would flip unseen.
+        foldOnClick={!narrow && s.id === selectedId && !unitShown(row)}
         inProject={inProject}
         onShelf={onShelf}
         fromSchedule={knownSchedule(schedules, s) !== undefined}
@@ -2029,7 +2054,7 @@ export function Sidebar({
         // Shown at a unit, the unit's line is the current one, while it
         // shows: a folded group on the shelf leaves the row current.
         selected={s.id === selectedId && !(open && unitShown(row))}
-        onSelect={select}
+        onSelect={onPick}
         handlers={handlers}
         actsOpen={actsFor === s.id}
         onOpenActs={openActs}
