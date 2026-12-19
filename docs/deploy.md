@@ -409,8 +409,8 @@ Flow brings no backup of its own; the host's file backup reads its data, made co
 | What | Where on the host | How |
 |---|---|---|
 | Database | `./data/backup/flow.db` | Flow's copy (`VACUUM INTO`) every `BACKEND_BACKUP_HOURS` (default 1, 0 off); the live `flow.db` with its `-wal` is no consistent copy |
-| Work volume (checkouts, worktrees, session logs) | `<pool>/.flow-backup/flow-work` | read-only btrfs snapshot, `deploy/backup-hook.sh pre` |
-| Home volume (logins, transcripts, agent config) | `<pool>/.flow-backup/flow-home` | same; its `cache/` left out |
+| Work volume (checkouts, worktrees, session logs) | `<pool>/.flow-backup/flow-work` | read-only btrfs snapshot, `deploy/backup-hook.sh pre`; without `node_modules`, `.venv`, `__pycache__` and ship's gate output (`.git/ship`, `.git/worktrees/*/ship`), which are most of its size and come back with the next install or gate run |
+| Home volume (logins, transcripts, agent config) | `<pool>/.flow-backup/flow-home` | same; without `cache/` and `data/uv/python` (uv's Pythons) |
 | `.env` | `./.env` | holds `BACKEND_SEAL_KEY`: without it the stored credentials cannot be read. Only into an encrypted backup |
 
 `<pool>` is `/var/lib/incus/storage-pools/<BACKEND_INCUS_POOL>`. Not backed up: the sandbox's root filesystem and

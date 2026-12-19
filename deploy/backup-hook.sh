@@ -89,8 +89,8 @@ post() {
 }
 
 # excludes prints duplicity's selection lines; the first matching line decides, so they go first in the file. Live
-# volumes and the live database out, the snapshots (without the home volume's build caches, which the janitor
-# empties anyway) and the database copy in. The pool's own path when it is a filesystem of the owner's (POOL_PATH)
+# volumes and the live database out, the snapshots (without what is rebuilt anyway: build caches, dependencies,
+# gate output) and the database copy in. The pool's own path when it is a filesystem of the owner's (POOL_PATH)
 # is the same data a second time.
 excludes() {
 	preconditions
@@ -98,6 +98,13 @@ excludes() {
 	# root filesystem, read a second time.
 	src="$(incus storage get "$POOL" source </dev/null)" || die "incus storage get $POOL source failed"
 	printf -- '- %s\n' "$SNAP_DIR/$HOME_VOLUME/cache"
+	# What a reinstall or the next build makes again, and almost all of the volumes' size (measured 2026-12-19: work
+	# volume 9.4 GB, of it 5.2 GB node_modules and 3.6 GB ship's gate output, go.out of 139 MB per worktree; uv's
+	# Pythons). Git objects stay: unpushed branches exist only there.
+	printf -- '- %s\n' "$SNAP_DIR/$HOME_VOLUME/data/uv/python"
+	for d in node_modules .venv __pycache__ .git/ship '.git/worktrees/*/ship'; do
+		printf -- '- %s\n' "$SNAP_DIR/**/$d"
+	done
 	printf -- '+ %s\n' "$SNAP_DIR"
 	printf -- '- %s\n' "$POOL_DIR"
 	[ -z "$src" ] || [ "$src" = "$POOL_DIR" ] || printf -- '- %s\n' "${src%/}"
