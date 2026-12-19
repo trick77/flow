@@ -596,7 +596,7 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
   plan→agent `plan` without ask rules (the agent decides) and one deny, `edit` on `*`, which takes `edit` and `write`
   from the plan agent and from its subagents (measured, opencode serve 2.4.2; the shell stays, so plan is not
   read-only for a subagent's shell, `docs/events.md`, "Plan mode"), its plan card from the flow tool `propose_plan`,
-  which asks in plan mode and is denied in every other; auto→the session's agent (`build` when none) with no ask
+  which asks in plan mode and is denied in every other; auto→agent `build` with no ask
   rules of its own, sent on session create and on every change: OpenCode's default policy allows everything, so auto
   is OpenCode's `build` agent as shipped; no classifier, nothing but a secret asks, the sandbox is the boundary.
   Claude's auto keeps its classifier, so the same label asks for risky actions on Claude and never on OpenCode.
@@ -2436,8 +2436,8 @@ window ends with the bucket holding now, so the newest point lies one step befor
 (sessions by status now; turns and their errors, counters and waits from the ledger in the rolling window). The
 operations list the counters `turn_error`, `turn_lost`, `provider_error`, `flow_restart` always, and the waits
 `owner_approval`, `owner_question`, `owner_plan`, `check_queue` always, any other reason only when it has rows. Not
-counted yet: the counters `flowd_restart` and `reconnect` and the waits `sandbox_start`, `sandbox_resume`,
-`rate_limit`, `provider_retry`, `credential_renewal` have no writer, so the System page does not list them.
+counted: flowd restarts, reconnects, and waits for the sandbox, a rate limit, a provider's retry or a credential
+renewal.
 
 **Subscription limits.** The sidecar passes Claude's `rate_limit_event` through (hidden, no row) for every status but
 a refusal (`rejected`) or a warning (`allowed_warning`), which become notices; those name one window, so the message

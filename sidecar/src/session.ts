@@ -1133,7 +1133,6 @@ export class Session {
       cwds: this.cwds,
       resume: this.resumeNext,
       mode: this.mode,
-      ...(this.modeCap !== undefined && { modeCap: this.modeCap }),
       ...(this.model !== undefined && { model: this.model }),
       effort: this.effort,
       canUseTool,

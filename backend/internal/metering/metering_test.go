@@ -538,8 +538,8 @@ func TestRecordAPI(t *testing.T) {
 			return rec.RecordPullRequest(ctx, PullRequest{ID: "pr1", SessionID: sid, ProjectID: "p1", Repo: "dev/scener",
 				Number: 212, Action: PullRequestOpened})
 		},
-		func() error { return rec.RecordCounter(ctx, Counter{ID: "k1", Counter: CounterReconnect}) },
-		func() error { return rec.RecordCounter(ctx, Counter{ID: "k1", Counter: CounterReconnect}) }, // again by id
+		func() error { return rec.RecordCounter(ctx, Counter{ID: "k1", Counter: CounterFlowRestart}) },
+		func() error { return rec.RecordCounter(ctx, Counter{ID: "k1", Counter: CounterFlowRestart}) }, // again by id
 	}
 	for i, f := range ok {
 		if err := f(); err != nil {

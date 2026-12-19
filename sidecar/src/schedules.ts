@@ -8,6 +8,7 @@
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 
 import type { ScheduleItem } from "./contract/events.gen.js";
+import { isObject } from "./util.js";
 
 // The tools whose results change the list.
 const TOOLS = new Set(["CronCreate", "CronDelete", "ScheduleWakeup"]);
@@ -47,10 +48,6 @@ interface Hint {
 interface Call {
   name: string;
   input: Record<string, unknown>;
-}
-
-function isObject(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 
 // rfc3339 turns an epoch ms (fractions included, as nextFireAt has them)

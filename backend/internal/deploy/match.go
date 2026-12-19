@@ -33,21 +33,8 @@ func matchLen(ref, repo string) int {
 	return -1
 }
 
-// Matches reports whether image (a ref like ghcr.io/Owner/Repo-agent:1.2@sha256:…) is published from one of repos
-// ("owner/name"), by name alone. Which project an image belongs to is Owners': another project's longer repo may
-// claim it.
-func Matches(image string, repos []string) bool {
-	ref := imageRepo(image)
-	for _, r := range repos {
-		if matchLen(ref, r) >= 0 {
-			return true
-		}
-	}
-	return false
-}
-
-// Owners is the projects an image belongs to, given every project's repos (project id → "owner/name"): those with the
-// longest repo it Matches, across all projects. With trick77/ship in one project and trick77/ship-kit in another,
+// Owners is the projects an image (a ref like ghcr.io/Owner/Repo-agent:1.2@sha256:…) belongs to, given every project's
+// repos (project id → "owner/name"): those with the longest repo it is published from, across all projects. With trick77/ship in one project and trick77/ship-kit in another,
 // ghcr.io/trick77/ship-kit belongs to the second only. Two projects registering that same repo both own it. None:
 // no project's repo matches.
 func Owners(image string, repos map[string][]string) []string {

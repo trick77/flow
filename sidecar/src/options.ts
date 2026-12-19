@@ -39,7 +39,7 @@ import {
 } from "./guard.js";
 import { toSDKMode } from "./modes.js";
 import { toolKind } from "./tools.js";
-import { obj } from "./util.js";
+import { isObject, obj } from "./util.js";
 
 // START_KIND is the sidecar's own first command, written by the host before
 // any contract command: {"v":1,"id":…,"kind":"sidecar.start","data":StartSpec}.
@@ -74,8 +74,6 @@ export interface StartSpec {
   // mcpServers: the flow server (flowd mcp, stdio), as the host configures
   // it, and the project's active central servers (http, url and headers).
   mcpServers?: Record<string, McpStdioServerConfig | McpHttpServerConfig>;
-  // env is added over the sidecar's own environment for Claude Code.
-  env?: Record<string, string>;
   // additionalDirectories: worktrees outside cwd (a repository added later).
   additionalDirectories?: string[];
   // appendSystemPrompt: the host's note on which directory holds which
@@ -160,10 +158,6 @@ function isStringArray(v: unknown): v is string[] {
   return Array.isArray(v) && v.every((x) => typeof x === "string");
 }
 
-function isObject(v: unknown): v is Record<string, unknown> {
-  return v !== null && typeof v === "object" && !Array.isArray(v);
-}
-
 // isAgentEffort: absent, or an effort the SDK takes (default is none).
 function isAgentEffort(v: unknown): boolean {
   return (
@@ -208,12 +202,7 @@ function isModelUsage(v: unknown): boolean {
 }
 
 function isStringRecord(v: unknown): v is Record<string, string> {
-  return (
-    v !== null &&
-    typeof v === "object" &&
-    !Array.isArray(v) &&
-    Object.values(v).every((x) => typeof x === "string")
-  );
+  return isObject(v) && Object.values(v).every((x) => typeof x === "string");
 }
 
 // sandboxOff: the settings layer has sandbox.enabled === false.
@@ -263,7 +252,6 @@ export function parseStartSpec(v: unknown): StartSpec | string {
   ) {
     return "settings";
   }
-  if (s.env !== undefined && !isStringRecord(s.env)) return "env";
   if (s.mcpServers !== undefined) {
     if (s.mcpServers === null || typeof s.mcpServers !== "object")
       return "mcpServers";
@@ -349,8 +337,6 @@ export function parseStartSpec(v: unknown): StartSpec | string {
 
 export interface QueryState {
   resume: boolean;
-  // modeCap is the session's cap now (a settings.set may have moved it).
-  modeCap?: PermissionMode;
   mode: PermissionMode;
   model?: string;
   effort?: Effort;
@@ -458,13 +444,7 @@ export function subagentHook(
       // The Agent tool ignores model and effort for a fork (sdk-tools.d.ts):
       // it always runs on the session's, so the policy cannot steer it.
       if (type === "fork") {
-        return {
-          hookSpecificOutput: {
-            hookEventName: "PreToolUse",
-            permissionDecision: "deny",
-            permissionDecisionReason: FORK_REFUSED,
-          },
-        };
+        return deny(FORK_REFUSED);
       }
       if (
         typeof type === "string" &&
@@ -781,16 +761,7 @@ export function chatGuardMatcher(cwd: string): HookCallbackMatcher {
         if (input.hook_event_name !== "PreToolUse") return {};
         const pre = input as PreToolUseHookInput;
         const r = chatPermission(cwd, pre.tool_name, obj(pre.tool_input) ?? {});
-        if (r.behavior === "deny") {
-          return {
-            hookSpecificOutput: {
-              hookEventName: "PreToolUse",
-              permissionDecision: "deny",
-              permissionDecisionReason: r.message ?? "",
-            },
-          };
-        }
-        return {};
+        return r.behavior === "deny" ? deny(r.message ?? "") : {};
       },
     ],
   };
@@ -911,8 +882,7 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
     // sidecar's own is spread first.
     env: {
       ...st.env,
-      ...spec.env,
-      // Flow's settings win over both environments above: the CLI is the
+      // Flow's settings win over the sidecar's environment: the CLI is the
       // image's, never updated in place (docs/architecture.md, settings).
       DISABLE_AUTOUPDATER: "1",
       // Flow is the only channel to a session: background sessions, agent
