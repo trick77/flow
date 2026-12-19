@@ -14,7 +14,9 @@ import {
   joinFollowers,
   NetworkPage,
   useEgressAsks,
+  useEgressUnseen,
 } from "./egress";
+import { formatNumber } from "./i18n/format";
 import {
   uploadAll,
   type Draft,
@@ -95,11 +97,24 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const sched = useSchedules();
   // The open network questions follow the same stream.
   const egressAsks = useEgressAsks();
+  // So do the unapproved hosts not seen yet (the Settings dot).
+  const egressUnseen = useEgressUnseen();
   // The Flow chats do too (their list; the panel's own stream is its own).
   const chats = useChats();
   const follower = useMemo(
-    () => joinFollowers(sched.follower, egressAsks.follower, chats.follower),
-    [sched.follower, egressAsks.follower, chats.follower],
+    () =>
+      joinFollowers(
+        sched.follower,
+        egressAsks.follower,
+        egressUnseen.follower,
+        chats.follower,
+      ),
+    [
+      sched.follower,
+      egressAsks.follower,
+      egressUnseen.follower,
+      chats.follower,
+    ],
   );
   const {
     sessions,
@@ -507,10 +522,19 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   useSandboxUpdateNotice(sandbox);
   // The reasons for the dot on Settings and the avatar.
   const outdated = sandbox?.outdated === true;
-  const settingsAlerts = useMemo(
-    () => (outdated ? [t("settingsAlert")] : []),
-    [outdated, t],
-  );
+  const unseenHosts = egressUnseen.count;
+  const settingsAlerts = useMemo(() => {
+    const reasons: string[] = [];
+    if (outdated) reasons.push(t("settingsAlert"));
+    if (unseenHosts > 0)
+      reasons.push(
+        t("settingsAlertHosts", {
+          count: unseenHosts,
+          n: formatNumber(unseenHosts),
+        }),
+      );
+    return reasons;
+  }, [outdated, unseenHosts, t]);
   // A launcher pick or a project's "+" (projectId) switches New session to
   // that project, a spec session to build from or revise (spec) to that
   // spec; plain New session keeps what it shows.
@@ -955,6 +979,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                 connectionsRev={connectionsRev}
                 profileRev={profileRev}
                 egressWaiting={egressAsks.asks.length}
+                egressUnseen={unseenHosts}
                 onOpenNetwork={() => navigate("network")}
               />
             </ViewBoundary>
@@ -963,7 +988,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             <ViewBoundary>
               <NetworkPage
                 projects={projects}
-                rev={`${egressAsks.asks.length}:${egressAsks.described}`}
+                rev={`${egressAsks.asks.length}:${egressAsks.described}:${unseenHosts}`}
                 onSettings={() => navigate("settings")}
                 onBack={back}
               />

@@ -97,6 +97,20 @@
   color: var(--color-ink-bright);
   font-size: 0.875rem;
 }
+.eg-manage-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+/* The unapproved hosts not seen yet: the dot beside its text, under the
+   name. */
+.eg-unseen {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-ink);
+  font-size: 0.75rem;
+}
 .eg-manage-counts {
   flex: 1;
   color: var(--color-muted);

@@ -106,12 +106,15 @@ export function EgressStatus({
 // lock's state, today's counts, the mode for unknown hosts, Flow's own
 // addresses (always refused) and the way to the host lists. waiting is the
 // open questions' count as the app stream keeps it: a change reads the
-// overview again.
+// overview again. unseen is the unapproved hosts not seen yet: the dot by
+// the way to the lists.
 export function NetworkSection({
   waiting,
+  unseen = 0,
   onManage,
 }: {
   waiting: number;
+  unseen?: number;
   onManage: () => void;
 }) {
   const { t } = useTranslation("egress");
@@ -201,7 +204,19 @@ export function NetworkSection({
         </ul>
       )}
       <button type="button" className="eg-manage" onClick={onManage}>
-        <span className="eg-manage-name">{t("manage")}</span>
+        <span className="eg-manage-main">
+          <span className="eg-manage-name">{t("manage")}</span>
+          {unseen > 0 && (
+            <span className="eg-unseen">
+              <span className="log-dot" aria-hidden="true" />
+              {t("settingsAlertHosts", {
+                ns: "shell",
+                count: unseen,
+                n: formatNumber(unseen),
+              })}
+            </span>
+          )}
+        </span>
         <span className="eg-manage-counts">
           {t("counts", {
             allowed: formatNumber(o.allowed),

@@ -12,12 +12,15 @@ import {
   deleteEgressRule,
   errorCode,
   getEgress,
+  getEgressUnapproved,
   listEgressLog,
   listEgressRules,
+  markEgressSeen,
 } from "../api";
 import type {
   EgressLogEntry,
   EgressOverview,
+  EgressUnapproved,
   EgressResult,
   EgressRule,
   EgressVerdict,
@@ -32,7 +35,7 @@ import "../usage/usage.css";
 import { EgressStatus } from "./NetworkSection";
 import "./egress.css";
 
-type Tab = "allowed" | "blocked" | "recent" | "builtin";
+type Tab = "allowed" | "blocked" | "unapproved" | "recent" | "builtin";
 
 const resultPill = {
   builtin: "pill-mute",
@@ -56,6 +59,7 @@ interface Data {
   overview: EgressOverview;
   rules: EgressRule[];
   log: EgressLogEntry[];
+  unapproved: EgressUnapproved;
 }
 
 const matches = (q: string, ...texts: (string | undefined)[]) =>
@@ -63,11 +67,13 @@ const matches = (q: string, ...texts: (string | undefined)[]) =>
 
 // NetworkPage is the sandbox's host lists: what it may reach (Allowed), what
 // it may not (Blocked, hosts and IPv4 networks, with Flow's own address),
-// what it reached or tried in the last 7 days (Recent, with Allow and Block)
-// and what Flow allows without a rule (Built-in). One list for the whole
-// sandbox: a project is only the one that asked first. rev changes with the
-// app stream's network questions and descriptions: each change reads the
-// lists again.
+// what no rule decided in the last 7 days (Unapproved), what it reached or
+// tried (Recent, with Allow and Block) and what Flow allows without a rule
+// (Built-in). One list for the whole sandbox: a project is only the one that
+// asked first. rev changes with the app stream's network questions,
+// descriptions and unseen hosts: each change reads the lists again. The page
+// opens on Unapproved when it has unseen hosts; that tab shown in a visible
+// window marks them seen.
 export function NetworkPage({
   projects,
   rev = 0,
@@ -90,13 +96,24 @@ export function NetworkPage({
   // Reads come in quick succession (egress.described, own changes): only
   // the newest one's answer counts, an older one never overwrites it.
   const generation = useRef(0);
+  // started: the first answer picked the tab; later ones never switch it.
+  const started = useRef(false);
   const load = useCallback(() => {
     const gen = ++generation.current;
-    Promise.all([getEgress(), listEgressRules(), listEgressLog()]).then(
-      ([overview, rules, log]) => {
+    Promise.all([
+      getEgress(),
+      listEgressRules(),
+      listEgressLog(),
+      getEgressUnapproved(),
+    ]).then(
+      ([overview, rules, log, unapproved]) => {
         if (gen !== generation.current) return;
-        setData({ overview, rules, log });
+        setData({ overview, rules, log, unapproved });
         setError(null);
+        if (!started.current) {
+          started.current = true;
+          setTab(unapproved.unseen > 0 ? "unapproved" : "allowed");
+        }
       },
       (err: unknown) => {
         if (gen === generation.current) setError(errorCode(err));
@@ -106,6 +123,30 @@ export function NetworkPage({
   useEffect(() => {
     load();
   }, [load, rev]);
+
+  // Unapproved shown in a visible window marks what it shows seen: on
+  // opening the tab, on a read that brought a newer mark, on the window
+  // turning visible. Each mark is posted once; a failed post is tried again
+  // next time.
+  const through = data?.unapproved.through;
+  const posted = useRef<string | null>(null);
+  useEffect(() => {
+    if (tab !== "unapproved" || through === undefined) return;
+    const mark = () => {
+      if (document.visibilityState !== "visible") return;
+      if (posted.current === through) return;
+      posted.current = through;
+      markEgressSeen(through).then(
+        () => {},
+        () => {
+          if (posted.current === through) posted.current = null;
+        },
+      );
+    };
+    mark();
+    document.addEventListener("visibilitychange", mark);
+    return () => document.removeEventListener("visibilitychange", mark);
+  }, [tab, through]);
 
   const nameOf = (id?: string) =>
     id === undefined
@@ -163,12 +204,28 @@ export function NetworkPage({
       "blocked",
       `${t("tabBlocked")} ${formatNumber(blocked.length + own.length)}`,
     ],
+    [
+      "unapproved",
+      `${t("tabUnapproved")} ${formatNumber(data.unapproved.total)}`,
+    ],
     ["recent", `${t("tabRecent")} ${formatNumber(data.log.length)}`],
     [
       "builtin",
       `${t("tabBuiltin")} ${formatNumber(data.overview.builtin.length)}`,
     ],
   ] as const;
+
+  const logMatches = (e: EgressLogEntry) =>
+    matches(q, e.host, ...e.projectIds.map((id) => nameOf(id)));
+  const onRule = (e: EgressLogEntry, verdict: EgressVerdict) =>
+    act(() =>
+      createEgressRule({
+        pattern: e.host,
+        port: e.port,
+        verdict,
+        ...(e.projectIds[0] ? { projectId: e.projectIds[0] } : {}),
+      }),
+    );
 
   const ruleList = (rules: EgressRule[]) => {
     const shown = rules.filter((r) =>
@@ -277,24 +334,36 @@ export function NetworkPage({
             }
           />
         )}
-        {tab === "recent" && (
+        {tab === "unapproved" && (
           <Recent
-            log={data.log.filter((e) =>
-              matches(q, e.host, ...e.projectIds.map((id) => nameOf(id))),
-            )}
-            empty={data.log.length > 0 ? t("nothing") : t("emptyRecent")}
+            log={data.unapproved.entries.filter(logMatches)}
+            empty={
+              data.unapproved.entries.length > 0
+                ? t("nothing")
+                : t("emptyUnapproved")
+            }
+            note={t("unapprovedNote")}
+            capped={
+              data.unapproved.total > data.unapproved.entries.length
+                ? t("unapprovedCapped", {
+                    shown: formatNumber(data.unapproved.entries.length),
+                    total: formatNumber(data.unapproved.total),
+                  })
+                : undefined
+            }
             nameOf={nameOf}
             busy={busy}
-            onRule={(e, verdict) =>
-              act(() =>
-                createEgressRule({
-                  pattern: e.host,
-                  port: e.port,
-                  verdict,
-                  ...(e.projectIds[0] ? { projectId: e.projectIds[0] } : {}),
-                }),
-              )
-            }
+            onRule={onRule}
+          />
+        )}
+        {tab === "recent" && (
+          <Recent
+            log={data.log.filter(logMatches)}
+            empty={data.log.length > 0 ? t("nothing") : t("emptyRecent")}
+            note={t("recentNote")}
+            nameOf={nameOf}
+            busy={busy}
+            onRule={onRule}
           />
         )}
         {tab === "builtin" && (
@@ -537,17 +606,22 @@ function AddRule({
   );
 }
 
-// Recent is every host of the last 7 days with its result; a host not
-// allowed by a rule gets Allow, one not blocked by a rule Block.
+// Recent is hosts of the last 7 days with their result (every one, or the
+// unapproved ones); a host not allowed by a rule gets Allow, one not blocked
+// by a rule Block. capped says the list is cut short.
 function Recent({
   log,
   empty,
+  note,
+  capped,
   nameOf,
   busy,
   onRule,
 }: {
   log: EgressLogEntry[];
   empty: string;
+  note: string;
+  capped?: string;
   nameOf: (id?: string) => string | undefined;
   busy: boolean;
   onRule: (e: EgressLogEntry, verdict: EgressVerdict) => void;
@@ -629,7 +703,10 @@ function Recent({
           </tbody>
         </table>
       )}
-      <p className="eg-note">{t("recentNote")}</p>
+      <p className="eg-note">
+        {capped && `${capped} `}
+        {note}
+      </p>
     </>
   );
 }
