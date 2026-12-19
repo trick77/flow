@@ -202,11 +202,11 @@ type Service struct {
 	reporting sync.WaitGroup
 	// replyBackoff is the back-off of each session a reply's send to failed, by its id, in memory only; owned by
 	// RunReports' goroutine (replyPass), as requestsSweptAt, the last sweepRequests (zero: none yet).
-	replyBackoff    map[string]reportBackoff
+	replyBackoff    backoffs
 	requestsSweptAt time.Time
 	// revisionBackoff is the back-off of each approved revision whose send failed, by its id, in memory only; owned by
 	// RunIdle's goroutine (deliverRevisions).
-	revisionBackoff map[string]reportBackoff
+	revisionBackoff backoffs
 	// titling holds the background title calls and the running turns' words (FlushTitles and tests wait for them).
 	titling sync.WaitGroup
 	// doings are the running turns' words by session (doing.go), guarded by doingMu; never held while taking mu.
@@ -271,11 +271,9 @@ type Service struct {
 	// renames holds, per session, the helper title whose branch rename waits for the running turn's end
 	// (renameWhenIdle); in memory only. Dropped with the session's follower.
 	renames map[string]string
-	// recapBusy holds the sessions a recap run is under way for, pruned to the due list every pass. recapFails is
-	// each session's failures on its cursor, kept while the owner works on (the session leaves the due list) and
-	// dropped once the cursor moved or it is older than recapStateTTL; in memory only: a restart asks again with the
-	// full budget.
-	recapBusy  map[string]bool
+	// recapFails is each session's failures on its cursor, kept while the owner works on (the session leaves the due
+	// list) and dropped once the cursor moved or it is older than recapStateTTL; in memory only: a restart asks again
+	// with the full budget.
 	recapFails map[string]recapFail
 	// inflight holds the control requests a run is under way for, by request id: flowd sends an unanswered one again
 	// on every new stream. An entry goes when its run replied.
@@ -3797,17 +3795,24 @@ func (s *Service) ownerWrites(ctx context.Context, id string, c event.Command) e
 
 // Command sends one command to the session's host; a host that is not running is started first (with resume).
 func (s *Service) Command(ctx context.Context, id, cmdID string, kind event.CommandKind, payload any) (flowdproto.CommandResult, error) {
+	res, _, err := s.commandSent(ctx, id, cmdID, kind, payload)
+	return res, err
+}
+
+// commandSent is Command that tells whether the command went out: sent false, the host cannot have taken it.
+func (s *Service) commandSent(ctx context.Context, id, cmdID string, kind event.CommandKind, payload any) (
+	res flowdproto.CommandResult, sent bool, err error) {
 	c, err := event.NewCommand(cmdID, id, kind, payload)
 	if err != nil {
-		return flowdproto.CommandResult{}, err
+		return res, false, err
 	}
 	s.Touch(id) // before Host's lock: an idle stop waiting for it then sees the command
-	api, sent, err := s.hostForCommand(ctx, id, &c)
-	defer sent()
+	api, done, err := s.hostForCommand(ctx, id, &c)
+	defer done()
 	if err != nil {
-		return flowdproto.CommandResult{}, err
+		return res, false, err
 	}
-	res, err := api.Command(ctx, c)
+	res, err = api.Command(ctx, c)
 	if errors.Is(err, flowdproto.ErrUnavailable) {
 		// The host ended between EnsureSession and the command, or flowd was restarting: once more.
 		if api, err = s.Host(ctx, id); err == nil {
@@ -3817,7 +3822,7 @@ func (s *Service) Command(ctx context.Context, id, cmdID string, kind event.Comm
 	if err == nil {
 		s.Log.Info("session command", "session", id, "kind", kind, "cmd", cmdID)
 	}
-	return res, commandError(err)
+	return res, true, commandError(err)
 }
 
 // PutAttachment stores an image in the session's sandbox, pending until a message references it. Like a message, it

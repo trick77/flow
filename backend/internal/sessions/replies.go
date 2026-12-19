@@ -246,11 +246,7 @@ func (s *Service) sendReplies(ctx context.Context) {
 	for _, r := range list {
 		due[r.FromSession] = append(due[r.FromSession], r)
 	}
-	for id := range s.replyBackoff {
-		if len(due[id]) == 0 {
-			delete(s.replyBackoff, id)
-		}
-	}
+	s.replyBackoff.keep(func(id string) bool { return len(due[id]) > 0 })
 	if len(due) == 0 {
 		return
 	}
@@ -266,7 +262,7 @@ func (s *Service) sendReplies(ctx context.Context) {
 	sem := make(chan struct{}, reportParents)
 	var wg sync.WaitGroup
 	for id, requests := range due {
-		if now.Before(s.replyBackoff[id].until) {
+		if s.replyBackoff.wait(id, now) > 0 {
 			continue
 		}
 		wg.Go(func() {
@@ -294,13 +290,9 @@ func (s *Service) sendReplies(ctx context.Context) {
 			continue
 		}
 		if s.replyBackoff == nil {
-			s.replyBackoff = map[string]reportBackoff{}
+			s.replyBackoff = backoffs{}
 		}
-		d := reportBackoffMin
-		if b, ok := s.replyBackoff[id]; ok {
-			d = min(b.delay*2, reportBackoffMax)
-		}
-		s.replyBackoff[id] = reportBackoff{until: now.Add(d), delay: d}
+		s.replyBackoff.fail(id, now)
 	}
 }
 

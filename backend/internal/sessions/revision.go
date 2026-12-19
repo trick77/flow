@@ -272,11 +272,7 @@ func (s *Service) deliverRevisions(ctx context.Context) {
 	for _, se := range list {
 		due[se.ID] = true
 	}
-	for id := range s.revisionBackoff {
-		if !due[id] {
-			delete(s.revisionBackoff, id)
-		}
-	}
+	s.revisionBackoff.keep(func(id string) bool { return due[id] })
 	if len(list) == 0 {
 		return
 	}
@@ -284,7 +280,7 @@ func (s *Service) deliverRevisions(ctx context.Context) {
 		return
 	}
 	for _, se := range list {
-		if s.now().Before(s.revisionBackoff[se.ID].until) {
+		if s.revisionBackoff.wait(se.ID, s.now()) > 0 {
 			continue
 		}
 		if s.deliverRevision(ctx, se.ID) || ctx.Err() != nil {
@@ -292,12 +288,8 @@ func (s *Service) deliverRevisions(ctx context.Context) {
 			continue
 		}
 		if s.revisionBackoff == nil {
-			s.revisionBackoff = map[string]reportBackoff{}
+			s.revisionBackoff = backoffs{}
 		}
-		d := reportBackoffMin
-		if b, ok := s.revisionBackoff[se.ID]; ok {
-			d = min(b.delay*2, reportBackoffMax)
-		}
-		s.revisionBackoff[se.ID] = reportBackoff{until: s.now().Add(d), delay: d}
+		s.revisionBackoff.fail(se.ID, s.now())
 	}
 }

@@ -173,13 +173,11 @@ func (s *Service) RecapPass(ctx context.Context) (int, error) {
 	slots := make(chan struct{}, recapParallel)
 	for _, se := range run {
 		if ctx.Err() != nil {
-			s.recapDone(se.ID)
-			continue
+			break
 		}
 		slots <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-slots }()
-			defer s.recapDone(se.ID)
 			n := s.recapOne(ctx, api, se)
 			mu.Lock()
 			total += n
@@ -204,9 +202,8 @@ func recapInTurn(se Session, before time.Time) bool {
 }
 
 // recapPick prunes the failure state counted on another cursor than the due one or older than recapStateTTL, and
-// the busy state to the due list, and marks busy the due sessions neither busy nor paused, which it returns. A
-// session that left the due list keeps its failures: it comes back when a turn ends or its pending turn's interval
-// runs out, and its count must still reach the pause and the skip.
+// returns the due sessions not paused. A session that left the due list keeps its failures: it comes back when a turn
+// ends or its pending turn's interval runs out, and its count must still reach the pause and the skip.
 func (s *Service) recapPick(due []Session) []Session {
 	now := s.now()
 	s.mu.Lock()
@@ -220,29 +217,13 @@ func (s *Service) recapPick(due []Session) []Session {
 			delete(s.recapFails, id)
 		}
 	}
-	for id := range s.recapBusy {
-		if _, ok := cursor[id]; !ok {
-			delete(s.recapBusy, id)
-		}
-	}
-	if s.recapBusy == nil {
-		s.recapBusy = map[string]bool{}
-	}
 	var run []Session
 	for _, se := range due {
-		if s.recapBusy[se.ID] || now.Before(s.recapFails[se.ID].until) {
-			continue
+		if !now.Before(s.recapFails[se.ID].until) {
+			run = append(run, se)
 		}
-		s.recapBusy[se.ID] = true
-		run = append(run, se)
 	}
 	return run
-}
-
-func (s *Service) recapDone(id string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.recapBusy, id)
 }
 
 // recapFailures is the session's failure state on cursor seq; zero for none or one counted on another cursor.
