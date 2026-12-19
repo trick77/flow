@@ -1229,9 +1229,10 @@ type API interface {
 	// Stats returns the sandbox's load and disk usage. sizes asks for directory sizes too: they are measured in the
 	// background and held, so the answer carries the last measurement or none. On the wire: GET ?sizes=1.
 	Stats(ctx context.Context, sizes bool) (Stats, error)
-	// Janitor frees disk: flowd releases nothing runs from, Docker's old images, build cache and anonymous volumes
-	// (never containers or named volumes), and retries the OpenCode session deletes archives left marked. Best
-	// effort: a step that fails is logged and the rest runs.
+	// Janitor frees disk: flowd releases nothing runs from, Docker's old images, build cache and anonymous volumes,
+	// stopped containers tied to no live session directory, and named volumes and networks left unused for a while
+	// (never a running container), and retries the OpenCode session deletes archives left marked. Best effort: a step
+	// that fails is logged and the rest runs.
 	Janitor(ctx context.Context, o JanitorOptions) (JanitorReport, error)
 	// Journal returns the newest lines of a unit's journal (JournalQuery names the units), oldest first, unredacted.
 	// On the wire: GET ?unit=&lines=&since= (RFC 3339).
