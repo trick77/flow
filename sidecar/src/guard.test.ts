@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 
 import type { HookInput } from "@anthropic-ai/claude-agent-sdk";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   BUILD_STAYS_AUTO,
   check,
+  GUARD_DEADLINE_MS,
   guardHook,
   IRREVERSIBLE_REFUSED,
   irreversibleHook,
@@ -69,8 +70,21 @@ beforeEach(async () => {
   f = await FakeFlowd.start();
 });
 afterEach(async () => {
+  vi.useRealTimers();
   await f.stop();
 });
+
+// pastDeadline runs ask on a fake clock and runs the guard's deadline out
+// once the host has the request, which it never answers.
+async function pastDeadline<T>(ask: () => Promise<T>): Promise<T> {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const p = ask();
+  await f.next();
+  vi.advanceTimersByTime(GUARD_DEADLINE_MS);
+  const v = await p;
+  vi.useRealTimers();
+  return v;
+}
 
 describe("guardHook", () => {
   it("denies with the host's sentence", async () => {
@@ -143,12 +157,9 @@ describe("guardHook", () => {
   });
 
   it("denies at the deadline", async () => {
-    // Never answered: the deadline denies, whether the request got out or not.
-    const v = await check(
-      f.path,
-      "gh pr merge 1",
-      new AbortController().signal,
-      1,
+    // Never answered: the deadline denies.
+    const v = await pastDeadline(() =>
+      check(f.path, "gh pr merge 1", new AbortController().signal),
     );
     expect(v.deny).toBe(true);
   });
@@ -430,11 +441,15 @@ describe("specPlanHook", () => {
     }
     // Never answered: the deadline.
     expect(
-      await specPlanHook(f.path, 1)(tool("ExitPlanMode"), "t", opts()),
+      await pastDeadline(() =>
+        specPlanHook(f.path)(tool("ExitPlanMode"), "t", opts()),
+      ),
     ).toMatchObject(unreachable);
-    expect(await planChecked(f.path, new AbortController().signal, 1)).toBe(
-      undefined,
-    );
+    expect(
+      await pastDeadline(() =>
+        planChecked(f.path, new AbortController().signal),
+      ),
+    ).toBe(undefined);
   });
 
   it("never asks for another tool", async () => {

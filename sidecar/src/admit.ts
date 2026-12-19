@@ -23,7 +23,7 @@ import type {
   SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 
-import { obj, str } from "./util.js";
+import { obj, setTimer, str } from "./util.js";
 
 // ADMIT_DEADLINE_MS: the hook's own limit. flowd admits at 10 min the
 // latest; past that the call runs without its answer. Below the matcher's
@@ -65,24 +65,13 @@ export interface AdmitRequest {
   repo: string;
 }
 
-export type SetTimer = (fn: () => void, ms: number) => () => void;
-
-function setTimer(fn: () => void, ms: number): () => void {
-  const t = setTimeout(fn, ms);
-  // A deadline or grace never keeps the sidecar alive.
-  t.unref();
-  return () => clearTimeout(t);
-}
-
 // admit asks flowd at socket and resolves with the ticket once admitted;
-// null at once on any error, on a refusal, at the deadline or on signal, the
-// connection then closed.
+// null at once on any error, on a refusal, at ADMIT_DEADLINE_MS or on
+// signal, the connection then closed.
 export function admit(
   socket: string,
   req: AdmitRequest,
   signal: AbortSignal,
-  deadlineMs: number,
-  timer: SetTimer = setTimer,
 ): Promise<Ticket | null> {
   return new Promise((resolve) => {
     if (signal.aborted) {
@@ -105,7 +94,7 @@ export function admit(
       resolve(t);
     };
     const onAbort = (): void => finish(null);
-    const cancel = timer(() => finish(null), deadlineMs);
+    const cancel = setTimer(() => finish(null), ADMIT_DEADLINE_MS);
     signal.addEventListener("abort", onAbort, { once: true });
     // For the connection's whole life: a ticket held for minutes may fail.
     conn.on("error", () => finish(null));
@@ -228,11 +217,6 @@ interface Running {
   subagent: boolean;
 }
 
-export interface AdmissionOptions {
-  deadlineMs?: number;
-  timer?: SetTimer;
-}
-
 // Admission holds one query's tickets. A call's ticket lives from its
 // PreToolUse to its PostToolUse; one that launched a background task moves
 // to the task until the task's end message (no hook fires then), light or
@@ -245,8 +229,6 @@ export interface AdmissionOptions {
 // its background tasks with it.
 export class Admission {
   private readonly socket: string;
-  private readonly deadlineMs: number;
-  private readonly timer: SetTimer | undefined;
   // running: by tool use id. background: by task id.
   private readonly running = new Map<string, Running>();
   private readonly background = new Map<string, Ticket>();
@@ -256,10 +238,8 @@ export class Admission {
   // closing aborts the admits still waiting when the query goes.
   private readonly closing = new AbortController();
 
-  constructor(socket: string, o: AdmissionOptions = {}) {
+  constructor(socket: string) {
     this.socket = socket;
-    this.deadlineMs = o.deadlineMs ?? ADMIT_DEADLINE_MS;
-    this.timer = o.timer;
   }
 
   // hooks are the matchers this query adds. The callbacks check the tool
@@ -322,7 +302,7 @@ export class Admission {
   ): Promise<void> {
     if (this.closing.signal.aborted) return;
     const both = AbortSignal.any([signal, this.closing.signal]);
-    const t = await admit(this.socket, req, both, this.deadlineMs, this.timer);
+    const t = await admit(this.socket, req, both);
     if (t === null) return;
     if (both.aborted) {
       t.close();
@@ -401,7 +381,7 @@ export class Admission {
       if (b?.type !== "tool_result" || id === undefined) continue;
       const r = this.running.get(id);
       if (r === undefined) continue;
-      (this.timer ?? setTimer)(() => {
+      setTimer(() => {
         if (this.running.get(id) === r) this.release(id);
       }, RESULT_GRACE_MS);
     }

@@ -28,7 +28,13 @@ import type { EventDraft, TypedCommand } from "./contract/events.gen.js";
 import { MOCK_RUNNING, MOCK_UNSEEN, parseStartSpec } from "./options.js";
 import { answeredAll, LATE_DECLINED } from "./requests.js";
 import type { QueryFn } from "./session.js";
-import { MAX_ANSWERED, messageUUID, Session } from "./session.js";
+import {
+  HELD_WAIT_MS,
+  INTERRUPT_GRACE_MS,
+  MAX_ANSWERED,
+  messageUUID,
+  Session,
+} from "./session.js";
 import { parseLine, runSidecar } from "./stdio.js";
 import { type AdmitCall, FakeFlowd } from "./testing/flowd.js";
 import { draftErrors, fixtureLines } from "./testing/schema.js";
@@ -303,7 +309,6 @@ function harness(
   query: QueryFn,
   extra: {
     recordPath?: string;
-    interruptGraceMs?: number;
   } = {},
 ) {
   const stdin = new PassThrough();
@@ -465,10 +470,6 @@ function backgroundTasks(ids: string[]) {
 function settle(ms = 100): Promise<void> {
   return new Promise((r) => realSetTimeout(r, ms));
 }
-
-// GRACE_MS is the interrupt's grace of a test that fakes the clock, so its
-// size costs nothing.
-const GRACE_MS = 5_000;
 
 // waitFor polls until pred holds.
 async function waitFor(pred: () => boolean, what: string): Promise<void> {
@@ -2093,7 +2094,7 @@ describe("stdio loop against a stand-in SDK", () => {
         await new Promise(() => {}); // never answers
       },
     ]);
-    const h = harness(sdk.query, { interruptGraceMs: GRACE_MS });
+    const h = harness(sdk.query);
     h.start();
     h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
     await waitFor(() => running, "the turn running");
@@ -2101,7 +2102,7 @@ describe("stdio loop against a stand-in SDK", () => {
     h.send("turn.interrupt", {});
     // The grace is armed before the SDK's interrupt is called.
     await waitFor(() => sdk.calls[0].interrupts === 1, "the interrupt");
-    await vi.advanceTimersByTimeAsync(GRACE_MS + 1); // the fake never ends the turn
+    await vi.advanceTimersByTimeAsync(INTERRUPT_GRACE_MS + 1); // the fake never ends the turn
     expect((await h.kind("turn.ended")).data).toMatchObject({
       outcome: "interrupted",
     });
@@ -2406,7 +2407,6 @@ describe("steered messages", () => {
   ])(
     "goes back when no word about it comes and the cancel %s",
     async (_, onCancel) => {
-      const timers: (() => void)[] = [];
       const sdk = fakeSDK([
         async (ctx) => {
           ctx.onCancel = onCancel;
@@ -2435,10 +2435,6 @@ describe("steered messages", () => {
           log: () => {},
           env: {},
           stderr: () => {},
-          setTimer: (fn) => {
-            timers.push(fn);
-            return () => void timers.splice(timers.indexOf(fn), 1);
-          },
         },
       );
       const send = (messageId: string, over: object = {}) =>
@@ -2452,12 +2448,15 @@ describe("steered messages", () => {
       const has = (kind: string) => () => drafts.some((d) => d.kind === kind);
       send("m1");
       await waitFor(has("assistant.text"), "the turn running");
+      // From here the held message's wait is the fake clock's.
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       send("m2", { whenBusy: "steer" });
       await waitFor(has("turn.ended"), "the turn's end");
       await waitFor(() => sdk.calls[0].cancels.length > 0, "the cancel");
       expect(has("message.queued")()).toBe(false);
-      for (const fn of [...timers]) fn();
+      await vi.advanceTimersByTimeAsync(HELD_WAIT_MS);
       await waitFor(has("message.queued"), "the message back");
+      vi.useRealTimers();
       await s.shutdown();
       expect(drafts.filter((d) => d.kind === "message.queued")).toHaveLength(1);
     },
