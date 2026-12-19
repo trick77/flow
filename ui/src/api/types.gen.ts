@@ -2163,6 +2163,13 @@ export interface UsageSubagent {
   startedAt: string;
   /** How long the call took. */
   durationMs: number;
+  /** Absent: not reported, not zero. */
+  tokens?: number;
+  /**
+   * Its share of the turn's cost, split by tokens, by duration where none were reported: an estimate,
+   * never exact. Absent: none.
+   */
+  costUsd?: number;
   /** The call's status: ok, error, denied or interrupted. */
   status: string;
 }
@@ -2328,6 +2335,11 @@ export interface SessionUsage {
   provider: string;
   /** The id of the composition the session was created with. Absent: a standard session. */
   composition?: string;
+  /**
+   * The latest turn end over the session's own and its started sessions' turns: how current the figures
+   * are.
+   */
+  asOf?: string;
   /** Present only for an orchestrator session with at least one compared turn. */
   baseline?: UsageBaseline;
   /** The session's own turns; neither helpers nor started sessions. */

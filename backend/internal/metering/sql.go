@@ -245,10 +245,23 @@ func (s SQL) SubagentStart(ctx context.Context, sessionID, toolID, turn string, 
 // RecordSubagent implements Store.
 func (s SQL) RecordSubagent(ctx context.Context, x Subagent) error {
 	return s.insert(ctx, `INSERT INTO metering_subagents (id, session_id, project_id, parent_session_id, seq, turn,
-		tool_id, agent_type, background, started_at, ended_at, duration_ms, status)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, x.ID, x.SessionID, x.ProjectID, x.ParentSessionID, x.Seq,
+		tool_id, agent_type, background, started_at, ended_at, duration_ms, tokens, status)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, x.ID, x.SessionID, x.ProjectID, x.ParentSessionID, x.Seq,
 		x.Turn, x.ToolID, x.AgentType, x.Background, store.Format(x.StartedAt), store.Format(x.EndedAt), x.DurationMs,
-		x.Status)
+		x.Tokens, x.Status)
+}
+
+// SetSubagentTokens implements Store: the newest row of the tool id in the session when it has no tokens yet.
+func (s SQL) SetSubagentTokens(ctx context.Context, sessionID, toolID string, tokens int64) (bool, error) {
+	res, err := s.DB.ExecContext(ctx, `UPDATE metering_subagents SET tokens = ?
+		WHERE session_id = ? AND tool_id = ? AND tokens IS NULL
+		AND id = (SELECT id FROM metering_subagents WHERE session_id = ? AND tool_id = ?
+			ORDER BY seq DESC LIMIT 1)`, tokens, sessionID, toolID, sessionID, toolID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 // RecordCommits implements Store.

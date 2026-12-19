@@ -3,8 +3,9 @@ package metering
 import "context"
 
 // Store keeps the ledger. Every Record method inserts one row and never updates one: a row whose id, or whose
-// session and seq, is already there is left as it is, so recording twice is recording once. Lookups by seq take
-// only rows before it, so a re-follow reads what the first pass read.
+// session and seq, is already there is left as it is, so recording twice is recording once. One exception:
+// SetSubagentTokens fills in a subagent row's tokens once, because its task end and its tool finish can arrive in
+// either order. Lookups by seq take only rows before it, so a re-follow reads what the first pass read.
 type Store interface {
 	RecordTurnStart(ctx context.Context, s TurnStart) error
 	// TurnStart is the start of the session's turn before seq; ok is false when metering never saw it.
@@ -32,6 +33,9 @@ type Store interface {
 	// is the provider's and can come again); ok is false when metering never saw the call start, or saw it closed.
 	SubagentStart(ctx context.Context, sessionID, toolID, turn string, beforeSeq int64) (s SubagentStart, ok bool, err error)
 	RecordSubagent(ctx context.Context, s Subagent) error
+	// SetSubagentTokens sets the tokens of the newest recorded row of toolID in the session when it has none; ok
+	// is false when there is no such row or it already has tokens.
+	SetSubagentTokens(ctx context.Context, sessionID, toolID string, tokens int64) (ok bool, err error)
 	RecordCommits(ctx context.Context, c Commits) error
 	RecordCounter(ctx context.Context, c Counter) error
 	// RecordLimit inserts the row unless the series (provider, limit_type) already holds a row at or after l.At, or

@@ -15,7 +15,7 @@
 // Rows from the stream are unique by session and seq, so the follower handing an event on again after a Flow
 // restart (it resumes from the last seq it recorded, and hands on before recording) adds nothing. A closing row
 // reads its opening row from the ledger, bounded by its own seq; memory only carries a settings change to the
-// next turn start.
+// next turn start and a task end's tokens to its subagent call's tool finish.
 //
 // Turn counters from turn.ended: turn_error for every outcome error, class = errorCode ("unknown" when absent);
 // provider_error for the provider-side ones among them, i.e. all classes except the limits the owner set
@@ -110,6 +110,10 @@ type Recorder struct {
 	// live holds a session's provider, model and effort from session.started or session.settings until the next
 	// turn starts with them: an entry lives between a settings change and a turn start, or until Forget.
 	live map[string]modelRef
+	// pending holds a subagent task end's tokens by session and tool id until its tool.finished writes the call's
+	// row: the two can arrive in either order. A Flow restart in between loses it (the row keeps NULL tokens); the
+	// turn's end drops what is left.
+	pending map[string]map[string]int64
 }
 
 type modelRef struct{ provider, model, effort string }
@@ -126,6 +130,47 @@ func (r *Recorder) Forget(sessionID string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.live, sessionID)
+	delete(r.pending, sessionID)
+}
+
+func (r *Recorder) rememberTokens(sessionID, toolID string, tokens int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.pending == nil {
+		r.pending = map[string]map[string]int64{}
+	}
+	m := r.pending[sessionID]
+	if m == nil {
+		m = map[string]int64{}
+		r.pending[sessionID] = m
+	}
+	m[toolID] = tokens
+}
+
+func (r *Recorder) peekTokens(sessionID, toolID string) *int64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	tokens, ok := r.pending[sessionID][toolID]
+	if !ok {
+		return nil
+	}
+	return &tokens
+}
+
+func (r *Recorder) takeTokens(sessionID, toolID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	m := r.pending[sessionID]
+	delete(m, toolID)
+	if len(m) == 0 {
+		delete(r.pending, sessionID)
+	}
+}
+
+func (r *Recorder) dropTokens(sessionID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.pending, sessionID)
 }
 
 // Observe records what one event of a session's log adds to the ledger. It fails only when the ledger cannot be
@@ -167,6 +212,8 @@ func (r *Recorder) Observe(ctx context.Context, se Session, e event.Event) error
 			AgentType: apitypes.CutBytes(p.AgentType, maxAgentType), Background: p.Background, At: e.TS})
 	case *event.ToolFinished:
 		return r.toolFinished(ctx, se, e, p)
+	case *event.TaskEnded:
+		return r.taskEnded(ctx, se, e, p)
 	case *event.CommitsAdded:
 		return r.Store.RecordCommits(ctx, Commits{ID: store.NewID(), SessionID: se.ID, ProjectID: se.ProjectID,
 			ParentSessionID: se.ParentID, Seq: e.Seq, Turn: e.Turn, Repo: p.Repo, Commits: int64(p.Count),
@@ -278,10 +325,11 @@ func (r *Recorder) toolFinished(ctx context.Context, se Session, e event.Event, 
 		if err := r.Store.RecordSubagent(ctx, Subagent{ID: store.NewID(), SessionID: se.ID, ProjectID: se.ProjectID,
 			ParentSessionID: se.ParentID, Seq: e.Seq, Turn: e.Turn, ToolID: p.ToolID, AgentType: start.AgentType,
 			Background: start.Background, StartedAt: start.At, EndedAt: e.TS, DurationMs: dur,
-			Status: string(p.Status)}); err != nil {
+			Tokens: r.peekTokens(se.ID, p.ToolID), Status: string(p.Status)}); err != nil {
 			return err
 		}
 	}
+	r.takeTokens(se.ID, p.ToolID)
 	pr := p.Result
 	if pr == nil || pr.PullRequest == nil || pr.PullRequest.Repo == "" || pr.PullRequest.Number <= 0 {
 		return nil
@@ -290,6 +338,22 @@ func (r *Recorder) toolFinished(ctx context.Context, se Session, e event.Event, 
 	return r.RecordPullRequest(ctx, PullRequest{ID: store.NewID(), SessionID: se.ID, ProjectID: se.ProjectID,
 		Repo: pr.PullRequest.Repo, Number: int64(pr.PullRequest.Number), Action: PullRequestOpened, Seq: &seq,
 		At: e.TS})
+}
+
+// taskEnded gives a task end's tokens to the subagent call its parentTool names. When the call's finish is already
+// in the ledger the row is updated in place; else the count waits for its tool.finished in memory.
+func (r *Recorder) taskEnded(ctx context.Context, se Session, e event.Event, p *event.TaskEnded) error {
+	if e.ParentTool == "" || p.Usage == nil || p.Usage.Tokens <= 0 {
+		return nil
+	}
+	updated, err := r.Store.SetSubagentTokens(ctx, se.ID, e.ParentTool, p.Usage.Tokens)
+	if err != nil {
+		return err
+	}
+	if !updated {
+		r.rememberTokens(se.ID, e.ParentTool, p.Usage.Tokens)
+	}
+	return nil
 }
 
 func (r *Recorder) counter(ctx context.Context, se Session, e event.Event, counter, cls string) error {
@@ -471,6 +535,7 @@ func (r *Recorder) decision(ctx context.Context, se Session, e event.Event, p *e
 }
 
 func (r *Recorder) turn(ctx context.Context, se Session, e event.Event, p *event.TurnEnded) error {
+	defer r.dropTokens(se.ID)
 	start, _, err := r.Store.TurnStart(ctx, se.ID, e.Turn, e.Seq)
 	if err != nil {
 		return err

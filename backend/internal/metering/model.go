@@ -260,6 +260,8 @@ type Subagent struct {
 	StartedAt  time.Time
 	EndedAt    time.Time
 	DurationMs int64
+	// Tokens is the task end's total count; nil when none was reported.
+	Tokens *int64
 	// Status is the tool's: ok, error, denied or interrupted.
 	Status     string
 	RecordedAt time.Time

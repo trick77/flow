@@ -29,6 +29,25 @@ func (s SQL) TurnModels(ctx context.Context, sessionID string) ([]metering.TurnM
 	return s.turnModels(ctx, `session_id = ? ORDER BY seq, model`, sessionID)
 }
 
+// TurnStartModels implements Ledger.
+func (s SQL) TurnStartModels(ctx context.Context, sessionID string) (map[string]string, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT turn, model FROM metering_turn_starts WHERE session_id = ?
+		ORDER BY seq`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]string{}
+	for rows.Next() {
+		var turn, model string
+		if err := rows.Scan(&turn, &model); err != nil {
+			return nil, err
+		}
+		out[turn] = model
+	}
+	return out, rows.Err()
+}
+
 // StartedTurnModels implements Ledger.
 func (s SQL) StartedTurnModels(ctx context.Context, parentID string) ([]metering.TurnModel, error) {
 	return s.turnModels(ctx, `parent_session_id = ? ORDER BY session_id, seq, model`, parentID)
@@ -121,7 +140,7 @@ func (s SQL) turnModels(ctx context.Context, where, id string) ([]metering.TurnM
 // Subagents implements Ledger.
 func (s SQL) Subagents(ctx context.Context, sessionID string) ([]metering.Subagent, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT session_id, seq, turn, tool_id, agent_type, background, started_at,
-		ended_at, duration_ms, status FROM metering_subagents WHERE session_id = ? ORDER BY seq`, sessionID)
+		ended_at, duration_ms, tokens, status FROM metering_subagents WHERE session_id = ? ORDER BY seq`, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -130,11 +149,13 @@ func (s SQL) Subagents(ctx context.Context, sessionID string) ([]metering.Subage
 	for rows.Next() {
 		var x metering.Subagent
 		var started, ended string
+		var tokens sql.NullInt64
 		if err := rows.Scan(&x.SessionID, &x.Seq, &x.Turn, &x.ToolID, &x.AgentType, &x.Background, &started, &ended,
-			&x.DurationMs, &x.Status); err != nil {
+			&x.DurationMs, &tokens, &x.Status); err != nil {
 			return nil, err
 		}
 		x.StartedAt, x.EndedAt = store.Parse(started), store.Parse(ended)
+		x.Tokens = intPtr(tokens)
 		out = append(out, x)
 	}
 	return out, rows.Err()
