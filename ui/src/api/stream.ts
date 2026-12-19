@@ -152,7 +152,7 @@ function openStream<T>(o: GenericStream<T>): () => void {
   };
 }
 
-export interface SessionStreamOptions extends StreamOptions {
+interface LogStreamOptions extends StreamOptions {
   // Resume after this seq (default 0: the whole log).
   after?: number;
   onEvent: (event: TypedEvent) => void;
@@ -160,46 +160,40 @@ export interface SessionStreamOptions extends StreamOptions {
   onOpen?: () => void;
 }
 
-// streamSessionEvents follows GET /api/sessions/{id}/events: SSE frames named
-// "flow", one Flow event each; durable events deduped by seq, ephemeral ones
-// passed through.
+// streamLogEvents follows an event log at path: SSE frames named "flow", one
+// Flow event each; durable events deduped by seq, ephemeral ones passed
+// through.
+function streamLogEvents(path: string, opts: LogStreamOptions): () => void {
+  return openStream<TypedEvent>({
+    ...opts,
+    url: (lastSeq) => (lastSeq > 0 ? `${path}?after=${lastSeq}` : path),
+    eventName: "flow",
+    parse: parseEvent,
+    seqOf: (e) => (isDurable(e.kind) ? e.seq : undefined),
+  });
+}
+
+// streamSessionEvents follows GET /api/sessions/{id}/events.
 export function streamSessionEvents(
   sessionId: string,
-  opts: SessionStreamOptions,
+  opts: LogStreamOptions,
 ): () => void {
-  const path = `/api/sessions/${encodeURIComponent(sessionId)}/events`;
-  return openStream<TypedEvent>({
-    ...opts,
-    url: (lastSeq) => (lastSeq > 0 ? `${path}?after=${lastSeq}` : path),
-    eventName: "flow",
-    parse: parseEvent,
-    seqOf: (e) => (isDurable(e.kind) ? e.seq : undefined),
-  });
+  return streamLogEvents(
+    `/api/sessions/${encodeURIComponent(sessionId)}/events`,
+    opts,
+  );
 }
 
-export interface ChatStreamOptions extends StreamOptions {
-  // Resume after this seq (default 0: the whole log).
-  after?: number;
-  onEvent: (event: TypedEvent) => void;
-  // Each (re)open: live blocks are stale until the next snapshot or delta.
-  onOpen?: () => void;
-}
-
-// streamChatEvents follows GET /api/chats/{id}/events: the session stream's
-// wire format (SSE frames named "flow", one Flow event each; durable events
-// deduped by seq, ephemeral ones passed through).
+// streamChatEvents follows GET /api/chats/{id}/events, the session stream's
+// wire format.
 export function streamChatEvents(
   chatId: string,
-  opts: ChatStreamOptions,
+  opts: LogStreamOptions,
 ): () => void {
-  const path = `/api/chats/${encodeURIComponent(chatId)}/events`;
-  return openStream<TypedEvent>({
-    ...opts,
-    url: (lastSeq) => (lastSeq > 0 ? `${path}?after=${lastSeq}` : path),
-    eventName: "flow",
-    parse: parseEvent,
-    seqOf: (e) => (isDurable(e.kind) ? e.seq : undefined),
-  });
+  return streamLogEvents(
+    `/api/chats/${encodeURIComponent(chatId)}/events`,
+    opts,
+  );
 }
 
 export interface AppStreamOptions extends StreamOptions {
