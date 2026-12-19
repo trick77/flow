@@ -672,24 +672,33 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		return flowdproto.ChildInfo{}, err
 	}
 	// A spec session keeps its review round, finished or not, until the owner approves: each session holds the version
-	// it read and its objections, so a further check goes to them. A signal session's is kept until its target ends
-	// (EndReviews). Asked before the limit: an open round is the answer whatever the count.
-	if spec || signal {
+	// it read and its objections, so a further check goes to them, and an open round is the answer whatever the count.
+	// A signal session's is kept until its target ends (EndReviews), but an open round never blocks its next one: a
+	// signal session has no end_session, and a reviewer that hangs would hold every round after it. Its rounds run
+	// one after the other, so the open one ends here (as a failed round's sessions do) and the new one takes over.
+	// An ordinary child of a signal session is no round and checks nothing here.
+	if spec || (signal && in.Role != "") {
 		var open []string
 		for _, c := range children {
 			if c.ReviewRole != "" && !over(c) {
 				open = append(open, c.ID)
 			}
 		}
-		switch len(open) {
-		case 0:
-		case 1:
-			return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeTooManySessions, "your review session "+
-				open[0]+" is still open: send_message to it with what changed, then wait_for_sessions")
-		default:
-			return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeTooManySessions, "your review sessions "+
-				strings.Join(open, ", ")+" are still open: send_message to each with what changed, then "+
-				"wait_for_sessions with all of them")
+		if len(open) > 0 {
+			if signal {
+				s.endRound(ctx, caller.ID, open)
+				// Read again: what just ended counts as over for the limit below.
+				if children, err = s.Store.Children(ctx, caller.ID); err != nil {
+					return flowdproto.ChildInfo{}, err
+				}
+			} else if len(open) == 1 {
+				return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeTooManySessions, "your review session "+
+					open[0]+" is still open: send_message to it with what changed, then wait_for_sessions")
+			} else {
+				return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeTooManySessions, "your review sessions "+
+					strings.Join(open, ", ")+" are still open: send_message to each with what changed, then "+
+					"wait_for_sessions with all of them")
+			}
 		}
 	}
 	limit := cmp.Or(s.MaxChildren, defaultMaxChildren)

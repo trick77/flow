@@ -106,16 +106,42 @@ func (s SQL) Settings(ctx context.Context) (Settings, error) {
 	return st, notFound(err, "settings")
 }
 
-// SetEnabled is the inbound's switch.
-func (s SQL) SetEnabled(ctx context.Context, enabled bool) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE signal_settings SET enabled = ? WHERE id = 1`, enabled)
-	return err
+// SaveSettings writes the named fields of the one settings row in a transaction: the inbound's switch, the MCP
+// server ("" clears the choice) and the listed projects' switches. A field that is nil is not written at all, so an
+// update naming one field leaves every other as it stands, whatever changed meanwhile.
+func (s SQL) SaveSettings(ctx context.Context, enabled *bool, mcpServerID *string, projects []ProjectSwitch) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if enabled != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE signal_settings SET enabled = ? WHERE id = 1`, *enabled); err != nil {
+			return err
+		}
+	}
+	if mcpServerID != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE signal_settings SET mcp_server_id = ? WHERE id = 1`,
+			sql.NullString{String: *mcpServerID, Valid: *mcpServerID != ""}); err != nil {
+			return err
+		}
+	}
+	for _, p := range projects {
+		if err := setShip(ctx, tx, p.ProjectID, p.Ship); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
-// SetMCPServer is the MCP server signal sessions load; "" clears the choice.
-func (s SQL) SetMCPServer(ctx context.Context, id string) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE signal_settings SET mcp_server_id = ? WHERE id = 1`,
-		sql.NullString{String: id, Valid: id != ""})
+// SetShip is a project's release and deploy switch, made for a project with no row yet.
+func (s SQL) SetShip(ctx context.Context, projectID string, ship bool) error {
+	return setShip(ctx, s.DB, projectID, ship)
+}
+
+func setShip(ctx context.Context, q querier, projectID string, ship bool) error {
+	_, err := q.ExecContext(ctx, `INSERT INTO signal_projects (project_id, ship) VALUES (?, ?)
+		ON CONFLICT (project_id) DO UPDATE SET ship = excluded.ship`, projectID, ship)
 	return err
 }
 
@@ -123,13 +149,6 @@ func (s SQL) SetMCPServer(ctx context.Context, id string) error {
 func (s SQL) SetToken(ctx context.Context, hash, prefix string) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE signal_settings SET token_hash = ?, token_prefix = ? WHERE id = 1`,
 		hash, prefix)
-	return err
-}
-
-// SetShip is a project's release and deploy switch, made for a project with no row yet.
-func (s SQL) SetShip(ctx context.Context, projectID string, ship bool) error {
-	_, err := s.DB.ExecContext(ctx, `INSERT INTO signal_projects (project_id, ship) VALUES (?, ?)
-		ON CONFLICT (project_id) DO UPDATE SET ship = excluded.ship`, projectID, ship)
 	return err
 }
 
@@ -252,11 +271,62 @@ func (s SQL) RunningTargets(ctx context.Context) ([]Target, error) {
 	return collect(rows, err, scanTarget)
 }
 
-// StartTarget makes a pending target running with its session and the switch it starts under; it reports whether
-// it did (false: not pending any more).
-func (s SQL) StartTarget(ctx context.Context, id, sessionID string, ship bool, at time.Time) (bool, error) {
-	return changed(s.DB.ExecContext(ctx, `UPDATE signal_targets SET status = 'running', session_id = ?, ship = ?,
+// StartTarget makes a pending target running with its session and the switch it starts under; it reports whether it
+// did (false: not pending any more). prompt are the ids of the findings the session's prompt was built from: every
+// other finding the target holds (one whose push arrived while the session was created, so the prompt never saw it)
+// moves to a fresh pending target of the same repository and project, whose id it answers ("" when none arrived),
+// to run of its own later.
+func (s SQL) StartTarget(ctx context.Context, id, sessionID string, ship bool, at time.Time, prompt []string) (
+	followUp string, ok bool, err error) {
+	// A write transaction holds the database's write lock from BEGIN (store.Open): a push cannot land between the
+	// move and the start, and so none of its findings is left on a target whose prompt missed it.
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	ok, err = changed(tx.ExecContext(ctx, `UPDATE signal_targets SET status = 'running', session_id = ?, ship = ?,
 		started_at = ? WHERE id = ? AND status = 'pending'`, sessionID, ship, store.Format(at), id))
+	if err != nil || !ok {
+		return "", false, err
+	}
+	notIn, args := notInPrompt(id, prompt)
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM signal_findings WHERE target_id = ?`+notIn,
+		args...).Scan(&n); err != nil {
+		return "", false, err
+	}
+	if n > 0 {
+		var project sql.NullString
+		t, err := scanTarget(tx.QueryRowContext(ctx, `SELECT `+targetCols+` FROM signal_targets t WHERE t.id = ?`, id))
+		if err != nil {
+			return "", false, err
+		}
+		if t.ProjectID != nil {
+			project = sql.NullString{String: *t.ProjectID, Valid: true}
+		}
+		followUp = store.NewID()
+		if _, err := tx.ExecContext(ctx, `INSERT INTO signal_targets (id, repo, project_id, project_name, status,
+			created_at) VALUES (?, ?, ?, ?, 'pending', ?)`, followUp, t.Repo, project, t.ProjectName,
+			store.Format(at)); err != nil {
+			return "", false, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE signal_findings SET target_id = ? WHERE target_id = ?`+notIn,
+			append([]any{followUp}, args...)...); err != nil {
+			return "", false, err
+		}
+	}
+	return followUp, true, tx.Commit()
+}
+
+// notInPrompt is " AND id NOT IN (?, ?)" for the findings a prompt did not hold, with the target id before their
+// ids as arguments; with none named it leaves every finding of the target out of the prompt.
+func notInPrompt(targetID string, prompt []string) (string, []any) {
+	if len(prompt) == 0 {
+		return "", []any{targetID}
+	}
+	q, ids := in(prompt)
+	return ` AND id NOT IN (` + q + `)`, append([]any{targetID}, ids...)
 }
 
 // TargetWaited records that a running target's session was seen waiting for the owner at at (waited_at).
@@ -358,11 +428,16 @@ func (s SQL) IncArchiveTries(ctx context.Context, id string) (int, error) {
 	return n, notFound(err, "signal "+id)
 }
 
-// FlipChanged makes a nothing target changed (its session held work after all, or could not be archived) and ends
-// the archiving; it reports whether it did.
-func (s SQL) FlipChanged(ctx context.Context, id string) (bool, error) {
-	return changed(s.DB.ExecContext(ctx, `UPDATE signal_targets SET status = 'changed', archive_pending = 0
-		WHERE id = ? AND status = 'nothing'`, id))
+// Flip turns a nothing target into what its work left behind: StatusChanged, or StatusFailed with code when the
+// project's standing word asked for a deploy that never came. It ends the archiving and reports whether it did.
+func (s SQL) Flip(ctx context.Context, id, status, code string) (bool, error) {
+	switch status {
+	case StatusChanged, StatusFailed:
+	default:
+		return false, fmt.Errorf("signals: %q is no flip status", status)
+	}
+	return changed(s.DB.ExecContext(ctx, `UPDATE signal_targets SET status = ?, error = ?, archive_pending = 0
+		WHERE id = ? AND status = 'nothing'`, status, code, id))
 }
 
 // Acknowledge marks one signal as seen by the owner. ErrNotFound for none.

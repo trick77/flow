@@ -134,6 +134,12 @@ func (f *fakeSessions) set(id string, fn func(*sessions.RunState)) {
 	fn(f.states[id])
 }
 
+// lost is what an archive whose check reached the sandbox and found work answers.
+func lost(reachable bool) error {
+	return &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost,
+		ArchiveCheck: &apitypes.ArchiveCheck{Reachable: reachable}}
+}
+
 type workerRig struct {
 	t   *testing.T
 	st  SQL
@@ -254,6 +260,15 @@ func (r *workerRig) sent() []notify.Note {
 	defer r.mu.Unlock()
 	out := r.notes
 	r.notes = nil
+	return out
+}
+
+// published takes the ids published since the last call.
+func (r *workerRig) published() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := r.events
+	r.events = nil
 	return out
 }
 
@@ -628,4 +643,104 @@ func TestStart_titleAndPrompt(t *testing.T) {
 			t.Errorf("prompt %q", in.Prompt)
 		}
 	})
+}
+
+// A finding whose push arrives while the session is being created missed the prompt and waits in a follow-up of its
+// own: the prompt never carries it and no finding is lost. Both targets are published.
+func TestStart_followUpForLateFindings(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newWorkerRig(t)
+		r.fs.created = func(string) { r.push("k2", finding("trick77/toolkit", "CVE-2")) }
+		r.push("k1", finding("trick77/toolkit", "CVE-1"))
+		r.published()
+		r.pass()
+		all := r.targets("trick77/toolkit")
+		if len(all) != 2 {
+			t.Fatalf("%d targets, want the started one and its follow-up", len(all))
+		}
+		started, follow := all[0], all[1]
+		if started.Status != StatusRunning || follow.Status != StatusPending ||
+			(follow.ProjectID == nil || *follow.ProjectID != *started.ProjectID) {
+			t.Fatalf("started %+v, follow-up %+v", started, follow)
+		}
+		if got := r.findings(started.ID); len(got) != 1 || got[0].VulnID != "CVE-1" {
+			t.Errorf("findings of the started target %+v, want the prompt's one", got)
+		}
+		if got := r.findings(follow.ID); len(got) != 1 || got[0].VulnID != "CVE-2" {
+			t.Errorf("findings of the follow-up %+v, want the late one", got)
+		}
+		if in := r.fs.starts[0]; !strings.Contains(in.Prompt, "CVE-1") || strings.Contains(in.Prompt, "CVE-2") {
+			t.Errorf("the prompt carried the late finding: %q", in.Prompt)
+		}
+		if got := r.published(); !slices.Contains(got, started.ID) || !slices.Contains(got, follow.ID) {
+			t.Errorf("published %v, want both targets", got)
+		}
+		// The follow-up starts when the run ended, with the late finding alone.
+		r.report(started, OutcomeNothing, "Nothing to do.")
+		r.endQuiet(started, "done")
+		r.pass()
+		if len(r.fs.starts) != 2 || r.target(follow.ID).Status != StatusRunning {
+			t.Errorf("%d starts, follow-up %+v", len(r.fs.starts), r.target(follow.ID))
+		}
+	})
+}
+
+// What the work behind a report of nothing says the run really did: under the project's standing word without the
+// deploy Flow saw it is `failed` "reported nothing, left work" (counting for attention), with that word and its
+// deploy or without the word it is `changed`.
+func TestArchive_flipFollowsTheWork(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		ship, deployed bool
+		status, code   string
+		attention      bool
+	}{
+		{"standing word, no deploy", true, false, StatusFailed, CodeLeftWork, true},
+		{"standing word, deployed", true, true, StatusChanged, "", false},
+		{"no standing word", false, false, StatusChanged, "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := newWorkerRig(t)
+				if tc.ship {
+					if err := r.st.SetShip(t.Context(), "p1", true); err != nil {
+						t.Fatal(err)
+					}
+				}
+				r.push("k1", finding("trick77/toolkit", "CVE-1"))
+				r.pass()
+				one := r.only("trick77/toolkit")
+				if tc.deployed {
+					r.svc.Deployed(t.Context(), *one.SessionID)
+				}
+				r.report(one, OutcomeNothing, "Nothing to do.")
+				r.fs.archiveErr = lost(true) // the archive check finds work: the report was wrong
+				r.endQuiet(one, "done")
+				r.pass()
+				got := r.target(one.ID)
+				if got.Status != tc.status || got.Error != tc.code || got.ArchivePending {
+					t.Fatalf("flipped to %+v, want %s %q", got, tc.status, tc.code)
+				}
+				notes := r.sent()
+				want := notify.KindTurnDone
+				if tc.status == StatusFailed {
+					want = notify.KindTurnFailed
+				}
+				if len(notes) != 1 || notes[0].Kind != want {
+					t.Fatalf("notes %+v, want one of %s", notes, want)
+				}
+				d := r.signal(t, one.ID)
+				if d.Signal.Attention != tc.attention {
+					t.Errorf("attention %t, want %t (%+v)", d.Signal.Attention, tc.attention, d.Signal)
+				}
+				if tc.status == StatusChanged {
+					if !slices.Equal(r.fs.settled, []string{*one.SessionID}) {
+						t.Errorf("settled %v", r.fs.settled)
+					}
+				} else if len(r.fs.settled) != 0 {
+					t.Errorf("settled %v, want a failed run left in the main list", r.fs.settled)
+				}
+			})
+		})
+	}
 }

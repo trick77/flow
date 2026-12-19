@@ -8,9 +8,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/httpapi"
+	"github.com/trick77/flow/internal/sessions"
 )
 
 // pass admits every request: the handlers behind the Guard.
@@ -283,6 +285,80 @@ func TestAPI_settings(t *testing.T) {
 	st = into[apitypes.SignalSettings](t, r.do("GET", "/api/signals/settings", ""), http.StatusOK)
 	if !st.HasToken || st.TokenPrefix != tok.TokenPrefix || strings.Contains(r.do("GET", "/api/signals/settings", "").Body.String(), tok.Token) {
 		t.Errorf("settings after the token: %+v", st)
+	}
+}
+
+// A finding that would write into a session's prompt is refused at the push: a control character in any of its
+// strings, a string past its limit, too many triggers, a repository that is not owner/name. Nothing is stored.
+func TestAPI_findingRefused(t *testing.T) {
+	r := newAPIRig(t)
+	tok := into[apitypes.SignalToken](t, r.do("POST", "/api/signals/settings/token", ""), http.StatusOK)
+	r.do("PUT", "/api/signals/settings", `{"enabled":true}`)
+	push := func(key, finding string) *httptest.ResponseRecorder {
+		return r.hook(tok.Token, key, `{"schema":1,"findings":[`+finding+`]}`)
+	}
+	many := `["t1","t2","t3","t4","t5","t6","t7","t8","t9","t10","t11","t12","t13","t14","t15","t16","t17","t18",
+		"t19","t20","t21"]`
+	for _, tc := range []struct {
+		name, finding, field string
+	}{
+		{"a newline", `{"repo":"a/b","vuln_id":"x\ny"}`, "vuln_id"},
+		{"a tab", `{"repo":"a/b","level":"now\tthen"}`, "level"},
+		{"a control character", `{"repo":"a/b","image":"a\u0001b"}`, "image"},
+		{"del", `{"repo":"a/b","product_id":"a\u007fb"}`, "product_id"},
+		{"a string too long", `{"repo":"a/b","package":"` + strings.Repeat("x", 301) + `"}`, "package"},
+		{"a url too long", `{"repo":"a/b","url":"` + strings.Repeat("y", 2001) + `"}`, "url"},
+		{"too many triggers", `{"repo":"a/b","triggers":` + many + `}`, "triggers"},
+		{"a trigger with a newline", `{"repo":"a/b","triggers":["a\nb"]}`, "triggers"},
+		{"no repo", `{"repo":""}`, "repo"},
+		{"a repo without an owner", `{"repo":"toolkit"}`, "repo"},
+		{"a repo with a path", `{"repo":"a/b/c"}`, "repo"},
+		{"a repo with a space", `{"repo":"a b/c"}`, "repo"},
+	} {
+		refusedWith(t, tc.name, push(tc.name, tc.finding), http.StatusBadRequest, apitypes.ErrorCodeInvalidRequest,
+			tc.field)
+	}
+	// A finding at the limits is taken.
+	body := `{"repo":"a/b","package":"` + strings.Repeat("x", 300) + `","url":"` + strings.Repeat("y", 2000) +
+		`","triggers":["a","b"]}`
+	if w := push("ok", body); w.Code != http.StatusAccepted {
+		t.Errorf("at the limits: %d %s", w.Code, w.Body)
+	}
+	if list := r.signals(); len(list) != 1 {
+		t.Errorf("%d signals after the pushes, want the one that was accepted", len(list))
+	}
+}
+
+// An open Signals page learns of the run's steps: what it shows of a running target (the facts, whether its session
+// waits) publishes when it moves and not before.
+func TestAPI_progressPublished(t *testing.T) {
+	r := newAPIRig(t)
+	r.push("k1", finding("trick77/toolkit", "CVE-1"))
+	r.pass()
+	r.took() // the push's and the start's events, not what this test looks at
+	r.pass()
+	if events := r.took(); len(events) != 0 {
+		t.Fatalf("%d events with nothing changed, want 0", len(events))
+	}
+	// The facts appear: one signal.updated carries them.
+	plan := time.Now()
+	r.fs.facts = sessions.SignalFacts{PlanCheckAt: &plan}
+	r.pass()
+	events := r.took()
+	if len(events) != 1 || events[0].Kind != apitypes.AppEventKindSignalUpdated || events[0].Signal == nil ||
+		events[0].Signal.Progress.PlanCheckAt == nil {
+		t.Fatalf("events %+v, want one signal.updated with the plan check", events)
+	}
+	r.pass()
+	if events := r.took(); len(events) != 0 {
+		t.Fatalf("%d events with nothing changed, want 0", len(events))
+	}
+	// A session that begins to wait publishes that.
+	one := r.only("trick77/toolkit")
+	r.fs.set(*one.SessionID, func(st *sessions.RunState) { st.Status, st.Waiting = "question", true })
+	r.pass()
+	if events := r.took(); len(events) != 1 || events[0].Signal == nil || !events[0].Signal.Waiting {
+		t.Errorf("events %+v, want one with the session waiting", events)
 	}
 }
 

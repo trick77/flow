@@ -130,7 +130,7 @@ func (s *Service) deploy(ctx context.Context, r flowdproto.ControlRequest, calle
 		if err != nil {
 			return "", s.deployErr(ctx, in.Server, err)
 		}
-		s.signalDeployed(ctx, caller, run)
+		s.signalDeployed(ctx, caller, run, false)
 		return runText(sv, run, in), nil
 	case in.Project != "" || in.Service != "":
 		var missing []string
@@ -153,7 +153,8 @@ func (s *Service) deploy(ctx context.Context, r flowdproto.ControlRequest, calle
 // older than its dispatch). The start carries r's id: a request sent again attaches to the run its first send
 // started. A failed status call is tried again at the next poll (the agent may be restarting, the network away); one
 // that cannot pass by trying again (pollFinal) ends the wait. A run answered with a status call failing still
-// carries its id. A deploy of a signal session that ended in StateDone is told on (SignalDeployed).
+// carries its id. A deploy of a signal session that ended in StateDone is told on (SignalDeployed), as is a later
+// status read of the run it started here.
 func (s *Service) deployAndWait(ctx context.Context, r flowdproto.ControlRequest, caller Session,
 	in flowdproto.Deploy) (string, error) {
 	start := time.Now()
@@ -164,6 +165,7 @@ func (s *Service) deployAndWait(ctx context.Context, r flowdproto.ControlRequest
 	if err != nil {
 		return "", s.deployErr(ctx, in.Server, err)
 	}
+	s.startedDeploy(caller, run.ID)
 	server := cmp.Or(sv.ID, in.Server)
 	bounded, cancel := context.WithDeadline(ctx, start.Add(deployBound))
 	defer cancel()
@@ -199,17 +201,55 @@ func (s *Service) deployAndWait(ctx context.Context, r flowdproto.ControlRequest
 	if last != nil {
 		return unreadable(last), nil
 	}
-	s.signalDeployed(ctx, caller, run)
+	s.signalDeployed(ctx, caller, run, true)
 	return runText(sv, run, in), nil
 }
 
-// signalDeployed tells the signals area of a signal session's deploy that ended in StateDone (SignalDeployed). A
-// run followed to its end and one its status call read done are both told.
-func (s *Service) signalDeployed(ctx context.Context, caller Session, run deploy.Run) {
+// signalDeployed tells the signals area of a signal session's deploy that ended in StateDone (SignalDeployed). Only
+// a run the session's own deploy request started counts: one deployAndWait followed to its end (own), and one its
+// status call read done when this session started it. `deploy` without arguments lists each target's last run, and
+// an old run read there must not mark the signal deployed.
+func (s *Service) signalDeployed(ctx context.Context, caller Session, run deploy.Run, own bool) {
 	if s.SignalDeployed == nil || caller.SignalTargetID == nil || !run.Ended() || run.State != deploy.StateDone {
 		return
 	}
+	if !own && !s.ownDeploy(caller.ID, run.ID) {
+		return
+	}
 	s.SignalDeployed(ctx, caller.ID)
+}
+
+// startedDeploy records that caller's own deploy request started run id, so a later status read of that run counts
+// as its deploy (signalDeployed). Signal sessions alone are kept; in memory only, and lost at a restart, where the
+// run then counts as not deployed: the safe side for a run that may not have been this session's.
+func (s *Service) startedDeploy(caller Session, runID string) {
+	if caller.SignalTargetID == nil || runID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.deploys == nil {
+		s.deploys = map[string]map[string]bool{}
+	}
+	if s.deploys[caller.ID] == nil {
+		s.deploys[caller.ID] = map[string]bool{}
+	}
+	s.deploys[caller.ID][runID] = true
+}
+
+// ownDeploy reports whether session's own deploy request started run id.
+func (s *Service) ownDeploy(sessionID, runID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.deploys[sessionID][runID]
+}
+
+// forgetDeploys drops the runs remembered for a session that was archived, deleted or ended: nothing of a gone
+// session is left in memory, and no run of it marks anything later.
+func (s *Service) forgetDeploys(sessionID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.deploys, sessionID)
 }
 
 // pollFinal reports whether a failed status call fails the same when tried again: the token refused or unreadable,

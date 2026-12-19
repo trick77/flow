@@ -117,8 +117,8 @@ func (a *API) GetSignalSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 // UpdateSignalSettings implements httpapi.Signals. Pointers, unlike the generated type's omitempty fields: an
-// absent field is no change, an empty mcpServerId the choice cleared. The fields the update leaves out keep their
-// stored value on the way to the service.
+// absent field is no change, an empty mcpServerId the choice cleared. The service writes the named fields alone, in
+// one transaction, so two quick saves cannot undo each other.
 func (a *API) UpdateSignalSettings(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Enabled     *bool                        `json:"enabled"`
@@ -129,19 +129,8 @@ func (a *API) UpdateSignalSettings(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	cur, err := a.Service.Settings(r.Context())
-	if err != nil {
-		a.fail(w, err)
-		return
-	}
-	up := apitypes.SignalSettingsUpdate{Enabled: cur.Enabled, MCPServerID: cur.MCPServerID, Projects: in.Projects}
-	if in.Enabled != nil {
-		up.Enabled = *in.Enabled
-	}
-	if in.MCPServerID != nil {
-		up.MCPServerID = *in.MCPServerID
-	}
-	st, err := a.Service.UpdateSettings(r.Context(), up)
+	st, err := a.Service.UpdateSettings(r.Context(), Update{Enabled: in.Enabled, MCPServerID: in.MCPServerID,
+		Projects: in.Projects})
 	if err != nil {
 		a.fail(w, err)
 		return

@@ -57,6 +57,8 @@ const (
 	CodeInternal = "internal"
 	// CodeNotDeployed: the run merged without the deploy the project's switch asked for.
 	CodeNotDeployed = "merged, not deployed"
+	// CodeLeftWork: the run reported nothing and left work behind, under the project's switch without its deploy.
+	CodeLeftWork = "reported nothing, left work"
 )
 
 // Run runs a pass at once and then every Tick, or sooner when a push wakes it, until ctx ends. A failed pass is
@@ -234,6 +236,10 @@ func (s *Service) start(ctx context.Context, t Target) error {
 		return err
 	}
 	list := findings[t.ID]
+	ids := make([]string, len(list))
+	for i, f := range list {
+		ids[i] = f.ID
+	}
 	// The session has this one repository, and works in its worktree: its directory in the session directory
 	// (layout.RepoDir), named for the repository alone.
 	dir, _ := layout.RepoDir(t.Repo)
@@ -250,11 +256,17 @@ func (s *Service) start(ctx context.Context, t Target) error {
 		return fail(errorCode(err))
 	}
 	// Not pending any more: the session's first turn ended before the create answered, and its note ended the target
-	// (SessionEnded), or it was pruned meanwhile. The session stays, as its sessions do.
-	if ok, err := s.Store.StartTarget(ctx, t.ID, sessionID, ship, s.now()); err != nil || !ok {
+	// (SessionEnded), or it was pruned meanwhile. The session stays, as its sessions do. A finding that arrived while
+	// the session was created missed the prompt and waits in a follow-up of its own (StartTarget).
+	followUp, ok, err := s.Store.StartTarget(ctx, t.ID, sessionID, ship, s.now(), ids)
+	if err != nil || !ok {
 		return err
 	}
+	s.seedView(t.ID) // the publish below shows a run that has just begun
 	s.publish(t.ID)
+	if followUp != "" {
+		s.publish(followUp)
+	}
 	return nil
 }
 
@@ -376,11 +388,40 @@ func (s *Service) reconcile(ctx context.Context) error {
 		case waits(st):
 			// Remembered on the target: the session's row forgets that it waited with its next status.
 			errs = append(errs, s.Store.TargetWaited(ctx, t.ID, now))
+			s.progress(ctx, t, st)
 		case stuck(t, now, cmp.Or(s.RunMax, DefaultRunMax)):
 			errs = append(errs, s.finalize(ctx, t, end{failed: true, code: CodeTimeout}))
+		default:
+			s.progress(ctx, t, st)
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// progress publishes a running target when what the page shows of its run moved since it was last shown: the facts
+// Flow sees of the plan check, the building and the gate, and whether its session waits or is archived. A look that
+// finds nothing new says nothing; a target never shown since Flow started is published once. Without this the page
+// would learn of the steps only when some other change republished the target.
+func (s *Service) progress(ctx context.Context, t Target, st sessions.RunState) {
+	facts, err := s.Sessions.SignalFacts(ctx, *t.SessionID)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.log().Warn("signals: reading a session's facts", "session", *t.SessionID, "err", err)
+		}
+		return
+	}
+	fp := viewFingerprint(st, facts)
+	s.mu.Lock()
+	if s.shown == nil {
+		s.shown = map[string]string{}
+	}
+	last, seen := s.shown[t.ID]
+	s.shown[t.ID] = fp
+	s.mu.Unlock()
+	if seen && last == fp {
+		return
+	}
+	s.publish(t.ID)
 }
 
 // end is how the session of an open target ended, for finalize.
@@ -450,6 +491,7 @@ func (s *Service) finalize(ctx context.Context, t Target, e end) error {
 	if err != nil || !ok {
 		return err
 	}
+	s.forgetView(t.ID) // its end publishes all there is to show of it
 	t.Status, t.Error = f.Status, f.Error
 	if t.SessionID != nil {
 		// Its plan review sessions end with the target.
@@ -487,10 +529,11 @@ func (s *Service) archiveNothing(ctx context.Context) error {
 }
 
 // archive puts away the session of a nothing target: archived unless work would be lost, then marked seen, so it
-// shows in the run history only. An archive whose check finds work proves the report wrong: the target becomes
-// changed, the owner is told, and it follows the changed rule: its session is set aside and marked seen. An archive
-// that cannot be done now (the sandbox does not run or cannot be reached, so nothing could be checked) is tried
-// again by later passes, maxArchiveTries times in all, and then counts the same.
+// shows in the run history only. An archive whose check finds work proves the report wrong: what the work left
+// behind is what the run really did, `changed` under the owner's standing word only with the deploy Flow saw, else
+// `failed` "reported nothing, left work" (finalize's rule, above a report that claimed nothing), and the owner is
+// told. An archive that cannot be decided now (the sandbox does not run or cannot be reached, so nothing could be
+// checked) is tried again by later passes, maxArchiveTries times in all, and then counts the same.
 func (s *Service) archive(ctx context.Context, t Target) error {
 	if t.SessionID == nil {
 		return s.Store.ArchiveDone(ctx, t.ID)
@@ -521,14 +564,24 @@ func (s *Service) archive(ctx context.Context, t Target) error {
 			return nil
 		}
 	}
-	ok, err := s.Store.FlipChanged(ctx, t.ID)
+	// What the work left behind says what the report that claimed nothing really was: under the project's standing
+	// word a merge without the deploy Flow saw is `failed`, whatever the agent said (finalize's rule); without that
+	// word the run is `changed`, the owner's to take further until acknowledged.
+	status, code := StatusChanged, ""
+	if t.Ship && t.DeployedAt == nil {
+		status, code = StatusFailed, CodeLeftWork
+	}
+	ok, err := s.Store.Flip(ctx, t.ID, status, code)
 	if err != nil || !ok {
 		return err
 	}
-	s.log().Info("signal reported nothing, counts as changed", "signal", t.ID, "session", *t.SessionID, "work", lost)
-	t.Status = StatusChanged
-	s.tell(t, StatusChanged)
-	s.settle(ctx, t)
+	s.log().Info("signal reported nothing, left work", "signal", t.ID, "session", *t.SessionID, "status", status,
+		"work", lost)
+	t.Status, t.Error = status, code
+	s.tell(t, status)
+	if status == StatusChanged {
+		s.settle(ctx, t)
+	}
 	s.publish(t.ID)
 	return nil
 }
@@ -600,6 +653,7 @@ func (s *Service) prune(ctx context.Context) error {
 		s.log().Info("signals pruned", "count", len(ids))
 	}
 	for _, id := range ids {
+		s.forgetView(id)
 		if s.Removed != nil {
 			s.Removed(id)
 		}

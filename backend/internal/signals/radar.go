@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -22,11 +23,64 @@ const MaxPush = 256 << 10
 const (
 	// maxKeyLength is how long the Idempotency-Key of a push may be.
 	maxKeyLength = 200
+	// findingMax is how long one of a finding's strings may be; urlMax its url (it carries the most).
+	findingMax = 300
+	urlMax     = 2000
+	// triggerMax is how many triggers one finding may name.
+	triggerMax = 20
 	// tokenPrefixLen is how much of a made token is kept, to tell tokens apart.
 	tokenPrefixLen = 12
 	// tokenSecret is what a token starts with.
 	tokenSecret = "flowsig_"
 )
+
+// repoRE is the repository name a finding may name: owner/name, of letters, digits, dots, underscores and dashes.
+var repoRE = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
+
+// checkFinding refuses a finding before it is stored: a string with a control character (a newline, a tab or any
+// other of them would end up in a session's prompt), a string too long, too many triggers, a repository that is not
+// owner/name. The field names the one that failed; who holds the hook token is not trusted to write prompts.
+func checkFinding(f apitypes.RadarFinding) error {
+	for _, c := range []struct {
+		field, v string
+		max      int
+	}{
+		{"repo", f.Repo, findingMax}, {"image", f.Image, findingMax}, {"product_id", f.ProductID, findingMax},
+		{"vuln_id", f.VulnID, findingMax}, {"level", f.Level, findingMax}, {"ecosystem", f.Ecosystem, findingMax},
+		{"package", f.Package, findingMax}, {"version", f.Version, findingMax}, {"fixed_in", f.FixedIn, findingMax},
+		{"running", f.Running, findingMax}, {"url", f.URL, urlMax},
+	} {
+		if err := checkString(c.field, c.v, c.max); err != nil {
+			return err
+		}
+	}
+	for _, t := range f.Triggers {
+		if err := checkString("triggers", t, findingMax); err != nil {
+			return err
+		}
+	}
+	if len(f.Triggers) > triggerMax {
+		return apitypes.Invalid("triggers")
+	}
+	if !repoRE.MatchString(f.Repo) {
+		return apitypes.Invalid("repo")
+	}
+	return nil
+}
+
+// checkString refuses a finding string with a control character (0x00-0x1f, 0x7f) or more than max characters.
+func checkString(field, v string, max int) error {
+	n := 0
+	for _, r := range v {
+		if r < 0x20 || r == 0x7f {
+			return apitypes.Invalid(field)
+		}
+		if n++; n > max {
+			return apitypes.Invalid(field)
+		}
+	}
+	return nil
+}
 
 // tokenEncoding is the alphabet of a token's random part: base32, no padding, lower case.
 var tokenEncoding = base32.StdEncoding.WithPadding(base32.NoPadding)
@@ -117,8 +171,8 @@ func (a *API) ReceiveRadarSignal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, f := range push.Findings {
-		if f.Repo == "" {
-			httpapi.WriteError(w, apitypes.Invalid("repo"))
+		if err := checkFinding(f); err != nil {
+			httpapi.WriteError(w, err)
 			return
 		}
 	}

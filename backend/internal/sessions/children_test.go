@@ -1070,3 +1070,51 @@ func TestControl_droppedWait(t *testing.T) {
 		t.Errorf("c2 reported_seq %d", rep)
 	}
 }
+
+// A signal session's open review round never blocks its next one: it has no end_session, and a reviewer that hangs
+// would hold every round after it. The open round's sessions end as a failed round's do and the new round starts;
+// a finished round (done, still there) blocks nothing of an ordinary child either, which is no round at all.
+func TestChildCreate_signalRounds(t *testing.T) {
+	r := newRig(t)
+	r.svc.Keys = keyList{{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "deepseek"}}
+	id, err := r.svc.CreateForSignal(t.Context(), signalStart("t1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig := row(t, r, id)
+	first := reviewer(t, r, "c1", sig)
+	next, err := r.svc.childCreate(t.Context(), "c2", sig, flowdproto.ChildCreate{Title: "Review c2",
+		Prompt: "look at it", Role: flowdproto.ReviewRolePlan})
+	if err != nil {
+		t.Fatalf("a new round beside an open one: %v", err)
+	}
+	if !over(row(t, r, first.ID)) {
+		t.Error("the open review session stayed")
+	}
+	second := row(t, r, next.Session)
+	if second.ReviewRole != flowdproto.ReviewRolePlan || over(second) {
+		t.Fatalf("the new round's reviewer %+v", second)
+	}
+	finish(t, r, second.ID)
+	plain, err := r.svc.childCreate(t.Context(), "c3", sig, flowdproto.ChildCreate{Title: "helper",
+		Prompt: "look at it"})
+	if err != nil {
+		t.Fatalf("an ordinary child beside a finished round: %v", err)
+	}
+	if got := row(t, r, plain.Session); got.ReviewRole != "" {
+		t.Errorf("ordinary child %+v", got)
+	}
+}
+
+// A spec session keeps its refusal with its round open: its round stands, finished or not, until the owner approves
+// the plan, and each session of it holds what it read.
+func TestChildCreate_specRoundRefuses(t *testing.T) {
+	r, spec := specRig(t)
+	first := reviewer(t, r, "c1", spec)
+	_, err := r.svc.childCreate(t.Context(), "c2", spec, flowdproto.ChildCreate{Title: "t", Prompt: "p",
+		Role: flowdproto.ReviewRolePlan})
+	failsWith(t, "a second round beside an open one", err, apitypes.ErrorCodeTooManySessions)
+	if over(row(t, r, first.ID)) {
+		t.Error("the refused create ended the reviewer")
+	}
+}
