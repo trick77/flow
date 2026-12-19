@@ -739,13 +739,13 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const onTargetView = useCallback(
     (
       v: Exclude<View, "session">,
-      schedule?: string,
+      pageId?: string,
       settingsTabOf?: SettingsTab,
     ) => {
       if (v === "new") startNew();
       else if (v === "archived") openArchived();
-      else if (v === "schedules") openSchedules(schedule);
-      else if (v === "signals") openSignals(schedule ?? signalFromAddress());
+      else if (v === "schedules") openSchedules(pageId);
+      else if (v === "signals") openSignals(pageId);
       else if (v === "settings") {
         setSettingsTab(settingsTabOf ?? "general");
         setView(v);
@@ -1261,14 +1261,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
       {tree}
     </ChatProvider>
   );
-}
-
-// signalFromAddress is the id a "/signals/<id>" address names: a target that
-// leads back to a signal's own page names its view only, and the address
-// holds the rest.
-function signalFromAddress(): string | undefined {
-  const route = routeFromPath(window.location.pathname);
-  return route?.view === "signals" ? route.id : undefined;
 }
 
 // readPreviewQuery reads ?preview=<host label>&to=<path>: the session's

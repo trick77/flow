@@ -119,6 +119,18 @@ describe("useNavigateTarget", () => {
     );
   });
 
+  it("opens a signal's own page with its id, from the address and from a worker", () => {
+    push = installPush();
+    const { onView } = mount();
+    pop("/signals/sig1");
+    expect(onView).toHaveBeenCalledExactlyOnceWith("signals", "sig1");
+    act(() => workerMessage({ type: "flow:navigate", url: "/signals/sig2" }));
+    expect(onView).toHaveBeenLastCalledWith("signals", "sig2");
+    pop("/signals");
+    expect(onView).toHaveBeenLastCalledWith("signals");
+    expect(onView).toHaveBeenCalledTimes(3);
+  });
+
   it("waits for the lists before applying a target", () => {
     const { onSession, result, rerender } = mount({ loaded: false, reads: 0 });
     pop("/session/s2");
