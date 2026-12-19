@@ -3,10 +3,12 @@ package supervisor
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -173,6 +175,62 @@ func TestSessionEnv_rootlessDocker(t *testing.T) {
 	for _, want := range []string{`XDG_RUNTIME_DIR="/run/user/65532"`, `DOCKER_HOST="unix:///run/user/65532/docker.sock"`} {
 		if !slices.Contains(lines, want) {
 			t.Errorf("rootless: no %s in %v", want, lines)
+		}
+	}
+}
+
+// A session's unit gets the headers of the central MCP servers its spec names, no other server's, in one variable
+// whose JSON survives systemd's unquoting; a unit whose spec names none (a terminal, a job) gets no variable.
+func TestSessionEnv_mcpHeaders(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	s := New(Options{Root: root, Log: slog.New(slog.DiscardHandler)})
+	tricky := `Bearer a"b\c$d` + "`e"
+	s.mu.Lock()
+	s.envSet.MCPHeaders = map[string]map[string]string{
+		"github": {"Authorization": tricky, "X-Mode": "full"},
+		"other":  {"Authorization": "Bearer other-project-secret"},
+		"bare":   {},
+	}
+	s.mu.Unlock()
+	read := func(id string, servers []flowdproto.MCPServerRef) string {
+		t.Helper()
+		path, err := s.writeSessionEnv(layout.SessionEnvFile(id), flowdproto.SessionSpec{ID: id,
+			Provider: event.ProviderClaude, ClaudeAuth: event.ClaudeAuthSubscriptionLogin, MCPServers: servers}, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for l := range strings.SplitSeq(strings.TrimSpace(string(b)), "\n") {
+			if v, ok := strings.CutPrefix(l, flowdproto.MCPHeadersVar+"="); ok {
+				return v
+			}
+		}
+		return ""
+	}
+	raw := read("s-mcp", []flowdproto.MCPServerRef{{Name: "github", URL: "https://api.example.com/mcp",
+		HeaderNames: []string{"Authorization", "X-Mode"}}, {Name: "bare", URL: "https://bare.example.com/mcp"}})
+	var got map[string]map[string]string
+	if err := json.Unmarshal([]byte(envUnquote(raw)), &got); err != nil {
+		t.Fatalf("%s does not unquote to JSON: %v", raw, err)
+	}
+	want := map[string]map[string]string{"github": {"Authorization": tricky, "X-Mode": "full"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("headers %v, want %v", got, want)
+	}
+	for _, tc := range []struct {
+		id      string
+		servers []flowdproto.MCPServerRef
+	}{
+		{"s-none", nil},
+		{"s-bare", []flowdproto.MCPServerRef{{Name: "bare", URL: "https://bare.example.com/mcp"}}},
+		{"s-gone", []flowdproto.MCPServerRef{{Name: "deleted", URL: "https://gone.example.com/mcp"}}},
+	} {
+		if v := read(tc.id, tc.servers); v != "" {
+			t.Errorf("%s: %s=%s", tc.id, flowdproto.MCPHeadersVar, v)
 		}
 	}
 }

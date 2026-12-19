@@ -1,6 +1,7 @@
 package host
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -8,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -71,7 +73,7 @@ func newClaudeAdapter(spec Spec, paths Paths, logPath, version string, environ [
 			Composition: s.Composition, Agents: s.Agents, Spec: s.Spec, Chat: s.Chat, FromSpec: s.FromSpec,
 			ScheduleRun: s.ScheduleRun, Deploy: s.Deploy, Child: s.ParentID != "", AttachmentsDir: attachmentsDir(logPath),
 			AdmitSocket: layout.FlowdSocket, NoteDirs: noteDirs(s.ProjectDir, spec.AgentDir()), ForkOf: s.ForkOf,
-			Shared: sharedWorktrees(spec.Shared)},
+			Shared: sharedWorktrees(spec.Shared), MCPServers: claudeRemote(remoteServers(s.MCPServers, environ))},
 		State: state,
 		Log:   log,
 	}
@@ -111,7 +113,8 @@ func newOpenCodeAdapter(spec Spec, logPath string, environ []string, state func(
 		MCPCommand: []string{layout.BinDir + "/flowd", "mcp"},
 		MCPEnv: mcpEnv(s.ID, s.ProjectID, lookup(environ, claude.MCPTokenVar),
 			mcpSwitches{scheduleRun: s.ScheduleRun, deploy: s.Deploy, child: s.ParentID != ""}),
-		Deploy: s.Deploy && s.ParentID == "",
+		Deploy:    s.Deploy && s.ParentID == "",
+		RemoteMCP: openCodeRemote(remoteServers(s.MCPServers, environ)),
 		// The host runs inside the sandbox beside opencode serve: both see the same files.
 		AttachmentsDir: attachmentsDir(logPath),
 		AdmitSocket:    layout.FlowdSocket,
@@ -206,13 +209,84 @@ func mcpEnv(sessionID, projectID, token string, sw mcpSwitches) map[string]strin
 }
 
 // knownSecrets are the credentials in environ the host masks in content events: the non-empty values of the Claude
-// credentials, the MCP token and the OpenCode password.
+// credentials, the MCP token, the OpenCode password and every header value of the session's central MCP servers.
+// The env says nothing of which header is sensitive, so all are masked; redact.Values ignores a value too short to
+// mask. A value with an auth scheme ("Bearer <token>") adds the token alone too: a tool that prints the token prints
+// it without the scheme.
 func knownSecrets(environ []string) [][]byte {
 	var out [][]byte
 	for _, name := range []string{claude.OAuthTokenVar, claude.APIKeyVar, claude.MCPTokenVar, opencode.PasswordVar} {
 		if v := lookup(environ, name); v != "" {
 			out = append(out, []byte(v))
 		}
+	}
+	for _, server := range mcpHeaders(environ) {
+		for _, v := range server {
+			out = append(out, []byte(v))
+			if _, token, ok := strings.Cut(strings.TrimSpace(v), " "); ok && strings.TrimSpace(token) != "" {
+				out = append(out, []byte(strings.TrimSpace(token)))
+			}
+		}
+	}
+	return out
+}
+
+// mcpHeaders is flowdproto.MCPHeadersVar from environ: server name → header name → value; nil when unset or not
+// JSON (flowd writes it, so that would be a broken unit file: the servers then go without headers).
+func mcpHeaders(environ []string) map[string]map[string]string {
+	raw := lookup(environ, flowdproto.MCPHeadersVar)
+	if raw == "" {
+		return nil
+	}
+	var out map[string]map[string]string
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		return nil
+	}
+	return out
+}
+
+// remoteMCP is a central http MCP server of the session as both adapters take it.
+type remoteMCP struct {
+	name, url string
+	headers   map[string]string
+}
+
+// remoteServers are the spec's central MCP servers with their headers from environ, in the spec's order. A header the
+// environment lacks (the server changed after the host's unit was written) is left out. flow, Flow's own server, is
+// never one of them: the server refuses the name, and the adapters keep theirs whatever comes here.
+func remoteServers(refs []flowdproto.MCPServerRef, environ []string) []remoteMCP {
+	held := mcpHeaders(environ)
+	var out []remoteMCP
+	for _, ref := range refs {
+		if ref.Name == "" || ref.Name == "flow" || ref.URL == "" {
+			continue
+		}
+		r := remoteMCP{name: ref.Name, url: ref.URL}
+		for _, h := range ref.HeaderNames {
+			if v, ok := held[ref.Name][h]; ok {
+				if r.headers == nil {
+					r.headers = map[string]string{}
+				}
+				r.headers[h] = v
+			}
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func claudeRemote(rs []remoteMCP) []claude.RemoteMCP {
+	var out []claude.RemoteMCP
+	for _, r := range rs {
+		out = append(out, claude.RemoteMCP{Name: r.name, URL: r.url, Headers: r.headers})
+	}
+	return out
+}
+
+func openCodeRemote(rs []remoteMCP) []opencode.RemoteMCP {
+	var out []opencode.RemoteMCP
+	for _, r := range rs {
+		out = append(out, opencode.RemoteMCP{Name: r.name, URL: r.url, Headers: r.headers})
 	}
 	return out
 }

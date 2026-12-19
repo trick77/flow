@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -418,5 +419,50 @@ func TestResolved_skipsAnUnopenableValue(t *testing.T) {
 	}
 	if !strings.Contains(f.log.String(), "does not open") || strings.Contains(f.log.String(), secret) {
 		t.Errorf("log = %s", f.log)
+	}
+}
+
+// Headers holds every server's opened headers, active or not, and a deleted server's are gone from it; every add,
+// change and delete announces a change (so the set is pushed again), an activation none (the set does not depend
+// on it).
+func TestHeaders_allServersAndChanged(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	changes := 0
+	f.svc.Changed = func() { changes++ }
+	gh, err := f.svc.Add(ctx, github())
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := f.svc.Add(ctx, Input{Name: "plain", URL: "https://plain.example.com/mcp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.Activate(ctx, "p1", plain.ID); err != nil {
+		t.Fatal(err)
+	}
+	h, err := f.svc.Headers(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]map[string]string{"github": {"Authorization": "Bearer " + secret, "X-Toolsets": "repos,issues"}}
+	if !reflect.DeepEqual(h, want) || changes != 2 {
+		t.Errorf("headers %v (changes %d), want %v", h, changes, want)
+	}
+	if _, err := f.svc.Update(ctx, gh.ID, Patch{Headers: []HeaderInput{{Name: "Authorization", Sensitive: true}}}); err != nil {
+		t.Fatal(err)
+	}
+	if h, _ := f.svc.Headers(ctx); !reflect.DeepEqual(h, map[string]map[string]string{
+		"github": {"Authorization": "Bearer " + secret}}) || changes != 3 {
+		t.Errorf("after update: headers %v (changes %d)", h, changes)
+	}
+	if ok, err := f.svc.Delete(ctx, gh.ID); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if ok, _ := f.svc.Delete(ctx, gh.ID); ok {
+		t.Fatal("deleted twice")
+	}
+	if h, _ := f.svc.Headers(ctx); len(h) != 0 || changes != 4 {
+		t.Errorf("after delete: headers %v (changes %d)", h, changes)
 	}
 }

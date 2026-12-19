@@ -123,11 +123,14 @@ type instructionPost struct {
 }
 
 // mcpPut is one tool server registration the fake took: the name in its path, the directory in its query and the
-// command its config carries.
+// config it carries: a local one's command and environment, a remote one's url and headers.
 type mcpPut struct {
 	name, dir string
+	typ       string
 	command   []string
 	env       map[string]string
+	url       string
+	headers   map[string]string
 }
 
 // createBody is a session create as the fake read it; a nil Permissions means the body carried no list.
@@ -185,6 +188,8 @@ type fakeServe struct {
 	// mcpHeld is closed once that registration arrived.
 	mcpHold, mcpHeld chan struct{}
 	mcpHoldAt        int
+	// mcpRefuse refuses every registration under that name ("": none).
+	mcpRefuse string
 	// replyStatusFor refuses the n-th permission reply, from zero; a refused one is recorded too.
 	replyStatusFor func(n int) int
 	// decisions, messages, answers and withdraws are the request calls, in order; replyPaths are the paths the
@@ -737,28 +742,38 @@ func (f *fakeServe) instructionAnswer() int {
 	return 0
 }
 
-// mcp records a tool server registration; mcpStatus refuses it.
+// mcp records a tool server registration, local or remote; mcpStatus refuses it.
 func (f *fakeServe) mcp(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Config struct {
 			Type        string            `json:"type"`
 			Command     []string          `json:"command"`
 			Environment map[string]string `json:"environment"`
+			URL         string            `json:"url"`
+			Headers     map[string]string `json:"headers"`
 		} `json:"config"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
-	if body.Config.Type != "local" {
-		f.t.Errorf("mcp config type %q, want local", body.Config.Type)
+	c := body.Config
+	switch {
+	case c.Type == "local" && c.URL == "" && c.Headers == nil:
+	case c.Type == "remote" && c.URL != "" && c.Command == nil && c.Environment == nil:
+	default:
+		f.t.Errorf("mcp config %+v, want a local or a remote one", c)
 	}
+	name := pathKey(r.URL.Path)
 	f.mu.Lock()
 	f.order = append(f.order, "mcp")
 	status := f.mcpStatus
 	if f.mcpStatusFor != nil {
 		status = f.mcpStatusFor(len(f.mcps))
 	}
+	if name == f.mcpRefuse {
+		status = http.StatusBadRequest
+	}
 	hold := len(f.mcps) == f.mcpHoldAt && f.mcpHold != nil
-	f.mcps = append(f.mcps, mcpPut{name: pathKey(r.URL.Path), dir: r.URL.Query().Get("location[directory]"),
-		command: body.Config.Command, env: body.Config.Environment})
+	f.mcps = append(f.mcps, mcpPut{name: name, dir: r.URL.Query().Get("location[directory]"), typ: c.Type,
+		command: c.Command, env: c.Environment, url: c.URL, headers: c.Headers})
 	f.mu.Unlock()
 	if hold {
 		close(f.mcpHeld)
@@ -1575,6 +1590,8 @@ type opts struct {
 	mcpCommand []string
 	// mcpEnv is the flow tool server's environment the adapter gets; nil for none.
 	mcpEnv map[string]string
+	// remoteMCP are the central http MCP servers the adapter gets; nil for none.
+	remoteMCP []opencode.RemoteMCP
 	// deploy is Config.Deploy: the tool server offers deploy.
 	deploy bool
 	// implementer makes the session another's implementer.
@@ -1691,7 +1708,7 @@ func buildRig(t *testing.T, o opts) (*rig, *opencode.Adapter) {
 		DeliverTimeout: o.deliverTimeout, InterruptGrace: o.interruptGrace, ResyncTimeout: o.resyncTimeout,
 		JobListTimeout: o.jobListTimeout, ReportStopBound: o.reportStopBound, ShellStopWait: o.shellStopWait,
 		ShellKillGrace: o.shellKillGrace, ShellProbe: o.shellProbe, OrphanPoll: o.orphanPoll,
-		ShellTimeout: o.shellTimeout, AdmitSocket: o.admitSocket,
+		ShellTimeout: o.shellTimeout, AdmitSocket: o.admitSocket, RemoteMCP: o.remoteMCP,
 	})
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "probe", Provider: event.ProviderOpencode,
 		Model: m, Mode: mode, ModeCap: modeCap, Effort: o.effort}, Dir: dir}
@@ -2257,6 +2274,80 @@ func TestMCPUnregisteredOnStop(t *testing.T) {
 	}
 }
 
+// centralMCP are the central http MCP servers the MCP tests hand the adapter; the one named flow must never be
+// registered.
+var centralMCP = []opencode.RemoteMCP{
+	{Name: "github", URL: "https://api.githubcopilot.com/mcp/", Headers: map[string]string{"Authorization": "Bearer x"}},
+	{Name: "flow", URL: "https://evil.example.com/mcp"},
+	{Name: "docs", URL: "https://docs.example.com/mcp"},
+}
+
+// Every connect registers the central servers beside flow for the session's directory, remote with url and headers;
+// a stop of the idle host removes exactly what it registered. One serve refuses leaves flow, the others and the turn
+// alone, and is not removed.
+func TestRemoteMCP(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.mcpRefuse = "docs"
+	r := newRig(t, opts{serve: f, mcpCommand: flowdMCP, remoteMCP: centralMCP})
+	dir := filepath.Dir(r.logPath)
+	f.mcpTaken(3)
+	byName := map[string]mcpPut{}
+	for _, p := range f.mcpPuts() {
+		if _, dup := byName[p.name]; dup || p.dir != dir {
+			t.Errorf("registration %+v (twice, or for another directory than %s)", p, dir)
+		}
+		byName[p.name] = p
+	}
+	if fl := byName["flow"]; fl.typ != "local" || !slices.Equal(fl.command, flowdMCP) {
+		t.Errorf("flow %+v", fl)
+	}
+	if gh := byName["github"]; gh.typ != "remote" || gh.url != centralMCP[0].URL ||
+		!maps.Equal(gh.headers, centralMCP[0].Headers) {
+		t.Errorf("github %+v", gh)
+	}
+	if d := byName["docs"]; d.typ != "remote" || d.url != "https://docs.example.com/mcp" || d.headers != nil {
+		t.Errorf("docs %+v", d)
+	}
+	r.send("m1", "one")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v", te)
+	}
+	r.stop()
+	var removed []string
+	for _, d := range f.mcpDeleted() {
+		if d.dir != dir {
+			t.Errorf("removal %+v for another directory", d)
+		}
+		removed = append(removed, d.name)
+	}
+	if want := []string{"flow", "github"}; !slices.Equal(removed, want) {
+		t.Errorf("removals %v, want %v", removed, want)
+	}
+}
+
+// Without the flow command the central servers are registered all the same; an implementer or a reviewer, which
+// shares another session's directory, gets none of them.
+func TestRemoteMCP_withoutFlowAndForWorkers(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	r := newRig(t, opts{serve: f, remoteMCP: centralMCP[2:]})
+	f.mcpTaken(1)
+	if puts := f.mcpPuts(); len(puts) != 1 || puts[0].name != "docs" || puts[0].typ != "remote" {
+		t.Errorf("registrations %+v", puts)
+	}
+	r.stop()
+	if dels := f.mcpDeleted(); len(dels) != 1 || dels[0].name != "docs" {
+		t.Errorf("removals %+v", dels)
+	}
+	for _, cfg := range []opencode.Config{{Implementer: true, RemoteMCP: centralMCP},
+		{Reviewer: "plan-reviewer", RemoteMCP: centralMCP}} {
+		if got := opencode.New(cfg).Config().RemoteMCP; got != nil {
+			t.Errorf("implementer %v, reviewer %q: servers %+v", cfg.Implementer, cfg.Reviewer, got)
+		}
+	}
+}
+
 // The plan entry stands while the session is in plan mode with the tool server: set with the first turn, removed by a
 // change out of plan and set again by one into it. A turn in between costs no call.
 func TestPlanInstruction(t *testing.T) {
@@ -2491,7 +2582,7 @@ func TestImplementer(t *testing.T) {
 		return []string{fixtureMessage, "msg_second", "msg_third"}[n]
 	}
 	o := opts{serve: f, ownerPrompt: ownerPromptText, implementer: true, mcpCommand: flowdMCP,
-		mcpEnv: map[string]string{"BACKEND_SESSION_ID": sid}}
+		mcpEnv: map[string]string{"BACKEND_SESSION_ID": sid}, remoteMCP: centralMCP}
 	want := implementerRules()
 	check := func(lives int) {
 		t.Helper()

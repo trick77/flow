@@ -938,7 +938,7 @@ describe("stdio loop against a stand-in SDK", () => {
           env: { BACKEND_MCP_TOKEN: "t" },
         },
       },
-      mcpServersDelivery: "argv",
+      mcpServersDelivery: "initialize",
     });
     expect(o.resume).toBeUndefined();
     // No mode Flow runs needs the SDK's bypass.

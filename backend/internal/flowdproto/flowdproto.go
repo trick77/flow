@@ -226,6 +226,22 @@ type Env struct {
 	// Egress routes the sandbox's internet traffic through Flow's proxy (BACKEND_EGRESS_PROXY); nil: off. flowd keeps
 	// the last one on /run, so a flowd restart re-engages without waiting for a push.
 	Egress *Egress `json:"egress,omitempty"`
+	// MCPHeaders are the headers of every central MCP server (server name → header name → value), opened. They reach a
+	// session's host only for the servers its spec names (SessionSpec.MCPServers), through the unit's EnvironmentFile
+	// as MCPHeadersVar, so spec.json, which is on disk, carries their names alone.
+	MCPHeaders map[string]map[string]string `json:"mcpHeaders,omitempty"`
+}
+
+// MCPHeadersVar carries a session's MCP server headers to its host: a JSON object, server name → header name →
+// value, of the servers in its spec only. The host reads it and hands it to no agent process.
+const MCPHeadersVar = "BACKEND_MCP_HEADERS"
+
+// MCPServerRef is a central http MCP server a session gets next to flow: its headers by name only, their values
+// travel in Env.MCPHeaders.
+type MCPServerRef struct {
+	Name        string   `json:"name"`
+	URL         string   `json:"url"`
+	HeaderNames []string `json:"headerNames,omitempty"`
 }
 
 // Egress is what flowd needs to route the sandbox through Flow: the proxy (host:port, reached from the sandbox) and
@@ -432,6 +448,9 @@ type SessionSpec struct {
 	// Read when Flow builds the spec, which the host takes at its start: a target added or gone later counts from the
 	// host's next start. An older host ignores it and goes by Deploy alone.
 	DeployTarget bool `json:"deployTarget,omitempty"`
+	// MCPServers are the central http MCP servers active in the session's project, by name, for a session no session
+	// started; read at each start. An older flowd ignores them and the session has flow alone.
+	MCPServers []MCPServerRef `json:"mcpServers,omitempty"`
 	// Replay plays the recorded demo turn for every message instead of starting the provider's agent: tests and
 	// demos (BACKEND_SESSION_REPLAY), whichever provider the session names. Provider decides the adapter otherwise:
 	// the Claude sidecar, or the OpenCode adapter over the sandbox's opencode serve.

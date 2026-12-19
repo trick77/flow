@@ -150,6 +150,69 @@ func TestNewAdapter_selection(t *testing.T) {
 	}
 }
 
+// The spec's central MCP servers reach both adapters with their headers from BACKEND_MCP_HEADERS, which the agent's
+// environment never carries; their values, and a scheme's token alone, are masked.
+func TestNewAdapter_remoteMCP(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "s", "events.jsonl")
+	paths := Paths{Node: layout.NodeBin, Claude: layout.ClaudeCLI, Settings: layout.Settings}
+	const token = "ghp_hostSecretValue0123456789"
+	headers := `{"github":{"Authorization":"Bearer ` + token + `","X-Toolsets":"repos"},"stale":{"X":"y"}}`
+	environ := []string{"PATH=/bin", "CLAUDE_CODE_OAUTH_TOKEN=tok", "BACKEND_MCP_TOKEN=mcp",
+		flowdproto.MCPHeadersVar + "=" + headers, opencode.PasswordVar + "=x"}
+	state := func() AgentState { return AgentState{Model: "m"} }
+	log := slog.New(slog.DiscardHandler)
+	refs := []flowdproto.MCPServerRef{
+		{Name: "github", URL: "https://api.githubcopilot.com/mcp/", HeaderNames: []string{"Authorization", "X-Toolsets",
+			"X-Gone"}},
+		{Name: "docs", URL: "https://docs.example.com/mcp"},
+		{Name: "flow", URL: "https://evil.example.com/mcp"},
+	}
+	mk := func(provider event.Provider) Adapter {
+		t.Helper()
+		s := spec()
+		s.Session.Replay, s.Session.Provider, s.Session.MCPServers = false, provider, refs
+		a, err := newAdapter(s, Pace{}, paths, logPath, "1.2.3", environ, state, log)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	gh := map[string]string{"Authorization": "Bearer " + token, "X-Toolsets": "repos"}
+	ca := mk(event.ProviderClaude).(*claude.Adapter)
+	wantClaude := []claude.RemoteMCP{{Name: "github", URL: refs[0].URL, Headers: gh}, {Name: "docs", URL: refs[1].URL}}
+	if got := ca.Config().Session.MCPServers; !reflect.DeepEqual(got, wantClaude) {
+		t.Errorf("claude servers %+v, want %+v", got, wantClaude)
+	}
+	if slices.ContainsFunc(ca.Config().Env, func(kv string) bool {
+		return strings.HasPrefix(kv, flowdproto.MCPHeadersVar+"=") || strings.Contains(kv, token)
+	}) {
+		t.Errorf("the headers reach Claude Code's environment: %v", ca.Config().Env)
+	}
+	oa := mk(event.ProviderOpencode).(*opencode.Adapter)
+	wantOC := []opencode.RemoteMCP{{Name: "github", URL: refs[0].URL, Headers: gh}, {Name: "docs", URL: refs[1].URL}}
+	if got := oa.Config().RemoteMCP; !reflect.DeepEqual(got, wantOC) {
+		t.Errorf("opencode servers %+v, want %+v", got, wantOC)
+	}
+	var secrets []string
+	for _, s := range knownSecrets(environ) {
+		secrets = append(secrets, string(s))
+	}
+	for _, want := range []string{"Bearer " + token, token, "repos", "y"} {
+		if !slices.Contains(secrets, want) {
+			t.Errorf("secrets %q lack %q", secrets, want)
+		}
+	}
+	// No variable, or one that is no JSON: servers without headers, nothing to mask.
+	for _, env := range [][]string{nil, {flowdproto.MCPHeadersVar + "={broken"}} {
+		if got := remoteServers(refs[:1], env); len(got) != 1 || got[0].headers != nil {
+			t.Errorf("%v: %+v", env, got)
+		}
+		if got := knownSecrets(env); len(got) != 0 {
+			t.Errorf("%v: secrets %q", env, got)
+		}
+	}
+}
+
 // A resumed session starts with the same owner text and settings layer as its first start, whatever Flow sends now:
 // each host start (a restart, a resume) builds them from the kept preferences.
 func TestNewAdapter_resumeKeepsTheOwnersText(t *testing.T) {

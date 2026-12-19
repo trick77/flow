@@ -426,6 +426,23 @@ func (c *Client) RegisterMCP(ctx context.Context, directory, name string, comman
 	return c.call(ctx, http.MethodPut, mcpPath(directory, name), body, nil)
 }
 
+// RegisterRemoteMCP connects an http MCP server under that name for the directory, headers sent with every request
+// (left out when empty). Measured on 2.6.3: serve answers 204 at once and connects behind it, so a server that is
+// down or refuses the headers is no error here: GET /api/mcp?location[directory]=… reports it failed or needs_auth.
+// The same config again keeps the connection. A same-named entry from the directory's opencode.json is replaced, and
+// UnregisterMCP then removes that name altogether until serve loads the directory again.
+func (c *Client) RegisterRemoteMCP(ctx context.Context, directory, name, url string, headers map[string]string) error {
+	type config struct {
+		Type    string            `json:"type"`
+		URL     string            `json:"url"`
+		Headers map[string]string `json:"headers,omitempty"`
+	}
+	body := struct {
+		Config config `json:"config"`
+	}{Config: config{Type: "remote", URL: url, Headers: headers}}
+	return c.call(ctx, http.MethodPut, mcpPath(directory, name), body, nil)
+}
+
 // UnregisterMCP removes the directory's MCP server under that name, which ends its process. A server serve does not
 // have is already gone, so a 404 is no error.
 func (c *Client) UnregisterMCP(ctx context.Context, directory, name string) error {

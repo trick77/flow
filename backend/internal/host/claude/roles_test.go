@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -167,7 +168,11 @@ func TestNewStartSpec_forkSharesTheSpecPrefix(t *testing.T) {
 	common := Session{Cwd: "/p/sessions/login", ClaudeAuth: event.ClaudeAuthSubscriptionToken,
 		ClaudeExecutable: "/usr/local/bin/claude", SettingsPath: "/etc/flow/claude-settings.json", Version: "1.2.3",
 		MCPCommand: "/opt/flow/bin/flowd", ProjectID: "p1", OwnerPrompt: "Answer in German.", Deploy: true,
-		AttachmentsDir: "/a", AdmitSocket: "/run/flowd.sock", NoteDirs: []string{"/p/.history"}}
+		AttachmentsDir: "/a", AdmitSocket: "/run/flowd.sock", NoteDirs: []string{"/p/.history"},
+		MCPServers: []RemoteMCP{
+			{Name: "github", URL: "https://api.githubcopilot.com/mcp/", Headers: map[string]string{"Authorization": "Bearer x"}},
+			{Name: "docs", URL: "https://docs.example.com/mcp"},
+		}}
 	spec := common
 	spec.ID, spec.MCPToken, spec.Spec = "spec1", "token-spec", true
 	fork := common
@@ -200,17 +205,22 @@ func TestNewStartSpec_forkSharesTheSpecPrefix(t *testing.T) {
 			t.Errorf("%s: spec session %v, fork %v", c.field, c.spec, c.got)
 		}
 	}
-	// The tool list: the same server, the same switches; only the session's own identity differs.
-	switches := func(env map[string]string) map[string]string {
-		out := map[string]string{}
-		for _, k := range []string{mcp.DeployVar, mcp.LeadVar, mcp.ChildVar, mcp.ReportVar, mcp.PlanVar} {
-			out[k] = env[k]
+	// The tool list: the same servers, flow with the same switches; only the session's own identity in flow's env
+	// differs.
+	switches := func(servers map[string]MCPServer) map[string]MCPServer {
+		out := maps.Clone(servers)
+		if fl, ok := out["flow"]; ok {
+			env := map[string]string{}
+			for _, k := range []string{mcp.DeployVar, mcp.LeadVar, mcp.ChildVar, mcp.ReportVar, mcp.PlanVar} {
+				env[k] = fl.Env[k]
+			}
+			fl.Env = env
+			out["flow"] = fl
 		}
 		return out
 	}
-	ss, fs := s.MCPServers["flow"], f.MCPServers["flow"]
-	if len(s.MCPServers) != 1 || len(f.MCPServers) != 1 || ss.Command != fs.Command || !slices.Equal(ss.Args, fs.Args) ||
-		!reflect.DeepEqual(switches(ss.Env), switches(fs.Env)) || ss.Env[mcp.DeployVar] == "" {
+	if len(s.MCPServers) != 3 || !reflect.DeepEqual(switches(s.MCPServers), switches(f.MCPServers)) ||
+		s.MCPServers["flow"].Env[mcp.DeployVar] == "" || s.MCPServers["github"].Type != "http" {
 		t.Errorf("tool servers: spec session %+v, fork %+v", s.MCPServers, f.MCPServers)
 	}
 	if !s.SpecSession || f.SpecSession {

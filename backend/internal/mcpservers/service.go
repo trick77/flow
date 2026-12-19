@@ -71,6 +71,15 @@ type Service struct {
 	// Egress gets a global allow rule for a saved server's host:port; nil: none (tests).
 	Egress Rules
 	Log    *slog.Logger
+	// Changed is called after a server was added, changed or deleted: its headers are in the set every sandbox holds
+	// (Headers), which Flow then pushes again. nil: nobody.
+	Changed func()
+}
+
+func (s *Service) changed() {
+	if s.Changed != nil {
+		s.Changed()
+	}
 }
 
 // HeaderInput is a header as the owner sends it. An empty Value on a sensitive header keeps the stored value of the
@@ -348,6 +357,7 @@ func (s *Service) Add(ctx context.Context, in Input) (View, error) {
 	if err := s.Store.Create(ctx, sv); err != nil {
 		return View{}, err
 	}
+	s.changed()
 	return view(sv, nil), nil
 }
 
@@ -394,13 +404,18 @@ func (s *Service) Update(ctx context.Context, id string, p Patch) (View, error) 
 	case !ok:
 		return View{}, ErrNotFound
 	}
+	s.changed()
 	return s.Get(ctx, id)
 }
 
 // Delete removes a server and its activations; false when there was none. Its egress rule stays: the egress view
 // shows it, the owner removes it there.
 func (s *Service) Delete(ctx context.Context, id string) (bool, error) {
-	return s.Store.Delete(ctx, id)
+	ok, err := s.Store.Delete(ctx, id)
+	if ok {
+		s.changed()
+	}
+	return ok, err
 }
 
 // Activate makes a server active in a project, from its sessions' next agent start on; ErrNotFound when either is
@@ -429,19 +444,49 @@ func (s *Service) Resolved(ctx context.Context, projectID string) ([]ResolvedSer
 	}
 	out := make([]ResolvedServer, 0, len(list))
 	for _, sv := range list {
-		rs := ResolvedServer{ID: sv.ID, Name: sv.Name, URL: sv.URL, Headers: []ResolvedHeader{}}
-		for _, h := range sv.Headers {
-			value := h.Value
-			if h.Sensitive {
-				if value, err = s.Sealer.Open(h.Value); err != nil {
-					s.log().Warn("stored MCP header does not open with this seal key; store it again",
-						"server", sv.Name, "header", h.Name, "id", sv.ID)
-					continue
-				}
+		out = append(out, s.resolve(sv))
+	}
+	return out, nil
+}
+
+// resolve is a server with its header values opened; one that does not open is left out and logged (Resolved).
+func (s *Service) resolve(sv Server) ResolvedServer {
+	rs := ResolvedServer{ID: sv.ID, Name: sv.Name, URL: sv.URL, Headers: []ResolvedHeader{}}
+	for _, h := range sv.Headers {
+		value := h.Value
+		if h.Sensitive {
+			var err error
+			if value, err = s.Sealer.Open(h.Value); err != nil {
+				s.log().Warn("stored MCP header does not open with this seal key; store it again",
+					"server", sv.Name, "header", h.Name, "id", sv.ID)
+				continue
 			}
-			rs.Headers = append(rs.Headers, ResolvedHeader{Name: h.Name, Value: string(value), Sensitive: h.Sensitive})
 		}
-		out = append(out, rs)
+		rs.Headers = append(rs.Headers, ResolvedHeader{Name: h.Name, Value: string(value), Sensitive: h.Sensitive})
+	}
+	return rs
+}
+
+// Headers is every server's headers, opened (server name → header name → value), for the set flowd holds
+// (credentials.Service.MCPHeaders): every server's, active anywhere or not, as flowd hands a session only those of
+// the servers its spec names. A server without a header that opens is absent. A value that does not open is left out
+// as in Resolved.
+func (s *Service) Headers(ctx context.Context) (map[string]map[string]string, error) {
+	list, err := s.Store.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]map[string]string{}
+	for _, sv := range list {
+		rs := s.resolve(sv)
+		if len(rs.Headers) == 0 {
+			continue
+		}
+		hs := make(map[string]string, len(rs.Headers))
+		for _, h := range rs.Headers {
+			hs[h.Name] = h.Value
+		}
+		out[rs.Name] = hs
 	}
 	return out, nil
 }

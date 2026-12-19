@@ -86,12 +86,21 @@ type StartSpec struct {
 	GuardSocket string `json:"guardSocket,omitempty"`
 }
 
-// MCPServer is one stdio MCP server (the SDK's McpStdioServerConfig).
+// MCPServer is one MCP server: stdio (the SDK's McpStdioServerConfig: Command, Args, Env) or http
+// (McpHttpServerConfig: URL, Headers).
 type MCPServer struct {
 	Type    string            `json:"type"`
-	Command string            `json:"command"`
+	Command string            `json:"command,omitempty"`
 	Args    []string          `json:"args,omitempty"`
 	Env     map[string]string `json:"env,omitempty"`
+	URL     string            `json:"url,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
+}
+
+// RemoteMCP is a central http MCP server of the session (SessionSpec.MCPServers), its headers opened.
+type RemoteMCP struct {
+	Name, URL string
+	Headers   map[string]string
 }
 
 // Session is what stays fixed for one host: the spec's identity and the paths.
@@ -150,6 +159,8 @@ type Session struct {
 	// Shared are the worktrees of the session this one works in (host.Spec.Shared), for the worktree note of a
 	// session that logged none of its own.
 	Shared []event.WorktreeAdded
+	// MCPServers are the session's central http MCP servers, beside flow (never in a chat's start).
+	MCPServers []RemoteMCP
 }
 
 // BaseSettings is the part of the Flow settings layer every session shares, also written to layout.Settings by flowd:
@@ -328,6 +339,16 @@ func sessionSpec(spec *StartSpec, s Session, st adapterkit.AgentState) {
 		if srv.Env[mcp.DeployVar] != "" && s.Role != RoleOrchestrator {
 			spec.AppendSystemPrompt += "\n\n" + adapterkit.DeployRule
 		}
+	}
+	// The project's central servers, with or without flow; never under flow's name, which is Flow's own.
+	for _, r := range s.MCPServers {
+		if r.Name == "" || r.Name == "flow" {
+			continue
+		}
+		if spec.MCPServers == nil {
+			spec.MCPServers = map[string]MCPServer{}
+		}
+		spec.MCPServers[r.Name] = MCPServer{Type: "http", URL: r.URL, Headers: r.Headers}
 	}
 }
 

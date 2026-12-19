@@ -118,6 +118,32 @@ func TestRegisterMCP(t *testing.T) {
 		`"environment":{"BACKEND_PROJECT_ID":"p1","BACKEND_SESSION_ID":"s1"}}}`)
 }
 
+// The body is the one opencode serve 2.6.3 took (measured: 204, then connected, headers sent as given).
+func TestRegisterRemoteMCP(t *testing.T) {
+	t.Parallel()
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		if r.URL.RawQuery != "" {
+			got.URI += "?" + r.URL.RawQuery
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	if err := c.RegisterRemoteMCP(t.Context(), "/w/s", "github", "https://api.githubcopilot.com/mcp/",
+		map[string]string{"Authorization": "Bearer x"}); err != nil {
+		t.Fatal(err)
+	}
+	if got.Method != http.MethodPut || got.URI != "/api/experimental/mcp/github?location%5Bdirectory%5D=%2Fw%2Fs" {
+		t.Errorf("%s %s", got.Method, got.URI)
+	}
+	wantBody(t, got.Body, `{"config":{"type":"remote","url":"https://api.githubcopilot.com/mcp/",`+
+		`"headers":{"Authorization":"Bearer x"}}}`)
+	if err := c.RegisterRemoteMCP(t.Context(), "/w/s", "docs", "https://docs.example.com/mcp", nil); err != nil {
+		t.Fatal(err)
+	}
+	wantBody(t, got.Body, `{"config":{"type":"remote","url":"https://docs.example.com/mcp"}}`)
+}
+
 func TestPrompt(t *testing.T) {
 	t.Parallel()
 	var got request
