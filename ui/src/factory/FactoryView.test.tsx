@@ -1,0 +1,491 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+
+import type {
+  AgentCatalog,
+  Course,
+  CourseStep,
+  CourseStepId,
+  SessionSummary,
+} from "../api/types.gen";
+import { formatDateTime, formatTime } from "../i18n/format";
+import { OpenSession } from "../timeline/SessionLink";
+import { FactoryView, type FactoryViewProps } from "./FactoryView";
+import type { PassLine, RunModel, StepLine } from "./model";
+
+const now = new Date();
+const at = (h: number, m: number) =>
+  new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    h,
+    m,
+  ).toISOString();
+
+const step = (
+  id: CourseStepId,
+  state: CourseStep["state"],
+  more: Partial<CourseStep> = {},
+): CourseStep => ({ id, state, round: 1, ...more });
+
+const course: Course = {
+  steps: [
+    step("plan", "done", {
+      at: at(13, 25),
+      version: 2,
+      model: "claude-fable",
+      provider: "claude",
+    }),
+    step("plan_check", "done", {
+      at: at(13, 33),
+      count: 2,
+      read: 2,
+      model: "gpt-codex",
+      provider: "opencode",
+    }),
+    step("units", "running", {
+      at: at(13, 36),
+      count: 2,
+      model: "claude-sonnet",
+      provider: "claude",
+    }),
+    step("gate", "done", {
+      at: at(13, 42),
+      model: "claude-sonnet",
+      provider: "claude",
+    }),
+  ],
+  objections: [
+    { claim: "a", pass: 1 },
+    { claim: "b", pass: 1 },
+    { claim: "c", pass: 1 },
+  ],
+};
+
+const session = (more: Partial<SessionSummary> = {}): SessionSummary => ({
+  id: "orch",
+  projectId: "p",
+  title: "ui: factory view for orchestrated sessions",
+  titlePending: false,
+  provider: "claude",
+  model: "claude-fable",
+  mode: "auto",
+  role: "orchestrator",
+  status: "working",
+  unseen: false,
+  repos: ["flow"],
+  branch: "flow/factory-view",
+  backgroundTasks: 0,
+  createdAt: at(13, 2),
+  lastActivityAt: at(14, 0),
+  course,
+  ...more,
+});
+
+const catalog: AgentCatalog = {
+  providers: [
+    {
+      provider: "claude",
+      available: true,
+      capabilities: {
+        taskStop: true,
+        taskStopInTurn: true,
+        autoAsks: true,
+        planApproval: true,
+        steer: true,
+      },
+      models: [
+        { id: "claude-sonnet", label: "Sonnet 5.5" },
+        { id: "claude-opus", label: "Opus 5.5" },
+        { id: "claude-fable", label: "Fable 5.2" },
+      ],
+    },
+    {
+      provider: "opencode",
+      available: true,
+      capabilities: {
+        taskStop: false,
+        taskStopInTurn: false,
+        autoAsks: false,
+        planApproval: false,
+        steer: false,
+      },
+      models: [{ id: "gpt-codex", label: "gpt-5.2-codex" }],
+    },
+  ],
+  modes: ["auto"],
+};
+
+const pass = (n: number, more: Partial<PassLine> = {}): PassLine => ({
+  n,
+  at: at(13, 19 + (n - 1) * 10),
+  end: at(13, 23 + (n - 1) * 10),
+  ms: 4 * 60_000,
+  ...more,
+});
+
+const stepLine = (s: CourseStep, more: Partial<StepLine> = {}): StepLine => ({
+  step: s,
+  key: s.id,
+  passes: [],
+  runs: [],
+  ...more,
+});
+
+const builtRun = (): RunModel => {
+  const [planStep, checkStep, unitsStep, gateStep] = course.steps;
+  return {
+    steps: [
+      stepLine(planStep, {
+        at: at(13, 14),
+        ms: 11 * 60_000,
+        model: "claude-fable",
+        version: 2,
+        times: 2,
+        passes: [
+          pass(1, { version: 1, objections: 3 }),
+          pass(2, { version: 2, objections: 0 }),
+        ],
+      }),
+      stepLine(checkStep, {
+        at: at(13, 19),
+        ms: 8 * 60_000,
+        model: "gpt-codex",
+        times: 2,
+        passes: [
+          pass(1, { read: 1, objections: 3 }),
+          pass(2, { read: 2, objections: 0 }),
+        ],
+      }),
+      stepLine(unitsStep, {
+        at: at(13, 36),
+        ms: 29 * 60_000,
+        model: "claude-sonnet",
+        times: 1,
+        units: { done: 2, total: 4 },
+        runs: [
+          {
+            kind: "session",
+            id: "u1",
+            sessionId: "u1",
+            title: "U1: Run card: stations, rows and their states",
+            model: "claude-sonnet",
+            state: "done",
+            at: at(13, 37),
+            ms: 14 * 60_000,
+            added: 412,
+            removed: 18,
+            cost: { usd: 1.21, approx: false, atLeast: false },
+          },
+          {
+            kind: "unit",
+            id: "toolu_1",
+            title: "U2: Stat strip and summary card",
+            model: "claude-opus",
+            state: "done",
+            at: at(13, 38),
+            ms: 11 * 60_000,
+            added: 236,
+            removed: 4,
+            cost: { usd: 0.87, approx: true, atLeast: false },
+          },
+          {
+            kind: "unit",
+            id: "toolu_2",
+            title: "U3: Child sessions as a tree under a step",
+            model: "claude-opus",
+            state: "running",
+            doing: "editing ui/src/factory/Run.tsx",
+            at: at(13, 39),
+            tokens: 1234,
+          },
+          {
+            kind: "unit",
+            id: "toolu_3",
+            title: "U4: Cost per step and model in the course API",
+            model: "claude-sonnet",
+            state: "running",
+            doing: "running go test ./internal/course/",
+            at: at(13, 40),
+          },
+        ],
+        cost: { usd: 2.08, approx: true, atLeast: false },
+      }),
+      stepLine(gateStep, {
+        at: at(13, 40),
+        ms: 2 * 60_000,
+        model: "claude-sonnet",
+      }),
+    ],
+    orchestrating: {
+      model: "claude-fable",
+      cost: { usd: 0.54, approx: false, atLeast: false },
+    },
+    total: { usd: 6.82, approx: false, atLeast: false },
+    asOf: at(13, 59),
+    byModel: [
+      {
+        model: "claude-sonnet",
+        label: "Sonnet 5.5",
+        cost: { usd: 3.12, approx: false, atLeast: false },
+      },
+      {
+        model: "claude-fable",
+        label: "Fable 5.2",
+        cost: { usd: 1.58, approx: false, atLeast: false },
+      },
+    ],
+    sessions: 5,
+  };
+};
+
+const latestView = () => ({
+  you: {
+    text: "keep the composer on the page, not inside the Run card",
+    ts: at(13, 58),
+  },
+  said: {
+    text: "Noted: the composer stays docked at the foot of the page.",
+    ts: at(13, 59),
+  },
+});
+
+function view(
+  over: Partial<FactoryViewProps> = {},
+  onOpen: (id: string) => void = () => {},
+) {
+  return (
+    <OpenSession.Provider value={onOpen}>
+      <FactoryView
+        session={session()}
+        projectName="flow"
+        run={builtRun()}
+        usage={{ stale: false, failed: false }}
+        now={{ mode: "work", why: "working", step: course.steps[2] }}
+        recap={{
+          text: "A factory view for orchestrated sessions.",
+          at: at(13, 59),
+        }}
+        latest={latestView()}
+        conversation={<div data-testid="conversation">Conversation stream</div>}
+        composer={<div data-testid="composer">Composer box</div>}
+        catalog={catalog}
+        {...over}
+      />
+    </OpenSession.Provider>
+  );
+}
+
+function stepRow(name: string): HTMLElement {
+  const el = screen.getByText(name, { selector: ".tl-step" });
+  return el.closest("li.tl-row") as HTMLElement;
+}
+
+describe("FactoryView", () => {
+  it("renders the head: kicker, title, lead and status pill", () => {
+    render(view());
+    expect(screen.getByText("Orchestrator")).toBeInTheDocument();
+    expect(screen.getByText("flow")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", {
+        name: "ui: factory view for orchestrated sessions",
+      }),
+    ).toBeInTheDocument();
+    const lead = document.querySelector(".page-lead") as HTMLElement;
+    expect(lead).toHaveTextContent(formatDateTime(new Date(at(13, 2))));
+    expect(lead).toHaveTextContent("flow/factory-view");
+    expect(
+      within(document.querySelector(".page-top") as HTMLElement).getByText(
+        "working, through Units",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows each step's time, fact, duration, model and cost, with own steps as –", () => {
+    render(view());
+    const plan = stepRow("Plan");
+    expect(
+      within(plan).getByText(formatTime(new Date(at(13, 14)))),
+    ).toBeInTheDocument();
+    expect(within(plan).getByText(/approved/)).toBeInTheDocument();
+    expect(within(plan).getByText(/11m/)).toBeInTheDocument();
+    expect(within(plan).getByText("Fable 5.2 · –")).toBeInTheDocument();
+    expect(
+      within(plan.querySelector("summary") as HTMLElement).getByText("v2"),
+    ).toBeInTheDocument();
+
+    const gate = stepRow("Gate");
+    expect(within(gate).getByText(/passed/)).toBeInTheDocument();
+    expect(within(gate).getByText(/2m/)).toBeInTheDocument();
+    expect(within(gate).getByText("Sonnet 5.5 · –")).toBeInTheDocument();
+  });
+
+  it("expands Plan check ×2 into its passes", () => {
+    render(view());
+    const check = stepRow("Plan check");
+    expect(within(check).getByText("×2")).toBeInTheDocument();
+    const details = check.querySelector("details")!;
+    expect(details).not.toHaveAttribute("open");
+    expect(within(check).getByText("Pass 1")).toBeInTheDocument();
+    expect(within(check).getByText("Pass 2")).toBeInTheDocument();
+    expect(within(check).getByText("3 objections")).toBeInTheDocument();
+    expect(within(check).getByText("No objections.")).toBeInTheDocument();
+    expect(within(check).getByText("read v1")).toBeInTheDocument();
+    expect(within(check).getByText("read v2")).toBeInTheDocument();
+  });
+
+  it("expands Units into child sessions and subagent runs with costs and tokens", () => {
+    const onOpen = vi.fn();
+    render(view({}, onOpen));
+    const units = stepRow("Units");
+    expect(units.querySelector("details")).toHaveAttribute("open");
+    expect(within(units).getByText("2/4")).toBeInTheDocument();
+
+    expect(
+      within(units).getByText("Run card: stations, rows and their states"),
+    ).toBeInTheDocument();
+    expect(within(units).getByText("U1")).toBeInTheDocument();
+    expect(within(units).getByText("Sonnet 5.5 · $1.21")).toBeInTheDocument();
+    expect(within(units).getByText("+412")).toBeInTheDocument();
+    expect(within(units).getByText("−18")).toBeInTheDocument();
+
+    expect(within(units).getByText(/≈\$0\.87/)).toBeInTheDocument();
+    expect(within(units).getByText(/1\.2K tokens/)).toBeInTheDocument();
+    expect(within(units).getByText("Sonnet 5.5 · –")).toBeInTheDocument();
+    expect(
+      within(units).getByText("editing ui/src/factory/Run.tsx"),
+    ).toBeInTheDocument();
+    expect(
+      within(units).getByText("running go test ./internal/course/"),
+    ).toBeInTheDocument();
+
+    const open = within(units).getByRole("button", { name: "open" });
+    fireEvent.click(open);
+    expect(onOpen).toHaveBeenCalledWith("u1");
+  });
+
+  it("shows Orchestrating, Earlier only with earlier cycles, and Total", () => {
+    const { rerender } = render(view());
+    expect(screen.getByText("Orchestrating")).toBeInTheDocument();
+    expect(
+      screen.getByText("coordination and your requests, outside the steps"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Fable 5.2 · $0.54")).toBeInTheDocument();
+    const total = screen.getByText("Total").closest(".sumrow") as HTMLElement;
+    expect(within(total).getByText("$6.82")).toBeInTheDocument();
+    expect(screen.queryByText(/Earlier:/)).toBeNull();
+
+    const run = builtRun();
+    run.earlier = {
+      cycles: 2,
+      cost: { usd: 1.2, approx: false, atLeast: false },
+    };
+    rerender(view({ run }));
+    expect(screen.getByText("Earlier: 2 cycles")).toBeInTheDocument();
+    expect(screen.getByText("$1.20")).toBeInTheDocument();
+  });
+
+  it("shows Summary with as of, stale hint and cost by model", () => {
+    const { rerender } = render(view());
+    const summary = screen
+      .getByText("Summary")
+      .closest(".box-card") as HTMLElement;
+    expect(within(summary).getByText("State")).toBeInTheDocument();
+    expect(within(summary).getByText("Waiting on")).toBeInTheDocument();
+    expect(within(summary).getByText("Step")).toBeInTheDocument();
+    expect(within(summary).getByText("Sessions")).toBeInTheDocument();
+    expect(within(summary).getByText("Duration")).toBeInTheDocument();
+    expect(within(summary).getByText("Cost")).toBeInTheDocument();
+    expect(
+      within(summary).getByText(`as of ${formatTime(new Date(at(13, 59)))}`),
+    ).toBeInTheDocument();
+    expect(within(summary).getByText("Cost by model")).toBeInTheDocument();
+    expect(within(summary).getByText("Sonnet 5.5")).toBeInTheDocument();
+    expect(within(summary).getByText("$3.12")).toBeInTheDocument();
+    expect(within(summary).getByText("Fable 5.2")).toBeInTheDocument();
+    expect(within(summary).getByText("$1.58")).toBeInTheDocument();
+    expect(within(summary).queryByText(/could not refresh/)).toBeNull();
+
+    rerender(view({ usage: { stale: true, failed: true } }));
+    const staleSummary = screen
+      .getByText("Summary")
+      .closest(".box-card") as HTMLElement;
+    expect(
+      within(staleSummary).getByText(/could not refresh/),
+    ).toBeInTheDocument();
+  });
+
+  it("shows the Next slot, or the working/nobody line without one", () => {
+    const { rerender } = render(
+      view({ next: <div>Wait card slot</div>, asks: false }),
+    );
+    expect(screen.getByText("Wait card slot")).toBeInTheDocument();
+
+    rerender(view({ next: undefined, asks: false }));
+    const nextCard = screen
+      .getByText("Next")
+      .closest(".box-card") as HTMLElement;
+    expect(
+      within(nextCard).getByText("working, through Units"),
+    ).toBeInTheDocument();
+
+    rerender(
+      view({
+        next: undefined,
+        asks: false,
+        now: undefined,
+      }),
+    );
+    const nobody = screen.getByText("Next").closest(".box-card") as HTMLElement;
+    expect(within(nobody).getByText("waiting on: nobody")).toBeInTheDocument();
+  });
+
+  it("opens the conversation by itself when asks turns true", () => {
+    const { rerender } = render(view({ asks: false }));
+    const convo = () =>
+      screen.getByText("Conversation").closest("details") as HTMLElement;
+    expect(convo()).not.toHaveAttribute("open");
+    expect(screen.getByTestId("conversation")).toBeInTheDocument();
+
+    rerender(view({ asks: true }));
+    expect(convo()).toHaveAttribute("open");
+    const nextCard = screen
+      .getByText("Next")
+      .closest(".box-card") as HTMLElement;
+    expect(
+      within(nextCard).getByText("Waiting on you · answer in the conversation"),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      within(nextCard).getByRole("button", {
+        name: "Open the conversation",
+      }),
+    );
+    expect(convo()).toHaveAttribute("open");
+  });
+
+  it("shows the Latest card with the owner's message and the answer", () => {
+    render(view());
+    const latest = screen
+      .getByText("Latest from the orchestrator")
+      .closest(".box-card") as HTMLElement;
+    expect(
+      within(latest).getByText(`You, ${formatTime(new Date(at(13, 58)))}:`),
+    ).toBeInTheDocument();
+    expect(
+      within(latest).getByText(/keep the composer on the page/),
+    ).toBeInTheDocument();
+    expect(
+      within(latest).getByText(
+        "Noted: the composer stays docked at the foot of the page.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(latest).getByText(formatTime(new Date(at(13, 59)))),
+    ).toBeInTheDocument();
+  });
+
+  it("renders the composer slot", () => {
+    render(view());
+    expect(screen.getByTestId("composer")).toBeInTheDocument();
+  });
+});

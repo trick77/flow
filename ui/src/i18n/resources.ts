@@ -4,6 +4,7 @@ import { composer } from "./locales/en/composer";
 import { course } from "./locales/en/course";
 import { egress } from "./locales/en/egress";
 import { errors } from "./locales/en/errors";
+import { factory } from "./locales/en/factory";
 import { logs } from "./locales/en/logs";
 import { mcp } from "./locales/en/mcp";
 import { notifications } from "./locales/en/notifications";
@@ -32,6 +33,7 @@ export const resources = {
     course,
     egress,
     errors,
+    factory,
     logs,
     mcp,
     notifications,
@@ -58,6 +60,7 @@ export const namespaces = [
   "course",
   "egress",
   "errors",
+  "factory",
   "logs",
   "mcp",
   "notifications",

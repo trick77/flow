@@ -1,0 +1,188 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
+
+import type { AgentCatalog, SessionSummary } from "../api/types.gen";
+import { useLoadedCatalog } from "../composer/catalog";
+import { stepKey, type Now } from "../course/model";
+import { useStepName } from "../course/Marks";
+import { formatDateTime } from "../i18n/format";
+import { RecapLine, RecapNote, type Recap } from "../shell/Recap";
+import { Icon } from "../shell/Icon";
+import { ProjectBadge } from "../shell/ProjectBadge";
+import { Latest } from "./Latest";
+import { Run } from "./Run";
+import { Summary, useRunStatus } from "./Summary";
+import type { RunModel, latest } from "./model";
+import "../signals/signals.css";
+import "./factory.css";
+
+export interface FactoryViewProps {
+  session: SessionSummary;
+  projectName?: string;
+  run: RunModel;
+  usage: { stale: boolean; failed: boolean };
+  now?: Now;
+  recap: Recap;
+  latest: ReturnType<typeof latest>;
+  next?: ReactNode;
+  asks?: boolean;
+  conversation: ReactNode;
+  composer: ReactNode;
+  catalog?: AgentCatalog;
+}
+
+export function FactoryView({
+  session,
+  projectName,
+  run,
+  usage,
+  now,
+  recap,
+  latest,
+  next,
+  asks,
+  conversation,
+  composer,
+  catalog: catalogProp,
+}: FactoryViewProps) {
+  const { t } = useTranslation("factory");
+  const name = useStepName();
+  const loadedCatalog = useLoadedCatalog();
+  const catalog = catalogProp ?? loadedCatalog;
+  const status = useRunStatus(session, now);
+  const asksOn = asks === true;
+  const [conversationOpen, setConversationOpen] = useState(asksOn);
+  const [wasAsks, setWasAsks] = useState(asksOn);
+  const details = useRef<HTMLDetailsElement>(null);
+
+  if (asksOn !== wasAsks) {
+    setWasAsks(asksOn);
+    if (asksOn) setConversationOpen(true);
+  }
+
+  useEffect(() => {
+    if (asksOn) details.current?.scrollIntoView?.({ block: "nearest" });
+  }, [asksOn]);
+
+  const openConversation = () => {
+    setConversationOpen(true);
+    details.current?.scrollIntoView?.({ block: "nearest" });
+  };
+
+  const waitKey =
+    now?.mode === "you" && now.step ? stepKey(now.step) : undefined;
+  const step = now?.step ? name(now.step.id, now.step.repo) : undefined;
+  const hasNext = next !== undefined && next !== null && next !== false;
+  const nextWaiting = asksOn || now?.mode === "you";
+
+  let nextBody: ReactNode;
+  if (hasNext) {
+    nextBody = next;
+  } else if (asksOn) {
+    nextBody = (
+      <>
+        <p className="next-line you">{t("asks")}</p>
+        <div className="side-acts">
+          <button type="button" className="btn" onClick={openConversation}>
+            {t("openConversation")}
+          </button>
+        </div>
+      </>
+    );
+  } else if (now?.mode === "work" || now?.mode === "machine") {
+    nextBody = (
+      <p className="next-line run">
+        {step ? t("workingThrough", { step }) : t("workingLine")}
+      </p>
+    );
+  } else if (now?.mode === "you") {
+    nextBody = <p className="next-line you">{t("waitingLine")}</p>;
+  } else {
+    nextBody = <p className="next-line">{t("waitingNobodyLine")}</p>;
+  }
+
+  return (
+    <div className="factory">
+      <div className="page">
+        <div className="page-in">
+          <div className="page-top">
+            <div className="page-head">
+              <span className="sig-head">
+                <span className="src">
+                  <Icon name="agent" />
+                  {t("orchestrator")}
+                </span>
+                {projectName !== undefined && (
+                  <span className="p">
+                    <ProjectBadge name={projectName} />
+                    <span>{projectName}</span>
+                  </span>
+                )}
+              </span>
+              <h1 className="page-title">{session.title}</h1>
+              <p className="page-lead">
+                {t("started", {
+                  at: formatDateTime(new Date(session.createdAt)),
+                })}
+                {" · "}
+                {t("branch")} <span className="mono">{session.branch}</span>
+              </p>
+            </div>
+            <span className={`label-pill sig-pill pill-${status.tone}`}>
+              {status.label}
+            </span>
+          </div>
+
+          <RecapLine recap={recap} />
+
+          <div className="d-grid">
+            <div className="d-main">
+              <Run
+                course={session.course}
+                run={run}
+                waitKey={waitKey}
+                catalog={catalog}
+              />
+              <details
+                ref={details}
+                className="raw"
+                open={conversationOpen}
+                onToggle={(e) => setConversationOpen(e.currentTarget.open)}
+              >
+                <summary>
+                  <Icon name="chevRight" />
+                  {t("conversation")}
+                </summary>
+                <div className="factory-conversation">{conversation}</div>
+              </details>
+            </div>
+            <div className="d-side">
+              <RecapNote recap={recap} />
+              <Summary
+                session={session}
+                run={run}
+                usage={usage}
+                now={now}
+                catalog={catalog}
+              />
+              <div className={nextWaiting ? "box-card card-you" : "box-card"}>
+                <div className="box-h">
+                  <span>{t("next")}</span>
+                </div>
+                {nextBody}
+              </div>
+              <Latest latest={latest} />
+            </div>
+          </div>
+        </div>
+
+        <div className="dock">
+          <div className="dock-in">
+            <div className="dock-slot">{composer}</div>
+            <span className="dock-pad" aria-hidden="true" />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
