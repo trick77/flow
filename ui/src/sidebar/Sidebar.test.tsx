@@ -435,12 +435,12 @@ describe("Sidebar", () => {
     ).toHaveTextContent("2");
   });
 
-  it("hides the session being read under a folded Working heading, holds its place while open", () => {
+  it("hides the session being read under a folded Working heading", () => {
     const more = [
       ...sessions,
       s({ id: "w2", title: "Other work", status: "working" }),
     ];
-    const { update } = renderSidebar({ sessions: more, selectedId: "b1" });
+    renderSidebar({ sessions: more, selectedId: "b1" });
     const working = screen.getByRole("region", { name: en.sectionWorking });
     const fold = within(working).getByRole("button", { name: /^Working/ });
     expect(fold).toHaveAttribute("aria-expanded", "false");
@@ -451,31 +451,38 @@ describe("Sidebar", () => {
     expect(
       within(working).getByRole("button", { name: /Beta work/ }),
     ).toHaveAttribute("aria-current", "true");
+  });
 
-    // Its turn ends: it keeps its place while it stays selected, its word
-    // live; another pick sends it where it stands now.
-    const ended = more.map((x) =>
-      x.id === "b1" ? { ...x, status: "done" as const, unseen: true } : x,
-    );
-    update({ sessions: ended });
-    expect(
-      within(screen.getByRole("region", { name: en.sectionWorking })).getByRole(
+  it("lets the selected row out of Working once it ends, then holds it where it came to", () => {
+    openWorking();
+    const { update } = renderSidebar({ selectedId: "b1" });
+    const at = (over: Partial<SessionSummary>) =>
+      update({
+        selectedId: "b1",
+        sessions: sessions.map((x) => (x.id === "b1" ? { ...x, ...over } : x)),
+      });
+    const rowIn = (section: string) =>
+      within(screen.getByRole("region", { name: section })).queryByRole(
         "button",
         { name: /Beta work/ },
-      ),
-    ).toHaveTextContent(en.statusDone);
-    update({ sessions: ended, selectedId: "w2" });
-    expect(
-      within(screen.getByRole("region", { name: en.sectionDone })).getByRole(
-        "button",
-        { name: /Beta work/ },
-      ),
-    ).toBeInTheDocument();
-    expect(
-      within(
-        screen.getByRole("region", { name: en.sectionWorking }),
-      ).queryByRole("button", { name: /Beta work/ }),
-    ).toBeNull();
+      );
+    expect(rowIn(en.sectionWorking)).not.toBeNull();
+
+    // It asks, then goes on: back in Working.
+    at({ status: "approval" });
+    expect(rowIn(en.sectionNeeds)).not.toBeNull();
+    at({ status: "working" });
+    expect(rowIn(en.sectionWorking)).not.toBeNull();
+
+    // Its turn ends: it leaves Working while still selected.
+    at({ status: "done", unseen: true });
+    expect(rowIn(en.sectionWorking)).toBeNull();
+    expect(rowIn(en.sectionDone)).toHaveTextContent(en.statusDone);
+
+    // The next message does not take it away.
+    at({ status: "working", unseen: false });
+    expect(rowIn(en.sectionWorking)).toBeNull();
+    expect(rowIn(en.sectionDone)).toHaveTextContent(en.statusWorking);
   });
 
   it("hides a row that ended unseen under a folded Working heading while its child runs", () => {

@@ -34,6 +34,18 @@ const keep = (held: Hold | undefined, now: Hold | undefined) =>
     ? now
     : held;
 
+// keepByStatus is keep, but a row held in Working leaves it once it works no
+// more: Working is mostly folded, an ended session would stay out of sight
+// there. It is held anew where it comes to, so the next message does not take
+// it back. One that asks keeps its hold: it goes back once answered.
+const keepByStatus = (held: Hold | undefined, now: Hold | undefined) =>
+  held?.section === "working" &&
+  now !== undefined &&
+  now.section !== "working" &&
+  now.section !== "needs"
+    ? now
+    : keep(held, now);
+
 // useHold is where the selected session's row stood when the owner picked
 // it, by status (the list and the rail) and by project (Hold). Taken in the
 // render, like the drawer's state: a hold one render late would let the row
@@ -58,7 +70,7 @@ export function useHold(
       ? {}
       : {
           rowId,
-          status: keep(
+          status: keepByStatus(
             holds.status,
             placeInStatus(layoutByStatus(sessions), rowId),
           ),
