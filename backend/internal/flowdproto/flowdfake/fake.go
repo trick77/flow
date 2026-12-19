@@ -147,20 +147,18 @@ type Fake struct {
 	SpecFilesErr error
 	specFiles    []string
 	// Egress answers EgressStatus (Wanted and Engaged follow the last Env's Egress unless EgressFixed); EgressErr
-	// fails it; egressChecks counts calls.
+	// fails it.
 	Egress      flowdproto.EgressStatus
 	EgressFixed bool
 	EgressErr   error
 	// EgressDirect is the direct target the last EgressStatus named.
 	EgressDirect string
-	egressChecks int
 }
 
 // EgressStatus implements flowdproto.API.
 func (f *Fake) EgressStatus(_ context.Context, direct string) (flowdproto.EgressStatus, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.egressChecks++
 	f.EgressDirect = direct
 	if f.EgressErr != nil {
 		return flowdproto.EgressStatus{}, f.EgressErr
@@ -177,13 +175,6 @@ func (f *Fake) EgressStatus(_ context.Context, direct string) (flowdproto.Egress
 		}
 	}
 	return st, nil
-}
-
-// EgressChecks is the number of EgressStatus calls so far.
-func (f *Fake) EgressChecks() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.egressChecks
 }
 
 var _ flowdproto.API = (*Fake)(nil)
@@ -326,8 +317,7 @@ func (f *Fake) EnsureRepo(_ context.Context, r flowdproto.RepoSpec) (flowdproto.
 		st.FetchError = err.Error()
 		return st, nil
 	}
-	st := flowdproto.RepoState{Repo: r.Repo, Path: layout.Checkout(r.ProjectDir, repoName(r.Repo)), HeadSHA: "0000000",
-		SetupCommit: "0000000", SetupBlob: f.setupBlob(r.Repo)}
+	st := flowdproto.RepoState{Repo: r.Repo, Path: layout.Checkout(r.ProjectDir, repoName(r.Repo)), SetupBlob: f.setupBlob(r.Repo)}
 	f.repos[r.Repo] = st
 	return st, nil
 }
@@ -462,15 +452,6 @@ func (f *Fake) Session(_ context.Context, id string) (flowdproto.SessionState, e
 	st := h.state
 	st.Busy = st.Hello && h.turn != "" // as the running host's hello says it
 	return st, nil
-}
-
-// SetHello sets whether a running session's host answers its hello (false: it is starting) and whether that says it
-// takes messages of other sessions (false: one of an earlier build); its next start sets both true again.
-func (f *Fake) SetHello(id string, hello, peerMessages bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	h := f.sessions[id]
-	h.state.Hello, h.state.PeerMessages = hello, hello && peerMessages
 }
 
 // SetHostRelease puts a running session's host on release r, as one a flowd of another release started; its next
@@ -1487,13 +1468,6 @@ func (f *Fake) FinishJob(id string) {
 	if j, ok := f.jobs[id]; ok {
 		j.state.Unit, j.state.Done, j.state.ExitCode = flowdproto.UnitInactive, true, j.code
 	}
-}
-
-// ForgetJobs drops every job and its result, as a new instance (a rebuild) has none.
-func (f *Fake) ForgetJobs() {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.jobs = map[string]*job{}
 }
 
 // JobSpecs is every job started, in order (a start that found the job is not one).

@@ -540,13 +540,12 @@ func (s *Supervisor) EnsureRepo(ctx context.Context, r flowdproto.RepoSpec) (flo
 			return flowdproto.RepoState{}, err
 		}
 	}
-	head, err := s.git(ctx, dir, "rev-parse", "HEAD")
-	if err != nil {
+	// A clone can end without a commit at HEAD: no worktree could be made from it.
+	if _, err := s.git(ctx, dir, "rev-parse", "HEAD"); err != nil {
 		return flowdproto.RepoState{}, err
 	}
-	st := flowdproto.RepoState{Repo: r.Repo, Path: layout.Checkout(r.ProjectDir, name), HeadSHA: head,
-		FetchError: fetchErr}
-	st.SetupCommit, st.SetupBlob, err = s.setupScript(ctx, dir, r.DefaultBranch)
+	st := flowdproto.RepoState{Repo: r.Repo, Path: layout.Checkout(r.ProjectDir, name), FetchError: fetchErr}
+	_, st.SetupBlob, err = s.setupScript(ctx, dir, r.DefaultBranch)
 	// A caller that names no branch (a session's worktree) needs only the checkout: a remote without a HEAD reports
 	// no script rather than failing it.
 	if errors.Is(err, errNoDefault) && r.DefaultBranch == "" {

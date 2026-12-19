@@ -119,11 +119,9 @@ type Session struct {
 	// OwnerPrompt is the owner's preferences as text (the agent language among them), the same at every start of
 	// the session.
 	OwnerPrompt string
-	// Role is the session's role (empty: standard) and Agents the subagents it defines, as the spec sends them;
-	// Composition is the id of the composition it runs (empty: none).
-	Role        string
-	Composition string
-	Agents      []flowdproto.AgentSpec
+	// Role is the session's role (empty: standard) and Agents the subagents it defines, as the spec sends them.
+	Role   string
+	Agents []flowdproto.AgentSpec
 	// Spec: a spec session (SessionSpec.Spec): its role text and mock-writer (SpecRole), no commits.
 	Spec bool
 	// Chat: a chat (SessionSpec.Chat): no project, no worktrees, its own directory as Cwd, the work volume's

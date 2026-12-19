@@ -173,24 +173,19 @@ func deleteContainer(ctx context.Context, hc *http.Client, id string, force, vol
 	if volumes {
 		q.Set("v", "1")
 	}
-	u := "http://docker/containers/" + url.PathEscape(id)
+	p := "/containers/" + url.PathEscape(id)
 	if len(q) > 0 {
-		u += "?" + q.Encode()
+		p += "?" + q.Encode()
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, u, nil)
+	status, err := dockerDelete(ctx, hc, p)
 	if err != nil {
 		return err
 	}
-	resp, err := hc.Do(req)
-	if err != nil {
-		return fmt.Errorf("docker: remove container %s: %w", id, err)
+	if status == http.StatusConflict {
+		return fmt.Errorf("docker: remove container %s: %d: %w", id, status, errContainerConflict)
 	}
-	_ = resp.Body.Close()
-	if resp.StatusCode == http.StatusConflict {
-		return fmt.Errorf("docker: remove container %s: %s: %w", id, resp.Status, errContainerConflict)
-	}
-	if resp.StatusCode/100 != 2 && resp.StatusCode != http.StatusNotFound {
-		return fmt.Errorf("docker: remove container %s: %s", id, resp.Status)
+	if status/100 != 2 && status != http.StatusNotFound {
+		return fmt.Errorf("docker: remove container %s: %d %s", id, status, http.StatusText(status))
 	}
 	return nil
 }

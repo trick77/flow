@@ -324,16 +324,14 @@ type RepoSpec struct {
 
 // RepoState is a main checkout after EnsureRepo.
 type RepoState struct {
-	Repo    string `json:"repo"`
-	Path    string `json:"path"`
-	HeadSHA string `json:"headSha"`
-	// SetupCommit is origin/<default> after the fetch; SetupBlob the git blob of .flow/setup.sh there ("" none: no
-	// file, or a link at it or at .flow, or a mode other than 100644/100755). Read from the fetched branch, never the
-	// working tree, which the agent may have changed.
-	SetupCommit string `json:"setupCommit,omitempty"`
-	SetupBlob   string `json:"setupBlob,omitempty"`
+	Repo string `json:"repo"`
+	Path string `json:"path"`
+	// SetupBlob is the git blob of .flow/setup.sh at origin/<default> after the fetch ("" none: no file, or a link at
+	// it or at .flow, or a mode other than 100644/100755). Read from the fetched branch, never the working tree, which
+	// the agent may have changed.
+	SetupBlob string `json:"setupBlob,omitempty"`
 	// FetchError is why the fetch of an existing checkout failed (GitHub away, an expired token): the checkout is
-	// used as it was, SetupCommit and SetupBlob read from its last fetch. "" when the fetch worked or a clone ran.
+	// used as it was, SetupBlob read from its last fetch. "" when the fetch worked or a clone ran.
 	FetchError string `json:"fetchError,omitempty"`
 }
 

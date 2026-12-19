@@ -338,7 +338,7 @@ func TestSessionLifecycle(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
 	st, err := r.api.EnsureRepo(ctx, flowdproto.RepoSpec{ProjectDir: testPD, Repo: "trick77/toolkit", DefaultBranch: "master"})
-	if err != nil || st.Path != layout.Checkout(testPD, "toolkit") || len(st.HeadSHA) != 40 {
+	if err != nil || st.Path != layout.Checkout(testPD, "toolkit") {
 		t.Fatalf("EnsureRepo = %+v, %v", st, err)
 	}
 	spec := flowdproto.SessionSpec{ProjectDir: testPD, ID: "s1", Name: "demo", Provider: event.ProviderClaude, Model: "m",

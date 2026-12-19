@@ -171,14 +171,11 @@ type gateNotes struct {
 	toolID string
 	since  time.Time // the first place told; zero: never held
 	closed bool
-	// relayed is closed once the relay has sent its last note.
-	relayed chan struct{}
 }
 
 func (s *Supervisor) newGateNotes(ctx context.Context, session, toolID string) *gateNotes {
-	n := &gateNotes{c: make(chan event.GateUpdate, 1), toolID: toolID, relayed: make(chan struct{})}
+	n := &gateNotes{c: make(chan event.GateUpdate, 1), toolID: toolID}
 	go func() {
-		defer close(n.relayed)
 		for u := range n.c {
 			id := "gate-" + strconv.FormatInt(time.Now().UnixNano(), 36) + "-" +
 				strconv.FormatUint(gateNoteSeq.Add(1), 36)

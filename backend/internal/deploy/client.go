@@ -113,17 +113,15 @@ const (
 
 // Run is one deploy on an agent.
 type Run struct {
-	ID            string     `json:"id"`
-	Project       string     `json:"project"`
-	Service       string     `json:"service"`
-	ExpectVersion string     `json:"expect_version"`
-	State         string     `json:"state"`
-	Error         string     `json:"error,omitempty"`
-	Before        Snapshot   `json:"before"`
-	After         Snapshot   `json:"after"`
-	Log           string     `json:"log,omitempty"`
-	QueuedAt      time.Time  `json:"queued_at"`
-	EndedAt       *time.Time `json:"ended_at,omitempty"`
+	ID      string     `json:"id"`
+	Project string     `json:"project"`
+	Service string     `json:"service"`
+	State   string     `json:"state"`
+	Error   string     `json:"error,omitempty"`
+	Before  Snapshot   `json:"before"`
+	After   Snapshot   `json:"after"`
+	Log     string     `json:"log,omitempty"`
+	EndedAt *time.Time `json:"ended_at,omitempty"`
 }
 
 // Ended reports whether the run is over: it has an end time, or a state that is none of the running ones (an agent
