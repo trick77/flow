@@ -296,8 +296,8 @@ func sessionSpec(spec *StartSpec, s Session, st adapterkit.AgentState) {
 		// the whole conversation is read anew whatever the prompt, so it runs on a standard session's role text, as
 		// any build does.
 	case s.ForkOf != "":
-		// The only reason a build forks its spec session is that session's prompt cache, and the cache holds only for
-		// the same request prefix: model, tool list (the mock-writer is part of the Agent tool's text) and system
+		// A build forks its spec session for the conversation; on the same model, soon after, the prompt cache makes it
+		// nearly free as well. The cache holds only for the same request prefix: model, tool list (the mock-writer is part of the Agent tool's text) and system
 		// prompt (measured on SDK 0.3.341: one tool less, another role text or another cwd and the whole conversation
 		// is read again; the permission mode may differ). So the fork keeps the spec session's role text and subagent
 		// at its first start and at every resume while its own cache can be warm, as it keeps its cwd, worktree note

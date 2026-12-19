@@ -329,7 +329,7 @@ func (r *Recorder) limits(ctx context.Context, se Session, e event.Event, p *eve
 }
 
 // limitNotice records the limit window a Claude rate-limit notice reports: the adapter turns a check that warns or
-// refuses into a notice instead of a passthrough. rate_limited without a rateLimitType is an assistant message that
+// refuses into a notice, with the check passed through beside it when it carries other windows too. rate_limited without a rateLimitType is an assistant message that
 // failed on a rate limit, no window. Params it cannot read are left out, never an error.
 func (r *Recorder) limitNotice(ctx context.Context, se Session, e event.Event, p *event.Notice) error {
 	if se.Provider != string(event.ProviderClaude) {
@@ -399,10 +399,10 @@ func newLimit(limitType, status string, utilization, resetsAt *float64) limitWin
 	return l
 }
 
-// claudeLimits reads the limit windows out of a Claude SDK rate_limit_event, in limit type order. The adapter
-// passes the check through unless it warns or refuses; those arrive as notices (limitNotice), and the ledger reads
-// both. unifiedWindows is not in the SDK's types and may be absent: then the top-level window, when it names one
-// and says something. Anything unreadable yields nothing.
+// claudeLimits reads the limit windows out of a Claude SDK rate_limit_event, in limit type order. A check that warns
+// or refuses arrives as a notice too, which records the window it names (limitNotice): that one is left out here, or
+// two readings of it would take turns in the series. unifiedWindows is not in the SDK's types and may be absent: then
+// the top-level window, when it names one and says something. Anything unreadable yields nothing.
 func claudeLimits(raw json.RawMessage) []limitWindow {
 	type window struct {
 		Status      string   `json:"status"`
@@ -435,8 +435,12 @@ func claudeLimits(raw json.RawMessage) []limitWindow {
 		}
 		return nil
 	}
+	noticed := info.Status == "allowed_warning" || info.Status == "rejected"
 	var out []limitWindow
 	for _, k := range slices.Sorted(maps.Keys(info.UnifiedWindows)) {
+		if noticed && k == info.RateLimitType {
+			continue
+		}
 		if l, ok := read(k, info.UnifiedWindows[k]); ok {
 			out = append(out, l)
 		}

@@ -11,9 +11,12 @@ import (
 )
 
 // ranSpec is approvedSpec whose agent ran: its provider session known and a turn ended, as the mirror leaves it.
-func ranSpec(t *testing.T, r *rig) string {
+func ranSpec(t *testing.T, r *rig, repoIDs ...string) string {
 	t.Helper()
-	id := approvedSpec(t, r, "p1")
+	if len(repoIDs) == 0 {
+		repoIDs = []string{"r1"}
+	}
+	id := approvedSpec(t, r, "p1", repoIDs...)
 	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{LastSeq: 5, ProviderSessionID: id, TurnEnded: true,
 		Status: string(event.SessionStatusDone)}); err != nil {
 		t.Fatal(err)
@@ -35,8 +38,8 @@ func buildFrom(t *testing.T, r *rig, spec, model string) Session {
 	return row(t, r, s.Summary.ID)
 }
 
-// A build on one Claude model forks the spec session, on that one's model or another: it works in the spec session's directory with no worktree, branch or
-// parent of its own (the repository chosen is not used), and flowd is told whose conversation it forks. Its first
+// A build on one Claude model forks the spec session, on that one's model or another: it works in the spec session's
+// directory with no worktree, branch or parent of its own, and flowd is told whose conversation it forks. Its first
 // message still names the approved plan, for the timeline's card.
 func TestFork_create(t *testing.T) {
 	for _, model := range []string{"claude-opus-5-5", "claude-sonnet-5-5"} {
@@ -71,13 +74,13 @@ func forkCreated(t *testing.T, model string) {
 }
 
 // Any other build from a spec starts cold, in worktrees of its own: from a spec session whose agent never ran, or
-// whose last turn is too old.
+// whose last turn is too old, or on other repositories than the spec session's.
 func TestFork_coldOtherwise(t *testing.T) {
 	r := newRig(t)
-	never := approvedSpec(t, r, "p1")
+	never := approvedSpec(t, r, "p1", "r1")
 	seedSpecLog(t, r, never)
 	// The row's status_at is the last turn's end.
-	old := approvedSpec(t, r, "p1")
+	old := approvedSpec(t, r, "p1", "r1")
 	if err := r.svc.Store.ApplyMirror(t.Context(), old, Mirror{LastSeq: 5, ProviderSessionID: old, TurnEnded: true,
 		Status: string(event.SessionStatusDone), At: time.Now().Add(-forkMaxAge - time.Minute)}); err != nil {
 		t.Fatal(err)
@@ -86,6 +89,8 @@ func TestFork_coldOtherwise(t *testing.T) {
 	for name, se := range map[string]Session{
 		"spec never ran": buildFrom(t, r, never, "claude-opus-5-5"),
 		"spec too old":   buildFrom(t, r, old, "claude-opus-5-5"),
+		"another repo":   buildFrom(t, r, ranSpec(t, r, "r2"), "claude-opus-5-5"),
+		"fewer repos":    buildFrom(t, r, ranSpec(t, r, "r1", "r2"), "claude-opus-5-5"),
 	} {
 		sp, _ := r.sb.api.Spec(se.ID)
 		if se.WorksIn != nil || se.Branch == "" || sp.ForkOf != "" || sp.WorkIn != "" || len(sp.Worktrees) != 1 {

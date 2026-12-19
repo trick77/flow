@@ -19,14 +19,19 @@ import (
 )
 
 // approvedSpec makes a spec session of the project whose plan the owner approved, straight in the store (no host):
-// what a composition starts from. Its id.
-func approvedSpec(t *testing.T, r *rig, projectID string) string {
+// what a composition starts from. It has a worktree of each of repoIDs. Its id.
+func approvedSpec(t *testing.T, r *rig, projectID string, repoIDs ...string) string {
 	t.Helper()
 	id := store.NewID()
 	at := time.Now().UTC()
+	var wts []Worktree
+	for _, repo := range repoIDs {
+		wts = append(wts, Worktree{ID: store.NewID(), SessionID: id, RepoID: repo, Branch: "flow/spec-" + id,
+			Path: "/w/" + id + "/" + repo, BaseRef: "origin/master"})
+	}
 	if err := r.svc.Store.Create(t.Context(), Session{ID: id, ProjectID: projectID, Name: "spec-" + id, Title: "The spec",
 		TitleSource: "owner", Provider: "claude", Model: "claude-opus-5-5", Kind: "spec", SpecApprovedAt: &at,
-		Mode: "plan", ModeCap: "plan"}, nil); err != nil {
+		Mode: "plan", ModeCap: "plan"}, wts); err != nil {
 		t.Fatal(err)
 	}
 	return id

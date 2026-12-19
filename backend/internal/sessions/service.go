@@ -579,11 +579,19 @@ func (s *Service) specSession(ctx context.Context, projectID, id string) (Sessio
 // session forks (a composition's orchestrator has its own role text and subagents; OpenCode cannot read a Claude
 // conversation), from a spec session whose agent ran (its provider session is known and a turn ended) and whose
 // directory is still there (not archived, its log not dropped), its last turn ended less than forkMaxAge before now.
-// Any other build starts cold, in worktrees of its own.
+// Any other build starts cold, in worktrees of its own; so does one on other repositories than the spec session's
+// (sameRepos, createFor).
 func forks(st settings, provider apitypes.Provider, spec Session, now time.Time) bool {
 	return st.composition == "" && provider == apitypes.ProviderClaude && spec.Provider == string(apitypes.ProviderClaude) &&
 		spec.ProviderSessionID != "" && spec.TurnEndSeq > 0 && spec.ArchivedAt == nil &&
 		!spec.LogDropped && spec.TurnStartedAt == nil && now.Sub(spec.StatusAt) < forkMaxAge
+}
+
+// sameRepos reports whether chosen are the repositories of the worktrees wts, in any order; chosen has none twice.
+func sameRepos(chosen []projects.Repo, wts []Worktree) bool {
+	return len(chosen) == len(wts) && !slices.ContainsFunc(chosen, func(r projects.Repo) bool {
+		return !slices.ContainsFunc(wts, func(w Worktree) bool { return w.RepoID == r.ID })
+	})
 }
 
 // forkMaxAge is how old a spec session's last turn may be for a build to fork it: the fork works in the spec session's
@@ -714,7 +722,14 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 		return apitypes.Session{}, apitypes.Invalid("repoIds")
 	}
 	if fork {
-		chosen = nil // it works in the spec session's worktrees, whatever the form chose
+		// A fork works in the spec session's worktrees: other repositories than theirs need a build of its own.
+		wts, err := s.Store.Worktrees(ctx, in.SpecID)
+		if err != nil {
+			return apitypes.Session{}, err
+		}
+		if fork = sameRepos(chosen, wts); fork {
+			chosen = nil
+		}
 	}
 	// Only a derived title may be replaced by the helper model's (HelperTitle). A schedule's session has its
 	// starter's title as a started session has: the schedule's name, which it follows while the owner has not

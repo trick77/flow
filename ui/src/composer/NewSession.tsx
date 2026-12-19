@@ -185,8 +185,8 @@ export function NewSession({
   // The sidebar's launcher or a project's "+" (pick) switches the draft to
   // that project; not while a start runs.
   const [pickSeen, setPickSeen] = useState(pick?.seq);
-  // Repositories left out, per project: a project switched to starts with
-  // all of its repositories.
+  // Repositories left out, per project or spec built from: a project switched
+  // to starts with all of its repositories, a spec with its session's.
   const [left, setLeft] = useState<Record<string, string[]>>({});
   // The picked model, as choiceKey(provider, model id).
   const [model, setModel] = useState<string>();
@@ -415,6 +415,14 @@ export function NewSession({
           ) ?? firstComposition(catalog))
         : ownModel && buildDefault(ownModel)
       : undefined;
+  // Reviewed was asked for and no composition can run: the start waits for a
+  // pick by hand, never builds without review unasked.
+  const noComposition =
+    !!catalog &&
+    !!fromSpec &&
+    way === "orchestrated" &&
+    !buildPick &&
+    !wayChoice;
   const buildChoice = catalog
     ? (buildPick ??
       wayChoice ??
@@ -468,8 +476,18 @@ export function NewSession({
       : undefined;
   // A project with one repository has nothing to choose: that one goes in,
   // whatever was left out while it had more.
+  // A build from a spec begins on the spec session's repositories (named
+  // without their owner there): on others it cannot go on from it.
+  const leftKey = fromSpec?.id ?? project?.id ?? "";
+  const notTheirs = (project?.repos ?? [])
+    .filter((r) => !fromSpec?.repos.includes(r.fullName.split("/").pop() ?? ""))
+    .map((r) => r.id);
+  const leftFirst =
+    fromSpec && notTheirs.length < (project?.repos.length ?? 0)
+      ? notTheirs
+      : [];
   const leftOut =
-    project && project.repos.length > 1 ? (left[project.id] ?? []) : [];
+    project && project.repos.length > 1 ? (left[leftKey] ?? leftFirst) : [];
   const repoIds = project
     ? project.repos.filter((r) => !leftOut.includes(r.id)).map((r) => r.id)
     : [];
@@ -478,7 +496,7 @@ export function NewSession({
     if (!project) return;
     setLeft((l) => ({
       ...l,
-      [project.id]: leftOut.includes(id)
+      [leftKey]: leftOut.includes(id)
         ? leftOut.filter((x) => x !== id)
         : [...leftOut, id],
     }));
@@ -487,7 +505,7 @@ export function NewSession({
     if (!project) return;
     setLeft((l) => ({
       ...l,
-      [project.id]: project.repos
+      [leftKey]: project.repos
         .map((r) => r.id)
         .filter((id) => !ids.includes(id)),
     }));
@@ -502,6 +520,7 @@ export function NewSession({
     (!spec || fable.settled) &&
     !!project &&
     !!choice &&
+    !noComposition &&
     !!sentMode &&
     !busy &&
     !checking &&
@@ -1051,8 +1070,13 @@ export function NewSession({
             )}
           </div>
         )}
-        {catalog && choice && (
-          <WhoDoes catalog={catalog} choice={choice} spec={spec} />
+        {noComposition ? (
+          <p className="comp-note who-does" role="status">
+            {t("compositionNone")}
+          </p>
+        ) : (
+          catalog &&
+          choice && <WhoDoes catalog={catalog} choice={choice} spec={spec} />
         )}
         {lost && (
           <p className="comp-note" role="status">
@@ -1144,7 +1168,17 @@ export function NewSession({
                     }}
                   />
                 </p>
-                <p>{t(repoIds.length > 0 ? "startHint" : "startHintNoRepo")}</p>
+                <p>
+                  {t(
+                    repoIds.length === 0
+                      ? "startHintNoRepo"
+                      : fromSpec &&
+                          !composition &&
+                          choice?.provider.provider === "claude"
+                        ? "startHintFromSpec"
+                        : "startHint",
+                  )}
+                </p>
                 <RepoChoice
                   repos={project.repos}
                   picked={repoIds}
