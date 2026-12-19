@@ -8,7 +8,7 @@ directory Flow is installed in, unless it says otherwise. The reasons, the alter
 
 | Needed | Notes |
 |---|---|
-| Debian 13, Docker with Compose 2.24+, firewalld | The setup's preflight checks the rest and refuses before changing anything. |
+| Debian 13, Docker with Compose 2.24+, firewalld, mikefarah's yq (v4) | The setup's preflight checks the rest and refuses before changing anything. The sandbox image build (step 4) needs mikefarah's yq (v4); Debian's own yq is not it. |
 | Traefik on that host | Docker provider, entrypoint `websecure`, a certificate that covers Flow's host name, an external Docker network (default name `traefik`; it may have IPv6). |
 | An OIDC provider | Reachable from inside Flow's container. |
 | A DNS name for Flow | For example `flow.example.com`, pointing at Traefik. |

@@ -6,9 +6,9 @@ as root on the host, from a checkout of this repository.
 
 ## Prerequisites
 
-- Debian 13 (systemd, cgroup v2), Docker with Compose 2.24+, firewalld, yq on the host (the sandbox base image
-  build reads the published manifest key with it); the rest `deploy/host-setup.sh` checks in its preflight (header
-  of that file).
+- Debian 13 (systemd, cgroup v2), Docker with Compose 2.24+, firewalld, mikefarah's yq (v4) on the host (the sandbox
+  base image build reads the published manifest key with it; Debian's own yq does not work); the rest
+  `deploy/host-setup.sh` checks in its preflight (header of that file).
 - Traefik with the Docker provider, an entrypoint `websecure`, a certificate for Flow's host name (whichever
   Traefik serves for it: its own wildcard, a file provider's; Flow's router names no certresolver), and an
   external Docker network Traefik reaches containers on (`PROXY_NETWORK`, default `traefik`; it may have IPv6).
@@ -137,9 +137,11 @@ a while the first time; later runs fetch only what changed from the download cac
 `flow-image-cache` in the pool (`incus storage volume delete <pool> flow-image-cache` empties it).
 
 host-setup.sh installs the timer `flow-sandbox-image.timer`: daily at 04:00 host time (up to 30 min random delay,
-caught up after downtime) it runs the script with `PULL=1`, from the checkout host-setup.sh ran from. Every run
-builds (minutes, most of it from the download cache) but publishes only when the content manifest differs from the
-published image's; the key is the image property `user.flow.manifest`. What counts: the hashes of `versions.sh`,
+caught up after downtime) it runs the script with `PULL=1`, from the checkout host-setup.sh ran from, and with the
+settings host-setup.sh ran with (they are written into the unit): after changing them, run host-setup.sh again
+with the same variables. Every run builds (minutes, most of it from the download cache) but publishes only when
+the content manifest differs from the published image's; the key is the image property `user.flow.manifest`. What
+counts: the hashes of `versions.sh`,
 `provision.sh`, `check.sh` and `sandbox-image.sh`, the inventory's tool versions, every installed Debian package's
 version (so security updates count) and the global npm tree. What does not: the fingerprint of
 `images:debian/13`, new upstream daily (it would force a publish every day); base-image content that changes
@@ -149,9 +151,13 @@ follows; a run by hand skips an unchanged image too, `FORCE=1` publishes anyway.
 with `another build is running`. The manifest is in `/usr/local/share/flow/manifest` in every sandbox and in
 `/var/lib/flow-image/manifest` on the host (its diff is logged, only the property decides). A failed run is in the
 journal (`systemctl status flow-sandbox-image`, `journalctl -u flow-sandbox-image`), the old alias stays. Switch
-the daily build off with `systemctl disable --now flow-sandbox-image.timer`. The timer's pull needs no TTY and no
+the daily build off with `systemctl disable --now flow-sandbox-image.timer`; host-setup.sh leaves a disabled timer
+disabled, `systemctl enable --now flow-sandbox-image.timer` turns it on again. The timer's pull needs no TTY and no
 agent: an https remote of the public repository needs no credentials, an ssh remote with a passphrase key fails.
-yq is needed on the host (it reads the published key).
+mikefarah's yq (v4) is needed on the host (it reads the published key; Debian's own yq prints it with quotes and
+would publish every run). Trust: the timer runs the checkout's scripts as root after pulling them, so whoever can
+write the checkout or push to its tracked branch has root on the host; keep the checkout owned by an account you
+trust that far.
 
 After a publish the running sandbox gets the new image by itself: it rebuilds onto it within minutes, once nothing
 works (the auto-update switch in Settings, on by default), keeping the home and work volumes and losing the Docker

@@ -129,8 +129,9 @@ if recorded "unit $LISTEN_UNIT" && [ -f "$LISTEN_UNIT_FILE" ]; then
 	run rm -f "$LISTEN_UNIT_FILE"
 	run systemctl daemon-reload
 fi
-# The daily base image build: its timer, then the service. Never systemctl stop of the service: a build that runs
-# keeps running until it ends (it deletes its own builder); the teardown must not cut it off half way.
+# The daily base image build: its timer, then a build still running, then the service's file. The build is stopped
+# here on purpose (its TERM trap deletes the builder): below, the teardown takes the network and the download cache
+# away, and a build running into that would fail on them half way.
 if recorded "unit $IMAGE_TIMER" && [ -f "$IMAGE_TIMER_FILE" ]; then
 	log "removing $IMAGE_TIMER"
 	run systemctl disable --now --quiet "$IMAGE_TIMER"
@@ -138,6 +139,8 @@ if recorded "unit $IMAGE_TIMER" && [ -f "$IMAGE_TIMER_FILE" ]; then
 	run systemctl daemon-reload
 fi
 if recorded "unit $IMAGE_UNIT" && [ -f "$IMAGE_UNIT_FILE" ]; then
+	log "stopping $IMAGE_UNIT (a build in flight ends, its trap deletes the builder)"
+	run systemctl stop "$IMAGE_UNIT"
 	log "removing $IMAGE_UNIT"
 	run rm -f "$IMAGE_UNIT_FILE"
 	run systemctl daemon-reload
