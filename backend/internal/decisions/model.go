@@ -37,4 +37,3 @@ type Decision struct {
 // TextDays is how long a decision keeps its input: long enough to label the shadow phase's pairs, not so long that
 // session text outlives it.
 const TextDays = 90
-
