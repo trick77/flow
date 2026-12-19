@@ -23,6 +23,8 @@ describe("route", () => {
       { view: "system" },
       { view: "schedules" },
       { view: "schedules", id: "sc1" },
+      { view: "signals" },
+      { view: "signals", id: "sg1" },
     ];
     for (const r of routes) expect(routeFromPath(pathForRoute(r))).toEqual(r);
   });

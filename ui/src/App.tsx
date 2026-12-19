@@ -67,6 +67,7 @@ import {
   type SettingsTab,
 } from "./shell/route";
 import { ScheduleDetailPage, SchedulesPage, useSchedules } from "./schedules";
+import { SignalDetailPage, SignalsPage, useSignals } from "./signals";
 import { ErrorBoundary, Fallback, ViewBoundary } from "./shell/ErrorBoundary";
 import { ArchiveConfirm, forgetSends, type Echo } from "./shell/SessionView";
 import {
@@ -97,6 +98,8 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const titleOf = useSessionTitle();
   // The schedules follow the stream useSessions holds.
   const sched = useSchedules();
+  // So do the signals an outside scanner pushed to Flow.
+  const sig = useSignals();
   // The open network questions follow the same stream.
   const egressAsks = useEgressAsks();
   // So do the unapproved hosts not seen yet (the Settings dot).
@@ -130,6 +133,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     () =>
       joinFollowers(
         sched.follower,
+        sig.follower,
         egressAsks.follower,
         egressUnseen.follower,
         chats.follower,
@@ -137,6 +141,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
       ),
     [
       sched.follower,
+      sig.follower,
       egressAsks.follower,
       egressUnseen.follower,
       chats.follower,
@@ -201,6 +206,10 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // The schedule whose own page the schedules view shows; null: the list.
   const [scheduleId, setScheduleId] = useState<string | null>(
     initialRoute?.view === "schedules" ? (initialRoute.id ?? null) : null,
+  );
+  // The signal whose own page the signals view shows; null: the list.
+  const [signalId, setSignalId] = useState<string | null>(
+    initialRoute?.view === "signals" ? (initialRoute.id ?? null) : null,
   );
   // The settings tab last shown in this page load.
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(
@@ -532,6 +541,12 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     setScheduleId(id ?? null);
     setView("schedules");
   }, []);
+  // The signals: their list, or one signal's own page (id).
+  const openSignals = useCallback((id?: string) => {
+    cancelTarget.current();
+    setSignalId(id ?? null);
+    setView("signals");
+  }, []);
   // The Settings page: the tab given, else the one shown last.
   const openSettings = useCallback((tab?: SettingsTab) => {
     cancelTarget.current();
@@ -730,13 +745,14 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
       if (v === "new") startNew();
       else if (v === "archived") openArchived();
       else if (v === "schedules") openSchedules(schedule);
+      else if (v === "signals") openSignals(schedule ?? signalFromAddress());
       else if (v === "settings") {
         setSettingsTab(settingsTabOf ?? "general");
         setView(v);
       } else setView(v);
       setDrawerOpen(false);
     },
-    [startNew, openArchived, openSchedules],
+    [startNew, openArchived, openSchedules, openSignals],
   );
   // Back onto an address that names nothing shows what a reload of it
   // shows: the session view.
@@ -841,9 +857,11 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
           : "/"
         : view === "schedules"
           ? pathForRoute({ view, id: scheduleId ?? undefined })
-          : view === "settings"
-            ? pathForRoute({ view, tab: settingsTab })
-            : pathForRoute({ view });
+          : view === "signals"
+            ? pathForRoute({ view, id: signalId ?? undefined })
+            : view === "settings"
+              ? pathForRoute({ view, tab: settingsTab })
+              : pathForRoute({ view });
     const here = location.pathname + location.search;
     const shownBefore = lastWant.current;
     lastWant.current = want;
@@ -866,6 +884,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   }, [
     view,
     scheduleId,
+    signalId,
     settingsTab,
     addressId,
     loaded,
@@ -937,6 +956,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             schedules={sched.schedules}
             onOpenSchedules={openSchedules}
             schedulesOpen={view === "schedules"}
+            signals={sig.signals}
+            onOpenSignals={openSignals}
+            signalsOpen={view === "signals"}
             onOpenLogs={() => navigate("logs")}
             onOpenUsage={() => navigate("usage")}
             onOpenSystem={() => navigate("system")}
@@ -1079,6 +1101,35 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
               )}
             </ViewBoundary>
           )}
+          {view === "signals" && (
+            <ViewBoundary resetKey={signalId ?? ""}>
+              {signalId === null ? (
+                <SignalsPage
+                  signals={sig.signals}
+                  loaded={sig.loaded}
+                  error={sig.error}
+                  projects={projects}
+                  onReload={() => void sig.reload()}
+                  onOpen={openSignals}
+                  onOpenSession={onSelect}
+                  onBack={back}
+                />
+              ) : (
+                <SignalDetailPage
+                  key={signalId}
+                  signalId={signalId}
+                  signals={sig.signals}
+                  loaded={sig.loaded}
+                  error={sig.error}
+                  projects={projects}
+                  onReload={() => void sig.reload()}
+                  onList={() => openSignals()}
+                  onOpenSession={onSelect}
+                  onBack={back}
+                />
+              )}
+            </ViewBoundary>
+          )}
           {view === "logs" && (
             <ViewBoundary>
               <LogPage projects={projects} logRev={logRev} onBack={back} />
@@ -1210,6 +1261,14 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
       {tree}
     </ChatProvider>
   );
+}
+
+// signalFromAddress is the id a "/signals/<id>" address names: a target that
+// leads back to a signal's own page names its view only, and the address
+// holds the rest.
+function signalFromAddress(): string | undefined {
+  const route = routeFromPath(window.location.pathname);
+  return route?.view === "signals" ? route.id : undefined;
 }
 
 // readPreviewQuery reads ?preview=<host label>&to=<path>: the session's

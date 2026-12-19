@@ -21,10 +21,12 @@ import type {
   Schedule,
   SessionSummary,
   SidebarGrouping,
+  Signal,
 } from "../api/types.gen";
 import { formatDuration, formatNumber, formatTimeSpan } from "../i18n/format";
 import { Roll } from "../Roll";
 import { knownSchedule, scheduleAttention } from "../schedules/parts";
+import { signalAttention } from "../signals/parts";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { SIDEBAR_ID } from "../shell/drawer";
 import { Icon, type IconName } from "../shell/Icon";
@@ -641,6 +643,7 @@ function SessionRow({
   const unseen = ended && !rest;
   const news = session.unseen || shownEnded(row, open) !== undefined;
   const scheduled = session.scheduled === true;
+  const fromSignal = session.signalId !== undefined;
   const hasKids = hasLines(row);
   const busy = isBusy(session) || row.children.some(childBusy);
   // Mark done sees the open revision's unseen end too: else it holds the row
@@ -690,6 +693,16 @@ function SessionRow({
   );
   const meta = (
     <>
+      {fromSignal && (
+        <span
+          className="s-sched radar"
+          role="img"
+          aria-label={t("fromSignal")}
+          title={t("fromSignal")}
+        >
+          <Icon name="shield" />
+        </span>
+      )}
       {fromSchedule && (
         <span
           className="s-sched"
@@ -759,7 +772,7 @@ function SessionRow({
         )}
         <span className="s-branch">
           <LineLead lead={lineTwo(row, open)} />
-          {(fromSchedule || scheduled) && (
+          {(fromSignal || fromSchedule || scheduled) && (
             <span className="s-marks">{meta}</span>
           )}
         </span>
@@ -1461,6 +1474,7 @@ const isChildrenKey = (key: string) => key.startsWith(CHILDREN);
 
 const noSessions: readonly SessionSummary[] = [];
 const noSchedules: readonly Schedule[] = [];
+const noSignals: readonly Signal[] = [];
 const noAlerts: readonly string[] = [];
 
 // Rows of a fold rolling up are inert: no focus target for the refocus after
@@ -1500,6 +1514,9 @@ export function Sidebar({
   schedules = noSchedules,
   onOpenSchedules,
   schedulesOpen = false,
+  signals = noSignals,
+  onOpenSignals,
+  signalsOpen = false,
   onOpenLogs,
   onOpenUsage,
   onOpenSystem,
@@ -1554,6 +1571,12 @@ export function Sidebar({
   schedules?: readonly Schedule[];
   onOpenSchedules?: () => void;
   schedulesOpen?: boolean;
+  // The signals page: the entry between Schedules and Archived, with the
+  // number of signals to look at; signalsOpen marks it as the view shown.
+  // signals: the ones known, the counter's source.
+  signals?: readonly Signal[];
+  onOpenSignals?: () => void;
+  signalsOpen?: boolean;
   // The usage page: an item in the account menu (an icon in the rail);
   // usageOpen marks it as the view shown.
   onOpenUsage?: () => void;
@@ -1761,6 +1784,12 @@ export function Sidebar({
         if (narrow) onCloseDrawer?.();
       }
     : undefined;
+  const openSignals = onOpenSignals
+    ? () => {
+        onOpenSignals();
+        if (narrow) onCloseDrawer?.();
+      }
+    : undefined;
   // The drawer closes first: its focus return must not take the focus back
   // from the banner.
   const openAsks = () => {
@@ -1768,6 +1797,7 @@ export function Sidebar({
     onOpenAsks?.();
   };
   const attention = scheduleAttention(schedules, sessions);
+  const signalAttn = signalAttention(signals);
   const openLogs = onOpenLogs
     ? () => {
         onOpenLogs();
@@ -2466,6 +2496,28 @@ export function Sidebar({
                       {t("schedulesAttention", {
                         count: attention,
                         n: formatNumber(attention),
+                      })}
+                    </span>
+                  </span>
+                )}
+              </button>
+            )}
+            {openSignals && (
+              <button
+                type="button"
+                className="nav-row foot"
+                aria-current={signalsOpen ? "page" : undefined}
+                onClick={openSignals}
+              >
+                <Icon name="shield" />
+                <span>{t("signals")}</span>{" "}
+                {signalAttn > 0 && (
+                  <span className="nav-count">
+                    <span aria-hidden="true">{formatNumber(signalAttn)}</span>
+                    <span className="sr">
+                      {t("signalsAttention", {
+                        count: signalAttn,
+                        n: formatNumber(signalAttn),
                       })}
                     </span>
                   </span>

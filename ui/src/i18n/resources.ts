@@ -15,6 +15,7 @@ import { schedules } from "./locales/en/schedules";
 import { settings } from "./locales/en/settings";
 import { shell } from "./locales/en/shell";
 import { sidebar } from "./locales/en/sidebar";
+import { signals } from "./locales/en/signals";
 import { system } from "./locales/en/system";
 import { terminal } from "./locales/en/terminal";
 import { timeline } from "./locales/en/timeline";
@@ -42,6 +43,7 @@ export const resources = {
     settings,
     shell,
     sidebar,
+    signals,
     system,
     terminal,
     timeline,
@@ -67,6 +69,7 @@ export const namespaces = [
   "settings",
   "shell",
   "sidebar",
+  "signals",
   "system",
   "terminal",
   "timeline",

@@ -33,6 +33,7 @@ import { NotificationsSection } from "../notifications/NotificationsSection";
 import { clear, notify, showFailure } from "../notify";
 import { Icon, type IconName } from "../shell";
 import type { SettingsTab } from "../shell/route";
+import { SignalsSection } from "../signals";
 import { Tabs, tabId, panelId } from "../usage/Tabs";
 import { ApiTokens } from "./ApiTokens";
 import { DeployServers } from "./DeployServers";
@@ -352,6 +353,15 @@ export function SettingsPage({
                 <p className="sec-hint">{t("sectionHint", { ns: "mcp" })}</p>
               </div>
               <McpServers />
+            </section>
+            <section className="set-sec" aria-labelledby="set-signals">
+              <div>
+                <h2 id="set-signals">{t("section", { ns: "signals" })}</h2>
+                <p className="sec-hint">
+                  {t("sectionHint", { ns: "signals" })}
+                </p>
+              </div>
+              <SignalsSection />
             </section>
             <section className="set-sec" aria-labelledby="set-deploy">
               <div>

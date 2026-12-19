@@ -124,14 +124,23 @@ function serve(
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = init?.method ?? "GET";
-      // The API tokens, deploy and MCP servers, harnesses and notifications
-      // sections read on their own; left out of calls.
+      // The API tokens, deploy and MCP servers, harnesses, notifications and
+      // signals sections read on their own; left out of calls.
       if (method === "GET" && url === "/api/tokens") return json(200, []);
       if (method === "GET" && url === "/api/deploy/servers") {
         return json(200, { servers: [] });
       }
       if (method === "GET" && url === "/api/mcp/servers") {
         return json(200, { servers: [] });
+      }
+      if (method === "GET" && url === "/api/signals/settings") {
+        return json(200, {
+          enabled: true,
+          hasToken: false,
+          tokenPrefix: "",
+          model: "claude-opus-5-5",
+          projects: [],
+        });
       }
       if (method === "GET" && url === "/api/projects") {
         return json(200, { items: [] });

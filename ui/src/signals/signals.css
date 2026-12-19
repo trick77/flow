@@ -1,0 +1,701 @@
+/* The signals pages: the list of signals, one signal's own page and the
+   Signals section in Settings (mock: .sig-*, .ticks, .tabs, .tbl, .box-card,
+   .d-grid, .facts, .tline, .lvl, .trig, .once). Page frame, buttons, fields
+   and pills are the pages'. */
+
+/* The page's lead stays narrow: the tabs of the list stand beside it. */
+.sig-lead {
+  display: block;
+  max-width: 640px;
+}
+
+/* Level chips: now red, soon gold. Small, mono, uppercase. */
+.lvl {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.lvl.now {
+  background: var(--color-danger-tint);
+  color: var(--color-danger);
+  border: 1px solid color-mix(in srgb, var(--color-danger) 45%, transparent);
+}
+.lvl.soon {
+  background: var(--color-sun-tint);
+  color: var(--color-sun);
+  border: 1px solid var(--color-sun-line);
+}
+/* Why a finding is rated so. */
+.trig {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 9999px;
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.625rem;
+}
+.trig.hot {
+  border-color: color-mix(in srgb, var(--color-danger) 45%, transparent);
+  color: var(--color-danger);
+}
+
+/* The list's filter tabs. */
+.tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg);
+}
+.tabs button {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 6px;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+}
+.tabs button:hover {
+  color: var(--color-ink-bright);
+}
+.tabs button[aria-selected="true"] {
+  background: var(--color-active);
+  color: var(--color-ink-bright);
+}
+.tabs .n {
+  margin-left: 6px;
+  color: var(--color-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- the list of signals ---------- */
+.sig-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-card);
+}
+.sig-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr) 210px 200px;
+  column-gap: 16px;
+  align-items: center;
+  padding: 12px 14px;
+}
+.sig-row + .sig-row {
+  border-top: 1px solid var(--color-border);
+}
+.sig-row:hover {
+  background: rgba(255, 255, 255, 0.015);
+}
+.sig-at {
+  display: flex;
+  flex-direction: column;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-variant-numeric: tabular-nums;
+}
+.sig-at .t {
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+.sig-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  text-align: left;
+  text-decoration: none;
+}
+.sig-main::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.sig-main:focus-visible {
+  outline: none;
+}
+.sig-main:focus-visible::after {
+  outline: 2px solid var(--color-accent-strong);
+  outline-offset: -2px;
+}
+.sig-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+.sig-head .repo {
+  color: var(--color-ink);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+}
+.sig-head .src {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-rain);
+}
+.sig-head .src svg.i {
+  width: 12px;
+  height: 12px;
+}
+.sig-head .p {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.sig-head .p.dim {
+  color: var(--color-faint);
+}
+.sig-find {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+}
+.sig-find .txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+.sig-find .more {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--color-active);
+  color: var(--color-ink-dim);
+  font-size: 0.6875rem;
+}
+.sig-note {
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+.sig-note.bad {
+  color: var(--color-danger);
+}
+.sig-dim {
+  color: var(--color-faint);
+}
+
+/* The run's steps: one tick per step, the one it is at wider. */
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.ticks {
+  display: flex;
+  gap: 3px;
+}
+.ticks i {
+  flex: 1 1 0;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--color-track);
+}
+.ticks i.d {
+  background: color-mix(in srgb, var(--color-success) 70%, transparent);
+}
+.ticks i.c {
+  flex-grow: 2.4;
+  background: var(--color-ink-warm);
+  animation: sig-pulse-bar 1.6s ease-in-out infinite;
+}
+.ticks i.x {
+  flex-grow: 2.4;
+  background: var(--color-danger);
+}
+.ticks i.w {
+  flex-grow: 2.4;
+  background: var(--color-sun);
+}
+.ticks i.s {
+  background: repeating-linear-gradient(
+    90deg,
+    var(--color-track) 0 3px,
+    transparent 3px 5px
+  );
+}
+@keyframes sig-pulse-bar {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.step-txt {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+  line-height: 1rem;
+  white-space: nowrap;
+}
+.step-txt b {
+  color: var(--color-ink-dim);
+  font-weight: 500;
+}
+.step-txt b.bad {
+  color: var(--color-danger);
+}
+.sig-end {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.sig-lnk {
+  color: var(--color-ink-dim);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.sig-lnk:hover {
+  color: var(--color-ink);
+  text-decoration: underline;
+}
+/* One that counts on the owner is marked at its left edge. */
+.sig-row.ack {
+  box-shadow: inset 2px 0 0 var(--color-unread);
+}
+.list-foot {
+  margin-top: 10px;
+  color: var(--color-faint);
+  font-size: 0.75rem;
+}
+
+/* The pill of a running signal: blue, with a pulsing dot. */
+.sig-pill {
+  height: 22px;
+  padding: 0 9px;
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+.pill-run {
+  background: var(--color-rain-tint);
+  color: var(--color-rain);
+}
+.pill-run::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: status-pulse 1.4s ease-in-out infinite;
+}
+
+/* ---------- one signal's own page ---------- */
+.sig-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 14px;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+}
+.sig-back:hover {
+  color: var(--color-ink);
+}
+.sig-back svg.i {
+  width: 14px;
+  height: 14px;
+  transform: rotate(180deg);
+}
+.d-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin-top: 10px;
+  color: var(--color-muted-2);
+  font-size: 0.8125rem;
+}
+.box-card {
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-card);
+}
+.box-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px 8px;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+}
+.sec {
+  margin-top: 22px;
+}
+/* The findings table, inside its card: the app's .tbl is a stand-alone one. */
+.box-card .tbl {
+  overflow-x: auto;
+  border: 0;
+  border-radius: 0;
+}
+.box-card .tbl table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+.box-card .tbl th,
+.box-card .tbl td {
+  padding: 9px 14px;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 0;
+  text-align: left;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.box-card .tbl th {
+  color: var(--color-muted);
+  font-weight: 500;
+  font-size: 0.75rem;
+}
+.box-card .tbl td {
+  color: var(--color-ink-dim);
+}
+.box-card .tbl td.mono {
+  font-size: 0.75rem;
+}
+.tbl a.vuln {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-accent-strong);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  text-decoration: none;
+}
+.tbl a.vuln:hover {
+  text-decoration: underline;
+}
+.tbl a.vuln svg.i {
+  width: 12px;
+  height: 12px;
+}
+.tbl .tg {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.tbl .ver {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+.tbl .ver .to {
+  color: var(--color-success);
+}
+.tbl .ver .ar {
+  margin: 0 4px;
+  color: var(--color-faint);
+}
+
+/* The run and its summary, side by side. */
+.d-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 16px;
+  align-items: start;
+}
+.tline {
+  margin: 0;
+  padding: 8px 14px 12px;
+  list-style: none;
+}
+.tl-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 16px 64px minmax(0, 1fr);
+  column-gap: 12px;
+  padding: 6px 0;
+}
+.tl-row:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 7.5px;
+  top: 22px;
+  bottom: -6px;
+  width: 1px;
+  background: var(--color-trace-line);
+}
+.tl-dot {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 20px;
+}
+.tl-dot::after {
+  content: "";
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--color-success);
+  border-radius: 50%;
+  background: var(--color-card);
+}
+.tl-row.ok .tl-dot::after {
+  background: var(--color-success);
+}
+.tl-row.skip .tl-dot::after {
+  border-color: var(--color-faint);
+  border-style: dashed;
+}
+.tl-time {
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.tl-step {
+  color: var(--color-ink-bright);
+  font-size: 0.875rem;
+  line-height: 20px;
+}
+.tl-step .s {
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+}
+.tl-row.skip .tl-step {
+  color: var(--color-muted);
+}
+.facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 14px;
+  margin: 0;
+  padding: 4px 14px 12px;
+  font-size: 0.8125rem;
+}
+.facts dt {
+  color: var(--color-muted-2);
+}
+.facts dd {
+  margin: 0;
+  color: var(--color-ink-warm);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.sig-sum {
+  margin: 0;
+  padding: 0 14px 10px;
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+.box-card .sig-note {
+  padding: 0 14px 10px;
+}
+.side-acts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 14px 14px;
+}
+
+/* The payloads the push came with. */
+details.raw {
+  margin-top: 22px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-card);
+}
+details.raw summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+  cursor: pointer;
+  list-style: none;
+}
+details.raw summary::-webkit-details-marker {
+  display: none;
+}
+details.raw summary svg.i {
+  width: 14px;
+  height: 14px;
+  transition: transform 0.15s;
+}
+details.raw[open] summary svg.i {
+  transform: rotate(90deg);
+}
+details.raw summary .hint {
+  margin-left: auto;
+  color: var(--color-faint);
+  font-size: 0.75rem;
+}
+.sig-raw-h {
+  display: flex;
+  gap: 12px;
+  padding: 8px 14px 4px;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+}
+.sig-raw-h .mono {
+  margin-left: auto;
+}
+details.raw .cmd {
+  margin: 0 14px 14px;
+  padding: 12px 14px;
+  font-size: 0.75rem;
+  line-height: 1.55;
+}
+
+/* ---------- the Signals section in Settings ---------- */
+.tog-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+.tog-row .t {
+  color: var(--color-ink-bright);
+  font-size: 0.875rem;
+}
+.tog-row .d {
+  margin-top: 2px;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+.once {
+  padding: 10px 12px;
+  border: 1px solid var(--color-sun-line);
+  border-radius: 8px;
+  background: var(--color-sun-tint);
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+}
+.once .row-inline {
+  margin-top: 8px;
+}
+.once .input {
+  background: var(--color-code-bg);
+}
+.sig-ro {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px dashed var(--color-border-strong);
+  border-radius: 8px;
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+}
+.sig-ro svg.i {
+  width: 14px;
+  height: 14px;
+  color: var(--color-faint);
+}
+.sig-ro .note {
+  margin-left: auto;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+}
+.sig-token {
+  justify-content: space-between;
+}
+.sig-token-state {
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+}
+.sig-last {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+}
+/* The one MCP server signal sessions load, or none. */
+.sig-picker {
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg);
+}
+.sig-opt {
+  display: grid;
+  grid-template-columns: 15px minmax(0, auto) minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+  text-align: left;
+}
+.sig-opt:hover {
+  background: var(--color-raised);
+}
+.sig-opt .box {
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  border: 1.5px solid var(--color-border-strong);
+  border-radius: 4px;
+}
+.sig-opt .box svg.i {
+  width: 11px;
+  height: 11px;
+  stroke-width: 2.6;
+  opacity: 0;
+}
+.sig-opt[aria-checked="true"] {
+  color: var(--color-ink);
+}
+.sig-opt[aria-checked="true"] .box {
+  border-color: var(--color-accent-strong);
+  background: var(--color-accent-strong);
+  color: var(--color-bg);
+}
+.sig-opt[aria-checked="true"] .box svg.i {
+  opacity: 1;
+}
+.sig-opt .nm.mono {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+.sig-opt .d {
+  overflow: hidden;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
