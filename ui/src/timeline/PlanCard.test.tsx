@@ -23,6 +23,12 @@ function item(over: Partial<PlanItem> = {}): PlanItem {
   };
 }
 
+// The card's buttons by accessible name: the copy icon has no text.
+const buttons = () =>
+  screen
+    .getAllByRole("button")
+    .map((b) => b.getAttribute("aria-label") ?? b.textContent);
+
 const posted = (fetchMock: ReturnType<typeof vi.fn>) =>
   JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
 
@@ -49,7 +55,8 @@ describe("PlanCard", () => {
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
     expect(screen.getByText("0044_pg_jobs.sql").tagName).toBe("CODE");
     // Approve and keep planning: no mode to pick.
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
+    expect(buttons()).toEqual([
+      en.timeline.copyPlan,
       en.timeline.approvePlan,
       en.timeline.keepPlanning,
     ]);
@@ -78,7 +85,7 @@ describe("PlanCard", () => {
         modeCap={cap as PermissionMode | undefined}
       />,
     );
-    expect(screen.getAllByRole("button")).toHaveLength(2);
+    expect(screen.getAllByRole("button")).toHaveLength(3);
     fireEvent.click(
       screen.getByRole("button", { name: en.timeline.approvePlan }),
     );
@@ -152,7 +159,8 @@ describe("PlanCard", () => {
     expect(screen.getByText(en.timeline.awaitingApproval)).toHaveClass(
       "pill-sun",
     );
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
+    expect(buttons()).toEqual([
+      en.timeline.copyPlan,
       en.timeline.approvePlan,
       en.timeline.keepPlanning,
     ]);
@@ -172,6 +180,23 @@ describe("PlanCard", () => {
     expect(line).toHaveClass("note");
     expect(line).not.toHaveClass("denied");
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("copies the plan's Markdown as written", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    render(
+      <PlanCard
+        item={item({ request: { requestId: "p-1", plan: CRIT } })}
+        sessionId="s1"
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: en.timeline.copyPlan }));
+    expect(writeText).toHaveBeenCalledWith(CRIT);
+    expect(
+      await screen.findByRole("button", { name: en.timeline.codeCopied }),
+    ).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("shows the plan's acceptance criteria as rows", () => {

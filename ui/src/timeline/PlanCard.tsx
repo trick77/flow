@@ -8,7 +8,7 @@ import { modeKeys } from "../composer/modes";
 import type { PermissionMode } from "../contract/events.gen";
 import { Icon } from "../shell/Icon";
 import type { PlanItem } from "./fold";
-import { Markdown } from "./Markdown";
+import { CopyButton, Markdown } from "./Markdown";
 
 // What the card offers until the catalog has loaded: the catalog's own list.
 export const DEFAULT_MODES: readonly PermissionMode[] = ["plan", "auto"];
@@ -134,6 +134,7 @@ export function PlanCard({
           <div className="card-title">{t("plan")}</div>
         </div>
         <span className="label-pill pill-sun">{t("awaitingApproval")}</span>
+        <CopyButton text={item.request.plan} label={t("copyPlan")} />
       </div>
       <div className="card-b answer plan-body">
         <Markdown text={item.request.plan} criteria />
