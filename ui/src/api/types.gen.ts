@@ -67,8 +67,6 @@ export interface AuthSession {
   mode: AuthMode;
   /** Display name from the provider. */
   name?: string;
-  /** The owner's profile, when signed in: the UI's first call carries everything it needs to render. */
-  profile?: Profile;
 }
 
 export type SidebarGrouping = "status" | "project";

@@ -122,8 +122,6 @@ type AuthSession struct {
 	Mode     AuthMode `json:"mode"`
 	// Display name from the provider.
 	Name string `json:"name,omitempty"`
-	// The owner's profile, when signed in: the UI's first call carries everything it needs to render.
-	Profile *Profile `json:"profile,omitempty"`
 }
 
 // SidebarGrouping is part of the contract.
