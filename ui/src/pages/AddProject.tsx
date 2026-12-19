@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { ApiError, createProject, errorCode, getConnections } from "../api";
 import type { ErrorCode, Project } from "../api/types.gen";
-import { clear, show } from "../notify";
+import { clear, showFailure } from "../notify";
 import { Icon } from "../shell";
 import { DeviceOutcome, DevicePanel, flowEnded } from "./DevicePanel";
 import { repoKey, repoName, rowState } from "./github";
@@ -170,12 +170,7 @@ export function AddProject({
       // The API's detail is for logs only (openapi.json, Error).
       const f = fieldError(err);
       if ("code" in f) {
-        show("project-create", {
-          title: t("actionFailed", { ns: "notify" }),
-          body: t(f.code, { ns: "errors" }),
-          icon: "alert",
-          error: true,
-        });
+        showFailure("project-create", { code: f.code });
       } else {
         setFailure(f);
       }

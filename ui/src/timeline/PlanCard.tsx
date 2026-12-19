@@ -1,15 +1,12 @@
-import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { errorCode, replyPlan } from "../api";
-import type { ErrorCode, PlanAnswer } from "../api/types.gen";
 import { aboveCap } from "../composer/catalog";
 import { modeKeys } from "../composer/modes";
 import type { PermissionMode } from "../contract/events.gen";
 import { Icon } from "../shell/Icon";
-import { isComposingKey } from "../shell/composingKey";
 import type { PlanItem } from "./fold";
 import { CopyButton, Markdown } from "./Markdown";
+import { usePlanReply } from "./usePlanReply";
 
 // What the card offers until the catalog has loaded: the catalog's own list.
 export const DEFAULT_MODES: readonly PermissionMode[] = ["plan", "auto"];
@@ -102,30 +99,9 @@ export function PlanCard({
   modeCap?: PermissionMode;
 }) {
   const { t } = useTranslation("timeline");
-  const [rejecting, setRejecting] = useState(false);
-  const [feedback, setFeedback] = useState("");
-  const [sent, setSent] = useState(false);
-  const [error, setError] = useState<ErrorCode | null>(null);
+  const reply = usePlanReply(sessionId, item);
+  const { decided, error } = reply;
   if (!item.open) return <Resolved item={item} />;
-
-  const next = continueMode(modes, modeCap);
-  const reply = (answer: PlanAnswer) => {
-    setSent(true);
-    setError(null);
-    replyPlan(sessionId, item.request.requestId, answer).catch(
-      (err: unknown) => {
-        setSent(false);
-        setError(errorCode(err));
-      },
-    );
-  };
-  const sendFeedback = () => {
-    const text = feedback.trim();
-    reply({
-      decision: "rejected",
-      ...(text === "" ? {} : { feedback: text }),
-    });
-  };
 
   return (
     <div className="card plan" data-testid={item.key}>
@@ -145,40 +121,33 @@ export function PlanCard({
           {t(error, { ns: "errors" })}
         </p>
       )}
-      {bare ? null : rejecting ? (
+      {bare ? null : reply.asking ? (
         <div className="card-foot plan-feedback">
           <textarea
             className="plan-fb"
             rows={2}
             aria-label={t("planFeedback")}
             placeholder={t("planFeedback")}
-            value={feedback}
-            readOnly={sent}
+            value={reply.feedback}
+            readOnly={decided}
             autoFocus
-            onChange={(e) => setFeedback(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.repeat) return;
-              if (isComposingKey(e)) return;
-              if (e.key !== "Enter" || e.shiftKey) return;
-              e.preventDefault();
-              // A bare rejection goes only through the button.
-              if (!sent && feedback.trim() !== "") sendFeedback();
-            }}
+            onChange={(e) => reply.setFeedback(e.target.value)}
+            onKeyDown={reply.onFeedbackKey}
           />
           <div className="row-inline">
             <button
               className="btn primary"
               type="button"
-              disabled={sent}
-              onClick={sendFeedback}
+              disabled={decided}
+              onClick={reply.sendFeedback}
             >
               {t("sendFeedback")}
             </button>
             <button
               className="btn ghost"
               type="button"
-              disabled={sent}
-              onClick={() => setRejecting(false)}
+              disabled={decided}
+              onClick={() => reply.setAsking(false)}
             >
               {t("cancel")}
             </button>
@@ -189,22 +158,16 @@ export function PlanCard({
           <button
             className="btn primary"
             type="button"
-            disabled={sent}
-            onClick={() =>
-              reply(
-                next
-                  ? { decision: "approved", mode: next }
-                  : { decision: "approved" },
-              )
-            }
+            disabled={decided}
+            onClick={() => reply.approve(continueMode(modes, modeCap))}
           >
             {t("approvePlan")}
           </button>
           <button
             className="btn"
             type="button"
-            disabled={sent}
-            onClick={() => setRejecting(true)}
+            disabled={decided}
+            onClick={() => reply.setAsking(true)}
           >
             {t("keepPlanning")}
           </button>

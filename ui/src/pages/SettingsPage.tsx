@@ -30,7 +30,7 @@ import {
 import { refreshCatalog } from "../composer";
 import { formatDateTime, formatNumber } from "../i18n/format";
 import { NotificationsSection } from "../notifications/NotificationsSection";
-import { clear, notify, show } from "../notify";
+import { clear, notify, showFailure } from "../notify";
 import { Icon, type IconName } from "../shell";
 import type { SettingsTab } from "../shell/route";
 import { Tabs, tabId, panelId } from "../usage/Tabs";
@@ -691,12 +691,7 @@ function AgentRows({
       (err: unknown) => {
         done();
         setSaved((s) => ({ ...s, claudeAttribution: !on }));
-        show(slot, {
-          title: t("actionFailed", { ns: "notify" }),
-          body: t(errorCode(err), { ns: "errors" }),
-          icon: "alert",
-          error: true,
-        });
+        showFailure(slot, { code: errorCode(err) });
       },
     );
   };
@@ -710,12 +705,7 @@ function AgentRows({
         setSyncBusy(false);
       },
       (err: unknown) => {
-        show("settings-sync", {
-          title: t("actionFailed", { ns: "notify" }),
-          body: t(errorCode(err), { ns: "errors" }),
-          icon: "alert",
-          error: true,
-        });
+        showFailure("settings-sync", { code: errorCode(err) });
         setSyncBusy(false);
       },
     );
@@ -976,13 +966,6 @@ function SecretRow({
   // The row's store and removal share one notice slot: the next one takes
   // the old failure down.
   const slot = `settings-${inputId}`;
-  const failed = (code: ErrorCode) =>
-    show(slot, {
-      title: t("actionFailed", { ns: "notify" }),
-      body: t(code, { ns: "errors" }),
-      icon: "alert",
-      error: true,
-    });
 
   const close = () => {
     setEditing(false);
@@ -1005,7 +988,7 @@ function SecretRow({
       (err: unknown) => {
         const f = failureOf(err);
         if (f.field === "value") setFailure(f);
-        else failed(f.code);
+        else showFailure(slot, { code: f.code });
         setBusy(false);
       },
     );
@@ -1022,7 +1005,7 @@ function SecretRow({
         setBusy(false);
       },
       (err: unknown) => {
-        failed(errorCode(err));
+        showFailure(slot, { code: errorCode(err) });
         setConfirming(false);
         setBusy(false);
       },

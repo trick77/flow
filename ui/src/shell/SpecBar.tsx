@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { errorCode, interruptTurn } from "../api";
 import type { SessionSummary } from "../api/types.gen";
-import { clear, show, useOwnedSlots } from "../notify";
+import { clear, showFailure, useOwnedSlots } from "../notify";
 import { OpenSession, SessionLink } from "../timeline/SessionLink";
 import { Icon } from "./Icon";
 import { specFrozen, specVersion, type SpecLinks } from "./specs";
@@ -80,14 +80,7 @@ export function FrozenBar({
     clear(slot);
     setStopping(true);
     interruptTurn(sessionId)
-      .catch((err: unknown) =>
-        show(slot, {
-          title: t("actionFailed", { ns: "notify" }),
-          body: t(errorCode(err), { ns: "errors" }),
-          icon: "alert",
-          error: true,
-        }),
-      )
+      .catch((err: unknown) => showFailure(slot, { code: errorCode(err) }))
       .finally(() => setStopping(false));
   };
   return (

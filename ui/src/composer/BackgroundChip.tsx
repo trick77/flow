@@ -9,7 +9,6 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
-import { errorCode, interruptTurn } from "../api";
 import type { AgentCatalog, ErrorCode, Provider } from "../api/types.gen";
 import type { TurnOrigin } from "../contract/events.gen";
 import { formatNumber } from "../i18n/format";
@@ -19,9 +18,10 @@ import type { BackgroundKind, BackgroundTask } from "../timeline/fold";
 import { OpenSession } from "../timeline/SessionLink";
 import { useFormatDuration, useNow } from "../timeline/time";
 import { useToolName } from "../timeline/toolName";
-import { capabilitiesOf, STOP_PENDING_MS, taskStoppable } from "./catalog";
+import { capabilitiesOf, taskStoppable } from "./catalog";
 import { TaskOutputView } from "./TaskOutput";
 import { useFitAbove } from "./usagePopup";
+import { useTaskStops } from "./useTaskStops";
 
 // The kinds in the order the chip names them.
 const KINDS: readonly BackgroundKind[] = [
@@ -64,13 +64,6 @@ function stoppable(
   return taskStoppable(capabilitiesOf(catalog, agent), turnOpen, turnOrigin);
 }
 
-function without(s: ReadonlySet<string>, id: string): ReadonlySet<string> {
-  if (!s.has(id)) return s;
-  const next = new Set(s);
-  next.delete(id);
-  return next;
-}
-
 // RunningChild is a session the composer's one started, while it runs.
 export interface RunningChild {
   id: string;
@@ -96,69 +89,6 @@ function childRow(c: RunningChild): Listed {
     hasOutput: false,
     session: c.id,
   };
-}
-
-// useStops stops background tasks one by one through the provider, a child by
-// interrupting it. A stop the server took stays pending until the task leaves
-// the list, at most STOP_PENDING_MS; a failed one can be tried again at once,
-// its error shows until the next try.
-function useStops(sessionId: string, tasks: readonly Listed[]) {
-  const [stopping, setStopping] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
-  const [error, setError] = useState<ErrorCode | null>(null);
-  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-
-  // A task that left the list is stopped: its id goes (a later task with
-  // the same id starts with a live button).
-  const stale = [...stopping].filter(
-    (id) => !tasks.some((task) => task.taskId === id),
-  );
-  if (stale.length > 0) {
-    setStopping((s) => {
-      let next = s;
-      for (const id of stale) next = without(next, id);
-      return next;
-    });
-  }
-
-  useEffect(() => {
-    const pending = timers.current;
-    return () => {
-      for (const timer of pending.values()) clearTimeout(timer);
-      pending.clear();
-    };
-  }, []);
-
-  const release = (taskId: string) => {
-    clearTimeout(timers.current.get(taskId));
-    timers.current.delete(taskId);
-    setStopping((s) => without(s, taskId));
-  };
-
-  const stop = ({ taskId, session }: Listed) => {
-    clearTimeout(timers.current.get(taskId));
-    timers.current.delete(taskId);
-    setStopping((s) => new Set(s).add(taskId));
-    setError(null);
-    const sent =
-      session !== undefined
-        ? interruptTurn(session)
-        : interruptTurn(sessionId, { taskId });
-    sent.then(
-      () => {
-        timers.current.set(
-          taskId,
-          setTimeout(() => release(taskId), STOP_PENDING_MS),
-        );
-      },
-      (err: unknown) => {
-        setError(errorCode(err));
-        release(taskId);
-      },
-    );
-  };
-  return { stopping, error, stop };
 }
 
 // BackgroundChip names the session's running background tasks, the open
@@ -206,7 +136,13 @@ export function BackgroundChip({
   const [detail, setDetail] = useState<BackgroundTask | null>(null);
   // The row to focus once the list is back.
   const [returnTo, setReturnTo] = useState<string | null>(null);
-  const stops = useStops(sessionId, tasks);
+  // The last stop's refusal, shown until the next try.
+  const [stopError, setStopError] = useState<ErrorCode | null>(null);
+  const stops = useTaskStops(
+    sessionId,
+    tasks.map((task) => task.taskId),
+    setStopError,
+  );
 
   if (!open && detail !== null) setDetail(null);
   if (open && tasks.length === 0 && detail === null) setOpen(false);
@@ -282,7 +218,7 @@ export function BackgroundChip({
         disabled={stops.stopping.has(task.taskId)}
         aria-label={t("bgStop", { name: task.label })}
         title={t("bgStop", { name: task.label })}
-        onClick={() => stops.stop(task)}
+        onClick={() => stops.stop(task.taskId, task.session)}
       >
         <Icon name="stop" />
       </button>
@@ -349,7 +285,8 @@ export function BackgroundChip({
                       stopAllFocused.current = false;
                     }}
                     onClick={() => {
-                      for (const task of stopAll) stops.stop(task);
+                      for (const task of stopAll)
+                        stops.stop(task.taskId, task.session);
                     }}
                   >
                     {t("bgStopAll")}
@@ -376,9 +313,9 @@ export function BackgroundChip({
               />
             </>
           )}
-          {stops.error && (
+          {stopError && (
             <p className="bg-error" role="alert">
-              {t(stops.error, { ns: "errors" })}
+              {t(stopError, { ns: "errors" })}
             </p>
           )}
         </div>

@@ -8,19 +8,13 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
-import { errorCode, replyPlan, sendMessage } from "../api";
-import type {
-  Course,
-  CourseGo,
-  CourseGoThrough,
-  ErrorCode,
-  PlanAnswer,
-} from "../api/types.gen";
+import { errorCode, sendMessage } from "../api";
+import type { Course, CourseGo, CourseGoThrough } from "../api/types.gen";
 import type { SendOutcome } from "../composer/Composer";
 import type { PermissionMode } from "../contract/events.gen";
-import { isComposingKey } from "../shell/composingKey";
 import type { PlanItem } from "../timeline/fold";
 import { continueMode, DEFAULT_MODES } from "../timeline/PlanCard";
+import { usePlanReply } from "../timeline/usePlanReply";
 import { AcceptanceLine } from "./AcceptanceLine";
 import { Mark } from "./Dot";
 import {
@@ -315,58 +309,20 @@ export function WaitLine({
   say: Say;
 }) {
   const { t } = useTranslation("course");
-  const [asking, setAsking] = useState(false);
-  const [feedback, setFeedback] = useState("");
-  // The request answered here. A recheck line outlives the plan it answered
-  // (the check can stay stale against the next one): that plan's answer
-  // holds the buttons, and so does an answered plan gone (resolved) until
-  // the turn it starts shows (busy), or a Check again would go out twice.
-  // The next plan's line is free.
-  const [answered, setAnswered] = useState<string | null>(null);
-  const [error, setError] = useState<ErrorCode | null>(null);
-  // The plan the note and the failure are for: the next plan starts without.
-  const planId = plan?.request.requestId;
-  const [notedFor, setNotedFor] = useState(planId);
-  if (planId !== undefined && planId !== notedFor) {
-    setNotedFor(planId);
-    setAsking(false);
-    setFeedback("");
-    setError(null);
-  }
+  const reply = usePlanReply(sessionId, plan);
+  const { decided, error } = reply;
+  // A recheck line outlives the plan it answered (the check can stay stale
+  // against the next one): that plan's answer holds the buttons, gone
+  // (resolved) too, until the turn it starts shows (busy), or a Check again
+  // would go out twice.
+  if (busy && decided && plan === undefined) reply.release();
   // How far the owner picked on the chain, for the wait it was picked on.
   const [pick, setPick] = useState<{
     wait: string;
     to: CourseGoThrough;
   } | null>(null);
-  if (busy && answered !== null && plan === undefined) setAnswered(null);
-  const decided =
-    answered !== null &&
-    (plan === undefined || answered === plan.request.requestId);
-
-  const reply = (answer: PlanAnswer) => {
-    if (!plan) return;
-    const requestId = plan.request.requestId;
-    setAnswered(requestId);
-    setError(null);
-    replyPlan(sessionId, requestId, answer).catch((err: unknown) => {
-      setAnswered(null);
-      setError(errorCode(err));
-    });
-  };
-  const approve = () => {
-    if (spec) {
-      reply({ decision: "approved" });
-      return;
-    }
-    const next = continueMode(modes, modeCap);
-    reply(
-      next ? { decision: "approved", mode: next } : { decision: "approved" },
-    );
-  };
-  const sendFeedback = () => {
-    const text = feedback.trim();
-    reply({ decision: "rejected", ...(text === "" ? {} : { feedback: text }) });
-  };
+  const approve = () =>
+    reply.approve(spec ? undefined : continueMode(modes, modeCap));
 
   const pr = pullOf(course, repo)?.number ?? stepOf(course, "merge", repo)?.pr;
   const name = repo !== undefined ? repoName(repo) : undefined;
@@ -505,7 +461,7 @@ export function WaitLine({
   // turn, or expires a plan whose turn ended): with a plan waiting, the
   // further check goes as that plan's answer, which the agent gets now.
   const checkAgain = () => {
-    if (plan) reply({ decision: "rejected", feedback: t("recheck.ask") });
+    if (plan) reply.reject(t("recheck.ask"));
     else say.say(t("act.checkAgain"));
   };
   // A plan waiting while the check read an older one: the further pass
@@ -532,7 +488,7 @@ export function WaitLine({
       ? [sends(t("act.lookGood"), true)]
       : kind === "plan"
         ? [
-            button(t("act.askChanges"), () => setAsking(true)),
+            button(t("act.askChanges"), () => reply.setAsking(true)),
             ...(stale ? [button(t("act.checkAgain"), checkAgain)] : []),
             button(t("act.approve"), approve, true),
           ]
@@ -595,32 +551,25 @@ export function WaitLine({
           {t(error, { ns: "errors" })}
         </p>
       )}
-      {kind === "plan" && asking && (
+      {kind === "plan" && reply.asking && (
         <div className="wl-fb">
           <textarea
             className="plan-fb"
             rows={2}
             aria-label={t("planFeedback", { ns: "timeline" })}
             placeholder={t("planFeedback", { ns: "timeline" })}
-            value={feedback}
+            value={reply.feedback}
             readOnly={decided}
             autoFocus
-            onChange={(e) => setFeedback(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.repeat) return;
-              if (isComposingKey(e)) return;
-              if (e.key !== "Enter" || e.shiftKey) return;
-              e.preventDefault();
-              // A bare rejection goes only through the button.
-              if (!decided && feedback.trim() !== "") sendFeedback();
-            }}
+            onChange={(e) => reply.setFeedback(e.target.value)}
+            onKeyDown={reply.onFeedbackKey}
           />
           <div className="wl-fb-acts">
             <button
               type="button"
               className="btn ghost"
               disabled={decided}
-              onClick={() => setAsking(false)}
+              onClick={() => reply.setAsking(false)}
             >
               {t("cancel", { ns: "timeline" })}
             </button>
@@ -628,7 +577,7 @@ export function WaitLine({
               type="button"
               className="btn primary"
               disabled={decided}
-              onClick={sendFeedback}
+              onClick={reply.sendFeedback}
             >
               {t("sendFeedback", { ns: "timeline" })}
             </button>

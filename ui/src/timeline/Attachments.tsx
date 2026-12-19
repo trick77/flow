@@ -1,17 +1,11 @@
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-} from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import { errorCode, fetchAttachment } from "../api";
 import type { Attachment } from "../contract/events.gen";
 import { Icon } from "../shell/Icon";
+import { useModal } from "../shell/useModal";
 import "./attachments.css";
 
 // SandboxWarm: whether the session's sandbox runs now. The images live in the
@@ -180,46 +174,14 @@ export function ImageViewer({
   onClose: () => void;
 }) {
   const { t } = useTranslation("timeline");
-  const closeBtn = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    closeBtn.current?.focus();
-  }, []);
-
-  // Escape closes it wherever the focus is (a click on the image takes it
-  // off the button): heard on the document, first, while it is open.
-  const close = useRef(onClose);
-  useEffect(() => {
-    close.current = onClose;
-  });
-  useEffect(() => {
-    const onEscape = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      close.current();
-    };
-    document.addEventListener("keydown", onEscape, true);
-    return () => document.removeEventListener("keydown", onEscape, true);
-  }, []);
-
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    // The close button is the dialog's only control: Tab stays on it.
-    if (e.key === "Tab") {
-      e.preventDefault();
-      closeBtn.current?.focus();
-    }
-  };
+  const { dialog, first, onKeyDown, scrim } = useModal(onClose);
 
   return createPortal(
-    <div
-      className="imgv-scrim"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <div className="imgv-scrim" {...scrim}>
       <div
+        ref={dialog}
         className="imgv"
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={name}
@@ -227,7 +189,7 @@ export function ImageViewer({
       >
         <img className="imgv-img" src={url} alt={name} />
         <button
-          ref={closeBtn}
+          ref={first}
           type="button"
           className="imgv-close"
           aria-label={t("imageClose")}

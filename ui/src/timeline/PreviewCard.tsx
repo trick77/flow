@@ -2,12 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { formatNumber } from "../i18n/format";
-import { clear, show } from "../notify";
 import { copyText } from "../pages/clipboard";
 import {
-  openPreview,
   portStatus,
   readsOf,
+  useOpenPreview,
   usePreviewSession,
 } from "../preview";
 import type { PreviewItem } from "./fold";
@@ -67,27 +66,11 @@ export function PreviewCard({
     if (hasPorts) refresh?.();
   }, [hasPorts, refresh]);
 
-  // Inside the click: openPreview opens the tab before its await.
-  // The session's opens share one notice slot: another open takes the old
-  // failure down.
+  const preview = useOpenPreview(sessionId);
   const open = (port: number, to?: string) => {
-    const slot = `preview-open-${sessionId}`;
-    clear(slot);
-    void openPreview(sessionId, port, to).then((r) => {
-      if (r === "opened") {
-        // The header's list shows an opened stray at once.
-        if (port !== 0) refresh?.();
-        return;
-      }
-      show(slot, {
-        title: t("actionFailed", { ns: "notify" }),
-        body:
-          r === "blocked"
-            ? t("popupBlocked", { ns: "preview" })
-            : `${t("openFailed", { ns: "preview" })} ${t(r, { ns: "errors" })}`,
-        icon: "alert",
-        error: true,
-      });
+    void preview.open(port, to).then((opened) => {
+      // The header's list shows an opened stray at once.
+      if (opened && port !== 0) refresh?.();
     });
   };
   const copy = (url: string) => {

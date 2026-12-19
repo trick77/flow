@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { ApiError, errorCode } from "../api";
 import type { ErrorCode } from "../api/types.gen";
-import { clear, show } from "../notify";
+import { clear, showFailure } from "../notify";
 import { Icon } from "../shell";
 
 // RowFailure is a refused save: the field the server named, if any, and its
@@ -164,12 +164,7 @@ export function SettingRow<T>({
         if (message !== undefined) {
           setFailure({ field: f.field, message });
         } else {
-          show(slot, {
-            title: t("actionFailed", { ns: "notify" }),
-            body: t(f.code, { ns: "errors" }),
-            icon: "alert",
-            error: true,
-          });
+          showFailure(slot, { code: f.code });
         }
         setBusy(false);
       },

@@ -40,9 +40,4 @@ export const logs = {
   notReached: "not reached",
   notReachedCount: "{{count}} not reached",
   unknownSandbox: "sandbox",
-  // Byte counts (group.ts formatBytes). {{n}} is already formatted.
-  bytesB: "{{n}} B",
-  bytesKB: "{{n}} KB",
-  bytesMB: "{{n}} MB",
-  bytesGB: "{{n}} GB",
 };

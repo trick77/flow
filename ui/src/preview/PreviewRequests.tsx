@@ -5,7 +5,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type KeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -13,6 +12,7 @@ import { useTranslation } from "react-i18next";
 import { readPreviewLog } from "../api/client";
 import type { PreviewRequest } from "../api/types.gen";
 import { formatNumber, formatTimeSeconds } from "../i18n/format";
+import { useModal } from "../shell/useModal";
 import { usePreviewSession } from "./PreviewContext";
 import { POLL_MS } from "./usePreviews";
 import "./preview.css";
@@ -23,9 +23,6 @@ export const FIRST_TAIL = 200;
 const MAX_ROWS = 5000;
 // A list scrolled within this of its bottom follows new rows.
 const STICK_PX = 24;
-
-const FOCUSABLE =
-  'a[href], button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 function statusClass(status: number): string {
   if (status >= 500) return "pvr-st pvr-st-5";
@@ -61,23 +58,13 @@ export function PreviewRequests({
 }) {
   const { t } = useTranslation("preview");
   const titleId = `${useId()}-title`;
-  const dialog = useRef<HTMLDivElement>(null);
+  const { dialog, first, onKeyDown, scrim } = useModal(onClose);
   const scroller = useRef<HTMLDivElement>(null);
-  const closeBtn = useRef<HTMLButtonElement>(null);
   const stick = useRef(true);
   const [items, setItems] = useState<PreviewRequest[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [errorsOnly, setErrorsOnly] = useState(false);
   const [retry, setRetry] = useState(0);
-
-  // Focus moves in on open and back to where it was on close.
-  useEffect(() => {
-    const before = document.activeElement;
-    closeBtn.current?.focus();
-    return () => {
-      if (before instanceof HTMLElement && before.isConnected) before.focus();
-    };
-  }, []);
 
   useEffect(() => {
     let live = true;
@@ -141,37 +128,12 @@ export function PreviewRequests({
     stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < STICK_PX;
   }, []);
 
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      onClose();
-      return;
-    }
-    if (e.key !== "Tab") return;
-    // The trap: Tab cycles through the dialog's own controls.
-    const els = Array.from(
-      dialog.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [],
-    );
-    e.preventDefault();
-    if (els.length === 0) return;
-    const at = els.indexOf(document.activeElement as HTMLElement);
-    const next = e.shiftKey
-      ? (at - 1 + els.length) % els.length
-      : (at + 1) % els.length;
-    els[next].focus();
-  };
-
   return createPortal(
-    <div
-      className="pvr-scrim"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <div className="pvr-scrim" {...scrim}>
       <div
         ref={dialog}
         className="pvr"
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -196,7 +158,7 @@ export function PreviewRequests({
             {t("requestsErrorsOnly")}
           </button>
           <button
-            ref={closeBtn}
+            ref={first}
             type="button"
             className="btn sm"
             onClick={onClose}

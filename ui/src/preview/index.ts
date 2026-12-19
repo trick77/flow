@@ -9,7 +9,7 @@ export {
   type PreviewFile,
   type PreviewTargets,
 } from "./PreviewButton";
-export { openPreview, parsePort, type OpenResult } from "./openPreview";
+export { previewSlot, useOpenPreview } from "./useOpenPreview";
 export {
   PreviewProvider,
   SessionByShort,

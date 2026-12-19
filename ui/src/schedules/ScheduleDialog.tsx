@@ -5,7 +5,6 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type KeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -41,6 +40,7 @@ import { Picker } from "../composer/Picker";
 import { loadPrefs } from "../composer/prefs";
 import { useSessionOptions } from "../composer/sessionOptions";
 import { formatDateTime, formatNumber } from "../i18n/format";
+import { useModal } from "../shell/useModal";
 import { Joined, useSeparator } from "./parts";
 import { ProjectPicker } from "./ProjectPicker";
 import "./schedules.css";
@@ -49,9 +49,6 @@ export const PROMPT_MAX = 4000;
 export const NAME_MAX = 80;
 // How long the When field rests before its text is read.
 export const PARSE_DELAY_MS = 400;
-
-const FOCUSABLE =
-  'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 // The slot under the When field. kept: an edited schedule's own, while its
 // text is as saved. failed: own is the failure's own sentence, when it has
@@ -189,12 +186,10 @@ export function ScheduleDialog({
   const [refused, setRefused] = useState<Partial<Record<Field, true>>>({});
   const [failed, setFailed] = useState<ErrorCode | null>(null);
 
-  useEffect(() => {
-    const before = document.activeElement;
-    return () => {
-      if (before instanceof HTMLElement && before.isConnected) before.focus();
-    };
-  }, []);
+  const { dialog, first, onKeyDown, scrim } = useModal<
+    HTMLFormElement,
+    HTMLInputElement
+  >(onClose);
 
   // The When text is read once it rests; reads counts them, an answer to an
   // older one is dropped.
@@ -362,27 +357,6 @@ export function ScheduleDialog({
     });
   };
 
-  const onKeyDown = (e: KeyboardEvent<HTMLFormElement>) => {
-    if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      onClose();
-      return;
-    }
-    if (e.key !== "Tab") return;
-    // aria-modal: Tab goes round the dialog, never to the page behind it.
-    const all = [...e.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE)];
-    if (all.length === 0) return;
-    const at = document.activeElement;
-    if (e.shiftKey && (at === all[0] || at === e.currentTarget)) {
-      e.preventDefault();
-      all[all.length - 1].focus();
-    } else if (!e.shiftKey && at === all[all.length - 1]) {
-      e.preventDefault();
-      all[0].focus();
-    }
-  };
-
   const refusal = (f: Field) =>
     refused[f] ? (
       <span className="err" role="alert">
@@ -401,13 +375,9 @@ export function ScheduleDialog({
   const slotId = `${uid}-slot`;
 
   return createPortal(
-    <div
-      className="sch-dlg-scrim"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <div className="sch-dlg-scrim" {...scrim}>
       <form
+        ref={dialog}
         className="sch-dlg"
         role="dialog"
         aria-modal="true"
@@ -423,11 +393,11 @@ export function ScheduleDialog({
         <div className="field">
           <label htmlFor={nameId}>{t("name")}</label>
           <input
+            ref={first}
             id={nameId}
             className="input"
             type="text"
             autoComplete="off"
-            autoFocus
             maxLength={NAME_MAX}
             placeholder={t("namePlaceholder")}
             aria-invalid={refused.name || undefined}

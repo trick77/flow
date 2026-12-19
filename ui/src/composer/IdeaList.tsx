@@ -9,7 +9,7 @@ import { useTranslation } from "react-i18next";
 import { deleteIdea, errorCode, listIdeas, updateIdea } from "../api";
 import type { Idea, IdeaUpdate } from "../api/types.gen";
 import { formatDate, formatNumber } from "../i18n/format";
-import { clear, show, useOwnedSlots } from "../notify";
+import { clear, showFailure, useOwnedSlots } from "../notify";
 import { Icon } from "../shell/Icon";
 import { isComposingKey } from "../shell/composingKey";
 
@@ -172,12 +172,7 @@ export function IdeaList({
         // Gone already (deleted in another tab): it leaves the list too.
         if (code === "not_found") ideas.drop(idea);
         else onFailed?.();
-        show(SLOT, {
-          title: t("actionFailed", { ns: "notify" }),
-          body: t(code, { ns: "errors" }),
-          icon: "alert",
-          error: true,
-        });
+        showFailure(SLOT, { code });
       })
       .finally(() => setBusy((b) => b.filter((id) => id !== idea.id)));
   };

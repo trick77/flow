@@ -51,6 +51,10 @@ describe("format", () => {
     expect(formatAgo(59_999)).toBeNull();
     expect(formatAgo(2 * 3_600_000 + 300_000)).toBe("2h");
     expect(formatBytes(1536)).toBe("1.5 KB");
+    expect(formatBytes(123.4 * 1024 ** 2)).toBe("123 MB");
+    expect(formatBytes(999, true)).toBe("999 B");
+    expect(formatBytes(1_536_000, true)).toBe("1.5 MB");
+    expect(formatBytes(123_000_000, true)).toBe("123.0 MB");
     expect(formatDuration((3 * 60 + 12) * 60_000 + 30_000)).toBe("3h 12m");
   });
 

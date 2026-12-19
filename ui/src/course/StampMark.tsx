@@ -1,6 +1,11 @@
 import { useTranslation } from "react-i18next";
 
-import { formatDateTime, formatDayShort, formatTime } from "../i18n/format";
+import {
+  formatDateTime,
+  formatDayShort,
+  formatTime,
+  isToday,
+} from "../i18n/format";
 import type { Stamp } from "./order";
 import "./course.css";
 
@@ -28,10 +33,9 @@ export function StampMark({ stamp, at }: { stamp: Stamp; at?: string }) {
         </span>
       );
     const d = new Date(at);
-    const today = d.toDateString() === new Date().toDateString();
     return (
       <span className="wo-stamp s-done" title={formatDateTime(d)}>
-        {today ? formatTime(d) : formatDayShort(dayOf(d))}
+        {isToday(d) ? formatTime(d) : formatDayShort(dayOf(d))}
       </span>
     );
   }

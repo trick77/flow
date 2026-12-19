@@ -13,11 +13,11 @@ import { useTranslation } from "react-i18next";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-import { clear, show } from "../notify";
 import { copyText } from "../pages/clipboard";
 import { openPreview } from "../preview/openPreview";
 import { SessionByShort, usePreviewSession } from "../preview/PreviewContext";
 import { BARE_URL, parsePreviewUrl, trimUrl } from "../preview/previewLink";
+import { useOpenPreview } from "../preview/useOpenPreview";
 import { ErrorBoundary } from "../shell/ErrorBoundary";
 import { Icon } from "../shell/Icon";
 import { markCriteria, type CriteriaNode } from "./criteria";
@@ -32,8 +32,8 @@ import { markCriteria, type CriteriaNode } from "./criteria";
 // site rule admits; with neither Origin nor Referer it refuses a cross-site
 // navigation before looking at the cookie.
 function Link({ href, children }: { href: string; children: ReactNode }) {
-  const { t } = useTranslation("preview");
   const session = usePreviewSession();
+  const { follow } = useOpenPreview(session?.sessionId ?? "");
   const byShort = useContext(SessionByShort);
   const link = session ? parsePreviewUrl(href) : null;
   const target =
@@ -45,22 +45,8 @@ function Link({ href, children }: { href: string; children: ReactNode }) {
   const open = (e: MouseEvent<HTMLAnchorElement>) => {
     if (!session || !link || target === undefined) return;
     e.preventDefault();
-    // The shown session's opens share one notice slot: another open takes the
-    // old failure down.
-    const slot = `preview-open-${session.sessionId}`;
-    clear(slot);
-    void openPreview(target, link.port, link.to).then((r) => {
-      if (r === "opened") return;
-      show(slot, {
-        title: t("actionFailed", { ns: "notify" }),
-        body:
-          r === "blocked"
-            ? t("popupBlocked")
-            : `${t("openFailed")} ${t(r, { ns: "errors" })}`,
-        icon: "alert",
-        error: true,
-      });
-    });
+    // Told in the shown session's slot, whichever session's it opens.
+    void follow(openPreview(target, link.port, link.to));
   };
   // The middle button: auxclick, not click.
   const onAuxClick = (e: MouseEvent<HTMLAnchorElement>) => {

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type CSSProperties } from "react";
+import { useId, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
@@ -11,6 +11,7 @@ import {
   formatUsd,
 } from "../i18n/format";
 import { Icon } from "../shell";
+import { useModal } from "../shell/useModal";
 import { UsageChart, type Series } from "./UsageChart";
 import {
   buckets,
@@ -21,9 +22,6 @@ import {
   type Measure,
 } from "./report";
 import "./usage.css";
-
-const FOCUSABLE =
-  'a[href], button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 // providerLabel names a provider with the shell's own names.
 export function providerLabel(
@@ -132,44 +130,9 @@ export function UsageModelDialog({
   const { t: tCommon } = useTranslation("common");
   const catalog = useKnownCatalog();
   const titleId = `${useId()}-title`;
-  const dialog = useRef<HTMLDivElement>(null);
-  const closeBtn = useRef<HTMLButtonElement>(null);
+  const { dialog, first, onKeyDown, scrim } = useModal(onClose);
   const model = modelOf(report, key);
   const byCost = model?.costUsd !== undefined;
-
-  useEffect(() => {
-    const before = document.activeElement;
-    closeBtn.current?.focus();
-    return () => {
-      if (before instanceof HTMLElement && before.isConnected) before.focus();
-    };
-  }, []);
-
-  // A key on the document, not the dialog: a click on plain text moves focus
-  // off the dialog in some engines, and Escape must still close it.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-        return;
-      }
-      if (e.key !== "Tab") return;
-      const els = Array.from(
-        dialog.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [],
-      );
-      e.preventDefault();
-      if (els.length === 0) return;
-      const at = els.indexOf(document.activeElement as HTMLElement);
-      const next = e.shiftKey
-        ? (at - 1 + els.length) % els.length
-        : (at + 1) % els.length;
-      els[next].focus();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   if (!model) return null;
   const label =
@@ -183,12 +146,7 @@ export function UsageModelDialog({
   const kindUsage = model.usage;
 
   return createPortal(
-    <div
-      className="up-dlg-scrim"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <div className="up-dlg-scrim" {...scrim}>
       <div
         ref={dialog}
         className="up-dlg"
@@ -196,13 +154,7 @@ export function UsageModelDialog({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        onMouseDown={(e) => {
-          const target = e.target as HTMLElement;
-          if (!target.closest(FOCUSABLE)) {
-            e.preventDefault();
-            dialog.current?.focus();
-          }
-        }}
+        onKeyDown={onKeyDown}
       >
         <div className="up-dlg-in">
           <div className="up-dlg-h">
@@ -214,7 +166,7 @@ export function UsageModelDialog({
               {label}
             </h2>
             <button
-              ref={closeBtn}
+              ref={first}
               type="button"
               className="up-dlg-x"
               aria-label={t("close")}

@@ -6,6 +6,7 @@ import type { Sandbox } from "../api/types.gen";
 import { sandboxLabelKey } from "../shell/Header";
 import { useSandboxStep } from "../shell/sandboxStep";
 import { useSandboxStart } from "../shell/useSandboxStart";
+import { failureNotice } from "./failure";
 import { clear, notify, show, type Notice } from "./store";
 
 // SLOT is the one sandbox's place in the stack.
@@ -198,13 +199,8 @@ export function useSandboxNotice(
   // A refused start says why, once per refusal.
   useEffect(() => {
     if (failed === null) return;
-    notify({
-      title: tSide("actionFailed", { ns: "notify" }),
-      body: tSide(failed, { ns: "errors" }),
-      icon: "alert",
-      error: true,
-    });
-  }, [failed, tSide]);
+    notify(failureNotice({ code: failed }));
+  }, [failed]);
 
   useEffect(() => () => clear(SLOT), []);
 }

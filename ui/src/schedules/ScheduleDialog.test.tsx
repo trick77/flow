@@ -285,6 +285,30 @@ describe("ScheduleDialog", () => {
     expect(sent("PATCH")[0].body).not.toHaveProperty("name");
   });
 
+  it("closes on a click beside it, not on a drag across its edge either way", async () => {
+    const { onClose } = renderDialog({});
+    await ready();
+    type(en.prompt, "Check the open PRs");
+    const prompt = field(en.prompt);
+    const scrim = screen.getByRole("dialog").parentElement!;
+    // A browser sends a drag's click to the two ends' common ancestor, the
+    // scrim.
+    const drag = (from: Element, to: Element) => {
+      fireEvent.pointerDown(from);
+      fireEvent.mouseDown(from);
+      fireEvent.pointerUp(to);
+      fireEvent.mouseUp(to);
+      fireEvent.click(scrim);
+    };
+    drag(prompt, scrim);
+    expect(onClose).not.toHaveBeenCalled();
+    drag(scrim, prompt);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(prompt).toHaveValue("Check the open PRs");
+    drag(scrim, scrim);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("closes on Cancel and Escape", async () => {
     const { onClose } = renderDialog({});
     await ready();

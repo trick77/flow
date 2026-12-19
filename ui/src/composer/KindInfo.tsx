@@ -13,6 +13,7 @@ import { Trans, useTranslation } from "react-i18next";
 import type { SessionKind } from "../api/types.gen";
 import type { composer } from "../i18n/locales/en/composer";
 import { Icon } from "../shell/Icon";
+import { trapTab } from "../shell/useModal";
 import {
   KIND_NODES,
   KIND_TABS,
@@ -66,16 +67,6 @@ const DETAILS: Record<KindTab, Record<string, Detail>> = {
 };
 
 const key = (s: string) => `kindInfo${s}` as InfoKey;
-
-// What Tab and Shift+Tab move between inside the sheet: no inactive tab, no
-// hidden Back button, nothing in a hidden tab.
-const FOCUSABLE = "button:not(:disabled), [tabindex]";
-function focusables(root: HTMLElement): (HTMLElement | SVGElement)[] {
-  return [...root.querySelectorAll<HTMLElement | SVGElement>(FOCUSABLE)].filter(
-    (el) =>
-      el.getAttribute("tabindex") !== "-1" && el.closest("[inert]") === null,
-  );
-}
 
 // KindInfo explains Spec and Build: a tab per diagram, and under it the
 // tab's general sentences or the selected box's detail. A popover beside the
@@ -301,30 +292,14 @@ export function KindInfo({
 
   // Escape clears a selection first, then closes; in the sheet Tab stays
   // inside. Reports whether it took the key.
-  const onKey = (e: {
-    key: string;
-    shiftKey: boolean;
-    preventDefault: () => void;
-  }) => {
+  const onKey = (e: KeyboardEvent | globalThis.KeyboardEvent) => {
     if (e.key === "Escape") {
       e.preventDefault();
       if (selected) clear();
       else onClose();
       return true;
     }
-    if (!sheet || e.key !== "Tab" || !panel.current) return false;
-    const list = focusables(panel.current);
-    if (list.length === 0) return false;
-    const first = list[0];
-    const last = list[list.length - 1];
-    const at = document.activeElement;
-    if (e.shiftKey && (at === first || !panel.current.contains(at))) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && (at === last || !panel.current.contains(at))) {
-      e.preventDefault();
-      first.focus();
-    }
+    if (sheet && e.key === "Tab") trapTab(e, panel.current);
     return false;
   };
 
