@@ -116,14 +116,27 @@ const (
 		"Read yourself only the exact lines a brief must quote, or a file whose path and line you know.\n"
 	orchestratorIntro = orchestratorHead + "plan, brief, check and commit. " + orchestratorContext +
 		"- Plan: you write and revise it yourself from what `Explore` found, never the `Plan` subagent. What only the " +
-		"owner can decide, ask before you write it. Open decisions are the owner's: never resolve one silently.\n"
+		"owner can decide, ask before you write it. Open decisions are the owner's: never resolve one silently.\n" +
+		unitsRule
+	// unitsRule is how a plan shows what runs at once, word for word the same in the orchestrator's and the spec
+	// session's text. A file several units touch is a unit of its own: parallel implementers share one worktree, each
+	// sees the others' half-done edits to it, and a unit's Check goes red from foreign work.
+	unitsRule = "- Units: a plan of more than one unit lists them in a table: unit, files (exact paths), needs (the units " +
+		"it waits for). Units that share no file and need none of each other form a wave and run at once. A file several " +
+		"units would touch (route table, API spec, lockfile, generated code, golden, locale): a unit of its own before " +
+		"the wave, or after it when it needs the units' code; or, when no unit's Check needs it, regenerated after the " +
+		"last wave, in no unit's brief: the plan names it and its command below the table.\n"
+	// regenRule is the orchestrator's part of unitsRule's "regenerated after the last wave".
+	regenRule = "A file left for after the last wave: you regenerate it yourself (one command, no code) before every " +
+		"full check and again when a later fix changes its source; once the last wave has reported it is a commit of " +
+		"its own, never a unit's."
 	// orchestratorSpecIntro is a session from an approved spec's: planned, checked and approved in the spec session,
 	// so no plan or plan check here. A small correction the owner gives here is followed; a change of scope is a
 	// revision of the spec, which reaches this session as a message.
 	orchestratorSpecIntro = orchestratorHead + "brief, check and commit. " + orchestratorContext +
 		"- Spec: the approved spec in the owner's first message IS the plan, checked and approved in its spec session. " +
-		"Never plan again: no `ExitPlanMode`, no plan proposal, no plan check. Brief its units from it at once. Mock " +
-		"files: `.scratch/mock/` in the worktree's parent directory.\n" +
+		"Never plan again: no `ExitPlanMode`, no plan proposal, no plan check. Brief its units from it at once, the " +
+		"waves as its unit table has them. Mock files: `.scratch/mock/` in the worktree's parent directory.\n" +
 		"- Spec wrong or incomplete while you build: a small correction the owner gives here, follow it. A change of " +
 		"scope: stop and tell the owner to revise the spec; the revision reaches you as a message with the revised " +
 		"spec. Never re-plan on your own. Open decisions are the owner's: never resolve one silently.\n"
@@ -186,10 +199,10 @@ const sessionsWork = "- Implementation: a session you start with `create_session
 	"- After it reports: HEAD unmoved (moved: inspect and undo it), `git status` shows only the briefed files, run " +
 	"the Check yourself (never trust the reported CHECK line), then commit. Do not read the whole diff: the code " +
 	"review does.\n" +
-	"- Units on disjoint files that need nothing of each other (the plan says which needs which) run at once, each Check scoped to its own files, all " +
-	"started in one message; the rest one after another. " +
+	"- The units of one wave run at once (the plan's table; no table: units on disjoint files that need nothing of " +
+	"each other), each Check scoped to its own files, all started in one message; the rest one after another. " +
 	"While ANY unit runs: no commit, no repo-wide check, no edits of your own. When all have reported: one full " +
-	"check, then commit per unit.\n" +
+	"check, then commit per unit. " + regenRule + "\n" +
 	"- A fix for a unit and the next unit on the same code go with `send_message` to the same session, before you " +
 	"start another one. The code review's brief: a session " +
 	"still open on that code, else ONE new one. No further unit needs that code → `end_session`. " +
@@ -212,8 +225,8 @@ const orchestratorSpecPrompt = orchestratorSpecIntro + subagentsWork
 
 // subagentsWork is what an orchestrator with an implementer subagent does from the plan on.
 const subagentsWork = "- Implementation: the `implementer` subagent writes code. " + briefRules +
-	"- Units on disjoint files (another repo counts) that need nothing of each other (the plan says which needs which) run at once, all in one message; " +
-	"the rest one after another.\n" +
+	"- The units of one wave run at once (the plan's table; no table: units on disjoint files (another repo counts) " +
+	"that need nothing of each other), all in one message; the rest one after another. " + regenRule + "\n" +
 	"- After each run: confirm HEAD is unmoved, only the briefed files changed and the check passed, then commit. " +
 	"Do not read the whole diff: the code review does.\n" +
 	"- Defects you find in a unit's diff go back as ONE follow-up brief, and so do the findings of the code review. " +
@@ -290,6 +303,7 @@ const specPrompt = "## Spec session\n\n" +
 	"- The plan has a section `## Acceptance criteria`, 3 to 8 lines `- AC-<n>: <what holds once it is built, as the " +
 	"owner or a test can see it> (check: <a test, a command, a place in the UI>)`. What was built is checked against " +
 	"them, so no line about how it is built. A revised plan keeps the numbers of the criteria it keeps.\n" +
+	unitsRule +
 	"- Mock: a static UI mock only when the owner asks for one (at any time) or the plan cannot be judged without " +
 	"seeing it. The `" + MockWriter + "` subagent writes it: brief it with the directory to write under (in " +
 	"`.scratch/mock/` of the worktrees' parent directory, never in a worktree) and what to show; name the files it reports in the plan. " +

@@ -314,14 +314,26 @@ func TestRole_wrapUp(t *testing.T) {
 	}
 }
 
-// Every orchestrator text starts independent units together: an allowance alone left them running one by one.
+// Every orchestrator text starts the units of a wave together, without a table those on disjoint files: an
+// allowance alone left them running one by one. A hotspot left for after the last wave is regenerated before every
+// full check and after a fix to its source, as a commit of its own.
 func TestRole_independentUnitsTogether(t *testing.T) {
 	t.Parallel()
+	wanted := []string{"- The units of one wave run at once (the plan's table; no table: units on disjoint files",
+		"that need nothing of each other), ", regenRule,
+		"A file left for after the last wave: you regenerate it yourself (one command, no code)",
+		"before every full check", "again when a later fix changes its source",
+		"once the last wave has reported it is a commit of its own, never a unit's."}
 	for _, agents := range [][]flowdproto.AgentSpec{{{Name: "implementer", Model: "m"}}, nil} {
 		for _, fromSpec := range []bool{false, true} {
 			prompt, _, _ := Role(RoleOrchestrator, agents, fromSpec)
-			if !strings.Contains(prompt, "need nothing of each other (the plan says which needs which) run at once") {
-				t.Errorf("agents %v, from a spec %v: prompt %q", agents, fromSpec, prompt)
+			for _, want := range wanted {
+				if !strings.Contains(prompt, want) {
+					t.Errorf("agents %v, from a spec %v: prompt lacks %q", agents, fromSpec, want)
+				}
+			}
+			if strings.Contains(prompt, "the plan says which needs which") {
+				t.Errorf("agents %v, from a spec %v: the old wording", agents, fromSpec)
 			}
 		}
 	}
@@ -335,8 +347,11 @@ func TestRole_fromSpec(t *testing.T) {
 	explore := flowdproto.AgentSpec{Name: "Explore", Model: "e"}
 	reviewer := flowdproto.AgentSpec{Name: "plan-reviewer", Model: "p"}
 	implementer := flowdproto.AgentSpec{Name: "implementer", Model: "i"}
-	planOnly := []string{"- Plan: you write and revise it", "- Plan check:", "the whole plan", "you plan, brief"}
+	planOnly := []string{"- Plan: you write and revise it", "- Plan check:", "the whole plan", "you plan, brief",
+		"- Units: a plan of more than one unit", unitsRule, "the plan names it and its command below the table",
+		"or after it when it needs the units' code"}
 	specOnly := []string{"IS the plan", "Never plan again: no `ExitPlanMode`, no plan proposal, no plan check",
+		"Brief its units from it at once, the waves as its unit table has them.",
 		"Mock files: `.scratch/mock/` in the worktree's parent directory.", "A change of scope: stop and tell the owner to revise the spec",
 		"never resolve one silently"}
 	for _, tc := range []struct {
@@ -397,6 +412,16 @@ func TestRole_acceptance(t *testing.T) {
 	}
 	if prompt, _ := SpecRole(); !strings.Contains(prompt, "`## Acceptance criteria`") || !strings.Contains(prompt, "- AC-<n>:") {
 		t.Error("the spec session is not told to write criteria")
+	}
+	if prompt, _ := SpecRole(); !strings.Contains(prompt, "them, so no line about how it is built. A revised plan keeps "+
+		"the numbers of the criteria it keeps.\n"+unitsRule) {
+		t.Error("the spec session is not told to list its units in waves")
+	}
+	for _, want := range []string{"the plan names it and its command below the table",
+		"or after it when it needs the units' code"} {
+		if prompt, _ := SpecRole(); !strings.Contains(prompt, want) {
+			t.Errorf("spec session lacks %q", want)
+		}
 	}
 }
 
