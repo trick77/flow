@@ -4,7 +4,6 @@ export const panel = {
   label: "Diff",
   diff: "Diff",
   repository: "Repository",
-  noChanges: "No changes yet.",
   close: "Close panel",
   resize: "Resize panel",
   loading: "Loading the diff…",
@@ -40,6 +39,4 @@ export const panel = {
   planLabel: "Plan",
   copyPlan: "Copy plan",
   planBroken: "The plan could not be shown.",
-  oldLine: "Old line",
-  newLine: "New line",
 };

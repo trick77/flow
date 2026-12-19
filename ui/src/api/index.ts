@@ -46,7 +46,6 @@ export {
   getProject,
   getPushConfig,
   getSandbox,
-  getSchedule,
   getSession,
   getSessionDiff,
   readSessionLogBefore,

@@ -50,19 +50,15 @@ function useModelNames(catalog: AgentCatalog | undefined): Map<string, string> {
 // catalog has loaded it shows as its bare id.
 export function DefaultModelSelect({
   id,
-  className = "input select",
   noneLabel,
   value,
-  disabled,
   "aria-label": ariaLabel,
   "aria-describedby": describedBy,
   onChange,
 }: {
   id?: string;
-  className?: string;
   noneLabel: string;
   value: string;
-  disabled?: boolean;
   "aria-label"?: string;
   "aria-describedby"?: string;
   onChange: (value: string) => void;
@@ -86,9 +82,8 @@ export function DefaultModelSelect({
   return (
     <select
       id={id}
-      className={className}
+      className="input select"
       value={value}
-      disabled={disabled}
       aria-label={ariaLabel}
       aria-describedby={describedBy}
       onChange={(e) => onChange(e.target.value)}

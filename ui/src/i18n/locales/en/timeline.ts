@@ -114,7 +114,6 @@ export const timeline = {
   stepIn: `${EN}›${EN}`,
   separator: " · ",
   listSeparator: ", ",
-  sessionResumed: "Session resumed",
   resumedAt: "Session resumed · {{when}}",
   fromParent: "From parent session",
   fromChild: "Report from a started session",

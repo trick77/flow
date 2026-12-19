@@ -13,7 +13,6 @@ export { openPreview, parsePort, type OpenResult } from "./openPreview";
 export {
   PreviewProvider,
   SessionByShort,
-  portListening,
   portStatus,
   previewsOn,
   readsOf,

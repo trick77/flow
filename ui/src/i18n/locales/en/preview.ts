@@ -31,7 +31,6 @@ export const preview = {
   // sandbox does not run; with the asked target when there is one.
   needsSandbox: "This preview needs the sandbox running.",
   needsSandboxFor: "{{target}}: this preview needs the sandbox running.",
-  dismiss: "Dismiss",
   retry: "Try again",
   // The menu row and the dialog of the requests through the session's
   // preview hosts, kept in Flow's memory.

@@ -78,8 +78,6 @@ export function useSessionActions(
   // asking is the archive waiting for the owner's confirm; confirmArchive
   // archives it dropping what it would lose, cancelArchive keeps it.
   asking: ArchiveAsk | null;
-  // checking is the session whose archive check is on its way.
-  checking: string | null;
   confirmArchive: () => void;
   cancelArchive: () => void;
   notice: Notice | null;
@@ -100,10 +98,8 @@ export function useSessionActions(
     null,
   );
   const [asking, setAsking] = useState<ArchiveAsk | null>(null);
-  // The archive check on its way (its own object: a later one replaces it),
-  // and its session for the row's busy state.
+  // The archive check on its way (its own object: a later one replaces it).
   const inFlight = useRef<{ sessionId: string } | null>(null);
-  const [checking, setChecking] = useState<string | null>(null);
   // A notice is up; errors that come meanwhile wait in queued. owner is the
   // action whose notice is up: its own failure replaces it at once (its
   // undo would take back nothing).
@@ -382,12 +378,10 @@ export function useSessionActions(
     if (inFlight.current?.sessionId === sessionId) return;
     const mine = { sessionId };
     inFlight.current = mine;
-    setChecking(sessionId);
     setAsking(null);
     const done = () => {
       if (inFlight.current !== mine) return false;
       inFlight.current = null;
-      setChecking(null);
       return true;
     };
     checkArchive(sessionId).then(
@@ -411,7 +405,6 @@ export function useSessionActions(
   // cancelArchive drops the question and a check still on its way.
   const cancelArchive = () => {
     inFlight.current = null;
-    setChecking(null);
     setAsking(null);
   };
 
@@ -470,7 +463,6 @@ export function useSessionActions(
     rename,
     archive,
     asking,
-    checking,
     confirmArchive,
     cancelArchive,
     notice,

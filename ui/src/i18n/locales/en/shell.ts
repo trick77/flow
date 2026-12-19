@@ -33,7 +33,6 @@ export const shell = {
   rename: "Rename session",
   renameLabel: "Session title",
   renameFailed: "The session was not renamed.",
-  dismiss: "Dismiss",
   signInHint: "Log in to continue.",
   signIn: "Log in",
   signInFailed: "Login did not work. Try again.",
@@ -128,7 +127,6 @@ export const shell = {
   confirmArchive:
     "Archive “{{title}}”? Its worktrees, branches and agent state are deleted, uncommitted, unpushed and ignored files included. The conversation and its attachments are deleted too; only its recap, if it has one, stays in Archived sessions.",
   confirmArchiveAction: "Archive",
-  checkingArchive: "Checking for unsaved work…",
   // What the archive would lose, one line per repository, then the session
   // folder; or why nothing could be checked.
   archiveLossRepo: "{{repo}}: {{parts}}",

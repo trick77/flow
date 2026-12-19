@@ -71,9 +71,7 @@
   --color-bash: #6cc3b5;
   /* A good-to-extreme scale, muted for the dark ground. */
   --color-aq-good: #5fa97a;
-  --color-aq-fair: #b5c46a;
   --color-aq-moderate: #e0b46a;
-  --color-aq-poor: #d97757;
   --color-aq-very-poor: #e06a66;
   --color-aq-extreme: #b98ad6;
   --color-unread: #c9a25f;
@@ -167,11 +165,6 @@ body {
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-}
-
-.ui-wordmark {
-  font-size: 1.3125rem;
-  line-height: 1.75rem;
 }
 
 /* ---------- session view (the mock's look) ---------- */
