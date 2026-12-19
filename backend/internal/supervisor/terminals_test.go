@@ -311,7 +311,7 @@ func TestTerminalLifecycle(t *testing.T) {
 		t.Fatalf("exit = %d", code)
 	}
 	waitUnit(t, r.units, unit, false)
-	st, err = r.sv.Terminal(ctx, "t1")
+	st, err = r.sv.terminal(ctx, "t1")
 	if err != nil || !st.Exited || st.ExitCode != 3 || st.Unit != flowdproto.UnitMissing {
 		t.Fatalf("state after exit = %+v %v", st, err)
 	}
@@ -319,7 +319,7 @@ func TestTerminalLifecycle(t *testing.T) {
 	if err := r.api.CloseTerminal(ctx, "t1"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.sv.Terminal(ctx, "t1"); !errors.Is(err, flowdproto.ErrNotFound) {
+	if _, err := r.sv.terminal(ctx, "t1"); !errors.Is(err, flowdproto.ErrNotFound) {
 		t.Fatalf("closed terminal = %v", err)
 	}
 	if _, err := r.api.AttachTerminal(ctx, "t1", flowdproto.TerminalSize{}); !errors.Is(err, flowdproto.ErrNotFound) {

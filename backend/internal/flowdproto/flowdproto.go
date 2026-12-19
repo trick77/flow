@@ -211,8 +211,6 @@ type Env struct {
 	// ProviderKeys maps OpenCode provider environment variable names (OPENROUTER_API_KEY, ...) to values, for the
 	// opencode serve unit.
 	ProviderKeys map[string]string `json:"providerKeys,omitempty"`
-	// ConfigRepo is owner/name of the agent config repository flowd syncs into the home volume.
-	ConfigRepo string `json:"configRepo,omitempty"`
 	// Projects is every project of this Flow installation with its repositories, for the flow tool server's
 	// list_projects (layout.ProjectsFile). Names only: no credential, and nothing a sandbox could not learn through gh.
 	// Nil means this push says nothing about the projects: flowd keeps the list it holds and leaves the file as it
