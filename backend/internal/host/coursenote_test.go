@@ -161,6 +161,14 @@ func TestCourseNote_readsTheTagsAheadOfTheMessage(t *testing.T) {
 	if n := count(r.events(), event.KindCourseTagged); n != 0 {
 		t.Fatalf("tagged %d times with no tag on origin", n)
 	}
+	// Flow's retry of a message already applied is a duplicate: it does not read origin first.
+	_, before := repos.counts()
+	if dup, err := r.h.Command(send(t, "m1", "ship it")); err != nil || !dup {
+		t.Fatalf("retry: duplicate %v, %v", dup, err)
+	}
+	if _, after := repos.counts(); after != before {
+		t.Errorf("a duplicate read origin's tags: %d lists, %d before", after, before)
+	}
 	repos.set(func(r *fakeRepos) {
 		r.tags = []turnfacts.Tag{{Name: "1.2.3", SHA: "t1"}}
 		r.holds["m1>t1"] = true

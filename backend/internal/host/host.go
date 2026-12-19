@@ -930,9 +930,16 @@ func (e *CommandError) Error() string { return e.Code + ": " + e.Detail }
 func (h *Host) Command(c event.Command) (duplicate bool, err error) {
 	if c.Kind == event.CmdMessageSend && h.tags != nil {
 		// Off the lock: origin's tags for a merge still waiting, so the course told with the message is today's.
-		ctx, cancel := context.WithTimeout(h.jobsCtx, tagFreshWait)
-		h.tags.fresh(ctx)
-		cancel()
+		// Only for a command the checks below would apply: a duplicate (Flow's retry), another session's or one to
+		// a stopping host must not wait up to tagFreshWait for origin.
+		h.mu.Lock()
+		skip := c.ID == "" || c.Session != h.cfg.Spec.Session.ID || h.seen[c.ID] || h.stopped
+		h.mu.Unlock()
+		if !skip {
+			ctx, cancel := context.WithTimeout(h.jobsCtx, tagFreshWait)
+			h.tags.fresh(ctx)
+			cancel()
+		}
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
