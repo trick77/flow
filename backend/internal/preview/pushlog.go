@@ -7,7 +7,6 @@ import (
 	"maps"
 	"slices"
 	"time"
-	"unicode/utf8"
 
 	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -247,16 +246,4 @@ func logItems(es []previewRequest) []flowdproto.PreviewLogItem {
 			Port: e.port, Status: e.status, Ms: float64(e.dur.Microseconds()) / 1000})
 	}
 	return out
-}
-
-// clipTo cuts p longer than n bytes at a rune boundary and marks the cut, as clipPath does.
-func clipTo(p string, n int) string {
-	if len(p) <= n {
-		return p
-	}
-	cut := n
-	for cut > 0 && !utf8.RuneStart(p[cut]) {
-		cut--
-	}
-	return p[:cut] + "…"
 }
