@@ -134,6 +134,60 @@ func TestInterceptor(t *testing.T) {
 	}
 }
 
+// A client that shuts its write side while the tunnel is opened (a request sent whole) is not gone: its early bytes
+// reach the proxy, upstream is half-closed and the answer comes back.
+func TestInterceptor_clientHalfClose(t *testing.T) {
+	a, b := tcpPair(t)
+	if _, err := io.WriteString(a, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.(*net.TCPConn).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	cancelled := false
+	early := &earlyReader{c: b, done: make(chan struct{})}
+	go early.run(func() { cancelled = true })
+	waittest.Done(t, "early reader ended on EOF", early.done)
+	if early.gone || cancelled || !early.eof || early.buf.String() != "hello" {
+		t.Errorf("gone %v, cancelled %v, eof %v, read %q", early.gone, cancelled, early.eof, early.buf.String())
+	}
+
+	proxy, targets := fakeProxy(t, http.StatusOK)
+	c := interceptRig(t, proxy, "example.org", port443)
+	if _, err := io.WriteString(c, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.(*net.TCPConn).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	waittest.Recv(t, "connect", targets)
+	got, err := io.ReadAll(c)
+	if err != nil || string(got) != "hello" {
+		t.Errorf("answer after the half-close %q %v", got, err)
+	}
+}
+
+// tcpPair is a connected pair of TCP connections on loopback.
+func tcpPair(t *testing.T) (net.Conn, net.Conn) {
+	t.Helper()
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	a, err := net.Dial("tcp4", l.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := l.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = a.Close(); _ = b.Close() })
+	_ = b.SetDeadline(time.Now().Add(30 * time.Second))
+	return a, b
+}
+
 // scriptedListener fails each accept with the next error of fail, until it is closed.
 type scriptedListener struct {
 	fail   <-chan error
