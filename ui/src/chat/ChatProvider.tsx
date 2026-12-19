@@ -50,6 +50,10 @@ export interface ChatState {
   chatId: string | null;
   openChat: (id: string | null) => void;
   chats: Chat[];
+  // The chat list failed to load (an empty list is not "no chats");
+  // reloadList asks again.
+  listError: ErrorCode | null;
+  reloadList: () => void;
   // The shown chat's title (its first question), empty while unknown.
   title: string;
   // The shown chat's stream, and its fold.
@@ -129,7 +133,9 @@ export function ChatProvider({
   const [askedAt, setAskedAt] = useState<{ chat: string; seq: number } | null>(
     null,
   );
-  const { chats: chatList, loaded, apply } = list;
+  const { chats: chatList, loaded, apply, error: listError } = list;
+  const reloadChats = list.reload;
+  const reloadList = useCallback(() => void reloadChats(), [reloadChats]);
   // The chat shown: the picked one as long as the list holds it. One the
   // server evicted while it was open is gone: the panel falls back to the
   // empty state and the stream closes with its chat id. One our own request
@@ -314,6 +320,8 @@ export function ChatProvider({
       chatId,
       openChat,
       chats: chatList,
+      listError,
+      reloadList,
       title: entry?.title ?? "",
       stream,
       folded,
@@ -337,6 +345,8 @@ export function ChatProvider({
       chatId,
       openChat,
       chatList,
+      listError,
+      reloadList,
       entry,
       stream,
       folded,

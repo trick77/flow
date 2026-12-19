@@ -51,6 +51,20 @@ function RecentList() {
         <span>{t("newChat")}</span>
       </button>
       <div className="pop-h">{t("recent")}</div>
+      {chat.listError && (
+        <div className="fc-fail" role="alert">
+          <span>
+            {t("listFailed")} {t(chat.listError, { ns: "errors" })}
+          </span>
+          <button
+            type="button"
+            className="btn sm ghost"
+            onClick={chat.reloadList}
+          >
+            {t("retry")}
+          </button>
+        </div>
+      )}
       {chat.chats.map((c) => {
         const current = c.id === chat.chatId;
         return (

@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { useEffect } from "react";
 
@@ -532,6 +533,23 @@ describe("Flow chat panel", () => {
     await waitFor(() =>
       expect(calls.filter((c) => c.url === "/api/chats")).toHaveLength(2),
     );
+  });
+
+  it("says when the recent chats could not be loaded and loads them again on Try again", async () => {
+    setup({
+      "GET /api/chats": [
+        json(500, { code: "internal" }),
+        json(200, [chat({ id: "c1", title: "Question 1" })]),
+      ],
+    });
+    openPanel();
+    toRecent();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(en.listFailed);
+    expect(alert).toHaveTextContent(errs.internal);
+    fireEvent.click(within(alert).getByRole("button", { name: en.retry }));
+    expect(await screen.findByText("Question 1")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("lists the recent chats, marks the open one and never mixes chats up", async () => {
