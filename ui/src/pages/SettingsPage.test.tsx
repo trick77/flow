@@ -292,6 +292,31 @@ describe("SettingsPage", () => {
     expect(box).toBeChecked();
   });
 
+  it("takes only the attribution from its save's answer", async () => {
+    serve(
+      profile,
+      [],
+      [
+        json(200, { ...profile, agentInstructions: "Be brief." }),
+        // Answered from before the instructions were saved.
+        json(200, { ...profile, claudeAttribution: true }),
+      ],
+    );
+    await renderPage("agent");
+    const area = openRow(en.instructions).getByLabelText(en.instructions);
+    fireEvent.change(area, { target: { value: "Be brief." } });
+    await saveRow(en.instructions);
+    expect(toggle(en.instructions)).toHaveTextContent("Be brief.");
+    const box = within(row(en.attributionLabel)).getByRole("checkbox", {
+      name: new RegExp(en.attribution),
+    });
+    await act(async () => {
+      fireEvent.click(box);
+    });
+    expect(box).toBeChecked();
+    expect(toggle(en.instructions)).toHaveTextContent("Be brief.");
+  });
+
   it("saves two open rows one after the other, neither overwriting the other", async () => {
     const calls = serve(
       profile,
