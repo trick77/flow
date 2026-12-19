@@ -31,7 +31,7 @@ export type UsageTurn = {
 
 // useTurnEnds counts the turns seen to end: the open one closed, or another
 // is open in its place.
-export function useTurnEnds(
+function useTurnEnds(
   { open, startedAt }: UsageTurn,
   onEnd: () => void,
 ): number {

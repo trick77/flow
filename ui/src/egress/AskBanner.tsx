@@ -31,7 +31,7 @@ function TimeLeft({ at }: { at: string }) {
 
 // ASK_BANNER_ID is the banner's element: the sidebar's network row brings it
 // into focus.
-export const ASK_BANNER_ID = "egress-asks";
+const ASK_BANNER_ID = "egress-asks";
 
 // focusAskBanner moves the focus to the banner, not to an answer in it (a
 // stray Enter must not allow a host). No banner: nothing happens.

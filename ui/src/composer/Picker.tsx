@@ -26,7 +26,7 @@ export interface PickerOption<T extends string> {
 
 // The search field of a long menu: its accessible name, its placeholder and
 // what it says when nothing matches.
-export interface PickerSearch {
+interface PickerSearch {
   label: string;
   placeholder: string;
   empty: string;
