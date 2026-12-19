@@ -155,7 +155,6 @@ function serve(
       if (method === "GET" && url === "/api/connections") {
         return json(200, {
           github: github(),
-          claude: { signedIn: false },
           apiKeys: keys,
         });
       }

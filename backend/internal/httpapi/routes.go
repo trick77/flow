@@ -62,7 +62,6 @@ var Routes = []Route{
 	{"GET", "/api/sessions/{sessionId}/archive-check", "checkArchive", "sessions", false, false, func(a *Areas) http.HandlerFunc { return a.Sessions.CheckArchive }},
 	{"GET", "/api/sessions/{sessionId}/recap", "getSessionRecap", "sessions", false, true, func(a *Areas) http.HandlerFunc { return a.Sessions.GetSessionRecap }},
 	{"POST", "/api/sessions/{sessionId}/seen", "markSessionSeen", "sessions", false, false, func(a *Areas) http.HandlerFunc { return a.Sessions.MarkSessionSeen }},
-	{"POST", "/api/sessions/{sessionId}/repos", "addSessionRepo", "sessions", false, false, func(a *Areas) http.HandlerFunc { return a.Sessions.AddSessionRepo }},
 
 	{"GET", "/api/events", "streamAppEvents", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.StreamAppEvents }},
 	{"GET", "/api/sessions/{sessionId}/events", "streamSessionEvents", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.StreamSessionEvents }},

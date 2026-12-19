@@ -679,16 +679,12 @@ type PullRequestRef struct {
 
 // ToolResult: Facts for the tool row's summary; each present only when the adapter knows it.
 type ToolResult struct {
-	Matches         int             `json:"matches,omitempty"`
-	MatchedRepos    int             `json:"matchedRepos,omitempty"`
-	Added           int             `json:"added,omitempty"`
-	Removed         int             `json:"removed,omitempty"`
-	Created         bool            `json:"created,omitempty"`
-	ExitCode        int             `json:"exitCode,omitempty"`
-	TestsPassed     int             `json:"testsPassed,omitempty"`
-	TestsFailed     int             `json:"testsFailed,omitempty"`
-	PullRequest     *PullRequestRef `json:"pullRequest,omitempty"`
-	SessionsStarted int             `json:"sessionsStarted,omitempty"`
+	Matches     int             `json:"matches,omitempty"`
+	Added       int             `json:"added,omitempty"`
+	Removed     int             `json:"removed,omitempty"`
+	Created     bool            `json:"created,omitempty"`
+	ExitCode    int             `json:"exitCode,omitempty"`
+	PullRequest *PullRequestRef `json:"pullRequest,omitempty"`
 }
 
 // ToolFinished is part of the contract.

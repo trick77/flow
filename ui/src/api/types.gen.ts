@@ -210,12 +210,6 @@ export interface GitHubConnection {
   noCode?: boolean;
 }
 
-/** Whether the home volume holds a Claude login; Flow never reads the token. */
-export interface ClaudeSignIn {
-  signedIn: boolean;
-  checkedAt?: string;
-}
-
 /**
  * claude_token: the subscription token from claude setup-token. anthropic: an Anthropic API key.
  * opencode_provider: an OpenCode provider key.
@@ -787,7 +781,6 @@ export const EGRESS_OUTCOME_VALUES: readonly EgressOutcome[] = ["allowed", "bloc
 
 export interface Connections {
   github: GitHubConnection;
-  claude: ClaudeSignIn;
   apiKeys: ApiKey[];
 }
 
@@ -1082,8 +1075,6 @@ export const SESSION_STATUS_VALUES: readonly SessionStatus[] = ["idle", "working
 export interface ModelInfo {
   id: string;
   label: string;
-  /** i18n key of the one-line description. */
-  descriptionCode?: string;
   /**
    * Provider of the stored key the model runs on (sets its env var); can differ from the provider id in
    * the model id.
@@ -1721,10 +1712,6 @@ export interface SessionUpdate {
 
 export interface SeenMark {
   seq: number;
-}
-
-export interface SessionRepoAdd {
-  repoId: string;
 }
 
 /**

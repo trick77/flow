@@ -1308,9 +1308,6 @@ a.spec-mark:hover {
   color: var(--color-faint);
   font-size: 0.75rem;
 }
-.tsrc.ok {
-  color: var(--color-success);
-}
 .tsrc.bad {
   color: var(--color-danger);
 }

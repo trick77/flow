@@ -526,15 +526,11 @@ export interface PullRequestRef {
 /** Facts for the tool row's summary; each present only when the adapter knows it. */
 export interface ToolResult {
   matches?: number;
-  matchedRepos?: number;
   added?: number;
   removed?: number;
   created?: boolean;
   exitCode?: number;
-  testsPassed?: number;
-  testsFailed?: number;
   pullRequest?: PullRequestRef;
-  sessionsStarted?: number;
 }
 
 export interface ToolFinished {

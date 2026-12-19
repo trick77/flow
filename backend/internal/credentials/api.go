@@ -10,8 +10,7 @@ import (
 
 // API implements httpapi.Connections: the API keys here (the Claude subscription token, the Anthropic API key and
 // OpenCode provider keys), the GitHub App routes through GitHub (package github). Without GitHub the GitHub routes
-// answer not_implemented and the connection is reported unavailable. The Claude sign-in is reported as not signed in
-// (nothing checks the home volume's login yet).
+// answer not_implemented and the connection is reported unavailable.
 type API struct {
 	httpapi.NotImplemented
 	Service *Service
@@ -31,10 +30,7 @@ func (a *API) GetConnections(w http.ResponseWriter, r *http.Request) {
 	if a.GitHub != nil {
 		gh = a.GitHub.Connection(r.Context())
 	}
-	httpapi.WriteJSON(w, http.StatusOK, apitypes.Connections{
-		Github:  gh,
-		Claude:  apitypes.ClaudeSignIn{SignedIn: false},
-		APIKeys: keys})
+	httpapi.WriteJSON(w, http.StatusOK, apitypes.Connections{Github: gh, APIKeys: keys})
 }
 
 // StartGitHubDeviceFlow implements httpapi.Connections.

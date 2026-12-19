@@ -287,17 +287,14 @@ describe("Timeline", () => {
     const events = fixtureEvents("events.jsonl");
     show(foldEvents({ ...emptyStream, events }));
     // The turn's text splits it: the steps before it, then the rest with the
-    // clock. The failed test run shows on the folded line.
-    fireEvent.click(
-      screen.getByRole("button", { name: line("4 steps", "1 failed") }),
-    );
+    // clock. A command that exited with a code is no failed step.
+    fireEvent.click(screen.getByRole("button", { name: "4 steps" }));
     fireEvent.click(
       screen.getByRole("button", {
         name: line("Worked for 6m 40s", "3 steps"),
       }),
     );
-    expect(row("tool:toolu_03")).toHaveTextContent("2 of 20 failed");
-    expect(row("tool:toolu_03").querySelector(".tsrc.bad")).not.toBeNull();
+    expect(row("tool:toolu_03").querySelector(".tsrc.bad")).toBeNull();
     expect(row("tool:toolu_05")).toHaveTextContent(
       "Subagent review migrations",
     );
