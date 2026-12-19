@@ -119,6 +119,7 @@ func failsWith(t *testing.T, what string, err error, code apitypes.ErrorCode) {
 // none of it.
 func TestComposition_createAndSpec(t *testing.T) {
 	explore := flowdproto.AgentSpec{Name: "Explore", Model: "claude-sonnet-5-5"}
+	review := flowdproto.AgentSpec{Name: "code-reviewer", Model: "claude-opus-5-5"}
 	accept := flowdproto.AgentSpec{Name: "acceptance-reviewer", Model: "claude-opus-5-5"}
 	for _, tc := range []struct {
 		model, composition, role, runs, mode string
@@ -126,11 +127,11 @@ func TestComposition_createAndSpec(t *testing.T) {
 	}{
 		{"orchestrated", "orchestrated", "orchestrator", "claude-fable-5-2", "auto", []flowdproto.AgentSpec{explore,
 			{Name: "implementer", Model: "claude-opus-5-5"},
-			{Name: "plan-reviewer", Model: "claude-opus-5-5"}, accept}},
+			{Name: "plan-reviewer", Model: "claude-opus-5-5"}, review, accept}},
 		{"orchestrated-opencode", "orchestrated-opencode", "orchestrator", "claude-fable-5-2", "auto",
-			[]flowdproto.AgentSpec{explore, accept}},
+			[]flowdproto.AgentSpec{explore, review, accept}},
 		{"orchestrated-mimo", "orchestrated-mimo", "orchestrator", "claude-fable-5-2", "auto",
-			[]flowdproto.AgentSpec{explore, accept}},
+			[]flowdproto.AgentSpec{explore, review, accept}},
 		{"m", "", "standard", "m", "auto", nil},
 	} {
 		r := newRig(t)

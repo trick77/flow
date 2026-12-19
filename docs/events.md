@@ -413,14 +413,14 @@ plan proposed with a higher version than a finished check's `read` makes the che
 orchestrator's check keeps its state (it does not check twice). `provider`/`model` = what the latest pass ran on: the
 `plan-reviewer` subagent's from the host's agent specs, a round's from its first session's `child.started` (none
 until it comes; the step names one model), a further pass by message the session of the message that counted it. Every other step a model runs names its latest pass's the same way:
-plan and code review the turn's (`turn.started`), units, fixes and a mock round of an implementer run the subagent's
+plan the turn's (`turn.started`), code review its `code-reviewer` subagent's (the turn's when the main thread ran the skill), units, fixes and a mock round of an implementer run the subagent's
 (none in the agent specs: the turn's), a started session's from its `child.started` (none until it comes; a message
 that runs it again, the same), a mock the orchestrator or a spec session's `mock-writer` writes the turn's; gate,
 merge, release, deploy and mock review name none. Units = implementer runs after
 the approval, a started session's ending only on its done or failed report or a `wait_for_sessions` answer telling
 it at rest (the answer withdraws the report), a delivered `send_message` to an implementer at rest running it again
-(across cycles too); code review = the orchestrator's own
-`code-review` Skill call that ended `ok` after the latest approval or a mock round of the cycle (its work is merged
+(across cycles too); code review = a
+`code-review` Skill call, the orchestrator's own or its `code-reviewer` subagent's (no other subagent's; a run without the call is none), that ended `ok` after the latest approval or a mock round of the cycle (its work is merged
 too; a unit started after it takes it back; a failed
 re-review keeps the earlier stamp); fixes = implementer runs after that review (shown, never blocking: one review per
 build); merge = a `gh pr merge` (not `--auto`) or a push to the default branch that ended ok; a refusal shows what it
@@ -593,7 +593,9 @@ step: `level` (its args' first word), `at` its start, `end`, `count` and `cut` o
 step gets them), `findings` read from the JSON array after `Result:` (`file` at most 200 bytes, `line`, `summary` at
 most 300 bytes; at most 32, the first ones kept, `count` still the whole). A cut output keeps the complete objects
 before the cut, no `count`. `count` is the array's length when the whole array parsed, else the `"summary":` keys
-counted. A call that failed or was stopped drops its pass. At most 8, the oldest dropped; a new cycle clears them.
+counted. A call that failed or was stopped drops its pass. Calls that overlap (one per worktree, side by side) each have
+their pass; the step runs until the last ended, is done when one ended `ok`, and its `count` is theirs together. A
+subagent's call still open at its turn's end counts as stopped. At most 8, the oldest dropped; a new cycle clears them.
 
 The gate's line (`gateLine`) is the last non-empty line the pre-push hook of the orchestrator's last foreground push
 printed when that push ended `ok` (`tool.finished.output`, ANSI escapes stripped, of a line rewritten with carriage
@@ -938,7 +940,7 @@ a call without `subagent_type` included, gets model `opus` and loses `effort`: b
 definition. A call with `subagent_type: "fork"` is refused (deny with a reason): the Agent tool ignores `model` and
 `effort` for a fork, so it would run on the session's model and effort, which the role does not
 allow. Not covered: a forked skill (`code-review`). It starts through the Skill tool, so neither the hook nor the policy
-sees it, and it runs on the session's model.
+sees it, and it runs on its caller's model: the `code-reviewer` subagent's, the session's when the main thread calls it.
 
 ## Notice codes
 

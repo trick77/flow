@@ -1462,10 +1462,11 @@ type CourseStep struct {
 	SelfRelease bool `json:"selfRelease,omitempty"`
 	// The provider of model.
 	Provider Provider `json:"provider,omitempty"`
-	// The model the step's latest pass ran on: plan, code_review the turn's; units, fixes, mock the implementer's
-	// (subagent or started session) or the turn's; plan_check the plan-reviewer subagent's or its review session's;
-	// acceptance the acceptance-reviewer subagent's. Absent on steps no model runs (gate, merge, release, deploy,
-	// mock_review), before a pass began, or when the host could not tell.
+	// The model the step's latest pass ran on: plan the turn's; code_review the code-reviewer subagent's, or the
+	// turn's when the main thread ran it; units, fixes, mock the implementer's (subagent or started session) or the
+	// turn's; plan_check the plan-reviewer subagent's or its review session's; acceptance the acceptance-reviewer
+	// subagent's. Absent on steps no model runs (gate, merge, release, deploy, mock_review), before a pass began, or
+	// when the host could not tell.
 	Model string `json:"model,omitempty"`
 }
 

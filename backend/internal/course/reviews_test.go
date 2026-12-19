@@ -558,3 +558,118 @@ func TestRound_checkAgainOneDelivered(t *testing.T) {
 		wantReplay(t, l)
 	}
 }
+
+// reviewer is a code-reviewer Agent call whose subagent began the skill as id+"s"; out ends the skill ok, "" leaves
+// it open.
+func (l *log) reviewer(id, out string) *log {
+	l.agent(id, "code-reviewer")
+	l.parent = id
+	defer func() { l.parent = "" }()
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: id + "s", Name: "Skill", Kind: event.ToolKindOther,
+		Input: raw(map[string]string{"skill": "code-review", "args": "medium /w origin/master...HEAD"})})
+	if out != "" {
+		l.add(event.KindToolFinished, event.ToolFinished{ToolID: id + "s", Status: event.ToolStatusOk, Output: out})
+	}
+	return l
+}
+
+// The skill run by the code-reviewer subagent is the code review, on the subagent's model; its findings are the
+// skill's own.
+func TestCodeReviewer_isTheReview(t *testing.T) {
+	m := Model{Provider: event.ProviderClaude, Model: "claude-opus-5-5"}
+	l := newLog(t)
+	l.f.CodeReviewer = m
+	l.proposed().approved().agent("u1", "implementer").done("u1").reviewer("r1", result(3)).done("r1")
+	s := want(t, l.f.Steps(nil), event.CourseStepIdCodeReview, event.CourseStateDone, 1)
+	if s.Count != 3 || s.Level != "medium" || s.Provider != m.Provider || s.Model != m.Model {
+		t.Errorf("step %+v", s)
+	}
+	if p := l.f.Passes(); len(p) != 1 || p[0].End == nil || len(p[0].Findings) != 3 {
+		t.Errorf("passes %+v", p)
+	}
+	l.agent("u2", "implementer").done("u2").reviewer("r2", result(0)).done("r2")
+	want(t, l.f.Steps(nil), event.CourseStepIdCodeReview, event.CourseStateDone, 2)
+}
+
+// No review: the subagent never called the skill, was stopped within it, or another subagent called it.
+func TestCodeReviewer_noReview(t *testing.T) {
+	for name, run := range map[string]func(*log){
+		"no skill call": func(l *log) { l.agent("r1", "code-reviewer").done("r1") },
+		"stopped within the skill": func(l *log) {
+			l.reviewer("r1", "").add(event.KindToolFinished, event.ToolFinished{ToolID: "r1", Status: event.ToolStatusError})
+		},
+		"another subagent's": func(l *log) {
+			l.agent("x1", "Explore")
+			l.parent = "x1"
+			l.review("s1", result(1))
+			l.parent = ""
+			l.done("x1")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1")
+			run(l)
+			want(t, l.f.Steps(nil), event.CourseStepIdCodeReview, event.CourseStatePending, 0)
+			if p := l.f.Passes(); len(p) != 0 {
+				t.Errorf("passes %+v", p)
+			}
+			l.reviewer("r9", result(1)).done("r9") // a retry counts
+			want(t, l.f.Steps(nil), event.CourseStepIdCodeReview, event.CourseStateDone, 0)
+		})
+	}
+}
+
+// Reviews of two worktrees side by side: both count, the step is done once the last ended, in whatever order; one
+// that fails or is stopped takes nothing from the other.
+func TestCodeReviewer_sideBySide(t *testing.T) {
+	end := func(l *log, id string, status event.ToolStatus, out string) {
+		l.parent = id
+		l.add(event.KindToolFinished, event.ToolFinished{ToolID: id + "s", Status: status, Output: out})
+		l.parent = ""
+		l.done(id)
+	}
+	for name, c := range map[string]struct {
+		first, second string // which run ends first, second
+		firstOK       bool
+		secondOK      bool
+		state         event.CourseState
+		count, passes int
+	}{
+		"in order":     {"a", "b", true, true, event.CourseStateDone, 5, 2},
+		"in reverse":   {"b", "a", true, true, event.CourseStateDone, 5, 2},
+		"second fails": {"a", "b", true, false, event.CourseStateDone, 2, 1},
+		"first fails":  {"a", "b", false, true, event.CourseStateDone, 3, 1},
+		"both fail":    {"a", "b", false, false, event.CourseStatePending, 0, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").reviewer("a", "").reviewer("b", "")
+			out := map[string]string{"a": result(2), "b": result(3)}
+			run := func(id string, ok bool) {
+				if ok {
+					end(l, id, event.ToolStatusOk, out[id])
+				} else {
+					end(l, id, event.ToolStatusError, "")
+				}
+			}
+			run(c.first, c.firstOK)
+			want(t, l.f.Steps(nil), event.CourseStepIdCodeReview, event.CourseStateRunning, 0)
+			run(c.second, c.secondOK)
+			s := want(t, l.f.Steps(nil), event.CourseStepIdCodeReview, c.state, 0)
+			if s.Count != c.count || len(l.f.Passes()) != c.passes {
+				t.Errorf("count %d, passes %+v", s.Count, l.f.Passes())
+			}
+		})
+	}
+}
+
+// A run whose end never came ends with its turn: it holds no later review open.
+func TestCodeReviewer_lostWithItsTurn(t *testing.T) {
+	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").reviewer("r1", "")
+	l.add(event.KindTurnEnded, event.TurnEnded{})
+	want(t, l.f.Steps(nil), event.CourseStepIdCodeReview, event.CourseStatePending, 0)
+	l.add(event.KindTurnStarted, event.TurnStarted{})
+	l.reviewer("r2", result(1)).done("r2")
+	if s := want(t, l.f.Steps(nil), event.CourseStepIdCodeReview, event.CourseStateDone, 0); s.Count != 1 {
+		t.Errorf("count %d", s.Count)
+	}
+}

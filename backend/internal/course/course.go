@@ -39,7 +39,8 @@ const (
 	agentImplementer = "implementer"
 	agentPlanReview  = "plan-reviewer"
 	agentAcceptance  = "acceptance-reviewer"
-	agentMockWriter  = "mock-writer" // a spec session's mock subagent
+	agentCodeReview  = "code-reviewer" // runs the code-review skill on its own model
+	agentMockWriter  = "mock-writer"   // a spec session's mock subagent
 	skillReview      = "code-review"
 )
 
@@ -200,6 +201,9 @@ type Fold struct {
 	// AcceptanceReviewer is the model the acceptance-reviewer subagent runs on, stamped on the acceptance step; zero:
 	// the session has no such subagent, its course no such step.
 	AcceptanceReviewer Model
+	// CodeReviewer is the model the code-reviewer subagent runs on, stamped on the code review it runs; zero: not
+	// known, the step names none.
+	CodeReviewer Model
 	// Deployable: the session may deploy and its project has a target on a deploy server, as Flow read it for this
 	// host's start. Without it a deploy call alone shows no deploy step (deployShown).
 	Deployable bool
@@ -248,8 +252,8 @@ type Fold struct {
 	creates    []create         // create_session calls waiting for their child.started, in order
 	children   map[string]bool  // implementer sessions started and not ended (done or failed), by session id
 	implement  map[string]Model // implementer sessions ever started, ended too, and their model: a message runs one again
-	reviewTool string           // the open code-review skill call
-	reviewWas  step             // the review step before its open call began: back to it when the call fails
+	review     reviewRound      // the code-review skill calls running side by side (one per worktree)
+	reviewers  map[string]bool  // code-reviewer Agent calls not finished, by tool id
 	checkTool  string           // the open plan-reviewer Agent call
 	checkChild bool             // a plan review session started and not yet waited for
 	mockTurn   string           // the turn of a round built with its turn's end while it runs ("": none): own write, spec mock-writer
@@ -290,7 +294,6 @@ type Fold struct {
 	pushFailed bool        // the last push call failed: a unit that starts now goes back from the gate
 	refusedCmd string      // the command the guard refused last: its call's end is no failed gate
 	fixed      bool        // a fix started since the last review began: the next review reviews it
-	reviewBack bool        // the open review call reviews fixes: the way back from them counts when it ends ok
 	checkOK    bool        // a plan reviewer call on this plan ended ok, none started since
 	// tried: a spec session's plan reviewer session call (create_session, send_message to its review session) ended
 	// in this cycle, whatever its outcome (PlanChecked); tryCalls: those calls still open, by tool id. Apart from the
@@ -547,6 +550,7 @@ func (f *Fold) work(git []Git) bool {
 // New is an empty course.
 func New() *Fold {
 	f := &Fold{steps: map[event.CourseStepId]*step{}, unitsOpen: map[string]bool{}, children: map[string]bool{},
+		reviewers: map[string]bool{},
 		implement: map[string]Model{}, sends: map[string]send{}, checkSends: map[string]checkWas{}, waits: map[string]bool{}, ends: map[string]string{}, deploys: map[string]deployCall{},
 		deployRuns: map[string]time.Time{}, runsSeen: map[string]time.Time{},
 		bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
@@ -896,6 +900,8 @@ func (f *Fold) apply(e event.Event) {
 	case *event.TurnEnded:
 		f.turnOpen = false
 		f.acceptanceGone() // a check still open ended with its turn, unanswered
+		clear(f.reviewers)
+		f.reviewsGone(at, func(r openReview) bool { return r.in != "" })
 		// A reviewer call still open ended with its turn.
 		if len(f.tryCalls) > 0 {
 			f.tried, f.tryCalls = true, nil
@@ -1110,6 +1116,8 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			f.checkSessionsGone()
 		case agentAcceptance:
 			f.acceptanceBegan(p, at)
+		case agentCodeReview:
+			f.reviewers[p.ToolID] = true // the skill call inside it is the review (childReview)
 		case agentMockWriter:
 			// A spec session names its mock: the run is a mock round from its start, whatever it writes. An
 			// orchestrator's runs tell by their writes alone. The round is built with the turn that ran it, as the
@@ -1221,27 +1229,7 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		f.deploys[p.ToolID] = deployStarted(p.Input, at)
 		f.deploySeen = true
 	case toolSkill:
-		if f.ship {
-			break // no code review step in a ship course
-		}
-		var in struct {
-			Skill string `json:"skill"`
-			Args  string `json:"args"`
-		}
-		_ = json.Unmarshal(p.Input, &in)
-		// Any review after the approval counts: the orchestrator may commit a fix itself, no unit. A unit that starts
-		// after it takes the stamp back (unitStarted). After a mock round the approval is taken back, but the round's
-		// commits are work a merge takes: a review of them counts too.
-		if f.spec || !isReviewSkill(in.Skill) || (!f.approved && !f.built() && !f.mockRan) {
-			break
-		}
-		f.reviewTool = p.ToolID
-		f.reviewWas = *f.steps[event.CourseStepIdCodeReview]
-		// The fixes are reviewed again: counted when this call ends ok.
-		f.reviewBack = f.fixed && f.reviewWas.state == event.CourseStateDone
-		s := f.begin(event.CourseStepIdCodeReview, at)
-		s.count, s.cut, s.level, s.commit, s.model = 0, false, firstWord(in.Args), "", f.turnModel
-		f.passBegan(s.level, at)
+		f.reviewBegan(p, at, "", f.turnModel)
 	default:
 		switch p.Kind {
 		case event.ToolKindEdit, event.ToolKindWrite:
@@ -1521,6 +1509,7 @@ func (f *Fold) childEvent(e event.Event) {
 	f.childFigures(e)
 	f.childWrite(e)
 	f.acceptanceHandback(e)
+	f.childReview(e)
 	f.runRound(e.ParentTool)
 }
 
@@ -1811,37 +1800,11 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		}
 	case p.ToolID == f.acc.tool:
 		f.acceptanceEnded(at, p)
-	case p.ToolID == f.reviewTool:
-		f.reviewTool = ""
-		s := f.steps[event.CourseStepIdCodeReview]
-		if p.Status != event.ToolStatusOk {
-			// A failed or stopped re-review leaves the earlier review's stamp as it was; its round still counts.
-			rounds := s.rounds
-			*s = f.reviewWas
-			s.rounds = rounds
-			if s.state == event.CourseStateRunning {
-				s.state = event.CourseStatePending
-			}
-			f.passGone()
-			break
-		}
-		if f.reviewBack {
-			// Once per round of fixes, however often the review runs.
-			f.fixed = false
-			f.back(event.CourseStepIdFixes, event.CourseStepIdCodeReview)
-		}
-		f.finish(event.CourseStepIdCodeReview, at)
-		s.commit, f.gitMoved = "", true // HEAD from git (SawGit): the log's lags a turn behind
-		list, n, full := reviewFindings(p.Output)
-		switch {
-		case p.OutputTruncated:
-			s.cut = true
-		case full:
-			s.count = n
-		default:
-			s.count = findings(p.Output)
-		}
-		f.passEnded(at, s.count, s.cut, list)
+	case f.reviewers[p.ToolID]:
+		delete(f.reviewers, p.ToolID)
+		f.reviewsGone(at, func(r openReview) bool { return r.in == p.ToolID }) // stopped within the skill
+	case f.reviewOpen(p.ToolID):
+		f.reviewEnded(at, p)
 	case f.checkSends[p.ToolID].session != "":
 		w := f.checkSends[p.ToolID]
 		delete(f.checkSends, p.ToolID)

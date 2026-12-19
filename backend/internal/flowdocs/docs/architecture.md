@@ -204,7 +204,9 @@ against targeted escapes.
   compositions, fixed, not configurable. All: the orchestrator runs on `claude-fable-5-2` (plans, briefs, checks,
   commits), subagent `Explore` on `claude-sonnet-5-5` (search; tools Read, Grep, Glob, Bash); a
   `plan-reviewer` without tools checks the plan once, from its text alone (answers `OBJECTIONS:`); the code review is
-  Claude Code's own `code-review` skill; a subagent `acceptance-reviewer` on `claude-opus-5-5` (Read, Grep, Glob,
+  Claude Code's own `code-review` skill, run by a subagent `code-reviewer` on `claude-opus-5-5` that does nothing else:
+  the skill runs on the model of whoever calls it (measured on Claude Code 2.1.341), and called by the orchestrator it
+  was 69 % of a session's Fable spend (three sessions, 19.12.2026); a subagent `acceptance-reviewer` on `claude-opus-5-5` (Read, Grep, Glob,
   Bash) checks a build from a spec against it, defined only there. Why: a fresh context per step re-read the code every time (measured: 19.5 min
   to a small request's first plan), so whatever the next step needs again stays in one warm
   context. A row keeps the model and effort it was created with; subagents and role text always come from the current
@@ -229,7 +231,7 @@ against targeted escapes.
   descriptions, prompts and tools) lives in `host/claude/roles.go`; an agent definition's empty `tools` list means no
   tools, a missing one all. What Flow enforces: the model and effort of every subagent call (`docs/events.md`, "Subagents
   in the foreground"; not a forked skill's, such as `code-review`: it starts through the Skill tool, which neither the
-  hook nor the policy sees, and runs on the session's model); that only the main thread proposes a plan (a subagent's
+  hook nor the policy sees, and runs on its caller's model); that only the main thread proposes a plan (a subagent's
   `ExitPlanMode` is denied); that it starts from an approved spec ("Session kind", "From a spec"), in `auto` as every
   build from a spec; `auto` after a plan approval without a mode, as for
   any session started in plan: the host names a mode in every approval, the session's mode when no longer plan, else
@@ -2996,7 +2998,8 @@ What happens between the owner's request and the merge, in order. The wording th
    as a commit of its own. A session started with no role is a unit that runs on its own while the orchestrator goes
    on: its own worktree and branch, its own turns, visible to the owner; its report arrives as a message, and once
    its work is merged or pushed the orchestrator ends it.
-5. **Code review.** Once per worktree with changes, Claude Code's own `code-review` skill (the findings all go back
+5. **Code review.** Once per worktree with changes, Claude Code's own `code-review` skill, run by the `code-reviewer`
+   subagent on its model (the findings all go back
    as one brief; their fixes get no new review).
 6. **Acceptance** (from an approved spec that names acceptance criteria). The review's fixes committed, before the
    push: an `acceptance-reviewer` subagent, in every composition, reads the spec and the diff and answers per

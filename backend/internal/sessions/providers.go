@@ -68,6 +68,7 @@ var providerSpecs = providerTable{
 					exploreRole,
 					{Name: implementerName, Model: apitypes.ModelOpus},
 					{Name: planReviewerName, Model: apitypes.ModelOpus},
+					codeReviewRole,
 					acceptanceRole,
 				},
 			},
@@ -79,6 +80,7 @@ var providerSpecs = providerTable{
 					{Name: implementerName, Provider: apitypes.ProviderOpencode, Session: true,
 						Model: opencodeDefaultModel},
 					{Name: planReviewerName, Provider: apitypes.ProviderOpencode, Session: true},
+					codeReviewRole,
 					acceptanceRole,
 				},
 			},
@@ -90,6 +92,7 @@ var providerSpecs = providerTable{
 					{Name: implementerName, Provider: apitypes.ProviderOpencode, Session: true,
 						Model: opencodeMimoModel},
 					{Name: planReviewerName, Provider: apitypes.ProviderOpencode, Session: true},
+					codeReviewRole,
 					acceptanceRole,
 				},
 			},
@@ -132,6 +135,8 @@ var (
 	// acceptanceRole checks a build from a spec against it: a subagent of the orchestrator's process in every
 	// composition, as every orchestrator runs on Claude.
 	acceptanceRole = apitypes.CompositionRole{Name: "acceptance-reviewer", Model: apitypes.ModelOpus}
+	// codeReviewRole runs the code review off the orchestrator's model, in every composition.
+	codeReviewRole = apitypes.CompositionRole{Name: "code-reviewer", Model: apitypes.ModelOpus}
 )
 
 // The names of a composition's implementer and plan reviewer roles.

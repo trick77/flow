@@ -44,6 +44,7 @@ const roleKeys: Partial<
     | "wayRoleOrchestrator"
     | "wayRoleImplementer"
     | "wayRolePlanReviewer"
+    | "wayRoleCodeReview"
     | "wayRoleAcceptance"
     | "wayRoleExplore"
   >
@@ -51,6 +52,7 @@ const roleKeys: Partial<
   orchestrator: "wayRoleOrchestrator",
   implementer: "wayRoleImplementer",
   "plan-reviewer": "wayRolePlanReviewer",
+  "code-reviewer": "wayRoleCodeReview",
   "acceptance-reviewer": "wayRoleAcceptance",
   Explore: "wayRoleExplore",
 };

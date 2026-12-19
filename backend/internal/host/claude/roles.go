@@ -2,6 +2,7 @@ package claude
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/apitypes"
@@ -58,6 +59,9 @@ var orchestratorAgents = map[string]roleAgent{
 	"plan-reviewer": {description: planReviewerDescription, prompt: adapterkit.PlanReviewerPrompt, tools: []string{}},
 	AcceptanceReviewer: {description: acceptanceDescription, prompt: adapterkit.AcceptancePrompt,
 		tools: []string{"Read", "Grep", "Glob", "Bash"}, disallowedTools: []string{endSessionTool, deployTool}},
+	// No tool list: the skill it runs brings what it needs.
+	CodeReviewer: {description: codeReviewerDescription, prompt: codeReviewerPrompt,
+		disallowedTools: []string{"Edit", "MultiEdit", "Write", "NotebookEdit", endSessionTool, deployTool}},
 }
 
 // Role is what a session's role adds to its start: the role's text, its subagents' definitions (one per entry whose
@@ -90,8 +94,11 @@ func Role(role string, agents []flowdproto.AgentSpec, fromSpec bool) (prompt str
 			fromSpec && a.Name == "plan-reviewer" || !fromSpec && a.Name == AcceptanceReviewer {
 			continue
 		}
-		if a.Name == AcceptanceReviewer {
+		switch a.Name {
+		case AcceptanceReviewer:
 			prompt += "\n" + acceptanceRules
+		case CodeReviewer: // an older server names none: the orchestrator runs the skill itself
+			prompt = strings.Replace(prompt, reviewBySkill, reviewByAgent, 1)
 		}
 		if defs == nil {
 			defs = map[string]Agent{}
@@ -150,9 +157,13 @@ const (
 		"Explore before briefing; never brief \"find where X\". " +
 		"Exception: a one-line change in one file you make yourself.\n"
 	reviewRules = "- Code review: last unit committed and the full check green → before you push or call the work done, " +
-		"the `code-review` skill, once per worktree with changes: name its path, `<base>...HEAD` and that the " +
-		"repository's AGENTS.md counts as rules. None for a branch holding only your own one-line changes. All findings " +
+		reviewBySkill + ", `<base>...HEAD` and that the repository's AGENTS.md counts as rules. None for a branch holding only your own one-line changes. All findings " +
 		"that hold go out as ONE brief; their fixes get no new review unless the owner's rules ask for one.\n"
+	reviewBySkill = "the `code-review` skill, once per worktree with changes: name its path"
+	// reviewByAgent replaces reviewBySkill with a code-reviewer subagent: the skill runs on the model of whoever calls
+	// it, and on the orchestrator's it was two thirds of a session's spend on that model (measured 19.12.2026).
+	reviewByAgent = "the `" + CodeReviewer + "` subagent, never the `code-review` skill yourself, once per worktree " +
+		"with changes. Its prompt is the skill's arguments and nothing else: the level first, then the worktree's path"
 	// acceptanceRules ends the text of a session from an approved spec. The orchestrator wrote the briefs, so it would
 	// miss again what they miss: a fresh context judges, the orchestrator acts on it.
 	acceptanceRules = "- Acceptance, for a spec with acceptance criteria (AC-1, …): the code review's fixes committed → before you push, " +
@@ -261,6 +272,16 @@ const implementerPrompt = `You get one brief (Goal / Files / Change / Constraint
   OPEN: <what the orchestrator has to know or decide, or "none">`
 
 const planReviewerDescription = "Checks a finished plan once, from its text alone, no tools. Reports OBJECTIONS: n."
+
+// CodeReviewer is the subagent that runs the code-review skill on its own model.
+const CodeReviewer = "code-reviewer"
+
+const codeReviewerDescription = "Runs the `code-review` skill once on the arguments it is given and hands back the " +
+	"findings. Changes nothing."
+
+const codeReviewerPrompt = "Call the `Skill` tool exactly once: skill `code-review`, args your brief word for word. " +
+	"Nothing else: no review of your own, no file changes, no second run. Your answer is the skill's result, word for " +
+	"word. The skill failed: say so and quote the error."
 
 // AcceptanceReviewer is the subagent that checks what was built against the approved spec.
 const AcceptanceReviewer = "acceptance-reviewer"

@@ -68,6 +68,7 @@ const catalog = {
               session: true,
               model: "mimo-v2.6-pro",
             },
+            { name: "code-reviewer", model: "claude-opus-5-5" },
             { name: "acceptance-reviewer", model: "claude-opus-5-5" },
           ],
         },
@@ -151,6 +152,12 @@ describe("useWayView", () => {
         note: "own session per unit",
       },
       {
+        name: "Code review",
+        model: "Opus 5.5",
+        via: "subagent",
+        note: undefined,
+      },
+      {
         name: "Acceptance",
         model: "Opus 5.5",
         via: "subagent",
@@ -214,7 +221,7 @@ describe("the way in the recap", () => {
     expect(pop).toHaveClass("way-pop");
     expect(pop).toHaveTextContent("yes: Plan up front");
     expect(pop).toHaveTextContent("yes: Plan checkin the spec session");
-    expect(pop).toHaveTextContent("yes: Code reviewby the orchestrator");
+    expect(pop).toHaveTextContent("yes: Code reviewby a reviewer of its own");
     expect(pop).toHaveTextContent("ImplementerDeepSeek Flash");
 
     fireEvent.keyDown(pop, { key: "Escape" });

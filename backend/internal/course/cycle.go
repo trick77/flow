@@ -98,7 +98,8 @@ func (f *Fold) openCycle(m mark, planned bool) {
 	clear(f.pushMarks)
 	// A child of the old cycle that reports later counts for nothing here. A plan check kept above keeps its call or
 	// session: its end still counts. An implementer stays one: a message hands it the new plan's units.
-	f.unitsOpen, f.creates, f.children, f.reviewTool = map[string]bool{}, nil, map[string]bool{}, ""
+	f.unitsOpen, f.creates, f.children, f.review = map[string]bool{}, nil, map[string]bool{}, reviewRound{}
+	clear(f.reviewers)
 	f.sends = map[string]send{}
 	// A message to a reviewer still out puts back no check of the old cycle's: its pass stands as counted.
 	f.checkSends = map[string]checkWas{}

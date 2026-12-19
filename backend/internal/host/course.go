@@ -88,7 +88,7 @@ func shapedCourse(spec Spec) *course.Fold {
 		return course.Model{Provider: spec.Session.Provider, Model: spec.Session.Agents[i].Model}
 	}
 	f.PlanReviewer, f.Implementer = agent("plan-reviewer"), agent("implementer")
-	f.AcceptanceReviewer = agent(claude.AcceptanceReviewer)
+	f.AcceptanceReviewer, f.CodeReviewer = agent(claude.AcceptanceReviewer), agent(claude.CodeReviewer)
 	return f
 }
 
@@ -666,7 +666,7 @@ func refusal(missing []event.CourseStepId, head string, unpushed []string, noHoo
 	for _, id := range missing {
 		switch id {
 		case event.CourseStepIdCodeReview:
-			parts = append(parts, "no code review ran after the last implementer unit (run the code-review skill first)")
+			parts = append(parts, "no code review ran after the last implementer unit (run the code review first)")
 		case event.CourseStepIdGate:
 			if m.NoVerify {
 				parts = append(parts, "git push --no-verify skips the pre-push gate (push without it)")
