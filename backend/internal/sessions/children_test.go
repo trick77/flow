@@ -1119,6 +1119,37 @@ func TestChildCreate_specRoundRefuses(t *testing.T) {
 	}
 }
 
+// A done note still held for its quiet time when the session ends is told as the follower goes, not cut off with it.
+func TestEndLocked_heldDoneNoteIsTold(t *testing.T) {
+	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
+	r.svc.doneQuiet = time.Hour // held until the end
+	var mu sync.Mutex
+	var told []string
+	r.svc.Notify = func(id, what string, _ NoteDetail) {
+		mu.Lock()
+		defer mu.Unlock()
+		told = append(told, id+" "+what)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(func() {
+		cancel()
+		r.svc.WaitFollowers()
+	})
+	if err := r.svc.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c := worker(t, r, "c1", lead)
+	eventually(t, "the worker's turn ends done", func() bool { return row(t, r, c.ID).Status == "done" })
+	if err := r.svc.endLocked(t.Context(), c.ID); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the held done note told", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Contains(told, c.ID+" "+NoteDone)
+	})
+}
+
 // An ended session's follower mirrors what the stop logged and then goes, with its stream: it no longer waits for
 // the parent's archive.
 func TestEndLocked_followerCatchesUpAndGoes(t *testing.T) {
