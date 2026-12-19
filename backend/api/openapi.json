@@ -404,8 +404,8 @@
     "/api/signals": {
       "get": {
         "tags": ["signals"], "operationId": "listSignals", "x-flow-area": "signals",
-        "summary": "Signals", "description": "The signals, newest first; Flow keeps them 90 days. filter picks which: open (default) is what runs or needs the owner, done the ended and acknowledged ones, all both.",
-        "parameters": [{ "name": "filter", "in": "query", "required": false, "description": "open, done or all; default open.", "schema": { "type": "string", "enum": ["open", "done", "all"] } }],
+        "summary": "Signals", "description": "The signals, newest first; Flow keeps them 90 days. filter picks which: open is what runs or needs the owner, done the ended and acknowledged ones, all (default) both.",
+        "parameters": [{ "name": "filter", "in": "query", "required": false, "description": "open, done or all; default all.", "schema": { "type": "string", "enum": ["open", "done", "all"] } }],
         "responses": { "200": { "description": "The signals.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignalList" } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },

@@ -34,9 +34,9 @@ CREATE TABLE signal_deliveries (
 -- report), failed (the session failed, could not be started or ran too long), unmatched (no project holds the repo,
 -- no session was started). reported_outcome and summary are the agent's report; error is a code. project_name and
 -- ship are the ones at the start: the row outlives its project and its session. deployed_at is the deploy Flow saw
--- succeed, waited_at when the signal began waiting for the owner's release and deploy. archive_pending: a nothing
--- target whose session is still to be archived, archive_tries the attempts so far. acknowledged_at: the owner has
--- seen a target that counts for attention.
+-- succeed, waited_at when the session was last seen waiting for the owner (the run's time limit counts from it).
+-- archive_pending: a nothing target whose session is still to be archived, archive_tries the attempts so far.
+-- acknowledged_at: the owner has seen a target that counts for attention.
 CREATE TABLE signal_targets (
     id               TEXT PRIMARY KEY NOT NULL,
     repo             TEXT NOT NULL,

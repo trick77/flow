@@ -402,6 +402,27 @@ in sight).
 Limits: no rollback (compose keeps naming `:latest`, the agent writes no files), public images only, the agent does
 not update itself.
 
+## Signals (Radar)
+
+Radar (`trick77/radar`) is a vulnerability scanner that pushes its findings at Flow, where one unattended session
+per affected repository fixes them and, where the project allows it, releases and deploys (docs/architecture.md,
+"Signals"). On the Radar side set the hook in its environment:
+
+- `BACKEND_HOOK_URL=https://<flow>/api/signals/radar`
+- `BACKEND_HOOK_TOKEN=<the token>`: made in Flow under Settings › Signals and shown there once (a new one replaces
+  the old at once, so make it while Radar is at hand to take it down).
+- `BACKEND_MCP_TOKEN` stays set: the `radar` MCP server answers the signal sessions through it.
+
+In Flow, enter Radar under Settings › MCP servers (name `radar`, its URL, the token header) but activate it for no
+project: Flow loads it in the signal sessions alone, where its tools tell the agent what Radar knows. Choose that
+server under Settings › Signals, together with the inbound's switch (off answers every push forbidden) and the
+per-project switch "Release and deploy", off by default. On, a signal session merges, releases and deploys the
+fixed version without asking (the owner's standing word for that project, in the prompt); off, it stops after the
+merge and says so in its report, and the release and deploy are yours.
+
+Radar retries every non-2xx answer for 72 hours: a push Flow could not store arrives again later. One whose
+`Idempotency-Key` Flow has seen is answered 202 and changes nothing.
+
 ## Backup
 
 Flow brings no backup of its own; the host's file backup reads its data, made consistent first:
