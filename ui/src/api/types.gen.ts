@@ -2618,8 +2618,6 @@ export interface SystemStatus {
 export interface SystemLive {
   /** CPU pressure, some, avg10, percent. */
   cpuSomeAvg10: number;
-  /** CPU pressure, full, avg10, percent. */
-  cpuFullAvg10: number;
   /** Memory in use, bytes. */
   memCurrent: number;
   /** The memory limit, bytes; 0: no limit. */

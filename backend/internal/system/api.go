@@ -168,7 +168,7 @@ func (a *API) readLive(ctx context.Context) *apitypes.SystemLive {
 		a.log().Debug("system live: stats", logging.Err(err))
 		return nil
 	}
-	out := &apitypes.SystemLive{CPUSomeAvg10: st.CPUSomeAvg10, CPUFullAvg10: st.CPUFullAvg10,
+	out := &apitypes.SystemLive{CPUSomeAvg10: st.CPUSomeAvg10,
 		MemCurrent: st.MemCurrent, MemMax: st.MemMax, Disks: []apitypes.SystemDisk{}, Sizes: a.sizes(ctx, st.Sizes),
 		SizedAt: st.SizedAt}
 	if is, err := a.States.State(ctx, a.instance()); err == nil {

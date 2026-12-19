@@ -90,7 +90,7 @@ func TestSampler(t *testing.T) {
 		stop := start(s)
 		defer stop()
 		got := rows(t, st)
-		want := Sample{CPUSomeAvg10: stats.CPUSomeAvg10, CPUFullAvg10: stats.CPUFullAvg10,
+		want := Sample{CPUSomeAvg10: stats.CPUSomeAvg10,
 			MemCurrent: stats.MemCurrent, MemMax: stats.MemMax, Processes: 7, ProcessLimit: 4096}
 		if len(got) != 1 || !got[0].At.Equal(started) {
 			t.Fatalf("rows after start = %+v, want one at %v", got, started)

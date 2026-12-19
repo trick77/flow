@@ -2945,8 +2945,6 @@ type SystemStatus struct {
 type SystemLive struct {
 	// CPU pressure, some, avg10, percent.
 	CPUSomeAvg10 float64 `json:"cpuSomeAvg10"`
-	// CPU pressure, full, avg10, percent.
-	CPUFullAvg10 float64 `json:"cpuFullAvg10"`
 	// Memory in use, bytes.
 	MemCurrent int64 `json:"memCurrent"`
 	// The memory limit, bytes; 0: no limit.
