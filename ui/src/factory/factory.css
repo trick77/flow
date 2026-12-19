@@ -1,0 +1,471 @@
+/* The factory view: an orchestrator session as one quiet timeline. The page
+   frame, cards, facts and pill come from the app's pages and signals styles;
+   everything here is scoped under .factory. */
+
+.factory {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.factory .page {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.factory .page-in {
+  flex: 1 0 auto;
+  width: 100%;
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 28px 0 32px;
+}
+
+.factory .page-head {
+  min-width: 0;
+}
+
+.factory .sig-head {
+  margin-bottom: 4px;
+}
+
+.factory .page-title,
+.factory .page-lead {
+  overflow-wrap: anywhere;
+}
+
+.factory .page-lead .mono {
+  font-size: 0.8125rem;
+}
+
+.factory .d-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.factory .d-main,
+.factory .d-side {
+  min-width: 0;
+}
+
+.factory .d-side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.factory .recap-line {
+  display: block;
+  margin: -8px 0 14px;
+}
+
+.factory .d-side > .recap-note {
+  display: none;
+}
+
+.factory .d-side > .recap-way-only {
+  display: none;
+}
+
+@media (min-width: 1080px) {
+  .factory .d-grid {
+    grid-template-columns: minmax(0, 1fr) 260px;
+  }
+  .factory .recap-line {
+    display: none;
+  }
+  .factory .d-side > .recap-note {
+    display: flex;
+  }
+  .factory .d-side > .recap-way-only {
+    display: block;
+  }
+}
+
+/* The Run card. */
+.factory .tline {
+  padding: 2px 14px 8px;
+}
+
+.factory .tl-row {
+  grid-template-columns: 16px 40px minmax(0, 1fr);
+}
+
+.factory .tl-row .tl-time {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.factory .tl-row.run .tl-dot::after {
+  border-color: var(--color-rain);
+  background: var(--color-rain);
+  animation: status-pulse 1.4s ease-in-out infinite;
+}
+
+.factory .tl-row.fail .tl-dot::after {
+  border-color: var(--color-danger);
+  background: var(--color-danger);
+}
+
+.factory .tl-row.skip .tl-time {
+  color: var(--color-faint);
+}
+
+.factory .tl-body {
+  min-width: 0;
+}
+
+.factory .tl-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 2px 12px;
+  min-width: 0;
+}
+
+.factory .tl-line .tl-step {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.factory .tl-step .s {
+  overflow-wrap: anywhere;
+}
+
+.factory .tl-step .x {
+  margin-left: 4px;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.factory .tl-plain {
+  flex: 0 1 auto;
+  max-width: 100%;
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.factory .tl-row.skip .tl-plain {
+  color: var(--color-faint);
+}
+
+.factory .tl-body > details > summary {
+  list-style: none;
+  cursor: pointer;
+  border-radius: 6px;
+}
+
+.factory .tl-body > details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.factory .tl-body > details > summary:hover .tl-step {
+  color: var(--color-ink);
+}
+
+.factory .fchev {
+  width: 12px;
+  height: 12px;
+  margin-left: 4px;
+  color: var(--color-faint);
+  vertical-align: -1px;
+  transition: transform 0.15s;
+}
+
+.factory details[open] > summary .fchev {
+  transform: rotate(90deg);
+}
+
+/* Passes and runs under a step. */
+.factory .subs {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.factory .subs > li {
+  padding: 4px 0 4px 16px;
+}
+
+.factory .subs .tl-step {
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+}
+
+.factory .subs .tl-step .s {
+  font-size: 0.75rem;
+  line-height: 18px;
+}
+
+.factory .kid-id {
+  margin-right: 4px;
+  color: var(--color-ink-bright);
+  font-weight: 500;
+}
+
+.factory .doing {
+  display: inline-flex;
+  align-items: center;
+  color: var(--color-rain);
+}
+
+.factory .fdot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+}
+
+.factory .fdot.run {
+  background: var(--color-rain);
+  animation: status-pulse 1.4s ease-in-out infinite;
+}
+
+.factory .bad {
+  color: var(--color-danger);
+}
+
+.factory .fsep {
+  margin: 0 5px;
+  color: var(--color-faint);
+}
+
+.factory .counts {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+
+.factory .add {
+  color: var(--color-success);
+}
+
+.factory .del {
+  color: var(--color-danger);
+}
+
+.factory .flnk {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-ink-dim);
+  font: inherit;
+  cursor: pointer;
+}
+
+.factory .flnk:hover {
+  color: var(--color-ink);
+  text-decoration: underline;
+}
+
+/* The Run card's foot: Orchestrating, Earlier, Total. */
+.factory .run-foot {
+  margin-top: 2px;
+  padding: 4px 14px 8px;
+  border-top: 1px solid var(--color-border);
+}
+
+.factory .sumrow {
+  padding: 6px 0;
+}
+
+.factory .sumrow .tl-step {
+  color: var(--color-ink-dim);
+}
+
+.factory details.earlier > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.factory details.earlier > summary::-webkit-details-marker {
+  display: none;
+}
+
+.factory .sumrow.total {
+  margin-top: 2px;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border);
+}
+
+.factory .sumrow.total .tl-step,
+.factory .sumrow.total .tl-plain {
+  color: var(--color-ink-bright);
+  font-weight: 500;
+}
+
+.factory .sumrow.total .tl-step .s {
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The Summary card's model rows. */
+.factory .brk {
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--color-border);
+}
+
+.factory .brk-h {
+  margin: 0 0 8px;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
+.factory .model-rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 7px 10px;
+  align-items: center;
+  font-size: 0.75rem;
+}
+
+.factory .model-row {
+  display: contents;
+}
+
+.factory .model-row .nm {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-ink-dim);
+}
+
+.factory .model-row .amt {
+  color: var(--color-ink-warm);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.factory .asof {
+  color: var(--color-muted);
+}
+
+.factory .stale-hint {
+  display: block;
+  color: var(--color-muted-2);
+  font-size: 0.6875rem;
+}
+
+/* Next and Latest. */
+.factory .card-you {
+  border-color: var(--color-sun-line);
+}
+
+.factory .next-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 14px 4px;
+  color: var(--color-ink-bright);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.factory .next-line.run::before,
+.factory .next-line.you::before {
+  content: "";
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.factory .next-line.run::before {
+  background: var(--color-rain);
+  animation: status-pulse 1.4s ease-in-out infinite;
+}
+
+.factory .next-line.you::before {
+  background: var(--color-sun);
+}
+
+.factory .said-q {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  margin: 0 14px 8px;
+  padding-left: 9px;
+  border-left: 2px solid var(--color-border-strong);
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.factory .said-q b {
+  color: var(--color-muted-2);
+  font-weight: 400;
+}
+
+.factory .said {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+  line-clamp: 6;
+  margin: 0;
+  padding: 0 14px 12px;
+  color: var(--color-ink-warm);
+  font-family: var(--font-serif);
+  font-size: 0.875rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.factory .said.quiet {
+  color: var(--color-muted);
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+}
+
+/* Conversation and docked composer. */
+.factory .factory-conversation {
+  max-height: min(65vh, 640px);
+  overflow: auto;
+  border-top: 1px solid var(--color-border);
+  min-width: 0;
+}
+
+.factory .dock-in {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  max-width: 920px;
+  margin: 0 auto;
+}
+
+.factory .dock-slot {
+  min-width: 0;
+}
+
+.factory .dock-pad {
+  display: none;
+}
+
+@media (min-width: 1080px) {
+  .factory .dock-in {
+    grid-template-columns: minmax(0, 1fr) 260px;
+  }
+  .factory .dock-pad {
+    display: block;
+  }
+}
