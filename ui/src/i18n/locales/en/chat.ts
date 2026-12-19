@@ -28,6 +28,7 @@ export const chat = {
   // The recent chats.
   open: "Open",
   kept: "Only the last 5 chats are kept.",
+  listFailed: "The chats could not be loaded.",
   when: "{{date}} · {{time}}",
   // The search step's line: its verb, then the count or the place.
   searchedVerb: "Searched",
