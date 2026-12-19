@@ -161,7 +161,7 @@ func (s *Service) call(ctx context.Context, task, sessionID, projectID string,
 	}
 	var a answer
 	if err != nil {
-		row.Outcome, row.ErrorClass = metering.HelperError, errorClass(cctx, err)
+		row.Outcome, row.ErrorClass = metering.HelperError, ErrorClass(cctx, err)
 	} else if resp != nil {
 		a = answer{text: resp.Content, finish: resp.FinishReason}
 		s.checkUsage(task, resp.Usage)
@@ -232,8 +232,9 @@ func deref(n *int64) int64 {
 	return *n
 }
 
-// errorClass is a metering code for a failed call: the bound that ended it, or llmwire's class of the answer.
-func errorClass(ctx context.Context, err error) string {
+// ErrorClass is a metering code for a failed call: the bound that ended it, or llmwire's class of the answer. Every
+// writer of metering_helper_calls.error_class (decide too) names failures by it, one vocabulary in one column.
+func ErrorClass(ctx context.Context, err error) string {
 	switch {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) ||
 		errors.Is(err, llmwire.ErrNoResponseHeaders) || errors.Is(err, llmwire.ErrStreamIdle) ||

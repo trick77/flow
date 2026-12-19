@@ -17,6 +17,7 @@ import (
 
 	"github.com/trick77/toolkit/llmwire"
 
+	"github.com/trick77/flow/internal/helper"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/redact"
 )
@@ -34,6 +35,9 @@ const KeyEnv = "LLMWIRE_OPENAI_API_KEY"
 // read 2026-12-13); output is free. Cached input is priced at the same rate until its own price is read: the cost
 // is then an upper bound, never under.
 const inputUSDPerToken = 0.10 / 1e6
+
+// meterTimeout bounds the metering write after a call, as helper's does.
+const meterTimeout = 5 * time.Second
 
 // InputRunes caps the text one call sends: a message, a report or an agent's final reply, never a whole log.
 const InputRunes = 6000
@@ -188,11 +192,13 @@ func (c *Client) Ask(ctx context.Context, task, sessionID, projectID string, q Q
 			row.ErrorClass = "refusal"
 		}
 	} else {
-		row.Outcome, row.ErrorClass = metering.HelperError, errorClass(ctx, err)
+		row.Outcome, row.ErrorClass = metering.HelperError, helper.ErrorClass(ctx, err)
 	}
-	// A call the caller cancelled (a shutdown) is not metered; one past its deadline was sent and is.
+	// A call the caller cancelled (a shutdown) is not metered; one past its deadline was sent and is, on a bound of
+	// its own: a write that never returns would hold this worker for good.
 	if !errors.Is(ctx.Err(), context.Canceled) && c.Meter != nil {
-		mctx := context.WithoutCancel(ctx)
+		mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), meterTimeout)
+		defer cancel()
 		if merr := c.Meter.RecordHelperCall(mctx, row); merr != nil {
 			c.logger().Warn("decide: metering the call", "task", task, "err", merr)
 		}
@@ -243,20 +249,6 @@ func hasValue(opts []Option, v string) bool {
 		}
 	}
 	return false
-}
-
-// errorClass names a failed call for the ledger.
-func errorClass(ctx context.Context, err error) string {
-	var ae *llmwire.APIError
-	switch {
-	case errors.Is(ctx.Err(), context.Canceled):
-		return "canceled"
-	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
-		return "timeout"
-	case errors.As(err, &ae) && ae.StatusCode > 0:
-		return fmt.Sprintf("http_%d", ae.StatusCode)
-	}
-	return "transport"
 }
 
 func (c *Client) now() time.Time {

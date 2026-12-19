@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/trick77/toolkit/llmwire"
@@ -152,11 +153,11 @@ func TestAskUnusable(t *testing.T) {
 
 func TestAskFailure(t *testing.T) {
 	m := &rows{}
-	f := &fakeCaller{err: &llmwire.APIError{StatusCode: 503}}
+	f := &fakeCaller{err: &llmwire.APIError{StatusCode: 503, Class: llmwire.ErrUpstream}}
 	if _, err := (&Client{Caller: f, Meter: m}).Ask(context.Background(), "t", "", "p", pick, "x"); err == nil {
 		t.Fatal("no error")
 	}
-	if r := m.list[0]; r.Outcome != metering.HelperError || r.ErrorClass != "http_503" || r.CostUSD != nil {
+	if r := m.list[0]; r.Outcome != metering.HelperError || r.ErrorClass != "upstream" || r.CostUSD != nil {
 		t.Errorf("row = %+v", r)
 	}
 	// A call past its deadline was sent: metered as a timeout.
@@ -177,4 +178,28 @@ func TestAskFailure(t *testing.T) {
 	if len(m.list) != 0 {
 		t.Errorf("cancelled call metered: %+v", m.list)
 	}
+}
+
+// stuckMeter is a metering write that never returns before its context ends.
+type stuckMeter struct{ err error }
+
+func (m *stuckMeter) RecordHelperCall(ctx context.Context, _ metering.HelperCall) error {
+	<-ctx.Done()
+	m.err = ctx.Err()
+	return m.err
+}
+
+// A metering write that hangs is given up after meterTimeout: the worker asking goes on.
+func TestAskMeterBounded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := &stuckMeter{}
+		f := &fakeCaller{reply: `{"answers":[{"name":"open","type":"predicate","probability":0.5}]}`}
+		start := time.Now()
+		if _, err := (&Client{Caller: f, Meter: m}).Ask(t.Context(), "t", "", "p", holds, "x"); err != nil {
+			t.Fatal(err)
+		}
+		if !errors.Is(m.err, context.DeadlineExceeded) || time.Since(start) != meterTimeout {
+			t.Errorf("meter ended %v after %v", m.err, time.Since(start))
+		}
+	})
 }
