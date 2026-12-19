@@ -26,7 +26,7 @@ export function tokenTotal(u: TokenUsage): number {
   );
 }
 
-export function addTokens(a: TokenUsage, b: TokenUsage): TokenUsage {
+function addTokens(a: TokenUsage, b: TokenUsage): TokenUsage {
   return {
     inputTokens: a.inputTokens + b.inputTokens,
     outputTokens: a.outputTokens + b.outputTokens,
@@ -42,7 +42,7 @@ function addCost(a: number | undefined, b: number | undefined) {
 
 // total: what the work costs at API prices, undefined when no cost was
 // reported. lowerBound: a turn's cost is missing in it.
-export type Money = {
+type Money = {
   total?: number;
   lowerBound: boolean;
 };
