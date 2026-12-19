@@ -7,8 +7,10 @@ sidecar/coverage/
 /node_modules/
 /coverage/
 
-# Local builds (make build)
+# Local builds (make build; go build in backend/ for the two commands)
 /bin/
+/backend/flow
+/backend/flowd
 
 # Local data and secrets: compose's bind mount and env file.
 /data/
