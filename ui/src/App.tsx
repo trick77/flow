@@ -505,6 +505,12 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   useSandboxNotice(sandbox, () => navigate("settings"), view === "settings");
   // The sticky "Sandbox updated" while its rebuild by itself is unseen.
   useSandboxUpdateNotice(sandbox);
+  // The reasons for the dot on Settings and the avatar.
+  const outdated = sandbox?.outdated === true;
+  const settingsAlerts = useMemo(
+    () => (outdated ? [t("settingsAlert")] : []),
+    [outdated, t],
+  );
   // A launcher pick or a project's "+" (projectId) switches New session to
   // that project, a spec session to build from or revise (spec) to that
   // spec; plain New session keeps what it shows.
@@ -879,7 +885,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             usageOpen={view === "usage"}
             systemOpen={view === "system"}
             logsOpen={view === "logs"}
-            settingsAlert={sandbox?.outdated === true}
+            settingsAlerts={settingsAlerts}
             asks={egressAsks.asks.length}
             // A frame later: after the closing drawer's own focus return.
             onOpenAsks={() => requestAnimationFrame(focusAskBanner)}
