@@ -1742,7 +1742,8 @@ func buildRig(t *testing.T, o opts) (*rig, *opencode.Adapter) {
 		}
 		o.state = func() opencode.State {
 			a := h.AgentState()
-			return opencode.State{Model: a.Model, Effort: a.Effort, Mode: a.Mode, ModeCap: a.ModeCap}
+			return opencode.State{Model: a.Model, Effort: a.Effort, Mode: a.Mode, ModeCap: a.ModeCap,
+				CentralMCP: a.CentralMCP}
 		}
 	}
 	a := opencode.New(opencode.Config{
@@ -2372,6 +2373,89 @@ func TestRemoteMCP(t *testing.T) {
 	}
 }
 
+// earlierCentral is the log of an earlier host whose last mcp.status reported those central servers, flow beside.
+func earlierCentral(t *testing.T, names ...string) []event.Event {
+	t.Helper()
+	servers := []event.McpServerState{{Name: "flow", Status: event.McpServerStatusConnected}}
+	for _, n := range names {
+		servers = append(servers, event.McpServerState{Name: n, Status: event.McpServerStatusConnected, Central: true})
+	}
+	var evs []event.Event
+	for _, p := range []struct {
+		kind    event.EventKind
+		payload any
+	}{
+		{event.KindSessionStarted, event.SessionStarted{Provider: event.ProviderOpencode, Model: model,
+			Mode: event.PermissionModeAuto, Cwd: "/"}},
+		{event.KindMCPStatus, event.McpStatus{Servers: servers}},
+	} {
+		e, err := event.New(sid, p.kind, time.Now(), p.payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		evs = append(evs, e)
+	}
+	return evs
+}
+
+// A server the log last reported central that the spec no longer carries (switched off for the project, while an
+// earlier host kept its registration) is removed at the connect, before the current ones are registered; flow and a
+// name the spec still carries are not, and a reconnect does not remove it again.
+func TestRemoteMCP_dropsTheStaleOnes(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	r := newRig(t, opts{serve: f, mcpCommand: flowdMCP, remoteMCP: centralMCP[2:],
+		earlier: earlierCentral(t, "docs", "github", "old")})
+	dir := filepath.Dir(r.logPath)
+	f.mcpTaken(2)
+	var removed []string
+	for _, d := range f.mcpDeleted() {
+		if d.dir != dir {
+			t.Errorf("removal %+v for another directory", d)
+		}
+		removed = append(removed, d.name)
+	}
+	if want := []string{"github", "old"}; !slices.Equal(removed, want) {
+		t.Errorf("removals at the connect %v, want %v", removed, want)
+	}
+	connects := f.connectedCount()
+	f.closeStreams()
+	waitFor(t, "the reconnect", func() bool { return f.connectedCount() > connects })
+	f.mcpTaken(2)
+	r.send("m1", "one")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v", te)
+	}
+	if got := len(f.mcpDeleted()); got != 2 {
+		t.Errorf("%d removals after the reconnect, want the 2 of the first connect", got)
+	}
+}
+
+// Only stale ones to remove, no central server left: the connect removes them all the same. An implementer leaves
+// the directory's registrations alone: they are its parent's.
+func TestRemoteMCP_dropsTheStaleOnesWithNoneLeft(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	r := newRig(t, opts{serve: f, earlier: earlierCentral(t, "github")})
+	r.send("m1", "one")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v", te)
+	}
+	if dels := f.mcpDeleted(); len(dels) != 1 || dels[0].name != "github" {
+		t.Errorf("removals %+v, want github", dels)
+	}
+
+	f = newFake(t)
+	f.mcpList = func(int) (int, string) { return http.StatusOK, `[{"name":"github","status":{"status":"connected"}}]` }
+	r = newRig(t, opts{serve: f, implementer: true, earlier: earlierCentral(t, "github")})
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	r.stop()
+	if dels := f.mcpDeleted(); len(dels) != 0 {
+		t.Errorf("an implementer removed %+v", dels)
+	}
+}
+
 // Without the flow command the central servers are registered all the same; an implementer or a reviewer, which
 // shares another session's directory, gets none of them.
 func TestRemoteMCP_withoutFlowAndForWorkers(t *testing.T) {
@@ -2627,6 +2711,8 @@ func TestImplementer(t *testing.T) {
 	f.assistantID = func(n int) string {
 		return []string{fixtureMessage, "msg_second", "msg_third"}[n]
 	}
+	// The parent's flow only: nothing for the rules to deny.
+	f.mcpList = func(int) (int, string) { return http.StatusOK, `[{"name":"flow","status":{"status":"connected"}}]` }
 	o := opts{serve: f, ownerPrompt: ownerPromptText, implementer: true, mcpCommand: flowdMCP,
 		mcpEnv: map[string]string{"BACKEND_SESSION_ID": sid}, remoteMCP: centralMCP}
 	want := implementerRules()

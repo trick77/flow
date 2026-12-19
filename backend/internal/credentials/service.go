@@ -221,11 +221,15 @@ func (s *Service) current(ctx context.Context) (flowdproto.Env, error) {
 		}
 	}
 	if s.MCPHeaders != nil {
+		// Nil only when unread: flowd then keeps the headers it holds, where nil would strip every server's at once.
+		// A read with no server goes out empty, so a deleted server's headers do not linger in flowd.
 		h, err := s.MCPHeaders(ctx)
-		if err != nil {
-			s.log().Warn("reading the MCP servers' headers; the sandboxes get none", "err", err)
-		}
-		if len(h) > 0 {
+		switch {
+		case err != nil:
+			s.log().Warn("reading the MCP servers' headers; the sandboxes keep the ones they hold", "err", err)
+		case h == nil:
+			e.MCPHeaders = map[string]map[string]string{}
+		default:
 			e.MCPHeaders = h
 		}
 	}

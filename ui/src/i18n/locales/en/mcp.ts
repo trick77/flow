@@ -68,7 +68,8 @@ export const mcp = {
   invalidUrlQuery: "No query or fragment in the URL; put a token in a header.",
   invalidUrlPublicIp: "A host name, not a public IP address.",
   invalidUrlHttp: "http only to localhost or a private address; use https.",
-  invalidUrlEgress: "The network rules need a full host name here.",
+  invalidUrlEgress:
+    "The network rules cannot allow this host: it needs a full host name, and no deny rule may cover it.",
   invalidHeaderName: "A header name is not valid.",
   invalidHeaderDuplicate: "Two headers have the same name.",
   invalidHeaderValue: "A header value has a line break.",

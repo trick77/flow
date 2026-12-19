@@ -4,9 +4,11 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -508,7 +510,9 @@ func (s *Service) Put(ctx context.Context, r RuleRow) (RuleRow, error) {
 // AllowGlobal stores an allow rule for a single host and port (0: 443 and 80) that belongs to no project or session,
 // one already there for them included: a central MCP server's (internal/mcpservers), which every session reaches
 // through the transparent way out, and which a project's delete must not take (cascade). A deny there is turned into
-// the allow, as Put would, and logged. ErrInvalid for a glob, an address or a bad host or port.
+// the allow, as Put would, and logged. ErrInvalid for a glob, an address or a bad host or port, and for a host another
+// deny rule covers (a glob such as *.corp.example): every deny wins over every allow (Decide), so the allow would be
+// stored and never hold; the owner removes or narrows that deny first.
 func (s *Service) AllowGlobal(ctx context.Context, host string, port int) (RuleRow, error) {
 	r := RuleRow{Kind: KindHost, Pattern: NormalizeHost(strings.TrimSpace(host)), Port: port, Verdict: Allow}
 	if _, ok, err := ParseNet(r.Pattern); ok || err != nil {
@@ -523,7 +527,13 @@ func (s *Service) AllowGlobal(ctx context.Context, host string, port int) (RuleR
 	r.Port = RulePort(r.Port)
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if slices.ContainsFunc(s.RuleList(), func(c RuleRow) bool {
+	rules := s.RuleList()
+	if c, ok := coveringDeny(rules, r); ok {
+		// Decide checks every deny before any allow: stored beside this one, the allow would never take effect.
+		return RuleRow{}, ErrInvalid{Field: "pattern",
+			Why: fmt.Sprintf("the deny rule %s blocks this host", ruleName(c.Pattern, c.Port))}
+	}
+	if slices.ContainsFunc(rules, func(c RuleRow) bool {
 		return c.Kind == KindHost && c.Pattern == r.Pattern && c.Port == r.Port && c.Verdict == Deny
 	}) {
 		s.log().Info("egress deny rule turned into a global allow", "host", r.Pattern, "port", r.Port)
@@ -537,6 +547,34 @@ func (s *Service) AllowGlobal(ctx context.Context, host string, port int) (RuleR
 		"project", out.ProjectID)
 	s.Hosts.Want(out.Pattern)
 	return out, s.Reload(ctx)
+}
+
+// coveringDeny is a stored host deny other than r's own pattern and port (which r replaces) that matches r's host on
+// a port r allows, as Decide matches it; port 0 allows 443 and 80, so a deny of either counts.
+func coveringDeny(rules []RuleRow, r RuleRow) (RuleRow, bool) {
+	ports := []int{r.Port}
+	if r.Port == 0 {
+		ports = []int{443, 80}
+	}
+	for _, c := range rules {
+		if c.Kind != KindHost || c.Verdict != Deny || (c.Pattern == r.Pattern && c.Port == r.Port) {
+			continue
+		}
+		for _, p := range ports {
+			if c.Rule().matches(r.Pattern, p) {
+				return c, true
+			}
+		}
+	}
+	return RuleRow{}, false
+}
+
+// ruleName is a rule as the egress view shows it: the pattern, and its port unless it is 443 and 80 (0).
+func ruleName(pattern string, port int) string {
+	if port == 0 {
+		return pattern
+	}
+	return pattern + ":" + strconv.Itoa(port)
 }
 
 // withOwner is r as it replaces covered. A project's delete takes its rules (cascade): the glob keeps a project only

@@ -141,6 +141,33 @@ func TestAgentState_worktreesFromTheLog(t *testing.T) {
 	}
 }
 
+// The central MCP servers a restarted agent is told about are those the log's last mcp.status marked central, sorted:
+// an earlier report's do not count, and neither do the servers it lists that are not central. One reported while the
+// host runs counts at once.
+func TestAgentState_centralMCPFromTheLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	writeLog(t, path,
+		ev(t, event.KindSessionStarted, "", event.SessionStarted{Provider: "opencode", Model: "m", Cwd: "/"}),
+		ev(t, event.KindMCPStatus, "", event.McpStatus{Servers: []event.McpServerState{
+			{Name: "old", Status: event.McpServerStatusConnected, Central: true}}}),
+		ev(t, event.KindMCPStatus, "", event.McpStatus{Servers: []event.McpServerState{
+			{Name: "github", Status: event.McpServerStatusConnected, Central: true},
+			{Name: "flow", Status: event.McpServerStatusConnected},
+			{Name: "docs", Status: event.McpServerStatusFailed, Central: true},
+			{Name: "own", Status: event.McpServerStatusConnected}}}))
+	f := newFake()
+	r := start(t, path, f)
+	if got, want := r.h.AgentState().CentralMCP, []string{"docs", "github"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("after a restart: central = %v, want %v", got, want)
+	}
+	f.out <- draft(event.KindMCPStatus, event.McpStatus{Servers: []event.McpServerState{
+		{Name: "docs", Status: event.McpServerStatusConnected, Central: true}}})
+	r.waitKind(event.KindMCPStatus, 3)
+	if got, want := r.h.AgentState().CentralMCP, []string{"docs"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("after a report: central = %v, want %v", got, want)
+	}
+}
+
 // The provider's init inside a turn (the adapter's session.started) is logged once as the resume marker, also when
 // the turn is interrupted before any output, and a restarted host resumes from it.
 func TestAgentState_initMarksTheProviderSession(t *testing.T) {
