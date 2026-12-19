@@ -284,27 +284,3 @@ func (a *API) AttachTerminal(w http.ResponseWriter, r *http.Request) {
 	}
 	wsterm.Serve(r.Context(), c, tc)
 }
-
-// CloseTerminal implements httpapi.Terminals: stops the terminal (an archived session's too). A sandbox that is not
-// running has no terminals to stop, so it is not started for this; any other failure to reach it is reported, since
-// the shell (with the session's credential) may still run.
-func (a *API) CloseTerminal(w http.ResponseWriter, r *http.Request) {
-	if _, err := a.project(r.Context(), r.PathValue("terminalId")); err != nil {
-		httpapi.WriteError(w, err)
-		return
-	}
-	api, err := a.Sandboxes.Warm(r.Context())
-	if stopped(err) {
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	if err != nil {
-		httpapi.WriteError(w, apitypes.OrSandboxUnavailable(err))
-		return
-	}
-	if err := api.CloseTerminal(r.Context(), r.PathValue("terminalId")); err != nil {
-		httpapi.WriteError(w, apitypes.OrSandboxUnavailable(err))
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}

@@ -634,14 +634,6 @@
         "responses": { "101": { "description": "Switching to WebSocket." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
-    "/api/terminals/{terminalId}": {
-      "parameters": [{ "$ref": "#/components/parameters/TerminalID" }],
-      "delete": {
-        "tags": ["terminals"], "operationId": "closeTerminal", "x-flow-area": "terminals",
-        "summary": "Close a terminal", "description": "Ends its shell. Does not start a stopped sandbox (its terminals are gone with it).",
-        "responses": { "204": { "description": "Closed." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
-      }
-    },
     "/api/sessions/{sessionId}/previews": {
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
       "get": {

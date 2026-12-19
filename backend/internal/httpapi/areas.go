@@ -129,7 +129,6 @@ type Review interface {
 type Terminals interface {
 	CreateTerminal(w http.ResponseWriter, r *http.Request)
 	AttachTerminal(w http.ResponseWriter, r *http.Request)
-	CloseTerminal(w http.ResponseWriter, r *http.Request)
 }
 
 // Previews is the previews area (the API side; the preview hosts are Options.Preview).
@@ -512,9 +511,6 @@ func (n NotImplemented) CreateTerminal(w http.ResponseWriter, _ *http.Request) {
 
 // AttachTerminal answers not_implemented.
 func (n NotImplemented) AttachTerminal(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
-
-// CloseTerminal answers not_implemented.
-func (n NotImplemented) CloseTerminal(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // ListPreviews answers not_implemented.
 func (n NotImplemented) ListPreviews(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

@@ -223,13 +223,12 @@ func TestAttach(t *testing.T) {
 		t.Fatalf("exit: %d %v", code, texts)
 	}
 	_ = a.CloseNow()
-	// Restart (create again) and close: a later attach is told the terminal is gone.
+	// Restart (create again) and close (as the session's archive does): a later attach is told the terminal is gone.
 	if resp, _ := r.post(`{"projectId":"` + pid + `","sessionId":"` + sid + `","cols":80,"rows":24}`); resp.StatusCode != 201 {
 		t.Fatal(resp.Status)
 	}
-	req, _ := http.NewRequest(http.MethodDelete, r.srv.URL+"/api/terminals/"+id, nil)
-	if resp, err := http.DefaultClient.Do(req); err != nil || resp.StatusCode != http.StatusNoContent {
-		t.Fatalf("close = %v %v", resp, err)
+	if err := r.fake.CloseTerminal(t.Context(), id); err != nil {
+		t.Fatalf("close: %v", err)
 	}
 	if code, _ := closeOf(t, r.dial(id, "")); code != wsGone {
 		t.Fatalf("attach closed terminal: %d", code)
