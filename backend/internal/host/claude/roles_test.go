@@ -103,7 +103,7 @@ func TestSpecRole(t *testing.T) {
 			"all as parallel calls in one message", "never a second `create_session` while it is open", "Start no other session",
 		"`mock-writer`", "in `.scratch/mock/` of the worktrees' parent directory, never in a worktree", "Approved: end your turn",
 		"A mock needs no plan and no `ExitPlanMode`", "a new `mock-writer` run, never `SendMessage` to the last one",
-		"put its `preview` address in your answer", "no `AskUserQuestion`, no `ExitPlanMode`, no plan yet",
+		"then put its `preview` address in your answer", "no `ExitPlanMode` before the owner's answer",
 		"A session forked from this one to build the approved plan is told so by a `[Flow: …]` note: these rules " +
 			"then no longer hold there."} {
 		if !strings.Contains(prompt, want) {

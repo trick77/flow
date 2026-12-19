@@ -433,7 +433,7 @@ export function irreversibleMatcher(): HookCallbackMatcher {
 // asks the review session to check again.
 
 export const PLAN_UNCHECKED =
-  "Flow refused this ExitPlanMode: no plan check ran for this plan. A mock needs no ExitPlanMode: brief the mock-writer directly, then end the turn with the mock's preview address in your answer. A plan goes to the plan check first (create_session with role plan-reviewer, then wait_for_sessions), then ExitPlanMode.";
+  "Flow refused this ExitPlanMode: no plan check ran for this plan. A mock needs no ExitPlanMode: brief the mock-writer directly, then ask about it with AskUserQuestion, its preview address in your answer. A plan goes to the plan check first (create_session with role plan-reviewer, then wait_for_sessions), then ExitPlanMode.";
 const PLAN_UNREACHABLE =
   "Flow could not check whether this plan had its plan check (the session host did not answer). Call ExitPlanMode again; if this repeats, tell the owner.";
 export const SPEC_SEND_REFUSED =

@@ -829,6 +829,11 @@ func (f *Fold) apply(e event.Event) {
 		if f.spec && p.Spec != nil && p.Spec.Revision == event.SpecRevisionBase && f.planVersion == 0 && !f.approved {
 			f.planVersion = max(p.Spec.Version, 0)
 		}
+	case *event.QuestionAsked:
+		// A spec session asks about the mock in the turn that wrote it: the owner looks at it now, not at the turn's end.
+		if f.spec && f.mockTurn != "" {
+			f.mockBuilt(at)
+		}
 	case *event.PlanProposed:
 		// The plan after a mock: the owner's look is done, the final plan is on the table. A mock the orchestrator
 		// wrote itself in this turn (a spec session's mock-writer too) is built first: the owner sees it only now,

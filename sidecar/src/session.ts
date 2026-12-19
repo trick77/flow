@@ -475,7 +475,7 @@ export class Session {
   private mockWriting = new Set<string>();
   private mockOpened: Promise<void> = Promise.resolve();
   // mockWrites counts the mock files' writes, mockSeen those before the
-  // owner's last message arrived: more writes than that, and the owner has
+  // owner's last message or answer arrived: more writes than that, and the owner has
   // not answered the mock (mockDialogHook). Kept across turns: a report of
   // another session or Claude Code itself may start the next one.
   private mockWrites = 0;
@@ -591,6 +591,7 @@ export class Session {
       case "question.reply":
         this.settle(c.id, "question", c.data.requestId, (req) => {
           if (c.data.declined) this.turn?.denied.add(req.toolUseID);
+          else this.mockSeen = this.mockWrites;
           return questionResult(req, c.data);
         });
         return;
