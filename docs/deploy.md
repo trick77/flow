@@ -138,10 +138,10 @@ a while the first time; later runs fetch only what changed from the download cac
 
 host-setup.sh installs the timer `flow-sandbox-image.timer`: daily at 04:00 host time (up to 30 min random delay,
 caught up after downtime) it runs the script with `PULL=1`, from the checkout host-setup.sh ran from, and with the
-settings host-setup.sh ran with (they are written into the unit): after changing them, run host-setup.sh again
-with the same variables. Every run builds (minutes, most of it from the download cache) but publishes only when
-the content manifest differs from the published image's; the key is the image property `user.flow.manifest`. What
-counts: the hashes of `versions.sh`,
+settings host-setup.sh ran with (the ones the build uses go into the unit): after changing them, run host-setup.sh
+again with the same variables. Every run builds (minutes, most of it from the download cache) but publishes only
+when the content manifest differs from the published image's; the key is the image property `user.flow.manifest`.
+What counts: the hashes of `versions.sh`,
 `provision.sh`, `check.sh` and `sandbox-image.sh`, the inventory's tool versions, every installed Debian package's
 version (so security updates count) and the global npm tree. What does not: the fingerprint of
 `images:debian/13`, new upstream daily (it would force a publish every day); base-image content that changes
