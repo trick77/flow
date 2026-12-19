@@ -677,3 +677,62 @@ func TestAPI_UpdateProject_eventAfterDisconnect(t *testing.T) {
 		t.Errorf("update: %d %s, events %+v", w.Code, w.Body, events)
 	}
 }
+
+// cancelOnCreate is the SQL store that cancels the request's context once the new project is written.
+type cancelOnCreate struct {
+	SQL
+	cancel context.CancelFunc
+}
+
+func (c cancelOnCreate) Create(ctx context.Context, p Project, repos []Repo) error {
+	err := c.SQL.Create(ctx, p, repos)
+	c.cancel()
+	return err
+}
+
+// A new project whose client disconnected right after its rows were written still gets its event and its setup.
+func TestAPI_CreateProject_afterDisconnect(t *testing.T) {
+	s := open(t)
+	var events []apitypes.AppEvent
+	sb := &fakeSandboxes{}
+	ctx, cancel := context.WithCancel(t.Context())
+	a := &API{Store: cancelOnCreate{SQL: s, cancel: cancel}, Sandboxes: sb,
+		DefaultBranch: func(context.Context, string) (string, error) { return "main", nil },
+		Publish:       func(e apitypes.AppEvent) { events = append(events, e) }}
+	req := httptest.NewRequestWithContext(ctx, "POST", "/api/projects", strings.NewReader(`{"name":"demo","repos":["a/b"]}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	a.CreateProject(w, req)
+	if ctx.Err() == nil {
+		t.Fatal("request context not cancelled")
+	}
+	if w.Code != http.StatusCreated || len(events) != 1 || events[0].Project == nil || len(sb.setups) != 1 {
+		t.Errorf("create: %d %s, events %+v, setups %v", w.Code, w.Body, events, sb.setups)
+	}
+}
+
+// A repository the lookup refuses is answered on the request's own field: repos for a new project, fullName for one
+// more repository.
+func TestAPI_lookupErrorField(t *testing.T) {
+	s := open(t)
+	if err := s.Create(t.Context(), Project{ID: "p1", Name: "demo"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	a := &API{Store: s, Sandboxes: &fakeSandboxes{},
+		DefaultBranch: func(_ context.Context, full string) (string, error) {
+			return "", &apitypes.Error{Code: apitypes.ErrorCodeGithubNotConnected, Field: "repos", Detail: full}
+		}}
+	for _, c := range []struct {
+		w     *httptest.ResponseRecorder
+		field string
+	}{
+		{call(t, a.CreateProject, "POST", "/", `{"name":"other","repos":["a/b"]}`, nil), "repos"},
+		{call(t, a.AddProjectRepo, "POST", "/", `{"fullName":"a/b"}`, map[string]string{"projectId": "p1"}), "fullName"},
+	} {
+		var body apitypes.Error
+		_ = json.Unmarshal(c.w.Body.Bytes(), &body)
+		if body.Code != apitypes.ErrorCodeGithubNotConnected || body.Field != c.field {
+			t.Errorf("want field %s: %d %s", c.field, c.w.Code, c.w.Body)
+		}
+	}
+}
