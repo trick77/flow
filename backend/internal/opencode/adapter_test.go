@@ -5271,6 +5271,55 @@ func TestStreamBreakShowsPendingSubagentPermission(t *testing.T) {
 	}
 }
 
+// A child that ended its run waits on nobody: a stream break reads its pending lists only when the job list holds it
+// running again. Before, every child the run had ever seen cost two calls on the loop at each reconnect.
+func TestStreamBreakSkipsPendingOfEndedChild(t *testing.T) {
+	t.Parallel()
+	for _, woken := range []bool{false, true} {
+		t.Run(fmt.Sprint("woken=", woken), func(t *testing.T) {
+			t.Parallel()
+			const child = "ses_child"
+			f := newFake(t)
+			f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t))))
+			if woken {
+				f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running"}}
+			}
+			f.onPrompt = func(_ int, prompt string) {
+				f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+				f.push(jsonFrame("session.created", map[string]any{"sessionID": child, "parentID": f.sid}))
+				f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": child}))
+				f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": child}))
+				f.push(jsonFrame("session.text.ended", map[string]any{"sessionID": f.sid,
+					"assistantMessageID": "msg_a", "ordinal": 0, "text": "hi"}))
+			}
+			r := newRig(t, opts{serve: f})
+			r.send("m1", "probe")
+			waitFor(t, "the child ended", func() bool { return count(r.events(), event.KindAssistantText) == 1 })
+			asked := func(id string) int {
+				n := 0
+				for _, s := range f.pendingAskedSessions() {
+					if s == id {
+						n++
+					}
+				}
+				return n
+			}
+			f.closeStreams()
+			if woken {
+				waitFor(t, "the woken child's lists read", func() bool { return asked(child) >= 2 })
+				return
+			}
+			// A second break's reads come after the first break's are all done.
+			waitFor(t, "the first break's lists read", func() bool { return asked(f.sid) >= 2 })
+			f.closeStreams()
+			waitFor(t, "the second break's lists read", func() bool { return asked(f.sid) >= 4 })
+			if n := asked(child); n != 0 {
+				t.Errorf("pending lists asked for %v, want the ended child left out", f.pendingAskedSessions())
+			}
+		})
+	}
+}
+
 // A run of the server's own whose crossed message is still queued, the owner stopped, and whose end frame is lost:
 // the grace ends it from the record, and the message is taken back first, so that end is the end of the owner's turn
 // and not a marked one the host drops.
