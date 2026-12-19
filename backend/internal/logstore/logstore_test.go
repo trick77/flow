@@ -238,18 +238,3 @@ func TestAttach_prunesByAgeAndCount(t *testing.T) {
 		t.Fatalf("kept %+v", got)
 	}
 }
-
-func TestRing(t *testing.T) {
-	r := NewRing(3)
-	_, _ = r.Write([]byte("one\ntw"))
-	if got := r.Lines(0); !slices.Equal(got, []string{"one"}) {
-		t.Errorf("partial shown: %q", got)
-	}
-	_, _ = r.Write([]byte("o Bearer abc\nthree\nfour\n"))
-	if got := r.Lines(0); !slices.Equal(got, []string{"two [redacted]", "three", "four"}) {
-		t.Errorf("all %q", got)
-	}
-	if got := r.Lines(2); !slices.Equal(got, []string{"three", "four"}) {
-		t.Errorf("last 2 %q", got)
-	}
-}

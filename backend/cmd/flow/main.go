@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -100,10 +99,10 @@ func main() {
 	}
 	// The server's own log: stderr as it was, its last lines in memory, the records from info up in the database once
 	// it is open.
-	logs := logstore.New(logstore.Options{RingSize: 5000, Keep: 14 * 24 * time.Hour, MaxRows: 50000})
+	logs := logstore.New(logstore.Options{Keep: 14 * 24 * time.Hour, MaxRows: 50000})
 	// A bad BACKEND_LOG_LEVEL fails boot instead of logging at info.
 	if _, err := logging.Setup(logging.Options{Level: os.Getenv("BACKEND_LOG_LEVEL"), LevelVar: "BACKEND_LOG_LEVEL",
-		Writer: io.MultiWriter(os.Stderr, logs.Ring())}); err != nil {
+		Writer: os.Stderr}); err != nil {
 		slog.Error("fatal", logging.Err(err))
 		os.Exit(1)
 	}

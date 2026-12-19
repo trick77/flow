@@ -1980,15 +1980,13 @@ tags each pass's records with a `run` id (`start` after a bring-up). One writer 
 256 records) and prunes at start and hourly: 14 days, at most 50 000 rows. The queue holds 4096 records and never
 blocks a caller: past it records are dropped, counted, and reported as one `log records dropped` record. Records
 logged before the database opens wait in the queue; without `BACKEND_INCUS_URL` there is no database and no writer.
-The last 5000 raw stderr lines (debug included), redacted, are held in memory. The writer's own failures go to stderr
-only, never through slog. The `logs` area serves both: `GET /api/logs` pages the stored records newest first (`before`
-id, `limit` up to 500, minimum `level`, exact `area`/`project`/`sandbox`/`session`, `q` a substring of msg or an attr
-value, any case; `more` says older ones exist), with `after` oldest first from that id on (`more` says newer ones
-remain), empty before the database opens; `GET /api/logs/raw` the ring's last `lines` (up to 5000), oldest first, with
-or without a database. Every committed batch is announced on `/api/events` as one `{kind: "log.recorded", logId,
-level}` frame, its newest id and highest level (a frame per record would overflow the subscribers' 32-frame buffers
-and drop the other app events with them), so a viewer follows live by paging `after=` its newest id until `more` is
-false.
+The writer's own failures go to stderr only, never through slog. The `logs` area serves them: `GET /api/logs` pages
+the stored records newest first (`before` id, `limit` up to 500, minimum `level`, exact
+`area`/`project`/`sandbox`/`session`, `q` a substring of msg or an attr value, any case; `more` says older ones
+exist), with `after` oldest first from that id on (`more` says newer ones remain), empty before the database opens.
+Every committed batch is announced on `/api/events` as one `{kind: "log.recorded", logId, level}` frame, its newest
+id and highest level (a frame per record would overflow the subscribers' 32-frame buffers and drop the other app
+events with them), so a viewer follows live by paging `after=` its newest id until `more` is false.
 `GET /api/sandbox/journal` reads the warm sandbox's journal through flowd (`unit` flowd, opencode,
 docker (the agent's user unit, `_SYSTEMD_USER_UNIT=docker.service _UID=65532`, plus the user manager's lines
 about it, `USER_UNIT=docker.service`; rootful `docker.service` on an

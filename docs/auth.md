@@ -88,7 +88,7 @@ Read-only access without the cookie, for a client on another machine (an agent r
   minute). Revoking is `DELETE /api/tokens/{tokenId}`: the next request with it is refused. Managing tokens needs
   the cookie; a token cannot list, create or revoke tokens.
 - A token is sent as `Authorization: Bearer flow_…` and admits only GET on the operations whose `security` lists
-  `apiToken` in `backend/api/openapi.json`: `listLogs`, `readRawLog`, `listProjects`, `getProject`, `getSandbox`,
+  `apiToken` in `backend/api/openapi.json`: `listLogs`, `listProjects`, `getProject`, `getSandbox`,
   `getSetupLog`, `readSandboxJournal`, `listSessions`, `getSession`, `getSessionRecap`, `readSessionLog`,
   `listSchedules`, `getSchedule`, `listScheduleRuns`, `getSessionUsage`, `getUsage`, `getUsageLimits`,
   `readPreviewLog`, `listHarnesses`, `getSystem`, `getSystemHistory`, `getSystemOperations`, `listCourseDecisions`,

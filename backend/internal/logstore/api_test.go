@@ -96,21 +96,6 @@ func TestListLogs_record(t *testing.T) {
 	}
 }
 
-func TestReadRawLog(t *testing.T) {
-	s := New(Options{RingSize: 10})
-	for i := range 6 {
-		_, _ = fmt.Fprintf(s.Ring(), "line %d\n", i)
-	}
-	rec := serveAPI(t, (&API{Store: s}).ReadRawLog, "/api/logs/raw?lines=2")
-	var got apitypes.RawLog
-	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || rec.Code != http.StatusOK {
-		t.Fatalf("= %d %s", rec.Code, rec.Body)
-	}
-	if !slices.Equal(got.Lines, []string{"line 4", "line 5"}) {
-		t.Errorf("lines %q", got.Lines)
-	}
-}
-
 func TestRecordedEvent(t *testing.T) {
 	b, err := json.Marshal(RecordedEvent(9, slog.LevelWarn+1))
 	if err != nil || string(b) != `{"kind":"log.recorded","logId":9,"level":"WARN"}` {
