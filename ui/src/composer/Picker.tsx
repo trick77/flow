@@ -10,7 +10,7 @@ import {
 } from "react";
 
 import { Icon } from "../shell/Icon";
-import { isComposingKey } from "../shell/composingKey";
+import { listboxKey } from "../shell/listbox";
 import { usePopup } from "../shell/useMenu";
 
 export interface PickerOption<T extends string> {
@@ -163,36 +163,15 @@ function SearchList<T extends string>({
     if (el && list.current) revealIn(list.current, el);
   }, [activeId]);
 
-  const move = (step: number) => {
-    if (shown.length === 0) return;
-    let i = current;
-    for (let n = 0; n < shown.length; n++) {
-      i = (i + step + shown.length) % shown.length;
-      if (enabled(i)) break;
-    }
-    setActive(i);
-  };
-
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    switch (e.key) {
-      case "ArrowDown":
-      case "ArrowUp":
-        e.preventDefault();
-        move(e.key === "ArrowDown" ? 1 : -1);
-        return;
-      case "Enter": {
-        if (isComposingKey(e)) return;
-        e.preventDefault();
-        const o = shown[current];
-        if (o && !o.disabled) onPick(o.value);
-        return;
-      }
-      case "Escape":
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-        return;
-    }
+    listboxKey(e, {
+      count: shown.length,
+      current,
+      enabled,
+      onActive: setActive,
+      onPick: (i) => onPick(shown[i].value),
+      onClose,
+    });
   };
 
   return (

@@ -2,6 +2,7 @@ import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { isComposingKey } from "../shell/composingKey";
+import { nextOption } from "../shell/listbox";
 import { slashCompletion, slashSuggestions, type SlashCommand } from "./slash";
 
 // useSlashMenu is a box's list of Flow's commands (slash.ts), open while its
@@ -38,11 +39,10 @@ export function useSlashMenu(
   const current =
     active.text === text && active.index < shown.length ? active.index : 0;
   const optionId = (i: number) => `${id}-opt-${i}`;
-  const move = (step: number) =>
-    setActive({
-      text,
-      index: (current + step + shown.length) % shown.length,
-    });
+  // Tab and Enter pick, modifiers pass and Escape only dismisses: the
+  // textarea's keys, not listboxKey's; the stepping is the same.
+  const move = (step: 1 | -1) =>
+    setActive({ text, index: nextOption(current, step, shown.length) });
   const pick = (c: SlashCommand) => complete(slashCompletion(c));
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {

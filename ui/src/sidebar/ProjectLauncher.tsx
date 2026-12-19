@@ -15,7 +15,7 @@ import { matches } from "../composer/Picker";
 import { formatNumber } from "../i18n/format";
 import { Icon } from "../shell/Icon";
 import { ProjectBadge } from "../shell/ProjectBadge";
-import { isComposingKey } from "../shell/composingKey";
+import { listboxKey } from "../shell/listbox";
 import { byLastUse, nest, shelved } from "./group";
 import { isScratch } from "./scratch";
 
@@ -147,34 +147,18 @@ export function ProjectLauncher({
   }, [activeId]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    switch (e.key) {
-      case "ArrowDown":
-      case "ArrowUp": {
-        e.preventDefault();
-        if (options.length === 0) return;
-        const step = e.key === "ArrowDown" ? 1 : -1;
-        setActiveKey(
-          options[(current + step + options.length) % options.length].key,
-        );
-        return;
-      }
-      case "Enter": {
-        if (isComposingKey(e)) return;
-        e.preventDefault();
-        const o: Option | undefined = options[current];
-        if (o?.project) onPick(o.project.id);
-        else if (o) onScratch?.();
-        return;
-      }
-      case "Escape":
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-        return;
-      case "Tab":
-        onClose();
-        return;
-    }
+    const took = listboxKey(e, {
+      count: options.length,
+      current,
+      onActive: (i) => setActiveKey(options[i].key),
+      onPick: (i) => {
+        const o = options[i];
+        if (o.project) onPick(o.project.id);
+        else onScratch?.();
+      },
+      onClose,
+    });
+    if (!took && e.key === "Tab") onClose();
   };
 
   // Each group's first index in options.
