@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -515,27 +516,30 @@ func TestPasswordNeverInAnError(t *testing.T) {
 // A server that takes the request and never answers must not hold a call past the client's call timeout.
 func TestCallTimeout(t *testing.T) {
 	t.Parallel()
-	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		select {
-		case <-release:
-		case <-r.Context().Done():
+	synctest.Test(t, func(t *testing.T) {
+		c := NewClient("http://serve.invalid", "s3cret")
+		// A server that takes the request and never answers: the call waits on its own context alone.
+		c.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		})
+		start := time.Now()
+		err := c.EnsureSession(t.Context(), NewSession{ID: "ses_1"})
+		if err == nil {
+			t.Fatal("a server that never answers ended a call")
 		}
-	}))
-	t.Cleanup(func() { close(release); srv.Close() })
-	start := time.Now()
-	err := NewClient(srv.URL, "s3cret").WithCallTimeout(50*time.Millisecond).
-		EnsureSession(t.Context(), NewSession{ID: "ses_1"})
-	if err == nil {
-		t.Fatal("a server that never answers ended a call")
-	}
-	if d := time.Since(start); d > 10*time.Second {
-		t.Errorf("call failed after %s", d)
-	}
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("call: %v", err)
-	}
+		if d := time.Since(start); d != CallTimeout {
+			t.Errorf("call failed after %s, want %s", d, CallTimeout)
+		}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("call: %v", err)
+		}
+	})
 }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // The model list as 2.4.4 serves it, a data array of flat models: their limits by "<providerID>/<modelID>", the input
 // limit over the context window, the modelID joined to the provider even when it starts with the provider's name, the
