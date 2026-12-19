@@ -1,11 +1,8 @@
-import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { copyText } from "../pages/clipboard";
 import { ErrorBoundary } from "../shell/ErrorBoundary";
-import { Icon } from "../shell/Icon";
 import type { PlanItem } from "../timeline/fold";
-import { Markdown } from "../timeline/Markdown";
+import { CopyButton, Markdown } from "../timeline/Markdown";
 import { PlanStatus } from "../timeline/PlanCard";
 import { PanelFrame } from "./PanelFrame";
 
@@ -26,20 +23,7 @@ export function PlanPanel({
   narrow?: boolean;
 }) {
   const { t } = useTranslation("panel");
-  // A copy's outcome, shown for a moment (as the other copy buttons).
-  const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
-  useEffect(() => {
-    if (copy === "idle") return;
-    const id = setTimeout(() => setCopy("idle"), 1500);
-    return () => clearTimeout(id);
-  }, [copy]);
   const text = plan.request.plan;
-  const copyLabel =
-    copy === "copied"
-      ? t("planCopied")
-      : copy === "failed"
-        ? t("planCopyFailed")
-        : t("copyPlan");
   return (
     <PanelFrame
       label={t("planLabel")}
@@ -48,23 +32,7 @@ export function PlanPanel({
       overlay={overlay}
       narrow={narrow}
       actions={
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label={copyLabel}
-          title={copyLabel}
-          onClick={() =>
-            void copyText(text).then((ok) => setCopy(ok ? "copied" : "failed"))
-          }
-        >
-          <Icon
-            key={copy}
-            className={copy !== "idle" ? "swap" : undefined}
-            name={
-              copy === "copied" ? "check" : copy === "failed" ? "x" : "copy"
-            }
-          />
-        </button>
+        <CopyButton text={text} label={t("copyPlan")} className="icon-btn" />
       }
     >
       <div className="rp-meta rp-plan-meta">

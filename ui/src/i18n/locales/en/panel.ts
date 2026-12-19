@@ -39,8 +39,6 @@ export const panel = {
   plan: "Plan",
   planLabel: "Plan",
   copyPlan: "Copy plan",
-  planCopied: "Plan copied",
-  planCopyFailed: "Copy failed",
   planBroken: "The plan could not be shown.",
   oldLine: "Old line",
   newLine: "New line",

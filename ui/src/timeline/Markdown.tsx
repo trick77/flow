@@ -147,16 +147,19 @@ function Checkbox({ checked }: { checked?: boolean }) {
 }
 
 // CopyButton copies text, an icon alone: a check or an x says for a moment
-// how it went, in its accessible name too. A code block's and a message's;
-// a message's carries loom's glyphs (message).
+// how it went, in its accessible name too. A code block's, a message's and a
+// plan's; a message's carries loom's glyphs (message), a header's takes the
+// header's button look (className).
 export function CopyButton({
   text,
   label,
   message = false,
+  className = "code-copy",
 }: {
   text: string;
   label: string;
   message?: boolean;
+  className?: string;
 }) {
   const { t } = useTranslation("timeline");
   const [copy, setCopy] = useState<"idle" | "copied" | "failed">("idle");
@@ -174,7 +177,7 @@ export function CopyButton({
   return (
     <button
       type="button"
-      className={`code-copy ${copy}`}
+      className={`${className} ${copy}`}
       aria-label={name}
       title={name}
       onClick={() =>
