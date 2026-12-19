@@ -121,6 +121,46 @@ func TestSQL_rules(t *testing.T) {
 	}
 }
 
+// AllowGlobal takes over a project's rule (deny included) as one of no project, which the project's delete leaves;
+// Put keeps the first asker as before. Globs and addresses are refused.
+func TestService_allowGlobalClearsTheOwner(t *testing.T) {
+	ctx := t.Context()
+	r := newSvc(t, ModeOff)
+	if _, err := r.svc.Put(ctx, RuleRow{Pattern: "mcp.example.com", Verdict: Deny, ProjectID: "p2",
+		SessionID: "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := r.svc.AllowGlobal(ctx, "MCP.example.com", 443)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Verdict != Allow || out.ProjectID != "" || out.SessionID != "" || out.Port != 0 {
+		t.Errorf("global rule = %+v", out)
+	}
+	kept, err := r.svc.Put(ctx, RuleRow{Pattern: "keep.example.com", Verdict: Allow, ProjectID: "p2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := r.svc.Put(ctx, RuleRow{Pattern: "keep.example.com", Verdict: Allow}); err != nil ||
+		again.ProjectID != kept.ProjectID {
+		t.Errorf("Put again = %+v, %v; want project %q kept", again, err, kept.ProjectID)
+	}
+	if err := (projects.SQL{DB: r.db}).Delete(ctx, "p2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.Reload(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rules := r.svc.RuleList(); len(rules) != 1 || rules[0].Pattern != "mcp.example.com" {
+		t.Errorf("rules after the project's delete = %+v", rules)
+	}
+	for _, p := range []string{"*.example.com", "mcp*.example.com", "10.0.0.1", "bad host"} {
+		if _, err := r.svc.AllowGlobal(ctx, p, 443); err == nil {
+			t.Errorf("AllowGlobal(%q) took it", p)
+		}
+	}
+}
+
 func TestService_askOnceAnswerAlwaysLetsEveryWaiterThrough(t *testing.T) {
 	r := newSvc(t, ModeAsk)
 	o := Origin{SessionID: "s1", ProjectID: "p1"}

@@ -209,19 +209,24 @@ func mcpEnv(sessionID, projectID, token string, sw mcpSwitches) map[string]strin
 }
 
 // knownSecrets are the credentials in environ the host masks in content events: the non-empty values of the Claude
-// credentials, the MCP token, the OpenCode password and every header value of the session's central MCP servers.
-// The env says nothing of which header is sensitive, so all are masked; redact.Values ignores a value too short to
-// mask. A value with an auth scheme ("Bearer <token>") adds the token alone too: a tool that prints the token prints
-// it without the scheme.
-func knownSecrets(environ []string) [][]byte {
+// credentials, the MCP token, the OpenCode password and the values of the headers the spec's central MCP servers
+// mark secret (refs' SecretHeaders): a plain header's value (X-Toolsets: repos) is no secret, and masking it would
+// blank every such word a tool prints. redact.Values ignores a value too short to mask. A value with an auth scheme
+// ("Bearer <token>") adds the token alone too: a tool that prints the token prints it without the scheme.
+func knownSecrets(environ []string, refs []flowdproto.MCPServerRef) [][]byte {
 	var out [][]byte
 	for _, name := range []string{claude.OAuthTokenVar, claude.APIKeyVar, claude.MCPTokenVar, opencode.PasswordVar} {
 		if v := lookup(environ, name); v != "" {
 			out = append(out, []byte(v))
 		}
 	}
-	for _, server := range mcpHeaders(environ) {
-		for _, v := range server {
+	held := mcpHeaders(environ)
+	for _, ref := range refs {
+		for _, h := range ref.SecretHeaders {
+			v, ok := held[ref.Name][h]
+			if !ok || v == "" {
+				continue
+			}
 			out = append(out, []byte(v))
 			if _, token, ok := strings.Cut(strings.TrimSpace(v), " "); ok && strings.TrimSpace(token) != "" {
 				out = append(out, []byte(strings.TrimSpace(token)))

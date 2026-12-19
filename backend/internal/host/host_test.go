@@ -921,7 +921,7 @@ func TestKnownSecrets(t *testing.T) {
 	environ := []string{"PATH=/bin", claude.OAuthTokenVar + "=a-oauth", claude.APIKeyVar + "=",
 		claude.MCPTokenVar + "=a-mcp", opencode.PasswordVar + "=a-pw"}
 	var got []string
-	for _, b := range knownSecrets(environ) {
+	for _, b := range knownSecrets(environ, nil) {
 		got = append(got, string(b))
 	}
 	if want := []string{"a-oauth", "a-mcp", "a-pw"}; !slices.Equal(got, want) {

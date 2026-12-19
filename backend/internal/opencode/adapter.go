@@ -310,13 +310,17 @@ type run struct {
 	planHint   int
 	mcpKeep    bool
 	// remoteOK: every central MCP server is registered since the last connect (registerRemote, syncRemote);
-	// remoteGen counts the connects as mcpGen does, remoteBusy the remote registrations in flight (held in mcpWG too).
-	// remoteDone are the names this run registered, which unregisterMCP removes; guarded by remoteMu.
-	remoteOK   atomic.Bool
-	remoteGen  atomic.Uint64
-	remoteBusy atomic.Int32
-	remoteMu   sync.Mutex
-	remoteDone map[string]bool
+	// remoteGen counts the connects as mcpGen does; remotePending is closed once the last connect's remote
+	// registration answered (nil before the first), held in mcpWG too. remoteDone are the names this run registered,
+	// which unregisterMCP removes; guarded by remoteMu.
+	remoteOK      atomic.Bool
+	remoteGen     atomic.Uint64
+	remotePending chan struct{}
+	remoteMu      sync.Mutex
+	remoteDone    map[string]bool
+	// foreignMCP are the MCP servers serve lists for an implementer's directory (its parent's, flow aside), read when
+	// the session is ensured: its rules deny their tools (rules), as they are the parent's, not the brief's.
+	foreignMCP []string
 	// mcpAskC wakes the loop to read the MCP servers' status once a registration answered (off the loop);
 	// mcpStateC brings each read's answer back into the loop. mcpStateBusy: a read is in flight; mcpStateAgain: an
 	// ask came meanwhile, so another read follows. mcpSent is the list this run last sent (mcp.status), mcpSentOnce
@@ -1861,9 +1865,10 @@ func (r *run) registerRemote() {
 	}
 	r.remoteOK.Store(false)
 	gen := r.remoteGen.Add(1)
-	r.remoteBusy.Add(1)
+	done := make(chan struct{})
+	r.remotePending = done
 	r.mcpWG.Go(func() {
-		defer r.remoteBusy.Add(-1)
+		defer close(done)
 		if r.registerRemoteAll(r.ctx) && r.remoteGen.Load() == gen {
 			r.remoteOK.Store(true)
 		}
@@ -1871,11 +1876,43 @@ func (r *run) registerRemote() {
 	})
 }
 
-// syncRemote registers the central servers again before a turn when the connect's registration of one failed and
-// none is in flight, bounded by mcpRetryTimeout; a failure is logged and the turn goes on without that server.
+// remoteInFlight says the last connect's remote registration has not answered yet.
+func (r *run) remoteInFlight() bool {
+	if r.remotePending == nil {
+		return false
+	}
+	select {
+	case <-r.remotePending:
+		return false
+	default:
+		return true
+	}
+}
+
+// syncRemote brings the central servers in before a prompt, the first one of a life included: serve builds a turn's
+// tools from what is registered when the prompt arrives, so a prompt ahead of the connect's registration would run
+// that turn without them. The registration in flight is waited for, and tried once more only when none is, as
+// syncMCP does for flow; each wait bounded by mcpRetryTimeout. A timeout or failure is logged and the prompt goes
+// out all the same: the servers are an addition, never a reason a turn cannot run.
 func (r *run) syncRemote() {
-	if len(r.a.cfg.RemoteMCP) == 0 || r.remoteOK.Load() || r.remoteBusy.Load() > 0 {
+	if len(r.a.cfg.RemoteMCP) == 0 || r.remoteOK.Load() {
 		return
+	}
+	if r.remoteInFlight() {
+		t := time.NewTimer(mcpRetryTimeout)
+		select {
+		case <-r.remotePending:
+		case <-t.C:
+		case <-r.ctx.Done():
+		}
+		t.Stop()
+		if r.remoteOK.Load() || r.ctx.Err() != nil {
+			return
+		}
+		if r.remoteInFlight() {
+			r.a.cfg.Log.Warn("opencode MCP servers still registering; the turn starts without waiting further")
+			return
+		}
 	}
 	ctx, cancel := context.WithTimeout(r.ctx, mcpRetryTimeout)
 	defer cancel()
@@ -1956,6 +1993,28 @@ func (r *run) askMCP() {
 		case <-r.ctx.Done(): // the host stops: the loop reads no more
 		}
 	})
+}
+
+// mcpChanged reads the status again on serve's mcp.status.changed for the session's directory while it may still
+// say pending. Measured on 2.6.3: a registration answers 204 with the server pending and connects behind it, and the
+// frames (location.directory, data.server) follow each step of that, so without this read the chip would show
+// pending until the first turn ends. A change once nothing was pending waits for the next registration or turn end,
+// as before.
+func (r *run) mcpChanged(env Envelope) {
+	var f struct {
+		Location struct {
+			Directory string `json:"directory"`
+		} `json:"location"`
+	}
+	if json.Unmarshal(env.Raw, &f) == nil && f.Location.Directory != "" && f.Location.Directory != r.a.cfg.Dir {
+		return
+	}
+	if r.mcpSentOnce && !r.mcpStateBusy && !slices.ContainsFunc(r.mcpSent, func(s event.McpServerState) bool {
+		return s.Status == event.McpServerStatusPending
+	}) {
+		return
+	}
+	r.askMCP()
 }
 
 // mcpAnswered sends the servers' status as mcp.status when it differs from what this run last sent. A failed read is
@@ -2076,6 +2135,10 @@ func (r *run) frame(env Envelope) {
 		// A child that still works while no turn is open gets its turn now: a turn that ended while the stream was down
 		// could not open one (coverRunning).
 		r.coverRunning()
+		return
+	}
+	if env.Type == "mcp.status.changed" {
+		r.mcpChanged(env)
 		return
 	}
 	if t := r.turn; t != nil && t.unannounced && r.steerRun(env) {
@@ -4246,8 +4309,8 @@ func (r *run) send(c event.Command) {
 			// was last touched: both brought in line before every turn.
 			r.syncMCP()
 		}
-		r.syncRemote()
 	}
+	r.syncRemote()
 	// Decided here, after the wait for the stream: the frames read during it may have opened a run of the server's
 	// own, or ended the one open before.
 	cross := r.crossable()
@@ -4897,6 +4960,7 @@ func refused(err error) bool {
 
 // ensure creates the OpenCode session, or finds the one already under its id.
 func (r *run) ensure() error {
+	r.readForeignMCP()
 	ns := NewSession{ID: r.sid, Title: r.a.cfg.Title, Agent: r.agent(r.mode),
 		Permissions: r.rules(r.mode), Directory: r.a.cfg.Dir}
 	if m, ok := modelValue(r.model, r.effort); ok {
@@ -4974,7 +5038,7 @@ func (r *run) rules(mode event.PermissionMode) []Rule {
 		return reviewerRules()
 	}
 	if r.a.cfg.Implementer {
-		return implementerRulesFor(mode)
+		return withMCPDenies(implementerRulesFor(mode), r.foreignMCP)
 	}
 	return rulesFor(mode)
 }
@@ -4985,9 +5049,33 @@ func (r *run) childRules(mode event.PermissionMode) []Rule {
 		return reviewerRules()
 	}
 	if r.a.cfg.Implementer {
-		return implementerRulesFor(mode)
+		return withMCPDenies(implementerRulesFor(mode), r.foreignMCP)
 	}
 	return childRulesFor(mode)
+}
+
+// readForeignMCP reads, for an implementer, the MCP servers serve has for its directory: they are its parent's (the
+// directory is the parent's, and serve keeps one registration per name and directory), so its rules deny them
+// (withMCPDenies). flow stays: its tools are denied or asked by the rules already. A reviewer needs none: its rules
+// deny every tool. A failed read is logged and leaves the list as it was: the brief can be worked without the denies.
+func (r *run) readForeignMCP() {
+	if !r.a.cfg.Implementer || r.a.cfg.Reviewer != "" {
+		return
+	}
+	states, err := r.a.cfg.Client.MCPStatus(r.ctx, r.a.cfg.Dir)
+	if err != nil {
+		r.a.cfg.Log.Warn("opencode MCP servers of the directory not read; the implementer may reach them",
+			remoteErr(err)...)
+		return
+	}
+	var names []string
+	for _, s := range states {
+		if s.Name != "" && s.Name != mcpName && !slices.Contains(names, s.Name) {
+			names = append(names, s.Name)
+		}
+	}
+	slices.Sort(names)
+	r.foreignMCP = names
 }
 
 // agent is the OpenCode agent this session runs a mode on: every call that sets the agent takes it from here.

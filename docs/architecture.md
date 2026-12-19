@@ -1276,25 +1276,32 @@ write the address there.
   session no session started (standard, spec, build and a build forked from its spec session, orchestrator) gets
   its project's active ones beside `flow` at each host start; a started session (implementer or not), a review
   session and the Flow chat get none: the first two work their parent's brief (implementer and review sessions also
-  share its directory, which under OpenCode holds one registration per name), the chat has no project. A toggle
+  share its directory, which under OpenCode holds one registration per name; there an implementer's rules deny the
+  tools of every server serve lists for the directory but `flow`, read when its session is ensured, and a reviewer's
+  deny every tool anyway), the chat has no project. A toggle
   reaches a session at its next host start, never a running agent: the tool list is part of the prompt prefix, so
   the next request misses the cache once (accepted). A spec session and its fork are of one project, so they keep
-  one list and the fork reads the spec session's cache. Name `^[a-z][a-z0-9_-]{0,47}$`, `flow` reserved. URL https
-  to a host name; http and IP literals only to localhost or a private address (test servers): a header token must
-  not cross the internet in clear, and a public IP literal would never pass egress, which allows by host name only
-  (an address rule can only block). Header names RFC 7230 tokens, values without CR/LF/NUL (the env file below
-  would mangle them silently).
-- **Secret path.** The session spec (`SessionSpec.mcpServers`: name, URL, header names) carries no value:
-  `spec.json` is on disk and readable by the agent. The values travel in the sandbox-wide environment push
-  (`Env.mcpHeaders`, every server's, opened; a save or delete pushes again); flowd writes only the headers of the
-  servers the spec names into the session's env file (tmpfs, root 0600, see 5) as `BACKEND_MCP_HEADERS`; the host
-  puts them into the agent's start and adds every value (and the token after an auth scheme, `Bearer <token>`) to
-  the values it masks in events, `mcp.status` included. Claude: an http entry in the start spec's `mcpServers`,
-  delivered with `initialize` over stdin, off the command line (see 1). OpenCode: `PUT
-  /api/experimental/mcp/<name>?location[directory]=…` with `{type: "remote", url, headers}` beside `flow`, at every
-  connect, retried before a turn when one was refused; removed at an idle host end like `flow`, only the names this
-  run registered. A value that no longer opens (another `BACKEND_SEAL_KEY`) is left out and logged: the server
-  still reaches the session and its status shows it unauthorized.
+  one list and the fork reads the spec session's cache. Name `^[a-z][a-z0-9_-]{0,47}$`, `flow` reserved; a name in
+  use is refused before the egress rule below is put. URL https to a plain host name (letters, digits, hyphens, no
+  empty label: a `*` would become a wildcard global allow); http and IP literals only to localhost or a private
+  address (test servers): a header token must not cross the internet in clear, and a public IP literal would never
+  pass egress, which allows by host name only (an address rule can only block). No query or fragment: the URL is
+  shown in clear and written to `spec.json`, a token belongs in a header. Header names RFC 7230 tokens, values
+  without CR/LF/NUL (the env file below would mangle them silently).
+- **Secret path.** The session spec (`SessionSpec.mcpServers`: name, URL, header names, the sensitive ones' names
+  apart) carries no value: `spec.json` is on disk and readable by the agent. The values travel in the sandbox-wide
+  environment push (`Env.mcpHeaders`, every server's, opened; a save or delete pushes again); flowd writes only the
+  headers of the servers the spec names into the session's env file (tmpfs, root 0600, see 5) as
+  `BACKEND_MCP_HEADERS`; the host puts them into the agent's start and adds the value of every sensitive header (and
+  the token after an auth scheme, `Bearer <token>`) to the values it masks in events, `mcp.status` included; a plain
+  header's value (`X-Toolsets: repos`) is no secret, masking it would blank that word in every tool output.
+  Claude: an http entry in the start spec's `mcpServers`, delivered with `initialize` over stdin, off the command
+  line (see 1). OpenCode: `PUT /api/experimental/mcp/<name>?location[directory]=…` with `{type: "remote", url,
+  headers}` beside `flow`, at every connect; a prompt, a life's first one included, waits for that registration (at
+  most `mcpRetryTimeout`, then it goes out without and logs), since serve builds a turn's tools when the prompt
+  arrives; one refused is retried before a turn. Removed at an idle host end like `flow`, only the names this run
+  registered. A value that no longer opens (another `BACKEND_SEAL_KEY`) is left out and logged: the server still
+  reaches the session and its status shows it unauthorized.
 - **Residual risk (accepted, owner decision).** Every session of the sandbox runs as the same user `flow` (uid
   65532), so any session can read the headers of every running session through `/proc` (environment, memory),
   sessions of projects where the server is not active included. Per-project activation limits what an agent is
@@ -1302,18 +1309,20 @@ write the address there.
   the sandbox, as for the session secrets (see 5), only the sandbox is the boundary.
 - **Egress.** Saving a server (add, or a URL to a new host:port) first stores a global allow rule for host:port
   (443 and 80 are one rule), egress on or off, so switching egress on later needs no follow-up; a failed rule stores
-  nothing. Global, because an agent's MCP client that ignores `HTTPS_PROXY` leaves through Way 2 (DNS + nftables →
-  `CONNECT`), which knows no origin ("Sandbox network"). The rule stays after a delete or URL change (it may serve
-  something else); the egress view shows it, the owner removes it there. localhost and IP literals get none: they
-  never pass the proxy (`NO_PROXY`).
+  nothing. A rule a project or session asked for before is taken over as global (a project's delete would take it
+  otherwise), a deny there turned into the allow and logged. Global, because an agent's MCP client that ignores
+  `HTTPS_PROXY` leaves through Way 2 (DNS + nftables → `CONNECT`), which knows no origin ("Sandbox network").
+  The rule stays after a delete or URL change (it may serve something else); the egress view shows it, the owner
+  removes it there. localhost and IP literals get none: they never pass the proxy (`NO_PROXY`).
 - **Same name as a manual entry** (`claude mcp add`, `.mcp.json`, `opencode.json`): the start spec wins, and the
   headers go only to the central URL. Claude: measured, see the `mcpServersDelivery` note in 1. OpenCode: the
   per-directory PUT replaces the same-named entry, and its removal at the host end takes that name away until serve
   loads the directory's config again.
 - **Status.** `mcp.status` (`docs/events.md`): Claude from `system/init` and `mcpServerStatus()` after each turn,
-  OpenCode from serve's per-directory status after registration and after each turn. Flow keeps, per central
-  server name, the newest report across sessions in memory only, shown in Settings: empty after a server restart
-  until a session reports. No reconnect button: the next host start connects anew.
+  OpenCode from serve's per-directory status after registration and after each turn, and on serve's
+  `mcp.status.changed` for the directory while a server is still `pending` (serve connects behind its answer). Flow
+  keeps, per central server name, the newest report across sessions in memory only, shown in Settings: empty after a
+  server restart until a session reports. No reconnect button: the next host start connects anew.
 - **Rejected.** stdio servers: processes and packages in the sandbox, a larger form; http covers token-in-header
   servers. Writing the agents' config files (`~/.claude.json`, `opencode.json`): files the owner and agent edit too,
   values on disk, one set for every project. Global activation: every session of every project would carry every

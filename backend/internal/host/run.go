@@ -73,8 +73,8 @@ func Run(ctx context.Context, args []string, version string, log *slog.Logger) e
 		return err
 	}
 	h, err = New(Config{Spec: spec, LogPath: *logPath, Adapter: adapter, Version: version, Facts: factsFor(spec),
-		ResumeReason: event.ResumeReason(*resume), Log: log, Secrets: knownSecrets(environ), Push: pushFor(spec),
-		Repos: reposFor(spec)})
+		ResumeReason: event.ResumeReason(*resume), Log: log, Secrets: knownSecrets(environ, spec.Session.MCPServers),
+		Push: pushFor(spec), Repos: reposFor(spec)})
 	if err != nil {
 		return err
 	}

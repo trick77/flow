@@ -242,6 +242,9 @@ type MCPServerRef struct {
 	Name        string   `json:"name"`
 	URL         string   `json:"url"`
 	HeaderNames []string `json:"headerNames,omitempty"`
+	// SecretHeaders names the headers the owner marked sensitive, a subset of HeaderNames: the host masks only their
+	// values in events, a plain one (X-Toolsets: repos) would otherwise mask every "repos" a tool prints.
+	SecretHeaders []string `json:"secretHeaders,omitempty"`
 }
 
 // Egress is what flowd needs to route the sandbox through Flow: the proxy (host:port, reached from the sandbox) and

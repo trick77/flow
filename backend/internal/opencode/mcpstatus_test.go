@@ -3,10 +3,14 @@ package opencode_test
 import (
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"testing"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/opencode"
 )
 
 // mcpStatuses are the mcp.status payloads of the log, in order.
@@ -72,6 +76,86 @@ func TestMCPStatus_afterRegistrationAndOnChange(t *testing.T) {
 	}
 	if !slices.Equal(all[1].Servers, want) {
 		t.Errorf("second status %+v, want %+v", all[1].Servers, want)
+	}
+}
+
+// Serve connects behind its registration's answer: the first read finds the server pending, and its
+// mcp.status.changed for the session's directory reads again before any turn, so the chip does not wait for one.
+func TestMCPStatus_readAgainOnChange(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.mcpList = func(n int) (int, string) {
+		if n == 0 {
+			return http.StatusOK, `[{"name":"docs","status":{"status":"pending"}}]`
+		}
+		return http.StatusOK, `[{"name":"docs","status":{"status":"connected"}}]`
+	}
+	r := newRig(t, opts{serve: f, remoteMCP: centralMCP[2:]})
+	first := mcpStatuses(t, r.waitKind(event.KindMCPStatus, 1))[0].Servers
+	if len(first) != 1 || first[0].Status != event.McpServerStatusPending {
+		t.Fatalf("first status %+v, want docs pending", first)
+	}
+	dir := filepath.Dir(r.logPath)
+	b, _ := json.Marshal(map[string]any{"type": "mcp.status.changed", "location": map[string]any{"directory": dir},
+		"data": map[string]any{"server": "docs"}})
+	f.push(string(b))
+	all := mcpStatuses(t, r.waitKind(event.KindMCPStatus, 2))
+	want := []event.McpServerState{{Name: "docs", Status: event.McpServerStatusConnected, Central: true}}
+	if !slices.Equal(all[1].Servers, want) {
+		t.Errorf("status after the change %+v, want %+v", all[1].Servers, want)
+	}
+}
+
+// A first message waits for the connect's central registration before anything is posted: serve builds the turn's
+// tools from what is registered when the prompt arrives.
+func TestRemoteMCP_firstPromptWaitsForTheRegistration(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.mcpHold, f.mcpHeld = make(chan struct{}), make(chan struct{})
+	r := newRig(t, opts{serve: f, remoteMCP: centralMCP[2:]})
+	waittest.Done(t, "the held registration", f.mcpHeld)
+	r.send("m1", "one")
+	// The plan entry's removal is the session's last setup call before the wait.
+	waittest.For(t, "the session set up", func() bool { return slices.Contains(f.instructionDeleteKeys(), "flow-plan") })
+	if n, got := f.promptCount(), f.requests(); n != 0 || slices.Contains(got, "interrupt") {
+		t.Errorf("posted while the registration was in flight: %d prompts, requests %v", n, got)
+	}
+	close(f.mcpHold)
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v", te)
+	}
+	if n := f.promptCount(); n != 1 {
+		t.Errorf("%d prompts, want 1", n)
+	}
+}
+
+// An implementer works in its parent's directory, where serve holds the parent's MCP servers: its rules deny every
+// one serve lists there but flow, from the first rules it sends on.
+func TestImplementer_deniesTheDirectorysMCPServers(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.mcpList = func(int) (int, string) {
+		return http.StatusOK, `[{"name":"github","status":{"status":"connected"}},` +
+			`{"name":"flow","status":{"status":"connected"}},{"name":"my-docs","status":{"status":"failed"}},` +
+			`{"name":"we*ird","status":{"status":"connected"}}]`
+	}
+	r := newRig(t, opts{serve: f, implementer: true})
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	want := []opencode.Rule{{Action: "github_*", Resource: "*", Effect: "deny"},
+		{Action: "my-docs_*", Resource: "*", Effect: "deny"}}
+	bodies := f.createdBodies()
+	if len(bodies) != 1 || bodies[0].Permissions == nil {
+		t.Fatalf("creates %+v", bodies)
+	}
+	lists := append([][]opencode.Rule{*bodies[0].Permissions}, f.ruleLists()...)
+	for _, got := range lists {
+		if tail := got[max(0, len(got)-len(want)):]; !slices.Equal(tail, want) {
+			t.Errorf("rules end %+v, want %+v", tail, want)
+		}
+		if slices.ContainsFunc(got, func(r opencode.Rule) bool { return r.Action == "flow_*" || r.Action == "we*ird_*" }) {
+			t.Errorf("rules %+v deny flow or a wildcard name", got)
+		}
 	}
 }
 

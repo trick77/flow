@@ -3,6 +3,7 @@ package opencode
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/trick77/flow/internal/event"
 )
@@ -78,6 +79,22 @@ func planRules() []Rule {
 // no flow tool server.
 func implementerRulesFor(mode event.PermissionMode) []Rule {
 	return withPlanRule(withSecretAsk(slices.Concat(modeRules(mode), implementerDenies(), irreversibleDenies())), "deny")
+}
+
+// withMCPDenies appends a deny of every tool of each named MCP server: "<server>_*", as an MCP tool's action is
+// "<server>_<tool>" (secretAction). Measured, opencode serve 2.6.3 with a remote server registered for the session's
+// directory: {probe_*, *, deny} takes the server out of the model's request (the execute tool no longer lists it),
+// a hyphen in the name ({my-srv_*}) works alike, and a server not named stays listed. They go last: they match no
+// earlier rule's action, so the order decides nothing. A name with a wildcard character of its own is left out: its
+// rule could match far more than that server.
+func withMCPDenies(rules []Rule, servers []string) []Rule {
+	for _, s := range servers {
+		if s == "" || strings.ContainsAny(s, "*?") {
+			continue
+		}
+		rules = append(rules, Rule{Action: s + "_*", Resource: "*", Effect: "deny"})
+	}
+	return rules
 }
 
 // reviewerRules is rulesFor for a reviewer (Config.Reviewer), in every mode: no tools. Measured, opencode serve 2.4.5:

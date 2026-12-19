@@ -40,6 +40,9 @@ func (s *Service) mcpServers(ctx context.Context, se Session) []flowdproto.MCPSe
 		ref := flowdproto.MCPServerRef{Name: sv.Name, URL: sv.URL}
 		for _, h := range sv.Headers {
 			ref.HeaderNames = append(ref.HeaderNames, h.Name)
+			if h.Sensitive {
+				ref.SecretHeaders = append(ref.SecretHeaders, h.Name)
+			}
 		}
 		out = append(out, ref)
 	}
