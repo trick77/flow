@@ -19,7 +19,7 @@ import {
 } from "../contract/events.gen";
 import type { StartPrefs } from "./prefs";
 
-export type CatalogState =
+type CatalogState =
   | { state: "loading" }
   | { state: "failed"; error: ErrorCode }
   | { state: "ready"; catalog: AgentCatalog };
@@ -210,7 +210,7 @@ export interface Choice {
 
 // StoredDefaults are the default models kept on the server: a bare model
 // id (no provider), a composition's id, or empty for none.
-export interface StoredDefaults {
+interface StoredDefaults {
   project?: string;
   owner?: string;
 }

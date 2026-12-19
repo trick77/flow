@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getEgressUnseen } from "../api";
 import type { StreamFollower } from "../sidebar/useSessions";
 
-export interface UnseenHosts {
+interface UnseenHosts {
   // count is the unapproved hosts newer than the seen mark.
   count: number;
   // follower goes to useSessions: the app stream's frames and (re)opens.

@@ -14,7 +14,7 @@ export interface SearchPlace {
 }
 
 // One search step: the call and its pattern or path, short.
-export interface SearchStep {
+interface SearchStep {
   tool: string;
   target: string;
   place?: SearchPlace;
@@ -77,14 +77,14 @@ function idTail(id: string): string {
 // creation (layout.ProjectDir): the slug of its name and the id's tail. The
 // generated Project type holds no directory of its own; the path's segment
 // names a project through this.
-export function projectDir(name: string, id: string): string {
+function projectDir(name: string, id: string): string {
   return `${slug(name, 24, "project")}-${idTail(id)}`;
 }
 
 // placeForPath reads what a path under the work directory names: the project
 // whose directory it is under, or the archive (a path inside .history). A
 // path elsewhere names nothing here.
-export function placeForPath(
+function placeForPath(
   path: string,
   projects: readonly Project[],
 ): SearchPlace | undefined {

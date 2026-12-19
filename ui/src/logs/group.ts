@@ -34,7 +34,7 @@ export type Row =
 
 const RANK: Record<LogLevel, number> = { INFO: 0, WARN: 1, ERROR: 2 };
 
-export function levelRank(level: LogLevel): number {
+function levelRank(level: LogLevel): number {
   return RANK[level] ?? 0;
 }
 
@@ -102,7 +102,7 @@ const int = (s: string | undefined): number => {
 };
 
 // isJanitorReport says whether r is one of the janitor's per-sandbox records.
-export function isJanitorReport(r: LogRecord): boolean {
+function isJanitorReport(r: LogRecord): boolean {
   return (
     r.area === JANITOR_AREA &&
     (r.msg === JANITOR_MSG || r.msg === NOT_REACHED_MSG)

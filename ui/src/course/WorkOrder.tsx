@@ -28,7 +28,7 @@ import "./workorder.css";
 // the page. The column's slip marks the step whose section is in view in the
 // stream (useStepInView).
 
-export interface WorkOrderProps {
+interface WorkOrderProps {
   // The order and its slip; absent for a session without a course: the
   // recap alone stands where it always does, the column's top.
   order?: Order;

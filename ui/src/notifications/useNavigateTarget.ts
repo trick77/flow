@@ -32,7 +32,7 @@ export function navigateMessage(data: unknown): Route | null {
 
 // NAV_WAIT_MS: how long a worker's session target waits for its session to
 // show up in the list.
-export const NAV_WAIT_MS = 10_000;
+const NAV_WAIT_MS = 10_000;
 
 interface Latest {
   loaded: boolean;

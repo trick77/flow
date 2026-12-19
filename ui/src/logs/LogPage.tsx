@@ -27,7 +27,7 @@ import {
 import "./logs.css";
 
 // The areas the server logs under (backend: each area's "area" attr).
-export const LOG_AREAS = [
+const LOG_AREAS = [
   "janitor",
   "sandboxes",
   "sessions",

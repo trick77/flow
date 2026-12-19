@@ -340,7 +340,7 @@ function TraceIcon({ spin, name }: { spin: boolean; name: IconName }) {
 
 // rawText is raw content as the owner reads it: a string as is (a truncated
 // payload is the start of its JSON), anything else as indented JSON.
-export function rawText(v: unknown): string {
+function rawText(v: unknown): string {
   if (typeof v === "string") return v;
   return JSON.stringify(v, null, 2) ?? "";
 }
@@ -1060,7 +1060,7 @@ function ShellStop({
 // spins until it finished, whether a turn runs or not; processes it left
 // running show as in the background until they end. Either can be stopped
 // here, unless readOnly.
-export function UserShellRow({
+function UserShellRow({
   row,
   itemKey,
   sessionId,
@@ -1241,10 +1241,10 @@ function NoteRowView({ row }: { row: NoteRow }) {
 
 // The height a clamped thought shows. Must match the CSS max-height of
 // .thought-clamp.
-export const THOUGHT_CAP_PX = 96;
+const THOUGHT_CAP_PX = 96;
 // How far over the cap a thought still shows whole, one line: the fade would
 // grey two lines to hide less than one (five lines are 97.5px).
-export const THOUGHT_SLACK_PX = 20;
+const THOUGHT_SLACK_PX = 20;
 
 // ThoughtRowView is the agent's thinking on the row, clamped when it is long.
 // Memoized: the fold hands out a new row object only when the row changed, so
@@ -1630,7 +1630,7 @@ function FoldLine({
 // TurnCause is the line above a turn the agent began by itself: what fired
 // it (a wake-up, a scheduled prompt) and when that was due, else that it
 // continued on its own (a background task ended).
-export function TurnCause({
+function TurnCause({
   trigger,
   scheduledFor,
 }: {

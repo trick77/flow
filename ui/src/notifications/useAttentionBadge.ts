@@ -26,14 +26,14 @@ export function attentionCount(sessions: readonly SessionSummary[]): number {
   }).length;
 }
 
-export function badgeLabel(count: number): string {
+function badgeLabel(count: number): string {
   return count > 9 ? "9+" : String(count);
 }
 
 // drawBadge paints the icon with a red dot carrying label in its top right
 // corner, as a PNG data URL: a raster renders as a favicon in every browser
 // (Safari ignores SVG favicons). null without a 2D canvas.
-export function drawBadge(
+function drawBadge(
   icon: CanvasImageSource,
   label: string,
 ): string | null {

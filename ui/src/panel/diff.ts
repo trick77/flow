@@ -2,7 +2,7 @@ import type { DiffFile, DiffHunk } from "../api/types.gen";
 
 // A line of a hunk as the panel shows it: its kind, the line numbers it has
 // on the old and the new side, and its text without the prefix.
-export interface DiffRow {
+interface DiffRow {
   kind: "ctx" | "add" | "del" | "note";
   old?: number;
   new?: number;

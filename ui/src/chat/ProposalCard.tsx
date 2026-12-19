@@ -31,11 +31,11 @@ import { useChatState } from "./ChatProvider";
 // click: propose_action stores a proposal and answers its id. The card reads
 // the stored proposal (every item; the tool's text caps them) and applies the
 // items left checked.
-export const PROPOSE_TOOL = "mcp__flow__propose_action";
+const PROPOSE_TOOL = "mcp__flow__propose_action";
 
 // What the tool's text says of its proposal: enough for the card's head
 // while the stored one loads.
-export interface ToolProposal {
+interface ToolProposal {
   key: string;
   proposalId: string;
   action: ChatProposalAction;

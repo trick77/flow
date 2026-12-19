@@ -8,7 +8,7 @@ import { Icon } from "../shell";
 
 // RowFailure is a refused save: the field the server named, if any, and its
 // error code.
-export type RowFailure = { field?: string; code: ErrorCode };
+type RowFailure = { field?: string; code: ErrorCode };
 
 // Tone colours a row's value: muted for an empty one ("Not set"), warn for
 // one that needs a look, err for a failure.

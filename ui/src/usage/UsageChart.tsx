@@ -19,7 +19,7 @@ export interface Series {
 }
 
 // ChartMeasure is what the bars stand for: a Measure, or time in ms.
-export type ChartMeasure = Measure | "time";
+type ChartMeasure = Measure | "time";
 
 function valueText(value: number, measure: ChartMeasure): string {
   if (measure === "time") return formatTimeSpan(value);

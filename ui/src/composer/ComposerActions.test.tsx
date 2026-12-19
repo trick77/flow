@@ -5,15 +5,9 @@ import { ComposerActions, type ComposerAction } from "./ComposerActions";
 
 const c = resources.en.composer;
 
-const actions = (onSelect = vi.fn(), disabled = false): ComposerAction[] => [
+const actions = (onSelect = vi.fn()): ComposerAction[] => [
   { key: "attach", icon: "image", label: "Attach images", onSelect },
-  {
-    key: "other",
-    icon: "plus",
-    label: "Other",
-    disabled,
-    onSelect: vi.fn(),
-  },
+  { key: "other", icon: "plus", label: "Other", onSelect: vi.fn() },
 ];
 
 describe("ComposerActions", () => {
@@ -33,14 +27,13 @@ describe("ComposerActions", () => {
     expect(button).toHaveFocus();
   });
 
-  it("calls an item's onSelect on click and closes, not a disabled one's", () => {
+  it("calls the item's onSelect on click and closes", () => {
     const onSelect = vi.fn();
-    const list = actions(onSelect, true);
+    const list = actions(onSelect);
     render(<ComposerActions actions={list} />);
     fireEvent.click(screen.getByRole("button", { name: c.actions }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Other" }));
-    expect(list[1].onSelect).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("menuitem", { name: "Attach images" }));
+    expect(list[1].onSelect).not.toHaveBeenCalled();
     expect(onSelect).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("menu")).toBeNull();
   });

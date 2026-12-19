@@ -10,7 +10,6 @@ export type ComposerAction = {
   key: string;
   icon: IconName;
   label: string;
-  disabled?: boolean;
   onSelect: () => void;
 };
 
@@ -96,7 +95,7 @@ export function ComposerActions({
           id={menuId}
           aria-label={t("actions")}
           ref={menu}
-          // A click on its padding or a disabled item keeps the focus.
+          // A click on its padding keeps the focus.
           onMouseDown={(e) => e.preventDefault()}
         >
           {actions.map((a) => (
@@ -105,7 +104,6 @@ export function ComposerActions({
               type="button"
               role="menuitem"
               className="opt"
-              disabled={a.disabled}
               onClick={() => {
                 a.onSelect();
                 setOpen(false);

@@ -49,7 +49,7 @@ const changeKeys = {
 // worktreeDir is the directory a repository's worktree has in the session
 // (layout.Worktree: the base name of its path), the first segment of a files
 // preview's path; without the path, the repository's name after the slash.
-export function worktreeDir(w: Pick<Worktree, "path" | "repo">): string {
+function worktreeDir(w: Pick<Worktree, "path" | "repo">): string {
   const base = w.path.split("/").filter((p) => p !== "");
   if (base.length > 0) return base[base.length - 1];
   const name = w.repo.split("/");
@@ -57,7 +57,7 @@ export function worktreeDir(w: Pick<Worktree, "path" | "repo">): string {
 }
 
 // pagePath is a worktree file's path in the session's files preview.
-export function pagePath(dir: string, path: string): string {
+function pagePath(dir: string, path: string): string {
   return "/" + [dir, ...path.split("/")].map(encodeURIComponent).join("/");
 }
 

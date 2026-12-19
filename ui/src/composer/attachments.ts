@@ -16,7 +16,7 @@ export const MAX_BYTES = 3_700_000;
 // request under the model APIs' request limit.
 export const MAX_TOTAL_BYTES = 20 << 20;
 // The longest edge the models read; a larger image only costs bytes.
-export const MAX_EDGE = 2576;
+const MAX_EDGE = 2576;
 export const ACCEPTED_TYPES = [
   "image/png",
   "image/jpeg",
@@ -25,10 +25,10 @@ export const ACCEPTED_TYPES = [
 ] as const;
 
 // AttachErrorKey: a key of the composer namespace.
-export type AttachErrorKey =
+type AttachErrorKey =
   "attachTooMany" | "attachNotImage" | "attachTooLarge" | "attachTotalTooLarge";
 
-export class AttachError extends Error {
+class AttachError extends Error {
   readonly key: AttachErrorKey;
 
   constructor(key: AttachErrorKey) {
@@ -53,7 +53,7 @@ function readHead(blob: Blob, n: number): Promise<ArrayBuffer> {
 
 // sniff names the accepted type the bytes are, whatever the file claims:
 // the server and the models go by the bytes.
-export async function sniff(blob: Blob): Promise<Accepted | null> {
+async function sniff(blob: Blob): Promise<Accepted | null> {
   const b = new Uint8Array(await readHead(blob, 12));
   const at = (off: number, sig: number[]) =>
     b.length >= off + sig.length && sig.every((v, i) => b[off + i] === v);
@@ -142,7 +142,7 @@ const EXT: Record<string, string> = {
 };
 
 // The server's limit on a name: bytes of UTF-8.
-export const MAX_NAME_BYTES = 255;
+const MAX_NAME_BYTES = 255;
 
 const utf8 = new TextEncoder();
 // eslint-disable-next-line no-control-regex

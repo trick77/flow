@@ -39,7 +39,7 @@ function remember(id: string, title: string | null): void {
 
 // archivedTitleNow is what the cache holds of an id: its archived title,
 // null (not archived) or undefined (not asked yet).
-export function archivedTitleNow(id: string): string | null | undefined {
+function archivedTitleNow(id: string): string | null | undefined {
   return titles.get(id);
 }
 

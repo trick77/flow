@@ -8,7 +8,7 @@ import { emptyStream } from "./state";
 
 // A log at least this long opens with a preview of its end: below it, the
 // whole read-back takes no longer than the page would.
-export const previewMinSeq = 2000;
+const previewMinSeq = 2000;
 // The preview's page: the log's last events. Not cut to a turn's start: a
 // long turn (thousands of events) would leave nothing; the fold passes over a
 // finished call whose start is before the page.

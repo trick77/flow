@@ -26,13 +26,12 @@ import type {
   SessionSummary,
 } from "../api/types.gen";
 import { foldEvents, type Folded } from "../timeline/fold";
-import type { StreamState } from "../timeline/state";
 import type { ChatsState } from "./useChats";
 import { useChatStream } from "./useChatStream";
 
 // What a chat's links need from the app: which sessions are listed (a link to
 // one opens it in place) and how a session opens from anywhere.
-export interface ChatLinks {
+interface ChatLinks {
   listed: ReadonlyMap<string, SessionSummary>;
   onSelect: (id: string) => void;
   openArchived: (target?: { query?: string; id?: string }) => void;
@@ -56,15 +55,12 @@ export interface ChatState {
   reloadList: () => void;
   // The shown chat's title (its first question), empty while unknown.
   title: string;
-  // The shown chat's stream, and its fold.
-  stream: StreamState;
+  // The fold of the shown chat's stream.
   folded: Folded;
   // An answer is being produced.
   running: boolean;
   // The last turn failed.
   failed: boolean;
-  // The last question asked; what "Try again" asks again.
-  lastQuestion: string;
   draft: string;
   setDraft: Dispatch<SetStateAction<string>>;
   // A question is on its way: nothing sends again until it lands.
@@ -323,11 +319,9 @@ export function ChatProvider({
       listError,
       reloadList,
       title: entry?.title ?? "",
-      stream,
       folded,
       running,
       failed,
-      lastQuestion,
       draft,
       setDraft,
       pending,
@@ -348,11 +342,9 @@ export function ChatProvider({
       listError,
       reloadList,
       entry,
-      stream,
       folded,
       running,
       failed,
-      lastQuestion,
       draft,
       pending,
       waiting,

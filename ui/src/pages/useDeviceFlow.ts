@@ -29,7 +29,7 @@ export type FlowState =
 
 // HIDDEN_GRACE_MS: polling goes on this long in a hidden tab, then pauses
 // until the tab is visible again.
-export const HIDDEN_GRACE_MS = 60_000;
+const HIDDEN_GRACE_MS = 60_000;
 
 // kept is the code out for confirmation while the Settings page is not shown:
 // leaving the page stops polling, coming back within the code's lifetime
@@ -73,7 +73,7 @@ function ended(o: PollOutcome): FlowState {
   }
 }
 
-export interface DeviceFlowControl {
+interface DeviceFlowControl {
   state: FlowState;
   // remainingMs is the code's time left while waiting, else 0.
   remainingMs: number;

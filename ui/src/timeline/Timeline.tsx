@@ -57,7 +57,7 @@ import { RevealContext, revealKey, ShownCall, useRevealAsk } from "./reveal";
 import { SecretCard } from "./SecretCard";
 
 // What the question and plan cards need of the session besides its id.
-export interface CardContext {
+interface CardContext {
   // The catalog's permission modes and the session's cap, for the mode an
   // approved plan continues in.
   modes?: readonly PermissionMode[];

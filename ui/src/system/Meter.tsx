@@ -1,11 +1,11 @@
 import { CONTEXT_FULL, CONTEXT_WARN } from "../composer/contextMeter";
 import "./system.css";
 
-export type MeterTone = "ok" | "warn" | "full";
+type MeterTone = "ok" | "warn" | "full";
 
 // meterTone is the fill's tone by the share used, on the context meter's
 // thresholds.
-export function meterTone(ratio: number): MeterTone {
+function meterTone(ratio: number): MeterTone {
   if (ratio >= CONTEXT_FULL) return "full";
   if (ratio >= CONTEXT_WARN) return "warn";
   return "ok";

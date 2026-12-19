@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { errorCode, getSessionDiff } from "../api";
 import type { Diff, ErrorCode } from "../api/types.gen";
 
-export interface DiffState {
+interface DiffState {
   // The latest diff read for this repository (kept while a refresh runs).
   diff?: Diff;
   error?: ErrorCode;

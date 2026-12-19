@@ -129,7 +129,7 @@ function RowStatus({
 }
 
 // RowActionHandlers are a row's actions; without them a row has none.
-export interface RowActionHandlers {
+interface RowActionHandlers {
   onPin: (id: string, pinned: boolean) => void;
   onSettle: (id: string, settled: boolean) => void;
   onRename: (id: string, title: string) => void;

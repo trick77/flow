@@ -36,7 +36,7 @@ import "./course.css";
 // merge, release, deploy, or have a plan check that read an older plan read
 // the newest (recheck, optional). A plan waiting with a stale check offers
 // the further pass beside Approve, one line.
-export type WaitKind =
+type WaitKind =
   "mockReview" | "plan" | "merge" | "release" | "deploy" | "recheck";
 
 // Wait is the course's ask and the repository it is for (merge, release
@@ -126,7 +126,7 @@ function releasesOut(c: Course): boolean {
 // tool: before that, a released cycle has no step left and now() is done.
 // Offered once a merge of the cycle is in and every release is out, while
 // no deploy runs.
-export function deployOffered(c: Course): boolean {
+function deployOffered(c: Course): boolean {
   const listed = stepOf(c, "deploy");
   return (
     deployOpen(c) &&
@@ -165,7 +165,7 @@ function selfReleasing(c: Course, repo?: string): boolean {
 // while open and no other repository's merge or release is still to come
 // (one click must not deploy with another repository unmerged). Empty for a
 // wait that is no merge, release or deploy.
-export function chainOf(
+function chainOf(
   c: Course,
   kind: WaitKind,
   repo?: string,
@@ -189,7 +189,7 @@ const FULL = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 // the first (or only) repository only, and only a whole id. Another
 // repository's merge commit goes stale with its next fix commit, and the
 // server drops a go whose head is not the repository's: none goes there.
-export function headOf(c: Course, repo?: string): string | undefined {
+function headOf(c: Course, repo?: string): string | undefined {
   if (repo !== undefined && repo !== firstRepo(c)) return undefined;
   return c.head !== undefined && FULL.test(c.head) ? c.head : undefined;
 }

@@ -12,7 +12,7 @@ export type SectionId = "needs" | "working" | "done" | "idle";
 
 // SECTION_ORDER is the sections by urgency: the most urgent of a row's
 // sessions places it (rowSection).
-export const SECTION_ORDER: readonly SectionId[] = [
+const SECTION_ORDER: readonly SectionId[] = [
   "needs",
   "working",
   "done",
@@ -78,7 +78,7 @@ export const turnOpen = (s: Pick<SessionSummary, "status" | "unseen">) =>
 
 export const isSettled = (s: Pick<SessionSummary, "settled">) =>
   s.settled === true;
-export const isPinned = (s: Pick<SessionSummary, "pinned">) =>
+const isPinned = (s: Pick<SessionSummary, "pinned">) =>
   s.pinned === true;
 
 // hostOf is the id of the main row a session stands under: a started
@@ -420,7 +420,7 @@ export function orderSessions(
   return orderRows(sessions).map((r) => r.session);
 }
 
-export interface ProjectRows {
+interface ProjectRows {
   // The project's id; null for sessions of projects the list does not hold
   // (not loaded, or failed to load): they must not vanish.
   projectId: string | null;
@@ -431,7 +431,7 @@ export interface ProjectRows {
   open: number;
 }
 
-export interface ProjectLayout {
+interface ProjectLayout {
   pinned: Row[];
   projects: ProjectRows[];
   settled: Row[];

@@ -23,7 +23,7 @@ const ESCAPES = new RegExp(
 const MAX_CARRY = 512;
 
 // MAX_KEPT is how much output a view keeps, in characters (~256 KiB).
-export const MAX_KEPT = 256 * 1024;
+const MAX_KEPT = 256 * 1024;
 
 // stripAnsi drops escape sequences (colors, cursor moves, titles) and the
 // control characters other than tab, newline and carriage return.

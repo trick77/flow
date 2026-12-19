@@ -17,7 +17,7 @@ import type { PermissionItem } from "./fold";
 
 // secretInput reads what a secret request names: the secret's name and why
 // the agent wants it. Anything else in the input is ignored.
-export function secretInput(input: unknown): {
+function secretInput(input: unknown): {
   name?: string;
   purpose?: string;
 } {

@@ -6,7 +6,7 @@ import type { FlakyTest } from "../api/types.gen";
 import { formatDate, formatNumber } from "../i18n/format";
 import { Icon } from "../shell/Icon";
 
-export type FlakyState =
+type FlakyState =
   | { kind: "loading" }
   | { kind: "error" }
   | { kind: "ready"; tests: FlakyTest[] };

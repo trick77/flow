@@ -19,7 +19,7 @@ import { ProjectBadge } from "../shell/ProjectBadge";
 import { sectionOf } from "../sidebar/group";
 
 // How many of a schedule's projects a row names before "+n".
-export const BADGES = 3;
+const BADGES = 3;
 
 // The middot between the parts of a line, an en space on each side: plain
 // spaces read cramped.

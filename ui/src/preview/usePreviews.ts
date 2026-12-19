@@ -14,7 +14,7 @@ export const RETRY_MS = 3000;
 export const RETRY_MAX_MS = 30000;
 // FAILS_SHOWN: failures in a row before the state says error; a single blip
 // keeps the last state (the button, the diff's page actions stay).
-export const FAILS_SHOWN = 2;
+const FAILS_SHOWN = 2;
 
 export type PreviewsState =
   | { kind: "loading" }

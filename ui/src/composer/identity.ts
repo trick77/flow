@@ -14,7 +14,7 @@ export function identityMissing(
   return p.gitName.trim() === "" || p.gitEmail.trim() === "";
 }
 
-export interface StartProfile {
+interface StartProfile {
   // No git identity: a session started now cannot commit (identityMissing).
   identityMissing: boolean;
   // The owner's stored default model ("" for none), as last read.
