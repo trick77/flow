@@ -3,11 +3,13 @@ import { useTranslation } from "react-i18next";
 
 import { sandboxDot, sandboxStale } from "../api";
 import type { SandboxState, SandboxStep } from "../api/types.gen";
+import type { McpServerState } from "../contract/events.gen";
 import { formatNumber } from "../i18n/format";
 import { projectBadge } from "./badge";
 import { shortBranch } from "./branch";
 import { MenuButton } from "./drawer";
 import { Icon } from "./Icon";
+import { McpChip } from "./McpChip";
 import { useSandboxStep } from "./sandboxStep";
 import { useSessionTitle } from "./sessionTitle";
 import { useMenu } from "./useMenu";
@@ -255,7 +257,7 @@ export function ReposMenu({
 }
 
 // Header: the crumb "project / title" (a child's has its main session's title
-// between them), the branch chip, the repos menu and, at the right, the
+// between them), the branch chip, the repos menu, the MCP chip and, at the right, the
 // session toggles (actions). The sandbox serves every
 // session: its state is in the sidebar, not here. With onRename the title
 // can be edited in place. On narrow screens the menu button opening the
@@ -272,7 +274,10 @@ export function Header({
   repos,
   onOpenRepo,
   spec,
+  mcp,
 }: {
+  // mcp: the session's MCP servers as last reported (McpChip).
+  mcp?: readonly McpServerState[];
   // spec: where a spec stands (a spec session's own, or the one a build
   // works by), after the title (SpecMark).
   spec?: ReactNode;
@@ -339,6 +344,7 @@ export function Header({
       {repos && repos.length > 1 && (
         <ReposMenu branch={branch} repos={repos} onOpen={onOpenRepo} />
       )}
+      <McpChip servers={mcp} />
       <span className="hdr-spacer" />
       {actions}
     </header>

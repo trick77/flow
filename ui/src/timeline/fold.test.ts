@@ -2716,3 +2716,48 @@ describe("the course in the stream", () => {
     ).toEqual(["marker:gate@o/ship:2", "marker:gate@o/flow:4"]);
   });
 });
+
+describe("foldEvents with mcp.status", () => {
+  it("has no servers before a report", () => {
+    const f = foldGrown([
+      mk(
+        "message.user",
+        { messageId: "m1", text: "hi", origin: "user" },
+        { seq: 1 },
+      ),
+    ]);
+    expect(f.mcp).toBeUndefined();
+  });
+
+  it("replaces the last snapshot with the next, ignoring a subagent's", () => {
+    const f = foldGrown([
+      mk(
+        "mcp.status",
+        {
+          servers: [
+            { name: "flow", status: "connected", central: false },
+            { name: "github", status: "pending", central: true },
+          ],
+        },
+        { seq: 1 },
+      ),
+      mk(
+        "mcp.status",
+        {
+          servers: [
+            { name: "github", status: "connected", central: true, tools: 3 },
+          ],
+        },
+        { seq: 2 },
+      ),
+      mk(
+        "mcp.status",
+        { servers: [{ name: "x", status: "failed", central: false }] },
+        { seq: 3, parentTool: "toolu_1" },
+      ),
+    ]);
+    expect(f.mcp).toEqual([
+      { name: "github", status: "connected", central: true, tools: 3 },
+    ]);
+  });
+});

@@ -2,6 +2,7 @@ import type {
   Attachment,
   ContextUsage,
   FileChange,
+  McpServerState,
   MessageOrigin,
   MessageSpec,
   NoticeLevel,
@@ -571,6 +572,9 @@ export interface Folded {
   // What the agent has scheduled in the session: the last schedule.updated
   // snapshot; empty or absent, nothing.
   schedule?: readonly ScheduleItem[];
+  // The session's MCP servers: the last mcp.status snapshot; absent before
+  // the agent reported any.
+  mcp?: readonly McpServerState[];
   // The main conversation's context window as last reported.
   context?: ContextUsage;
   // The main conversation's compactions, in log order.
@@ -1149,6 +1153,8 @@ function createFolder(): Folder {
   let thinking: { turn?: string } | undefined;
   // The last schedule.updated snapshot.
   let schedule: readonly ScheduleItem[] | undefined;
+  // The last mcp.status snapshot.
+  let mcp: readonly McpServerState[] | undefined;
   // The main conversation's context window: the last report wins.
   let context: ContextUsage | undefined;
   // Replaced, never changed: snapshots hold it.
@@ -2343,6 +2349,11 @@ function createFolder(): Folder {
         // A full snapshot: it replaces the last one.
         schedule = e.data.items;
         break;
+      case "mcp.status":
+        // A full snapshot of the session's servers; a subagent's report
+        // would not be the session's.
+        if (e.parentTool === undefined) mcp = e.data.servers;
+        break;
       case "context.updated":
         // A subagent's own window is not the session's.
         if (e.parentTool === undefined) reportContext(e.data);
@@ -2500,6 +2511,7 @@ function createFolder(): Folder {
       ...read,
     };
     if (schedule !== undefined && schedule.length > 0) out.schedule = schedule;
+    if (mcp !== undefined) out.mcp = mcp;
     if (context !== undefined) out.context = context;
     if (compactedNow !== undefined) out.compactedNow = compactedNow;
     if (turnOrigin !== undefined) out.turnOrigin = turnOrigin;

@@ -137,6 +137,11 @@ interface Ctx {
   models: string[];
   // contextUsage answers the query's getContextUsage().
   contextUsage: () => Promise<SDKControlGetContextUsageResponse>;
+  // mcpStatus answers mcpServerStatus(), mcpAsks counts the calls;
+  // initResult is what initializationResult() answers.
+  mcpStatus: () => Promise<unknown[]>;
+  mcpAsks: number;
+  initResult: Record<string, unknown>;
   closed: boolean;
   // interrupts counts the query's interrupt() calls; stopped lists every
   // stopTask id in call order, failStop the ids whose stopTask rejects.
@@ -193,6 +198,9 @@ function fakeSDK(scripts: ((ctx: Ctx) => Promise<void>)[]) {
       modes: [],
       models: [],
       contextUsage: async () => contextUsage(),
+      mcpStatus: async () => [],
+      mcpAsks: 0,
+      initResult: { mcp_servers_applied: true },
       closed: false,
       interrupts: 0,
       unread: new Set(),
@@ -274,6 +282,11 @@ function fakeSDK(scripts: ((ctx: Ctx) => Promise<void>)[]) {
       },
       supportedAgents: async () => [],
       getContextUsage: () => ctx.contextUsage(),
+      mcpServerStatus: () => {
+        ctx.mcpAsks++;
+        return ctx.mcpStatus();
+      },
+      initializationResult: async () => ctx.initResult,
       applyFlagSettings: async () => {},
       close: () => {
         ctx.closed = true;
@@ -2642,6 +2655,223 @@ describe("context window limit", () => {
       tokens: 500,
       limit: 300000,
     });
+  });
+});
+
+describe("mcp status", () => {
+  const FLOW = {
+    type: "stdio",
+    command: "/opt/flow/bin/flowd",
+    args: ["mcp"],
+    env: { BACKEND_MCP_TOKEN: "t" },
+  };
+  const CENTRAL = {
+    flow: FLOW,
+    gh: {
+      type: "http",
+      url: "https://gh.example/mcp",
+      headers: { Authorization: "Bearer x" },
+    },
+    linear: { type: "http", url: "https://linear.example/mcp" },
+  };
+  function initWith(servers: { name: string; status: string }[]) {
+    return { ...init(), mcp_servers: servers };
+  }
+  const tools = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ name: `t${i}` }));
+  const statuses = (h: ReturnType<typeof harness>) =>
+    h.drafts.filter((d) => d.kind === "mcp.status").map((d) => d.data);
+
+  it("init reports, the status after init and after each turn adds tools and errors, only a change goes out", async () => {
+    const first = [
+      { name: "flow", status: "connected", tools: tools(2) },
+      { name: "gh", status: "failed", error: "HTTP 401" },
+      { name: "manual", status: "connected", tools: [] },
+    ];
+    const later = [
+      { name: "flow", status: "connected", tools: tools(2) },
+      { name: "gh", status: "connected", tools: tools(1) },
+      { name: "manual", status: "connected", tools: [] },
+    ];
+    const sdk = fakeSDK([
+      async (ctx) => {
+        ctx.mcpStatus = async () => (ctx.mcpAsks < 3 ? first : later);
+        const u1 = await ctx.next();
+        ctx.emit(
+          initWith([
+            { name: "manual", status: "weird" },
+            { name: "gh", status: "pending" },
+            { name: "flow", status: "connected" },
+          ]),
+        );
+        await waitFor(() => ctx.mcpAsks >= 1, "the ask after init");
+        ctx.emit(result(u1));
+        const u2 = await ctx.next();
+        await waitFor(() => ctx.mcpAsks >= 2, "the ask at the turn's end");
+        // init names no tools or errors: the last ones stay.
+        ctx.emit(
+          initWith([
+            { name: "flow", status: "connected" },
+            { name: "gh", status: "failed" },
+            { name: "manual", status: "connected" },
+          ]),
+        );
+        ctx.emit(result(u2));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start({ mcpServers: CENTRAL });
+    h.send("message.send", { messageId: "m1", text: "hi", origin: "user" });
+    await h.kind("turn.ended");
+    await waitFor(() => statuses(h).length >= 2, "init's and the ask's");
+    h.send("message.send", { messageId: "m2", text: "go", origin: "user" });
+    await h.kind("turn.ended");
+    await waitFor(() => statuses(h).length >= 3, "the third report");
+    await h.close();
+    expect(sdk.calls[0].mcpAsks).toBe(3);
+    expect(statuses(h)).toEqual([
+      {
+        servers: [
+          { name: "flow", status: "connected", central: false },
+          { name: "gh", status: "pending", central: true },
+          { name: "linear", status: "unknown", central: true },
+          { name: "manual", status: "unknown", central: false },
+        ],
+      },
+      {
+        servers: [
+          { name: "flow", status: "connected", central: false, tools: 2 },
+          {
+            name: "gh",
+            status: "failed",
+            central: true,
+            error: "HTTP 401",
+          },
+          { name: "linear", status: "unknown", central: true },
+          { name: "manual", status: "connected", central: false, tools: 0 },
+        ],
+      },
+      {
+        servers: [
+          { name: "flow", status: "connected", central: false, tools: 2 },
+          { name: "gh", status: "connected", central: true, tools: 1 },
+          { name: "linear", status: "unknown", central: true },
+          { name: "manual", status: "connected", central: false, tools: 0 },
+        ],
+      },
+    ]);
+    for (const l of h.lines) expect(l).not.toContain("Bearer x");
+  });
+
+  it("a failed ask emits nothing, the turn ends, and the next turn's ask still reports", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        ctx.mcpStatus = async () => {
+          if (ctx.mcpAsks === 1) throw new Error("control request lost");
+          return [{ name: "flow", status: "connected", tools: tools(5) }];
+        };
+        const u1 = await ctx.next();
+        ctx.emit(initWith([]));
+        await waitFor(() => ctx.mcpAsks >= 1, "the ask after init");
+        ctx.emit(result(u1));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m1", text: "hi", origin: "user" });
+    await h.kind("turn.ended");
+    expect((await h.kind("mcp.status")).data).toEqual({
+      servers: [
+        { name: "flow", status: "connected", central: false, tools: 5 },
+      ],
+    });
+    await h.close();
+    expect(statuses(h)).toHaveLength(1);
+    expect(h.stderr()).toContain("mcp status failed: control request lost");
+  });
+
+  it("a chat reports nothing and asks nothing", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        ctx.mcpStatus = async () => [{ name: "flow", status: "connected" }];
+        const u1 = await ctx.next();
+        ctx.emit(initWith([{ name: "flow", status: "connected" }]));
+        ctx.emit(result(u1));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start({ chat: true });
+    h.send("message.send", { messageId: "m1", text: "hi", origin: "user" });
+    await h.kind("session.started");
+    await h.kind("turn.ended");
+    await h.close();
+    expect(statuses(h)).toEqual([]);
+    expect(sdk.calls[0].mcpAsks).toBe(0);
+  });
+
+  it("a new query reports again", async () => {
+    const flow = [{ name: "flow", status: "connected" }];
+    const sdk = fakeSDK([
+      async (ctx) => {
+        ctx.mcpStatus = async () => flow;
+        const u = await ctx.next();
+        ctx.emit(initWith(flow));
+        await waitFor(() => ctx.mcpAsks >= 1, "the ask after init");
+        ctx.emit(result(u));
+        await ctx.next();
+        throw new Error("exited");
+      },
+      async (ctx) => {
+        ctx.mcpStatus = async () => flow;
+        const u = await ctx.next();
+        ctx.emit(initWith(flow));
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    const ends = (n: number) => () =>
+      h.drafts.filter((d) => d.kind === "turn.ended").length >= n;
+    h.start();
+    h.send("message.send", { messageId: "m1", text: "hi", origin: "user" });
+    await waitFor(ends(1), "the first turn's end");
+    h.send("message.send", { messageId: "m2", text: "b", origin: "user" });
+    await waitFor(ends(2), "the lost turn's end");
+    h.send("message.send", { messageId: "m3", text: "c", origin: "user" });
+    await waitFor(ends(3), "the second query's turn end");
+    await waitFor(() => sdk.calls[1].mcpAsks >= 2, "the second query's asks");
+    await h.close();
+    const one = {
+      servers: [{ name: "flow", status: "connected", central: false }],
+    };
+    expect(statuses(h)).toEqual([one, one]);
+  });
+
+  it("warns when Claude Code did not take the start spec's servers", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        ctx.initResult = { mcp_servers_applied: false };
+        const u = await ctx.next();
+        ctx.emit(initWith([]));
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m1", text: "hi", origin: "user" });
+    await waitFor(
+      () =>
+        h
+          .stderr()
+          .includes("Claude Code did not take the start spec's MCP servers"),
+      "the warning",
+    );
+    await h.close();
+    expect(statuses(h)).toEqual([]);
   });
 });
 
