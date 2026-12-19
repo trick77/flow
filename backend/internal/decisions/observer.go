@@ -106,6 +106,8 @@ type state struct {
 	pending      []pend
 	// asked is the latest question dialog, for the words its answer stands for.
 	asked *event.QuestionAsked
+	// mockAnswered is the latest mock round the owner has answered: a later dialog in it is about something else.
+	mockAnswered int
 	// seq is the last event taken in: the follower hands an event on again after a failed pass, and one taken twice
 	// would act on the decision it asked itself.
 	seq int64
@@ -358,6 +360,7 @@ func (o *Observer) apply(st *state, e event.Event, p any) []askNow {
 		}
 		switch {
 		case st.info.Kind == "spec" && st.stepState(event.CourseStepIdMockReview) == event.CourseStateRunning:
+			st.mockAnswered = st.mockRound()
 			asks = append(asks, askNow{q: coursemachine.MockReviewReply, input: p.Text})
 		case st.info.Kind != "spec" && st.info.FromSpec:
 			asks = append(asks, askNow{q: coursemachine.ScopeChange, input: p.Text})
@@ -365,13 +368,14 @@ func (o *Observer) apply(st *state, e event.Event, p any) []askNow {
 	case *event.QuestionAsked:
 		st.asked = p
 	case *event.QuestionResolved:
-		// The dialog about a mock is the usual way the owner answers it.
+		// The dialog about a mock is the usual way the owner answers it. The review runs on until the plan, so only
+		// the round's first answer is the mock's: the dialogs after it ask about the plan to come.
 		if p.Outcome != event.QuestionOutcomeAnswered || st.info.Kind != "spec" ||
-			st.stepState(event.CourseStepIdMockReview) != event.CourseStateRunning {
+			st.stepState(event.CourseStepIdMockReview) != event.CourseStateRunning || st.mockAnswered == st.mockRound() {
 			break
 		}
 		if text := answerText(st.asked, p); text != "" {
-			o.act(st, e, coursemachine.MockReviewReply, coursemachine.Stay)
+			st.mockAnswered = st.mockRound()
 			asks = append(asks, askNow{q: coursemachine.MockReviewReply, input: text})
 		}
 	case *event.ToolStarted:
@@ -560,6 +564,14 @@ func (st *state) step(id event.CourseStepId) *event.CourseStep {
 		}
 	}
 	return nil
+}
+
+// mockRound is the mock's round (0: none).
+func (st *state) mockRound() int {
+	if m := st.step(event.CourseStepIdMock); m != nil {
+		return m.Round
+	}
+	return 0
 }
 
 func (st *state) stepState(id event.CourseStepId) event.CourseState {

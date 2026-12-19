@@ -203,6 +203,10 @@ export function requestDraft(
 const DENIED = "The user denied this action.";
 const PLAN_REJECTED = "The user did not approve the plan. Keep planning.";
 const NO_ANSWER = "The user did not answer the question.";
+// LATE_DECLINED is the host's message for a question declined after its turn
+// ended. Word for word QuestionDeclined of backend/internal/adapterkit.
+export const LATE_DECLINED =
+  "The owner declined to answer your question. Go on with your best judgement.";
 const QUESTION_DECLINED =
   "The user declined to answer this question. Do not ask it again; continue with your own judgement, or stop and say what you need.";
 // SECRET_DECLINED is what the agent hears when a secret request is declined:
@@ -280,6 +284,14 @@ export function questionResult(
   if (Object.keys(answers).length === 0)
     return { behavior: "deny", message: NO_ANSWER };
   return { behavior: "allow", updatedInput: { ...req.input, answers } };
+}
+
+// answeredAll: r answers every question of req. A dialog may ask about a mock
+// and other things at once: one answered in part may leave out the mock.
+export function answeredAll(req: ToolRequest, r: PermissionResult): boolean {
+  if (r.behavior !== "allow") return false;
+  const answers = obj(r.updatedInput?.answers) ?? {};
+  return questions(req.input).every((q) => q.text in answers);
 }
 
 // PLAN_STAYS is what the agent hears when the plan is approved but the

@@ -291,6 +291,15 @@ func TestMockReviewReply_inADialog(t *testing.T) {
 	if _, ok := f.store.get(declined, coursemachine.MockReviewReply); ok {
 		t.Error("a declined dialog counts as a reply")
 	}
+	// The next dialog of the round is about the plan to come: no reply to the mock, no act on the one given.
+	later := f.send(event.KindQuestionResolved, event.QuestionResolved{RequestID: "r2",
+		Outcome: event.QuestionOutcomeAnswered, Text: "Postgres"})
+	if _, ok := f.store.get(later, coursemachine.MockReviewReply); ok {
+		t.Error("a later dialog counts as a reply to the mock")
+	}
+	if d, _ := f.store.get(seq, coursemachine.MockReviewReply); d.Actual != "" {
+		t.Errorf("a later dialog acted %q on the reply", d.Actual)
+	}
 }
 
 func TestMockReplyOnlyWhileTheMockWaits(t *testing.T) {

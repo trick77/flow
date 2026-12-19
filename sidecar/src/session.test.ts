@@ -26,6 +26,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { EventDraft, TypedCommand } from "./contract/events.gen.js";
 import { MOCK_RUNNING, MOCK_UNSEEN, parseStartSpec } from "./options.js";
+import { answeredAll, LATE_DECLINED } from "./requests.js";
 import type { QueryFn } from "./session.js";
 import { messageUUID, Session } from "./session.js";
 import { parseLine, runSidecar } from "./stdio.js";
@@ -3214,7 +3215,11 @@ describe("a spec session's mock-writer", () => {
             ctx.emit(result(u));
             ends++;
             await turnsEnded(ends);
-            h.send("message.send", { messageId: id, text: "x", origin: type });
+            h.send("message.send", {
+              messageId: id,
+              text: type === "question_reply" ? LATE_DECLINED : "x",
+              origin: type,
+            });
             u = await ctx.next();
             after.push([...ctx.modes]);
             continue;
@@ -3468,6 +3473,25 @@ describe("a spec session's mock-writer", () => {
     expect(t.writes).toEqual([RUNNING, RUNNING]);
   });
 
+  it("wants every question of a dialog answered", () => {
+    const req = {
+      requestId: "r",
+      toolName: "AskUserQuestion",
+      toolUseID: "t",
+      input: {
+        questions: [{ question: "Fits?" }, { question: "Which database?" }],
+      },
+    };
+    const allow = (answers: Record<string, string>) =>
+      ({ behavior: "allow", updatedInput: { answers } }) as PermissionResult;
+    expect(answeredAll(req, allow({ "Which database?": "SQLite" }))).toBe(
+      false,
+    );
+    expect(
+      answeredAll(req, allow({ "Fits?": "Yes", "Which database?": "SQLite" })),
+    ).toBe(true);
+  });
+
   it("lets a plan through after a run that wrote nothing", async () => {
     const t = await turn({}, [
       ["PreToolUse", "a1", "mock-writer"],
@@ -3507,6 +3531,15 @@ describe("a spec session's mock-writer", () => {
       ["Plan", "p1", ""],
       ["Steer", "m3", "user"],
       ["Plan", "p2", ""],
+    ]);
+    expect(t.writes).toEqual([REFUSED]);
+  });
+
+  it("takes a late question declined for no answer to the mock", async () => {
+    const t = await turn({}, [
+      ...BUILT,
+      ["End", "m2", "question_reply"],
+      ["Plan", "p1", ""],
     ]);
     expect(t.writes).toEqual([REFUSED]);
   });
