@@ -7,7 +7,6 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/httpapi"
-	"github.com/trick77/flow/internal/redact"
 )
 
 // API implements httpapi.Sessions: list, create, get, update, mark seen, archive (and its check) and the agent
@@ -44,7 +43,7 @@ func (a *API) ListSessions(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, out)
+	httpapi.WriteReader(w, r, out)
 }
 
 // List is the project's sessions with their summaries (every project when projectID is empty); the archived list
@@ -63,18 +62,9 @@ func (a *API) List(ctx context.Context, projectID string, archived bool) (apityp
 		if err != nil {
 			return apitypes.SessionList{}, err
 		}
-		out.Items = append(out.Items, tokenSummary(ctx, sum))
+		out.Items = append(out.Items, sum)
 	}
 	return out, nil
-}
-
-// tokenSummary is sum as its reader gets it: the recap redacted for a token reader (httpapi.ViaToken), as the log it was
-// written from is; the signed-in owner's browser keeps it as written.
-func tokenSummary(ctx context.Context, sum apitypes.SessionSummary) apitypes.SessionSummary {
-	if httpapi.ViaToken(ctx) {
-		sum.Recap = redact.String(sum.Recap)
-	}
-	return sum
 }
 
 // GetSession implements httpapi.Sessions.
@@ -88,8 +78,7 @@ func (a *API) GetSession(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	out.Summary = tokenSummary(r.Context(), out.Summary)
-	httpapi.WriteJSON(w, http.StatusOK, out)
+	httpapi.WriteReader(w, r, out)
 }
 
 // CreateSession implements httpapi.Sessions.
@@ -195,11 +184,5 @@ func (a *API) GetSessionRecap(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	if httpapi.ViaToken(r.Context()) { // as tokenSummary
-		out.Recap = redact.String(out.Recap)
-		for i := range out.Entries {
-			out.Entries[i].Text = redact.String(out.Entries[i].Text)
-		}
-	}
-	httpapi.WriteJSON(w, http.StatusOK, out)
+	httpapi.WriteReader(w, r, out)
 }
