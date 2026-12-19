@@ -640,12 +640,16 @@ function workText(t: TFunction<"sidebar">, w: Work): string {
 // chevron there that folds them (open, onToggle). A row on the Done shelf
 // (onShelf) is quiet and shows its time, as a built spec whose build is not
 // listed does: it rests, the owner talks to its build. A spec is a main row
-// only while not built or its build is not listed. The row is one button; the
-// chevron and its actions (handlers) sit beside it in the wrapper, not inside.
+// only while not built or its build is not listed. The row is one button that
+// selects the session and folds its children too (foldOnClick): the chevron
+// alone is a small target. Not in the narrow drawer: picking closes it, the
+// fold would flip unseen. The chevron and its actions (handlers) sit beside it
+// in the wrapper, not inside.
 function SessionRow({
   row,
   open,
   onToggle,
+  foldOnClick = true,
   project,
   selected,
   onSelect,
@@ -663,6 +667,7 @@ function SessionRow({
   row: Row;
   open: boolean;
   onToggle: () => void;
+  foldOnClick?: boolean;
   project?: Project;
   selected: boolean;
   onSelect: (id: string) => void;
@@ -784,7 +789,10 @@ function SessionRow({
         aria-current={selected ? "true" : undefined}
         aria-description={unseen ? t("unseen") : undefined}
         aria-describedby={describedBy}
-        onClick={() => onSelect(session.id)}
+        onClick={() => {
+          onSelect(session.id);
+          if (hasKids && foldOnClick) onToggle();
+        }}
         onMouseEnter={(e) => onHover?.(session, e.currentTarget)}
         onFocus={(e) => {
           if (keyFocus(e.currentTarget)) onHover?.(session, e.currentTarget);
@@ -2011,6 +2019,7 @@ export function Sidebar({
         row={row}
         open={open}
         onToggle={onToggle}
+        foldOnClick={!narrow}
         inProject={inProject}
         onShelf={onShelf}
         fromSchedule={knownSchedule(schedules, s) !== undefined}

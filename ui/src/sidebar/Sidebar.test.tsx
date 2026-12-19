@@ -598,6 +598,45 @@ describe("Sidebar", () => {
     expect(kids()).toEqual(["Kid a"]);
   });
 
+  it("selects a main session and folds its children on a click anywhere on its row", () => {
+    const list = [lead(), kid("a"), s({ id: "plain", title: "Plain" })];
+    const { props } = renderSidebar({ sessions: list });
+    fireEvent.click(leadRow());
+    expect(props.onSelect).toHaveBeenLastCalledWith("lead");
+    expect(kids()).toEqual(["Kid a"]);
+    fireEvent.click(leadRow());
+    expect(kids()).toEqual([]);
+    // A row without children only selects.
+    const plain = document.querySelector(
+      '[data-session="plain"] > .srow',
+    ) as HTMLElement;
+    fireEvent.click(plain);
+    expect(props.onSelect).toHaveBeenLastCalledWith("plain");
+    expect(kids()).toEqual([]);
+  });
+
+  it("leaves the fold to the chevron in the narrow drawer: picking a row closes it", () => {
+    const { props } = renderSidebar({
+      sessions: [lead(), kid("a")],
+      narrow: true,
+      drawerOpen: true,
+    });
+    fireEvent.click(leadRow());
+    expect(props.onSelect).toHaveBeenLastCalledWith("lead");
+    expect(props.onCloseDrawer).toHaveBeenCalled();
+    expect(kids()).toEqual([]);
+  });
+
+  it("folds a selected child's group on a click on its main row and selects the main session", () => {
+    render(<Owned list={[lead(), kid("a")]} start="a" />);
+    expect(kids()).toEqual(["Kid a"]);
+    fireEvent.click(leadRow());
+    expect(kids()).toEqual([]);
+    expect(leadRow()).toHaveAttribute("aria-current", "true");
+    fireEvent.click(leadRow());
+    expect(kids()).toEqual(["Kid a"]);
+  });
+
   it("keeps an ended child under its main session, quiet and without a menu; a failed one keeps its word", () => {
     const endedAt = "2026-11-26T09:00:00Z";
     renderSidebar({
