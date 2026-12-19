@@ -1050,6 +1050,11 @@ func (f *Fold) apply(e event.Event) {
 		if p.Repo != "" {
 			f.gates[p.Repo] = g
 		}
+		if o := f.otherOf(p.Repo); o != nil {
+			o.gateKept.ran(p, f.heads[p.Repo])
+		} else if p.Repo != "" && p.Repo == f.mainRepo() {
+			f.gateKept.ran(p, f.heads[p.Repo])
+		}
 	case *event.CourseOverridden:
 		f.overrides[p.Head] = true
 	case *event.CourseRepo:
@@ -2011,7 +2016,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		if found && ((m.PRMerge && !m.Auto) || m.DefaultPush) {
 			s := f.finishFrom(event.CourseStepIdMerge, f.startOf(p.ToolID, at), at)
 			s.pr, s.commit = m.PR, "" // from git (SawGit)
-			f.keepGate(m, cmd, at)
+			f.keepGate(m, cmd, period{f.startOf(p.ToolID, at).at, at})
 			f.pullMerged(m, at)
 			f.mergedHeadOf("")
 		}
@@ -2264,6 +2269,24 @@ type keptGate struct {
 	state  event.CourseState
 	commit string    // the HEAD it passed on: the log's last head or the first git read fills it in
 	at     time.Time // zero: no time the log could place
+	// guessed is the push call the gate ran in when no git read named its commit (a replay): the log's last head may be
+	// older than the commit pushed, as a turn's commits are logged at its end. The run's record names it (ran).
+	guessed period
+	named   bool // a run's record named the commit
+}
+
+// period is a tool call's, from its start to its end.
+type period struct{ from, to time.Time }
+
+// ran takes the commit of a gate run that passed inside the push call a guessed gate was kept from. The record is
+// logged at its turn's end, so after the merge and the turn's commits: of several runs (a check by hand beside the
+// push) the one on head, the repository's as the log knows it now, stays.
+func (k *keptGate) ran(r *event.CheckRan, head string) {
+	if k == nil || k.guessed.to.IsZero() || r.Head == "" || r.Result != event.CheckResultPass ||
+		r.Started.Before(k.guessed.from) || r.Ended.After(k.guessed.to) || k.named && k.commit == head {
+		return
+	}
+	k.commit, k.named = r.Head, true
 }
 
 // holds: nothing git says now contradicts the kept gate: no worktree with a pushed ref again, none at a HEAD other
@@ -2297,10 +2320,10 @@ func (k *keptGate) shown(cs event.CourseStep) event.CourseStep {
 
 // keptGateOf is the gate as a merge in one repository found it (repo "" the first). What git last said about it
 // decides (none read: a replay keeps done on the head the log knows, at pushed); a default push that ran the gate
-// in its own call is done at that push's end at, missing when a worktree had a gate but no hook to run it. pushed is
-// the end of the repository's last push call that ended ok with nothing committed since (zero: none). A gate in any
-// other state keeps nothing.
-func (f *Fold) keptGateOf(repo string, mg Merge, cmd string, pushed, at time.Time) *keptGate {
+// in its own call is done at that push's end, missing when a worktree had a gate but no hook to run it. pushed is the
+// repository's last push call that ended ok with nothing committed since (zero: none), call the merge's own. A gate in
+// any other state keeps nothing.
+func (f *Fold) keptGateOf(repo string, mg Merge, cmd string, pushed, call period) *keptGate {
 	head := f.heads[repo]
 	if repo == "" {
 		head = f.head()
@@ -2311,17 +2334,21 @@ func (f *Fold) keptGateOf(repo string, mg Merge, cmd string, pushed, at time.Tim
 		// (--no-verify, a dry run) keeps no pass of its own: what git said decides, as for a gh pr merge.
 		switch g := gateStep(event.CourseStep{}, git); g.State {
 		case event.CourseStateOff:
-			return &keptGate{state: event.CourseStateOff, at: at}
+			return &keptGate{state: event.CourseStateOff, at: call.to}
 		case event.CourseStateMissing:
 			return &keptGate{state: event.CourseStateMissing}
 		}
-		return &keptGate{state: event.CourseStateDone, commit: headOf(git, head), at: at}
+		k := &keptGate{state: event.CourseStateDone, commit: headOf(git, head), at: call.to}
+		if f.git == nil {
+			k.guessed = call
+		}
+		return k
 	}
 	if f.git == nil {
-		if pushed.IsZero() {
+		if pushed.to.IsZero() {
 			return nil
 		}
-		return &keptGate{state: event.CourseStateDone, commit: head, at: pushed}
+		return &keptGate{state: event.CourseStateDone, commit: head, at: pushed.to, guessed: pushed}
 	}
 	g := gateStep(event.CourseStep{}, git)
 	switch g.State {
@@ -2341,12 +2368,12 @@ func (f *Fold) keptGateOf(repo string, mg Merge, cmd string, pushed, at time.Tim
 }
 
 // keepGate records the gate as this cycle's merge of the first repository found it.
-func (f *Fold) keepGate(mg Merge, cmd string, at time.Time) {
-	pushed := time.Time{}
+func (f *Fold) keepGate(mg Merge, cmd string, call period) {
+	pushed := period{}
 	if f.pushedOk {
-		pushed = f.pushEnd
+		pushed = period{f.pushStart, f.pushEnd}
 	}
-	f.gateKept = f.keptGateOf("", mg, cmd, pushed, at)
+	f.gateKept = f.keptGateOf("", mg, cmd, pushed, call)
 }
 
 // bindKept gives a kept gate that still has no commit one: the HEAD the first git read after its merge found, per
