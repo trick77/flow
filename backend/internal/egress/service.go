@@ -658,23 +658,6 @@ func (s *Service) store(ctx context.Context, r RuleRow, replaces []RuleRow) (Rul
 	return out, s.Reload(ctx)
 }
 
-// SeedEnv stores each network of the retired BACKEND_EGRESS_DENY as an address rule marked from .env, once: a
-// pattern a rule already names is left as it is. It returns how many it added.
-func (s *Service) SeedEnv(ctx context.Context, nets []netip.Prefix) (int, error) {
-	n := 0
-	for _, p := range nets {
-		pattern := p.Masked().String()
-		if slices.ContainsFunc(s.RuleList(), func(r RuleRow) bool { return r.Pattern == pattern }) {
-			continue
-		}
-		if _, err := s.Put(ctx, RuleRow{Pattern: pattern, Verdict: Deny, FromEnv: true}); err != nil {
-			return n, err
-		}
-		n++
-	}
-	return n, nil
-}
-
 // Remove deletes rule id; ErrNotFound when there is none.
 func (s *Service) Remove(ctx context.Context, id int64) error {
 	if err := s.Store.DeleteRule(ctx, id); err != nil {

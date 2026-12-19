@@ -34,20 +34,6 @@ const (
 	MinSandboxMemoryMiB = 2 << 10
 )
 
-// retiredMemory are the per-sandbox memory settings of the sandbox-per-project era, refused at start: one sandbox
-// sized from host RAM has no fixed limit and nothing to admit.
-var retiredMemory = []string{"BACKEND_SANDBOX_MEMORY_MIB", "BACKEND_SANDBOX_MEMORY_TOTAL_MIB",
-	"BACKEND_SANDBOX_MEMORY_HEADROOM_MIB"}
-
-// refuseRetiredMemory fails the start for each retired memory setting that is set, naming the replacement.
-func refuseRetiredMemory(r *env.Reader) {
-	for _, name := range retiredMemory {
-		if r.String(name, "") != "" {
-			r.Fail("%s is no longer read: the sandbox gets the host's RAM less BACKEND_SANDBOX_MEMORY_RESERVE_MIB", name)
-		}
-	}
-}
-
 // loadSandboxMemoryReserve reads BACKEND_SANDBOX_MEMORY_RESERVE_MIB, the host RAM the one sandbox leaves to Flow,
 // Traefik and the host, in MiB.
 func loadSandboxMemoryReserve(r *env.Reader) int64 {

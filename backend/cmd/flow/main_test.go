@@ -44,25 +44,17 @@ func testDB(t *testing.T) *sql.DB {
 	return db
 }
 
-// The retired BACKEND_EGRESS_DENY becomes blocked address rules at start, once however often Flow starts.
-func TestNewEgress_seedsTheRetiredDenyList(t *testing.T) {
+// The egress service gets the host describer the server keeps.
+func TestNewEgress_describer(t *testing.T) {
 	db := testDB(t)
-	cfg := config.Config{Egress: config.Egress{Listen: netip.MustParseAddrPort("127.0.0.1:3128"), LegacyDenySet: true,
-		LegacyDeny: []netip.Prefix{netip.MustParsePrefix("203.0.113.7/32")}}}
-	for range 2 {
-		eg, err := newEgress(t.Context(), cfg, db, func(apitypes.AppEvent) {})
-		if err != nil {
-			t.Fatal(err)
-		}
-		rules := eg.svc.RuleList()
-		if len(rules) != 1 || rules[0].Pattern != "203.0.113.7/32" || !rules[0].FromEnv ||
-			!eg.svc.Refuses(netip.MustParseAddr("203.0.113.7")) {
-			t.Errorf("rules %+v", rules)
-		}
-		if eg.hosts == nil || eg.svc.Hosts != eg.hosts {
-			t.Errorf("describer %p, the service's %p", eg.hosts, eg.svc.Hosts)
-		}
-		eg.svc.Close()
+	cfg := config.Config{Egress: config.Egress{Listen: netip.MustParseAddrPort("127.0.0.1:3128")}}
+	eg, err := newEgress(t.Context(), cfg, db, func(apitypes.AppEvent) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eg.svc.Close()
+	if eg.hosts == nil || eg.svc.Hosts != eg.hosts {
+		t.Errorf("describer %p, the service's %p", eg.hosts, eg.svc.Hosts)
 	}
 }
 

@@ -642,8 +642,6 @@ export interface EgressRule {
   projectId?: string;
   /** The session that asked. */
   sessionId?: string;
-  /** Seeded from the retired BACKEND_EGRESS_DENY. */
-  fromEnv?: boolean;
   /**
    * Answers a question; with no projectId it was asked from outside a session, or by a project deleted
    * before the answer. False: added by hand or from .env.

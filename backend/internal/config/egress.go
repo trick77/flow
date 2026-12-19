@@ -21,11 +21,6 @@ type Egress struct {
 	// sides see alike, on the sandbox subnet outside the sandbox range (production: CONTAINER_ADDRESS:3128; flow-dev,
 	// Flow on the host: the bridge's gateway, BACKEND_SANDBOX_GATEWAY:3128).
 	Listen netip.AddrPort
-	// LegacyDeny is the retired BACKEND_EGRESS_DENY ("none" empty): Flow seeds each network as a blocked address
-	// rule at start and asks for the line to go.
-	LegacyDeny []netip.Prefix
-	// LegacyDenySet: the line is still in the environment.
-	LegacyDenySet bool
 }
 
 // loadEgress reads BACKEND_EGRESS_PROXY and _LISTEN, both always, so a fault shows before the switch is turned on.
@@ -41,21 +36,6 @@ func loadEgress(r *env.Reader, n sandbox.Network) Egress {
 				"the sandbox dials it", ap.Addr(), n.Subnet, n.Range)
 		default:
 			e.Listen = ap
-		}
-	}
-	if v := r.String("BACKEND_EGRESS_DENY", ""); v != "" {
-		e.LegacyDenySet = true
-		for _, s := range r.List("BACKEND_EGRESS_DENY", nil) {
-			if s == "none" {
-				continue
-			}
-			p, err := parseIPv4Prefix(s)
-			if err != nil {
-				r.Fail("BACKEND_EGRESS_DENY (retired, move it to Settings > Network > Blocked): %q is not an IPv4 "+
-					"address or network", s)
-				continue
-			}
-			e.LegacyDeny = append(e.LegacyDeny, p)
 		}
 	}
 	if e.On && !e.Listen.IsValid() {

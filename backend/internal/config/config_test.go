@@ -173,17 +173,11 @@ func TestLoad_helper(t *testing.T) {
 	}
 }
 
-// The old key names are refused, never read as a fallback, and no fault carries a key's value.
-func TestLoad_helperRetiredKey(t *testing.T) {
-	const secret = "retired-key-sentinel"
-	_, err := Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_MODEL": "glm-5.3-flash",
-		"LLMWIRE_ZAI_API_KEY": secret, "BACKEND_HELPER_API_KEY": secret})))
-	if err == nil || !strings.Contains(err.Error(), "BACKEND_HELPER_API_KEY is no longer read: set LLMWIRE_ZAI_API_KEY") ||
-		strings.Contains(err.Error(), secret) {
-		t.Errorf("retired key: %v", err)
-	}
-	_, err = Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_MODEL": "glm-5.3-flash", "LLMWIRE_ZAI_API_KEY": secret,
-		"BACKEND_ZAI_API_KEY": secret, "BACKEND_SESSION_TTL": "bad"})))
+// No fault carries a key's value.
+func TestLoad_faultCarriesNoKey(t *testing.T) {
+	const secret = "key-sentinel"
+	_, err := Load(lookup(oidcVars(map[string]string{"BACKEND_HELPER_MODEL": "glm-5.3-flash", "LLMWIRE_ZAI_API_KEY": secret,
+		"BACKEND_SESSION_TTL": "bad"})))
 	if err == nil || strings.Contains(err.Error(), secret) {
 		t.Errorf("fault with a key: %v", err)
 	}

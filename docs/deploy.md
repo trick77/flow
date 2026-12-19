@@ -98,8 +98,6 @@ Settings in `.env` for this host:
 
 Measured: an idle session uses about 0.25 GiB and a full project check peaks near 4 GiB, so the sandbox's limit
 holds many idle sessions and several builds; builds are not CPU-capped, parallel builds share the host's threads.
-`BACKEND_SANDBOX_MEMORY_MIB`, `_TOTAL_MIB` and `_HEADROOM_MIB` are retired: an `.env` still setting them fails the
-start.
 
 ## 1. Host setup
 
@@ -269,9 +267,7 @@ other variables apply too: `LLMWIRE_LITELLM_MODELS=glm-5.3-flash` with `LLMWIRE_
 A model llmwire does not know, one that is not a chat model (an embeddings model), or one on Anthropic fails the
 start, naming `BACKEND_HELPER_MODEL`. So does whatever llmwire refuses for the model, checked at start with or
 without Incus: a missing key names its variable (`BACKEND_HELPER_MODEL: llmwire: model "glm-5.3-flash" needs
-LLMWIRE_ZAI_API_KEY set in the environment (provider zai)`). The old names `BACKEND_HELPER_API_KEY` and, for the
-model's provider, `BACKEND_<PROVIDER>_API_KEY` are refused, not read: the start fails naming the `LLMWIRE_` variable
-to set instead. The start-up log says `helper model on` with model, provider and the key's variable (never the key)
+LLMWIRE_ZAI_API_KEY set in the environment (provider zai)`). The start-up log says `helper model on` with model, provider and the key's variable (never the key)
 once the helper is attached to the sessions, `helper model off` without a model, or `helper model not used` without
 Incus; llmwire adds its own `llmwire client` line with the host.
 
@@ -336,8 +332,7 @@ link-local and shared ranges itself (every default of `LAN_DESTINATIONS`) and it
 of `PUBLIC_FQDN`, and of a preview name under `BACKEND_PREVIEW_DOMAIN` and its apex when it differs, read at
 start and every 10 min). A public network you added to `LAN_DESTINATIONS` must also go into Settings › Network ›
 Blocked (it takes IPv4 addresses and CIDR networks, checked after resolution in every mode, even for an allowed
-host), or the sandbox reaches it through the proxy. Upgrading from a release with `BACKEND_EGRESS_DENY`: Flow turns
-its entries into blocked address rules ("from .env") at start; remove the line from `.env` afterwards.
+host), or the sandbox reaches it through the proxy.
 
 Order of switching on, each step only after the one before looks right:
 
