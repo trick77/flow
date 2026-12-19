@@ -337,6 +337,7 @@ export const timeline = {
   // Plan card.
   plan: "Plan",
   awaitingApproval: "Awaiting approval",
+  copyPlan: "Copy plan",
   // Leads an acceptance criterion's check in a plan.
   acCheck: "Check",
   approvePlan: "Approve plan",
