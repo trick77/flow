@@ -1315,6 +1315,153 @@ button.set-row-head:focus-visible {
 .dep-add .page-error {
   margin: 10px 0 0;
 }
+/* MCP servers: each server's headers, last report and projects under its
+   name; the form for a new one last, an edit's below its row. */
+.msrv-facts {
+  display: grid;
+  gap: 2px;
+  margin: 6px 0 0 42px;
+  min-width: 0;
+}
+.msrv-hdrs {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+.msrv-hdrs li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.conn-row .ds.msrv-err {
+  color: var(--color-danger);
+  overflow-wrap: anywhere;
+}
+.msrv-edit {
+  margin: 12px 0 0 42px;
+}
+.msrv-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 10px;
+  min-width: 0;
+}
+.msrv-form .field {
+  margin: 0;
+}
+.msrv-form-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 8px 10px;
+  align-items: start;
+}
+.msrv-h {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) auto auto;
+  gap: 6px 8px;
+  align-items: center;
+}
+.msrv-h label.check {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-ink-warm);
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+.msrv-h label.check .box {
+  margin-top: 0;
+}
+.msrv-h-note {
+  grid-column: 1 / -1;
+}
+.msrv-form-foot {
+  margin-top: 2px;
+}
+.msrv-form .page-error {
+  margin: 0;
+}
+.msrv-notes {
+  margin: 10px 0 0;
+  padding-left: 16px;
+  list-style: disc;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+  line-height: 1.45;
+}
+/* A project's MCP servers: a checkbox each under the facts. */
+.pcard-mcp {
+  margin-top: 12px;
+  min-width: 0;
+}
+.pcard-mcp-h {
+  color: var(--color-muted-2);
+}
+.pcard-mcp ul {
+  display: grid;
+  gap: 6px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.pcard-mcp label.check {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  cursor: pointer;
+}
+.pcard-mcp li,
+.pcard-mcp .check .grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.pcard-mcp .check .t {
+  color: var(--color-ink-warm);
+}
+.pcard-mcp .check .d {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+}
+.pcard-mcp-none {
+  margin: 4px 0 0;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+@media (max-width: 760px) {
+  .msrv-edit {
+    margin-left: 0;
+  }
+  .msrv-form-top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .msrv-h {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .msrv-h-nm {
+    grid-column: 1;
+  }
+  .msrv-h-rm {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .msrv-h-val {
+    grid-column: 1;
+  }
+  .msrv-h-sec {
+    grid-column: 2;
+  }
+}
 @media (max-width: 760px) {
   .dep-none,
   .dep-targets {

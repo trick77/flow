@@ -5,6 +5,7 @@ import { course } from "./locales/en/course";
 import { egress } from "./locales/en/egress";
 import { errors } from "./locales/en/errors";
 import { logs } from "./locales/en/logs";
+import { mcp } from "./locales/en/mcp";
 import { notifications } from "./locales/en/notifications";
 import { notify } from "./locales/en/notify";
 import { panel } from "./locales/en/panel";
@@ -31,6 +32,7 @@ export const resources = {
     egress,
     errors,
     logs,
+    mcp,
     notifications,
     notify,
     panel,
@@ -55,6 +57,7 @@ export const namespaces = [
   "egress",
   "errors",
   "logs",
+  "mcp",
   "notifications",
   "notify",
   "panel",
