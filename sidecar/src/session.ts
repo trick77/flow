@@ -97,6 +97,9 @@ export interface SessionDeps {
 // again then (setTimeout cannot wait the 30 days a cron lives).
 const EXPIRY_CHECK_MS = 60 * 60 * 1000;
 
+// MAX_ANSWERED bounds the requests remembered as answered (markAnswered).
+export const MAX_ANSWERED = 256;
+
 // ROW_WAIT_MS: how long a request waits for its tool row.
 const ROW_WAIT_MS = 1000;
 
@@ -2351,7 +2354,7 @@ export class Session {
       // Too large to show even shortened: the owner can never answer it, so
       // the agent hears no instead of waiting forever.
       this.active = undefined;
-      this.answered.add(p.req.requestId);
+      this.markAnswered(p.req.requestId);
       p.resolve({ behavior: "deny", message: TOO_LARGE });
       void this.emit(
         notice("request_too_large", "error", {
@@ -2384,7 +2387,7 @@ export class Session {
       return;
     }
     this.active = undefined;
-    this.answered.add(requestId);
+    this.markAnswered(requestId);
     p.resolve(answer(p.req, p));
     this.nextRequest();
   }
@@ -2399,11 +2402,21 @@ export class Session {
     if (this.active === p) {
       this.active = undefined;
       this.unhold();
-      this.answered.add(p.req.requestId);
+      this.markAnswered(p.req.requestId);
       if (p.shown) void this.emit(expiredDraft(p));
       this.nextRequest();
     }
     p.resolve({ behavior: "deny", message: CANCELLED, interrupt: true });
+  }
+
+  // markAnswered remembers a request no reply can reach any more, for the
+  // notice of a late one; the oldest go past MAX_ANSWERED.
+  private markAnswered(requestId: string): void {
+    this.answered.delete(requestId);
+    this.answered.add(requestId);
+    if (this.answered.size > MAX_ANSWERED) {
+      this.answered.delete(this.answered.values().next().value as string);
+    }
   }
 
   // cancelRequests answers every waiting request as denied: on interrupt,
@@ -2417,7 +2430,7 @@ export class Session {
     this.active = undefined;
     this.unhold();
     for (const p of all) {
-      this.answered.add(p.req.requestId);
+      this.markAnswered(p.req.requestId);
       p.resolve({
         behavior: "deny",
         message,

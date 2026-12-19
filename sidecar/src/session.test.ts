@@ -28,7 +28,7 @@ import type { EventDraft, TypedCommand } from "./contract/events.gen.js";
 import { MOCK_RUNNING, MOCK_UNSEEN, parseStartSpec } from "./options.js";
 import { answeredAll, LATE_DECLINED } from "./requests.js";
 import type { QueryFn } from "./session.js";
-import { messageUUID, Session } from "./session.js";
+import { MAX_ANSWERED, messageUUID, Session } from "./session.js";
 import { parseLine, runSidecar } from "./stdio.js";
 import { type AdmitCall, FakeFlowd } from "./testing/flowd.js";
 import { draftErrors, fixtureLines } from "./testing/schema.js";
@@ -2247,6 +2247,35 @@ describe("protocol", () => {
     );
     expect(messageUUID("msg-2", "cmd-1")).toBe(a);
     expect(messageUUID("msg-2", "cmd-2")).not.toBe(a);
+  });
+
+  // Before, every request id the session ever answered stayed in the set.
+  it("remembers a bounded number of answered requests, the newest", () => {
+    const s = new Session(
+      {
+        sessionId: SID,
+        resume: false,
+        cwd: CWD,
+        mode: "auto",
+        claudeExecutable: "/usr/local/bin/claude",
+        settingsPath: "/etc/flow/claude-settings.json",
+      },
+      {
+        query: fakeSDK([]).query,
+        emit: () => Promise.resolve(true),
+        log: () => {},
+        env: {},
+        stderr: () => {},
+      },
+    );
+    const inner = s as unknown as {
+      answered: Set<string>;
+      markAnswered(id: string): void;
+    };
+    for (let i = 0; i < MAX_ANSWERED + 10; i++) inner.markAnswered(`req_${i}`);
+    expect(inner.answered.size).toBe(MAX_ANSWERED);
+    expect(inner.answered.has(`req_${MAX_ANSWERED + 9}`)).toBe(true);
+    expect(inner.answered.has("req_0")).toBe(false);
   });
 });
 

@@ -482,6 +482,12 @@ export class TodoList {
     this.creating.set(toolId, item);
   }
 
+  // forget drops a TaskCreate whose result never comes (its call was closed
+  // without one).
+  forget(toolId: string): void {
+    this.creating.delete(toolId);
+  }
+
   // finished applies a successful Task tool call; true when the list changed.
   finished(
     toolId: string,

@@ -38,7 +38,12 @@ import {
 } from "./requests.js";
 import { draftErrors, fixtureLines } from "./testing/schema.js";
 import { toolKind } from "./tools.js";
-import { IMAGE_DATA_OMITTED, Translator, type Turn } from "./translate.js";
+import {
+  IMAGE_DATA_OMITTED,
+  MAX_BLOCK_COUNTS,
+  Translator,
+  type Turn,
+} from "./translate.js";
 
 const CWD = "/home/flow/work/.sessions/flaky";
 const SID = "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d";
@@ -660,6 +665,51 @@ describe("tools", () => {
         },
       ],
     });
+  });
+
+  // Before, a TaskCreate closed without its result stayed in the todo list's
+  // creating map for the process's life.
+  it("a TaskCreate closed without its result is forgotten", () => {
+    const tr = translator();
+    tr.translate(
+      assistant("msg_K", [
+        {
+          type: "tool_use",
+          id: "toolu_C",
+          name: "TaskCreate",
+          input: { subject: "Run make check", description: "d" },
+        },
+      ]),
+    );
+    const creating = (
+      tr as unknown as { todos: { creating: Map<string, unknown> } }
+    ).todos.creating;
+    expect(creating.size).toBe(1);
+    tr.closeOpenTools();
+    expect(creating.size).toBe(0);
+  });
+
+  // Before, every assistant message id the process saw stayed counted.
+  it("block counts are bounded and go with the query", () => {
+    const tr = translator();
+    const counts = (tr as unknown as { blockCounts: Map<string, number> })
+      .blockCounts;
+    for (let i = 0; i < MAX_BLOCK_COUNTS + 10; i++) {
+      tr.translate(
+        assistant(`msg_${i}`, [{ type: "text", text: "x" }]),
+        turn(),
+      );
+    }
+    expect(counts.size).toBe(MAX_BLOCK_COUNTS);
+    // The newest still counts on: its next block is its second.
+    const last = `msg_${MAX_BLOCK_COUNTS + 9}`;
+    const next = valid(
+      tr.translate(assistant(last, [{ type: "text", text: "y" }]), turn())
+        .drafts,
+    );
+    expect(next[0].data).toMatchObject({ blockId: `${last}:1` });
+    tr.endQuery();
+    expect(counts.size).toBe(0);
   });
 
   it("closes tools still open at the turn's end as interrupted", () => {
@@ -1323,12 +1373,12 @@ describe("permission callback", () => {
   // sends the Go one for a plan whose turn has ended.
   it("a plan sent back is told as adapterkit.PlanRejection words it", () => {
     const r = req("ExitPlanMode", { plan: "# Plan" });
-    expect(
-      planResult(r, { requestId: "req_9", decision: "rejected" }),
-    ).toEqual({
-      behavior: "deny",
-      message: "The owner wants you to keep planning.",
-    });
+    expect(planResult(r, { requestId: "req_9", decision: "rejected" })).toEqual(
+      {
+        behavior: "deny",
+        message: "The owner wants you to keep planning.",
+      },
+    );
     expect(planRejection("split step 2")).toBe(
       "The owner sent the plan back: split step 2",
     );
