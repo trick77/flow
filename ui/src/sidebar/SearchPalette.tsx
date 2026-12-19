@@ -18,6 +18,7 @@ import { Icon } from "../shell/Icon";
 import { isComposingKey } from "../shell/composingKey";
 import { useSessionTitle } from "../shell/sessionTitle";
 import { NARROW, useMediaQuery } from "../shell/useMediaQuery";
+import { useModal } from "../shell/useModal";
 import { isChild } from "./group";
 import {
   ARCHIVED_LIMIT,
@@ -34,9 +35,6 @@ const NARROW_RECAP = 80;
 // The list grows and shrinks with its content up to this share of the
 // viewport, then scrolls.
 const MAX_SHARE = 0.6;
-
-const FOCUSABLE =
-  'a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
 const contentHeight = (el: HTMLElement) => el.scrollHeight;
 
@@ -88,8 +86,12 @@ export function SearchPalette({
   // later and move the projects below them.
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [height, setHeight] = useState<number>();
-  const dialog = useRef<HTMLDivElement>(null);
-  const input = useRef<HTMLInputElement>(null);
+  const {
+    dialog,
+    first: input,
+    onKeyDown: onModalKey,
+    scrim,
+  } = useModal<HTMLDivElement, HTMLInputElement>(onClose);
   const content = useRef<HTMLDivElement>(null);
   // The archived sessions, loaded on the first query; a failed load lists
   // none.
@@ -198,15 +200,6 @@ export function SearchPalette({
   const current = Math.max(activeKey ? keys.indexOf(activeKey) : 0, 0);
   const setActive = (i: number) => setActiveKey(keys[i] ?? null);
 
-  // Focus moves in on open and back to the trigger on close.
-  useEffect(() => {
-    const before = document.activeElement;
-    input.current?.focus();
-    return () => {
-      if (before instanceof HTMLElement && before.isConnected) before.focus();
-    };
-  }, []);
-
   // The list's height follows its content, clamped; CSS animates the change.
   useLayoutEffect(() => {
     const fit = () => {
@@ -241,11 +234,6 @@ export function SearchPalette({
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     switch (e.key) {
-      case "Escape":
-        e.preventDefault();
-        e.stopPropagation();
-        onClose();
-        return;
       case "ArrowDown":
       case "ArrowUp": {
         e.preventDefault();
@@ -259,20 +247,8 @@ export function SearchPalette({
         e.preventDefault();
         choose(current);
         return;
-      case "Tab": {
-        // The trap: Tab cycles through the dialog's own controls.
-        const items = Array.from(
-          dialog.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [],
-        );
-        e.preventDefault();
-        if (items.length === 0) return;
-        const at = items.indexOf(document.activeElement as HTMLElement);
-        const next = e.shiftKey
-          ? (at - 1 + items.length) % items.length
-          : (at + 1) % items.length;
-        items[next].focus();
-        return;
-      }
+      default:
+        onModalKey(e);
     }
   };
 
@@ -280,14 +256,10 @@ export function SearchPalette({
   // Hits below the sessions: archived ones and projects.
   const others = archivedCount + projectHits.length;
   return (
-    <div
-      className="pal-scrim"
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+    <div className="pal-scrim" {...scrim}>
       <div
         className="pal"
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

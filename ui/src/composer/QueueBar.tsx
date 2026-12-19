@@ -8,7 +8,7 @@ import type {
   ReportOutcome,
 } from "../contract/events.gen";
 import { formatNumber } from "../i18n/format";
-import { clear, show, useOwnedSlots } from "../notify";
+import { clear, showFailure, useOwnedSlots } from "../notify";
 import { Icon } from "../shell/Icon";
 import { useFormatDuration } from "../timeline/time";
 
@@ -102,12 +102,7 @@ export function QueueBar({
         next.delete(messageId);
         return next;
       });
-      show(slot, {
-        title: t("actionFailed", { ns: "notify" }),
-        body: t(errorCode(err), { ns: "errors" }),
-        icon: "alert",
-        error: true,
-      });
+      showFailure(slot, { code: errorCode(err) });
     });
   };
 

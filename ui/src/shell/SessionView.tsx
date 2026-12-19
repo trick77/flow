@@ -35,12 +35,13 @@ import type { AttachmentSource, FailedDraft } from "../composer/attachments";
 import type { FailedSend, SendOutcome } from "../composer/Composer";
 import { PANEL_ID, PlanPanel, ReviewPanel } from "../panel";
 import { formatList, formatNumber } from "../i18n/format";
-import { clear, show, useOwnedSlots } from "../notify";
+import { clear, showFailure, useOwnedSlots } from "../notify";
 import {
   PreviewAskNotice,
   PreviewButton,
   PreviewPopup,
   PreviewProvider,
+  previewSlot,
   shortId,
   usePreviewSession,
   usePreviewTargets,
@@ -1260,11 +1261,7 @@ function MainView({
   // A build forked from its spec session works in that one's worktrees
   // (worksIn): the review panel reads those and opens pages from them.
   const diffSession = session.worksIn || session.id;
-  useOwnedSlots(
-    renameSlot,
-    `preview-open-${session.id}`,
-    `preview-open-${diffSession}`,
-  );
+  useOwnedSlots(renameSlot, previewSlot(session.id), previewSlot(diffSession));
   const rename = (title: string) => {
     clear(renameSlot);
     setRenaming(title);
@@ -1278,12 +1275,10 @@ function MainView({
       },
       (err: unknown) => {
         setRenaming(null);
-        show(renameSlot, {
-          title: t("actionFailed", { ns: "notify" }),
-          body: `${t("renameFailed")} ${t(errorCode(err), { ns: "errors" })}`,
-          icon: "alert",
-          error: true,
-        });
+        showFailure(
+          renameSlot,
+          `${t("renameFailed")} ${t(errorCode(err), { ns: "errors" })}`,
+        );
       },
     );
   };

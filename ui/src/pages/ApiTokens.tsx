@@ -9,7 +9,7 @@ import {
 } from "../api";
 import type { ApiToken, ErrorCode } from "../api/types.gen";
 import { formatDate, formatDateTime } from "../i18n/format";
-import { clear, show } from "../notify";
+import { clear, showFailure } from "../notify";
 import { Icon } from "../shell";
 import { copyText } from "./clipboard";
 import { SettingRow } from "./SettingRow";
@@ -283,12 +283,7 @@ function TokenRow({
     deleteApiToken(token.id).then(
       () => onRemoved(token.id),
       (err: unknown) => {
-        show(slot, {
-          title: t("actionFailed", { ns: "notify" }),
-          body: t(errorCode(err), { ns: "errors" }),
-          icon: "alert",
-          error: true,
-        });
+        showFailure(slot, { code: errorCode(err) });
         setConfirming(false);
         setBusy(false);
       },

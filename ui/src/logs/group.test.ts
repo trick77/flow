@@ -1,11 +1,5 @@
 import type { LogRecord } from "../api/types.gen";
-import {
-  formatBytes,
-  groupRecords,
-  passSummary,
-  recordLine,
-  recordSummary,
-} from "./group";
+import { groupRecords, passSummary, recordLine, recordSummary } from "./group";
 
 const SEP = `${String.fromCharCode(0x2002)}·${String.fromCharCode(0x2002)}`;
 
@@ -34,13 +28,6 @@ const jan = (
     attrs: { run, releases_removed: "2", freed_bytes: "1500000", ...attrs },
     ...over,
   });
-
-describe("formatBytes", () => {
-  it("formats with one decimal", () => {
-    expect(formatBytes(999)).toBe("999 B");
-    expect(formatBytes(1_536_000)).toBe("1.5 MB");
-  });
-});
 
 describe("groupRecords", () => {
   it("folds a run's records into one row, whatever lies between, never a start run", () => {

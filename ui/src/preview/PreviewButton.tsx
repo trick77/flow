@@ -13,14 +13,10 @@ import { readPreviewLog } from "../api/client";
 import type { ErrorCode, Preview } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
 import { clear, show } from "../notify";
-import {
-  openInTab,
-  openPreview,
-  parsePort,
-  type OpenResult,
-} from "./openPreview";
+import { openInTab, parsePort } from "./openPreview";
 import { usePreviewSession, type PreviewAsk } from "./PreviewContext";
 import { PreviewRequests } from "./PreviewRequests";
+import { previewSlot, useOpenPreview } from "./useOpenPreview";
 import { usePreviews } from "./usePreviews";
 import "./preview.css";
 
@@ -209,33 +205,14 @@ export function PreviewPopup({
     items[(i + step + items.length) % items.length].focus();
   };
 
-  // One notice slot for the session's opens: another open takes the old
-  // failure down.
-  const slot = `preview-open-${sessionId}`;
-  const fail = (body: string) =>
-    show(slot, {
-      title: t("actionFailed", { ns: "notify" }),
-      body,
-      icon: "alert",
-      error: true,
-    });
-  // done takes an open's result: the opened tab ends the list.
-  const done = (r: OpenResult) => {
-    if (r === "opened") close();
-    else
-      fail(
-        r === "blocked"
-          ? t("popupBlocked")
-          : `${t("openFailed")} ${t(r, { ns: "errors" })}`,
-      );
-  };
+  const preview = useOpenPreview(sessionId);
   const open = (port: number, to?: string) => {
-    clear(slot);
     setInvalid(false);
-    void openPreview(sessionId, port, to).then((r) => {
+    void preview.open(port, to).then((opened) => {
+      if (!opened) return;
       // Opening a port can change the list (a stray is listed from then on).
-      if (r === "opened" && port !== 0) targets?.refresh();
-      done(r);
+      if (port !== 0) targets?.refresh();
+      close();
     });
   };
 
@@ -243,23 +220,23 @@ export function PreviewPopup({
   // session's and asks for its ticket.
   const openByNumber = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    clear(slot);
     const port = parsePort(portText);
     if (port === null) {
+      clear(previewSlot(sessionId));
       setInvalid(true);
       return;
     }
     setInvalid(false);
     setBusy(true);
-    void openInTab(() =>
+    const tab = openInTab(() =>
       addPort(sessionId, port).then(() => createPreviewTicket(sessionId, port)),
-    ).then((r) => {
+    );
+    void preview.follow(tab).then((opened) => {
       setBusy(false);
-      if (r === "opened") {
-        setPortText("");
-        targets?.refresh();
-      }
-      done(r);
+      if (!opened) return;
+      setPortText("");
+      targets?.refresh();
+      close();
     });
   };
 

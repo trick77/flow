@@ -1,7 +1,6 @@
 import {
   memo,
   useContext,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -11,7 +10,7 @@ import { useTranslation } from "react-i18next";
 
 import { errorCode, interruptTurn } from "../api";
 import type { ErrorCode } from "../api/types.gen";
-import { STOP_PENDING_MS } from "../composer/catalog";
+import { useTaskStops } from "../composer/useTaskStops";
 import {
   TOOL_KIND_VALUES,
   TURN_TRIGGER_VALUES,
@@ -516,11 +515,9 @@ function ToolElapsed({ startedAt }: { startedAt: string }) {
   return <Summary>{duration(ms)}</Summary>;
 }
 
-// TaskStop stops just this background task through the provider (a
-// workflow, a subagent, a shell task): the turn and the other tasks go on.
-// A stop the server took stays pending until the task reports its end (the
-// row then drops the button), the row goes, or STOP_PENDING_MS pass (the
-// provider may have dropped it); a failed one can be tried again at once.
+// TaskStop stops just this background task (a workflow, a subagent, a shell
+// task). A refusal reaches the row (onError) with the button gone too: it
+// may come back elsewhere in it.
 function TaskStop({
   taskId,
   name,
@@ -533,41 +530,15 @@ function TaskStop({
   onError: (code: ErrorCode | null) => void;
 }) {
   const { t } = useTranslation("timeline");
-  const [stopping, setStopping] = useState(false);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  // An answer that comes after the button went arms no timer and sets no
-  // state of its own; a refusal still reaches the row (the button may come
-  // back elsewhere in it).
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      clearTimeout(timer.current);
-    };
-  }, []);
-  const stop = () => {
-    clearTimeout(timer.current);
-    setStopping(true);
-    onError(null);
-    interruptTurn(sessionId, { taskId }).then(
-      () => {
-        if (!mounted.current) return;
-        timer.current = setTimeout(() => setStopping(false), STOP_PENDING_MS);
-      },
-      (err: unknown) => {
-        onError(errorCode(err));
-        if (mounted.current) setStopping(false);
-      },
-    );
-  };
+  const stops = useTaskStops(sessionId, [taskId], onError);
+  const stopping = stops.stopping.has(taskId);
   return (
     <button
       className="shell-stop task-stop"
       type="button"
       disabled={stopping}
       aria-label={t("taskStopAria", { name })}
-      onClick={stop}
+      onClick={() => stops.stop(taskId)}
     >
       <Icon name="stop" />
       {stopping ? t("taskStopping") : t("taskStop")}

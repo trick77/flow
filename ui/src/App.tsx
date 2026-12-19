@@ -35,6 +35,7 @@ import {
   clear,
   Notifications,
   show,
+  showFailure,
   useSandboxNotice,
   useSandboxUpdateNotice,
 } from "./notify";
@@ -640,12 +641,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
         startNew(p.id);
       }
     } catch (err) {
-      show(SCRATCH_SLOT, {
-        title: t("actionFailed", { ns: "notify" }),
-        body: t(errorCode(err), { ns: "errors" }),
-        icon: "alert",
-        error: true,
-      });
+      showFailure(SCRATCH_SLOT, { code: errorCode(err) });
     } finally {
       scratching.current = false;
     }

@@ -30,6 +30,7 @@ import { SIDEBAR_ID } from "../shell/drawer";
 import { Icon, type IconName } from "../shell/Icon";
 import { useMediaQuery } from "../shell/useMediaQuery";
 import { useMenu, usePopup, type PopupState } from "../shell/useMenu";
+import { focusables, trapTab, useModal } from "../shell/useModal";
 import { KindIcon } from "../shell/KindIcon";
 import { useSessionTitle } from "../shell/sessionTitle";
 import {
@@ -307,10 +308,10 @@ function RenameDialog({
   // seed is the title the field started from (at open, or re-seeded).
   const [seed, setSeed] = useState(title);
   const [draft, setDraft] = useState(title);
-  // pressedScrim, releasedScrim: a press that began, a release that ended
-  // on the scrim.
-  const pressedScrim = useRef(false);
-  const releasedScrim = useRef(false);
+  const { dialog, first, onKeyDown, scrim } = useModal<
+    HTMLFormElement,
+    HTMLInputElement
+  >(onClose);
   if (title !== seed && draft === seed) {
     setSeed(title);
     setDraft(title);
@@ -327,80 +328,25 @@ function RenameDialog({
     }
   };
   return createPortal(
-    <div
-      className="rn-scrim"
-      onMouseDown={(e) => {
-        // The press must not take focus out of the dialog: its keys live on
-        // the form.
-        if (e.target === e.currentTarget) e.preventDefault();
-      }}
-      onPointerDown={(e) => {
-        pressedScrim.current = e.target === e.currentTarget;
-      }}
-      onPointerUp={(e) => {
-        releasedScrim.current = e.target === e.currentTarget;
-      }}
-      onClick={(e) => {
-        // On the click, not the press: closed on pointerdown the scrim is
-        // gone before the tap's click, which then lands on the row behind
-        // it. Only a press that began and a release that ended here: a
-        // selection dragged out of the field, or a press released over Save
-        // (its click then targets the scrim, their common ancestor), must
-        // not close it.
-        const close =
-          e.target === e.currentTarget &&
-          pressedScrim.current &&
-          releasedScrim.current;
-        pressedScrim.current = false;
-        releasedScrim.current = false;
-        if (close) onClose();
-      }}
-    >
+    <div className="rn-scrim" {...scrim}>
       <form
+        ref={dialog}
         className="rn-dialog"
-        // A click on the title or padding focuses the form, not the body:
-        // Escape and the Tab round keep working.
         tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         onSubmit={submit}
-        onKeyDown={(e) => {
-          if (e.key === "Tab") {
-            // aria-modal: Tab goes round the dialog, never to the page
-            // behind the scrim.
-            const all = [
-              ...e.currentTarget.querySelectorAll<HTMLElement>(
-                "input, button:not(:disabled)",
-              ),
-            ];
-            const edge = e.shiftKey ? all[0] : all[all.length - 1];
-            const onForm = document.activeElement === e.currentTarget;
-            if (all.length > 0 && onForm && e.shiftKey) {
-              e.preventDefault();
-              all[all.length - 1].focus();
-              return;
-            }
-            if (all.length > 0 && document.activeElement === edge) {
-              e.preventDefault();
-              (e.shiftKey ? all[all.length - 1] : all[0]).focus();
-            }
-            return;
-          }
-          if (e.key !== "Escape") return;
-          e.preventDefault();
-          e.stopPropagation();
-          onClose();
-        }}
+        onKeyDown={onKeyDown}
       >
         <h2 id={titleId} className="rn-title">
           {t("renameTitle")}
         </h2>
         <input
+          ref={first}
           className="input"
           type="text"
           autoComplete="off"
-          autoFocus
           aria-label={t("renameLabel")}
           value={draft}
           onFocus={(e) => e.currentTarget.select()}
@@ -1517,12 +1463,8 @@ const noSessions: readonly SessionSummary[] = [];
 const noSchedules: readonly Schedule[] = [];
 const noAlerts: readonly string[] = [];
 
-// A radio group's unchecked radios (tabindex -1) are reached by arrow keys,
-// not Tab: they are not the drawer's first or last stop.
-const FOCUSABLE =
-  'button:not([disabled]):not([tabindex="-1"]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])';
-// Rows of a fold rolling up are inert: no focus target for the drawer's Tab
-// trap or the refocus after a row action.
+// Rows of a fold rolling up are inert: no focus target for the refocus after
+// a row action.
 const focusable = (el: HTMLElement) => el.closest(".roll[inert]") === null;
 
 // Sidebar: the wordmark with the search and collapse buttons, New session,
@@ -1729,8 +1671,7 @@ export function Sidebar({
 
   // The drawer takes focus when it opens.
   useEffect(() => {
-    if (!modal) return;
-    aside.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+    if (modal && aside.current) focusables(aside.current)[0]?.focus();
   }, [modal]);
 
   // As a dialog: Escape closes it, Tab stays inside. Keys from the search
@@ -1742,20 +1683,7 @@ export function Sidebar({
       onCloseDrawer?.();
       return;
     }
-    if (e.key !== "Tab") return;
-    const items = [
-      ...aside.current.querySelectorAll<HTMLElement>(FOCUSABLE),
-    ].filter(focusable);
-    if (items.length === 0) return;
-    const first = items[0];
-    const last = items[items.length - 1];
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
+    if (e.key === "Tab") trapTab(e, aside.current);
   };
 
   const show = (id: string) => {

@@ -14,7 +14,7 @@ import {
 } from "../api";
 import type { Profile, Sandbox, SandboxState } from "../api/types.gen";
 import { formatDateTime } from "../i18n/format";
-import { clear, show } from "../notify";
+import { clear, showFailure } from "../notify";
 import { Icon } from "../shell";
 import { useSandboxStep } from "../shell/sandboxStep";
 import { SettingLine } from "./SettingRow";
@@ -200,12 +200,7 @@ export function SandboxSection({
       (err: unknown) => {
         done();
         setAuto(!value);
-        show(slot, {
-          title: t("actionFailed", { ns: "notify" }),
-          body: t(errorCode(err), { ns: "errors" }),
-          icon: "alert",
-          error: true,
-        });
+        showFailure(slot, { code: errorCode(err) });
       },
     );
   };
@@ -250,12 +245,7 @@ export function SandboxSection({
     sandboxAction(action).then(
       () => setSending(false),
       (err: unknown) => {
-        show("sandbox-action", {
-          title: t("actionFailed", { ns: "notify" }),
-          body: t(errorCode(err), { ns: "errors" }),
-          icon: "alert",
-          error: true,
-        });
+        showFailure("sandbox-action", { code: errorCode(err) });
         setSending(false);
       },
     );

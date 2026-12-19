@@ -9,7 +9,12 @@ import type {
   ScheduleRunTarget,
   SessionSummary,
 } from "../api/types.gen";
-import { formatDateTime, formatNumber, formatTime } from "../i18n/format";
+import {
+  formatDateTime,
+  formatNumber,
+  formatTime,
+  isToday,
+} from "../i18n/format";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { sectionOf } from "../sidebar/group";
 
@@ -259,28 +264,23 @@ export function RunPill({
   );
 }
 
-const sameDay = (a: Date, b: Date) =>
-  a.getFullYear() === b.getFullYear() &&
-  a.getMonth() === b.getMonth() &&
-  a.getDate() === b.getDate();
-
 // useWhen words a schedule's times: a past one "Today, 06:12" or the date,
 // the next run "next tomorrow, 06:12".
 export function useWhen() {
   const { t } = useTranslation("schedules");
   const past = (iso: string) => {
     const at = new Date(iso);
-    return sameDay(at, new Date())
+    return isToday(at)
       ? t("today", { time: formatTime(at) })
       : formatDateTime(at);
   };
   const next = (iso: string) => {
     const at = new Date(iso);
     const now = new Date();
-    if (sameDay(at, now)) return t("nextToday", { time: formatTime(at) });
+    if (isToday(at, now)) return t("nextToday", { time: formatTime(at) });
     const tomorrow = new Date(now);
     tomorrow.setDate(now.getDate() + 1);
-    return sameDay(at, tomorrow)
+    return isToday(at, tomorrow)
       ? t("nextTomorrow", { time: formatTime(at) })
       : t("nextAt", { at: formatDateTime(at) });
   };

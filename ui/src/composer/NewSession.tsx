@@ -21,7 +21,7 @@ import type {
   SessionSummary,
 } from "../api/types.gen";
 import { ChatButton } from "../chat";
-import { clear, show, useOwnedSlots } from "../notify";
+import { clear, showFailure, useOwnedSlots } from "../notify";
 import { useAgentName, useCompositionName } from "../shell/agents";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { MenuButton } from "../shell/drawer";
@@ -223,12 +223,7 @@ export function NewSession({
   const dismissAttachError = attach.dismissError;
   useEffect(() => {
     if (attachError === null) return;
-    show(ATTACH_SLOT, {
-      title: t("actionFailed", { ns: "notify" }),
-      body: t(attachError),
-      icon: "alert",
-      error: true,
-    });
+    showFailure(ATTACH_SLOT, t(attachError));
     dismissAttachError();
   }, [attachError, dismissAttachError, t]);
   // Another set of images is another draft, and takes an old rejection
@@ -551,12 +546,7 @@ export function NewSession({
         setSavedIdea({ project: name, createdAt: saved.createdAt });
       })
       .catch((err: unknown) =>
-        show(START_SLOT, {
-          title: t("actionFailed", { ns: "notify" }),
-          body: t(errorCode(err), { ns: "errors" }),
-          icon: "alert",
-          error: true,
-        }),
+        showFailure(START_SLOT, { code: errorCode(err) }),
       )
       .finally(() => setKeeping(false));
   };
@@ -668,12 +658,7 @@ export function NewSession({
         onCreated(session, echo, draft);
       },
       (err: unknown) => {
-        show(START_SLOT, {
-          title: t("actionFailed", { ns: "notify" }),
-          body: t(errorCode(err), { ns: "errors" }),
-          icon: "alert",
-          error: true,
-        });
+        showFailure(START_SLOT, { code: errorCode(err) });
         setBusy(false);
         setPending(null);
         setText(typed);

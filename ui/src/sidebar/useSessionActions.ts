@@ -5,7 +5,7 @@ import { ApiError, archiveSession, errorCode, updateSession } from "../api";
 import { archiveSessionPath, checkArchive } from "../api/client";
 import type { ArchiveCheck, SessionUpdate } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
-import { NOTICE_MS, type Notice } from "../notify";
+import { failureNotice, NOTICE_MS, type Notice } from "../notify";
 import { useSessionTitle } from "../shell/sessionTitle";
 import { archiveGroup, buildOf } from "../shell/specs";
 import { isChild } from "./group";
@@ -125,14 +125,6 @@ export function useSessionActions(
   // failed is the sentence that says why a request failed.
   const failed = (err: unknown) => t(errorCode(err), { ns: "errors" });
 
-  // failure is the error notice for such a sentence.
-  const failure = (sentence: string): Notice => ({
-    title: t("actionFailed", { ns: "notify" }),
-    body: sentence,
-    icon: "alert",
-    error: true,
-  });
-
   // commit sends the pending archive; leaving: the page goes away. Settles
   // when the request ended.
   // A plain archive the server refuses (the agent wrote in the meantime)
@@ -179,7 +171,7 @@ export function useSessionActions(
     shown.current = null;
     const next = queued.current.shift();
     if (next === undefined) setNotice(null);
-    else display(failure(next));
+    else display(failureNotice(next));
   }
 
   // display shows a notice until the time is up, which commits an archive
@@ -237,7 +229,7 @@ export function useSessionActions(
       } else if (!queued.current.includes(sentence)) {
         queued.current.push(sentence);
       }
-    } else display(failure(sentence));
+    } else display(failureNotice(sentence));
   }
 
   // change applies fields at once and sends update; a failure puts the

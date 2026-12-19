@@ -130,6 +130,11 @@ export function formatDateTime(date: Date): string {
   return dateTimeFormat.format(date);
 }
 
+// isToday: date falls on now's calendar day, in the browser's time zone.
+export function isToday(date: Date, now = new Date()): boolean {
+  return date.toDateString() === now.toDateString();
+}
+
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -159,19 +164,25 @@ const byteUnits = ["B", "KB", "MB", "GB", "TB"] as const;
 
 // formatBytes is a size in powers of 1024: one decimal below 100 of a unit,
 // none from 100 on ("512 B", "9.4 GB", "184 MB"); a value that would round to
-// 1'024 moves up a unit.
-export function formatBytes(bytes: number): string {
+// 1'024 moves up a unit. decimal: powers of 1000 and always one decimal above
+// bytes ("1.0 MB", "123.4 MB"), as the logs show them.
+export function formatBytes(bytes: number, decimal = false): string {
+  const base = decimal ? 1000 : 1024;
   let value = Math.max(0, bytes);
   let unit = 0;
-  while (unit < byteUnits.length - 1) {
-    const digits = unit === 0 || value >= 100 ? 0 : 1;
-    const rounded = Number(value.toFixed(digits));
-    if (rounded < 1024) break;
-    value /= 1024;
+  const digits = () => (unit === 0 || (!decimal && value >= 99.95) ? 0 : 1);
+  while (
+    unit < byteUnits.length - 1 &&
+    Number(value.toFixed(digits())) >= base
+  ) {
+    value /= base;
     unit++;
   }
-  const digits = unit === 0 || value >= 99.95 ? 0 : 1;
-  return `${formatNumber(value, { maximumFractionDigits: digits })} ${byteUnits[unit]}`;
+  const text = formatNumber(value, {
+    minimumFractionDigits: decimal ? digits() : 0,
+    maximumFractionDigits: digits(),
+  });
+  return `${text} ${byteUnits[unit]}`;
 }
 
 // formatDuration is a span in its two largest units of days, hours and

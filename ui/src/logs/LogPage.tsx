@@ -5,7 +5,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -15,6 +14,7 @@ import type { ErrorCode, LogRecord, Project } from "../api/types.gen";
 import { formatDate, formatTime } from "../i18n/format";
 import { copyText } from "../pages/clipboard";
 import { Page } from "../pages/Page";
+import { Segment } from "../shell/Segment";
 import {
   groupRecords,
   janitorText,
@@ -302,7 +302,16 @@ export function LogPage({
   return (
     <Page title={t("title")} lead={t("lead")} onBack={onBack}>
       <div className="log-filters" role="group" aria-label={t("filters")}>
-        <LevelSwitch level={level} onChange={setLevel} />
+        <Segment<LevelFilter>
+          label={t("level")}
+          options={[
+            ["all", t("levelAll")],
+            ["warn", t("levelWarn")],
+            ["error", t("levelError")],
+          ]}
+          value={level}
+          onChange={setLevel}
+        />
         <select
           className="input log-project"
           aria-label={t("project")}
@@ -367,61 +376,6 @@ export function LogPage({
         </>
       )}
     </Page>
-  );
-}
-
-// LevelSwitch is the minimum level, a radio group of three; the arrow keys
-// move between them.
-function LevelSwitch({
-  level,
-  onChange,
-}: {
-  level: LevelFilter;
-  onChange: (l: LevelFilter) => void;
-}) {
-  const { t } = useTranslation("logs");
-  const options: [LevelFilter, string][] = [
-    ["all", t("levelAll")],
-    ["warn", t("levelWarn")],
-    ["error", t("levelError")],
-  ];
-  const onKeyDown = (e: ReactKeyboardEvent<HTMLSpanElement>) => {
-    const step =
-      e.key === "ArrowRight" || e.key === "ArrowDown"
-        ? 1
-        : e.key === "ArrowLeft" || e.key === "ArrowUp"
-          ? -1
-          : 0;
-    if (step === 0) return;
-    e.preventDefault();
-    const i = options.findIndex(([l]) => l === level);
-    const next = options[(i + step + options.length) % options.length][0];
-    onChange(next);
-    e.currentTarget
-      .querySelector<HTMLElement>(`[data-level="${next}"]`)
-      ?.focus();
-  };
-  return (
-    <span
-      className="log-seg"
-      role="radiogroup"
-      aria-label={t("level")}
-      onKeyDown={onKeyDown}
-    >
-      {options.map(([l, label]) => (
-        <button
-          key={l}
-          type="button"
-          role="radio"
-          data-level={l}
-          aria-checked={level === l}
-          tabIndex={level === l ? 0 : -1}
-          onClick={() => onChange(l)}
-        >
-          {label}
-        </button>
-      ))}
-    </span>
   );
 }
 

@@ -1,6 +1,6 @@
 import type { LogLevel, LogRecord } from "../api/types.gen";
 import i18n from "../i18n";
-import { formatNumber } from "../i18n/format";
+import { formatBytes } from "../i18n/format";
 
 // The janitor's records (backend sandboxes/manager_janitor.go): one per
 // sandbox and pass, "janitor" with what it removed, or "not reached". A
@@ -96,26 +96,6 @@ export function groupRecords(records: readonly LogRecord[]): Row[] {
   return rows;
 }
 
-const UNITS = ["bytesKB", "bytesMB", "bytesGB"] as const;
-
-// formatBytes is a byte count as B, KB, MB or GB (powers of 1000), with one
-// decimal above bytes; the unit labels come from the logs namespace.
-export function formatBytes(n: number): string {
-  if (!Number.isFinite(n) || n < 1000) {
-    return t("bytesB", { n: formatNumber(Number.isFinite(n) ? n : 0) });
-  }
-  let v = n;
-  let unit: (typeof UNITS)[number] = "bytesKB";
-  for (const u of UNITS) {
-    v /= 1000;
-    unit = u;
-    if (v < 1000) break;
-  }
-  return t(unit, {
-    n: formatNumber(v, { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
-  });
-}
-
 const int = (s: string | undefined): number => {
   const n = Number(s);
   return Number.isFinite(n) ? n : 0;
@@ -140,7 +120,7 @@ export function janitorText(r: LogRecord): string {
   if (notReached(r)) return t("notReached");
   const parts = [
     t("releasesRemoved", { count: int(r.attrs.releases_removed) }),
-    t("freed", { bytes: formatBytes(int(r.attrs.freed_bytes)) }),
+    t("freed", { bytes: formatBytes(int(r.attrs.freed_bytes), true) }),
   ];
   const docker = (r.attrs.docker ?? "")
     .trim()
@@ -204,7 +184,7 @@ export function passSummary(members: readonly LogRecord[]): string {
   const parts = [
     t("sandboxes", { count: sandboxes }),
     t("releasesRemoved", { count: releases }),
-    t("freed", { bytes: formatBytes(freed) }),
+    t("freed", { bytes: formatBytes(freed, true) }),
   ];
   if (dropped > 0) parts.push(t("openCodeDropped", { count: dropped }));
   if (unreached > 0) parts.push(t("notReachedCount", { count: unreached }));

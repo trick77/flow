@@ -14,7 +14,12 @@ import type {
   CourseUnit,
   SessionSummary,
 } from "../api/types.gen";
-import { formatDateTime, formatNumber, formatTime } from "../i18n/format";
+import {
+  formatDateTime,
+  formatNumber,
+  formatTime,
+  isToday,
+} from "../i18n/format";
 import { specFrozen } from "../shell/specs";
 
 // short is a commit id as git shows it short.
@@ -383,9 +388,7 @@ type T = TFunction<"course">;
 export function timeOf(iso: string | undefined): string {
   if (!iso) return "";
   const d = new Date(iso);
-  return d.toDateString() === new Date().toDateString()
-    ? formatTime(d)
-    : formatDateTime(d);
+  return isToday(d) ? formatTime(d) : formatDateTime(d);
 }
 
 const at = (s: CourseStep) => timeOf(s.at);

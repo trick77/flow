@@ -8,7 +8,7 @@ import type {
   GitHubPermissionGap,
 } from "../api/types.gen";
 import { formatDate } from "../i18n/format";
-import { clear, show } from "../notify";
+import { clear, showFailure } from "../notify";
 import { Icon } from "../shell";
 import { DeviceOutcome, DevicePanel, flowEnded } from "./DevicePanel";
 import { rowState, type RowState } from "./github";
@@ -171,12 +171,7 @@ export function GitHubRow({
         onChanged();
       },
       (err: unknown) => {
-        show("github-disconnect", {
-          title: t("actionFailed", { ns: "notify" }),
-          body: t(errorCode(err), { ns: "errors" }),
-          icon: "alert",
-          error: true,
-        });
+        showFailure("github-disconnect", { code: errorCode(err) });
         setConfirming(false);
         setBusy(false);
       },

@@ -132,9 +132,14 @@ describe("SearchPalette", () => {
 
   it("closes on Escape and on a click beside it, not inside", () => {
     const { onClose } = palette();
-    fireEvent.mouseDown(screen.getByRole("dialog"));
+    const click = (el: Element) => {
+      fireEvent.pointerDown(el);
+      fireEvent.pointerUp(el);
+      fireEvent.click(el);
+    };
+    click(screen.getByRole("dialog"));
     expect(onClose).not.toHaveBeenCalled();
-    fireEvent.mouseDown(screen.getByRole("dialog").parentElement!);
+    click(screen.getByRole("dialog").parentElement!);
     expect(onClose).toHaveBeenCalledTimes(1);
     fireEvent.keyDown(input(), { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(2);

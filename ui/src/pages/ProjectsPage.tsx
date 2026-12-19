@@ -31,7 +31,7 @@ import type {
 } from "../api/types.gen";
 import { DeleteRulesNote } from "../egress/DeleteRulesNote";
 import { formatDate, formatNumber } from "../i18n/format";
-import { clear, show } from "../notify";
+import { clear, showFailure } from "../notify";
 import { BADGE_COLORS, badgeColor, Icon, projectBadge } from "../shell";
 import { useSandboxStep } from "../shell/sandboxStep";
 import type { Answer } from "../sidebar/useSessions";
@@ -205,19 +205,6 @@ function ColorPicker({
   );
 }
 
-// useFailed puts up a failed action's notice in the action's slot, body
-// saying why. The action clears its slot when it is tried again.
-function useFailed(): (slot: string, body: string) => void {
-  const { t } = useTranslation("projects");
-  return (slot, body) =>
-    show(slot, {
-      title: t("actionFailed", { ns: "notify" }),
-      body,
-      icon: "alert",
-      error: true,
-    });
-}
-
 // ProjectCard is one project: its repositories, its setup state and what can
 // be done with it now. Delete asks first. The name is renamed in place, the
 // repositories edited in place, the default model and the badge colour
@@ -242,7 +229,6 @@ function ProjectCard({
   // sending: this card's own request is under way.
   const [sending, setSending] = useState(false);
   const [confirm, setConfirm] = useState(false);
-  const failed = useFailed();
   const setup = project.setup.state;
   const setupFailed = setup === "failed";
   // retried: a retry was accepted; its button stays off until the stream
@@ -285,11 +271,11 @@ function ProjectCard({
       () => setSending(false),
       (err: unknown) => {
         const code = errorCode(err);
-        failed(
+        showFailure(
           slot,
           code === "project_has_sessions" && open > 0
             ? t("openSessions", { count: open, n: formatNumber(open) })
-            : t(code, { ns: "errors" }),
+            : { code },
         );
         setSending(false);
       },
@@ -349,7 +335,7 @@ function ProjectCard({
         inFlight.current = false;
         wanted.current = null;
         setWantedModel(null);
-        failed(modelSlot, t(errorCode(err), { ns: "errors" }));
+        showFailure(modelSlot, { code: errorCode(err) });
       },
     );
   };
@@ -403,7 +389,7 @@ function ProjectCard({
         colorInFlight.current = false;
         wantedC.current = null;
         setWantedColor(null);
-        failed(colorSlot, t(errorCode(err), { ns: "errors" }));
+        showFailure(colorSlot, { code: errorCode(err) });
       },
     );
   };
@@ -665,7 +651,6 @@ function ProjectMcpServers({
 }) {
   const { t } = useTranslation("mcp");
   const uid = useId();
-  const failed = useFailed();
   // A project from a server before MCP servers lacks the ids: none. One
   // shared empty list, or every render would see new ids.
   const ids = project.mcpServerIds ?? NO_IDS;
@@ -714,7 +699,7 @@ function ProjectMcpServers({
           delete rest[serverId];
           return rest;
         });
-        failed(slot, t(errorCode(err), { ns: "errors" }));
+        showFailure(slot, { code: errorCode(err) });
       },
     );
   };
@@ -799,15 +784,11 @@ function RepoEditor({
   const uid = useId();
   const [source, setSource] = useGitHubSource();
   const [sending, setSending] = useState(false);
-  const notifyFailed = useFailed();
   // Adds, removals and their questions share one notice slot: the next one
   // takes the old failure down.
   const reposSlot = `project-repos-${project.id}`;
   const failed = (f: RepoFailure) =>
-    notifyFailed(
-      reposSlot,
-      typeof f === "string" ? t(f) : t(f.code, { ns: "errors" }),
-    );
+    showFailure(reposSlot, typeof f === "string" ? t(f) : f);
   // removing: the id of the repository whose removal is asked about.
   const [removing, setRemoving] = useState<string | null>(null);
   // listFailed: the picker's list failed (not a lost connection); adding by
@@ -1021,7 +1002,6 @@ function RenameForm({
   // A refused name, shown at the field; any other failure goes to the
   // notices.
   const [failed, setFailed] = useState<RenameFailure | null>(null);
-  const failedOther = useFailed();
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const next = name.trim();
@@ -1045,7 +1025,7 @@ function RenameForm({
         if (err instanceof ApiError && err.field === "name") {
           setFailed(err.code === "conflict" ? "nameTaken" : "invalidName");
         } else {
-          failedOther(slot, t(errorCode(err), { ns: "errors" }));
+          showFailure(slot, { code: errorCode(err) });
         }
       },
     );

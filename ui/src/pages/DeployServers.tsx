@@ -15,7 +15,7 @@ import type {
   ErrorCode,
 } from "../api/types.gen";
 import { formatDateTime } from "../i18n/format";
-import { clear, show } from "../notify";
+import { clear, showFailure } from "../notify";
 import { Icon } from "../shell";
 
 type Listed =
@@ -199,12 +199,7 @@ function ServerRow({
     deleteDeployServer(server.id).then(
       () => onRemoved(server.id),
       (err: unknown) => {
-        show(slot, {
-          title: t("actionFailed", { ns: "notify" }),
-          body: t(errorCode(err), { ns: "errors" }),
-          icon: "alert",
-          error: true,
-        });
+        showFailure(slot, { code: errorCode(err) });
         setConfirming(false);
         setBusy(false);
       },
@@ -394,12 +389,7 @@ function AddServer({ onAdded }: { onAdded: () => void }) {
           });
           return;
         }
-        show(slot, {
-          title: t("actionFailed", { ns: "notify" }),
-          body: t(code, { ns: "errors" }),
-          icon: "alert",
-          error: true,
-        });
+        showFailure(slot, { code });
       },
     );
   };

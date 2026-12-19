@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { errorCode, getPushConfig, sendTestPush, updateProfile } from "../api";
 import type { ErrorCode, Profile, PushConfig } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
-import { clear, notify, show } from "../notify";
+import { clear, notify, showFailure } from "../notify";
 import { DisclosureRow, SettingLine } from "../pages/SettingRow";
 import { Icon } from "../shell/Icon";
 import {
@@ -48,12 +48,6 @@ type Config =
   | { kind: "failed"; code: ErrorCode }
   | { kind: "ready"; config: PushConfig };
 
-// failed puts a refused action's sentence up as an error notice in the
-// action's slot; the action clears it when tried again.
-function failed(slot: string, title: string, body: string) {
-  show(slot, { title, body, icon: "alert", error: true });
-}
-
 // This browser's on, off and test share one slot.
 const DEVICE_SLOT = "push-device";
 
@@ -93,8 +87,6 @@ function Device() {
   const [busy, setBusy] = useState<Busy>(null);
   // The notice of the last dismissed permission prompt.
   const hint = useRef<string | null>(null);
-  const fail = (body: string) =>
-    failed(DEVICE_SLOT, t("actionFailed", { ns: "notify" }), body);
 
   useEffect(() => {
     let live = true;
@@ -158,7 +150,7 @@ function Device() {
               });
             return;
           }
-          fail(t(errorCode(err), { ns: "errors" }));
+          showFailure(DEVICE_SLOT, { code: errorCode(err) });
         },
       )
       .finally(() => setBusy(null));
@@ -173,11 +165,11 @@ function Device() {
           const code = errorCode(err);
           if (code === "not_found") {
             setEndpoint(null);
-            fail(t("testGone"));
+            showFailure(DEVICE_SLOT, t("testGone"));
           } else if (code === "upstream") {
-            fail(t("testRefused"));
+            showFailure(DEVICE_SLOT, t("testRefused"));
           } else {
-            fail(t(code, { ns: "errors" }));
+            showFailure(DEVICE_SLOT, { code });
           }
         },
       )
@@ -189,7 +181,7 @@ function Device() {
     disablePush()
       .then(
         () => setEndpoint(null),
-        (err: unknown) => fail(t(errorCode(err), { ns: "errors" })),
+        (err: unknown) => showFailure(DEVICE_SLOT, { code: errorCode(err) }),
       )
       .finally(() => setBusy(null));
   };
@@ -277,11 +269,7 @@ function KindSwitches({ initial }: { initial: Profile }) {
       (err: unknown) => {
         hold(field, false);
         setKinds((k) => ({ ...k, [field]: !value }));
-        failed(
-          slot,
-          t("actionFailed", { ns: "notify" }),
-          t(errorCode(err), { ns: "errors" }),
-        );
+        showFailure(slot, { code: errorCode(err) });
       },
     );
   };

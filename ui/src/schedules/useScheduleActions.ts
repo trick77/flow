@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { deleteSchedule, errorCode, runSchedule, updateSchedule } from "../api";
 import type { AppEvent, Schedule } from "../api/types.gen";
-import { clear, show } from "../notify";
+import { clear, show, showFailure } from "../notify";
 
 // useScheduleActions are what a schedule's row and its own page do with it:
 // pause and resume, run now, delete. One request at a time (busy). An
@@ -23,14 +23,7 @@ export function useScheduleActions(
     clear(slot);
     setBusy(true);
     return call()
-      .catch((err: unknown) =>
-        show(slot, {
-          title: t("actionFailed", { ns: "notify" }),
-          body: t(errorCode(err), { ns: "errors" }),
-          icon: "alert",
-          error: true,
-        }),
-      )
+      .catch((err: unknown) => showFailure(slot, { code: errorCode(err) }))
       .finally(() => setBusy(false));
   };
 

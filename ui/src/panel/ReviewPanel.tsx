@@ -10,8 +10,7 @@ import type {
   Worktree,
 } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
-import { clear, show } from "../notify";
-import { openPreview, previewsOn, usePreviewSession } from "../preview";
+import { previewsOn, useOpenPreview, usePreviewSession } from "../preview";
 import { shortBranch } from "../shell/branch";
 import { ErrorBoundary } from "../shell/ErrorBoundary";
 import { Icon } from "../shell/Icon";
@@ -71,26 +70,13 @@ function htmlPage(file: DiffFile): boolean {
 // files preview (port 0), signed in.
 function OpenPage({ sessionId, to }: { sessionId: string; to: string }) {
   const { t } = useTranslation("panel");
-  // The session's opens share one notice slot: another open takes the old
-  // failure down.
-  const open = () => {
-    const slot = `preview-open-${sessionId}`;
-    clear(slot);
-    void openPreview(sessionId, 0, to).then((r) => {
-      if (r === "opened") return;
-      show(slot, {
-        title: t("actionFailed", { ns: "notify" }),
-        body:
-          r === "blocked"
-            ? t("popupBlocked", { ns: "preview" })
-            : `${t("openFailed", { ns: "preview" })} ${t(r, { ns: "errors" })}`,
-        icon: "alert",
-        error: true,
-      });
-    });
-  };
+  const { open } = useOpenPreview(sessionId);
   return (
-    <button type="button" className="btn sm dfile-open" onClick={open}>
+    <button
+      type="button"
+      className="btn sm dfile-open"
+      onClick={() => void open(0, to)}
+    >
       {t("openPage")}
     </button>
   );

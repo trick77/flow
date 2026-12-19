@@ -33,7 +33,7 @@ import type {
   MessageOrigin,
   TurnOrigin,
 } from "../contract/events.gen";
-import { clear, notify, show, useOwnedSlots } from "../notify";
+import { clear, notify, showFailure, useOwnedSlots } from "../notify";
 import { Icon } from "../shell/Icon";
 import { isComposingKey } from "../shell/composingKey";
 import type { BackgroundTask, Compaction } from "../timeline/fold";
@@ -247,17 +247,6 @@ export function Composer({
   const sendSlot = `composer-send-${sessionId}`;
   const stopSlot = `composer-stop-${sessionId}`;
   const settingsSlot = `composer-settings-${sessionId}`;
-  // tell puts a failure up as the action's notice; fail with the code's
-  // sentence.
-  const tell = (slot: string, body: string) =>
-    show(slot, {
-      title: t("actionFailed", { ns: "notify" }),
-      body,
-      icon: "alert",
-      error: true,
-    });
-  const fail = (slot: string, code: ErrorCode) =>
-    tell(slot, t(code, { ns: "errors" }));
   // One client id per draft: a retry after a lost answer reuses it, so the
   // server acknowledges it as a duplicate instead of sending the message twice.
   // It is renewed after a send succeeds and whenever the text changes.
@@ -272,7 +261,7 @@ export function Composer({
     (code) => {
       if (code === null) clear(settingsSlot);
       else
-        tell(
+        showFailure(
           settingsSlot,
           `${t("settingsFailed")} ${t(code, { ns: "errors" })}`,
         );
@@ -319,7 +308,7 @@ export function Composer({
   useEffect(() => {
     if (taken === null || told.current === taken) return;
     told.current = taken;
-    fail(sendSlot, taken.error);
+    showFailure(sendSlot, { code: taken.error });
     // A retry of the same text is the same message.
     draftId.current = taken.messageId;
     draftShell.current = taken.shell === true;
@@ -368,12 +357,7 @@ export function Composer({
   const dismissAttachError = attach.dismissError;
   useEffect(() => {
     if (attachError === null) return;
-    show(attachSlot, {
-      title: t("actionFailed", { ns: "notify" }),
-      body: t(attachError),
-      icon: "alert",
-      error: true,
-    });
+    showFailure(attachSlot, t(attachError));
     dismissAttachError();
   }, [attachError, attachSlot, dismissAttachError, t]);
   // The session's failures go with its composer (another session, or none).
@@ -432,7 +416,7 @@ export function Composer({
       })
       .catch((err: unknown) => {
         if (alive.current) {
-          fail(sendSlot, errorCode(err));
+          showFailure(sendSlot, { code: errorCode(err) });
           return;
         }
         // The box that held the text is gone (another session shows): the
@@ -488,7 +472,7 @@ export function Composer({
           const error = errorCode(err);
           if (alive.current) {
             setText(draft);
-            fail(sendSlot, error);
+            showFailure(sendSlot, { code: error });
           }
           return { ok: false, error, returned: alive.current };
         },
@@ -532,7 +516,7 @@ export function Composer({
       .catch((err: unknown) => {
         const error = errorCode(err);
         if (alive.current) {
-          fail(sendSlot, error);
+          showFailure(sendSlot, { code: error });
           return;
         }
         // The box that held it is gone (another session shows).
@@ -564,7 +548,7 @@ export function Composer({
     setText(d.text);
     attach.reset(d.items);
     clear(attachSlot);
-    fail(sendSlot, d.error);
+    showFailure(sendSlot, { code: d.error });
   };
   useEffect(() => {
     if (!initialDraft || loaded.current === initialDraft) return;
@@ -580,7 +564,7 @@ export function Composer({
       sessionId,
       shellStop ? { shells: true } : { background: !running && background },
     )
-      .catch((err: unknown) => fail(stopSlot, errorCode(err)))
+      .catch((err: unknown) => showFailure(stopSlot, { code: errorCode(err) }))
       .finally(() => setStopping(false));
   };
 

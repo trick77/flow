@@ -17,7 +17,7 @@ import type {
   McpServerHeaderInput,
 } from "../api/types.gen";
 import { formatDateTime, formatList } from "../i18n/format";
-import { clear, show } from "../notify";
+import { clear, showFailure } from "../notify";
 import { Icon } from "../shell";
 
 type Listed =
@@ -189,12 +189,7 @@ function ServerRow({
     deleteMcpServer(server.id).then(
       () => onRemoved(server.id),
       (err: unknown) => {
-        show(slot, {
-          title: t("actionFailed", { ns: "notify" }),
-          body: t(errorCode(err), { ns: "errors" }),
-          icon: "alert",
-          error: true,
-        });
+        showFailure(slot, { code: errorCode(err) });
         setConfirming(false);
         setBusy(false);
       },
@@ -513,12 +508,7 @@ function ServerForm({
           });
           return;
         }
-        show(slot, {
-          title: t("actionFailed", { ns: "notify" }),
-          body: t(code, { ns: "errors" }),
-          icon: "alert",
-          error: true,
-        });
+        showFailure(slot, { code });
       },
     );
   };

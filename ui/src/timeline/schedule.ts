@@ -1,4 +1,4 @@
-import { formatDateTime, formatTime } from "../i18n/format";
+import { formatDateTime, formatTime, isToday } from "../i18n/format";
 import type { ToolRow } from "./fold";
 
 // Claude's schedule tools, by tool name: a wake-up the agent sets for itself
@@ -120,10 +120,5 @@ export function scheduleFacts(row: ToolRow, tool: ScheduleTool): ScheduleFacts {
 // today, else date and time.
 export function formatWhen(ms: number, now: number = Date.now()): string {
   const d = new Date(ms);
-  const today = new Date(now);
-  const sameDay =
-    d.getFullYear() === today.getFullYear() &&
-    d.getMonth() === today.getMonth() &&
-    d.getDate() === today.getDate();
-  return sameDay ? formatTime(d) : formatDateTime(d);
+  return isToday(d, new Date(now)) ? formatTime(d) : formatDateTime(d);
 }
