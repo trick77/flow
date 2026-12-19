@@ -115,7 +115,7 @@ type Supervisor struct {
 	killProcs func(ctx context.Context, sessionDirs []string) error
 	procs     procKill
 	// locks serializes work on one repository's main checkout (git takes its own lock and fails instead of waiting).
-	locks sync.Map
+	locks keyLocks
 	// logs holds one reader per session whose log was read (guarded by mu), so its seq index and the status read
 	// last are kept: a stream open or a status read seeks instead of parsing the log from its start.
 	logs map[string]*sessionLog
@@ -442,11 +442,40 @@ func repoDir(full string) (string, bool) {
 	return dir, ok && !strings.ContainsAny(owner, ".")
 }
 
+// keyLocks are mutexes by key (a unit name, a checkout path), each held in the map only while someone holds or waits
+// for it: the keys of every session ever started would otherwise stay for flowd's lifetime.
+type keyLocks struct {
+	mu sync.Mutex
+	m  map[string]*keyLock
+}
+
+type keyLock struct {
+	mu   sync.Mutex
+	refs int // holders and waiters, guarded by keyLocks.mu
+}
+
 func (s *Supervisor) lock(key string) func() {
-	m, _ := s.locks.LoadOrStore(key, &sync.Mutex{})
-	mu := m.(*sync.Mutex)
-	mu.Lock()
-	return mu.Unlock
+	l := &s.locks
+	l.mu.Lock()
+	if l.m == nil {
+		l.m = map[string]*keyLock{}
+	}
+	k := l.m[key]
+	if k == nil {
+		k = &keyLock{}
+		l.m[key] = k
+	}
+	k.refs++
+	l.mu.Unlock()
+	k.mu.Lock()
+	return func() {
+		k.mu.Unlock()
+		l.mu.Lock()
+		if k.refs--; k.refs == 0 {
+			delete(l.m, key)
+		}
+		l.mu.Unlock()
+	}
 }
 
 func (s *Supervisor) git(ctx context.Context, dir string, args ...string) (string, error) {
