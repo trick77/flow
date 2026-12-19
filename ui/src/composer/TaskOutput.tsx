@@ -23,8 +23,7 @@ const OUTPUT_PAGES = 8;
 // What the output view says besides the text: reading the first slice,
 // following a running task (none written yet included), the task ended (its
 // last slice read), the sandbox cannot read output, a read failed.
-type OutputState =
-  "loading" | "live" | "ended" | "unavailable" | "failed";
+type OutputState = "loading" | "live" | "ended" | "unavailable" | "failed";
 
 // A scroller this close to its end counts as at the end.
 const BOTTOM_SLACK_PX = 4;

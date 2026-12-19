@@ -78,8 +78,7 @@ export const turnOpen = (s: Pick<SessionSummary, "status" | "unseen">) =>
 
 export const isSettled = (s: Pick<SessionSummary, "settled">) =>
   s.settled === true;
-const isPinned = (s: Pick<SessionSummary, "pinned">) =>
-  s.pinned === true;
+const isPinned = (s: Pick<SessionSummary, "pinned">) => s.pinned === true;
 
 // hostOf is the id of the main row a session stands under: a started
 // session's parent, a spec's build (the one built from it or the one a

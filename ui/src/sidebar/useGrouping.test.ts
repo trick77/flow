@@ -63,10 +63,9 @@ describe("useGrouping", () => {
       [profile("status"), profile("status"), profile("status")],
       [{ status: 500, body: { code: "internal" } }, profile("project")],
     );
-    const { result, rerender } = renderHook(
-      ({ rev }) => useGrouping(rev),
-      { initialProps: { rev: 0 } },
-    );
+    const { result, rerender } = renderHook(({ rev }) => useGrouping(rev), {
+      initialProps: { rev: 0 },
+    });
     await waitFor(() => expect(calls).toHaveLength(1));
     act(() => result.current[1]("project"));
     await waitFor(() => expect(calls).toHaveLength(2));

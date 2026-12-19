@@ -88,9 +88,7 @@ describe("useSessions", () => {
       "GET /api/projects": json(200, { items: [] }),
     });
     const loads = () => calls.filter((c) => c.url === "/api/sessions").length;
-    const { result, unmount } = renderHook(() =>
-      useSessions(FakeEventSource),
-    );
+    const { result, unmount } = renderHook(() => useSessions(FakeEventSource));
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(result.current.error).not.toBeNull();
     expect(loads()).toBe(1);
