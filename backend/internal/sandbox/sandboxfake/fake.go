@@ -1,4 +1,4 @@
-// Package sandboxfake is an in-memory sandbox.Runtime for tests and the demo mode: instances, volumes and pushed
+// Package sandboxfake is an in-memory sandbox.Runtime for tests: instances, volumes and pushed
 // files in maps, commands answered by a function the test sets. Host bridges exist unless a test removes one; like
 // Incus, an instance whose bridge was removed and made again stays cut off until it is restarted.
 package sandboxfake
@@ -41,6 +41,9 @@ type Runtime struct {
 	Arch string
 	// ExecFunc answers Exec; nil answers every command with exit 0 and no output.
 	ExecFunc func(name string, c sandbox.Command) (sandbox.Result, error)
+	// StateFunc, when set, rewrites what State reports (a status between two, as Incus' starting or frozen); it runs
+	// under the fake's lock and must not call it.
+	StateFunc func(sandbox.State) sandbox.State
 	// Execs records every command run, in order.
 	Execs []sandbox.Command
 	// Starts counts Start calls that started an instance.
@@ -337,6 +340,9 @@ func (r *Runtime) State(_ context.Context, name string) (sandbox.State, error) {
 	in, err := r.get(name)
 	if err != nil {
 		return sandbox.State{}, err
+	}
+	if r.StateFunc != nil {
+		return r.StateFunc(r.state(in)), nil
 	}
 	return r.state(in), nil
 }

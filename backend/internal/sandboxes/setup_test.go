@@ -441,3 +441,32 @@ func TestSyncProject_failedFetchKeepsTheCheckout(t *testing.T) {
 		t.Errorf("start after a failed clone: %v", err)
 	}
 }
+
+// A no-start reconnect that waits for a setup script that really runs holds the lock for it: counted busy, and
+// another Warm answers at once instead of waiting behind it.
+func TestWarm_reconnectRunningScriptIsBusy(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, r.m)
+	r.d.fake.SetupScripts = map[string]bool{"trick77/toolkit": true} // a script came with the fetch
+	r.d.fake.HoldJobs = true
+	r.m.Forget() // as after Flow's restart
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.m.Warm(ctx)
+		done <- err
+	}()
+	waittest.For(t, "reconnect busy", r.m.Busy)
+	if _, err := r.m.Warm(ctx); !errors.Is(err, ErrMayRun) {
+		t.Errorf("Warm behind the reconnect's script: %v", err)
+	}
+	r.d.fake.FinishJob(setupID("demo-b3324e", "trick77/toolkit", 0))
+	if err := waittest.Recv(t, "reconnect", done); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, r.m)
+}

@@ -87,3 +87,34 @@ func TestStoppedUnexpectedly(t *testing.T) {
 		t.Errorf("owner's stop: %v, told %d", err, stops)
 	}
 }
+
+// A sandbox recorded warm whose instance is between two states (starting, frozen) on a reconnect is looked at again,
+// never recorded stopped: back to running it reconnects, still between two after the wait it may run.
+func TestStoppedUnexpectedly_notForAStatusBetween(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	stops := 0
+	r.m.StoppedUnexpectedly = func() { stops++ }
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	others := 3 // the cached connection's look, the reconnect's first and one poll
+	r.rt.StateFunc = func(s sandbox.State) sandbox.State {
+		if others > 0 {
+			others--
+			s.Status = sandbox.StatusOther
+		}
+		return s
+	}
+	if _, err := r.m.Warm(ctx); err != nil || stops != 0 {
+		t.Fatalf("Warm through a short status between: %v, told %d", err, stops)
+	}
+	r.rt.StateFunc = func(s sandbox.State) sandbox.State { s.Status = sandbox.StatusOther; return s } // frozen
+	r.m.Wait = time.Millisecond
+	if _, err := r.m.Warm(ctx); !errors.Is(err, ErrMayRun) || stops != 0 {
+		t.Fatalf("Warm of a frozen instance: %v, told %d", err, stops)
+	}
+	if d := r.m.Describe(ctx); d.State != "warm" {
+		t.Errorf("state of a frozen instance: %s", d.State)
+	}
+}
