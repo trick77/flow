@@ -772,8 +772,6 @@ Go types:
 | `id` | INTEGER | no |  | 1 |
 | `git_name` | TEXT | no | `''` |  |
 | `git_email` | TEXT | no | `''` |  |
-| `language` | TEXT | no | `'en'` |  |
-| `format_locale` | TEXT | no | `'en-CH'` |  |
 | `time_zone` | TEXT | no | `'Europe/Zurich'` |  |
 | `sidebar_grouping` | TEXT | no | `'status'` |  |
 | `config_repo` | TEXT | no | `''` |  |
@@ -1870,8 +1868,6 @@ erDiagram
         INTEGER id PK
         TEXT git_name
         TEXT git_email
-        TEXT language
-        TEXT format_locale
         TEXT time_zone
         TEXT sidebar_grouping
         TEXT config_repo

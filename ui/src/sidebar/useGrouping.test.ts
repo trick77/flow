@@ -27,8 +27,6 @@ const profile = (sidebarGrouping: string) => ({
   body: {
     gitName: "",
     gitEmail: "",
-    language: "en",
-    formatLocale: "en-CH",
     timeZone: "Europe/Zurich",
     sidebarGrouping,
     configSync: { state: "never" },

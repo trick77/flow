@@ -165,10 +165,6 @@ type ConfigSync struct {
 type Profile struct {
 	GitName  string `json:"gitName"`
 	GitEmail string `json:"gitEmail"`
-	// UI language, BCP 47; en only in phase 1.
-	Language string `json:"language"`
-	// Number and date formats, default en-CH.
-	FormatLocale string `json:"formatLocale"`
 	// IANA zone, default Europe/Zurich.
 	TimeZone        string          `json:"timeZone"`
 	SidebarGrouping SidebarGrouping `json:"sidebarGrouping"`
@@ -218,8 +214,6 @@ var AgentLanguageValues = []AgentLanguage{AgentLanguageAuto, AgentLanguageEn, Ag
 type ProfileUpdate struct {
 	GitName         string          `json:"gitName,omitempty"`
 	GitEmail        string          `json:"gitEmail,omitempty"`
-	Language        string          `json:"language,omitempty"`
-	FormatLocale    string          `json:"formatLocale,omitempty"`
 	TimeZone        string          `json:"timeZone,omitempty"`
 	SidebarGrouping SidebarGrouping `json:"sidebarGrouping,omitempty"`
 	// Empty string clears it.

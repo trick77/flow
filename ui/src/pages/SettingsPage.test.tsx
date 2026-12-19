@@ -21,8 +21,6 @@ const en = resources.en.settings;
 const profile: Profile = {
   gitName: "",
   gitEmail: "",
-  language: "en",
-  formatLocale: "en-CH",
   timeZone: "Europe/Zurich",
   sidebarGrouping: "status",
   configSync: { state: "never" },

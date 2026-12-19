@@ -46,7 +46,7 @@ func TestAPI(t *testing.T) {
 
 	w := call(t, a.GetProfile, "GET", "")
 	var p apitypes.Profile
-	if err := json.Unmarshal(w.Body.Bytes(), &p); w.Code != 200 || err != nil || p.FormatLocale != "en-CH" ||
+	if err := json.Unmarshal(w.Body.Bytes(), &p); w.Code != 200 || err != nil || p.TimeZone != "Europe/Zurich" ||
 		p.ConfigSync.State != apitypes.ConfigSyncStateNever || !p.SandboxAutoUpdate {
 		t.Fatalf("get: %d %s", w.Code, w.Body)
 	}

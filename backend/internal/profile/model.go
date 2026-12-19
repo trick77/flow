@@ -8,8 +8,6 @@ import "time"
 type Profile struct {
 	GitName         string
 	GitEmail        string
-	Language        string
-	FormatLocale    string
 	TimeZone        string
 	SidebarGrouping string
 	ConfigRepo      string
