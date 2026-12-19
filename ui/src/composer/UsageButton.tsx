@@ -36,9 +36,9 @@ import {
   type ModelRow,
 } from "./usage";
 import {
-  useTurnEnded,
   useUsagePopup,
   useUsageRead,
+  type TurnEnded,
   type UsageTurn,
 } from "./usagePopup";
 
@@ -80,12 +80,15 @@ function useCost(): (value: number | undefined, atLeast?: boolean) => string {
 export function UsageButton({
   sessionId,
   turn,
+  ended,
   role,
   catalog,
 }: {
   sessionId: string;
-  // Its end brings new figures.
   turn: UsageTurn;
+  // The composer's count of turn ends (useTurnEnded of turn): an end brings
+  // new figures.
+  ended: TurnEnded;
   role?: SessionRole;
   // Names the models.
   catalog?: AgentCatalog;
@@ -101,7 +104,7 @@ export function UsageButton({
     onBlur,
     ends,
     justEnded,
-  } = useUsagePopup(useTurnEnded(turn));
+  } = useUsagePopup(ended);
 
   return (
     <div
