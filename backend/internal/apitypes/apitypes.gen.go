@@ -1549,6 +1549,8 @@ type SessionSummary struct {
 	Scheduled bool `json:"scheduled,omitempty"`
 	// The schedule that started the session. Absent: none did, or that schedule or its run is gone.
 	ScheduleID string `json:"scheduleId,omitempty"`
+	// The signal this session was started for. Absent: none did, or that signal is gone.
+	SignalID string `json:"signalId,omitempty"`
 	// Only on an archived session.
 	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
 	// Only on a session another one started (parentId): when it was ended for good. It never runs again and takes no
@@ -2188,6 +2190,196 @@ type SchedulePreview struct {
 	NextRuns []time.Time `json:"nextRuns"`
 }
 
+// SignalTargetStatus: pending: its session is still to start. running: the session works, or waits for the
+// owner. changed, nothing: what the agent reported at the end. unreported: the session ended without a report.
+// failed: the session failed, could not be started, ran too long, or merged without the deploy the switch asked
+// for. unmatched: no project holds the repository, so no session was started.
+type SignalTargetStatus string
+
+// SignalTargetStatus values.
+const (
+	SignalTargetStatusPending    SignalTargetStatus = "pending"
+	SignalTargetStatusRunning    SignalTargetStatus = "running"
+	SignalTargetStatusChanged    SignalTargetStatus = "changed"
+	SignalTargetStatusNothing    SignalTargetStatus = "nothing"
+	SignalTargetStatusUnreported SignalTargetStatus = "unreported"
+	SignalTargetStatusFailed     SignalTargetStatus = "failed"
+	SignalTargetStatusUnmatched  SignalTargetStatus = "unmatched"
+)
+
+// SignalTargetStatusValues lists every SignalTargetStatus.
+var SignalTargetStatusValues = []SignalTargetStatus{SignalTargetStatusPending, SignalTargetStatusRunning, SignalTargetStatusChanged, SignalTargetStatusNothing, SignalTargetStatusUnreported, SignalTargetStatusFailed, SignalTargetStatusUnmatched}
+
+// SignalFinding: One finding of Radar's push.
+type SignalFinding struct {
+	// owner/name.
+	Repo string `json:"repo"`
+	// The image the finding is in.
+	Image string `json:"image"`
+	// Radar's product id.
+	ProductID string `json:"productId"`
+	// The vulnerability id, as it links to Radar.
+	VulnID string `json:"vulnId"`
+	// now or soon: how soon the fix is due.
+	Level string `json:"level"`
+	// Why Radar rates it so: kev, exploit, cvss-high.
+	Triggers []string `json:"triggers"`
+	// npm, Go, Debian:12 and the like.
+	Ecosystem string `json:"ecosystem"`
+	Package   string `json:"package"`
+	// The version in use.
+	Version string `json:"version"`
+	// The version that fixes it.
+	FixedIn string `json:"fixedIn"`
+	// The version the image runs.
+	Running string `json:"running"`
+	// The finding in Radar.
+	URL string `json:"url"`
+}
+
+// SignalProgress: The five steps Flow can see; the fifth, the result, is status and summary. The first four are
+// absent until their step happened.
+type SignalProgress struct {
+	// A plan-reviewer child session existed.
+	PlanCheckAt *time.Time `json:"planCheckAt,omitempty"`
+	// The first commit.
+	BuildingAt *time.Time `json:"buildingAt,omitempty"`
+	// The first check run.
+	GateAt *time.Time `json:"gateAt,omitempty"`
+	// A deploy Flow saw succeed.
+	DeployedAt *time.Time `json:"deployedAt,omitempty"`
+}
+
+// Signal: One repository's share of a push, and the unattended session Flow started for it.
+type Signal struct {
+	ID string `json:"id"`
+	// owner/name.
+	Repo string `json:"repo"`
+	// Absent: no project matched the repo, or its project is deleted.
+	ProjectID string `json:"projectId,omitempty"`
+	// The project's name when the signal started; empty without one.
+	ProjectName string `json:"projectName,omitempty"`
+	// The session Flow started. Absent: none (unmatched), or it is deleted.
+	SessionID       string             `json:"sessionId,omitempty"`
+	SessionArchived bool               `json:"sessionArchived"`
+	Status          SignalTargetStatus `json:"status"`
+	// Release and deploy were allowed when the run started.
+	Ship bool `json:"ship"`
+	// Its session waits for the owner (approval, secret, question or plan), or for a session it started that does.
+	Waiting bool `json:"waiting"`
+	// Counts on Signals until the owner acknowledges it.
+	Attention bool `json:"attention"`
+	// Every finding of the pushes that named this repository.
+	Findings []SignalFinding `json:"findings"`
+	Progress SignalProgress  `json:"progress"`
+	// The sentence the agent reported; empty without a report.
+	Summary string `json:"summary"`
+	// Why a failed signal failed. Empty otherwise.
+	Error string `json:"error"`
+	// When the push arrived.
+	CreatedAt time.Time `json:"createdAt"`
+	// When its session started.
+	StartedAt      *time.Time `json:"startedAt,omitempty"`
+	FinishedAt     *time.Time `json:"finishedAt,omitempty"`
+	AcknowledgedAt *time.Time `json:"acknowledgedAt,omitempty"`
+	DurationMs     int64      `json:"durationMs,omitempty"`
+	// What the session cost up to its end. Absent: not known, not zero.
+	CostUSD *float64 `json:"costUsd,omitempty"`
+}
+
+// SignalList is part of the contract.
+type SignalList struct {
+	Items []Signal `json:"items"`
+}
+
+// SignalDelivery: One push Radar made.
+type SignalDelivery struct {
+	// Radar's delivery id, its Idempotency-Key.
+	ID         string    `json:"id"`
+	ReceivedAt time.Time `json:"receivedAt"`
+	// The raw body as a string.
+	Payload string `json:"payload"`
+}
+
+// SignalDetail is part of the contract.
+type SignalDetail struct {
+	Signal Signal `json:"signal"`
+	// The pushes its findings came with.
+	Deliveries []SignalDelivery `json:"deliveries"`
+}
+
+// SignalProject: A project of the settings, and its release and deploy switch.
+type SignalProject struct {
+	ProjectID   string `json:"projectId"`
+	ProjectName string `json:"projectName"`
+	// The session may release and deploy after the merge.
+	Ship bool `json:"ship"`
+}
+
+// SignalSettings is part of the contract.
+type SignalSettings struct {
+	// The inbound: off, Flow answers every push forbidden.
+	Enabled  bool `json:"enabled"`
+	HasToken bool `json:"hasToken"`
+	// The token's first characters, to tell tokens apart; empty without one.
+	TokenPrefix string `json:"tokenPrefix"`
+	// The MCP server signal sessions load. Absent: none chosen.
+	MCPServerID string `json:"mcpServerId,omitempty"`
+	// The model id signal sessions run on; empty when the provider table has no Opus.
+	Model string `json:"model"`
+	// When the last push arrived. Absent: none yet.
+	LastDeliveryAt *time.Time `json:"lastDeliveryAt,omitempty"`
+	// Every non-scratch project.
+	Projects []SignalProject `json:"projects"`
+}
+
+// SignalProjectShip: One project's switch in an update.
+type SignalProjectShip struct {
+	ProjectID string `json:"projectId"`
+	Ship      bool   `json:"ship"`
+}
+
+// SignalSettingsUpdate: Absent fields stay as they are.
+type SignalSettingsUpdate struct {
+	Enabled bool `json:"enabled,omitempty"`
+	// An empty string clears the choice.
+	MCPServerID string `json:"mcpServerId,omitempty"`
+	// Only the projects listed change their switch.
+	Projects []SignalProjectShip `json:"projects,omitempty"`
+}
+
+// SignalToken is part of the contract.
+type SignalToken struct {
+	// The bearer token; shown in this answer only.
+	Token string `json:"token"`
+	// Its first characters, kept for the settings.
+	TokenPrefix string `json:"tokenPrefix"`
+}
+
+// RadarFinding: One finding as Radar's hook sends it, in Radar's snake_case names.
+type RadarFinding struct {
+	// owner/name.
+	Repo      string   `json:"repo"`
+	Image     string   `json:"image"`
+	ProductID string   `json:"product_id"`
+	VulnID    string   `json:"vuln_id"`
+	Level     string   `json:"level"`
+	Triggers  []string `json:"triggers"`
+	Ecosystem string   `json:"ecosystem"`
+	Package   string   `json:"package"`
+	Version   string   `json:"version"`
+	FixedIn   string   `json:"fixed_in"`
+	Running   string   `json:"running"`
+	URL       string   `json:"url"`
+}
+
+// RadarPush: Radar's hook body.
+type RadarPush struct {
+	// The body's format; must be 1.
+	Schema   int64          `json:"schema"`
+	Findings []RadarFinding `json:"findings"`
+}
+
 // AppEventKind is part of the contract.
 type AppEventKind string
 
@@ -2203,6 +2395,8 @@ const (
 	AppEventKindLogRecorded        AppEventKind = "log.recorded"
 	AppEventKindScheduleUpdated    AppEventKind = "schedule.updated"
 	AppEventKindScheduleRemoved    AppEventKind = "schedule.removed"
+	AppEventKindSignalUpdated      AppEventKind = "signal.updated"
+	AppEventKindSignalRemoved      AppEventKind = "signal.removed"
 	AppEventKindEgressAsked        AppEventKind = "egress.asked"
 	AppEventKindEgressSettled      AppEventKind = "egress.settled"
 	AppEventKindEgressDescribed    AppEventKind = "egress.described"
@@ -2211,7 +2405,7 @@ const (
 )
 
 // AppEventKindValues lists every AppEventKind.
-var AppEventKindValues = []AppEventKind{AppEventKindSessionUpdated, AppEventKindSessionRemoved, AppEventKindProjectUpdated, AppEventKindProjectRemoved, AppEventKindSandboxUpdated, AppEventKindConnectionsUpdated, AppEventKindProfileUpdated, AppEventKindLogRecorded, AppEventKindScheduleUpdated, AppEventKindScheduleRemoved, AppEventKindEgressAsked, AppEventKindEgressSettled, AppEventKindEgressDescribed, AppEventKindEgressUnseen, AppEventKindChatsUpdated}
+var AppEventKindValues = []AppEventKind{AppEventKindSessionUpdated, AppEventKindSessionRemoved, AppEventKindProjectUpdated, AppEventKindProjectRemoved, AppEventKindSandboxUpdated, AppEventKindConnectionsUpdated, AppEventKindProfileUpdated, AppEventKindLogRecorded, AppEventKindScheduleUpdated, AppEventKindScheduleRemoved, AppEventKindSignalUpdated, AppEventKindSignalRemoved, AppEventKindEgressAsked, AppEventKindEgressSettled, AppEventKindEgressDescribed, AppEventKindEgressUnseen, AppEventKindChatsUpdated}
 
 // AppEvent: One frame of /api/events; the field named by kind is set. egress.described and chats.updated carry
 // none: hosts got descriptions / the chat list changed, re-read it. egress.unseen carries egressUnseen, the
@@ -2225,7 +2419,10 @@ type AppEvent struct {
 	Sandbox   *Sandbox        `json:"sandbox,omitempty"`
 	Schedule  *Schedule       `json:"schedule,omitempty"`
 	// Set for schedule.updated and schedule.removed.
-	ScheduleID string `json:"scheduleId,omitempty"`
+	ScheduleID string  `json:"scheduleId,omitempty"`
+	Signal     *Signal `json:"signal,omitempty"`
+	// Set for signal.updated and signal.removed.
+	SignalID string `json:"signalId,omitempty"`
 	// Set for log.recorded: the newest id of the records stored in one batch (page past the previous one with GET
 	// /api/logs?after=).
 	LogID int64 `json:"logId,omitempty"`
