@@ -350,7 +350,8 @@ export function layoutByStatus(
 // and its index there. While it stays selected it keeps that place, whatever
 // its status and activity do; its dot and word stay live. The row the owner
 // works in must not move under the hand: sending would drop it into Working,
-// last and folded. Only the owner moves it (pin, shelf, another pick).
+// last and folded. Only the owner moves it (pin, shelf, another pick), but for
+// one held in Working: it leaves once it works no more (useHold).
 export interface Hold {
   rowId: string;
   section: SectionId;
