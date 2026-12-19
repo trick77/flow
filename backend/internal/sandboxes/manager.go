@@ -1235,7 +1235,7 @@ func (m *Manager) projectRefs(ctx context.Context) ([]flowdproto.ProjectRef, err
 // called on every project change, so one that leaves the list as it was (a colour, a default model) pushes nothing.
 // The first call pushes. Calls run one at a time (pushMu), each reading the list once it has its turn, and the list
 // is recorded only after its push returned: two changes in quick succession never leave an older list recorded after
-// a newer one.
+// a newer one. One whose push failed is not recorded, so the next call pushes it even unchanged.
 func (m *Manager) PushProjects(ctx context.Context) {
 	m.pushMu.Lock()
 	defer m.pushMu.Unlock()
@@ -1247,8 +1247,9 @@ func (m *Manager) PushProjects(ctx context.Context) {
 	if m.pushedProjects != nil && slices.EqualFunc(m.pushedProjects, refs, sameProjectRef) {
 		return
 	}
-	m.PushEnv(ctx)
-	m.pushedProjects = refs
+	if m.pushWarm(ctx) {
+		m.pushedProjects = refs
+	}
 }
 
 func sameProjectRef(a, b flowdproto.ProjectRef) bool {
@@ -1259,7 +1260,10 @@ func sameProjectRef(a, b flowdproto.ProjectRef) bool {
 // next bring-up). Called when a credential changes and when the project list changed (PushProjects); failures are
 // logged, never with the set's values. The stored state is not filtered on: a sandbox in setup has had its set pushed
 // already and turns warm with it, so the push waits for that bring-up (the lock) and follows it.
-func (m *Manager) PushEnv(ctx context.Context) {
+func (m *Manager) PushEnv(ctx context.Context) { _ = m.pushWarm(ctx) }
+
+// pushWarm is PushEnv; done says flowd has the set or, with the sandbox not warm, gets it at its next bring-up.
+func (m *Manager) pushWarm(ctx context.Context) (done bool) {
 	api, err := m.ensure(ctx, false, true) // Warm, waiting for a bring-up
 	if err == nil {
 		err = m.pushEnv(ctx, api)
@@ -1271,7 +1275,9 @@ func (m *Manager) PushEnv(ctx context.Context) {
 		// not warm: its next bring-up pushes
 	default:
 		m.Log.Warn("environment push", "sandbox", InstanceName, "err", err)
+		return false
 	}
+	return true
 }
 
 // deliver pushes this release of flowd with the sidecar bundle, its unit and its config, then one bounded exec

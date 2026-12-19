@@ -471,8 +471,8 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
   read without following a link or waiting on a FIFO, it lies in the agent's directory) is
   renamed to `spec.json.unreadable-<time>` beside it, with a warning naming the session, and the start goes on as for
   a lost spec: worktrees from Flow's list, cwd from the log, the defaults (log) or current preferences (none). Not
-  refused: `Session` and stop-with-remove refuse such a spec too, so a refused start would leave a
-  session that can neither run nor be archived. A read that fails (EIO, EMFILE, EACCES) fails the start instead, to
+  refused: `Session` refuses such a spec too and only a start rewrites it, so a refused start would leave a session
+  that never runs again. An archive, its check and a session end treat it as no spec. A read that fails (EIO, EMFILE, EACCES) fails the start instead, to
   be retried: it may pass, and setting the spec aside would lose its kept preferences for good.
 - **Attribution.** Off unless the owner turns it on: the session's settings layer sets
   `attribution: {"commit": "", "pr": "", "sessionUrl": false}` (Claude Code's attribution texts, which it puts into
@@ -675,15 +675,14 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
 - **Session end:** `POST /v1/sessions/{id}/end` is a stop for good that keeps every file (`end_session`): terminals
   closed, an open plan or question expired, OpenCode session dropped, processes and containers of the session's own directory
   ended, since they would hold their ports until the owner archives, days later. Worktrees, branch, directory, claim
-  and log stay for that archive. What did not end is logged and left to it. A flowd without the route gets a plain stop.
+  and log stay for that archive. What did not end is logged and left to it.
 - **Branch rename:** `POST /v1/sessions/{id}/branch` `{from, to}` renames the local branch in each worktree of the
   session whose HEAD is on `from`, when `from` is the session's own, has no upstream and no `origin/<from>` (never
   pushed: a pull request or the owner may use a pushed name); `to` taken (a local branch or `origin/<to>`) goes to `to-2` … `to-9`, then stays; a candidate that is `from` itself is already right and stops it. `git
   branch -m` (never `-M`) under the checkout's lock, the spec written after each, all under the unit's lock. Name,
   claim and directories never change. A running host logs `worktree.added` again with the new branch (its command id
   carries the branch); a stopped one gets it at its next start, which announces every spec worktree whose logged
-  branch differs. The answer lists each worktree's branch, renamed or not. A flowd without the route is 404:
-  `ErrUnsupported`, the branch stays.
+  branch differs. The answer lists each worktree's branch, renamed or not.
 - **host.shutdown** during a turn: the host tells the agent to stop and writes the turn's end as
   `interrupted` itself (with the shutdown's command id), then stops once the command's reply is written. flowd's
   session stop (`DELETE /v1/sessions/{id}`, reason `stop`, or `archive` with remove) sends it before stopping the
@@ -1700,8 +1699,7 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   unreachable → no session, never a failed scan. An unattributed listener of `flow-opencode` is a stray
   (`Listener.stray`): the one unit runs every OpenCode session and only the cwd tells them apart, so a server started
   outside the session directories (`/tmp/opencode`) belongs to an unknown session. No archive ends it: processes are
-  found by cwd. One more socket on the port from a Docker, job or terminal unit keeps it shared. An older flowd
-  answers 404: the client's `ErrUnsupported`.
+  found by cwd. One more socket on the port from a Docker, job or terminal unit keeps it shared.
   `/v1/ports/<port>/…` (any method, WebSocket upgrades included) proxies to that port on the sandbox's loopback
   (127.0.0.1, ::1 when that refuses), behind the same bearer token, only for a port the cached scan lists; any other
   is 404, refused and not listening alike, a dead upstream 502. The path below the prefix reaches the app with
@@ -2196,8 +2194,8 @@ feeds every figure, so totals, models, days, projects, roles and sessions agree:
 own figures when it has none, and one row per helper call. Helper calls are in the total here, where the session view
 keeps them outside it; a helper row splits its prompt into the uncached remainder and the reported cache lanes, while
 `helpers` carries the prompt total (cache included) and output, as the session view does. Helper calls add tokens and
-cost to `models`, not turns. It counts model rows, so a session can show slightly fewer tokens than the session view's
-larger-of rule. Roles come from the live session row: no row → `deleted`; a Claude composition's subagents count
+cost to `models`, not turns. It counts model rows; what a turn's own figure has beyond them counts on the turn's model, so a
+session totals the same as in the session view. Roles come from the live session row: no row → `deleted`; a Claude composition's subagents count
 under the orchestrator. A turn whose ledger row names a parent stays `started` after the parent's deletion nulled the
 live `parent_id`; without a live `works_in` it is not `implementer`. An absent cost means the provider reported none,
 not zero.
@@ -2414,8 +2412,7 @@ Docker daemon's data root (rootless `~/.local/share/docker` or rootful `/var/lib
 everywhere else), the session logs, each project's work directory. Walking them costs minutes of disk reads on a
 full volume, so they are measured in the background, held 10 min and never waited for: the answer carries the last
 measurement and when it was taken, none on the first ask. Only `GET /api/system` asks for sizes; the sampler never
-does, so the walk costs I/O only while someone looks. An older flowd answers 404 (`ErrUnsupported`): no live figures,
-no sample. The process count and limit come from Incus' instance state, the host's RAM from `/1.0/resources` (asked
+does, so the walk costs I/O only while someone looks. The process count and limit come from Incus' instance state, the host's RAM from `/1.0/resources` (asked
 until known, then kept).
 The sampler (in the server) writes one `system_samples` row a minute, only against a sandbox already warm (`Warm`
 never starts one); stopped, not warm or unreachable writes nothing, so the history shows a gap. Rows older than 14
@@ -2468,7 +2465,7 @@ OpenCode reports none.
   would drop it unasked). Then, in one transaction, the project's sessions, then the project (its repositories by
   cascade), with a cleanup record storing the project's `<project-dir>` and the ids of all its sessions; sessions go
   first so a worktree's `ON DELETE RESTRICT` on its repository never depends on the cascade's order. Only after the
-  commit a flowd job, working from that record, removes
+  commit a flowd job, working from that record, stops the repositories' setup jobs, drops their results and removes
   `/srv/flow-work/work/<project-dir>/` (checkouts, worktrees), `/srv/flow-work/session-dirs/<project-dir>/` (claims)
   and `/srv/flow-work/sessions/<id>/` of every session the project had; no instance is touched, the sandbox serves
   the other projects. Flow runs a recorded cleanup again on each bring-up until it reports done. `<project-dir>` is
@@ -2931,7 +2928,8 @@ list changed (a create, an answer's end or failure, seen, an eviction, an applie
 - The follower, one per running chat, meters the log under the reserved project `chats.UsageProject` — the "Flow
   chat" line of the usage report; the empty project id belongs to helper calls — and records each processed seq.
   The turn's end is one write (running off, `answered_seq`, `updated_at`, failed on `error` or `lost`; an
-  interrupted answer is no failure), then the unit stops. A unit that died without a turn end is seen by the
+  interrupted answer is no failure), then the unit stops; a stop that failed is tried again in the background and at
+  the server's start. A unit that died without a turn end is seen by the
   follower's periodic unit check (`Service.Check`): its stream goes on, `session.status` failed always follows a
   `turn.ended`, so the unit state is the only sign — and before it is judged the log is read to its end, so a turn
   end already there is the answer's end and never a dead unit's. The chat then fails unread and the next question

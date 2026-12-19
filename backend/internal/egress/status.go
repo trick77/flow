@@ -36,7 +36,7 @@ type Watch struct {
 	Warm func(context.Context) (StatusAPI, error)
 	// NotWarm tells Warm's "the sandbox is not running" from its other errors (a bring-up under way, the manager
 	// busy past CheckNow's limit): only that one marks flowd's side unknown, the others leave the last answer
-	// standing. nil: every error is one.
+	// standing, for Run too. nil: every error is one.
 	NotWarm func(error) bool
 	// Life closes when Flow shuts down: an owner's check under way ends with it, not with its request. nil: never.
 	Life <-chan struct{}
@@ -90,7 +90,7 @@ type StatusAPI interface {
 }
 
 // Run checks flowd's side every every until ctx ends: warm returns the sandbox's flowd, an error while it is not warm
-// (never starting it).
+// (never starting it). An error that does not say the sandbox stopped leaves the last answer standing (NotWarm).
 func (w *Watch) Run(ctx context.Context, every time.Duration, warm func(context.Context) (StatusAPI, error)) {
 	t := time.NewTicker(every)
 	defer t.Stop()
@@ -102,11 +102,13 @@ func (w *Watch) Run(ctx context.Context, every time.Duration, warm func(context.
 		}
 		if api, err := warm(ctx); err == nil {
 			w.Check(ctx, api)
-		} else {
+		} else if w.notWarm(err) {
 			w.Stopped()
 		}
 	}
 }
+
+func (w *Watch) notWarm(err error) bool { return w.NotWarm == nil || w.NotWarm(err) }
 
 // CheckLater checks api after d (flowd engages after Flow's push, once its probe through the proxy got through),
 // unless ctx ends first.
@@ -207,7 +209,7 @@ func (w *Watch) runProbe(ctx context.Context, p *probe) {
 	switch {
 	case err == nil:
 		p.err = w.check(ctx, api)
-	case w.NotWarm == nil || w.NotWarm(err):
+	case w.notWarm(err):
 		w.Stopped()
 	default:
 		p.err = err

@@ -216,10 +216,21 @@ func timeOf(changes []metering.StatusChange, turns []WindowTurn, started map[str
 func splitDays(start, end time.Time, loc *time.Location, add func(day string, ms int64)) {
 	for start.Before(end) {
 		l := start.In(loc)
-		next := earlier(time.Date(l.Year(), l.Month(), l.Day()+1, 0, 0, 0, 0, loc), end)
+		next := earlier(dayStart(l.Year(), l.Month(), l.Day()+1, loc), end)
 		add(l.Format(time.DateOnly), next.Sub(start).Milliseconds())
 		start = next
 	}
+}
+
+// dayStart is the first moment of a local calendar day; a day out of the month's range counts on, as in time.Date.
+// Where the clocks go forward at midnight (America/Santiago, America/Havana) that day has no 0:00, and time.Date may
+// answer 23:00 of the day before: the day then starts at the zone's change.
+func dayStart(year int, month time.Month, day int, loc *time.Location) time.Time {
+	t := time.Date(year, month, day, 0, 0, 0, 0, loc)
+	if t.Day() != time.Date(year, month, day, 12, 0, 0, 0, loc).Day() {
+		_, t = t.ZoneBounds()
+	}
+	return t
 }
 
 // median is the middle value, the mean of the two middle ones for an even count; 0 for none.

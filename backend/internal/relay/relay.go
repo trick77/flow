@@ -118,10 +118,13 @@ func (s Stream) Serve(w http.ResponseWriter, r *http.Request, id string) {
 		sessions.DrainChanges(changes) // only changes after this look count
 		api, err := s.Warm(ctx)
 		if err != nil {
-			sessions.WaitForSandbox(ctx, changes, wait)
+			next := s.retry() // any other failure (a busy store) is asked again at the plain retry
 			if sessions.NotRunning(err) {
-				wait = min(wait*2, s.maxRetry())
-			} // any other failure (a busy store) is asked again at the plain retry
+				next, wait = wait, min(wait*2, s.maxRetry())
+			} else {
+				wait = next
+			}
+			sessions.WaitForSandbox(ctx, changes, next)
 			continue
 		}
 		wait = s.retry()

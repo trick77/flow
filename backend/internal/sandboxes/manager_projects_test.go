@@ -3,6 +3,7 @@ package sandboxes
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"testing"
@@ -92,6 +93,39 @@ func TestPushProjects(t *testing.T) {
 	}
 	if !strings.Contains(string(b), `"projects":[]`) {
 		t.Errorf("empty list not on the wire: %s", b)
+	}
+}
+
+// A list whose push failed is pushed again by the next call; with the sandbox not warm nothing is owed, its next
+// bring-up pushes.
+func TestPushProjects_failedPushIsOwed(t *testing.T) {
+	r := envRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	env, fail := r.m.Env, true
+	r.m.Env = func(ctx context.Context) (flowdproto.Env, error) {
+		if fail {
+			return flowdproto.Env{}, errors.New("database is locked")
+		}
+		return env(ctx)
+	}
+	pushes := r.d.fake.EnvPushes()
+	r.m.PushProjects(ctx)
+	if r.m.pushedProjects != nil || r.d.fake.EnvPushes() != pushes {
+		t.Fatalf("a failed push recorded %+v", r.m.pushedProjects)
+	}
+	fail = false
+	r.m.PushProjects(ctx)
+	if n := r.d.fake.EnvPushes(); n != pushes+1 {
+		t.Errorf("%d pushes after the failed one, want 1", n-pushes)
+	}
+
+	cold := envRig(t)
+	cold.m.PushProjects(ctx)
+	if cold.m.pushedProjects == nil {
+		t.Error("the list counts as owed though no sandbox runs")
 	}
 }
 

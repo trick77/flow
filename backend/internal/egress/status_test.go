@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -83,6 +84,38 @@ func TestWatch_alarmsOncePerBadStateAcrossRestarts(t *testing.T) {
 	if !slices.Equal(alarms, want) {
 		t.Errorf("alarms %v, want %v", alarms, want)
 	}
+}
+
+// The periodic check takes only "not warm" for a stopped sandbox, as the owner's check does: a manager busy with
+// something else leaves the last answer standing.
+func TestWatch_runKeepsTheAnswerOnOtherErrors(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		notWarm := errors.New("not warm")
+		w := &Watch{On: true, Log: slog.New(slog.DiscardHandler),
+			NotWarm: func(err error) bool { return errors.Is(err, notWarm) }}
+		w.Check(t.Context(), &fakeStatus{st: withDirect(flowdproto.DirectRefused)})
+		// One per check: the second answer shows that the first check asked too.
+		answers := []error{errors.New("a bring-up is under way"), notWarm}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			w.Run(ctx, time.Minute, func(context.Context) (StatusAPI, error) {
+				err := answers[0]
+				answers = answers[1:]
+				return nil, err
+			})
+		}()
+		for i, want := range []apitypes.EgressState{apitypes.EgressStateLocked, apitypes.EgressStateUnknown} {
+			time.Sleep(time.Minute)
+			synctest.Wait()
+			if s, reason, _ := w.Status(); s != want {
+				t.Errorf("after check %d: %s %q, want %s", i+1, s, reason, want)
+			}
+		}
+		cancel()
+		<-done
+	})
 }
 
 // The direct target comes from Flow (a resolved built-in host); without Own's public address the proxy cannot keep

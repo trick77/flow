@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/trick77/ship/kit/waittest"
@@ -381,6 +382,47 @@ func TestProxy_statusFollowsTheListener(t *testing.T) {
 	waittest.For(t, "listening", func() bool { on, _ := p.Status(); return on })
 	cancel()
 	waittest.Done(t, "run ended", done)
+}
+
+// brokenListener fails its first accept for good.
+type brokenListener struct{ err error }
+
+func (l brokenListener) Accept() (net.Conn, error) { return nil, l.err }
+func (l brokenListener) Close() error              { return nil }
+func (l brokenListener) Addr() net.Addr            { return &net.TCPAddr{} }
+
+// A listener that broke leaves its reason in the status, and a listen failure from before it is logged again after it.
+func TestProxy_statusKeepsWhyItStopped(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var logs strings.Builder
+		broke, noBridge := errors.New("accept: bad file descriptor"), errors.New("no such address")
+		n := 0
+		p := &Proxy{Sandbox: netip.MustParseAddr("127.0.0.1"), Log: slog.New(slog.NewTextHandler(&logs, nil)),
+			listen: func(context.Context, string, string) (net.Listener, error) {
+				if n++; n == 2 {
+					return brokenListener{broke}, nil
+				}
+				return nil, noBridge
+			}}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			p.Run(ctx, "127.0.0.1:0")
+		}()
+		for i, want := range []error{noBridge, broke, noBridge, noBridge} {
+			synctest.Wait() // Run waits for its next try
+			if on, err := p.Status(); on || !errors.Is(err, want) {
+				t.Errorf("after try %d: listening %v, %v; want %v", i+1, on, err, want)
+			}
+			time.Sleep(5 * time.Second)
+		}
+		cancel()
+		<-done
+		if got := strings.Count(logs.String(), "not listening, retrying"); got != 2 {
+			t.Errorf("listen failure logged %d times, want once before and once after the good listen:\n%s", got, &logs)
+		}
+	})
 }
 
 // timedResolver answers from a map and notes when its last lookup began and ended.

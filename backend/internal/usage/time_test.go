@@ -107,6 +107,28 @@ func TestTimeOf_clipsToWindow(t *testing.T) {
 	})
 }
 
+// Where the clocks go forward at midnight the day before ends at the change, and the new day keeps its own label.
+func TestSplitDays_noMidnight(t *testing.T) {
+	loc, err := time.LoadLocation("America/Santiago")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type share struct {
+		day string
+		ms  int64
+	}
+	var got []share
+	splitDays(time.Date(2026, 9, 5, 22, 0, 0, 0, loc), time.Date(2026, 9, 7, 2, 0, 0, 0, loc), loc,
+		func(day string, ms int64) {
+			got = append(got, share{day, ms})
+			if len(got) > 3 {
+				t.Fatalf("no progress: %+v", got)
+			}
+		})
+	same(t, "shares", got, []share{{"2026-09-05", (2 * time.Hour).Milliseconds()},
+		{"2026-09-06", (23 * time.Hour).Milliseconds()}, {"2026-09-07", (2 * time.Hour).Milliseconds()}})
+}
+
 // A day is cut at local midnight, and the day the clocks go forward has 23 hours.
 func TestTimeOf_localDays(t *testing.T) {
 	loc := zurich(t)

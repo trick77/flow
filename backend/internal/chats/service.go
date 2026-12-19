@@ -270,7 +270,8 @@ func (s *Service) Ask(ctx context.Context, id, text string) error {
 			// flowd may hold a unit with no question to answer: it stops before the row goes back.
 			rctx, cancel := rollback(ctx)
 			if serr := s.stopUnit(rctx, id); serr != nil {
-				s.log().Warn("chat ask failed and its unit could not be stopped", "chat", id, "err", serr)
+				s.log().Warn("chat ask failed and its unit could not be stopped (trying again)", "chat", id, "err", serr)
+				defer s.stopIdle(id) // once the row is back: it spares a running chat
 			}
 			cancel()
 		}

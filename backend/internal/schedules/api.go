@@ -12,6 +12,7 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/httpapi"
+	"github.com/trick77/flow/internal/redact"
 )
 
 // publishTimeout bounds the read of a schedule for its schedule.updated.
@@ -118,6 +119,17 @@ func scheduleAPI(v View) apitypes.Schedule {
 	return out
 }
 
+// readerAPI is scheduleAPI as its reader gets it: the prompt, and the name, which can be the prompt's first line,
+// redacted for a token reader (httpapi.ViaToken), as the session log that repeats the prompt is; the signed-in owner's
+// browser edits them as written.
+func readerAPI(ctx context.Context, v View) apitypes.Schedule {
+	out := scheduleAPI(v)
+	if httpapi.ViaToken(ctx) {
+		out.Prompt, out.Name = redact.String(out.Prompt), redact.String(out.Name)
+	}
+	return out
+}
+
 func (a *API) publish(e apitypes.AppEvent) {
 	if a.Publish != nil {
 		a.Publish(e)
@@ -168,7 +180,7 @@ func (a *API) List(ctx context.Context) (apitypes.ScheduleList, error) {
 	}
 	out := apitypes.ScheduleList{Items: make([]apitypes.Schedule, 0, len(list))}
 	for _, v := range list {
-		out.Items = append(out.Items, scheduleAPI(v))
+		out.Items = append(out.Items, readerAPI(ctx, v))
 	}
 	return out, nil
 }
@@ -217,7 +229,7 @@ func (a *API) GetSchedule(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, scheduleAPI(v))
+	httpapi.WriteJSON(w, http.StatusOK, readerAPI(r.Context(), v))
 }
 
 // UpdateSchedule implements httpapi.Schedules.

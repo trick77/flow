@@ -129,10 +129,11 @@ func (s SQL) SetAnswered(ctx context.Context, id string, seq int64, failed bool,
 }
 
 // SetFailed records that the chat's run ended without a turn end: no answer runs any more and the last one failed,
-// answered_seq staying the follower's (so the chat reads unread until seen).
+// answered_seq staying the follower's. seen_seq goes below it, so the chat reads unread until seen even when the unit
+// died before it logged anything new.
 func (s SQL) SetFailed(ctx context.Context, id string, at time.Time) error {
 	res, err := s.DB.ExecContext(ctx, `UPDATE chats SET running = 0, failed = 1, answered_seq = followed_seq,
-		updated_at = ? WHERE id = ?`, store.Format(at), id)
+		seen_seq = MIN(seen_seq, followed_seq - 1), updated_at = ? WHERE id = ?`, store.Format(at), id)
 	if err != nil {
 		return err
 	}

@@ -773,6 +773,9 @@ func (s *Service) tell(sch Schedule, t Target, status string) {
 	if t.SessionID != nil {
 		d.SessionID = *t.SessionID
 	}
+	if t.ProjectID != nil {
+		d.ProjectID = *t.ProjectID
+	}
 	s.Notify(notify.ScheduleNote(d))
 }
 

@@ -63,6 +63,13 @@ func TestScheduleNote(t *testing.T) {
 		{ScheduleDetail{ScheduleID: "sc/1", Failed: true},
 			Note{Kind: KindTurnFailed, Title: "Untitled schedule", Body: "The scheduled run failed.",
 				URL: "/schedules/sc%2F1", Tag: "schedule-sc/1"}},
+		// One schedule's failures in two projects: a tag each, so both stay on the screen.
+		{ScheduleDetail{ScheduleID: "sc1", Project: "demo", ProjectID: "p1", Failed: true},
+			Note{Kind: KindTurnFailed, Title: "Untitled schedule" + sep + "demo", Body: "The scheduled run failed.",
+				URL: "/schedules/sc1", Tag: "schedule-sc1-p1"}},
+		{ScheduleDetail{ScheduleID: "sc1", Project: "gone", Failed: true},
+			Note{Kind: KindTurnFailed, Title: "Untitled schedule" + sep + "gone", Body: "The scheduled run failed.",
+				URL: "/schedules/sc1", Tag: "schedule-sc1-gone"}},
 	} {
 		if got := ScheduleNote(tc.d); text(got) != text(tc.want) || got.Still != nil {
 			t.Errorf("%+v:\n got %+v\nwant %+v", tc.d, text(got), text(tc.want))
