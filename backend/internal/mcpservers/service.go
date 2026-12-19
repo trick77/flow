@@ -38,8 +38,8 @@ func (e *InvalidError) Error() string { return "mcpservers: invalid " + e.Field 
 
 // Reasons Add and Update refuse a field for.
 const (
-	ReasonNameFormat   = "name_format"   // name: not a-z first, then up to 47 of a-z, 0-9, _ and -
-	ReasonNameReserved = "name_reserved" // name: flow, Flow's own MCP server in every session
+	ReasonNameFormat   = "name_format"   // name: not a letter first, then up to 47 of letters, 0-9, _ and -
+	ReasonNameReserved = "name_reserved" // name: flow in any case, Flow's own MCP server in every session
 	ReasonURLFormat    = "url_format"    // url: not a URL, or a port out of range
 	ReasonURLScheme    = "url_scheme"    // url: neither https nor http
 	ReasonURLHost      = "url_host"      // url: no host, or one that is no plain DNS name (a wildcard, an empty label)
@@ -58,7 +58,7 @@ const (
 const ReservedName = "flow"
 
 var (
-	nameRE   = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,47}$`)
+	nameRE   = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,47}$`)
 	headerRE = regexp.MustCompile("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$")
 	// labelRE is one label of a plain DNS host name, lower case (egress.NormalizeHost).
 	labelRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -81,7 +81,7 @@ type Service struct {
 	Changed func()
 
 	// seen is the newest status a session reported per server name (Seen), in memory only: a restarted server knows
-	// none until a session reports again. Keyed by name, as sessions know a server by the name their spec gave it.
+	// none until a session reports again. Keyed by agentName, as sessions know a server by the name their spec gave it.
 	seenMu sync.Mutex
 	seen   map[string]LastSeen
 }
@@ -101,22 +101,28 @@ func (s *Service) Seen(sessionID string, at time.Time, st event.McpServerState) 
 	if st.Name == "" {
 		return
 	}
+	key := agentName(st.Name)
 	s.seenMu.Lock()
 	defer s.seenMu.Unlock()
-	if cur, ok := s.seen[st.Name]; ok && at.Before(cur.At) {
+	if cur, ok := s.seen[key]; ok && at.Before(cur.At) {
 		return
 	}
 	if s.seen == nil {
 		s.seen = map[string]LastSeen{}
 	}
-	s.seen[st.Name] = LastSeen{Status: st.Status, Error: st.Error, SessionID: sessionID, At: at}
+	s.seen[key] = LastSeen{Status: st.Status, Error: st.Error, SessionID: sessionID, At: at}
 }
+
+// agentName is the name a session knows a server by: the stored one lower-cased. Agents name tools and permission
+// rules after it (mcp__<name>__, <name>_*), which must not shift with the case the owner typed; Resolved and Headers
+// hand out only this one, so nothing past this package sees the stored case.
+func agentName(name string) string { return strings.ToLower(name) }
 
 // lastSeen is the status held for a server name, nil without one.
 func (s *Service) lastSeen(name string) *LastSeen {
 	s.seenMu.Lock()
 	defer s.seenMu.Unlock()
-	ls, ok := s.seen[name]
+	ls, ok := s.seen[agentName(name)]
 	if !ok {
 		return nil
 	}
@@ -128,7 +134,7 @@ func (s *Service) lastSeen(name string) *LastSeen {
 func (s *Service) forget(name string) {
 	s.seenMu.Lock()
 	defer s.seenMu.Unlock()
-	delete(s.seen, name)
+	delete(s.seen, agentName(name))
 }
 
 func (s *Service) changed() {
@@ -269,7 +275,7 @@ func checkName(raw string) (string, error) {
 	switch {
 	case !nameRE.MatchString(name):
 		return "", &InvalidError{Field: "name", Reason: ReasonNameFormat}
-	case name == ReservedName:
+	case agentName(name) == ReservedName:
 		return "", &InvalidError{Field: "name", Reason: ReasonNameReserved}
 	}
 	return name, nil
@@ -415,14 +421,15 @@ func (s *Service) allow(ctx context.Context, e endpoint) error {
 	return err
 }
 
-// nameFree is ErrNameTaken when a server other than id carries name. Asked before the egress rule is put, so a
-// refused save leaves none; the store's UNIQUE constraint stays the guard against a save racing this one.
+// nameFree is ErrNameTaken when a server other than id carries name in any case: both would reach a session under
+// one agentName. Asked before the egress rule is put, so a refused save leaves none; the store's own check stays the
+// guard against a save racing this one.
 func (s *Service) nameFree(ctx context.Context, name, id string) error {
 	list, err := s.Store.List(ctx)
 	if err != nil {
 		return err
 	}
-	if slices.ContainsFunc(list, func(sv Server) bool { return sv.Name == name && sv.ID != id }) {
+	if slices.ContainsFunc(list, func(sv Server) bool { return strings.EqualFold(sv.Name, name) && sv.ID != id }) {
 		return ErrNameTaken
 	}
 	return nil
@@ -505,8 +512,8 @@ func (s *Service) Update(ctx context.Context, id string, p Patch) (View, error) 
 	case !ok:
 		return View{}, ErrNotFound
 	}
-	if next.Name != cur.Name {
-		s.forget(cur.Name)
+	if agentName(next.Name) != agentName(cur.Name) {
+		s.forget(cur.Name) // a change of case alone keeps the name sessions report it by
 	}
 	s.changed()
 	return s.Get(ctx, id)
@@ -562,7 +569,7 @@ func (s *Service) Resolved(ctx context.Context, projectID string) ([]ResolvedSer
 
 // resolve is a server with its header values opened; one that does not open is left out and logged (Resolved).
 func (s *Service) resolve(sv Server) ResolvedServer {
-	rs := ResolvedServer{ID: sv.ID, Name: sv.Name, URL: sv.URL, Headers: []ResolvedHeader{}}
+	rs := ResolvedServer{ID: sv.ID, Name: agentName(sv.Name), URL: sv.URL, Headers: []ResolvedHeader{}}
 	for _, h := range sv.Headers {
 		value := h.Value
 		if h.Sensitive {

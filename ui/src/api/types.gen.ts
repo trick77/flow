@@ -435,7 +435,10 @@ export interface McpServerHeaderInput {
 }
 
 export interface McpServerCreate {
-  /** a-z first, then up to 47 of a-z, 0-9, _ and -; not flow. */
+  /**
+   * A letter first, then up to 47 of A-Z, a-z, 0-9, _ and -; not flow in any case. Stored and shown as
+   * typed; sessions get it lower-cased, so it is unique case-insensitively.
+   */
   name: string;
   /**
    * https to a host name; http only to localhost or a private address; no user info, no public IP

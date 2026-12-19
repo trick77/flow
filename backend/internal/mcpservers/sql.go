@@ -1,6 +1,7 @@
 package mcpservers
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -16,10 +17,10 @@ type Store interface {
 	List(ctx context.Context) ([]Server, error)
 	// Get is one server with its headers; false when there is none.
 	Get(ctx context.Context, id string) (Server, bool, error)
-	// Create adds a server and its headers at once; ErrNameTaken when its name is in use.
+	// Create adds a server and its headers at once; ErrNameTaken when its name is in use in any case.
 	Create(ctx context.Context, s Server) error
 	// Update sets a server's name, URL and update time and replaces its headers, at once; false when there is none,
-	// ErrNameTaken when the new name is another's.
+	// ErrNameTaken when the new name is another's in any case.
 	Update(ctx context.Context, s Server) (bool, error)
 	// Delete removes a server, its headers and its activations; false when there was none.
 	Delete(ctx context.Context, id string) (bool, error)
@@ -95,7 +96,7 @@ func (s SQL) headers(ctx context.Context, serverID string) ([]Header, error) {
 
 // List implements Store.
 func (s SQL) List(ctx context.Context) ([]Server, error) {
-	return s.servers(ctx, `SELECT `+columns+` FROM mcp_servers ORDER BY name`)
+	return s.servers(ctx, `SELECT `+columns+` FROM mcp_servers ORDER BY lower(name)`)
 }
 
 // Get implements Store.
@@ -124,13 +125,19 @@ func (s SQL) Create(ctx context.Context, sv Server) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	_, err = tx.ExecContext(ctx, `INSERT INTO mcp_servers (`+columns+`) VALUES (?, ?, ?, ?, ?)`,
-		sv.ID, sv.Name, sv.URL, store.Format(sv.CreatedAt), store.Format(sv.UpdatedAt))
+	// The column's UNIQUE compares case-sensitively; sessions get the name lower-cased, so the insert itself skips a
+	// name taken in any case (lower() folds ASCII, all a name may hold) and a save racing Service.nameFree is refused.
+	res, err := tx.ExecContext(ctx, `INSERT INTO mcp_servers (`+columns+`) SELECT ?, ?, ?, ?, ?
+		WHERE NOT EXISTS (SELECT 1 FROM mcp_servers WHERE lower(name) = lower(?))`,
+		sv.ID, sv.Name, sv.URL, store.Format(sv.CreatedAt), store.Format(sv.UpdatedAt), sv.Name)
 	if errors.Is(err, sqlite3.CONSTRAINT_UNIQUE) {
 		return ErrNameTaken
 	}
 	if err != nil {
 		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return cmp.Or(err, ErrNameTaken)
 	}
 	if err := insertHeaders(ctx, tx, sv.ID, sv.Headers); err != nil {
 		return err
@@ -145,16 +152,29 @@ func (s SQL) Update(ctx context.Context, sv Server) (bool, error) {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `UPDATE mcp_servers SET name = ?, url = ?, updated_at = ? WHERE id = ?`,
-		sv.Name, sv.URL, store.Format(sv.UpdatedAt), sv.ID)
+	// As in Create: a name another server has in any case is taken; the server's own, in another case, is not.
+	res, err := tx.ExecContext(ctx, `UPDATE mcp_servers SET name = ?, url = ?, updated_at = ? WHERE id = ?
+		AND NOT EXISTS (SELECT 1 FROM mcp_servers WHERE lower(name) = lower(?) AND id <> ?)`,
+		sv.Name, sv.URL, store.Format(sv.UpdatedAt), sv.ID, sv.Name, sv.ID)
 	if errors.Is(err, sqlite3.CONSTRAINT_UNIQUE) {
 		return false, ErrNameTaken
 	}
 	if err != nil {
 		return false, err
 	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
+	n, err := res.RowsAffected()
+	if err != nil {
 		return false, err
+	}
+	if n == 0 { // no such server, or the name is taken: only the first finds no row by id
+		var found int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM mcp_servers WHERE id = ?`, sv.ID).Scan(&found); err != nil {
+			return false, err
+		}
+		if found > 0 {
+			return false, ErrNameTaken
+		}
+		return false, nil
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM mcp_server_headers WHERE server_id = ?`, sv.ID); err != nil {
 		return false, err
@@ -227,5 +247,5 @@ func (s SQL) ActiveIDs(ctx context.Context) (map[string][]string, error) {
 // ActiveForProject implements Store.
 func (s SQL) ActiveForProject(ctx context.Context, projectID string) ([]Server, error) {
 	return s.servers(ctx, `SELECT m.id, m.name, m.url, m.created_at, m.updated_at FROM mcp_servers m
-		JOIN project_mcp_servers p ON p.server_id = m.id WHERE p.project_id = ? ORDER BY m.name`, projectID)
+		JOIN project_mcp_servers p ON p.server_id = m.id WHERE p.project_id = ? ORDER BY lower(m.name)`, projectID)
 }

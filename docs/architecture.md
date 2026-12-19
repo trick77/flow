@@ -1289,13 +1289,15 @@ write the address there.
   matches serve's own `external_directory`, `doom_loop`, `artifact_publish` and `machine_forward`. A toggle
   reaches a session at its next host start, never a running agent: the tool list is part of the prompt prefix, so
   the next request misses the cache once (accepted). A spec session and its fork are of one project, so they keep
-  one list and the fork reads the spec session's cache. Name `^[a-z][a-z0-9_-]{0,47}$`, `flow` reserved; a name in
-  use is refused before the egress rule below is put. URL https to a plain host name (letters, digits, hyphens, no
-  empty label: a `*` would become a wildcard global allow); http and IP literals only to localhost or a private
-  address (test servers): a header token must not cross the internet in clear, and a public IP literal would never
-  pass egress, which allows by host name only (an address rule can only block). No query or fragment: the URL is
-  shown in clear and written to `spec.json`, a token belongs in a header. Header names RFC 7230 tokens, values
-  without CR/LF/NUL (the env file below would mangle them silently).
+  one list and the fork reads the spec session's cache. Name `^[A-Za-z][A-Za-z0-9_-]{0,47}$`, stored and shown as
+  typed; sessions get it lower-cased (spec, header set, tool and rule names, `mcp.status`), so `flow` is reserved in
+  any case and a name is unique case-insensitively. A name in use is refused before the egress rule below is put.
+  URL https to a plain host name (letters, digits, hyphens, no empty label: a `*` would become a wildcard global
+  allow); http and IP literals only to localhost or a private address (test servers): a header token must not cross
+  the internet in clear, and a public IP literal would never pass egress, which allows by host name only (an address
+  rule can only block). No query or fragment: the URL is shown in clear and written to `spec.json`, a token belongs
+  in a header. Header names RFC 7230 tokens, values without CR/LF/NUL (the env file below would mangle them
+  silently).
 - **Secret path.** The session spec (`SessionSpec.mcpServers`: name, URL, header names, the sensitive ones' names
   apart) carries no value: `spec.json` is on disk and readable by the agent. The values travel in the sandbox-wide
   environment push (`Env.mcpHeaders`, every server's, opened; a save or delete pushes again); flowd writes only the
