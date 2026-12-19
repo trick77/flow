@@ -42,7 +42,7 @@ export function onStreamGaveUp(fn: () => void): () => void {
   };
 }
 
-export interface StreamOptions {
+interface StreamOptions {
   EventSource?: EventSourceCtor;
   // First wait before recreating a closed stream; doubles up to maxBackoffMs.
   backoffMs?: number;
@@ -196,7 +196,7 @@ export function streamChatEvents(
   );
 }
 
-export interface AppStreamOptions extends StreamOptions {
+interface AppStreamOptions extends StreamOptions {
   onEvent: (event: AppEvent) => void;
   // Each (re)open: the stream has no replay, so reload the lists.
   onOpen?: () => void;
