@@ -4355,6 +4355,12 @@ func (s *Service) mirrorStream(ctx, stream context.Context, api flowdproto.API, 
 			return false
 		}
 		if untilCaughtUp && e.Kind == event.KindStreamCaughtUp {
+			// The session ended: no event follows that would cancel a held note, so it is told now instead of after
+			// its quiet time, which the pass's end would cut off.
+			ns.mu.Lock()
+			what, d := s.heldDueLocked(ctx, se.ID, ns)
+			ns.mu.Unlock()
+			s.tell(se.ID, what, d)
 			return true
 		}
 		if e.Seq <= last {
