@@ -137,6 +137,39 @@ func TestManager_engagesAfterTheProbeAndDisengages(t *testing.T) {
 	}
 }
 
+// A settings change whose new listeners fail to start does not leave the old rules and resolvers pointing at
+// nothing: the sandbox is disengaged (direct) until a retry engages the new setting.
+func TestManager_failedListenersOnAChangeDisengage(t *testing.T) {
+	var mu sync.Mutex
+	failing := false
+	r := newManagerRig(t, t.TempDir(), true, nil, func(o *Options) {
+		listen := o.ListenDNS
+		o.ListenDNS = func(addr string) (net.PacketConn, net.Listener, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if failing {
+				return nil, nil, errors.New("address in use")
+			}
+			return listen(addr)
+		}
+	})
+	r.m.Set(1, on)
+	waittest.For(t, "engaged", func() bool { return r.m.Engaged() != nil && r.fw.state() })
+	mu.Lock()
+	failing = true
+	mu.Unlock()
+	moved := &flowdproto.Egress{Proxy: on.Proxy, Address: "172.30.128.2"}
+	r.m.Set(2, moved)
+	waittest.For(t, "disengaged", func() bool { return r.m.Engaged() == nil && !r.fw.state() && r.dropIn() == "" })
+	mu.Lock()
+	failing = false
+	mu.Unlock()
+	waittest.For(t, "engaged on the new address", func() bool {
+		e := r.m.Engaged()
+		return e != nil && e.Address == moved.Address && r.fw.state()
+	})
+}
+
 // networkd fakes the reload: it fails while broken, else takes over the drop-in as it is.
 type networkd struct {
 	mu     sync.Mutex
