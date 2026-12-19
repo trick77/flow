@@ -696,7 +696,9 @@ function AgentRows({
     updateProfile({ claudeAttribution: on }).then(
       (p) => {
         done();
-        setSaved(agentDefaults(p));
+        // Only its own field: the answer may predate another row's save.
+        const { claudeAttribution } = agentDefaults(p);
+        setSaved((s) => ({ ...s, claudeAttribution }));
       },
       (err: unknown) => {
         done();
