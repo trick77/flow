@@ -314,6 +314,76 @@ func (u stuckSetupUnits) Stop(ctx context.Context, unit string) error {
 	return u.procUnits.Stop(ctx, unit)
 }
 
+// A project cleanup stops the setup jobs of its repositories before anything goes and drops what they kept; another
+// project's stays. One that will not stop fails the start with nothing removed.
+func TestProjectCleanup_setupJobs(t *testing.T) {
+	t.Parallel()
+	for _, stuck := range []bool{false, true} {
+		t.Run(map[bool]string{false: "stops", true: "stuck"}[stuck], func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			ctx := context.Background()
+			if stuck {
+				r.over = stuckSetupUnits{r.units}
+				r.flowd()
+				if err := r.api.PutEnv(ctx, flowdproto.Env{Revision: 1}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setup := specOf(r.setupRepo("sleep 60\n"))
+			if st, err := r.api.StartJob(ctx, setup); err != nil || !st.Running() {
+				t.Fatalf("setup %+v, %v", st, err)
+			}
+			checkout := filepath.Join(r.root, layout.Checkout(testPD, "setup"))
+			spec := cleanupSpec(1)
+			_, err := r.api.StartJob(ctx, spec)
+			st, _ := r.units.State(ctx, layout.JobUnit(setup.ID))
+			if stuck {
+				if err == nil || st != flowdproto.UnitActive {
+					t.Errorf("start with a setup job that runs on: %v, setup unit %s", err, st)
+				}
+				if _, err := os.Stat(filepath.Join(checkout, layout.SetupScript)); err != nil {
+					t.Errorf("checkout touched: %v", err)
+				}
+				return
+			}
+			if err != nil || st != flowdproto.UnitMissing {
+				t.Fatalf("start: %v, setup unit %s", err, st)
+			}
+			if done := r.waitJob(spec.ID); done.ExitCode != 0 {
+				t.Errorf("cleanup %+v, log %q", done, r.jobLog(spec.ID))
+			}
+			if _, err := os.Lstat(checkout); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("checkout stayed: %v", err)
+			}
+		})
+	}
+
+	root := t.TempDir()
+	own := layout.SetupJobID(testPD, "toolkit", "0123456789ab", 0)
+	other := layout.SetupJobID("other-def456", "toolkit", "0123456789ab", 0)
+	for _, p := range []string{layout.Checkout(testPD, "toolkit") + "/README", layout.JobLog(own), layout.JobResult(own),
+		layout.JobLog(other), layout.JobResult(other)} {
+		full := filepath.Join(root, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, full, "x")
+	}
+	id := layout.CleanupJobID(testPD, 1)
+	if err := RunJob(t.Context(), []string{"--kind", "project_cleanup", "--id", id, "--project-dir", testPD, "--root", root,
+		"--log", filepath.Join(root, layout.JobLog(id)), "--result", filepath.Join(root, layout.JobResult(id)),
+		"--env-file", filepath.Join(root, "no-env"), "--timeout", "1m"}, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]bool{layout.JobLog(own): false, layout.JobResult(own): false,
+		layout.JobLog(other): true, layout.JobResult(other): true} {
+		if _, err := os.Lstat(filepath.Join(root, p)); (err == nil) != want {
+			t.Errorf("%s there: %v, want %v", p, err == nil, want)
+		}
+	}
+}
+
 // A setup job of the repository that still runs is stopped before anything goes; one that will not stop fails the
 // cleanup's start with nothing removed.
 func TestRepoCleanup_stopsARunningSetupJob(t *testing.T) {

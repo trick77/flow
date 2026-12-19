@@ -13,6 +13,7 @@ import (
 	"os"
 	"strconv"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/trick77/flow/internal/egress"
@@ -35,22 +36,53 @@ type Interceptor struct {
 	Log  *slog.Logger
 }
 
-// Serve accepts on l until ctx ends or l is closed; open tunnels end with ctx.
+// maxAcceptWait bounds the wait between accepts that fail for want of a resource.
+const maxAcceptWait = time.Second
+
+// Serve accepts on l until ctx ends, l is closed or an accept fails for good; l is closed and the open tunnels have
+// ended when it returns. An accept that fails for want of a resource (file descriptors, buffers) is tried again.
 func (i *Interceptor) Serve(ctx context.Context, l net.Listener) error {
-	stop := context.AfterFunc(ctx, func() { _ = l.Close() })
-	defer stop()
+	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	defer cancel()
+	defer func() { _ = l.Close() }()
+	stop := context.AfterFunc(ctx, func() { _ = l.Close() })
+	defer stop()
+	var wait time.Duration
 	for {
 		c, err := l.Accept()
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return nil
 			}
-			return err
+			if !temporaryAccept(err) {
+				return err
+			}
+			wait = min(max(2*wait, 5*time.Millisecond), maxAcceptWait)
+			i.Log.Warn("egress interception: accept failed, trying again", "err", err, "wait", wait)
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(wait):
+			}
+			continue
 		}
+		wait = 0
 		wg.Go(func() { i.handle(ctx, c) })
 	}
+}
+
+// temporaryAccept reports an accept error that says nothing about the listener: out of file descriptors or memory,
+// or a connection that ended before it was accepted.
+func temporaryAccept(err error) bool {
+	for _, e := range []error{syscall.EMFILE, syscall.ENFILE, syscall.ENOBUFS, syscall.ENOMEM, syscall.ECONNABORTED,
+		syscall.EINTR} {
+		if errors.Is(err, e) {
+			return true
+		}
+	}
+	return false
 }
 
 func (i *Interceptor) handle(ctx context.Context, c net.Conn) {

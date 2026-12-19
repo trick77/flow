@@ -20,7 +20,7 @@ const archiveCheckWait = time.Minute
 const archiveCheckOutput = 4 << 20
 
 // ArchiveCheck implements flowdproto.API: what StopSession's remove would drop now, judged by the same guards. A
-// session without a spec (or one behind a link, errPlantedPath), a directory another session claims and a worktree flowd did not make lose nothing (remove
+// session without a spec flowd wrote (none, or notFlowdsSpec), a directory another session claims and a worktree flowd did not make lose nothing (remove
 // leaves them). Per worktree that exists: ChangedFiles is git status's entry count; UnpushedCommits the commits of
 // HEAD no remote holds that git cherry finds no equivalent of in the base (BaseRef, else BaseSHA, else none: all of
 // them count), so a branch rebased onto the base upstream and pruned there counts none. Stray is the number of
@@ -29,7 +29,7 @@ const archiveCheckOutput = 4 << 20
 func (s *Supervisor) ArchiveCheck(ctx context.Context, id string) (flowdproto.ArchiveLoss, error) {
 	loss := flowdproto.ArchiveLoss{Repos: []flowdproto.RepoLoss{}}
 	sp, err := s.readSpec(id)
-	if errors.Is(err, flowdproto.ErrNotFound) || errors.Is(err, errPlantedPath) {
+	if errors.Is(err, flowdproto.ErrNotFound) || notFlowdsSpec(err) {
 		return loss, nil
 	}
 	if err != nil {
@@ -40,11 +40,7 @@ func (s *Supervisor) ArchiveCheck(ctx context.Context, id string) (flowdproto.Ar
 		path.Clean(sp.Dir) != sessionDir {
 		return loss, nil
 	}
-	if b, err := os.ReadFile(s.p(layout.SessionClaim(sp.Session.ProjectDir, sp.Session.Name))); err == nil { //nolint:gosec // layout path
-		if strings.TrimSpace(string(b)) != id {
-			return loss, nil
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if owner, err := s.claimOwner(sp.Session.ProjectDir, sp.Session.Name); err != nil || owner != "" && owner != id {
 		return loss, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, archiveCheckWait)
