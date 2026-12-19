@@ -85,19 +85,15 @@ the sessions service (one per server):
 | Record | Owner | When |
 |---|---|---|
 | `RecordWait` reason `check_queue` | metering follower, from `gate.started` `waitedMs` (flowd's load admission, `internal/gate`, via the host) | a held shell call leaves the queue |
-| `RecordWait` `sandbox_start` / `sandbox_resume` | sandboxes and Incus | a session waited for its sandbox to start or resume |
-| `RecordWait` `rate_limit` / `provider_retry` | flowd Claude adapter host, OpenCode adapter (via an event Flow can follow, or `notice` params) | a rate limit or retry ends |
 | `RecordWait` `started_sessions` | sessions (`child.wait`) | a parent's `wait_for_sessions` ends |
-| `RecordWait` `credential_renewal`, `RecordCounter` `credential_renewal_failure` | GitHub App and credentials | a renewal held a session up / failed |
+| `RecordCounter` `credential_renewal_failure` | `cmd/flow`, for the GitHub App and credentials | a renewal failed |
 | `RecordHelperCall` | helper-model tasks | every llmwire call |
-| `RecordPullRequest` opened / reopened / merged / closed, `Seq` set when read from `pull_requests.updated` | sessions or github | every state change; an `opened` counts once per session, repo and number, whoever records it first, and a second is dropped without error; a repeat of the same id or event is a no-op |
-| `RecordPullRequest` `opened` from a tool result's `pullRequest` (repo and number) | the follower | a `tool.finished` of a call that opened one; dropped when the pull request list's owner recorded it first |
+| `RecordPullRequest` `opened` from a tool result's `pullRequest` (repo and number) | the follower | a `tool.finished` of a call that opened one; once per session, repo and number, a second is dropped without error |
 | subagent calls: `metering_subagent_starts` (type and background from the `tool.started` fields) and `metering_subagents` (times, duration, status, background copied from the start) | the follower | a `tool.started` of kind `subagent`, and the `tool.finished` that closes it |
 | `metering_commits` (the commits the turn added, ahead of the base ref) | the follower | `commits.added`, written by the host at a turn's end |
 | `metering_turn_models` (one row per model that worked in the turn; the same model's entries summed into one) | the follower | a `turn.ended` with `models` |
 | `RecordLimit` (`metering_limits`) | the follower (`Observe`), from Claude's `rate_limit_event` passthrough and its `rate_limit_warning` / `rate_limited` notices | a limit window changed |
 | `RecordCounter` `flow_restart` | `cmd/flow` | every server start |
-| `RecordCounter` `flowd_restart`, `reconnect` | sandboxes / flowdclient (no writer yet) | on each occurrence |
 
 Rules: an area that needs a new endpoint, event kind, column or dependency asks the coordinator; it never edits the
 shared file itself. An API area writes its handlers in its own package and is wired in `cmd/flow`. Tests live next to
