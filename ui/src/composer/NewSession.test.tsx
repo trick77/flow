@@ -666,7 +666,7 @@ describe("NewSession", () => {
     fireEvent.click(
       screen.getByRole("button", { name: en.composer.openProfile }),
     );
-    expect(props.onOpenSettings).toHaveBeenCalledExactlyOnceWith();
+    expect(props.onOpenSettings).toHaveBeenCalledExactlyOnceWith("general");
   });
 
   it("does not switch the project while a start runs", async () => {
@@ -929,6 +929,35 @@ describe("NewSession", () => {
     const buildTab = () => screen.findByRole("tab", { name: c.kindBuild });
     const specIn = (project: string) =>
       c.specIn.replace("{{project}}", project);
+    const summary = (over: Partial<SessionSummary>): SessionSummary => ({
+      id: "x",
+      projectId: "p1",
+      title: "t",
+      titlePending: false,
+      provider: "claude",
+      model: "claude-opus-5-5",
+      mode: "plan",
+      kind: "spec",
+      status: "idle",
+      unseen: false,
+      repos: [],
+      branch: "",
+      backgroundTasks: 0,
+      lastActivityAt: "2026-12-12T10:00:00Z",
+      createdAt: "2026-12-10T10:00:00Z",
+      ...over,
+    });
+    // A ready spec of riptide, and one already built (its plan is frozen).
+    const readySpec = summary({
+      id: "limits",
+      title: "Rate limits",
+      specApprovedAt: "2026-12-12T14:35:00Z",
+    });
+    const builtSpec = summary({
+      id: "built",
+      title: "Built spec",
+      builtBy: "bld",
+    });
 
     it("starts as Spec and sends its kind", async () => {
       serve(specCatalog);
@@ -976,27 +1005,110 @@ describe("NewSession", () => {
       expect(await specTab()).toHaveAttribute("aria-selected", "true");
     });
 
+    it("keeps the default kind when the catalog is read again", async () => {
+      serve(catalog);
+      const { props, rerender } = viewWithRerender();
+      expect(await buildTab()).toHaveAttribute("aria-selected", "true");
+      fireEvent.change(await box(), { target: { value: "Go" } });
+      // A token was added in Settings: the catalog read again on show knows
+      // a spec-capable model. Its label marks the read's landing.
+      serve({
+        ...specCatalog,
+        providers: [
+          {
+            ...specCatalog.providers[0],
+            models: [
+              {
+                id: "claude-opus-5-5",
+                label: "Opus 5.6",
+                spec: true,
+                specReviewers: ["DeepSeek Flash"],
+              },
+            ],
+          },
+        ],
+      });
+      rerender({ ...props, hidden: true });
+      rerender({ ...props, hidden: false });
+      await screen.findByRole("button", {
+        name: "Model: Opus 5.6, Claude Code",
+      });
+      // The default is latched: Build stays, with the draft and no kind.
+      expect(await buildTab()).toHaveAttribute("aria-selected", "true");
+      expect(await box()).toHaveValue("Go");
+      fireEvent.click(startButton());
+      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+      expect(posted()).not.toHaveProperty("kind");
+    });
+
+    it("shows the shelf on Build alone", async () => {
+      serve(specCatalog);
+      view({ sessions: [readySpec] });
+      expect(await specTab()).toHaveAttribute("aria-selected", "true");
+      expect(screen.queryByRole("region", { name: c.readySpecs })).toBeNull();
+      fireEvent.click(await buildTab());
+      expect(
+        await screen.findByRole("region", { name: c.readySpecs }),
+      ).toBeInTheDocument();
+    });
+
     it("a build pick later stands over the default and the owner's choice of Spec", async () => {
       serve(specCatalog);
-      const { props, rerender } = viewWithRerender();
+      const { props, rerender } = viewWithRerender({
+        sessions: [readySpec],
+      });
       expect(await specTab()).toHaveAttribute("aria-selected", "true");
       // The owner chooses Build, then Spec.
       fireEvent.click(await buildTab());
       fireEvent.click(await specTab());
-      rerender({ ...props, specPick: { id: "limits", seq: 1, as: "simple" } });
+      rerender({
+        ...props,
+        sessions: [readySpec],
+        specPick: { id: "limits", seq: 1, as: "simple" },
+      });
       expect(screen.queryByRole("tablist", { name: c.kindLabel })).toBeNull();
-      expect(await box()).toBeInTheDocument();
+      expect(
+        await screen.findByLabelText(c.fromSpecPlaceholder),
+      ).toBeInTheDocument();
       expect(screen.queryByLabelText(c.specPlaceholder)).toBeNull();
     });
 
-    it("a revision pick stands on Spec without the switch, also after opening", async () => {
+    it("a revision pick stands on Spec, without the switch once the list knows it", async () => {
       serve(specCatalog);
       const { props, rerender } = viewWithRerender();
+      // The owner chose Build first.
       fireEvent.click(await buildTab());
-      rerender({ ...props, specPick: { id: "limits", seq: 1, as: "revise" } });
-      expect(screen.queryByRole("tablist", { name: c.kindLabel })).toBeNull();
+      // The pick arrives before the list knows the spec: Spec, as the pick
+      // wrote the choice, with the switch still there.
+      rerender({ ...props, specPick: { id: "built", seq: 1, as: "revise" } });
+      expect(await specTab()).toHaveAttribute("aria-selected", "true");
       expect(await specBox()).toBeInTheDocument();
+      expect(
+        await screen.findByRole("tablist", { name: c.kindLabel }),
+      ).toBeInTheDocument();
+      rerender({
+        ...props,
+        sessions: [builtSpec],
+        specPick: { id: "built", seq: 1, as: "revise" },
+      });
+      expect(screen.queryByRole("tablist", { name: c.kindLabel })).toBeNull();
+      expect(
+        await screen.findByLabelText(c.revisePlaceholder),
+      ).toBeInTheDocument();
       expect(screen.queryByLabelText(c.startPlaceholder)).toBeNull();
+    });
+
+    it("an unknown spec pick leaves the kind free and the switch up", async () => {
+      serve(specCatalog);
+      const { props, rerender } = viewWithRerender();
+      rerender({ ...props, specPick: { id: "gone", seq: 1, as: "simple" } });
+      // The pick wrote Build; the switch is there and switches.
+      expect(await buildTab()).toHaveAttribute("aria-selected", "true");
+      expect(
+        await screen.findByRole("tablist", { name: c.kindLabel }),
+      ).toBeInTheDocument();
+      fireEvent.keyDown(await box(), { key: "Tab", shiftKey: true });
+      expect(await specTab()).toHaveAttribute("aria-selected", "true");
     });
 
     it("switches spec and build on Shift+Tab, in the box and with the focus on nothing", async () => {

@@ -188,9 +188,9 @@ export function NewSession({
   const [left, setLeft] = useState<Record<string, string[]>>({});
   // The picked model, as choiceKey(provider, model id).
   const [model, setModel] = useState<string>();
-  // The kind shown is derived (below): a spec pick fixes it, else the
-  // owner's pick here, else Spec — or Build with no spec-capable model. A
-  // pick writes this choice too: taken out again, its kind stays.
+  // The kind shown is derived (below): a resolved spec pick fixes it, else
+  // the owner's pick here, else the latched default. A pick writes this
+  // choice too: taken out again, its kind stays.
   const [chosen, setChosen] = useState<SessionKind | undefined>(
     specPick ? (specPick.as === "revise" ? "spec" : "build") : undefined,
   );
@@ -332,27 +332,39 @@ export function NewSession({
   const specModel = catalog
     ? defaultChoice(catalog, prefs, storedDefaults, specCapable)
     : undefined;
-  // The kind shown, derived: a spec pick fixes it (a revision is a spec
-  // session, a build from a spec a build one, while it stands — also before
-  // the list knows the spec), else the owner's pick in the switch, else
-  // Spec — or Build where no model can write a spec. Nothing starts before
-  // the catalog answers: until then the kind is Spec.
-  const kind: SessionKind =
-    revises !== undefined
-      ? "spec"
-      : specId !== undefined
-        ? "build"
-        : (chosen ?? (catalog && !specModel ? "build" : "spec"));
-  const spec = kind === "spec";
+  // The default kind, latched when the catalog first answers for this
+  // form: a catalog read again (a credential changed) must not flip a form
+  // under the owner's hands. The switch jumps at most once, Spec to Build.
+  // A new form (a start mounts one anew) latches anew.
+  const [defaultKind, setDefaultKind] = useState<SessionKind | undefined>(
+    undefined,
+  );
+  if (catalog && defaultKind === undefined) {
+    setDefaultKind(specModel ? "spec" : "build");
+  }
   const specs = readySpecs(sessions, project?.id);
+  // A pick resolved against the list: the ready spec a build starts from,
+  // or the built spec a revision is for. Unresolved (not listed yet, gone,
+  // already built otherwise) it fixes nothing: the kind follows the choice
+  // the pick wrote and the switch shows.
+  const builtPick = specs.find((s) => s.id === specId);
+  const revisedPick = sessions.find(
+    (s) => s.id === revises && s.projectId === project?.id && specFrozen(s),
+  );
+  // The kind shown, derived: a resolved spec pick fixes it (a revision is a
+  // spec session, a build from a spec a build one), else the owner's pick
+  // in the switch, else the latched default (Spec until the catalog
+  // answers).
+  const kind: SessionKind = revisedPick
+    ? "spec"
+    : builtPick
+      ? "build"
+      : (chosen ?? defaultKind ?? "spec");
+  const spec = kind === "spec";
   // The spec a build starts from: none for a spec session.
-  const fromSpec = spec ? undefined : specs.find((s) => s.id === specId);
+  const fromSpec = spec ? undefined : builtPick;
   // The built spec a revision is for: a spec session of the project shown.
-  const revised = spec
-    ? sessions.find(
-        (s) => s.id === revises && s.projectId === project?.id && specFrozen(s),
-      )
-    : undefined;
+  const revised = spec ? revisedPick : undefined;
   // A build from a spec starts without text: the plan is the task. Not with
   // images, which go in a later message that needs text.
   const bareStart = !!fromSpec && attach.items.length === 0;
@@ -666,9 +678,9 @@ export function NewSession({
     setLost(false);
     setChosen(next);
   };
-  // A spec pick fixes the kind: a revision is a spec session, a build from
-  // a spec a build one.
-  const kindFixed = specId !== undefined || revises !== undefined;
+  // A revision is a spec session, a build from a spec a build: the kind is
+  // fixed while the chip stands.
+  const kindFixed = !!revised || !!fromSpec;
   const toggleKind = () => {
     if (busy || kindFixed) return false;
     changeKind(spec ? "build" : "spec");
@@ -732,8 +744,8 @@ export function NewSession({
       setProjectId(project.id);
     }
     setSpecId(id);
-    // A pick fixes Build; taken out again, the form stays on it (as a
-    // specPick's write of the choice does).
+    // A pick writes Build into the choice; taken out again, the form stays
+    // on it (as a specPick's write does).
     if (id !== undefined) setChosen("build");
     // The Build step's way was for the spec it came with.
     setWay(undefined);
@@ -869,7 +881,7 @@ export function NewSession({
             <button
               type="button"
               className="btn sm"
-              onClick={() => onOpenSettings()}
+              onClick={() => onOpenSettings("general")}
             >
               {t("openProfile")}
             </button>
