@@ -399,15 +399,13 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		"session.execution.started", "session.instructions.updated", "session.step.first-token",
 		"session.step.streamed", "session.text.started", "session.reasoning.started",
 		"session.reasoning.delta", "session.tool.input.ended", "session.usage.updated",
-		"session.permissions", "session.agent.selected", "session.model.selected":
+		"session.permissions", "session.agent.selected", "session.model.selected",
+		"session.shell.started", "session.shell.ended":
 		// A frame the turn brings that carries nothing for the log: its lifecycle, its stream bookkeeping, the
-		// input as written before it is parsed, and the settings frames this adapter does not map yet.
+		// input as written before it is parsed, and the settings frames this adapter does not map yet. A shell frame
+		// is a command of the owner's (bash mode), which the adapter takes before any turn sees it (userShellFrame);
+		// the owner runs none in a subagent's session.
 		return nil, false
-	case "session.shell.started", "session.shell.ended":
-		// A command of the owner's (bash mode), not the agent's: its row belongs to no turn, and the turn neither
-		// opens nor closes it. The adapter takes this session's before any turn sees them (userShellFrame); those of a
-		// command run in a subagent's session come here (subFrame) and map the same way.
-		return userShellDrafts(e), false
 	// An execution's end reached the turn by its session id, which the stream read from its data as an object: the
 	// frame carries nothing else a turn needs, so its shape is already known to be good.
 	case "session.execution.succeeded":
@@ -468,13 +466,8 @@ func decodeUserShell(data json.RawMessage) (shellInfo, shellOutput, bool) {
 	return d.Shell, d.Output, true
 }
 
-// userShellFinished is the end of the row of a command the owner ran: a kill is an interrupted row, exit 0 (or none)
+// userShellResult is the end of the row of a command the owner ran: a kill is an interrupted row, exit 0 (or none)
 // ok, anything else an error.
-func userShellFinished(s shellInfo, o shellOutput) event.EventDraft {
-	return adapterkit.Draft(event.KindToolFinished, userShellResult(s, o))
-}
-
-// userShellResult is the payload of that end.
 func userShellResult(s shellInfo, o shellOutput) event.ToolFinished {
 	tf := event.ToolFinished{ToolID: s.ID, Status: event.ToolStatusError,
 		DurationMs: since(s.Time.Completed, s.Time.Started)}
@@ -491,18 +484,6 @@ func userShellResult(s shellInfo, o shellOutput) event.ToolFinished {
 	tf.Output, cut = adapterkit.CutHeadTail(o.Output, adapterkit.Cap)
 	tf.OutputTruncated = cut || o.Truncated
 	return tf
-}
-
-// userShellDrafts maps a session.shell.* frame to its row's draft: the start, or the end.
-func userShellDrafts(e Envelope) []event.EventDraft {
-	s, o, ok := decodeUserShell(e.Data)
-	if !ok {
-		return nil
-	}
-	if e.Type == "session.shell.started" {
-		return []event.EventDraft{adapterkit.UserShellStarted("", s.ID, userShellName, s.Command)}
-	}
-	return []event.EventDraft{userShellFinished(s, o)}
 }
 
 // tool returns the call's tool, creating it when this is the first frame of it.

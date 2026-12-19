@@ -31,8 +31,8 @@ const (
 // envOf builds an Envelope the way Stream does, so a test frame has the same shape as a real one.
 func envOf(t *testing.T, typ, data string) Envelope {
 	t.Helper()
-	env, ok, err := (&Stream{}).envelope([]byte(`{"type":"` + typ + `","data":` + data + `}`))
-	if err != nil || !ok {
+	env, err := (&Stream{}).envelope([]byte(`{"type":"` + typ + `","data":` + data + `}`))
+	if err != nil {
 		t.Fatalf("frame %s: %v", typ, err)
 	}
 	return env
@@ -41,9 +41,9 @@ func envOf(t *testing.T, typ, data string) Envelope {
 // envAt is envOf with the frame's created time, which the tool durations are measured from.
 func envAt(t *testing.T, typ string, created int64, data string) Envelope {
 	t.Helper()
-	env, ok, err := (&Stream{}).envelope([]byte(`{"type":"` + typ + `","created":` +
+	env, err := (&Stream{}).envelope([]byte(`{"type":"` + typ + `","created":` +
 		strconv.FormatInt(created, 10) + `,"data":` + data + `}`))
-	if err != nil || !ok {
+	if err != nil {
 		t.Fatalf("frame %s: %v", typ, err)
 	}
 	return env
@@ -412,8 +412,8 @@ func TestTurn_mappingFixture(t *testing.T) {
 			t.Errorf("case %q is neither translated nor listed as not yet translated", c.Case)
 			continue
 		}
-		env, ok, err := (&Stream{}).envelope(c.In)
-		if err != nil || !ok {
+		env, err := (&Stream{}).envelope(c.In)
+		if err != nil {
 			t.Fatalf("%s: frame: %v", c.Case, err)
 		}
 		var drafts []event.EventDraft
@@ -683,9 +683,9 @@ func TestTurn_brokenDataSkipped(t *testing.T) {
 
 const userShellFixture = "../../../contract/fixtures/opencode/user-shell.sse"
 
-// The recorded commands the owner ran in bash mode map to rows of the user's: a start and an end per command, the one
-// that exits 3 an error carrying its code, the killed one interrupted. They open, end and leave nothing in the turn,
-// and the result items the server enqueues for them map to nothing.
+// The recorded commands the owner ran in bash mode are no turn's: the adapter maps them to rows of the user's before a
+// turn sees them (userShellFrame, the adapter tests). A turn that still gets them, and the result items the server
+// enqueues for them, opens, ends and maps nothing.
 func TestTurn_userShellFixture(t *testing.T) {
 	t.Parallel()
 	tr := &turn{cwd: "/home/flow/work/.sessions/wal"}
@@ -696,26 +696,8 @@ func TestTurn_userShellFixture(t *testing.T) {
 	if len(tr.tools) != 0 {
 		t.Errorf("the turn holds tools %v", tr.tools)
 	}
-	want := []struct {
-		kind event.EventKind
-		data string
-	}{
-		{event.KindToolStarted, `{"toolId":"sh_240a8f134002MxUQzLrkJtgQxc","name":"shell","kind":"bash",` +
-			`"command":"echo hello-out; echo hello-err >&2; exit 3","origin":"user"}`},
-		{event.KindToolFinished, `{"toolId":"sh_240a8f134002MxUQzLrkJtgQxc","status":"error",` +
-			`"result":{"exitCode":3},"output":"hello-out\nhello-err\n","durationMs":3}`},
-		{event.KindToolStarted, `{"toolId":"sh_240ab5014001m3TOh6IH4QTidG","name":"shell","kind":"bash",` +
-			`"command":"sleep 20; echo done","origin":"user"}`},
-		{event.KindToolFinished, `{"toolId":"sh_240ab5014001m3TOh6IH4QTidG","status":"interrupted",` +
-			`"output":"Shell command output is no longer available.","durationMs":2011}`},
-	}
-	if len(drafts) != len(want) {
-		t.Fatalf("%d drafts, want %d: %v", len(drafts), len(want), drafts)
-	}
-	for i, w := range want {
-		if drafts[i].Kind != w.kind || !sameJSON(t, drafts[i].Data, []byte(w.data)) {
-			t.Errorf("draft %d = %s %s, want %s %s", i, drafts[i].Kind, drafts[i].Data, w.kind, w.data)
-		}
+	if len(drafts) != 0 {
+		t.Errorf("%d drafts, want none: %v", len(drafts), drafts)
 	}
 }
 

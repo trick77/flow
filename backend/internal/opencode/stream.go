@@ -87,13 +87,32 @@ func (c *Client) Events(ctx context.Context) (*Stream, error) {
 // io.EOF once the server closed the stream. A frame whose envelope does not decode returns ErrBadFrame; the stream
 // stays usable for the frames after it.
 func (s *Stream) Next() (Envelope, error) {
+	var data []byte
 	for {
-		env, ok, err := s.frame()
+		line, err := s.readLine()
 		if err != nil {
 			return Envelope{}, err
 		}
-		if ok {
-			return env, nil
+		switch {
+		case line == "":
+			// A blank line ends the frame; one with no data field carries nothing but a comment did.
+			if len(data) == 0 {
+				continue
+			}
+			return s.envelope(data)
+		case strings.HasPrefix(line, ":"):
+			continue // a heartbeat or another comment
+		}
+		field, value, _ := strings.Cut(line, ":")
+		if field != "data" {
+			continue // event, id and retry are not this stream's, its frames name their own type
+		}
+		if len(data) > 0 {
+			data = append(data, '\n')
+		}
+		data = append(data, strings.TrimPrefix(value, " ")...)
+		if len(data) > s.limit() {
+			return Envelope{}, fmt.Errorf("opencode: event frame over %d bytes", s.limit())
 		}
 	}
 }
@@ -119,38 +138,7 @@ func (s *Stream) readLine() (string, error) {
 	}
 }
 
-func (s *Stream) frame() (Envelope, bool, error) {
-	var data []byte
-	for {
-		line, err := s.readLine()
-		if err != nil {
-			return Envelope{}, false, err
-		}
-		switch {
-		case line == "":
-			// A blank line ends the frame; one with no data field carries nothing but a comment did.
-			if len(data) == 0 {
-				continue
-			}
-			return s.envelope(data)
-		case strings.HasPrefix(line, ":"):
-			continue // a heartbeat or another comment
-		}
-		field, value, _ := strings.Cut(line, ":")
-		if field != "data" {
-			continue // event, id and retry are not this stream's, its frames name their own type
-		}
-		if len(data) > 0 {
-			data = append(data, '\n')
-		}
-		data = append(data, strings.TrimPrefix(value, " ")...)
-		if len(data) > s.limit() {
-			return Envelope{}, false, fmt.Errorf("opencode: event frame over %d bytes", s.limit())
-		}
-	}
-}
-
-func (s *Stream) envelope(data []byte) (Envelope, bool, error) {
+func (s *Stream) envelope(data []byte) (Envelope, error) {
 	var wire struct {
 		ID      string          `json:"id"`
 		Created int64           `json:"created"`
@@ -158,7 +146,7 @@ func (s *Stream) envelope(data []byte) (Envelope, bool, error) {
 		Data    json.RawMessage `json:"data"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
-		return Envelope{}, false, fmt.Errorf("%w: %d bytes", ErrBadFrame, len(data))
+		return Envelope{}, fmt.Errorf("%w: %d bytes", ErrBadFrame, len(data))
 	}
 	env := Envelope{
 		ID:      wire.ID,
@@ -176,7 +164,7 @@ func (s *Stream) envelope(data []byte) (Envelope, bool, error) {
 		_ = json.Unmarshal(wire.Data, &d)
 	}
 	env.SessionID = d.SessionID
-	return env, true, nil
+	return env, nil
 }
 
 // Close ends the stream and releases its response body.

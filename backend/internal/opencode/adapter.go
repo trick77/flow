@@ -3131,13 +3131,8 @@ func (r *run) subFrame(env Envelope) bool {
 		// The child's execution ended, not a turn of this session's.
 		drafts = drafts[:len(drafts)-1]
 	}
-	sums := s.tr.takeSums()
-	if env.Type == "session.step.ended" && sums.steps > 0 {
-		// The translator hands the step on at once and keeps no sums, so the record a break makes it read counts only
-		// the steps not marked here (sumNew).
-		s.tr.markCounted(stepMessage(env.Data))
-	}
-	r.countChild(sums)
+	// The translator marked the step counted (countStep), so the record a break makes it read adds it no second time.
+	r.countChild(s.tr.takeSums())
 	r.emitAll(withParent(withoutThinking(drafts), s.call))
 	return true
 }
@@ -3153,15 +3148,6 @@ func withParent(ds []event.EventDraft, call string) []event.EventDraft {
 		ds[i].ParentTool = call
 	}
 	return ds
-}
-
-// stepMessage is the assistant message id a step frame names.
-func stepMessage(data json.RawMessage) string {
-	var d struct {
-		AssistantMessageID string `json:"assistantMessageID"`
-	}
-	_ = json.Unmarshal(data, &d)
-	return d.AssistantMessageID
 }
 
 // markCounted marks a step as summed, so the record adds it no second time.
