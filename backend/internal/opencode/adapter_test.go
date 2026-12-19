@@ -3669,6 +3669,9 @@ func TestRequestsRecordedTurn(t *testing.T) {
 		// Both writes ask at once: the recording's order, so the second waits behind the first.
 		s.upTo("permission.asked")
 		s.upTo("permission.asked")
+		// A frame that does nothing marks where the adapter read up to: as on the server, both asks are in before the
+		// owner answers. One answered sooner shows the second ask, which the server's answer then expires.
+		f.push(`{"id":"evt_marker","type":"session.step.first-token","data":{"sessionID":"` + f.sid + `"}}`)
 		select {
 		case <-hold:
 		case <-done:
@@ -3693,6 +3696,7 @@ func TestRequestsRecordedTurn(t *testing.T) {
 	if asked.Tool != "write" || asked.Path != "todo.md" || asked.Kind != event.PermissionKindWrite {
 		t.Errorf("request %+v, want the write of todo.md", asked)
 	}
+	waitFor(t, "the marker read", func() bool { return strings.Contains(r.journal.String(), "frame=evt_marker") })
 	if _, err := r.h.Command(command(t, "r1", event.CmdPermissionReply, event.PermissionReply{
 		RequestID: asked.RequestID, Decision: event.ReplyDecisionAllowAlways})); err != nil {
 		t.Fatal(err)
