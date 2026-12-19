@@ -117,12 +117,17 @@ func TestJournalLines(t *testing.T) {
 			t.Errorf("%q: %q, %v, want %q", out, got, err, want)
 		}
 	}
-	// Output past the limit loses its cut-off last line.
-	long := strings.Repeat("x", journalOutput-2) + "\nyy"
+	// Output past the limit keeps its newest lines and loses the oldest, cut-off one.
+	long := "old\n" + strings.Repeat("x", journalOutput-3) + "\nyy\nnewest\n"
 	got, err := journalSupervisor(&journalRunner{out: long}).Journal(context.Background(),
 		flowdproto.JournalQuery{Unit: "docker"})
-	if err != nil || len(got) != 1 || len(got[0]) != journalOutput-2 {
-		t.Errorf("cut output: %d lines, %v", len(got), err)
+	if err != nil || !slices.Equal(got, []string{"yy", "newest"}) {
+		t.Errorf("cut output: %d lines %.20q, %v", len(got), got, err)
+	}
+	run := &journalRunner{}
+	_, _ = journalSupervisor(run).Journal(context.Background(), flowdproto.JournalQuery{Unit: "docker"})
+	if cmd := run.last(t); !cmd.Tail || cmd.Limit != journalOutput {
+		t.Errorf("journalctl asked with limit %d, tail %v", cmd.Limit, cmd.Tail)
 	}
 	if _, err := journalSupervisor(&journalRunner{err: errors.New("boom")}).Journal(context.Background(),
 		flowdproto.JournalQuery{Unit: "docker"}); err == nil {
@@ -172,6 +177,18 @@ func TestJournalRoundTrip(t *testing.T) {
 		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Errorf("%s: status %d", q, resp.StatusCode)
+		}
+	}
+}
+
+// A command's output past Limit keeps its end with Tail, its start without.
+func TestExecRunner_tail(t *testing.T) {
+	t.Parallel()
+	for tail, want := range map[bool]string{false: "0123", true: "6789"} {
+		out, err := ExecRunner{}.Run(context.Background(), Cmd{Name: "sh",
+			Args: []string{"-c", "printf 01; printf 234; printf 56789"}, Limit: 3, Tail: tail})
+		if err != nil || string(out) != want {
+			t.Errorf("tail %v: %q, %v, want %q", tail, out, err, want)
 		}
 	}
 }
