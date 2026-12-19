@@ -99,15 +99,18 @@
 set -eu
 
 SCRIPT=host-setup
-# The settings this run's environment holds set, in the order host-lib.sh and sandbox-image.sh read them (their
-# own names included). Snapshotted here: host-lib.sh below settles defaults into some of these names, and section 7
-# writes exactly the set ones into the image build's unit. Unset ones get no line there: the build keeps its
-# defaults. Not a setting: PULL (section 7's own line, the timer must pull) and FORCE (a flag of one run by hand).
+# The settings this run's environment holds set whose values the image build uses: the ones sandbox-image.sh
+# itself reads, and the two the topology checks around them read (DOCKER_RANGE and CONTAINER_ADDRESS are only
+# validated there too, but their defaults can fail that check against a carried subnet or range). Snapshotted here:
+# host-lib.sh below settles defaults into some of these names. One Environment= line each goes into the build's
+# unit (section 7), unset ones none: the build keeps its defaults. Out on purpose: INCUS_LISTEN, EGRESS_PORT,
+# EGRESS_LOCK, BACKEND_SANDBOX_ADDRESS and OTHER_CHURN (sandbox-image.sh only hands them to check_settings for
+# validation, and their defaults validate fine), PULL (the unit's own line, the timer must pull) and FORCE (a flag
+# of one run by hand).
 IMAGE_SETTINGS=""
 for name in BACKEND_SANDBOX_BRIDGE BACKEND_SANDBOX_SUBNET BACKEND_SANDBOX_RANGE BACKEND_SANDBOX_GATEWAY \
-	BACKEND_INCUS_POOL DOCKER_RANGE CONTAINER_ADDRESS INCUS_LISTEN EGRESS_PORT EGRESS_LOCK \
-	BACKEND_SANDBOX_ADDRESS OTHER_CHURN BACKEND_SANDBOX_IMAGE ALIAS SOURCE BACKEND_SANDBOX_RESOLVERS \
-	BUILDER_ADDRESS; do
+	BACKEND_INCUS_POOL DOCKER_RANGE CONTAINER_ADDRESS BACKEND_SANDBOX_IMAGE ALIAS SOURCE \
+	BACKEND_SANDBOX_RESOLVERS BUILDER_ADDRESS; do
 	if eval "[ -n \"\${$name+x}\" ]"; then
 		IMAGE_SETTINGS="$IMAGE_SETTINGS $name"
 	fi
@@ -130,6 +133,28 @@ done
 
 check_settings
 manifest_settings
+# The image build's unit (section 7) carries this run's settings and runs the checkout's script: refused here, next
+# to the preflight and before anything changes (the header promises it). systemd takes ExecStart's path and an
+# Environment= value as typed (splits at whitespace, expands % and $, quotes with " and \), so a path or value
+# holding whitespace, ", \, % or $ would arrive mangled in the build. The resolvers go in whitespace-stripped
+# (sandbox-image.sh takes them so), every other value as it is.
+env_unsafe() { printf '%s' "$1" | LC_ALL=C grep -qz '[[:space:]"\\%$]'; }
+if env_unsafe "$CHECKOUT"; then
+	die "$CHECKOUT holds whitespace, %, \$, \" or \\: systemd would mangle it in ExecStart; move the checkout elsewhere"
+fi
+env_text=""
+value="" # assigned by the eval below (shellcheck cannot follow that)
+for name in $IMAGE_SETTINGS; do
+	eval "value=\${$name}"
+	if [ "$name" = BACKEND_SANDBOX_RESOLVERS ]; then
+		value="$(printf '%s' "$value" | tr -d '[:space:]')"
+	fi
+	if env_unsafe "$value"; then
+		die "$name='$value' holds whitespace, %, \$, \" or \\: systemd would mangle it on an Environment= line; set $name without those"
+	fi
+	env_text="$env_text
+Environment=$name=$value"
+done
 # A pool the setup made on a path: later runs take that path from the manifest, every check as if it were given.
 if [ -z "$POOL_PATH" ]; then
 	POOL_PATH="$(pool_path_line "$POOL")"
@@ -571,27 +596,8 @@ fi
 # [Install] on the service (the timer starts it) and no start or restart here: a build takes minutes and nothing
 # waits for it. The path is the checkout's, absolute: systemd runs it without this script's working directory.
 # TimeoutStartSec: a build has no start timeout by default, one stalled download would hold sandbox-image.sh's
-# build lock for ever; 2h ends it with SIGTERM, which runs the script's trap (it deletes the builder).
-# Two refusals before anything of this section is written: systemd takes ExecStart's path and an Environment= value
-# as typed (splits at whitespace, expands % and $, quotes with " and \), so a path or value holding one of those
-# is refused, never written mangled.
-env_unsafe() { printf '%s' "$1" | LC_ALL=C grep -qz '[[:space:]"\\%$]'; }
-if env_unsafe "$CHECKOUT"; then
-	die "$CHECKOUT holds whitespace, %, \$, \" or \\: systemd would mangle it in ExecStart; move the checkout elsewhere"
-fi
-# The build reads its settings from the environment (sandbox-image.sh, host-lib.sh's check_settings and
-# builder_address): every one this run has goes into the unit as its own Environment= line (IMAGE_SETTINGS,
-# snapshotted at the start), so the daily build runs with the settings the setup ran with.
-env_text=""
-value="" # assigned by the eval below (shellcheck cannot follow that)
-for name in $IMAGE_SETTINGS; do
-	eval "value=\${$name}"
-	if env_unsafe "$value"; then
-		die "$name='$value' holds whitespace, %, \$, \" or \\: systemd would mangle it on an Environment= line; set $name without those"
-	fi
-	env_text="$env_text
-Environment=$name=$value"
-done
+# build lock for ever; 2h ends it with SIGTERM, which runs the script's trap (it deletes the builder). The
+# settings lines in it ($env_text) were built and refused with the preflight above, before anything changed.
 image_unit_text="[Unit]
 Description=Flow: build and publish the sandbox base image (deploy/sandbox-image.sh)
 Wants=network-online.target
@@ -602,11 +608,20 @@ Type=oneshot
 TimeoutStartSec=2h
 Environment=PULL=1$env_text
 ExecStart=/bin/sh $CHECKOUT/deploy/sandbox-image.sh"
+# A setting the existing unit carried and this one no longer does (the owner's variable went away, or a carried
+# name was dropped): said out loud, else the daily build falls back to its default unnoticed.
+if [ -f "$IMAGE_UNIT_FILE" ]; then
+	sed -n 's/^Environment=\([^=]*\)=.*/\1/p' "$IMAGE_UNIT_FILE" | while IFS= read -r old; do
+		printf '%s\n' "$image_unit_text" | sed -n 's/^Environment=\([^=]*\)=.*/\1/p' | grep -qxF "$old" ||
+			warn "$old is no longer set: the daily build falls back to its default; run host-setup.sh with it to keep it"
+	done
+fi
 if put_file "$IMAGE_UNIT_FILE" 0644 "$image_unit_text" "unit $IMAGE_UNIT"; then
 	run systemctl daemon-reload
 fi
-# The timer alone is enabled, and only where this run records it first: the owner may switch the daily build off
-# (docs/deploy.md) and a later run must leave it off. 04:00 narrows the window of a build, Persistent catches a
+# The timer alone is enabled, and only on its own record (written after the enable succeeded, so a run that stops
+# in between does not leave later runs believing the owner switched it off): the owner may disable it
+# (docs/deploy.md) and every later run leaves it then. 04:00 narrows the window of a build, Persistent catches a
 # downtime up.
 image_timer_text="[Timer]
 OnCalendar=*-*-* 04:00
@@ -615,17 +630,21 @@ Persistent=true
 
 [Install]
 WantedBy=timers.target"
-first_record=0
-recorded "unit $IMAGE_TIMER" || first_record=1
 if put_file "$IMAGE_TIMER_FILE" 0644 "$image_timer_text" "unit $IMAGE_TIMER"; then
 	run systemctl daemon-reload
 	if systemctl is-enabled --quiet "$IMAGE_TIMER" 2>/dev/null; then
 		run systemctl restart "$IMAGE_TIMER"
 	fi
 fi
-if [ "$first_record" = 1 ]; then
+if ! recorded "enabled $IMAGE_TIMER"; then
 	log "enabling $IMAGE_TIMER"
 	run systemctl enable --now --quiet "$IMAGE_TIMER"
+	record "enabled $IMAGE_TIMER"
+fi
+# The same test as sandbox-image.sh's preflight, warned here: a daily build in the journal fails until it is
+# installed.
+if ! command -v yq >/dev/null 2>&1 || ! yq --version 2>/dev/null | grep -q mikefarah; then
+	warn "mikefarah's yq (v4) is missing on the host: the daily sandbox base image build fails until it is installed"
 fi
 
 [ "$DRY_RUN" = 1 ] && {

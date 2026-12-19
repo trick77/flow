@@ -9,9 +9,9 @@
 # changes without a package version change waits for the next real change). FORCE=1 publishes anyway. An unchanged
 # run logs `unchanged (manifest …), nothing published` and leaves the alias and its fingerprint, so no sandbox
 # rebuild follows. host-setup.sh installs the timer flow-sandbox-image.timer (daily, 04:00) that runs this with
-# PULL=1; a run by hand skips an unchanged image too. One build at a time (/run/flow-sandbox-image.lock): a second
-# run stops with `another build is running`. mikefarah's yq (v4) on the host reads the published key (Debian's own
-# yq prints it with quotes). Downloads come from the cache
+# PULL=1; a run by hand skips an unchanged image too. One build at a time (/run/flow-sandbox-image.lock, taken
+# before the pull): a second run stops with `another build is running`. mikefarah's yq (v4) on the host reads the
+# published key (Debian's own yq prints it with quotes). Downloads come from the cache
 # volume flow-image-cache in the pool (made by the first run; what changed is fetched again, the rest is reused); to
 # empty it: incus storage volume delete <pool> flow-image-cache.
 #
@@ -47,6 +47,17 @@ DIR="$(dirname "$0")"
 # Bridge, subnet, range and gateway as host-setup.sh and Flow read them (BACKEND_SANDBOX_*).
 # shellcheck source=deploy/host-lib.sh
 . "$DIR/host-lib.sh"
+
+[ "$(id -u)" -eq 0 ] || die "run as root"
+# One build at a time, taken before the pull below: a second run must not pull (that moves the checkout under a
+# running build's hands, and the build pushes image/*.sh only later), delete the builder or publish over it. Held
+# until the script ends (its fd 9 closes then), the incus exec children inherit it and end with the script. The
+# re-exec below reopens fd 9 and takes the lock again: the old lock goes with the old description's close.
+exec 9>/run/flow-sandbox-image.lock
+flock -n 9 || die "another build is running"
+# This script's hash, once per stage right after the lock: the stage the re-exec starts hashes the new script, and
+# no pull may let the key claim a script that did not build this image.
+script_sha="$(sha256sum "$0" | cut -c1-64)"
 
 # Build from the upstream's state, not from the last pull: pull first (fast-forward only), and when that moved HEAD
 # run the new script from the start (sh reads a script while running it, the rest of this one may have changed).
@@ -100,17 +111,8 @@ check_settings
 BUILDER_ADDRESS="${BUILDER_ADDRESS:-$(builder_address)}"
 ip_in "$BUILDER_ADDRESS" "$RANGE" || die "builder address $BUILDER_ADDRESS is outside the sandbox range $RANGE"
 
-[ "$(id -u)" -eq 0 ] || die "run as root"
 ip link show "$BRIDGE" >/dev/null 2>&1 || die "bridge $BRIDGE missing: run host-setup.sh first"
 
-# One build at a time, taken before anything is touched: a second run must neither delete the builder under a
-# running build's hands nor publish over it. Held until the script ends (its fd 9 closes then), the incus exec
-# children inherit it and end with the script.
-exec 9>/run/flow-sandbox-image.lock
-flock -n 9 || die "another build is running"
-# This script's hash, taken once now: a pull between here and the publish must not let the key claim a script that
-# did not build this image.
-script_sha="$(sha256sum "$0" | cut -c1-64)"
 # The published key is read with mikefarah's yq (v4): without it every run sees no key and publishes, and Debian's
 # own yq (a Python wrapper around jq) prints the value with quotes, so the keys would never match either.
 command -v yq >/dev/null 2>&1 || die "yq is missing on the host: install mikefarah's yq (v4)"
