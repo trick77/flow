@@ -595,10 +595,6 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		return nil, nil, nil, nil, nil, nil, err
 	}
 	projectStore := projects.SQL{DB: db}
-	// Projects from before 0020 get their directory before any sandbox work names a path with it.
-	if err := projectStore.FillDirs(ctx); err != nil {
-		return nil, nil, nil, nil, nil, nil, err
-	}
 	creds := &credentials.Service{Store: credentials.SQL{DB: db}, Sealer: sealer, Log: areaLog("credentials"),
 		Profile: profile.SQL{DB: db}}
 	manager := sandboxManager(cfg, db, projectStore, runtime, sealer, hub)
@@ -720,8 +716,6 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	}
 	manager.HostFreshFor = hostFreshFor
 	manager.FreshDropped = cs.ForgetFresh
-	// Archives made while a sandbox was stopped are finished when it is up again, and turns its stop cut off are
-	// closed.
 	// The sandbox rebuilds itself when a new base image is published and the moment is good (the auto-update
 	// passes): the owner's switch, nothing at work (no session, no chat answer, no schedule run). Any read that
 	// fails says no.
@@ -758,6 +752,8 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 			// flowd engages after the push, once its probe through the proxy got through: ask a little later.
 			go eg.watch.CheckLater(ctx, api, 20*time.Second)
 		}
+		// Archives made while the sandbox was stopped are finished now that it is up again, and turns its stop cut off
+		// are closed.
 		svc.Sweep(context.WithoutCancel(ctx), api)
 		svc.CloseLostTurns(context.WithoutCancel(ctx), api)
 		// Releases left by earlier deliveries go at every bring-up (janitor on only); Docker waits for the daily pass.
