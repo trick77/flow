@@ -175,13 +175,11 @@ type Host struct {
 	// session.settings, approved plans), none before any: beforePlan is read from it, not from mode, which a restart
 	// seeds from the row, by then already plan.
 	beforePlan, loggedMode event.PermissionMode
-	// costUSD sums the turns' reported costs, modelTotals is the last usage per model they reported; provider is set
-	// once the log shows the provider ran a turn (see providerKinds). All go into a restarted agent's start: resume,
-	// and the cost and usage its totals continue from.
-	costUSD     float64
-	modelTotals []event.ModelUsage
-	provider    bool
-	worktrees   []event.WorktreeAdded
+	// spent sums the turns' reported costs and keeps the last usage per model they reported; its provider is set once
+	// the log shows the provider has the session (NoticeProviderSession). All go into a restarted agent's start:
+	// resume, and the cost and usage its totals continue from.
+	spent     spentFold
+	worktrees []event.WorktreeAdded
 	// centralMCP is AgentState.CentralMCP: the central names of the last mcp.status.
 	centralMCP []string
 	started    bool
@@ -729,9 +727,7 @@ func (h *Host) observe(turn string, p any) {
 	case *event.MessageQueued:
 		h.messaged = true
 	case *event.Notice:
-		if p.Code == NoticeProviderSession && turn != "" {
-			h.provider = true
-		}
+		h.spent.note(turn, p)
 		if p.Code == noticeCompacted {
 			h.courseTold = ""
 		}
@@ -775,15 +771,7 @@ func (h *Host) observe(turn string, p any) {
 		if p.Outcome == event.TurnOutcomeError || p.Outcome == event.TurnOutcomeLost {
 			h.courseTold = "" // its message may never have reached the provider: told again
 		}
-		if !h.provider {
-			break
-		}
-		if p.CostUSD != nil {
-			h.costUSD += *p.CostUSD
-		}
-		if len(p.ModelTotals) > 0 {
-			h.modelTotals = p.ModelTotals
-		}
+		h.spent.note(turn, p)
 	case *event.WorktreeAdded:
 		// The log, not the spec: a worktree added while the host runs is only in the log until the next start.
 		if i := slices.IndexFunc(h.worktrees, func(w event.WorktreeAdded) bool { return w.Repo == p.Repo }); i >= 0 {
@@ -852,14 +840,14 @@ func (h *Host) AgentState() AgentState {
 	defer h.mu.Unlock()
 	// A fork's SDK totals hold its spec session's too (Spec.ForkBase): its own turns' modelTotals do already, its
 	// reported costs are only its own.
-	cost, totals := h.costUSD, h.modelTotals
+	cost, totals := h.spent.CostUSD, h.spent.ModelTotals
 	if b := h.cfg.Spec.ForkBase; b != nil {
 		cost += b.CostUSD
 		if len(totals) == 0 {
 			totals = b.ModelTotals
 		}
 	}
-	return AgentState{Resume: h.provider, PriorCostUSD: math.Round(cost*1e9) / 1e9,
+	return AgentState{Resume: h.spent.provider, PriorCostUSD: math.Round(cost*1e9) / 1e9,
 		PriorModelUsage: slices.Clone(totals), Model: h.model, Effort: h.effort,
 		Mode: capped(h.mode, h.modeCap), ModeCap: h.modeCap, Worktrees: slices.Clone(h.worktrees),
 		CentralMCP: slices.Clone(h.centralMCP),
@@ -2402,7 +2390,7 @@ func (h *Host) strayEnd(d event.EventDraft) bool {
 func turnEnded(d event.EventDraft) event.TurnEnded {
 	var t event.TurnEnded
 	if err := json.Unmarshal(d.Data, &t); err != nil {
-		return event.TurnEnded{Outcome: event.TurnOutcomeError, ErrorCode: "adapter"}
+		return event.TurnEnded{Outcome: event.TurnOutcomeError, ErrorCode: adapterkit.CodeStart}
 	}
 	return t
 }
@@ -2448,7 +2436,7 @@ func (h *Host) draft(d event.EventDraft) {
 	case event.KindSessionStarted:
 		// New announced the session itself; the adapter's is the provider's init: the first one inside a turn is
 		// the durable proof that the provider has the session (resume from now on).
-		if h.turn != "" && !h.provider {
+		if h.turn != "" && !h.spent.provider {
 			var s event.SessionStarted
 			_ = json.Unmarshal(d.Data, &s)
 			n := event.Notice{Code: NoticeProviderSession, Level: event.NoticeLevelInfo}
@@ -2745,7 +2733,7 @@ func (h *Host) Pump(ctx context.Context) error {
 			}
 			h.mu.Lock()
 			if h.turn != "" {
-				h.endTurn(event.TurnEnded{Outcome: event.TurnOutcomeError, ErrorCode: "adapter_exited"}, "")
+				h.endTurn(event.TurnEnded{Outcome: event.TurnOutcomeError, ErrorCode: adapterkit.CodeExited}, "")
 			}
 			h.mu.Unlock()
 			if err == nil {

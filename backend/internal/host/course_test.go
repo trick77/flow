@@ -23,6 +23,9 @@ import (
 	"github.com/trick77/ship/kit/waittest"
 )
 
+// courseCheck is CourseCheckIn for a command whose directory is not known: every repository's gate counts.
+func (h *Host) courseCheck(command string) hostproto.CourseVerdict { return h.CourseCheckIn(command, "") }
+
 // fakeGit is a worktree's push state the test sets.
 type fakeGit struct {
 	mu sync.Mutex
@@ -66,13 +69,13 @@ func TestCourse_guardRefusesThenTheOverrideLetsThrough(t *testing.T) {
 	r.waitKind(event.KindCourseUpdated, 1)
 
 	// Anything but a merge never asks.
-	if v := r.h.CourseCheck("go test ./..."); v.Deny {
+	if v := r.h.courseCheck("go test ./..."); v.Deny {
 		t.Fatal("a plain command refused")
 	}
 	// A commit, no code review since: the merge is refused and the refusal logged.
 	f.out <- draft(event.KindCommitsAdded, event.CommitsAdded{Repo: "trick77/toolkit", Count: 1, Ahead: 1, Head: "c1"})
 	r.waitKind(event.KindCommitsAdded, 1)
-	v := r.h.CourseCheck("gh pr merge 12 --rebase")
+	v := r.h.courseCheck("gh pr merge 12 --rebase")
 	if !v.Deny || !strings.Contains(v.Reason, "code review") {
 		t.Fatalf("verdict %+v", v)
 	}
@@ -95,16 +98,16 @@ func TestCourse_guardRefusesThenTheOverrideLetsThrough(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.waitKind(event.KindCourseOverridden, 1)
-	if v := r.h.CourseCheck("gh pr merge 12 --rebase"); v.Deny {
+	if v := r.h.courseCheck("gh pr merge 12 --rebase"); v.Deny {
 		t.Fatalf("override not taken: %+v", v)
 	}
 	// A new commit the override does not cover, and the push hook skipped: both named.
 	g.set(turnfacts.PushState{Head: "c2", Pushed: "c1", Hook: true, Ahead: 1})
-	if v := r.h.CourseCheck("git push --no-verify origin flow/demo:master"); !v.Deny || !strings.Contains(v.Reason, "--no-verify") {
+	if v := r.h.courseCheck("git push --no-verify origin flow/demo:master"); !v.Deny || !strings.Contains(v.Reason, "--no-verify") {
 		t.Fatalf("verdict %+v", v)
 	}
 	// The gate is missing on a worktree: the refusal names its repo, the merge may run in another one.
-	if v := r.h.CourseCheck("gh pr merge 12 --rebase"); !v.Deny ||
+	if v := r.h.courseCheck("gh pr merge 12 --rebase"); !v.Deny ||
 		!strings.Contains(v.Reason, "HEAD c2 of trick77/toolkit") {
 		t.Fatalf("verdict %+v", v)
 	}
@@ -125,10 +128,10 @@ func TestCourse_guardReadsTheBranchOfABarePush(t *testing.T) {
 		t.Fatalf("a push of the session's branch refused: %+v", v)
 	}
 	// Where it runs is not known: it may be the default branch, and the refusal says the way out.
-	if v := r.h.CourseCheck("git push"); !v.Deny || !strings.Contains(v.Reason, "name it (git push origin <branch>)") {
+	if v := r.h.courseCheck("git push"); !v.Deny || !strings.Contains(v.Reason, "name it (git push origin <branch>)") {
 		t.Fatalf("a push from nowhere known: %+v", v)
 	}
-	if v := r.h.CourseCheck("git push origin flow/demo"); v.Deny {
+	if v := r.h.courseCheck("git push origin flow/demo"); v.Deny {
 		t.Fatalf("a push that names its branch refused: %+v", v)
 	}
 	g.set(turnfacts.PushState{Head: "c1", Branch: "master", Hook: true, Ahead: 1})
@@ -152,7 +155,7 @@ func TestCourse_specSession(t *testing.T) {
 	f.out <- draft(event.KindCommitsAdded, event.CommitsAdded{Repo: "trick77/toolkit", Count: 1, Ahead: 1, Head: "c1"})
 	r.waitKind(event.KindCommitsAdded, 1)
 	for _, c := range []string{"gh pr merge 12 --rebase", "git push --no-verify origin flow/demo:master"} {
-		if v := r.h.CourseCheck(c); v.Deny {
+		if v := r.h.courseCheck(c); v.Deny {
 			t.Fatalf("%s: verdict %+v", c, v)
 		}
 	}
@@ -302,7 +305,7 @@ func TestCourse_gatedWithoutAHookRefuses(t *testing.T) {
 	r := startCfg(t, Config{Spec: orchestrator(), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f,
 		Push: g.read})
 	r.waitKind(event.KindCourseUpdated, 1)
-	v := r.h.CourseCheck("gh pr merge 12 --rebase")
+	v := r.h.courseCheck("gh pr merge 12 --rebase")
 	if !v.Deny || !strings.Contains(v.Reason, "make hooks") {
 		t.Fatalf("verdict %+v", v)
 	}
@@ -325,7 +328,7 @@ func TestCourse_gatedWithoutAHookBesideAHookedRepo(t *testing.T) {
 	f := newFake()
 	r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f, Push: read})
 	r.waitKind(event.KindCourseUpdated, 1)
-	v := r.h.CourseCheck("gh pr merge 12 --rebase -R trick77/other")
+	v := r.h.courseCheck("gh pr merge 12 --rebase -R trick77/other")
 	if !v.Deny || !strings.Contains(v.Reason, "make hooks") {
 		t.Fatalf("verdict %+v", v)
 	}
@@ -344,11 +347,11 @@ func TestCourse_recoveredAfterRestart(t *testing.T) {
 	r.stop()
 
 	r2 := startCfg(t, Config{Spec: orchestrator(), LogPath: path, Adapter: newFake(), Push: g.read, Root: r.root})
-	if v := r2.h.CourseCheck("gh pr merge 3"); v.Deny {
+	if v := r2.h.courseCheck("gh pr merge 3"); v.Deny {
 		t.Fatalf("override lost over the restart: %+v", v)
 	}
 	g.set(turnfacts.PushState{Head: "c9", Pushed: "c9", Hook: true, Ahead: 1})
-	if v := r2.h.CourseCheck("gh pr merge 3"); !v.Deny {
+	if v := r2.h.courseCheck("gh pr merge 3"); !v.Deny {
 		t.Fatal("the commit before the restart did not count")
 	}
 }
@@ -397,7 +400,7 @@ func TestCourse_shipSession(t *testing.T) {
 		c := lastCourse(t, r.events())
 		return c.Ship && len(c.Work) == 1 && c.Work[0] == event.CourseWork{Repo: "trick77/toolkit", Ahead: 1, Pushed: true}
 	})
-	if v := r.h.CourseCheck("gh pr merge 12 --rebase"); v.Deny {
+	if v := r.h.courseCheck("gh pr merge 12 --rebase"); v.Deny {
 		t.Fatalf("a ship course's merge refused: %+v", v)
 	}
 	if _, err := r.h.Command(cmd(t, "o1", event.CmdCourseOverride, event.CourseOverride{Head: "c1"})); err == nil {

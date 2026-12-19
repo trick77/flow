@@ -509,7 +509,7 @@ func TestCourse_aCloneOfTheSessionsOwn(t *testing.T) {
 		t.Fatalf("ship's merge held by flow's gate: %+v", v)
 	}
 	// Where it runs unknown: flow's unpushed HEAD holds it, and the refusal names flow.
-	if v := r.h.CourseCheck("gh pr merge 130 --rebase"); !v.Deny || !strings.Contains(v.Reason, "of trick77/flow") {
+	if v := r.h.courseCheck("gh pr merge 130 --rebase"); !v.Deny || !strings.Contains(v.Reason, "of trick77/flow") {
 		t.Fatalf("strict check: %+v", v)
 	}
 	repos.set(func(r *fakeRepos) { r.tags = []turnfacts.Tag{{Name: "v0.1.200", SHA: "t200"}} })

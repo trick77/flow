@@ -136,7 +136,7 @@ func TestGo_endsWhenTheGuardSeesAnotherHEAD(t *testing.T) {
 	}
 
 	g.set(turnfacts.PushState{Head: c4, Pushed: c4, Hook: true, Ahead: 2})
-	r.h.CourseCheck("gh pr merge 12 --rebase")
+	r.h.courseCheck("gh pr merge 12 --rebase")
 	evs := r.waitKind(event.KindCourseMoved, 1)
 	if m := payloads[event.CourseMoved](t, evs, event.KindCourseMoved); m[0].Head != c4 || m[0].Repo != "trick77/toolkit" {
 		t.Errorf("course.moved %+v", m[0])
