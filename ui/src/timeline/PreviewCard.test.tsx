@@ -115,7 +115,11 @@ describe("PreviewCard", () => {
     });
     expect(exec).toHaveBeenCalledWith("copy");
     expect(
-      await screen.findByRole("button", { name: en.previewCopied }),
+      await screen.findByRole("button", { name: en.codeCopied }),
+    ).toBeInTheDocument();
+    // "Copied" says it for a moment, not for good.
+    expect(
+      await screen.findByRole("button", { name: en.previewCopy }),
     ).toBeInTheDocument();
     Reflect.deleteProperty(document, "execCommand");
   });

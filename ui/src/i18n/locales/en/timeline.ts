@@ -356,7 +356,6 @@ export const timeline = {
   previewOpenFile: "Open {{label}}",
   previewMore: "+{{n}} more",
   previewCopy: "Copy address",
-  previewCopied: "Copied",
   // A code block's copy button, an icon alone: its accessible names.
   codeCopied: "Copied",
   codeCopyFailed: "Copy failed",
