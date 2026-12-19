@@ -35,16 +35,6 @@ type VAPID struct {
 // A changed secret orphans every subscription: they were made with the old
 // public key. A browser subscribes again with the new key at its next visit.
 func DeriveVAPID(secret []byte, subject string) (*VAPID, error) {
-	return deriveVAPID(secret, subject, parseP256Scalar)
-}
-
-func parseP256Scalar(b []byte) (*ecdsa.PrivateKey, error) {
-	return ecdsa.ParseRawPrivateKey(elliptic.P256(), b)
-}
-
-// deriveVAPID takes the scalar parser as a parameter so a test can make every
-// candidate invalid.
-func deriveVAPID(secret []byte, subject string, parse func([]byte) (*ecdsa.PrivateKey, error)) (*VAPID, error) {
 	if len(secret) < minSecret {
 		return nil, errors.New("webpush: VAPID secret must be at least 32 bytes")
 	}
@@ -55,7 +45,7 @@ func deriveVAPID(secret []byte, subject string, parse func([]byte) (*ecdsa.Priva
 	// trying further candidates keeps the function total.
 	for i := range 16 {
 		scalar := must(hkdf.Key(sha256.New, secret, nil, "web push vapid "+strconv.Itoa(i), 32))
-		key, err := parse(scalar)
+		key, err := ecdsa.ParseRawPrivateKey(elliptic.P256(), scalar)
 		if err == nil {
 			pub := must(key.PublicKey.Bytes())
 			return &VAPID{key: key, public: base64.RawURLEncoding.EncodeToString(pub), subject: subject}, nil

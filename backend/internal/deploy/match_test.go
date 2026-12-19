@@ -2,7 +2,7 @@ package deploy
 
 import "testing"
 
-func TestMatches(t *testing.T) {
+func TestOwns_byTheImagesName(t *testing.T) {
 	repos := []string{"Trick77/Flow", "trick77/ship"}
 	for _, c := range []struct {
 		image string
@@ -23,11 +23,12 @@ func TestMatches(t *testing.T) {
 		{"localhost:5000/trick77/flow:1", false},
 		{"", false},
 	} {
-		if got := Matches(c.image, repos); got != c.want {
-			t.Errorf("Matches(%q) = %v, want %v", c.image, got, c.want)
+		if got := Owns(c.image, "p", map[string][]string{"p": repos}); got != c.want {
+			t.Errorf("Owns(%q) = %v, want %v", c.image, got, c.want)
 		}
 	}
-	if Matches("ghcr.io/trick77/flow", nil) || Matches("ghcr.io//flow", []string{"/flow", "x", "a/b/c"}) {
+	if Owns("ghcr.io/trick77/flow", "p", map[string][]string{"p": nil}) ||
+		Owns("ghcr.io//flow", "p", map[string][]string{"p": {"/flow", "x", "a/b/c"}}) {
 		t.Error("no or malformed repos must match nothing")
 	}
 }

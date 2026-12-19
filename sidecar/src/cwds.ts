@@ -47,8 +47,4 @@ export class BashCwds {
     this.cwds.delete(toolUseID);
     return cwd;
   }
-
-  clear(): void {
-    this.cwds.clear();
-  }
 }

@@ -57,13 +57,6 @@ func provesTarget(c deployCall, output string) bool {
 // start may have started a run all the same. A refusal (busy, not deployable, …) started none.
 const lostAnswer = "(flowd_unreachable)"
 
-// DeployEnded reads a deploy tool answer: the state of the run it reports (done, failed, running), ok only when its
-// first line is a run's. The list of targets (a call without arguments) reports no run.
-func DeployEnded(output string) (state string, ok bool) {
-	r, ok := deployRun(output)
-	return r.state, ok
-}
-
 // runLine is a run as the first line of a deploy answer names it; after is "" when the line has no versions.
 type runLine struct {
 	id, state, server, project, service, after string

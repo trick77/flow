@@ -66,9 +66,6 @@ type StartSpec struct {
 	// ForkOf is the spec session whose conversation a forked build's first start forks (Session.ForkOf); only while
 	// Resume is false. The sidecar resumes it with forkSession and SessionID as the fork's id.
 	ForkOf string `json:"forkOf,omitempty"`
-	// Env is added over the sidecar's own environment for Claude Code; the host leaves it empty and controls the
-	// sidecar's process environment instead (Env).
-	Env map[string]string `json:"env,omitempty"`
 	// Version names the Flow release in CLAUDE_AGENT_SDK_CLIENT_APP=flow/<version>, which the sidecar sets from it;
 	// CLAUDE_CODE_ENTRYPOINT=sdk-ts the sidecar always sets itself.
 	Version string `json:"version,omitempty"`

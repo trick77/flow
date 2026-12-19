@@ -43,16 +43,10 @@ import (
 // Wait reasons.
 const (
 	WaitCheckQueue      = "check_queue"
-	WaitSandboxStart    = "sandbox_start"
-	WaitSandboxResume   = "sandbox_resume"
 	WaitOwnerApproval   = "owner_approval"
 	WaitOwnerQuestion   = "owner_question"
 	WaitOwnerPlan       = "owner_plan"
-	WaitRateLimit       = "rate_limit"
-	WaitProviderRetry   = "provider_retry"
 	WaitStartedSessions = "started_sessions"
-	// WaitRenewal is a wait for a credential renewal.
-	WaitRenewal = "credential_renewal"
 )
 
 // Helper-call outcomes.
@@ -61,14 +55,8 @@ const (
 	HelperError = "error"
 )
 
-// Pull-request actions: every state change, a reopen included, is its own row; an opened only the first time per
-// session, repo and number.
-const (
-	PullRequestOpened   = "opened"
-	PullRequestReopened = "reopened"
-	PullRequestMerged   = "merged"
-	PullRequestClosed   = "closed"
-)
+// PullRequestOpened is the one pull-request action, a row the first time per session, repo and number.
+const PullRequestOpened = "opened"
 
 // Reliability counters (classes: see the package doc).
 const (
@@ -77,20 +65,16 @@ const (
 	CounterProviderError = "provider_error"
 	CounterPassthrough   = "passthrough"
 	CounterUnknownKind   = "unknown_kind"
-	CounterFlowdRestart  = "flowd_restart"
 	CounterFlowRestart   = "flow_restart"
-	CounterReconnect     = "reconnect"
 	// CounterRenewalFailure counts failed credential renewals.
 	CounterRenewalFailure = "credential_renewal_failure"
 )
 
 var (
-	waitReasons = []string{WaitCheckQueue, WaitSandboxStart, WaitSandboxResume, WaitOwnerApproval, WaitOwnerQuestion,
-		WaitOwnerPlan, WaitRateLimit, WaitProviderRetry, WaitStartedSessions, WaitRenewal}
+	waitReasons    = []string{WaitCheckQueue, WaitOwnerApproval, WaitOwnerQuestion, WaitOwnerPlan, WaitStartedSessions}
 	helperOutcomes = []string{HelperOK, HelperError}
-	prActions      = []string{PullRequestOpened, PullRequestReopened, PullRequestMerged, PullRequestClosed}
 	counters       = []string{CounterTurnError, CounterTurnLost, CounterProviderError, CounterPassthrough,
-		CounterUnknownKind, CounterFlowdRestart, CounterFlowRestart, CounterReconnect, CounterRenewalFailure}
+		CounterUnknownKind, CounterFlowRestart, CounterRenewalFailure}
 	// ownerWaits are the statuses in which a session waits for its owner.
 	ownerWaits = map[string]string{string(event.SessionStatusApproval): WaitOwnerApproval,
 		string(event.SessionStatusQuestion): WaitOwnerQuestion, string(event.SessionStatusPlan): WaitOwnerPlan}
@@ -618,13 +602,11 @@ func (r *Recorder) RecordHelperCall(ctx context.Context, c HelperCall) error {
 	return r.Store.RecordHelperCall(ctx, c)
 }
 
-// RecordPullRequest records one state change of a pull request (owner: sessions, from pull_requests.updated, or
-// github). Idempotent by ID when given, else by Seq (one row per pull request and event). An `opened` counts once per
-// session, repo and number, whoever records it first — a tool result or, later, the owner of the pull request list —
-// and a second one is dropped without error, so the count does not grow with every mention. A reopened, merged or
-// closed pull request keeps its later history. At defaults to now.
+// RecordPullRequest records a pull request a session opened, from the tool result that names it. It counts once per
+// session, repo and number: a second one is dropped without error, so the count does not grow with every mention. At
+// defaults to now.
 func (r *Recorder) RecordPullRequest(ctx context.Context, p PullRequest) error {
-	if !slices.Contains(prActions, p.Action) {
+	if p.Action != PullRequestOpened {
 		return invalid("pull request action " + p.Action)
 	}
 	if p.SessionID == "" || p.Repo == "" || p.Number <= 0 {
@@ -637,8 +619,8 @@ func (r *Recorder) RecordPullRequest(ctx context.Context, p PullRequest) error {
 	return r.Store.RecordPullRequest(ctx, p)
 }
 
-// RecordCounter records an occurrence of a reliability event outside a session's log (flowd and Flow restarts,
-// reconnects, credential renewal failures). Count defaults to 1, At to now.
+// RecordCounter records an occurrence of a reliability event outside a session's log (Flow restarts, credential
+// renewal failures). Count defaults to 1, At to now.
 func (r *Recorder) RecordCounter(ctx context.Context, c Counter) error {
 	if !slices.Contains(counters, c.Counter) {
 		return invalid("counter " + c.Counter)

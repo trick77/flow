@@ -1,10 +1,13 @@
 // Readers for the SDK's loosely typed fields.
 
-// obj is v as a plain object, or undefined for null, arrays and scalars.
+// isObject: v is a plain object, no null, array or scalar.
+export function isObject(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v);
+}
+
+// obj is v as a plain object, else undefined.
 export function obj(v: unknown): Record<string, unknown> | undefined {
-  return v !== null && typeof v === "object" && !Array.isArray(v)
-    ? (v as Record<string, unknown>)
-    : undefined;
+  return isObject(v) ? v : undefined;
 }
 
 // str is v as a non-empty string, else undefined.

@@ -187,7 +187,7 @@ type PermissionDecision struct {
 	RecordedAt  time.Time
 }
 
-// PullRequest is one state change of a session's pull request: every open, close, reopen and merge is a row.
+// PullRequest is a pull request a session opened, one row per session, repo and number.
 //
 // Table: metering_pull_requests
 type PullRequest struct {
@@ -196,9 +196,9 @@ type PullRequest struct {
 	ProjectID string
 	Repo      string
 	Number    int64
-	// Action is opened, reopened, merged or closed.
+	// Action is always opened.
 	Action string
-	// Seq is the pull_requests.updated event that carried the change, when it came from a session's log.
+	// Seq is the tool.finished event that named it.
 	Seq        *int64
 	At         time.Time
 	RecordedAt time.Time

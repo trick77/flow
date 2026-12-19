@@ -926,8 +926,6 @@ describe("stdio loop against a stand-in SDK", () => {
     const h = harness(sdk.query);
     h.start({
       modeCap: "auto",
-      // A passed-in entrypoint never wins over the fixed one.
-      env: { GIT_AUTHOR_NAME: "Dev", CLAUDE_CODE_ENTRYPOINT: "claude-desktop" },
       additionalDirectories: ["/srv/flow-home/cache"],
     });
     h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
@@ -965,7 +963,6 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(o.env).toMatchObject({
       PATH: "/usr/bin",
       ANTHROPIC_API_KEY: SECRET,
-      GIT_AUTHOR_NAME: "Dev",
       CLAUDE_CODE_ENTRYPOINT: "sdk-ts",
       CLAUDE_AGENT_SDK_CLIENT_APP: "flow/0.1.0",
       DISABLE_AUTOUPDATER: "1",

@@ -7,7 +7,7 @@ import (
 	"github.com/trick77/flow/internal/event"
 )
 
-func TestDeployEnded(t *testing.T) {
+func TestDeployRun(t *testing.T) {
 	for _, c := range []struct {
 		out   string
 		state string
@@ -28,9 +28,9 @@ func TestDeployEnded(t *testing.T) {
 		{"garbage\ndeploy r1 done prod app/web", "", false},
 		{" deploy r1 done prod app/web", "", false},
 	} {
-		state, ok := DeployEnded(c.out)
-		if state != c.state || ok != c.ok {
-			t.Errorf("DeployEnded(%q) = %q, %v; want %q, %v", c.out, state, ok, c.state, c.ok)
+		r, ok := deployRun(c.out)
+		if r.state != c.state || ok != c.ok {
+			t.Errorf("deployRun(%q) = %q, %v; want %q, %v", c.out, r.state, ok, c.state, c.ok)
 		}
 	}
 }
