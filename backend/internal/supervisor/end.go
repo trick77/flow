@@ -4,11 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"strings"
 
 	"github.com/trick77/flow/internal/event"
-	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
 )
 
@@ -30,10 +27,10 @@ func (s *Supervisor) EndSession(ctx context.Context, id string) error {
 	}
 	s.pruneAttachments(id)
 	sp, err := s.readSpec(id)
-	if errors.Is(err, errPlantedPath) {
-		// As StopSession's remove: no spec flowd made. An error here would keep the session from ever being ended.
+	if notFlowdsSpec(err) {
+		// As StopSession's remove: no spec flowd made. Any other error would keep the session from ever being ended.
 		s.dropOpenCodeSession(ctx, id)
-		return fmt.Errorf("%w: session %s: %w", flowdproto.ErrNotFound, id, err)
+		return noSpecOf(id, err)
 	}
 	if err != nil {
 		return err
@@ -46,12 +43,12 @@ func (s *Supervisor) EndSession(ctx context.Context, id string) error {
 		return nil
 	}
 	if !sp.Session.Chat {
-		b, err := os.ReadFile(s.p(layout.SessionClaim(sp.Session.ProjectDir, sp.Session.Name)))
-		switch {
-		case err == nil && strings.TrimSpace(string(b)) != id:
-			return nil
-		case err != nil && !errors.Is(err, os.ErrNotExist):
+		owner, err := s.claimOwner(sp.Session.ProjectDir, sp.Session.Name)
+		if err != nil {
 			return cleanupIncomplete(err)
+		}
+		if owner != "" && owner != id {
+			return nil
 		}
 	}
 	dirs := s.sessionDirs(sessionDir)

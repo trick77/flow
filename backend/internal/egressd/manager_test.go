@@ -64,13 +64,13 @@ func (r *rigM) probeCount() int {
 }
 
 // newManagerRig shares fw, the kernel's rules, with an earlier rig when given: a flowd restart.
-func newManagerRig(t *testing.T, dir string, probeOK bool, fw *fakeFirewall) *rigM {
+func newManagerRig(t *testing.T, dir string, probeOK bool, fw *fakeFirewall, mods ...func(*Options)) *rigM {
 	t.Helper()
 	if fw == nil {
 		fw = &fakeFirewall{}
 	}
 	r := &rigM{fw: fw, dir: dir, probeOK: probeOK}
-	r.m = NewManager(Options{
+	o := Options{
 		StatePath: filepath.Join(dir, "egress.json"), PoolPath: filepath.Join(dir, "pool.json"),
 		DropIn:   filepath.Join(dir, "network.d", "flow-egress.conf"),
 		Reload:   func(context.Context) error { return nil },
@@ -96,7 +96,11 @@ func newManagerRig(t *testing.T, dir string, probeOK bool, fw *fakeFirewall) *ri
 		ListenIntercept: func() (net.Listener, error) { return net.Listen("tcp4", "127.0.0.1:0") },
 		Retry:           time.Millisecond,
 		Log:             slog.New(slog.DiscardHandler),
-	})
+	}
+	for _, mod := range mods {
+		mod(&o)
+	}
+	r.m = NewManager(o)
 	r.m.Start(context.Background())
 	t.Cleanup(r.m.Close)
 	return r
@@ -130,6 +134,102 @@ func TestManager_engagesAfterTheProbeAndDisengages(t *testing.T) {
 	waittest.For(t, "disengaged", func() bool { return r.m.Engaged() == nil && !r.fw.state() && r.dropIn() == "" })
 	if _, err := os.Stat(filepath.Join(r.dir, "egress.json")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("kept setting not removed: %v", err)
+	}
+}
+
+// networkd fakes the reload: it fails while broken, else takes over the drop-in as it is.
+type networkd struct {
+	mu     sync.Mutex
+	broken bool
+	calls  int
+	has    string
+	dropIn string
+}
+
+func (n *networkd) options(o *Options) {
+	n.dropIn = o.DropIn
+	o.Reload = func(context.Context) error {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		n.calls++
+		if n.broken {
+			return errors.New("reload failed")
+		}
+		b, _ := os.ReadFile(n.dropIn)
+		n.has = string(b)
+		return nil
+	}
+}
+
+func (n *networkd) setBroken(broken bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.broken, n.calls = broken, 0
+}
+
+func (n *networkd) state() (calls int, has string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.calls, n.has
+}
+
+// A networkd reload that failed is tried again although the drop-in is already written (or already gone), also by a
+// flowd restarted in between.
+func TestManager_retriesAFailedReload(t *testing.T) {
+	dir := t.TempDir()
+	n := &networkd{broken: true}
+	r := newManagerRig(t, dir, true, nil, n.options)
+	r.m.Set(1, on)
+	waittest.For(t, "reload tried twice", func() bool { c, _ := n.state(); return c >= 2 })
+	if r.m.Engaged() != nil {
+		t.Error("engaged while networkd never read the drop-in")
+	}
+	n.setBroken(false)
+	waittest.For(t, "engaged", func() bool { return r.m.Engaged() != nil })
+	if _, has := n.state(); has == "" {
+		t.Error("engaged without a reload: networkd still has the old resolvers")
+	}
+
+	n.setBroken(true)
+	r.m.Set(2, nil)
+	waittest.For(t, "reload tried twice for off", func() bool { c, _ := n.state(); return c >= 2 })
+	r.m.Close()
+	n.setBroken(false)
+	newManagerRig(t, dir, true, r.fw, n.options)
+	waittest.For(t, "networkd reads the removal after a restart", func() bool { _, has := n.state(); return has == "" })
+}
+
+// An interception listener that fails for good is closed and opened again; until then Status does not call it healthy.
+func TestManager_restartsAnEndedInterceptor(t *testing.T) {
+	var mu sync.Mutex
+	var opened []*scriptedListener
+	fail := make(chan error)
+	r := newManagerRig(t, t.TempDir(), true, nil, func(o *Options) {
+		o.ListenIntercept = func() (net.Listener, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			l := newScriptedListener(fail)
+			opened = append(opened, l)
+			return l, nil
+		}
+	})
+	r.m.Set(1, on)
+	waittest.For(t, "engaged", func() bool { return r.m.Engaged() != nil })
+	r.setProbe(false)
+	fail <- errors.New("bad file descriptor")
+	waittest.For(t, "reported as gone", func() bool {
+		st := r.m.Status(t.Context(), "")
+		return !st.Interceptor && st.Error != ""
+	})
+	mu.Lock()
+	waittest.Done(t, "the failed listener closed", opened[0].closed)
+	mu.Unlock()
+	r.setProbe(true)
+	waittest.For(t, "opened again", func() bool { return r.m.Status(t.Context(), "").Interceptor })
+	mu.Lock()
+	defer mu.Unlock()
+	if len(opened) != 2 {
+		t.Errorf("%d listeners opened, want 2", len(opened))
 	}
 }
 

@@ -77,8 +77,10 @@ type Manager struct {
 	pub     atomic.Pointer[flowdproto.Egress]
 	wantPub atomic.Pointer[flowdproto.Egress] // want, for ForUnits without the lock
 	lastErr error
-	dnsUDP  *dns.Server
-	dnsTCP  *dns.Server
+	// reloadPending: the drop-in changed and networkd has not read it yet (kept in reloadMarker too).
+	reloadPending bool
+	dnsUDP        *dns.Server
+	dnsTCP        *dns.Server
 	// The DNS servers' sockets, closed by stopListeners itself: Shutdown of a server whose ActivateAndServe has not
 	// run yet answers "server not started" and closes nothing, the goroutine then serves on and holds :53.
 	dnsPC   net.PacketConn
@@ -145,6 +147,9 @@ func (m *Manager) Start(ctx context.Context) {
 		}
 	}
 	m.mu.Lock()
+	if _, err := os.Lstat(m.reloadMarker()); err == nil {
+		m.reloadPending = true
+	}
 	m.want = kept
 	m.wantPub.Store(cloneEgress(kept))
 	if !m.disengage(m.ctx) {
@@ -293,7 +298,7 @@ func (m *Manager) engage(ctx context.Context, want *flowdproto.Egress) error {
 	if err != nil {
 		return fmt.Errorf("sandbox address %q: %w", want.Address, err)
 	}
-	if m.dnsUDP == nil || !equal(m.engaged, want) {
+	if m.dnsUDP == nil || m.stopInt == nil || !equal(m.engaged, want) {
 		m.stopListeners()
 		if err := m.startListeners(want); err != nil {
 			m.stopListeners()
@@ -375,13 +380,38 @@ func (m *Manager) startListeners(want *flowdproto.Egress) error {
 	done := make(chan struct{})
 	m.stopInt, m.intDone = cancel, done
 	in := &Interceptor{Pool: m.pool, Proxy: want.Proxy, OrigDst: m.o.OrigDst, Dial: m.o.DialProxy, Log: m.o.Log}
+	started := time.Now()
 	go func() {
-		defer close(done)
-		if err := in.Serve(ictx, l); err != nil {
-			m.o.Log.Error("egress interception stopped", "err", err)
+		err := in.Serve(ictx, l)
+		stopped := ictx.Err() != nil
+		close(done) // before the lock: stopListeners waits for it under the lock
+		if !stopped {
+			m.interceptorEnded(done, started, err)
 		}
 	}()
 	return nil
+}
+
+// interceptorEnded clears the interceptor that ended by itself (done is its intDone), so Status says so and the next
+// sync starts it again; one that ended right after its start waits Retry first.
+func (m *Manager) interceptorEnded(done chan struct{}, started time.Time, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.intDone != done {
+		return // stopped meanwhile
+	}
+	if err == nil {
+		err = net.ErrClosed
+	}
+	m.stopInt()
+	m.stopInt, m.intDone = nil, nil
+	m.lastErr = fmt.Errorf("interception stopped: %w", err)
+	m.o.Log.Error("egress interception stopped (restarting)", "err", err)
+	if time.Since(started) < m.o.Retry {
+		time.AfterFunc(m.o.Retry, m.poke)
+		return
+	}
+	m.poke()
 }
 
 func (m *Manager) stopListeners() {
@@ -405,7 +435,7 @@ func (m *Manager) stopListeners() {
 }
 
 // setResolvers points eth0's DNS at servers through the drop-in (an empty DNS= first resets the base file's list),
-// reloading networkd only when the file changes.
+// reloading networkd only when the file changes or an earlier reload is still owed.
 func (m *Manager) setResolvers(ctx context.Context, servers []string) error {
 	var b strings.Builder
 	b.WriteString("# Written by flowd: the sandbox's resolvers while egress runs through Flow.\n[Network]\nDNS=\n")
@@ -414,7 +444,7 @@ func (m *Manager) setResolvers(ctx context.Context, servers []string) error {
 	}
 	old, err := os.ReadFile(filepath.Clean(m.o.DropIn))
 	if err == nil && string(old) == b.String() {
-		return nil
+		return m.reloadIfPending(ctx)
 	}
 	// networkd runs as systemd-network: it must list the directory, or it skips the drop-in without a word
 	// (measured: a 0711 directory left eth0 on the real resolvers).
@@ -425,32 +455,55 @@ func (m *Manager) setResolvers(ctx context.Context, servers []string) error {
 	if err := os.Chmod(dir, 0o755); err != nil { //nolint:gosec // networkd reads it
 		return err
 	}
+	m.markReload()
 	if err := writeFileAtomic(m.o.DropIn, []byte(b.String()), 0o644); err != nil {
 		return err
 	}
-	return m.reload(ctx)
+	return m.reloadIfPending(ctx)
 }
 
 // revertResolvers removes flowd's drop-in when it is there: the base file Flow writes always names the real
 // resolvers.
 func (m *Manager) revertResolvers(ctx context.Context) error {
-	err := os.Remove(m.o.DropIn)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
+	if _, err := os.Lstat(m.o.DropIn); err == nil {
+		m.markReload()
 	}
-	if err != nil {
+	if err := os.Remove(m.o.DropIn); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return m.reload(ctx)
+	return m.reloadIfPending(ctx)
 }
 
-func (m *Manager) reload(ctx context.Context) error {
-	if m.o.Reload == nil {
+// reloadMarker keeps reloadPending across a flowd restart: after a removed drop-in whose reload failed nothing else
+// tells that networkd still holds the old resolvers.
+func (m *Manager) reloadMarker() string { return m.o.StatePath + ".reload" }
+
+// markReload notes, before the drop-in changes, that networkd has to read it again.
+func (m *Manager) markReload() {
+	m.reloadPending = true
+	if err := writeFileAtomic(m.reloadMarker(), nil, 0o600); err != nil {
+		m.o.Log.Warn("egress: noting the networkd reload", "err", err)
+	}
+}
+
+// reloadIfPending makes networkd read a changed drop-in; only a reload that worked settles it, so the retry of a
+// failed one reloads although the file is already right.
+func (m *Manager) reloadIfPending(ctx context.Context) error {
+	if !m.reloadPending {
 		return nil
 	}
-	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	return m.o.Reload(rctx)
+	if m.o.Reload != nil {
+		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		if err := m.o.Reload(rctx); err != nil {
+			return err
+		}
+	}
+	m.reloadPending = false
+	if err := os.Remove(m.reloadMarker()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		m.o.Log.Warn("egress: noting the networkd reload", "err", err)
+	}
+	return nil
 }
 
 // keep writes the wanted setting to /run, removed when off: a restarted flowd re-engages it, or cleans up after it.

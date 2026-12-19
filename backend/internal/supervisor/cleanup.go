@@ -29,7 +29,8 @@ import (
 const cleanupWait = 5 * time.Second
 
 // startCleanup starts a project cleanup as job j.ID (layout.CleanupJobID of j.ProjectDir). A cleanup that ended or
-// runs is reported as it is; otherwise every session's host and terminals are stopped first.
+// runs is reported as it is; otherwise the repositories' setup jobs and every session's host and terminals are stopped
+// first.
 func (s *Supervisor) startCleanup(ctx context.Context, j flowdproto.JobSpec) (flowdproto.JobState, error) {
 	pd, _, ok := layout.ParseCleanupJobID(j.ID)
 	if !ok || pd != j.ProjectDir || !validLimits(j) {
@@ -41,6 +42,13 @@ func (s *Supervisor) startCleanup(ctx context.Context, j flowdproto.JobSpec) (fl
 		}
 	}
 	return s.startJobUnit(ctx, j, func() (jobArgv, []any, error) {
+		keys, err := projectSetupKeys(s.p(""), pd)
+		if err != nil {
+			return nil, nil, fmt.Errorf("setup jobs: %w", err)
+		}
+		if err := s.stopSetupJobs(ctx, keys...); err != nil {
+			return nil, nil, err
+		}
 		for _, id := range j.SessionIDs {
 			if err := s.dropSession(ctx, id); errors.Is(err, flowdproto.ErrCleanupIncomplete) {
 				// The host is stopped: a container or process left behind does not hold the project's delete.
@@ -110,12 +118,31 @@ func (s *Supervisor) startRepoCleanup(ctx context.Context, j flowdproto.JobSpec)
 	})
 }
 
-// stopSetupJobs stops every setup job unit of the repository whose layout.SetupKey is key, each under its job unit's
-// lock as startJobUnit takes it, and fails when one still runs afterwards: its script works in the checkout (and its
-// setup worktree) the cleanup removes. Flow's own lock does not cover a job it lost track of (its restart, a wait that
-// timed out). A stopped job records no result; the cleanup removes the results the others kept.
-func (s *Supervisor) stopSetupJobs(ctx context.Context, key string) error {
-	prefix := strings.TrimSuffix(layout.JobUnit(layout.SetupJobPrefix+key+"-"), ".service")
+// projectSetupKeys are the layout.SetupKeys of a project's repositories, found by what the cleanup removes: the
+// checkouts in its directory below root and its setup worktrees. A name there that is no repository's names no job.
+func projectSetupKeys(root, projectDir string) ([]string, error) {
+	var keys []string
+	work := layout.ProjectWork(projectDir)
+	for _, dir := range []string{work, path.Dir(layout.SetupWorktree(projectDir, "x"))} {
+		entries, err := os.ReadDir(filepath.Join(root, dir))
+		if err != nil && !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+			return nil, err
+		}
+		for _, e := range entries {
+			if key := layout.SetupKey(projectDir, e.Name()); !slices.Contains(keys, key) {
+				keys = append(keys, key)
+			}
+		}
+	}
+	return keys, nil
+}
+
+// stopSetupJobs stops every setup job unit of the repositories whose layout.SetupKey is in keys, each under its job
+// unit's lock as startJobUnit takes it, and fails when one still runs afterwards: its script works in the checkout (and
+// its setup worktree) the cleanup removes. Flow's own lock does not cover a job it lost track of (its restart, a wait
+// that timed out). A stopped job records no result; the cleanup removes the results the others kept.
+func (s *Supervisor) stopSetupJobs(ctx context.Context, keys ...string) error {
+	prefix := strings.TrimSuffix(layout.JobUnit(layout.SetupJobPrefix), ".service")
 	units, err := s.o.Units.List(ctx, prefix+"*")
 	if err != nil {
 		return fmt.Errorf("setup jobs: %w", err)
@@ -123,7 +150,7 @@ func (s *Supervisor) stopSetupJobs(ctx context.Context, key string) error {
 	for _, unit := range units {
 		id, ok := strings.CutSuffix(strings.TrimPrefix(unit, strings.TrimSuffix(layout.JobUnit(""), ".service")),
 			".service")
-		if k, _, _, setup := layout.ParseSetupJobID(id); !ok || !setup || k != key {
+		if k, _, _, setup := layout.ParseSetupJobID(id); !ok || !setup || !slices.Contains(keys, k) {
 			continue
 		}
 		if err := s.stopJobUnit(ctx, id); err != nil {
@@ -147,7 +174,7 @@ func (s *Supervisor) stopJobUnit(ctx context.Context, id string) error {
 	if st == flowdproto.UnitActive || st == flowdproto.UnitActivating {
 		return fmt.Errorf("setup job %s still runs (%s) after its stop", id, st)
 	}
-	s.o.Log.Info("repo cleanup: setup job stopped", "job", id)
+	s.o.Log.Info("cleanup: setup job stopped", "job", id)
 	return nil
 }
 
@@ -196,12 +223,9 @@ func (s *Supervisor) inUseByAnother(ctx context.Context, id string, sp host.Spec
 		return true
 	}
 	if !sp.Session.Chat {
-		b, err := os.ReadFile(s.p(layout.SessionClaim(sp.Session.ProjectDir, sp.Session.Name))) //nolint:gosec // layout path
-		if err == nil {
-			return strings.TrimSpace(string(b)) != id
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return true
+		owner, err := s.claimOwner(sp.Session.ProjectDir, sp.Session.Name)
+		if err != nil || owner != "" {
+			return owner != id
 		}
 	}
 	ids, err := s.sessionIDs(ctx)
@@ -339,9 +363,9 @@ func cleanupPaths(projectDir string, sessions []string) []string {
 		layout.SessionClaims(projectDir))
 }
 
-// runCleanup is `flowd job --kind project_cleanup` (root): every path of cleanupPaths below --root goes, never
-// through a link (removeTreeNoFollow: the agent owns most of them). A path that is gone counts as removed; one that
-// cannot be removed fails the job (exit 1) after the others were tried.
+// runCleanup is `flowd job --kind project_cleanup` (root): the kept results of the repositories' setup jobs go, then
+// every path of cleanupPaths below --root, never through a link (removeTreeNoFollow: the agent owns most of them). A
+// path that is gone counts as removed; one that cannot be removed fails the job (exit 1) after the others were tried.
 func runCleanup(ctx context.Context, a jobArgs, log *slog.Logger) error {
 	if !layout.ValidProjectDir(a.projectDir) {
 		return fmt.Errorf("job: project dir %q", a.projectDir)
@@ -356,6 +380,18 @@ func runCleanup(ctx context.Context, a jobArgs, log *slog.Logger) error {
 	failed := 0
 	return runLogged(ctx, a, log, first, r,
 		func(ctx context.Context, w *jobLog, _ *jobResult) (int, bool, error) {
+			// First: the repositories are known by the directories that go below.
+			keys, err := projectSetupKeys(a.root, a.projectDir)
+			n := 0
+			if err == nil {
+				n, err = dropSetupResults(a.root, keys...)
+			}
+			if err != nil {
+				w.note(fmt.Sprintf("[flow] setup job results not all removed: %v", err))
+				failed++
+			} else if n > 0 {
+				w.note(fmt.Sprintf("[flow] %d setup job files gone", n))
+			}
 			for _, p := range cleanupPaths(a.projectDir, a.sessions) {
 				if err := ctx.Err(); err != nil {
 					return 0, false, err
@@ -591,9 +627,9 @@ func layoutPathBelow(p string, roots []string, base string) (string, bool) {
 	return "", false
 }
 
-// dropSetupResults removes the logs and results the repository's setup jobs (layout.SetupJobID with key) left in
-// layout.JobDir below root, never through a link (os.Remove removes a link as itself), and reports how many went.
-func dropSetupResults(root, key string) (int, error) {
+// dropSetupResults removes the logs and results the repositories' setup jobs (layout.SetupJobID with one of keys) left
+// in layout.JobDir below root, never through a link (os.Remove removes a link as itself), and reports how many went.
+func dropSetupResults(root string, keys ...string) (int, error) {
 	entries, err := os.ReadDir(filepath.Join(root, layout.JobDir))
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
@@ -606,11 +642,11 @@ func dropSetupResults(root, key string) (int, error) {
 	for _, e := range entries {
 		p := ""
 		if id, ok := strings.CutSuffix(e.Name(), ".log"); ok {
-			if k, _, _, setup := layout.ParseSetupJobID(id); setup && k == key {
+			if k, _, _, setup := layout.ParseSetupJobID(id); setup && slices.Contains(keys, k) {
 				p = layout.JobLog(id)
 			}
 		} else if id, ok := strings.CutSuffix(e.Name(), ".json"); ok {
-			if k, _, _, setup := layout.ParseSetupJobID(id); setup && k == key {
+			if k, _, _, setup := layout.ParseSetupJobID(id); setup && slices.Contains(keys, k) {
 				p = layout.JobResult(id)
 			}
 		}

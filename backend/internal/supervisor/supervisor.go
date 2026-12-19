@@ -943,6 +943,20 @@ func readSpecFile(id string, root *os.Root, rel string) ([]byte, error) {
 // other read error (EIO, EMFILE, EACCES) may pass: the start fails and is retried, the kept spec untouched.
 var errBadSpec = errors.New("not a valid spec")
 
+// notFlowdsSpec reports a read of the spec that found something else than flowd wrote there, a link on the way
+// (errPlantedPath) or other content (errBadSpec): the agent can make both, so an archive treats them as no spec, or it
+// could keep its session from ever being archived. A read that failed for another reason may pass: that archive is
+// tried again.
+func notFlowdsSpec(err error) bool {
+	return errors.Is(err, errPlantedPath) || errors.Is(err, errBadSpec)
+}
+
+// noSpecOf is what such an archive answers. readErr is only its text: errBadSpec carries a code of its own (badSpec),
+// which would reach Flow in place of not_found.
+func noSpecOf(id string, readErr error) error {
+	return fmt.Errorf("%w: session %s: %v", flowdproto.ErrNotFound, id, readErr) //nolint:errorlint // text only, see above
+}
+
 // badSpec is errBadSpec for session id with a fixed class, never text from the file (a JSON error quotes a byte, a
 // field its value): the agent can write the file, and the error is logged and returned to Flow.
 func badSpec(id, class string) error {
@@ -1097,8 +1111,8 @@ func (s *Supervisor) agentCwd(spec host.Spec, logged bool) string {
 
 // setSpecAside moves a spec that was read but cannot be used (errBadSpec: not JSON, not flowd's; the file lies in
 // the agent's directory) to a name of its own beside it, so the start that follows writes a new one without destroying
-// what the old one kept. Refusing the start instead would leave the session stuck: Session and
-// stop-with-remove both refuse it too, and only a start rewrites it. The start then rebuilds what it can, as for a
+// what the old one kept. Refusing the start instead would leave the session stuck: Session refuses it too, and only a
+// start rewrites it (an archive works without it, as without a spec). The start then rebuilds what it can, as for a
 // lost spec: the worktrees from Flow's list (an existing one is adopted), the working directory from the log's
 // session.started; the preferences are the defaults (a log exists) or Flow's current ones (none), since the kept
 // ones were only in the file. Renamed, never copied as root; the warning names the session and the error, badSpec's
@@ -1438,7 +1452,8 @@ func (s *Supervisor) Session(ctx context.Context, id string) (flowdproto.Session
 // question expired, an open plan left open on a plain stop (its reply still counts, and starts a turn of its own)
 // and expired on an archive; then the unit is stopped and its environment file and secrets removed; an archive closes the session's
 // terminals before all of that. Those need no spec: one that is missing or unreadable (it lies in the agent's directory) must not keep a host with its
-// credential running. Only the remove step works from the spec: archive is the owner's drop. An OpenCode session goes
+// credential running. Only the remove step works from the spec; without one flowd wrote (notFlowdsSpec) only what the
+// session id names goes, and the answer is ErrNotFound: archive is the owner's drop. An OpenCode session goes
 // from opencode serve, the processes left there in the session's directory end, its containers go, every worktree goes,
 // dirty or not, with its branch, own commits or not; then the session directory, its claim, Claude's transcripts and
 // session-env and the SDK recording. The log directory (events.jsonl, spec.json, committed attachments) stays: the
@@ -1483,15 +1498,15 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 		}
 		return nil
 	}
-	if errors.Is(err, errPlantedPath) {
-		// A link or file the agent put on the spec's way holds nothing flowd made: as no spec (DropSessionLog removes
-		// it itself), after what the session id alone names (dropByID's steps). No spec names the provider: OpenCode's
-		// drop is asked either way, serve answers a session it never had as gone.
+	if notFlowdsSpec(err) {
+		// A link or file the agent put on the spec's way, or a spec it overwrote, holds nothing flowd made: as no spec
+		// (DropSessionLog removes it itself), after what the session id alone names (dropByID's steps). No spec names
+		// the provider: OpenCode's drop is asked either way, serve answers a session it never had as gone.
 		s.forgetLog(id)
 		s.forgetNotices(id)
 		s.dropOpenCodeSession(ctx, id)
 		s.dropClaudeState(id)
-		return fmt.Errorf("%w: session %s: %w", flowdproto.ErrNotFound, id, err)
+		return noSpecOf(id, err)
 	}
 	if err != nil {
 		return err
@@ -1511,15 +1526,15 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 	claim := ""
 	if !sp.Session.Chat {
 		claim = s.p(layout.SessionClaim(sp.Session.ProjectDir, sp.Session.Name))
-		if b, err := os.ReadFile(claim); err == nil { //nolint:gosec // layout path
-			if owner := strings.TrimSpace(string(b)); owner != id {
-				s.o.Log.Warn("session directory belongs to another session: only what the session id names removed",
-					"session", id, "dir", sp.Dir, "owner", owner)
-				s.dropByID(ctx, id, sp)
-				return nil
-			}
-		} else if !errors.Is(err, os.ErrNotExist) {
+		owner, err := s.claimOwner(sp.Session.ProjectDir, sp.Session.Name)
+		if err != nil {
 			return cleanupIncomplete(err)
+		}
+		if owner != "" && owner != id {
+			s.o.Log.Warn("session directory belongs to another session: only what the session id names removed",
+				"session", id, "dir", sp.Dir, "owner", owner)
+			s.dropByID(ctx, id, sp)
+			return nil
 		}
 	}
 	// From here the host is stopped: a failure leaves only leftovers, and a retry finds them (ErrCleanupIncomplete).
@@ -1850,19 +1865,30 @@ func (s *Supervisor) pruneWorktree(ctx context.Context, checkout, dir string) er
 // claim makes session id the owner of the session directory name, or refuses when another id owns it: worktrees
 // found there belong to that session, and adopting them would hand one session's branch to another.
 func (s *Supervisor) claim(projectDir, name, id string) error {
-	path := s.p(layout.SessionClaim(projectDir, name))
-	if b, err := os.ReadFile(path); err == nil { //nolint:gosec // layout path of a checked name
-		if owner := strings.TrimSpace(string(b)); owner != id {
-			return invalid("session directory %s belongs to session %s", name, owner)
-		}
-		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
+	owner, err := s.claimOwner(projectDir, name)
+	switch {
+	case err != nil:
 		return err
+	case owner == id:
+		return nil
+	case owner != "":
+		return invalid("session directory %s belongs to session %s", name, owner)
 	}
+	path := s.p(layout.SessionClaim(projectDir, name))
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(path, []byte(id+"\n"), 0o600) //nolint:gosec // layout path of a checked name
+	return writeRootFile(path, id+"\n", 0o600)
+}
+
+// claimOwner is the session id that owns the session directory name, "" for none. An empty claim names nobody: a
+// crash can leave one, and taken for another session's it would keep the directory from its owner for good.
+func (s *Supervisor) claimOwner(projectDir, name string) (string, error) {
+	b, err := os.ReadFile(s.p(layout.SessionClaim(projectDir, name))) //nolint:gosec // layout path of a checked name
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	return strings.TrimSpace(string(b)), nil
 }
 
 // Command implements flowdproto.API: relayed to the session's host. A message.send commits the attachments it

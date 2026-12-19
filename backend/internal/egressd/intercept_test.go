@@ -9,9 +9,12 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/trick77/ship/kit/waittest"
@@ -129,6 +132,71 @@ func TestInterceptor(t *testing.T) {
 		t.Errorf("proxy asked for %q", got)
 	default:
 	}
+}
+
+// scriptedListener fails each accept with the next error of fail, until it is closed.
+type scriptedListener struct {
+	fail   <-chan error
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newScriptedListener(fail <-chan error) *scriptedListener {
+	return &scriptedListener{fail: fail, closed: make(chan struct{})}
+}
+
+func (l *scriptedListener) Accept() (net.Conn, error) {
+	select {
+	case err := <-l.fail:
+		return nil, err
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *scriptedListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *scriptedListener) Addr() net.Addr { return &net.TCPAddr{} }
+
+// Running out of file descriptors does not end the listener: the accept is tried again, waiting longer each time up
+// to a second, and the wait ends with ctx. Any other error ends Serve with the listener closed.
+func TestInterceptor_acceptErrors(t *testing.T) {
+	emfile := &net.OpError{Op: "accept", Err: os.NewSyscallError("accept4", syscall.EMFILE)}
+	synctest.Test(t, func(t *testing.T) {
+		fail := make(chan error)
+		l := newScriptedListener(fail)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- (&Interceptor{Log: slog.New(slog.DiscardHandler)}).Serve(ctx, l) }()
+		start := time.Now()
+		for range 12 {
+			fail <- emfile
+		}
+		// 5 ms doubled eight times (1.275 s), then 1 s three times: the twelfth is taken after eleven waits.
+		if got, want := time.Since(start), 4275*time.Millisecond; got != want {
+			t.Errorf("twelve failed accepts took %v, want %v", got, want)
+		}
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Serve = %v after ctx ended", err)
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		fail := make(chan error, 1)
+		fail <- syscall.EBADF
+		l := newScriptedListener(fail)
+		if err := (&Interceptor{Log: slog.New(slog.DiscardHandler)}).Serve(t.Context(), l); !errors.Is(err, syscall.EBADF) {
+			t.Errorf("Serve = %v, want the accept error", err)
+		}
+		select {
+		case <-l.closed:
+		default:
+			t.Error("listener left open")
+		}
+	})
 }
 
 func wantReset(t *testing.T, c net.Conn) {
