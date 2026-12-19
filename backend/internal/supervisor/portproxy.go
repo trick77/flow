@@ -54,12 +54,11 @@ func canonicalPort(s string) (int, bool) {
 	return n, err == nil && n >= 1 && n <= 65535
 }
 
-// headerPortRefused marks flowd's own 404 for a port the scan does not list, so Flow can tell it from an app's 404
-// (the preview package matches the same name). An app's answer never carries it: the proxy strips it.
-const headerPortRefused = "Flow-Port-Refused"
+// headerPortRefused is flowdproto.HeaderPortRefused: an app's answer never carries it, the proxy strips it.
+const headerPortRefused = flowdproto.HeaderPortRefused
 
 // portPrefix starts flowdproto.RoutePort's paths.
-const portPrefix = "/v1/ports/"
+const portPrefix = flowdproto.PortPrefix
 
 // portRoute reports whether an escaped path has flowdproto.RoutePort's form, /v1/ports/<seg>/…, and returns the
 // segment as sent. The proxy takes such a path before ServeMux would clean it: an app's "//" or "/./" must reach
