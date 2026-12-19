@@ -209,7 +209,7 @@ export function rankModels(
 
 // DayRow is one row of the Day table: the day, its models, its total cost
 // (absent when none was reported) and its tokens.
-export interface DayRow {
+interface DayRow {
   day: string;
   models: Map<string, UsageDayModel>;
   cost?: number;
