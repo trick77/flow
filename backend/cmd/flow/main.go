@@ -355,6 +355,7 @@ func newEgress(ctx context.Context, cfg config.Config, db *sql.DB, publish func(
 		}
 		eg.api.Preview = eg.proxy.Preview
 		eg.watch.Listening = eg.proxy.Status
+		eg.proxy.Changed = eg.watch.Changed
 		eg.watch.OwnKnown = eg.own.Known
 		// Before the proxy listens: a sandbox's first connection must not reach Flow's own address unrefused. The
 		// watch hears of later lookups only: this one, before the alarm is wired and the proxy listens, would

@@ -54,6 +54,9 @@ type Proxy struct {
 	// Dial connects to a checked address (tests); nil: a net.Dialer with a 10 s timeout.
 	Dial func(ctx context.Context, network, address string) (net.Conn, error)
 	Log  *slog.Logger
+	// Changed is told, without the lock, when the proxy starts or stops listening, and at the first listen's outcome (the watch reads Status again:
+	// proxy_down shows and alarms at once, not at flowd's next check); nil: nobody.
+	Changed func()
 	// listen opens Run's listener (tests); nil: net.ListenConfig.
 	listen func(ctx context.Context, network, address string) (net.Listener, error)
 
@@ -61,6 +64,7 @@ type Proxy struct {
 	projects  map[string]string
 	listening bool
 	listenErr error
+	statusSet bool
 }
 
 // Status reports whether the proxy listens, and the last listen error while it does not.
@@ -108,8 +112,12 @@ func (p *Proxy) Run(ctx context.Context, addr string) {
 
 func (p *Proxy) setStatus(on bool, err error) {
 	p.mu.Lock()
-	p.listening, p.listenErr = on, err
+	flipped := p.listening != on || !p.statusSet // the first listen that fails is news too
+	p.listening, p.listenErr, p.statusSet = on, err, true
 	p.mu.Unlock()
+	if flipped && p.Changed != nil {
+		p.Changed()
+	}
 }
 
 // Serve serves l until ctx ends; tunnels still open then are closed.
