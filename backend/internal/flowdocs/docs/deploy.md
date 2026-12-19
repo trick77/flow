@@ -279,7 +279,7 @@ What leaves the server, always with Flow's fixed instruction, to that provider (
 - Title: the first 2000 characters of each new session's first message, once per session.
 - Recap: the session title, the session's earlier recap entries, and what happened since the last entry: the
   owner's messages (also a parent session's message to its child), the agent's last reply of each turn, counts of
-  commits per repository, pull request titles and states, and how a turn ended that an earlier entry found running
+  commits per repository, and how a turn ended that an earlier entry found running
   (finished, interrupted, failed, cut off). Each text is cut to 1500 characters; one call's new
   material is packed to about 12'000 (a single longer turn goes whole), the earlier entries to 16'000, and the current
   recap is added when older entries no longer fit. Never tool output, file contents, thinking, subagent text or attachments. Secrets entered through a

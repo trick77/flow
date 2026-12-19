@@ -748,7 +748,7 @@ func TestSQL(t *testing.T) {
 		t.Error("a turn cut off by a stop not marked unseen")
 	}
 	for _, err := range []error{s.Update(ctx, "x", Patch{}), s.ApplyMirror(ctx, "x", Mirror{}), s.MarkSeen(ctx, "x", 1),
-		s.Archive(ctx, "x", false), s.CleanedUp(ctx, "x"), s.UpdateWorktree(ctx, Worktree{ID: "x"})} {
+		s.Archive(ctx, "x", false), s.CleanedUp(ctx, "x"), s.SetBaseSHA(ctx, "x", "abc")} {
 		if !errors.Is(err, ErrNotFound) {
 			t.Errorf("missing row: %v", err)
 		}

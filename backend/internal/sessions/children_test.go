@@ -295,7 +295,7 @@ func TestChildList_all(t *testing.T) {
 	}
 	if err := r.svc.Store.Create(ctx, Session{ID: "here", ProjectID: "p1", Name: "here", Title: "Fix the Login",
 		Provider: "claude", Model: "m", Mode: "auto", Branch: "flow/here"}, []Worktree{{ID: "w1", SessionID: "here",
-		RepoID: "r2", Branch: "flow/wt-branch", Path: "/x", PRTitle: "server: refuse stale cookies"}}); err != nil {
+		RepoID: "r2", Branch: "flow/wt-branch", Path: "/x"}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, se := range []Session{
@@ -319,7 +319,6 @@ func TestChildList_all(t *testing.T) {
 	}{
 		{"", []string{"here", "there"}},
 		{"fix the LOGIN", []string{"here"}},      // title; the archived one's does not count
-		{"stale cookies", []string{"here"}},      // pull request title
 		{"WT-branch", []string{"here"}},          // worktree's branch
 		{"flow/here", []string{"here"}},          // session's branch
 		{"trick77/ship", []string{"here"}},       // repository

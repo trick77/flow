@@ -1597,16 +1597,6 @@ export interface SessionList {
   items: SessionSummary[];
 }
 
-export type PullRequestState = "not_opened" | "draft" | "open" | "merged" | "closed";
-export const PULL_REQUEST_STATE_VALUES: readonly PullRequestState[] = ["not_opened", "draft", "open", "merged", "closed"];
-
-export interface PullRequest {
-  number?: number;
-  url?: string;
-  title?: string;
-  state: PullRequestState;
-}
-
 export interface Worktree {
   repoId: string;
   /** owner/name */
@@ -1614,10 +1604,6 @@ export interface Worktree {
   branch: string;
   path: string;
   baseRef: string;
-  /** Lines added against the base, for the repositories card. */
-  added?: number;
-  removed?: number;
-  pullRequest?: PullRequest;
 }
 
 export interface Session {
@@ -2756,21 +2742,6 @@ export interface Diff {
   files: DiffFile[];
   /** Files left out past the file-count or size limit. */
   truncated?: boolean;
-}
-
-export interface PullRequestEntry {
-  repoId: string;
-  repo: string;
-  order: number;
-  number?: number;
-  url?: string;
-  title?: string;
-  state: PullRequestState;
-  note?: string;
-}
-
-export interface PullRequestSet {
-  items: PullRequestEntry[];
 }
 
 export interface TerminalCreate {

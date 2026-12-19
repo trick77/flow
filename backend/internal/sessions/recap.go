@@ -665,7 +665,6 @@ type recapFolder struct {
 	said    int
 	plan    string
 	planOut bool // a plan proposed and not decided yet
-	prs     *event.PullRequestsUpdated
 	// head: the cursor stands inside a turn (the event at it is no turn.ended, and no turn.started followed), and the
 	// events read so far are that turn's rest; its end (turn.ended, tail) carries an end item, then head is false.
 	head bool
@@ -694,8 +693,8 @@ func (f *recapFolder) add(e event.Event) {
 		if e.ParentTool != "" {
 			return
 		}
-	case event.KindMessageUser, event.KindCommitsAdded, event.KindPullRequestsUpdated, event.KindCourseRefused,
-		event.KindCourseOverridden, event.KindPlanProposed, event.KindPlanResolved:
+	case event.KindMessageUser, event.KindCommitsAdded, event.KindCourseRefused, event.KindCourseOverridden,
+		event.KindPlanProposed, event.KindPlanResolved:
 	default:
 		return
 	}
@@ -746,8 +745,6 @@ func (f *recapFolder) add(e event.Event) {
 		f.said += utf8.RuneCountInString(strings.TrimSpace(p.Text))
 	case *event.CommitsAdded:
 		f.cur = append(f.cur, recapItem(helper.RecapCommit, fmt.Sprintf("%d commit(s) in %s", p.Count, p.Repo)))
-	case *event.PullRequestsUpdated:
-		f.prs = p
 	case *event.CourseRefused:
 		missing := make([]string, 0, len(p.Missing))
 		for _, m := range p.Missing {
@@ -768,14 +765,6 @@ func (f *recapFolder) items() []helper.RecapItem {
 	items := f.cur
 	if f.plan != "" {
 		items = append(items, recapItem(helper.RecapPlan, f.plan))
-	}
-	if f.prs != nil {
-		for _, it := range f.prs.Items {
-			if it.Number > 0 {
-				items = append(items, recapItem(helper.RecapPullRequest,
-					fmt.Sprintf("%s #%d %s (%s)", it.Repo, it.Number, it.Title, it.State)))
-			}
-		}
 	}
 	agent := f.agent
 	if f.errLine && f.prev != "" {
@@ -815,7 +804,7 @@ func (f *recapFolder) running(to int64) {
 
 // reset starts the next turn: never a head one.
 func (f *recapFolder) reset() {
-	f.cur, f.agent, f.prev, f.errLine, f.said, f.plan, f.planOut, f.prs = nil, "", "", false, 0, "", false, nil
+	f.cur, f.agent, f.prev, f.errLine, f.said, f.plan, f.planOut = nil, "", "", false, 0, "", false
 	f.head = false
 }
 
@@ -895,14 +884,14 @@ func (p *recapPacker) result() []recapChunk {
 	return p.chunks
 }
 
-// recapSmall: under recapSmallRunes of owner text and of everything the agent said at top level, and no commit,
-// pull request, spec or plan. The agent's text counts whole, not by its item: a long turn of many short notes that
+// recapSmall: under recapSmallRunes of owner text and of everything the agent said at top level, and no commit, spec
+// or plan. The agent's text counts whole, not by its item: a long turn of many short notes that
 // ended in an error line is no small one.
 func recapSmall(c recapChunk) bool {
 	n := c.said
 	for _, it := range c.items {
 		switch it.Kind {
-		case helper.RecapCommit, helper.RecapPullRequest, helper.RecapSpec, helper.RecapSpecInForce, helper.RecapPlan:
+		case helper.RecapCommit, helper.RecapSpec, helper.RecapSpecInForce, helper.RecapPlan:
 			return false
 		case helper.RecapAgent:
 			continue // in said

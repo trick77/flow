@@ -26,7 +26,7 @@ type mergedAt struct {
 
 // merges are the times a session's course (the data of its last course.updated) stamps a merge, in this cycle or
 // an earlier one: the merge step done, a pull request merged. A build's course and an owner's own session's ship
-// course stamp merges, a spec's never; a course "" or not readable has none. Neither metering_pull_requests nor worktrees.pr_state learns of a merge.
+// course stamp merges, a spec's never; a course "" or not readable has none. metering_pull_requests does not learn of a merge.
 func merges(course string) []time.Time {
 	var c courseMerges
 	if course == "" || json.Unmarshal([]byte(course), &c) != nil {

@@ -385,6 +385,37 @@ func TestMigration0068_existingSessionsBuild(t *testing.T) {
 	}
 }
 
+// 0087 and 0088 keep the sessions and worktrees there are: nothing counted as queued, the worktree without its pull
+// request columns.
+func TestMigration0088_keepsWorktrees(t *testing.T) {
+	path := open(t)
+	db := migrateBefore(t, path, "0087")
+	for _, q := range []string{
+		`INSERT INTO projects (id, name, dir) VALUES ('p1', 'demo', 'demo-p1')`,
+		`INSERT INTO project_repos (id, project_id, full_name, default_branch)
+			VALUES ('r1', 'p1', 'dev/loom', 'main')`,
+		`INSERT INTO sessions (id, project_id, name, provider, model, mode, branch)
+			VALUES ('s', 'p1', 's', 'claude', 'm', 'plan', 'b')`,
+		`INSERT INTO session_worktrees (id, session_id, repo_id, branch, path, base_ref, base_sha)
+			VALUES ('w', 's', 'r1', 'b', '/w', 'origin/main', 'abc')`,
+	} {
+		if _, err := db.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = db.Close()
+	db, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var branch, sha string
+	if err := db.QueryRowContext(t.Context(), `SELECT branch, base_sha FROM session_worktrees WHERE id = 'w'`).
+		Scan(&branch, &sha); err != nil || branch != "b" || sha != "abc" {
+		t.Errorf("worktree %q at %q, %v", branch, sha, err)
+	}
+}
+
 // 0074 makes an OpenCode spec session a build session with no approval, and clears spec_id on every build whose spec_id
 // names no spec session (a continued spec 0072 converted, an OpenCode one converted here); from_spec stays.
 func TestMigration0074_specsClaudeOnly(t *testing.T) {

@@ -202,8 +202,6 @@ export function useDiffPanel({
     ? detail.worktrees.map((w) => ({
         repoId: w.repoId,
         name: w.repo,
-        added: w.added,
-        removed: w.removed,
         path: w.path,
       }))
     : sessionRepos.map((name) => ({ name }));

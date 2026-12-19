@@ -759,14 +759,13 @@ func TestInjectedCommands(t *testing.T) {
 		cmd(t, "6", event.CmdChildReport, event.ChildReport{Session: "c1", Outcome: event.ReportOutcomeDone}),
 		cmd(t, "7", event.CmdReportSent, event.ReportSent{ParentSession: "p", Outcome: event.ReportOutcomeDone}),
 		cmd(t, "8", event.CmdWorktreeAdd, event.WorktreeAdd{Repo: "dev/loom", Branch: "b", Path: "/p", BaseRef: "origin/master"}),
-		cmd(t, "9", event.CmdPullRequestsSet, event.PullRequestsSet{Items: []event.PullRequestItem{{Repo: "dev/loom", Order: 1, State: event.PullRequestStateOpen}}}),
 	} {
 		if r := send(t, f, c); r.Duplicate || r.ID != c.ID {
 			t.Errorf("command %d: %+v", i, r)
 		}
 	}
 	got := kinds(t, f)
-	for _, k := range []string{"session.settings", "gate.started", "child.reported", "session.reported", "pull_requests.updated"} {
+	for _, k := range []string{"session.settings", "gate.started", "child.reported", "session.reported", "worktree.added"} {
 		if !slices.Contains(got, k) {
 			t.Errorf("no %s in %v", k, got)
 		}

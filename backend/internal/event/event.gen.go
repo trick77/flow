@@ -1090,39 +1090,6 @@ type CheckRan struct {
 	Failed []CheckFailure `json:"failed,omitempty"`
 }
 
-// PullRequestState is part of the contract.
-type PullRequestState string
-
-// PullRequestState values.
-const (
-	PullRequestStateNotOpened PullRequestState = "not_opened"
-	PullRequestStateDraft     PullRequestState = "draft"
-	PullRequestStateOpen      PullRequestState = "open"
-	PullRequestStateMerged    PullRequestState = "merged"
-	PullRequestStateClosed    PullRequestState = "closed"
-)
-
-// PullRequestStateValues lists every PullRequestState.
-var PullRequestStateValues = []PullRequestState{PullRequestStateNotOpened, PullRequestStateDraft, PullRequestStateOpen, PullRequestStateMerged, PullRequestStateClosed}
-
-// PullRequestItem is part of the contract.
-type PullRequestItem struct {
-	Repo string `json:"repo"`
-	// Merge order in the set, from 1.
-	Order  int              `json:"order"`
-	Number int              `json:"number,omitempty"`
-	Title  string           `json:"title,omitempty"`
-	URL    string           `json:"url,omitempty"`
-	State  PullRequestState `json:"state"`
-	// Free text from the agent (waits for a release, ...). Provisional: see docs/events.md.
-	Note string `json:"note,omitempty"`
-}
-
-// PullRequestsUpdated is part of the contract.
-type PullRequestsUpdated struct {
-	Items []PullRequestItem `json:"items"`
-}
-
 // GateQueued: A shell call flowd's load admission holds before it runs (docs/architecture.md, Load admission).
 type GateQueued struct {
 	ToolID string `json:"toolId"`
@@ -1359,11 +1326,6 @@ type WorktreeAdd struct {
 	Path    string `json:"path"`
 	BaseRef string `json:"baseRef"`
 	BaseSHA string `json:"baseSha,omitempty"`
-}
-
-// PullRequestsSet is part of the contract.
-type PullRequestsSet struct {
-	Items []PullRequestItem `json:"items"`
 }
 
 // CourseStepId: A step of an orchestrated session's course, in course order. mock (a mock round being built) and
@@ -1965,7 +1927,6 @@ const (
 	CmdReportSent      CommandKind = "report.sent"
 	CmdReportWithdraw  CommandKind = "report.withdraw"
 	CmdWorktreeAdd     CommandKind = "worktree.add"
-	CmdPullRequestsSet CommandKind = "pull_requests.set"
 	CmdCourseOverride  CommandKind = "course.override"
 	CmdShellRun        CommandKind = "shell.run"
 	CmdHostShutdown    CommandKind = "host.shutdown"
@@ -1998,7 +1959,6 @@ var CommandKindInfos = []CommandKindInfo{
 	{Kind: CmdReportSent, Ephemeral: false, Sidecar: false, New: func() any { return new(ReportSent) }},
 	{Kind: CmdReportWithdraw, Ephemeral: false, Sidecar: false, New: func() any { return new(ReportWithdraw) }},
 	{Kind: CmdWorktreeAdd, Ephemeral: false, Sidecar: false, New: func() any { return new(WorktreeAdd) }},
-	{Kind: CmdPullRequestsSet, Ephemeral: false, Sidecar: false, New: func() any { return new(PullRequestsSet) }},
 	{Kind: CmdCourseOverride, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseOverride) }},
 	{Kind: CmdShellRun, Ephemeral: false, Sidecar: false, New: func() any { return new(ShellRun) }},
 	{Kind: CmdHostShutdown, Ephemeral: false, Sidecar: true, New: func() any { return new(HostShutdown) }},
@@ -2045,7 +2005,6 @@ const (
 	KindFilesChanged        EventKind = "files.changed"
 	KindCommitsAdded        EventKind = "commits.added"
 	KindCheckRan            EventKind = "check.ran"
-	KindPullRequestsUpdated EventKind = "pull_requests.updated"
 	KindGateQueued          EventKind = "gate.queued"
 	KindGateStarted         EventKind = "gate.started"
 	KindCourseUpdated       EventKind = "course.updated"
@@ -2111,7 +2070,6 @@ var EventKindInfos = []EventKindInfo{
 	{Kind: KindFilesChanged, Ephemeral: false, Sidecar: false, New: func() any { return new(FilesChanged) }},
 	{Kind: KindCommitsAdded, Ephemeral: false, Sidecar: false, New: func() any { return new(CommitsAdded) }},
 	{Kind: KindCheckRan, Ephemeral: false, Sidecar: false, New: func() any { return new(CheckRan) }},
-	{Kind: KindPullRequestsUpdated, Ephemeral: false, Sidecar: false, New: func() any { return new(PullRequestsUpdated) }},
 	{Kind: KindGateQueued, Ephemeral: false, Sidecar: false, New: func() any { return new(GateQueued) }},
 	{Kind: KindGateStarted, Ephemeral: false, Sidecar: false, New: func() any { return new(GateStarted) }},
 	{Kind: KindCourseUpdated, Ephemeral: false, Sidecar: false, New: func() any { return new(CourseUpdated) }},

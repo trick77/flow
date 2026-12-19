@@ -109,11 +109,9 @@ type Usage interface {
 	GetUsageLimits(w http.ResponseWriter, r *http.Request)
 }
 
-// Review is the review area: diffs and pull requests.
+// Review is the review area: diffs.
 type Review interface {
 	GetSessionDiff(w http.ResponseWriter, r *http.Request)
-	ListPullRequests(w http.ResponseWriter, r *http.Request)
-	RefreshPullRequests(w http.ResponseWriter, r *http.Request)
 }
 
 // Terminals is the terminals area.
@@ -475,12 +473,6 @@ func (n NotImplemented) GetUsageLimits(w http.ResponseWriter, _ *http.Request) {
 
 // GetSessionDiff answers not_implemented.
 func (n NotImplemented) GetSessionDiff(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
-
-// ListPullRequests answers not_implemented.
-func (n NotImplemented) ListPullRequests(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
-
-// RefreshPullRequests answers not_implemented.
-func (n NotImplemented) RefreshPullRequests(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // CreateTerminal answers not_implemented.
 func (n NotImplemented) CreateTerminal(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

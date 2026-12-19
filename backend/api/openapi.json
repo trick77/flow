@@ -550,22 +550,6 @@
         "responses": { "200": { "description": "The diff.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Diff" } } } }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
-    "/api/sessions/{sessionId}/pull-requests": {
-      "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
-      "get": {
-        "tags": ["review"], "operationId": "listPullRequests", "x-flow-area": "review",
-        "summary": "Pull-request set", "description": "One entry per worktree, in merge order.",
-        "responses": { "200": { "$ref": "#/components/responses/PullRequestSet" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
-      }
-    },
-    "/api/sessions/{sessionId}/pull-requests/refresh": {
-      "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
-      "post": {
-        "tags": ["review"], "operationId": "refreshPullRequests", "x-flow-area": "review",
-        "summary": "Refresh pull requests", "description": "Asks GitHub for the current state now.",
-        "responses": { "200": { "$ref": "#/components/responses/PullRequestSet" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
-      }
-    },
     "/api/sessions/{sessionId}/course/override": {
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
       "post": {
@@ -1063,8 +1047,7 @@
       "Project": { "description": "The project.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Project" } } } },
       "Schedule": { "description": "The schedule.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Schedule" } } } },
       "Sandbox": { "description": "The sandbox.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Sandbox" } } } },
-      "Session": { "description": "The session.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } } },
-      "PullRequestSet": { "description": "The pull-request set.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PullRequestSet" } } } }
+      "Session": { "description": "The session.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Session" } } } }
     },
     "schemas": {
       "ErrorCode": {
@@ -2195,16 +2178,6 @@
         "properties": { "head": { "type": "string", "description": "The commit the merge guard lets through: the whole id, 40 or 64 lowercase hex characters." } }
       },
       "SessionList": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/SessionSummary" } } } },
-      "PullRequestState": { "type": "string", "enum": ["not_opened", "draft", "open", "merged", "closed"] },
-      "PullRequest": {
-        "type": "object", "required": ["state"],
-        "properties": {
-          "number": { "type": "integer" },
-          "url": { "type": "string" },
-          "title": { "type": "string" },
-          "state": { "$ref": "#/components/schemas/PullRequestState" }
-        }
-      },
       "Worktree": {
         "type": "object", "required": ["repoId", "repo", "branch", "path", "baseRef"],
         "properties": {
@@ -2212,10 +2185,7 @@
           "repo": { "type": "string", "description": "owner/name" },
           "branch": { "type": "string" },
           "path": { "type": "string" },
-          "baseRef": { "type": "string" },
-          "added": { "type": "integer", "description": "Lines added against the base, for the repositories card." },
-          "removed": { "type": "integer" },
-          "pullRequest": { "$ref": "#/components/schemas/PullRequest" }
+          "baseRef": { "type": "string" }
         }
       },
       "Session": {
@@ -2941,20 +2911,6 @@
           "truncated": { "type": "boolean", "description": "Files left out past the file-count or size limit." }
         }
       },
-      "PullRequestEntry": {
-        "type": "object", "required": ["repoId", "repo", "order", "state"],
-        "properties": {
-          "repoId": { "type": "string" },
-          "repo": { "type": "string" },
-          "order": { "type": "integer" },
-          "number": { "type": "integer" },
-          "url": { "type": "string" },
-          "title": { "type": "string" },
-          "state": { "$ref": "#/components/schemas/PullRequestState" },
-          "note": { "type": "string" }
-        }
-      },
-      "PullRequestSet": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/PullRequestEntry" } } } },
       "TerminalCreate": {
         "type": "object", "required": ["projectId", "sessionId", "cols", "rows"],
         "properties": {

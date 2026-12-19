@@ -193,8 +193,8 @@ func entryTexts(t *testing.T, r *rig, id string) []string {
 
 func long(n int) string { return strings.Repeat("x", n) }
 
-// A quiet session's finished turn is recapped once: the owner's message, the commits and the last pull request
-// snapshot, and the turn's last top-level reply; no subagent text, no child's report. The entry and the recap are
+// A quiet session's finished turn is recapped once: the owner's message, the commits and the turn's last
+// top-level reply; no subagent text, no child's report. The entry and the recap are
 // stored, the cursor stands at the turn's end, and the sidebar gets the recap.
 func TestRecap_quietTurn(t *testing.T) {
 	r, now, rc, lg := recapRig(t)
@@ -206,11 +206,6 @@ func TestRecap_quietTurn(t *testing.T) {
 		sub,
 		recapEv(t, 4, event.KindMessageUser, event.UserMessage{Text: "child report", Origin: event.MessageOriginChildReport}),
 		recapEv(t, 5, event.KindCommitsAdded, event.CommitsAdded{Repo: "trick77/toolkit", Count: 2}),
-		recapEv(t, 6, event.KindPullRequestsUpdated, event.PullRequestsUpdated{Items: []event.PullRequestItem{
-			{Repo: "trick77/toolkit", Number: 6, Title: "Old", State: event.PullRequestStateDraft}}}),
-		recapEv(t, 7, event.KindPullRequestsUpdated, event.PullRequestsUpdated{Items: []event.PullRequestItem{
-			{Repo: "trick77/toolkit", Number: 7, Title: "Rename", State: event.PullRequestStateOpen},
-			{Repo: "trick77/ship", State: event.PullRequestStateNotOpened}}}),
 		recapEv(t, 8, event.KindAssistantText, []byte(`not an object`)),
 		agentText(t, 9, "final reply"),
 		turnEnd(t, 10),
@@ -228,7 +223,6 @@ func TestRecap_quietTurn(t *testing.T) {
 	want := []helper.RecapItem{
 		{Kind: helper.RecapOwner, Text: "Rename the project"},
 		{Kind: helper.RecapCommit, Text: "2 commit(s) in trick77/toolkit"},
-		{Kind: helper.RecapPullRequest, Text: "trick77/toolkit #7 Rename (open)"},
 		{Kind: helper.RecapAgent, Text: "final reply"},
 	}
 	if in[0].Title != "t" || len(in[0].Entries) != 0 || !slices.Equal(in[0].Delta, want) {
@@ -1331,15 +1325,14 @@ func TestRecap_skipAfterRunningEntry(t *testing.T) {
 	}
 }
 
-// A running look that read past a turn's end stores an entry ending between turns (a pull request snapshot after the
+// A running look that read past a turn's end stores an entry ending between turns (commits logged after the
 // turn.ended): the turn.started that follows says the next turn is no rest of a running one, its short reply stays a
 // small stage.
 func TestRecap_cursorBetweenTurns(t *testing.T) {
 	r, now, rc, lg := recapRig(t)
 	start := *now
 	id := runningSession(t, r, lg, []event.Event{owner(t, 1, long(300)), agentText(t, 2, "done"), turnEnd(t, 3),
-		recapEv(t, 4, event.KindPullRequestsUpdated, event.PullRequestsUpdated{Items: []event.PullRequestItem{
-			{Repo: "trick77/flow", Number: 7, Title: "fix", State: event.PullRequestStateOpen}}})}, start)
+		recapEv(t, 4, event.KindCommitsAdded, event.CommitsAdded{Repo: "trick77/flow", Count: 1})}, start)
 	*now = start.Add(15 * time.Minute)
 	if n := recapPass(t, r); n != 1 || row(t, r, id).RecapSeq != 4 {
 		t.Fatalf("running look stored %d, cursor %d", n, row(t, r, id).RecapSeq)

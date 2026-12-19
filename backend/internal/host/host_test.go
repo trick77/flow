@@ -364,7 +364,6 @@ func TestOtherCommandsAndDrafts(t *testing.T) {
 		cmd(t, "g2", event.CmdGateUpdate, event.GateUpdate{State: event.GateStateStarted, ToolID: "t1"}),
 		cmd(t, "s1", event.CmdSettingsSet, event.SettingsSet{Model: "m"}),
 		cmd(t, "w1", event.CmdWorktreeAdd, event.WorktreeAdd{Repo: "a/b", Branch: "x", Path: "/p", BaseRef: "origin/main"}),
-		cmd(t, "p1", event.CmdPullRequestsSet, event.PullRequestsSet{Items: []event.PullRequestItem{}}),
 		cmd(t, "c1", event.CmdChildStart, event.ChildStart{Session: "c", Title: "t", Repos: []string{}, Mode: "auto"}),
 		cmd(t, "c2", event.CmdChildReport, event.ChildReport{Session: "c", Outcome: "done"}),
 		cmd(t, "c3", event.CmdReportSent, event.ReportSent{ParentSession: "p", Outcome: "done"}),

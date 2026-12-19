@@ -442,8 +442,7 @@ func (s *Service) worktreesOnce(ctx context.Context, se Session) func() ([]Workt
 	return sync.OnceValues(func() ([]Worktree, error) { return s.Store.Worktrees(ctx, workplaceID(se)) })
 }
 
-// peerMatches reports whether query is in the session's texts, branches, pull request titles, project or repository
-// names, whatever the case; an empty one always is. What is not on the row is read only when the row does not match.
+// peerMatches reports whether query is in the session's texts, branches, project or repository names, whatever the case; an empty one always is. What is not on the row is read only when the row does not match.
 func (s *Service) peerMatches(ctx context.Context, se Session, worktrees func() ([]Worktree, error),
 	names nameCache, query string) (bool, error) {
 	query = strings.ToLower(query)
@@ -465,7 +464,7 @@ func (s *Service) peerMatches(ctx context.Context, se Session, worktrees func() 
 	}
 	in := append([]string{project}, repos...)
 	for _, w := range wts {
-		in = append(in, w.Branch, w.PRTitle)
+		in = append(in, w.Branch)
 	}
 	return slices.ContainsFunc(in, matches), nil
 }

@@ -92,9 +92,7 @@ var Routes = []Route{
 	{"POST", "/api/sessions/{sessionId}/plans/{requestId}", "replyPlan", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.ReplyPlan }},
 
 	{"GET", "/api/sessions/{sessionId}/repos/{repoId}/diff", "getSessionDiff", "review", false, false, func(a *Areas) http.HandlerFunc { return a.Review.GetSessionDiff }},
-	{"GET", "/api/sessions/{sessionId}/pull-requests", "listPullRequests", "review", false, false, func(a *Areas) http.HandlerFunc { return a.Review.ListPullRequests }},
 	{"POST", "/api/sessions/{sessionId}/course/override", "overrideCourse", "timeline", false, false, func(a *Areas) http.HandlerFunc { return a.Timeline.OverrideCourse }},
-	{"POST", "/api/sessions/{sessionId}/pull-requests/refresh", "refreshPullRequests", "review", false, false, func(a *Areas) http.HandlerFunc { return a.Review.RefreshPullRequests }},
 
 	{"POST", "/api/terminals", "createTerminal", "terminals", false, false, func(a *Areas) http.HandlerFunc { return a.Terminals.CreateTerminal }},
 	{"GET", "/api/terminals/{terminalId}/ws", "attachTerminal", "terminals", false, false, func(a *Areas) http.HandlerFunc { return a.Terminals.AttachTerminal }},

@@ -261,7 +261,7 @@ func TestValidate(t *testing.T) {
 
 func TestGoName(t *testing.T) {
 	for in, want := range map[string]string{
-		"toolId": "ToolID", "costUsd": "CostUSD", "pull_requests.updated": "PullRequestsUpdated",
+		"toolId": "ToolID", "costUsd": "CostUSD", "rate_limits.updated": "RateLimitsUpdated",
 		"subscription_token": "SubscriptionToken", "mcp": "MCP", "HTTPServer": "HTTPServer", "baseSha": "BaseSHA",
 		"session/x-y": "SessionXY",
 	} {

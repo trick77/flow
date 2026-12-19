@@ -21,7 +21,6 @@ const (
 	RecapOwner       = "person"        // a message of the person (or of the parent session to its child)
 	RecapAgent       = "agent"         // the agent's last reply of a turn (of a running one: its latest so far)
 	RecapCommit      = "commit"        // commits added
-	RecapPullRequest = "pull_request"  // a pull request opened or changed
 	RecapMergeGuard  = "merge_guard"   // Flow refused a merge, or the person let a commit through
 	RecapSpec        = "spec"          // the approved spec a message carried: its title and the plan's start
 	RecapSpecInForce = "spec_in_force" // the built spec a revision session is to change: its title and the plan's start
@@ -75,7 +74,7 @@ type RecapResult struct {
 
 const recapPrompt = "You keep the log of a coding session between a person and a coding agent. You get the " +
 	"session's title, the log entries written so far, and what happened since the last entry: the person's " +
-	"messages, the agent's final reply of each turn, commits, pull requests, merges Flow's merge guard " +
+	"messages, the agent's final reply of each turn, commits, merges Flow's merge guard " +
 	"refused or the person let through, and, when there is one, the start of the approved spec the session " +
 	"builds or of the plan the agent proposed. When the input says the last turn is still running, its reply " +
 	"is the agent's latest so far and the entry says what is under way and what is done, never that it is " +

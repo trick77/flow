@@ -858,25 +858,6 @@ export interface CheckRan {
   failed?: CheckFailure[];
 }
 
-export type PullRequestState = "not_opened" | "draft" | "open" | "merged" | "closed";
-export const PULL_REQUEST_STATE_VALUES: readonly PullRequestState[] = ["not_opened", "draft", "open", "merged", "closed"];
-
-export interface PullRequestItem {
-  repo: string;
-  /** Merge order in the set, from 1. */
-  order: number;
-  number?: number;
-  title?: string;
-  url?: string;
-  state: PullRequestState;
-  /** Free text from the agent (waits for a release, ...). Provisional: see docs/events.md. */
-  note?: string;
-}
-
-export interface PullRequestsUpdated {
-  items: PullRequestItem[];
-}
-
 /** A shell call flowd's load admission holds before it runs (docs/architecture.md, Load admission). */
 export interface GateQueued {
   toolId: string;
@@ -1084,10 +1065,6 @@ export interface WorktreeAdd {
   path: string;
   baseRef: string;
   baseSha?: string;
-}
-
-export interface PullRequestsSet {
-  items: PullRequestItem[];
 }
 
 /**
@@ -1720,7 +1697,6 @@ export interface CommandPayloads {
   "report.sent": ReportSent;
   "report.withdraw": ReportWithdraw;
   "worktree.add": WorktreeAdd;
-  "pull_requests.set": PullRequestsSet;
   "course.override": CourseOverride;
   "shell.run": ShellRun;
   "host.shutdown": HostShutdown;
@@ -1751,7 +1727,6 @@ export const COMMAND_KINDS: readonly CommandKind[] = [
   "report.sent",
   "report.withdraw",
   "worktree.add",
-  "pull_requests.set",
   "course.override",
   "shell.run",
   "host.shutdown",
@@ -1808,7 +1783,6 @@ export interface EventPayloads {
   "files.changed": FilesChanged;
   "commits.added": CommitsAdded;
   "check.ran": CheckRan;
-  "pull_requests.updated": PullRequestsUpdated;
   "gate.queued": GateQueued;
   "gate.started": GateStarted;
   "course.updated": CourseUpdated;
@@ -1872,7 +1846,6 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "files.changed",
   "commits.added",
   "check.ran",
-  "pull_requests.updated",
   "gate.queued",
   "gate.started",
   "course.updated",
