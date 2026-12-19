@@ -11,12 +11,12 @@ import { useTranslation } from "react-i18next";
 
 import type { AgentCatalog, ErrorCode, Provider } from "../api/types.gen";
 import type { TurnOrigin } from "../contract/events.gen";
-import { formatNumber } from "../i18n/format";
+import { formatClock, formatNumber } from "../i18n/format";
 import { Icon, type IconName } from "../shell/Icon";
 import { usePopup } from "../shell/useMenu";
 import type { BackgroundKind, BackgroundTask } from "../timeline/fold";
 import { OpenSession } from "../timeline/SessionLink";
-import { useFormatDuration, useNow } from "../timeline/time";
+import { useNow } from "../timeline/time";
 import { useToolName } from "../timeline/toolName";
 import { capabilitiesOf, taskStoppable } from "./catalog";
 import { TaskOutputView } from "./TaskOutput";
@@ -343,7 +343,6 @@ function TaskList({
   const { t } = useTranslation("composer");
   const toolName = useToolName();
   const now = useNow();
-  const duration = useFormatDuration();
   return (
     <ul className="bg-tasks" ref={listRef}>
       {tasks.map((task) => {
@@ -418,7 +417,7 @@ function TaskList({
             )}
             <span className="bg-side">
               {!Number.isNaN(start) && (
-                <span className="bg-el">{duration(now - start)}</span>
+                <span className="bg-el">{formatClock(now - start)}</span>
               )}
               {stopButton(task)}
             </span>

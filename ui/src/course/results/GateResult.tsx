@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import type { CourseStep } from "../../api/types.gen";
-import { useFormatDuration } from "../../timeline/time";
+import { formatClock } from "../../i18n/format";
 import { Mark } from "../Dot";
 import { short, timeOf } from "../model";
 
@@ -17,9 +17,8 @@ export function GateResult({
   ms?: number;
 }) {
   const { t } = useTranslation("course");
-  const duration = useFormatDuration();
   if (step.state !== "done" || !step.commit) return null;
-  const tail = [ms !== undefined ? duration(ms) : "", timeOf(step.at)]
+  const tail = [ms !== undefined ? formatClock(ms) : "", timeOf(step.at)]
     .filter((s) => s !== "")
     .join(t("res.sep"));
   return (

@@ -11,6 +11,7 @@ import type {
   UsageTotals,
 } from "../api/types.gen";
 import {
+  formatClock,
   formatCompact,
   formatNumber,
   formatShare,
@@ -20,7 +21,7 @@ import {
 import { useAgentName } from "../shell/agents";
 import { Icon } from "../shell/Icon";
 import type { TurnWork } from "../timeline/fold";
-import { useFormatDuration, useNow } from "../timeline/time";
+import { useNow } from "../timeline/time";
 import { anyModelLabel, modelLabel } from "./catalog";
 import {
   allTokens,
@@ -304,7 +305,6 @@ function Running({
   children?: ReactNode;
 }) {
   const { t } = useTranslation("composer");
-  const duration = useFormatDuration();
   const now = useNow();
   const started = startedAt === undefined ? NaN : Date.parse(startedAt);
   const { tools, tokens } = work;
@@ -314,7 +314,7 @@ function Running({
       <div className="usage-facts">
         {!Number.isNaN(started) && (
           <span>
-            {t("usageRunningFor", { duration: duration(now - started) })}
+            {t("usageRunningFor", { duration: formatClock(now - started) })}
           </span>
         )}
         <span>
@@ -383,7 +383,6 @@ function Head({
   children?: ReactNode;
 }) {
   const { t } = useTranslation("composer");
-  const duration = useFormatDuration();
   const now = useNow();
   const { total } = money(usage);
   const { turns } = usage.totals;
@@ -403,7 +402,7 @@ function Head({
       )}
       <div className="usage-facts">
         <span>{t("usageTurns", { count: turns, n: formatNumber(turns) })}</span>
-        <span>{t("usageWorking", { duration: duration(durationMs) })}</span>
+        <span>{t("usageWorking", { duration: formatClock(durationMs) })}</span>
         <span>
           {usage.linked.length > 0
             ? t("usageTokensFactGroup", { n: tokens })

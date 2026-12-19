@@ -1,8 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import type { CourseUnit } from "../../api/types.gen";
-import { formatNumber } from "../../i18n/format";
-import { useFormatDuration } from "../../timeline/time";
+import { formatClock, formatNumber } from "../../i18n/format";
 import { Mark } from "../Dot";
 import { timeOf } from "../model";
 
@@ -10,7 +9,6 @@ import { timeOf } from "../model";
 // pass before it when counted, how long it took and when it ended.
 export function FixesResult({ runs }: { runs: readonly CourseUnit[] }) {
   const { t } = useTranslation("course");
-  const duration = useFormatDuration();
   if (runs.length === 0) return null;
   return (
     <ul className="rs-list">
@@ -44,7 +42,7 @@ export function FixesResult({ runs }: { runs: readonly CourseUnit[] }) {
               {u.state === "running"
                 ? t("res.since", { at: timeOf(u.at) })
                 : end !== undefined
-                  ? `${duration(u.ms ?? 0)}${t("res.sep")}${timeOf(end)}`
+                  ? `${formatClock(u.ms ?? 0)}${t("res.sep")}${timeOf(end)}`
                   : ""}
             </span>
           </li>

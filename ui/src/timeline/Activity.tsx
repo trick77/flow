@@ -17,7 +17,12 @@ import {
   type ToolKind,
   type TurnTrigger,
 } from "../contract/events.gen";
-import { formatCompact, formatNumber, formatTime } from "../i18n/format";
+import {
+  formatClock,
+  formatCompact,
+  formatNumber,
+  formatTime,
+} from "../i18n/format";
 import { Roll } from "../Roll";
 import { Icon, type IconName } from "../shell/Icon";
 import {
@@ -42,7 +47,7 @@ import {
   type ScheduleFacts,
   type ScheduleTool,
 } from "./schedule";
-import { useFormatDuration, useNow } from "./time";
+import { useNow } from "./time";
 import { shortId } from "../preview/previewLink";
 import { shownStatus, statusClass, statusKey } from "../sidebar/status";
 import { ListedSession, SessionLink } from "./SessionLink";
@@ -485,12 +490,11 @@ const TOOL_ELAPSED_AFTER_MS = 10_000;
 // to be worth saying: a long command is visibly alive.
 function ToolElapsed({ startedAt }: { startedAt: string }) {
   const now = useNow();
-  const duration = useFormatDuration();
   const start = Date.parse(startedAt);
   if (Number.isNaN(start)) return null;
   const ms = now - start;
   if (ms < TOOL_ELAPSED_AFTER_MS) return null;
-  return <Summary>{duration(ms)}</Summary>;
+  return <Summary>{formatClock(ms)}</Summary>;
 }
 
 // TaskStop stops just this background task (a workflow, a subagent, a shell
@@ -569,7 +573,6 @@ function TaskFacts({
   failed: boolean;
 }) {
   const { t } = useTranslation("timeline");
-  const duration = useFormatDuration();
   const runs = taskRuns(task);
   const u = task.usage;
   const parts: ReactNode[] = [];
@@ -581,7 +584,7 @@ function TaskFacts({
   if (runs && task.startedAt !== undefined) {
     parts.push(<TaskElapsed key="clock" startedAt={task.startedAt} />);
   } else if (u?.durationMs !== undefined) {
-    parts.push(duration(u.durationMs));
+    parts.push(formatClock(u.durationMs));
   }
   if (u?.tokens !== undefined && u.tokens > 0) {
     parts.push(
@@ -618,10 +621,9 @@ function TaskFacts({
 // TaskElapsed is a running task's clock from its start.
 function TaskElapsed({ startedAt }: { startedAt: string }) {
   const now = useNow();
-  const duration = useFormatDuration();
   const start = Date.parse(startedAt);
   if (Number.isNaN(start)) return null;
-  return <>{duration(now - start)}</>;
+  return <>{formatClock(now - start)}</>;
 }
 
 // WorkflowHead is a workflow's verb, running or done, and its name.
@@ -703,7 +705,6 @@ function ScheduleHead({
   running: boolean;
 }) {
   const { t } = useTranslation("timeline");
-  const duration = useFormatDuration();
   const f = scheduleFacts(row, tool);
   const verb = t(`scheduleTools.${tool}${running ? "Running" : ""}`);
   let target: ReactNode = null;
@@ -714,10 +715,10 @@ function ScheduleHead({
           <span>
             {f.at !== undefined
               ? t("wakeupWhen", {
-                  duration: duration(f.delayMs),
+                  duration: formatClock(f.delayMs),
                   time: formatWhen(f.at),
                 })
-              : t("wakeupIn", { duration: duration(f.delayMs) })}
+              : t("wakeupIn", { duration: formatClock(f.delayMs) })}
           </span>
         );
       }
@@ -995,7 +996,6 @@ function outputLines(s: string): number {
 // none, its final end repeats the first one's.
 function ShellStatus({ row }: { row: ToolRow }) {
   const { t } = useTranslation("timeline");
-  const duration = useFormatDuration();
   const fin = row.finished;
   if (!fin) return null;
   const code = fin.result?.exitCode;
@@ -1003,7 +1003,7 @@ function ShellStatus({ row }: { row: ToolRow }) {
     // Durations read in whole seconds: under one there is none to tell.
     const took =
       !row.wasDetached && fin.durationMs !== undefined && fin.durationMs >= 1000
-        ? t("separator") + duration(fin.durationMs)
+        ? t("separator") + formatClock(fin.durationMs)
         : "";
     return <Summary tone={tone}>{outcome + took}</Summary>;
   };
@@ -1535,20 +1535,18 @@ export function agentLine(rows: ActivityRow[], startedAt?: string) {
 // without it).
 export function RunningClock({ startedAt }: { startedAt?: string }) {
   const { t } = useTranslation("timeline");
-  const duration = useFormatDuration();
   const now = useNow();
   const start = startedAt ? Date.parse(startedAt) : now;
-  return <>{t("working", { duration: duration(now - start) })}</>;
+  return <>{t("working", { duration: formatClock(now - start) })}</>;
 }
 
 // Clock is the running clock, or "Worked for 2m 14s" with the outcome once
 // the turn is over.
 function Clock({ fold }: { fold: FoldItem }) {
   const { t } = useTranslation("timeline");
-  const duration = useFormatDuration();
   if (fold.running) return <RunningClock startedAt={fold.startedAt} />;
   if (fold.durationMs === undefined) return <>{t("activity")}</>;
-  const label = t("worked", { duration: duration(fold.durationMs) });
+  const label = t("worked", { duration: formatClock(fold.durationMs) });
   const outcome =
     fold.outcome && fold.outcome !== "completed"
       ? t(`outcome.${fold.outcome}`)
