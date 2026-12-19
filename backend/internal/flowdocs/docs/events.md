@@ -548,12 +548,13 @@ Mock pages (`mocks`) list the `.html` files the mock rounds wrote: per round (`r
 path (`file`, as the tool gave it), `added`/`removed` summed over that round's writes of it (a run's from its
 subagent's calls, the orchestrator's own from its write's `tool.finished`), absent while a run or write call that
 writes the page has not ended and when zero. `open` is true exactly while such a run or call has not ended. The
-orchestrator's own write of a page with no entry yet that ends in an error drops the entry it made; a failed write of
-a page listed already only closes it. A run still read as a mock round lists its pages; one that turns out a unit takes them
-out. `to` is the path below the session directory (the parent of a worktree, `worktree.added.path`), a relative path
-read against `session.started.cwd`: `/.scratch/<path>` in the scratch directory, where a mock goes,
-`/<worktree dir>/<path>` in a worktree, which the session's files preview serves; absent
-outside it. At most 32, the oldest dropped; a new cycle keeps them exactly when it keeps the mock step.
+orchestrator's own write of a page with no entry yet that ends in an error drops the entry it made; a failed write of a
+page listed already only closes it. A run's page that none of its writes ended ok for goes with the run's end: it may
+not exist. A run still read as a mock round lists its pages; one that turns out a unit takes them out. `to` is the path
+below the session directory (the parent of a worktree, `worktree.added.path`), a relative path read against
+`session.started.cwd`: `/.scratch/<path>` in the scratch directory, where a mock goes, `/<worktree dir>/<path>` in a
+worktree, which the session's files preview serves; absent outside it. At most 32, the oldest dropped; a new cycle
+keeps them exactly when it keeps the mock step.
 
 Objections (`objections`) are the cycle's plan check passes', `pass` the plan check's `count` when the pass began
 (the highest is the last check's), read from the reviewer's answer in the block

@@ -174,8 +174,9 @@ interface Held {
   uuid: string;
   messageId: string;
   cmd: string;
-  // owner: the owner wrote it, not another session.
-  owner: boolean;
+  // mockSeen: the owner wrote it (not another session), after that many
+  // writes of the mock.
+  mockSeen?: number;
   // pushed: it left for Claude Code; before that it waits for the messages
   // ahead of it whose attachments are read.
   pushed: boolean;
@@ -473,10 +474,12 @@ export class Session {
   // that mode is set.
   private mockWriting = new Set<string>();
   private mockOpened: Promise<void> = Promise.resolve();
-  // mockUnseen: a mock was written since the owner's last message, so the
-  // owner has not answered it (mockDialogHook). Kept across turns: a report
-  // of another session or Claude Code itself may start the next one.
-  private mockUnseen = false;
+  // mockWrites counts the mock files' writes, mockSeen those before the
+  // owner's last message arrived: more writes than that, and the owner has
+  // not answered the mock (mockDialogHook). Kept across turns: a report of
+  // another session or Claude Code itself may start the next one.
+  private mockWrites = 0;
+  private mockSeen = 0;
   // deliveryChain passes user messages waiting for their attachments' files
   // to the prompt stream in order; deliveries counts those still on it.
   private deliveryChain: Promise<void> = Promise.resolve();
@@ -647,7 +650,7 @@ export class Session {
       // of the turn Claude Code began itself, and dropped the announcement:
       // both sides now mean the same turn. Claude Code pulls the message into
       // it and stamps its one result with this uuid.
-      if (owner) this.mockUnseen = false;
+      if (owner) this.mockSeen = this.mockWrites;
       this.turn.uuids = new Set([uuid]);
       this.turn.cmd = cmd;
       this.turn.provider = false;
@@ -668,7 +671,7 @@ export class Session {
       void this.emit(notice("sidecar_busy", "error", { messageId }), cmd);
       return;
     }
-    if (owner) this.mockUnseen = false;
+    if (owner) this.mockSeen = this.mockWrites;
     const turn = this.openTurn(uuid, cmd);
     // A steered message Claude Code has not read is ahead of this one.
     if (this.held.size > 0) turn.unread = uuid;
@@ -707,7 +710,7 @@ export class Session {
       uuid,
       messageId,
       cmd,
-      owner,
+      ...(owner && { mockSeen: this.mockWrites }),
       pushed: false,
       queued: false,
     };
@@ -826,7 +829,8 @@ export class Session {
   // open, in one Claude Code began for it.
   private async read(h: Held): Promise<void> {
     this.dropHeld(h);
-    if (h.owner) this.mockUnseen = false;
+    if (h.mockSeen !== undefined)
+      this.mockSeen = Math.max(this.mockSeen, h.mockSeen);
     const turn = this.turn;
     if (turn === undefined) {
       const own = this.openTurn(h.uuid, h.cmd);
@@ -1127,9 +1131,9 @@ export class Session {
         end: (id) => this.mockWriterEnd(id),
         open: () => this.mockWriting.size > 0,
         wrote: () => {
-          this.mockUnseen = true;
+          this.mockWrites++;
         },
-        unseen: () => this.mockUnseen,
+        unseen: () => this.mockWrites > this.mockSeen,
       },
       env: this.deps.env,
       stderr: this.deps.stderr,

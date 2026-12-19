@@ -60,7 +60,7 @@ func TestSpec_shape(t *testing.T) {
 	l := newSpecLog(t)
 	wantIDs(t, l.f.Steps(nil), event.CourseStepIdPlan, event.CourseStepIdPlanCheck)
 	// The mock-writer's run is a mock round, whatever it writes; only its pages are listed.
-	l.agent("m1", "mock-writer").wrote("m1", "w1", "mocks/x.html").wrote("m1", "w2", "mocks/x.css")
+	l.agent("m1", "mock-writer").edit("m1", "w1", "mocks/x.html", 1, 0).wrote("m1", "w2", "mocks/x.css")
 	want(t, l.f.Steps(nil), event.CourseStepIdMock, event.CourseStateRunning, 1)
 	l.done("m1").turnEnded()
 	steps := l.f.Steps(nil)
@@ -166,24 +166,41 @@ func specReplay(l *log) *Fold {
 	return f
 }
 
+// A page whose every write failed or never ended is listed while its run goes on, and gone with the run's end.
+func TestSpec_mockPageNeverWritten(t *testing.T) {
+	l := newSpecLog(t)
+	l.agent("m1", "mock-writer").edit("m1", "w1", "m/x.html", 3, 0).wrote("m1", "w2", "m/failed.html")
+	l.parent = "m1"
+	l.ended("w2", event.ToolStatusError, 1)
+	l.parent = ""
+	l.wrote("m1", "w3", "m/cut.html")
+	if m := l.f.Mocks(); len(m) != 3 || !m[2].Open {
+		t.Fatalf("running: mocks %+v", m)
+	}
+	l.done("m1").turnEnded()
+	if m := l.f.Mocks(); len(m) != 1 || m[0].File != "m/x.html" || m[0].Open {
+		t.Fatalf("ended: mocks %+v", m)
+	}
+}
+
 // The lead renders and links the mock after its mock-writer ended: the owner's look begins with the turn's end. The
 // mock-writer runs of one turn are one round, each turn's runs the next.
 func TestSpec_mockReviewWithTheTurn(t *testing.T) {
 	l := newSpecLog(t)
-	l.agent("m1", "mock-writer").wrote("m1", "w1", "m/x.html").done("m1")
+	l.agent("m1", "mock-writer").edit("m1", "w1", "m/x.html", 1, 0).done("m1")
 	want(t, l.f.Steps(nil), event.CourseStepIdMock, event.CourseStateRunning, 1)
 	noLook(t, l.f.Steps(nil))
 	if r := specReplay(l); !reflect.DeepEqual(r.Steps(nil), l.f.Steps(nil)) || !reflect.DeepEqual(r.Spans(), l.f.Spans()) {
 		t.Fatalf("replay steps %+v spans %+v, want %+v %+v", r.Steps(nil), r.Spans(), l.f.Steps(nil), l.f.Spans())
 	}
-	l.agent("m2", "mock-writer").wrote("m2", "w2", "m/y.html").done("m2")
+	l.agent("m2", "mock-writer").edit("m2", "w2", "m/y.html", 1, 0).done("m2")
 	want(t, l.f.Steps(nil), event.CourseStepIdMock, event.CourseStateRunning, 1)
 	noLook(t, l.f.Steps(nil))
 	l.turnEnded()
 	steps := l.f.Steps(nil)
 	want(t, steps, event.CourseStepIdMock, event.CourseStateDone, 1)
 	want(t, steps, event.CourseStepIdMockReview, event.CourseStateRunning, 1)
-	wantSpans(t, l.f.Spans(), sp{event.CourseStepIdMock, 1, true}, sp{event.CourseStepIdMockReview, 7, false})
+	wantSpans(t, l.f.Spans(), sp{event.CourseStepIdMock, 1, true}, sp{event.CourseStepIdMockReview, 9, false})
 	if m := l.f.Mocks(); len(m) != 2 || m[0].Round != 1 || m[1].Round != 1 {
 		t.Fatalf("mocks %+v", m)
 	}
@@ -200,8 +217,8 @@ func TestSpec_mockReviewWithTheTurn(t *testing.T) {
 	want(t, steps, event.CourseStepIdMockReview, event.CourseStateRunning, 2)
 	wantBacks(t, l.f.Backs(nil), back(event.CourseStepIdMockReview, event.CourseStepIdMock, 1))
 	wantSpans(t, l.f.Spans(),
-		sp{event.CourseStepIdMock, 1, true}, sp{event.CourseStepIdMockReview, 7, true},
-		sp{event.CourseStepIdMock, 8, true}, sp{event.CourseStepIdMockReview, 11, false})
+		sp{event.CourseStepIdMock, 1, true}, sp{event.CourseStepIdMockReview, 9, true},
+		sp{event.CourseStepIdMock, 10, true}, sp{event.CourseStepIdMockReview, 13, false})
 
 	r := specReplay(l)
 	if !reflect.DeepEqual(r.Steps(nil), l.f.Steps(nil)) || !reflect.DeepEqual(r.Spans(), l.f.Spans()) {

@@ -184,14 +184,15 @@ func (f *Fold) trackEnded(at time.Time, p *event.ToolFinished) {
 			u.State = event.CourseUnitStateFailed
 		}
 	case t.round > 0:
-		f.fig.mocks = f.mockPages(f.fig.mocks, t)
+		f.fig.mocks = f.mockPages(f.fig.mocks, t, true)
 	}
 }
 
-// mockPages adds the pages a run of a mock round wrote to list.
-func (f *Fold) mockPages(list []event.CourseMockFile, t *track) []event.CourseMockFile {
+// mockPages adds the pages a run of a mock round writes to list; of one that ended only those a write of it ended ok
+// for: the rest may not exist.
+func (f *Fold) mockPages(list []event.CourseMockFile, t *track, ended bool) []event.CourseMockFile {
 	for _, w := range t.files {
-		if html(w.path) {
+		if html(w.path) && (w.ok || !ended) {
 			list = f.addMock(list, t.round, w.path, w.added, w.removed)
 		}
 	}
@@ -399,7 +400,7 @@ func (f *Fold) Mocks() []event.CourseMockFile {
 	}
 	for _, r := range f.runs {
 		if t := f.trackOf(r.tool); r.mock && t != nil && t.round > 0 {
-			out = f.mockPages(out, t)
+			out = f.mockPages(out, t, false)
 			for _, w := range t.files {
 				open = append(open, mockKey{t.round, w.path})
 			}

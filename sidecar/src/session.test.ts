@@ -3138,7 +3138,8 @@ describe("a spec session's mock-writer", () => {
   // the lead); their decisions go to writes. Wrote: that Write's
   // PostToolUse hooks. Ask, Plan: the lead's AskUserQuestion, ExitPlanMode,
   // likewise. End: the turn ends and a message of the origin named begins the
-  // next one; Steer: one is read into the running turn.
+  // next one; Steer: one is read into the running turn;
+  // Steered, Read: the same in two steps.
   type Step = [
     (
       | "PreToolUse"
@@ -3151,6 +3152,8 @@ describe("a spec session's mock-writer", () => {
       | "Plan"
       | "End"
       | "Steer"
+      | "Steered"
+      | "Read"
     ),
     string,
     string,
@@ -3175,6 +3178,7 @@ describe("a spec session's mock-writer", () => {
     const sdk = fakeSDK([
       async (ctx) => {
         let u = await ctx.next();
+        let steered: typeof u;
         ctx.emit(init());
         for (const [event, id, type] of steps) {
           if (event === "Result") {
@@ -3207,14 +3211,20 @@ describe("a spec session's mock-writer", () => {
             after.push([...ctx.modes]);
             continue;
           }
-          if (event === "Steer") {
+          if (event === "Steer" || event === "Steered") {
             h.send("message.send", {
               messageId: id,
               text: "x",
               origin: type,
               whenBusy: "steer",
             });
-            const steered = await ctx.next();
+            steered = await ctx.next();
+            if (event === "Steered") {
+              after.push([...ctx.modes]);
+              continue;
+            }
+          }
+          if (event === "Steer" || event === "Read") {
             ctx.emit({
               ...base,
               type: "command_lifecycle",
@@ -3429,6 +3439,18 @@ describe("a spec session's mock-writer", () => {
       ["Ask", "q1", ""],
       ["End", "m3", "user"],
       ["Ask", "q2", ""],
+    ]);
+    expect(t.writes).toEqual([REFUSED]);
+  });
+
+  it("takes a message steered in before the mock was written for no answer to it", async () => {
+    const t = await turn({}, [
+      ["PreToolUse", "a1", "mock-writer"],
+      ["Steered", "m2", "user"],
+      ["Wrote", "w1", "mock-writer"],
+      ["PostToolUse", "a1", "mock-writer"],
+      ["Read", "m2", ""],
+      ["Ask", "q1", ""],
     ]);
     expect(t.writes).toEqual([REFUSED]);
   });
