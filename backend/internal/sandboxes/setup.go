@@ -392,7 +392,21 @@ func (m *Manager) syncRepo(ctx context.Context, api flowdproto.API, p projects.P
 		Limits: m.setupLimits(), TimeoutSeconds: int(m.setupTimeout() / time.Second)}
 	t0 := time.Now()
 	jctx, cancel := context.WithTimeout(ctx, m.setupTimeout()+setupGrace)
-	st, err := m.waitJobRunning(jctx, api, spec, func() { steps.set(apitypes.SandboxStepSetupScript, r.FullName) })
+	// A no-start reconnect (steps nil) holds the sandbox's lock for a script that really runs, up to its time limit:
+	// counted busy and bringing for that stretch only, so the card says why Delete and Rebuild answer sandbox_busy and
+	// Warm does not wait behind it. A kept result's answer stays uncounted (no flash at every read).
+	var held *op
+	st, err := m.waitJobRunning(jctx, api, spec, func() {
+		if steps == nil {
+			m.setBringing(true)
+			held = m.beginOp()
+		}
+		steps.set(apitypes.SandboxStepSetupScript, r.FullName)
+	})
+	if held != nil {
+		m.setBringing(false)
+		held.end()
+	}
 	cancel()
 	steps.set("", "")
 	if err != nil {
