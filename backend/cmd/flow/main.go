@@ -76,6 +76,10 @@ const shutdownTimeout = 15 * time.Second
 // this is only their way out (a metering write under way ends with it too).
 const titleFlushTimeout = 5 * time.Second
 
+// sandboxWaitTimeout bounds the shutdown's wait for the sandbox manager's background work: a bring-up runs for
+// minutes past a cancel, and compose's stop gives the whole shutdown 10 s.
+const sandboxWaitTimeout = 3 * time.Second
+
 // pushWaitTimeout bounds the wait for push deliveries under way at shutdown, before the database closes.
 const pushWaitTimeout = 5 * time.Second
 
@@ -253,7 +257,9 @@ func serve(logs *logstore.Store) (err error) {
 			chatSvc.Wait()
 			manager.WaitAutoUpdate()
 			manager.WaitJanitor()
-			manager.WaitBackground()
+			if !manager.WaitBackground(sandboxWaitTimeout) {
+				slog.Warn("sandbox bring-up or cleanup still running at shutdown")
+			}
 			<-previewPushed
 			<-backedUp
 			<-sampled

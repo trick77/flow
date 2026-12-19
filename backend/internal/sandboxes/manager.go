@@ -434,11 +434,25 @@ func (m *Manager) base() context.Context {
 	return context.Background()
 }
 
-// WaitBackground waits for the work the manager started in the background (bring-ups, project setups, cleanups,
-// Warmed hooks); cancel Base first.
-func (m *Manager) WaitBackground() {
-	m.setups.Wait()
-	m.cleaning.Wait()
+// WaitBackground waits at most d for the work the manager started in the background (bring-ups, project setups,
+// cleanups, Warmed hooks); cancel Base first. A bring-up past its lock wait goes on without Base (bounded by
+// bringTimeout, minutes) and the Warmed hook's sweeps do too: past d it is left, false, and the next start's
+// Reconcile settles what it did not record.
+func (m *Manager) WaitBackground(d time.Duration) bool {
+	done := make(chan struct{})
+	go func() {
+		m.setups.Wait()
+		m.cleaning.Wait()
+		close(done)
+	}()
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-done:
+		return true
+	case <-t.C:
+		return false
+	}
 }
 
 // op is one counted operation on the sandbox (beginOp).
