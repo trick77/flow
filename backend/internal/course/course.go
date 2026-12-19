@@ -831,7 +831,8 @@ func (f *Fold) apply(e event.Event) {
 		}
 	case *event.QuestionAsked:
 		// A spec session asks about the mock in the turn that wrote it: the owner looks at it now, not at the turn's end.
-		if f.spec && f.mockTurn != "" {
+		// With no page written there is nothing to look at: the round goes on.
+		if f.spec && f.mockTurn != "" && f.mockPageDone() {
 			f.mockBuilt(at)
 		}
 	case *event.PlanProposed:

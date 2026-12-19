@@ -230,6 +230,12 @@ func (f *Fold) mockWrite(tool, file string) {
 	f.fig.calls[tool] = mockCall{k, added}
 }
 
+// mockPageDone reports whether the mock round running has a page whose write ended.
+func (f *Fold) mockPageDone() bool {
+	round := max(f.steps[event.CourseStepIdMock].rounds, 1)
+	return slices.ContainsFunc(f.Mocks(), func(m event.CourseMockFile) bool { return m.Round == round && !m.Open })
+}
+
 // mockAt is the index of a page's entry in the mocks, -1: none.
 func (f *Fold) mockAt(k mockKey) int {
 	return slices.IndexFunc(f.fig.mocks, func(m event.CourseMockFile) bool { return m.Round == k.round && m.File == k.file })

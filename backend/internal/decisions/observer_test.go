@@ -272,6 +272,27 @@ func TestMockReviewReply(t *testing.T) {
 	}
 }
 
+// The owner answers the mock in the agent's dialog: the question's words and the answer's are the reply.
+func TestMockReviewReply_inADialog(t *testing.T) {
+	f := newFixture(t, Info{Kind: "spec"}, &asker{answers: map[string]decide.Answer{
+		"mock_review_reply": sure("approve")}})
+	f.send(event.KindQuestionAsked, event.QuestionAsked{RequestID: "r1", Questions: []event.Question{
+		{ID: "q0", Text: "Does the mock fit?", Options: []event.QuestionOption{{ID: "o0", Label: "Yes"}, {ID: "o1", Label: "No"}}}}})
+	f.send(event.KindCourseUpdated, course(
+		event.CourseStep{ID: event.CourseStepIdMock, State: event.CourseStateDone, Round: 1},
+		event.CourseStep{ID: event.CourseStepIdMockReview, State: event.CourseStateRunning, Round: 1}))
+	declined := f.send(event.KindQuestionResolved, event.QuestionResolved{RequestID: "r0", Outcome: event.QuestionOutcomeDeclined})
+	seq := f.send(event.KindQuestionResolved, event.QuestionResolved{RequestID: "r1",
+		Outcome: event.QuestionOutcomeAnswered, Answers: []event.Answer{{QuestionID: "q0", OptionIds: []string{"o0"}, Text: "nice"}}})
+	d := f.answered(seq, coursemachine.MockReviewReply)
+	if d.Input != "Does the mock fit?\nAnswer: Yes, nice" || d.Expected != string(coursemachine.ToPlan) {
+		t.Errorf("decision = %+v", d)
+	}
+	if _, ok := f.store.get(declined, coursemachine.MockReviewReply); ok {
+		t.Error("a declined dialog counts as a reply")
+	}
+}
+
 func TestMockReplyOnlyWhileTheMockWaits(t *testing.T) {
 	f := newFixture(t, Info{Kind: "spec"}, &asker{})
 	f.send(event.KindCourseUpdated, course(event.CourseStep{ID: event.CourseStepIdPlan, State: event.CourseStateRunning,

@@ -592,7 +592,7 @@ export function mockWriterHook(w: MockWriterWindow): HookCallback {
 export const MOCK_RUNNING =
   "Flow refused this: the mock is still being written, the owner cannot open it yet. Ask again once the mock-writer has ended.";
 export const MOCK_UNSEEN =
-  "Flow refused this ExitPlanMode: the owner has not answered the mock yet. Put the mock's preview address in your answer and ask with AskUserQuestion whether it fits or what to change; the plan follows the answer.";
+  "Flow refused this ExitPlanMode: the owner has not answered the mock yet. Put the mock's preview address in your answer and ask with AskUserQuestion whether it fits or what to change; the plan follows the answer. If the owner declined that question, do not ask again: end your turn and wait for their message.";
 
 // MOCK_DIALOGS: the calls that ask the owner for a verdict.
 const MOCK_DIALOGS = "AskUserQuestion|ExitPlanMode";
