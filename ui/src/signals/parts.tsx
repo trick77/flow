@@ -122,7 +122,7 @@ export const stepKeys = [
   "stepResult",
 ] as const;
 
-export type StepState = "done" | "skip" | "current" | "wait" | "fail" | "todo";
+type StepState = "done" | "skip" | "current" | "wait" | "fail" | "todo";
 
 const tickClass: Record<StepState, string> = {
   done: "d",
@@ -191,7 +191,7 @@ function resultState(
 
 // activeStep is the step a run is at: the first one not done, else its
 // result.
-export function activeStep(states: StepState[]): number {
+function activeStep(states: StepState[]): number {
   const at = states.findIndex(
     (x) => x === "fail" || x === "wait" || x === "current",
   );

@@ -126,7 +126,7 @@ export interface RawRow extends Placed {
 // Where a task stands: absent while it runs; how it ended (Claude's
 // task_notification status), or paused (task_updated); continued: a later
 // turn runs it again on a row of its own.
-export type TaskStatus =
+type TaskStatus =
   "completed" | "failed" | "stopped" | "paused" | "continued";
 
 // What a task has used so far (Claude's task_progress and task_notification
@@ -138,7 +138,7 @@ export interface TaskUsage {
 }
 
 // Claude's task_type of a workflow script (the Workflow tool).
-export const WORKFLOW_TASK = "local_workflow";
+const WORKFLOW_TASK = "local_workflow";
 
 // What a task row shows besides its status, a call's row and a quiet row
 // alike.
@@ -673,7 +673,7 @@ function legacyDisplay(d: ProviderPassthrough): PassthroughDisplay | undefined {
 // them on that call's row, or on one quiet row per task.
 export const TASK_STARTED = "system/task_started";
 export const TASK_NOTIFICATION = "system/task_notification";
-export const TASK_UPDATED = "system/task_updated";
+const TASK_UPDATED = "system/task_updated";
 // A running task's progress: its usage so far. Like a patch, it never opens
 // a row.
 export const TASK_PROGRESS = "system/task_progress";
@@ -839,7 +839,7 @@ function taskMessage(name: string, raw: unknown): TaskMessage | undefined {
 // job when the adapter knows it. They fold into the same rows as Claude's
 // background tasks.
 export const JOB_STARTED = "job/started";
-export const JOB_ENDED = "job/ended";
+const JOB_ENDED = "job/ended";
 
 const JOB_MESSAGES = new Set([JOB_STARTED, JOB_ENDED]);
 
@@ -2730,7 +2730,7 @@ export function chipTasks(
 // session's preview hosts (short: the session's short id), each once, in
 // the order they appear; null without one. Fenced code counts: agents put
 // addresses there too.
-export function previewOf(text: TextItem, short: string): PreviewItem | null {
+function previewOf(text: TextItem, short: string): PreviewItem | null {
   const ports: PreviewItem["ports"] = [];
   const files: PreviewItem["files"] = [];
   for (const url of findUrls(text.text)) {

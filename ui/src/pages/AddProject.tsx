@@ -18,7 +18,7 @@ import { useDeviceFlow } from "./useDeviceFlow";
 // GitHubSource is what the form can offer for choosing repositories.
 // offer: GitHub can be connected here (expired: it was, and ran out).
 // unknown: the connections could not be read; adding by name still works.
-export type GitHubSource =
+type GitHubSource =
   | { kind: "loading" }
   | { kind: "connected" }
   | { kind: "offer"; expired: boolean }

@@ -164,7 +164,7 @@ function Thumb({
 
 // ImageViewer: one image fitted into the viewport, over a scrim. Escape, the
 // scrim and the close button close it.
-export function ImageViewer({
+function ImageViewer({
   url,
   name,
   onClose,

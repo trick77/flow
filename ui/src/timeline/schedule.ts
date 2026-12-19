@@ -20,7 +20,7 @@ export function scheduleTool(name: string): ScheduleTool | undefined {
 }
 
 // One scheduled prompt as CronList's result lists it.
-export interface ScheduleJob {
+interface ScheduleJob {
   id?: string;
   schedule?: string;
   prompt?: string;

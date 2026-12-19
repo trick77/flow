@@ -12,7 +12,7 @@ import { StampMark } from "./StampMark";
 import "./course.css";
 
 // markerId is the element id of a step's marker: the slip scrolls to it.
-export function markerId(key: string): string {
+function markerId(key: string): string {
   return `mk-${key}`;
 }
 
@@ -32,7 +32,7 @@ export function keyOf(item: MarkerItem): string {
 // MarkState is how a marker reads: done once its pass ended,
 // waiting on the owner, running, or at rest: a pass that never ended in a
 // session that runs no more (a frozen spec, rest).
-export type MarkState = "done" | "wait" | "run" | "rest";
+type MarkState = "done" | "wait" | "run" | "rest";
 
 export function markState(
   item: MarkerItem,
@@ -58,7 +58,7 @@ export function useStepName() {
 // useStepModel is the model a step's latest pass ran on, as the catalog
 // names it: the course's, a spec step's its spec session's while listed;
 // undefined for a step no model runs or one its host told none of.
-export function useStepModel() {
+function useStepModel() {
   const catalog = useLoadedCatalog();
   const listed = useContext(ListedSession);
   return (step: CourseStep | undefined): string | undefined => {

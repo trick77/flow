@@ -469,10 +469,10 @@ const views = new Map<string, number>();
 const dropTimers = new Map<string, ReturnType<typeof setTimeout>>();
 // The message's event follows the answer within moments; a view that comes
 // back later reads the message from the log.
-export const ANSWERED_MS = 10_000;
+const ANSWERED_MS = 10_000;
 // turn.started and session.status follow message.user at once: a bridge
 // this long with no turn means none comes (an idle session's message).
-export const BRIDGE_MS = 2_000;
+const BRIDGE_MS = 2_000;
 
 function updateSends(sessionId: string, fn: (s: Sends) => Sends): void {
   const prev = sendStore.get(sessionId) ?? NO_SENDS;
@@ -655,7 +655,7 @@ export function useSends(sessionId: string, folded: Folded): Sends {
 // and nothing was read after it, or only its turn's start (turn.started
 // and session.status follow it at once). Never while down: the session's
 // row is the truth there.
-export function withSent(
+function withSent(
   base: Folded,
   { list, last }: Sends,
   down: boolean,
@@ -700,7 +700,7 @@ export function withSent(
 // shownPreview is a preview as shown with the session's live status: its
 // waiting cards stay only while that status waits on the owner, the page
 // being read once (it never hears a request settle).
-export function shownPreview(preview: Folded, status: SessionStatus): Folded {
+function shownPreview(preview: Folded, status: SessionStatus): Folded {
   if (status === "approval" || status === "question" || status === "plan")
     return preview;
   return {

@@ -3,7 +3,7 @@
 // its text lives with the command (idea.ts); this list only names them.
 
 // description is the composer namespace key of its line in the list.
-export const SLASH_COMMANDS = [
+const SLASH_COMMANDS = [
   { name: "idea", description: "slashIdea" },
 ] as const satisfies readonly { name: string; description: string }[];
 

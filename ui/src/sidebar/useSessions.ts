@@ -34,7 +34,7 @@ export type SessionPatch = Partial<
 // The fields of a project the owner's own request sets (updateProject,
 // addProjectRepo, removeProjectRepo); a rename or an added repository also
 // turns a scratch project standard (kind).
-export type ProjectField = "name" | "defaultModel" | "color" | "repos" | "kind";
+type ProjectField = "name" | "defaultModel" | "color" | "repos" | "kind";
 
 // sameField: a project field holds the same value in both (an absent kind is
 // the same as another absent one); repositories are the same when their ids
@@ -54,7 +54,7 @@ export type Answer = AppEvent & {
   was?: Partial<Pick<Project, ProjectField>>;
 };
 
-export interface Lists {
+interface Lists {
   sessions: SessionSummary[];
   projects: Project[];
   // sandbox is the one sandbox all projects run in; undefined until read.

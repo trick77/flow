@@ -50,7 +50,7 @@ export function sameLine(
   return line !== undefined && line === lines.get(b);
 }
 
-export type StreamAction =
+type StreamAction =
   | { type: "event"; event: TypedEvent }
   // Several frames at once, in the order they came: the same state as each
   // applied as an event, with one new events array for all of them.

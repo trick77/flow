@@ -13,11 +13,11 @@ export function tabId(): string {
   return Array.from(bytes, (b) => ALPHABET[b & 63]).join("");
 }
 
-export const PRESENCE_MS = 20_000;
+const PRESENCE_MS = 20_000;
 // IDLE_MS: without input for this long the owner is taken to be away, even
 // with the tab in front (a computer left alone would silence every push on
 // every device).
-export const IDLE_MS = 5 * 60_000;
+const IDLE_MS = 5 * 60_000;
 
 // The input that says the owner is at this tab.
 const INPUT = [

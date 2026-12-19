@@ -27,7 +27,7 @@ export type FlowTool = (typeof FLOW_TOOLS)[number];
 const isFlowTool = (s: string): s is FlowTool =>
   (FLOW_TOOLS as readonly string[]).includes(s);
 
-export type McpName =
+type McpName =
   { flow: FlowTool } | { flow?: undefined; server: string; tool: string };
 
 // mcpName parses an MCP tool's name; undefined for any other tool. OpenCode's

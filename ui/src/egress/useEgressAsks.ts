@@ -4,7 +4,7 @@ import { listEgressAsks } from "../api";
 import type { AppEvent, EgressAsk } from "../api/types.gen";
 import type { StreamFollower } from "../sidebar/useSessions";
 
-export interface EgressAsks {
+interface EgressAsks {
   // asks are the open questions, oldest first.
   asks: EgressAsk[];
   // drop takes a question away at once (its answer was taken) and reads the
@@ -23,7 +23,7 @@ const byAskedAt = (a: EgressAsk, b: EgressAsk) =>
 
 // applyAskEvent is the list after one app event: egress.asked adds its
 // question (once), egress.settled takes it away; others change nothing.
-export function applyAskEvent(list: EgressAsk[], e: AppEvent): EgressAsk[] {
+function applyAskEvent(list: EgressAsk[], e: AppEvent): EgressAsk[] {
   if (e.kind === "egress.asked" && e.egressAsk) {
     const ask = e.egressAsk;
     if (list.some((a) => a.id === ask.id)) return list;

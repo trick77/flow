@@ -129,7 +129,7 @@ export function nextInterval(currentMs: number, o: PollOutcome): number {
 
 // MIN_INTERVAL_MS guards an answer without a usable interval: GitHub's
 // default (RFC 8628, 3.2: 5 seconds).
-export const MIN_INTERVAL_MS = 5000;
+const MIN_INTERVAL_MS = 5000;
 
 // ActiveFlow is a device code being confirmed, in the form the poll loop
 // uses: the expiry as epoch milliseconds by this browser's clock. reconnect:

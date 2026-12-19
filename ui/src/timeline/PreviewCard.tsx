@@ -12,7 +12,7 @@ import type { PreviewItem } from "./fold";
 import { CopyButton } from "./Markdown";
 
 // MAX_FILES: file buttons on a card; the rest are in the header's list.
-export const MAX_FILES = 6;
+const MAX_FILES = 6;
 
 // useWatchPorts tells the session's poll that a card with a port is on
 // screen (in view where the browser can tell, mounted where it cannot): the

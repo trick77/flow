@@ -13,7 +13,7 @@ import type { SessionPatch, SessionsState } from "./useSessions";
 
 // ArchiveAsk is an archive that waits for the owner's confirm: what it would
 // lose, null when that could not be checked (sandbox stopped, check failed).
-export interface ArchiveAsk {
+interface ArchiveAsk {
   sessionId: string;
   check: ArchiveCheck | null;
 }

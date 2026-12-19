@@ -4,7 +4,7 @@ import { readStored } from "../shell/storage";
 // This browser's push subscription: asking for permission, subscribing with
 // the server's key, telling the server, and undoing it. No React here.
 
-export type PushSupport = "supported" | "needsInstall" | "unsupported";
+type PushSupport = "supported" | "needsInstall" | "unsupported";
 
 // PushPermissionError: the owner did not allow notifications. denied is a
 // block in the browser's or device's settings; default a dismissed prompt.

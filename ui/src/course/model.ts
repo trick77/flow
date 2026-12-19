@@ -42,7 +42,7 @@ export function offState(s: CourseState): boolean {
   return s === "off" || s === "none";
 }
 
-export function needsLook(s: CourseStep): boolean {
+function needsLook(s: CourseStep): boolean {
   return LOOK.includes(s.state);
 }
 
@@ -88,7 +88,7 @@ export function checkPass(c: Pick<Course, "steps" | "objections">): number {
 
 // objectionsOf are the objections of one check pass. A host before passes
 // names none: all of them are the last check's.
-export function objectionsOf(
+function objectionsOf(
   c: Pick<Course, "objections">,
   pass: number,
 ): CourseObjection[] {
@@ -283,7 +283,7 @@ export function current(c: Course): CourseStep | undefined {
 export type Mode = "you" | "machine" | "work";
 
 // NowWhy is what makes it so.
-export type NowWhy =
+type NowWhy =
   | "approval"
   | "plan"
   | "question"
@@ -523,7 +523,7 @@ export function acceptanceFact(
 // FactOf is what the fact may read besides the step: the course's results
 // (absent on an older host, then the step's own fact), and whether the
 // course waits on the owner at this step.
-export interface FactOf {
+interface FactOf {
   course?: Course;
   wait?: boolean;
 }

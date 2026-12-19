@@ -72,7 +72,7 @@ export function currentSpecId(
 }
 
 // openRevisionOf is the build's revision not sent yet: one at a time.
-export const openRevisionOf = (buildId: string, sessions: readonly S[]) =>
+const openRevisionOf = (buildId: string, sessions: readonly S[]) =>
   sessions.find(
     (s) => s.revisionOf === buildId && !s.revisionSentAt && !s.archivedAt,
   );

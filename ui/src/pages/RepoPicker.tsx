@@ -37,7 +37,7 @@ export const SEARCH_DELAY_MS = 250;
 
 // LockMark is the mark of a repository that is not public; public ones carry
 // none.
-export function LockMark() {
+function LockMark() {
   const { t } = useTranslation("projects");
   return (
     <span

@@ -45,8 +45,8 @@ import { Joined, useSeparator } from "./parts";
 import { ProjectPicker } from "./ProjectPicker";
 import "./schedules.css";
 
-export const PROMPT_MAX = 4000;
-export const NAME_MAX = 80;
+const PROMPT_MAX = 4000;
+const NAME_MAX = 80;
 // How long the When field rests before its text is read.
 export const PARSE_DELAY_MS = 400;
 

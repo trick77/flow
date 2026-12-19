@@ -8,7 +8,7 @@ export interface Part {
   hit: boolean;
 }
 
-export interface SearchResult {
+interface SearchResult {
   session: SessionSummary;
   title: Part[];
   project: Part[];
@@ -18,7 +18,7 @@ export interface SearchResult {
 }
 
 // How many sessions the palette lists for an empty query, most recent first.
-export const RECENT_LIMIT = 8;
+const RECENT_LIMIT = 8;
 // How many matches it lists at most.
 export const MATCH_LIMIT = 50;
 // How many archived matches it lists below them.
@@ -134,9 +134,9 @@ export function snippet(
 }
 
 // How many projects the palette lists at most.
-export const PROJECT_LIMIT = 8;
+const PROJECT_LIMIT = 8;
 
-export interface ProjectResult {
+interface ProjectResult {
   projectId: string;
   name: Part[];
 }
@@ -160,7 +160,7 @@ export function searchProjects(
 
 // The palette's list and how many sessions matched in all (items holds at
 // most MATCH_LIMIT of them).
-export interface SearchResults {
+interface SearchResults {
   items: SearchResult[];
   total: number;
 }

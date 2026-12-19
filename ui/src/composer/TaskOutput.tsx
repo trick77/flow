@@ -18,14 +18,13 @@ export const OUTPUT_POLL_MS = 1500;
 
 // OUTPUT_PAGES is how many slices a writer faster than one slice per
 // interval gets read back to back before the interval waits again.
-export const OUTPUT_PAGES = 8;
+const OUTPUT_PAGES = 8;
 
 // What the output view says besides the text: reading the first slice,
-// following a running task, none written yet (no output file), the task
-// ended (its last slice read), the sandbox cannot read output, a read
-// failed.
-export type OutputState =
-  "loading" | "live" | "empty" | "ended" | "unavailable" | "failed";
+// following a running task (none written yet included), the task ended (its
+// last slice read), the sandbox cannot read output, a read failed.
+type OutputState =
+  "loading" | "live" | "ended" | "unavailable" | "failed";
 
 // A scroller this close to its end counts as at the end.
 const BOTTOM_SLACK_PX = 4;
@@ -45,7 +44,7 @@ function base64Bytes(data: string): Uint8Array {
 // back to back. Once running turns false one more round takes what the task
 // wrote last, then it stops. Mount it per task (key): its state
 // starts empty.
-export function useTaskOutput(
+function useTaskOutput(
   sessionId: string,
   taskId: string,
   running: boolean,
@@ -121,8 +120,9 @@ export function useTaskOutput(
         // A failed read is told and tried again: the next one goes on where
         // the last good one ended.
         if (code !== "not_found") setState("failed");
-        // No output file yet: the task may still write one.
-        else if (kept === "") setState("empty");
+        // No output file yet: the task may still write one, followed as
+        // live (the view says none was written).
+        else if (kept === "") setState("live");
       }
       timer = setTimeout(() => void poll(), OUTPUT_POLL_MS);
     };

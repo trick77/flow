@@ -31,7 +31,7 @@ export function wayOf(s: WayFacts): Way | undefined {
 // Ladder is what guards a session's work, read from its facts, not its way:
 // an orchestrator from before compositions needed a spec had no plan up
 // front, but its code is reviewed.
-export interface Ladder {
+interface Ladder {
   plan: boolean;
   check: boolean;
   review: boolean;

@@ -9,7 +9,7 @@ import {
 } from "./events.gen";
 
 // VERSION is the contract's major version this build reads.
-export const VERSION = 1;
+const VERSION = 1;
 
 // parseEvent reads one SSE data field. An event of a newer major version or of
 // a kind this build does not know is skipped (null): the server may be newer

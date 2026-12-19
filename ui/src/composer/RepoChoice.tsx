@@ -6,7 +6,7 @@ import { Icon } from "../shell/Icon";
 import { MultiPicker } from "./Picker";
 
 // Up to this many repositories show as chips; more get a menu with search.
-export const CHIP_MAX = 6;
+const CHIP_MAX = 6;
 
 // RepoChoice is which of the project's repositories a new session works
 // in: with one there is nothing to choose and it is named; up to CHIP_MAX

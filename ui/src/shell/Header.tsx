@@ -167,7 +167,7 @@ export interface RepoEntry {
 // ReposMenu is the chip of a session working in several repositories and
 // its menu: each repository with its worktree; choosing one opens
 // its diff (onOpen). Up and Down move, Escape closes.
-export function ReposMenu({
+function ReposMenu({
   branch,
   repos,
   onOpen,

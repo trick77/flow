@@ -535,7 +535,7 @@ export function normaliseInstructions(text: string): string {
 
 // instructionBytes counts the standing instructions as the backend does:
 // normalised, bytes of UTF-8.
-export function instructionBytes(text: string): number {
+function instructionBytes(text: string): number {
   return encoder.encode(normaliseInstructions(text)).length;
 }
 

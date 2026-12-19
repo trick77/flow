@@ -12,7 +12,7 @@ import { ORCHESTRATED, useAgentName } from "./agents";
 import { compositionShortKey, ladderOf, wayOf, type Way } from "./wayOf";
 
 // WayRole is a line of the way's roles: who works, on which model, and how.
-export interface WayRole {
+interface WayRole {
   name: string;
   model: string;
   via: string;

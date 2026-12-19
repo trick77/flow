@@ -32,7 +32,7 @@ export function sandboxStartable(sb?: SandboxLike): boolean {
 
 // The colour of a sandbox's dot: running, in progress, failed, or not
 // running.
-export type SandboxDot = "warm" | "busy" | "failed" | "down";
+type SandboxDot = "warm" | "busy" | "failed" | "down";
 
 // sandboxDot is the one colour rule for the page chip, the sidebar's line
 // and the Settings page's state pill: in progress while an operation

@@ -26,7 +26,7 @@ export interface WebSocketLike {
 export type WebSocketCtor = new (url: string) => WebSocketLike;
 
 // Close codes the server uses (backend internal/terminals/wsterm).
-export const CLOSE_NORMAL = 1000;
+const CLOSE_NORMAL = 1000;
 export const CLOSE_GONE = 4404;
 export const CLOSE_NO_SANDBOX = 4409;
 
@@ -42,7 +42,7 @@ export type TerminalStatus =
   | { kind: "stopped" }
   | { kind: "failed"; code: ErrorCode };
 
-export interface TerminalSessionOptions {
+interface TerminalSessionOptions {
   projectId: string;
   sessionId: string;
   // The emulator's size now; null while it cannot be measured (hidden).

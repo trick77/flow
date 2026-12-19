@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 // REVEAL_GRACE is how long (ms) a page holds its content back for its first
 // reads before it shows what it has, loading notes included.
-export const REVEAL_GRACE = 800;
+const REVEAL_GRACE = 800;
 
 // useReveal says whether a page shows its content: once its first reads are
 // in (ready), or once grace ms have passed without them, and from then on.

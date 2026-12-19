@@ -33,7 +33,7 @@ type S = SessionSummary;
 // session the lead (or its spec) started, or the lead's built spec. Anything
 // but lead is read-only: the owner talks to the lead (a spec built simply,
 // its own lead, is frozen too: specFrozen).
-export type Member = "lead" | "child" | "spec";
+type Member = "lead" | "child" | "spec";
 
 // The order a session belongs to: whose course the slip shows, which session
 // one talks to, where this session stands on it.
@@ -52,7 +52,7 @@ export interface Order {
   member: Member;
 }
 
-export interface PlanningFrom {
+interface PlanningFrom {
   session: S;
   steps: CourseStep[];
   spans: CourseSpan[];
@@ -61,7 +61,7 @@ export interface PlanningFrom {
 // UnitRef is a unit as the units table names it: the code its title gives,
 // else its place among its step's units (n, from 1: the table's res.unit);
 // title is the rest of its title.
-export interface UnitRef {
+interface UnitRef {
   id: string;
   code?: string;
   n: number;
@@ -237,7 +237,7 @@ export interface SlipRow {
   here?: boolean;
 }
 
-export interface SlipStation {
+interface SlipStation {
   station: Station;
   rows: SlipRow[];
   // The most urgent of its rows.
@@ -258,7 +258,7 @@ export interface Slip {
 // SlipStatus is what now() reads beside the lead's summary: the lead's
 // status as its view shows it (the summary's when absent) and the sessions
 // the lead started.
-export interface SlipStatus {
+interface SlipStatus {
   status?: SessionStatus;
   started: readonly Pick<S, "status" | "turnStartedAt">[];
 }
