@@ -146,6 +146,97 @@ func TestArchive_stoppedSandbox(t *testing.T) {
 	}
 }
 
+// cancelAtStop ends the caller's ctx at a stop of session id, at the remove or at the plain one before it, as a browser
+// that reloads does, and answers as a call cut off when its own ctx ended with it.
+type cancelAtStop struct {
+	flowdproto.API
+	id     string
+	remove bool
+	cancel context.CancelFunc
+}
+
+func (c cancelAtStop) StopSession(ctx context.Context, id string, remove bool) error {
+	if id == c.id && remove == c.remove {
+		c.cancel()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return c.API.StopSession(ctx, id, remove)
+}
+
+// A caller that goes away while the worktrees are removed does not stop the archive: every session of the group and
+// those they started are archived, logs closed, previews told.
+func TestArchive_callerGoneMidRemoval(t *testing.T) {
+	for _, drop := range []bool{false, true} {
+		t.Run(fmt.Sprint("drop ", drop), func(t *testing.T) {
+			r, lead := leadRig(t, apitypes.OrchestratedOpencode)
+			c := worker(t, r, "c1", lead)
+			alone := newSession(t, r)
+			var told []string
+			r.svc.Archived = func(id string) { told = append(told, id) }
+			for _, id := range []string{lead.ID, alone} {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				r.svc.Sandboxes = &fakeSandboxesAPI{api: cancelAtStop{API: r.sb.api, id: id, remove: true, cancel: cancel}}
+				if err := r.svc.archive(ctx, id, drop, nil); err != nil {
+					t.Fatalf("archive of %s: %v", id, err)
+				}
+				if ctx.Err() == nil {
+					t.Fatal("the caller never went away")
+				}
+			}
+			for _, id := range []string{lead.ID, c.ID, *lead.SpecID, alone} {
+				if se := row(t, r, id); se.ArchivedAt == nil || !se.RecapClosed || !slices.Contains(told, id) {
+					t.Errorf("%s: archived %v, recap closed %v, told %v", id, se.ArchivedAt != nil, se.RecapClosed, told)
+				}
+			}
+		})
+	}
+}
+
+// A caller that goes away before that, while the session is only stopped, ends the archive with nothing removed.
+func TestArchive_callerGoneBeforeRemoval(t *testing.T) {
+	for _, drop := range []bool{false, true} {
+		r, lead := leadRig(t, apitypes.OrchestratedOpencode)
+		c := worker(t, r, "c1", lead)
+		// Alone, without its spec: the single member's path.
+		if err := r.svc.Store.Archive(t.Context(), *lead.SpecID, false); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		r.svc.Sandboxes = &fakeSandboxesAPI{api: cancelAtStop{API: r.sb.api, id: c.ID, cancel: cancel}}
+		if err := r.svc.archive(ctx, lead.ID, drop, nil); err == nil || ctx.Err() == nil {
+			t.Errorf("drop %v: archived for a caller that went away: %v", drop, err)
+		}
+		st, err := r.sb.api.Session(t.Context(), lead.ID)
+		if err != nil || len(st.Worktrees) == 0 || row(t, r, lead.ID).ArchivedAt != nil || row(t, r, c.ID).ArchivedAt != nil {
+			t.Errorf("drop %v: worktrees %v, %v", drop, st.Worktrees, err)
+		}
+	}
+}
+
+// The session's idle clock goes with its follower at the archive, not left behind for every session there ever was.
+func TestArchive_dropsTheIdleClock(t *testing.T) {
+	r := newRig(t)
+	if err := r.svc.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	id := newSession(t, r)
+	r.svc.Touch(id)
+	if err := r.svc.Archive(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "the idle clock dropped", func() bool {
+		r.svc.mu.Lock()
+		defer r.svc.mu.Unlock()
+		_, follows := r.svc.follows[id]
+		_, clock := r.svc.lastActive[id]
+		return !follows && !clock
+	})
+}
+
 // archiveHTTP archives through the API, with drop=true when drop, and returns the status and the error body.
 func archiveHTTP(t *testing.T, r *rig, id string, drop bool) (int, apitypes.Error) {
 	t.Helper()

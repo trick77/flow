@@ -225,8 +225,7 @@ against targeted escapes.
   own: measured, in auto mode a `flow` tool call beside a subagent call gets no verdict, because the hook's rewrite of
   the Agent call's input voids the classifier's review of the other calls in that response.
   Path: the row's role → `SessionSpec.role`, `composition` and `agents` (name, model, effort per subagent), sent on
-  every start, so flowd takes none of them from its stored spec; an older flowd ignores what it does not know, at
-  worst the session runs as a standard one → `claude.Session` → the start line's `rolePrompt` (its text differs per
+  every start, so flowd takes none of them from its stored spec → `claude.Session` → the start line's `rolePrompt` (its text differs per
   composition), `agents` and `subagentPolicy` (`claude.Role`). The wording (role text, subagent
   descriptions, prompts and tools) lives in `host/claude/roles.go`; an agent definition's empty `tools` list means no
   tools, a missing one all. What Flow enforces: the model and effort of every subagent call (`docs/events.md`, "Subagents
@@ -1485,7 +1484,7 @@ write the address there.
   round, side by side) starts each one's next turn with the version it read and its objections still in its context.
   A spec session has no `end_session`: at the owner's approval (`plan.resolved` approved, mirrored) Flow ends every
   session of the round as `childEnd` would,
-  mid-turn too, beside the mirror (`endSpecReview`); a failure is only logged. The owner's model change (Opus → Sonnet) leaves them warm: the reviewers do not follow the writer's model.
+  mid-turn too, beside the mirror (`endSpecReview`); a failure is tried again until a new plan is proposed or Flow stops. The owner's model change (Opus → Sonnet) leaves them warm: the reviewers do not follow the writer's model.
   A waiting one is still ended by the loop above. The sidecar's unasked calls hold for it (it has role
   text). Its main thread's `send_message` to one of its own review sessions is allowed unasked too ("Check again"), any other
   target asked like any session's in plan, since it can reach the owner's other sessions. The sidecar keeps a set of
@@ -2535,7 +2534,7 @@ OpenCode reports none.
   independent of the janitor) re-reads the image under the sandbox's lock and, the moment being good, records the
   run and drops the instance as Rebuild does. Good is: the owner's switch on (`sandboxAutoUpdate`, Settings, on by
   default), the sandbox warm (a stopped or failed one is never started or touched for it) and nothing working — no
-  session, main or child, with a working turn or in the queue, no send on its way (it may start the host for
+  session, main or child, with a working turn or in the queue, no send on its way and no host start (a send may start the host for
   minutes while the row is still idle), no chat with an answer being produced, no schedule target pending or
   holding a slot. A turn a sandbox stop cut off (failed, its `turn_started_at` kept) runs nowhere and never blocks
   it. Nothing is stopped for it and there is no hard upper bound while something
@@ -2638,8 +2637,7 @@ OpenCode reports none.
   repository changes. One sync at a time, in the warm sandbox; each is a new flowd job, older results pruned. Never
   discards: local changes or commits in the checkout (agents may edit the config) refuse the fast-forward (exit 2 →
   `conflict`), and the last good commit stays in use, as on every failure. Other failures: `upstream` (git, auth:
-  the GitHub App must be installed on the repository; time limit), `sandbox_unavailable` (no warm sandbox),
-  `not_implemented` (an older flowd). Auth: git's credential helper as for every clone, no token in a URL.
+  the GitHub App must be installed on the repository; time limit), `sandbox_unavailable` (no warm sandbox). Auth: git's credential helper as for every clone, no token in a URL.
 - Rebuild never waits for a bring-up: the sandbox lock still held after `LockWait` (2 s) answers `sandbox_busy`
   (`tryLock`). The short wait lets a `Warm` (session followers, an environment push) pass. A follower whose sandbox
   does not run asks again after 2 s, doubling to 30 s, and at once on `sandbox.updated` (as the session stream

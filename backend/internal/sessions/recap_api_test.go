@@ -1,13 +1,16 @@
 package sessions
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/httpapi"
 )
 
 // getRecap asks the API for a session's recap and returns the response.
@@ -46,6 +49,39 @@ func TestRecapEntries(t *testing.T) {
 	if e0.FromSeq != 1 || e0.ToSeq != 4 || e0.Text != "first stage" || e0.CreatedAt.IsZero() ||
 		e1.FromSeq != 5 || e1.ToSeq != 9 || e1.Text != "second stage" {
 		t.Errorf("entries %+v", out.Entries)
+	}
+}
+
+// A token reader gets every recap text redacted, in the recap itself and in the summaries of the list and the session;
+// the signed-in owner gets them as written.
+func TestRecap_redactedViaToken(t *testing.T) {
+	r := newRig(t)
+	id := newSession(t, r)
+	if ok, err := r.svc.Store.AddRecap(t.Context(), id, false, 0, 4, 4, "stage with ghp_AbC123xyz", "recap with ghp_AbC123xyz",
+		time.Now()); err != nil || !ok {
+		t.Fatalf("add: %v %v", ok, err)
+	}
+	api := &API{Service: r.svc}
+	for name, h := range map[string]struct {
+		handle http.HandlerFunc
+		texts  int
+	}{"recap": {api.GetSessionRecap, 2}, "session": {api.GetSession, 1}, "list": {api.ListSessions, 1}} {
+		get := func(ctx context.Context) string {
+			req := httptest.NewRequestWithContext(ctx, "GET", "/", nil)
+			req.SetPathValue("sessionId", id)
+			w := httptest.NewRecorder()
+			h.handle(w, req)
+			if w.Code != http.StatusOK {
+				t.Fatalf("%s: %d %s", name, w.Code, w.Body)
+			}
+			return w.Body.String()
+		}
+		if body := get(t.Context()); strings.Count(body, "ghp_AbC123xyz") != h.texts {
+			t.Errorf("%s for the owner: %s", name, body)
+		}
+		if body := get(httpapi.WithToken(t.Context())); strings.Contains(body, "ghp_") || !strings.Contains(body, "recap with") {
+			t.Errorf("%s for a token: %s", name, body)
+		}
 	}
 }
 

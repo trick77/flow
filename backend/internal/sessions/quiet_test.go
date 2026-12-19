@@ -1,9 +1,12 @@
 package sessions
 
 import (
+	"context"
 	"testing"
 
+	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/store"
 )
 
@@ -84,6 +87,80 @@ func TestQuiet(t *testing.T) {
 			got, err := r.svc.Quiet(t.Context())
 			if err != nil || got != c.quiet {
 				t.Errorf("Quiet = %t, %v; want %t", got, err, c.quiet)
+			}
+		})
+	}
+}
+
+// quietProbe asks Quiet at every call that starts a host or sends it something, and keeps the calls that found it quiet.
+type quietProbe struct {
+	flowdproto.API
+	svc   *Service
+	calls int
+	quiet []string
+}
+
+func (q *quietProbe) ask(ctx context.Context, call string) {
+	q.calls++
+	if ok, err := q.svc.Quiet(ctx); err != nil || ok {
+		q.quiet = append(q.quiet, call)
+	}
+}
+
+func (q *quietProbe) EnsureSession(ctx context.Context, s flowdproto.SessionSpec) (flowdproto.SessionState, error) {
+	q.ask(ctx, "ensure")
+	return q.API.EnsureSession(ctx, s)
+}
+
+func (q *quietProbe) Command(ctx context.Context, c event.Command) (flowdproto.CommandResult, error) {
+	q.ask(ctx, "command")
+	return q.API.Command(ctx, c)
+}
+
+func (q *quietProbe) PutAttachment(ctx context.Context, id, att string, data []byte) (flowdproto.AttachmentInfo, error) {
+	q.ask(ctx, "attachment")
+	return q.API.PutAttachment(ctx, id, att, data)
+}
+
+// Every path that may start a host counts, from the start to the host's answer, and nothing stays counted after it.
+func TestQuiet_everyHostStart(t *testing.T) {
+	settings := func(r *rig, id string, api flowdproto.API) error {
+		_, _, err := r.svc.CommandHeld(t.Context(), id, "set1", event.CmdSettingsSet, event.SettingsSet{Model: "m2"}, true, true)
+		return err
+	}
+	for name, start := range map[string]func(r *rig, id string, api flowdproto.API) error{
+		"create": func(r *rig, _ string, _ flowdproto.API) error {
+			_, err := r.svc.Create(t.Context(), apitypes.SessionCreate{ProjectID: "p1", RepoIds: []string{"r1"},
+				Provider: "claude", Model: "m", Mode: "auto", Title: "new"})
+			return err
+		},
+		"held command": settings,
+		"attachment": func(r *rig, id string, _ flowdproto.API) error {
+			_, err := r.svc.PutAttachment(t.Context(), id, "a1", append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 24)...))
+			return err
+		},
+		"lost turn": func(r *rig, id string, api flowdproto.API) error {
+			if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{Status: string(event.SessionStatusFailed),
+				TurnStarted: true}); err != nil {
+				return err
+			}
+			r.svc.CloseLostTurns(t.Context(), api)
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			id := quietRow(t, r)
+			q := &quietProbe{API: r.sb.api, svc: r.svc}
+			r.svc.Sandboxes = &fakeSandboxesAPI{api: q}
+			if err := start(r, id, q); err != nil {
+				t.Fatal(err)
+			}
+			if q.calls == 0 || len(q.quiet) != 0 {
+				t.Errorf("%d calls, quiet at %v", q.calls, q.quiet)
+			}
+			if got, err := r.svc.Quiet(t.Context()); err != nil || !got {
+				t.Errorf("Quiet afterwards = %t, %v; want true", got, err)
 			}
 		})
 	}

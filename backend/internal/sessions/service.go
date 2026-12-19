@@ -257,9 +257,9 @@ type Service struct {
 	// to its host after it (hostForCommand to its answer): a build's create, under that lock too, refuses a spec
 	// session with one (specBusy), which its host cannot show yet.
 	sending map[string]int
-	// sends counts every send under way, from before its host start to its caller's answer (hostForCommand to
-	// Command's sent): a message may start its host for minutes and the row shows nothing of it yet, so Quiet must
-	// not see the session idle over it.
+	// sends counts every host start and every send under way, a send from before its host start to its caller's answer
+	// (hostForCommand to Command's sent): a message may start its host for minutes and the row shows nothing of it yet,
+	// so Quiet must not see the session idle over it. A start inside a send counts twice: only 0 says anything.
 	sends int
 	// freezing holds the revisions on their way to their build (sendRevision), between its look under the revision's
 	// lock and the stamp: frozen already for refuseFrozen.
@@ -855,6 +855,9 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 		}
 		return apitypes.Session{}, err
 	}
+	// From the host's start to the answer, the gap between it and the first message included: Quiet must not see the new
+	// session idle over it.
+	defer s.markSend()()
 	if _, err := s.Host(ctx, se.ID); err != nil {
 		return undo(err)
 	}
@@ -1455,8 +1458,9 @@ func busy(se Session) bool {
 	return true
 }
 
-// Quiet reports whether nothing works: no session has an open turn or waits in the queue, and no send is under way
-// (a message may start its host for minutes, its row idle until the host logs turn.started). Waiting on the owner,
+// Quiet reports whether nothing works: no session has an open turn or waits in the queue, and no host start and no send
+// is under way (markSend: a message may start its host for minutes, its row idle until the host logs turn.started; so
+// may a create, a held command or an image). Waiting on the owner,
 // a schedule's keep, background tasks and the owner's own runs are not work and are never looked at; a turn a
 // sandbox stop cut off (status failed, turn_started_at kept) runs nowhere and is not work either, as the summary
 // says. It reads the rows and the service's own state only, never the sandboxes area (an auto-update asks it under
@@ -2338,6 +2342,7 @@ func (s *Service) Host(ctx context.Context, id string) (flowdproto.API, error) {
 // a stopped sandbox (Warm instead of Ensure): its sandboxes.ErrNotWarm or sandboxes.ErrNotFound is returned as is,
 // any other failure of Warm as sandbox_unavailable.
 func (s *Service) ensureHost(ctx context.Context, id string, reason event.ResumeReason, mayStart bool) (flowdproto.API, bool, error) {
+	defer s.markSend()() // a start of any kind; what the caller then sends is the caller's to count
 	se, err := s.Store.Get(ctx, id)
 	if err != nil {
 		return nil, false, err
@@ -2679,6 +2684,7 @@ func (s *Service) commandHeldLocked(ctx context.Context, id string, c event.Comm
 			return flowdproto.CommandResult{}, false, err
 		}
 	}
+	defer s.markSend()() // as hostForCommand: to the host's answer, not only its start
 	api, started, err := s.ensureHost(ctx, id, event.ResumeReasonCommand, mayStart)
 	if !mayStart && (errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound)) {
 		return flowdproto.CommandResult{}, false, nil
@@ -2687,6 +2693,16 @@ func (s *Service) commandHeldLocked(ctx context.Context, id string, c event.Comm
 		return flowdproto.CommandResult{}, false, err
 	}
 	res, err := api.Command(ctx, c)
+	repeated := false
+	if errors.Is(err, flowdproto.ErrUnavailable) {
+		// Once more, as Command. The host takes a command id once (a duplicate of one it took already), also after its
+		// restart for every command that left a trace in the log; the one that leaves none, a stop, finds no turn to end
+		// in a host started held. A host that cannot be had again leaves the first answer: the command may have arrived.
+		if again, restarted, herr := s.ensureHost(ctx, id, event.ResumeReasonCommand, mayStart); herr == nil {
+			api, started, repeated = again, started || restarted, true
+			res, err = api.Command(ctx, c)
+		}
+	}
 	if err == nil {
 		attrs := []any{"session", id, "kind", kind, "cmd", cmdID}
 		if started {
@@ -2695,7 +2711,11 @@ func (s *Service) commandHeldLocked(ctx context.Context, id string, c event.Comm
 		s.Log.Info("session command", attrs...)
 	}
 	if (kind == event.CmdPlanReply || kind == event.CmdQuestionReply) && started {
-		stopAfter = replyStops(ctx, api, id, stopAfter, res, err)
+		answer := res
+		if repeated {
+			answer.Duplicate = false // of this call's first try: the reply was taken now, its turn is this host's
+		}
+		stopAfter = replyStops(ctx, api, id, stopAfter, answer, err)
 	}
 	if started && stopAfter {
 		if serr := api.StopSession(ctx, id, false); serr != nil && !errors.Is(serr, flowdproto.ErrNotFound) {
@@ -2970,6 +2990,12 @@ func (s *Service) archiveGroupLocked(ctx context.Context, members []groupMember,
 			return &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, ArchiveCheck: &check}
 		}
 	}
+	// Nothing refuses the group any more, and a part of it must not go alone: the rest goes on without the caller.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(len(members))*archiveWait)
+	defer cancel()
 	for _, m := range members {
 		if err := s.archiveLocked(ctx, m.id, m.started, true); err != nil {
 			return err
@@ -3052,6 +3078,7 @@ func (s *Service) closePlan(ctx context.Context, api flowdproto.API, id string) 
 	if st.Unit == flowdproto.UnitActive || st.Unit == flowdproto.UnitActivating {
 		return true // the remove stop tells this host
 	}
+	defer s.markSend()()
 	se, err := s.Store.Get(ctx, id)
 	if err == nil {
 		var spec flowdproto.SessionSpec
@@ -3067,7 +3094,14 @@ func (s *Service) closePlan(ctx context.Context, api flowdproto.API, id string) 
 	return true
 }
 
-// archiveLocked is archive with the locks held, of any session; started are the sessions to take along.
+// archiveWait bounds what is left of one session's archive once it goes on without its caller (archiveLocked): as long
+// as one call to flowd may take, a removal of large worktrees included.
+const archiveWait = 5 * time.Minute
+
+// archiveLocked is archive with the locks held, of any session; started are the sessions to take along. Until its check
+// passed (with drop: until the sessions it started are stopped) the end of ctx ends it with nothing removed; from then
+// on it goes on without ctx, for up to archiveWait: a browser's reload would otherwise leave the worktrees gone and the
+// row not archived, or archived with nobody told.
 func (s *Service) archiveLocked(ctx context.Context, id string, started []Session, drop bool) error {
 	se, err := s.Store.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) {
@@ -3112,7 +3146,13 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 			return &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, ArchiveCheck: &check}
 		}
 	}
-	// Nothing refuses the archive any more: a plan or question still open ends with the session (closePlan).
+	// Nothing refuses the archive any more: ctx's end is looked at once more, then no longer.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), archiveWait)
+	defer cancel()
+	// A plan or question still open ends with the session (closePlan).
 	planOpen := !pending && s.closePlan(ctx, api, id)
 	if !drop {
 		// Terminals and host are stopped already: only the remove is left. From here the worktrees may go while the
@@ -3570,6 +3610,7 @@ func (s *Service) closeLostTurn(ctx context.Context, api flowdproto.API, id stri
 	if err != nil || over(se) || se.TurnStartedAt == nil {
 		return
 	}
+	defer s.markSend()()
 	spec, err := s.Spec(ctx, se)
 	if err != nil {
 		s.Log.Warn("starting a host to close a lost turn", "session", id, "err", err)
@@ -3691,7 +3732,7 @@ func (s *Service) hostForCommand(ctx context.Context, id string, c *event.Comman
 	return api, func() { sending(); send() }, nil
 }
 
-// markSend counts a send under way (sends) until the returned func is called.
+// markSend counts a send or a host start under way (sends) until the returned func is called.
 func (s *Service) markSend() func() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -3799,6 +3840,7 @@ func (s *Service) PutAttachment(ctx context.Context, id, attachmentID string, da
 	if err := s.refuseFrozen(ctx, id, event.CmdMessageSend); err != nil {
 		return flowdproto.AttachmentInfo{}, err // an image is a message's: a built spec's host is not started for it
 	}
+	defer s.markSend()() // the upload too, not only the host's start
 	api, err := s.Host(ctx, id)
 	if err != nil {
 		return flowdproto.AttachmentInfo{}, err
@@ -3907,6 +3949,9 @@ func summary(se Session, branch string, wts []Worktree) apitypes.SessionSummary 
 	if waitsForOwner(se.Status) {
 		sum.WaitingFor = se.WaitingFor
 	}
+	if !over(se) { // what its queue still held never runs
+		sum.Queued = len(se.QueuedIDs)
+	}
 	if event.SessionStatus(se.Status) == event.SessionStatusFailed {
 		sum.TurnStartedAt = nil // a turn cut off by a sandbox stop: open in the log, running nowhere (turnCutOff)
 	}
@@ -4007,6 +4052,7 @@ func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSch
 		}
 		s.mu.Unlock()
 		s.dropScheduled(id) // archived or gone; read from the log again should it come back
+		s.dropClock(id)     // here, not at the archive: an event still mirrored after it would touch it again
 		s.doingEnd(id)      // its running turn's words, and a call waiting for its minute
 		s.toolSetsMu.Lock()
 		delete(s.toolSets, id)
@@ -4197,6 +4243,7 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 	mode := se.Mode // likewise
 	turnOpen := se.TurnStartedAt != nil
 	spec := rowKind(se) == apitypes.SessionKindSpec // fixed at creation
+	queue := se.QueuedIDs                           // the queue at last; nil: not known
 	// An orchestrator in plan has no implementer at work (its reviewers go on): looked at when the pass starts (a stop an earlier pass or
 	// Flow did not get to) and on each change to plan. Beside the mirror: it waits for the children lock, which a create
 	// holds across a sandbox start.
@@ -4254,6 +4301,20 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 				n := p.(*event.SessionBackground).Count
 				m.Background, publish = &n, true
 			}
+		case event.KindMessageQueued, event.KindMessageDequeued:
+			before := len(queue)
+			if queue == nil {
+				// A row from before queued_ids: what its log left queued until here. Not readable now: the next queue
+				// event asks again, the count stays 0 meanwhile.
+				if queue, err = loggedQueue(ctx, api, se.ID, e.Seq); err != nil {
+					s.Log.Debug("follow: reading the queue from the log", "session", se.ID, "err", err)
+					queue = nil
+					break
+				}
+			}
+			queue = queueAfter(queue, e)
+			m.QueuedIDs = queue
+			publish = len(queue) != before
 		case event.KindMessageUser:
 			// Logged right before its turn.started, which publishes the row. A started session's report is no task: the
 			// one before it stands. Nor is a message of a turn already open: it was steered into it. Nor the line
@@ -4402,7 +4463,7 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 		if m.SpecApproved != nil {
 			// Beside the mirror: the end stops a host and waits for the children lock, which a create holds across a
 			// sandbox start.
-			s.reviewing.Go(func() { s.endSpecReview(ctx, se.ID) })
+			s.reviewing.Go(func() { s.keepEndingSpecReview(ctx, se.ID) })
 			if se.RevisionOf != nil {
 				// Beside the mirror too: the send may start the build session's host.
 				s.reviewing.Go(func() { s.deliverRevision(ctx, se.ID) })
@@ -4620,8 +4681,6 @@ func (ns *noteState) waitingFor(status string) string {
 // turnPromptMax bounds a session's stored turn_prompt.
 const turnPromptMax = 300
 
-// turnPrompt is a message's text as stored in turn_prompt: on one line, whitespace runs collapsed to a space, at most
-// turnPromptMax bytes, cut at a rune boundary.
 // messageText is what a message stands for as a task: its text, or for one the owner sent with none (a build from a
 // spec) the build of the spec it carries, named by its title where that is known.
 func messageText(um *event.UserMessage) string {
@@ -4636,6 +4695,8 @@ func messageText(um *event.UserMessage) string {
 	return ""
 }
 
+// turnPrompt is a message's text as stored in turn_prompt: on one line, whitespace runs collapsed to a space, at most
+// turnPromptMax bytes, cut at a rune boundary.
 func turnPrompt(text string) string {
 	return apitypes.CutBytes(strings.Join(strings.Fields(text), " "), turnPromptMax)
 }
@@ -4759,8 +4820,6 @@ func (s *Service) armHeldLocked(ctx context.Context, id string, ns *noteState) {
 	ns.timer = t
 }
 
-// endPass stops the quiet timer as the pass ends; a timer that already took the held note may still tell it (the
-// row was read just before). The held note stays for the next pass.
 // renameQuiet is how long a session goes without a new turn after one ended before the branch rename that waited for
 // it runs: the host starts a queued message right after a turn's end (as doneQuiet), and the follower must have
 // mirrored that turn.started first.
@@ -4805,6 +4864,8 @@ func (ns *noteState) stopRename() {
 	}
 }
 
+// endPass stops the quiet timer as the pass ends; a timer that already took the held note may still tell it (the
+// row was read just before). The held note stays for the next pass.
 func (ns *noteState) endPass() {
 	ns.mu.Lock()
 	defer ns.mu.Unlock()

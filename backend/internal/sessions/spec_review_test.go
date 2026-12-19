@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -27,6 +28,57 @@ func specRig(t *testing.T) (*rig, Session) {
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	return r, row(t, r, s.Summary.ID)
+}
+
+// approveSpec approves the spec session's plan on its row, as the mirror does, and ends its review sessions.
+func approveSpec(t *testing.T, r *rig, id string) {
+	t.Helper()
+	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{SpecApproved: &noteNow}); err != nil {
+		t.Fatal(err)
+	}
+	if !r.svc.endSpecReview(t.Context(), id) {
+		t.Error("the review sessions were not ended")
+	}
+}
+
+// endFailsFirst fails the first EndSession, after then ran.
+type endFailsFirst struct {
+	flowdproto.API
+	ends atomic.Int32
+	then func()
+}
+
+func (f *endFailsFirst) EndSession(ctx context.Context, id string) error {
+	if f.ends.Add(1) == 1 {
+		f.then()
+		return errors.New("no answer")
+	}
+	return f.API.EndSession(ctx, id)
+}
+
+// A failed end of the review session is tried again until it worked; a new plan proposed meanwhile ends the tries, as
+// the review session reads that one.
+func TestSpecReview_endRetried(t *testing.T) {
+	for name, proposed := range map[string]bool{"tried again": false, "new plan meanwhile": true} {
+		t.Run(name, func(t *testing.T) {
+			r, spec := specRig(t)
+			rev := reviewer(t, r, "c1", spec)
+			api := &endFailsFirst{API: r.sb.api, then: func() {
+				if err := r.svc.Store.ApplyMirror(t.Context(), spec.ID, Mirror{SpecProposed: proposed}); err != nil {
+					t.Error(err)
+				}
+			}}
+			r.svc.Sandboxes = &fakeSandboxesAPI{api: api}
+			seq := row(t, r, spec.ID).LastSeq
+			r.svc.mirror(t.Context(), scripted{API: api, evs: []event.Event{ev(t, seq+1, 0, event.KindPlanResolved,
+				event.PlanResolved{RequestID: "p1", Decision: event.PlanDecisionApproved, Mode: event.PermissionModePlan})}},
+				row(t, r, spec.ID), map[string]bool{}, map[string]toolInfo{})
+			r.svc.reviewing.Wait()
+			if ended := over(row(t, r, rev.ID)); ended == proposed || api.ends.Load() == 0 {
+				t.Errorf("ended %v after %d tries", ended, api.ends.Load())
+			}
+		})
+	}
 }
 
 // A spec session starts its review session on the model that reads its plan, in plan, in its worktrees; no other
@@ -57,7 +109,7 @@ func TestSpecReview_create(t *testing.T) {
 	if over(row(t, r, rev.ID)) {
 		t.Error("the refused create ended the reviewer")
 	}
-	r.svc.endSpecReview(ctx, spec.ID)
+	approveSpec(t, r, spec.ID)
 	r.svc.Keys = keyList{}
 	_, err = r.svc.childCreate(ctx, "c3", spec, flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "plan-reviewer"})
 	failsWith(t, "no OpenCode key", err, apitypes.ErrorCodeProviderUnavailable)
@@ -145,7 +197,7 @@ func TestSpecReview_round(t *testing.T) {
 			t.Errorf("message to %s: %v", rev.ID, err)
 		}
 	}
-	r.svc.endSpecReview(ctx, spec.ID)
+	approveSpec(t, r, spec.ID)
 	for _, rev := range revs {
 		if !over(row(t, r, rev.ID)) {
 			t.Errorf("%s not ended", rev.ID)
@@ -237,7 +289,7 @@ func TestSpecReview_replay(t *testing.T) {
 	if children, err := r.svc.Store.Children(ctx, spec.ID); err != nil || len(children) != 2 {
 		t.Errorf("children %d, %v", len(children), err)
 	}
-	r.svc.endSpecReview(ctx, spec.ID)
+	approveSpec(t, r, spec.ID)
 
 	store := r.svc.Store
 	r.svc.Store = &failingCreate{Store: store, fail: 2}
