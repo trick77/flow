@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/trick77/ship/kit/waittest"
@@ -130,11 +131,16 @@ func TestRemoteMCP_firstPromptWaitsForTheRegistration(t *testing.T) {
 }
 
 // An implementer works in its parent's directory, where serve holds the parent's MCP servers: its rules deny every
-// one serve lists there but flow, from the first rules it sends on.
+// one serve lists there but flow, from the first rules it sends on; a name with a wildcard of its own keeps it, so its
+// rule denies more, never less. The first read finds the list empty (serve had not loaded the directory) and is read
+// again before the session is created.
 func TestImplementer_deniesTheDirectorysMCPServers(t *testing.T) {
 	t.Parallel()
 	f := newFake(t)
-	f.mcpList = func(int) (int, string) {
+	f.mcpList = func(n int) (int, string) {
+		if n == 0 {
+			return http.StatusOK, `[]`
+		}
 		return http.StatusOK, `[{"name":"github","status":{"status":"connected"}},` +
 			`{"name":"flow","status":{"status":"connected"}},{"name":"my-docs","status":{"status":"failed"}},` +
 			`{"name":"we*ird","status":{"status":"connected"}}]`
@@ -143,7 +149,7 @@ func TestImplementer_deniesTheDirectorysMCPServers(t *testing.T) {
 	r.send("m1", "one")
 	r.waitKind(event.KindTurnEnded, 1)
 	want := []opencode.Rule{{Action: "github_*", Resource: "*", Effect: "deny"},
-		{Action: "my-docs_*", Resource: "*", Effect: "deny"}}
+		{Action: "my-docs_*", Resource: "*", Effect: "deny"}, {Action: "we*ird_*", Resource: "*", Effect: "deny"}}
 	bodies := f.createdBodies()
 	if len(bodies) != 1 || bodies[0].Permissions == nil {
 		t.Fatalf("creates %+v", bodies)
@@ -153,9 +159,69 @@ func TestImplementer_deniesTheDirectorysMCPServers(t *testing.T) {
 		if tail := got[max(0, len(got)-len(want)):]; !slices.Equal(tail, want) {
 			t.Errorf("rules end %+v, want %+v", tail, want)
 		}
-		if slices.ContainsFunc(got, func(r opencode.Rule) bool { return r.Action == "flow_*" || r.Action == "we*ird_*" }) {
-			t.Errorf("rules %+v deny flow or a wildcard name", got)
+		if slices.ContainsFunc(got, func(r opencode.Rule) bool { return r.Action == "flow_*" }) {
+			t.Errorf("rules %+v deny flow", got)
 		}
+	}
+}
+
+// Without a status read that succeeds the implementer does not run: no session, no prompt, the turn ends as an error
+// (fail closed). The next message reads again and runs once serve answers.
+func TestImplementer_unreadMCPServersRefuseThePrompt(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	var answer atomic.Bool
+	f.mcpList = func(int) (int, string) {
+		if !answer.Load() {
+			return http.StatusInternalServerError, ""
+		}
+		return http.StatusOK, `[{"name":"github","status":{"status":"connected"}}]`
+	}
+	r := newRig(t, opts{serve: f, implementer: true})
+	r.send("m1", "one")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeError {
+		t.Errorf("turn.ended %+v, want an error", te)
+	}
+	if n, bodies := f.promptCount(), f.createdBodies(); n != 0 || len(bodies) != 0 {
+		t.Fatalf("%d prompts, creates %+v, want none", n, bodies)
+	}
+	answer.Store(true)
+	r.send("m2", "two")
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 2)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v", te)
+	}
+	bodies := f.createdBodies()
+	if len(bodies) != 1 || bodies[0].Permissions == nil || !slices.Contains(*bodies[0].Permissions,
+		opencode.Rule{Action: "github_*", Resource: "*", Effect: "deny"}) {
+		t.Errorf("creates %+v, want one denying github", bodies)
+	}
+}
+
+// A server that turns up in the directory after the session was created (the parent registered it, or serve loaded
+// it late) is denied on serve's mcp.status.changed, without waiting for a turn.
+func TestImplementer_deniesALateMCPServer(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	var late atomic.Bool
+	f.mcpList = func(int) (int, string) {
+		if late.Load() {
+			return http.StatusOK, `[{"name":"flow","status":{"status":"connected"}},` +
+				`{"name":"github","status":{"status":"pending"}}]`
+		}
+		return http.StatusOK, `[{"name":"flow","status":{"status":"connected"}}]`
+	}
+	r := newRig(t, opts{serve: f, implementer: true})
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	before := len(f.ruleLists())
+	late.Store(true)
+	b, _ := json.Marshal(map[string]any{"type": "mcp.status.changed",
+		"location": map[string]any{"directory": filepath.Dir(r.logPath)}, "data": map[string]any{"server": "github"}})
+	f.push(string(b))
+	waittest.For(t, "the rules sent again", func() bool { return len(f.ruleLists()) > before })
+	got := f.ruleLists()[before]
+	if !slices.Contains(got, opencode.Rule{Action: "github_*", Resource: "*", Effect: "deny"}) {
+		t.Errorf("rules %+v, want github denied", got)
 	}
 }
 

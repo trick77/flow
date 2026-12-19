@@ -3,9 +3,11 @@ package egress
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -158,6 +160,41 @@ func TestService_allowGlobalClearsTheOwner(t *testing.T) {
 		if _, err := r.svc.AllowGlobal(ctx, p, 443); err == nil {
 			t.Errorf("AllowGlobal(%q) took it", p)
 		}
+	}
+}
+
+// A deny glob that covers the host on a port the allow names wins in Decide: AllowGlobal refuses, names the rule, and
+// stores nothing. A deny of another port or another host does not count.
+func TestService_allowGlobalRefusesACoveringDeny(t *testing.T) {
+	ctx := t.Context()
+	r := newSvc(t, ModeOff)
+	for _, d := range []RuleRow{{Pattern: "*.corp.example", Verdict: Deny}, {Pattern: "mcp.other.example", Verdict: Deny},
+		{Pattern: "*.web.example", Port: 8443, Verdict: Deny}, {Pattern: "api*.port.example", Port: 9000, Verdict: Deny}} {
+		if _, err := r.svc.Put(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := len(r.svc.RuleList())
+	for _, tc := range []struct {
+		host string
+		port int
+		rule string
+	}{{"mcp.corp.example", 443, "*.corp.example"}, {"mcp.corp.example", 8443, ""},
+		{"api1.port.example", 9000, "api*.port.example"}, {"mcp.web.example", 443, ""}} {
+		_, err := r.svc.AllowGlobal(ctx, tc.host, tc.port)
+		var ie ErrInvalid
+		switch {
+		case tc.rule == "" && err != nil:
+			t.Errorf("AllowGlobal(%s:%d) = %v, want stored", tc.host, tc.port, err)
+		case tc.rule != "" && (!errors.As(err, &ie) || !strings.Contains(ie.Why, tc.rule)):
+			t.Errorf("AllowGlobal(%s:%d) = %v, want invalid naming %s", tc.host, tc.port, err, tc.rule)
+		}
+	}
+	if got := len(r.svc.RuleList()); got != before+2 {
+		t.Errorf("%d rules, want the %d denies and the two allows not covered", got, before)
+	}
+	if v := Decide("mcp.corp.example", 443, Origin{}, r.svc.Policy()); v != Deny {
+		t.Errorf("the covered host decides %s", v)
 	}
 }
 

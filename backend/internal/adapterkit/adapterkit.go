@@ -45,6 +45,10 @@ type AgentState struct {
 	ModeCap event.PermissionMode
 	// Worktrees are the session's worktrees as logged (worktree.added), in the order they were added.
 	Worktrees []event.WorktreeAdded
+	// CentralMCP are the names the session's last mcp.status marked central, sorted: what an earlier host may have
+	// registered with the agent and left there (an OpenCode registration outlives its host), for the next host to
+	// remove the ones its spec no longer names.
+	CentralMCP []string
 	// CacheCold: the session's last turn ended more than CacheLife ago by the host's clock, so the provider's prompt
 	// cache of its conversation cannot be warm any more. False while no turn ended.
 	CacheCold bool

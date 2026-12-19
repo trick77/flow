@@ -235,6 +235,38 @@ func TestSessionEnv_mcpHeaders(t *testing.T) {
 	}
 }
 
+// A push without MCP headers (Flow could not read them) keeps the ones flowd holds; one with an empty set, as it
+// arrives over the wire, drops them, so a deleted server's do not linger.
+func TestPutEnv_mcpHeadersUnreadKeepsTheHeldOnes(t *testing.T) {
+	t.Parallel()
+	s, _, _ := credSupervisor(t)
+	ctx := t.Context()
+	held := map[string]map[string]string{"github": {"Authorization": "Bearer fake-pat"}}
+	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 2, MCPHeaders: held})
+	var unread flowdproto.Env
+	if err := json.Unmarshal([]byte(`{"revision":3}`), &unread); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.PutEnv(ctx, unread)
+	s.mu.Lock()
+	got := s.envSet.MCPHeaders
+	s.mu.Unlock()
+	if !reflect.DeepEqual(got, held) {
+		t.Fatalf("after a push without headers %v, want the held %v", got, held)
+	}
+	var none flowdproto.Env
+	if err := json.Unmarshal([]byte(`{"revision":4,"mcpHeaders":{}}`), &none); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.PutEnv(ctx, none)
+	s.mu.Lock()
+	got = s.envSet.MCPHeaders
+	s.mu.Unlock()
+	if len(got) != 0 {
+		t.Errorf("after an empty set %v, want none", got)
+	}
+}
+
 // lockedBuffer is a log destination shared by goroutines.
 type lockedBuffer struct {
 	mu  sync.Mutex

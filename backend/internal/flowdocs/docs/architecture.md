@@ -1277,8 +1277,15 @@ write the address there.
   its project's active ones beside `flow` at each host start; a started session (implementer or not), a review
   session and the Flow chat get none: the first two work their parent's brief (implementer and review sessions also
   share its directory, which under OpenCode holds one registration per name; there an implementer's rules deny the
-  tools of every server serve lists for the directory but `flow`, read when its session is ensured, and a reviewer's
-  deny every tool anyway), the chat has no project. A toggle
+  tools of every server serve lists for the directory but `flow`, and a reviewer's deny every tool anyway), the chat
+  has no project. The implementer's list fails closed: read before its session is created, an empty answer read again
+  for a moment (measured, 2.6.3: serve's first GET of a directory it has not loaded answers `[]` and loads it, the list
+  is there ~0.3 s later), and without one read that succeeded the session is not created and the message's turn ends
+  as an error; read again after each turn and on `mcp.status.changed`, a new name sends the rules again before the
+  next prompt, and the list only grows. One deny per server (`<name>_*`, a name's own `*` kept: it denies more, never
+  less), not one rule for all: serve's actions have no MCP namespace and its patterns only `*` and `?`; measured,
+  `{*_*, deny}` then `{flow_*, allow}` also took the built-in automation and most of the opencode namespace, and
+  matches serve's own `external_directory`, `doom_loop`, `artifact_publish` and `machine_forward`. A toggle
   reaches a session at its next host start, never a running agent: the tool list is part of the prompt prefix, so
   the next request misses the cache once (accepted). A spec session and its fork are of one project, so they keep
   one list and the fork reads the spec session's cache. Name `^[a-z][a-z0-9_-]{0,47}$`, `flow` reserved; a name in
@@ -1300,8 +1307,12 @@ write the address there.
   headers}` beside `flow`, at every connect; a prompt, a life's first one included, waits for that registration (at
   most `mcpRetryTimeout`, then it goes out without and logs), since serve builds a turn's tools when the prompt
   arrives; one refused is retried before a turn. Removed at an idle host end like `flow`, only the names this run
-  registered. A value that no longer opens (another `BACKEND_SEAL_KEY`) is left out and logged: the server still
-  reaches the session and its status shows it unauthorized.
+  registered. A host that ended busy or was killed leaves them registered, so the next host rebuilds from its log the
+  names the last `mcp.status` marked central and, at the connect before registering, removes those its spec no longer
+  carries (switched off for the project; never `flow`, never an implementer's or reviewer's directory). A failed read
+  of the headers sends the push without `mcpHeaders` (nil, like `projects`): flowd keeps the ones it holds; a read with
+  no server sends `{}`, which clears them. A value that no longer opens (another `BACKEND_SEAL_KEY`) is left out and
+  logged: the server still reaches the session and its status shows it unauthorized.
 - **Residual risk (accepted, owner decision).** Every session of the sandbox runs as the same user `flow` (uid
   65532), so any session can read the headers of every running session through `/proc` (environment, memory),
   sessions of projects where the server is not active included. Per-project activation limits what an agent is
@@ -1310,7 +1321,9 @@ write the address there.
 - **Egress.** Saving a server (add, or a URL to a new host:port) first stores a global allow rule for host:port
   (443 and 80 are one rule), egress on or off, so switching egress on later needs no follow-up; a failed rule stores
   nothing. A rule a project or session asked for before is taken over as global (a project's delete would take it
-  otherwise), a deny there turned into the allow and logged. Global, because an agent's MCP client that ignores
+  otherwise), a deny there turned into the allow and logged. Another deny that covers host:port (a glob such as
+  `*.corp.example`) refuses the save (`url_egress`, nothing stored): every deny wins over every allow, so the allow
+  would never hold; the owner removes or narrows that deny first. Global, because an agent's MCP client that ignores
   `HTTPS_PROXY` leaves through Way 2 (DNS + nftables → `CONNECT`), which knows no origin ("Sandbox network").
   The rule stays after a delete or URL change (it may serve something else); the egress view shows it, the owner
   removes it there. localhost and IP literals get none: they never pass the proxy (`NO_PROXY`).
@@ -1320,7 +1333,8 @@ write the address there.
   loads the directory's config again.
 - **Status.** `mcp.status` (`docs/events.md`): Claude from `system/init` and `mcpServerStatus()` after each turn,
   OpenCode from serve's per-directory status after registration and after each turn, and on serve's
-  `mcp.status.changed` for the directory while a server is still `pending` (serve connects behind its answer). Flow
+  `mcp.status.changed` for the directory while a server is still `pending` (serve connects behind its answer); an
+  implementer reads the same list for its denies only and reports none. Flow
   keeps, per central server name, the newest report across sessions in memory only, shown in Settings: empty after a
   server restart until a session reports. No reconnect button: the next host start connects anew.
 - **Rejected.** stdio servers: processes and packages in the sandbox, a larger form; http covers token-in-header

@@ -228,8 +228,10 @@ type Env struct {
 	Egress *Egress `json:"egress,omitempty"`
 	// MCPHeaders are the headers of every central MCP server (server name → header name → value), opened. They reach a
 	// session's host only for the servers its spec names (SessionSpec.MCPServers), through the unit's EnvironmentFile
-	// as MCPHeadersVar, so spec.json, which is on disk, carries their names alone.
-	MCPHeaders map[string]map[string]string `json:"mcpHeaders,omitempty"`
+	// as MCPHeadersVar, so spec.json, which is on disk, carries their names alone. Nil, as for Projects, means this
+	// push says nothing about them (Flow could not read them): flowd keeps the set it holds. An empty, non-nil map says
+	// there is no server: omitzero sends it as {}, and flowd drops what it held.
+	MCPHeaders map[string]map[string]string `json:"mcpHeaders,omitzero"`
 }
 
 // MCPHeadersVar carries a session's MCP server headers to its host: a JSON object, server name → header name →

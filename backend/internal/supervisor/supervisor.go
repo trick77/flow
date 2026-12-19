@@ -377,7 +377,8 @@ func (s *Supervisor) envReady() error {
 // gh's hosts.yml is rewritten (writeGitHub). So does the git identity: the system config's user.name/user.email
 // are rewritten (writeGitIdentity), which every git of every running session reads; one that failed is retried at
 // the next push, newer or not. The project list is written when a newer push carries one (writeProjects); a push
-// without a list keeps the one held, and a failed write is retried at the next push, newer or not. Every newer push
+// without a list keeps the one held, and a failed write is retried at the next push, newer or not. A push without MCP
+// headers (nil, not empty) keeps the ones held the same way. Every newer push
 // writes the preview settings or, carrying none, removes them (writePreview), retried the same way. The OpenCode
 // provider keys take effect right after the push as well: the sandbox's opencode serve unit is started, stopped or
 // restarted in line with them once the push has returned (kickOpenCode).
@@ -392,6 +393,9 @@ func (s *Supervisor) PutEnv(ctx context.Context, e flowdproto.Env) error {
 	if newer {
 		if e.Projects == nil {
 			e.Projects = s.envSet.Projects // a push without a list says nothing about the projects
+		}
+		if e.MCPHeaders == nil {
+			e.MCPHeaders = s.envSet.MCPHeaders // Flow could not read them: the held ones still reach the next host
 		}
 		s.env = e.Revision
 		s.envSet = e

@@ -3,7 +3,6 @@ package opencode
 import (
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/trick77/flow/internal/event"
 )
@@ -85,11 +84,16 @@ func implementerRulesFor(mode event.PermissionMode) []Rule {
 // "<server>_<tool>" (secretAction). Measured, opencode serve 2.6.3 with a remote server registered for the session's
 // directory: {probe_*, *, deny} takes the server out of the model's request (the execute tool no longer lists it),
 // a hyphen in the name ({my-srv_*}) works alike, and a server not named stays listed. They go last: they match no
-// earlier rule's action, so the order decides nothing. A name with a wildcard character of its own is left out: its
-// rule could match far more than that server.
+// earlier rule's action, so the order decides nothing. A name with a wildcard character of its own keeps it: its rule
+// may deny more than that server, never less.
+//
+// Not one rule for every MCP server: serve's actions have no MCP namespace, and its patterns only * and ?. Measured,
+// 2.6.3: {*_*, *, deny} then {flow_*, *, allow} takes every MCP server but flow out of the request, and with them the
+// built-in automation namespace and most of the opencode one; serve's own actions external_directory, doom_loop,
+// artifact_publish and machine_forward match it too, so their asks would turn into denies.
 func withMCPDenies(rules []Rule, servers []string) []Rule {
 	for _, s := range servers {
-		if s == "" || strings.ContainsAny(s, "*?") {
+		if s == "" {
 			continue
 		}
 		rules = append(rules, Rule{Action: s + "_*", Resource: "*", Effect: "deny"})

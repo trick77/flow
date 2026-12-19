@@ -3,6 +3,7 @@ package credentials
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http/httptest"
@@ -69,7 +70,8 @@ func TestService(t *testing.T) {
 	}
 }
 
-// Env carries the MCP servers' headers; one that cannot be read leaves them out, never the rest of the set.
+// Env carries the MCP servers' headers; one that cannot be read leaves them out (nil: flowd keeps its own), never
+// the rest of the set. A read with no server is an empty set, which goes out as {} and clears flowd's.
 func TestService_mcpHeaders(t *testing.T) {
 	s, _, logged := newService(t)
 	ctx := t.Context()
@@ -95,6 +97,17 @@ func TestService_mcpHeaders(t *testing.T) {
 	}
 	if out := logged.String(); !strings.Contains(out, "db gone") || strings.Contains(out, "fake-pat") {
 		t.Errorf("log %s", out)
+	}
+	if b, _ := json.Marshal(e); strings.Contains(string(b), "mcpHeaders") {
+		t.Errorf("unread headers sent as %s", b)
+	}
+	fail, headers = nil, nil
+	e, err = s.Env(ctx)
+	if err != nil || e.MCPHeaders == nil || len(e.MCPHeaders) != 0 {
+		t.Fatalf("env with no server %+v, %v", e.MCPHeaders, err)
+	}
+	if b, _ := json.Marshal(e); !strings.Contains(string(b), `"mcpHeaders":{}`) {
+		t.Errorf("no server sent as %s, want mcpHeaders {}", b)
 	}
 }
 

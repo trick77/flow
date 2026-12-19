@@ -120,7 +120,8 @@ func newOpenCodeAdapter(spec Spec, logPath string, environ []string, state func(
 		AdmitSocket:    layout.FlowdSocket,
 		State: func() opencode.State {
 			a := state()
-			return opencode.State{Model: a.Model, Effort: a.Effort, Mode: a.Mode, ModeCap: a.ModeCap}
+			return opencode.State{Model: a.Model, Effort: a.Effort, Mode: a.Mode, ModeCap: a.ModeCap,
+				CentralMCP: a.CentralMCP}
 		},
 		Log: log,
 	}), nil

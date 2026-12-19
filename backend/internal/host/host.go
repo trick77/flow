@@ -182,8 +182,10 @@ type Host struct {
 	modelTotals []event.ModelUsage
 	provider    bool
 	worktrees   []event.WorktreeAdded
-	started     bool
-	turn        string
+	// centralMCP is AgentState.CentralMCP: the central names of the last mcp.status.
+	centralMCP []string
+	started    bool
+	turn       string
 	// providerTurn: the open turn is one the adapter announced (startProviderTurn), not one a message started. Only
 	// such a turn is ended by a turn.ended the adapter marks as its announced turn's (strayEnd).
 	providerTurn bool
@@ -494,7 +496,8 @@ func (h *Host) loadSecrets() {
 // worktrees from the log (recover, observe), and a queued message is delivered from it after a restart: those kinds
 // stay as written. Masked are the kinds that carry agent, tool or free text (a provider's error in a notice, the
 // owner's answer, plan feedback, a deny message, a child's title) and from which the host reads back only codes,
-// decisions and modes, which no secret or token shape matches. permission.requested is read back, but a pending
+// decisions and modes, which no secret or token shape matches, and from mcp.status the central server names (Flow's
+// name pattern, short words). permission.requested is read back, but a pending
 // request does not survive a restart, and an allow-always rebuilt from a masked request merely asks again.
 func maskedKind(k event.EventKind) bool {
 	switch k {
@@ -714,8 +717,8 @@ func (h *Host) tryWrite(e event.Event) error {
 const NoticeProviderSession = "provider_session"
 
 // observe keeps what a restarted agent is started with up to date with every logged event (on recovery and as
-// written): model, mode, cap, the summed cost, the last usage per model, whether the provider has a session, and the
-// worktrees.
+// written): model, mode, cap, the summed cost, the last usage per model, whether the provider has a session, the
+// worktrees, and the central MCP servers last reported.
 func (h *Host) observe(turn string, p any) {
 	switch p := p.(type) {
 	case *event.UserMessage:
@@ -791,6 +794,16 @@ func (h *Host) observe(turn string, p any) {
 		// The last end's snapshot of the repo was taken in the worktree before: the new one's side store does not
 		// hold that tree, so a provider turn takes a fresh start snapshot there instead.
 		delete(h.lastSnaps, p.Repo)
+	case *event.McpStatus:
+		// The last report only: a name it no longer lists central was removed, or is the agent's own entry now.
+		var names []string
+		for _, s := range p.Servers {
+			if s.Central && s.Name != "" && !slices.Contains(names, s.Name) {
+				names = append(names, s.Name)
+			}
+		}
+		slices.Sort(names)
+		h.centralMCP = names
 	}
 }
 
@@ -849,7 +862,8 @@ func (h *Host) AgentState() AgentState {
 	return AgentState{Resume: h.provider, PriorCostUSD: math.Round(cost*1e9) / 1e9,
 		PriorModelUsage: slices.Clone(totals), Model: h.model, Effort: h.effort,
 		Mode: capped(h.mode, h.modeCap), ModeCap: h.modeCap, Worktrees: slices.Clone(h.worktrees),
-		CacheCold: !h.turnEnd.IsZero() && h.cfg.Now().Sub(h.turnEnd) > adapterkit.CacheLife}
+		CentralMCP: slices.Clone(h.centralMCP),
+		CacheCold:  !h.turnEnd.IsZero() && h.cfg.Now().Sub(h.turnEnd) > adapterkit.CacheLife}
 }
 
 func (h *Host) broadcast(f hostproto.Frame) {
