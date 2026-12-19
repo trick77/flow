@@ -4,7 +4,7 @@ import "net/http"
 
 // One interface per x-flow-area of api/openapi.json, one method per operation, named after its operationId (Go's
 // initialisms: createApiKey is CreateAPIKey). An area
-// implementer writes a type in its own package (internal/httpapi/<area>api) that implements its interface and
+// implementer writes a type in its own package (internal/<area>/api.go) that implements its interface and
 // reads path values with r.PathValue; cmd/flow passes it in Areas. Nobody edits routes.go for that.
 
 // Auth is the auth area: sign-in through kit/auth.

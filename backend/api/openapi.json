@@ -94,7 +94,7 @@
     "/api/connections": {
       "get": {
         "tags": ["connections"], "operationId": "getConnections", "x-flow-area": "connections",
-        "summary": "Connections", "description": "GitHub, Claude sign-in and stored API keys (never their values).",
+        "summary": "Connections", "description": "GitHub and stored API keys (never their values).",
         "responses": { "200": { "description": "The connections.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Connections" } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
