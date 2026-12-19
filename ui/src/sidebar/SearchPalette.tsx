@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -25,6 +26,7 @@ import {
   searchProjects,
   searchSessions,
   type Part,
+  type SearchResult,
 } from "./search";
 import { isScratch } from "./scratch";
 import { shownStatus, statusClass, statusKey } from "./status";
@@ -45,6 +47,69 @@ export function Marked({ parts }: { parts: Part[] }) {
         p.hit ? <mark key={i}>{p.text}</mark> : <span key={i}>{p.text}</span>,
       )}
     </>
+  );
+}
+
+// SessionOption is a session hit's row, listed or archived: its project's
+// badge, the title, project line and branch with their hits, the recap
+// around one, and what the row says at its right (children).
+function SessionOption({
+  id,
+  hit,
+  selected,
+  onActive,
+  onPick,
+  project,
+  projectName,
+  projectLine,
+  children,
+}: {
+  id: string;
+  hit: SearchResult;
+  selected: boolean;
+  onActive: () => void;
+  onPick: () => void;
+  project?: Project;
+  projectName: string;
+  projectLine: ReactNode;
+  children?: ReactNode;
+}) {
+  const titleOf = useSessionTitle();
+  const s = hit.session;
+  return (
+    <li
+      id={id}
+      role="option"
+      aria-selected={selected}
+      className="pal-opt"
+      onMouseMove={onActive}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onPick}
+    >
+      <ProjectBadge project={project} name={projectName} />
+      <span className="pal-main">
+        <span className="pal-title">
+          {s.titlePending ? titleOf(s) : <Marked parts={hit.title} />}
+        </span>
+        <span className="pal-sub">
+          {projectLine}
+          {s.branch !== "" && (
+            <>
+              <Icon name="branch" />
+              <span className="pal-branch" title={s.branch}>
+                <Marked parts={hit.branch} />
+              </span>
+            </>
+          )}
+        </span>
+        {hit.recap && (
+          <span className="pal-recap">
+            <Marked parts={hit.recap} />
+          </span>
+        )}
+      </span>
+      <span className="pal-right">{children}</span>
+    </li>
   );
 }
 
@@ -76,7 +141,6 @@ export function SearchPalette({
   measure?: (el: HTMLElement) => number;
 }) {
   const { t } = useTranslation("sidebar");
-  const titleOf = useSessionTitle();
   const id = useId();
   const titleId = `${id}-title`;
   const listId = `${id}-list`;
@@ -326,53 +390,23 @@ export function SearchPalette({
               aria-label={typed ? t("searchMatchesLabel") : t("searchRecent")}
             >
               {results.map((r, i) => (
-                <li
+                <SessionOption
                   key={r.session.id}
                   id={optionId(i)}
-                  role="option"
-                  aria-selected={i === current}
-                  className="pal-opt"
-                  onMouseMove={() => i !== current && setActive(i)}
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => choose(i)}
+                  hit={r}
+                  selected={i === current}
+                  onActive={() => i !== current && setActive(i)}
+                  onPick={() => choose(i)}
+                  project={byId.get(r.session.projectId)}
+                  projectName={names.get(r.session.projectId) ?? ""}
+                  projectLine={proj(r.session.projectId, r.project)}
                 >
-                  <ProjectBadge
-                    project={byId.get(r.session.projectId)}
-                    name={names.get(r.session.projectId) ?? ""}
-                  />
-                  <span className="pal-main">
-                    <span className="pal-title">
-                      {r.session.titlePending ? (
-                        titleOf(r.session)
-                      ) : (
-                        <Marked parts={r.title} />
-                      )}
-                    </span>
-                    <span className="pal-sub">
-                      {proj(r.session.projectId, r.project)}
-                      {r.session.branch !== "" && (
-                        <>
-                          <Icon name="branch" />
-                          <span className="pal-branch" title={r.session.branch}>
-                            <Marked parts={r.branch} />
-                          </span>
-                        </>
-                      )}
-                    </span>
-                    {r.recap && (
-                      <span className="pal-recap">
-                        <Marked parts={r.recap} />
-                      </span>
-                    )}
+                  <span
+                    className={`status ${statusClass(shownStatus(r.session))}`}
+                  >
+                    {t(statusKey(shownStatus(r.session)))}
                   </span>
-                  <span className="pal-right">
-                    <span
-                      className={`status ${statusClass(shownStatus(r.session))}`}
-                    >
-                      {t(statusKey(shownStatus(r.session)))}
-                    </span>
-                  </span>
-                </li>
+                </SessionOption>
               ))}
               {archivedCount > 0 && (
                 <li className="pal-h pal-h-in" role="presentation">
@@ -382,60 +416,27 @@ export function SearchPalette({
               {archivedHits.map((r, j) => {
                 const i = results.length + j;
                 return (
-                  <li
+                  <SessionOption
                     key={`a-${r.session.id}`}
                     id={optionId(i)}
-                    role="option"
-                    aria-selected={i === current}
-                    className="pal-opt"
-                    onMouseMove={() => i !== current && setActive(i)}
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => choose(i)}
+                    hit={r}
+                    selected={i === current}
+                    onActive={() => i !== current && setActive(i)}
+                    onPick={() => choose(i)}
+                    project={byId.get(r.session.projectId)}
+                    projectName={
+                      names.get(r.session.projectId) ?? t("otherProjects")
+                    }
+                    projectLine={proj(r.session.projectId, r.project)}
                   >
-                    <ProjectBadge
-                      project={byId.get(r.session.projectId)}
-                      name={
-                        names.get(r.session.projectId) ?? t("otherProjects")
-                      }
-                    />
-                    <span className="pal-main">
-                      <span className="pal-title">
-                        {r.session.titlePending ? (
-                          titleOf(r.session)
-                        ) : (
-                          <Marked parts={r.title} />
-                        )}
+                    {r.session.archivedAt && (
+                      <span className="pal-at">
+                        {t("searchArchivedAt", {
+                          at: formatDateTime(new Date(r.session.archivedAt)),
+                        })}
                       </span>
-                      <span className="pal-sub">
-                        {proj(r.session.projectId, r.project)}
-                        {r.session.branch !== "" && (
-                          <>
-                            <Icon name="branch" />
-                            <span
-                              className="pal-branch"
-                              title={r.session.branch}
-                            >
-                              <Marked parts={r.branch} />
-                            </span>
-                          </>
-                        )}
-                      </span>
-                      {r.recap && (
-                        <span className="pal-recap">
-                          <Marked parts={r.recap} />
-                        </span>
-                      )}
-                    </span>
-                    <span className="pal-right">
-                      {r.session.archivedAt && (
-                        <span className="pal-at">
-                          {t("searchArchivedAt", {
-                            at: formatDateTime(new Date(r.session.archivedAt)),
-                          })}
-                        </span>
-                      )}
-                    </span>
-                  </li>
+                    )}
+                  </SessionOption>
                 );
               })}
               {archivedMore > 0 &&
