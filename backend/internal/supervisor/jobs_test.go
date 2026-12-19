@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -236,5 +237,33 @@ func TestEnsureRepo_emptyRemoteGetsARootCommit(t *testing.T) {
 	}
 	if n := gitOut(t, bare, "rev-list", "--count", "--all"); n != "1" {
 		t.Errorf("after a second checkout the remote holds %s commits, want 1", n)
+	}
+}
+
+// A runner's note carrying a long command output is cut as an output line is, one log line per line of it: JobLog
+// reads every page after it.
+func TestJobLog_longNote(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	s := New(Options{Root: root, Units: janitorUnits{}, Log: slog.New(slog.DiscardHandler)})
+	p := s.p(layout.JobLog("j1"))
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(p) //nolint:gosec // the test's own file
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := &jobLog{f: f}
+	w.note("[flow] failed: " + strings.Repeat("z", 100<<10) + "\nsecond")
+	w.note("[flow] after")
+	_ = f.Close()
+	got, err := s.JobLog(context.Background(), "j1", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || len(got[0].Text) != jobLineMax+len(lineCutMark) || got[1].Text != "second" ||
+		got[2].Text != "[flow] after" || w.lines != 3 {
+		t.Errorf("%d lines read, %d counted", len(got), w.lines)
 	}
 }

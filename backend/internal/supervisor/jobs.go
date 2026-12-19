@@ -42,6 +42,8 @@ import (
 const (
 	jobLogMax  = 4 << 20
 	jobLineMax = 4 << 10
+	// jobLogLineRead is the longest line JobLog reads.
+	jobLogLineRead = 64 << 10
 )
 
 // jobGrace is how long a job's processes get after SIGTERM (time limit reached, unit stopped) before SIGKILL.
@@ -352,7 +354,9 @@ func (s *Supervisor) JobLog(_ context.Context, id string, after int) ([]flowdpro
 	defer func() { _ = f.Close() }()
 	out := []flowdproto.LogLine{}
 	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64<<10), 2*jobLineMax)
+	// A line is at most jobLineMax and its mark (copy, note); the bound reads the 64 KiB notes an older runner wrote
+	// uncut too. bufio takes the buffer's capacity as a bound as well: it starts at one line's size.
+	sc.Buffer(make([]byte, 0, jobLineMax+len(lineCutMark)+1), jobLogLineRead)
 	for n := 1; sc.Scan(); n++ {
 		if n > after {
 			out = append(out, flowdproto.LogLine{N: n, Text: sc.Text()})
@@ -712,8 +716,20 @@ func (w *jobLog) line(b []byte) {
 	w.write(b)
 }
 
-// note writes one of the runner's own lines, past the bound too.
-func (w *jobLog) note(s string) { w.write([]byte(s)) }
+// note writes one of the runner's own lines, past the bound too, cut as copy cuts an output line: the text may carry a
+// command's whole output (git's), and JobLog reads no line longer than jobLineMax and its mark.
+func (w *jobLog) note(s string) {
+	for line := range strings.SplitSeq(s, "\n") {
+		b := []byte(strings.TrimSuffix(line, "\r"))
+		if len(b) > jobLineMax {
+			b = append(b[:jobLineMax:jobLineMax], lineCutMark...)
+		}
+		w.write(b)
+	}
+}
+
+// lineCutMark ends a log line that was cut at jobLineMax.
+const lineCutMark = " [line cut]"
 
 func (w *jobLog) write(b []byte) {
 	if _, err := w.f.Write(append(bytes.Clone(b), '\n')); err == nil {
@@ -730,7 +746,7 @@ func (w *jobLog) copy(r io.Reader) {
 	emit := func() {
 		line := bytes.TrimSuffix(cur, []byte{'\r'})
 		if cut {
-			line = append(line, " [line cut]"...)
+			line = append(line, lineCutMark...)
 		}
 		w.line(line)
 		cur, cut = cur[:0], false
