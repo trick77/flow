@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/sandbox"
 	"github.com/trick77/flow/internal/sandboxes"
@@ -112,9 +111,6 @@ func (s *Sampler) sample(ctx context.Context, at time.Time) {
 		return
 	}
 	st, err := api.Stats(sctx, false)
-	if errors.Is(err, flowdclient.ErrUnsupported) {
-		return
-	}
 	if err != nil {
 		s.fail(ctx, &s.sampleFail, "system sample failed", fmt.Errorf("stats: %w", err))
 		return

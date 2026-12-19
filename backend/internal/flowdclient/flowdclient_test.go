@@ -63,10 +63,6 @@ func TestUnsupportedAndErrors(t *testing.T) {
 	if len(got) != 1 || !errors.Is(last, flowdproto.ErrUnavailable) {
 		t.Errorf("events %v, end %v", got, last)
 	}
-	// A flowd without the route (a plain 404) is ErrUnsupported.
-	if err := c.ReplyControl(ctx, flowdproto.ControlReply{ID: "x"}); !errors.Is(err, ErrUnsupported) {
-		t.Errorf("no control route: %v", err)
-	}
 }
 
 // A secret goes as the raw body (octet-stream, no JSON) to its route, its names path-escaped; the drop is a DELETE
@@ -121,7 +117,7 @@ func TestPreviewLog(t *testing.T) {
 }
 
 // The drop of a session's log is a DELETE of its log route, the history head as its body. flowd's not_found is
-// ErrNotFound; a 404 without that code (a flowd predating the route) is ErrUnsupported, never ErrNotFound.
+// ErrNotFound; a 404 without that code never is: it would count the log as gone.
 func TestDropSessionLog(t *testing.T) {
 	var gotMethod, gotPath string
 	var gotBody []byte
@@ -129,7 +125,7 @@ func TestDropSessionLog(t *testing.T) {
 		gotMethod, gotPath = r.Method, r.URL.EscapedPath()
 		gotBody, _ = io.ReadAll(r.Body)
 		switch {
-		case strings.HasPrefix(r.URL.Path, "/v1/sessions/old/"):
+		case strings.HasPrefix(r.URL.Path, "/v1/sessions/plain/"):
 			http.NotFound(w, r)
 		case strings.HasPrefix(r.URL.Path, "/v1/sessions/gone/"):
 			w.WriteHeader(http.StatusNotFound)
@@ -150,13 +146,11 @@ func TestDropSessionLog(t *testing.T) {
 		t.Errorf("drop: %s %s, body %s", gotMethod, gotPath, gotBody)
 	}
 	none := flowdproto.SessionHistory{}
-	if err := c.DropSessionLog(ctx, "gone", none); !errors.Is(err, flowdproto.ErrNotFound) ||
-		errors.Is(err, ErrUnsupported) {
+	if err := c.DropSessionLog(ctx, "gone", none); !errors.Is(err, flowdproto.ErrNotFound) {
 		t.Errorf("drop of a log that is not there: %v", err)
 	}
-	if err := c.DropSessionLog(ctx, "old", none); !errors.Is(err, ErrUnsupported) ||
-		errors.Is(err, flowdproto.ErrNotFound) {
-		t.Errorf("drop to a flowd without the route: %v", err)
+	if err := c.DropSessionLog(ctx, "plain", none); err == nil || errors.Is(err, flowdproto.ErrNotFound) {
+		t.Errorf("a plain 404: %v", err)
 	}
 }
 

@@ -50,10 +50,9 @@ func (s *Service) dropLogLocked(id string) {
 }
 
 // RepushAll pushes every request log that holds a request again: called after a sandbox bring-up, whose /run is
-// fresh (and whose flowd may know the route an older one lacked).
+// fresh.
 func (s *Service) RepushAll() {
 	s.mu.Lock()
-	s.pushUnsupported = nil
 	for id, l := range s.reqs {
 		l.mu.Lock()
 		n := l.seq
@@ -91,8 +90,7 @@ func (s *Service) RunPush(ctx context.Context) {
 
 // pushOnce sends the drops and pushes wanted so far; retry reports some were put back after flowd failed them. A
 // sandbox that is not running gets nothing: its drops are moot (a stopped sandbox lost /run), its pushes wait for
-// the next bring-up's RepushAll. Any other Warm error (a bring-up under way, say) puts both back for a retry; a flowd
-// without the route gets nothing until the next bring-up.
+// the next bring-up's RepushAll. Any other Warm error (a bring-up under way, say) puts both back for a retry.
 func (s *Service) pushOnce(ctx context.Context) (retry bool) {
 	s.mu.Lock()
 	if len(s.dirty) == 0 && len(s.drops) == 0 {
@@ -113,12 +111,6 @@ func (s *Service) pushOnce(ctx context.Context) (retry bool) {
 	case err != nil:
 		s.requeue(dirtyIDs, dropIDs)
 		return true
-	}
-	s.mu.Lock()
-	unsupported := api == s.pushUnsupported
-	s.mu.Unlock()
-	if unsupported {
-		return false
 	}
 	for i, id := range dropIDs {
 		err := api.DropPreviewLog(ctx, id)
@@ -151,19 +143,13 @@ func (s *Service) pushOnce(ctx context.Context) (retry bool) {
 	return false
 }
 
-// pushFailed sorts out one call's error: done stops the round, retry puts the rest back. A flowd without the route
-// gets nothing more until the next bring-up; one that does not know the session has no log of it. A refusal of this
-// session's call (invalid, too large) drops it alone; only a flowd that cannot be reached stops the round for a retry.
+// pushFailed sorts out one call's error: done stops the round, retry puts the rest back. A flowd that
+// does not know the session has no log of it. A refusal of this session's call (invalid, too large) drops it alone; only a flowd that cannot be reached stops the round for a retry.
 func (s *Service) pushFailed(ctx context.Context, api flowdproto.API, id string, err error) (done, retry bool) {
 	switch {
 	case err == nil, errors.Is(err, flowdproto.ErrNotFound):
 		return false, false
 	case ctx.Err() != nil:
-		return true, false
-	case errors.Is(err, flowdclient.ErrUnsupported):
-		s.mu.Lock()
-		s.pushUnsupported = api
-		s.mu.Unlock()
 		return true, false
 	}
 	s.warnPush(ctx, id, err)

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/trick77/flow/internal/apitypes"
-	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 )
 
@@ -63,7 +61,7 @@ func TestReadTaskOutputErrors(t *testing.T) {
 		status     int
 		code       apitypes.ErrorCode
 	}{
-		{name: "flowd without the route", task: "b1", err: fmt.Errorf("%w: flowd has no route", flowdclient.ErrUnsupported),
+		{name: "host without the read", task: "b1", err: flowdproto.ErrNotImplemented,
 			status: http.StatusNotImplemented, code: apitypes.ErrorCodeNotImplemented},
 		{name: "stopped sandbox", task: "b1", stopped: true, status: http.StatusServiceUnavailable,
 			code: apitypes.ErrorCodeSandboxUnavailable},

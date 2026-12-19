@@ -23,7 +23,6 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
-	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/layout"
@@ -461,7 +460,7 @@ func (a *API) ReadTaskOutput(w http.ResponseWriter, r *http.Request) {
 	}
 	out, err := api.TaskOutput(r.Context(), se.ID, task, offset)
 	switch {
-	case errors.Is(err, flowdclient.ErrUnsupported) || errors.Is(err, flowdproto.ErrNotImplemented):
+	case errors.Is(err, flowdproto.ErrNotImplemented):
 		err = apitypes.Fail(apitypes.ErrorCodeNotImplemented, "the sandbox cannot read task output")
 	case errors.Is(err, flowdproto.ErrNotFound):
 		err = apitypes.Fail(apitypes.ErrorCodeNotFound, "no output of this task")

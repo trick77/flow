@@ -74,7 +74,7 @@ func TestGetSessionDiff(t *testing.T) {
 	if w.Code != http.StatusOK || d.Repo != "a/b" || len(d.Files) != 1 {
 		t.Fatalf("diff: %d %s", w.Code, w.Body)
 	}
-	// An older flowd answers null files for a clean worktree; the API still answers the contract's empty array.
+	// Null files from flowd are still the contract's empty array.
 	fake.SetDiff(id, "a/b", apitypes.Diff{Repo: "a/b", BaseRef: "origin/main", BaseSHA: "abc"})
 	if w := get(id, "r1"); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"files":[]`) {
 		t.Errorf("clean diff: %d %s", w.Code, w.Body)

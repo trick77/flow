@@ -16,7 +16,6 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
-	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
 	"github.com/trick77/flow/internal/metering"
@@ -754,17 +753,14 @@ type endFails struct {
 
 func (f endFails) EndSession(context.Context, string) error { return f.err }
 
-// A flowd without the end route stops the host plainly; leftovers do not keep the session from being ended; any other
-// failure does.
+// Leftovers do not keep the session from being ended; any other failure does.
 func TestEndLocked_flowdAnswers(t *testing.T) {
 	for name, tc := range map[string]struct {
 		err   error
-		stops int
 		ended bool
 	}{
-		"older flowd": {flowdclient.ErrUnsupported, 1, true},
-		"leftovers":   {flowdproto.ErrCleanupIncomplete, 0, true},
-		"failed":      {errors.New("no answer"), 0, false},
+		"leftovers": {flowdproto.ErrCleanupIncomplete, true},
+		"failed":    {errors.New("no answer"), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, lead := leadRig(t, apitypes.OrchestratedOpencode)
@@ -774,7 +770,7 @@ func TestEndLocked_flowdAnswers(t *testing.T) {
 			if err := r.svc.endLocked(t.Context(), c.ID); (err == nil) != tc.ended {
 				t.Errorf("end: %v", err)
 			}
-			if (row(t, r, c.ID).EndedAt != nil) != tc.ended || len(stops) != tc.stops {
+			if (row(t, r, c.ID).EndedAt != nil) != tc.ended || len(stops) != 0 {
 				t.Errorf("stops %v, row %+v", stops, row(t, r, c.ID))
 			}
 		})

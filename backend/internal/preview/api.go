@@ -106,15 +106,13 @@ type Service struct {
 	portsAPI  flowdproto.API
 	portsAt   time.Time
 	// dirty and drops are the sessions whose log RunPush copies into the sandbox, or removes there, next; kick wakes
-	// it (cap 1). pushWarnAt and pushHeld bound its WARN; pushUnsupported is a flowd without the route, skipped
-	// until the next bring-up.
-	dirty, drops    map[string]bool
-	kick            chan struct{}
-	pushDelay       time.Duration
-	pushWarnAt      time.Time
-	pushHeld        int
-	pushUnsupported flowdproto.API
-	now             func() time.Time
+	// it (cap 1). pushWarnAt and pushHeld bound its WARN.
+	dirty, drops map[string]bool
+	kick         chan struct{}
+	pushDelay    time.Duration
+	pushWarnAt   time.Time
+	pushHeld     int
+	now          func() time.Time
 }
 
 // lookup is a preview host's session as GetByShortID found it.
@@ -535,9 +533,8 @@ func (s *Service) ready(ctx context.Context, id string, warm func(context.Contex
 }
 
 // list merges flowd's port scan with the session's opened ports: its own listeners, unattributed ones (shared, or a
-// stray, flagged until opened), and ports opened by hand (listening false while nothing listens). A flowd without the
-// scan lists the latter alone. An opened stray the scan no longer holds is dropped: the next one on its port starts
-// unopened. A failed scan is returned as it came, for the caller to tell a flowd gone from one at fault (scanError
+// stray, flagged until opened), and ports opened by hand (listening false while nothing listens). An opened
+// stray the scan no longer holds is dropped: the next one on its port starts unopened. A failed scan is returned as it came, for the caller to tell a flowd gone from one at fault (scanError
 // maps it).
 func (s *Service) list(ctx context.Context, api flowdproto.API, id string) ([]apitypes.Preview, error) {
 	// Only a stray opened before the scan is dropped for missing in it: one opened meanwhile may be newer.
@@ -545,9 +542,6 @@ func (s *Service) list(ctx context.Context, api flowdproto.API, id string) ([]ap
 	known := maps.Clone(s.strays[id])
 	s.mu.Unlock()
 	ls, err := api.Ports(ctx)
-	if errors.Is(err, flowdclient.ErrUnsupported) {
-		ls, err, known = nil, nil, nil
-	}
 	if err != nil {
 		return nil, err
 	}

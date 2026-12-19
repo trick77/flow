@@ -7,7 +7,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"iter"
@@ -29,9 +28,6 @@ import (
 	"github.com/trick77/flow/internal/ssewire"
 	"github.com/trick77/flow/internal/terminals/wsterm"
 )
-
-// ErrUnsupported is a protocol call the flowd at the other end does not serve (it predates the route).
-var ErrUnsupported = errors.New("flowdclient: not supported yet")
 
 // Dialer implements flowdproto.Dialer over one pooled HTTP client.
 type Dialer struct {
@@ -273,20 +269,14 @@ func (c *Client) Hello(ctx context.Context) (flowdproto.Hello, error) {
 	return h, nil
 }
 
-// EgressStatus implements flowdproto.API; a flowd older than the route is ErrUnsupported.
+// EgressStatus implements flowdproto.API.
 func (c *Client) EgressStatus(ctx context.Context, direct string) (flowdproto.EgressStatus, error) {
 	var st flowdproto.EgressStatus
 	path := "/v1/egress"
 	if direct != "" {
 		path += "?direct=" + url.QueryEscape(direct)
 	}
-	if err := c.call(ctx, http.MethodGet, path, nil, &st); err != nil {
-		if fe := (*Error)(nil); errors.As(err, &fe) && fe.Status == http.StatusNotFound {
-			return st, fmt.Errorf("%w: flowd has no %s", ErrUnsupported, flowdproto.RouteEgress)
-		}
-		return st, err
-	}
-	return st, nil
+	return st, c.call(ctx, http.MethodGet, path, nil, &st)
 }
 
 // PutEnv implements flowdproto.API.
@@ -317,18 +307,15 @@ func (c *Client) StopSession(ctx context.Context, id string, remove bool) error 
 	return c.call(ctx, http.MethodDelete, "/v1/sessions/"+url.PathEscape(id)+"?remove="+strconv.FormatBool(remove), nil, nil)
 }
 
-// EndSession implements flowdproto.API; a flowd that predates the route (404) is ErrUnsupported.
+// EndSession implements flowdproto.API.
 func (c *Client) EndSession(ctx context.Context, id string) error {
-	return previewLogErr(c.call(ctx, http.MethodPost, "/v1/sessions/"+url.PathEscape(id)+"/end", nil, nil),
-		flowdproto.RouteSessionEnd)
+	return c.call(ctx, http.MethodPost, "/v1/sessions/"+url.PathEscape(id)+"/end", nil, nil)
 }
 
 // DropSessionLog implements flowdproto.API: flowd's cleanup_incomplete refusal is ErrCleanupIncomplete, its not_found
-// ErrNotFound; a flowd that predates the route (404 without that code) is ErrUnsupported, never a not_found counted as
-// done.
+// ErrNotFound.
 func (c *Client) DropSessionLog(ctx context.Context, id string, h flowdproto.SessionHistory) error {
-	return previewLogErr(c.call(ctx, http.MethodDelete, "/v1/sessions/"+url.PathEscape(id)+"/log", h, nil),
-		flowdproto.RouteSessionLogDrop)
+	return c.call(ctx, http.MethodDelete, "/v1/sessions/"+url.PathEscape(id)+"/log", h, nil)
 }
 
 // ArchiveCheck implements flowdproto.API.
@@ -395,7 +382,7 @@ func (c *Client) Diff(ctx context.Context, sessionID, repo string) (apitypes.Dif
 
 // Control implements flowdproto.API: one stream of flowd's unanswered requests, then new ones, and an item with
 // Dropped set for each dropped one; a failure is the last item (the caller re-dials, flowd sends every unanswered
-// request again). A flowd that predates the route (404) is ErrUnsupported.
+// request again).
 func (c *Client) Control(ctx context.Context) iter.Seq2[flowdproto.ControlRequest, error] {
 	return func(yield func(flowdproto.ControlRequest, error) bool) {
 		req, err := c.request(ctx, http.MethodGet, "/v1/control", nil)
@@ -411,7 +398,7 @@ func (c *Client) Control(ctx context.Context) iter.Seq2[flowdproto.ControlReques
 		}
 		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
-			yield(flowdproto.ControlRequest{}, previewLogErr(decodeError(resp), flowdproto.RouteControl))
+			yield(flowdproto.ControlRequest{}, decodeError(resp))
 			return
 		}
 		stopped := false
@@ -442,11 +429,9 @@ func (c *Client) Control(ctx context.Context) iter.Seq2[flowdproto.ControlReques
 	}
 }
 
-// ReplyControl implements flowdproto.API: a request no longer open is flowdproto.ErrNotPending; a flowd that predates
-// the route (404) is ErrUnsupported.
+// ReplyControl implements flowdproto.API: a request no longer open is flowdproto.ErrNotPending.
 func (c *Client) ReplyControl(ctx context.Context, r flowdproto.ControlReply) error {
-	return previewLogErr(c.call(ctx, http.MethodPost, "/v1/control/"+url.PathEscape(r.ID), r, nil),
-		flowdproto.RouteControlReply)
+	return c.call(ctx, http.MethodPost, "/v1/control/"+url.PathEscape(r.ID), r, nil)
 }
 
 // StartJob implements flowdproto.API: it returns once the job's unit runs (or the job is known), never waiting for
@@ -507,57 +492,38 @@ func secretPath(sessionID, key string) string {
 	return "/v1/sessions/" + url.PathEscape(sessionID) + "/secrets/" + url.PathEscape(key)
 }
 
-// PutPreviewLog implements flowdproto.API; a flowd that predates the route (404) is ErrUnsupported.
+// PutPreviewLog implements flowdproto.API.
 func (c *Client) PutPreviewLog(ctx context.Context, sessionID string, log flowdproto.PreviewLog) error {
-	return previewLogErr(c.call(ctx, http.MethodPut, previewLogPath(sessionID), log, nil),
-		flowdproto.RoutePreviewLogPut)
+	return c.call(ctx, http.MethodPut, previewLogPath(sessionID), log, nil)
 }
 
-// DropPreviewLog implements flowdproto.API; a flowd that predates the route (404) is ErrUnsupported.
+// DropPreviewLog implements flowdproto.API.
 func (c *Client) DropPreviewLog(ctx context.Context, sessionID string) error {
-	return previewLogErr(c.call(ctx, http.MethodDelete, previewLogPath(sessionID), nil, nil),
-		flowdproto.RoutePreviewLogDrop)
+	return c.call(ctx, http.MethodDelete, previewLogPath(sessionID), nil, nil)
 }
 
-// PutFlakyTests implements flowdproto.API: the text is the raw body; a flowd that predates the route (404) is
-// ErrUnsupported.
+// PutFlakyTests implements flowdproto.API: the text is the raw body.
 func (c *Client) PutFlakyTests(ctx context.Context, projectDir string, text []byte) error {
-	return previewLogErr(c.call(ctx, http.MethodPut, "/v1/projects/"+url.PathEscape(projectDir)+"/flaky-tests",
-		rawBody(text), nil), flowdproto.RouteFlakyTestsPut)
+	return c.call(ctx, http.MethodPut, "/v1/projects/"+url.PathEscape(projectDir)+"/flaky-tests", rawBody(text), nil)
 }
 
 func previewLogPath(sessionID string) string {
 	return "/v1/sessions/" + url.PathEscape(sessionID) + "/preview-log"
 }
 
-// previewLogErr maps a 404 without flowd's not_found code (the mux's own: no such route) to ErrUnsupported; a
-// not_found is a session (or attachment) flowd does not know and stays ErrNotFound. Every route newer than some
-// flowd in the field goes through it.
-func previewLogErr(err error, route string) error {
-	if fe := (*Error)(nil); errors.As(err, &fe) && fe.Status == http.StatusNotFound &&
-		fe.Body.Code != flowdproto.CodeNotFound {
-		return fmt.Errorf("%w: flowd has no %s", ErrUnsupported, route)
-	}
-	return err
-}
-
-// PutAttachment implements flowdproto.API: the image is the raw body (rawBody); a flowd that predates the route
-// (404) is ErrUnsupported.
+// PutAttachment implements flowdproto.API: the image is the raw body (rawBody).
 func (c *Client) PutAttachment(ctx context.Context, sessionID, attachmentID string,
 	data []byte) (flowdproto.AttachmentInfo, error) {
 	var info flowdproto.AttachmentInfo
-	err := c.call(ctx, http.MethodPut, attachmentPath(sessionID, attachmentID), rawBody(data), &info)
-	return info, previewLogErr(err, flowdproto.RouteAttachmentPut)
+	return info, c.call(ctx, http.MethodPut, attachmentPath(sessionID, attachmentID), rawBody(data), &info)
 }
 
-// Attachment implements flowdproto.API: the raw response body; a flowd that predates the route (404) is
-// ErrUnsupported.
+// Attachment implements flowdproto.API: the raw response body.
 func (c *Client) Attachment(ctx context.Context, sessionID, attachmentID string) ([]byte, error) {
-	b, err := c.raw(ctx, http.MethodGet, attachmentPath(sessionID, attachmentID), flowdproto.MaxAttachment)
-	return b, previewLogErr(err, flowdproto.RouteAttachmentGet)
+	return c.raw(ctx, http.MethodGet, attachmentPath(sessionID, attachmentID), flowdproto.MaxAttachment)
 }
 
-// TaskOutput implements flowdproto.API; a flowd that predates the route (404) is ErrUnsupported.
+// TaskOutput implements flowdproto.API.
 func (c *Client) TaskOutput(ctx context.Context, sessionID, taskID string,
 	offset int64) (flowdproto.TaskOutput, error) {
 	p := "/v1/sessions/" + url.PathEscape(sessionID) + "/tasks/" + url.PathEscape(taskID) + "/output"
@@ -565,22 +531,19 @@ func (c *Client) TaskOutput(ctx context.Context, sessionID, taskID string,
 		p += "?offset=" + strconv.FormatInt(offset, 10)
 	}
 	var out flowdproto.TaskOutput
-	err := c.call(ctx, http.MethodGet, p, nil, &out)
-	return out, previewLogErr(err, flowdproto.RouteTaskOutput)
+	return out, c.call(ctx, http.MethodGet, p, nil, &out)
 }
 
-// RenameBranch implements flowdproto.API; a flowd that predates the route (404) is ErrUnsupported.
+// RenameBranch implements flowdproto.API.
 func (c *Client) RenameBranch(ctx context.Context, sessionID string,
 	r flowdproto.BranchRename) (flowdproto.BranchRenamed, error) {
 	var out flowdproto.BranchRenamed
-	err := c.call(ctx, http.MethodPost, "/v1/sessions/"+url.PathEscape(sessionID)+"/branch", r, &out)
-	return out, previewLogErr(err, flowdproto.RouteBranchRename)
+	return out, c.call(ctx, http.MethodPost, "/v1/sessions/"+url.PathEscape(sessionID)+"/branch", r, &out)
 }
 
-// CopySpecFiles implements flowdproto.API; a flowd that predates the route (404) is ErrUnsupported.
+// CopySpecFiles implements flowdproto.API.
 func (c *Client) CopySpecFiles(ctx context.Context, sessionID string, in flowdproto.SpecFilesCopy) error {
-	err := c.call(ctx, http.MethodPost, "/v1/sessions/"+url.PathEscape(sessionID)+"/spec-files", in, nil)
-	return previewLogErr(err, flowdproto.RouteSpecFiles)
+	return c.call(ctx, http.MethodPost, "/v1/sessions/"+url.PathEscape(sessionID)+"/spec-files", in, nil)
 }
 
 func attachmentPath(sessionID, attachmentID string) string {
@@ -725,13 +688,10 @@ func (c *Client) proxy(prefix, rawPrefix, target string) http.Handler {
 	}
 }
 
-// Ports implements flowdproto.API; a flowd that predates the route (404) is ErrUnsupported.
+// Ports implements flowdproto.API.
 func (c *Client) Ports(ctx context.Context) ([]flowdproto.Listener, error) {
 	var out []flowdproto.Listener
 	if err := c.call(ctx, http.MethodGet, "/v1/ports", nil, &out); err != nil {
-		if fe := (*Error)(nil); errors.As(err, &fe) && fe.Status == http.StatusNotFound {
-			return nil, fmt.Errorf("%w: flowd has no %s", ErrUnsupported, flowdproto.RoutePorts)
-		}
 		return nil, err
 	}
 	if out == nil {
@@ -740,7 +700,7 @@ func (c *Client) Ports(ctx context.Context) ([]flowdproto.Listener, error) {
 	return out, nil
 }
 
-// Stats implements flowdproto.API; a flowd that predates the route (404) is ErrUnsupported.
+// Stats implements flowdproto.API.
 func (c *Client) Stats(ctx context.Context, sizes bool) (flowdproto.Stats, error) {
 	p := "/v1/stats"
 	if sizes {
@@ -748,9 +708,6 @@ func (c *Client) Stats(ctx context.Context, sizes bool) (flowdproto.Stats, error
 	}
 	var st flowdproto.Stats
 	if err := c.call(ctx, http.MethodGet, p, nil, &st); err != nil {
-		if fe := (*Error)(nil); errors.As(err, &fe) && fe.Status == http.StatusNotFound {
-			return flowdproto.Stats{}, fmt.Errorf("%w: flowd has no %s", ErrUnsupported, flowdproto.RouteStats)
-		}
 		return flowdproto.Stats{}, err
 	}
 	if st.Disks == nil {
