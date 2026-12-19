@@ -53,6 +53,9 @@ WantedBy=multi-user.target
 // starts it, delivers flowd when its version differs (file API plus one bounded exec), greets flowd at the sandbox's
 // fixed address and makes sure every project's main checkouts exist. Calls are serialized on one lock.
 type Manager struct {
+	// Base is the context of the work the manager starts on its own (Setup, SetupProject, a delete's cleanup):
+	// Flow's, so a shutdown cuts it off and Wait returns. Nil: context.Background.
+	Base     context.Context
 	Store    Store
 	Projects projects.Store
 	Runtime  sandbox.Runtime
@@ -201,6 +204,9 @@ type Manager struct {
 	// cleanupMu serializes Cleanup's passes; cleaning holds the passes a delete started (cleanupIfWarm).
 	cleanupMu sync.Mutex
 	cleaning  sync.WaitGroup
+	// setups holds the bring-ups Setup and SetupProject started and the Warmed hooks: Wait waits for them and the
+	// cleanups (WaitBackground) before Flow closes the database they write.
+	setups sync.WaitGroup
 	// sessionMu guards session, Session resolved at the last host RAM read (deriveSession); derived is false
 	// until the first.
 	sessionMu sync.Mutex
@@ -419,6 +425,20 @@ func (m *Manager) setBringing(on bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.bringing = on
+}
+
+func (m *Manager) base() context.Context {
+	if m.Base != nil {
+		return m.Base
+	}
+	return context.Background()
+}
+
+// WaitBackground waits for the work the manager started in the background (bring-ups, project setups, cleanups,
+// Warmed hooks); cancel Base first.
+func (m *Manager) WaitBackground() {
+	m.setups.Wait()
+	m.cleaning.Wait()
 }
 
 // op is one counted operation on the sandbox (beginOp).
@@ -778,7 +798,11 @@ func (m *Manager) ensure(ctx context.Context, mayStart, wait bool) (flowdproto.A
 	m.remember(c)
 	m.refreshImage(ctx, sb.Instance, m.Log)
 	if m.Warmed != nil {
-		go m.Warmed(c.api)
+		m.setups.Add(1)
+		go func() {
+			defer m.setups.Done()
+			m.Warmed(c.api)
+		}()
 	}
 	return c.api, nil
 }
@@ -1547,10 +1571,12 @@ func (m *Manager) Setup() {
 	// Busy until the bring-up has ended, also while it waits for the lock.
 	o := m.beginOp()
 	m.markSetup()
+	m.setups.Add(1)
 	go func() {
+		defer m.setups.Done()
 		defer o.end()
 		// No bound of its own: it would only cut the wait for the lock, whose holders are bounded each.
-		if _, err := m.Ensure(context.Background()); err != nil {
+		if _, err := m.Ensure(m.base()); err != nil {
 			m.Log.Error("sandbox setup", "err", err)
 		}
 	}()
@@ -1564,9 +1590,11 @@ func (m *Manager) Setup() {
 func (m *Manager) SetupProject(projectID string) {
 	o := m.beginOp()
 	m.markSetup()
+	m.setups.Add(1)
 	go func() {
+		defer m.setups.Done()
 		defer o.end()
-		ctx := context.Background()
+		ctx := m.base()
 		if _, err := m.Ensure(ctx); err != nil {
 			m.Log.Error("sandbox setup", "project", projectID, "err", err)
 			return

@@ -253,6 +253,7 @@ func serve(logs *logstore.Store) (err error) {
 			chatSvc.Wait()
 			manager.WaitAutoUpdate()
 			manager.WaitJanitor()
+			manager.WaitBackground()
 			<-previewPushed
 			<-backedUp
 			<-sampled
@@ -589,6 +590,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	creds := &credentials.Service{Store: credentials.SQL{DB: db}, Sealer: sealer, Log: areaLog("credentials"),
 		Profile: profile.SQL{DB: db}}
 	manager := sandboxManager(cfg, db, projectStore, runtime, sealer, hub)
+	manager.Base = ctx
 	manager.Env = creds.Env
 	manager.Preview = previewEnv(cfg)
 	// A changed credential reaches the running sandbox at once, new session hosts get it at their start.
