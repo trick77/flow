@@ -19,16 +19,20 @@ function initials(name: string): string {
     .toLocaleUpperCase("en-CH");
 }
 
+const noAlerts: readonly string[] = [];
+
 // UserMenu is the sidebar's foot: the owner's avatar, name and plan, and a
 // menu with Projects, Settings, Usage, System, the server's log page and
 // sign-out. projectsOpen, settingsOpen, usageOpen, systemOpen and logsOpen
 // mark the item of the
-// page shown. settingsAlert (the sandbox is outdated) puts a dot on the
-// Settings item and on the avatar, so it shows with the menu closed. The
-// account button keeps its name and gets the reason as its description. In
+// page shown. settingsAlerts, the reasons Settings needs a look (already
+// translated: the sandbox is outdated, new unapproved hosts), put one dot on
+// the Settings item and on the avatar, so it shows with the menu closed. The
+// account button keeps its name and gets all reasons as its description. In
 // the rail (compact) only the avatar shows; it opens Settings, settingsOpen
-// marks it, settingsAlert dots it (the rail has its own Projects, Usage,
-// System and Log icons). Renders nothing outside AuthGate.
+// marks it, settingsAlerts dot it and its tooltip names them (the rail has
+// its own Projects, Usage, System and Log icons). Renders nothing outside
+// AuthGate.
 export function UserMenu({
   onOpenProjects,
   onOpenSettings,
@@ -40,7 +44,7 @@ export function UserMenu({
   usageOpen = false,
   systemOpen = false,
   logsOpen = false,
-  settingsAlert = false,
+  settingsAlerts = noAlerts,
   compact = false,
 }: {
   onOpenProjects?: () => void;
@@ -53,7 +57,7 @@ export function UserMenu({
   usageOpen?: boolean;
   systemOpen?: boolean;
   logsOpen?: boolean;
-  settingsAlert?: boolean;
+  settingsAlerts?: readonly string[];
   compact?: boolean;
 }) {
   const account = useContext(AccountContext);
@@ -63,7 +67,8 @@ export function UserMenu({
 
   if (!account) return null;
   const name = account.name;
-  const alert = settingsAlert && onOpenSettings !== undefined;
+  const alert = settingsAlerts.length > 0 && onOpenSettings !== undefined;
+  const reasons = settingsAlerts.join(", ");
 
   if (compact) {
     return (
@@ -74,7 +79,7 @@ export function UserMenu({
           aria-label={t("account", { name })}
           aria-describedby={alert ? unseenId : undefined}
           aria-current={settingsOpen ? "page" : undefined}
-          title={alert ? t("settingsWithAlert") : t("settings")}
+          title={alert ? t("settingsWithAlert", { reasons }) : t("settings")}
           onClick={onOpenSettings}
         >
           {initials(name)}
@@ -82,7 +87,7 @@ export function UserMenu({
         </button>
         {alert && (
           <span id={unseenId} className="sr-only">
-            {t("settingsAlert")}
+            {reasons}
           </span>
         )}
       </div>
@@ -113,7 +118,7 @@ export function UserMenu({
       </button>
       {alert && (
         <span id={unseenId} className="sr-only">
-          {t("settingsAlert")}
+          {reasons}
         </span>
       )}
       {open && (
@@ -147,11 +152,7 @@ export function UserMenu({
               <Icon name="sliders" />
               <span className="grow">{t("settings")}</span>
               {alert && (
-                <span
-                  className="log-dot"
-                  role="img"
-                  aria-label={t("settingsAlert")}
-                />
+                <span className="log-dot" role="img" aria-label={reasons} />
               )}
             </button>
           )}

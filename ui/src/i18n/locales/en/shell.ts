@@ -44,11 +44,16 @@ export const shell = {
   usage: "Usage",
   system: "System",
   log: "Log",
-  // The dot on the Settings item (and the avatars): the sandbox needs a
-  // rebuild (Sandbox.outdated).
+  // The reasons for the dot on the Settings item (and the avatars), joined
+  // with ", " when there are several. The sandbox needs a rebuild
+  // (Sandbox.outdated):
   settingsAlert: "Sandbox outdated",
-  // The rail avatar's tooltip with the dot.
-  settingsWithAlert: "Settings: sandbox outdated",
+  // Unapproved hosts (Network page) that turned up since its Unapproved tab
+  // was last seen:
+  settingsAlertHosts_one: "{{n}} new unapproved host",
+  settingsAlertHosts_other: "{{n}} new unapproved hosts",
+  // The rail avatar's tooltip with the dot: the joined reasons.
+  settingsWithAlert: "Settings: {{reasons}}",
   // The header's menu button on narrow screens.
   openSidebar: "Open sidebar",
   // The sandbox chip (Projects and Settings headers) and the sandbox

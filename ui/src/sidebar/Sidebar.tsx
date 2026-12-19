@@ -1490,6 +1490,7 @@ const isChildrenKey = (key: string) => key.startsWith(CHILDREN);
 
 const noSessions: readonly SessionSummary[] = [];
 const noSchedules: readonly Schedule[] = [];
+const noAlerts: readonly string[] = [];
 
 // A radio group's unchecked radios (tabindex -1) are reached by arrow keys,
 // not Tab: they are not the drawer's first or last stop.
@@ -1540,7 +1541,7 @@ export function Sidebar({
   usageOpen = false,
   systemOpen = false,
   logsOpen = false,
-  settingsAlert = false,
+  settingsAlerts = noAlerts,
   projectsError = null,
   asks = 0,
   onOpenAsks,
@@ -1597,9 +1598,10 @@ export function Sidebar({
   // rail); logsOpen marks it as the view shown.
   onOpenLogs?: () => void;
   logsOpen?: boolean;
-  // The sandbox needs a rebuild: a dot on Settings (account menu,
-  // avatar, the rail's avatar).
-  settingsAlert?: boolean;
+  // Why Settings needs a look (translated, e.g. the sandbox needs a
+  // rebuild): one dot on Settings (account menu, avatar, the rail's avatar)
+  // that names them all. Empty: no dot.
+  settingsAlerts?: readonly string[];
   // The project list failed to load: an empty list is not "no projects".
   projectsError?: ErrorCode | null;
   // newSessionOpen marks New session as the view shown.
@@ -2453,7 +2455,7 @@ export function Sidebar({
             compact
             onOpenSettings={settings}
             settingsOpen={settingsOpen}
-            settingsAlert={settingsAlert}
+            settingsAlerts={settingsAlerts}
           />
         </>
       ) : (
@@ -2530,7 +2532,7 @@ export function Sidebar({
             usageOpen={usageOpen}
             systemOpen={systemOpen}
             logsOpen={logsOpen}
-            settingsAlert={settingsAlert}
+            settingsAlerts={settingsAlerts}
           />
         </>
       )}

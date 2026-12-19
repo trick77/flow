@@ -245,6 +245,20 @@ describe("Sidebar", () => {
     expect(props.onRail).toHaveBeenLastCalledWith(false);
   });
 
+  it("hands the Settings alerts to the avatar, in the sidebar and the rail", () => {
+    const settingsAlerts = ["Sandbox outdated", "2 new unapproved hosts"];
+    const { update } = renderSidebar({ settingsAlerts });
+    const avatar = () => screen.getByRole("button", { name: "Account: owner" });
+    expect(avatar()).toHaveAccessibleDescription(
+      "Sandbox outdated, 2 new unapproved hosts",
+    );
+    update({ rail: true });
+    expect(avatar()).toHaveAccessibleDescription(
+      "Sandbox outdated, 2 new unapproved hosts",
+    );
+    expect(avatar().querySelector(".log-dot")).not.toBeNull();
+  });
+
   it("is a modal drawer on narrow screens: focus kept inside, choices close it", () => {
     const { props } = renderSidebar({
       narrow: true,
