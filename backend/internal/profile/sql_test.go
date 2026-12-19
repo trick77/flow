@@ -10,7 +10,7 @@ func TestSQL(t *testing.T) {
 	s := openSQL(t)
 	ctx := t.Context()
 	p, err := s.Get(ctx)
-	if err != nil || p.FormatLocale != "en-CH" || p.ConfigSyncState != "never" || p.AgentLanguage != "auto" ||
+	if err != nil || p.TimeZone != "Europe/Zurich" || p.ConfigSyncState != "never" || p.AgentLanguage != "auto" ||
 		p.ClaudeAttribution || !p.NotifyNeedsYou || !p.SandboxAutoUpdate || Agent(p).Language != "" {
 		t.Fatalf("seeded row %+v, %v", p, err)
 	}

@@ -76,7 +76,6 @@ func instructions(v *string) (*string, error) {
 var (
 	// emailRE is an address as git takes it: one @, no spaces or angle brackets (git's own delimiters).
 	emailRE    = regexp.MustCompile(`^[^@\s<>]+@[^@\s<>]+$`)
-	localeRE   = regexp.MustCompile(`^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$`)
 	timeZoneRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_+-]*(/[A-Za-z0-9_+-]+){0,2}$`)
 )
 
@@ -85,8 +84,6 @@ var (
 type update struct {
 	GitName         *string `json:"gitName"`
 	GitEmail        *string `json:"gitEmail"`
-	Language        *string `json:"language"`
-	FormatLocale    *string `json:"formatLocale"`
 	TimeZone        *string `json:"timeZone"`
 	SidebarGrouping *string `json:"sidebarGrouping"`
 	ConfigRepo      *string `json:"configRepo"`
@@ -141,12 +138,6 @@ func (u update) patch() (Patch, error) {
 	if p.GitEmail, err = matching(u.GitEmail, "gitEmail", maxGitEmail, emailRE, true); err != nil {
 		return p, err
 	}
-	if p.Language, err = matching(u.Language, "language", 35, localeRE, false); err != nil {
-		return p, err
-	}
-	if p.FormatLocale, err = matching(u.FormatLocale, "formatLocale", 35, localeRE, false); err != nil {
-		return p, err
-	}
 	if p.TimeZone, err = matching(u.TimeZone, "timeZone", 64, timeZoneRE, false); err != nil {
 		return p, err
 	}
@@ -192,8 +183,8 @@ func (u update) patch() (Patch, error) {
 
 // View is the API's form of a profile.
 func View(p Profile) apitypes.Profile {
-	return apitypes.Profile{GitName: p.GitName, GitEmail: p.GitEmail, Language: p.Language,
-		FormatLocale: p.FormatLocale, TimeZone: p.TimeZone, SidebarGrouping: apitypes.SidebarGrouping(p.SidebarGrouping),
+	return apitypes.Profile{GitName: p.GitName, GitEmail: p.GitEmail,
+		TimeZone: p.TimeZone, SidebarGrouping: apitypes.SidebarGrouping(p.SidebarGrouping),
 		ConfigRepo: p.ConfigRepo, ConfigSync: apitypes.ConfigSync{State: apitypes.ConfigSyncState(p.ConfigSyncState),
 			SyncedAt: p.ConfigSyncedAt, Commit: p.ConfigCommit, Files: p.ConfigFiles,
 			ErrorCode: apitypes.ErrorCode(p.ConfigErrorCode)}, ClaudeAttribution: p.ClaudeAttribution,

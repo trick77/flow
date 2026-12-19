@@ -1183,12 +1183,10 @@
         }
       },
       "Profile": {
-        "type": "object", "required": ["gitName", "gitEmail", "language", "formatLocale", "timeZone", "sidebarGrouping", "configSync", "claudeAttribution", "agentLanguage", "agentInstructions", "defaultModel", "notifyNeedsYou", "notifyTurnDone", "notifyTurnFailed", "notifySystem", "sandboxAutoUpdate"],
+        "type": "object", "required": ["gitName", "gitEmail", "timeZone", "sidebarGrouping", "configSync", "claudeAttribution", "agentLanguage", "agentInstructions", "defaultModel", "notifyNeedsYou", "notifyTurnDone", "notifyTurnFailed", "notifySystem", "sandboxAutoUpdate"],
         "properties": {
           "gitName": { "type": "string" },
           "gitEmail": { "type": "string" },
-          "language": { "type": "string", "description": "UI language, BCP 47; en only in phase 1." },
-          "formatLocale": { "type": "string", "description": "Number and date formats, default en-CH." },
           "timeZone": { "type": "string", "description": "IANA zone, default Europe/Zurich." },
           "sidebarGrouping": { "$ref": "#/components/schemas/SidebarGrouping" },
           "configRepo": { "type": "string", "description": "owner/name of the agent config repository." },
@@ -1214,8 +1212,6 @@
         "properties": {
           "gitName": { "type": "string" },
           "gitEmail": { "type": "string" },
-          "language": { "type": "string" },
-          "formatLocale": { "type": "string" },
           "timeZone": { "type": "string" },
           "sidebarGrouping": { "$ref": "#/components/schemas/SidebarGrouping" },
           "configRepo": { "type": "string", "description": "Empty string clears it." },

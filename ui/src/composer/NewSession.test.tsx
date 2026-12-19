@@ -100,8 +100,6 @@ const catalog: AgentCatalog = {
 const profile: Profile = {
   gitName: "Jan",
   gitEmail: "jan@example.com",
-  language: "en",
-  formatLocale: "en-CH",
   timeZone: "Europe/Zurich",
   sidebarGrouping: "status",
   configSync: { state: "never" },

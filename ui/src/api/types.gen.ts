@@ -88,10 +88,6 @@ export interface ConfigSync {
 export interface Profile {
   gitName: string;
   gitEmail: string;
-  /** UI language, BCP 47; en only in phase 1. */
-  language: string;
-  /** Number and date formats, default en-CH. */
-  formatLocale: string;
   /** IANA zone, default Europe/Zurich. */
   timeZone: string;
   sidebarGrouping: SidebarGrouping;
@@ -140,8 +136,6 @@ export const AGENT_LANGUAGE_VALUES: readonly AgentLanguage[] = ["auto", "en", "d
 export interface ProfileUpdate {
   gitName?: string;
   gitEmail?: string;
-  language?: string;
-  formatLocale?: string;
   timeZone?: string;
   sidebarGrouping?: SidebarGrouping;
   /** Empty string clears it. */

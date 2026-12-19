@@ -22,11 +22,11 @@ func (s SQL) Get(ctx context.Context) (Profile, error) {
 	var p Profile
 	var synced sql.NullString
 	var updated string
-	err := s.DB.QueryRowContext(ctx, `SELECT git_name, git_email, language, format_locale, time_zone,
+	err := s.DB.QueryRowContext(ctx, `SELECT git_name, git_email, time_zone,
 		sidebar_grouping, config_repo, config_sync_state, config_synced_at, config_commit, config_files,
 		config_error_code, claude_attribution, agent_language, agent_instructions, default_model, notify_needs_you,
 		notify_turn_done, notify_turn_failed, notify_system, sandbox_auto_update, updated_at
-		FROM owner_profile WHERE id = 1`).Scan(&p.GitName, &p.GitEmail, &p.Language, &p.FormatLocale, &p.TimeZone,
+		FROM owner_profile WHERE id = 1`).Scan(&p.GitName, &p.GitEmail, &p.TimeZone,
 		&p.SidebarGrouping, &p.ConfigRepo, &p.ConfigSyncState, &synced, &p.ConfigCommit, &p.ConfigFiles,
 		&p.ConfigErrorCode, &p.ClaudeAttribution, &p.AgentLanguage, &p.AgentInstructions, &p.DefaultModel,
 		&p.NotifyNeedsYou, &p.NotifyTurnDone, &p.NotifyTurnFailed, &p.NotifySystem, &p.SandboxAutoUpdate, &updated)
@@ -41,8 +41,7 @@ func (s SQL) Update(ctx context.Context, p Patch) (Profile, error) {
 	for _, f := range []struct {
 		col string
 		v   *string
-	}{{"git_name", p.GitName}, {"git_email", p.GitEmail}, {"language", p.Language},
-		{"format_locale", p.FormatLocale}, {"time_zone", p.TimeZone}, {"sidebar_grouping", p.SidebarGrouping},
+	}{{"git_name", p.GitName}, {"git_email", p.GitEmail}, {"time_zone", p.TimeZone}, {"sidebar_grouping", p.SidebarGrouping},
 		{"config_repo", p.ConfigRepo}, {"agent_language", p.AgentLanguage},
 		{"agent_instructions", p.AgentInstructions}, {"default_model", p.DefaultModel}} {
 		if f.v != nil {
