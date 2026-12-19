@@ -92,7 +92,11 @@ func TestStatsCgroup(t *testing.T) {
 	if st, _ := s.Stats(ctx, true); st.Sizes != nil || st.SizedAt != nil {
 		t.Errorf("before the first measurement: %+v", st)
 	}
-	waittest.Done(t, "the size measurement", s.dirSizes.wait())
+	waittest.For(t, "the size measurement", func() bool {
+		s.dirSizes.mu.Lock()
+		defer s.dirSizes.mu.Unlock()
+		return s.dirSizes.sized
+	})
 	st, err = s.Stats(ctx, true)
 	want := []flowdproto.DirSize{{Kind: flowdproto.SizeProject, Name: "p", Bytes: 10}}
 	if err != nil || st.SizedAt == nil || !reflect.DeepEqual(st.Sizes, want) {
@@ -162,7 +166,7 @@ func TestSizeCache(t *testing.T) {
 	first := []flowdproto.DirSize{{Kind: flowdproto.SizeCache, Name: "npm", Bytes: 5}}
 	advance(time.Minute) // the measurement took a minute
 	release <- first
-	waittest.Done(t, "the first measurement", c.wait())
+	waittest.For(t, "the first measurement", func() bool { return !running() })
 	if n := calls.Load(); n != 1 {
 		t.Fatalf("%d measurements for two gets", n)
 	}
@@ -183,7 +187,7 @@ func TestSizeCache(t *testing.T) {
 	}
 	waittest.For(t, "the second measurement", func() bool { return calls.Load() == 2 })
 	release <- nil
-	waittest.Done(t, "the second measurement", c.wait())
+	waittest.For(t, "the second measurement", func() bool { return !running() })
 }
 
 func TestDiskUsage(t *testing.T) {

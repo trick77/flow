@@ -203,14 +203,6 @@ func (s *Supervisor) unrooted(p string) string {
 	return p
 }
 
-// Terminal is one terminal's state (GET has no route: Flow reads it from EnsureTerminal).
-func (s *Supervisor) Terminal(ctx context.Context, id string) (flowdproto.TerminalState, error) {
-	if !layout.ValidName(id) {
-		return flowdproto.TerminalState{}, invalid("terminal id %q", id)
-	}
-	return s.terminal(ctx, id)
-}
-
 // Terminals lists the terminal units and what each says about itself.
 func (s *Supervisor) Terminals(ctx context.Context) ([]flowdproto.TerminalState, error) {
 	return s.terminals(ctx, ctx)
@@ -299,18 +291,7 @@ func (s *Supervisor) CloseTerminal(ctx context.Context, id string) error {
 	return nil
 }
 
-// AttachTerminal implements flowdproto.API: a connection to the terminal's socket.
-func (s *Supervisor) AttachTerminal(ctx context.Context, id string, size flowdproto.TerminalSize) (flowdproto.TerminalConn, error) {
-	if !layout.ValidName(id) {
-		return nil, invalid("terminal id %q", id)
-	}
-	var sz *term.Size
-	if flowdproto.ValidTerminalSize(size.Cols, size.Rows) {
-		sz = &size
-	}
-	return s.attach(ctx, id, sz)
-}
-
+// attach connects to the terminal's socket; a size, when given, resizes it first.
 func (s *Supervisor) attach(ctx context.Context, id string, size *term.Size) (flowdproto.TerminalConn, error) {
 	sock := s.termSocket(id)
 	c, err := term.Attach(ctx, sock, size)

@@ -21,9 +21,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// procRoot is where the janitor reads the live processes; a var for tests.
-var procRoot = "/proc"
-
 // releaseGrace keeps a release this young whatever else holds: one being delivered right now has no process and no
 // unit yet, and the symlink may still point at the one before.
 const releaseGrace = 15 * time.Minute
@@ -474,7 +471,7 @@ func (s *Supervisor) keptReleases(ctx context.Context) (map[string]bool, error) 
 	if own := s.release(); own != "" {
 		keep[own] = true
 	}
-	if err := processReleases(keep); err != nil {
+	if err := processReleases(s.procs.procRoot, keep); err != nil {
 		return nil, err
 	}
 	if err := s.unitReleases(ctx, keep); err != nil {
@@ -483,9 +480,9 @@ func (s *Supervisor) keptReleases(ctx context.Context) (map[string]bool, error) 
 	return keep, nil
 }
 
-// processReleases adds the releases of every process in procRoot: its executable (" (deleted)" included) and its
-// command line. A process gone or unreadable meanwhile is skipped; procRoot itself unreadable fails.
-func processReleases(keep map[string]bool) error {
+// processReleases adds the releases of every process in procRoot (procKill's): its executable (" (deleted)" included)
+// and its command line. A process gone or unreadable meanwhile is skipped; procRoot itself unreadable fails.
+func processReleases(procRoot string, keep map[string]bool) error {
 	entries, err := os.ReadDir(procRoot)
 	if err != nil {
 		return err

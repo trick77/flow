@@ -89,8 +89,9 @@ func (r *janitorRunner) commands(name string) []string {
 	return out
 }
 
-// fakeProc makes a procfs under dir: per pid an exe link target and a cmdline, plus a non-process entry.
-func fakeProc(t *testing.T, procs map[string][2]string) {
+// fakeProc makes a procfs in a new directory and returns it: per pid an exe link target and a cmdline, plus a
+// non-process entry.
+func fakeProc(t *testing.T, procs map[string][2]string) string {
 	t.Helper()
 	dir := t.TempDir()
 	for pid, p := range procs {
@@ -110,9 +111,7 @@ func fakeProc(t *testing.T, procs map[string][2]string) {
 	if err := os.MkdirAll(filepath.Join(dir, "sys"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	old := procRoot
-	procRoot = dir
-	t.Cleanup(func() { procRoot = old })
+	return dir
 }
 
 // makeRelease makes a release directory with a flowd of size bytes, modified at mtime.
@@ -163,7 +162,7 @@ func TestJanitor_removesOnlyReleasesNothingHolds(t *testing.T) {
 	}
 	makeRelease(t, root, "young", 100, time.Now())
 	linkBin(t, root, "bin")
-	fakeProc(t, map[string][2]string{
+	proc := fakeProc(t, map[string][2]string{
 		"101": {layout.Release("exe") + "/flowd (deleted)", "flowd\x00host\x00"},
 		"102": {"/usr/bin/node", "node\x00" + layout.Release("cmdline") + "/sidecar/dist/main.js\x00"},
 	})
@@ -171,6 +170,7 @@ func TestJanitor_removesOnlyReleasesNothingHolds(t *testing.T) {
 		"/flowd host --session s1 ; ignore_errors=no }\n"}
 	s := New(Options{Root: root, Units: janitorUnits{units: []string{"flow-session-s1.service"}}, Run: run,
 		Exe: filepath.Join(root, layout.Release("own"), "flowd"), Log: slog.New(slog.DiscardHandler)})
+	s.procs.procRoot = proc
 	r, err := s.Janitor(context.Background(), flowdproto.JanitorOptions{SkipDocker: true})
 	if err != nil {
 		t.Fatal(err)
@@ -201,10 +201,11 @@ func TestJanitor_leavesReleasesWhenTheKeepSetIsUnknown(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
-			fakeProc(t, nil)
+			proc := fakeProc(t, nil)
 			makeRelease(t, root, "bin", 10, old)
 			makeRelease(t, root, "stale", 10, old)
 			s := New(Options{Root: root, Units: setup(t, root), Run: &janitorRunner{}, Log: slog.New(slog.DiscardHandler)})
+			s.procs.procRoot = proc
 			r, err := s.Janitor(context.Background(), flowdproto.JanitorOptions{SkipDocker: true})
 			if err != nil || len(r.ReleasesRemoved) != 0 || r.FreedBytes != 0 {
 				t.Errorf("report %+v, %v", r, err)
@@ -220,7 +221,7 @@ func TestJanitor_leavesReleasesWhenTheKeepSetIsUnknown(t *testing.T) {
 // system; a Docker that does not answer is skipped.
 func TestJanitor_prunesDocker(t *testing.T) {
 	root := t.TempDir()
-	fakeProc(t, nil)
+	proc := fakeProc(t, nil)
 	linkBin(t, root, "bin")
 	run := &janitorRunner{dockerOut: map[string]string{
 		"image":   "Deleted Images:\nuntagged: x\n\nTotal reclaimed space: 1.2GB\n",
@@ -228,6 +229,7 @@ func TestJanitor_prunesDocker(t *testing.T) {
 		"volume":  "Total reclaimed space: 0B\n",
 	}}
 	s := New(Options{Root: root, Units: janitorUnits{}, Run: run, Log: slog.New(slog.DiscardHandler)})
+	s.procs.procRoot = proc
 	r, err := s.Janitor(context.Background(), flowdproto.JanitorOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -244,6 +246,7 @@ func TestJanitor_prunesDocker(t *testing.T) {
 
 	absent := &janitorRunner{dockerErr: errors.New("docker: not found")}
 	s = New(Options{Root: root, Units: janitorUnits{}, Run: absent, Log: slog.New(slog.DiscardHandler)})
+	s.procs.procRoot = proc
 	r, err = s.Janitor(context.Background(), flowdproto.JanitorOptions{})
 	if err != nil || r.Docker != "" {
 		t.Errorf("no docker: %+v, %v", r, err)
@@ -257,7 +260,7 @@ func TestJanitor_prunesDocker(t *testing.T) {
 // keeps it.
 func TestJanitor_retriesOpenCodeDrops(t *testing.T) {
 	root := t.TempDir()
-	fakeProc(t, nil)
+	proc := fakeProc(t, nil)
 	linkBin(t, root, "bin")
 	var mu sync.Mutex
 	var deleted []string
@@ -295,12 +298,14 @@ func TestJanitor_retriesOpenCodeDrops(t *testing.T) {
 	}
 	units := janitorUnits{openCode: flowdproto.UnitInactive}
 	s := New(Options{Root: root, Units: units, Run: &janitorRunner{}, Log: slog.New(slog.DiscardHandler)})
+	s.procs.procRoot = proc
 	r, err := s.Janitor(context.Background(), flowdproto.JanitorOptions{SkipDocker: true})
 	if err != nil || r.OpenCodeDropped != 0 || len(deleted) != 0 {
 		t.Fatalf("serve down: %+v, %v, %v", r, err, deleted)
 	}
 	units.openCode = flowdproto.UnitActive
 	s = New(Options{Root: root, Units: units, Run: &janitorRunner{}, Log: slog.New(slog.DiscardHandler)})
+	s.procs.procRoot = proc
 	r, err = s.Janitor(context.Background(), flowdproto.JanitorOptions{SkipDocker: true})
 	if err != nil || r.OpenCodeDropped != 2 {
 		t.Errorf("serve up: %+v, %v", r, err)
@@ -314,10 +319,11 @@ func TestJanitor_retriesOpenCodeDrops(t *testing.T) {
 // The janitor answers over flowd's HTTP server.
 func TestJanitor_route(t *testing.T) {
 	root := t.TempDir()
-	fakeProc(t, nil)
+	proc := fakeProc(t, nil)
 	linkBin(t, root, "bin")
 	makeRelease(t, root, "stale", 5, time.Now().Add(-time.Hour))
 	s := New(Options{Root: root, Units: janitorUnits{}, Run: &janitorRunner{}, Log: slog.New(slog.DiscardHandler)})
+	s.procs.procRoot = proc
 	srv := httptest.NewServer(s.Handler("tok"))
 	defer srv.Close()
 	req, err := http.NewRequest(http.MethodPost, srv.URL+"/v1/janitor", strings.NewReader(`{"skipDocker":true}`))

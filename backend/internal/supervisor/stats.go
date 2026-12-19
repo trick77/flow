@@ -66,8 +66,6 @@ type sizeCache struct {
 	list    []flowdproto.DirSize
 	sized   bool
 	running bool
-	// done closes when the measurement under way ends.
-	done chan struct{}
 }
 
 // get returns the last measurement and when it ended (nil: none yet), and starts a new one when it is due.
@@ -77,9 +75,7 @@ func (c *sizeCache) get() ([]flowdproto.DirSize, *time.Time) {
 	now := c.now()
 	if !c.running && (!c.sized || now.Sub(c.at) >= sizesFor || now.Before(c.at)) {
 		c.running = true
-		done := make(chan struct{})
-		c.done = done
-		go c.run(done)
+		go c.run()
 	}
 	if !c.sized {
 		return nil, nil
@@ -88,19 +84,11 @@ func (c *sizeCache) get() ([]flowdproto.DirSize, *time.Time) {
 	return slices.Clone(c.list), &at
 }
 
-func (c *sizeCache) run(done chan struct{}) {
-	defer close(done)
+func (c *sizeCache) run() {
 	list := c.measure()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.list, c.at, c.sized, c.running = list, c.now(), true, false
-}
-
-// wait is the done channel of the measurement under way, or of the last one.
-func (c *sizeCache) wait() <-chan struct{} {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.done
 }
 
 // agentDockerDataRoot is the rootless daemon's data root (rootful: dockerDataRoot).
