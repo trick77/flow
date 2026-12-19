@@ -137,17 +137,18 @@ func TestManager_engagesAfterTheProbeAndDisengages(t *testing.T) {
 	}
 }
 
-// A settings change whose new listeners fail to start does not leave the old rules and resolvers pointing at
-// nothing: the sandbox is disengaged (direct) until a retry engages the new setting.
-func TestManager_failedListenersOnAChangeDisengage(t *testing.T) {
+// A settings change whose new listeners fail to start fails closed: the rules and resolvers stay (no DNS, no way
+// out) until a retry engages the new setting; the sandbox never goes direct past the egress decision.
+func TestManager_failedListenersOnAChangeFailClosed(t *testing.T) {
 	var mu sync.Mutex
-	failing := false
+	failing, failed := false, 0
 	r := newManagerRig(t, t.TempDir(), true, nil, func(o *Options) {
 		listen := o.ListenDNS
 		o.ListenDNS = func(addr string) (net.PacketConn, net.Listener, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			if failing {
+				failed++
 				return nil, nil, errors.New("address in use")
 			}
 			return listen(addr)
@@ -160,7 +161,14 @@ func TestManager_failedListenersOnAChangeDisengage(t *testing.T) {
 	mu.Unlock()
 	moved := &flowdproto.Egress{Proxy: on.Proxy, Address: "172.30.128.2"}
 	r.m.Set(2, moved)
-	waittest.For(t, "disengaged", func() bool { return r.m.Engaged() == nil && !r.fw.state() && r.dropIn() == "" })
+	waittest.For(t, "a failed start", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return failed >= 1
+	})
+	if !r.fw.state() || r.dropIn() == "" {
+		t.Error("a failed listener start removed the rules or resolvers: the sandbox goes direct")
+	}
 	mu.Lock()
 	failing = false
 	mu.Unlock()

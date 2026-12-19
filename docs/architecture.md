@@ -1794,7 +1794,9 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   (unknown origin), a refusal is a TCP reset. flowd engages only after a probe through the proxy got its 204
   (`egress.ProbeHost`): DNS and listener, then the rules, then eth0's resolvers through a networkd drop-in on `/run`
   (`networkctl reload`, running downloads survive: measured); off in reverse. A failed probe leaves the sandbox as
-  it was and retries every 30 s, so a wrong address or a missing firewall hole never cuts running work off. The
+  it was and retries every 30 s, so a wrong address or a missing firewall hole never cuts running work off. Listeners
+  that fail to start on a change of an engaged setting fail closed: rules and resolvers stay, no DNS until a retry
+  engages, never direct past the deny rules. The
   base network file keeps the real resolvers; the setting is kept on `/run`, so a restarted flowd re-engages before Flow
   pushes; it first takes the earlier flowd's rules and drop-in away (nobody listens behind them) and engages again
   only after its probe passed. Units read the proxy at their start: those
