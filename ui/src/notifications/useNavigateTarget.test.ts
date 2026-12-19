@@ -109,6 +109,16 @@ describe("useNavigateTarget", () => {
     expect(onNone).toHaveBeenCalledTimes(1);
   });
 
+  it("carries a settings target's tab through", () => {
+    const { onView } = mount();
+    pop("/settings/sandbox");
+    expect(onView).toHaveBeenCalledExactlyOnceWith(
+      "settings",
+      undefined,
+      "sandbox",
+    );
+  });
+
   it("waits for the lists before applying a target", () => {
     const { onSession, result, rerender } = mount({ loaded: false, reads: 0 });
     pop("/session/s2");
@@ -180,7 +190,11 @@ describe("useNavigateTarget", () => {
       // A page replaces a session waiting.
       act(() => workerMessage({ type: "flow:navigate", url: "/session/s7" }));
       act(() => workerMessage({ type: "flow:navigate", url: "/settings" }));
-      expect(onView).toHaveBeenCalledExactlyOnceWith("settings");
+      expect(onView).toHaveBeenCalledExactlyOnceWith(
+        "settings",
+        undefined,
+        "general",
+      );
       rerender({ loaded: true, sessionIds: ["s7"], reads: 1 });
       expect(onSession).toHaveBeenCalledTimes(1);
     });

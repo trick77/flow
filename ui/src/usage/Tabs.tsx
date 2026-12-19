@@ -8,7 +8,8 @@ export const tabId = (idBase: string, tab: string) => `${idBase}-tab-${tab}`;
 export const panelId = (idBase: string) => `${idBase}-panel`;
 
 // Tabs is an underline tab bar: one tab focusable at a time, the arrow keys
-// move and activate (wrapping), Home and End jump to the ends.
+// move and activate (wrapping), Home and End jump to the ends. A tab whose
+// tuple carries alert text shows a dot and the text for screen readers.
 export function Tabs<T extends string>({
   label,
   idBase,
@@ -18,7 +19,7 @@ export function Tabs<T extends string>({
 }: {
   label: string;
   idBase: string;
-  tabs: readonly (readonly [T, string])[];
+  tabs: readonly (readonly [T, string, string?])[];
   value: T;
   onChange: (next: T) => void;
 }) {
@@ -66,7 +67,7 @@ export function Tabs<T extends string>({
       aria-label={label}
       onKeyDown={onKeyDown}
     >
-      {tabs.map(([tab, text]) => (
+      {tabs.map(([tab, text, alert]) => (
         <button
           key={tab}
           type="button"
@@ -80,6 +81,12 @@ export function Tabs<T extends string>({
           onClick={() => onChange(tab)}
         >
           {text}
+          {alert && (
+            <>
+              <span className="up-tab-dot" aria-hidden="true" />
+              <span className="up-sr">{alert}</span>
+            </>
+          )}
         </button>
       ))}
     </div>

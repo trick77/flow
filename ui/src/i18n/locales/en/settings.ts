@@ -6,6 +6,12 @@ const EN = String.fromCharCode(0x2002);
 export const settings = {
   title: "Settings",
   lead: "Applies to every project and session on this server.",
+  // The tab bar of the settings sections.
+  tabs: "Settings sections",
+  tabGeneral: "General",
+  tabAgent: "Agent",
+  tabConnections: "Connections",
+  tabSandbox: "Sandbox",
   loadFailed: "The settings could not be loaded.",
   // A setting's row.
   notSet: "Not set",

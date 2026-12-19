@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type {
@@ -9,6 +10,7 @@ import type {
 import { resetCatalog } from "../composer/catalog";
 import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
+import type { SettingsTab } from "../shell/route";
 import { normaliseInstructions, SettingsPage } from "./SettingsPage";
 
 // A byte order mark, written by its code: as a literal it is invisible.
@@ -166,9 +168,11 @@ function serve(
   return calls;
 }
 
-async function renderPage() {
+// renderPage shows the page bare (it holds its tab) or on one tab, as the
+// test names it.
+async function renderPage(tab?: SettingsTab) {
   await act(async () => {
-    render(<SettingsPage />);
+    render(<SettingsPage tab={tab} />);
   });
 }
 
@@ -210,6 +214,7 @@ describe("SettingsPage", () => {
     await renderPage();
     expect(toggle(en.gitName)).toHaveTextContent("Jan");
     expect(toggle(en.gitEmail)).toHaveTextContent("jan@example.com");
+    fireEvent.click(screen.getByRole("tab", { name: en.tabConnections }));
     const claude = row(en.claudeToken);
     expect(within(claude).getByText(en.stored)).toBeInTheDocument();
     expect(
@@ -242,7 +247,7 @@ describe("SettingsPage", () => {
         json(200, { ...profile, gitEmail: "jan@example.com" }),
       ],
     );
-    await renderPage();
+    await renderPage("general");
     const email = openRow(en.gitEmail).getByLabelText(en.gitEmail);
     fireEvent.change(email, { target: { value: "nope" } });
     await saveRow(en.gitEmail);
@@ -269,7 +274,7 @@ describe("SettingsPage", () => {
       [],
       [json(200, { ...profile, claudeAttribution: true })],
     );
-    await renderPage();
+    await renderPage("agent");
     const box = within(row(en.attributionLabel)).getByRole("checkbox", {
       name: new RegExp(en.attribution),
     });
@@ -294,7 +299,7 @@ describe("SettingsPage", () => {
         }),
       ],
     );
-    await renderPage();
+    await renderPage("agent");
     const select = openRow(en.agentLanguage).getByLabelText(en.agentLanguage);
     const area = openRow(en.instructions).getByLabelText(en.instructions);
     fireEvent.change(select, { target: { value: "en" } });
@@ -322,9 +327,13 @@ describe("SettingsPage", () => {
     await act(async () => {
       rerender(<SettingsPage connectionsRev={1} profileRev={1} />);
     });
+    // The token read landed where the connections show.
+    fireEvent.click(screen.getByRole("tab", { name: en.tabConnections }));
     expect(
       within(row(en.claudeToken)).getByText(en.stored),
     ).toBeInTheDocument();
+    // The open row and its draft are still there.
+    fireEvent.click(screen.getByRole("tab", { name: en.tabGeneral }));
     expect(isOpen(en.gitName)).toBe(true);
     expect(within(row(en.gitName)).getByLabelText(en.gitName)).toHaveValue(
       "Draft name",
@@ -339,7 +348,7 @@ describe("SettingsPage", () => {
       [json(200, { ...current, sandboxAutoUpdate: false })],
     );
     const { rerender } = await act(async () =>
-      render(<SettingsPage connectionsRev={0} profileRev={0} />),
+      render(<SettingsPage tab="sandbox" connectionsRev={0} profileRev={0} />),
     );
     const on = screen.getByRole("checkbox", { name: en.sandboxAutoUpdate });
     expect(on).toBeChecked();
@@ -352,7 +361,9 @@ describe("SettingsPage", () => {
     // that follows is a new object holding what was saved.
     current.sandboxAutoUpdate = false;
     await act(async () => {
-      rerender(<SettingsPage connectionsRev={0} profileRev={1} />);
+      rerender(
+        <SettingsPage tab="sandbox" connectionsRev={0} profileRev={1} />,
+      );
     });
     expect(on).not.toBeChecked();
   });
@@ -361,14 +372,16 @@ describe("SettingsPage", () => {
     const current: Profile = { ...profile, sandboxAutoUpdate: true };
     serve(() => current, []);
     const { rerender } = await act(async () =>
-      render(<SettingsPage connectionsRev={0} profileRev={0} />),
+      render(<SettingsPage tab="sandbox" connectionsRev={0} profileRev={0} />),
     );
     const on = screen.getByRole("checkbox", { name: en.sandboxAutoUpdate });
     expect(on).toBeChecked();
     // Changed on another device: the read on profile.updated carries it.
     current.sandboxAutoUpdate = false;
     await act(async () => {
-      rerender(<SettingsPage connectionsRev={0} profileRev={1} />);
+      rerender(
+        <SettingsPage tab="sandbox" connectionsRev={0} profileRev={1} />,
+      );
     });
     expect(on).not.toBeChecked();
   });
@@ -391,7 +404,7 @@ describe("SettingsPage", () => {
       [],
       [json(200, { ...profile, agentInstructions: "Line one\nLine two" })],
     );
-    await renderPage();
+    await renderPage("agent");
     const agent = openRow(en.instructions);
     const area = agent.getByLabelText(en.instructions);
     const save = agent.getByRole("button", { name: en.save });
@@ -412,7 +425,7 @@ describe("SettingsPage", () => {
   it("stores a token from a blank password field and clears it after", async () => {
     const stored = { ...token, id: "k2", createdAt: "2026-11-27T09:00:00Z" };
     const calls = serve(profile, [], [json(201, stored)]);
-    await renderPage();
+    await renderPage("connections");
     const claude = row(en.claudeToken);
     fireEvent.click(within(claude).getByRole("button", { name: en.add }));
     const field = within(claude).getByLabelText(en.claudeToken);
@@ -441,7 +454,7 @@ describe("SettingsPage", () => {
       [token, deepseek],
       [json(201, dsAgain), json(204)],
     );
-    await renderPage();
+    await renderPage("connections");
     const claude = row(en.claudeToken);
     const ds = row(en.deepseekKey);
     fireEvent.click(within(ds).getByRole("button", { name: en.replace }));
@@ -478,7 +491,7 @@ describe("SettingsPage", () => {
 
   it("stores a Xiaomi MiMo key as an OpenCode provider key", async () => {
     const calls = serve(profile, [], [json(201, xiaomi)]);
-    await renderPage();
+    await renderPage("connections");
     const mimo = row(en.xiaomiKey);
     expect(within(mimo).getByText(en.notStored)).toBeInTheDocument();
     fireEvent.click(within(mimo).getByRole("button", { name: en.add }));
@@ -507,7 +520,7 @@ describe("SettingsPage", () => {
 
   it("keeps a stored Xiaomi MiMo key and a stored DeepSeek key apart", async () => {
     const calls = serve(profile, [deepseek, xiaomi], [json(204)]);
-    await renderPage();
+    await renderPage("connections");
     const ds = row(en.deepseekKey);
     const mimo = row(en.xiaomiKey);
     expect(
@@ -550,7 +563,7 @@ describe("SettingsPage", () => {
         [],
         [json(200, { ...withRepo, configSync: { state: "syncing" } })],
       );
-      await renderPage();
+      await renderPage("agent");
       expect(toggle(en.configRepo)).toHaveTextContent(en.notSet);
       fireEvent.change(repoRow().getByLabelText(en.configRepo), {
         target: { value: " jan/agent-config " },
@@ -581,14 +594,14 @@ describe("SettingsPage", () => {
       "shows the sync state %o",
       async (configSync, line) => {
         serve({ ...withRepo, configSync }, []);
-        await renderPage();
+        await renderPage("agent");
         expect(statusLine()?.textContent).toBe(line);
       },
     );
 
     it("syncs on Sync now and holds the button while it runs", async () => {
       const calls = serve(withRepo, [], [json(202, { state: "syncing" })]);
-      await renderPage();
+      await renderPage("agent");
       const button = syncNow();
       await act(async () => {
         fireEvent.click(button);
@@ -605,13 +618,13 @@ describe("SettingsPage", () => {
   it("reads the GitHub connection again on connectionsRev and after a disconnect", async () => {
     let github: unknown = { state: "connected", login: "octo-user" };
     const calls = serve(profile, [], [json(204)], () => github);
-    const view = render(<SettingsPage connectionsRev={0} />);
+    const view = render(<SettingsPage tab="connections" connectionsRev={0} />);
     await act(async () => undefined);
     const gh = row(en.github);
     expect(gh).toHaveTextContent("octo-user");
     github = { state: "expired", login: "octo-user" };
     await act(async () => {
-      view.rerender(<SettingsPage connectionsRev={1} />);
+      view.rerender(<SettingsPage tab="connections" connectionsRev={1} />);
     });
     expect(gh).toHaveTextContent(en.githubExpiredHint);
     github = { state: "disconnected" };
@@ -627,5 +640,120 @@ describe("SettingsPage", () => {
     expect(
       calls.filter((c) => c.method === "DELETE").map((c) => c.url),
     ).toEqual(["/api/connections/github"]);
+  });
+
+  describe("tabs", () => {
+    // A section's heading, in whichever tab it is: a hidden tab's one is
+    // still found, just not visible.
+    const heading = (text: string) =>
+      screen.getByText(text, { selector: "h2" });
+    const tabNames: Record<SettingsTab, string> = {
+      general: en.tabGeneral,
+      agent: en.tabAgent,
+      connections: en.tabConnections,
+      sandbox: en.tabSandbox,
+    };
+    // The sections of each tab, by heading, in the table's order.
+    const sectionsOf: Record<SettingsTab, string[]> = {
+      general: [en.profile, resources.en.notifications.title, en.tokens],
+      agent: [en.agent, en.harnesses],
+      connections: [en.connections, resources.en.mcp.section, en.deploy],
+      sandbox: [en.sandbox, resources.en.egress.section],
+    };
+    const bar = () => screen.getByRole("tablist", { name: en.tabs });
+
+    it("shows the four tabs and each tab's own sections only", async () => {
+      serve(profile, []);
+      await renderPage();
+      expect(
+        within(bar())
+          .getAllByRole("tab")
+          .map((tab) => tab.textContent),
+      ).toEqual([en.tabGeneral, en.tabAgent, en.tabConnections, en.tabSandbox]);
+      for (const tab of Object.keys(sectionsOf) as SettingsTab[]) {
+        fireEvent.click(
+          within(bar()).getByRole("tab", { name: tabNames[tab] }),
+        );
+        for (const name of sectionsOf[tab]) {
+          expect(heading(name)).toBeVisible();
+        }
+        for (const other of Object.keys(sectionsOf) as SettingsTab[]) {
+          if (other === tab) continue;
+          for (const name of sectionsOf[other]) {
+            expect(heading(name)).not.toBeVisible();
+          }
+        }
+      }
+    });
+
+    it("keeps an open row's draft through a tab switch", async () => {
+      serve(profile, []);
+      await renderPage();
+      fireEvent.change(openRow(en.gitName).getByLabelText(en.gitName), {
+        target: { value: "Draft name" },
+      });
+      fireEvent.click(within(bar()).getByRole("tab", { name: en.tabAgent }));
+      fireEvent.click(within(bar()).getByRole("tab", { name: en.tabGeneral }));
+      expect(isOpen(en.gitName)).toBe(true);
+      expect(within(row(en.gitName)).getByLabelText(en.gitName)).toHaveValue(
+        "Draft name",
+      );
+    });
+
+    it("marks the Sandbox tab with the alert reasons, and no other tab", async () => {
+      serve(profile, []);
+      await act(async () => {
+        render(
+          <SettingsPage
+            alerts={["Sandbox outdated", "2 new unapproved hosts"]}
+          />,
+        );
+      });
+      const sandbox = within(bar()).getByRole("tab", {
+        name: new RegExp(en.tabSandbox),
+      });
+      expect(sandbox.querySelector(".up-tab-dot")).not.toBeNull();
+      expect(
+        within(sandbox).getByText("Sandbox outdated, 2 new unapproved hosts"),
+      ).toBeInTheDocument();
+      for (const name of [en.tabGeneral, en.tabAgent, en.tabConnections]) {
+        const tab = within(bar()).getByRole("tab", { name });
+        expect(tab.querySelector(".up-tab-dot")).toBeNull();
+      }
+    });
+
+    it("marks no tab without alerts", async () => {
+      serve(profile, []);
+      await renderPage();
+      for (const name of Object.values(tabNames)) {
+        const tab = within(bar()).getByRole("tab", { name });
+        expect(tab.querySelector(".up-tab-dot")).toBeNull();
+      }
+    });
+
+    it("tells the tab picked by click and by the arrow keys", async () => {
+      serve(profile, []);
+      const onTab = vi.fn();
+      function Controlled() {
+        const [tab, setTab] = useState<SettingsTab>("general");
+        return (
+          <SettingsPage
+            tab={tab}
+            onTab={(next) => {
+              setTab(next);
+              onTab(next);
+            }}
+          />
+        );
+      }
+      await act(async () => {
+        render(<Controlled />);
+      });
+      fireEvent.click(within(bar()).getByRole("tab", { name: en.tabAgent }));
+      expect(onTab).toHaveBeenCalledExactlyOnceWith("agent");
+      fireEvent.keyDown(bar(), { key: "ArrowRight" });
+      expect(onTab).toHaveBeenCalledTimes(2);
+      expect(onTab).toHaveBeenLastCalledWith("connections");
+    });
   });
 });

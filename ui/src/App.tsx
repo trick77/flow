@@ -63,6 +63,7 @@ import {
   routeFromLocation,
   routeFromPath,
   specFromSearch,
+  type SettingsTab,
 } from "./shell/route";
 import { ScheduleDetailPage, SchedulesPage, useSchedules } from "./schedules";
 import { ErrorBoundary, Fallback, ViewBoundary } from "./shell/ErrorBoundary";
@@ -191,6 +192,12 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // The schedule whose own page the schedules view shows; null: the list.
   const [scheduleId, setScheduleId] = useState<string | null>(
     initialRoute?.view === "schedules" ? (initialRoute.id ?? null) : null,
+  );
+  // The settings tab last shown in this page load.
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(
+    initialRoute?.view === "settings"
+      ? (initialRoute.tab ?? "general")
+      : "general",
   );
   // How the archived page opens: from the search with its query and the
   // chosen session. n counts the searches' openings: each starts the page
@@ -516,8 +523,19 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     setScheduleId(id ?? null);
     setView("schedules");
   }, []);
-  // The one sandbox's state: a notice in the stack.
-  useSandboxNotice(sandbox, () => navigate("settings"), view === "settings");
+  // The Settings page: the tab given, else the one shown last.
+  const openSettings = useCallback((tab?: SettingsTab) => {
+    cancelTarget.current();
+    if (tab) setSettingsTab(tab);
+    setView("settings");
+  }, []);
+  // The one sandbox's state: a notice in the stack. Its Settings action
+  // opens the Sandbox tab, and the notice keeps it off while that tab shows.
+  useSandboxNotice(
+    sandbox,
+    () => openSettings("sandbox"),
+    view === "settings" && settingsTab === "sandbox",
+  );
   // The sticky "Sandbox updated" while its rebuild by itself is unseen.
   useSandboxUpdateNotice(sandbox);
   // The reasons for the dot on Settings and the avatar.
@@ -700,11 +718,18 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     [onSelect, mainOf],
   );
   const onTargetView = useCallback(
-    (v: Exclude<View, "session">, schedule?: string) => {
+    (
+      v: Exclude<View, "session">,
+      schedule?: string,
+      settingsTabOf?: SettingsTab,
+    ) => {
       if (v === "new") startNew();
       else if (v === "archived") openArchived();
       else if (v === "schedules") openSchedules(schedule);
-      else setView(v);
+      else if (v === "settings") {
+        setSettingsTab(settingsTabOf ?? "general");
+        setView(v);
+      } else setView(v);
       setDrawerOpen(false);
     },
     [startNew, openArchived, openSchedules],
@@ -812,7 +837,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
           : "/"
         : view === "schedules"
           ? pathForRoute({ view, id: scheduleId ?? undefined })
-          : pathForRoute({ view });
+          : view === "settings"
+            ? pathForRoute({ view, tab: settingsTab })
+            : pathForRoute({ view });
     const here = location.pathname + location.search;
     const shownBefore = lastWant.current;
     lastWant.current = want;
@@ -826,11 +853,16 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
         : location.search !== "" ||
           pathForRoute(route) !== location.pathname ||
           (route.view === "session" && mainOf(route.id) !== route.id);
-    if (dead) history.replaceState(history.state, "", want);
+    // A settings address already shown, another tab of it: replaced, not
+    // stacked (a click and the arrow keys alike), so one Back leaves
+    // Settings. Entering Settings from elsewhere stays a push.
+    const tabShift = view === "settings" && route?.view === "settings";
+    if (dead || tabShift) history.replaceState(history.state, "", want);
     else history.pushState(null, "", want);
   }, [
     view,
     scheduleId,
+    settingsTab,
     addressId,
     loaded,
     pending,
@@ -895,7 +927,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             narrow={narrow}
             drawerOpen={drawerOpen}
             onCloseDrawer={closeDrawer}
-            onOpenSettings={() => navigate("settings")}
+            onOpenSettings={() => openSettings()}
             onOpenProjects={() => navigate("projects")}
             onOpenArchived={openArchived}
             schedules={sched.schedules}
@@ -951,7 +983,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                 specPick={newSpec}
                 onCreated={onCreated}
                 onAnswerLost={reload}
-                onOpenSettings={() => navigate("settings")}
+                onOpenSettings={openSettings}
                 onOpenProjects={() => navigate("projects")}
                 onNewScratch={newScratch}
                 onBusy={onBusy}
@@ -976,6 +1008,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
               <SettingsPage
                 sandbox={sandbox}
                 onBack={back}
+                tab={settingsTab}
+                onTab={setSettingsTab}
+                alerts={settingsAlerts}
                 connectionsRev={connectionsRev}
                 profileRev={profileRev}
                 egressWaiting={egressAsks.asks.length}
@@ -989,7 +1024,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
               <NetworkPage
                 projects={projects}
                 rev={`${egressAsks.asks.length}:${egressAsks.described}:${unseenHosts}`}
-                onSettings={() => navigate("settings")}
+                onSettings={() => openSettings("sandbox")}
                 onBack={back}
               />
             </ViewBoundary>

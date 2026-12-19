@@ -15,12 +15,18 @@ export type View =
 // NETWORK_PATH is the network page's address, a page under Settings.
 const NETWORK_PATH = "/settings/network";
 
+// SettingsTab is one of the Settings page's tabs. "general", the first, is
+// the plain "/settings" address.
+export type SettingsTab = "general" | "agent" | "connections" | "sandbox";
+
 // Route is what the address names: a session, or a page. The schedules page
-// with an id is that schedule's own page.
+// with an id is that schedule's own page; the settings page with a tab is
+// that tab's address (no tab: General).
 export type Route =
   | { view: "session"; id: string }
   | { view: "schedules"; id?: string }
-  | { view: Exclude<View, "session" | "schedules"> };
+  | { view: "settings"; tab?: SettingsTab }
+  | { view: Exclude<View, "session" | "schedules" | "settings"> };
 
 const pages: readonly Exclude<View, "session" | "network">[] = [
   "new",
@@ -44,9 +50,9 @@ function decoded(segment: string): string | null {
 }
 
 // routeFromPath reads a canonical path ("/session/<id>", "/new",
-// "/projects", "/settings", "/settings/network", "/archived", "/schedules",
-// "/schedules/<id>", "/logs", "/usage", "/system"), one trailing slash
-// tolerated; anything else is null.
+// "/projects", "/settings", "/settings/<tab>", "/settings/network",
+// "/archived", "/schedules", "/schedules/<id>", "/logs", "/usage",
+// "/system"), one trailing slash tolerated; anything else is null.
 export function routeFromPath(pathname: string): Route | null {
   const path =
     pathname.length > 1 && pathname.endsWith("/")
@@ -62,6 +68,15 @@ export function routeFromPath(pathname: string): Route | null {
   if (schedule) {
     const id = decoded(schedule[1]);
     return id === null ? null : { view: "schedules", id };
+  }
+  const settings = /^\/settings(?:\/([^/]+))?$/.exec(path);
+  if (settings) {
+    const tab = settings[1];
+    // "/settings/general" is General, spelled out.
+    if (tab === undefined || tab === "general") return { view: "settings" };
+    return tab === "agent" || tab === "connections" || tab === "sandbox"
+      ? { view: "settings", tab }
+      : null;
   }
   const page = pages.find((p) => path === `/${p}`);
   return page ? { view: page } : null;
@@ -81,7 +96,8 @@ export function routeFromLocation(
     return session === "" ? null : { view: "session", id: session };
   }
   const view = q.get("view");
-  if (view === "settings" || view === "projects") return { view };
+  if (view === "settings") return { view };
+  if (view === "projects") return { view };
   return null;
 }
 
@@ -100,5 +116,12 @@ export function pathForRoute(route: Route): string {
     return `/schedules/${encodeURIComponent(route.id)}`;
   }
   if (route.view === "network") return NETWORK_PATH;
+  if (
+    route.view === "settings" &&
+    route.tab !== undefined &&
+    route.tab !== "general"
+  ) {
+    return `/settings/${route.tab}`;
+  }
   return `/${route.view}`;
 }
