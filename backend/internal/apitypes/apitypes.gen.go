@@ -181,8 +181,8 @@ type Profile struct {
 	// The owner's standing instructions, appended to the system prompt of every new session in every project. Empty:
 	// none.
 	AgentInstructions string `json:"agentInstructions"`
-	// The model a new session is preselected with: a model id of the agent catalog, orchestrated, or empty for the
-	// catalog's default.
+	// The model a new build session is preselected with (a spec session begins on Fable, or on Opus near Fable's
+	// weekly limit): a model id of the agent catalog, orchestrated, or empty for the catalog's default.
 	DefaultModel string `json:"defaultModel"`
 	// A session waits for an approval, an answer or a plan decision. On by default.
 	NotifyNeedsYou bool `json:"notifyNeedsYou"`
@@ -1165,8 +1165,8 @@ type Project struct {
 	Repos     []ProjectRepo `json:"repos"`
 	Setup     ProjectSetup  `json:"setup"`
 	CreatedAt time.Time     `json:"createdAt"`
-	// This project's own default model for a new session: a model id of the agent catalog, orchestrated, or empty
-	// for the owner's default.
+	// This project's own default model for a new build session: a model id of the agent catalog, orchestrated, or
+	// empty for the owner's default.
 	DefaultModel string `json:"defaultModel"`
 	// Absent reads as auto; the server always sends it.
 	Color ProjectColor `json:"color,omitempty"`
@@ -1973,15 +1973,16 @@ type SessionCreate struct {
 	// and is invalid_request (field kind) for a session another one or a schedule starts.
 	Kind SessionKind `json:"kind,omitempty"`
 	// Start this build session from an approved spec session of the same project: its plan goes in front of the
-	// first message, whose text may then be blank. A Claude build on the spec session's model, not a composition,
-	// from a spec session whose agent ran and that is not archived forks that session's conversation instead (its
-	// prompt cache): it works in the spec session's worktrees (worksIn, repoIds unused, no branch of its own) and
-	// its first message tells the agent to build the plan above. The text may be blank either way (sent as none; the
-	// title is the spec's, without holdMessage only). A session that is not one (unknown, another project's, not a
-	// spec, not approved), a spec session and a session another one or a schedule starts are invalid_request (field
-	// specId). One spec session, one build: a spec that has a build session (builtBy), archived or not, is conflict
-	// (field specId); a deleted build frees it. A composition (model is a composition's id) needs it, else
-	// spec_required. A build from a spec starts in auto whatever mode is sent: it never runs in plan.
+	// first message, whose text may then be blank. A Claude build, not a composition, on whatever model, from a spec
+	// session whose agent ran, that is not archived and whose last turn ended less than 24 hours ago forks that
+	// session's conversation instead, so it knows more than the plan: it works in the spec session's worktrees
+	// (worksIn, repoIds unused, no branch of its own) and its first message tells the agent to build the plan above.
+	// The text may be blank either way (sent as none; the title is the spec's, without holdMessage only). A session
+	// that is not one (unknown, another project's, not a spec, not approved), a spec session and a session another
+	// one or a schedule starts are invalid_request (field specId). One spec session, one build: a spec that has a
+	// build session (builtBy), archived or not, is conflict (field specId); a deleted build frees it. A composition
+	// (model is a composition's id) needs it, else spec_required. A build from a spec starts in auto whatever mode
+	// is sent: it never runs in plan.
 	SpecID string `json:"specId,omitempty"`
 	// Only with kind spec: start a revision of a built spec session of the same project (builtBy set, or a revision
 	// sent): the new spec session belongs to that build (revisionOf), its first message carries the spec the build
@@ -2753,8 +2754,7 @@ type UsageTimeSession struct {
 
 // UsageLimits: The providers' subscription limits from the usage ledger.
 type UsageLimits struct {
-	// The last report per provider and limit type whose reset is not past, by provider, then limit type; none of
-	// claude from before its subscription token was set.
+	// The last report per provider and limit type whose reset is not past, by provider, then limit type.
 	Limits []UsageLimit `json:"limits"`
 	// The reports with a utilization in the last 7 days, oldest first.
 	History []UsageLimitPoint `json:"history"`

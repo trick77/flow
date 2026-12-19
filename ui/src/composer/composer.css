@@ -42,16 +42,6 @@ button.picker:hover,
   height: 13px;
   color: var(--color-muted);
 }
-/* No default: the pick the start waits on stands out. */
-.picker.must-pick {
-  border: 1.5px solid var(--color-accent);
-  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
-  color: var(--color-ink);
-  font-weight: 600;
-}
-.picker.must-pick svg.i {
-  color: var(--color-ink);
-}
 /* Model, then agent: short of room, the agent name is cut first, down to a
    few letters, then the model. The dot sits before the agent, inside its
    box, and goes with it when the agent is hidden. */
@@ -1568,6 +1558,15 @@ button.picker[aria-disabled="true"]:hover {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* In line with the pickers above it; it wraps between two roles. */
+.comp-note.who-does {
+  margin: 4px 14px 0;
+  color: var(--color-muted);
+  text-align: left;
+}
+.who-part {
+  display: inline-block;
 }
 .comp-note.spec-none {
   color: var(--color-muted);

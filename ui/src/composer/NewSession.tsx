@@ -21,7 +21,6 @@ import type {
   SessionSummary,
 } from "../api/types.gen";
 import { ChatButton } from "../chat";
-import { formatList } from "../i18n/format";
 import { clear, show, useOwnedSlots } from "../notify";
 import { useAgentName, useCompositionName } from "../shell/agents";
 import { ProjectBadge } from "../shell/ProjectBadge";
@@ -55,13 +54,14 @@ import { IdeaSaved, IdeaTag } from "./IdeaNote";
 import { useSlashMenu } from "./SlashMenu";
 import { authKeys, modeKeys } from "./modes";
 import { Picker } from "./Picker";
-import { specDefault, useFableLimit } from "./fableLimit";
+import { buildDefault, specDefault, useFableLimit } from "./fableLimit";
 import { useStartProfile } from "./identity";
 import { useSessionOptions } from "./sessionOptions";
 import { loadPrefs, savePrefs } from "./prefs";
 import { RepoChoice } from "./RepoChoice";
 import { SpecChip, SpecShelf } from "./SpecShelf";
 import { useShiftTabToggle } from "./useShiftTabToggle";
+import { WhoDoes } from "./WhoDoes";
 import type { BuildWay } from "../course/BuildChoice";
 import { readySpecs, specFrozen, specVersion } from "../shell/specs";
 
@@ -96,7 +96,8 @@ const ATTACH_SLOT = "new-session-attach";
 // default, else the one used last in this browser. The model a start begins
 // with is the project's stored default, else the owner's, else the last one
 // used in this browser, else the catalog's; a stored composition counts as
-// one while it is available. A model picked by hand stays across a project
+// one while it is available; a spec begins on Fable or Opus instead
+// (specDefault). A model picked by hand stays across a project
 // switch. A session runs on its model's default effort. Every session starts
 // in plan mode (defaultMode), never in the one picked last. A new form
 // begins as Spec (a spec session is asked for each time, a revision is one);
@@ -105,8 +106,7 @@ const ATTACH_SLOT = "new-session-attach";
 // the remembered model. A build may start from a ready spec of the
 // project (the shelf under the box, or specPick): its plan goes in front of
 // the first message, so the start defaults to auto, and on the spec's own
-// model unless picked otherwise (a simple build on it forks the spec
-// session); a pick for an orchestrated build begins on a composition.
+// model, Opus for Fable's (buildDefault), unless picked otherwise; a pick for an orchestrated build begins on a composition.
 // Orchestrating starts only from one: without it the compositions are listed
 // disabled and a composition picked or remembered gives way to the first
 // other model, the pick and the remembered one kept for when a spec comes
@@ -398,9 +398,6 @@ export function NewSession({
   // spec_required): without one a composition is no choice for a build.
   const buildable = (c: Choice) => !!fromSpec || !c.composition;
   const buildPick = byHand && buildable(byHand) ? byHand : undefined;
-  // An orchestrated build from the Build step has no default: the owner
-  // picks its composition (or a model) before it can start.
-  const mustPick = !spec && !!fromSpec && way === "orchestrated" && !buildPick;
   // A spec's own model, for a build from it or a revision of it.
   const startsFrom = fromSpec ?? revised;
   const ownModel =
@@ -416,7 +413,7 @@ export function NewSession({
             storedDefaults,
             (c) => !!c.composition,
           ) ?? firstComposition(catalog))
-        : ownModel
+        : ownModel && buildDefault(ownModel)
       : undefined;
   const buildChoice = catalog
     ? (buildPick ??
@@ -431,7 +428,7 @@ export function NewSession({
   const specChoice = catalog
     ? byHand && specCapable(byHand)
       ? byHand
-      : (specDefault(catalog, fable.full) ??
+      : (specDefault(catalog, fable.full, auth) ??
         (ownModel && revised && specCapable(ownModel) ? ownModel : specModel))
     : undefined;
   const choice = spec ? specChoice : buildChoice;
@@ -506,7 +503,6 @@ export function NewSession({
     !!project &&
     !!choice &&
     !!sentMode &&
-    !mustPick &&
     !busy &&
     !checking &&
     !attach.busy;
@@ -957,9 +953,6 @@ export function NewSession({
             <button
               className="send labeled"
               type="submit"
-              title={
-                !idea && mustPick ? t("compositionChooseFirst") : undefined
-              }
               disabled={
                 idea
                   ? busy || keeping || ideaText(text) === null
@@ -987,20 +980,13 @@ export function NewSession({
         ) : (
           <div className="comp-under" {...drop.dropHandlers}>
             <Picker
-              label={mustPick ? t("compositionChoose") : modelName}
+              label={modelName}
               note={modelNote}
-              value={
-                mustPick
-                  ? undefined
-                  : choiceKey(choice.provider.provider, choice.model.id)
-              }
+              value={choiceKey(choice.provider.provider, choice.model.id)}
               options={modelOptions}
               onChange={setModel}
-              className={mustPick ? "picker must-pick" : "picker"}
             >
-              {mustPick ? (
-                <span>{t("compositionChoose")}</span>
-              ) : composition ? (
+              {composition ? (
                 <span>{compositionName(composition.id)}</span>
               ) : (
                 <span className="pick-label" title={choice.model.label}>
@@ -1012,29 +998,15 @@ export function NewSession({
               )}
             </Picker>
             {spec ? (
-              // Fixed for a spec session, not choices: chips in the mode
+              // Fixed for a spec session, not a choice: a chip in the mode
               // picker's place.
-              <>
-                <span
-                  className="picker picker-ro spec-chip"
-                  title={t("specToolsTitle")}
-                >
-                  <Icon name="lock" />
-                  <span className="spec-chip-t">{t("specTools")}</span>
-                </span>
-                {!!choice.model.specReviewers?.length && (
-                  <span
-                    className="picker picker-ro spec-chip"
-                    title={t("specCheckedByTitle")}
-                  >
-                    <span className="spec-chip-t">
-                      {t("specCheckedBy", {
-                        model: formatList(choice.model.specReviewers),
-                      })}
-                    </span>
-                  </span>
-                )}
-              </>
+              <span
+                className="picker picker-ro spec-chip"
+                title={t("specToolsTitle")}
+              >
+                <Icon name="lock" />
+                <span className="spec-chip-t">{t("specTools")}</span>
+              </span>
             ) : (
               sentMode &&
               (fromSpec ? (
@@ -1078,6 +1050,9 @@ export function NewSession({
               </Picker>
             )}
           </div>
+        )}
+        {catalog && choice && (
+          <WhoDoes catalog={catalog} choice={choice} spec={spec} />
         )}
         {lost && (
           <p className="comp-note" role="status">

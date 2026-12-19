@@ -37,7 +37,7 @@ export const settings = {
   agentHint: "How agents work with you, in every project.",
   defaultModel: "Default model",
   defaultModelHint:
-    "What a new session begins with, in every project without a default of its own. You can still pick another model for each session.",
+    "What a new build begins with, in every project without a default of its own. A spec begins on Fable, or on Opus once Fable's weekly limit is nearly used up. You can still pick another model for each session.",
   defaultModelNone: "No preference",
   // A model, then its agent, as the pickers name it.
   defaultModelOf: `{{model}}${EN}·${EN}{{agent}}`,
