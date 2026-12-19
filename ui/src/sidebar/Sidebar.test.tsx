@@ -474,15 +474,28 @@ describe("Sidebar", () => {
     at({ status: "working" });
     expect(rowIn(en.sectionWorking)).not.toBeNull();
 
-    // Its turn ends: it leaves Working while still selected.
-    at({ status: "done", unseen: true });
-    expect(rowIn(en.sectionWorking)).toBeNull();
-    expect(rowIn(en.sectionDone)).toHaveTextContent(en.statusDone);
+    // Its turn ends with a message queued: the next turn starts at once.
+    at({ status: "done", unseen: true, queued: 1 });
+    expect(rowIn(en.sectionWorking)).not.toBeNull();
+    at({ status: "working", queued: 0 });
+    expect(rowIn(en.sectionWorking)).not.toBeNull();
 
-    // The next message does not take it away.
-    at({ status: "working", unseen: false });
+    // Its turn ends: it leaves Working while still selected. Its status may
+    // come before its unseen mark; seen, it goes on to Seen.
+    at({ status: "done" });
     expect(rowIn(en.sectionWorking)).toBeNull();
-    expect(rowIn(en.sectionDone)).toHaveTextContent(en.statusWorking);
+    expect(rowIn(en.sectionIdle)).not.toBeNull();
+    at({ status: "done", unseen: true });
+    expect(rowIn(en.sectionDone)).toHaveTextContent(en.statusDone);
+    at({ status: "done" });
+    expect(rowIn(en.sectionIdle)).not.toBeNull();
+
+    // The next message does not take it away, nor does its end move it.
+    at({ status: "working" });
+    expect(rowIn(en.sectionWorking)).toBeNull();
+    expect(rowIn(en.sectionIdle)).toHaveTextContent(en.statusWorking);
+    at({ status: "done", unseen: true });
+    expect(rowIn(en.sectionIdle)).toHaveTextContent(en.statusDone);
   });
 
   it("hides a row that ended unseen under a folded Working heading while its child runs", () => {
@@ -497,10 +510,13 @@ describe("Sidebar", () => {
     const fold = within(working).getByRole("button", { name: /^Working/ });
     expect(fold).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("button", { name: /Main ended/ })).toBeNull();
+    // The tab's title counts it: the folded heading says where it is.
+    expect(within(working).getByTitle("1 unseen")).toBeInTheDocument();
     fireEvent.click(fold);
     expect(
       within(working).getByRole("button", { name: /Main ended/ }),
     ).toBeInTheDocument();
+    expect(within(working).queryByTitle("1 unseen")).toBeNull();
   });
 
   it("keeps a pinned working session in Pinned", () => {
