@@ -14,11 +14,6 @@ type S = SessionSummary;
 
 export const isSpec = (s: Pick<S, "kind">) => s.kind === "spec";
 
-// isOrchestrated: a build an orchestrator runs; the sessions it started carry
-// the build mark. It decides nothing about where specs stand: every build
-// holds its specs.
-export const isOrchestrated = (s: Pick<S, "role">) => s.role === "orchestrator";
-
 // specFrozen: built, or a revision sent to its build. Read-only: the owner
 // talks to the build session.
 export const specFrozen = (s: Pick<S, "kind" | "builtBy" | "revisionSentAt">) =>
@@ -55,25 +50,6 @@ export function readySpecs(
 export function specVersion(s: Pick<S, "course">): number | undefined {
   const v = s.course?.steps.find((st) => st.id === "plan")?.version;
   return v !== undefined && v > 0 ? v : undefined;
-}
-
-const byCreation = (a: S, b: S) =>
-  Date.parse(b.createdAt) - Date.parse(a.createdAt) || a.id.localeCompare(b.id);
-
-// specsOf are a build's listed specs, newest first: the one it was started
-// from and its revisions.
-export function specsOf(
-  build: Pick<S, "id" | "specId">,
-  sessions: readonly S[],
-) {
-  return sessions
-    .filter(
-      (s) =>
-        isSpec(s) &&
-        ((!!build.specId && s.id === build.specId) ||
-          s.revisionOf === build.id),
-    )
-    .sort(byCreation);
 }
 
 // currentSpecId is the spec a build works by now: the revision sent last,

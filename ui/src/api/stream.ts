@@ -26,12 +26,7 @@ const gaveUpListeners = new Set<() => void>();
 // keeps its backoff, whatever other streams open in the meantime.
 const backingOff = new Set<() => void>();
 
-// backoffsPending is how many streams wait to be redialled by another's open;
 // forgetBackoffs drops them all (tests).
-export function backoffsPending(): number {
-  return backingOff.size;
-}
-
 export function forgetBackoffs(): void {
   backingOff.clear();
 }

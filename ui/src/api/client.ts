@@ -1101,10 +1101,6 @@ export function parseSchedule(
   return request<SchedulePreview>("POST", "/api/schedules/parse", body, signal);
 }
 
-export function getSchedule(scheduleId: string): Promise<Schedule> {
-  return request<Schedule>("GET", `/api/schedules/${seg(scheduleId)}`);
-}
-
 // updateSchedule changes the fields sent; enabled pauses and resumes.
 export function updateSchedule(
   scheduleId: string,

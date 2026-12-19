@@ -78,24 +78,14 @@ function readPrefs(): { days: Days; measure: Measure; tab: Tab } {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return fallback;
-    let stored: unknown;
-    try {
-      stored = JSON.parse(raw);
-    } catch {
-      stored = raw;
-    }
-    const value =
-      typeof stored === "object" && stored !== null
-        ? (stored as { days?: unknown; measure?: unknown; tab?: unknown })
-        : {};
-    const dayRaw = value.days ?? stored;
-    const measureRaw = value.measure ?? stored;
-    const days = dayRaw === 7 || dayRaw === 30 || dayRaw === 90;
-    const measure = measureRaw === "cost" || measureRaw === "tokens";
+    const stored: unknown = JSON.parse(raw);
+    if (typeof stored !== "object" || stored === null) return fallback;
+    const { days, measure, tab } = stored as Record<string, unknown>;
     return {
-      days: days ? (dayRaw as Days) : fallback.days,
-      measure: measure ? (measureRaw as Measure) : fallback.measure,
-      tab: isTab(value.tab) ? value.tab : fallback.tab,
+      days: days === 7 || days === 30 || days === 90 ? days : fallback.days,
+      measure:
+        measure === "cost" || measure === "tokens" ? measure : fallback.measure,
+      tab: isTab(tab) ? tab : fallback.tab,
     };
   } catch {
     return fallback;

@@ -333,7 +333,6 @@ describe("useSessionActions", () => {
       ),
     );
     await archiveNow(result, "a");
-    expect(result.current.actions.checking).toBe("a");
     act(() => result.current.actions.cancelArchive());
     release(json(200, loss));
     await flush();

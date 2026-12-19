@@ -243,16 +243,6 @@ export function portStatus(
     : "stopped";
 }
 
-// portListening: whether port listens; false while the sandbox does not run,
-// undefined while no read says (no provider, not read yet, an error).
-export function portListening(
-  session: PreviewSession | null,
-  port: number,
-): boolean | undefined {
-  const s = portStatus(session, port);
-  return s === "unknown" ? undefined : s === "listening";
-}
-
 // previewsOn: previews are set up and read now (the sandbox runs).
 export function previewsOn(session: PreviewSession | null): boolean {
   return session !== null && session.enabled && session.state.kind === "ready";
