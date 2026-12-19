@@ -18,7 +18,6 @@ import (
 
 	"github.com/trick77/ship/kit/sse"
 
-	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdclient"
@@ -574,26 +573,25 @@ func (s *Service) specSession(ctx context.Context, projectID, id string) (Sessio
 }
 
 // forks reports whether a build of st from spec session spec forks the spec session's conversation (works_in = its
-// id, no worktrees of its own), so that its first request reads the spec session's prompt cache. That cache holds
-// for the same request prefix only: the same model, tool list and system prompt (measured: one tool less, another
-// role text or another working directory and the whole conversation is read again). So only a build on the spec
-// session's model, of one Claude session (a composition's orchestrator has its own role text and subagents), from a
-// spec session whose agent ran (its provider session is known and a turn ended) and whose directory is still there
-// (not archived, its log not dropped), while the cache can still be warm: its last turn ended less than
-// forkCacheLife before now. Any other build starts cold, in worktrees of its own.
+// id, no worktrees of its own): it then knows all the spec session read, ruled out and settled with the owner, where a
+// cold build has the plan alone. On another model, or past the prompt cache's life, its first request writes the whole
+// conversation into the cache anew; that is worth it (a large model plans, a cheaper one builds). Only one Claude
+// session forks (a composition's orchestrator has its own role text and subagents; OpenCode cannot read a Claude
+// conversation), from a spec session whose agent ran (its provider session is known and a turn ended) and whose
+// directory is still there (not archived, its log not dropped), its last turn ended less than forkMaxAge before now.
+// Any other build starts cold, in worktrees of its own.
 func forks(st settings, provider apitypes.Provider, spec Session, now time.Time) bool {
 	return st.composition == "" && provider == apitypes.ProviderClaude && spec.Provider == string(apitypes.ProviderClaude) &&
-		st.model == spec.Model && spec.ProviderSessionID != "" && spec.TurnEndSeq > 0 && spec.ArchivedAt == nil &&
-		!spec.LogDropped && spec.TurnStartedAt == nil && now.Sub(spec.StatusAt) < forkCacheLife
+		spec.ProviderSessionID != "" && spec.TurnEndSeq > 0 && spec.ArchivedAt == nil &&
+		!spec.LogDropped && spec.TurnStartedAt == nil && now.Sub(spec.StatusAt) < forkMaxAge
 }
 
-// forkCacheLife is how long a spec session's prompt cache lives after its last request (the API's 1-hour cache), the
-// only reason a build forks: later the fork reads the whole conversation anew, at full price, and leans on a
-// transcript Claude Code may have cleaned up meanwhile (its default cleanup: 30 days), so it starts cold. The spec
-// session's last turn end is its row's status_at: the turn's end sets done or failed with its event's time, and
-// nothing changes it before the next turn. The same life by which a fork's host drops the spec role text at a cold
-// resume (adapterkit.AgentState.CacheCold).
-const forkCacheLife = adapterkit.CacheLife
+// forkMaxAge is how old a spec session's last turn may be for a build to fork it: the fork works in the spec session's
+// worktrees, on the base they were made from, and leans on a transcript Claude Code cleans up (its default: 30 days),
+// without which it fails every start. A build from an older spec starts cold on a fresh base. The spec session's last
+// turn end is its row's status_at: the turn's end sets done or failed with its event's time, and nothing changes it
+// before the next turn.
+const forkMaxAge = 24 * time.Hour
 
 // forkOf is the spec session a build forked from (forks): its works_in is its spec_id and nobody started it. "": none.
 func forkOf(se Session) string {

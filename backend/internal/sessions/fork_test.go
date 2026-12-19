@@ -35,14 +35,21 @@ func buildFrom(t *testing.T, r *rig, spec, model string) Session {
 	return row(t, r, s.Summary.ID)
 }
 
-// A build on the spec session's model forks it: it works in the spec session's directory with no worktree, branch or
+// A build on one Claude model forks the spec session, on that one's model or another: it works in the spec session's directory with no worktree, branch or
 // parent of its own (the repository chosen is not used), and flowd is told whose conversation it forks. Its first
 // message still names the approved plan, for the timeline's card.
 func TestFork_create(t *testing.T) {
+	for _, model := range []string{"claude-opus-5-5", "claude-sonnet-5-5"} {
+		t.Run(model, func(t *testing.T) { forkCreated(t, model) })
+	}
+}
+
+func forkCreated(t *testing.T, model string) {
+	t.Helper()
 	r := newRig(t)
 	spec := ranSpec(t, r)
-	se := buildFrom(t, r, spec, "claude-opus-5-5")
-	if se.WorksIn == nil || *se.WorksIn != spec || se.ParentID != nil || se.Branch != "" || !se.FromSpec ||
+	se := buildFrom(t, r, spec, model)
+	if se.Model != model || se.WorksIn == nil || *se.WorksIn != spec || se.ParentID != nil || se.Branch != "" || !se.FromSpec ||
 		se.SpecID == nil || *se.SpecID != spec || forkOf(se) != spec || isWorker(se) {
 		t.Fatalf("row %+v", se)
 	}
@@ -63,24 +70,22 @@ func TestFork_create(t *testing.T) {
 	}
 }
 
-// Any other build from a spec starts cold, in worktrees of its own: another model, or a spec session whose agent
-// never ran.
+// Any other build from a spec starts cold, in worktrees of its own: from a spec session whose agent never ran, or
+// whose last turn is too old.
 func TestFork_coldOtherwise(t *testing.T) {
 	r := newRig(t)
-	ran := ranSpec(t, r)
 	never := approvedSpec(t, r, "p1")
 	seedSpecLog(t, r, never)
-	// The spec session's last turn ended past the prompt cache's life: its row's status_at says so.
-	cold := approvedSpec(t, r, "p1")
-	if err := r.svc.Store.ApplyMirror(t.Context(), cold, Mirror{LastSeq: 5, ProviderSessionID: cold, TurnEnded: true,
-		Status: string(event.SessionStatusDone), At: time.Now().Add(-forkCacheLife - time.Minute)}); err != nil {
+	// The row's status_at is the last turn's end.
+	old := approvedSpec(t, r, "p1")
+	if err := r.svc.Store.ApplyMirror(t.Context(), old, Mirror{LastSeq: 5, ProviderSessionID: old, TurnEnded: true,
+		Status: string(event.SessionStatusDone), At: time.Now().Add(-forkMaxAge - time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
-	seedSpecLog(t, r, cold)
+	seedSpecLog(t, r, old)
 	for name, se := range map[string]Session{
-		"other model":    buildFrom(t, r, ran, "claude-sonnet-5-5"),
 		"spec never ran": buildFrom(t, r, never, "claude-opus-5-5"),
-		"cache cold":     buildFrom(t, r, cold, "claude-opus-5-5"),
+		"spec too old":   buildFrom(t, r, old, "claude-opus-5-5"),
 	} {
 		sp, _ := r.sb.api.Spec(se.ID)
 		if se.WorksIn != nil || se.Branch == "" || sp.ForkOf != "" || sp.WorkIn != "" || len(sp.Worktrees) != 1 {
@@ -89,13 +94,13 @@ func TestFork_coldOtherwise(t *testing.T) {
 	}
 }
 
-// When a build forks: one Claude session on the spec session's current model, from a spec session that ran and
+// When a build forks: one Claude session, whatever its model, from a spec session that ran and
 // still has its directory.
 func TestForks(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 	ran := Session{Provider: "claude", Model: "claude-opus-5-5", ProviderSessionID: "x", TurnEndSeq: 3,
-		StatusAt: now.Add(-forkCacheLife + time.Minute)}
+		StatusAt: now.Add(-forkMaxAge + time.Minute)}
 	st := settings{model: "claude-opus-5-5"}
 	for name, tc := range map[string]struct {
 		st       settings
@@ -103,17 +108,16 @@ func TestForks(t *testing.T) {
 		spec     func(Session) Session
 		want     bool
 	}{
-		"same model":       {st, apitypes.ProviderClaude, func(s Session) Session { return s }, true},
-		"other model":      {settings{model: "claude-sonnet-5-5"}, apitypes.ProviderClaude, func(s Session) Session { return s }, false},
-		"composition":      {settings{model: "claude-opus-5-5", composition: "orchestrated"}, apitypes.ProviderClaude, func(s Session) Session { return s }, false},
-		"opencode":         {st, apitypes.ProviderOpencode, func(s Session) Session { return s }, false},
-		"never started":    {st, apitypes.ProviderClaude, func(s Session) Session { s.ProviderSessionID = ""; return s }, false},
-		"no turn ended":    {st, apitypes.ProviderClaude, func(s Session) Session { s.TurnEndSeq = 0; return s }, false},
-		"archived":         {st, apitypes.ProviderClaude, func(s Session) Session { s.ArchivedAt = &now; return s }, false},
-		"log dropped":      {st, apitypes.ProviderClaude, func(s Session) Session { s.LogDropped = true; return s }, false},
-		"model changed to": {settings{model: "claude-fable-5-2"}, apitypes.ProviderClaude, func(s Session) Session { s.Model = "claude-fable-5-2"; return s }, true},
-		"cache cold":       {st, apitypes.ProviderClaude, func(s Session) Session { s.StatusAt = now.Add(-forkCacheLife); return s }, false},
-		"turn open":        {st, apitypes.ProviderClaude, func(s Session) Session { s.TurnStartedAt = &now; return s }, false},
+		"same model":    {st, apitypes.ProviderClaude, func(s Session) Session { return s }, true},
+		"other model":   {settings{model: "claude-sonnet-5-5"}, apitypes.ProviderClaude, func(s Session) Session { return s }, true},
+		"composition":   {settings{model: "claude-opus-5-5", composition: "orchestrated"}, apitypes.ProviderClaude, func(s Session) Session { return s }, false},
+		"opencode":      {st, apitypes.ProviderOpencode, func(s Session) Session { return s }, false},
+		"never started": {st, apitypes.ProviderClaude, func(s Session) Session { s.ProviderSessionID = ""; return s }, false},
+		"no turn ended": {st, apitypes.ProviderClaude, func(s Session) Session { s.TurnEndSeq = 0; return s }, false},
+		"archived":      {st, apitypes.ProviderClaude, func(s Session) Session { s.ArchivedAt = &now; return s }, false},
+		"log dropped":   {st, apitypes.ProviderClaude, func(s Session) Session { s.LogDropped = true; return s }, false},
+		"too old":       {st, apitypes.ProviderClaude, func(s Session) Session { s.StatusAt = now.Add(-forkMaxAge); return s }, false},
+		"turn open":     {st, apitypes.ProviderClaude, func(s Session) Session { s.TurnStartedAt = &now; return s }, false},
 	} {
 		if got := forks(tc.st, tc.provider, tc.spec(ran), now); got != tc.want {
 			t.Errorf("%s: %v, want %v", name, got, tc.want)
