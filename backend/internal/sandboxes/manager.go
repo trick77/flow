@@ -737,21 +737,16 @@ func (m *Manager) ensure(ctx context.Context, mayStart, wait bool) (flowdproto.A
 			}
 			return nil, fmt.Errorf("%w (recorded %s)", ErrMayRun, sb.State)
 		}
-		// Only a stopped or gone instance stopped behind Flow's back; one between two states (starting, stopping,
-		// frozen, error) is looked at again as bring does.
+		// Only a stopped or gone instance stopped behind Flow's back. One between two states (starting, stopping,
+		// frozen, error) may run: answered at once, never waited for under the lock (a frozen one stays so, and every
+		// Warm would hold the lock for the whole wait); the next call looks again.
 		st, serr := m.Runtime.State(ctx, sb.Instance)
-		if serr == nil && st.Status == sandbox.StatusOther {
-			st, serr = m.poll(ctx, func() (sandbox.State, bool, error) {
-				st, err := m.Runtime.State(ctx, sb.Instance)
-				return st, st.Status != sandbox.StatusOther, err
-			})
-		}
 		if serr == nil && st.Status == sandbox.StatusStopped || errors.Is(serr, sandbox.ErrNotFound) {
 			m.settle(ctx, &sb, StateStopped, "")
 			m.stoppedUnexpectedly()
 			return nil, ErrNotWarm
 		}
-		if st.Status == sandbox.StatusOther { // still between two after the wait
+		if serr == nil && st.Status == sandbox.StatusOther {
 			return nil, fmt.Errorf("%w (instance %s)", ErrMayRun, st.Status)
 		}
 	}
