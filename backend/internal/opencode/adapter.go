@@ -3150,15 +3150,17 @@ func withParent(ds []event.EventDraft, call string) []event.EventDraft {
 	return ds
 }
 
-// markCounted marks a step as summed, so the record adds it no second time.
-func (t *turn) markCounted(id string) {
+// markCounted marks a step as summed, so the record adds it no second time; known says it was marked already.
+func (t *turn) markCounted(id string) (known bool) {
 	if id == "" {
-		return
+		return false
 	}
 	if t.counted == nil {
 		t.counted = map[string]bool{}
 	}
+	known = t.counted[id]
 	t.counted[id] = true
+	return known
 }
 
 // catchUpChildren reads, after a stream break, the record of every mapped subagent that ran at the break: its rows and
