@@ -24,7 +24,8 @@ const same = (a: Hold | undefined, b: Hold | undefined) =>
     b !== undefined &&
     a.rowId === b.rowId &&
     a.section === b.section &&
-    a.index === b.index);
+    a.index === b.index &&
+    a.settling === b.settling);
 
 // keep is the hold to go on with: the one taken while the row stays where a
 // hold applies, a fresh one when it comes there (picked, unpinned, off the
@@ -38,13 +39,24 @@ const keep = (held: Hold | undefined, now: Hold | undefined) =>
 // more: Working is mostly folded, an ended session would stay out of sight
 // there. It is held anew where it comes to, so the next message does not take
 // it back. One that asks keeps its hold: it goes back once answered.
-const keepByStatus = (held: Hold | undefined, now: Hold | undefined) =>
-  held?.section === "working" &&
-  now !== undefined &&
-  now.section !== "working" &&
-  now.section !== "needs"
-    ? now
-    : keep(held, now);
+// goesOn: its turn ended with a message queued, the next turn starts at once.
+// settling: status and unseen come on two streams, in either order, so the
+// row follows between Unseen and Seen until it works again.
+function keepByStatus(
+  held: Hold | undefined,
+  now: Hold | undefined,
+  goesOn: boolean,
+): Hold | undefined {
+  if (held === undefined || now === undefined || held.rowId !== now.rowId) {
+    return now;
+  }
+  if (now.section === "working") {
+    return held.settling ? { ...held, settling: undefined } : held;
+  }
+  if (now.section === "needs") return held;
+  const leaves = held.section === "working" && !goesOn;
+  return leaves || held.settling ? { ...now, settling: true } : held;
+}
 
 // useHold is where the selected session's row stood when the owner picked
 // it, by status (the list and the rail) and by project (Hold). Taken in the
@@ -73,6 +85,10 @@ export function useHold(
           status: keepByStatus(
             holds.status,
             placeInStatus(layoutByStatus(sessions), rowId),
+            sessions.some(
+              (s) =>
+                s.id === rowId && s.status === "done" && (s.queued ?? 0) > 0,
+            ),
           ),
           project: keep(
             holds.project,

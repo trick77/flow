@@ -1180,12 +1180,15 @@ function FoldHeading({
   open,
   onToggle,
   disabled = false,
+  hint,
 }: {
   label: string;
   count: number;
   open: boolean;
   onToggle: () => void;
   disabled?: boolean;
+  // What stands beside the button.
+  hint?: ReactNode;
 }) {
   return (
     <h2 className="sb-section-h is-fold">
@@ -1200,6 +1203,7 @@ function FoldHeading({
         <span>{label}</span>
         <span className="n">{formatNumber(count)}</span>
       </button>
+      {hint}
     </h2>
   );
 }
@@ -1220,14 +1224,27 @@ function FoldedHint({ rows }: { rows: readonly Row[] }) {
     const n = count(id);
     if (n === 0) continue;
     const words = t(key, { count: n, n: formatNumber(n) });
-    return (
-      <span className={`status ${cls} head-urg`} title={words}>
-        <span aria-hidden="true">{formatNumber(n)}</span>
-        <span className="sr">{words}</span>
-      </span>
-    );
+    return <HeadCount n={n} cls={cls} words={words} />;
   }
   return null;
+}
+
+// HeadCount is a number beside a folded heading, said in words.
+function HeadCount({
+  n,
+  cls,
+  words,
+}: {
+  n: number;
+  cls: string;
+  words: string;
+}) {
+  return (
+    <span className={`status ${cls} head-urg`} title={words}>
+      <span aria-hidden="true">{formatNumber(n)}</span>
+      <span className="sr">{words}</span>
+    </span>
+  );
 }
 
 // ProjectHead is a project with sessions in the "By project" grouping: a
@@ -2136,10 +2153,12 @@ export function Sidebar({
   // it (key working): a working session needs nothing from the owner. Folded,
   // it hides every row, the one being read too, like any other section.
   // Without rows it folds nothing, the owner's own fold kept for when rows
-  // are back.
+  // are back. A main session that ended unseen while a child works counts in
+  // the tab's title (attentionCount): folded, the heading says so.
   const workingSection = (list: Row[]) => {
     const empty = list.length === 0;
     const open = !empty && !folds.isFolded("working", true);
+    const unseen = list.filter((r) => sectionOf(r.session) === "done").length;
     return foldable(
       "working",
       "",
@@ -2150,6 +2169,19 @@ export function Sidebar({
         open={open}
         onToggle={() => folds.toggle("working", true)}
         disabled={empty}
+        hint={
+          !open &&
+          unseen > 0 && (
+            <HeadCount
+              n={unseen}
+              cls="st-unseen"
+              words={t("foldedUnseen", {
+                count: unseen,
+                n: formatNumber(unseen),
+              })}
+            />
+          )
+        }
       />,
       <Roll open={open}>{() => rows("working", list)}</Roll>,
     );

@@ -356,6 +356,8 @@ export interface Hold {
   rowId: string;
   section: SectionId;
   index: number;
+  // settling: it left Working and has not worked since (useHold).
+  settling?: boolean;
 }
 
 // placeInStatus is a row's place by status; undefined when it is pinned, on
