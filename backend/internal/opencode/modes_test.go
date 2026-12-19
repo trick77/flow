@@ -10,22 +10,15 @@ import (
 func TestAgentFor(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name  string
-		mode  event.PermissionMode
-		agent string
-		want  string
+		mode event.PermissionMode
+		want string
 	}{
-		{"plan runs the plan agent", event.PermissionModePlan, "", "plan"},
-		{"plan ignores the session's agent", event.PermissionModePlan, "build", "plan"},
-		{"auto runs the session's agent", event.PermissionModeAuto, "build", "build"},
-		{"no agent falls back to build", event.PermissionModeAuto, "", "build"},
-		{"a session agent is kept", event.PermissionModeAuto, "oracle", "oracle"},
+		{event.PermissionModePlan, "plan"},
+		{event.PermissionModeAuto, "build"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := agentFor(tc.mode, tc.agent); got != tc.want {
-				t.Errorf("agentFor(%s, %q) = %q, want %q", tc.mode, tc.agent, got, tc.want)
-			}
-		})
+		if got := agentFor(tc.mode); got != tc.want {
+			t.Errorf("agentFor(%s) = %q, want %q", tc.mode, got, tc.want)
+		}
 	}
 }
 

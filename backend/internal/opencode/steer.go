@@ -363,9 +363,15 @@ func (r *run) settleUnseenSteers() {
 // verifySteer settles a held steer from the server when no frame told its fate. The record is read first: a steer
 // there was delivered, read in the open turn or, with none open, by a run that is its own turn, taken up from the
 // record. Not there and still pending in the inbox, it stays held, taken back again when takeBack; in neither, it can
-// never run and is handed back. A read that fails leaves it held for the next try.
+// never run and is handed back. So is one whose session the server lost (404): its inbox went with it, and no later try
+// would answer otherwise, while the host's queue waits behind the held message. Any other read that fails leaves it
+// held for the next try.
 func (r *run) verifySteer(h *heldSteer, takeBack bool) {
 	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, h.inbox)
+	if IsNotFound(err) {
+		r.handBack(h)
+		return
+	}
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode message list not read for a steered message", "message", h.message, "err", err)
 		return
@@ -382,7 +388,7 @@ func (r *run) verifySteer(h *heldSteer, takeBack bool) {
 		return
 	}
 	items, err := r.a.cfg.Client.Inbox(r.ctx, r.sid)
-	if err != nil {
+	if err != nil && !IsNotFound(err) {
 		r.a.cfg.Log.Warn("opencode inbox not read for a steered message", "message", h.message, "err", err)
 		return
 	}
@@ -392,6 +398,11 @@ func (r *run) verifySteer(h *heldSteer, takeBack bool) {
 		}
 		return
 	}
+	r.handBack(h)
+}
+
+// handBack releases a held steer the server will never run: the host queues it again as an ordinary message.
+func (r *run) handBack(h *heldSteer) {
 	r.release(h)
 	r.emit(adapterkit.Draft(event.KindMessageQueued, steerWord{MessageID: h.message}))
 }

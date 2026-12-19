@@ -225,6 +225,87 @@ func TestImplementer_deniesALateMCPServer(t *testing.T) {
 	}
 }
 
+// A late server's deny has to reach the session's subagents too: while one did not take it, no prompt goes out, and
+// the next message sends the rules again. A subagent the server no longer has holds nothing back.
+func TestImplementer_lateMCPServerDeniedForSubagents(t *testing.T) {
+	t.Parallel()
+	const child = "ses_child"
+	deny := opencode.Rule{Action: "github_*", Resource: "*", Effect: "deny"}
+	for _, tc := range []struct {
+		name   string
+		status int
+		taken  bool
+	}{
+		{"the subagent takes them later", 0, true},
+		{"the subagent is gone", http.StatusNotFound, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			f.assistantID = func(n int) string { return []string{fixtureMessage, "msg_second"}[n] }
+			f.childRulesStatus = map[string]int{child: http.StatusInternalServerError}
+			var late atomic.Bool
+			f.mcpList = func(int) (int, string) {
+				if late.Load() {
+					return http.StatusOK, `[{"name":"github","status":{"status":"connected"}}]`
+				}
+				return http.StatusOK, `[{"name":"flow","status":{"status":"connected"}}]`
+			}
+			r := newRig(t, opts{serve: f, implementer: true})
+			r.send("m1", "one")
+			r.waitKind(event.KindTurnEnded, 1)
+			// The ensure's read and the one behind the turn's end: the next one is the change's, behind the child's frame.
+			f.mcpListed(2)
+			f.push(jsonFrame("session.created", map[string]any{"sessionID": child, "parentID": f.sid}))
+			late.Store(true)
+			b, _ := json.Marshal(map[string]any{"type": "mcp.status.changed",
+				"location": map[string]any{"directory": filepath.Dir(r.logPath)}, "data": map[string]any{"server": "github"}})
+			f.push(string(b))
+			waittest.For(t, "the subagent's refused rules", func() bool {
+				return slices.Contains(f.requests(), "permissions "+child)
+			})
+			r.send("m2", "two")
+			if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 2)); te.Outcome != event.TurnOutcomeError {
+				t.Errorf("turn.ended %+v, want an error while the subagent's rules leave github open", te)
+			}
+			if n := f.promptCount(); n != 1 {
+				t.Errorf("%d prompts, want the first alone", n)
+			}
+			f.mu.Lock()
+			f.childRulesStatus = map[string]int{child: tc.status}
+			f.mu.Unlock()
+			r.send("m3", "three")
+			if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 3)); te.Outcome != event.TurnOutcomeCompleted {
+				t.Errorf("turn.ended %+v, want the message run", te)
+			}
+			got := f.childRuleLists(child)
+			if taken := len(got) == 1 && slices.Contains(got[0], deny); taken != tc.taken {
+				t.Errorf("the subagent's rules %+v, want github denied: %v", got, tc.taken)
+			}
+		})
+	}
+}
+
+// A subagent of an earlier host life still runs when the next one reads the directory's servers: it took its rules
+// from a list that may have been shorter, so it gets the denies before the first prompt.
+func TestImplementer_deniesForAnEarlierLifesSubagent(t *testing.T) {
+	t.Parallel()
+	const child = "ses_child"
+	f := newFake(t)
+	f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running", "title": "probe"}}
+	f.mcpList = func(int) (int, string) {
+		return http.StatusOK, `[{"name":"github","status":{"status":"connected"}}]`
+	}
+	r := newRig(t, opts{serve: f, implementer: true})
+	r.waitJobReports(event.KindTaskStarted, 1)
+	r.send("m1", "one")
+	r.waitKind(event.KindTurnEnded, 1)
+	got := f.childRuleLists(child)
+	if len(got) != 1 || !slices.Contains(got[0], opencode.Rule{Action: "github_*", Resource: "*", Effect: "deny"}) {
+		t.Errorf("the subagent's rules %+v, want github denied", got)
+	}
+}
+
 // A read that fails sends nothing and holds up no turn; the next turn's end reads again.
 func TestMCPStatus_readFailsQuietly(t *testing.T) {
 	t.Parallel()

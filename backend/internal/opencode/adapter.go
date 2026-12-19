@@ -94,8 +94,6 @@ type Config struct {
 	Dir string
 	// Model is "providerID/modelID" ("deepseek/deepseek-flash"); no slash runs on the server's default.
 	Model string
-	// Agent is the OpenCode agent the session runs; "" means "build".
-	Agent string
 	// Mode is the permission mode in force when the host starts; "" counts as plan (Run).
 	Mode event.PermissionMode
 	// ModeCap is the most permissive mode the session may take.
@@ -328,7 +326,7 @@ type run struct {
 	// foreignMCP are the MCP servers serve lists for an implementer's directory (its parent's, flow aside), read when
 	// the session is ensured and again behind each turn's end and on mcp.status.changed: its rules deny their tools
 	// (rules), as they are the parent's, not the brief's. foreignUnset: a grown list's rules did not reach the session
-	// yet (applyForeign); the next prompt waits for them.
+	// or one of its subagents yet (applyForeign); the next prompt waits for them.
 	foreignMCP   []string
 	foreignUnset bool
 	// mcpAskC wakes the loop to read the MCP servers' status once a registration answered (off the loop);
@@ -634,6 +632,7 @@ func (r *run) loop() {
 			r.mcpKeep = r.turn != nil || r.dirty || r.unchecked || len(r.running) > 0
 			// Before the interrupt, which would leave them for the next post: the host sends them again itself.
 			r.dropSteers()
+			r.dropPrompts()
 			r.stopTurn()
 			return
 		case a := <-r.shellAnswers:
@@ -1393,8 +1392,10 @@ func (r *run) checkIdle() {
 		r.a.cfg.Log.Warn("opencode active list not read after a reconnect", "err", err)
 	}
 	if err == nil && !runs {
-		// Whatever end frame the break took, nothing of this session runs now.
-		r.parentRuns, r.muting = false, false
+		// Whatever end frame the break took, nothing of this session runs now. A muted run's end frame may still come on
+		// the new stream, and must not end a turn opened for a subagent's work since as the owner's stop (frame).
+		r.parentRuns = false
+		r.dropMuting()
 		r.jobEndsSinceLastTurn()
 		return
 	}
@@ -2675,6 +2676,7 @@ func (r *run) childDeleted(id string, now int64) {
 	delete(r.children, id)
 	delete(r.childAnchors, id)
 	delete(r.childItems, id)
+	delete(r.stoppedChildren, id)
 }
 
 // subagentCall ties a subagent's session to the call of this session that started it: the call's progress and success
@@ -4385,7 +4387,7 @@ func (r *run) send(c event.Command) {
 		}
 	}
 	if r.foreignUnset && !r.applyForeign() {
-		// An implementer's prompt does not go out while its rules leave a server of the directory open.
+		// An implementer's prompt does not go out while its rules, or a subagent's, leave a server of the directory open.
 		r.sendFailed()
 		return
 	}
@@ -5043,7 +5045,7 @@ func (r *run) ensure() error {
 		// Without the list the rules could not deny the parent's servers: no session, no prompt (fail closed).
 		return fmt.Errorf("MCP servers of the directory not read: %w", err)
 	}
-	ns := NewSession{ID: r.sid, Title: r.a.cfg.Title, Agent: r.agent(r.mode),
+	ns := NewSession{ID: r.sid, Title: r.a.cfg.Title, Agent: agentFor(r.mode),
 		Permissions: r.rules(r.mode), Directory: r.a.cfg.Dir}
 	if m, ok := modelValue(r.model, r.effort); ok {
 		ns.Model = &m
@@ -5059,13 +5061,15 @@ func (r *run) ensure() error {
 
 // adopt applies this life's agent, rules, model and owner preferences to a session that may have been found again.
 func (r *run) adopt() error {
-	if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, r.agent(r.mode)); err != nil {
+	if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, agentFor(r.mode)); err != nil {
 		return err
 	}
 	if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, r.rules(r.mode)); err != nil {
 		return err
 	}
-	r.foreignUnset = false // the rules just set carry every deny the run knows of
+	// The rules just set carry every deny the run knows of, but for this session alone: a subagent known already (an
+	// earlier life's, or one from before the session was created again) still has to take them (applyForeign).
+	r.foreignUnset = len(r.foreignMCP) > 0 && len(r.children) > 0
 	if m, ok := modelValue(r.model, r.effort); ok {
 		if err := r.a.cfg.Client.SetModel(r.ctx, r.sid, m); err != nil {
 			return err
@@ -5228,26 +5232,24 @@ func (r *run) foreignAnswered(a mcpAnswer) {
 	}
 }
 
-// applyForeign sends the rules with the current denies to the session and its children; foreignUnset stays set while
-// the session's own were not taken.
+// applyForeign sends the rules with the current denies to the session and its children; foreignUnset stays set until
+// each of them took them, since a child left out would keep the tools of a server its parent is denied. A child the
+// server no longer has (404) counts as done: it runs nothing, and waiting for it would hold back every prompt for good.
 func (r *run) applyForeign() bool {
 	if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, r.rules(r.mode)); err != nil {
 		r.a.cfg.Log.Warn("opencode implementer rules with the directory's MCP servers not set", "err", err)
 		return false
 	}
-	r.foreignUnset = false
+	taken := true
 	rules := r.childRules(r.mode)
 	for _, id := range slices.Sorted(maps.Keys(r.children)) {
-		if err := r.a.cfg.Client.SetPermissions(r.ctx, id, rules); err != nil {
+		if err := r.a.cfg.Client.SetPermissions(r.ctx, id, rules); err != nil && !IsNotFound(err) {
 			r.a.cfg.Log.Warn("opencode subagent rules not set", "session", id, "err", err)
+			taken = false
 		}
 	}
-	return true
-}
-
-// agent is the OpenCode agent this session runs a mode on: every call that sets the agent takes it from here.
-func (r *run) agent(mode event.PermissionMode) string {
-	return agentFor(mode, r.a.cfg.Agent)
+	r.foreignUnset = !taken
+	return taken
 }
 
 // legacyTries bounds the failed removals of the legacy entry in one adapter's life.
@@ -5331,9 +5333,9 @@ func (r *run) exists() bool { return r.ensured || r.turn != nil }
 
 // applyMode switches the session's agent and rules from the mode old; before the first create the create carries both, so there is
 // nothing to do. Each call leaves the session holding the old and the new side for a moment, so the state in between
-// is the stricter one: entering plan, the plan agent comes first, since it decides what it may touch; leaving plan,
-// the rules come first, since they already narrow what the agent then allows, and two modes outside plan run the same
-// agent. A second call that fails undoes the first, best effort, so the session matches the mode Flow keeps reporting.
+// is the stricter one, the plan agent, which decides what it may touch: entering plan, the agent comes first; leaving
+// plan, it goes last. Outside plan the agent is always build, so a change that does not touch plan sends the rules
+// alone. A second call that fails undoes the first, best effort, so the session matches the mode Flow keeps reporting.
 // Both calls go to this session: a child inherits the rules at its creation, and the known ones get the change once it
 // took (modeToChildren).
 func (r *run) applyMode(old, mode event.PermissionMode) error {
@@ -5341,7 +5343,7 @@ func (r *run) applyMode(old, mode event.PermissionMode) error {
 		return nil
 	}
 	if mode == event.PermissionModePlan {
-		if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, r.agent(mode)); err != nil {
+		if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, agentFor(mode)); err != nil {
 			return err
 		}
 		if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, r.rules(mode)); err != nil {
@@ -5356,7 +5358,7 @@ func (r *run) applyMode(old, mode event.PermissionMode) error {
 	if old != event.PermissionModePlan {
 		return nil
 	}
-	if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, r.agent(mode)); err != nil {
+	if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, agentFor(mode)); err != nil {
 		r.undoRules(old)
 		return err
 	}
@@ -5397,7 +5399,7 @@ func (r *run) modeToChildren(mode event.PermissionMode) {
 // undoAgent puts the agent of mode back, best effort: the change was refused, and leaving the session on an agent the
 // mode in force does not run would hand the owner a session that is not the one Flow reports.
 func (r *run) undoAgent(mode event.PermissionMode) {
-	if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, r.agent(mode)); err != nil {
+	if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, agentFor(mode)); err != nil {
 		r.a.cfg.Log.Warn("opencode agent not put back", "err", err)
 	}
 }
@@ -5545,6 +5547,34 @@ func (r *run) stopAgain() {
 		r.stopGrace()
 	}
 	r.stopOpenTurn()
+}
+
+// dropPrompts takes back, as the host goes away, every ordinary prompt the server may still hold queued: the open
+// turn's when it was not seen delivered, the message that crossed the open run, and those of turns that ended as not
+// started (unsure). The host logs their turns as ended, but opencode serve outlives it: the next life's first post
+// would be delivered together with them. Before the interrupt (stopTurn), so one delivered meanwhile is stopped by it,
+// and in one short bound for all, so a server that does not answer does not hold the stop up.
+func (r *run) dropPrompts() {
+	prompts := slices.Sorted(maps.Keys(r.unsure))
+	if t := r.turn; t != nil {
+		if !t.live && !t.provider {
+			prompts = append(prompts, t.prompt)
+		}
+		if t.hasCrossed() {
+			prompts = append(prompts, t.crossed.prompt)
+		}
+	}
+	if len(prompts) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), 5*time.Second)
+	defer cancel()
+	for _, p := range prompts {
+		if err := r.a.cfg.Client.CancelPrompt(ctx, r.sid, p); err != nil {
+			r.a.cfg.Log.Warn("opencode prompt not taken back while stopping", "inbox", p, "err", err)
+		}
+	}
+	r.unsure = nil
 }
 
 // stopTurn tells the server to stop when the host goes away; without it the agent keeps editing the worktree with

@@ -405,8 +405,8 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		return nil, false
 	case "session.shell.started", "session.shell.ended":
 		// A command of the owner's (bash mode), not the agent's: its row belongs to no turn, and the turn neither
-		// opens nor closes it. The adapter takes these frames before any turn sees them (userShellFrame); here they
-		// map the same way.
+		// opens nor closes it. The adapter takes this session's before any turn sees them (userShellFrame); those of a
+		// command run in a subagent's session come here (subFrame) and map the same way.
 		return userShellDrafts(e), false
 	// An execution's end reached the turn by its session id, which the stream read from its data as an object: the
 	// frame carries nothing else a turn needs, so its shape is already known to be good.

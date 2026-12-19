@@ -103,7 +103,7 @@ func TestTaskOutputShellJob(t *testing.T) {
 	s := &shellServer{
 		jobs: []opencode.Job{
 			{Kind: "shell", ID: "sh_job1", SessionID: "ses_s1", Status: "running", ShellID: "sh_job1"},
-			{Kind: "subagent", ID: "job_sub", SessionID: "ses_s1", Status: "running", ChildSessionID: "ses_c"},
+			{Kind: "subagent", ID: "job_sub", SessionID: "ses_s1", Status: "running"},
 		},
 		output: map[string]string{"sh_job1": out},
 	}
@@ -140,7 +140,7 @@ func TestTaskOutputShellJob(t *testing.T) {
 func TestTaskOutputNotFound(t *testing.T) {
 	s := &shellServer{
 		jobs: []opencode.Job{
-			{Kind: "subagent", ID: "job_sub", SessionID: "ses_s1", Status: "running", ChildSessionID: "ses_c"},
+			{Kind: "subagent", ID: "job_sub", SessionID: "ses_s1", Status: "running"},
 			{Kind: "shell", ID: "sh_gone", SessionID: "ses_s1", Status: "running", ShellID: "sh_gone"},
 		},
 		output: map[string]string{},

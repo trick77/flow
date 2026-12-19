@@ -539,16 +539,13 @@ type PromptFile struct {
 	Name string `json:"name,omitempty"`
 }
 
-// Delivery is when the server hands an inbox item to the agent: steer before its next model call, even mid-work;
-// queue once the agent finished its current work, one item at a time.
+// Delivery is when the server hands an inbox item to the agent: "steer" before its next model call, even mid-work;
+// "queue" once the agent finished its current work, one item at a time.
 type Delivery string
 
-// The two deliveries. Flow posts every message steer (one that crosses a run of the server's own is taken in at its
-// next step boundary); queue is named for the inbox list.
-const (
-	DeliverySteer Delivery = "steer"
-	DeliveryQueue Delivery = "queue"
-)
+// DeliverySteer is how Flow posts every message (one that crosses a run of the server's own is taken in at its next
+// step boundary).
+const DeliverySteer Delivery = "steer"
 
 // steerMark is the metadata a steered message is posted with (Steer), which the inbox list echoes (InboxItem.Steered):
 // the model never sees it.
@@ -688,9 +685,8 @@ type Job struct {
 	SessionID string `json:"sessionID"`
 	Status    string `json:"status"`
 	Title     string `json:"title"`
-	// ShellID is a shell job's shell, ChildSessionID a subagent job's child session.
-	ShellID        string `json:"shellID,omitempty"`
-	ChildSessionID string `json:"childSessionID,omitempty"`
+	// ShellID is a shell job's shell.
+	ShellID string `json:"shellID,omitempty"`
 }
 
 // Jobs returns the session's background jobs, its subagent sessions' included. The job API sits under

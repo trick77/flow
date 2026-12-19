@@ -441,6 +441,70 @@ func TestSteerSweptAtLifeStart(t *testing.T) {
 	}
 }
 
+// A host that goes away takes back every ordinary prompt the server still holds queued, before its interrupt: the
+// server outlives the host, and the next life's first post would be delivered together with it.
+func TestStopTakesBackUndeliveredPrompts(t *testing.T) {
+	t.Parallel()
+	send := func(h *steerHarness, id string) {
+		h.command(id, event.CmdMessageSend, event.MessageSend{MessageID: id, Text: id, Origin: event.MessageOriginUser})
+	}
+	check := func(t *testing.T, h *steerHarness) {
+		t.Helper()
+		n := len(h.f.requests())
+		h.stop()
+		if got := h.f.cancelledIDs(); !slices.Equal(got, []string{"msg_m1"}) {
+			t.Errorf("cancels %v, want the undelivered prompt", got)
+		}
+		if got := h.f.orderSince(n); !slices.Equal(got, []string{"cancel", "interrupt"}) {
+			t.Errorf("requests of the stop %v, want the cancel before the interrupt", got)
+		}
+	}
+	t.Run("the open turn's", func(t *testing.T) {
+		t.Parallel()
+		h := newSteerHarness(t, newFake(t), 0)
+		send(h, "m1")
+		// Handed back at once, behind the post: the turn is open by then.
+		h.steer("m2")
+		h.waitKind(event.KindMessageQueued, 1)
+		check(t, h)
+	})
+	t.Run("one that crossed a run of the server's", func(t *testing.T) {
+		t.Parallel()
+		h := newSteerHarness(t, newFake(t), 0)
+		waitFor(t, "the stream", func() bool { return h.f.connectedCount() > 0 })
+		h.frame("session.execution.started", nil)
+		h.waitKind(event.KindTurnStarted, 1)
+		send(h, "m1")
+		h.steer("m2")
+		h.waitKind(event.KindMessageQueued, 1)
+		check(t, h)
+	})
+	t.Run("one reported not started", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t)
+		f.dropPromptFor = func(int) bool { return true }
+		f.cancelStatusFor = func(n int) int {
+			if n == 0 {
+				return http.StatusInternalServerError
+			}
+			return 0
+		}
+		h := newSteerHarness(t, f, 0)
+		send(h, "m1")
+		h.waitKind(event.KindTurnEnded, 1)
+		check(t, h)
+	})
+	t.Run("not one delivered", func(t *testing.T) {
+		t.Parallel()
+		h := newSteerHarness(t, newFake(t), 0)
+		h.live()
+		h.stop()
+		if got := h.f.cancelledIDs(); len(got) != 0 {
+			t.Errorf("cancels %v, want none", got)
+		}
+	})
+}
+
 // A stream break while a steer is held, its turn over: once back, the server says what became of it.
 func TestSteerSettledAfterBreak(t *testing.T) {
 	t.Parallel()
@@ -515,6 +579,21 @@ func TestSteerSettledAfterBreak(t *testing.T) {
 		h := broken(t, func(f *fakeServe) {
 			// Taken back with its cancelled frame lost in the break.
 			f.pending = nil
+			f.messageList = []map[string]any{idle("msg_i1"), user("msg_m1")}
+		})
+		h.waitKind(event.KindMessageQueued, 1)
+		wantWords(t, h.drafts(), endedOK, backM2)
+	})
+	t.Run("session lost with the server", func(t *testing.T) {
+		t.Parallel()
+		h := broken(t, func(f *fakeServe) { f.messageStatus = http.StatusNotFound })
+		h.waitKind(event.KindMessageQueued, 1)
+		wantWords(t, h.drafts(), endedOK, backM2)
+	})
+	t.Run("session lost before the inbox read", func(t *testing.T) {
+		t.Parallel()
+		h := broken(t, func(f *fakeServe) {
+			f.inboxStatusFor = func(int) int { return http.StatusNotFound }
 			f.messageList = []map[string]any{idle("msg_i1"), user("msg_m1")}
 		})
 		h.waitKind(event.KindMessageQueued, 1)

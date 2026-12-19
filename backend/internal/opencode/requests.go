@@ -405,8 +405,7 @@ func (q *requests) pendingForm(ctx context.Context, sid string, data json.RawMes
 		return true, nil // settled here already: nothing to take away
 	}
 	q.log.Warn("opencode question form of an earlier host refused", "request", d.ID)
-	q.markReplied(d.ID)
-	return true, q.withdraw(ctx, sid, d.ID)
+	return true, q.withdrawSettled(ctx, sid, d.ID)
 }
 
 // rememberPlan keeps how the plan with that id was answered, for the run's life: the log has it resolved, so it is
@@ -832,15 +831,24 @@ func (q *requests) refuse(ctx context.Context, req *entry) {
 		_ = q.reject(ctx, req.id, req.sid, planNoTurn, "opencode plan outside a turn refused")
 		return
 	}
-	q.markReplied(req.id)
 	if req.kind == questionRequest {
-		_ = q.withdraw(ctx, req.sid, req.id)
+		_ = q.withdrawSettled(ctx, req.sid, req.id)
 		return
 	}
 	// A frame arrives from the stream's reader, which has no caller's context; the client bounds every call.
-	if err := q.r.ReplyPermission(ctx, req.sid, req.id, "reject", ""); err != nil {
+	if err := q.replyTwice(ctx, req.id, req.sid, "reject", ""); err != nil {
 		q.log.Warn("opencode permission not refused", "request", req.id, "err", err)
 	}
+}
+
+// withdrawSettled withdraws a question form nobody is shown. Only a withdrawal that arrived marks the id, as in
+// replyTwice: a form marked while the agent still waits on it would be taken for settled when it comes again.
+func (q *requests) withdrawSettled(ctx context.Context, sid, id string) error {
+	err := q.withdraw(ctx, sid, id)
+	if err == nil {
+		q.markReplied(id)
+	}
+	return err
 }
 
 // refuseUnreadable answers a request frame the rest of which did not decode: the agent waits for an answer either
