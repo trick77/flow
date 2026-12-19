@@ -28,6 +28,7 @@ import { ProjectBadge } from "../shell/ProjectBadge";
 import { MenuButton } from "../shell/drawer";
 import { Icon } from "../shell/Icon";
 import type { Echo } from "../shell/SessionView";
+import type { SettingsTab } from "../shell/route";
 import { UserMessage } from "../timeline/Cards";
 import {
   type Choice,
@@ -96,9 +97,11 @@ const ATTACH_SLOT = "new-session-attach";
 // used in this browser, else the catalog's; a stored composition counts as
 // one while it is available. A model picked by hand stays across a project
 // switch. A session runs on its model's default effort. Every session starts
-// in plan mode (defaultMode), never in the one picked last. A spec session
-// (the kind switch) runs on a model that can write a spec, in plan, and never
-// becomes the remembered model. A build may start from a ready spec of the
+// in plan mode (defaultMode), never in the one picked last. A new form
+// begins as Spec (a spec session is asked for each time, a revision is one);
+// the switch moves it to Build, and a spec pick fixes the kind. A spec
+// session runs on a model that can write a spec, in plan, and never becomes
+// the remembered model. A build may start from a ready spec of the
 // project (the shelf under the box, or specPick): its plan goes in front of
 // the first message, so the start defaults to auto, and on the spec's own
 // model unless picked otherwise (a simple build on it forks the spec
@@ -156,7 +159,9 @@ export function NewSession({
   // A start whose answer was lost may have made the session: the app reloads
   // its session list, so the session shows before a retry is offered.
   onAnswerLost?: () => Promise<void>;
-  onOpenSettings: () => void;
+  // Opens Settings, on the tab given (its topic: the connections for a
+  // missing agent); without one on the tab shown last.
+  onOpenSettings: (tab?: SettingsTab) => void;
   onOpenProjects: () => void;
   // Makes an empty project and picks it.
   onNewScratch?: () => Promise<void>;
@@ -183,12 +188,12 @@ export function NewSession({
   const [left, setLeft] = useState<Record<string, string[]>>({});
   // The picked model, as choiceKey(provider, model id).
   const [model, setModel] = useState<string>();
-  // Each new form begins as Build: a spec session is asked for each time
-  // (a revision is one).
-  const [kind, setKind] = useState<SessionKind>(
-    specPick?.as === "revise" ? "spec" : "build",
+  // The kind shown is derived (below): a spec pick fixes it, else the
+  // owner's pick here, else Spec — or Build with no spec-capable model. A
+  // pick writes this choice too: taken out again, its kind stays.
+  const [chosen, setChosen] = useState<SessionKind | undefined>(
+    specPick ? (specPick.as === "revise" ? "spec" : "build") : undefined,
   );
-  const spec = kind === "spec";
   const [mode, setMode] = useState<PermissionMode>();
   const [auth, setAuth] = useState<ClaudeAuth>();
   const [text, setText] = useState("");
@@ -285,7 +290,7 @@ export function NewSession({
       setSpecId(revise ? undefined : specPick.id);
       setRevises(revise ? specPick.id : undefined);
       setWay(as === "revise" ? undefined : as);
-      setKind(revise ? "spec" : "build");
+      setChosen(revise ? "spec" : "build");
       setModel(undefined);
       setProjectId(sessions.find((s) => s.id === specPick.id)?.projectId);
       setLost(false);
@@ -316,6 +321,29 @@ export function NewSession({
     projects.find((p) => p.id === projectId) ??
     projects.find((p) => p.id === specProject) ??
     defaultProject(projects, prefs, currentProjectId);
+  const catalog: AgentCatalog | undefined =
+    catalogState.state === "ready" ? catalogState.catalog : undefined;
+  const storedDefaults = {
+    project: project?.defaultModel,
+    owner: profile.defaultModel,
+  };
+  // A spec session runs on a spec-capable model alone (below): the one the
+  // defaults would begin on. None: nothing here can write a spec.
+  const specModel = catalog
+    ? defaultChoice(catalog, prefs, storedDefaults, specCapable)
+    : undefined;
+  // The kind shown, derived: a spec pick fixes it (a revision is a spec
+  // session, a build from a spec a build one, while it stands — also before
+  // the list knows the spec), else the owner's pick in the switch, else
+  // Spec — or Build where no model can write a spec. Nothing starts before
+  // the catalog answers: until then the kind is Spec.
+  const kind: SessionKind =
+    revises !== undefined
+      ? "spec"
+      : specId !== undefined
+        ? "build"
+        : (chosen ?? (catalog && !specModel ? "build" : "spec"));
+  const spec = kind === "spec";
   const specs = readySpecs(sessions, project?.id);
   // The spec a build starts from: none for a spec session.
   const fromSpec = spec ? undefined : specs.find((s) => s.id === specId);
@@ -348,16 +376,10 @@ export function NewSession({
     clear(START_SLOT);
     clear(ATTACH_SLOT);
   }, [shownProject]);
-  const catalog: AgentCatalog | undefined =
-    catalogState.state === "ready" ? catalogState.catalog : undefined;
   const picked = model ? parseChoiceKey(model) : undefined;
   const byHand = catalog
     ? findModel(catalog, picked?.model, picked?.provider)
     : undefined;
-  const storedDefaults = {
-    project: project?.defaultModel,
-    owner: profile.defaultModel,
-  };
   // Orchestrating starts from a ready spec (the server answers
   // spec_required): without one a composition is no choice for a build.
   const buildable = (c: Choice) => !!fromSpec || !c.composition;
@@ -396,7 +418,7 @@ export function NewSession({
       ? byHand
       : ownModel && revised && specCapable(ownModel)
         ? ownModel
-        : defaultChoice(catalog, prefs, storedDefaults, specCapable)
+        : specModel
     : undefined;
   const choice = spec ? specChoice : buildChoice;
   // Only a model picked by hand, or the one the browser would begin on
@@ -642,11 +664,11 @@ export function NewSession({
     if (next === kind) return;
     draftId.current = null;
     setLost(false);
-    setKind(next);
+    setChosen(next);
   };
-  // A revision is a spec session, a build from a spec a build: the kind is
-  // fixed while the chip stands.
-  const kindFixed = !!revised || !!fromSpec;
+  // A spec pick fixes the kind: a revision is a spec session, a build from
+  // a spec a build one.
+  const kindFixed = specId !== undefined || revises !== undefined;
   const toggleKind = () => {
     if (busy || kindFixed) return false;
     changeKind(spec ? "build" : "spec");
@@ -710,6 +732,9 @@ export function NewSession({
       setProjectId(project.id);
     }
     setSpecId(id);
+    // A pick fixes Build; taken out again, the form stays on it (as a
+    // specPick's write of the choice does).
+    if (id !== undefined) setChosen("build");
     // The Build step's way was for the spec it came with.
     setWay(undefined);
     setLost(false);
@@ -787,7 +812,11 @@ export function NewSession({
     dock = (
       <div className="start-notice" role="alert">
         <p>{t("noAgent")}</p>
-        <button type="button" className="btn sm" onClick={onOpenSettings}>
+        <button
+          type="button"
+          className="btn sm"
+          onClick={() => onOpenSettings("connections")}
+        >
           {t("openSettings")}
         </button>
       </div>
@@ -837,7 +866,11 @@ export function NewSession({
         {noIdentity && (
           <div className="start-notice quiet" role="status">
             <p>{t("noIdentity")}</p>
-            <button type="button" className="btn sm" onClick={onOpenSettings}>
+            <button
+              type="button"
+              className="btn sm"
+              onClick={() => onOpenSettings()}
+            >
               {t("openProfile")}
             </button>
           </div>

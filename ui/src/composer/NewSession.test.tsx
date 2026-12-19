@@ -154,12 +154,16 @@ describe("NewSession", () => {
   });
 
   // ownerDefault, when set, is the owner's stored default model the profile
-  // read answers with; unset, the profile cannot be read.
+  // read answers with; unset, the profile cannot be read. ownerProfile, when
+  // set, changes what the read answers with (a profile without a git
+  // identity).
   let ownerDefault: string | undefined;
+  let ownerProfile: Partial<Profile> | undefined;
   // profileHold, when set, holds the profile read until it resolves.
   let profileHold: Promise<void> | undefined;
   beforeEach(() => {
     ownerDefault = undefined;
+    ownerProfile = undefined;
     profileHold = undefined;
   });
 
@@ -168,8 +172,15 @@ describe("NewSession", () => {
       const url = String(input);
       if (url === "/api/agents") return json(status, cat);
       if (url === "/api/profile") await profileHold;
-      if (url === "/api/profile" && ownerDefault !== undefined) {
-        return json(200, { ...profile, defaultModel: ownerDefault });
+      if (
+        url === "/api/profile" &&
+        (ownerDefault !== undefined || ownerProfile !== undefined)
+      ) {
+        return json(200, {
+          ...profile,
+          defaultModel: ownerDefault ?? "",
+          ...ownerProfile,
+        });
       }
       if (url === "/api/sessions" && init?.method === "POST") {
         const body = JSON.parse(String(init.body));
@@ -644,7 +655,18 @@ describe("NewSession", () => {
     fireEvent.click(
       screen.getByRole("button", { name: en.composer.openSettings }),
     );
-    expect(props.onOpenSettings).toHaveBeenCalled();
+    expect(props.onOpenSettings).toHaveBeenCalledExactlyOnceWith("connections");
+  });
+
+  it("points to Settings for a missing identity, with no tab", async () => {
+    ownerProfile = { gitName: "", gitEmail: "" };
+    serve();
+    const props = view();
+    expect(await screen.findByText(en.composer.noIdentity)).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: en.composer.openProfile }),
+    );
+    expect(props.onOpenSettings).toHaveBeenCalledExactlyOnceWith();
   });
 
   it("does not switch the project while a start runs", async () => {
@@ -908,51 +930,107 @@ describe("NewSession", () => {
     const specIn = (project: string) =>
       c.specIn.replace("{{project}}", project);
 
-    it("starts as Build and sends no kind", async () => {
+    it("starts as Spec and sends its kind", async () => {
       serve(specCatalog);
+      const props = view();
+      expect(await specTab()).toHaveAttribute("aria-selected", "true");
+      expect(await buildTab()).toHaveAttribute("aria-selected", "false");
+      expect(screen.getByText(c.kindSpecHint)).toBeInTheDocument();
+      fireEvent.change(await specBox(), { target: { value: "Go" } });
+      fireEvent.click(screen.getByRole("button", { name: specIn("riptide") }));
+      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+      expect(posted()).toMatchObject({ kind: "spec" });
+    });
+
+    it("falls back to Build without a model that can write a spec", async () => {
+      serve(catalog);
       const props = view();
       expect(await buildTab()).toHaveAttribute("aria-selected", "true");
       expect(await specTab()).toHaveAttribute("aria-selected", "false");
       expect(screen.getByText(c.kindBuildHint)).toBeInTheDocument();
-      expect(screen.getByText(startQuestion("riptide"))).toBeInTheDocument();
       fireEvent.change(await box(), { target: { value: "Go" } });
       fireEvent.click(startButton());
       await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
       expect(posted()).not.toHaveProperty("kind");
     });
 
+    it("is Spec once a late catalog answers, and stays", async () => {
+      let release: () => void = () => {};
+      const hold = new Promise<void>((r) => (release = r));
+      fetchMock.mockImplementation(async (input) => {
+        if (String(input) === "/api/agents") {
+          await hold;
+          return json(200, specCatalog);
+        }
+        return json(404, { code: "not_found" });
+      });
+      view();
+      expect(await screen.findByText(c.catalogLoading)).toBeInTheDocument();
+      // Nothing starts before the catalog answers.
+      expect(screen.queryByLabelText(c.specPlaceholder)).toBeNull();
+      expect(screen.queryByLabelText(c.startPlaceholder)).toBeNull();
+      expect(screen.queryByRole("tablist", { name: c.kindLabel })).toBeNull();
+      release();
+      expect(await specTab()).toHaveAttribute("aria-selected", "true");
+      fireEvent.change(await specBox(), { target: { value: "Limits" } });
+      expect(await specTab()).toHaveAttribute("aria-selected", "true");
+    });
+
+    it("a build pick later stands over the default and the owner's choice of Spec", async () => {
+      serve(specCatalog);
+      const { props, rerender } = viewWithRerender();
+      expect(await specTab()).toHaveAttribute("aria-selected", "true");
+      // The owner chooses Build, then Spec.
+      fireEvent.click(await buildTab());
+      fireEvent.click(await specTab());
+      rerender({ ...props, specPick: { id: "limits", seq: 1, as: "simple" } });
+      expect(screen.queryByRole("tablist", { name: c.kindLabel })).toBeNull();
+      expect(await box()).toBeInTheDocument();
+      expect(screen.queryByLabelText(c.specPlaceholder)).toBeNull();
+    });
+
+    it("a revision pick stands on Spec without the switch, also after opening", async () => {
+      serve(specCatalog);
+      const { props, rerender } = viewWithRerender();
+      fireEvent.click(await buildTab());
+      rerender({ ...props, specPick: { id: "limits", seq: 1, as: "revise" } });
+      expect(screen.queryByRole("tablist", { name: c.kindLabel })).toBeNull();
+      expect(await specBox()).toBeInTheDocument();
+      expect(screen.queryByLabelText(c.startPlaceholder)).toBeNull();
+    });
+
     it("switches spec and build on Shift+Tab, in the box and with the focus on nothing", async () => {
       serve(specCatalog);
       view();
-      const typed = await box();
+      const typed = await specBox();
       fireEvent.change(typed, { target: { value: "Limits" } });
       // In the box: the key does not move the focus back, the text stays.
       expect(fireEvent.keyDown(typed, { key: "Tab", shiftKey: true })).toBe(
         false,
       );
-      expect(await specTab()).toHaveAttribute("aria-selected", "true");
-      expect(await specBox()).toHaveValue("Limits");
+      expect(await buildTab()).toHaveAttribute("aria-selected", "true");
+      expect(await box()).toHaveValue("Limits");
       // With the focus on nothing, as after a click into the page.
       (document.activeElement as HTMLElement | null)?.blur();
       expect(
         fireEvent.keyDown(document.body, { key: "Tab", shiftKey: true }),
       ).toBe(false);
-      expect(await buildTab()).toHaveAttribute("aria-selected", "true");
-      expect(await box()).toHaveValue("Limits");
+      expect(await specTab()).toHaveAttribute("aria-selected", "true");
+      expect(await specBox()).toHaveValue("Limits");
     });
 
     it("switches once for a held Shift+Tab", async () => {
       serve(specCatalog);
       view();
-      const typed = await box();
+      const typed = await specBox();
       fireEvent.keyDown(typed, { key: "Tab", shiftKey: true });
-      expect(await specTab()).toHaveAttribute("aria-selected", "true");
-      const held = await specBox();
+      expect(await buildTab()).toHaveAttribute("aria-selected", "true");
+      const held = await box();
       // The repeats neither flip back nor move the focus.
       expect(
         fireEvent.keyDown(held, { key: "Tab", shiftKey: true, repeat: true }),
       ).toBe(false);
-      expect(await specTab()).toHaveAttribute("aria-selected", "true");
+      expect(await buildTab()).toHaveAttribute("aria-selected", "true");
     });
 
     it("starts anew under a new client id when the kind changes after a lost answer", async () => {
@@ -971,19 +1049,19 @@ describe("NewSession", () => {
         return json(404, { code: "not_found" });
       });
       view({ onAnswerLost: () => Promise.resolve() });
-      fireEvent.change(await box(), { target: { value: "Go" } });
-      fireEvent.click(startButton());
+      fireEvent.change(await specBox(), { target: { value: "Go" } });
+      fireEvent.click(screen.getByRole("button", { name: specIn("riptide") }));
       await screen.findByText(c.startLost, { exact: false });
-      fireEvent.keyDown(await box(), { key: "Tab", shiftKey: true });
-      expect(await specTab()).toHaveAttribute("aria-selected", "true");
+      fireEvent.keyDown(await specBox(), { key: "Tab", shiftKey: true });
+      expect(await buildTab()).toHaveAttribute("aria-selected", "true");
       expect(screen.queryByText(c.startLost, { exact: false })).toBeNull();
-      const write = screen.getByRole("button", { name: specIn("riptide") });
+      const write = screen.getByRole("button", { name: startIn("riptide") });
       await waitFor(() => expect(write).toBeEnabled());
       fireEvent.click(write);
       await waitFor(() => expect(bodies).toHaveLength(2));
       expect(bodies.map((b) => [b.kind, b.message.clientId])).toEqual([
-        [undefined, "id-1"],
-        ["spec", "id-2"],
+        ["spec", "id-1"],
+        [undefined, "id-2"],
       ]);
     });
 
@@ -994,7 +1072,10 @@ describe("NewSession", () => {
       );
       serve(specCatalog);
       const props = view();
+      expect(await specTab()).toHaveAttribute("aria-selected", "true");
       // The arrow keys move between the kinds.
+      fireEvent.keyDown(await specTab(), { key: "ArrowRight" });
+      expect(await buildTab()).toHaveAttribute("aria-selected", "true");
       fireEvent.keyDown(await buildTab(), { key: "ArrowLeft" });
       expect(await specTab()).toHaveAttribute("aria-selected", "true");
       expect(screen.getByText(c.kindSpecHint)).toBeInTheDocument();
@@ -1075,7 +1156,6 @@ describe("NewSession", () => {
       ownerDefault = owner;
       serve(specCatalog);
       view({ projects: withDefaults(project) });
-      fireEvent.click(await specTab());
       expect(
         await screen.findByRole("button", { name: `Model: ${label}` }),
       ).toBeInTheDocument();
