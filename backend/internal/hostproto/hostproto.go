@@ -18,7 +18,8 @@ type Op string
 
 // Op values.
 const (
-	// OpHello returns the host's Hello; the first request on every connection.
+	// OpHello returns the host's Hello (protocol, version, status). Any request may come first: the host requires
+	// no hello before the others.
 	OpHello Op = "hello"
 	// OpCommand hands the host a command; the response comes once it is accepted (logged or queued).
 	OpCommand Op = "command"

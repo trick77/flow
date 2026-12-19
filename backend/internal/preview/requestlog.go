@@ -169,7 +169,7 @@ func merge(a, b []previewRequest) []previewRequest {
 
 // storedPath is the path as the log keeps it: opaque segments masked, at most maxPath bytes.
 func storedPath(p string) string {
-	return clipPath(maskPath(p))
+	return clipTo(maskPath(p), maxPath)
 }
 
 // maskPath replaces each opaque segment (opaqueMin or more of [A-Za-z0-9_-], a letter and a digit among them: a
@@ -210,12 +210,12 @@ func opaque(s string) bool {
 	return letter && digit
 }
 
-// clipPath cuts a path longer than maxPath bytes at a rune boundary and marks the cut.
-func clipPath(p string) string {
-	if len(p) <= maxPath {
+// clipTo cuts p longer than n bytes at a rune boundary and marks the cut.
+func clipTo(p string, n int) string {
+	if len(p) <= n {
 		return p
 	}
-	cut := maxPath
+	cut := n
 	for cut > 0 && !utf8.RuneStart(p[cut]) {
 		cut--
 	}
