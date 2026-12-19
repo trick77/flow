@@ -1905,7 +1905,7 @@ func (h *Host) startTurn(cmd string, m event.MessageSend, reports []event.Messag
 			continue
 		}
 		// The message is logged: the turn runs, a card that cannot be written is only missing.
-		if err := h.tryAppend(event.KindChildReported, cmd, h.turn, event.ChildReported(*r.Report)); err != nil {
+		if err := h.tryAppend(event.KindChildReported, cmd, turn, event.ChildReported(*r.Report)); err != nil {
 			h.cfg.Log.Error("child.reported", "message", r.MessageID, "err", err)
 		}
 	}
