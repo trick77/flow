@@ -5406,6 +5406,45 @@ func TestSubagentStopReportWait(t *testing.T) {
 	}
 }
 
+// The stream breaks while a muted report run winds down and the stopped child works on in a new round: the reconnect
+// finds the parent idle and opens a turn for the child. The muted run's interrupted end still comes on the new stream,
+// and must not end that turn as one the owner stopped.
+func TestSubagentMutedEndAfterReconnect(t *testing.T) {
+	t.Parallel()
+	const child = "ses_child"
+	r := subagentRigWith(t, opts{reportTimeout: time.Hour}, func(f *fakeServe) { launch(f, "call_sub", child) })
+	f := r.f
+	childText(f, child, "msg_c", "child at work")
+	coverText(t, r, "msg_c:0")
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": child}))
+	waitFor(t, "the child's end", func() bool { return len(jobReports(t, r.events(), event.KindTaskEnded)) == 1 })
+	interrupts := f.interruptCount()
+	f.mu.Lock()
+	// The owner's stop finds nothing running; the stop of the report run stops it.
+	f.interruptReplyFor = func(i int) bool { return i > interrupts }
+	f.mu.Unlock()
+	r.plainStop("i1")
+	r.waitKind(event.KindTurnEnded, 2)
+	f.push(childResult(f, child, "msg_res", "completed"))
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+	waitFor(t, "the stop of the report run", func() bool { return f.interruptCount() == interrupts+2 })
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": child}))
+	// The child's row runs again: its start was read, and the muted run let it open no turn.
+	waitFor(t, "the child's new round", func() bool {
+		return len(jobReports(t, r.events(), event.KindTaskStarted)) == 2
+	})
+	f.mu.Lock()
+	f.active = false
+	f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running", "title": "probe"}}
+	f.mu.Unlock()
+	f.closeStreams()
+	r.waitKind(event.KindTurnStarted, 3)
+	f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid, "reason": "user"}))
+	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 3)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want it not interrupted: the owner stopped another run", te)
+	}
+}
+
 // The stream breaks before any frame of the turn's subagent call: the catch-up finds the call in the record and the
 // child in the job list, maps the child to the call, shows its work from its own record under that call in the owner's
 // turn, and the child's work goes on in a provider's turn once the owner's turn ended.

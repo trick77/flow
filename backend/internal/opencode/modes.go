@@ -7,25 +7,22 @@ import (
 	"github.com/trick77/flow/internal/event"
 )
 
-// agentFor is the OpenCode agent a mode runs: plan has its own agent, which decides what it may touch; every other
-// mode runs the session's agent, since OpenCode has no agent per permission level.
-func agentFor(mode event.PermissionMode, agent string) string {
+// agentFor is the OpenCode agent a mode runs, for every call that sets it: plan has its own agent, which decides what it
+// may touch; every other mode runs build, since OpenCode has no agent per permission level.
+func agentFor(mode event.PermissionMode) string {
 	if mode == event.PermissionModePlan {
 		return "plan"
 	}
-	if agent == "" {
-		return "build"
-	}
-	return agent
+	return "build"
 }
 
-// rulesFor translates a mode into OpenCode's rules. OpenCode's default allows everything, so Flow has to send the
-// ask rules. auto has no rules of its own: it runs on that default policy, nothing but a secret
-// asks, and the sandbox is the boundary. No mode returns nil: the PATCH needs the list to replace an earlier mode's
+// rulesFor translates a mode into OpenCode's rules. OpenCode's default allows everything, and auto runs on that default
+// policy with no rules of its own: nothing but a secret asks, and the sandbox is the boundary. plan denies file
+// changes. No mode returns nil: the PATCH needs the list to replace an earlier mode's
 // rules. No mode denies the subagent tool: a child session inherits the parent session's rules (measured, opencode
 // serve 2.4.2: a parent's `shell: ask` made the child ask), so no rule needs a copy for the child, and plan's edit deny
 // holds for a child of plan as well (planRules). A child keeps what it inherited at its creation, so a mode change sends its rules
-// to every running child too, and a change to plan stops the running children instead (modeToChildren). Every list
+// to every known child too, and a change to plan also stops the running ones (modeToChildren). Every list
 // ends with the irreversible git denies (irreversibleDenies), the last shell rules, and then the rules of the flow
 // tools (withSecretAsk, withPlanRule), the list of auto included: every caller that sends rules takes them from here,
 // for a child from childRulesFor, for an implementer from implementerRulesFor, or for a reviewer from reviewerRules,
@@ -73,9 +70,9 @@ func planRules() []Rule {
 	return []Rule{{Action: "edit", Resource: "*", Effect: "deny"}}
 }
 
-// implementerRulesFor is rulesFor for an implementer (Config.Implementer): the git denies follow the mode's rules, so
-// they win over a mode's shell ask, and the irreversible denies follow them. It proposes no plan in any mode: it has
-// no flow tool server.
+// implementerRulesFor is rulesFor for an implementer (Config.Implementer): the git denies stand between the mode's rules
+// and the irreversible denies, with no shell rule after them that could allow one again. It proposes no plan in any
+// mode: it has no flow tool server.
 func implementerRulesFor(mode event.PermissionMode) []Rule {
 	return withPlanRule(withSecretAsk(slices.Concat(modeRules(mode), implementerDenies(), irreversibleDenies())), "deny")
 }

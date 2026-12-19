@@ -625,6 +625,37 @@ func TestRequests_unreadableRequestFrames(t *testing.T) {
 	})
 }
 
+// A request refused outside a turn still waits when the refusal did not arrive: a permission is refused a second time
+// at once, and a question that comes again with a turn open is shown instead of taken for settled.
+func TestRequests_refusalLost(t *testing.T) {
+	t.Parallel()
+	t.Run("permission", func(t *testing.T) {
+		r := &fakeReplier{fail: 1}
+		q := newRequests(r, nil)
+		e := frameOf(t, "permission.asked", map[string]any{"id": "per_1", "sessionID": requestSID, "action": "shell",
+			"resources": []string{"uname"}, "save": []string{}})
+		e.SessionID = requestSID
+		if drafts := q.frame(t.Context(), e, false); len(drafts) != 0 {
+			t.Errorf("%d drafts, want none", len(drafts))
+		}
+		reject := replyCall{kind: "permission", id: "per_1", decision: "reject"}
+		if !reflect.DeepEqual(r.calls, []replyCall{reject, reject}) {
+			t.Errorf("calls %+v, want the rejection twice", r.calls)
+		}
+	})
+	t.Run("question", func(t *testing.T) {
+		r := &fakeReplier{fail: 1}
+		q := newRequests(r, nil)
+		form := questionForm(t, "q0", "Which one?", "", "string", "o1")
+		if drafts := q.frame(t.Context(), form, false); len(drafts) != 0 {
+			t.Errorf("%d drafts, want none", len(drafts))
+		}
+		if drafts := q.frame(t.Context(), form, true); len(drafts) != 1 || drafts[0].Kind != event.KindQuestionAsked {
+			t.Errorf("the same form with a turn open: %v, want it shown", drafts)
+		}
+	})
+}
+
 // A pending question form of a run this life has taken up is its own: the pending list of a reconnect must not take
 // it away from the owner, and one answered here is settled already. One this code never saw is an earlier host's and
 // goes.
@@ -669,6 +700,22 @@ func TestPendingForm_keepsWhatThisLifeShows(t *testing.T) {
 		if !reflect.DeepEqual(r.calls, []replyCall{{kind: "form", id: "frm_1",
 			answer: map[string]any{"q0": "o1"}}}) {
 			t.Errorf("calls %+v, want the reply alone", r.calls)
+		}
+	})
+	t.Run("of an earlier host, the first withdrawal lost", func(t *testing.T) {
+		r := &fakeReplier{fail: 1}
+		q := newRequests(r, nil)
+		if handled, err := q.pendingForm(t.Context(), requestSID, element("frm_1"), true); !handled || err == nil {
+			t.Errorf("a withdrawal that failed: handled %v, %v, want it to say the form still waits", handled, err)
+		}
+		for range 2 {
+			if handled, err := q.pendingForm(t.Context(), requestSID, element("frm_1"), true); !handled || err != nil {
+				t.Errorf("read again: handled %v, %v", handled, err)
+			}
+		}
+		withdraw := replyCall{kind: "withdraw", id: "frm_1"}
+		if !reflect.DeepEqual(r.calls, []replyCall{withdraw, withdraw}) {
+			t.Errorf("calls %+v, want the withdrawal tried again, and no more once it arrived", r.calls)
 		}
 	})
 	t.Run("of an earlier host", func(t *testing.T) {

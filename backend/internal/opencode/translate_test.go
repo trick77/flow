@@ -743,6 +743,18 @@ func TestUserShellsClosedForgotten(t *testing.T) {
 	}
 }
 
+// A deleted subagent is forgotten whole, the mark of the owner's stop included: its result never comes to clear it.
+func TestChildDeletedForgetsStop(t *testing.T) {
+	t.Parallel()
+	r := &run{a: New(Config{Log: slog.New(slog.DiscardHandler)}), ctx: t.Context(), sid: sessionID("s1"),
+		children: map[string]bool{"ses_child": true}}
+	r.markStopped("ses_child")
+	r.childDeleted("ses_child", 0)
+	if len(r.children) != 0 || len(r.stoppedChildren) != 0 {
+		t.Errorf("children %v, stopped %v, want none", r.children, r.stoppedChildren)
+	}
+}
+
 // A step of the main session reports the context window: the input side of that one call against the limit of the
 // model the step started on. A step whose value did not change reports nothing, and turn.ended carries the last value
 // with the limit looked up again, so a limit that arrived after the last step is in it.

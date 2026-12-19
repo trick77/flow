@@ -257,8 +257,7 @@ func TestJobs(t *testing.T) {
 	want := []Job{
 		{Kind: "shell", ID: "sh_1", SessionID: "ses_1", Status: "running", Title: "sleep 300; echo finished",
 			ShellID: "sh_1"},
-		{Kind: "subagent", ID: "sub_2", SessionID: "ses_child", Status: "completed", Title: "look around",
-			ChildSessionID: "ses_child"},
+		{Kind: "subagent", ID: "sub_2", SessionID: "ses_child", Status: "completed", Title: "look around"},
 	}
 	if !slices.Equal(jobs, want) {
 		t.Errorf("jobs %+v, want %+v", jobs, want)
