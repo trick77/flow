@@ -1158,7 +1158,7 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
 - **Decision.** One MCP stdio server, `flowd mcp` (`internal/mcp`: newline-delimited JSON-RPC on stdin/stdout, a
   tool table), configured identically for every session of a provider, orchestrators aside (stable tool list: eight
   tools, plus `propose_plan` under OpenCode only and `end_session`, 109 B of text, in orchestrator sessions only, or
-  `report_run`, 88 B, in sessions a schedule started only; no session is offered both, so 11 stay the ceiling, held
+  `report_run`, 88 B, in sessions a schedule or a signal started only; no session is offered both, so 11 stay the ceiling, held
   per reachable combination, `mcp/budget_test.go`). Why stdio: it survives flowd restarts
   (a tool that needs flowd reconnects to `flowd.sock` per call) and needs no port. Rejected: an HTTP MCP endpoint in
   flowd (a flowd restart breaks the MCP session). The house `toolkit/mcpserver` is not used: it serves HTTP only,
@@ -1175,7 +1175,7 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
   `BACKEND_MCP_DEPLOY`, set by both adapters while a deploy server is registered (`SessionSpec.deploy`, never for a
   spec session), which offers
   `deploy` (Flow asks the server's agent; its token stays in the server, never in a sandbox; a Claude subagent's call
-  is refused by the sidecar), `BACKEND_MCP_REPORT`, set by both adapters for a session a schedule started
+  is refused by the sidecar), `BACKEND_MCP_REPORT`, set by both adapters for a session a schedule or a signal started
   (`SessionSpec.scheduleRun`), which offers `report_run` unless `BACKEND_MCP_LEAD` is set too, and
   `BACKEND_MCP_CHILD`, set by both adapters for a started session (`SessionSpec.parentId`), which leaves out what Flow
   refuses it: `create_session`, `wait_for_sessions`, `end_session`, `report_run` and `deploy`, and
@@ -1213,10 +1213,13 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
   with that news, and a plan sent back rejects it with the owner's feedback
   (`docs/events.md`, "Plan mode").
 - **`report_run`** (`outcome`: `changed` or `nothing`; `summary`, one sentence): how the agent of a session a
-  schedule started tells its run's result ("Schedules" under Lifecycles). Relayed as control request `run.report`
-  (see 3). Flow stores it on the session's target (the one on the session's row, `schedule_target_id`) while that is
+  schedule started or a signal started tells its run's result ("Schedules" and "Signals" under Lifecycles).
+  Relayed as control request `run.report`
+  (see 3). Flow stores it on the session's target (the one on the session's row, `schedule_target_id` or
+  `signal_target_id`) while that is
   open, a later call replacing an earlier one: `running`, or still `pending` for an agent that reports before its
-  create has answered, where the start leaves the report in place. It refuses it for a session no schedule started
+  create has answered, where the start leaves the report in place. It refuses it for a session neither a schedule
+  nor a signal started
   (`forbidden`) and once the run is over (`conflict`); an archived
   caller's is taken, its run may still be open. The tool's text does not say when to call it: that rides the first
   message's suffix, so the tool list and the system prompt note stay as budgeted. Sidecar: the call is allowed
@@ -1283,7 +1286,9 @@ write the address there.
   session and the Flow chat get none: the first two work their parent's brief (implementer and review sessions also
   share its directory, which under OpenCode holds one registration per name; there an implementer's rules deny the
   tools of every server serve lists for the directory but `flow`, and a reviewer's deny every tool anyway), the chat
-  has no project. The implementer's list fails closed: read before its session is created, an empty answer read again
+  has no project. One server of its own is delivered per signal settings: the server named there is loaded in the
+  sessions a signal starts and in no other, whatever project they belong to ("Signals" under Lifecycles). The
+  implementer's list fails closed: read before its session is created, an empty answer read again
   for a moment (measured, 2.6.3: serve's first GET of a directory it has not loaded answers `[]` and loads it, the list
   is there ~0.3 s later), and without one read that succeeded the session is not created and the message's turn ends
   as an error; read again after each turn and on `mcp.status.changed`, a new name sends the rules again before the
@@ -2085,7 +2090,9 @@ clears `unseen` stamps `unsettled_at`. The server sets aside by itself, hourly, 
 child, one that is pinned, unseen, working, queued or waiting for the owner, one whose `unsettled_at` falls within
 those days, and a parent while a child of it, not archived, is not idle, done or failed. A schedule's run that ends
 `changed` sets its session aside at once and then marks it seen, and counts on Schedules until its page is opened,
-unless the owner took it over (`SettleIf`; see "Schedule worker"). The owner's build, once created from a spec,
+unless the owner took it over (`SettleIf`; see "Schedule worker"); a signal's run that ends `changed` sets its
+session aside the same way, and while its project may not release and deploy the target counts on Signals until the
+owner acknowledges it ("Signals"). The owner's build, once created from a spec,
 sets the spec aside (`settleBuilt`, `SettleIf`) and then marks it seen, pinned or not: the settle clears the pin,
 as frozen it is a line under its build with no action to unpin; a refusal (busy) or failure is logged and the build starts anyway. A
 revision sent to its build is set aside so too (`settleSent`), the send kept on a refusal. Archived sessions are out of
@@ -2404,6 +2411,111 @@ before, and a target's start runs the sync again once its create has answered, s
 before and the session's row may not have been there for the change's own sync. That sync at each start also
 brings the titles up after a restart that cut one off. A name longer than a title (80 bytes) is cut as a title is.
 
+**Signals.** Radar's hook pushes vulnerabilities at Flow (`POST /api/signals/radar`, `internal/signals`) and Flow
+fixes them unattended: one session per affected repository, from the first prompt to a release and deploy. The route
+is public and checks its own token before anything else: `Authorization: Bearer <secret>`, the secret's sha256 hex
+compared with `signal_settings.token_hash` in constant time (a missing or wrong one is `unauthenticated`; an empty
+hash matches nothing), then the inbound's switch (`signal_settings.enabled`, off until the owner switches it on:
+`forbidden`), then the body: at most 256 KiB, JSON that parses (unknown fields ignored, missing string fields ''),
+`schema` 1, an `Idempotency-Key` of 1 to 200 characters, every finding naming a repository. Anything else is
+`invalid_request` naming its field (`body`, `schema`, `Idempotency-Key`, `repo`). Settings → Signals makes the
+token: `flowsig_` and 52 lower base32 characters of 32 random bytes, kept as its sha256 and its first 12
+characters, shown once, a new one replacing the old at once. The push is stored and answered `202` with no body;
+the same key again is answered `202` and changes nothing (`signal_deliveries.idempotency_key` is unique, the insert
+does nothing on conflict). A store error stays a 5xx: Radar retries every non-2xx for 72 hours, and a `202` would
+take the push as stored. The raw body is kept with the delivery for the detail page.
+
+One push may name several repositories; its findings group by repository (compared case-insensitively, the first
+spelling kept) and per repository they land in one target, in one transaction under a lock that lets one push in at
+a time (`signal_settings.last_delivery_at` follows every push):
+- A `pending` target takes the new findings, however many pushes bring them.
+- No open one: a new target, matched to the oldest non-scratch project that holds the repository
+  (`projects.ByRepoFullName`; a repository in two projects belongs to the older one). When no project holds it the
+  target is `unmatched`: finished at once, no session, a failed note ("no project holds <repo>") and a place on
+  Signals until the owner acknowledges it.
+- A `running` target takes none: the findings wait in a fresh `pending` follow-up of that repository, which starts
+  when the running one ended. The partial unique indexes on (repo) per status keep one running and one pending
+  target per repository at all times.
+
+A target is `pending` → `running` → one of `changed`, `nothing`, `unreported`, `failed`, or `unmatched` at once; it
+keeps the project's name and its release and deploy switch as they were at the start, and outlives both its project
+and its session. Its session is the owner's create with the one repository the signal names (never every repository
+of the project), Opus (the newest `claude-opus-*` of the provider table, Opus when it names none), mode `auto`,
+title `Radar: <repo> <vuln id>[ +n]` (further distinct ids counted), first message the prompt below, and the first
+message's clientId `signal-<target id>`: a create cut off by a crash answers the session the first call made. Only
+these sessions load the MCP server the signal settings name (entered under Settings → MCP servers, active in no
+project — there its tools would sit in sessions that have no radar findings): `get_vulnerability`, `list_findings`,
+`list_products` tell the agent what Radar knows. Only these sessions may start a plan-reviewer round
+(`create_session` `role: plan-reviewer`, one at a time as a spec session's; the prompt has them wait for it with
+`wait_for_sessions` 600 s), and the
+target's end ends those review sessions with it. They are unattended runs as a schedule's session is: the same
+`SessionSpec.scheduleRun` flag, the one that exists for a run nobody watches, and with it the flow tool
+`report_run`, whose report goes to the session's open signal target through the `SignalReport` hook (`run.report`;
+a session with no open run is refused `conflict`, as a schedule's is).
+
+The prompt (`signals.Prompt`) is built from the findings alone: the repository and its directory in the session, a
+markdown table of the findings (vuln id, level, triggers, ecosystem, package, version, fixed in, running, image,
+URL), then the steps down to the last `report_run` (`changed` or `nothing`, one sentence naming PR, version and
+deploy): check first whether master holds `fixed in` already, the radar tools for details, the plan as text and its
+plan-reviewer round, bump and tests with a push (the push runs the gate) and a PR, a `code-review` at level high
+(and, with 10 or more findings, exactly one more at level medium), the merge with `gh pr merge --rebase`, then what
+the project's switch says. The switch (Settings → Signals, per project, default off) is the owner's standing word
+in the prompt: on, the prompt says "The owner's standing word for this project: merge, release and deploy this fix
+without asking." and has the agent release by the repository's conventions, watch the release run (a failed run
+deploys nothing) and call `deploy` with the released version on every deployable target; off, "Release and deploy
+are switched off for this project: stop after the merge and say so in your report." Without that sentence the
+owner's standing rule ("release in private repositories only on the owner's word") would hold a session that must
+not be asked back.
+
+The Signals page shows five steps of progress per target, all read where they happened, none stored but the last:
+plan check (the creation of the earliest plan-reviewer child, `sessions.works_in` and `review_role`), building (the
+earliest `commits.added` the metering recorded, `metering_commits`), gate (the earliest `check_runs` row of the
+session), deployed (`signal_targets.deployed_at`, the deploy Flow saw succeed), result (the status and the
+reported sentence). Known gap: `check_runs` keeps the newest 500 runs per project, so the gate step of an old
+signal can lose its fact. A target needs the owner and counts on Signals while it is unacknowledged: `failed`,
+`unreported`, `unmatched`, and `changed` without release and deploy (the owner's to take further); acknowledge
+clears it (`POST /api/signals/{id}/acknowledge`). Retention 90 days: finished targets go with their findings, and
+pushes older than that with no finding left. Every change the page shows is published as `signal.updated` with the
+signal as the API answers it (`signal.removed` for a pruned one); read and publish are one step under a lock, as
+schedule events are.
+
+**Signal worker.** One loop (`Run`), a pass at start, then every 30 s and at once after a push (the ingest wakes
+it); one pass at a time, a failing step logged and tried by the next pass. In order: the archives left over from
+`nothing` targets, the reconcile of running targets, the starts, and once a day the prune. It holds no state of its
+own between passes: everything a run knows is on the row, so nothing is lost to a restart.
+- *Start.* Pending targets, oldest push first, while fewer than 2 hold a slot (`Parallel`; no variable of its
+  own, unlike `BACKEND_SCHEDULE_PARALLEL`): each is an agent in the one sandbox. A `running` target holds one
+  unless its session waits for the owner (a request of its own, or one of a session it started), the same reading
+  as a schedule's, and a repository whose target still runs starts nothing: its follow-up waits its turn. The
+  switch is read at the start and kept on the target: what the run may do follows it from there on. The create is
+  bounded at 45 min (a bring-up with its setup scripts fits) and a create cut off by shutdown leaves the target
+  `pending`; a create that fails ends it `failed` with the create's error code and no session (`project_gone` for a
+  project deleted meanwhile, `repo_gone` for a repository the project lost), and the owner is told: there is no
+  session to find it in.
+- *End.* One `UPDATE … WHERE status = 'running'` ends a target once, the two triggers together: the session's own
+  done or failed note (`attachNotes` asks `SessionEnded`, the schedules first, then the signals, so a session is
+  never told twice) and the reconcile of every pass. The rule for "over" is the schedules' unchanged (a failed turn
+  at once, `done` with nothing of its own going on and 5 s quiet, an archived session over whatever its status, a
+  plan or question with no turn open ending the target as `unreported` while the session stays answerable), and so
+  is the time limit: a target `running` longer than 6 h (the schedules' default, with no variable of its own) whose
+  session does not wait for the owner ends `failed` `timeout`, `waited_at` carrying the last time the session was
+  seen waiting, which the limit counts from.
+- *Outcome.* A failed session → `failed` (the turn's code, else `session_failed`); else the report: `changed`,
+  `nothing`, or none → `unreported`. One more rule sits above the report: a run under the project's standing word
+  that reports `changed` without a deploy Flow saw on its target ends `failed` "merged, not deployed", whatever the
+  agent says — the tool's call is what `deployed_at` records, the first one kept. Duration (from the target's
+  start) and cost (the session's metered turns) go with the end, and the target's plan-reviewer sessions end with
+  it. A `changed` target's session is set aside at once (the sidebar's Done shelf) and marked seen, and one note
+  goes out with the reported sentence; `failed` and `unreported` send a failed note (the error code, or "ended
+  without a report") and stay in the main list; a target whose session the owner archived or deleted while it ran
+  ends without a note, `unreported` with `session_removed`. A `changed` without release and deploy is not done for
+  the owner: it counts on Signals until acknowledged (see "Signals").
+- *Nothing.* A `nothing` target's session is archived (`ArchiveUnlessLoss`) and marked seen, with no note; an
+  archive whose check finds work proves the report wrong and flips the target to `changed`, one that cannot be
+  decided is tried once per pass, five tries in all, and then flips the same way, as a schedule's archive does.
+- *Prune.* Once a day (first with the first pass): targets finished more than 90 days ago go with their findings
+  (`signal.removed` per signal) and pushes older than that with no finding left.
+
 **System stats.** flowd's `GET /v1/stats` reports CPU pressure (PSI `some`/`full` avg10) and memory (current, max;
 0 no limit) of the sandbox's root cgroup, and the usage of its three filesystems (root, home volume, work volume; one
 that cannot be read is left out). With `?sizes=1` it adds directory sizes: the home volume's build caches, the
@@ -2708,6 +2820,15 @@ session and shares its tag, or opens `/schedules/<id>` for a target that failed 
 its own: a failed target goes under `notifyTurnFailed`, any other under `notifyTurnDone`. It is sent when the
 target ends, also by the reconcile after a restart, so it has no 2 minute rule. A session the owner takes further
 after its run sends its own notes again.
+
+A session a signal started is the same, its end told by the signal ("Signals" under Lifecycles) instead: one note
+per target that ended `changed`, `unreported` or `failed`, one of a target that flipped from `nothing` to `changed`,
+and one of an `unmatched` target at the push that made it ("no project holds <repo>"); `nothing` sends none, nor
+does a target whose session the owner archived or deleted while it was open. Title: "Radar" and the repository's,
+and the project's when it has one; body: the reported sentence, or the failure with its reason (the error code, or
+"ended without a report"). It opens the session and shares its tag, or `/signals/<id>` for a target without one. No
+kind of its own: a failed one goes under `notifyTurnFailed`, a `changed` one under `notifyTurnDone`. Sent when the
+target ends, as a schedule note is.
 
 The session follower sends on a status change it mirrored, never for a turn ended `lost` (the mark lasts across
 stream reconnects until the next `turn.started` or status change) nor for the cut-off after a sandbox stop: a stop
@@ -3190,6 +3311,7 @@ the thresholds before Flow takes a transition itself (then the course-wide guard
 | Claude login, transcripts, OpenCode data, caches | home volume |
 | Push subscriptions | Flow SQLite, table `push_subscriptions` |
 | Schedules, their runs and targets (the agent's report included) | Flow SQLite (`schedules`, `schedule_projects`, `schedule_runs`, `schedule_run_targets`); nothing in memory but the day of the last prune |
+| Signals, the pushes they came in and their findings (the agent's report and the deploy Flow saw included) | Flow SQLite (`signal_settings`, `signal_projects`, `signal_deliveries`, `signal_targets`, `signal_findings`); nothing in memory but the day of the last prune |
 | Presence (a Flow tab in front) | Flow memory only |
 | Central MCP servers, their headers (sensitive ones sealed), where each is active | Flow SQLite (`mcp_servers`, `mcp_server_headers`, `project_mcp_servers`); opened values in flowd's memory (the push) and the session's env file (tmpfs) |
 | A central MCP server's last reported status | Flow memory only (empty after a restart until a session reports) |
