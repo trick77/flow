@@ -387,7 +387,7 @@ export interface McpServerHeader {
 
 export interface McpServer {
   id: string;
-  /** The server's name in the sessions' MCP configuration. */
+  /** The server's name as typed; sessions, their tool names and mcp.status carry it lower-cased. */
   name: string;
   /** The server's http endpoint. */
   url: string;

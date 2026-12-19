@@ -325,10 +325,16 @@ function isAuthorization(name: string): boolean {
   return name.trim().toLowerCase() === AUTHORIZATION;
 }
 
-// bearer is the header value for a typed token: a pasted "Bearer …" keeps
-// a single prefix, so the owner may paste either form.
+// bearer is the header value for a typed token: a bare token gets the
+// Bearer prefix; a value that already names a scheme ("Basic …", "token …")
+// is sent as typed, a lower-case "bearer" word normalised. The stored value
+// is redacted, so the owner may need another scheme than Bearer.
 function bearer(token: string): string {
-  return `Bearer ${token.trim().replace(/^bearer\s+/i, "")}`;
+  const value = token.trim();
+  const scheme = /^(\S+)\s+(\S.*)$/.exec(value);
+  if (scheme === null) return `Bearer ${value}`;
+  if (scheme[1].toLowerCase() === "bearer") return `Bearer ${scheme[2]}`;
+  return value;
 }
 
 type Field = "name" | "url" | "headers";

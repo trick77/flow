@@ -1351,7 +1351,7 @@
         "type": "object", "required": ["id", "name", "url", "headers", "projectIds", "createdAt", "updatedAt"],
         "properties": {
           "id": { "type": "string" },
-          "name": { "type": "string", "description": "The server's name in the sessions' MCP configuration." },
+          "name": { "type": "string", "description": "The server's name as typed; sessions, their tool names and mcp.status carry it lower-cased." },
           "url": { "type": "string", "description": "The server's http endpoint." },
           "headers": { "type": "array", "items": { "$ref": "#/components/schemas/McpServerHeader" }, "description": "In the order they were given." },
           "projectIds": { "type": "array", "items": { "type": "string" }, "description": "The projects it is active in, sorted." },

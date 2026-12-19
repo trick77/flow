@@ -502,7 +502,7 @@ type McpServerHeader struct {
 // McpServer is part of the contract.
 type McpServer struct {
 	ID string `json:"id"`
-	// The server's name in the sessions' MCP configuration.
+	// The server's name as typed; sessions, their tool names and mcp.status carry it lower-cased.
 	Name string `json:"name"`
 	// The server's http endpoint.
 	URL string `json:"url"`
