@@ -124,7 +124,7 @@ func (q *quietProbe) PutAttachment(ctx context.Context, id, att string, data []b
 
 // Every path that may start a host counts, from the start to the host's answer, and nothing stays counted after it.
 func TestQuiet_everyHostStart(t *testing.T) {
-	settings := func(r *rig, id string, api flowdproto.API) error {
+	settings := func(r *rig, id string, _ flowdproto.API) error {
 		_, _, err := r.svc.CommandHeld(t.Context(), id, "set1", event.CmdSettingsSet, event.SettingsSet{Model: "m2"}, true, true)
 		return err
 	}

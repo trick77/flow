@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 	"time"
 
@@ -43,6 +44,29 @@ type reportBackoff struct {
 	delay time.Duration
 }
 
+// backoffs are the back-offs of what is tried again after a failure, by id.
+type backoffs map[string]reportBackoff
+
+// fail backs id off from now, twice as long as the last time, and returns how long.
+func (b backoffs) fail(id string, now time.Time) time.Duration {
+	d := min(max(b[id].delay*2, reportBackoffMin), reportBackoffMax)
+	b[id] = reportBackoff{until: now.Add(d), delay: d}
+	return d
+}
+
+// wait is how long id is still backed off at now; not positive: it may be tried.
+func (b backoffs) wait(id string, now time.Time) time.Duration {
+	if e, ok := b[id]; ok {
+		return e.until.Sub(now)
+	}
+	return 0
+}
+
+// keep drops the back-offs of the ids not due.
+func (b backoffs) keep(due func(id string) bool) {
+	maps.DeleteFunc(b, func(id string, _ reportBackoff) bool { return !due(id) })
+}
+
 // GoReports runs RunReports in the background, held for WaitReports.
 func (s *Service) GoReports(ctx context.Context) { s.reporting.Go(func() { s.RunReports(ctx) }) }
 
@@ -78,7 +102,7 @@ func (s *Service) RunReports(ctx context.Context) {
 	defer stuck.Wait()
 	stuck.Go(func() { s.runStuck(ctx) })
 	// The back-offs live as long as this loop: a Flow restart sends to every parent at once again.
-	backoff := map[string]reportBackoff{}
+	backoff := backoffs{}
 	for {
 		if next := s.reportPass(ctx, backoff); next > 0 {
 			due.Reset(next)
@@ -142,7 +166,7 @@ func (s *Service) kickReports() {
 // back-off ends, the others are not held up. A back-off goes with a success and once its parent has nothing due (also
 // when the parent or its children were archived or deleted). A review session is marked reported whatever its parent's
 // back-off.
-func (s *Service) reportPass(ctx context.Context, backoff map[string]reportBackoff) time.Duration {
+func (s *Service) reportPass(ctx context.Context, backoff backoffs) time.Duration {
 	api, err := s.Sandboxes.Warm(ctx)
 	if err != nil {
 		if !NotRunning(err) && ctx.Err() == nil {
@@ -191,8 +215,8 @@ func (s *Service) reportPass(ctx context.Context, backoff map[string]reportBacko
 			s.report(ctx, api, child) // only marks it: neither its parent's back-off nor a failed send delays that
 			continue
 		}
-		if b, ok := backoff[par]; ok && now.Before(b.until) {
-			sooner(b.until.Sub(now))
+		if wait := backoff.wait(par, now); wait > 0 {
+			sooner(wait)
 			continue
 		}
 		if _, ok := send[par]; !ok {
@@ -200,11 +224,7 @@ func (s *Service) reportPass(ctx context.Context, backoff map[string]reportBacko
 		}
 		send[par] = append(send[par], child)
 	}
-	for par := range backoff {
-		if !due[par] {
-			delete(backoff, par)
-		}
-	}
+	backoff.keep(func(par string) bool { return due[par] })
 	failed := make([]bool, len(parents))
 	sem := make(chan struct{}, reportParents)
 	var wg sync.WaitGroup
@@ -233,12 +253,7 @@ func (s *Service) reportPass(ctx context.Context, backoff map[string]reportBacko
 			delete(backoff, par)
 			continue
 		}
-		d := reportBackoffMin
-		if b, ok := backoff[par]; ok {
-			d = min(b.delay*2, reportBackoffMax)
-		}
-		backoff[par] = reportBackoff{until: now.Add(d), delay: d}
-		sooner(d)
+		sooner(backoff.fail(par, now))
 	}
 	return next
 }
@@ -266,7 +281,7 @@ func reportOutcome(status string) event.ReportOutcome {
 func (s *Service) runStuck(ctx context.Context) {
 	tick := time.NewTicker(cmp.Or(s.reportTick, reportTick))
 	defer tick.Stop()
-	backoff := map[string]reportBackoff{}
+	backoff := backoffs{}
 	for {
 		s.endStuck(ctx, backoff)
 		select {
@@ -281,7 +296,7 @@ func (s *Service) runStuck(ctx context.Context) {
 // or is left for a message in its queue is tried again after its back-off (by session id, gone with the session's wait);
 // one no longer abandoned under its lock at the next tick. A sandbox not warm is left alone. An ended one waits no more
 // (Store.End), so it is never listed again.
-func (s *Service) endStuck(ctx context.Context, backoff map[string]reportBackoff) {
+func (s *Service) endStuck(ctx context.Context, backoff backoffs) {
 	if _, err := s.Sandboxes.Warm(ctx); err != nil {
 		return // reportPass logs it
 	}
@@ -295,8 +310,7 @@ func (s *Service) endStuck(ctx context.Context, backoff map[string]reportBackoff
 	stuck := map[string]bool{}
 	for _, se := range list {
 		stuck[se.ID] = true
-		b := backoff[se.ID]
-		if !s.abandoned(se) || s.now().Before(b.until) {
+		if !s.abandoned(se) || backoff.wait(se.ID, s.now()) > 0 {
 			continue
 		}
 		queued, err := s.endUnlessQueued(ctx, se.ID)
@@ -308,17 +322,12 @@ func (s *Service) endStuck(ctx context.Context, backoff map[string]reportBackoff
 		}
 		// Queued took reading the whole log: not again at the next tick.
 		if queued || err != nil {
-			d := min(max(b.delay*2, reportBackoffMin), reportBackoffMax)
-			backoff[se.ID] = reportBackoff{until: s.now().Add(d), delay: d}
+			backoff.fail(se.ID, s.now())
 		} else {
 			delete(backoff, se.ID)
 		}
 	}
-	for id := range backoff {
-		if !stuck[id] {
-			delete(backoff, id)
-		}
-	}
+	backoff.keep(func(id string) bool { return stuck[id] })
 }
 
 // report tells child's parent the child's status, read again under the report's lock: still due, the same status,

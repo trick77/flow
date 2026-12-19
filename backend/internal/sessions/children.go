@@ -1419,7 +1419,7 @@ func (s *Service) ownerTurn(ctx context.Context, se Session) (since time.Time, o
 // and sweepRequests settles it.
 func (s *Service) sendRequest(ctx context.Context, reqID string, caller, target Session, text string, again bool) (
 	flowdproto.ChildSent, error) {
-	if sent, err := s.commandSent(ctx, target.ID, reqID, event.CmdMessageSend, event.MessageSend{MessageID: reqID,
+	if _, sent, err := s.commandSent(ctx, target.ID, reqID, event.CmdMessageSend, event.MessageSend{MessageID: reqID,
 		Text: text, Origin: event.MessageOriginPeerSession, FromSession: caller.ID,
 		WhenBusy: event.WhenBusyQueue}); err != nil {
 		var ae *apitypes.Error
@@ -1431,31 +1431,6 @@ func (s *Service) sendRequest(ctx context.Context, reqID string, caller, target 
 		return flowdproto.ChildSent{}, err
 	}
 	return flowdproto.ChildSent{Peer: true, WaitsForOwner: waitsForOwner(target.Status)}, nil
-}
-
-// commandSent is Command that tells whether the command went out: sent false, the host cannot have taken it.
-func (s *Service) commandSent(ctx context.Context, id, cmdID string, kind event.CommandKind, payload any) (sent bool,
-	err error) {
-	c, err := event.NewCommand(cmdID, id, kind, payload)
-	if err != nil {
-		return false, err
-	}
-	s.Touch(id) // as Command
-	api, done, err := s.hostForCommand(ctx, id, &c)
-	defer done()
-	if err != nil {
-		return false, err
-	}
-	_, err = api.Command(ctx, c)
-	if errors.Is(err, flowdproto.ErrUnavailable) { // once more, as Command
-		if api, err = s.Host(ctx, id); err == nil {
-			_, err = api.Command(ctx, c)
-		}
-	}
-	if err == nil {
-		s.Log.Info("session command", "session", id, "kind", kind, "cmd", cmdID)
-	}
-	return true, commandError(err)
 }
 
 // addRequest records the request before its message is sent: an idle target starts at once, and its follower must
