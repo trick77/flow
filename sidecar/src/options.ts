@@ -31,10 +31,10 @@ import {
 import type { Admission } from "./admit.js";
 import type { BashCwds } from "./cwds.js";
 import {
+  deny,
   fromSpecMatcher,
   guardMatcher,
   irreversibleMatcher,
-  deny,
   specMatchers,
 } from "./guard.js";
 import { toSDKMode } from "./modes.js";
@@ -518,13 +518,13 @@ export const MOCK_WRITER = "mock-writer";
 // MockWriterWindow: start opens a mock-writer run's window (the session
 // leaves plan for acceptEdits) and resolves once the mode is set; end closes
 // it with the call's result and resolves once plan is back. open: a window is
-// open now. The session decides whether a window opens. built notes that a
-// run ended ok; unseen: one did in this turn, the owner has not looked yet.
+// open now. The session decides whether a window opens. wrote notes a
+// mock file written; unseen: one was since the owner's last message.
 export interface MockWriterWindow {
   start: (toolUseId: string) => Promise<void>;
   end: (toolUseId: string) => Promise<void>;
   open: () => boolean;
-  built: () => void;
+  wrote: () => void;
   unseen: () => boolean;
 }
 
@@ -581,13 +581,6 @@ export function mockWriterHook(w: MockWriterWindow): HookCallback {
       input.hook_event_name === "PostToolUse" ||
       input.hook_event_name === "PostToolUseFailure"
     ) {
-      if (
-        input.hook_event_name === "PostToolUse" &&
-        (input.tool_input as Record<string, unknown> | null)?.subagent_type ===
-          MOCK_WRITER
-      ) {
-        w.built();
-      }
       // Awaited: a call queued behind the launch runs in plan again.
       await w.end(input.tool_use_id);
     }
@@ -596,23 +589,42 @@ export function mockWriterHook(w: MockWriterWindow): HookCallback {
 }
 
 export const MOCK_UNSEEN =
-  "Flow refused this question: the owner has not looked at the mock yet. Put the mock's preview address in your answer, say to tell you what to change or that it is fine, and end the turn without a question dialog. Other questions wait for the owner's reply.";
+  "Flow refused this: the owner has not looked at the mock yet. Put the mock's preview address in your answer, say to tell you what to change or that it is fine, and end the turn without a question dialog or a plan. Other questions and the plan wait for the owner's reply.";
 
-// mockQuestionHook denies AskUserQuestion in the turn that built a mock: the
-// dialog asked for a verdict before the owner could look, and the header's
-// Preview lists only addresses in the agent's text. Role text alone loses to
-// Claude Code's plan-mode reminder, which wants every turn to end with
-// AskUserQuestion or ExitPlanMode. Not disallowedTools: a forked build shares
-// the tool list (the prompt cache).
-export function mockQuestionHook(w: MockWriterWindow): HookCallback {
+// MOCK_DIALOGS: the calls that ask the owner for a verdict.
+const MOCK_DIALOGS = "AskUserQuestion|ExitPlanMode";
+const MOCK_WRITES = "Write|Edit|MultiEdit";
+
+// mockDialogHook denies a question or a plan from a mock-writer's launch to
+// the owner's next message: the dialog asked for a verdict before the owner
+// could look, and the header's Preview lists only addresses in the agent's
+// text. Role text alone loses to Claude Code's plan-mode reminder, which
+// wants every turn to end with one of the two. Not disallowedTools: a forked
+// build shares the tool list (the prompt cache).
+export function mockDialogHook(w: MockWriterWindow): HookCallback {
   return (input) =>
     Promise.resolve(
       input.hook_event_name === "PreToolUse" &&
-        input.tool_name === "AskUserQuestion" &&
-        w.unseen()
+        MOCK_DIALOGS.split("|").includes(input.tool_name) &&
+        (w.open() || w.unseen())
         ? deny(MOCK_UNSEEN)
         : {},
     );
+}
+
+// mockWroteHook notes a file the mock-writer wrote. Not the run's result: a
+// run that wrote nothing comes back ok too, and leaves nothing to look at.
+export function mockWroteHook(w: MockWriterWindow): HookCallback {
+  return (input) => {
+    if (
+      input.hook_event_name === "PostToolUse" &&
+      input.agent_id !== undefined &&
+      input.agent_type === MOCK_WRITER
+    ) {
+      w.wrote();
+    }
+    return Promise.resolve({});
+  };
 }
 
 // stopHook hands the Stop hook's session_crons to the session: every prompt
@@ -818,11 +830,15 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
       ? [
           { matcher: MOCK_WINDOW_ASKS, hooks: [mockWindowScopeHook(window)] },
           {
-            matcher: "AskUserQuestion",
-            hooks: [mockQuestionHook(window)],
+            matcher: MOCK_DIALOGS,
+            hooks: [mockDialogHook(window)],
             onFailure: "block",
           },
         ]
+      : [];
+  const mockWrote: HookCallbackMatcher[] =
+    window !== undefined
+      ? [{ matcher: MOCK_WRITES, hooks: [mockWroteHook(window)] }]
       : [];
   const o: Options = {
     cwd: spec.cwd,
@@ -871,7 +887,9 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
             ...mockWriter,
             ...mockScope,
           ],
-          ...(mockWriter.length > 0 && { PostToolUse: mockWriter }),
+          ...(mockWriter.length > 0 && {
+            PostToolUse: [...mockWriter, ...mockWrote],
+          }),
           ...(mockWriter.length > 0 && { PostToolUseFailure: mockWriter }),
           Stop: [{ hooks: [stopHook(st.sessionCrons)] }],
         },

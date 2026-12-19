@@ -26,6 +26,7 @@ import type {
   PermissionResolved,
   PlanResolved,
   QuestionResolved,
+  MessageOrigin,
   TurnEnded,
   TurnStarted,
   TurnTrigger,
@@ -159,6 +160,13 @@ interface RunningTurn extends Turn {
   restop?: boolean;
 }
 
+// OWNER_ORIGINS: the messages that are the owner's own word.
+const OWNER_ORIGINS: ReadonlySet<MessageOrigin> = new Set<MessageOrigin>([
+  "user",
+  "plan_reply",
+  "question_reply",
+]);
+
 // Held is a steered message the agent has not read yet.
 interface Held {
   // uuid is new for every push: Claude Code ignores a message whose uuid it
@@ -166,6 +174,8 @@ interface Held {
   uuid: string;
   messageId: string;
   cmd: string;
+  // owner: the owner wrote it, not another session.
+  owner: boolean;
   // pushed: it left for Claude Code; before that it waits for the messages
   // ahead of it whose attachments are read.
   pushed: boolean;
@@ -463,8 +473,9 @@ export class Session {
   // that mode is set.
   private mockWriting = new Set<string>();
   private mockOpened: Promise<void> = Promise.resolve();
-  // mockUnseen: this turn built a mock, which the owner sees at its end
-  // (mockQuestionHook).
+  // mockUnseen: a mock was written since the owner's last message, so the
+  // owner has not answered it (mockDialogHook). Kept across turns: a report
+  // of another session or Claude Code itself may start the next one.
   private mockUnseen = false;
   // deliveryChain passes user messages waiting for their attachments' files
   // to the prompt stream in order; deliveries counts those still on it.
@@ -555,6 +566,7 @@ export class Session {
           c.data.text,
           c.data.attachments ?? [],
           c.data.whenBusy,
+          OWNER_ORIGINS.has(c.data.origin),
         );
         return;
       case "message.remove":
@@ -611,6 +623,7 @@ export class Session {
     text: string,
     attachments: Attachment[],
     whenBusy: WhenBusy | undefined,
+    owner: boolean,
   ): void {
     if (whenBusy === "steer") {
       // A repeated command: the message is on its way already.
@@ -623,7 +636,8 @@ export class Session {
         return;
       }
       // One with images is not pushed into a turn: it waits as queued.
-      if (attachments.length === 0) this.steer(this.turn, cmd, messageId, text);
+      if (attachments.length === 0)
+        this.steer(this.turn, cmd, messageId, text, owner);
       else this.handBack(messageId);
       return;
     }
@@ -633,6 +647,7 @@ export class Session {
       // of the turn Claude Code began itself, and dropped the announcement:
       // both sides now mean the same turn. Claude Code pulls the message into
       // it and stamps its one result with this uuid.
+      if (owner) this.mockUnseen = false;
       this.turn.uuids = new Set([uuid]);
       this.turn.cmd = cmd;
       this.turn.provider = false;
@@ -653,6 +668,7 @@ export class Session {
       void this.emit(notice("sidecar_busy", "error", { messageId }), cmd);
       return;
     }
+    if (owner) this.mockUnseen = false;
     const turn = this.openTurn(uuid, cmd);
     // A steered message Claude Code has not read is ahead of this one.
     if (this.held.size > 0) turn.unread = uuid;
@@ -684,9 +700,17 @@ export class Session {
     cmd: string,
     messageId: string,
     text: string,
+    owner: boolean,
   ): void {
     const uuid = randomUUID();
-    const h: Held = { uuid, messageId, cmd, pushed: false, queued: false };
+    const h: Held = {
+      uuid,
+      messageId,
+      cmd,
+      owner,
+      pushed: false,
+      queued: false,
+    };
     this.held.set(uuid, h);
     const push = () => {
       if (this.held.get(uuid) !== h) return;
@@ -802,6 +826,7 @@ export class Session {
   // open, in one Claude Code began for it.
   private async read(h: Held): Promise<void> {
     this.dropHeld(h);
+    if (h.owner) this.mockUnseen = false;
     const turn = this.turn;
     if (turn === undefined) {
       const own = this.openTurn(h.uuid, h.cmd);
@@ -1101,7 +1126,7 @@ export class Session {
         start: (id) => this.mockWriterStart(id),
         end: (id) => this.mockWriterEnd(id),
         open: () => this.mockWriting.size > 0,
-        built: () => {
+        wrote: () => {
           this.mockUnseen = true;
         },
         unseen: () => this.mockUnseen,
@@ -1691,7 +1716,6 @@ export class Session {
 
   private endTurn(): void {
     this.turn = undefined;
-    this.mockUnseen = false;
     if (this.interruptTimer !== undefined) clearTimeout(this.interruptTimer);
     this.interruptTimer = undefined;
     // Requests still open belong to the ended turn.
