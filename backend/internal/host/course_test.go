@@ -110,6 +110,25 @@ func TestCourse_guardRefusesThenTheOverrideLetsThrough(t *testing.T) {
 	}
 }
 
+// A push that names no branch is judged by the one checked out when it is asked for: git is read for it too.
+func TestCourse_guardReadsTheBranchOfABarePush(t *testing.T) {
+	g := &fakeGit{}
+	g.set(turnfacts.PushState{Head: "c1", Branch: "flow/demo", Hook: true, Ahead: 1})
+	f := newFake()
+	r := startCfg(t, Config{Spec: orchestrator(), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f,
+		Push: g.read})
+	r.waitKind(event.KindCourseUpdated, 1)
+	f.out <- draft(event.KindCommitsAdded, event.CommitsAdded{Repo: "trick77/toolkit", Count: 1, Ahead: 1, Head: "c1"})
+	r.waitKind(event.KindCommitsAdded, 1)
+	if v := r.h.CourseCheck("git push"); v.Deny {
+		t.Fatalf("a push of the session's branch refused: %+v", v)
+	}
+	g.set(turnfacts.PushState{Head: "c1", Branch: "master", Hook: true, Ahead: 1})
+	if v := r.h.CourseCheck("git push"); !v.Deny || !strings.Contains(v.Reason, "code review") {
+		t.Fatalf("a push of master let through: %+v", v)
+	}
+}
+
 // A spec session keeps a course of its plan and mock part: its guard never asks for a review or the gate.
 func TestCourse_specSession(t *testing.T) {
 	s := spec()

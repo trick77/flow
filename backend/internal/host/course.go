@@ -553,8 +553,8 @@ func (h *Host) readGit(wts []event.WorktreeAdded) []course.Git {
 			h.cfg.Log.Warn("course: git not read", "repo", wt.Repo, "err", err)
 			return nil
 		}
-		out = append(out, course.Git{Repo: wt.Repo, Head: s.Head, Pushed: s.Pushed, Hook: s.Hook, Gated: s.Gated,
-			Ahead: s.Ahead})
+		out = append(out, course.Git{Repo: wt.Repo, Dir: wt.Path, Branch: s.Branch, Head: s.Head, Pushed: s.Pushed,
+			Hook: s.Hook, Gated: s.Gated, Ahead: s.Ahead})
 	}
 	return out
 }
@@ -586,7 +586,8 @@ func (h *Host) CourseCheckIn(command, cwd string) hostproto.CourseVerdict {
 		h.mu.Unlock()
 		return hostproto.CourseVerdict{}
 	}
-	if _, merge := course.Merging(command, h.course.Defaults); !merge {
+	// A bare push (git push) merges or not by the branch checked out, so git is read for it too.
+	if m, merge := course.Merging(command, h.course.Defaults); !merge && !m.Bare {
 		h.mu.Unlock()
 		return hostproto.CourseVerdict{}
 	}
@@ -666,7 +667,7 @@ func refusal(missing []event.CourseStepId, head string, unpushed []string, noHoo
 	for _, id := range missing {
 		switch id {
 		case event.CourseStepIdCodeReview:
-			parts = append(parts, "no code review ran after the last implementer unit (run the code review first)")
+			parts = append(parts, "no code review ran on this build (run the code review first)")
 		case event.CourseStepIdGate:
 			if m.NoVerify {
 				parts = append(parts, "git push --no-verify skips the pre-push gate (push without it)")

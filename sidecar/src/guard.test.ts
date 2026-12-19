@@ -197,6 +197,22 @@ describe("specGuardHook", () => {
     "echo abc | xargs git cherry-pick",
     "ls | xargs -I {} git commit -m {}",
     "sudo env X=1 nohup gh pr merge 1",
+    "gh -R o/r pr create --fill",
+    "gh --repo o/r pr merge 5",
+    "gh --repo=o/r release create v1",
+    'git -c user.name="A B" commit -m x',
+    'GIT_AUTHOR_NAME="A B" git commit -m x',
+    'X="a; b" git commit -m x',
+    "git \\\n  commit -m x",
+    'git "commit" -m x',
+    "git --git-dir /w/.git commit -m x",
+    "timeout 60 git push",
+    "timeout -k 5 60 git push",
+    "nice -n 5 git push",
+    "cat <<EOF\ndon't\nEOF\ngit commit -m x",
+    "# don't\ngit push",
+    'sh -c "true; git commit"',
+    'echo "$(git push)"',
   ])("denies %s", async (cmd) => {
     expect(specRefuses(cmd)).toBe(true);
     expect(await specGuardHook()(pre(cmd), "tu1", opts())).toEqual(deny);
@@ -219,6 +235,10 @@ describe("specGuardHook", () => {
     "sudo -u root git diff",
     "command -v git",
     "xargs -n 1 git show",
+    "gh -R o/r run list",
+    'git log --grep "fix; commit"',
+    'git grep "git commit"',
+    "echo \\\\\ngit status",
   ])("allows %s", async (cmd) => {
     expect(specRefuses(cmd)).toBe(false);
     expect(await specGuardHook()(pre(cmd), "tu1", opts())).toEqual({});
@@ -268,6 +288,10 @@ describe("irreversibleHook", () => {
     "git -c a=b reset --hard",
     "if true; then git clean -f; fi",
     "env -u HOME git stash clear",
+    'git -C "/my dir" reset --hard',
+    'git -C "/a;b" reset --hard',
+    "git --work-tree /w reset --hard",
+    "git reset \\\n --hard",
   ])("denies %s", async (cmd) => {
     expect(irreversibleRefuses(cmd)).toBe(true);
     expect(await irreversibleHook()(pre(cmd), "tu1", opts())).toEqual(deny);

@@ -13,9 +13,10 @@ import (
 // GitHub's rebase merge writes new SHAs, and the fetch after it drops the branch's remote-tracking ref, so a merged
 // branch would read as unpushed work and the guard would refuse every later merge of the session. Gated is true when
 // ship.yaml is in HEAD's tree (the repository has a gate): read from HEAD, not the working tree, so an uncommitted
-// deletion does not flip it.
+// deletion does not flip it. Branch is the one checked out, empty when HEAD is detached.
 type PushState struct {
 	Head   string
+	Branch string
 	Pushed string
 	Hook   bool
 	Gated  bool
@@ -31,7 +32,7 @@ func Push(ctx context.Context, dir, base string) (PushState, error) {
 	if err != nil {
 		return PushState{}, err
 	}
-	out := PushState{Head: s.Head, Ahead: 1}
+	out := PushState{Head: s.Head, Branch: s.Branch, Ahead: 1}
 	if s.Branch != "" && !strings.HasPrefix(s.Branch, "-") {
 		if out.Pushed, err = answer(ctx, gitCall{dir: dir, limit: 1 << 10,
 			args: []string{"rev-parse", "--verify", "-q", "refs/remotes/origin/" + s.Branch + "^{commit}"}}); err != nil {

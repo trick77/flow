@@ -95,7 +95,7 @@ func TestPush(t *testing.T) {
 	commit(t, dir, "one")
 	git(t, dir, "checkout", "-q", "-b", "feature")
 
-	if s := push(t, dir); s.Head != head(t, dir) || s.Pushed != "" || s.Hook || s.Ahead != 0 {
+	if s := push(t, dir); s.Head != head(t, dir) || s.Branch != "feature" || s.Pushed != "" || s.Hook || s.Ahead != 0 {
 		t.Fatalf("before any push: %+v", s)
 	}
 	git(t, dir, "push", "-q", "origin", "feature")

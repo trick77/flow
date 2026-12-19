@@ -172,6 +172,7 @@ func (f *Fold) pullSaw(git []Git) {
 
 // prCreateCall is the command from its gh pr create on, false when it runs none.
 func prCreateCall(command string) (string, bool) {
+	command = adapterkit.JoinLines(command) // the segments are looked up in it
 	for _, seg := range adapterkit.Segments(command) {
 		if rest, ok := strings.CutPrefix(seg, "gh pr create"); ok && (rest == "" || rest[0] == ' ' || rest[0] == '\t') {
 			if i := strings.Index(command, seg); i >= 0 {

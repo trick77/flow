@@ -1443,8 +1443,8 @@ write the address there.
   narrower or by asking the owner, who runs the command in a terminal if it must be. Claude Code: a PreToolUse Bash
   hook of the sidecar (`guard.ts`, `irreversibleRefuses`) on every query, parsing each simple command like the spec
   guard (after `cd x &&`, `git -C x`, `sudo`); a hook and not a `permissions.deny` rule, since Claude Code's prefix
-  rules miss `git -C x reset --hard` and wrappers. Quotes are not parsed: a quoted `; git reset --hard` is refused
-  too. OpenCode has no hooks: deny globs (`modes.go`, `irreversibleGit`) as the last shell rules of every rule list;
+  rules miss `git -C x reset --hard` and wrappers. A quoted separator splits too: a quoted `; git reset --hard` is
+  refused as well. OpenCode has no hooks: deny globs (`modes.go`, `irreversibleGit`) as the last shell rules of every rule list;
   its wildcard knows only `*` and `?`, so `git clean`'s flag clusters are spelled out. Gaps a glob cannot close: flags
   separated before `-f` (`git clean -d -f`), `git stash pop`/`drop` with other options, a path list containing `.`.
   A slip guard like the denies above, no boundary.
@@ -3040,7 +3040,10 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   commits, worktrees and overrides, and logs `course.updated` when the steps or the ways back taken change.
 - The check: the sidecar's PreToolUse Bash hook matches merge-ish commands only (`gh pr merge`, `git push` to the
   default branch, `git push --no-verify`; fixture `contract/fixtures/merge.jsonl`, read by Go and Node) and asks the
-  host over its socket (`course_check`). The host reads git at that moment, so a unit and a merge in the same turn
+  host over its socket (`course_check`). A push that names no branch (`git push`, `git push origin HEAD`) merges
+  where the default branch is checked out: a clone below the session directory stands on it, a session worktree on
+  the session's. Both sides split a command line at quoted separators too, on purpose: an apostrophe in a heredoc or a
+  comment must not hide the commands after it; what that cuts apart (`X="a;b" git push`) is read a second time. The host reads git at that moment, so a unit and a merge in the same turn
   are judged on the commits as they are. Claude Code runs matching PreToolUse hooks side by side, so the check runs
   beside load admission, not before it.
 - Fail closed: an unreachable host, a hook past 30 s or a git read that fails denies the merge. Only sessions started
