@@ -120,11 +120,19 @@ func TestCourse_guardReadsTheBranchOfABarePush(t *testing.T) {
 	r.waitKind(event.KindCourseUpdated, 1)
 	f.out <- draft(event.KindCommitsAdded, event.CommitsAdded{Repo: "trick77/toolkit", Count: 1, Ahead: 1, Head: "c1"})
 	r.waitKind(event.KindCommitsAdded, 1)
-	if v := r.h.CourseCheck("git push"); v.Deny {
+	dir := r.h.worktrees[0].Path
+	if v := r.h.CourseCheckIn("git push", dir); v.Deny {
 		t.Fatalf("a push of the session's branch refused: %+v", v)
 	}
+	// Where it runs is not known: it may be the default branch, and the refusal says the way out.
+	if v := r.h.CourseCheck("git push"); !v.Deny || !strings.Contains(v.Reason, "name it (git push origin <branch>)") {
+		t.Fatalf("a push from nowhere known: %+v", v)
+	}
+	if v := r.h.CourseCheck("git push origin flow/demo"); v.Deny {
+		t.Fatalf("a push that names its branch refused: %+v", v)
+	}
 	g.set(turnfacts.PushState{Head: "c1", Branch: "master", Hook: true, Ahead: 1})
-	if v := r.h.CourseCheck("git push"); !v.Deny || !strings.Contains(v.Reason, "code review") {
+	if v := r.h.CourseCheckIn("git push", dir); !v.Deny || !strings.Contains(v.Reason, "code review") {
 		t.Fatalf("a push of master let through: %+v", v)
 	}
 }

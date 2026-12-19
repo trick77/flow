@@ -1015,7 +1015,7 @@ func (f *Fold) apply(e event.Event) {
 	case *event.CourseRefused:
 		f.refusedCmd = p.Command
 		// A push --no-verify to a feature branch is refused for its gate, but no merge was tried.
-		if m, ok := f.merging(p.Command, "", ""); ok && !m.PRMerge && !m.DefaultPush {
+		if m, ok := f.merging(p.Command, "", "", false); ok && !m.PRMerge && !m.DefaultPush {
 			break
 		}
 		if o := f.join(p.Repo); o != nil {
@@ -1976,7 +1976,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		if strings.Contains(cmd, "push") {
 			f.pushFailed = false // a push through a wrapper (make push, a script) passed
 		}
-		m, found := f.merging(cmd, cmp.Or(p.Cwd, f.shellCwd()), p.Output)
+		m, found := f.merging(cmd, cmp.Or(p.Cwd, f.shellCwd()), p.Output, false)
 		// A push says where it went (git's "To <remote>"), wherever its directory: one to a repository not the
 		// session's (cd $TMP/other && git push origin HEAD:master) merges nothing here, nor undoes a release.
 		pushedTo, named := "", false
@@ -2383,7 +2383,7 @@ type Verdict struct {
 // repository's). Where it merges is not known: the gate of every repository with commits of its own, but those whose
 // HEAD is still what their merge took.
 func (f *Fold) CheckIn(command, cwd string, git []Git) Verdict {
-	m, ok := f.merging(command, cwd, "")
+	m, ok := f.merging(command, cwd, "", true)
 	if !ok || f.spec {
 		return Verdict{} // a spec session's course has no review or gate to ask for
 	}

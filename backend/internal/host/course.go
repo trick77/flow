@@ -684,7 +684,13 @@ func refusal(missing []event.CourseStepId, head string, unpushed []string, noHoo
 			}
 		}
 	}
-	return "Flow's merge guard stopped this command: " + strings.Join(parts, "; ") +
+	// A bare push of a feature branch lands here when the guard could not tell the branch.
+	hint := ""
+	if m.Bare {
+		hint = ". The push names no branch and counts as one to the default branch; pushing another one, name it " +
+			"(git push origin <branch>)"
+	}
+	return "Flow's merge guard stopped this command: " + strings.Join(parts, "; ") + hint +
 		". Do what is missing and run it again, or tell the owner: they can let this commit through in Flow."
 }
 

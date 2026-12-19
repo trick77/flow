@@ -121,19 +121,22 @@ func (f *Fold) sawDefault(repo, def string) {
 
 // merging is Merging with each segment's push judged against the default branch of the repository it runs in;
 // one the fold cannot place against every default it knows (a push to any of them merges, today's strict reading).
-// cwd is where the command started ("": not known). output is what it printed ("": it has not run). A bare push merges
-// when it took a default branch along: its output names the branch, before it ran git does (checkedOut); Bare then
-// says that such a push merges.
-func (f *Fold) merging(command, cwd, output string) (Merge, bool) {
+// cwd is where the command started ("": not known). output is what it printed. A bare push merges when it took a default
+// branch along: its output names the branch, before it ran git does (headAt); Bare then says that such a push merges.
+// guard: the command has not run yet, so a bare push whose branch nobody can tell counts as one of the default. Of one
+// that ran, or was refused, no merge is made up.
+func (f *Fold) merging(command, cwd, output string, guard bool) (Merge, bool) {
 	var m Merge
-	var branches map[string]string // by directory, the branch a switch of this command left checked out
-	take := func(seg string, t Target) {
+	hid := hidden(command)
+	heads := f.headsOf(hid)
+	heads.output, heads.guard = output, guard
+	take := func(seg string, t Target, dirs []string) {
 		defs := f.Defaults
 		if r, ok := f.repoOfTarget(t); ok && f.defs[r] != "" {
 			defs = []string{f.defs[r]}
 		}
 		sm, _ := Merging(seg, defs)
-		if sm.Bare && f.pushesDefault(t.Dir, branches, defs, output) {
+		if sm.Bare && slices.ContainsFunc(dirs, func(d string) bool { return heads.pushesDefault(d, defs) }) {
 			m.Bare, sm.DefaultPush = true, true
 		}
 		m.PRMerge, m.Auto = m.PRMerge || sm.PRMerge, m.Auto || sm.Auto
@@ -143,59 +146,128 @@ func (f *Fold) merging(command, cwd, output string) (Merge, bool) {
 		}
 		m.Method = cmp.Or(sm.Method, m.Method)
 	}
+	places, inner := hiddenPlaces(cwd, command, hid)
 	for _, st := range segTargets(cwd, command, func(string) bool { return true }, false) {
 		if w := commandWords(st.seg); len(w) > 1 && w[0] == "git" {
-			if b := branchAfter(w, ""); b != "" {
-				if branches == nil {
-					branches = map[string]string{}
-				}
-				branches[st.t.Dir] = b
+			if b := branchAfter(w, f.knownBranch); b != "" {
+				heads.on[f.rootOf(st.t.Dir)] = b
 			}
 		}
-		take(st.seg, st.t)
+		take(st.seg, st.t, append([]string{st.t.Dir}, inner...))
 	}
 	if !m.PRMerge && !m.DefaultPush && !m.NoVerify {
-		for _, seg := range hidden(command) {
-			take(seg, Target{})
+		for _, seg := range hid {
+			dirs := slices.Clone(places)
+			if words := shellWords(seg); len(words) > 0 {
+				if at := len(words) - len(launched(texts(words))); at < len(words) && path.Base(words[at].text) == "git" {
+					for i := range dirs {
+						dirs[i] = gitDir(dirs[i], words[at+1:])
+					}
+				}
+			}
+			take(seg, Target{}, dirs)
 		}
 	}
 	return m, m.PRMerge || m.DefaultPush || m.NoVerify
 }
 
-// pushesDefault reports whether a push of the branch checked out in dir sends one of defs.
-func (f *Fold) pushesDefault(dir string, branches map[string]string, defs []string, output string) bool {
-	if output != "" {
-		for _, m := range pushedBranch.FindAllStringSubmatch(output, -1) {
-			if slices.Contains(defs, m[1]) {
-				return true
+// hiddenPlaces are the directories a command's hidden segments (hid) may run in: which of them holds which segment
+// nobody can tell, so a bare push among them counts in each. inner are those only a hidden cd leads to; none without
+// such a push, a cd in a substitution moves nothing outside it.
+func hiddenPlaces(cwd, command string, hid []string) (places, inner []string) {
+	dir := ""
+	if path.IsAbs(cwd) {
+		dir = path.Clean(cwd)
+	}
+	for _, seg := range adapterkit.Segments(command) {
+		if words := shellWords(seg); len(words) > 0 && words[0].text == "cd" {
+			dir = cdTo(dir, words[1:])
+		} else if !slices.Contains(places, dir) {
+			places = append(places, dir)
+		}
+	}
+	if !slices.ContainsFunc(hid, func(seg string) bool { m, _ := Merging(seg, nil); return m.Bare }) {
+		return places, nil
+	}
+	for _, seg := range hid {
+		words := shellWords(seg)
+		if len(words) == 0 || words[0].text != "cd" {
+			continue
+		}
+		for _, d := range slices.Clone(places) {
+			if to := cdTo(d, words[1:]); !slices.Contains(places, to) {
+				places, inner = append(places, to), append(inner, to)
 			}
 		}
-		if pushedBranch.MatchString(output) {
-			return false
+	}
+	return places, inner
+}
+
+// heads tells which branch a bare push of one command sends.
+type heads struct {
+	f      *Fold
+	on     map[string]string // by worktree or clone (rootOf), the branch a switch of the command left checked out
+	toAny  bool              // a hidden switch went to a default branch, or to one nobody can tell
+	output string
+	guard  bool
+}
+
+func (f *Fold) headsOf(hid []string) *heads {
+	h := &heads{f: f, on: map[string]string{}}
+	for _, seg := range hid {
+		if w := commandWords(seg); len(w) > 1 && w[0] == "git" {
+			b := branchAfter(w, f.knownBranch)
+			h.toAny = h.toAny || b == anyBranch || slices.Contains(f.Defaults, b)
 		}
 	}
-	if b := branches[dir]; b != "" {
+	return h
+}
+
+// pushesDefault reports whether a push of the branch checked out in dir sends one of defs.
+func (h *heads) pushesDefault(dir string, defs []string) bool {
+	if pushed := pushedBranch.FindAllStringSubmatch(h.output, -1); len(pushed) > 0 {
+		return slices.ContainsFunc(pushed, func(m []string) bool { return slices.Contains(defs, m[1]) })
+	}
+	if h.guard && h.toAny {
+		return true
+	}
+	switch b := h.on[h.f.rootOf(dir)]; {
+	case b == anyBranch && h.guard:
+		return true
+	case b != "" && b != anyBranch:
 		return slices.Contains(defs, b)
 	}
-	return f.checkedOut(dir, defs)
+	if g := h.f.headAt(dir); g != nil {
+		return slices.Contains(defs, g.Branch)
+	}
+	return h.guard || slices.ContainsFunc(h.f.git, func(g Git) bool { return g.Branch != "" && slices.Contains(defs, g.Branch) })
 }
 
 // pushedBranch is git's line for a branch a push updated or made: "   a1..b2  master -> master".
 var pushedBranch = regexp.MustCompile(`(?m)^ [ +*].*\S -> (\S+)`)
 
-// checkedOut reports whether the worktree or clone that holds dir stands on one of defs, as git last said; with dir in
-// none (or not known) whether any of them does.
-func (f *Fold) checkedOut(dir string, defs []string) bool {
-	best := -1
+// headAt is the worktree or clone that holds dir, the deepest one, as git last said; nil when none does.
+func (f *Fold) headAt(dir string) *Git {
+	var best *Git
 	for i, g := range f.git {
-		if g.Dir != "" && (dir == g.Dir || strings.HasPrefix(dir, g.Dir+"/")) && (best < 0 || len(g.Dir) > len(f.git[best].Dir)) {
-			best = i
+		if g.Dir != "" && (dir == g.Dir || strings.HasPrefix(dir, g.Dir+"/")) && (best == nil || len(g.Dir) > len(best.Dir)) {
+			best = &f.git[i]
 		}
 	}
-	if best >= 0 {
-		return slices.Contains(defs, f.git[best].Branch)
+	return best
+}
+
+// rootOf is the directory of headAt, dir itself when no worktree or clone holds it.
+func (f *Fold) rootOf(dir string) string {
+	if g := f.headAt(dir); g != nil {
+		return g.Dir
 	}
-	return slices.ContainsFunc(f.git, func(g Git) bool { return g.Branch != "" && slices.Contains(defs, g.Branch) })
+	return dir
+}
+
+// knownBranch: name is a branch for sure: a default one, or one a worktree or clone stands on.
+func (f *Fold) knownBranch(name string) bool {
+	return slices.Contains(f.Defaults, name) || slices.ContainsFunc(f.git, func(g Git) bool { return g.Branch == name })
 }
 
 // repoOfTarget is the repository a target acts in (owner/name, the first's included); false when not known.

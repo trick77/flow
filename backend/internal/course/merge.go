@@ -340,6 +340,8 @@ func refspecs(args []string) []string {
 	var out []string
 	for i := 0; i < len(args); i++ {
 		switch a := args[i]; {
+		case slices.Contains(pushValued, a):
+			i++
 		case strings.HasPrefix(a, "-"):
 		case redirect.MatchString(a):
 			if strings.HasSuffix(a, "<") || strings.HasSuffix(a, ">") {
@@ -351,6 +353,9 @@ func refspecs(args []string) []string {
 	}
 	return out[min(1, len(out)):]
 }
+
+// pushValued are git push's options that take the next word as their value.
+var pushValued = []string{"-o", "--push-option", "--receive-pack", "--exec", "--repo"}
 
 var redirect = regexp.MustCompile(`^\d*[<>]`)
 
@@ -715,15 +720,18 @@ func pushesTo(args, defaults []string) bool {
 }
 
 // pushesHead reports whether a push sends the checked-out branch under its own name: it names no refspec, or HEAD.
-// Not a dry run, a delete, the tags alone or every branch (pushesTo).
+// Not a dry run, a delete, the tags alone (--tags without a refspec) or every branch (pushesTo).
 func pushesHead(args []string) bool {
 	if slices.ContainsFunc(args, func(a string) bool {
-		return dryPush(a) || allBranches(a) || a == "--delete" || a == "-d" || a == "--tags"
+		return dryPush(a) || allBranches(a) || a == "--delete" || a == "-d"
 	}) {
 		return false
 	}
 	refs := refspecs(args)
-	return len(refs) == 0 || slices.ContainsFunc(refs, func(r string) bool {
+	if len(refs) == 0 {
+		return !slices.Contains(args, "--tags")
+	}
+	return slices.ContainsFunc(refs, func(r string) bool {
 		r = strings.TrimPrefix(r, "+")
 		return r == "HEAD" || r == "@"
 	})
@@ -733,31 +741,53 @@ func dryPush(a string) bool { return a == "--dry-run" || a == "-n" }
 
 func allBranches(a string) bool { return a == "--all" || a == "--branches" || a == "--mirror" }
 
-// branchAfter is the branch checked out after a git command (w, the words from git on) that began on branch: a
-// switch or checkout names the next one. A checkout of files keeps it, and so does one that reads as a file.
-func branchAfter(w []string, branch string) string {
+// anyBranch is branchAfter's answer for a switch to the branch before (git checkout -): only git knows which.
+const anyBranch = "-"
+
+// branchAfter is the branch a git command (w, the words from git on) surely leaves checked out: the one a switch
+// names or a checkout makes. "" when it switches none, or nobody can tell: git checkout <name> takes a file or a
+// directory too, so only a known branch counts.
+func branchAfter(w []string, known func(name string) bool) string {
 	i := gitSubAt(w[1:])
 	if i >= len(w)-1 || (w[i+1] != "switch" && w[i+1] != "checkout") {
-		return branch
+		return ""
 	}
 	sub, args := w[i+1], w[i+2:]
 	var names []string
+	track := false
 	for j := 0; j < len(args); j++ {
-		switch a := args[j]; {
+		a := args[j]
+		opt, value, attached := strings.Cut(a, "=")
+		switch {
 		case a == "--":
-			return branch
+			return ""
+		case slices.Contains([]string{"--create", "--force-create", "--orphan"}, opt) && attached:
+			return value
 		case slices.Contains([]string{"-c", "-C", "-b", "-B", "--create", "--force-create", "--orphan"}, a):
 			if j+1 < len(args) {
 				return args[j+1]
 			}
+		case a == "-t" || opt == "--track":
+			track = true
+		case a == "-" || strings.HasPrefix(a, "@{-"):
+			return anyBranch
 		case !strings.HasPrefix(a, "-") && !redirect.MatchString(a):
 			names = append(names, a)
 		}
 	}
-	if len(names) != 1 || sub == "checkout" && strings.Contains(names[0], ".") {
-		return branch
+	if len(names) != 1 {
+		return ""
 	}
-	return names[0]
+	name := names[0]
+	if track { // the new branch has the remote one's name
+		if _, branch, ok := strings.Cut(strings.TrimPrefix(name, "refs/remotes/"), "/"); ok {
+			return branch
+		}
+	}
+	if sub == "checkout" && !known(name) {
+		return ""
+	}
+	return name
 }
 
 // PushedTo is the repository (owner/name) a push's output names: git's "To <remote>" line, a URL
