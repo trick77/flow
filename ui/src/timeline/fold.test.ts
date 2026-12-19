@@ -20,7 +20,9 @@ import {
   TASK_STARTED,
   type TaskRow,
   THINKING_TOKENS as THINKING,
+  type TimelineItem,
   type ToolRow,
+  previewFiles,
   withPreviews,
 } from "./fold";
 import { emptyStream, reduceStream, type StreamState } from "./state";
@@ -2759,5 +2761,45 @@ describe("foldEvents with mcp.status", () => {
     expect(f.mcp).toEqual([
       { name: "github", status: "connected", central: true, tools: 3 },
     ]);
+  });
+});
+
+describe("previewFiles", () => {
+  const mock = (round: number, to?: string, open?: boolean) => ({
+    round,
+    file: `/w${to ?? "/x.html"}`,
+    ...(to !== undefined && { to }),
+    ...(open && { open }),
+  });
+
+  it("lists the newest mock round's written pages with no card in the timeline", () => {
+    expect(
+      previewFiles(
+        [],
+        [
+          mock(1, "/.scratch/mock/old.html"),
+          mock(2, "/.scratch/mock/app/index.html"),
+          mock(2, "/.scratch/mock/app/busy.html", true),
+          mock(2),
+        ],
+      ),
+    ).toEqual([
+      { label: "app/index.html", path: "/.scratch/mock/app/index.html" },
+    ]);
+  });
+
+  it("lists a mock its card names too once, before the other files", () => {
+    const card = {
+      type: "preview",
+      files: [
+        { label: "shots/a.png", to: "/.scratch/shots/a.png" },
+        { label: "mock/a.html", to: "/.scratch/mock/a.html" },
+      ],
+    } as unknown as TimelineItem;
+    expect(
+      previewFiles([card], [mock(1, "/.scratch/mock/a.html")]).map(
+        (f) => f.path,
+      ),
+    ).toEqual(["/.scratch/mock/a.html", "/.scratch/shots/a.png"]);
   });
 });
