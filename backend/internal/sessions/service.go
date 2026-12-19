@@ -151,6 +151,9 @@ type Service struct {
 	// MCP gives the central MCP servers active in a project (*mcpservers.Service is one), which Spec names for a
 	// session no session started. nil: none.
 	MCP MCPResolver
+	// MCPSeen is told, by the follower, each central server of an mcp.status a session logged, with the event's time
+	// (*mcpservers.Service.Seen). Must not block. nil: nobody.
+	MCPSeen func(sessionID string, at time.Time, st event.McpServerState)
 	// ChatTools decides a Flow chat's read-only tool calls (*chattools.Service is one). nil: every call refused as
 	// not implemented.
 	ChatTools ChatTooler
@@ -1273,10 +1276,10 @@ func (s *Service) dropChecked(id string) {
 // A plan or question it does not expire: those stay open for the owner's answer, which starts the host again
 // (ReplyPlan, ReplyQuestion). A schedule snapshot is no work either, nor is a
 // context window value (an adapter may report a limit it learned between turns), nor the course the host logs after
-// reading git.
+// reading git, nor an MCP status the adapter reads behind a turn's end.
 var noActivity = []event.EventKind{event.KindPermissionRequested, event.KindQuestionAsked, event.KindPlanProposed,
 	event.KindPermissionResolved, event.KindQuestionResolved, event.KindPlanResolved, event.KindSessionStatus,
-	event.KindScheduleUpdated, event.KindContextUpdated, event.KindCourseUpdated}
+	event.KindScheduleUpdated, event.KindContextUpdated, event.KindCourseUpdated, event.KindMCPStatus}
 
 // IdleStop stops the host of every session without activity for IdleStopAfter (Touch, mirrored events); the
 // sandbox stays up and the next message resumes the session. A turn at work keeps its host (busy), and so does work
@@ -4306,6 +4309,8 @@ func (s *Service) mirrorPass(ctx context.Context, api flowdproto.API, se Session
 			if p, err := e.Payload(); err == nil {
 				m.ProviderSessionID = p.(*event.SessionStarted).ProviderSessionID
 			}
+		case event.KindMCPStatus:
+			s.mcpSeen(se.ID, e)
 		case event.KindSessionSettings:
 			// What the session runs with now: the owner's change as the host applied it (held to the cap), or the
 			// agent's correction (a mode the SDK put in force, a failed change put back).

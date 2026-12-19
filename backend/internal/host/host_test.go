@@ -879,6 +879,12 @@ func TestMask_contentEvents(t *testing.T) {
 	f.out <- finished("t2", token)
 	evs = r.waitKind(event.KindToolFinished, 2)
 	isMasked(t, last(t, evs, event.KindToolFinished), token)
+
+	// An MCP server's error may echo the header it refused.
+	f.out <- draft(event.KindMCPStatus, event.McpStatus{Servers: []event.McpServerState{{Name: "gh",
+		Status: event.McpServerStatusFailed, Central: true, Error: "bad header Bearer " + secretValue}}})
+	evs = r.waitKind(event.KindMCPStatus, 1)
+	isMasked(t, last(t, evs, event.KindMCPStatus), secretValue)
 }
 
 // The owner's own messages are what the host delivers, also after a restart: message.user and message.queued keep

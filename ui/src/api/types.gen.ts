@@ -397,6 +397,25 @@ export interface McpServer {
   projectIds: string[];
   createdAt: string;
   updatedAt: string;
+  /**
+   * The newest status a session reported for it since the server started; absent before the first
+   * report.
+   */
+  lastSeen?: McpServerLastSeen;
+}
+
+/** As the mcp.status event carries it (contract/events.schema.json, McpServerStatus). */
+export type McpConnectionStatus = "connected" | "failed" | "needs-auth" | "pending" | "disabled" | "unknown";
+export const MCP_CONNECTION_STATUS_VALUES: readonly McpConnectionStatus[] = ["connected", "failed", "needs-auth", "pending", "disabled", "unknown"];
+
+export interface McpServerLastSeen {
+  status: McpConnectionStatus;
+  /** The agent's error text, masked like the event. */
+  error?: string;
+  /** The session that reported it. */
+  sessionId: string;
+  /** When the report was logged. */
+  at: string;
 }
 
 export interface McpServers {

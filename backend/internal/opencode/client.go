@@ -462,6 +462,41 @@ func mcpPath(directory, name string) string {
 	return path
 }
 
+// MCPState is one MCP server of a directory as serve reports it: Status is serve's own word (connected, pending,
+// disabled, failed, needs_auth on 2.6.3), Error its reason when it has one.
+type MCPState struct {
+	Name   string
+	Status string
+	Error  string
+}
+
+// MCPStatus lists the directory's MCP servers (GET /api/mcp?location[directory]=…): the registered ones and those of
+// the directory's opencode.json. Measured on 2.6.3: the first GET of a directory serve has not loaded yet answers an
+// empty list.
+func (c *Client) MCPStatus(ctx context.Context, directory string) ([]MCPState, error) {
+	path := "/api/mcp"
+	if directory != "" {
+		path += "?" + url.Values{"location[directory]": {directory}}.Encode()
+	}
+	var out struct {
+		Data []struct {
+			Name   string `json:"name"`
+			Status struct {
+				Status string `json:"status"`
+				Error  string `json:"error"`
+			} `json:"status"`
+		} `json:"data"`
+	}
+	if err := c.call(ctx, http.MethodGet, path, nil, &out); err != nil {
+		return nil, err
+	}
+	states := make([]MCPState, 0, len(out.Data))
+	for _, d := range out.Data {
+		states = append(states, MCPState{Name: d.Name, Status: d.Status.Status, Error: d.Status.Error})
+	}
+	return states, nil
+}
+
 // ReplyPermission answers a permission prompt: decision is OpenCode's own "once", "always" or "reject", and a
 // message goes to the agent with a rejection.
 func (c *Client) ReplyPermission(ctx context.Context, sessionID, requestID, decision, message string) error {

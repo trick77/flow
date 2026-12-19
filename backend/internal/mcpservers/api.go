@@ -26,6 +26,10 @@ func serverView(v View) apitypes.McpServer {
 	if out.ProjectIds == nil {
 		out.ProjectIds = []string{}
 	}
+	if ls := v.LastSeen; ls != nil {
+		out.LastSeen = &apitypes.McpServerLastSeen{Status: apitypes.McpConnectionStatus(ls.Status), Error: ls.Error,
+			SessionID: ls.SessionID, At: ls.At}
+	}
 	for _, h := range v.Headers {
 		out.Headers = append(out.Headers, apitypes.McpServerHeader{Name: h.Name, Value: h.Value, Sensitive: h.Sensitive,
 			ValueRedacted: h.ValueRedacted})

@@ -913,6 +913,42 @@ type ScheduleUpdated struct {
 	Items []ScheduleItem `json:"items"`
 }
 
+// McpServerStatus: How an MCP server of the session stands. disabled: the agent itself reports it switched off.
+// unknown: the start spec carries it but the agent reported nothing about it.
+type McpServerStatus string
+
+// McpServerStatus values.
+const (
+	McpServerStatusConnected McpServerStatus = "connected"
+	McpServerStatusFailed    McpServerStatus = "failed"
+	McpServerStatusNeedsAuth McpServerStatus = "needs-auth"
+	McpServerStatusPending   McpServerStatus = "pending"
+	McpServerStatusDisabled  McpServerStatus = "disabled"
+	McpServerStatusUnknown   McpServerStatus = "unknown"
+)
+
+// McpServerStatusValues lists every McpServerStatus.
+var McpServerStatusValues = []McpServerStatus{McpServerStatusConnected, McpServerStatusFailed, McpServerStatusNeedsAuth, McpServerStatusPending, McpServerStatusDisabled, McpServerStatusUnknown}
+
+// McpServerState: One MCP server of the session as the agent reports it.
+type McpServerState struct {
+	// The server's name in the agent's MCP config.
+	Name   string          `json:"name"`
+	Status McpServerStatus `json:"status"`
+	// Defined centrally in Flow and delivered with the start spec. false for flow and for servers the agent found in
+	// its own config.
+	Central bool `json:"central"`
+	// The agent's error text, when the server failed or needs auth.
+	Error string `json:"error,omitempty"`
+	// Number of tools the server offers; absent when the agent does not report it.
+	Tools int `json:"tools,omitempty"`
+}
+
+// McpStatus: The session's MCP servers after a change; the whole list, replaces the previous one.
+type McpStatus struct {
+	Servers []McpServerState `json:"servers"`
+}
+
 // ChildStarted is part of the contract.
 type ChildStarted struct {
 	Session string         `json:"session"`
@@ -2005,6 +2041,7 @@ const (
 	KindPlanResolved        EventKind = "plan.resolved"
 	KindTodoUpdated         EventKind = "todo.updated"
 	KindScheduleUpdated     EventKind = "schedule.updated"
+	KindMCPStatus           EventKind = "mcp.status"
 	KindChildStarted        EventKind = "child.started"
 	KindChildReported       EventKind = "child.reported"
 	KindWorktreeAdded       EventKind = "worktree.added"
@@ -2070,6 +2107,7 @@ var EventKindInfos = []EventKindInfo{
 	{Kind: KindPlanResolved, Ephemeral: false, Sidecar: false, New: func() any { return new(PlanResolved) }},
 	{Kind: KindTodoUpdated, Ephemeral: false, Sidecar: false, New: func() any { return new(TodoUpdated) }},
 	{Kind: KindScheduleUpdated, Ephemeral: false, Sidecar: false, New: func() any { return new(ScheduleUpdated) }},
+	{Kind: KindMCPStatus, Ephemeral: false, Sidecar: false, New: func() any { return new(McpStatus) }},
 	{Kind: KindChildStarted, Ephemeral: false, Sidecar: false, New: func() any { return new(ChildStarted) }},
 	{Kind: KindChildReported, Ephemeral: false, Sidecar: false, New: func() any { return new(ChildReported) }},
 	{Kind: KindWorktreeAdded, Ephemeral: false, Sidecar: false, New: func() any { return new(WorktreeAdded) }},

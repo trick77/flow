@@ -1356,7 +1356,21 @@
           "headers": { "type": "array", "items": { "$ref": "#/components/schemas/McpServerHeader" }, "description": "In the order they were given." },
           "projectIds": { "type": "array", "items": { "type": "string" }, "description": "The projects it is active in, sorted." },
           "createdAt": { "type": "string", "format": "date-time" },
-          "updatedAt": { "type": "string", "format": "date-time" }
+          "updatedAt": { "type": "string", "format": "date-time" },
+          "lastSeen": { "$ref": "#/components/schemas/McpServerLastSeen", "description": "The newest status a session reported for it since the server started; absent before the first report." }
+        }
+      },
+      "McpConnectionStatus": {
+        "type": "string", "enum": ["connected", "failed", "needs-auth", "pending", "disabled", "unknown"],
+        "description": "As the mcp.status event carries it (contract/events.schema.json, McpServerStatus)."
+      },
+      "McpServerLastSeen": {
+        "type": "object", "required": ["status", "sessionId", "at"],
+        "properties": {
+          "status": { "$ref": "#/components/schemas/McpConnectionStatus" },
+          "error": { "type": "string", "description": "The agent's error text, masked like the event." },
+          "sessionId": { "type": "string", "description": "The session that reported it." },
+          "at": { "type": "string", "format": "date-time", "description": "When the report was logged." }
         }
       },
       "McpServers": {

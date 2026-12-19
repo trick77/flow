@@ -710,6 +710,34 @@ export interface ScheduleUpdated {
   items: ScheduleItem[];
 }
 
+/**
+ * How an MCP server of the session stands. disabled: the agent itself reports it switched off.
+ * unknown: the start spec carries it but the agent reported nothing about it.
+ */
+export type McpServerStatus = "connected" | "failed" | "needs-auth" | "pending" | "disabled" | "unknown";
+export const MCP_SERVER_STATUS_VALUES: readonly McpServerStatus[] = ["connected", "failed", "needs-auth", "pending", "disabled", "unknown"];
+
+/** One MCP server of the session as the agent reports it. */
+export interface McpServerState {
+  /** The server's name in the agent's MCP config. */
+  name: string;
+  status: McpServerStatus;
+  /**
+   * Defined centrally in Flow and delivered with the start spec. false for flow and for servers the
+   * agent found in its own config.
+   */
+  central: boolean;
+  /** The agent's error text, when the server failed or needs auth. */
+  error?: string;
+  /** Number of tools the server offers; absent when the agent does not report it. */
+  tools?: number;
+}
+
+/** The session's MCP servers after a change; the whole list, replaces the previous one. */
+export interface McpStatus {
+  servers: McpServerState[];
+}
+
 export interface ChildStarted {
   session: string;
   title: string;
@@ -1777,6 +1805,7 @@ export interface EventPayloads {
   "plan.resolved": PlanResolved;
   "todo.updated": TodoUpdated;
   "schedule.updated": ScheduleUpdated;
+  "mcp.status": McpStatus;
   "child.started": ChildStarted;
   "child.reported": ChildReported;
   "worktree.added": WorktreeAdded;
@@ -1840,6 +1869,7 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "plan.resolved",
   "todo.updated",
   "schedule.updated",
+  "mcp.status",
   "child.started",
   "child.reported",
   "worktree.added",

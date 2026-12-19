@@ -14,10 +14,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/trick77/flow/internal/credentials"
 	"github.com/trick77/flow/internal/egress"
+	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/store"
 )
 
@@ -74,6 +76,56 @@ type Service struct {
 	// Changed is called after a server was added, changed or deleted: its headers are in the set every sandbox holds
 	// (Headers), which Flow then pushes again. nil: nobody.
 	Changed func()
+
+	// seen is the newest status a session reported per server name (Seen), in memory only: a restarted server knows
+	// none until a session reports again. Keyed by name, as sessions know a server by the name their spec gave it.
+	seenMu sync.Mutex
+	seen   map[string]LastSeen
+}
+
+// LastSeen is the newest status a session reported for a server.
+type LastSeen struct {
+	Status    event.McpServerStatus
+	Error     string
+	SessionID string
+	At        time.Time
+}
+
+// Seen takes a central server's status from a session's mcp.status logged at at (sessions.Service.MCPSeen); a report
+// older than the one held is dropped, since followers of several sessions mirror in no common order. Never blocks on
+// the store.
+func (s *Service) Seen(sessionID string, at time.Time, st event.McpServerState) {
+	if st.Name == "" {
+		return
+	}
+	s.seenMu.Lock()
+	defer s.seenMu.Unlock()
+	if cur, ok := s.seen[st.Name]; ok && at.Before(cur.At) {
+		return
+	}
+	if s.seen == nil {
+		s.seen = map[string]LastSeen{}
+	}
+	s.seen[st.Name] = LastSeen{Status: st.Status, Error: st.Error, SessionID: sessionID, At: at}
+}
+
+// lastSeen is the status held for a server name, nil without one.
+func (s *Service) lastSeen(name string) *LastSeen {
+	s.seenMu.Lock()
+	defer s.seenMu.Unlock()
+	ls, ok := s.seen[name]
+	if !ok {
+		return nil
+	}
+	return &ls
+}
+
+// forget drops the status held for a name that no longer names the server: one deleted or renamed. A server added
+// later under that name starts without it.
+func (s *Service) forget(name string) {
+	s.seenMu.Lock()
+	defer s.seenMu.Unlock()
+	delete(s.seen, name)
 }
 
 func (s *Service) changed() {
@@ -115,6 +167,8 @@ type View struct {
 	Headers              []HeaderView
 	ProjectIDs           []string
 	CreatedAt, UpdatedAt time.Time
+	// LastSeen is the newest status a session reported for it; nil before any.
+	LastSeen *LastSeen
 }
 
 // ResolvedHeader is a header with its value opened, for the sessions only.
@@ -182,7 +236,9 @@ func (s *Service) List(ctx context.Context) ([]View, error) {
 	}
 	out := make([]View, 0, len(list))
 	for _, sv := range list {
-		out = append(out, view(sv, of[sv.ID]))
+		v := view(sv, of[sv.ID])
+		v.LastSeen = s.lastSeen(sv.Name)
+		out = append(out, v)
 	}
 	return out, nil
 }
@@ -200,7 +256,9 @@ func (s *Service) Get(ctx context.Context, id string) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
-	return view(sv, of[sv.ID]), nil
+	v := view(sv, of[sv.ID])
+	v.LastSeen = s.lastSeen(sv.Name)
+	return v, nil
 }
 
 func checkName(raw string) (string, error) {
@@ -404,6 +462,9 @@ func (s *Service) Update(ctx context.Context, id string, p Patch) (View, error) 
 	case !ok:
 		return View{}, ErrNotFound
 	}
+	if next.Name != cur.Name {
+		s.forget(cur.Name)
+	}
 	s.changed()
 	return s.Get(ctx, id)
 }
@@ -411,8 +472,15 @@ func (s *Service) Update(ctx context.Context, id string, p Patch) (View, error) 
 // Delete removes a server and its activations; false when there was none. Its egress rule stays: the egress view
 // shows it, the owner removes it there.
 func (s *Service) Delete(ctx context.Context, id string) (bool, error) {
+	cur, found, err := s.Store.Get(ctx, id)
+	if err != nil {
+		return false, err
+	}
 	ok, err := s.Store.Delete(ctx, id)
 	if ok {
+		if found {
+			s.forget(cur.Name)
+		}
 		s.changed()
 	}
 	return ok, err
