@@ -208,7 +208,12 @@ describe("McpServers", () => {
     expect(document.body).not.toHaveTextContent(SECRET);
   });
 
-  it("does not prefix a pasted Bearer token twice", async () => {
+  it.each([
+    ["prefixes a bare token", "abc", "Bearer abc"],
+    ["does not prefix a pasted Bearer token twice", "bearer abc", "Bearer abc"],
+    ["sends another scheme as typed", " Basic bmV3OnB3 ", "Basic bmV3OnB3"],
+    ["keeps a lower-case scheme other than bearer", "token abc", "token abc"],
+  ])("%s", async (_, typed, want) => {
     const calls = serve([], {
       "POST /api/mcp/servers": json(201, { ...broken, lastSeen: undefined }),
     });
@@ -222,14 +227,12 @@ describe("McpServers", () => {
       target: { value: broken.url },
     });
     fireEvent.change(within(form).getByLabelText(en.token), {
-      target: { value: "bearer abc" },
+      target: { value: typed },
     });
     fireEvent.click(within(form).getByRole("button", { name: en.add }));
     await waitFor(() => expect(sent(calls, "POST")).toHaveLength(1));
     expect(sent(calls, "POST")[0].body).toMatchObject({
-      headers: [
-        { name: "Authorization", value: "Bearer abc", sensitive: true },
-      ],
+      headers: [{ name: "Authorization", value: want, sensitive: true }],
     });
   });
 
@@ -329,7 +332,14 @@ describe("McpServers", () => {
     });
   });
 
-  it("replaces a stored token with a typed one", async () => {
+  it.each([
+    ["replaces a stored token with a typed one", "new1", "Bearer new1"],
+    [
+      "replaces a stored token with another scheme as typed",
+      "Basic bmV3OnB3",
+      "Basic bmV3OnB3",
+    ],
+  ])("%s", async (_, typed, want) => {
     const calls = serve([github], {
       "PATCH /api/mcp/servers/m1": json(200, github),
     });
@@ -338,13 +348,13 @@ describe("McpServers", () => {
     fireEvent.click(within(row).getByRole("button", { name: en.edit }));
     const form = within(row).getByRole("form", { name: "Edit github" });
     fireEvent.change(within(form).getByLabelText(en.token), {
-      target: { value: "new1" },
+      target: { value: typed },
     });
     fireEvent.click(within(form).getByRole("button", { name: en.save }));
     await waitFor(() => expect(sent(calls, "PATCH")).toHaveLength(1));
     expect(sent(calls, "PATCH")[0].body).toMatchObject({
       headers: [
-        { name: "Authorization", value: "Bearer new1", sensitive: true },
+        { name: "Authorization", value: want, sensitive: true },
         { name: "X-Api-Key", sensitive: true },
         { name: "X-Team", value: "core", sensitive: false },
       ],

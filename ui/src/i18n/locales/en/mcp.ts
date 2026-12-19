@@ -44,7 +44,8 @@ export const mcp = {
   urlPlaceholder: "https://api.example.com/mcp",
   urlHint: "https; http only to localhost or a private address.",
   token: "Bearer token",
-  tokenHint: "Sent as Authorization: Bearer …, stored sealed.",
+  tokenHint:
+    "Sent as Authorization: Bearer …, stored sealed. Another scheme: type it in full, e.g. Basic ….",
   tokenRemove: "Remove token",
   tokenClash:
     "The bearer token already sets Authorization: remove this header or the token.",
