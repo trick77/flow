@@ -96,7 +96,7 @@ type Service struct {
 	Hub       *sse.Hub[apitypes.AppEvent]
 	Log       *slog.Logger
 	// Retry is the wait before a follower dials again, and its first wait for a sandbox that does not run, doubling up
-	// to MaxRetry (default 30 s).
+	// to MaxRetry (FollowWaits' defaults).
 	Retry, MaxRetry time.Duration
 	// Meter, when set, takes every event the follower reads (internal/metering).
 	Meter Meter
@@ -1043,8 +1043,7 @@ func (s *Service) renameBranch(ctx context.Context, id, title string) {
 		return // the name's suffix is the slug's next free one already
 	}
 	api, err := s.Sandboxes.Warm(ctx)
-	if errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound) ||
-		errors.Is(err, sandboxes.ErrMayRun) {
+	if NotRunning(err) {
 		return
 	}
 	if err != nil {
@@ -1339,8 +1338,7 @@ func (s *Service) IdleStop(ctx context.Context) (int, error) {
 	}
 	api, err := s.Sandboxes.Warm(ctx)
 	// ErrMayRun: being brought up, or not yet warm; the next pass looks again, with no warning every minute.
-	if errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound) ||
-		errors.Is(err, sandboxes.ErrMayRun) {
+	if NotRunning(err) {
 		return 0, nil
 	}
 	if err != nil {
@@ -1882,8 +1880,7 @@ func (s *Service) sweepPending(ctx context.Context) {
 		}
 	}
 	api, err := s.Sandboxes.Warm(ctx)
-	if errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound) ||
-		errors.Is(err, sandboxes.ErrMayRun) {
+	if NotRunning(err) {
 		return // the next bring-up sweeps
 	}
 	if err != nil {
@@ -2778,10 +2775,8 @@ func (s *Service) commandHeldLocked(ctx context.Context, id string, c event.Comm
 // counts as a stopped host.
 func (s *Service) stop(ctx context.Context, api flowdproto.API, id string, remove bool) error {
 	var errs []error
-	if s.CloseTerminals != nil {
-		if err := s.CloseTerminals(ctx, api, id); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
-			errs = append(errs, fmt.Errorf("closing the terminal: %w", err))
-		}
+	if err := s.closeTerminals(ctx, api, id); err != nil {
+		errs = append(errs, err)
 	}
 	if err := api.StopSession(ctx, id, remove); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
 		errs = append(errs, err)
@@ -2792,6 +2787,17 @@ func (s *Service) stop(ctx context.Context, api flowdproto.API, id string, remov
 		s.hostStopped(ctx, api, id)
 	}
 	return errors.Join(errs...)
+}
+
+// closeTerminals closes the session's terminals before its host stops; none there is no error.
+func (s *Service) closeTerminals(ctx context.Context, api flowdproto.API, id string) error {
+	if s.CloseTerminals == nil {
+		return nil
+	}
+	if err := s.CloseTerminals(ctx, api, id); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
+		return fmt.Errorf("closing the terminal: %w", err)
+	}
+	return nil
 }
 
 // cleanupIncomplete reports whether err is flowdproto.ErrCleanupIncomplete in every error it joins: the host
@@ -3004,14 +3010,8 @@ func (s *Service) archiveGroupLocked(ctx context.Context, members []groupMember,
 		return s.archiveLocked(ctx, members[0].id, members[0].started, drop)
 	}
 	if !drop {
-		api, err := s.Sandboxes.Warm(ctx)
-		switch {
-		case errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound):
-			check := unchecked()
-			return &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, ArchiveCheck: &check}
-		case errors.Is(err, sandboxes.ErrMayRun):
-			return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
-		case err != nil:
+		api, _, err := s.archiveSandbox(ctx, false)
+		if err != nil {
 			return err
 		}
 		for _, m := range members {
@@ -3026,12 +3026,8 @@ func (s *Service) archiveGroupLocked(ctx context.Context, members []groupMember,
 				return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
 			}
 		}
-		check, err := groupLoss(ctx, api, members)
-		if err != nil {
-			return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
-		}
-		if losesWork(check) {
-			return &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, ArchiveCheck: &check}
+		if err := refuseLoss(groupLoss(ctx, api, members)); err != nil {
+			return err
 		}
 	}
 	// Nothing refuses the group any more, and a part of it must not go alone: the rest goes on without the caller.
@@ -3138,6 +3134,36 @@ func (s *Service) closePlan(ctx context.Context, api flowdproto.API, id string) 
 	return true
 }
 
+// archiveSandbox is the sandbox an archive works in. pending: it is proven stopped (ErrNotWarm, ErrNotFound), so
+// nothing runs and the removal waits for its next bring-up; refused (work_would_be_lost, unchecked) without drop, as
+// nothing can be checked. Any other failure (sandboxes.ErrMayRun among them: not warm, the instance not proven
+// stopped) may leave a host with the session's credential running and fails the archive.
+func (s *Service) archiveSandbox(ctx context.Context, drop bool) (api flowdproto.API, pending bool, err error) {
+	api, err = s.Sandboxes.Warm(ctx)
+	switch {
+	case errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound):
+		if !drop {
+			check := unchecked()
+			return nil, true, &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, ArchiveCheck: &check}
+		}
+		return nil, true, nil
+	case errors.Is(err, sandboxes.ErrMayRun):
+		return nil, false, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+	}
+	return api, false, err
+}
+
+// refuseLoss refuses an archive whose check (lossOf, groupLoss) finds work to lose, or could not look.
+func refuseLoss(check apitypes.ArchiveCheck, err error) error {
+	if err != nil {
+		return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
+	}
+	if losesWork(check) {
+		return &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, ArchiveCheck: &check}
+	}
+	return nil
+}
+
 // archiveWait bounds what is left of one session's archive once it goes on without its caller (archiveLocked): as long
 // as one call to flowd may take, a removal of large worktrees included.
 const archiveWait = 5 * time.Minute
@@ -3154,19 +3180,9 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 	if err != nil || se.ArchivedAt != nil {
 		return err
 	}
-	api, err := s.Sandboxes.Warm(ctx)
-	// Only these prove nothing runs; any other failure (sandboxes.ErrMayRun among them: not warm, the instance not
-	// proven stopped) may leave a host with the session's credential running.
-	pending := errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound)
-	if errors.Is(err, sandboxes.ErrMayRun) {
-		return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
-	}
-	if err != nil && !pending {
+	api, pending, err := s.archiveSandbox(ctx, drop)
+	if err != nil {
 		return err
-	}
-	if !drop && pending {
-		check := unchecked()
-		return &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, ArchiveCheck: &check}
 	}
 	// The sessions it started are only stopped before its own removal worked: an archive refused or failed until then
 	// leaves them as it leaves this one, not archived.
@@ -3182,12 +3198,8 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 		if err := s.stop(ctx, api, id, false); err != nil {
 			return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
 		}
-		check, err := lossOf(ctx, api, id, started)
-		if err != nil {
-			return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
-		}
-		if losesWork(check) {
-			return &apitypes.Error{Code: apitypes.ErrorCodeWorkWouldBeLost, ArchiveCheck: &check}
+		if err := refuseLoss(lossOf(ctx, api, id, started)); err != nil {
+			return err
 		}
 	}
 	// Nothing refuses the archive any more: ctx's end is looked at once more, then no longer.
@@ -3277,12 +3289,7 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 func (s *Service) stopForGood(ctx context.Context, api flowdproto.API, id string) error {
 	s.closePlan(ctx, api, id)
 	// As stop: a terminal that fails to close does not keep the host running.
-	var termErr error
-	if s.CloseTerminals != nil {
-		if err := s.CloseTerminals(ctx, api, id); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
-			termErr = fmt.Errorf("closing the terminal: %w", err)
-		}
-	}
+	termErr := s.closeTerminals(ctx, api, id)
 	err := api.EndSession(ctx, id)
 	switch {
 	case errors.Is(err, flowdproto.ErrCleanupIncomplete):
@@ -4103,10 +4110,7 @@ func (s *Service) WaitFollowers() {
 }
 
 func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSchedule bool) {
-	retry := s.Retry
-	if retry == 0 {
-		retry = 2 * time.Second
-	}
+	retry, maxRetry := FollowWaits(s.Retry, s.MaxRetry)
 	// Ending frees the place, so a later Follow (a session created again under its id cannot be, but an unarchived
 	// one could) starts a new follower.
 	defer func() {
@@ -4121,10 +4125,6 @@ func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSch
 			s.forgetSession(id) // here, not at the archive: an event still mirrored after it would touch it again
 		}
 	}()
-	maxRetry := s.MaxRetry
-	if maxRetry == 0 {
-		maxRetry = 30 * time.Second
-	}
 	// A sandbox that does not run is asked again ever more rarely, each time a lock and a look at the instance; a
 	// change of the sandbox (a start) asks at once.
 	changes, unsubscribe := SandboxChanges(s.Hub)
@@ -4183,6 +4183,13 @@ func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSch
 		stopStream()
 		WaitForSandbox(ctx, changes, next)
 	}
+}
+
+// FollowWaits is a background follower's redial wait and its longest wait for a sandbox that does not run, retry
+// and maxRetry where set: 2 s doubling to 30 s. The redial is slower than a browser stream's (relay's 1 s): nobody
+// waits on a follower's screen, and every session and chat has one dialling at once after a flowd restart.
+func FollowWaits(retry, maxRetry time.Duration) (time.Duration, time.Duration) {
+	return cmp.Or(retry, 2*time.Second), cmp.Or(maxRetry, 30*time.Second)
 }
 
 // NotRunning reports whether a Warm failed because the sandbox does not run as far as Flow knows (not warm, none
