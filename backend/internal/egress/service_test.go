@@ -193,7 +193,7 @@ func TestService_allowGlobalRefusesACoveringDeny(t *testing.T) {
 	if got := len(r.svc.RuleList()); got != before+2 {
 		t.Errorf("%d rules, want the %d denies and the two allows not covered", got, before)
 	}
-	if v := Decide("mcp.corp.example", 443,r.svc.Policy()); v != Deny {
+	if v := Decide("mcp.corp.example", 443, r.svc.Policy()); v != Deny {
 		t.Errorf("the covered host decides %s", v)
 	}
 }
@@ -263,7 +263,7 @@ func TestService_globReplacesCoveredRules(t *testing.T) {
 		"res4.blob.example.net"}) {
 		t.Errorf("rules %v", left)
 	}
-	if v := Decide("res99.blob.example.net", 443,r.svc.Policy()); v != Allow {
+	if v := Decide("res99.blob.example.net", 443, r.svc.Policy()); v != Allow {
 		t.Errorf("res99: %s", v)
 	}
 }
@@ -385,7 +385,7 @@ func TestService_hourAllowanceRunsOut(t *testing.T) {
 		t.Error("an hour's allowance stored a rule")
 	}
 	r.advance(HourAllow)
-	if v := Decide("d.example", 443,r.svc.Policy()); v != AskOwner {
+	if v := Decide("d.example", 443, r.svc.Policy()); v != AskOwner {
 		t.Errorf("after the hour: %s", v)
 	}
 }
@@ -425,10 +425,10 @@ func TestService_loadReadsTheStore(t *testing.T) {
 	if err := svc.Load(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if v := Decide("k.example", 443,svc.Policy()); v != Allow {
+	if v := Decide("k.example", 443, svc.Policy()); v != Allow {
 		t.Errorf("k.example %s", v)
 	}
-	if v := Decide("l.example", 443,svc.Policy()); v != Deny {
+	if v := Decide("l.example", 443, svc.Policy()); v != Deny {
 		t.Errorf("l.example %s (strict)", v)
 	}
 }

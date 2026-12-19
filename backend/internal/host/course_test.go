@@ -24,7 +24,9 @@ import (
 )
 
 // courseCheck is CourseCheckIn for a command whose directory is not known: every repository's gate counts.
-func (h *Host) courseCheck(command string) hostproto.CourseVerdict { return h.CourseCheckIn(command, "") }
+func (h *Host) courseCheck(command string) hostproto.CourseVerdict {
+	return h.CourseCheckIn(command, "")
+}
 
 // fakeGit is a worktree's push state the test sets.
 type fakeGit struct {

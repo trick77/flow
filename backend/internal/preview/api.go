@@ -159,7 +159,6 @@ const (
 // on the same port is another session's and never shows under this one's address.
 func over(se sessions.Session) bool { return se.ArchivedAt != nil || se.EndedAt != nil }
 
-
 // logFor is the session's request log, made when it has none; nil when Forget named the session since begin
 // returned gen. Taken while the request's begin holds (its end comes before a proxied stream ends): record later
 // adds to it only while it is still the session's.
