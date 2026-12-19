@@ -549,7 +549,7 @@ type other struct {
 	unreleased           bool                 // a merge put its done release back to pending
 	pushing              map[string]time.Time // its foreground push calls running, by tool id: start
 	pushRead             bool                 // a push of it ended ok and git was not read since
-	pushEnd              time.Time            // when its last push call ended
+	pushStart, pushEnd   time.Time            // its last push call that ended ok: its start and end
 	pushedOk             bool                 // its last push call ended ok, nothing committed since (a replay's kept gate)
 }
 
@@ -831,11 +831,11 @@ func (f *Fold) mergedIn(o *other, mg Merge, cmd string, m mark, at time.Time) {
 		o.merge.rounds = max(o.merge.rounds, 1)
 		f.addRepoSpan(event.CourseStepIdMerge, o.repo, m, at)
 		f.mergedHeadOf(o.repo)
-		pushed := time.Time{}
+		pushed := period{}
 		if o.pushedOk {
-			pushed = o.pushEnd
+			pushed = period{o.pushStart, o.pushEnd}
 		}
-		o.gateKept = f.keptGateOf(o.repo, mg, cmd, pushed, at)
+		o.gateKept = f.keptGateOf(o.repo, mg, cmd, pushed, period{m.at, at})
 		if mg.PRMerge {
 			o.pull = mergedPull(o.pull, mg, at)
 		}
@@ -1131,9 +1131,9 @@ func (f *Fold) pushMoved(tool, cmd, cwd string) {
 
 // pushFinished takes the end of a push in a repository beside the first.
 func (f *Fold) pushFinished(o *other, tool string, ok bool, at time.Time) {
-	if _, running := o.pushing[tool]; running {
+	if start, running := o.pushing[tool]; running {
 		if ok {
-			o.pushRead, o.pushEnd, o.pushedOk = true, at, true
+			o.pushRead, o.pushStart, o.pushEnd, o.pushedOk = true, start, at, true
 		} else {
 			o.pushedOk = false // a push call that did not end ok: its pass is not the HEAD's
 		}

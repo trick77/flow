@@ -314,6 +314,64 @@ func TestGateKeptAfterAReplay(t *testing.T) {
 	}
 }
 
+// The incident: rebased, pushed and merged in one turn, whose commits are logged at its end. A replay took the log's
+// head before the rebase for the gated commit, so the stamp was gone once the merged branch's ref was. The gate's own
+// record names the commit: the run that passed inside the push call, in any repository of the session.
+func TestGateKeptAfterAReplayOfARebase(t *testing.T) {
+	const pr = "gh pr merge 5 --rebase"
+	for _, c := range []struct {
+		name, repo, dir, merge string
+		ran                    string // the commit the gate passed on
+		late                   bool   // the run ended after the push: none of its own
+		want                   event.CourseState
+	}{
+		{"the first repository", "o/a", "/w/s/a", pr, "new", false, event.CourseStateDone},
+		{"another repository", "o/b", "/w/s/b", pr, "new", false, event.CourseStateDone},
+		{"a default push", "o/a", "/w/s/a", "git push origin HEAD:master", "new", false, event.CourseStateDone},
+		{"a commit after the push", "o/a", "/w/s/a", pr, "mid", false, event.CourseStatePending},
+		{"a check by hand after the push", "o/a", "/w/s/a", pr, "new", true, event.CourseStatePending},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l := twoTrees(t).proposed().approved().agent("u1", "implementer").done("u1").review("r1", twoFindings).
+				add(event.KindCommitsAdded, event.CommitsAdded{Repo: c.repo, Count: 1, Ahead: 1, Head: "old"}).
+				bashIn("p", "git push --force-with-lease origin HEAD", c.dir, event.ToolStatusOk)
+			end := l.at
+			l.bashIn("m", c.merge, c.dir, event.ToolStatusOk)
+			if c.merge != pr {
+				end = l.at // the merge is the push
+			}
+			run := event.CheckRan{Repo: c.repo, Head: c.ran, Started: end.Add(-500 * time.Millisecond),
+				Ended: end.Add(-100 * time.Millisecond), Result: event.CheckResultPass, Steps: []event.CheckStep{}}
+			beside := run // a check by hand on another commit while the push ran
+			beside.Head = "beside"
+			if c.late {
+				run.Ended = end.Add(time.Millisecond)
+			}
+			l.add(event.KindCommitsAdded, event.CommitsAdded{Repo: c.repo, Count: 1, Ahead: 1, Head: "new"}).
+				add(event.KindCheckRan, beside).add(event.KindCheckRan, run).add(event.KindCheckRan, beside)
+			f := New()
+			f.Defaults = []string{"master"}
+			for _, e := range l.events {
+				f.Apply(e)
+			}
+			f.Recovered()
+			git := []Git{{Repo: c.repo, Head: "new", Hook: true, Ahead: 1}}
+			f.SawGit(git, l.at.Add(time.Millisecond))
+			repo := c.repo
+			if f.otherOf(repo) == nil && len(f.others) == 0 {
+				repo = "" // the only repository of the cycle goes unnamed
+			}
+			s := repoStep(t, f.Steps(git), event.CourseStepIdGate, repo)
+			if s.State != c.want {
+				t.Fatalf("gate %+v, want %s", s, c.want)
+			}
+			if c.want == event.CourseStateDone && (s.Commit != "new" || s.At == nil || !s.At.Equal(end)) {
+				t.Fatalf("gate %+v, want new at %v", s, end)
+			}
+		})
+	}
+}
+
 // The kept gate is bound to the commit it passed on: a replay takes it from the log's last head. A HEAD moved on is
 // not through it (pending), and a worktree without the gate's hook leaves the gate to git's own `off`.
 func TestGateKeptBindsToItsCommit(t *testing.T) {

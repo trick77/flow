@@ -444,7 +444,8 @@ an executable `pre-push` hook (`off` without one where HEAD has no `ship.yaml`: 
 where it has, whatever another worktree's hook did, a merge refused until the hook is installed); shown `running` while a `git push` call
 runs (the hook runs inside it; not with `--no-verify`, a dry run, a delete, no hook) and until git is read after it,
 its time the end of the push that passed it (none for a HEAD pushed outside the orchestrator's own calls; a host
-restart drops it, but a kept gate carries its push's end through one); a turn's
+restart drops it, but a kept gate carries its push's end through one, its commit then from the `check.ran` that passed
+inside that push: the log's last head may predate a rebase in the same turn); a turn's
 end ends a push whose call never finished; git is read again after every shell command that runs git or names a push.
 Once the cycle's merge is `done`, the gate keeps what it was at the merge (`done` bound to the merged HEAD with its
 time, `off`, or `missing` without commit and time for a merge the owner's override let past a gate no hook ran)
