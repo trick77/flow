@@ -295,15 +295,14 @@ type run struct {
 	// connected: server.connected was seen on the open stream, so the prompt may be posted (the stream has no
 	// replay: a prompt sent before it is connected loses its first frames).
 	connected bool
-	// mcpOK: the flow tool server is registered with serve since the last connect (registerMCP, syncMCP). mcpGen
-	// counts the connects, so a registration that answers after a newer connect sets nothing; mcpWG holds the
+	// mcpOK: the flow tool server is registered with serve since the last connect (registerMCP, syncMCP); it counts
+	// the connects too, so a registration that answers after a newer connect sets nothing (connFlag); mcpWG holds the
 	// registrations in flight, which Run waits for before it unregisters, and mcpPending is closed once the last
 	// connect's answered (nil before the first). mcpHint is what this run last left the session's tools entry at
 	// (hintUnknown, hintSet, hintRemoved). mcpKeep: something of the session still ran when the host stopped, so the
 	// registration stays (unregisterMCP). planHint is mcpHint for the plan entry (syncPlan).
 	// mcpDoneC is mcpPending until the loop saw it closed.
-	mcpOK      atomic.Bool
-	mcpGen     atomic.Uint64
+	mcpOK      connFlag
 	mcpWG      sync.WaitGroup
 	mcpPending chan struct{}
 	mcpDoneC   <-chan struct{}
@@ -311,11 +310,10 @@ type run struct {
 	planHint   int
 	mcpKeep    bool
 	// remoteOK: every central MCP server is registered since the last connect (registerRemote, syncRemote);
-	// remoteGen counts the connects as mcpGen does; remotePending is closed once the last connect's remote
+	// it counts the connects as mcpOK does; remotePending is closed once the last connect's remote
 	// registration answered (nil before the first), held in mcpWG too. remoteDone are the names this run registered,
 	// which unregisterMCP removes; guarded by remoteMu.
-	remoteOK      atomic.Bool
-	remoteGen     atomic.Uint64
+	remoteOK      connFlag
 	remotePending chan struct{}
 	remoteMu      sync.Mutex
 	remoteDone    map[string]bool
@@ -1713,8 +1711,7 @@ func (r *run) registerMCP() {
 	if r.a.cfg.MCPCommand == nil {
 		return
 	}
-	r.mcpOK.Store(false)
-	gen := r.mcpGen.Add(1)
+	gen := r.mcpOK.connect()
 	done := make(chan struct{})
 	r.mcpPending, r.mcpDoneC = done, done
 	r.mcpWG.Go(func() {
@@ -1724,11 +1721,34 @@ func (r *run) registerMCP() {
 			r.a.cfg.Log.Warn("opencode flow tool server not registered", "err", err)
 			return
 		}
-		if r.mcpGen.Load() == gen {
-			r.mcpOK.Store(true)
-		}
+		r.mcpOK.answered(gen)
 	})
 }
+
+// connFlag is a registration's state across connects: the connect count and whether the current connect's
+// registration answered, in one word, so a registration that answers as a newer connect clears it can not mark the
+// newer one done (a load of the count followed by a store of the flag could).
+type connFlag struct{ v atomic.Uint64 }
+
+// connect clears the flag for a new connect and returns its number.
+func (f *connFlag) connect() uint64 {
+	for {
+		old := f.v.Load()
+		gen := old>>1 + 1
+		if f.v.CompareAndSwap(old, gen<<1) {
+			return gen
+		}
+	}
+}
+
+// answered sets the flag if gen is still the current connect.
+func (f *connFlag) answered(gen uint64) { f.v.CompareAndSwap(gen<<1, gen<<1|1) }
+
+// set sets the flag for the current connect: only on the loop, which is where connects happen.
+func (f *connFlag) set() { f.answered(f.v.Load() >> 1) }
+
+// Load says the current connect's registration answered.
+func (f *connFlag) Load() bool { return f.v.Load()&1 == 1 }
 
 // mcpInFlight says the last connect's registration has not answered yet.
 func (r *run) mcpInFlight() bool {
@@ -1801,7 +1821,7 @@ func (r *run) syncMCP() {
 		if err != nil {
 			r.a.cfg.Log.Warn("opencode flow tool server not registered", "err", err)
 		} else {
-			r.mcpOK.Store(true) // on the loop, like registerMCP's connect count: no newer connect came between
+			r.mcpOK.set() // on the loop, like registerMCP's connect: no newer connect came between
 		}
 	}
 	if !r.mcpOK.Load() {
@@ -1876,14 +1896,13 @@ func (r *run) registerRemote() {
 	if !r.remoteWanted() {
 		return
 	}
-	r.remoteOK.Store(false)
-	gen := r.remoteGen.Add(1)
+	gen := r.remoteOK.connect()
 	done := make(chan struct{})
 	r.remotePending = done
 	r.mcpWG.Go(func() {
 		defer close(done)
-		if r.registerRemoteAll(r.ctx) && r.remoteGen.Load() == gen {
-			r.remoteOK.Store(true)
+		if r.registerRemoteAll(r.ctx) {
+			r.remoteOK.answered(gen)
 		}
 		r.wakeMCP()
 	})
@@ -1930,7 +1949,7 @@ func (r *run) syncRemote() {
 	ctx, cancel := context.WithTimeout(r.ctx, mcpRetryTimeout)
 	defer cancel()
 	if r.registerRemoteAll(ctx) {
-		r.remoteOK.Store(true) // on the loop, as syncMCP's: no newer connect came between
+		r.remoteOK.set() // on the loop, as syncMCP's: no newer connect came between
 	}
 }
 
