@@ -117,7 +117,6 @@ var Routes = []Route{
 	{"GET", "/api/system/operations", "getSystemOperations", "system", false, true, func(a *Areas) http.HandlerFunc { return a.System.GetSystemOperations }},
 
 	{"GET", "/api/logs", "listLogs", "logs", false, true, func(a *Areas) http.HandlerFunc { return a.Logs.ListLogs }},
-	{"GET", "/api/logs/raw", "readRawLog", "logs", false, true, func(a *Areas) http.HandlerFunc { return a.Logs.ReadRawLog }},
 
 	{"GET", "/api/tokens", "listApiTokens", "tokens", false, false, func(a *Areas) http.HandlerFunc { return a.Tokens.ListAPITokens }},
 	{"POST", "/api/tokens", "createApiToken", "tokens", false, false, func(a *Areas) http.HandlerFunc { return a.Tokens.CreateAPIToken }},

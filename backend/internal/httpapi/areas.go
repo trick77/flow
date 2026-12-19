@@ -151,10 +151,9 @@ type System interface {
 	GetSystemOperations(w http.ResponseWriter, r *http.Request)
 }
 
-// Logs is the logs area: the server's own stored log and its raw stderr lines.
+// Logs is the logs area: the server's own stored log.
 type Logs interface {
 	ListLogs(w http.ResponseWriter, r *http.Request)
-	ReadRawLog(w http.ResponseWriter, r *http.Request)
 }
 
 // Tokens is the tokens area: the owner's read-only API tokens.
@@ -538,9 +537,6 @@ func (n NotImplemented) GetSystemOperations(w http.ResponseWriter, _ *http.Reque
 
 // ListLogs answers not_implemented.
 func (n NotImplemented) ListLogs(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
-
-// ReadRawLog answers not_implemented.
-func (n NotImplemented) ReadRawLog(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // ListAPITokens answers not_implemented.
 func (n NotImplemented) ListAPITokens(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

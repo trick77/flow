@@ -1,5 +1,5 @@
 // Package logstore keeps the server's own log: every slog record from info up, redacted, in the log_records table
-// (bounded by age and row count), and the last raw stderr lines in memory. Records carry an area, the part of the
+// (bounded by age and row count). Records carry an area, the part of the
 // server that logged them.
 package logstore
 
@@ -21,9 +21,8 @@ import (
 
 // Defaults for zero Options fields.
 const (
-	DefaultRingSize = 5000
-	DefaultKeep     = 14 * 24 * time.Hour
-	DefaultMaxRows  = 50000
+	DefaultKeep    = 14 * 24 * time.Hour
+	DefaultMaxRows = 50000
 )
 
 const (
@@ -44,8 +43,6 @@ var errOut io.Writer = os.Stderr
 
 // Options configures a Store.
 type Options struct {
-	// RingSize is how many stderr lines Ring holds.
-	RingSize int
 	// Keep is how long a stored record is kept.
 	Keep time.Duration
 	// MaxRows bounds the stored records; the oldest go first.
@@ -61,7 +58,6 @@ type Options struct {
 // Store queues records from its Handler and, once attached to the database, writes them in batches.
 type Store struct {
 	o        Options
-	ring     *Ring
 	queue    chan pending
 	dropped  atomic.Int64
 	onStored atomic.Pointer[func(maxID int64, maxLevel slog.Level)]
@@ -84,9 +80,6 @@ type pending struct {
 // New is a store with o's sizes (zero fields take the defaults). Its handler queues from the start; nothing is
 // written before Attach.
 func New(o Options) *Store {
-	if o.RingSize <= 0 {
-		o.RingSize = DefaultRingSize
-	}
 	if o.Keep <= 0 {
 		o.Keep = DefaultKeep
 	}
@@ -96,7 +89,7 @@ func New(o Options) *Store {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	s := &Store{o: o, ring: NewRing(o.RingSize), queue: make(chan pending, queueSize),
+	s := &Store{o: o, queue: make(chan pending, queueSize),
 		stop: make(chan struct{}), done: make(chan struct{})}
 	s.SetOnStored(o.OnStored)
 	return s
@@ -111,9 +104,6 @@ func (s *Store) SetOnStored(fn func(maxID int64, maxLevel slog.Level)) {
 	}
 	s.onStored.Store(&fn)
 }
-
-// Ring is the store's line ring, for the server's stderr writer.
-func (s *Store) Ring() *Ring { return s.ring }
 
 func (s *Store) now() time.Time { return s.o.Now() }
 

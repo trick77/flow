@@ -2455,12 +2455,6 @@ type LogPage struct {
 	More bool `json:"more"`
 }
 
-// RawLog is part of the contract.
-type RawLog struct {
-	// Oldest first.
-	Lines []string `json:"lines"`
-}
-
 // EventPage is part of the contract.
 type EventPage struct {
 	// Flow events (contract/events.schema.json), in seq order.

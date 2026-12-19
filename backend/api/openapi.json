@@ -716,16 +716,6 @@
         "responses": { "200": { "description": "The page.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LogPage" } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
-    "/api/logs/raw": {
-      "get": {
-        "tags": ["logs"], "operationId": "readRawLog", "x-flow-area": "logs", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
-        "summary": "Raw server log", "description": "The last lines the server wrote to stderr, every level, redacted, oldest first. Held in memory: a restart empties it.",
-        "parameters": [
-          { "name": "lines", "in": "query", "required": false, "description": "At most this many, default 1000; clamped to 1 to 5000.", "schema": { "type": "integer" } }
-        ],
-        "responses": { "200": { "description": "The lines.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RawLog" } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
-      }
-    },
     "/api/tokens": {
       "get": {
         "tags": ["tokens"], "operationId": "listApiTokens", "x-flow-area": "tokens",
@@ -2579,10 +2569,6 @@
           "records": { "type": "array", "items": { "$ref": "#/components/schemas/LogRecord" }, "description": "Newest first." },
           "more": { "type": "boolean", "description": "Older records exist beyond this page." }
         }
-      },
-      "RawLog": {
-        "type": "object", "required": ["lines"],
-        "properties": { "lines": { "type": "array", "items": { "type": "string" }, "description": "Oldest first." } }
       },
       "EventPage": {
         "type": "object", "required": ["events", "lastSeq"],

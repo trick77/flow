@@ -9,16 +9,13 @@ import (
 	"github.com/trick77/flow/internal/httpapi"
 )
 
-// Page and line bounds of the logs area; a limit outside them is clamped, not refused.
+// Page bounds of the logs area; a limit outside them is clamped, not refused.
 const (
 	defaultLimit = 200
 	maxLimit     = 500
-	defaultLines = 1000
-	maxLines     = 5000
 )
 
-// API is the logs area: the stored records and the raw stderr ring of Store. Without a database it still answers,
-// with empty pages and the ring.
+// API is the logs area: the stored records of Store. Without a database it still answers, with empty pages.
 type API struct{ Store *Store }
 
 var _ httpapi.Logs = (*API)(nil)
@@ -63,16 +60,6 @@ func (a *API) ListLogs(w http.ResponseWriter, r *http.Request) {
 		page.Records = append(page.Records, apiRecord(rec))
 	}
 	httpapi.WriteJSON(w, http.StatusOK, page)
-}
-
-// ReadRawLog answers a RawLog: the ring's last lines, oldest first.
-func (a *API) ReadRawLog(w http.ResponseWriter, r *http.Request) {
-	n, err := countParam(r.URL.Query().Get("lines"), "lines", defaultLines, maxLines)
-	if err != nil {
-		httpapi.WriteError(w, err)
-		return
-	}
-	httpapi.WriteJSON(w, http.StatusOK, apitypes.RawLog{Lines: a.Store.Ring().Lines(n)})
 }
 
 // idParam reads a record id param; empty is 0, anything but a non-negative integer is invalid.

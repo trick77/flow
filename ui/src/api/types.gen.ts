@@ -2113,11 +2113,6 @@ export interface LogPage {
   more: boolean;
 }
 
-export interface RawLog {
-  /** Oldest first. */
-  lines: string[];
-}
-
 export interface EventPage {
   /** Flow events (contract/events.schema.json), in seq order. */
   events: unknown[];
