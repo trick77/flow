@@ -7,9 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/chats"
@@ -297,8 +295,8 @@ func (s *Service) proposeNewIdeas(ctx context.Context, project string, texts []s
 	}
 	out := make([]apitypes.ChatProposalItem, 0, len(texts))
 	for i, t := range texts {
-		t = strings.TrimSpace(t)
-		if n := utf8.RuneCountInString(t); n < 1 || n > ideas.MaxText {
+		t, err := ideas.Clean(t)
+		if err != nil {
 			return nil, apitypes.Fail(apitypes.ErrorCodeInvalidRequest, "texts: each 1 to "+
 				strconv.Itoa(ideas.MaxText)+" characters")
 		}

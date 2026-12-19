@@ -110,9 +110,7 @@ func (s *server) previewTool() tool {
 				Requests *json.Number `json:"requests"`
 				Errors   *bool        `json:"errors"`
 			}
-			d := json.NewDecoder(strings.NewReader(string(args)))
-			d.UseNumber()
-			if len(args) > 0 && d.Decode(&a) != nil {
+			if !decodeArgs(args, &a) {
 				return previewBadArgs, true
 			}
 			if a.Port == nil && len(a.Paths) == 0 && a.Requests == nil {

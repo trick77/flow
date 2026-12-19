@@ -56,8 +56,8 @@ func notFound(err error) error {
 	return err
 }
 
-// clean is an idea's text as stored: trimmed, 1 to MaxText characters.
-func clean(text string) (string, error) {
+// Clean is an idea's text as stored: trimmed, 1 to MaxText characters (invalid_request on text otherwise).
+func Clean(text string) (string, error) {
 	text = strings.TrimSpace(text)
 	if n := utf8.RuneCountInString(text); n < 1 || n > MaxText {
 		return "", apitypes.Invalid("text")
@@ -79,7 +79,7 @@ func (s *Service) List(ctx context.Context, projectID string) ([]Idea, error) {
 
 // Create keeps an idea for a project; not_found for an unknown project.
 func (s *Service) Create(ctx context.Context, projectID, text string) (Idea, error) {
-	text, err := clean(text)
+	text, err := Clean(text)
 	if err != nil {
 		return Idea{}, err
 	}
@@ -94,7 +94,7 @@ func (s *Service) Create(ctx context.Context, projectID, text string) (Idea, err
 // keeps the time it was done at.
 func (s *Service) Update(ctx context.Context, id string, text *string, done *bool) (Idea, error) {
 	if text != nil {
-		cleaned, err := clean(*text)
+		cleaned, err := Clean(*text)
 		if err != nil {
 			return Idea{}, err
 		}
