@@ -25,7 +25,7 @@ func TestCookies(t *testing.T) {
 
 	ck := c.Issue(hostA)
 	if ck.Name != CookieName || !ck.Secure || !ck.HttpOnly || ck.Domain != "" ||
-		ck.SameSite != http.SameSiteNoneMode || !ck.Partitioned {
+		ck.SameSite != http.SameSiteLaxMode || ck.Partitioned {
 		t.Errorf("cookie attributes: %+v", ck)
 	}
 	if !c.Valid(withCookie(ck), hostA) {

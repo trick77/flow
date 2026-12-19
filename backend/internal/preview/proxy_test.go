@@ -125,6 +125,14 @@ func TestProxy_crossSession(t *testing.T) {
 			"Sec-Fetch-Mode": "no-cors"}, http.StatusForbidden},
 		{"other site's origin", map[string]string{"Origin": "https://evil.example.net", "Sec-Fetch-Site": "cross-site"},
 			http.StatusForbidden},
+		// No fetch metadata (an older browser, a tool): another site is refused all the same, the page itself passes.
+		{"other site's origin, no fetch metadata", map[string]string{"Origin": "https://evil.example.net"},
+			http.StatusForbidden},
+		{"other site's referer, no fetch metadata", map[string]string{"Referer": "https://evil.example.net/x"},
+			http.StatusForbidden},
+		{"own origin, no fetch metadata", map[string]string{"Origin": "https://" + hostA}, http.StatusOK},
+		{"other site's referer, same-origin vouched", map[string]string{"Referer": "https://evil.example.net/x",
+			"Sec-Fetch-Site": "same-origin"}, http.StatusOK},
 	} {
 		if w := r.get(hostA, "/", true, tc.hdr); w.Code != tc.want {
 			t.Errorf("%s: %d, want %d", tc.name, w.Code, tc.want)

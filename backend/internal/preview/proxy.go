@@ -347,8 +347,9 @@ func (s *Service) redeem(w http.ResponseWriter, r *http.Request, name string, h 
 // crossSession reports whether r must be refused for where it comes from. A same-site or cross-site request
 // (Sec-Fetch-Site) is admitted only when its Origin, or without one its Referer, is Flow's own origin or a preview
 // host of this session: a page of another session's preview, or any other site, cannot reach this one, not even
-// with a no-cors GET that carries neither. same-origin, none or no fetch metadata: refused only when Origin, or the
-// Referer without Sec-Fetch-Site vouching, names another session's preview host.
+// with a no-cors GET that carries neither. same-origin, none or no fetch metadata (an older browser, a tool): refused
+// when Origin, or the Referer without Sec-Fetch-Site vouching, names anything else than Flow's own origin, a preview
+// host of this session or the request's own host; neither sent passes.
 func (s *Service) crossSession(r *http.Request, h Host) bool {
 	origin, referer := r.Header.Get("Origin"), r.Header.Get("Referer")
 	switch site := r.Header.Get("Sec-Fetch-Site"); site {
@@ -364,15 +365,17 @@ func (s *Service) crossSession(r *http.Request, h Host) bool {
 		if v == "" || v == "null" {
 			continue
 		}
-		u, err := url.Parse(v)
-		if err != nil {
-			continue
-		}
-		if o, ok := ParseHost(u.Hostname(), s.domain); ok && o.Short != h.Short {
+		if !s.trusted(v, h) && !ownHost(v, r.Host) {
 			return true
 		}
 	}
 	return false
+}
+
+// ownHost reports whether an Origin or Referer value names host (the request's Host, port included).
+func ownHost(v, host string) bool {
+	u, err := url.Parse(v)
+	return err == nil && u.Host != "" && strings.EqualFold(u.Host, host)
 }
 
 // trusted reports whether an Origin or Referer value names Flow's own origin or a preview host of h's session.
