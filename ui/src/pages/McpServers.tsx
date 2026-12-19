@@ -328,6 +328,7 @@ type InvalidKey =
   | "invalidUrlScheme"
   | "invalidUrlHost"
   | "invalidUrlUserinfo"
+  | "invalidUrlQuery"
   | "invalidUrlPublicIp"
   | "invalidUrlHttp"
   | "invalidUrlEgress"
