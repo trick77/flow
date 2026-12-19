@@ -141,12 +141,9 @@ func TestWaitBackground_cancelledSetupEnds(t *testing.T) {
 		t.Fatal("setup not started")
 	}
 	cancel()
-	done := make(chan struct{})
-	go func() {
-		r.m.WaitBackground()
-		close(done)
-	}()
-	waittest.Done(t, "background work", done)
+	if !r.m.WaitBackground(waittest.HangGuard) {
+		t.Fatal("the cancelled setup did not end")
+	}
 	if r.m.Busy() {
 		t.Error("the setup's operation still counts after WaitBackground")
 	}
