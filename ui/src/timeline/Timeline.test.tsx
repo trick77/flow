@@ -1456,3 +1456,37 @@ describe("Timeline in time", () => {
     ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 });
+
+describe("Timeline scrollbar press", () => {
+  it("drops its window listeners on unmount and on a next press", () => {
+    const add = vi.spyOn(window, "addEventListener");
+    const remove = vi.spyOn(window, "removeEventListener");
+    const view = show(
+      foldEvents(
+        stateOf([
+          mk(
+            "message.user",
+            { messageId: "m1", text: "Hi", origin: "user" },
+            { seq: 1 },
+          ),
+        ]),
+      ),
+    );
+    const scroller = view.container.querySelector(".timeline") as HTMLElement;
+    const ups = () =>
+      add.mock.calls
+        .filter(([type]) => type === "pointerup")
+        .map(([, fn]) => fn);
+    const removed = (fn: unknown) =>
+      remove.mock.calls.some(([type, f]) => type === "pointerup" && f === fn);
+    fireEvent.pointerDown(scroller);
+    fireEvent.pointerDown(scroller);
+    const [first, second] = ups();
+    expect(removed(first)).toBe(true);
+    expect(removed(second)).toBe(false);
+    view.unmount();
+    expect(removed(second)).toBe(true);
+    add.mockRestore();
+    remove.mockRestore();
+  });
+});
