@@ -2946,13 +2946,11 @@ nothing (owner decision).
 - Signed out (no valid cookie): a 403 page linking to Flow's origin with `?preview=<host label>&to=<path asked for>`,
   so the UI can open that preview from its session and land on the same path. Built before any session lookup: the
   label and path come from the request alone, a request without a cookie still costs no database query.
-- Cookie: `__Host-flow-preview` (Secure, HttpOnly, Path=/, no Domain, SameSite=None, Partitioned), value
+- Cookie: `__Host-flow-preview` (Secure, HttpOnly, Path=/, no Domain, SameSite=Lax), value
   `<expiry unix>.<HMAC-SHA256(key, host|expiry)>`, 12 h, so it holds for its host only. `__Host-` and the HMAC bind
   it to the exact host: one session's preview cannot read or reuse another's. The ticket is a top-level navigation,
-  which a Lax cookie serves as well; SameSite=None and CHIPS are left from the framed design (a frame on a preview
-  domain of its own is cross-site to Flow, a Lax cookie set in it refused) and the server still sets them. Other
-  sites are kept out by the site rule below, not by SameSite. Dev mode (http) sets `flow-preview`, not Secure,
-  SameSite=Lax: SameSite=None needs Secure, which browsers do not reliably accept on `http://*.localhost`. The key is
+  which a Lax cookie serves; nothing frames a preview. Other sites are kept out by the site rule below too. Dev mode
+  (http) sets `flow-preview`, not Secure. The key is
   HKDF-SHA256 of `BACKEND_SESSION_SECRET` (info "flow preview cookie"), random per process in dev mode: a restart
   there signs previews out. Every request but the ticket needs it, else the signed-out page.
 - Cookies to the app: the browser's cookies as it sent them (a dev app's login works), but for Flow's preview cookie
@@ -2967,8 +2965,9 @@ nothing (owner decision).
   of the same session; else 403. That refuses a no-cors GET from another
   session's preview page (no Origin, `referrerPolicy: 'no-referrer'`, the cookie riding along) and any other site.
   Navigations Flow starts (the new tab it points at the ticket) carry Flow's origin as Referer.
-  `same-origin`, `none` or no fetch metadata: refused only when `Origin`, or a `Referer` without `Sec-Fetch-Site`,
-  names another session's preview host. Previews of one session share its trust.
+  `same-origin`, `none` or no fetch metadata: refused when `Origin`, or a `Referer` without `Sec-Fetch-Site`,
+  names anything else than Flow's own origin, a preview host of the same session or the request's own host; neither
+  sent passes. Previews of one session share its trust.
 - Listing: `listPreviews` reads flowd's port scan (`Ports`): the session's own listeners, unattributed ones
   (`shared`), and ports opened with `openPreview` (kept in Flow's memory, dropped once the session is found archived
   or gone; `listening: false` while nothing listens). A stray (`Listener.stray`) is not `shared`: every
