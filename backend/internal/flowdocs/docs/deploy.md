@@ -141,6 +141,9 @@ caught up after downtime) it runs the script with `PULL=1`, from the checkout ho
 settings host-setup.sh ran with (the ones the build uses go into the unit): after changing them, run host-setup.sh
 again with the same variables. Every run builds (minutes, most of it from the download cache) but publishes only
 when the content manifest differs from the published image's; the key is the image property `user.flow.manifest`.
+The build instance runs at a low soft CPU weight (`limits.cpu.allowance=10%`): an idle host builds as fast as
+before, under load it yields CPU to the sandbox; I/O and the packing of the image at a publish (the Incus daemon's
+work) are not slowed.
 What counts: the hashes of `versions.sh`,
 `provision.sh`, `check.sh` and `sandbox-image.sh`, the inventory's tool versions, every installed Debian package's
 version (so security updates count) and the global npm tree. What does not: the fingerprint of

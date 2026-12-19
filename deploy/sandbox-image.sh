@@ -38,8 +38,9 @@
 #     -p MemorySwapMax=0 sh /usr/local/share/flow/check.sh </dev/null
 #
 # The build instance sits on Flow's bridge like a sandbox, isolated and filtered, at BUILDER_ADDRESS: the highest
-# usable address of the sandbox range, which Flow never assigns (sandbox.Network.BuilderAddress). It is deleted
-# when the script ends, also when it fails.
+# usable address of the sandbox range, which Flow never assigns (sandbox.Network.BuilderAddress). It runs at a low
+# soft CPU weight (limits.cpu.allowance=10%): an idle host builds as fast as before, under load the build yields to
+# the sandbox and the other containers on the host. It is deleted when the script ends, also when it fails.
 set -eu
 
 SCRIPT=sandbox-image
@@ -135,6 +136,10 @@ trap 'exit 143' TERM
 incus delete --force "$BUILDER" </dev/null >/dev/null 2>&1 || true
 log "creating $BUILDER from $SOURCE at $BUILDER_ADDRESS"
 incus init -q "$SOURCE" "$BUILDER" --storage "$POOL" --no-profiles </dev/null
+# A low soft CPU weight (a percentage, applied only under contention): an idle host builds as fast as before,
+# under load the build yields to the sandbox. I/O is not weighted (no I/O weight controller in use on the host),
+# and the publish's tarball is packed by the Incus daemon outside the builder, so it is not covered either.
+incus config set "$BUILDER" limits.cpu.allowance=10% </dev/null
 # For the journal only: the source image's fingerprint is new upstream daily and never enters the manifest.
 src_fp="$(incus config get "$BUILDER" volatile.base_image </dev/null 2>/dev/null || true)"
 if [ -n "$src_fp" ]; then
