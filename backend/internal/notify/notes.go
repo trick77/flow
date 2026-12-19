@@ -209,13 +209,13 @@ func stripMarks(line string) string {
 // SandboxFailedNote is the note for a sandbox that turned failed.
 func SandboxFailedNote() Note {
 	return Note{Kind: KindSystem, Title: "Sandbox failed",
-		Body: "The sandbox could not start or stop. Open Settings to see why.", URL: "/settings", Tag: "sandbox"}
+		Body: "The sandbox could not start or stop. Open Settings to see why.", URL: "/settings/sandbox", Tag: "sandbox"}
 }
 
 // SandboxStoppedNote is the note for a sandbox that stopped behind Flow's back, cutting its running turns off.
 func SandboxStoppedNote() Note {
 	return Note{Kind: KindSystem, Title: "Sandbox stopped",
-		Body: "The sandbox stopped on its own. Running turns were cut off.", URL: "/settings", Tag: "sandbox"}
+		Body: "The sandbox stopped on its own. Running turns were cut off.", URL: "/settings/sandbox", Tag: "sandbox"}
 }
 
 // SetupFailedNote is the note for a repository whose setup failed: repo its full name, project its project's name
@@ -228,7 +228,7 @@ func SetupFailedNote(projectID, repo, project string) Note {
 // GitHubLostNote is the note for a lost GitHub connection.
 func GitHubLostNote() Note {
 	return Note{Kind: KindSystem, Title: "GitHub connection lost", Body: "Connect GitHub again in Settings.",
-		URL: "/settings", Tag: "github"}
+		URL: "/settings/connections", Tag: "github"}
 }
 
 // EgressAskNote is the note for a host the sandbox wants to reach and no rule names: host:port, and who asked (the
@@ -250,10 +250,10 @@ func EgressAlarmNote(notLocked bool) Note {
 	if notLocked {
 		return Note{Kind: KindSystem, Title: "Egress not locked",
 			Body: "The sandbox reaches the internet past Flow's proxy. Run host-setup.sh with EGRESS_LOCK=1.",
-			URL:  "/settings", Tag: "egress"}
+			URL:  "/settings/sandbox", Tag: "egress"}
 	}
 	return Note{Kind: KindSystem, Title: "Egress proxy not running",
-		Body: "The sandbox has no way out through Flow. Open Settings to see why.", URL: "/settings", Tag: "egress"}
+		Body: "The sandbox has no way out through Flow. Open Settings to see why.", URL: "/settings/sandbox", Tag: "egress"}
 }
 
 // in appends " in <project>" to s, nothing for no project.
