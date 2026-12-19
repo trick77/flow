@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
-	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/metering"
@@ -166,9 +165,7 @@ func (a *API) readLive(ctx context.Context) *apitypes.SystemLive {
 	}
 	st, err := api.Stats(ctx, true)
 	if err != nil {
-		if !errors.Is(err, flowdclient.ErrUnsupported) {
-			a.log().Debug("system live: stats", logging.Err(err))
-		}
+		a.log().Debug("system live: stats", logging.Err(err))
 		return nil
 	}
 	out := &apitypes.SystemLive{CPUSomeAvg10: st.CPUSomeAvg10, CPUFullAvg10: st.CPUFullAvg10,

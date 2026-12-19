@@ -269,7 +269,7 @@ type EgressStatus struct {
 	DNS         bool `json:"dns"`
 	Interceptor bool `json:"interceptor"`
 	// Direct is what a direct connection from the sandbox to DirectTarget did: refused (a reject or reset came back:
-	// the host's lock holds), reached (it does not), or unknown (no answer in time; an older flowd says refused).
+	// the host's lock holds), reached (it does not), or unknown (no answer in time).
 	Direct       string `json:"direct"`
 	DirectTarget string `json:"directTarget"`
 	// Names is how many names hold a fake address.
@@ -410,12 +410,11 @@ type SessionSpec struct {
 	// ParentID is set for a started session; flowd passes it to the MCP server's session table.
 	ParentID string `json:"parentId,omitempty"`
 	// Role is the session's role (empty: standard) and Agents the subagents it defines. Both are sent on every start
-	// (a row fact and the catalog), so flowd keeps nothing of them; an older flowd ignores both and the session runs
-	// as a standard one.
+	// (a row fact and the catalog), so flowd keeps nothing of them.
 	Role   string      `json:"role,omitempty"`
 	Agents []AgentSpec `json:"agents,omitempty"`
 	// Spec is set for a spec session (kind spec): it writes a checked plan and mocks, never commits. A row fact,
-	// sent on every start; an older flowd ignores it and the session runs as a plain one under its plan cap.
+	// sent on every start.
 	Spec bool `json:"spec,omitempty"`
 	// FromSpec is set for a build session started from an approved spec session (its row's from_spec, which
 	// outlives the spec's delete); sent on every start. Its first message carries the plan (event.MessageSpec), whatever flowd does with this.
@@ -423,7 +422,7 @@ type SessionSpec struct {
 	// Chat is set for a chat: a question-and-answer thread across all projects with no project of its own. It has no
 	// project (ProjectDir stays empty, which only a chat may), no worktrees, no branch, no claim, no .scratch, and
 	// leaves no .history file; its directory is layout.ChatDir(ID), its working directory. A row fact, sent on every
-	// start; an older flowd ignores it and runs it as a session without a project, which its own checks refuse.
+	// start.
 	Chat bool `json:"chat,omitempty"`
 	// SpecID is that spec session's id (empty: none). flowd copies its mocks (layout.SessionMocks, in
 	// its scratch directory) into this session's, once (host.Spec.SpecFiles).
@@ -441,10 +440,10 @@ type SessionSpec struct {
 	// requests begin with the spec session's prefix and read its prompt cache. A row fact, sent on every start.
 	ForkOf string `json:"forkOf,omitempty"`
 	// ScheduleRun is set for a session a schedule started: its flow tool server offers report_run. A row fact, sent
-	// on every start; an older flowd ignores it and the run ends without a report.
+	// on every start.
 	ScheduleRun bool `json:"scheduleRun,omitempty"`
 	// Deploy is set for a session no session started while a deploy server is registered: its flow tool server offers
-	// deploy. Read at each start; an older flowd ignores it and the session has no deploy tool.
+	// deploy. Read at each start.
 	Deploy bool `json:"deploy,omitempty"`
 	// DeployTarget is set with Deploy when the session's project has a target on a registered deploy server and the
 	// session is no spec session: only then does the host take the owner's go through deploy (Course.deployable).
@@ -452,7 +451,7 @@ type SessionSpec struct {
 	// host's next start. An older host ignores it and goes by Deploy alone.
 	DeployTarget bool `json:"deployTarget,omitempty"`
 	// MCPServers are the central http MCP servers active in the session's project, by name, for a session no session
-	// started; read at each start. An older flowd ignores them and the session has flow alone.
+	// started; read at each start.
 	MCPServers []MCPServerRef `json:"mcpServers,omitempty"`
 	// Replay plays the recorded demo turn for every message instead of starting the provider's agent: tests and
 	// demos (BACKEND_SESSION_REPLAY), whichever provider the session names. Provider decides the adapter otherwise:
@@ -1277,8 +1276,7 @@ type API interface {
 	CopySpecFiles(ctx context.Context, sessionID string, c SpecFilesCopy) error
 	// EgressStatus reports flowd's side of the sandbox's way out, with a direct connection attempt past Flow's proxy
 	// (a few seconds at most) to direct, an IPv4 address:port Flow resolved (empty or not one: flowd's
-	// DefaultDirectTarget). ErrNotImplemented from a flowd without egress; the client's ErrUnsupported from one older
-	// than the route. On the wire: GET /v1/egress?direct=<ip:port>.
+	// DefaultDirectTarget). ErrNotImplemented from a flowd without egress. On the wire: GET /v1/egress?direct=<ip:port>.
 	EgressStatus(ctx context.Context, direct string) (EgressStatus, error)
 }
 

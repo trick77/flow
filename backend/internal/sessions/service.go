@@ -20,7 +20,6 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
-	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/helper"
 	"github.com/trick77/flow/internal/layout"
@@ -1028,12 +1027,7 @@ func (s *Service) renameBranch(ctx context.Context, id, title string) {
 	cctx, cancel := context.WithTimeout(ctx, renameTimeout)
 	res, err := api.RenameBranch(cctx, id, flowdproto.BranchRename{From: se.Branch, To: to})
 	cancel()
-	switch {
-	case errors.Is(err, flowdclient.ErrUnsupported):
-		// A flowd from before renames, until the sandbox's next image: every title would warn.
-		s.Log.Debug("renaming the session branch: flowd cannot", "session", id)
-		return
-	case err != nil:
+	if err != nil {
 		if ctx.Err() == nil {
 			s.Log.Warn("renaming the session branch", "session", id, "to", to, "err", err)
 		}
@@ -3228,7 +3222,7 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 
 // stopForGood is the stop of endLocked: an open plan or question expires (closePlan), the host, its terminals and
 // what else runs in the session's directory stop, every file stays (flowdproto.API's EndSession). What did not go is
-// logged: the owner's archive looks again. A flowd older than the route gets a plain stop.
+// logged: the owner's archive looks again.
 func (s *Service) stopForGood(ctx context.Context, api flowdproto.API, id string) error {
 	s.closePlan(ctx, api, id)
 	// As stop: a terminal that fails to close does not keep the host running.
@@ -3240,8 +3234,6 @@ func (s *Service) stopForGood(ctx context.Context, api flowdproto.API, id string
 	}
 	err := api.EndSession(ctx, id)
 	switch {
-	case errors.Is(err, flowdclient.ErrUnsupported):
-		return s.stop(ctx, api, id, false)
 	case errors.Is(err, flowdproto.ErrCleanupIncomplete):
 		s.Log.Warn("an ended session left processes or containers, gone with its archive", "session", id, "err", err)
 	case err != nil && !errors.Is(err, flowdproto.ErrNotFound):
@@ -3514,11 +3506,7 @@ func (s *Service) dropLogOf(ctx context.Context, api flowdproto.API, id string) 
 	if !logDue(se, parentDropped) {
 		return
 	}
-	switch err := s.dropLog(ctx, api, se); {
-	case err == nil || ctx.Err() != nil:
-	case errors.Is(err, flowdclient.ErrUnsupported):
-		s.Log.Debug("dropping an archived session's log", "session", id, "err", err)
-	default:
+	if err := s.dropLog(ctx, api, se); err != nil && ctx.Err() == nil {
 		s.Log.Warn("dropping an archived session's log", "session", id, "err", err)
 	}
 }

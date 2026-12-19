@@ -7,7 +7,6 @@ package checks
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
-	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/metering"
 )
@@ -113,11 +111,7 @@ func (r *Recorder) writeFile(ctx context.Context, projectID string) error {
 	if err != nil {
 		return err
 	}
-	err = api.PutFlakyTests(ctx, dir, []byte(render(name, flaky(runs, failed))))
-	if errors.Is(err, flowdclient.ErrUnsupported) {
-		return nil // a flowd older than the file: the next one after an update writes it
-	}
-	return err
+	return api.PutFlakyTests(ctx, dir, []byte(render(name, flaky(runs, failed))))
 }
 
 // render is the file an agent reads: the tests grouped by repository, each with its step, package or file and how

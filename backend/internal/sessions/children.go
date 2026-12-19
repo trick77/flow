@@ -17,7 +17,6 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
-	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/projects"
@@ -61,8 +60,8 @@ func (s *Service) GoControl(ctx context.Context) { s.controlling.Go(func() { s.R
 func (s *Service) WaitControl() { s.controlling.Wait() }
 
 // RunControl reads flowd's control stream until ctx ends and decides each request in its own goroutine. A sandbox
-// that does not run, a stream that fails and a flowd that predates the route are asked again ever more rarely (as a
-// follower does), at once when the sandbox changes; a round that yielded a request starts the wait afresh.
+// that does not run and a stream that fails are asked again ever more rarely (as a follower does), at once when the
+// sandbox changes; a round that yielded a request starts the wait afresh.
 func (s *Service) RunControl(ctx context.Context) {
 	retry := cmp.Or(s.Retry, 2*time.Second)
 	maxRetry := cmp.Or(s.MaxRetry, 30*time.Second)
@@ -72,14 +71,13 @@ func (s *Service) RunControl(ctx context.Context) {
 	wait := retry
 	for ctx.Err() == nil {
 		DrainChanges(changes) // only changes after this look count
-		got, unsupported := false, false
+		got := false
 		api, err := s.Sandboxes.Warm(ctx)
 		switch {
 		case err == nil:
 			for r, err := range api.Control(ctx) {
 				if err != nil {
-					unsupported = errors.Is(err, flowdclient.ErrUnsupported)
-					if ctx.Err() == nil && !unsupported {
+					if ctx.Err() == nil {
 						s.Log.Debug("control stream", "err", err)
 					}
 					break
@@ -99,9 +97,6 @@ func (s *Service) RunControl(ctx context.Context) {
 		}
 		next := wait
 		wait = min(wait*2, maxRetry)
-		if unsupported {
-			next = maxRetry
-		}
 		WaitForSandbox(ctx, changes, next)
 	}
 }
