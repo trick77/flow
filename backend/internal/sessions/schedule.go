@@ -106,7 +106,6 @@ type RunState struct {
 	// OwnerWrote: the owner sent it a message beyond the schedule's prompt (Session.OwnerWrote); Pinned: the owner
 	// pinned it. Either makes it the owner's to put away.
 	OwnerWrote, Pinned bool
-	LastActivityAt     time.Time
 	// ScheduleTargetID is the run target the session was started for, on its row from its creation; nil for a
 	// session no schedule started.
 	ScheduleTargetID *string
@@ -123,7 +122,7 @@ func (s *Service) RunState(ctx context.Context, id string) (RunState, error) {
 	}
 	st := RunState{Status: se.Status, StatusAt: se.StatusAt, Waiting: waitsForOwner(se.Status),
 		TurnOpen: se.TurnStartedAt != nil, BackgroundTasks: se.BackgroundTasks, ScheduledKnown: true,
-		Archived: se.ArchivedAt != nil, OwnerWrote: se.OwnerWrote, Pinned: se.Pinned, LastActivityAt: se.LastActivityAt,
+		Archived: se.ArchivedAt != nil, OwnerWrote: se.OwnerWrote, Pinned: se.Pinned,
 		ScheduleTargetID: se.ScheduleTargetID, SignalTargetID: se.SignalTargetID}
 	if st.Archived {
 		return st, nil // its run is over whatever it started or scheduled

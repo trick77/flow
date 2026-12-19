@@ -327,9 +327,6 @@ type NoteDetail struct {
 	Excerpt    string
 }
 
-// NoteValues lists every Note* value.
-var NoteValues = []string{NoteApproval, NoteSecret, NoteQuestion, NotePlan, NoteDone, NoteFailed}
-
 // noteMaxAge: a status event older than this is history (a follower catching up after an outage), not news.
 const noteMaxAge = 2 * time.Minute
 

@@ -150,11 +150,6 @@ func undropped(ctx context.Context) context.Context {
 	return ctx
 }
 
-// dispatch is dispatchIn with no drops.
-func (s *Service) dispatch(ctx context.Context, api flowdproto.API, r flowdproto.ControlRequest) {
-	s.dispatchIn(ctx, api, r, nil)
-}
-
 // dispatchIn runs one request in its own goroutine and replies on the api it was read from. A request flowd sends
 // again on a new stream while its first run is still going starts nothing. The run is registered in runs (when not
 // nil): a drop cancels its context, and a run whose request was dropped sends no reply and counts as not delivered.

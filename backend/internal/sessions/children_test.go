@@ -928,8 +928,8 @@ func TestControl_deliveredTwiceRunsOnce(t *testing.T) {
 	raw, _ := json.Marshal(flowdproto.ChildWait{Sessions: []string{"c1"}, TimeoutSeconds: 30})
 	req := flowdproto.ControlRequest{ID: "w1", Session: par, Kind: flowdproto.ControlChildWait, Data: raw}
 	ctx := t.Context()
-	r.svc.dispatch(ctx, r.sb.api, req)
-	r.svc.dispatch(ctx, r.sb.api, req)
+	r.svc.dispatchIn(ctx, r.sb.api, req, nil)
+	r.svc.dispatchIn(ctx, r.sb.api, req, nil)
 	r.svc.mu.Lock()
 	n := len(r.svc.inflight)
 	r.svc.mu.Unlock()

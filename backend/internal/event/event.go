@@ -64,13 +64,6 @@ func (k CommandKind) Info() (CommandKindInfo, bool) {
 	return i, ok
 }
 
-// Durable reports whether events of the kind are written to the log and numbered. Unknown kinds count as durable:
-// a newer writer only logs what it numbers.
-func (k EventKind) Durable() bool {
-	i, ok := eventInfo[k]
-	return !ok || !i.Ephemeral
-}
-
 // New builds an event of kind around payload; seq, turn and the other envelope fields are the caller's.
 func New(session string, kind EventKind, ts time.Time, payload any) (Event, error) {
 	data, err := json.Marshal(payload)

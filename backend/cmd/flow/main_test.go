@@ -232,7 +232,8 @@ func TestAttachNotes(t *testing.T) {
 		"s1": {ID: "s1", Title: "Fix it", ProjectID: "p1", Provider: "claude", Status: "approval"}}}
 	svc, m, gh := &sessions.Service{Store: st}, &sandboxes.Manager{}, &github.Service{}
 	attachNotes(t.Context(), n, svc, m, gh, ps, nil)
-	for _, what := range sessions.NoteValues {
+	for _, what := range []string{sessions.NoteApproval, sessions.NoteSecret, sessions.NoteQuestion, sessions.NotePlan,
+		sessions.NoteDone, sessions.NoteFailed} {
 		if _, ok := notify.SessionNote(what, notify.SessionDetail{ID: "s1", Title: "t", Project: "p"}); !ok {
 			t.Errorf("no note for %q", what)
 		}
