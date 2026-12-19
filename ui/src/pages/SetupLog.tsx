@@ -36,7 +36,7 @@ type State =
 
 // SetupLogProject names the project whose parts a card shows: its name and its
 // repositories' owner/name.
-export interface SetupLogProject {
+interface SetupLogProject {
   name: string;
   repos: readonly string[];
 }
@@ -46,7 +46,7 @@ export interface SetupLogProject {
 // Another project with the same repository keeps its own parts. Lines before
 // the first header shown belong to a part the page does not say: left out
 // until earlier lines are read.
-export function ofProject(
+function ofProject(
   lines: readonly SetupLine[],
   project: SetupLogProject,
 ): SetupLine[] {
