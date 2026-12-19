@@ -23,7 +23,7 @@ import (
 )
 
 // Stop bounds. The sidecar's immediate shutdown interrupts a running turn and waits up to its own grace
-// (sidecar/src/session.ts interruptGraceMs, 30 s) for the turn to end before it closes Claude Code, and its SIGTERM
+// (sidecar/src/session.ts INTERRUPT_GRACE_MS, 30 s) for the turn to end before it closes Claude Code, and its SIGTERM
 // handler awaits that same shutdown; so the host waits past that grace before SIGTERM, then KillWait before SIGKILL.
 // StopLimit is the bound for a sidecar that holds nothing open, below systemd's default stop timeout (90 s). A
 // process it started that holds its stdout open past the kill adds up to KillWait, one that holds its stderr open up
