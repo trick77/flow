@@ -865,7 +865,7 @@ the host interprets and never logs as it comes (`data` is `{messageId}` alone):
 |---|---|
 | `message.user` | the agent read it inside the open turn |
 | `turn.started`, no `origin` | it came too late: Claude Code started a turn of its own for it, which ends like any turn |
-| `message.queued` | it was taken back unread: `message.remove`, a stop, the query's end, no word about it for 30 s with no turn open; or it found no turn open, one Claude Code began itself, or a session that ends |
+| `message.queued` | it was taken back unread: `message.remove`, a stop, the query's end, no word about it for 30 s with no turn open; or it found no turn open, one Claude Code began itself, or a session that ends; or it carries attachments, which are never pushed into a turn |
 
 A stop cancels each held message (`cancelAsyncMessage`) ahead of its `interrupt()`, after which Claude Code at once
 starts a turn for each message it still has queued. Not `cancelQueued`: that also drops what Claude Code queued itself
@@ -968,8 +968,10 @@ no sentence depends on them. Codes in use:
 | `sidecar_bad_command` | error | sidecar | an unreadable command line, a second start or a command before the start (`reason`, `id`) |
 | `sidecar_command_skipped` | warning | sidecar | a command of a kind the sidecar does not handle (`reason`, `kind`) |
 | `sidecar_shutting_down` | warning | sidecar | a command arrived while the sidecar stops (`kind`) |
-| `sidecar_busy` | error | sidecar | a `message.send` while a turn runs, without `whenBusy: steer` or with attachments: the host's queue should have held it (`messageId`) |
-| `sidecar_reply_not_pending` | warning | sidecar | a reply to a request the sidecar no longer holds (`requestId`, `reason`: `answered`, `unknown`, or `withdrawn` for one the SDK withdrew while it was shown) |
+| `sidecar_busy` | error | sidecar | a `message.send` without `whenBusy: steer` while a turn runs: the host's queue should have held it (`messageId`); a steered one with attachments is handed back as `message.queued` instead |
+| `sidecar_reply_not_pending` | warning | sidecar | a reply to a request the sidecar no longer holds (`requestId`, `reason`: `answered` for one answered, cancelled, refused or withdrawn by the SDK, `unknown` for an id it never held or forgot) |
+| `sidecar_message_dropped` | warning | sidecar | the turn ended while the message's attachments were read (the query lost, a shutdown): it never reached the agent and is not sent again (`messageId`) |
+| `sidecar_attachment_failed` | error | sidecar | the message's attachments could not be read: it is not sent, and its turn ends as one whose query could not start (`messageId`, `reason`) |
 | `github_token_expired` | error | flowd | the session's git asked for the GitHub token and flowd's copy had expired with no renewed one pushed (Flow unreachable, or its renewal failing); at most once per 10 minutes (docs/architecture.md, credentials) |
 | `github_disconnected` | error | flowd | the session's git asked for the GitHub token and GitHub is not connected, or must be connected again: the row says to connect it in Settings (notice rows carry no action); at most once per 10 minutes, a notice the host did not log counts for nothing |
 | `interrupt_failed` | warning | host (OpenCode adapter) | the stop call failed; the turn is still open, so the owner can stop again |
