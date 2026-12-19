@@ -14,7 +14,6 @@ import type { Course, CourseStep, SessionSummary } from "../api/types.gen";
 import type { TypedEvent } from "../contract/events.gen";
 import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
-import { PreviewProvider } from "../preview";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { mk } from "../test/flowEvents";
 import { foldEvents, type Folded } from "../timeline/fold";
@@ -1227,72 +1226,5 @@ describe("SessionView", () => {
     expect(
       reads().some((u) => u.startsWith("/api/sessions/kid-works-in")),
     ).toBe(false);
-  });
-
-  it("opens a changed page in a child working in its lead's worktrees by the child's ports", async () => {
-    const child = {
-      ...session,
-      id: "kid-works-in",
-      title: "Kid",
-      parentId: "s1",
-      worksIn: "s1",
-      status: "done",
-    } as SessionSummary;
-    const body = (v: unknown) =>
-      Promise.resolve(new Response(JSON.stringify(v)));
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((url: string) => {
-        if (url === "/api/sessions/s1")
-          return body({
-            summary: session,
-            dir: "/w",
-            worktrees: [
-              {
-                repoId: "r1",
-                repo: "dev/scener",
-                branch: "b",
-                path: "/w/.sessions/s/scener",
-                baseRef: "origin/master",
-              },
-            ],
-            lastSeq: 0,
-          });
-        if (url === "/api/sessions/s1/repos/r1/diff")
-          return body({
-            repo: "dev/scener",
-            baseRef: "origin/master",
-            baseSha: "a",
-            files: [
-              {
-                path: "web/index.html",
-                change: "added",
-                added: 3,
-                removed: 0,
-                hunks: [],
-              },
-            ],
-          });
-        if (url.startsWith("/api/sessions/kid-works-in/previews"))
-          return body({ items: [] });
-        return notFound();
-      }),
-    );
-    render(
-      <PreviewProvider sessionId="kid-works-in" enabled>
-        <SessionView
-          session={child}
-          main={session}
-          sandbox={{ state: "warm" }}
-          EventSource={FakeEventSource}
-        />
-      </PreviewProvider>,
-    );
-    fireEvent.click(screen.getByRole("button", { name: shellEn.togglePanel }));
-    expect(
-      await screen.findByRole("button", {
-        name: resources.en.panel.openPage,
-      }),
-    ).toBeInTheDocument();
   });
 });

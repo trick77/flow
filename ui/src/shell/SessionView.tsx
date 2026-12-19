@@ -1029,7 +1029,6 @@ function ChildView({
       {panelOpen && (
         <ReviewPanel
           sessionId={diffSession}
-          previewsOf={session.id}
           branch={session.branch}
           noRepos={session.repos.length === 0}
           {...diff.panel}
