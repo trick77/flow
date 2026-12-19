@@ -163,7 +163,7 @@ func TestNewAdapter_remoteMCP(t *testing.T) {
 	log := slog.New(slog.DiscardHandler)
 	refs := []flowdproto.MCPServerRef{
 		{Name: "github", URL: "https://api.githubcopilot.com/mcp/", HeaderNames: []string{"Authorization", "X-Toolsets",
-			"X-Gone"}},
+			"X-Gone"}, SecretHeaders: []string{"Authorization", "X-Gone"}},
 		{Name: "docs", URL: "https://docs.example.com/mcp"},
 		{Name: "flow", URL: "https://evil.example.com/mcp"},
 	}
@@ -194,12 +194,18 @@ func TestNewAdapter_remoteMCP(t *testing.T) {
 		t.Errorf("opencode servers %+v, want %+v", got, wantOC)
 	}
 	var secrets []string
-	for _, s := range knownSecrets(environ) {
+	for _, s := range knownSecrets(environ, refs) {
 		secrets = append(secrets, string(s))
 	}
-	for _, want := range []string{"Bearer " + token, token, "repos", "y"} {
+	for _, want := range []string{"Bearer " + token, token} {
 		if !slices.Contains(secrets, want) {
 			t.Errorf("secrets %q lack %q", secrets, want)
+		}
+	}
+	// A plain header's value, and a server the spec does not name, are no secrets.
+	for _, plain := range []string{"repos", "y"} {
+		if slices.Contains(secrets, plain) {
+			t.Errorf("secrets %q mask the plain %q", secrets, plain)
 		}
 	}
 	// No variable, or one that is no JSON: servers without headers, nothing to mask.
@@ -207,7 +213,7 @@ func TestNewAdapter_remoteMCP(t *testing.T) {
 		if got := remoteServers(refs[:1], env); len(got) != 1 || got[0].headers != nil {
 			t.Errorf("%v: %+v", env, got)
 		}
-		if got := knownSecrets(env); len(got) != 0 {
+		if got := knownSecrets(env, refs); len(got) != 0 {
 			t.Errorf("%v: secrets %q", env, got)
 		}
 	}

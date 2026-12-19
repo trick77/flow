@@ -345,6 +345,7 @@ const invalidKeys: Partial<Record<string, InvalidKey>> = {
   url_scheme: "invalidUrlScheme",
   url_host: "invalidUrlHost",
   url_userinfo: "invalidUrlUserinfo",
+  url_query: "invalidUrlQuery",
   url_public_ip: "invalidUrlPublicIp",
   url_http: "invalidUrlHttp",
   url_egress: "invalidUrlEgress",

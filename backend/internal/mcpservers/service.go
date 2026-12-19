@@ -42,8 +42,9 @@ const (
 	ReasonNameReserved = "name_reserved" // name: flow, Flow's own MCP server in every session
 	ReasonURLFormat    = "url_format"    // url: not a URL, or a port out of range
 	ReasonURLScheme    = "url_scheme"    // url: neither https nor http
-	ReasonURLHost      = "url_host"      // url: no host
+	ReasonURLHost      = "url_host"      // url: no host, or one that is no plain DNS name (a wildcard, an empty label)
 	ReasonURLUserInfo  = "url_userinfo"  // url: carries user info
+	ReasonURLQuery     = "url_query"     // url: carries a query or fragment (a token belongs in a header)
 	ReasonURLPublicIP  = "url_public_ip" // url: a public IP address instead of a host name
 	ReasonURLHTTP      = "url_http"      // url: http to a host that is not local or private
 	ReasonURLEgress    = "url_egress"    // url: a host egress takes no rule for (a single label)
@@ -59,11 +60,13 @@ const ReservedName = "flow"
 var (
 	nameRE   = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,47}$`)
 	headerRE = regexp.MustCompile("^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$")
+	// labelRE is one label of a plain DNS host name, lower case (egress.NormalizeHost).
+	labelRE = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 )
 
-// Rules is what Service needs of egress: storing an allow rule.
+// Rules is what Service needs of egress: storing a global allow rule, one no project's delete takes.
 type Rules interface {
-	Put(ctx context.Context, r egress.RuleRow) (egress.RuleRow, error)
+	AllowGlobal(ctx context.Context, host string, port int) (egress.RuleRow, error)
 }
 
 // Service keeps the MCP servers.
@@ -287,7 +290,9 @@ func (e endpoint) same(o endpoint) bool {
 
 // checkURL takes https to any host name, and http only to localhost, a loopback or a private address: a token in a
 // header must not cross the internet in clear. An IP literal must be local or private, in either scheme: egress
-// allows by host name only (an address rule can only block), so a public address would never be reached.
+// allows by host name only (an address rule can only block), so a public address would never be reached. A host name
+// must be a plain one: a '*' would become a wildcard global allow. A query or fragment is refused: the URL is shown
+// in clear and written to spec.json, so a token there would leak.
 func checkURL(raw string) (string, endpoint, error) {
 	bad := func(reason string) (string, endpoint, error) {
 		return "", endpoint{}, &InvalidError{Field: "url", Reason: reason}
@@ -303,6 +308,8 @@ func checkURL(raw string) (string, endpoint, error) {
 		return bad(ReasonURLHost)
 	case u.User != nil:
 		return bad(ReasonURLUserInfo)
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawFragment != "":
+		return bad(ReasonURLQuery)
 	}
 	host := egress.NormalizeHost(u.Hostname())
 	port := 443
@@ -325,11 +332,26 @@ func checkURL(raw string) (string, endpoint, error) {
 			return bad(ReasonURLPublicIP)
 		}
 		local = true
+	} else if !plainHost(host) {
+		return bad(ReasonURLHost)
 	}
 	if u.Scheme == "http" && !local {
 		return bad(ReasonURLHTTP)
 	}
 	return u.String(), endpoint{host: host, port: port, rule: !local && !literal}, nil
+}
+
+// plainHost reports whether host is a DNS name of letters, digits and hyphens in non-empty labels.
+func plainHost(host string) bool {
+	if host == "" || len(host) > 253 {
+		return false
+	}
+	for label := range strings.SplitSeq(host, ".") {
+		if !labelRE.MatchString(label) {
+			return false
+		}
+	}
+	return true
 }
 
 // sealHeaders checks in and builds the rows to store, sealing sensitive values. A sensitive header without a value
@@ -385,12 +407,25 @@ func (s *Service) allow(ctx context.Context, e endpoint) error {
 		return nil
 	}
 	// RulePort: 443 and 80 are the rule for both (port 0), as the egress view shows host:443 for one asked.
-	_, err := s.Egress.Put(ctx, egress.RuleRow{Pattern: e.host, Port: egress.RulePort(e.port), Verdict: egress.Allow})
+	_, err := s.Egress.AllowGlobal(ctx, e.host, egress.RulePort(e.port))
 	var ie egress.ErrInvalid
 	if errors.As(err, &ie) {
 		return &InvalidError{Field: "url", Reason: ReasonURLEgress}
 	}
 	return err
+}
+
+// nameFree is ErrNameTaken when a server other than id carries name. Asked before the egress rule is put, so a
+// refused save leaves none; the store's UNIQUE constraint stays the guard against a save racing this one.
+func (s *Service) nameFree(ctx context.Context, name, id string) error {
+	list, err := s.Store.List(ctx)
+	if err != nil {
+		return err
+	}
+	if slices.ContainsFunc(list, func(sv Server) bool { return sv.Name == name && sv.ID != id }) {
+		return ErrNameTaken
+	}
+	return nil
 }
 
 // Add stores a new server, after allowing its host:port in egress; ErrNameTaken when its name is in use.
@@ -405,6 +440,9 @@ func (s *Service) Add(ctx context.Context, in Input) (View, error) {
 	}
 	headers, err := s.sealHeaders(in.Headers, nil)
 	if err != nil {
+		return View{}, err
+	}
+	if err := s.nameFree(ctx, name, ""); err != nil {
 		return View{}, err
 	}
 	if err := s.allow(ctx, ep); err != nil {
@@ -446,6 +484,11 @@ func (s *Service) Update(ctx context.Context, id string, p Patch) (View, error) 
 	}
 	if p.Headers != nil {
 		if next.Headers, err = s.sealHeaders(p.Headers, cur.Headers); err != nil {
+			return View{}, err
+		}
+	}
+	if next.Name != cur.Name {
+		if err := s.nameFree(ctx, next.Name, id); err != nil {
 			return View{}, err
 		}
 	}

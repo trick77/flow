@@ -23,6 +23,9 @@ type RuleStore interface {
 	// PutRule stores r, replacing the verdict of a rule with the same pattern and port; the replaced rule keeps its
 	// first asker. ErrNoProject for a project that is not there.
 	PutRule(ctx context.Context, r RuleRow) (RuleRow, error)
+	// PutGlobalRule stores r like PutRule, but the stored rule ends up with no project and no session, a replaced
+	// one's included: a project's delete must not take it (cascade).
+	PutGlobalRule(ctx context.Context, r RuleRow) (RuleRow, error)
 	// DeleteRule removes the rule; ErrNotFound when there is none.
 	DeleteRule(ctx context.Context, id int64) error
 	Mode(ctx context.Context) (Mode, error)
@@ -66,6 +69,18 @@ func (s SQL) Rules(ctx context.Context) ([]RuleRow, error) {
 // PutRule implements RuleStore. The project's existence is checked in the statement's transaction: a project
 // deleted meanwhile fails it instead of the foreign key.
 func (s SQL) PutRule(ctx context.Context, r RuleRow) (RuleRow, error) {
+	return s.putRule(ctx, r, `project_id = coalesce(egress_rules.project_id, excluded.project_id),
+		session_id = coalesce(egress_rules.session_id, excluded.session_id)`)
+}
+
+// PutGlobalRule implements RuleStore.
+func (s SQL) PutGlobalRule(ctx context.Context, r RuleRow) (RuleRow, error) {
+	r.ProjectID, r.SessionID = "", ""
+	return s.putRule(ctx, r, `project_id = NULL, session_id = NULL`)
+}
+
+// putRule inserts r; owner is the SET clause for project_id and session_id when the rule is there already.
+func (s SQL) putRule(ctx context.Context, r RuleRow, owner string) (RuleRow, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return RuleRow{}, err
@@ -85,9 +100,7 @@ func (s SQL) PutRule(ctx context.Context, r RuleRow) (RuleRow, error) {
 	}
 	out, err := scanRule(tx.QueryRowContext(ctx, `INSERT INTO egress_rules (kind, pattern, port, verdict, project_id,
 		session_id, from_env, asked, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (pattern, coalesce(port, 0)) DO UPDATE SET verdict = excluded.verdict,
-		project_id = coalesce(egress_rules.project_id, excluded.project_id),
-		session_id = coalesce(egress_rules.session_id, excluded.session_id),
+		ON CONFLICT (pattern, coalesce(port, 0)) DO UPDATE SET verdict = excluded.verdict, `+owner+`,
 		asked = egress_rules.asked OR excluded.asked
 		RETURNING `+ruleColumns, string(r.Kind), r.Pattern, sql.NullInt64{Int64: int64(r.Port), Valid: r.Port != 0},
 		string(r.Verdict),

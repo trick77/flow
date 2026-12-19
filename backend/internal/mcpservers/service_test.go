@@ -30,7 +30,8 @@ type fakeRules struct {
 	fail   error
 }
 
-func (f *fakeRules) Put(ctx context.Context, r egress.RuleRow) (egress.RuleRow, error) {
+func (f *fakeRules) AllowGlobal(ctx context.Context, host string, port int) (egress.RuleRow, error) {
+	r := egress.RuleRow{Pattern: host, Port: port, Verdict: egress.Allow}
 	list, err := f.st.List(ctx)
 	if err != nil {
 		return egress.RuleRow{}, err
@@ -204,6 +205,15 @@ func TestAdd_validation(t *testing.T) {
 		{"srv", "https://u:p@mcp.example.com", nil, "url"},
 		{"srv", "https://mcp.example.com:99999", nil, "url"},
 		{"srv", "https://exa mple.com/%zz", nil, "url"},
+		{"srv", "https://*.co.uk/mcp", nil, "url"},
+		{"srv", "https://mcp*.example.com/mcp", nil, "url"},
+		{"srv", "https://mcp..example.com/mcp", nil, "url"},
+		{"srv", "https://.example.com/mcp", nil, "url"},
+		{"srv", "https://mcp_x.example.com/mcp", nil, "url"},
+		{"srv", "https://-mcp.example.com/mcp", nil, "url"},
+		{"srv", "https://mcp.example.com/mcp?token=abc", nil, "url"},
+		{"srv", "https://mcp.example.com/mcp?", nil, "url"},
+		{"srv", "https://mcp.example.com/mcp#token", nil, "url"},
 		{"srv", ok, []HeaderInput{{Name: "Bad Name", Value: "x"}}, "headers"},
 		{"srv", ok, []HeaderInput{{Name: "X-A:", Value: "x"}}, "headers"},
 		{"srv", ok, []HeaderInput{{Name: "", Value: "x"}}, "headers"},
@@ -227,8 +237,15 @@ func TestAdd_validation(t *testing.T) {
 	if list, _ := f.st.List(t.Context()); len(list) != 0 {
 		t.Errorf("a refused server was stored: %+v", list)
 	}
-	for i, u := range []string{"https://mcp.example.com", "http://localhost:8080/mcp", "http://127.0.0.1:3000",
-		"http://10.1.2.3/mcp", "http://192.168.1.5:9000", "https://172.16.0.9", "http://[::1]:8000/mcp",
+	for u, reason := range map[string]string{"https://*.co.uk/mcp": ReasonURLHost,
+		"https://a.example.com/?key=1": ReasonURLQuery} {
+		var ie *InvalidError
+		if _, err := f.svc.Add(t.Context(), Input{Name: "srv", URL: u}); !errors.As(err, &ie) || ie.Reason != reason {
+			t.Errorf("%s: err = %v, want %s", u, err, reason)
+		}
+	}
+	for i, u := range []string{"https://mcp.example.com", "https://MCP-1.Example.com./mcp",
+		"http://localhost:8080/mcp", "http://127.0.0.1:3000", "http://10.1.2.3/mcp", "http://192.168.1.5:9000", "https://172.16.0.9", "http://[::1]:8000/mcp",
 		"http://[fd00::1]/mcp", "http://169.254.1.1/mcp"} {
 		if _, err := f.svc.Add(t.Context(), Input{Name: "ok-" + string(rune('a'+i)), URL: u}); err != nil {
 			t.Errorf("%s refused: %v", u, err)
@@ -304,6 +321,30 @@ func TestEgress_putFailsNothingStored(t *testing.T) {
 	}
 }
 
+// A name in use is refused before the egress rule is put, on add and on rename.
+func TestEgress_nameTakenPutsNoRule(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.svc.Add(t.Context(), github()); err != nil {
+		t.Fatal(err)
+	}
+	other, err := f.svc.Add(t.Context(), Input{Name: "other", URL: "https://other.example.com/mcp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := github()
+	in.URL = "https://new.example.com/mcp"
+	if _, err := f.svc.Add(t.Context(), in); !errors.Is(err, ErrNameTaken) {
+		t.Errorf("Add = %v, want ErrNameTaken", err)
+	}
+	if _, err := f.svc.Update(t.Context(), other.ID, Patch{Name: ptr("github"),
+		URL: ptr("https://new.example.com/mcp")}); !errors.Is(err, ErrNameTaken) {
+		t.Errorf("Update = %v, want ErrNameTaken", err)
+	}
+	if got := f.rules.got(); len(got) != 2 {
+		t.Errorf("puts = %+v, want only the two saved servers'", got)
+	}
+}
+
 // With egress's real service: the rule shows as a global allow for host and 443/80, and a second server on the
 // same host adds none.
 func TestEgress_realRule(t *testing.T) {
@@ -314,6 +355,11 @@ func TestEgress_realRule(t *testing.T) {
 	}
 	t.Cleanup(eg.Close)
 	f.svc.Egress = eg
+	// A project asked for the host before: the server's rule takes it over as global, so p1's delete keeps it.
+	if _, err := eg.Put(t.Context(), egress.RuleRow{Pattern: "api.githubcopilot.com", Verdict: egress.Allow,
+		ProjectID: "p1", SessionID: "s1"}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.svc.Add(t.Context(), github()); err != nil {
 		t.Fatal(err)
 	}
@@ -329,6 +375,15 @@ func TestEgress_realRule(t *testing.T) {
 	if r := rules[0]; r.Pattern != "api.githubcopilot.com" || r.Port != 0 || r.Verdict != egress.Allow ||
 		r.ProjectID != "" || r.SessionID != "" {
 		t.Errorf("rule = %+v", r)
+	}
+	if _, err := f.st.DB.ExecContext(t.Context(), `DELETE FROM projects WHERE id = 'p1'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := eg.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if rules := eg.RuleList(); len(rules) != 1 {
+		t.Errorf("rules after the project's delete = %+v, want the server's", rules)
 	}
 }
 

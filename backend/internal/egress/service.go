@@ -505,6 +505,40 @@ func (s *Service) Put(ctx context.Context, r RuleRow) (RuleRow, error) {
 	return out, err
 }
 
+// AllowGlobal stores an allow rule for a single host and port (0: 443 and 80) that belongs to no project or session,
+// one already there for them included: a central MCP server's (internal/mcpservers), which every session reaches
+// through the transparent way out, and which a project's delete must not take (cascade). A deny there is turned into
+// the allow, as Put would, and logged. ErrInvalid for a glob, an address or a bad host or port.
+func (s *Service) AllowGlobal(ctx context.Context, host string, port int) (RuleRow, error) {
+	r := RuleRow{Kind: KindHost, Pattern: NormalizeHost(strings.TrimSpace(host)), Port: port, Verdict: Allow}
+	if _, ok, err := ParseNet(r.Pattern); ok || err != nil {
+		return RuleRow{}, ErrInvalid{Field: "pattern", Why: "an address can only be blocked"}
+	}
+	switch {
+	case strings.Contains(r.Pattern, "*") || !ValidPattern(r.Pattern):
+		return RuleRow{}, ErrInvalid{Field: "pattern"}
+	case r.Port < 0 || r.Port > 65535:
+		return RuleRow{}, ErrInvalid{Field: "port"}
+	}
+	r.Port = RulePort(r.Port)
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if slices.ContainsFunc(s.RuleList(), func(c RuleRow) bool {
+		return c.Kind == KindHost && c.Pattern == r.Pattern && c.Port == r.Port && c.Verdict == Deny
+	}) {
+		s.log().Info("egress deny rule turned into a global allow", "host", r.Pattern, "port", r.Port)
+	}
+	r.CreatedAt = s.now()
+	out, err := s.Store.PutGlobalRule(ctx, r)
+	if err != nil {
+		return RuleRow{}, err
+	}
+	s.log().Info("egress rule stored", "pattern", out.Pattern, "port", out.Port, "verdict", out.Verdict,
+		"project", out.ProjectID)
+	s.Hosts.Want(out.Pattern)
+	return out, s.Reload(ctx)
+}
+
 // withOwner is r as it replaces covered. A project's delete takes its rules (cascade): the glob keeps a project only
 // when every rule it replaces had that one (r's own, when it names one), or one project's delete would take rules
 // another project or the owner by hand added. Its session is r's, else the oldest covered rule's (RuleList is newest

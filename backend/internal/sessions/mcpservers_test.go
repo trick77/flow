@@ -81,7 +81,8 @@ func TestSpec_mcpServers(t *testing.T) {
 	}}}
 	r.svc.MCP = f
 	want := []flowdproto.MCPServerRef{
-		{Name: "github", URL: "https://api.githubcopilot.com/mcp/", HeaderNames: []string{"Authorization", "X-Toolsets"}},
+		{Name: "github", URL: "https://api.githubcopilot.com/mcp/", HeaderNames: []string{"Authorization", "X-Toolsets"},
+			SecretHeaders: []string{"Authorization"}},
 		{Name: "zeta", URL: "https://zeta.example.com/mcp"},
 	}
 	for _, id := range []string{lead, specID, "fork"} {
