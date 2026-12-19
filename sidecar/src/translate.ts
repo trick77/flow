@@ -656,12 +656,6 @@ export class Translator {
     }
   }
 
-  // seedStreamMessage sets the open stream message as a message_start would
-  // (tests that start mid-stream).
-  seedStreamMessage(id: string, parentTool = ""): void {
-    this.streamMessages.set(parentTool, id);
-  }
-
   // progress is a task_progress's pass-through, at most one per task per
   // TASK_PROGRESS_INTERVAL_MS: a workflow reports every step of every agent,
   // and each pass-through is a line in the log. One within the interval is

@@ -60,7 +60,7 @@ import {
   type ToolRequest,
 } from "./requests.js";
 import { Schedules } from "./schedules.js";
-import { obj, str } from "./util.js";
+import { errorText, obj, setTimer, str } from "./util.js";
 import {
   answeredMessages,
   messageName,
@@ -84,14 +84,13 @@ export interface SessionDeps {
   record?: (entry: Record<string, unknown>) => void;
   env: Record<string, string | undefined>;
   stderr: (data: string) => void;
-  now?: () => number;
-  // interruptGraceMs: how long a turn may take to end after interrupt()
-  // before the sidecar ends it itself and closes the query.
-  interruptGraceMs?: number;
-  // setTimer runs fn after ms and returns its cancel; setTimeout by default
-  // (tests fire it by hand).
-  setTimer?: (fn: () => void, ms: number) => () => void;
 }
+
+// INTERRUPT_GRACE_MS: how long a turn may take to end after interrupt()
+// before the sidecar ends it itself and closes the query, the same for a
+// shutdown. Equal to SidecarInterruptGrace of backend/internal/host/claude,
+// which the host waits past before its SIGTERM.
+export const INTERRUPT_GRACE_MS = 30_000;
 
 // EXPIRY_CHECK_MS: the longest wait of the schedule expiry timer; it looks
 // again then (setTimeout cannot wait the 30 days a cron lives).
@@ -106,13 +105,8 @@ const ROW_WAIT_MS = 1000;
 // HELD_WAIT_MS: how long a steered message stays held with no turn open and
 // no word of Claude Code's about it. HELD_CLOSE_MS: how long a shutdown waits
 // for the word about the last ones before it closes the query.
-const HELD_WAIT_MS = 30_000;
+export const HELD_WAIT_MS = 30_000;
 const HELD_CLOSE_MS = 1000;
-
-function setTimer(fn: () => void, ms: number): () => void {
-  const t = setTimeout(fn, ms);
-  return () => clearTimeout(t);
-}
 
 // Channel is the SDK's prompt stream: user messages pushed as turns start.
 class Channel<T> implements AsyncIterable<T> {
@@ -525,7 +519,7 @@ export class Session {
   constructor(spec: StartSpec, deps: SessionDeps) {
     this.spec = spec;
     this.deps = deps;
-    this.now = deps.now ?? Date.now;
+    this.now = Date.now;
     this.schedules = new Schedules(this.now);
     this.mode = spec.mode;
     this.modeCap = spec.modeCap;
@@ -812,7 +806,7 @@ export class Session {
     this.heldCancel?.();
     this.heldCancel = undefined;
     if (this.held.size === 0) return;
-    this.heldCancel = (this.deps.setTimer ?? setTimer)(() => {
+    this.heldCancel = setTimer(() => {
       this.heldCancel = undefined;
       // A turn runs again: its end looks at them.
       if (this.turn !== undefined) return;
@@ -1271,7 +1265,7 @@ export class Session {
     const at = this.schedules.nextExpiry();
     if (at === undefined) return;
     const ms = Math.min(Math.max(0, at - this.now()), EXPIRY_CHECK_MS);
-    this.expiryCancel = (this.deps.setTimer ?? setTimer)(() => {
+    this.expiryCancel = setTimer(() => {
       this.expiryCancel = undefined;
       this.schedules.expire();
       void this.publishSchedules();
@@ -1284,7 +1278,7 @@ export class Session {
     if (this.progressCancel !== undefined) return;
     const due = this.translator.progressDue();
     if (due === undefined) return;
-    this.progressCancel = (this.deps.setTimer ?? setTimer)(
+    this.progressCancel = setTimer(
       () => {
         this.progressCancel = undefined;
         void this.flushProgress();
@@ -1775,7 +1769,7 @@ export class Session {
         if (this.turn !== turn) return;
         this.deps.log("turn did not end after interrupt; closing the query");
         q.close();
-      }, this.deps.interruptGraceMs ?? 30_000);
+      }, INTERRUPT_GRACE_MS);
     }
     const dropped = await this.stopQuery(q, turn);
     if (this.turn !== turn || (turn.unsent ?? 0) > 0) return;
@@ -2465,7 +2459,7 @@ export class Session {
     if (this.turn === undefined) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const grace = new Promise<void>((r) => {
-      timer = setTimeout(r, this.deps.interruptGraceMs ?? 30_000);
+      timer = setTimeout(r, INTERRUPT_GRACE_MS);
     });
     const ended = this.idle();
     void this.interrupt(false);
@@ -2491,8 +2485,4 @@ function expiredDraft(p: Pending): EventDraft {
       return { kind: "permission.resolved", data };
     }
   }
-}
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
 }

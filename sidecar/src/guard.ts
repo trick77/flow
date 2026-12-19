@@ -22,14 +22,15 @@ import type {
   HookJSONOutput,
 } from "@anthropic-ai/claude-agent-sdk";
 
+import { byteLength, MAX_LINE } from "./limits.js";
 import { commandParts, joinLines, shellWords } from "./shell.js";
-import { obj, str } from "./util.js";
+import { obj, setTimer, str } from "./util.js";
 
 // GUARD_DEADLINE_MS: the host reads git in every worktree (bounded at 5 s)
 // before it answers.
 export const GUARD_DEADLINE_MS = 30_000;
-// MAX_LINE: the host's request line limit (event.MaxLine).
-const MAX_LINE = 1 << 20;
+// GUARD_HOOK_TIMEOUT_S: the matcher's own limit, past the deadline.
+const GUARD_HOOK_TIMEOUT_S = GUARD_DEADLINE_MS / 1000 + 30;
 const MAX_ANSWER = 16 << 10;
 
 const UNREACHABLE =
@@ -57,12 +58,11 @@ export interface Verdict {
 
 // askHost sends one request line to the host at socket and resolves with its
 // answer, or undefined on any failure: no socket, the host gone, a bad or
-// error answer, the abort, the deadline.
+// error answer, the abort, GUARD_DEADLINE_MS.
 function askHost(
   socket: string,
   line: string,
   signal: AbortSignal,
-  deadlineMs: number,
 ): Promise<Record<string, unknown> | undefined> {
   return new Promise((resolve) => {
     if (signal.aborted) {
@@ -75,14 +75,13 @@ function askHost(
     const finish = (a: Record<string, unknown> | undefined): void => {
       if (done) return;
       done = true;
-      clearTimeout(t);
+      cancel();
       signal.removeEventListener("abort", onAbort);
       conn.destroy();
       resolve(a);
     };
     const onAbort = (): void => finish(undefined);
-    const t = setTimeout(() => finish(undefined), deadlineMs);
-    t.unref();
+    const cancel = setTimer(() => finish(undefined), GUARD_DEADLINE_MS);
     signal.addEventListener("abort", onAbort, { once: true });
     conn.on("error", () => finish(undefined));
     conn.on("close", () => finish(undefined));
@@ -115,7 +114,6 @@ export async function check(
   socket: string,
   command: string,
   signal: AbortSignal,
-  deadlineMs = GUARD_DEADLINE_MS,
   cwd = "",
 ): Promise<Verdict> {
   const unreachable: Verdict = { deny: true, reason: UNREACHABLE };
@@ -127,10 +125,10 @@ export async function check(
       op: "course_check",
       check: { command, ...(cwd !== "" && { cwd }) },
     }) + "\n";
-  if (Buffer.byteLength(line) > MAX_LINE) {
+  if (byteLength(line) > MAX_LINE) {
     return { deny: true, reason: TOO_LONG };
   }
-  const c = obj((await askHost(socket, line, signal, deadlineMs))?.check);
+  const c = obj((await askHost(socket, line, signal))?.check);
   if (c === undefined) return unreachable;
   return c.deny === true
     ? { deny: true, reason: str(c.reason) ?? UNREACHABLE }
@@ -139,13 +137,13 @@ export async function check(
 
 // guardHook denies a Bash call the host refuses; subagents' calls too, a
 // merge is a merge whoever runs it.
-export function guardHook(socket: string, deadlineMs?: number): HookCallback {
+export function guardHook(socket: string): HookCallback {
   return async (input, _id, o): Promise<HookJSONOutput> => {
     if (input.hook_event_name !== "PreToolUse") return {};
     if (input.tool_name !== "Bash") return {};
     const command = str(obj(input.tool_input)?.command);
     if (command === undefined || !mayMerge(command)) return {};
-    const v = await check(socket, command, o.signal, deadlineMs, input.cwd);
+    const v = await check(socket, command, o.signal, input.cwd);
     return v.deny ? deny(v.reason ?? UNREACHABLE) : {};
   };
 }
@@ -443,10 +441,9 @@ export const SPEC_SEND_REFUSED =
 export async function planChecked(
   socket: string,
   signal: AbortSignal,
-  deadlineMs = GUARD_DEADLINE_MS,
 ): Promise<boolean | undefined> {
   const line = JSON.stringify({ id: "plan", op: "plan_check" }) + "\n";
-  const p = obj((await askHost(socket, line, signal, deadlineMs))?.plan);
+  const p = obj((await askHost(socket, line, signal))?.plan);
   return typeof p?.checked === "boolean" ? p.checked : undefined;
 }
 
@@ -466,17 +463,12 @@ export function deny(reason: string): HookJSONOutput {
 // failed or not yet answered, lets the plan through (the role text: one
 // retry, then ask the owner; the course shows the check missing), only a
 // cycle with no ended reviewer call is denied, one still in flight too.
-export function specPlanHook(
-  socket: string | undefined,
-  deadlineMs?: number,
-): HookCallback {
+export function specPlanHook(socket: string | undefined): HookCallback {
   return async (input, _id, o): Promise<HookJSONOutput> => {
     if (input.hook_event_name !== "PreToolUse") return {};
     if (input.tool_name !== "ExitPlanMode") return {};
     const checked =
-      socket === undefined
-        ? undefined
-        : await planChecked(socket, o.signal, deadlineMs);
+      socket === undefined ? undefined : await planChecked(socket, o.signal);
     if (checked === true) return {};
     return deny(checked === false ? PLAN_UNCHECKED : PLAN_UNREACHABLE);
   };
@@ -499,14 +491,13 @@ export function specSendHook(): HookCallback {
 // blocks the call.
 export function specMatchers(
   socket: string | undefined,
-  deadlineMs?: number,
 ): HookCallbackMatcher[] {
   return [
     specGuardMatcher(),
     {
       matcher: "ExitPlanMode",
-      hooks: [specPlanHook(socket, deadlineMs)],
-      timeout: Math.ceil((deadlineMs ?? GUARD_DEADLINE_MS) / 1000) + 30,
+      hooks: [specPlanHook(socket)],
+      timeout: GUARD_HOOK_TIMEOUT_S,
       onFailure: "block",
     },
     { matcher: "SendMessage", hooks: [specSendHook()], onFailure: "block" },
@@ -537,14 +528,11 @@ export function fromSpecMatcher(): HookCallbackMatcher {
 }
 
 // guardMatcher blocks the call when the hook itself fails: fail closed.
-export function guardMatcher(
-  socket: string,
-  deadlineMs?: number,
-): HookCallbackMatcher {
+export function guardMatcher(socket: string): HookCallbackMatcher {
   return {
     matcher: "Bash",
-    hooks: [guardHook(socket, deadlineMs)],
-    timeout: Math.ceil((deadlineMs ?? GUARD_DEADLINE_MS) / 1000) + 30,
+    hooks: [guardHook(socket)],
+    timeout: GUARD_HOOK_TIMEOUT_S,
     onFailure: "block",
   };
 }

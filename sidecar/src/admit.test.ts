@@ -10,45 +10,32 @@ import type {
   PermissionResult,
   SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { admit, Admission, commandDir, type SetTimer } from "./admit.js";
+import { ADMIT_DEADLINE_MS, admit, Admission, commandDir } from "./admit.js";
 import { FakeFlowd } from "./testing/flowd.js";
-
-// manualTimer is a deadline that runs out only when the test says.
-function manualTimer() {
-  const pending = new Set<() => void>();
-  const set: SetTimer = (fn) => {
-    pending.add(fn);
-    return () => pending.delete(fn);
-  };
-  return {
-    set,
-    fire: () => {
-      for (const f of [...pending]) {
-        pending.delete(f);
-        f();
-      }
-    },
-  };
-}
 
 const REQ = { toolId: "tu1", command: "make check", repo: "flow" };
 
 let f: FakeFlowd;
-let tm: ReturnType<typeof manualTimer>;
 beforeEach(async () => {
   f = await FakeFlowd.start();
-  tm = manualTimer();
 });
 afterEach(async () => {
+  vi.useRealTimers();
   await f.stop();
 });
+
+// fakeClock fakes the timers from here: a deadline runs out only when the
+// test advances the clock.
+function fakeClock(): void {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+}
 
 describe("admit", () => {
   it("waits for the grant, reports a finished command done, then closes", async () => {
     let resolved = false;
-    const p = admit(f.path, REQ, new AbortController().signal, 1, tm.set);
+    const p = admit(f.path, REQ, new AbortController().signal);
     void p.then(() => (resolved = true));
     const c = await f.next();
     expect(c.req).toEqual({ op: "admit", ...REQ });
@@ -65,9 +52,10 @@ describe("admit", () => {
   });
 
   it("gives up at its deadline and closes", async () => {
-    const p = admit(f.path, REQ, new AbortController().signal, 1, tm.set);
+    fakeClock();
+    const p = admit(f.path, REQ, new AbortController().signal);
     const c = await f.next();
-    tm.fire();
+    vi.advanceTimersByTime(ADMIT_DEADLINE_MS);
     expect(await p).toBeNull();
     await c.closed;
   });
@@ -78,8 +66,6 @@ describe("admit", () => {
       join(tmpdir(), "no-such-flowd.sock"),
       REQ,
       new AbortController().signal,
-      1,
-      tm.set,
     );
     expect(await p).toBeNull();
   });
@@ -90,7 +76,7 @@ describe("admit", () => {
     // A bad answer: the call runs.
     ["garbage", "not json"],
   ])("returns at once with no ticket on: %s", async (_, line) => {
-    const p = admit(f.path, REQ, new AbortController().signal, 1, tm.set);
+    const p = admit(f.path, REQ, new AbortController().signal);
     const c = await f.next();
     c.answer(line);
     expect(await p).toBeNull();
@@ -171,7 +157,7 @@ describe("Admission", () => {
   const signal = new AbortController().signal;
 
   beforeEach(() => {
-    a = new Admission(f.path, { timer: tm.set });
+    a = new Admission(f.path);
     hooks = a.hooks();
     outputs.length = 0;
   });
@@ -313,9 +299,10 @@ describe("Admission", () => {
   });
 
   it("lets the call run when the hook's deadline runs out", async () => {
+    fakeClock();
     const p = run("PreToolUse", pre("Bash", "tu1"), "tu1");
     const c = await f.next();
-    tm.fire();
+    vi.advanceTimersByTime(ADMIT_DEADLINE_MS);
     expect(await p).toEqual({});
     await c.closed;
   });

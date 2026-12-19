@@ -13,6 +13,7 @@ import { fitDraft } from "./limits.js";
 import { parseStartSpec, START_KIND, type StartSpec } from "./options.js";
 import { Session, type QueryFn } from "./session.js";
 import { notice } from "./translate.js";
+import { errorText } from "./util.js";
 
 // DraftWriter writes one draft per line in call order and waits for the pipe
 // to drain when it is full, so a slow reader slows the session down instead
@@ -84,9 +85,7 @@ export function recorder(path: string, log: (msg: string) => void) {
       );
     } catch (err) {
       failed = true;
-      log(
-        `recording stopped: ${err instanceof Error ? err.message : String(err)}`,
-      );
+      log(`recording stopped: ${errorText(err)}`);
     }
   };
 }
@@ -203,8 +202,6 @@ export interface SidecarDeps {
   recordPath?: string;
   // signal ends the sidecar as a closed stdin does (SIGTERM).
   signal?: AbortSignal;
-  interruptGraceMs?: number;
-  now?: () => number;
 }
 
 // runSidecar serves one session until stdin closes or a host.shutdown is
@@ -270,10 +267,6 @@ export async function runSidecar(
           stderr: (data) => {
             io.stderr.write(data);
           },
-          ...(deps.now !== undefined && { now: deps.now }),
-          ...(deps.interruptGraceMs !== undefined && {
-            interruptGraceMs: deps.interruptGraceMs,
-          }),
         });
         continue;
       case "command":

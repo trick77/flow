@@ -19,3 +19,16 @@ export function str(v: unknown): string | undefined {
 export function numOf(v: unknown): number | undefined {
   return typeof v === "number" && Number.isFinite(v) ? v : undefined;
 }
+
+// errorText is a caught error's message.
+export function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+// setTimer runs fn after ms and returns its cancel. A deadline, grace or
+// wait never keeps the sidecar alive: stdin does.
+export function setTimer(fn: () => void, ms: number): () => void {
+  const t = setTimeout(fn, ms);
+  t.unref();
+  return () => clearTimeout(t);
+}

@@ -187,7 +187,11 @@ describe("contract/fixtures/mapping/claude.jsonl", () => {
         const tr = translator();
         // The fixtures are single messages: the state a stream would have
         // built is seeded (the open stream message, an interrupt).
-        if (c.in.type === "stream_event") tr.seedStreamMessage("msg_01");
+        if (c.in.type === "stream_event") {
+          tr.translate(
+            stream({ type: "message_start", message: { id: "msg_01" } }),
+          );
+        }
         const t = turn({ interrupted: c.case.includes("interrupted") });
         drafts = tr.translate(c.in as unknown as SDKMessage, t).drafts;
       }
