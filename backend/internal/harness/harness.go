@@ -14,7 +14,7 @@ const (
 
 // Pins are the versions deploy/image/versions.sh puts in the image (CLAUDE_VERSION, OPENCODE_VERSION); TestPins
 // fails when they differ.
-var Pins = map[string]string{Claude: "2.1.352", OpenCode: "2.6.3"}
+var Pins = map[string]string{Claude: "2.1.353", OpenCode: "2.6.4"}
 
 // IDs in display order.
 var IDs = []string{Claude, OpenCode}
