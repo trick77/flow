@@ -1,7 +1,7 @@
 # Lessons learned
 
 What went wrong while Flow was built, what was tried and dropped, and what follows from it. Period: 26.11. to
-18.12.2026, releases 0.1.0 to 0.1.283. Dates are 2026, numbers are pull requests of this repository.
+18.12.2026, releases 0.1.0 to 0.1.283, plus the cost measurement of 19.12. Dates are 2026, numbers are pull requests of this repository.
 
 ## Summary
 
@@ -26,7 +26,7 @@ source that proves it. The UI comes second, almost only through rebuilds.
 | 5. Tests under load | 15 | 0 |
 | 6. Speed | 7 | 0 |
 | 7. Egress and secrets | 11 | 1 |
-| 8. Cost, figures, diffs | 6 | 0 |
+| 8. Cost, figures, diffs | 7 | 0 |
 | 9. Release and deploy chain | 6 | 0 |
 | 10. Unattended runs and GitHub | 5 | 0 |
 | 11. Working with the owner | 9 | 0 |
@@ -327,8 +327,27 @@ Figures were right in the simple case and wrong as soon as subagents, a resume, 
 | 9.12. | A one-line session showed 101 changed files; after the first fix still +80 −50 instead of +1 −1 | #216, #218 |
 | 10.12. | Savings were missing as soon as one turn had no cost | #247 |
 | 12./13.12. | The running turn was missing from cost and time | #310, #349 |
+| 19.12. | An orchestrated session's spend on the top model was blamed on the orchestrator reading its context again at every wait. Measured on three sessions (35.60 $ on that model): the code review 69 %, writing the orchestrator's cache 18 %, its output 8 %, reading the cache 4 %, waits that ran out about 1 %. The `code-review` skill runs on its caller's model, which nothing showed. It now runs in a subagent on Opus | |
 
-**From now on:** check every new figure against a real session with subagents, a resume and a rebase.
+What the measurement showed about the prompt cache (Fable 5.2, subscription, from the `costUsd` Claude Code reports; how
+the subscription's limit weighs tokens is not known):
+
+- A cache write costs 80 times a read in the main thread (1 h lifetime), 50 times in a subagent (5 min). Output costs
+  200 times a read. A large warm context is cheap; a cold one is not.
+- A 600 s wait at 186k tokens of context costs 4 to 5 cents and keeps the cache warm. Ending the turn instead saves only
+  that, and once a unit takes over an hour the whole context is written again: 1.80 to 3.50 $.
+- The same happens when the owner writes to a session after hours, and once after 51 minutes, probably because an MCP
+  server had been added in between: a changed tool list loses the cache.
+- `turn.ended` tells who spent it: `usage` is the main thread alone, `models` everything. The difference on the session's
+  model is work that runs on it unnoticed.
+- Opus against Fable on one diff, same level: three of Fable's four findings, all the plain defects; the fourth was a
+  question to the owner. One sample, no proof.
+
+**From now on:**
+
+- Check every new figure against a real session with subagents, a resume and a rebase.
+- Split a cost by who spent it before changing anything; the plausible explanation was 1 % of the bill.
+- A skill, subagent or tool that calls a model: know which one, and show it.
 
 ## 9. Release and deploy chain
 
