@@ -1671,15 +1671,15 @@ export interface SessionCreate {
    * Start this build session from an approved spec session of the same project: its plan goes in front
    * of the first message, whose text may then be blank. A Claude build, not a composition, on whatever
    * model, from a spec session whose agent ran, that is not archived and whose last turn ended less than
-   * 24 hours ago forks that session's conversation instead, so it knows more than the plan: it works in
-   * the spec session's worktrees (worksIn, repoIds unused, no branch of its own) and its first message
-   * tells the agent to build the plan above. The text may be blank either way (sent as none; the title
-   * is the spec's, without holdMessage only). A session that is not one (unknown, another project's, not
-   * a spec, not approved), a spec session and a session another one or a schedule starts are
-   * invalid_request (field specId). One spec session, one build: a spec that has a build session
-   * (builtBy), archived or not, is conflict (field specId); a deleted build frees it. A composition
-   * (model is a composition's id) needs it, else spec_required. A build from a spec starts in auto
-   * whatever mode is sent: it never runs in plan.
+   * 24 hours ago, with repoIds the spec session's repositories, forks that session's conversation
+   * instead, so it knows more than the plan: it works in the spec session's worktrees (worksIn, no
+   * branch of its own) and its first message tells the agent to build the plan above. The text may be
+   * blank either way (sent as none; the title is the spec's, without holdMessage only). A session that
+   * is not one (unknown, another project's, not a spec, not approved), a spec session and a session
+   * another one or a schedule starts are invalid_request (field specId). One spec session, one build: a
+   * spec that has a build session (builtBy), archived or not, is conflict (field specId); a deleted
+   * build frees it. A composition (model is a composition's id) needs it, else spec_required. A build
+   * from a spec starts in auto whatever mode is sent: it never runs in plan.
    */
   specId?: string;
   /**

@@ -163,6 +163,9 @@ export const composer = {
   startQuestion: "What should we work on in <name>{{project}}</name>?",
   startHint:
     "Each repository gets a worktree from its default branch, on one new branch, when you start.",
+  // A Claude build from a spec: it forks the spec session, or starts cold.
+  startHintFromSpec:
+    "Within a day of the spec's last turn, the build knows the whole conversation and goes on in its worktrees. Later, or with other repositories, it gets the plan and new worktrees.",
   startHintNoRepo: "No repository: the session works in an empty folder.",
   repos: "Repositories in this session",
   // A project with one repository: nothing to choose.
@@ -431,6 +434,9 @@ export const composer = {
   // The model menu's note while no spec is picked: its compositions are
   // disabled.
   compositionsNeedSpec: "Orchestrating starts from a ready spec",
+  // An orchestrated build was asked for, and no composition can run.
+  compositionNone:
+    "No composition is available. Connect its agents in Settings, or pick a model that builds without review.",
   // Under the pickers: which model does what in the session chosen.
   whoOrchestrates: "{{model}} orchestrates",
   whoBuilds: "{{model}} builds",

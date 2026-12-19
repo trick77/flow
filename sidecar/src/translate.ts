@@ -843,15 +843,23 @@ export class Translator {
         };
       case "rate_limit_event": {
         const i = m.rate_limit_info;
+        const windows = (
+          i as {
+            unifiedWindows?: Record<
+              string,
+              { resetsAt?: number; utilization?: number } | undefined
+            >;
+          }
+        ).unifiedWindows;
+        const own = windows?.[i.rateLimitType ?? ""];
         const params = {
           rateLimitType: i.rateLimitType,
-          resetsAt: i.resetsAt,
-          utilization: i.utilization,
+          resetsAt: i.resetsAt ?? own?.resetsAt,
+          utilization: i.utilization ?? own?.utilization,
           surpassedThreshold: i.surpassedThreshold,
         };
         // The notice names one window; the ledger reads the others from the
         // message (hidden), or they would stand still while one warns.
-        const windows = (i as { unifiedWindows?: object }).unifiedWindows;
         const all =
           windows && Object.keys(windows).length > 0
             ? [passthrough(messageName(m), m)]

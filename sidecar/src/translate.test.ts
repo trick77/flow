@@ -1069,7 +1069,7 @@ describe("system messages and signals", () => {
         rate_limit_info: {
           status: "allowed_warning",
           rateLimitType: "seven_day",
-          utilization: 0.8,
+          surpassedThreshold: 0.75,
           unifiedWindows: {
             seven_day: { status: "allowed_warning", utilization: 0.8 },
             seven_day_overage_included: {
@@ -1081,6 +1081,8 @@ describe("system messages and signals", () => {
       }).drafts,
     );
     expect(out.map((d) => d.kind)).toEqual(["notice", "provider.passthrough"]);
+    // The named window's own reading, not only the threshold it passed.
+    expect(out[0].data).toMatchObject({ params: { utilization: "0.8" } });
     expect(out[1].data).toMatchObject({
       name: "rate_limit_event",
       display: "hidden",

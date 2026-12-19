@@ -638,6 +638,15 @@ func TestObserve_rateLimits(t *testing.T) {
 			return []event.Event{limitNotice(t, 5, t1, map[string]string{"rateLimitType": "five_hour",
 				"utilization": "0.91", "resetsAt": "1796986800"})}
 		}, []string{"5 five_hour 0.91 allowed_warning"}},
+		// The window the notice names is the notice's, the others are the check's: no window is read twice.
+		{"notice and its check", "claude", func() []event.Event {
+			raw := `{"rate_limit_info":{"status":"allowed_warning","rateLimitType":"seven_day","unifiedWindows":{` +
+				`"seven_day":{"status":"allowed_warning","utilization":0.8},` +
+				`"seven_day_overage_included":{"status":"allowed","utilization":0.97}}}}`
+			notice := map[string]string{"rateLimitType": "seven_day", "surpassedThreshold": "0.75"}
+			return []event.Event{limitNotice(t, 5, t1, notice), rateLimit(t, 6, t1.Add(time.Millisecond), event.ProviderClaude, raw),
+				limitNotice(t, 7, t2, notice), rateLimit(t, 8, t2.Add(time.Millisecond), event.ProviderClaude, raw)}
+		}, []string{"5 seven_day 0.75 allowed_warning", "6 seven_day_overage_included 0.97 allowed"}},
 		{"not claude", "opencode", func() []event.Event {
 			return []event.Event{rateLimit(t, 5, t1, event.ProviderOpencode, realRateLimit)}
 		}, nil},

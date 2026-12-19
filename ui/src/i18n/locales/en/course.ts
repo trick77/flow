@@ -273,7 +273,7 @@ export const course = {
   build: {
     simple: "New session, planned",
     simpleText:
-      "One model builds from the spec. On the spec's model, within an hour of this session's last turn, it goes on from its warm context. No steps: you ask for release or deploy when you want them.",
+      "One model builds from the spec. A Claude model knows this whole conversation when it starts within a day of the last turn. No steps: you ask for release or deploy when you want them.",
     orchestrated: "New session, reviewed",
     orchestratedText:
       "An orchestrator briefs units, has them reviewed and takes them to the merge. Worth it for larger work.",

@@ -186,7 +186,8 @@ describe("NewSession", () => {
           provider: "claude",
           limitType: "seven_day_overage_included",
           status: "allowed",
-          changedAt: "2026-12-19T10:00:00Z",
+          // Now: without a reset it counts for a week (fableFull).
+          changedAt: new Date().toISOString(),
           ...fableLimit,
         };
         return json(200, { limits: fableLimit ? [limit] : [], history: [] });
@@ -1788,6 +1789,39 @@ describe("NewSession", () => {
         specId: "limits",
         message: { text: "" },
       });
+    });
+
+    it("holds an orchestrated build without a composition until a model is picked", async () => {
+      serve(catalog);
+      view({
+        sessions,
+        specPick: { id: "limits", seq: 1, as: "orchestrated" },
+      });
+      expect(await screen.findByText(c.compositionNone)).toBeInTheDocument();
+      expect(startButton()).toBeDisabled();
+      fireEvent.click(modelButton());
+      fireEvent.click(screen.getByRole("menuitemradio", { name: /Opus 5.5/ }));
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      expect(screen.queryByText(c.compositionNone)).toBeNull();
+    });
+
+    it("begins a build on the spec's repositories, and keeps another choice", async () => {
+      serve(compCatalog);
+      const props = view({
+        sessions: sessions.map((x) =>
+          x.id === "limits" ? { ...x, repos: ["riptide-docs"] } : x,
+        ),
+        specPick: { id: "limits", seq: 1, as: "simple" },
+      });
+      expect(await screen.findByText(c.startHintFromSpec)).toBeInTheDocument();
+      const repo = (name: string) => screen.getByRole("checkbox", { name });
+      expect(repo("dev/riptide")).not.toBeChecked();
+      expect(repo("dev/riptide-docs")).toBeChecked();
+      fireEvent.click(repo("dev/riptide"));
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      fireEvent.click(startButton());
+      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+      expect(posted()).toMatchObject({ repoIds: ["r1", "r2"] });
     });
 
     it("forgets the Build step's way once the spec is taken out", async () => {

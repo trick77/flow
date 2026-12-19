@@ -346,8 +346,8 @@ against targeted escapes.
   **Fork.** A build from a spec, provider Claude on whatever model, no composition, from a spec
   session whose agent ran (`provider_session_id` known, a turn ended), not archived, its log not dropped, whose last
   turn ended less than 24 hours ago (`forkMaxAge`; the row's `status_at`, which the turn's end sets to done or failed
-  and nothing moves before the next turn), forks the spec session's conversation; any other build from a spec starts
-  cold as above. Why: the fork knows what the spec session read, ruled out and settled with the owner, a cold build
+  and nothing moves before the next turn), on the spec session's repositories (`sameRepos`; the form begins on them),
+  forks the spec session's conversation; any other build from a spec starts cold as above. Why: the fork knows what the spec session read, ruled out and settled with the owner, a cold build
   only the plan; so a large model can plan and a cheaper one build. On the spec's model within an hour the prompt cache
   is warm and the conversation nearly free; on another model or later the first request writes it into the cache anew,
   once (a few dollars at most, owner's call). Measured: a Sonnet build forked from an Opus spec ran several requests
@@ -357,7 +357,7 @@ against targeted escapes.
   `forkSession` reads the whole cached conversation exactly when the request prefix is the same (model, tool list,
   system prompt; one tool less, another role text or another cwd and it is all read again; plan → acceptEdits keeps
   the hit). The cache is keyed by the prefix, not by process or session id. No column of its own: the row has
-  `works_in` = `spec_id` and no `parent_id`, no worktrees, no branch (the create's `repoIds` are not used); it works in
+  `works_in` = `spec_id` and no `parent_id`, no worktrees, no branch; it works in
   the spec session's directory as a started session does (`sharedCwd`), diff, repos, branch and scratch directory are the spec's, no
   mock copy; its turn facts (`files.changed`, `commits.added`, `check.ran`) are read in those worktrees
   (`host.Spec.shared`; a worker's stay with its starter), and a session it starts with no repository named gets the
@@ -368,7 +368,7 @@ against targeted escapes.
   fork's own (the SDK takes `sessionId` with `resume` only with `forkSession`), later starts resume the fork's own id.
   Same prefix: the spec session's role text and `mock-writer` (`SpecRole`), the worktree note of its
   worktrees (flowd hands a works-in session the other's in `host.Spec.shared`), flow note, deploy tool and rule, the
-  spec session's kept preferences (flowd, at the fork's first start, not the profile's), model. Not: `specSession`
+  spec session's kept preferences (flowd, at the fork's first start, not the profile's); the model only when the build runs on the spec's. Not: `specSession`
   (the guard), mode and cap, the id. The role text only at the first start and at a resume while the fork's own cache
   can be warm: a resume whose last turn ended more than an hour ago (`adapterkit.CacheLife`;
   `AgentState.cacheCold`, the host's clock against its log's last `turn.ended`) reads the whole
