@@ -9,17 +9,21 @@ import {
 import { useTranslation } from "react-i18next";
 
 import {
+  activateProjectMcpServer,
   addProjectRepo,
   ApiError,
+  deactivateProjectMcpServer,
   deleteProject,
   errorCode,
   getProject,
+  listMcpServers,
   removeProjectRepo,
   retrySetup,
   updateProject,
 } from "../api";
 import type {
   ErrorCode,
+  McpServer,
   Project,
   ProjectColor,
   ProjectRepo,
@@ -71,6 +75,7 @@ export function ProjectsPage({
 }) {
   const { t } = useTranslation("projects");
   const [adding, setAdding] = useState(false);
+  const mcpServers = useMcpServers();
   return (
     <Page
       title={t("title")}
@@ -117,6 +122,7 @@ export function ProjectsPage({
               open={openSessions[p.id] ?? 0}
               onEvent={onEvent}
               sandbox={sandbox}
+              mcpServers={mcpServers}
             />
           ))}
         </div>
@@ -223,11 +229,13 @@ function ProjectCard({
   open,
   onEvent,
   sandbox,
+  mcpServers,
 }: {
   project: Project;
   open: number;
   onEvent: (e: Answer) => void;
   sandbox?: Sandbox;
+  mcpServers: McpListed;
 }) {
   const { t } = useTranslation("projects");
   const stepOf = useSandboxStep();
@@ -540,6 +548,8 @@ function ProjectCard({
           name={project.name}
         />
       )}
+      <ProjectMcpServers project={project} listed={mcpServers} />
+
       {setupFailed && (
         <p className="pcard-err">
           {failedRepos.length > 0
@@ -607,6 +617,152 @@ function ProjectCard({
         </div>
       )}
     </article>
+  );
+}
+
+type McpListed =
+  | { kind: "loading" }
+  | { kind: "failed" }
+  | { kind: "ready"; servers: McpServer[] };
+
+const NO_IDS: string[] = [];
+
+// useMcpServers reads the central MCP servers once for the page: every card
+// offers the same ones.
+function useMcpServers(): McpListed {
+  const [listed, setListed] = useState<McpListed>({ kind: "loading" });
+  useEffect(() => {
+    let live = true;
+    listMcpServers().then(
+      (answer) => {
+        if (live) setListed({ kind: "ready", servers: answer.servers });
+      },
+      () => {
+        if (live) setListed({ kind: "failed" });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  return listed;
+}
+
+// ProjectMcpServers switches the central MCP servers on and off in a
+// project, a checkbox each; its sessions get a change at their next agent
+// start. A switch saves on change, as the default model does: the choice
+// shows at once, one request per server at a time and the latest choice sent
+// after it. The answer carries no project, and the stream's project.updated
+// brings the ids: until it does, the choice the server took stays shown. A
+// refusal with no newer choice waiting shows the stored state again and says
+// why in a notice.
+function ProjectMcpServers({
+  project,
+  listed,
+}: {
+  project: Project;
+  listed: McpListed;
+}) {
+  const { t } = useTranslation("mcp");
+  const uid = useId();
+  const failed = useFailed();
+  // A project from a server before MCP servers lacks the ids: none. One
+  // shared empty list, or every render would see new ids.
+  const ids = project.mcpServerIds ?? NO_IDS;
+  // chosen: per server, the state the owner chose that the project's ids do
+  // not show yet.
+  const [chosen, setChosen] = useState<Record<string, boolean>>({});
+  // New ids from the stream settle every choice they confirm.
+  const [seenIds, setSeenIds] = useState(ids);
+  if (seenIds !== ids) {
+    setSeenIds(ids);
+    setChosen((c) => {
+      const left = Object.entries(c).filter(
+        ([id, on]) => ids.includes(id) !== on,
+      );
+      return left.length === Object.keys(c).length
+        ? c
+        : Object.fromEntries(left);
+    });
+  }
+  const wanted = useRef(new Map<string, boolean>());
+  const inFlight = useRef(new Set<string>());
+
+  const send = (serverId: string, on: boolean) => {
+    const slot = `project-mcp-${project.id}-${serverId}`;
+    clear(slot);
+    inFlight.current.add(serverId);
+    const call = on ? activateProjectMcpServer : deactivateProjectMcpServer;
+    const settle = () => {
+      const w = wanted.current.get(serverId);
+      if (w !== undefined && w !== on) {
+        send(serverId, w);
+        return false;
+      }
+      inFlight.current.delete(serverId);
+      wanted.current.delete(serverId);
+      return true;
+    };
+    call(project.id, serverId).then(
+      () => {
+        settle();
+      },
+      (err: unknown) => {
+        if (!settle()) return;
+        setChosen((c) => {
+          const rest = { ...c };
+          delete rest[serverId];
+          return rest;
+        });
+        failed(slot, t(errorCode(err), { ns: "errors" }));
+      },
+    );
+  };
+  const choose = (serverId: string, on: boolean) => {
+    wanted.current.set(serverId, on);
+    setChosen((c) => ({ ...c, [serverId]: on }));
+    if (!inFlight.current.has(serverId)) send(serverId, on);
+  };
+
+  if (listed.kind === "loading") return null;
+  return (
+    <div
+      className="pcard-mcp"
+      role="group"
+      aria-label={t("projectGroup", { name: project.name })}
+    >
+      <div className="pcard-mcp-h">{t("projectLabel")}</div>
+      {listed.kind === "failed" ? (
+        <p className="pcard-mcp-none">{t("projectLoadFailed")}</p>
+      ) : listed.servers.length === 0 ? (
+        <p className="pcard-mcp-none">{t("projectEmpty")}</p>
+      ) : (
+        <ul>
+          {listed.servers.map((s) => (
+            <li key={s.id}>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  aria-label={s.name}
+                  aria-describedby={`${uid}-${s.id}`}
+                  checked={chosen[s.id] ?? ids.includes(s.id)}
+                  onChange={(e) => choose(s.id, e.target.checked)}
+                />
+                <span className="box" aria-hidden="true">
+                  <Icon name="check" />
+                </span>
+                <span className="grow">
+                  <span className="t">{s.name}</span>
+                  <span className="d" id={`${uid}-${s.id}`} title={s.url}>
+                    {s.url}
+                  </span>
+                </span>
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 

@@ -41,6 +41,7 @@ import {
 } from "./DefaultModelField";
 import { GitHubRow } from "./GitHubRow";
 import { Harnesses } from "./Harnesses";
+import { McpServers } from "./McpServers";
 import { Page } from "./Page";
 import { NetworkSection } from "../egress/NetworkSection";
 import { SandboxSection } from "./SandboxSection";
@@ -295,6 +296,13 @@ export function SettingsPage({
               <p className="sec-hint">{t("deployHint")}</p>
             </div>
             <DeployServers />
+          </section>
+          <section className="set-sec" aria-labelledby="set-mcp">
+            <div>
+              <h2 id="set-mcp">{t("section", { ns: "mcp" })}</h2>
+              <p className="sec-hint">{t("sectionHint", { ns: "mcp" })}</p>
+            </div>
+            <McpServers />
           </section>
           <section className="set-sec" aria-labelledby="set-sandbox">
             <div>

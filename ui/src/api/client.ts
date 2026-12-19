@@ -41,6 +41,10 @@ import {
   type IdeaUpdate,
   type InterruptRequest,
   type LogPage,
+  type McpServer,
+  type McpServerCreate,
+  type McpServers,
+  type McpServerUpdate,
   type MessageAccepted,
   type MessageCreate,
   type PlanAnswer,
@@ -750,6 +754,51 @@ export function createDeployServer(
 
 export function deleteDeployServer(serverId: string): Promise<void> {
   return request<void>("DELETE", `/api/deploy/servers/${seg(serverId)}`);
+}
+
+// listMcpServers is every central MCP server; a sensitive header's value
+// never comes back.
+export function listMcpServers(): Promise<McpServers> {
+  return request<McpServers>("GET", "/api/mcp/servers");
+}
+
+export function createMcpServer(body: McpServerCreate): Promise<McpServer> {
+  return request<McpServer>("POST", "/api/mcp/servers", body);
+}
+
+// updateMcpServer sets the fields sent; headers, when sent, replace them all
+// (a sensitive one without a value keeps its stored value).
+export function updateMcpServer(
+  serverId: string,
+  body: McpServerUpdate,
+): Promise<McpServer> {
+  return request<McpServer>("PATCH", `/api/mcp/servers/${seg(serverId)}`, body);
+}
+
+export function deleteMcpServer(serverId: string): Promise<void> {
+  return request<void>("DELETE", `/api/mcp/servers/${seg(serverId)}`);
+}
+
+// activateProjectMcpServer switches a central MCP server on in a project;
+// its sessions get it at their next agent start.
+export function activateProjectMcpServer(
+  projectId: string,
+  serverId: string,
+): Promise<void> {
+  return request<void>(
+    "PUT",
+    `/api/projects/${seg(projectId)}/mcp-servers/${seg(serverId)}`,
+  );
+}
+
+export function deactivateProjectMcpServer(
+  projectId: string,
+  serverId: string,
+): Promise<void> {
+  return request<void>(
+    "DELETE",
+    `/api/projects/${seg(projectId)}/mcp-servers/${seg(serverId)}`,
+  );
 }
 
 // listIdeas is every idea kept for a project, open and done, newest first.

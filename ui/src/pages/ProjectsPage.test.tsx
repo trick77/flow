@@ -4,6 +4,7 @@ import type {
   AgentCatalog,
   EgressRule,
   FlakyTest,
+  McpServer,
   Project,
   ProjectSetup,
   Sandbox,
@@ -72,8 +73,11 @@ const json = (status: number, body?: unknown) =>
 // flakyTests is every card's flaky-test answer; afterEach empties it.
 let flakyTests: FlakyTest[] = [];
 
+// mcpServers is the page's central MCP server list; afterEach empties it.
+let mcpServers: McpServer[] = [];
+
 // serve answers the agent catalog, the network rules (the delete dialog's
-// line) and the flaky tests, then each other call with the next queued
+// line), the flaky tests and the MCP servers, then each other call with the next queued
 // response, or holds it open until the test answers it when hold is given.
 // None of these loads is counted among the calls.
 function serve(
@@ -93,6 +97,9 @@ function serve(
       }
       if (method === "GET" && String(input).endsWith("/flaky-tests")) {
         return json(200, flakyTests);
+      }
+      if (method === "GET" && String(input) === "/api/mcp/servers") {
+        return json(200, { servers: mcpServers });
       }
       calls.push({
         method,
@@ -152,6 +159,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   flakyTests = [];
+  mcpServers = [];
   act(() => resetNotices());
 });
 
@@ -451,5 +459,98 @@ describe("ProjectsPage", () => {
         was: { defaultModel: "" },
       },
     ]);
+  });
+
+  describe("MCP servers", () => {
+    const server = (id: string, name: string): McpServer => ({
+      id,
+      name,
+      url: `https://${name}.example.org/mcp`,
+      headers: [],
+      projectIds: [],
+      createdAt: "2026-12-01T09:00:00Z",
+      updatedAt: "2026-12-01T09:00:00Z",
+    });
+    const box = (name: string) =>
+      within(
+        screen.getByRole("group", { name: "MCP servers in apps" }),
+      ).getByRole("checkbox", { name });
+
+    it("ticks the servers active in the project", async () => {
+      mcpServers = [server("m1", "github"), server("m2", "docs")];
+      renderPage([project({ mcpServerIds: ["m2"] })]);
+      await screen.findByRole("group", { name: "MCP servers in apps" });
+      expect(box("github")).not.toBeChecked();
+      expect(box("docs")).toBeChecked();
+      expect(
+        screen.getByText("https://github.example.org/mcp"),
+      ).toBeInTheDocument();
+    });
+
+    it("points to Settings when none is defined", async () => {
+      renderPage([project()]);
+      expect(
+        await screen.findByText(resources.en.mcp.projectEmpty),
+      ).toBeInTheDocument();
+    });
+
+    it("switches a server on with PUT and off with DELETE", async () => {
+      mcpServers = [server("m1", "github"), server("m2", "docs")];
+      const calls = serve([json(204), json(204)]);
+      renderPage([project({ mcpServerIds: ["m2"] })]);
+      await screen.findByRole("group", { name: "MCP servers in apps" });
+      await act(async () => {
+        fireEvent.click(box("github"));
+      });
+      await act(async () => {
+        fireEvent.click(box("docs"));
+      });
+      expect(calls).toEqual([
+        { method: "PUT", url: "/api/projects/p1/mcp-servers/m1" },
+        { method: "DELETE", url: "/api/projects/p1/mcp-servers/m2" },
+      ]);
+      // The answers carry no project: the choices stay shown until the
+      // stream brings the ids.
+      expect(box("github")).toBeChecked();
+      expect(box("docs")).not.toBeChecked();
+    });
+
+    it("sends the latest choice after the one in flight", async () => {
+      mcpServers = [server("m1", "github")];
+      const pending: ((r: Response) => void)[] = [];
+      const calls = serve([], [], pending);
+      renderPage([project()]);
+      await screen.findByRole("group", { name: "MCP servers in apps" });
+      await act(async () => {
+        fireEvent.click(box("github"));
+      });
+      await act(async () => {
+        fireEvent.click(box("github"));
+      });
+      expect(box("github")).not.toBeChecked();
+      expect(calls.map((c) => c.method)).toEqual(["PUT"]);
+      await act(async () => {
+        pending[0](json(204));
+      });
+      expect(calls.map((c) => c.method)).toEqual(["PUT", "DELETE"]);
+      await act(async () => {
+        pending[1](json(204));
+      });
+      expect(box("github")).not.toBeChecked();
+    });
+
+    it("says why a switch failed and shows the stored state again", async () => {
+      mcpServers = [server("m1", "github")];
+      serve([json(503, { code: "sandbox_unavailable" })]);
+      renderPage([project()]);
+      await screen.findByRole("group", { name: "MCP servers in apps" });
+      await act(async () => {
+        fireEvent.click(box("github"));
+      });
+      expect(
+        await screen.findByText(resources.en.errors.sandbox_unavailable),
+      ).toBeInTheDocument();
+      expect(box("github")).not.toBeChecked();
+    });
   });
 });
