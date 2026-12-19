@@ -312,7 +312,7 @@ func releases(command string) (dispatched, made bool) {
 				made = true
 			}
 		case "git":
-			made = made || slices.ContainsFunc(pushedRefs(w), isReleaseRef)
+			made = made || len(pushedTags(w)) > 0
 		}
 	}
 	return dispatched, made
@@ -360,9 +360,16 @@ var pushValued = []string{"-o", "--push-option", "--receive-pack", "--exec", "--
 
 var redirect = regexp.MustCompile(`^\d*[<>]`)
 
-// isReleaseRef: a pushed name that is a tag: refs/tags/…, or one that reads as a release.
-func isReleaseRef(ref string) bool {
-	return strings.HasPrefix(ref, "refs/tags/") || version.MatchString(ref)
+// pushedTags are the tags a git push's words send as a release: a pushed name refs/tags/<tag>, or one that reads as
+// a release (version); refs/tags/ taken off.
+func pushedTags(w []string) []string {
+	var out []string
+	for _, ref := range pushedRefs(w) {
+		if tag, ok := strings.CutPrefix(ref, "refs/tags/"); ok || version.MatchString(ref) {
+			out = append(out, tag)
+		}
+	}
+	return out
 }
 
 // releaseTag is the tag a release command names: gh release create <tag> (its first argument that is no flag or a
@@ -386,10 +393,9 @@ func releaseTag(command string) string {
 				}
 			}
 		case "git":
-			for _, ref := range pushedRefs(w) {
-				if tag := strings.TrimPrefix(ref, "refs/tags/"); isReleaseRef(ref) && plainName(tag) {
-					return tag
-				}
+			tags := pushedTags(w)
+			if i := slices.IndexFunc(tags, plainName); i >= 0 {
+				return tags[i]
 			}
 		}
 	}
