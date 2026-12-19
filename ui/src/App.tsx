@@ -569,7 +569,13 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   useSandboxUpdateNotice(sandbox);
   // The sticky "New signal" while signals the owner has not been told of
   // are in the list.
-  useSignalNotice(sig.signals, sig.loaded, openSignals, view === "signals");
+  useSignalNotice(
+    sig.signals,
+    sig.loaded,
+    sig.error,
+    openSignals,
+    view === "signals",
+  );
   // The reasons for the dot on Settings and the avatar.
   const outdated = sandbox?.outdated === true;
   const unseenHosts = egressUnseen.count;

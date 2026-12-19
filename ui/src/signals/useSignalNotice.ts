@@ -1,7 +1,7 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { Signal } from "../api/types.gen";
+import type { ErrorCode, Signal } from "../api/types.gen";
 import { formatList, formatNumber } from "../i18n/format";
 import { clear, show } from "../notify/store";
 import { readStored, STORAGE_KEYS, writeStored } from "../shell/storage";
@@ -11,33 +11,66 @@ import { findingLine, leadFinding, useSeparator } from "./parts";
 const SLOT = "signals-new";
 
 // The mark as a store of its own: the browser carries it between visits,
-// the page carries it in memory for its life. A store that is missing,
-// blocked or full is never a problem: it reads as no mark, and what the
-// page stores stays in the page. Each mount reads it again.
-let current: string | null = null;
+// the page carries it in memory for its life. The browser's copy is read
+// once, on the first ask and never again: a mount never resets what the
+// page holds. A mark only ever moves forward, whatever tab says it, and
+// another tab's dismissal arrives on the storage event.
+let current: string | null | undefined = undefined;
 const listeners = new Set<() => void>();
 
-function readMark(): string | null {
-  const raw = readStored(STORAGE_KEYS.signalsSeen);
+// valid is a stored value that is a mark; anything else is no mark.
+function valid(raw: string | null): string | null {
   return raw !== null && Number.isFinite(Date.parse(raw)) ? raw : null;
 }
 
+function readMark(): string | null {
+  return valid(readStored(STORAGE_KEYS.signalsSeen));
+}
+
+// later is the later of two marks.
+function later(a: string | null, b: string | null): string | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return Date.parse(b) > Date.parse(a) ? b : a;
+}
+
+function snapshotMark(): string | null {
+  if (current === undefined) current = readMark();
+  return current;
+}
+
+// onStorage takes another tab's mark in: its dismissal marks this tab's
+// signals seen too.
+function onStorage(e: StorageEvent): void {
+  if (e.key !== STORAGE_KEYS.signalsSeen) return;
+  const now = snapshotMark();
+  const moved = later(now, valid(e.newValue));
+  if (moved === null || moved === now) return;
+  current = moved;
+  for (const l of listeners) l();
+}
+
 function subscribeMark(l: () => void): () => void {
-  current = readMark();
+  window.addEventListener("storage", onStorage);
   listeners.add(l);
   return () => {
     listeners.delete(l);
+    window.removeEventListener("storage", onStorage);
   };
 }
 
 function storeMark(at: string): void {
-  current = at;
-  writeStored(STORAGE_KEYS.signalsSeen, at);
+  // Only forward: re-read the store before writing, so a tab left behind
+  // (or racing a dismissal in another) never writes a step back.
+  const stored = readMark();
+  const top = later(stored, at);
+  if (top !== null && top !== stored)
+    writeStored(STORAGE_KEYS.signalsSeen, top);
+  const now = snapshotMark();
+  const moved = later(now, top);
+  if (moved === null || moved === now) return;
+  current = moved;
   for (const l of listeners) l();
-}
-
-function snapshotMark(): string | null {
-  return current;
 }
 
 // useSignalNotice holds the sticky "New signal" while the list holds
@@ -49,10 +82,13 @@ function snapshotMark(): string | null {
 // several say their repositories and open the list. Dismissing it, or
 // opening what it names, marks everything it showed seen and takes it
 // down; a signal later than the mark brings it back. It has no time of its
-// own, and no action while the signals view shows (it is open already).
+// own, and no action while the signals view shows (it is open already). A
+// list that failed to load raises nothing new and stores nothing: what an
+// earlier look showed stands until the owner dismisses it.
 export function useSignalNotice(
   signals: Signal[],
   loaded: boolean,
+  error: ErrorCode | null,
   open: (id?: string) => void,
   onSignals: boolean,
 ): void {
@@ -106,10 +142,14 @@ export function useSignalNotice(
   const shownIds = useRef<string[]>([]);
 
   useEffect(() => {
-    if (!loaded) return;
+    // A list that failed to load raises nothing new and stores nothing;
+    // what an earlier look showed stands, and dismissing it still works.
+    if (!loaded || error !== null) return;
     if (mark === null) {
-      // The backlog is not announced: the mark starts at what there is.
-      storeMark(newestAt !== "" ? newestAt : new Date().toISOString());
+      // The backlog is not announced: the mark starts at what there is —
+      // the epoch over an empty first load, so the first signal ever is
+      // news. Never the browser's clock: createdAt is the server's.
+      storeMark(newestAt !== "" ? newestAt : new Date(0).toISOString());
       shownIds.current = [];
       clear(SLOT);
       return;
@@ -151,7 +191,18 @@ export function useSignalNotice(
       },
       { ms: null, onDismiss: ack },
     );
-  }, [loaded, mark, newsIds, newestAt, openId, title, body, onSignals, t]);
+  }, [
+    loaded,
+    error,
+    mark,
+    newsIds,
+    newestAt,
+    openId,
+    title,
+    body,
+    onSignals,
+    t,
+  ]);
 
   useEffect(() => () => clear(SLOT), []);
 }
