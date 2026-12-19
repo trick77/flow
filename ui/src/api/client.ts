@@ -29,6 +29,9 @@ import {
   type EgressOverview,
   type EgressRule,
   type EgressRuleCreate,
+  type EgressSeen,
+  type EgressUnapproved,
+  type EgressUnseen,
   type EventPage,
   type ErrorCode,
   type FlakyTest,
@@ -865,6 +868,23 @@ export function deleteEgressRule(ruleId: string): Promise<void> {
 // listEgressLog is the hosts of the last 7 days, open questions first.
 export function listEgressLog(): Promise<EgressLogEntry[]> {
   return request<EgressLogEntry[]>("GET", "/api/egress/log");
+}
+
+// getEgressUnapproved is the hosts of the last 7 days no rule decided
+// (unlisted, refused, waiting), waiting first, with the seen mark's count.
+export function getEgressUnapproved(): Promise<EgressUnapproved> {
+  return request<EgressUnapproved>("GET", "/api/egress/unapproved");
+}
+
+// getEgressUnseen counts the unapproved hosts newer than the seen mark.
+export function getEgressUnseen(): Promise<EgressUnseen> {
+  return request<EgressUnseen>("GET", "/api/egress/unseen");
+}
+
+// markEgressSeen moves the seen mark to through, the Unapproved list shown.
+export function markEgressSeen(through: string): Promise<void> {
+  const body: EgressSeen = { through };
+  return request<void>("POST", "/api/egress/seen", body);
 }
 
 export function listEgressAsks(): Promise<EgressAsk[]> {

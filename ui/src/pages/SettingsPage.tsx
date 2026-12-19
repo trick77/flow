@@ -75,6 +75,7 @@ export function SettingsPage({
   connectionsRev = 0,
   profileRev = 0,
   egressWaiting = 0,
+  egressUnseen = 0,
   onOpenNetwork,
 }: {
   // sandbox: the one sandbox, as the app stream keeps it.
@@ -83,8 +84,10 @@ export function SettingsPage({
   connectionsRev?: number;
   profileRev?: number;
   // egressWaiting: the open network questions; a change reads the Network
-  // section again. onOpenNetwork opens the host lists.
+  // section again. egressUnseen: the unapproved hosts not seen yet.
+  // onOpenNetwork opens the host lists.
   egressWaiting?: number;
+  egressUnseen?: number;
   onOpenNetwork?: () => void;
 }) {
   const { t } = useTranslation("settings");
@@ -318,6 +321,7 @@ export function SettingsPage({
             </div>
             <NetworkSection
               waiting={egressWaiting}
+              unseen={egressUnseen}
               onManage={onOpenNetwork ?? (() => {})}
             />
           </section>

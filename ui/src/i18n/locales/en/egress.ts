@@ -50,6 +50,7 @@ export const egress = {
   tabs: "Host lists",
   tabAllowed: "Allowed",
   tabBlocked: "Blocked",
+  tabUnapproved: "Unapproved",
   tabRecent: "Recent",
   tabBuiltin: "Built-in",
   filter: "Filter hosts or projects",
@@ -109,6 +110,10 @@ export const egress = {
   recentActions: "Actions",
   recentNote:
     "Every host the sandbox reached or tried, per day, kept 30 days; this list shows the last 7.",
+  emptyUnapproved: "No host without a rule in the last 7 days.",
+  unapprovedNote:
+    "Hosts no rule names that were let through unlisted, refused or are waiting, in the last 7 days. Allow or block them here.",
+  unapprovedCapped: "Showing {{shown}} of {{total}}.",
   resultBuiltin: "built-in",
   resultAllowed: "allowed",
   resultUnlisted: "unlisted",

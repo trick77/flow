@@ -5,3 +5,4 @@ export { NetworkPage } from "./NetworkPage";
 export { NetworkSection } from "./NetworkSection";
 export { DeleteRulesNote } from "./DeleteRulesNote";
 export { joinFollowers, useEgressAsks } from "./useEgressAsks";
+export { useEgressUnseen } from "./useEgressUnseen";
