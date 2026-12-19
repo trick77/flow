@@ -568,6 +568,11 @@ a.fc-prop-link:hover {
   color: var(--color-faint);
   font-size: 0.75rem;
 }
+/* The list's failed load, in line with the rows. */
+.fc-recent .fc-fail {
+  justify-content: space-between;
+  padding: 4px 0 4px 8px;
+}
 
 /* The foot: the question field. */
 .fc-foot {
