@@ -21,6 +21,7 @@ import type {
   Attachment,
   Effort,
   EventDraft,
+  McpServerState,
   PermissionMode,
   PermissionResolved,
   PlanResolved,
@@ -37,6 +38,12 @@ import {
   type StartAgent,
   type StartSpec,
 } from "./options.js";
+import {
+  mcpStates,
+  sameStates,
+  withLastDetails,
+  type ReportedServer,
+} from "./mcpstatus.js";
 import { toSDKMode, fromSDKMode } from "./modes.js";
 import {
   BAD_SECRET_REQUEST,
@@ -394,6 +401,19 @@ export class Session {
   // contextFailed: the query whose ask failed and was logged; its further
   // failures are not (init comes with every turn).
   private contextFailed: Query | undefined;
+  // mcp: the MCP report state of the running query. A new query starts with
+  // nothing sent, so a fresh agent start reports again. asks numbers the
+  // mcpServerStatus() asks, answered is the latest one taken: an earlier ask
+  // answering later is stale.
+  private mcp:
+    | {
+        q: Query;
+        last: McpServerState[];
+        asks: number;
+        answered: number;
+        initSeen: boolean;
+      }
+    | undefined;
   private input: Channel<SDKUserMessage> | undefined;
   private pump: Promise<void> | undefined;
   private turn: RunningTurn | undefined;
@@ -1095,6 +1115,7 @@ export class Session {
       return;
     }
     const q = this.q;
+    this.mcp = { q, last: [], asks: 0, answered: 0, initSeen: false };
     this.pump = this.consume(q, input, admission);
   }
 
@@ -1142,6 +1163,7 @@ export class Session {
       this.schedules.clear();
       this.trigger = undefined;
       this.translator.endQuery();
+      this.mcp = undefined;
       this.progressCancel?.();
       this.progressCancel = undefined;
     }
@@ -1344,6 +1366,7 @@ export class Session {
         endsTurn: false,
       };
     }
+    let turnEnded = false;
     for (const d of t.drafts) {
       // The host sends the next message as soon as it reads turn.ended: the
       // turn is over here before that line goes out, and the messages given
@@ -1351,6 +1374,7 @@ export class Session {
       if (d.kind === "turn.ended" && t.endsTurn) {
         this.settleHeld(this.turn?.interrupted === true);
         this.endTurn();
+        turnEnded = true;
       }
       if (d.kind === "session.settings") {
         const mode = (d.data as { mode?: PermissionMode }).mode;
@@ -1379,6 +1403,10 @@ export class Session {
       this.deps.log(`schedule tracking failed: ${errorText(err)}`);
     }
     if (changed) await this.publishSchedules();
+    if (m.type === "system" && m.subtype === "init") await this.mcpInit(m, q);
+    // A server connects or fails while the turn runs: its end is where the
+    // status is asked again. Beside the pump: no event waits for the answer.
+    if (turnEnded) void this.refreshMcpStatus();
     if (this.spec.specSession === true) this.observeReview(m);
     if (
       m.type === "system" &&
@@ -1464,6 +1492,82 @@ export class Session {
       await this.emit(d);
     } catch (err) {
       this.deps.log(`context update failed: ${errorText(err)}`);
+    }
+  }
+
+  // mcpInit reports the servers init lists (no errors, no tool counts there)
+  // and, at the query's first init, asks Claude Code for the full status and
+  // whether it took the start spec's servers at all.
+  private async mcpInit(
+    m: Extract<SDKMessage, { type: "system"; subtype: "init" }>,
+    q: Query,
+  ): Promise<void> {
+    const s = this.mcp;
+    if (this.spec.chat === true || s === undefined || s.q !== q) return;
+    const reported = Array.isArray(m.mcp_servers)
+      ? (m.mcp_servers as ReportedServer[])
+      : [];
+    await this.reportMcp(
+      q,
+      withLastDetails(mcpStates(reported, this.spec.mcpServers), s.last),
+    );
+    if (s.initSeen) return;
+    s.initSeen = true;
+    void this.refreshMcpStatus();
+    void this.checkMcpApplied(q);
+  }
+
+  // refreshMcpStatus asks Claude Code for every server's status, tools and
+  // error. A failed ask is logged and changes nothing; the next turn's end
+  // asks again.
+  private async refreshMcpStatus(): Promise<void> {
+    const q = this.q;
+    const s = this.mcp;
+    if (this.spec.chat === true || q === undefined || s?.q !== q) return;
+    const ask = ++s.asks;
+    let got: unknown;
+    try {
+      got = await q.mcpServerStatus();
+      if (!Array.isArray(got)) throw new Error("no server list in the answer");
+    } catch (err) {
+      this.deps.log(`mcp status failed: ${errorText(err)}`);
+      return;
+    }
+    if (this.q !== q || ask < s.answered) return;
+    s.answered = ask;
+    await this.reportMcp(
+      q,
+      mcpStates(got as ReportedServer[], this.spec.mcpServers),
+    );
+  }
+
+  // reportMcp sends the list when it differs from the last one this query
+  // sent; none goes out for a query that is gone.
+  private async reportMcp(q: Query, servers: McpServerState[]): Promise<void> {
+    const s = this.mcp;
+    if (this.q !== q || s?.q !== q || sameStates(servers, s.last)) return;
+    s.last = servers;
+    try {
+      await this.emit({ kind: "mcp.status", data: { servers } });
+    } catch (err) {
+      this.deps.log(`mcp status not written: ${errorText(err)}`);
+    }
+  }
+
+  // checkMcpApplied warns when Claude Code did not take the start spec's
+  // servers at launch: the session then runs without them, flow included,
+  // and nothing else says so. Absent counts as not taken (the SDK's rule for
+  // CLIs that predate the field).
+  private async checkMcpApplied(q: Query): Promise<void> {
+    if (Object.keys(this.spec.mcpServers ?? {}).length === 0) return;
+    try {
+      const r = await q.initializationResult();
+      if (r?.mcp_servers_applied !== true)
+        this.deps.log(
+          "warning: Claude Code did not take the start spec's MCP servers; the session runs without them",
+        );
+    } catch (err) {
+      this.deps.log(`mcp servers check failed: ${errorText(err)}`);
     }
   }
 

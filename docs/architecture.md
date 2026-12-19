@@ -149,7 +149,8 @@ against targeted escapes.
   with `BACKEND_MCP_CHAT` in place of `BACKEND_PROJECT_ID` (the flow tool server, see 6; the sidecar
   states `mcpServersDelivery: "initialize"`: the servers go over stdin, so the token and an http server's headers stay
   off Claude Code's command line, where argv would put them; it needs Claude Code 2.1.326 or newer, the image pins the
-  SDK's own `claudeCodeVersion`) and its note in `appendSystemPrompt`, `version` (the sidecar sets
+  SDK's own `claudeCodeVersion`; a start-spec server takes precedence over a same-named entry from the agent's own
+  config, measured with Claude Code 2.1.352: only the start spec's URL is contacted, source `dynamic`) and its note in `appendSystemPrompt`, `version` (the sidecar sets
   `CLAUDE_AGENT_SDK_CLIENT_APP=flow/<version>` from it; `CLAUDE_CODE_ENTRYPOINT=sdk-ts` it always sets itself),
   `priorCostUsd` and `priorModelUsage` on a resume, `forkOf` on a fork's first start (with the prior ones: "From a
   spec", "Fork"). All of it is read from the log at each sidecar start, never from

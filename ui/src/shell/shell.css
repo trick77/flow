@@ -301,6 +301,110 @@
     display: none;
   }
 }
+/* The session's MCP servers (McpChip): the chip and its report popover. */
+.mcp-wrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+.mcp-chip.tone-warm {
+  color: var(--color-ink-warm);
+}
+.mcp-chip.tone-failed,
+.mcp-chip.tone-failed .mono {
+  color: var(--color-danger);
+}
+.mcp-chip.tone-failed {
+  border-color: var(--color-danger);
+}
+.pop.down.mcp-pop {
+  left: auto;
+  right: 0;
+  width: 380px;
+  transform-origin: top right;
+  outline: none;
+}
+.mcp-list {
+  margin: 0;
+  padding: 0 0 4px;
+  list-style: none;
+}
+.mcp-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 14px;
+}
+.mcp-row + .mcp-row {
+  border-top: 1px solid var(--color-border);
+}
+.mcp-t {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.mcp-t .nm {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink-bright);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
+.mcp-central {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 4px;
+  color: var(--color-muted);
+  font-size: 0.625rem;
+  line-height: 1rem;
+}
+.mcp-t .st {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--color-muted);
+  font-size: 0.6875rem;
+}
+.mcp-t.tone-failed .st {
+  color: var(--color-danger);
+}
+.mcp-row .d {
+  padding-left: 14px;
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+}
+/* The agent's error in full: it is what the owner acts on. */
+.mcp-err {
+  padding-left: 14px;
+  color: var(--color-danger);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+@media (max-width: 900px) {
+  .hdr .mcp-wrap {
+    position: static;
+  }
+  .hdr .pop.down.mcp-pop {
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-width: none;
+  }
+}
+/* Phones: the dot and the counts stay, the word goes. */
+@media (max-width: 420px) {
+  .hdr .mcp-chip .mcp-word {
+    display: none;
+  }
+}
 /* Phones: the diff panel toggle and Archive in one menu (SessionView). */
 .more-wrap {
   position: relative;

@@ -8,6 +8,18 @@ import { Header } from "./Header";
 const en = resources.en;
 
 describe("Header", () => {
+  it("shows the MCP chip from the session's report", () => {
+    render(
+      <Header
+        title="t"
+        mcp={[{ name: "github", status: "needs-auth", central: true }]}
+      />,
+    );
+    expect(
+      screen.getByRole("button", { name: "MCP servers: 0 of 1 connected" }),
+    ).toBeInTheDocument();
+  });
+
   it("edits the title in place: Enter saves, Escape cancels", () => {
     const onRename = vi.fn();
     render(

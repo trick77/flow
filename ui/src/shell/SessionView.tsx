@@ -943,6 +943,7 @@ function ChildView({
           branch={session.branch}
           repos={diff.repos}
           onOpenRepo={diff.openRepo}
+          mcp={shown.mcp}
           actions={
             <div className="hdr-icons">
               <button
@@ -1473,6 +1474,7 @@ function MainView({
             branch={session.branch}
             repos={diff.repos}
             onOpenRepo={diff.openRepo}
+            mcp={shown.mcp}
             actions={
               <>
                 {!compact && (

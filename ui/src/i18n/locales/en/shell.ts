@@ -90,6 +90,21 @@ export const shell = {
   reposOnBranch: "Worktrees on",
   reposHint: "Select a repository to open its diff",
   repoNoWorktree: "worktree created with the first message",
+  // The header's MCP chip: the servers besides flow, as the agent last
+  // reported them; n of m connected.
+  mcpChip: "MCP",
+  mcpCount: "{{n}}/{{m}}",
+  mcpLabel: "MCP servers: {{n}} of {{m}} connected",
+  mcpPop: "MCP servers in this session",
+  mcpCentral: "central",
+  mcpStatusConnected: "Connected",
+  mcpStatusFailed: "Failed",
+  mcpStatusNeedsAuth: "Needs sign-in",
+  mcpStatusPending: "Connecting",
+  mcpStatusDisabled: "Disabled",
+  mcpStatusUnknown: "Unknown",
+  mcpTools_one: "{{n}} tool",
+  mcpTools_other: "{{n}} tools",
   // The toggle of the review panel beside the timeline.
   togglePanel: "Toggle diff",
   // The header's plan button: the session's latest plan in the panel.
