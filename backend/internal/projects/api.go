@@ -331,7 +331,7 @@ func validName(s string) (string, bool) {
 // and default branch; its directory joins dirs. Repositories become directories named after them (layout.RepoDir): a
 // name that is no directory name or a directory another repository uses (the same repository again included) is
 // refused here, before anything reaches a sandbox, as invalid_request on field with raw as detail. Setup job ids are
-// short whatever the names (layout.SetupJobID). The lookup's own *apitypes.Error comes back as it is, any other
+// short whatever the names (layout.SetupJobID). The lookup's own *apitypes.Error comes back on field, any other
 // lookup failure as upstream.
 func (a *API) checkRepo(ctx context.Context, raw, field string, dirs map[string]bool) (full, branch string, err error) {
 	full, ok := NormalizeRepo(raw)
@@ -342,8 +342,14 @@ func (a *API) checkRepo(ctx context.Context, raw, field string, dirs map[string]
 	dirs[dir] = true
 	branch, err = a.DefaultBranch(ctx, full)
 	var ae *apitypes.Error
-	if err != nil && !errors.As(err, &ae) {
+	switch {
+	case err != nil && !errors.As(err, &ae):
 		err = apitypes.Fail(apitypes.ErrorCodeUpstream, err.Error())
+	case err != nil && ae.Field != "":
+		// The lookup names the field of a new project's repositories; the request's own field is answered.
+		cp := *ae
+		cp.Field = field
+		err = &cp
 	}
 	if err != nil {
 		return "", "", err
@@ -403,22 +409,28 @@ func (a *API) CreateProject(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	p, err := a.Store.Get(r.Context(), p.ID)
-	if err != nil {
-		httpapi.WriteError(w, err)
-		return
+	// The rows are written: their event and setup follow even when the client went away meanwhile.
+	ctx, cancel := afterWrite(r)
+	defer cancel()
+	id := p.ID
+	p, err := a.Store.Get(ctx, id)
+	var ap apitypes.Project
+	if err == nil {
+		ap, err = a.project(ctx, p)
 	}
-	ap, err := a.project(r.Context(), p)
+	// Without a repository there is nothing to clone or run: the sandbox is not brought up for it.
 	if err != nil {
+		if len(repos) > 0 {
+			a.Sandboxes.SetupProject(id)
+		}
 		httpapi.WriteError(w, err)
 		return
 	}
 	// The project's event goes out before its setup starts: a setup that fails at once would otherwise be followed by
 	// this event's older state.
 	a.publish(apitypes.AppEvent{Kind: apitypes.AppEventKindProjectUpdated, Project: &ap, ProjectID: ap.ID})
-	// Without a repository there is nothing to clone or run: the sandbox is not brought up for it.
 	if len(repos) > 0 {
-		a.Sandboxes.SetupProject(p.ID)
+		a.Sandboxes.SetupProject(id)
 	}
 	httpapi.WriteJSON(w, http.StatusCreated, ap)
 }
