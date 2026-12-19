@@ -17,12 +17,10 @@ import (
 // cwd is the session's working directory. emitted and finished are what the log already holds of the turn: a frame or
 // a resync that brings the same block or the same call's end again adds nothing.
 type turn struct {
-	usage event.Usage
-	cost  float64
-	steps int
+	// sums are the turn's usage, cost and steps; its models one entry per model in the order the models first
+	// appeared.
+	sums
 	model string
-	// models is the turn's sums per model, one entry per model in the order the models first appeared.
-	models []modelTotal
 	// stepModels is the model each step reported at its start, by the step's assistant message id: the step's end
 	// frame names no model, so only its start knows which model ran it.
 	stepModels map[string]string
@@ -120,11 +118,17 @@ func (s *sums) add(o sums) {
 	}
 }
 
+// clone is a copy of the sums whose models list is its own.
+func (s sums) clone() sums {
+	s.models = slices.Clone(s.models)
+	return s
+}
+
 // takeSums is what the turn summed so far, its sums emptied: a subagent's translator hands each step's sums on to the
 // turn that counts them, and keeps none itself.
 func (t *turn) takeSums() sums {
-	s := sums{usage: t.usage, cost: t.cost, steps: t.steps, models: t.models}
-	t.usage, t.cost, t.steps, t.models = event.Usage{}, 0, 0, nil
+	s := t.sums
+	t.sums = sums{}
 	return s
 }
 
@@ -134,9 +138,7 @@ func (t *turn) addSums(o sums) {
 	if o.steps == 0 {
 		return
 	}
-	s := sums{usage: t.usage, cost: t.cost, steps: t.steps, models: t.models}
-	s.add(o)
-	t.usage, t.cost, t.steps, t.models = s.usage, s.cost, s.steps, s.models
+	t.sums.add(o)
 	t.base.add(o)
 }
 
@@ -173,7 +175,7 @@ func (t *turn) handOff() {
 // to; the same anchor keeps it where it is and only takes the sums in.
 func (t *turn) rebase(anchor string) {
 	t.anchor = anchor
-	t.base = sums{usage: t.usage, cost: t.cost, steps: t.steps, models: slices.Clone(t.models)}
+	t.base = t.sums.clone()
 }
 
 // openTool is one tool call of the turn: the name from the frame that carries it, the input the call was made with,
@@ -729,27 +731,14 @@ func (t *turn) noteContext(step, model string, tokens Tokens) []event.EventDraft
 // entry at the end of the list the first time the model appears. cost is nil when the provider reported none for the
 // step: it then adds nothing to either cost, and the model's entry stays without one until another step reports one.
 func (t *turn) addStep(model string, tokens Tokens, cost *float64) {
-	u := stepUsage(tokens)
-	addUsage(&t.usage, u)
+	step := sums{usage: stepUsage(tokens), steps: 1}
+	total := modelTotal{model: model, usage: step.usage}
 	if cost != nil {
-		t.cost += *cost
-	}
-	t.steps++
-	for i := range t.models {
-		if t.models[i].model == model {
-			addUsage(&t.models[i].usage, u)
-			if cost != nil {
-				t.models[i].cost += *cost
-				t.models[i].costed = true
-			}
-			return
-		}
-	}
-	total := modelTotal{model: model, usage: u}
-	if cost != nil {
+		step.cost = *cost
 		total.cost, total.costed = *cost, true
 	}
-	t.models = append(t.models, total)
+	step.models = []modelTotal{total}
+	t.sums.add(step)
 }
 
 // modelUsage is the turn's sums per model as turn.ended lists them: one entry per model, in the order the models first

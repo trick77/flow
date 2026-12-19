@@ -49,7 +49,7 @@ func (t *turn) resync(msgs []Message) (drafts []event.EventDraft, ended bool) {
 //
 // The returned draft is the context.updated of the record's last step, when that changed the value (recordSteps).
 func (t *turn) sumUp(msgs []Message) []event.EventDraft {
-	t.usage, t.cost, t.steps, t.models = t.base.usage, t.base.cost, t.base.steps, slices.Clone(t.base.models)
+	t.sums = t.base.clone()
 	return t.recordSteps(msgs, false)
 }
 
@@ -102,11 +102,7 @@ func (t *turn) recordSteps(msgs []Message, onlyNew bool) []event.EventDraft {
 		// the turn's model at that point.
 		t.addStep(model, *m.Tokens, m.Cost)
 		// The step's own end frame may still come: the turn keeps its id so that frame adds nothing.
-		if t.counted == nil {
-			t.counted = map[string]bool{}
-		}
-		known := t.counted[m.ID]
-		t.counted[m.ID] = true
+		known := t.markCounted(m.ID)
 		if n := m.Tokens; n.Input+n.Cache.Read+n.Cache.Write > 0 {
 			last, lastModel, lastID = n, model, m.ID
 			lastOK, lastKnown, setterLater = setterSeen, known, false
