@@ -1261,7 +1261,11 @@ function MainView({
   // A build forked from its spec session works in that one's worktrees
   // (worksIn): the review panel reads those and opens pages from them.
   const diffSession = session.worksIn || session.id;
-  useOwnedSlots(renameSlot, previewSlot(session.id), previewSlot(diffSession));
+  const owns = useOwnedSlots(
+    renameSlot,
+    previewSlot(session.id),
+    previewSlot(diffSession),
+  );
   const rename = (title: string) => {
     clear(renameSlot);
     setRenaming(title);
@@ -1275,6 +1279,9 @@ function MainView({
       },
       (err: unknown) => {
         setRenaming(null);
+        // The view went (or shows another session): nobody would take it
+        // down.
+        if (!owns(renameSlot)) return;
         showFailure(
           renameSlot,
           `${t("renameFailed")} ${t(errorCode(err), { ns: "errors" })}`,

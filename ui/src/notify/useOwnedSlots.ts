@@ -1,12 +1,15 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 
 import { clear } from "./store";
 
 // useOwnedSlots takes a component's slots down when it goes away, and a
 // slot it no longer names (another session, a message gone from the queue)
 // at once: a failure tied to one view does not outlive it. Slots still
-// named keep their notice. A new array each render is fine.
-export function useOwnedSlots(...ids: string[]): void {
+// named keep their notice. A new array each render is fine. The returned
+// owns says whether a slot is still the component's (mounted, still named):
+// an answer arriving later shows its failure only then, else nobody would
+// take it down.
+export function useOwnedSlots(...ids: string[]): (id: string) => boolean {
   const key = ids.join("\n");
   const owned = useRef<string[]>([]);
   useEffect(() => {
@@ -29,4 +32,8 @@ export function useOwnedSlots(...ids: string[]): void {
       });
     };
   }, []);
+  return useCallback(
+    (id: string) => mounted.current && owned.current.includes(id),
+    [],
+  );
 }

@@ -13,6 +13,7 @@ import * as api from "../api";
 import type { Course, CourseStep, SessionSummary } from "../api/types.gen";
 import type { TypedEvent } from "../contract/events.gen";
 import { resources } from "../i18n/resources";
+import { Notifications, resetNotices } from "../notify";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { mk } from "../test/flowEvents";
 import { foldEvents, type Folded } from "../timeline/fold";
@@ -216,6 +217,36 @@ describe("SessionView", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.mocked(api.listPreviews).mockReset();
+  });
+
+  it("says a refused rename only while the view still stands", async () => {
+    const tryRename = async () => {
+      let refuse: (e: Error) => void = () => undefined;
+      vi.mocked(api.updateSession).mockReturnValueOnce(
+        new Promise((_, reject) => (refuse = reject)),
+      );
+      fireEvent.click(screen.getByRole("button", { name: session.title }));
+      const field = screen.getByLabelText(shellEn.renameLabel);
+      fireEvent.change(field, { target: { value: "New title" } });
+      fireEvent.keyDown(field, { key: "Enter" });
+      return (e: Error) => act(async () => refuse(e));
+    };
+    render(<Notifications />);
+    const first = render(
+      <SessionView
+        session={session}
+        sandbox={{ state: "warm" }}
+        EventSource={FakeEventSource}
+      />,
+    );
+    const refuseFirst = await tryRename();
+    await refuseFirst(new Error("x"));
+    expect(await screen.findByText(/^The session was not renamed/)).toBeVisible();
+    act(() => resetNotices());
+    const refuseGone = await tryRename();
+    first.unmount();
+    await refuseGone(new Error("x"));
+    expect(screen.queryByText(/^The session was not renamed/)).toBeNull();
   });
 
   it("says in the bar that a child has ended", () => {
