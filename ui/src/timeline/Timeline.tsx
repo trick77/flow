@@ -550,9 +550,13 @@ function useFollow(
   // scrollbar. A release at the bottom (a drag back down, a click that moved nothing)
   // follows again; it can come anywhere, so the window hears it. A press that
   // moved nothing puts the hold back as it was. A cancelled press ends the same.
+  // The window's listeners go on release, on a next press and on unmount.
+  const release = useRef<(() => void) | null>(null);
+  useEffect(() => () => release.current?.(), []);
   const onPointerDown = useCallback(
     (e: PointerEvent<HTMLDivElement>) => {
       if (e.target !== e.currentTarget) return;
+      release.current?.();
       const el = scroller.current;
       const top = el?.scrollTop ?? 0;
       const wasStick = stick.current;
@@ -561,9 +565,13 @@ function useFollow(
       const wasUntouched = untouched.current;
       touch();
       leave();
-      const up = () => {
+      const off = () => {
         window.removeEventListener("pointerup", up);
         window.removeEventListener("pointercancel", up);
+        if (release.current === off) release.current = null;
+      };
+      const up = () => {
+        off();
         const sc = scroller.current;
         if (!sc) return;
         if (sc.scrollTop === top) {
@@ -581,6 +589,7 @@ function useFollow(
       };
       window.addEventListener("pointerup", up);
       window.addEventListener("pointercancel", up);
+      release.current = off;
     },
     [leave, touch],
   );
