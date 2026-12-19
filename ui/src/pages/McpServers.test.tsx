@@ -24,6 +24,7 @@ const github: McpServer = {
   url: "https://api.githubcopilot.com/mcp/",
   headers: [
     { name: "Authorization", sensitive: true, valueRedacted: true },
+    { name: "X-Api-Key", sensitive: true, valueRedacted: true },
     { name: "X-Team", value: "core", sensitive: false, valueRedacted: false },
   ],
   projectIds: ["p1", "p2"],
@@ -144,7 +145,7 @@ describe("McpServers", () => {
     expect(await screen.findByText(en.empty)).toBeInTheDocument();
   });
 
-  it("adds a server with its headers, a new one secret", async () => {
+  it("adds a server with its token and headers, a new one secret", async () => {
     const created: McpServer = {
       ...github,
       projectIds: [],
@@ -160,12 +161,16 @@ describe("McpServers", () => {
     fireEvent.change(within(form).getByLabelText(en.url), {
       target: { value: github.url },
     });
+    const token = within(form).getByLabelText(en.token);
+    expect(token).toHaveAttribute("type", "password");
+    expect(token).toHaveAccessibleDescription(en.tokenHint);
+    fireEvent.change(token, { target: { value: ` ${SECRET} ` } });
     fireEvent.change(within(form).getByLabelText(en.headerName), {
-      target: { value: "Authorization" },
+      target: { value: "X-Api-Key" },
     });
     const value = within(form).getByLabelText(en.headerValue);
     expect(value).toHaveAttribute("type", "password");
-    fireEvent.change(value, { target: { value: `Bearer ${SECRET}` } });
+    fireEvent.change(value, { target: { value: "k1" } });
     // A second header, plain.
     fireEvent.click(within(form).getByRole("button", { name: en.addHeader }));
     fireEvent.change(within(form).getAllByLabelText(en.headerName)[1], {
@@ -191,6 +196,7 @@ describe("McpServers", () => {
               value: `Bearer ${SECRET}`,
               sensitive: true,
             },
+            { name: "X-Api-Key", value: "k1", sensitive: true },
             { name: "X-Team", value: "core", sensitive: false },
           ],
         },
@@ -198,7 +204,67 @@ describe("McpServers", () => {
     ]);
     // The form is empty again, the secret gone from the page.
     expect(within(addForm()).getByLabelText(en.name)).toHaveValue("");
+    expect(within(addForm()).getByLabelText(en.token)).toHaveValue("");
     expect(document.body).not.toHaveTextContent(SECRET);
+  });
+
+  it("does not prefix a pasted Bearer token twice", async () => {
+    const calls = serve([], {
+      "POST /api/mcp/servers": json(201, { ...broken, lastSeen: undefined }),
+    });
+    renderServers();
+    await screen.findByText(en.empty);
+    const form = addForm();
+    fireEvent.change(within(form).getByLabelText(en.name), {
+      target: { value: "docs" },
+    });
+    fireEvent.change(within(form).getByLabelText(en.url), {
+      target: { value: broken.url },
+    });
+    fireEvent.change(within(form).getByLabelText(en.token), {
+      target: { value: "bearer abc" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: en.add }));
+    await waitFor(() => expect(sent(calls, "POST")).toHaveLength(1));
+    expect(sent(calls, "POST")[0].body).toMatchObject({
+      headers: [
+        { name: "Authorization", value: "Bearer abc", sensitive: true },
+      ],
+    });
+  });
+
+  it("flags an Authorization row next to a token and sends nothing", async () => {
+    const calls = serve([]);
+    renderServers();
+    await screen.findByText(en.empty);
+    const form = addForm();
+    fireEvent.change(within(form).getByLabelText(en.name), {
+      target: { value: "docs" },
+    });
+    fireEvent.change(within(form).getByLabelText(en.url), {
+      target: { value: broken.url },
+    });
+    fireEvent.change(within(form).getByLabelText(en.token), {
+      target: { value: "abc" },
+    });
+    fireEvent.change(within(form).getByLabelText(en.headerName), {
+      target: { value: "authorization" },
+    });
+    fireEvent.change(within(form).getByLabelText(en.headerValue), {
+      target: { value: "Bearer xyz" },
+    });
+    expect(within(form).getByRole("alert")).toHaveTextContent(en.tokenClash);
+    expect(within(form).getByLabelText(en.headerName)).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    fireEvent.submit(form);
+    expect(sent(calls, "POST")).toEqual([]);
+    // Without the token the row is an ordinary header again.
+    fireEvent.change(within(form).getByLabelText(en.token), {
+      target: { value: "" },
+    });
+    expect(within(form).queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("sends and shows a capital name as typed", async () => {
@@ -234,6 +300,15 @@ describe("McpServers", () => {
     const form = within(row).getByRole("form", {
       name: "Edit github",
     });
+    const token = within(form).getByLabelText(en.token);
+    expect(token).toHaveValue("");
+    expect(token).toHaveAttribute("placeholder", en.headerUnchanged);
+    // The stored token is the token field's, not a header row.
+    const names = within(form).getAllByLabelText(en.headerName);
+    expect(names.map((n) => (n as HTMLInputElement).value)).toEqual([
+      "X-Api-Key",
+      "X-Team",
+    ]);
     const values = within(form).getAllByLabelText(en.headerValue);
     expect(values[0]).toHaveValue("");
     expect(values[0]).toHaveAttribute("placeholder", en.headerUnchanged);
@@ -248,9 +323,82 @@ describe("McpServers", () => {
       url: github.url,
       headers: [
         { name: "Authorization", sensitive: true },
+        { name: "X-Api-Key", sensitive: true },
         { name: "X-Team", value: "core", sensitive: false },
       ],
     });
+  });
+
+  it("replaces a stored token with a typed one", async () => {
+    const calls = serve([github], {
+      "PATCH /api/mcp/servers/m1": json(200, github),
+    });
+    renderServers();
+    const row = await screen.findByRole("group", { name: "github" });
+    fireEvent.click(within(row).getByRole("button", { name: en.edit }));
+    const form = within(row).getByRole("form", { name: "Edit github" });
+    fireEvent.change(within(form).getByLabelText(en.token), {
+      target: { value: "new1" },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: en.save }));
+    await waitFor(() => expect(sent(calls, "PATCH")).toHaveLength(1));
+    expect(sent(calls, "PATCH")[0].body).toMatchObject({
+      headers: [
+        { name: "Authorization", value: "Bearer new1", sensitive: true },
+        { name: "X-Api-Key", sensitive: true },
+        { name: "X-Team", value: "core", sensitive: false },
+      ],
+    });
+  });
+
+  it("removes a stored token: no Authorization header sent", async () => {
+    const calls = serve([github], {
+      "PATCH /api/mcp/servers/m1": json(200, github),
+    });
+    renderServers();
+    const row = await screen.findByRole("group", { name: "github" });
+    fireEvent.click(within(row).getByRole("button", { name: en.edit }));
+    const form = within(row).getByRole("form", { name: "Edit github" });
+    fireEvent.click(within(form).getByRole("button", { name: en.tokenRemove }));
+    const token = within(form).getByLabelText(en.token);
+    expect(token).not.toHaveAttribute("placeholder");
+    expect(
+      within(form).queryByRole("button", { name: en.tokenRemove }),
+    ).not.toBeInTheDocument();
+    fireEvent.click(within(form).getByRole("button", { name: en.save }));
+    await waitFor(() => expect(sent(calls, "PATCH")).toHaveLength(1));
+    expect(sent(calls, "PATCH")[0].body).toMatchObject({
+      headers: [
+        { name: "X-Api-Key", sensitive: true },
+        { name: "X-Team", value: "core", sensitive: false },
+      ],
+    });
+  });
+
+  it("keeps a plain Authorization header as a row", async () => {
+    const plain: McpServer = {
+      ...broken,
+      headers: [
+        {
+          name: "Authorization",
+          value: "Basic x",
+          sensitive: false,
+          valueRedacted: false,
+        },
+      ],
+    };
+    serve([plain]);
+    renderServers();
+    const row = await screen.findByRole("group", { name: "docs" });
+    fireEvent.click(within(row).getByRole("button", { name: en.edit }));
+    const form = within(row).getByRole("form", { name: "Edit docs" });
+    expect(within(form).getByLabelText(en.headerName)).toHaveValue(
+      "Authorization",
+    );
+    expect(within(form).getByLabelText(en.headerValue)).toHaveValue("Basic x");
+    expect(within(form).getByLabelText(en.token)).not.toHaveAttribute(
+      "placeholder",
+    );
   });
 
   it("asks for the value when a stored secret is made plain", async () => {
