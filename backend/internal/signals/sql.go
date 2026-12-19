@@ -230,8 +230,11 @@ func (s SQL) Targets(ctx context.Context, filter string) ([]Target, error) {
 	default:
 		return nil, apitypes.Invalid("filter")
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+targetCols+` FROM signal_targets t`+where+
-		` ORDER BY t.created_at DESC, t.rowid DESC`)
+	// The query as one value at the call: the filter only chooses among fixed clauses (G202's shape otherwise), and
+	// every value anywhere in it is a parameter.
+	q := `SELECT ` + targetCols + ` FROM signal_targets t` + where +
+		` ORDER BY t.created_at DESC, t.rowid DESC`
+	rows, err := s.DB.QueryContext(ctx, q)
 	return collect(rows, err, scanTarget)
 }
 
@@ -290,10 +293,19 @@ func (s SQL) StartTarget(ctx context.Context, id, sessionID string, ship bool, a
 	if err != nil || !ok {
 		return "", false, err
 	}
-	notIn, args := notInPrompt(id, prompt)
+	// The prompt's finding ids as one JSON array parameter: each statement keeps its shape and every id is a value
+	// in it, never SQL. An empty prompt (its JSON "[]") names no finding, so every finding of the target is left out
+	// of the prompt and moves to the follow-up below.
+	if prompt == nil {
+		prompt = []string{}
+	}
+	promptJSON, err := json.Marshal(prompt)
+	if err != nil {
+		return "", false, err
+	}
 	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM signal_findings WHERE target_id = ?`+notIn,
-		args...).Scan(&n); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM signal_findings WHERE target_id = ?
+		AND id NOT IN (SELECT value FROM json_each(?))`, id, string(promptJSON)).Scan(&n); err != nil {
 		return "", false, err
 	}
 	if n > 0 {
@@ -311,22 +323,12 @@ func (s SQL) StartTarget(ctx context.Context, id, sessionID string, ship bool, a
 			store.Format(at)); err != nil {
 			return "", false, err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE signal_findings SET target_id = ? WHERE target_id = ?`+notIn,
-			append([]any{followUp}, args...)...); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE signal_findings SET target_id = ? WHERE target_id = ?
+			AND id NOT IN (SELECT value FROM json_each(?))`, followUp, id, string(promptJSON)); err != nil {
 			return "", false, err
 		}
 	}
 	return followUp, true, tx.Commit()
-}
-
-// notInPrompt is " AND id NOT IN (?, ?)" for the findings a prompt did not hold, with the target id before their
-// ids as arguments; with none named it leaves every finding of the target out of the prompt.
-func notInPrompt(targetID string, prompt []string) (string, []any) {
-	if len(prompt) == 0 {
-		return "", []any{targetID}
-	}
-	q, ids := in(prompt)
-	return ` AND id NOT IN (` + q + `)`, append([]any{targetID}, ids...)
 }
 
 // TargetWaited records that a running target's session was seen waiting for the owner at at (waited_at).
@@ -470,10 +472,13 @@ func (s SQL) Findings(ctx context.Context, targetIDs []string) (map[string][]Fin
 	if len(targetIDs) == 0 {
 		return out, nil
 	}
-	// Only the placeholders are joined; every value is a parameter.
-	q, args := in(targetIDs)
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+findingCols+` FROM signal_findings f WHERE f.target_id IN (`+q+
-		`) ORDER BY f.rowid`, args...)
+	// The ids as one JSON array parameter: the statement keeps its shape and every id is a value in it, never SQL.
+	ids, err := json.Marshal(targetIDs)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+findingCols+` FROM signal_findings f
+		WHERE f.target_id IN (SELECT value FROM json_each(?)) ORDER BY f.rowid`, string(ids))
 	list, err := collect(rows, err, scanFinding)
 	for _, f := range list {
 		out[f.TargetID] = append(out[f.TargetID], f)
@@ -495,20 +500,6 @@ func scanDelivery(sc interface{ Scan(...any) error }) (Delivery, error) {
 	err := sc.Scan(&d.ID, &d.IdempotencyKey, &at, &d.Payload)
 	d.ReceivedAt = store.Parse(at)
 	return d, err
-}
-
-// in is "?, ?, ?" for n placeholders and the values as arguments.
-func in(ids []string) (string, []any) {
-	q := ""
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		if i > 0 {
-			q += ", "
-		}
-		q += "?"
-		args[i] = id
-	}
-	return q, args
 }
 
 // IngestGroup is one repository's share of a push.
