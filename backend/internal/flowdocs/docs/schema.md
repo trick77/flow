@@ -2,7 +2,7 @@
 
 # Database schema
 
-48 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+53 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -1305,6 +1305,7 @@ Go types:
 | `revision_sent_at` | TEXT | yes |  |  |
 | `ended_at` | TEXT | yes |  |  |
 | `queued_ids` | TEXT | yes |  |  |
+| `signal_target_id` | TEXT | yes |  |  |
 
 Foreign keys:
 
@@ -1321,6 +1322,7 @@ Indexes:
 - `sessions_revision` (`revision_of`)
 - `sessions_schedule_target` (`schedule_target_id`) where `schedule_target_id IS NOT NULL`
 - `sessions_sidebar` (`archived_at`, `last_activity_at`)
+- `sessions_signal_target` (`signal_target_id`) where `signal_target_id IS NOT NULL`
 - `sessions_spec` (`spec_id`)
 - `sessions_works_in` (`works_in`)
 - `sqlite_autoindex_sessions_2` (`project_id`, `name`) unique
@@ -1342,6 +1344,150 @@ Checks:
 - `CHECK (review_role IN ('', 'plan-reviewer', 'reviewer'))`
 - `CHECK (owner_wrote IN (0, 1))`
 - `CHECK (kind IN ('build', 'spec'))`
+
+## signal_deliveries
+
+Go types:
+
+- `signals.Delivery` (internal/signals): Delivery is one push, whatever it held: the raw payload, kept for the detail page. IdempotencyKey is the pusher's delivery id; a push with a known key is answered 202 and changes nothing.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | no |  | 1 |
+| `idempotency_key` | TEXT | no |  |  |
+| `received_at` | TEXT | no |  |  |
+| `payload` | TEXT | no |  |  |
+
+Indexes:
+
+- `sqlite_autoindex_signal_deliveries_2` (`idempotency_key`) unique
+
+## signal_findings
+
+Go types:
+
+- `signals.Finding` (internal/signals): Finding is one finding of a push, kept with the delivery it came in on and the target it was folded into. The twelve fields of Radar's finding as text; Triggers is why Radar rates it so (kev, exploit, cvss-high).
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | no |  | 1 |
+| `delivery_id` | TEXT | no |  |  |
+| `target_id` | TEXT | no |  |  |
+| `repo` | TEXT | no | `''` |  |
+| `image` | TEXT | no | `''` |  |
+| `product_id` | TEXT | no | `''` |  |
+| `vuln_id` | TEXT | no | `''` |  |
+| `level` | TEXT | no | `''` |  |
+| `triggers` | TEXT | no | `'[]'` |  |
+| `ecosystem` | TEXT | no | `''` |  |
+| `package` | TEXT | no | `''` |  |
+| `version` | TEXT | no | `''` |  |
+| `fixed_in` | TEXT | no | `''` |  |
+| `running` | TEXT | no | `''` |  |
+| `url` | TEXT | no | `''` |  |
+
+Foreign keys:
+
+- `target_id` → `signal_targets` (`id`), on delete CASCADE
+- `delivery_id` → `signal_deliveries` (`id`), on delete CASCADE
+
+Indexes:
+
+- `signal_findings_delivery` (`delivery_id`)
+- `signal_findings_target` (`target_id`)
+
+## signal_projects
+
+Go types:
+
+- `signals.ProjectSwitch` (internal/signals): ProjectSwitch is a project's release and deploy switch: its row of signal_projects. A project with no row runs without release and deploy.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `project_id` | TEXT | no |  | 1 |
+| `ship` | INTEGER | no | `0` |  |
+
+Foreign keys:
+
+- `project_id` → `projects` (`id`), on delete CASCADE
+
+Checks:
+
+- `CHECK (ship IN (0, 1))`
+
+## signal_settings
+
+Go types:
+
+- `signals.Settings` (internal/signals): Settings is the inbound's settings: the one row of signal_settings, the switch, the pusher's token and the MCP server signal sessions load.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | INTEGER | no |  | 1 |
+| `enabled` | INTEGER | no | `0` |  |
+| `token_hash` | TEXT | no | `''` |  |
+| `token_prefix` | TEXT | no | `''` |  |
+| `mcp_server_id` | TEXT | yes |  |  |
+| `last_delivery_at` | TEXT | yes |  |  |
+
+Foreign keys:
+
+- `mcp_server_id` → `mcp_servers` (`id`), on delete SET NULL
+
+Checks:
+
+- `CHECK (id = 1)`
+- `CHECK (enabled IN (0, 1))`
+
+## signal_targets
+
+Go types:
+
+- `signals.Target` (internal/signals): Target is one repository's share of the pushes, and the session Flow started for it. Status is one of the Status* constants: pending (no session yet), running, then one of the final ones, or unmatched (no project holds the repo, no session was started).
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | no |  | 1 |
+| `repo` | TEXT | no |  |  |
+| `project_id` | TEXT | yes |  |  |
+| `project_name` | TEXT | no | `''` |  |
+| `session_id` | TEXT | yes |  |  |
+| `status` | TEXT | no | `'pending'` |  |
+| `ship` | INTEGER | no | `0` |  |
+| `reported_outcome` | TEXT | no | `''` |  |
+| `summary` | TEXT | no | `''` |  |
+| `error` | TEXT | no | `''` |  |
+| `created_at` | TEXT | no |  |  |
+| `started_at` | TEXT | yes |  |  |
+| `finished_at` | TEXT | yes |  |  |
+| `deployed_at` | TEXT | yes |  |  |
+| `waited_at` | TEXT | yes |  |  |
+| `duration_ms` | INTEGER | yes |  |  |
+| `cost_usd` | REAL | yes |  |  |
+| `acknowledged_at` | TEXT | yes |  |  |
+| `archive_pending` | INTEGER | no | `0` |  |
+| `archive_tries` | INTEGER | no | `0` |  |
+
+Foreign keys:
+
+- `session_id` → `sessions` (`id`), on delete SET NULL
+- `project_id` → `projects` (`id`), on delete SET NULL
+
+Indexes:
+
+- `signal_targets_archive` (`id`) where `archive_pending = 1`
+- `signal_targets_pending` (`repo`) unique where `status = 'pending'`
+- `signal_targets_project` (`project_id`)
+- `signal_targets_running` (`repo`) unique where `status = 'running'`
+- `signal_targets_session` (`session_id`) where `session_id IS NOT NULL`
+- `signal_targets_status` (`status`) where `status IN ('pending', 'running')`
+
+Checks:
+
+- `CHECK (status IN ('pending', 'running', 'changed', 'nothing', 'unreported', 'failed', 'unmatched'))`
+- `CHECK (ship IN (0, 1))`
+- `CHECK (reported_outcome IN ('', 'changed', 'nothing'))`
+- `CHECK (archive_pending IN (0, 1))`
 
 ## system_samples
 
@@ -1976,6 +2122,64 @@ erDiagram
         TEXT revision_sent_at
         TEXT ended_at
         TEXT queued_ids
+        TEXT signal_target_id
+    }
+    signal_deliveries {
+        TEXT id PK
+        TEXT idempotency_key
+        TEXT received_at
+        TEXT payload
+    }
+    signal_findings {
+        TEXT id PK
+        TEXT delivery_id FK
+        TEXT target_id FK
+        TEXT repo
+        TEXT image
+        TEXT product_id
+        TEXT vuln_id
+        TEXT level
+        TEXT triggers
+        TEXT ecosystem
+        TEXT package
+        TEXT version
+        TEXT fixed_in
+        TEXT running
+        TEXT url
+    }
+    signal_projects {
+        TEXT project_id PK, FK
+        INTEGER ship
+    }
+    signal_settings {
+        INTEGER id PK
+        INTEGER enabled
+        TEXT token_hash
+        TEXT token_prefix
+        TEXT mcp_server_id FK
+        TEXT last_delivery_at
+    }
+    signal_targets {
+        TEXT id PK
+        TEXT repo
+        TEXT project_id FK
+        TEXT project_name
+        TEXT session_id FK
+        TEXT status
+        INTEGER ship
+        TEXT reported_outcome
+        TEXT summary
+        TEXT error
+        TEXT created_at
+        TEXT started_at
+        TEXT finished_at
+        TEXT deployed_at
+        TEXT waited_at
+        INTEGER duration_ms
+        REAL cost_usd
+        TEXT acknowledged_at
+        INTEGER archive_pending
+        INTEGER archive_tries
     }
     system_samples {
         TEXT at PK
@@ -2014,4 +2218,10 @@ erDiagram
     sessions }o--o| sessions : "works_in"
     sessions }o--o| sessions : "parent_id"
     sessions }o--|| projects : "project_id"
+    signal_findings }o--|| signal_targets : "target_id"
+    signal_findings }o--|| signal_deliveries : "delivery_id"
+    signal_projects |o--|| projects : "project_id"
+    signal_settings }o--o| mcp_servers : "mcp_server_id"
+    signal_targets }o--o| sessions : "session_id"
+    signal_targets }o--o| projects : "project_id"
 ```
