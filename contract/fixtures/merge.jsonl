@@ -67,3 +67,5 @@
 {"case":"an escaped backslash joins nothing","command":"echo \\\\\ngit status","defaults":["master"],"out":null}
 {"case":"gh of another repository viewed","command":"gh -R o/r pr view 5","defaults":["master"],"out":null}
 {"case":"tags only","command":"git push --tags","defaults":["master"],"out":null}
+{"case":"auto-merge turned off","command":"gh pr merge 12 --disable-auto","defaults":["master"],"out":null}
+{"case":"a quoted flag value with a number","command":"gh pr merge --subject \"release 2 fixes\" 41","defaults":["master"],"out":{"prMerge":true,"pr":41}}
