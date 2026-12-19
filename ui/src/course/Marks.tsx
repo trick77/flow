@@ -5,7 +5,7 @@ import type { CourseStep, CourseStepId } from "../api/types.gen";
 import { modelLabel, useLoadedCatalog } from "../composer/catalog";
 import type { MarkerItem, ResultItem } from "../timeline/fold";
 import { ListedSession } from "../timeline/SessionLink";
-import { useFormatDuration } from "../timeline/time";
+import { formatClock } from "../i18n/format";
 import { repoName, stepKey, stepOf, summary, timeOf, took } from "./model";
 import { resultData, resultOf } from "./results";
 import { StampMark } from "./StampMark";
@@ -120,7 +120,6 @@ export function StepMarker({
   onToggle: () => void;
 }) {
   const { t } = useTranslation("course");
-  const duration = useFormatDuration();
   const name = useStepName();
   const modelOf = useStepModel();
   const sp = item.span;
@@ -139,10 +138,10 @@ export function StepMarker({
     state === "done" && passed && ms !== undefined ? (
       <>
         <StampMark stamp="done" at={sp.end} />
-        <span>{duration(ms)}</span>
+        <span>{formatClock(ms)}</span>
       </>
     ) : (
-      [timeOf(sp.at), ms !== undefined ? duration(ms) : ""]
+      [timeOf(sp.at), ms !== undefined ? formatClock(ms) : ""]
         .filter((s) => s !== "")
         .join(t("res.sep"))
     );

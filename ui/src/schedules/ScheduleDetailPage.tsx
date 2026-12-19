@@ -13,11 +13,10 @@ import {
   type ScheduleRunTarget,
   type SessionSummary,
 } from "../api/types.gen";
-import { formatNumber, formatUsd } from "../i18n/format";
+import { formatClock, formatNumber, formatUsd } from "../i18n/format";
 import { Page } from "../pages/Page";
 import { Icon } from "../shell/Icon";
 import { ProjectBadge } from "../shell/ProjectBadge";
-import { useFormatDuration } from "../timeline/time";
 import {
   countStates,
   Joined,
@@ -296,7 +295,6 @@ function RunGroup({
 }) {
   const { t } = useTranslation("schedules");
   const when = useWhen();
-  const duration = useFormatDuration();
   const textOf = useTargetText();
   const none = t("noValue");
   const usd = (v: number | undefined) =>
@@ -336,8 +334,8 @@ function RunGroup({
   // never started and took no time to speak of.
   const took = (tg: ScheduleRunTarget) => {
     if (tg.finishedAt === undefined) return t("stillRunning");
-    if (tg.durationMs !== undefined) return duration(tg.durationMs);
-    return tg.startedAt === undefined ? none : duration(0);
+    if (tg.durationMs !== undefined) return formatClock(tg.durationMs);
+    return tg.startedAt === undefined ? none : formatClock(0);
   };
   // A project's name as it is now; a deleted one's (the target has lost its
   // projectId) as the run stored it, said to be deleted.
@@ -416,7 +414,9 @@ function RunGroup({
         </span>
         <span className="num">
           {run.finishedAt
-            ? duration(Date.parse(run.finishedAt) - Date.parse(run.startedAt))
+            ? formatClock(
+                Date.parse(run.finishedAt) - Date.parse(run.startedAt),
+              )
             : t("stillRunning")}
         </span>
         <span className="num">{usd(runCost(run.targets))}</span>

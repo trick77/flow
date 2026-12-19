@@ -23,7 +23,12 @@ import type {
   SidebarGrouping,
   Signal,
 } from "../api/types.gen";
-import { formatDuration, formatNumber, formatTimeSpan } from "../i18n/format";
+import {
+  formatClock,
+  formatDuration,
+  formatNumber,
+  formatTimeSpan,
+} from "../i18n/format";
 import { Roll } from "../Roll";
 import { knownSchedule, scheduleAttention } from "../schedules/parts";
 import { signalAttention } from "../signals/parts";
@@ -386,11 +391,11 @@ function LiveLead({ lead }: { lead: Extract<LineTwo, { kind: "live" }> }) {
     if (lead.doing) {
       // What it does leads; how long it runs follows, from a minute on.
       parts.push(lead.doing);
-      if (span >= 60_000) parts.push(formatDuration(span));
+      if (span >= 60_000) parts.push(formatClock(span, true));
     } else {
       parts.push(
         span >= 60_000
-          ? t("liveTurn", { time: formatDuration(span) })
+          ? t("liveTurn", { time: formatClock(span, true) })
           : t("liveTurnNew"),
       );
     }

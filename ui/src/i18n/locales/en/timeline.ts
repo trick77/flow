@@ -107,9 +107,6 @@ export const timeline = {
     error: "ended with an error",
     lost: "stopped unexpectedly",
   },
-  durationSeconds: "{{s}}s",
-  durationMinutes: "{{m}}m {{s}}s",
-  durationHours: "{{h}}h {{m}}m",
   // Between a running subagent and its latest step on the live line.
   stepIn: `${EN}›${EN}`,
   separator: " · ",

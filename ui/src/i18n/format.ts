@@ -202,6 +202,41 @@ export function formatDuration(ms: number): string {
   return unit(m, "minute");
 }
 
+const clockUnits = new Map(
+  (["second", "minute", "hour"] as const).map((unit) => [
+    unit,
+    {
+      lead: new Intl.NumberFormat(LOCALE, {
+        style: "unit",
+        unit,
+        unitDisplay: "narrow",
+      }),
+      padded: new Intl.NumberFormat(LOCALE, {
+        style: "unit",
+        unit,
+        unitDisplay: "narrow",
+        minimumIntegerDigits: 2,
+      }),
+    },
+  ]),
+);
+
+// formatClock is how long something runs, as a clock reads it: "41s",
+// "2m 14s", "1h 05m" (hours go on past a day). minutes: on a clock that
+// ticks once a minute, "2m" with no seconds, "0m" under a minute.
+export function formatClock(ms: number, minutes = false): string {
+  const total = Math.max(0, Math.floor((Number.isFinite(ms) ? ms : 0) / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const unit = (n: number, name: "second" | "minute" | "hour", pad = false) =>
+    clockUnits.get(name)![pad ? "padded" : "lead"].format(n);
+  if (h > 0) return `${unit(h, "hour")} ${unit(m, "minute", true)}`;
+  if (minutes) return unit(m, "minute");
+  if (m > 0) return `${unit(m, "minute")} ${unit(s, "second", true)}`;
+  return unit(s, "second");
+}
+
 // formatTimeSpan is a measured span to the precision its size calls for:
 // "40 s" and "2 min 40 s" under ten minutes, "38 min" under an hour,
 // "4 h 11 min" under 100 hours, "312 h" from there on.

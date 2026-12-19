@@ -7,10 +7,9 @@ import type {
   MessageOrigin,
   ReportOutcome,
 } from "../contract/events.gen";
-import { formatNumber } from "../i18n/format";
+import { formatClock, formatNumber } from "../i18n/format";
 import { clear, showFailure, useOwnedSlots } from "../notify";
 import { Icon } from "../shell/Icon";
-import { useFormatDuration } from "../timeline/time";
 
 // What the bar shows of a queued message (the timeline's QueuedMessage).
 export interface Queued {
@@ -63,7 +62,6 @@ export function QueueBar({
   toolSince?: string;
 }) {
   const { t } = useTranslation("composer");
-  const formatDuration = useFormatDuration();
   // Messages an action is under way or done for: their buttons stay off
   // until the stream drops them from the queue.
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set());
@@ -109,7 +107,7 @@ export function QueueBar({
   const sendNow = (messageId: string) => {
     const ran = toolAge(toolSince);
     if (ran >= LONG_TOOL_MS) {
-      setConfirming({ messageId, duration: formatDuration(ran) });
+      setConfirming({ messageId, duration: formatClock(ran) });
       return;
     }
     act(messageId, sendQueuedNow);

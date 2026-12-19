@@ -2,10 +2,9 @@ import { useContext } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { CourseUnit } from "../../api/types.gen";
-import { formatNumber } from "../../i18n/format";
+import { formatClock, formatNumber } from "../../i18n/format";
 import { OpenUnit } from "../../timeline/reveal";
 import { MainSession, OpenSession } from "../../timeline/SessionLink";
-import { useFormatDuration } from "../../timeline/time";
 import { Mark, type MarkKind } from "../Dot";
 import { unitLabel } from "../model";
 
@@ -36,7 +35,6 @@ export function UnitsResult({
   sessionId?: string;
 }) {
   const { t } = useTranslation("course");
-  const duration = useFormatDuration();
   const openUnit = useContext(OpenUnit);
   const openSession = useContext(OpenSession);
   const mainOf = useContext(MainSession);
@@ -103,7 +101,7 @@ export function UnitsResult({
               {figures && (u.session ? dash : `+${formatNumber(u.added ?? 0)}`)}
             </span>
             <span role="cell" className="r dur">
-              {figures && u.ms !== undefined ? duration(u.ms) : ""}
+              {figures && u.ms !== undefined ? formatClock(u.ms) : ""}
             </span>
           </div>
         );
@@ -130,7 +128,7 @@ export function UnitsResult({
             +{formatNumber(added)}
           </span>
           <span role="cell" className="r">
-            {all && total !== undefined ? duration(total) : ""}
+            {all && total !== undefined ? formatClock(total) : ""}
           </span>
         </div>
       )}

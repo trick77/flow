@@ -4,6 +4,7 @@ import {
   formatDate,
   formatDateTime,
   formatDay,
+  formatClock,
   formatDuration,
   formatList,
   formatNumber,
@@ -56,6 +57,17 @@ describe("format", () => {
     expect(formatBytes(1_536_000, true)).toBe("1.5 MB");
     expect(formatBytes(123_000_000, true)).toBe("123.0 MB");
     expect(formatDuration((3 * 60 + 12) * 60_000 + 30_000)).toBe("3h 12m");
+  });
+
+  it("writes how long something runs as a clock", () => {
+    const s = 1000;
+    expect(formatClock(41 * s)).toBe("41s");
+    expect(formatClock(-5 * s)).toBe("0s");
+    expect(formatClock((2 * 60 + 4) * s)).toBe("2m 04s");
+    expect(formatClock((65 * 60 + 9) * s)).toBe("1h 05m");
+    expect(formatClock((2 * 60 + 4) * s, true)).toBe("2m");
+    expect(formatClock((65 * 60 + 9) * s, true)).toBe("1h 05m");
+    expect(formatClock(26 * 3600 * s)).toBe("26h 00m");
   });
 
   it("writes a time span to the precision its size calls for", () => {

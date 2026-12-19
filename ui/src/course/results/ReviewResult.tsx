@@ -2,8 +2,7 @@ import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { CoursePass } from "../../api/types.gen";
-import { formatNumber } from "../../i18n/format";
-import { useFormatDuration } from "../../timeline/time";
+import { formatClock, formatNumber } from "../../i18n/format";
 import { Mark } from "../Dot";
 import { timeOf } from "../model";
 
@@ -20,7 +19,6 @@ export function ReviewResult({
   level?: string;
 }) {
   const { t } = useTranslation("course");
-  const duration = useFormatDuration();
   const id = useId();
   // The owner's pick holds while no new pass begins.
   const [pick, setPick] = useState<{ n: number; of: number } | null>(null);
@@ -65,7 +63,7 @@ export function ReviewResult({
               : t("res.noFindingsPlain")}
           </span>
           <span className="rs-tail">
-            {Number.isNaN(ms) ? "" : duration(ms) + t("res.sep")}
+            {Number.isNaN(ms) ? "" : formatClock(ms) + t("res.sep")}
             {timeOf(p.end)}
           </span>
         </div>
