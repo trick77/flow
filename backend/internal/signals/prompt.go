@@ -1,0 +1,75 @@
+package signals
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// PromptInput is what the first message of a signal's session is made of.
+type PromptInput struct {
+	// Repo is owner/name, Dir the repository's directory in the session: the worktree the agent works in.
+	Repo, Dir string
+	Findings  []Finding
+	// Ship: the project's release and deploy switch when the run started.
+	Ship bool
+}
+
+// Prompt is the first message of a signal's session: the findings as a table, then the run's steps down to the
+// report. It is pure text: no clock, no store, no look at what the repository holds. English, as every brief to an
+// agent (the owner's rules say so); the run is unattended and its head says so.
+func Prompt(in PromptInput) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Radar reported vulnerabilities in `%s` (directory `%s`); fix them. "+
+		"This run is unattended, nobody answers: never ask, never wait for an answer.\n\n", in.Repo, in.Dir)
+	b.WriteString("| Vuln id | Level | Triggers | Ecosystem | Package | Version | Fixed in | Running | Image | URL |\n")
+	b.WriteString("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	for _, f := range in.Findings {
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", f.VulnID, f.Level,
+			strings.Join(f.Triggers, ", "), f.Ecosystem, f.Package, f.Version, f.FixedIn, f.Running, f.Image, f.URL)
+	}
+	b.WriteString("\n1. Check first whether master already holds `fixed in`. Already in and already released → call " +
+		"`report_run` with `nothing` and stop. Already in but not released → skip to release and deploy (only when " +
+		"those are allowed below).\n")
+	b.WriteString("2. Advisory details as needed through the `radar` MCP tools (`get_vulnerability`, " +
+		"`list_findings`, `list_products`), when they are there.\n")
+	b.WriteString("3. Write the plan as plain text, without plan mode. Then `create_session` with " +
+		"`role: plan-reviewer` and the plan as its prompt, `wait_for_sessions` with `timeout_seconds: 600`; work in " +
+		"the objections that hold.\n")
+	b.WriteString("4. Bump and tests; push (the push runs the gate) and open a PR.\n")
+	b.WriteString("5. Code review of the PR with the `code-review` skill at level high; fix what holds. 10 or more " +
+		"findings: fix them, then exactly one more review of the whole PR at level medium and fix what it finds; no " +
+		"third round.\n")
+	b.WriteString("6. Merge with `gh pr merge --rebase`.\n")
+	if in.Ship {
+		b.WriteString("7. The owner's standing word for this project: merge, release and deploy this fix without " +
+			"asking. Then: release by the repository's conventions, `gh run watch` on the release run (a failed run " +
+			"deploys nothing), then the flow tool `deploy` (no arguments lists the targets) on every deployable " +
+			"target with the released version.\n")
+	} else {
+		b.WriteString("7. Release and deploy are switched off for this project: stop after the merge and say so in " +
+			"your report.\n")
+	}
+	b.WriteString("8. Last: the flow tool `report_run`, `changed` or `nothing`, with one sentence naming PR, " +
+		"version and deploy.\n")
+	return b.String()
+}
+
+// Title is the headline of a target's session: "Radar: <repo> <vuln_id>", and " +n" for n further distinct
+// vulnerability ids among its findings.
+func Title(repo string, findings []Finding) string {
+	if len(findings) == 0 {
+		return "Radar: " + repo
+	}
+	ids := []string{findings[0].VulnID}
+	for _, f := range findings {
+		if !slices.Contains(ids, f.VulnID) {
+			ids = append(ids, f.VulnID)
+		}
+	}
+	title := fmt.Sprintf("Radar: %s %s", repo, findings[0].VulnID)
+	if n := len(ids) - 1; n > 0 {
+		title += fmt.Sprintf(" +%d", n)
+	}
+	return title
+}

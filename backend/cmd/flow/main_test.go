@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"github.com/trick77/flow/internal/egress"
 	"github.com/trick77/flow/internal/github"
 	"github.com/trick77/flow/internal/httpapi"
+	"github.com/trick77/flow/internal/mcpservers"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/notify"
 	"github.com/trick77/flow/internal/projects"
@@ -291,5 +293,45 @@ func TestScheduleService_publishesFromTheStart(t *testing.T) {
 	}
 	if len(events) != 1 || events[0].Kind != apitypes.AppEventKindScheduleRemoved || events[0].ScheduleID != "sc1" {
 		t.Errorf("events %+v, want schedule.removed", events)
+	}
+}
+
+// The signals' service is built with its events and the MCP servers area's check: the sessions call into it from
+// the moment their hooks name it, before the worker starts, and what those calls change must reach the owner's
+// pages.
+func TestSignalService_publishesFromTheStart(t *testing.T) {
+	db := testDB(t)
+	var events []apitypes.AppEvent
+	obs, err := decisionObserver(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := sessionService(db, projects.SQL{DB: db}, nil, nil, obs)
+	sig, api := signalService(db, svc, projects.SQL{DB: db},
+		notifyService(testConfig(), db, slog.New(slog.DiscardHandler)),
+		&mcpservers.Service{Store: mcpservers.SQL{DB: db}},
+		func(e apitypes.AppEvent) { events = append(events, e) })
+	if api.Service != sig || sig.Publish == nil || sig.Removed == nil {
+		t.Fatalf("service built without its events: publish %t, removed %t", sig.Publish != nil, sig.Removed != nil)
+	}
+	// A push's target is published from the first moment, whatever the worker does later.
+	push := apitypes.RadarPush{Schema: 1, Findings: []apitypes.RadarFinding{{Repo: "dev/none", VulnID: "CVE-1"}}}
+	if err := sig.Ingest(t.Context(), "k1", []byte(`{"schema":1}`), push); err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].Kind != apitypes.AppEventKindSignalUpdated || events[0].Signal == nil ||
+		!events[0].Signal.Attention {
+		t.Errorf("events %+v, want the unmatched target's", events)
+	}
+	// A report of a session no signal started is what the sessions' hook reads as no open run.
+	if err := signalReport(sig)(t.Context(), "s1", "changed", "x"); !errors.Is(err, sessions.ErrNoScheduleRun) {
+		t.Errorf("report of none: %v", err)
+	}
+	// The MCP server check is the MCP servers area's.
+	if ok, err := sig.MCPKnown(t.Context(), "nope"); err != nil || ok {
+		t.Errorf("MCPKnown(nope) = %t, %v; want false", ok, err)
+	}
+	if id := sig.MCPServerID(t.Context()); id != "" {
+		t.Errorf("MCPServerID = %q, want none chosen", id)
 	}
 }

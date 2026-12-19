@@ -60,6 +60,7 @@ import (
 	"github.com/trick77/flow/internal/sandboxes"
 	"github.com/trick77/flow/internal/schedules"
 	"github.com/trick77/flow/internal/sessions"
+	"github.com/trick77/flow/internal/signals"
 	"github.com/trick77/flow/internal/store"
 	"github.com/trick77/flow/internal/system"
 	"github.com/trick77/flow/internal/terminals"
@@ -191,7 +192,7 @@ func serve(logs *logstore.Store) (err error) {
 			return err
 		}
 		opts.Areas.Decisions = &decisions.API{Store: decisions.SQL{DB: db}}
-		svc, manager, notes, sched, chatSvc, err := wire(base, cfg, db, hub, eg, obs, &opts.Areas,
+		svc, manager, notes, sched, sig, chatSvc, err := wire(base, cfg, db, hub, eg, obs, &opts.Areas,
 			func(svc *sessions.Service, manager *sandboxes.Manager) (*preview.Service, error) {
 				var err error
 				p, err = wirePreviews(cfg, sessions.SQL{DB: db}, manager, svc, &opts)
@@ -228,14 +229,15 @@ func serve(logs *logstore.Store) (err error) {
 		egressDone := eg.run(base, cfg, manager)
 		obs.Start(base)
 		// Runs before db.Close (defers run last first): background title calls, the idle rule, the recap pass, the
-		// schedules' worker, the janitor, the auto-update loop, the preview log push, the resource sampler and the
-		// database copy end with base and are waited for, so none touches the database after it closed. A recap call
-		// cut off by base stores nothing and is redone after the restart, so it needs no flush like the titles. Push
-		// deliveries have their own timeouts and are waited for too. The schedules' worker goes first: its pass starts
-		// sessions (title calls) and sends notes, which the waits after it cover.
+		// schedules' and the signals' worker, the janitor, the auto-update loop, the preview log push, the resource
+		// sampler and the database copy end with base and are waited for, so none touches the database after it
+		// closed. A recap call cut off by base stores nothing and is redone after the restart, so it needs no flush
+		// like the titles. Push deliveries have their own timeouts and are waited for too. The workers go first:
+		// their pass starts sessions (title calls) and sends notes, which the waits after them cover.
 		defer func() {
 			cancel()
 			sched.WaitSchedules()
+			sig.Wait()
 			svc.WaitSettle()
 			svc.WaitIdle()
 			svc.WaitRecap()
@@ -480,6 +482,40 @@ func reportRun(sched *schedules.Service) func(ctx context.Context, sessionID, ou
 	}
 }
 
+// signalService is the signals area's service on svc's sessions: the worker that starts them and the owner's
+// operations, with its API, which turns the service's changes into app events through publish. Which MCP server
+// its sessions load is checked against the MCP servers area.
+//
+// The service comes back with every hook set: the sessions call into it (a deploy, an agent's report) as soon as
+// their own hooks name it, long before its worker starts, and a hook set after that would be written under a
+// running reader and miss what those calls changed.
+func signalService(db *sql.DB, svc *sessions.Service, ps projects.Store, notes *notify.Service,
+	mcp *mcpservers.Service, publish func(apitypes.AppEvent)) (*signals.Service, *signals.API) {
+	sig := &signals.Service{Store: signals.SQL{DB: db}, Sessions: svc, Projects: ps,
+		Cost: usage.SQL{DB: db}.SessionCost, Notify: notes.Notify, Log: areaLog("signals"),
+		MCPKnown: func(ctx context.Context, id string) (bool, error) {
+			_, err := mcp.Get(ctx, id)
+			if errors.Is(err, mcpservers.ErrNotFound) {
+				return false, nil
+			}
+			return err == nil, err
+		}}
+	api := &signals.API{Service: sig, Publish: publish}
+	sig.Publish, sig.Removed = api.PublishUpdated, api.PublishRemoved
+	return sig, api
+}
+
+// signalReport is the sessions' SignalReport on sig: a run.report stored on the session's open signal.
+func signalReport(sig *signals.Service) func(ctx context.Context, sessionID, outcome, summary string) error {
+	return func(ctx context.Context, sessionID, outcome, summary string) error {
+		err := sig.Report(ctx, sessionID, outcome, summary)
+		if errors.Is(err, signals.ErrNotFound) {
+			return sessions.ErrNoScheduleRun
+		}
+		return err
+	}
+}
+
 // logHelperOn names the attached helper's model, its provider and the variable llmwire read the key from (none for a
 // provider that takes no key); never the key.
 func logHelperOn(log *slog.Logger, s *helper.Service) {
@@ -537,25 +573,25 @@ func notifyService(cfg config.Config, db *sql.DB, log *slog.Logger) *notify.Serv
 func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apitypes.AppEvent], eg *egressParts,
 	obs *decisions.Observer, areas *httpapi.Areas,
 	previews func(*sessions.Service, *sandboxes.Manager) (*preview.Service, error),
-) (*sessions.Service, *sandboxes.Manager, *notify.Service, *schedules.Service, *chats.Service, error) {
+) (*sessions.Service, *sandboxes.Manager, *notify.Service, *schedules.Service, *signals.Service, *chats.Service, error) {
 	key, err := sealKey(cfg)
 	if err != nil {
-		return nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, err
 	}
 	sealer, err := credentials.NewAESSealer(key)
 	if err != nil {
-		return nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, err
 	}
 	runtime, err := incus.New(incus.Config{URL: cfg.IncusURL, Project: cfg.IncusProject, Pool: cfg.IncusPool,
 		CertFile: cfg.IncusCert, KeyFile: cfg.IncusKey, ServerCertFile: cfg.IncusServerCert,
 		ReservedCPUs: cfg.SandboxReservedCPUs})
 	if err != nil {
-		return nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, err
 	}
 	projectStore := projects.SQL{DB: db}
 	// Projects from before 0020 get their directory before any sandbox work names a path with it.
 	if err := projectStore.FillDirs(ctx); err != nil {
-		return nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, err
 	}
 	creds := &credentials.Service{Store: credentials.SQL{DB: db}, Sealer: sealer, Log: areaLog("credentials"),
 		Profile: profile.SQL{DB: db}}
@@ -586,15 +622,23 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	// Before anything that may call a hook starts (the janitor, Reconcile, the followers, gh.Run).
 	p, err := previews(svc, manager)
 	if err != nil {
-		return nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, err
 	}
 	notes := notifyService(cfg, db, areaLog("notifications"))
 	eg.attach(ctx, notes, manager)
 	publish := func(e apitypes.AppEvent) { hub.Publish(e) }
 	sched, schedulesAPI := scheduleService(ctx, cfg, db, svc, projectStore, notes, publish)
-	// A schedule's session that ends is told by its schedule, with what the agent reported, not as a turn that is done.
-	attachNotes(ctx, notes, svc, manager, gh, projectStore, sched.SessionEnded)
+	sig, signalsAPI := signalService(db, svc, projectStore, notes, mcpSvc, publish)
+	// A schedule's or a signal's session that ends is told by the run it was started for, with what the agent
+	// reported, not as a turn that is done: the schedules are asked first, then the signals.
+	attachNotes(ctx, notes, svc, manager, gh, projectStore, func(ctx context.Context, sessionID string,
+		failed bool, code string) bool {
+		return sched.SessionEnded(ctx, sessionID, failed, code) || sig.SessionEnded(ctx, sessionID, failed, code)
+	})
 	svc.ReportRun = reportRun(sched)
+	svc.SignalReport = signalReport(sig)
+	svc.SignalDeployed = sig.Deployed
+	svc.SignalMCPServer = sig.MCPServerID
 	// Before the control loop and the first spec: the deploy tool's requests and its switch at each host start.
 	deploySvc := &deploy.Service{Store: deploy.SQL{DB: db}, Sealer: sealer, Repos: deploy.ProjectRepos{Store: projectStore},
 		Log: areaLog("deploy")}
@@ -618,11 +662,11 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	// twice (the checks service and the egress watch keep state).
 	checksAPI, ok := areas.Checks.(*checks.API)
 	if !ok {
-		return nil, nil, nil, nil, nil, errors.New("the checks area is not the wired instance")
+		return nil, nil, nil, nil, nil, nil, errors.New("the checks area is not the wired instance")
 	}
 	egressAPI, ok := areas.Egress.(*egress.API)
 	if !ok {
-		return nil, nil, nil, nil, nil, errors.New("the egress area is not the wired instance")
+		return nil, nil, nil, nil, nil, nil, errors.New("the egress area is not the wired instance")
 	}
 	// The ideas a proposal resolves and the owner's apply creates or closes; the service keeps no state.
 	ideaSvc := &ideas.Service{Store: ideas.SQL{DB: db}}
@@ -639,7 +683,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	svc.IdleStopAfter = cfg.SessionIdleStop
 	svc.Keys = creds
 	if err := attachHelper(svc, sched, eg.hosts, cfg.Helper, os.LookupEnv, meter, areaLog("helper")); err != nil {
-		return nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, err
 	}
 	svc.Preferences = func(ctx context.Context) (flowdproto.Preferences, error) {
 		p, err := profile.SQL{DB: db}.Get(ctx)
@@ -654,7 +698,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	cs := &configsync.Service{Profile: profile.SQL{DB: db}, Jobs: manager, Publish: publish, Log: areaLog("configsync")}
 	// A sync the last process left running never ends: recorded failed before anything serves.
 	if err := cs.Recover(ctx); err != nil {
-		return nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, err
 	}
 	// A host of a provider that syncs the config starts with the owner's synced within hostFreshFor: older (or failed,
 	// or of another repository) it syncs first in a bounded wait; a sync that takes longer finishes on its own, a failed
@@ -688,7 +732,12 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		if err != nil || len(running) > 0 {
 			return false
 		}
+		// A schedule's run or a signal's counts as work, whether it waits for its session or holds its slot.
 		active, err := sched.Active(ctx)
+		if err != nil || active {
+			return false
+		}
+		active, err = sig.Active(ctx)
 		return err == nil && !active
 	}
 	manager.GoAutoUpdate(ctx)
@@ -719,11 +768,11 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	// Before the followers start: nothing runs yet, so a setup, stop or delete still recorded was cut off. It also
 	// reports the instances without a sandbox row, once per start, whether the janitor runs or not.
 	if err := manager.Reconcile(ctx); err != nil {
-		return nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, err
 	}
 	svc.GoControl(ctx)
 	if err := svc.Start(ctx); err != nil {
-		return nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, err
 	}
 	// After the control loop: its first pass waits a tick, so the waits flowd sends again hold their reports first.
 	svc.GoReports(ctx)
@@ -733,8 +782,10 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	svc.GoIdle(ctx)
 	svc.GoRecap(ctx)
 	areas.Schedules = schedulesAPI
+	areas.Signals = signalsAPI
 	// After Start: a pass reads what the followers mirrored, and starts sessions as the owner would.
 	sched.GoSchedules(ctx)
+	sig.Go(ctx)
 	areas.Profile = &profile.API{Store: profile.SQL{DB: db}, Changed: creds.Changed, Publish: publish,
 		Sync: func(ctx context.Context) (profile.ConfigSync, bool, error) { return cs.Start(ctx, nil) }}
 	areas.Connections = &credentials.API{Service: creds, GitHub: gh}
@@ -785,7 +836,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		return event.ClaudeAuth(auth), ok
 	}
 	if err := chatSvc.Start(ctx); err != nil {
-		return nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, err
 	}
 	areas.Chats = &chats.API{Service: chatSvc, Hub: hub}
 	areas.Usage = usageAPI
@@ -794,7 +845,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	areas.Terminals = &terminals.API{Sessions: svc.Store, Projects: projectStore, Sandboxes: manager, Lock: svc.Lock,
 		Touch: svc.Touch}
 	areas.Notifications = &notify.API{Service: notes}
-	return svc, manager, notes, sched, chatSvc, nil
+	return svc, manager, notes, sched, sig, chatSvc, nil
 }
 
 // profileZone reads the owner's time zone for the usage report.
@@ -835,9 +886,9 @@ var waitsWith = map[string]event.SessionStatus{sessions.NoteApproval: event.Sess
 // A child (a session another one started) sends only its waiting notes, which name and open its parent (itself when
 // the parent cannot be read). Tag and Still stay the child's: the parent's own notes must not replace them.
 //
-// ended (schedules.Service.SessionEnded; nil: no schedules) is asked first about a done or failed session: true means
-// a schedule started it and tells its end itself, so no note is sent here. It runs in the hook, bounded like the
-// reads: it also ends the schedule's target at once instead of at the worker's next pass.
+// ended (a schedule's or a signal's SessionEnded; nil: neither) is asked first about a done or failed session: true
+// means the run it was started for tells its end itself, so no note is sent here. It runs in the hook, bounded like
+// the reads: it also ends the run's target at once instead of at the worker's next pass.
 func attachNotes(ctx context.Context, n notifier, svc *sessions.Service, m *sandboxes.Manager, gh *github.Service,
 	ps projects.Store, ended func(ctx context.Context, sessionID string, failed bool, code string) bool) {
 	project := func(id string) string {

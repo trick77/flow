@@ -1347,6 +1347,10 @@ Checks:
 
 ## signal_deliveries
 
+Go types:
+
+- `signals.Delivery` (internal/signals): Delivery is one push, whatever it held: the raw payload, kept for the detail page. IdempotencyKey is the pusher's delivery id; a push with a known key is answered 202 and changes nothing.
+
 | Column | Type | Null | Default | PK |
 | --- | --- | --- | --- | --- |
 | `id` | TEXT | no |  | 1 |
@@ -1359,6 +1363,10 @@ Indexes:
 - `sqlite_autoindex_signal_deliveries_2` (`idempotency_key`) unique
 
 ## signal_findings
+
+Go types:
+
+- `signals.Finding` (internal/signals): Finding is one finding of a push, kept with the delivery it came in on and the target it was folded into. The twelve fields of Radar's finding as text; Triggers is why Radar rates it so (kev, exploit, cvss-high).
 
 | Column | Type | Null | Default | PK |
 | --- | --- | --- | --- | --- |
@@ -1390,6 +1398,10 @@ Indexes:
 
 ## signal_projects
 
+Go types:
+
+- `signals.ProjectSwitch` (internal/signals): ProjectSwitch is a project's release and deploy switch: its row of signal_projects. A project with no row runs without release and deploy.
+
 | Column | Type | Null | Default | PK |
 | --- | --- | --- | --- | --- |
 | `project_id` | TEXT | no |  | 1 |
@@ -1404,6 +1416,10 @@ Checks:
 - `CHECK (ship IN (0, 1))`
 
 ## signal_settings
+
+Go types:
+
+- `signals.Settings` (internal/signals): Settings is the inbound's settings: the one row of signal_settings, the switch, the pusher's token and the MCP server signal sessions load.
 
 | Column | Type | Null | Default | PK |
 | --- | --- | --- | --- | --- |
@@ -1424,6 +1440,10 @@ Checks:
 - `CHECK (enabled IN (0, 1))`
 
 ## signal_targets
+
+Go types:
+
+- `signals.Target` (internal/signals): Target is one repository's share of the pushes, and the session Flow started for it. Status is one of the Status* constants: pending (no session yet), running, then one of the final ones, or unmatched (no project holds the repo, no session was started).
 
 | Column | Type | Null | Default | PK |
 | --- | --- | --- | --- | --- |
