@@ -264,8 +264,21 @@ func TestPrune(t *testing.T) {
 	for i := range KeepRuns + 5 {
 		add("b", time.Duration(KeepRuns+5-i)*time.Minute, true)
 	}
+	// Two old finished runs whose targets' sessions are still to be archived.
+	for i, set := range []string{"archive_pending = 1", "replacement = 'pending'"} {
+		add("a", KeepFor+time.Duration(3+i)*time.Hour, true)
+		if _, err := s.DB.ExecContext(t.Context(), `UPDATE schedule_run_targets SET `+set+` WHERE run_id =
+			(SELECT id FROM schedule_runs WHERE schedule_id = 'a' ORDER BY rowid DESC LIMIT 1)`); err != nil {
+			t.Fatal(err)
+		}
+	}
 	add("a", KeepFor+2*time.Hour, false)
 	if n, err := s.Prune(t.Context(), now); err != nil || n != 6 {
 		t.Fatalf("Prune = %d, %v; want 6 (one too old, five beyond the newest %d)", n, err, KeepRuns)
+	}
+	var n int
+	if err := s.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM schedule_run_targets
+		WHERE archive_pending = 1 OR replacement = 'pending'`).Scan(&n); err != nil || n != 2 {
+		t.Errorf("targets still to be archived left = %d, %v; want 2", n, err)
 	}
 }
