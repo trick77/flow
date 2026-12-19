@@ -1106,6 +1106,11 @@ func TestReport_waitsForTheTurn(t *testing.T) {
 	if got := durable(evs, ended); !slices.Equal(got, want) {
 		t.Fatalf("after the turn: %v", got)
 	}
+	// The card is the report's turn's, as its message: not the turn before (nor none).
+	if card, msg := last(t, evs, event.KindChildReported), last(t, evs, event.KindMessageUser); card.Turn != msg.Turn ||
+		card.Turn != "t-2" {
+		t.Errorf("child.reported in turn %q, its message in %q", card.Turn, msg.Turn)
+	}
 	u := userMessage(t, last(t, evs, event.KindMessageUser))
 	if u.Text != "all green" || u.Origin != event.MessageOriginChildReport || u.FromSession != "c1" || u.MessageID != "r1" {
 		t.Errorf("message.user %+v", u)
