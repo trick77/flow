@@ -29,7 +29,7 @@ func checkProvider(sp flowdproto.SessionSpec) error {
 // in a root 0700 directory; layout.SessionEnvFile for a session or terminal, layout.JobEnvFile for a job) and
 // returns its path: the one Claude credential of the session's mode (never another: Claude Code prefers an API key
 // over a token over a stored login, so a second one would switch who pays), the sandbox's OpenCode password for an
-// OpenCode session, a fresh MCP token (the git identity is in the system config: writeGitIdentity) and the headers of
+// OpenCode session, a fresh MCP token for a session's own unit only (the git identity is in the system config: writeGitIdentity) and the headers of
 // the session's central MCP servers (mcpHeaders). Written on
 // every host start, so a replaced credential reaches the session then. Never in spec.json, which is on disk. While
 // egress runs through Flow it also names Flow's proxy (proxyEnv), with session as its origin ("" for a unit of no
@@ -58,11 +58,15 @@ func (s *Supervisor) writeSessionEnv(rel string, sp flowdproto.SessionSpec, sess
 		}
 		vars = append(vars, [2]string{opencode.PasswordVar, pw})
 	}
-	tok := make([]byte, 32)
-	if _, err := rand.Read(tok); err != nil {
-		return "", err
+	// Only a session's own unit gets an MCP token: controlTokenOK accepts any token found in the env file of the id
+	// asked for, and a terminal's file (its id a ValidName too) or a job's must never pass as a session.
+	if session != "" && rel == layout.SessionEnvFile(session) {
+		tok := make([]byte, 32)
+		if _, err := rand.Read(tok); err != nil {
+			return "", err
+		}
+		vars = append(vars, [2]string{claude.MCPTokenVar, hex.EncodeToString(tok)})
 	}
-	vars = append(vars, [2]string{claude.MCPTokenVar, hex.EncodeToString(tok)})
 	if v, ok := mcpHeaders(sp.MCPServers, e.MCPHeaders); ok {
 		vars = append(vars, [2]string{flowdproto.MCPHeadersVar, v})
 	}
