@@ -512,6 +512,35 @@ type McpServer struct {
 	ProjectIds []string  `json:"projectIds"`
 	CreatedAt  time.Time `json:"createdAt"`
 	UpdatedAt  time.Time `json:"updatedAt"`
+	// The newest status a session reported for it since the server started; absent before the first report.
+	LastSeen *McpServerLastSeen `json:"lastSeen,omitempty"`
+}
+
+// McpConnectionStatus: As the mcp.status event carries it (contract/events.schema.json, McpServerStatus).
+type McpConnectionStatus string
+
+// McpConnectionStatus values.
+const (
+	McpConnectionStatusConnected McpConnectionStatus = "connected"
+	McpConnectionStatusFailed    McpConnectionStatus = "failed"
+	McpConnectionStatusNeedsAuth McpConnectionStatus = "needs-auth"
+	McpConnectionStatusPending   McpConnectionStatus = "pending"
+	McpConnectionStatusDisabled  McpConnectionStatus = "disabled"
+	McpConnectionStatusUnknown   McpConnectionStatus = "unknown"
+)
+
+// McpConnectionStatusValues lists every McpConnectionStatus.
+var McpConnectionStatusValues = []McpConnectionStatus{McpConnectionStatusConnected, McpConnectionStatusFailed, McpConnectionStatusNeedsAuth, McpConnectionStatusPending, McpConnectionStatusDisabled, McpConnectionStatusUnknown}
+
+// McpServerLastSeen is part of the contract.
+type McpServerLastSeen struct {
+	Status McpConnectionStatus `json:"status"`
+	// The agent's error text, masked like the event.
+	Error string `json:"error,omitempty"`
+	// The session that reported it.
+	SessionID string `json:"sessionId"`
+	// When the report was logged.
+	At time.Time `json:"at"`
 }
 
 // McpServers is part of the contract.

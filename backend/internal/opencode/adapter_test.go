@@ -190,6 +190,11 @@ type fakeServe struct {
 	mcpHoldAt        int
 	// mcpRefuse refuses every registration under that name ("": none).
 	mcpRefuse string
+	// mcpList, when set, answers the n-th GET /api/mcp (from zero) with a status and, for 200, the data list's JSON;
+	// unset, the route is unknown (404). mcpListC gets one value per such GET answered.
+	mcpList  func(n int) (int, string)
+	mcpListN int
+	mcpListC chan struct{}
 	// replyStatusFor refuses the n-th permission reply, from zero; a refused one is recorded too.
 	replyStatusFor func(n int) int
 	// decisions, messages, answers and withdraws are the request calls, in order; replyPaths are the paths the
@@ -421,7 +426,8 @@ func newFake(t *testing.T) *fakeServe {
 	gate := make(chan struct{})
 	close(gate)
 	f := &fakeServe{t: t, sid: "ses_" + sid, streams: map[*fakeStream]struct{}{}, gate: gate, active: true,
-		seen: map[string]bool{}, delivered: map[string]bool{}, frames: readFixture(t), mcpC: make(chan struct{}, 64)}
+		seen: map[string]bool{}, delivered: map[string]bool{}, frames: readFixture(t), mcpC: make(chan struct{}, 64),
+		mcpListC: make(chan struct{}, 64)}
 	f.srv = httptest.NewServer(f)
 	t.Cleanup(f.srv.Close)
 	return f
@@ -574,6 +580,8 @@ func (f *fakeServe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.instructionDelete(w, r)
 	case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/api/experimental/mcp/"):
 		f.mcp(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/api/mcp":
+		f.mcpStatusList(w, r)
 	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/experimental/mcp/"):
 		f.mu.Lock()
 		f.mcpDeletes = append(f.mcpDeletes, mcpPut{name: pathKey(r.URL.Path), dir: r.URL.Query().Get("location[directory]")})
@@ -786,6 +794,44 @@ func (f *fakeServe) mcp(w http.ResponseWriter, r *http.Request) {
 	select {
 	case f.mcpC <- struct{}{}:
 	default: // more than a test waits for
+	}
+}
+
+// mcpStatusList answers GET /api/mcp as mcpList says, in serve 2.6.3's envelope; the directory must be the session's.
+func (f *fakeServe) mcpStatusList(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	list := f.mcpList
+	n := f.mcpListN
+	if list != nil {
+		f.mcpListN++
+	}
+	f.mu.Unlock()
+	if list == nil {
+		http.NotFound(w, r)
+		return
+	}
+	dir := r.URL.Query().Get("location[directory]")
+	if dir == "" {
+		f.t.Errorf("GET /api/mcp without a directory")
+	}
+	status, data := list(n)
+	if status != 0 && status != http.StatusOK {
+		answer(w, status)
+	} else {
+		loc, _ := json.Marshal(dir)
+		_, _ = io.WriteString(w, `{"location":{"directory":`+string(loc)+`},"data":`+data+`}`)
+	}
+	select {
+	case f.mcpListC <- struct{}{}:
+	default:
+	}
+}
+
+// mcpListed waits for n more status reads answered than it waited for before.
+func (f *fakeServe) mcpListed(n int) {
+	f.t.Helper()
+	for i := range n {
+		waittest.Recv(f.t, fmt.Sprintf("status read %d of %d", i+1, n), f.mcpListC)
 	}
 }
 

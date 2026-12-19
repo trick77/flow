@@ -504,7 +504,8 @@ func maskedKind(k event.EventKind) bool {
 		event.KindTodoUpdated, event.KindScheduleUpdated, event.KindChildReported,
 		event.KindPullRequestsUpdated, event.KindLiveSnapshot, event.KindCourseUpdated,
 		event.KindNotice, event.KindQuestionResolved, event.KindPlanResolved, event.KindPermissionResolved,
-		event.KindChildStarted, event.KindTaskStarted, event.KindTaskUpdated, event.KindTaskEnded:
+		event.KindChildStarted, event.KindTaskStarted, event.KindTaskUpdated, event.KindTaskEnded,
+		event.KindMCPStatus: // a server's error may echo the headers it was sent
 		return true
 	}
 	return false

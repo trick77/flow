@@ -598,6 +598,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		Log: areaLog("deploy")}
 	svc.Deploy = deploySvc
 	svc.MCP = mcpSvc
+	svc.MCPSeen = mcpSvc.Seen // before the followers start, like every hook of the Service
 	// The areas a chat's read-only tool calls read, on the same instances the HTTP routes use, built before the
 	// control loop opens: its first request can ask for a tool the moment the stream is up, and the Service's fields
 	// are set before any reader runs, as every other hook of its is.

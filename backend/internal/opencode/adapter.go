@@ -317,6 +317,17 @@ type run struct {
 	remoteBusy atomic.Int32
 	remoteMu   sync.Mutex
 	remoteDone map[string]bool
+	// mcpAskC wakes the loop to read the MCP servers' status once a registration answered (off the loop);
+	// mcpStateC brings each read's answer back into the loop. mcpStateBusy: a read is in flight; mcpStateAgain: an
+	// ask came meanwhile, so another read follows. mcpSent is the list this run last sent (mcp.status), mcpSentOnce
+	// that it sent one: a new run reports again. mcpStateLogged: a failed read was logged as a warning.
+	mcpAskC        chan struct{}
+	mcpStateC      chan mcpAnswer
+	mcpStateBusy   bool
+	mcpStateAgain  bool
+	mcpSent        []event.McpServerState
+	mcpSentOnce    bool
+	mcpStateLogged bool
 	// openFailed: the current run of failed opens was already logged.
 	openFailed bool
 	// ensured: EnsureSession succeeded once this life; started: the session.started draft was emitted.
@@ -571,7 +582,8 @@ func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
 	}
 	r := &run{a: a, ctx: ctx, out: out, sid: sessionID(a.cfg.Session), delay: a.cfg.Reconnect,
 		mode: mode, cap: modeCap, model: model, effort: effort, shellAnswers: make(chan shellAnswer, 16),
-		shellGrace: make(chan *userShell), limitsC: make(chan limitsAnswer, 1)}
+		shellGrace: make(chan *userShell), limitsC: make(chan limitsAnswer, 1),
+		mcpAskC: make(chan struct{}, 1), mcpStateC: make(chan mcpAnswer, 1)}
 	// The requests read the mode and cap at each prompt, since a settings.set changes them while the run lives, and
 	// the tool lookup from the open turn: without one no call is known.
 	r.requests = &requests{r: a.cfg.Client, sid: r.sid, cwd: a.cfg.Dir,
@@ -614,6 +626,10 @@ func (r *run) loop() {
 			r.shellGraceOver(sh)
 		case a := <-r.limitsC:
 			r.limitsAnswered(a)
+		case <-r.mcpAskC:
+			r.askMCP()
+		case a := <-r.mcpStateC:
+			r.mcpAnswered(a)
 		case <-r.mcpDoneC:
 			r.mcpDoneC = nil
 			if r.exists() {
@@ -1686,6 +1702,7 @@ func (r *run) registerMCP() {
 	r.mcpPending, r.mcpDoneC = done, done
 	r.mcpWG.Go(func() {
 		defer close(done)
+		defer r.wakeMCP()
 		if err := r.a.cfg.Client.RegisterMCP(r.ctx, r.a.cfg.Dir, mcpName, r.a.cfg.MCPCommand, r.a.cfg.MCPEnv); err != nil {
 			r.a.cfg.Log.Warn("opencode flow tool server not registered", "err", err)
 			return
@@ -1850,6 +1867,7 @@ func (r *run) registerRemote() {
 		if r.registerRemoteAll(r.ctx) && r.remoteGen.Load() == gen {
 			r.remoteOK.Store(true)
 		}
+		r.wakeMCP()
 	})
 }
 
@@ -1901,6 +1919,116 @@ func remoteErr(err error) []any {
 		return []any{"status", ae.Status, "tag", ae.Tag}
 	}
 	return []any{"err", err}
+}
+
+// mcpAnswer is how an MCPStatus read returned.
+type mcpAnswer struct {
+	states []MCPState
+	err    error
+}
+
+// wakeMCP asks the loop for a status read, from a registration's goroutine; an ask already waiting covers this one.
+func (r *run) wakeMCP() {
+	select {
+	case r.mcpAskC <- struct{}{}:
+	default:
+	}
+}
+
+// askMCP reads the directory's MCP servers' status in the background, held in mcpWG like a registration so none
+// outlives the run; the answer comes back into the loop (mcpAnswered), which never waits for it. Only a run that
+// registers MCP servers reports them: an implementer or a reviewer has none of its own. An ask while a read is in
+// flight is kept for once that one answered, since the read in flight may predate what the ask is for.
+func (r *run) askMCP() {
+	if (r.a.cfg.MCPCommand == nil && len(r.a.cfg.RemoteMCP) == 0) || r.ctx.Err() != nil {
+		return
+	}
+	if r.mcpStateBusy {
+		r.mcpStateAgain = true
+		return
+	}
+	r.mcpStateBusy = true
+	dir := r.a.cfg.Dir
+	r.mcpWG.Go(func() {
+		states, err := r.a.cfg.Client.MCPStatus(r.ctx, dir)
+		select {
+		case r.mcpStateC <- mcpAnswer{states: states, err: err}:
+		case <-r.ctx.Done(): // the host stops: the loop reads no more
+		}
+	})
+}
+
+// mcpAnswered sends the servers' status as mcp.status when it differs from what this run last sent. A failed read is
+// only logged (a warning once a run): the next registration or turn end reads again.
+func (r *run) mcpAnswered(a mcpAnswer) {
+	r.mcpStateBusy = false
+	if r.mcpStateAgain {
+		r.mcpStateAgain = false
+		defer r.askMCP()
+	}
+	if a.err != nil {
+		if r.ctx.Err() != nil {
+			return
+		}
+		if !r.mcpStateLogged {
+			r.mcpStateLogged = true
+			r.a.cfg.Log.Warn("opencode MCP status not read", remoteErr(a.err)...)
+		} else {
+			r.a.cfg.Log.Debug("opencode MCP status not read", remoteErr(a.err)...)
+		}
+		return
+	}
+	servers := mcpServers(a.states, r.a.cfg.RemoteMCP)
+	if r.mcpSentOnce && slices.Equal(servers, r.mcpSent) {
+		return
+	}
+	if r.emit(adapterkit.Draft(event.KindMCPStatus, event.McpStatus{Servers: servers})) {
+		r.mcpSent, r.mcpSentOnce = servers, true
+	}
+}
+
+// mcpServers is serve's list as mcp.status carries it, sorted by name: every server serve lists, central when the
+// start spec names it, and a central one serve does not list as unknown. Serve counts no tools.
+func mcpServers(states []MCPState, central []RemoteMCP) []event.McpServerState {
+	isCentral := make(map[string]bool, len(central))
+	for _, s := range central {
+		isCentral[s.Name] = true
+	}
+	listed := map[string]bool{}
+	out := make([]event.McpServerState, 0, len(states)+len(central))
+	for _, s := range states {
+		if s.Name == "" || listed[s.Name] {
+			continue
+		}
+		listed[s.Name] = true
+		out = append(out, event.McpServerState{Name: s.Name, Status: mcpStatusOf(s.Status), Central: isCentral[s.Name],
+			Error: s.Error})
+	}
+	for _, s := range central {
+		if !listed[s.Name] {
+			listed[s.Name] = true
+			out = append(out, event.McpServerState{Name: s.Name, Status: event.McpServerStatusUnknown, Central: true})
+		}
+	}
+	slices.SortFunc(out, func(a, b event.McpServerState) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}
+
+// mcpStatusOf maps serve's status word; one it did not have on 2.6.3 is unknown.
+func mcpStatusOf(s string) event.McpServerStatus {
+	switch s {
+	case "connected":
+		return event.McpServerStatusConnected
+	case "pending":
+		return event.McpServerStatusPending
+	case "disabled":
+		return event.McpServerStatusDisabled
+	case "failed":
+		return event.McpServerStatusFailed
+	case "needs_auth":
+		return event.McpServerStatusNeedsAuth
+	}
+	return event.McpServerStatusUnknown
 }
 
 // frame routes one frame: server.connected makes the stream usable; inside a turn, a frame of this session or of a
@@ -3774,6 +3902,11 @@ func (r *run) emit(d event.EventDraft) bool {
 	}
 	switch d.Kind {
 	case event.KindTaskStarted, event.KindTaskUpdated, event.KindTaskEnded:
+	case event.KindTurnEnded:
+		// Every turn's end, whichever path built it: a server may have connected, failed or asked for auth during the
+		// turn. Read behind the end, so it never holds it up.
+		r.askMCP()
+		return true
 	default:
 		return true
 	}

@@ -144,6 +144,32 @@ func TestRegisterRemoteMCP(t *testing.T) {
 	wantBody(t, got.Body, `{"config":{"type":"remote","url":"https://docs.example.com/mcp"}}`)
 }
 
+// The answer is serve 2.6.3's, as measured.
+func TestMCPStatus(t *testing.T) {
+	t.Parallel()
+	var got request
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		if r.URL.RawQuery != "" {
+			got.URI += "?" + r.URL.RawQuery
+		}
+		_, _ = io.WriteString(w, `{"location":{"directory":"/w/s"},"data":[`+
+			`{"name":"bad","status":{"status":"needs_auth","error":"Unauthorized"},"integrationID":"mcp_1"},`+
+			`{"name":"probe","status":{"status":"connected"},"integrationID":"mcp_2"}]}`)
+	})
+	states, err := c.MCPStatus(t.Context(), "/w/s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Method != http.MethodGet || got.URI != "/api/mcp?location%5Bdirectory%5D=%2Fw%2Fs" {
+		t.Errorf("%s %s", got.Method, got.URI)
+	}
+	want := []MCPState{{Name: "bad", Status: "needs_auth", Error: "Unauthorized"}, {Name: "probe", Status: "connected"}}
+	if !reflect.DeepEqual(states, want) {
+		t.Errorf("states = %+v", states)
+	}
+}
+
 func TestPrompt(t *testing.T) {
 	t.Parallel()
 	var got request

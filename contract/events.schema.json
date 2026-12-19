@@ -39,6 +39,7 @@
         { "kind": "plan.resolved", "payload": "PlanResolved" },
         { "kind": "todo.updated", "payload": "TodoUpdated" },
         { "kind": "schedule.updated", "payload": "ScheduleUpdated" },
+        { "kind": "mcp.status", "payload": "McpStatus" },
         { "kind": "child.started", "payload": "ChildStarted" },
         { "kind": "child.reported", "payload": "ChildReported" },
         { "kind": "worktree.added", "payload": "WorktreeAdded" },
@@ -668,6 +669,29 @@
       "description": "Everything scheduled in the session after a change; replaces the previous snapshot. Empty items: nothing is scheduled.",
       "required": ["items"],
       "properties": { "items": { "type": "array", "items": { "$ref": "#/$defs/ScheduleItem" } } }
+    },
+    "McpServerStatus": {
+      "type": "string",
+      "description": "How an MCP server of the session stands. disabled: the agent itself reports it switched off. unknown: the start spec carries it but the agent reported nothing about it.",
+      "enum": ["connected", "failed", "needs-auth", "pending", "disabled", "unknown"]
+    },
+    "McpServerState": {
+      "type": "object",
+      "description": "One MCP server of the session as the agent reports it.",
+      "required": ["name", "status", "central"],
+      "properties": {
+        "name": { "type": "string", "description": "The server's name in the agent's MCP config." },
+        "status": { "$ref": "#/$defs/McpServerStatus" },
+        "central": { "type": "boolean", "description": "Defined centrally in Flow and delivered with the start spec. false for flow and for servers the agent found in its own config." },
+        "error": { "type": "string", "description": "The agent's error text, when the server failed or needs auth." },
+        "tools": { "type": "integer", "description": "Number of tools the server offers; absent when the agent does not report it." }
+      }
+    },
+    "McpStatus": {
+      "type": "object",
+      "description": "The session's MCP servers after a change; the whole list, replaces the previous one.",
+      "required": ["servers"],
+      "properties": { "servers": { "type": "array", "items": { "$ref": "#/$defs/McpServerState" } } }
     },
     "ChildStarted": {
       "type": "object",

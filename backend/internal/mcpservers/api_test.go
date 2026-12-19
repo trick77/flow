@@ -9,8 +9,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/event"
 )
 
 // call runs h and fails the test when any answer carries the secret.
@@ -114,5 +116,61 @@ func TestAPI_neverAnswersTheSecret(t *testing.T) {
 	defer mu.Unlock()
 	if !slices.Equal(changed, []string{"p1", "p1", "p1", "p1"}) {
 		t.Errorf("changed = %v, want p1 at activate, deactivate, activate and delete", changed)
+	}
+}
+
+// The list carries the newest status a session reported per server name; a rename or a delete drops it.
+func TestAPI_lastSeen(t *testing.T) {
+	f := newFixture(t)
+	a := &API{Service: f.svc}
+	ctx := t.Context()
+	gh, err := f.svc.Add(ctx, github())
+	if err != nil {
+		t.Fatal(err)
+	}
+	docs, err := f.svc.Add(ctx, Input{Name: "docs", URL: "https://docs.example.com/mcp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	f.svc.Seen("s1", t0, event.McpServerState{Name: "github", Status: event.McpServerStatusNeedsAuth, Central: true,
+		Error: "Unauthorized"})
+	// An older report of another session's follower comes late: the newer one stands.
+	f.svc.Seen("s2", t0.Add(-time.Minute), event.McpServerState{Name: "github", Status: event.McpServerStatusConnected})
+	f.svc.Seen("s2", t0, event.McpServerState{Name: "docs", Status: event.McpServerStatusConnected, Central: true})
+	byName := func() map[string]apitypes.McpServer {
+		rec := call(t, a.ListMcpServers, http.MethodGet, "", nil)
+		out := map[string]apitypes.McpServer{}
+		for _, sv := range decodeAs[apitypes.McpServers](t, rec).Servers {
+			out[sv.Name] = sv
+		}
+		return out
+	}
+	want := apitypes.McpServerLastSeen{Status: apitypes.McpConnectionStatusNeedsAuth, Error: "Unauthorized",
+		SessionID: "s1", At: t0}
+	if ls := byName()["github"].LastSeen; ls == nil || *ls != want {
+		t.Errorf("github lastSeen %+v, want %+v", ls, want)
+	}
+	if ls := byName()["docs"].LastSeen; ls == nil || ls.Status != apitypes.McpConnectionStatusConnected {
+		t.Errorf("docs lastSeen %+v", ls)
+	}
+
+	name := "gh"
+	if _, err := f.svc.Update(ctx, gh.ID, Patch{Name: &name}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Delete(ctx, docs.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Add(ctx, Input{Name: "github", URL: "https://api.githubcopilot.com/mcp/"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Add(ctx, Input{Name: "docs", URL: "https://docs.example.com/mcp"}); err != nil {
+		t.Fatal(err)
+	}
+	for n, sv := range byName() {
+		if sv.LastSeen != nil {
+			t.Errorf("%s lastSeen %+v after the rename and the delete", n, sv.LastSeen)
+		}
 	}
 }

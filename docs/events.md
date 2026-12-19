@@ -75,6 +75,15 @@ name instead is listed under "Pass-through".
   as the API answers it, after every change its page shows: an edit, a claim, a target's start, report or end, a
   disable) and `schedule.removed` (`scheduleId`). Same name as the session event, another stream and another
   payload: a client tells them apart by the stream it reads, never by the kind.
+- MCP servers: `mcp.status {servers}` (durable) is every MCP server the agent reports, after a change, a full list
+  that replaces the previous one; an adapter sends it only when the list differs from the last one its run sent, so
+  a fresh agent start reports again. A `McpServerState` is `name`, `status` (`connected`, `failed`, `needs-auth`,
+  `pending`, `disabled` as the agent reports it; `unknown`: in the start spec, but the agent said nothing about it),
+  `central` (defined in Flow's settings and delivered with the start spec; false for `flow` and for servers the
+  agent found in its own config), `error?` (masked like any agent text: a server may echo a header) and `tools?`
+  (absent when the agent does not count them). A report is no work: it does not refresh the idle clock. The server
+  keeps, per central server name, the newest report across sessions in memory (API `McpServer.lastSeen`), gone on
+  a restart until a session reports again.
 
 ## Versioning and forward compatibility
 
@@ -792,6 +801,7 @@ Sources: [typescript](https://code.claude.com/docs/en/agent-sdk/typescript),
 | `ScheduleWakeup` result `{scheduledFor, clampedDelaySeconds, stopped?}`; `CronCreate` result `{id, humanSchedule, recurring, durable, nextFireAt?}` (epoch ms); `CronDelete` result `{id}` | `schedule.updated` between Stop hooks: the item added (`humanSchedule`, `nextAt` from `nextFireAt` / `scheduledFor`), removed, or a wake-up stopped. `durable` is not kept: the SDK session downgrades it to session-only. The tool rows stay as any tool's |
 | `command_lifecycle {command_uuid, state: started, wakeup_source, scheduled_for?}` | the provider turn it begins carries `trigger`: `loop_wakeup` (ScheduleWakeup) → `wakeup`, `schedule_wakeup` (CronCreate, `/loop`) → `cron`; `scheduled_for` → `scheduledFor`. The message itself stays a hidden pass-through, as does `state: completed` |
 | input closed, sidecar exit, `lost` turn | `schedule.updated {items: []}` when the last snapshot was not empty: the schedules died with the process |
+| `system/init` `mcp_servers[{name, status}]`; `query.mcpServerStatus()` after each turn (`status`, `error`, `tools[]`) | `mcp.status`, sent only on change: `central` for a name of the start spec's central servers, `tools` = the length of `tools[]` where reported, a central server the agent does not list → `unknown` |
 | `system/task_started` (`task_id`, `run_id`, `tool_use_id`, `task_type`, `description`, `workflow_name`, `is_backgrounded`, `ambient`) | `task.started`, `parentTool` = `tool_use_id`, `title` = `description`, `background` = `is_backgrounded` (absent: a held task keeps its flag); `kind` from `task_type`: `local_workflow` → `workflow` (`name` = `workflow_name`, else `description`; background also when `is_backgrounded` is absent), `local_bash` → `shell` with `output`, `monitor` when the launching call's name is `Monitor`, any other → `agent`, absent → what a held task was, else `agent`. A later message's `ambient` or `skip_transcript` → `task.updated` `ambient`. A task started with `skip_transcript` stays pass-through, every message of it |
 | `system/task_updated` `patch` (`status`, `is_backgrounded`, `description`, `error`) | `task.updated`: `status` pending/running → `state: running`, paused → `state: paused`; `is_backgrounded: true` → `background`; `description` → `title`; `error` → `summary`. `status` completed / failed / killed → `task.ended` completed / failed / stopped, `error` as its summary |
 | `system/task_progress` (`usage`, `last_tool_name`, `summary`) | `task.updated` `usage` (`total_tokens`, `tool_uses`, `duration_ms`) and `activity` (`tool` = `last_tool_name`, `text` = `summary`); with `tool_use_id` also `tool.progress` of that call |
@@ -985,6 +995,7 @@ to the session's `sessionID`; envelope `{id, type, location, data}`.
 | `form.created` with `metadata.kind = question` | `question.asked`; reply `POST /api/session/{id}/form/{formID}/reply {answer}`, withdraw `DELETE /api/session/{id}/form/{formID}` |
 | `todowrite` tool calls | `todo.updated` — opencode serve 2.4.1 has no such tool and no todo event, so this adapter does not produce it |
 | — | `schedule.updated`, `turn.started.trigger`: OpenCode has no scheduled prompts or wake-ups, so this adapter produces neither |
+| `GET /api/mcp?location[directory]=…` (`data[{name, status: {status, error?}}]`) after the run registered its MCP servers and after each turn, beside the turn's end (a failed query only logs) | `mcp.status`, sent only on change: every server listed (`flow` and opencode.json's too), `needs_auth` → `needs-auth`, an unknown status → `unknown`, `error` passed through, no `tools`; `central` for a name of the start spec's central servers, one serve does not list → `unknown`. serve 2.6.3 answers `data: []` on the first GET of a directory it has not loaded yet. A run that registers no MCP server (implementer, reviewer) reports nothing |
 | `session.execution.started` | with a turn open: nothing (host already wrote `turn.started`); with none: a run the server started, announced as a `turn.started {origin: provider}` draft, its `turn.ended` marked `origin: provider`; while steered messages are held, announced only once a frame says whose it is (steer section above) |
 | `session.inbox.cancelled` (`inboxID`) | a held steered message's: `message.queued {messageId}` (handed back); any other: nothing |
 | `session.inbox.enqueued` (`item.payload.metadata`: `jobID`, `state`, `exit`) | a synthetic item with the `jobID` of a job reported running: `task.ended` ("Background jobs" below) |
