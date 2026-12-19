@@ -328,6 +328,9 @@ function round(n: number): number {
 // 1e-9, so a millionth of a dollar is well above their noise).
 const COST_TOLERANCE = 1e-6;
 
+// MAX_BLOCK_COUNTS bounds the assistant messages whose blocks are counted.
+export const MAX_BLOCK_COUNTS = 256;
+
 // TASK_PROGRESS_INTERVAL_MS is the least time between two task_progress
 // pass-throughs of one task.
 export const TASK_PROGRESS_INTERVAL_MS = 2000;
@@ -753,9 +756,11 @@ export class Translator {
   }
 
   // endQuery forgets the tasks' progress: the tasks went with the query, and
-  // their ends (real or synthetic) say the rest.
+  // their ends (real or synthetic) say the rest. So did its messages: their
+  // block counts go too.
   endQuery(): void {
     this.taskProgress.clear();
+    this.blockCounts.clear();
   }
 
   // selfStarted: m opens a turn Claude Code began by itself (a background
@@ -1049,7 +1054,13 @@ export class Translator {
     // finished block, all with the same message id: the block index is the
     // number of blocks of that message seen before, as in the stream events.
     const base = this.blockCounts.get(msg.id) ?? 0;
+    // Newest last: only the few messages streaming now (the main thread's,
+    // each subagent's) come again, so the oldest go past MAX_BLOCK_COUNTS.
+    this.blockCounts.delete(msg.id);
     this.blockCounts.set(msg.id, base + content.length);
+    if (this.blockCounts.size > MAX_BLOCK_COUNTS) {
+      this.blockCounts.delete(this.blockCounts.keys().next().value as string);
+    }
     content.forEach((b, i) => {
       const blockId = `${msg.id}:${base + i}`;
       switch (b.type) {
@@ -1309,6 +1320,7 @@ export class Translator {
     const out: EventDraft[] = [];
     for (const [id, t] of this.openTools) {
       this.cfg.bashCwd?.(id);
+      this.todos.forget(id);
       out.push(
         draft(
           "tool.finished",
