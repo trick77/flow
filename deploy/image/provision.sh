@@ -476,7 +476,7 @@ npm_lines="$(npm ls -g --all --parseable --long | awk -F: '$2 ~ /@/ && $2 !~ /@$
 	# Every installed package (Status-Abbrev: 3 chars, "ii " is installed), so a security update counts as a change.
 	dpkg-query -W -f='${db:Status-Abbrev}\t${Package}\t${Version}\t${Architecture}\n' |
 		awk -F '\t' 'substr($1, 1, 2) == "ii" { printf "dpkg\t%s\t%s\t%s\n", $2, $3, $4 }'
-	printf '%s\n' "$npm_lines"
+	printf '%s\n' "$npm_lines" | sed 's/^/npm\t/'
 } | LC_ALL=C sort >"$SHARE/manifest"
 chmod 0644 "$SHARE/manifest"
 
