@@ -492,28 +492,6 @@ func TestAPI_scratchBecomesStandard(t *testing.T) {
 	}
 }
 
-// A project from before 0020 gets its directory at Flow's start; one that has a directory keeps it.
-func TestSQL_FillDirs(t *testing.T) {
-	s := open(t)
-	ctx := t.Context()
-	const old, kept = "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d", "0193a8f2-5d1e-7c3a-9b2e-000000abcdef"
-	if _, err := s.DB.ExecContext(ctx, `INSERT INTO projects (id, name) VALUES (?, ?)`, old, "Old One"); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Create(ctx, Project{ID: kept, Name: "Kept", Dir: "kept-mine"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.FillDirs(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if p, err := s.Get(ctx, old); err != nil || p.Dir != "old-one-3b4c5d" {
-		t.Errorf("old: %q, %v", p.Dir, err)
-	}
-	if p, err := s.Get(ctx, kept); err != nil || p.Dir != "kept-mine" {
-		t.Errorf("kept: %q, %v", p.Dir, err)
-	}
-}
-
 // removeRepoAPI is an API on a fresh store holding project p1 (a/tool r1, b/other r2).
 func removeRepoAPI(t *testing.T) (*API, SQL, *fakeSandboxes, *[]apitypes.AppEvent) {
 	t.Helper()

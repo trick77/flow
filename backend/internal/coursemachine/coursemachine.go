@@ -20,9 +20,6 @@ const (
 	OpenDecision Question = "open_decision"
 )
 
-// Questions lists them, in course order.
-var Questions = []Question{MockReviewReply, UnitReport, ScopeChange, OpenDecision}
-
 // Transition is what Flow expects next.
 type Transition string
 

@@ -80,7 +80,8 @@ func TestBacks_unitThatNeverStarted(t *testing.T) {
 func TestBacks_refusedMergeIsOpenUntilStamped(t *testing.T) {
 	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3")
 	unpushed := []Git{{Repo: "o/r", Head: "c3", Hook: true, Ahead: 1}}
-	missing, head, _ := l.f.Check("gh pr merge 5", unpushed)
+	v := l.f.CheckIn("gh pr merge 5", "", unpushed)
+	missing, head := v.Missing, v.Head
 	l.add(event.KindCourseRefused, event.CourseRefused{Command: "gh pr merge 5", Missing: missing, Head: head})
 	review := event.CourseBack{From: event.CourseStepIdMerge, To: event.CourseStepIdCodeReview, Count: 1, Open: true}
 	gate := event.CourseBack{From: event.CourseStepIdMerge, To: event.CourseStepIdGate, Count: 1, Open: true}

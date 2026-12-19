@@ -298,8 +298,8 @@ func TestDeployLastAndUnguarded(t *testing.T) {
 		event.CourseStepIdDeploy}) {
 		t.Fatalf("steps %v", ids)
 	}
-	if missing, _, _ := l.f.Check("gh pr merge 5", pushed); len(missing) != 0 {
-		t.Fatalf("missing %v", missing)
+	if v := l.f.CheckIn("gh pr merge 5", "", pushed); len(v.Missing) != 0 {
+		t.Fatalf("missing %v", v.Missing)
 	}
 }
 

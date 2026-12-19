@@ -86,8 +86,8 @@ func TestFromSpec_course(t *testing.T) {
 	if l.f.Mocks() != nil || l.f.Objections() != nil || l.f.Earlier() != nil {
 		t.Fatalf("mocks %+v, objections %+v, earlier %+v", l.f.Mocks(), l.f.Objections(), l.f.Earlier())
 	}
-	if missing, head, merge := l.f.Check("gh pr merge 7 --rebase", pushed); !merge || len(missing) != 0 || head != "c3" {
-		t.Fatalf("check: %v %s %v", missing, head, merge)
+	if v := l.f.CheckIn("gh pr merge 7 --rebase", "", pushed); !v.Merge || len(v.Missing) != 0 || v.Head != "c3" {
+		t.Fatalf("check: %v %s %v", v.Missing, v.Head, v.Merge)
 	}
 	l.bash("m", "gh pr merge 7 --rebase", event.ToolStatusOk)
 	want(t, l.f.Steps(pushed), event.CourseStepIdMerge, event.CourseStateDone, 1)
@@ -149,13 +149,13 @@ func TestFromSpec_secondRound(t *testing.T) {
 
 	l.done("u2").commit("c4")
 	git := []Git{{Repo: "o/r", Head: "c4", Pushed: "c4", Hook: true, Ahead: 1}}
-	if missing, _, _ := l.f.Check("gh pr merge 8 --rebase", git); !slices.Equal(missing,
+	if v := l.f.CheckIn("gh pr merge 8 --rebase", "", git); !slices.Equal(v.Missing,
 		[]event.CourseStepId{event.CourseStepIdCodeReview}) {
-		t.Fatalf("missing %v", missing)
+		t.Fatalf("missing %v", v.Missing)
 	}
 	l.review("r2", twoFindings)
-	if missing, _, merge := l.f.Check("gh pr merge 8 --rebase", git); !merge || len(missing) != 0 {
-		t.Fatalf("missing %v", missing)
+	if v := l.f.CheckIn("gh pr merge 8 --rebase", "", git); !v.Merge || len(v.Missing) != 0 {
+		t.Fatalf("missing %v", v.Missing)
 	}
 
 	// A replay of the same log folds the same course.

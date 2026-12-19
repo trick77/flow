@@ -6,6 +6,9 @@ import (
 	"github.com/trick77/flow/internal/decide"
 )
 
+// questions lists the questions, in course order.
+var questions = []Question{MockReviewReply, UnitReport, ScopeChange, OpenDecision}
+
 func TestExpect(t *testing.T) {
 	sure := func(choice string) decide.Answer { return decide.Answer{Choice: choice, Confidence: 0.9} }
 	cases := []struct {
@@ -45,7 +48,7 @@ func TestExpect(t *testing.T) {
 // Every choice question offers values, every value of it has a transition other than the fallback where the
 // table means one.
 func TestChoicesCovered(t *testing.T) {
-	for _, q := range Questions {
+	for _, q := range questions {
 		opts := Choices[q]
 		if q == OpenDecision {
 			if len(opts) != 0 {
