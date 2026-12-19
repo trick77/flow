@@ -1892,29 +1892,6 @@ type SessionList struct {
 	Items []SessionSummary `json:"items"`
 }
 
-// PullRequestState is part of the contract.
-type PullRequestState string
-
-// PullRequestState values.
-const (
-	PullRequestStateNotOpened PullRequestState = "not_opened"
-	PullRequestStateDraft     PullRequestState = "draft"
-	PullRequestStateOpen      PullRequestState = "open"
-	PullRequestStateMerged    PullRequestState = "merged"
-	PullRequestStateClosed    PullRequestState = "closed"
-)
-
-// PullRequestStateValues lists every PullRequestState.
-var PullRequestStateValues = []PullRequestState{PullRequestStateNotOpened, PullRequestStateDraft, PullRequestStateOpen, PullRequestStateMerged, PullRequestStateClosed}
-
-// PullRequest is part of the contract.
-type PullRequest struct {
-	Number int              `json:"number,omitempty"`
-	URL    string           `json:"url,omitempty"`
-	Title  string           `json:"title,omitempty"`
-	State  PullRequestState `json:"state"`
-}
-
 // Worktree is part of the contract.
 type Worktree struct {
 	RepoID string `json:"repoId"`
@@ -1923,10 +1900,6 @@ type Worktree struct {
 	Branch  string `json:"branch"`
 	Path    string `json:"path"`
 	BaseRef string `json:"baseRef"`
-	// Lines added against the base, for the repositories card.
-	Added       int          `json:"added,omitempty"`
-	Removed     int          `json:"removed,omitempty"`
-	PullRequest *PullRequest `json:"pullRequest,omitempty"`
 }
 
 // Session is part of the contract.
@@ -3114,23 +3087,6 @@ type Diff struct {
 	Files   []DiffFile `json:"files"`
 	// Files left out past the file-count or size limit.
 	Truncated bool `json:"truncated,omitempty"`
-}
-
-// PullRequestEntry is part of the contract.
-type PullRequestEntry struct {
-	RepoID string           `json:"repoId"`
-	Repo   string           `json:"repo"`
-	Order  int              `json:"order"`
-	Number int              `json:"number,omitempty"`
-	URL    string           `json:"url,omitempty"`
-	Title  string           `json:"title,omitempty"`
-	State  PullRequestState `json:"state"`
-	Note   string           `json:"note,omitempty"`
-}
-
-// PullRequestSet is part of the contract.
-type PullRequestSet struct {
-	Items []PullRequestEntry `json:"items"`
 }
 
 // TerminalCreate is part of the contract.

@@ -1212,7 +1212,7 @@ Indexes:
 
 Go types:
 
-- `sessions.Worktree` (internal/sessions): Worktree is one repository of a session, on the session's branch, with its pull request.
+- `sessions.Worktree` (internal/sessions): Worktree is one repository of a session, on the session's branch.
 
 | Column | Type | Null | Default | PK |
 | --- | --- | --- | --- | --- |
@@ -1223,12 +1223,6 @@ Go types:
 | `path` | TEXT | no |  |  |
 | `base_ref` | TEXT | no |  |  |
 | `base_sha` | TEXT | no | `''` |  |
-| `pr_number` | INTEGER | no | `0` |  |
-| `pr_url` | TEXT | no | `''` |  |
-| `pr_title` | TEXT | no | `''` |  |
-| `pr_state` | TEXT | no | `'not_opened'` |  |
-| `pr_order` | INTEGER | no | `0` |  |
-| `pr_note` | TEXT | no | `''` |  |
 | `created_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
 | `updated_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
 
@@ -1241,10 +1235,6 @@ Indexes:
 
 - `session_worktrees_repo` (`repo_id`)
 - `sqlite_autoindex_session_worktrees_2` (`session_id`, `repo_id`) unique
-
-Checks:
-
-- `CHECK (pr_state IN ('not_opened', 'draft', 'open', 'merged', 'closed'))`
 
 ## sessions
 
@@ -1923,12 +1913,6 @@ erDiagram
         TEXT path
         TEXT base_ref
         TEXT base_sha
-        INTEGER pr_number
-        TEXT pr_url
-        TEXT pr_title
-        TEXT pr_state
-        INTEGER pr_order
-        TEXT pr_note
         TEXT created_at
         TEXT updated_at
     }

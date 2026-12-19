@@ -3631,8 +3631,7 @@ func (s *Service) recordWorktrees(ctx context.Context, id string, states []flowd
 	for _, w := range wts {
 		for _, st := range states {
 			if st.Path == w.Path && st.BaseSHA != "" && w.BaseSHA != st.BaseSHA {
-				w.BaseSHA = st.BaseSHA
-				_ = s.Store.UpdateWorktree(ctx, w)
+				_ = s.Store.SetBaseSHA(ctx, w.ID, st.BaseSHA)
 			}
 		}
 	}

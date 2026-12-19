@@ -505,7 +505,7 @@ func maskedKind(k event.EventKind) bool {
 		event.KindToolStarted, event.KindToolFinished, event.KindProviderPassthrough,
 		event.KindPermissionRequested, event.KindQuestionAsked, event.KindPlanProposed,
 		event.KindTodoUpdated, event.KindScheduleUpdated, event.KindChildReported,
-		event.KindPullRequestsUpdated, event.KindLiveSnapshot, event.KindCourseUpdated,
+		event.KindLiveSnapshot, event.KindCourseUpdated,
 		event.KindNotice, event.KindQuestionResolved, event.KindPlanResolved, event.KindPermissionResolved,
 		event.KindChildStarted, event.KindTaskStarted, event.KindTaskUpdated, event.KindTaskEnded,
 		event.KindMCPStatus: // a server's error may echo the headers it was sent
@@ -1199,8 +1199,6 @@ func (h *Host) apply(c event.Command, p any) error {
 		return h.settings(cmd, c, p)
 	case *event.WorktreeAdd:
 		h.append(event.KindWorktreeAdded, cmd, event.WorktreeAdded(*p))
-	case *event.PullRequestsSet:
-		h.append(event.KindPullRequestsUpdated, cmd, event.PullRequestsUpdated(*p))
 	case *event.CourseOverride:
 		if h.course == nil || h.course.Ship() || p.Head == "" {
 			return &CommandError{Code: hostproto.CodeInvalid, Detail: "no course or no commit"}

@@ -161,13 +161,11 @@ export function SandboxChip({
 export interface RepoEntry {
   repoId?: string;
   name: string;
-  added?: number;
-  removed?: number;
   path?: string;
 }
 
 // ReposMenu is the chip of a session working in several repositories and
-// its menu: each repository with its counts and worktree; choosing one opens
+// its menu: each repository with its worktree; choosing one opens
 // its diff (onOpen). Up and Down move, Escape closes.
 export function ReposMenu({
   branch,
@@ -215,10 +213,6 @@ export function ReposMenu({
           {repos.map((r) => {
             const id = r.repoId;
             const sub = r.path ?? t("repoNoWorktree");
-            const counts =
-              (r.added ?? 0) !== 0 || (r.removed ?? 0) !== 0
-                ? `+${formatNumber(r.added ?? 0)} −${formatNumber(r.removed ?? 0)}`
-                : undefined;
             return (
               <button
                 key={id ?? r.name}
@@ -238,7 +232,6 @@ export function ReposMenu({
                 <span className="grow">
                   <span className="t">
                     <span className="nm">{r.name}</span>
-                    {counts && <span className="st">{counts}</span>}
                   </span>
                   <span className="d">{sub}</span>
                 </span>

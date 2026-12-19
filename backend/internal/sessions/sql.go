@@ -994,8 +994,7 @@ func (s SQL) Delete(ctx context.Context, id string) error {
 	return affected(res, err, "session "+id)
 }
 
-const wtCols = `id, session_id, repo_id, branch, path, base_ref, base_sha, pr_number, pr_url, pr_title, pr_state,
-	pr_order, pr_note, created_at, updated_at`
+const wtCols = `id, session_id, repo_id, branch, path, base_ref, base_sha, created_at, updated_at`
 
 // Worktrees implements Store, in creation order.
 func (s SQL) Worktrees(ctx context.Context, sessionID string) ([]Worktree, error) {
@@ -1009,8 +1008,8 @@ func (s SQL) Worktrees(ctx context.Context, sessionID string) ([]Worktree, error
 	for rows.Next() {
 		var w Worktree
 		var created, updated string
-		if err := rows.Scan(&w.ID, &w.SessionID, &w.RepoID, &w.Branch, &w.Path, &w.BaseRef, &w.BaseSHA, &w.PRNumber,
-			&w.PRURL, &w.PRTitle, &w.PRState, &w.PROrder, &w.PRNote, &created, &updated); err != nil {
+		if err := rows.Scan(&w.ID, &w.SessionID, &w.RepoID, &w.Branch, &w.Path, &w.BaseRef, &w.BaseSHA, &created,
+			&updated); err != nil {
 			return nil, err
 		}
 		w.CreatedAt, w.UpdatedAt = store.Parse(created), store.Parse(updated)
@@ -1022,20 +1021,14 @@ func (s SQL) Worktrees(ctx context.Context, sessionID string) ([]Worktree, error
 func addWorktree(ctx context.Context, ex interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }, w Worktree) error {
-	if w.PRState == "" {
-		w.PRState = "not_opened"
-	}
-	_, err := ex.ExecContext(ctx, `INSERT INTO session_worktrees (id, session_id, repo_id, branch, path, base_ref, base_sha,
-		pr_number, pr_url, pr_title, pr_state, pr_order, pr_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		w.ID, w.SessionID, w.RepoID, w.Branch, w.Path, w.BaseRef, w.BaseSHA, w.PRNumber, w.PRURL, w.PRTitle, w.PRState,
-		w.PROrder, w.PRNote)
+	_, err := ex.ExecContext(ctx, `INSERT INTO session_worktrees (id, session_id, repo_id, branch, path, base_ref, base_sha)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`, w.ID, w.SessionID, w.RepoID, w.Branch, w.Path, w.BaseRef, w.BaseSHA)
 	return err
 }
 
-// UpdateWorktree implements Store.
-func (s SQL) UpdateWorktree(ctx context.Context, w Worktree) error {
-	res, err := s.DB.ExecContext(ctx, `UPDATE session_worktrees SET base_sha = ?, pr_number = ?, pr_url = ?, pr_title = ?,
-		pr_state = ?, pr_order = ?, pr_note = ?, updated_at = ? WHERE id = ?`, w.BaseSHA, w.PRNumber, w.PRURL, w.PRTitle,
-		w.PRState, w.PROrder, w.PRNote, store.Format(time.Now()), w.ID)
-	return affected(res, err, "worktree "+w.ID)
+// SetBaseSHA implements Store.
+func (s SQL) SetBaseSHA(ctx context.Context, id, sha string) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE session_worktrees SET base_sha = ?, updated_at = ? WHERE id = ?`, sha,
+		store.Format(time.Now()), id)
+	return affected(res, err, "worktree "+id)
 }

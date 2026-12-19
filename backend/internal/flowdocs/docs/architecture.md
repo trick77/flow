@@ -1036,7 +1036,7 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
   option ids) are never rewritten, so replies keep matching their requests. Masked kinds:
   `assistant.text`, `assistant.thinking`, `assistant.text_delta`, `tool.started`, `tool.finished`,
   `provider.passthrough`, `notice`, `permission.requested`, `permission.resolved`, `question.asked`,
-  `question.resolved`, `plan.proposed`, `plan.resolved`, the todo, schedule and pull-request-set events,
+  `question.resolved`, `plan.proposed`, `plan.resolved`, the todo and schedule events,
   `child.started`, `child.reported`, `live.snapshot`, `mcp.status` (a server's error may echo its headers). Not the owner's messages (`message.user`, `message.queued`: the
   host rebuilds its queue from the log and delivers queued messages from it), not settings, worktree or status
   events. Assistant text deltas are masked as a stream per block: text that may still become a known value or a token

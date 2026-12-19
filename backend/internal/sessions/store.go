@@ -199,7 +199,8 @@ type Store interface {
 	// RecapEntries lists a session's recap entries, oldest first.
 	RecapEntries(ctx context.Context, sessionID string) ([]RecapEntry, error)
 	Worktrees(ctx context.Context, sessionID string) ([]Worktree, error)
-	UpdateWorktree(ctx context.Context, w Worktree) error
+	// SetBaseSHA records the commit worktree id was cut from.
+	SetBaseSHA(ctx context.Context, id, sha string) error
 	// SetBranches records the branches flowd renamed (RenameBranch): branch on the session, unless "", and by worktree
 	// path on its worktree rows, in one transaction; an archived session's rows stay (applied false).
 	SetBranches(ctx context.Context, id, branch string, byPath map[string]string) (applied bool, err error)

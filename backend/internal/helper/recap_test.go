@@ -99,11 +99,11 @@ func TestRecapMessage(t *testing.T) {
 		{RecapPlan, "# Steps"},
 		{RecapAgent, "   "},
 		{RecapCommit, "abc123 ci: fix"},
-		{RecapPullRequest, "#7 opened"},
+		{RecapMergeGuard, "merge refused, missing: gate"},
 		{RecapAgent, strings.Repeat("ä", 2000)},
 	}})
 	want := "Title: Fix the build\n\nEntries so far: none\n\nSince the last entry:\n[spec] Faster build # Plan\n[person] please fix it\n" +
-		"[plan] # Steps\n[commit] abc123 ci: fix\n[pull request] #7 opened\n[agent] " + strings.Repeat("ä", RecapItemRunes)
+		"[plan] # Steps\n[commit] abc123 ci: fix\n[merge guard] merge refused, missing: gate\n[agent] " + strings.Repeat("ä", RecapItemRunes)
 	if !ok || msg != want {
 		t.Errorf("message %q, %v", msg, ok)
 	}

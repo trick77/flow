@@ -159,7 +159,7 @@ type Request struct {
 	UpdatedAt   time.Time
 }
 
-// Worktree is one repository of a session, on the session's branch, with its pull request.
+// Worktree is one repository of a session, on the session's branch.
 //
 // Table: session_worktrees
 type Worktree struct {
@@ -170,12 +170,6 @@ type Worktree struct {
 	Path      string
 	BaseRef   string
 	BaseSHA   string
-	PRNumber  int // 0: no pull request yet
-	PRURL     string
-	PRTitle   string
-	PRState   string
-	PROrder   int
-	PRNote    string
 	CreatedAt time.Time
 	UpdatedAt time.Time
 }

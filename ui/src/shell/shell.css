@@ -177,12 +177,6 @@
   font-family: var(--font-mono);
   font-size: 0.6875rem;
 }
-.repos-pop .st {
-  flex: 0 0 auto;
-  color: var(--color-muted);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-}
 .repos-pop .pop-h .mono {
   color: var(--color-ink-warm);
 }

@@ -46,7 +46,6 @@
         { "kind": "files.changed", "payload": "FilesChanged" },
         { "kind": "commits.added", "payload": "CommitsAdded" },
         { "kind": "check.ran", "payload": "CheckRan" },
-        { "kind": "pull_requests.updated", "payload": "PullRequestsUpdated" },
         { "kind": "gate.queued", "payload": "GateQueued" },
         { "kind": "gate.started", "payload": "GateStarted" },
         { "kind": "course.updated", "payload": "CourseUpdated" },
@@ -82,7 +81,6 @@
         { "kind": "report.sent", "payload": "ReportSent" },
         { "kind": "report.withdraw", "payload": "ReportWithdraw" },
         { "kind": "worktree.add", "payload": "WorktreeAdd" },
-        { "kind": "pull_requests.set", "payload": "PullRequestsSet" },
         { "kind": "course.override", "payload": "CourseOverride" },
         { "kind": "shell.run", "payload": "ShellRun" },
         { "kind": "host.shutdown", "payload": "HostShutdown", "sidecar": true }
@@ -793,25 +791,6 @@
         "failed": { "type": "array", "items": { "$ref": "#/$defs/CheckFailure" } }
       }
     },
-    "PullRequestState": { "type": "string", "enum": ["not_opened", "draft", "open", "merged", "closed"] },
-    "PullRequestItem": {
-      "type": "object",
-      "required": ["repo", "order", "state"],
-      "properties": {
-        "repo": { "type": "string" },
-        "order": { "type": "integer", "description": "Merge order in the set, from 1." },
-        "number": { "type": "integer" },
-        "title": { "type": "string" },
-        "url": { "type": "string" },
-        "state": { "$ref": "#/$defs/PullRequestState" },
-        "note": { "type": "string", "description": "Free text from the agent (waits for a release, ...). Provisional: see docs/events.md." }
-      }
-    },
-    "PullRequestsUpdated": {
-      "type": "object",
-      "required": ["items"],
-      "properties": { "items": { "type": "array", "items": { "$ref": "#/$defs/PullRequestItem" } } }
-    },
     "GateQueued": {
       "type": "object",
       "description": "A shell call flowd's load admission holds before it runs (docs/architecture.md, Load admission).",
@@ -1003,11 +982,6 @@
         "baseRef": { "type": "string" },
         "baseSha": { "type": "string" }
       }
-    },
-    "PullRequestsSet": {
-      "type": "object",
-      "required": ["items"],
-      "properties": { "items": { "type": "array", "items": { "$ref": "#/$defs/PullRequestItem" } } }
     },
     "CourseStepId": {
       "type": "string",
