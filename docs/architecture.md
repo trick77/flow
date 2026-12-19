@@ -3035,9 +3035,10 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   (`mockWriterHook` opens one at an `Agent` launch only), in plan, every edit refused, no mock round counted; a
   change is a new mock-writer run. Flow's `send_message` (check again) is another tool. Hooks, not `disallowedTools`:
   a forked build shares the spec session's tool list (prompt cache).
-- `AskUserQuestion` is denied from a mock-writer run that ended ok to its turn's end (`mockQuestionHook`): Claude
-  Code's plan-mode reminder wants every turn to end with it or `ExitPlanMode`, so the owner got a dialog about a mock
-  not looked at yet. The mock review begins with the turn's end, and the header's Preview lists only addresses in the
+- `AskUserQuestion` and `ExitPlanMode` are denied while a mock-writer runs and, once it wrote a file, until the
+  owner's next message (`mockDialogHook`; another session's report is none): Claude Code's plan-mode reminder wants
+  every turn to end with one of them, so the owner got a dialog about a mock not looked at yet. A plan therefore never
+  comes in the turn that built its mock. Kept in the sidecar's memory: a restart forgets it. The mock review begins with the turn's end, and the header's Preview lists only addresses in the
   agent's text, never one in a question.
 - Per repository: gate, merge and release are kept per repository, every other step once for the session. Sessions
   routinely work in more than one (a flow session also changing trick77/ship, the base all projects build on); with
