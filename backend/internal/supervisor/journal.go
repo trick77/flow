@@ -16,7 +16,7 @@ import (
 // journalLines is a Journal call's line count when the query names none.
 const journalLines = 500
 
-// journalOutput bounds journalctl's output; past it the cut-off last line is dropped.
+// journalOutput bounds journalctl's output; past it the oldest lines go, the cut-off first line with them.
 const journalOutput = 4 << 20
 
 // journalSince is journalctl's --since format. The zone is spelled out: journalctl reads a time without one as local
@@ -47,14 +47,15 @@ func (s *Supervisor) Journal(ctx context.Context, q flowdproto.JournalQuery) ([]
 	if !q.Since.IsZero() {
 		args = append(args, "--since", q.Since.UTC().Format(journalSince), "--utc")
 	}
-	out, err := s.o.Run.Run(ctx, Cmd{Name: "journalctl", Args: args, Limit: journalOutput})
+	out, err := s.o.Run.Run(ctx, Cmd{Name: "journalctl", Args: args, Limit: journalOutput, Tail: true})
 	if err != nil {
 		return nil, err
 	}
 	text := string(out)
 	if len(text) > journalOutput {
-		// Cut mid-line: keep only the whole lines before the limit.
-		text = text[:strings.LastIndexByte(text[:journalOutput], '\n')+1]
+		// The newest lines are asked for: the head goes, cut mid-line, and with it the line cut there.
+		text = text[len(text)-journalOutput:]
+		text = text[strings.IndexByte(text, '\n')+1:]
 	}
 	text = strings.TrimSuffix(text, "\n")
 	if text == "" {

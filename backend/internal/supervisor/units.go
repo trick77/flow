@@ -32,6 +32,27 @@ type Cmd struct {
 	// Limit, when set, bounds the output kept: stdout only (stderr goes into the error), at most Limit+1 bytes, so
 	// a caller sees it was cut by a result longer than Limit. The command still runs to its end.
 	Limit int
+	// Tail, with Limit, keeps the output's last Limit+1 bytes instead of its first.
+	Tail bool
+}
+
+// tailWriter keeps the last max bytes written to it.
+type tailWriter struct {
+	max int
+	buf []byte
+}
+
+func (w *tailWriter) Write(p []byte) (int, error) {
+	n := len(p)
+	if len(p) >= w.max {
+		w.buf = append(w.buf[:0], p[len(p)-w.max:]...)
+		return n, nil
+	}
+	if over := len(w.buf) + len(p) - w.max; over > 0 {
+		w.buf = append(w.buf[:0], w.buf[over:]...)
+	}
+	w.buf = append(w.buf, p...)
+	return n, nil
 }
 
 // ExecRunner is the Runner on the real machine. AgentEnv, when set, adds to every AsAgent command what it needs to
@@ -81,13 +102,18 @@ func (r ExecRunner) Run(ctx context.Context, c Cmd) ([]byte, error) {
 		cmd.Env = append(cmd.Env, "HOME="+layout.Home, "USER="+layout.AgentUser)
 	}
 	if c.Limit > 0 {
-		out, errOut := gitdiff.NewCapped(c.Limit+1), gitdiff.NewCapped(4<<10)
-		cmd.Stdout, cmd.Stderr = out, errOut
+		head, tail, errOut := gitdiff.NewCapped(c.Limit+1), &tailWriter{max: c.Limit + 1}, gitdiff.NewCapped(4<<10)
+		out := head.Bytes
+		cmd.Stdout, cmd.Stderr = head, errOut
+		if c.Tail {
+			out = func() []byte { return tail.buf }
+			cmd.Stdout = tail
+		}
 		if err := cmd.Run(); err != nil {
-			return out.Bytes(), fmt.Errorf("%s %s: %w: %s", c.Name, strings.Join(c.Args, " "), err,
+			return out(), fmt.Errorf("%s %s: %w: %s", c.Name, strings.Join(c.Args, " "), err,
 				strings.TrimSpace(errOut.String()))
 		}
-		return out.Bytes(), nil
+		return out(), nil
 	}
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
