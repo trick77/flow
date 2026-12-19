@@ -299,9 +299,15 @@ func (m *Manager) engage(ctx context.Context, want *flowdproto.Egress) error {
 		return fmt.Errorf("sandbox address %q: %w", want.Address, err)
 	}
 	if m.dnsUDP == nil || m.stopInt == nil || !equal(m.engaged, want) {
+		// The new listeners need the old ones' ports (53 on the address, the interception port): stopped first. One
+		// that fails to start leaves rules and resolvers of an engaged setting pointing at nothing (no DNS at all):
+		// disengaged then, the sandbox goes direct until a retry engages.
 		m.stopListeners()
 		if err := m.startListeners(want); err != nil {
 			m.stopListeners()
+			if m.engaged != nil && !m.disengage(ctx) {
+				m.o.Log.Error("egress: disengaging after the listeners failed")
+			}
 			return err
 		}
 	}
