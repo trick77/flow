@@ -1359,6 +1359,21 @@ button.set-row-head:focus-visible {
   gap: 8px 10px;
   align-items: start;
 }
+.msrv-f-token {
+  grid-column: 1 / -1;
+}
+.msrv-token {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.msrv-token .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.msrv-token .btn {
+  flex: none;
+}
 .msrv-h {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) auto auto;

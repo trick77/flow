@@ -318,6 +318,19 @@ function blankRow(h: HeaderDraft): boolean {
   return h.name.trim() === "" && h.value === "" && h.stored === undefined;
 }
 
+const AUTHORIZATION = "authorization";
+
+// isAuthorization: the header name the token field owns, in any case.
+function isAuthorization(name: string): boolean {
+  return name.trim().toLowerCase() === AUTHORIZATION;
+}
+
+// bearer is the header value for a typed token: a pasted "Bearer …" keeps
+// a single prefix, so the owner may paste either form.
+function bearer(token: string): string {
+  return `Bearer ${token.trim().replace(/^bearer\s+/i, "")}`;
+}
+
 type Field = "name" | "url" | "headers";
 const FIELDS: readonly Field[] = ["name", "url", "headers"];
 
@@ -358,8 +371,10 @@ const invalidKeys: Partial<Record<string, InvalidKey>> = {
 
 type Refused = { field?: Field; message: string };
 
-// ServerForm adds a server, or edits the one given. A new header row is
-// secret: a token is what most of them carry. A stored secret opens empty,
+// ServerForm adds a server, or edits the one given. The bearer token has its
+// own field and becomes the secret Authorization header; a stored one opens
+// in that field as "Unchanged", not as a header row. A new header row is
+// secret: a key is what most of them carry. A stored secret opens empty,
 // "Unchanged", and is sent without a value unless a new one is typed;
 // turning it into a plain header needs the value typed, the stored one is
 // never shown. The server's answer is the authority on every rule: a refused
@@ -375,20 +390,31 @@ function ServerForm({
 }) {
   const { t } = useTranslation("mcp");
   const uid = useId();
-  const initial = () => ({
-    name: server?.name ?? "",
-    url: server?.url ?? "",
-    headers: server
-      ? server.headers.map((h) =>
-          row({
-            name: h.name,
-            value: h.sensitive ? "" : (h.value ?? ""),
-            sensitive: h.sensitive,
-            stored: h.sensitive ? h.name : undefined,
-          }),
-        )
-      : [row()],
-  });
+  const initial = () => {
+    // A secret Authorization is the token field's; a plain one stays a row,
+    // its value is shown and edited as typed.
+    const auth = server?.headers.find(
+      (h) => h.sensitive && isAuthorization(h.name),
+    );
+    return {
+      name: server?.name ?? "",
+      url: server?.url ?? "",
+      token: "",
+      tokenStored: auth?.name,
+      headers: server
+        ? server.headers
+            .filter((h) => h !== auth)
+            .map((h) =>
+              row({
+                name: h.name,
+                value: h.sensitive ? "" : (h.value ?? ""),
+                sensitive: h.sensitive,
+                stored: h.sensitive ? h.name : undefined,
+              }),
+            )
+        : [row()],
+    };
+  };
   const [draft, setDraft] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<Refused>();
@@ -405,26 +431,49 @@ function ServerForm({
       ),
     });
   const empty = draft.name.trim() === "" || draft.url.trim() === "";
+  const typedToken = draft.token.trim() !== "";
+  const hasToken = typedToken || draft.tokenStored !== undefined;
+  // A row named Authorization next to a token would be refused as a
+  // duplicate; flagged here, the owner sees which row it is.
+  const clashes = (h: HeaderDraft) => hasToken && isAuthorization(h.name);
+  const clash = draft.headers.some(clashes);
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (empty || busy) return;
+    if (empty || busy || clash) return;
     clear(slot);
     setBusy(true);
     setRefused(undefined);
-    const headers: McpServerHeaderInput[] = draft.headers
-      .filter((h) => !blankRow(h))
-      .map((h) =>
+    const headers: McpServerHeaderInput[] = [];
+    if (typedToken) {
+      headers.push({
+        name: draft.tokenStored ?? "Authorization",
+        value: bearer(draft.token),
+        sensitive: true,
+      });
+    } else if (draft.tokenStored !== undefined) {
+      headers.push({ name: draft.tokenStored, sensitive: true });
+    }
+    for (const h of draft.headers) {
+      if (blankRow(h)) continue;
+      headers.push(
         keepsSecret(h) && h.value === ""
           ? { name: h.name.trim(), sensitive: true }
           : { name: h.name.trim(), value: h.value, sensitive: h.sensitive },
       );
+    }
     const body = { name: draft.name.trim(), url: draft.url.trim(), headers };
     (server ? updateMcpServer(server.id, body) : createMcpServer(body)).then(
       (saved) => {
         setBusy(false);
         if (!server) {
-          setDraft({ name: "", url: "", headers: [row()] });
+          setDraft({
+            name: "",
+            url: "",
+            token: "",
+            tokenStored: undefined,
+            headers: [row()],
+          });
         }
         onSaved(saved);
       },
@@ -496,6 +545,7 @@ function ServerForm({
     );
   };
   const headersErr = errOf("headers");
+  const tokenId = `${uid}-token`;
 
   return (
     <form
@@ -506,6 +556,38 @@ function ServerForm({
       <div className="msrv-form-top">
         {text("name")}
         {text("url")}
+        <div className="field msrv-f-token">
+          <label htmlFor={tokenId}>{t("token")}</label>
+          <div className="msrv-token">
+            <input
+              id={tokenId}
+              className="input mono"
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={
+                draft.tokenStored !== undefined
+                  ? t("headerUnchanged")
+                  : undefined
+              }
+              value={draft.token}
+              aria-describedby={`${tokenId}-hint`}
+              onChange={(e) => edit({ token: e.target.value })}
+            />
+            {draft.tokenStored !== undefined && (
+              <button
+                type="button"
+                className="btn sm ghost"
+                onClick={() => edit({ token: "", tokenStored: undefined })}
+              >
+                {t("tokenRemove")}
+              </button>
+            )}
+          </div>
+          <span className="hint" id={`${tokenId}-hint`}>
+            {t("tokenHint")}
+          </span>
+        </div>
       </div>
       <div
         className="field msrv-f-headers"
@@ -527,7 +609,9 @@ function ServerForm({
                 autoComplete="off"
                 spellCheck={false}
                 aria-label={t("headerName")}
-                aria-invalid={headersErr !== undefined || undefined}
+                aria-invalid={
+                  headersErr !== undefined || clashes(h) || undefined
+                }
                 placeholder={t("headerNamePlaceholder")}
                 value={h.name}
                 onChange={(e) => editHeader(h.key, { name: e.target.value })}
@@ -581,10 +665,16 @@ function ServerForm({
             </div>
           );
         })}
-        {headersErr !== undefined && (
+        {clash ? (
           <span className="err" role="alert">
-            {headersErr}
+            {t("tokenClash")}
           </span>
+        ) : (
+          headersErr !== undefined && (
+            <span className="err" role="alert">
+              {headersErr}
+            </span>
+          )
         )}
         <div>
           <button
@@ -601,7 +691,7 @@ function ServerForm({
         <button
           type="submit"
           className="btn primary sm"
-          disabled={empty || busy}
+          disabled={empty || busy || clash}
         >
           {server
             ? busy
