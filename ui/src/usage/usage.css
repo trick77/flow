@@ -78,6 +78,17 @@
 .up-tab:focus-visible {
   outline-offset: -2px;
 }
+/* The gold dot marks a tab with an alert, the same dot the sidebar shows on
+   its Settings entry: beside the label, without growing the tab. */
+.up-tab-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--color-unread);
+  vertical-align: middle;
+}
 .up-panel:focus-visible {
   outline-offset: 4px;
 }

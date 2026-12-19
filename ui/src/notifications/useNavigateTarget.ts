@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { routeFromLocation, type Route, type View } from "../shell/route";
+import {
+  routeFromLocation,
+  type Route,
+  type SettingsTab,
+  type View,
+} from "../shell/route";
 
 // parseTarget reads a route from a same-origin URL: its path, or the query
 // older links carry; anything else is null.
@@ -35,8 +40,14 @@ interface Latest {
   // reads counts the list loads applied so far (useSessions).
   reads: number;
   onSession: (id: string) => void;
-  // scheduleId: the schedule whose own page the schedules view shows.
-  onView: (view: Exclude<View, "session">, scheduleId?: string) => void;
+  // scheduleId: the schedule whose own page the schedules view shows;
+  // settingsTab: the settings tab a settings target names (General when it
+  // names none).
+  onView: (
+    view: Exclude<View, "session">,
+    scheduleId?: string,
+    settingsTab?: SettingsTab,
+  ) => void;
   // onNone: Back or Forward led to an address that names nothing.
   onNone: () => void;
   reload: () => void | Promise<unknown>;
@@ -76,6 +87,8 @@ function attempt(
   if (t.view !== "session") {
     settle(slot);
     if (t.view === "schedules" && t.id !== undefined) now.onView(t.view, t.id);
+    else if (t.view === "settings")
+      now.onView(t.view, undefined, t.tab ?? "general");
     else now.onView(t.view);
     return;
   }

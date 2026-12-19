@@ -32,6 +32,8 @@ import { formatDateTime, formatNumber } from "../i18n/format";
 import { NotificationsSection } from "../notifications/NotificationsSection";
 import { clear, notify, show } from "../notify";
 import { Icon, type IconName } from "../shell";
+import type { SettingsTab } from "../shell/route";
+import { Tabs, tabId, panelId } from "../usage/Tabs";
 import { ApiTokens } from "./ApiTokens";
 import { DeployServers } from "./DeployServers";
 import {
@@ -64,7 +66,10 @@ type Loaded =
 // and the connections: GitHub and the agent credentials (the Claude
 // subscription token and API key, and the DeepSeek key OpenCode uses, shown
 // only as stored or not, never as their values), the one sandbox and its
-// harnesses, and the read-only API tokens.
+// harnesses, and the read-only API tokens. They sit in four tabs, one
+// address each; the tab is given (controlled), else the page holds it.
+// alerts are the reasons Settings needs a look (as the dot on its entry in
+// the sidebar): non-empty, the Sandbox tab carries that dot.
 // connectionsRev counts the app stream's connections.updated frames: each
 // one reads the connections again. profileRev counts its profile.updated
 // frames: each one reads the profile again for the config sync state (the
@@ -72,6 +77,9 @@ type Loaded =
 export function SettingsPage({
   sandbox,
   onBack,
+  tab,
+  onTab,
+  alerts,
   connectionsRev = 0,
   profileRev = 0,
   egressWaiting = 0,
@@ -81,6 +89,9 @@ export function SettingsPage({
   // sandbox: the one sandbox, as the app stream keeps it.
   sandbox?: Sandbox;
   onBack?: () => void;
+  tab?: SettingsTab;
+  onTab?: (tab: SettingsTab) => void;
+  alerts?: readonly string[];
   connectionsRev?: number;
   profileRev?: number;
   // egressWaiting: the open network questions; a change reads the Network
@@ -91,6 +102,9 @@ export function SettingsPage({
   onOpenNetwork?: () => void;
 }) {
   const { t } = useTranslation("settings");
+  const [innerTab, setInnerTab] = useState<SettingsTab>("general");
+  const active = tab ?? innerTab;
+  const pick = onTab ?? setInnerTab;
   const [loaded, setLoaded] = useState<Loaded>({ kind: "loading" });
   // Bumped to read the connections again after an action of this page.
   const [refetch, setRefetch] = useState(0);
@@ -201,145 +215,173 @@ export function SettingsPage({
   }, []);
   const onChanged = useCallback(() => setRefetch((n) => n + 1), []);
 
+  // The tab bar; the Sandbox tab carries the dot and the alert reasons.
+  const alert = (alerts ?? []).join(", ");
+  const tabs: [SettingsTab, string, string?][] = [
+    ["general", t("tabGeneral")],
+    ["agent", t("tabAgent")],
+    ["connections", t("tabConnections")],
+    ["sandbox", t("tabSandbox"), alert === "" ? undefined : alert],
+  ];
+
   return (
     <Page title={t("title")} lead={t("lead")} onBack={onBack} sandbox={sandbox}>
+      <Tabs
+        label={t("tabs")}
+        idBase="set"
+        tabs={tabs}
+        value={active}
+        onChange={pick}
+      />
       {loaded.kind === "failed" && (
         <p className="page-error" role="alert">
           {t("loadFailed")} {t(loaded.code, { ns: "errors" })}
         </p>
       )}
       {loaded.kind === "ready" && (
-        <>
-          <section className="set-sec" aria-labelledby="set-profile">
-            <div>
-              <h2 id="set-profile">{t("profile")}</h2>
-              <p className="sec-hint">{t("profileHint")}</p>
-            </div>
-            <ProfileRows initial={loaded.profile} />
-          </section>
-          <section className="set-sec" aria-labelledby="set-agent">
-            <div>
-              <h2 id="set-agent">{t("agent")}</h2>
-              <p className="sec-hint">{t("agentHint")}</p>
-            </div>
-            <AgentRows
-              initial={loaded.profile}
-              sync={loaded.profile.configSync}
-              onSync={setSync}
-              onSaved={onSaved}
-            />
-          </section>
-          <NotificationsSection initial={loaded.profile} />
-          <section className="set-sec" aria-labelledby="set-connections">
-            <div>
-              <h2 id="set-connections">{t("connections")}</h2>
-              <p className="sec-hint">{t("connectionsHint")}</p>
-            </div>
-            <div className="conn">
-              <GitHubRow
-                connection={loaded.github}
-                onConnected={onConnected}
-                onChanged={onChanged}
+        <div
+          role="tabpanel"
+          id={panelId("set")}
+          aria-labelledby={tabId("set", active)}
+        >
+          <div hidden={active !== "general"}>
+            <section className="set-sec" aria-labelledby="set-profile">
+              <div>
+                <h2 id="set-profile">{t("profile")}</h2>
+                <p className="sec-hint">{t("profileHint")}</p>
+              </div>
+              <ProfileRows initial={loaded.profile} />
+            </section>
+            <NotificationsSection initial={loaded.profile} />
+            <section className="set-sec" aria-labelledby="set-tokens">
+              <div>
+                <h2 id="set-tokens">{t("tokens")}</h2>
+                <p className="sec-hint">{t("tokensHint")}</p>
+              </div>
+              <ApiTokens />
+            </section>
+          </div>
+          <div hidden={active !== "agent"}>
+            <section className="set-sec" aria-labelledby="set-agent">
+              <div>
+                <h2 id="set-agent">{t("agent")}</h2>
+                <p className="sec-hint">{t("agentHint")}</p>
+              </div>
+              <AgentRows
+                initial={loaded.profile}
+                sync={loaded.profile.configSync}
+                onSync={setSync}
+                onSaved={onSaved}
               />
-              <SecretRow
-                kind="claude_token"
-                icon="agent"
-                texts={{
-                  name: "claudeToken",
-                  hint: "claudeTokenHint",
-                  placeholder: "claudeTokenPlaceholder",
-                }}
-                stored={loaded.keys.find((k) => isSecret(k, "claude_token"))}
-                onChange={setKeys}
+            </section>
+            <section className="set-sec" aria-labelledby="set-harnesses">
+              <div>
+                <h2 id="set-harnesses">{t("harnesses")}</h2>
+                <p className="sec-hint">{t("harnessesHint")}</p>
+              </div>
+              <Harnesses />
+            </section>
+          </div>
+          <div hidden={active !== "connections"}>
+            <section className="set-sec" aria-labelledby="set-connections">
+              <div>
+                <h2 id="set-connections">{t("connections")}</h2>
+                <p className="sec-hint">{t("connectionsHint")}</p>
+              </div>
+              <div className="conn">
+                <GitHubRow
+                  connection={loaded.github}
+                  onConnected={onConnected}
+                  onChanged={onChanged}
+                />
+                <SecretRow
+                  kind="claude_token"
+                  icon="agent"
+                  texts={{
+                    name: "claudeToken",
+                    hint: "claudeTokenHint",
+                    placeholder: "claudeTokenPlaceholder",
+                  }}
+                  stored={loaded.keys.find((k) => isSecret(k, "claude_token"))}
+                  onChange={setKeys}
+                />
+                <SecretRow
+                  kind="anthropic"
+                  icon="key"
+                  texts={{
+                    name: "anthropicKey",
+                    hint: "anthropicKeyHint",
+                    placeholder: "anthropicKeyPlaceholder",
+                  }}
+                  stored={loaded.keys.find((k) => isSecret(k, "anthropic"))}
+                  onChange={setKeys}
+                />
+                <SecretRow
+                  kind="opencode_provider"
+                  provider="deepseek"
+                  icon="key"
+                  texts={{
+                    name: "deepseekKey",
+                    hint: "deepseekKeyHint",
+                    placeholder: "deepseekKeyPlaceholder",
+                  }}
+                  stored={loaded.keys.find((k) =>
+                    isSecret(k, "opencode_provider", "deepseek"),
+                  )}
+                  onChange={setKeys}
+                />
+                <SecretRow
+                  kind="opencode_provider"
+                  provider="xiaomi"
+                  icon="key"
+                  texts={{
+                    name: "xiaomiKey",
+                    hint: "xiaomiKeyHint",
+                    placeholder: "xiaomiKeyPlaceholder",
+                  }}
+                  stored={loaded.keys.find((k) =>
+                    isSecret(k, "opencode_provider", "xiaomi"),
+                  )}
+                  onChange={setKeys}
+                />
+              </div>
+            </section>
+            <section className="set-sec" aria-labelledby="set-mcp">
+              <div>
+                <h2 id="set-mcp">{t("section", { ns: "mcp" })}</h2>
+                <p className="sec-hint">{t("sectionHint", { ns: "mcp" })}</p>
+              </div>
+              <McpServers />
+            </section>
+            <section className="set-sec" aria-labelledby="set-deploy">
+              <div>
+                <h2 id="set-deploy">{t("deploy")}</h2>
+                <p className="sec-hint">{t("deployHint")}</p>
+              </div>
+              <DeployServers />
+            </section>
+          </div>
+          <div hidden={active !== "sandbox"}>
+            <section className="set-sec" aria-labelledby="set-sandbox">
+              <div>
+                <h2 id="set-sandbox">{t("sandbox")}</h2>
+                <p className="sec-hint">{t("sandboxHint")}</p>
+              </div>
+              <SandboxSection sandbox={sandbox} profile={loaded.profile} />
+            </section>
+            <section className="set-sec" aria-labelledby="set-network">
+              <div>
+                <h2 id="set-network">{t("section", { ns: "egress" })}</h2>
+                <p className="sec-hint">{t("sectionHint", { ns: "egress" })}</p>
+              </div>
+              <NetworkSection
+                waiting={egressWaiting}
+                unseen={egressUnseen}
+                onManage={onOpenNetwork ?? (() => {})}
               />
-              <SecretRow
-                kind="anthropic"
-                icon="key"
-                texts={{
-                  name: "anthropicKey",
-                  hint: "anthropicKeyHint",
-                  placeholder: "anthropicKeyPlaceholder",
-                }}
-                stored={loaded.keys.find((k) => isSecret(k, "anthropic"))}
-                onChange={setKeys}
-              />
-              <SecretRow
-                kind="opencode_provider"
-                provider="deepseek"
-                icon="key"
-                texts={{
-                  name: "deepseekKey",
-                  hint: "deepseekKeyHint",
-                  placeholder: "deepseekKeyPlaceholder",
-                }}
-                stored={loaded.keys.find((k) =>
-                  isSecret(k, "opencode_provider", "deepseek"),
-                )}
-                onChange={setKeys}
-              />
-              <SecretRow
-                kind="opencode_provider"
-                provider="xiaomi"
-                icon="key"
-                texts={{
-                  name: "xiaomiKey",
-                  hint: "xiaomiKeyHint",
-                  placeholder: "xiaomiKeyPlaceholder",
-                }}
-                stored={loaded.keys.find((k) =>
-                  isSecret(k, "opencode_provider", "xiaomi"),
-                )}
-                onChange={setKeys}
-              />
-            </div>
-          </section>
-          <section className="set-sec" aria-labelledby="set-deploy">
-            <div>
-              <h2 id="set-deploy">{t("deploy")}</h2>
-              <p className="sec-hint">{t("deployHint")}</p>
-            </div>
-            <DeployServers />
-          </section>
-          <section className="set-sec" aria-labelledby="set-mcp">
-            <div>
-              <h2 id="set-mcp">{t("section", { ns: "mcp" })}</h2>
-              <p className="sec-hint">{t("sectionHint", { ns: "mcp" })}</p>
-            </div>
-            <McpServers />
-          </section>
-          <section className="set-sec" aria-labelledby="set-sandbox">
-            <div>
-              <h2 id="set-sandbox">{t("sandbox")}</h2>
-              <p className="sec-hint">{t("sandboxHint")}</p>
-            </div>
-            <SandboxSection sandbox={sandbox} profile={loaded.profile} />
-          </section>
-          <section className="set-sec" aria-labelledby="set-network">
-            <div>
-              <h2 id="set-network">{t("section", { ns: "egress" })}</h2>
-              <p className="sec-hint">{t("sectionHint", { ns: "egress" })}</p>
-            </div>
-            <NetworkSection
-              waiting={egressWaiting}
-              unseen={egressUnseen}
-              onManage={onOpenNetwork ?? (() => {})}
-            />
-          </section>
-          <section className="set-sec" aria-labelledby="set-harnesses">
-            <div>
-              <h2 id="set-harnesses">{t("harnesses")}</h2>
-              <p className="sec-hint">{t("harnessesHint")}</p>
-            </div>
-            <Harnesses />
-          </section>
-          <section className="set-sec" aria-labelledby="set-tokens">
-            <div>
-              <h2 id="set-tokens">{t("tokens")}</h2>
-              <p className="sec-hint">{t("tokensHint")}</p>
-            </div>
-            <ApiTokens />
-          </section>
-        </>
+            </section>
+          </div>
+        </div>
       )}
     </Page>
   );

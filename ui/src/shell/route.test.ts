@@ -13,6 +13,9 @@ describe("route", () => {
       { view: "new" },
       { view: "projects" },
       { view: "settings" },
+      { view: "settings", tab: "agent" },
+      { view: "settings", tab: "connections" },
+      { view: "settings", tab: "sandbox" },
       { view: "network" },
       { view: "archived" },
       { view: "logs" },
@@ -22,6 +25,23 @@ describe("route", () => {
       { view: "schedules", id: "sc1" },
     ];
     for (const r of routes) expect(routeFromPath(pathForRoute(r))).toEqual(r);
+  });
+
+  it("reads /settings/general as General", () => {
+    expect(routeFromPath("/settings/general")).toEqual({ view: "settings" });
+    expect(pathForRoute({ view: "settings", tab: "general" })).toBe(
+      "/settings",
+    );
+  });
+
+  it("reads the network page's own address as its view", () => {
+    expect(routeFromPath("/settings/network")).toEqual({ view: "network" });
+  });
+
+  it("reads nothing under settings but the tabs", () => {
+    expect(routeFromPath("/settings/nope")).toBeNull();
+    expect(routeFromPath("/settings/general/extra")).toBeNull();
+    expect(routeFromPath("/settings/a%20b")).toBeNull();
   });
 
   it("encodes a session id and reads it back", () => {
