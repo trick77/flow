@@ -648,7 +648,8 @@ func TestCreate_spec(t *testing.T) {
 		t.Errorf("started spec session: %v", err)
 	}
 	if _, err := r.svc.createFor(t.Context(), apitypes.SessionCreate{ProjectID: "p1", Provider: "claude",
-		Model: "claude-opus-5-5", Mode: "plan", Kind: apitypes.SessionKindSpec}, nil, "target"); !errors.As(err, &ae) ||
+		Model: "claude-opus-5-5", Mode: "plan", Kind: apitypes.SessionKindSpec}, nil,
+		runTarget{schedule: "target"}); !errors.As(err, &ae) ||
 		ae.Field != "kind" {
 		t.Errorf("schedule's spec session: %v", err)
 	}

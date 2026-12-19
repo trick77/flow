@@ -553,6 +553,25 @@ func TestResolved_skipsAnUnopenableValue(t *testing.T) {
 	}
 }
 
+// ResolvedOne is one server with its header values opened, whatever project it is active in; false for an id that
+// is not there.
+func TestResolvedOne(t *testing.T) {
+	f := newFixture(t)
+	v, err := f.svc.Add(t.Context(), github())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sv, ok, err := f.svc.ResolvedOne(t.Context(), v.ID)
+	if err != nil || !ok || sv.Name != "github" || sv.URL != "https://api.githubcopilot.com/mcp/" ||
+		len(sv.Headers) != 2 || sv.Headers[0].Name != "Authorization" || sv.Headers[0].Value != "Bearer "+secret ||
+		!sv.Headers[0].Sensitive {
+		t.Errorf("resolved one = %+v, %v, %v", sv, ok, err)
+	}
+	if sv, ok, err := f.svc.ResolvedOne(t.Context(), "nope"); err != nil || ok {
+		t.Errorf("unknown id = %+v, %v, %v", sv, ok, err)
+	}
+}
+
 // Headers holds every server's opened headers, active or not, and a deleted server's are gone from it; every add,
 // change and delete announces a change (so the set is pushed again), an activation none (the set does not depend
 // on it).

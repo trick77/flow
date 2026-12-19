@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/store"
 )
 
@@ -21,26 +22,28 @@ var _ Store = SQL{}
 const cols = `id, project_id, parent_id, name, title, title_source, title_pending, provider, claude_auth, provider_session_id, model,
 	effort, role, composition, kind, spec_approved_at, spec_id, from_spec, revision_of, revision_sent_at, works_in, review_role, mode, mode_cap, branch, status, status_at, status_seq, reported_seq, unseen, seen_seq, last_seq, turn_end_seq, turn_interrupted, recap, recap_seq,
 	recap_at, recap_pending_at, recap_closed, last_text, turn_prompt, waiting_for, background_tasks, queued_ids, course, turn_started_at, last_activity_at, archived_at, ended_at, cleanup_pending, log_dropped,
-	pinned, settled_at, unsettled_at, client_id, schedule_target_id, owner_wrote, created_at, updated_at,
+	pinned, settled_at, unsettled_at, client_id, schedule_target_id, signal_target_id, owner_wrote, created_at, updated_at,
 	(SELECT t.schedule_id FROM schedule_run_targets t WHERE t.id = sessions.schedule_target_id),
+	(SELECT t.id FROM signal_targets t WHERE t.id = sessions.signal_target_id),
 	(SELECT b.id FROM sessions b WHERE b.spec_id = sessions.id
 		AND (b.archived_at IS NULL OR sessions.archived_at IS NOT NULL) ORDER BY b.created_at, b.id LIMIT 1)`
 
 func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	var s Session
-	var parent, worksIn, recapAt, recapPending, turn, archived, ended, settled, unsettled, clientID, target, schedule,
-		specApproved, specID, builtBy, revisionOf, revisionSent, queued sql.NullString
+	var parent, worksIn, recapAt, recapPending, turn, archived, ended, settled, unsettled, clientID, target, signalTarget,
+		schedule, signal, specApproved, specID, builtBy, revisionOf, revisionSent, queued sql.NullString
 	var statusAt, activity, created, updated string
 	err := sc.Scan(&s.ID, &s.ProjectID, &parent, &s.Name, &s.Title, &s.TitleSource, &s.TitlePending, &s.Provider, &s.ClaudeAuth,
 		&s.ProviderSessionID, &s.Model, &s.Effort, &s.Role, &s.Composition, &s.Kind, &specApproved, &specID, &s.FromSpec,
 		&revisionOf, &revisionSent, &worksIn, &s.ReviewRole, &s.Mode, &s.ModeCap, &s.Branch, &s.Status, &statusAt,
 		&s.StatusSeq, &s.ReportedSeq, &s.Unseen, &s.SeenSeq, &s.LastSeq, &s.TurnEndSeq, &s.TurnInterrupted, &s.Recap, &s.RecapSeq, &recapAt, &recapPending, &s.RecapClosed, &s.LastText,
-		&s.TurnPrompt, &s.WaitingFor, &s.BackgroundTasks, &queued, &s.Course, &turn, &activity, &archived, &ended, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &clientID, &target, &s.OwnerWrote, &created, &updated, &schedule,
+		&s.TurnPrompt, &s.WaitingFor, &s.BackgroundTasks, &queued, &s.Course, &turn, &activity, &archived, &ended, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &clientID, &target, &signalTarget, &s.OwnerWrote, &created, &updated, &schedule, &signal,
 		&builtBy)
 	if queued.Valid && json.Unmarshal([]byte(queued.String), &s.QueuedIDs) != nil {
 		s.QueuedIDs = nil // not known: read from the log again
 	}
 	s.ScheduleID = schedule.String
+	s.SignalID = signal.String
 	if builtBy.Valid {
 		s.BuiltBy = &builtBy.String
 	}
@@ -53,6 +56,9 @@ func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	}
 	if target.Valid {
 		s.ScheduleTargetID = &target.String
+	}
+	if signalTarget.Valid {
+		s.SignalTargetID = &signalTarget.String
 	}
 	if worksIn.Valid {
 		s.WorksIn = &worksIn.String
@@ -249,6 +255,34 @@ func (s SQL) ByClientID(ctx context.Context, clientID string) (Session, error) {
 	return se, notFound(err, "session of client id "+clientID)
 }
 
+// PlanCheckAt implements Store: the earliest review session that works in this one, archived and ended ones
+// included.
+func (s SQL) PlanCheckAt(ctx context.Context, sessionID string) (time.Time, bool, error) {
+	return s.firstTime(ctx, `SELECT min(created_at) FROM sessions WHERE works_in = ? AND review_role = ?`,
+		sessionID, string(flowdproto.ReviewRolePlan))
+}
+
+// BuildingAt implements Store: the earliest commits.added the metering recorded of the session
+// (metering_commits.at), by (session, seq).
+func (s SQL) BuildingAt(ctx context.Context, sessionID string) (time.Time, bool, error) {
+	return s.firstTime(ctx, `SELECT min(at) FROM metering_commits WHERE session_id = ?`, sessionID)
+}
+
+// GateAt implements Store: the earliest gate run the checks recorded of the session (check_runs.started_at), by
+// (session, seq).
+func (s SQL) GateAt(ctx context.Context, sessionID string) (time.Time, bool, error) {
+	return s.firstTime(ctx, `SELECT min(started_at) FROM check_runs WHERE session_id = ?`, sessionID)
+}
+
+// firstTime is the one time a min() over one session's rows reads; ok false when the rows hold none.
+func (s SQL) firstTime(ctx context.Context, q string, args ...any) (time.Time, bool, error) {
+	var at sql.NullString
+	if err := s.DB.QueryRowContext(ctx, q, args...).Scan(&at); err != nil || !at.Valid {
+		return time.Time{}, false, err
+	}
+	return store.Parse(at.String), true, nil
+}
+
 // Create implements Store: the session and its worktrees in one transaction.
 func (s SQL) Create(ctx context.Context, se Session, worktrees []Worktree) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -277,12 +311,14 @@ func (s SQL) Create(ctx context.Context, se Session, worktrees []Worktree) error
 	_, err = tx.ExecContext(ctx, `INSERT INTO sessions (id, project_id, parent_id, name, title, title_source, title_pending,
 		provider, claude_auth, provider_session_id, model, effort, role, composition, kind, spec_approved_at, spec_id, from_spec,
 		revision_of, revision_sent_at, works_in,
-		review_role, mode, mode_cap, branch, status, pinned, settled_at, unsettled_at, client_id, schedule_target_id, queued_ids)
-		VALUES (?, ?,?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]')`,
+		review_role, mode, mode_cap, branch, status, pinned, settled_at, unsettled_at, client_id, schedule_target_id,
+		signal_target_id, queued_ids)
+		VALUES (?, ?,?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]')`,
 		se.ID, se.ProjectID, se.ParentID, se.Name, se.Title, se.TitleSource, se.TitlePending, se.Provider, se.ClaudeAuth,
 		se.ProviderSessionID, se.Model, se.Effort, se.Role, se.Composition, se.Kind, nullTime(se.SpecApprovedAt), se.SpecID,
 		se.FromSpec, se.RevisionOf, nullTime(se.RevisionSentAt), se.WorksIn, se.ReviewRole, se.Mode, se.ModeCap, se.Branch,
-		se.Status, se.Pinned, nullTime(se.SettledAt), nullTime(se.UnsettledAt), clientID, se.ScheduleTargetID)
+		se.Status, se.Pinned, nullTime(se.SettledAt), nullTime(se.UnsettledAt), clientID, se.ScheduleTargetID,
+		se.SignalTargetID)
 	if err != nil {
 		if strings.Contains(err.Error(), "sessions.client_id") {
 			return fmt.Errorf("%w: %w", ErrClientIDTaken, err)

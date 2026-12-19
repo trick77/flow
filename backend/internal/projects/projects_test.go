@@ -62,6 +62,41 @@ func TestSQL(t *testing.T) {
 	}
 }
 
+// ByRepoFullName names the oldest non-scratch project that holds the repository, with that repo, whatever the case
+// the caller writes; a scratch project is skipped and a repository no project holds answers not found.
+func TestByRepoFullName(t *testing.T) {
+	s := open(t)
+	ctx := t.Context()
+	if err := s.Create(ctx, Project{ID: "p1", Name: "one"},
+		[]Repo{{ID: "r1", FullName: "a/b", DefaultBranch: "main"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Create(ctx, Project{ID: "p2", Name: "two"},
+		[]Repo{{ID: "r2", FullName: "a/b", DefaultBranch: "main"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Create(ctx, Project{ID: "p3", Name: "three", Kind: string(apitypes.ProjectKindScratch)},
+		[]Repo{{ID: "r3", FullName: "a/c", DefaultBranch: "main"}}); err != nil {
+		t.Fatal(err)
+	}
+	for id, at := range map[string]string{"p1": "2026-12-01T10:00:00.000Z", "p2": "2026-11-01T10:00:00.000Z",
+		"p3": "2026-10-01T10:00:00.000Z"} {
+		if _, err := s.DB.ExecContext(ctx, `UPDATE projects SET created_at = ? WHERE id = ?`, at, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, r, err := s.ByRepoFullName(ctx, "A/B")
+	if err != nil || p.ID != "p2" || r.ID != "r2" || r.ProjectID != "p2" || r.FullName != "a/b" {
+		t.Errorf("ByRepoFullName = %+v, %+v, %v", p, r, err)
+	}
+	if _, _, err := s.ByRepoFullName(ctx, "a/c"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a scratch project's repo: %v", err)
+	}
+	if _, _, err := s.ByRepoFullName(ctx, "a/d"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("unknown: %v", err)
+	}
+}
+
 func TestNormalizeRepo(t *testing.T) {
 	for in, want := range map[string]string{"trick77/ship": "trick77/ship",
 		"https://github.com/trick77/toolkit.git": "trick77/toolkit", " github.com/a/b/ ": "a/b",

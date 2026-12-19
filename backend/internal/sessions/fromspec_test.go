@@ -263,7 +263,7 @@ func TestCreate_fromSpecRefusals(t *testing.T) {
 		t.Errorf("started session: %v", err)
 	}
 	_, err = r.svc.createFor(t.Context(), apitypes.SessionCreate{ProjectID: "p1", Provider: "claude", Model: "m",
-		Mode: "auto", SpecID: spec}, nil, "target")
+		Mode: "auto", SpecID: spec}, nil, runTarget{schedule: "target"})
 	if !errors.As(err, &ae) || ae.Field != "specId" {
 		t.Errorf("schedule's session: %v", err)
 	}

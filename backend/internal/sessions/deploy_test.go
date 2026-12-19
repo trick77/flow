@@ -132,7 +132,8 @@ func deploySvc(f *fakeDeployer) deployTool {
 }
 
 func (d deployTool) deploy(ctx context.Context, projectID string, in flowdproto.Deploy) (string, error) {
-	return d.svc.deploy(ctx, flowdproto.ControlRequest{ID: "q1", Created: time.Now()}, projectID, in)
+	return d.svc.deploy(ctx, flowdproto.ControlRequest{ID: "q1", Created: time.Now()},
+		Session{ProjectID: projectID}, in)
 }
 
 func run(id, state string) deploy.Run {
@@ -443,7 +444,7 @@ func TestDeploy_waitCountsFromCreated(t *testing.T) {
 		f := &fakeDeployer{started: run("d1", deploy.StateQueued), statuses: []deploy.Run{run("d1", deploy.StatePulling)}}
 		start := time.Now()
 		q := flowdproto.ControlRequest{ID: "q1", Created: start.Add(-200 * time.Second)}
-		got, err := deploySvc(f).svc.deploy(t.Context(), q, "p1", deployWeb)
+		got, err := deploySvc(f).svc.deploy(t.Context(), q, Session{ProjectID: "p1"}, deployWeb)
 		if err != nil || got != "deploy d1 running edge app/web\n"+deployStillRuns {
 			t.Errorf("answer %q, %v", got, err)
 		}
@@ -456,7 +457,7 @@ func TestDeploy_waitCountsFromCreated(t *testing.T) {
 		f := &fakeDeployer{started: run("d1", deploy.StateQueued), statuses: []deploy.Run{run("d1", deploy.StatePulling)}}
 		start := time.Now()
 		q := flowdproto.ControlRequest{ID: "q1", Created: start.Add(-290 * time.Second)}
-		got, err := deploySvc(f).svc.deploy(t.Context(), q, "p1", deployWeb)
+		got, err := deploySvc(f).svc.deploy(t.Context(), q, Session{ProjectID: "p1"}, deployWeb)
 		if err != nil || got != "deploy d1 running edge app/web\n"+deployStillRuns {
 			t.Errorf("answer %q, %v", got, err)
 		}
@@ -469,7 +470,7 @@ func TestDeploy_waitCountsFromCreated(t *testing.T) {
 		f := &fakeDeployer{started: run("d1", deploy.StateQueued), statusBlocks: true}
 		start := time.Now()
 		q := flowdproto.ControlRequest{ID: "q1", Created: start.Add(-100 * time.Second)}
-		if _, err := deploySvc(f).svc.deploy(t.Context(), q, "p1", deployWeb); err != nil {
+		if _, err := deploySvc(f).svc.deploy(t.Context(), q, Session{ProjectID: "p1"}, deployWeb); err != nil {
 			t.Fatal(err)
 		}
 		if d := time.Since(start); d != deployBound-100*time.Second {

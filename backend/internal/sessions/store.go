@@ -93,6 +93,14 @@ type Store interface {
 	// Linked lists the sessions not archived that go with id as its group (groupOf): those started from spec session
 	// id (spec_id) and the revisions of build session id (revision_of), oldest first.
 	Linked(ctx context.Context, id string) ([]Session, error)
+	// PlanCheckAt is when the session's plan was first checked: the creation of the earliest session that works in
+	// its worktrees as plan-reviewer (review_role), archived and ended ones included; ok false when there is none.
+	PlanCheckAt(ctx context.Context, sessionID string) (time.Time, bool, error)
+	// BuildingAt is when the session first added commits, as the metering recorded its commits.added; ok false when
+	// it added none.
+	BuildingAt(ctx context.Context, sessionID string) (time.Time, bool, error)
+	// GateAt is when the session's gate first ran, as the checks recorded its check.ran; ok false when it never did.
+	GateAt(ctx context.Context, sessionID string) (time.Time, bool, error)
 	// RevisionsDue lists the revisions not archived whose plan is approved and not sent to their build session yet,
 	// that build not archived (deliverRevision), oldest approval first.
 	RevisionsDue(ctx context.Context) ([]Session, error)

@@ -110,16 +110,16 @@ func (s *Service) controlDeploy(ctx context.Context, r flowdproto.ControlRequest
 	if err := decodeData(r.Data, &in); err != nil {
 		return nil, err
 	}
-	text, err := s.deploy(ctx, r, caller.ProjectID, in)
+	text, err := s.deploy(ctx, r, caller, in)
 	if err != nil {
 		return nil, err
 	}
 	return flowdproto.DeployReply{Text: text}, nil
 }
 
-// deploy is the deploy tool's answer to request r of a session of project projectID: a run's status (ID), a deploy
-// followed to its end or for deployWait (Project or Service), else the project's targets.
-func (s *Service) deploy(ctx context.Context, r flowdproto.ControlRequest, projectID string, in flowdproto.Deploy) (
+// deploy is the deploy tool's answer to request r of caller's: a run's status (ID), a deploy followed to its end or
+// for deployWait (Project or Service), else the project's targets.
+func (s *Service) deploy(ctx context.Context, r flowdproto.ControlRequest, caller Session, in flowdproto.Deploy) (
 	string, error) {
 	switch {
 	case in.ID != "":
@@ -130,6 +130,7 @@ func (s *Service) deploy(ctx context.Context, r flowdproto.ControlRequest, proje
 		if err != nil {
 			return "", s.deployErr(ctx, in.Server, err)
 		}
+		s.signalDeployed(ctx, caller, run)
 		return runText(sv, run, in), nil
 	case in.Project != "" || in.Service != "":
 		var missing []string
@@ -142,9 +143,9 @@ func (s *Service) deploy(ctx context.Context, r flowdproto.ControlRequest, proje
 		if len(missing) > 0 {
 			return "", refuse("a deploy needs server, project and service; missing: %s", strings.Join(missing, ", "))
 		}
-		return s.deployAndWait(ctx, r, projectID, in)
+		return s.deployAndWait(ctx, r, caller, in)
 	}
-	return s.deployTargets(ctx, projectID)
+	return s.deployTargets(ctx, caller.ProjectID)
 }
 
 // deployAndWait starts the deploy and polls its run every deployPoll until it ended or deployWait passed, both
@@ -152,14 +153,14 @@ func (s *Service) deploy(ctx context.Context, r flowdproto.ControlRequest, proje
 // older than its dispatch). The start carries r's id: a request sent again attaches to the run its first send
 // started. A failed status call is tried again at the next poll (the agent may be restarting, the network away); one
 // that cannot pass by trying again (pollFinal) ends the wait. A run answered with a status call failing still
-// carries its id.
-func (s *Service) deployAndWait(ctx context.Context, r flowdproto.ControlRequest, projectID string,
+// carries its id. A deploy of a signal session that ended in StateDone is told on (SignalDeployed).
+func (s *Service) deployAndWait(ctx context.Context, r flowdproto.ControlRequest, caller Session,
 	in flowdproto.Deploy) (string, error) {
 	start := time.Now()
 	if !r.Created.IsZero() && r.Created.Before(start) {
 		start = r.Created
 	}
-	sv, run, err := s.Deploy.Deploy(ctx, projectID, in.Server, in.Project, in.Service, in.Version, r.ID)
+	sv, run, err := s.Deploy.Deploy(ctx, caller.ProjectID, in.Server, in.Project, in.Service, in.Version, r.ID)
 	if err != nil {
 		return "", s.deployErr(ctx, in.Server, err)
 	}
@@ -198,7 +199,17 @@ func (s *Service) deployAndWait(ctx context.Context, r flowdproto.ControlRequest
 	if last != nil {
 		return unreadable(last), nil
 	}
+	s.signalDeployed(ctx, caller, run)
 	return runText(sv, run, in), nil
+}
+
+// signalDeployed tells the signals area of a signal session's deploy that ended in StateDone (SignalDeployed). A
+// run followed to its end and one its status call read done are both told.
+func (s *Service) signalDeployed(ctx context.Context, caller Session, run deploy.Run) {
+	if s.SignalDeployed == nil || caller.SignalTargetID == nil || !run.Ended() || run.State != deploy.StateDone {
+		return
+	}
+	s.SignalDeployed(ctx, caller.ID)
 }
 
 // pollFinal reports whether a failed status call fails the same when tried again: the token refused or unreadable,
