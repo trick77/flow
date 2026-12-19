@@ -274,6 +274,24 @@ func (s SQL) Repo(ctx context.Context, id string) (Repo, error) {
 	return r, notFound(err, "repo "+id)
 }
 
+// ByRepoFullName implements Store.
+func (s SQL) ByRepoFullName(ctx context.Context, fullName string) (Project, Repo, error) {
+	var p Project
+	var r Repo
+	var pc, pu, rc string
+	err := s.DB.QueryRowContext(ctx, `SELECT p.id, p.name, p.dir, p.default_model, p.color, p.kind, p.created_at,
+		p.updated_at, r.id, r.project_id, r.full_name, r.default_branch, r.position, r.setup_hash, r.setup_attempt,
+		r.setup_status, r.created_at
+		FROM project_repos r JOIN projects p ON p.id = r.project_id
+		WHERE r.full_name = ? COLLATE NOCASE AND p.kind <> 'scratch'
+		ORDER BY p.created_at, p.id LIMIT 1`, fullName).Scan(&p.ID, &p.Name, &p.Dir, &p.DefaultModel, &p.Color,
+		&p.Kind, &pc, &pu, &r.ID, &r.ProjectID, &r.FullName, &r.DefaultBranch, &r.Position, &r.SetupHash,
+		&r.SetupAttempt, &r.SetupStatus, &rc)
+	p.CreatedAt, p.UpdatedAt = store.Parse(pc), store.Parse(pu)
+	r.CreatedAt = store.Parse(rc)
+	return p, r, notFound(err, "repo "+fullName)
+}
+
 // AddRepo implements Store, last in order; a scratch project becomes standard in the same transaction.
 func (s SQL) AddRepo(ctx context.Context, r Repo) error {
 	tx, err := s.DB.BeginTx(ctx, nil)

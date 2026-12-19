@@ -77,6 +77,31 @@ func TestScheduleNote(t *testing.T) {
 	}
 }
 
+// A signal note is Radar's and the repository's, and the project's when it has one; it reports the summary or why
+// the run failed, and links to the signal or its session.
+func TestSignalNote(t *testing.T) {
+	const sep = "\u2002·\u2002"
+	for _, tc := range []struct {
+		d    SignalDetail
+		want Note
+	}{
+		{SignalDetail{SignalID: "si1", Repo: "trick77/toolkit", Project: "demo", SessionID: "s 1",
+			Summary: "Merged **the** fix."},
+			Note{Kind: KindTurnDone, Title: "Radar" + sep + "trick77/toolkit" + sep + "demo", Body: "Merged the fix.",
+				URL: "/session/s%201", Tag: "session-s 1"}},
+		{SignalDetail{SignalID: "si/2", Repo: "trick77/ship", Failed: true, Reason: "merged, not deployed"},
+			Note{Kind: KindTurnFailed, Title: "Radar" + sep + "trick77/ship",
+				Body: "The signal run failed: merged, not deployed", URL: "/signals/si%2F2", Tag: "signal-si/2"}},
+		{SignalDetail{SignalID: "si3", Failed: true},
+			Note{Kind: KindTurnFailed, Title: "Radar", Body: "The signal run failed.", URL: "/signals/si3",
+				Tag: "signal-si3"}},
+	} {
+		if got := SignalNote(tc.d); text(got) != text(tc.want) || got.Still != nil {
+			t.Errorf("%+v:\n got %+v\nwant %+v", tc.d, text(got), text(tc.want))
+		}
+	}
+}
+
 // noteText is a note without Still: what can be compared.
 type noteText struct {
 	Kind                  Kind

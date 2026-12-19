@@ -111,6 +111,12 @@ type Session struct {
 	// "" for a session no schedule started and once the target is gone. Read in the row's own statement, so a list
 	// of sessions costs no query per session for it.
 	ScheduleID string
+	// SignalTargetID is the signal target the session was started for, fixed at creation; nil for a session no
+	// signal started. The row it names may be gone (its delivery or the target pruned).
+	SignalTargetID *string
+	// SignalID is that target's id as read with the row (signal_targets), no column of its own: "" for a session no
+	// signal started and once the target is gone. Read in the row's own statement, as ScheduleID.
+	SignalID string
 	// OwnerWrote: the owner sent it a message other than the one it was created with (ClientID), written as the
 	// message is sent (ownerWrites) and again as it is mirrored. An answer to an approval or a question is none. A schedule's session then is no longer the schedule's to archive.
 	OwnerWrote bool

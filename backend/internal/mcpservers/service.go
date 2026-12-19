@@ -567,6 +567,16 @@ func (s *Service) Resolved(ctx context.Context, projectID string) ([]ResolvedSer
 	return out, nil
 }
 
+// ResolvedOne is one server with its header values opened, whatever project it is active in; false when there is
+// none. A value that does not open is left out as in Resolved.
+func (s *Service) ResolvedOne(ctx context.Context, id string) (ResolvedServer, bool, error) {
+	sv, ok, err := s.Store.Get(ctx, id)
+	if err != nil || !ok {
+		return ResolvedServer{}, false, err
+	}
+	return s.resolve(sv), true, nil
+}
+
 // resolve is a server with its header values opened; one that does not open is left out and logged (Resolved).
 func (s *Service) resolve(sv Server) ResolvedServer {
 	rs := ResolvedServer{ID: sv.ID, Name: agentName(sv.Name), URL: sv.URL, Headers: []ResolvedHeader{}}

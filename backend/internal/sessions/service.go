@@ -143,6 +143,17 @@ type Service struct {
 	// flowdproto.RunOutcomeChanged or RunOutcomeNothing. ErrNoScheduleRun when the session has no open run. nil: no
 	// schedules, every report is refused.
 	ReportRun func(ctx context.Context, sessionID, outcome, summary string) error
+	// SignalReport takes what the agent of a session a signal started reports of its run (run.report): outcome is
+	// flowdproto.RunOutcomeChanged or RunOutcomeNothing. ErrNoScheduleRun when the session has no open signal run.
+	// nil: no signals, every report of such a session is refused.
+	SignalReport func(ctx context.Context, sessionID, outcome, summary string) error
+	// SignalDeployed is told of a signal session whose deploy ended in deploy.StateDone: its target records the
+	// deploy. A deploy followed to its end and one a status call read done are both told, so one run may be told of
+	// twice; the receiver keeps the first time. nil: nobody.
+	SignalDeployed func(ctx context.Context, sessionID string)
+	// SignalMCPServer names the MCP server the signal settings chose, which a signal session alone gets ("" none).
+	// nil: no signals.
+	SignalMCPServer func(ctx context.Context) string
 	// Deploy decides a top-level session's deploy requests and, at each spec, whether its tool server offers deploy
 	// (*deploy.Service is one). nil: no deploys, every request refused as not implemented.
 	Deploy Deployer
@@ -450,11 +461,17 @@ type parentLink struct {
 	ReviewRole string
 }
 
+// runTarget is the run a create makes a session for, kept on the row: a schedule's run target or a signal's target.
+// Both empty: a session no run started.
+type runTarget struct {
+	schedule, signal string
+}
+
 // create is Create, for the owner (parent nil) or for a session starting another one. A started session's row holds
 // its parent and mode cap, its title is the parent's (title source parent), its role is always standard, and its
 // first message names the parent as its origin.
 func (s *Service) create(ctx context.Context, in apitypes.SessionCreate, parent *parentLink) (apitypes.Session, error) {
-	return s.createFor(ctx, in, parent, "")
+	return s.createFor(ctx, in, parent, runTarget{})
 }
 
 // settings is what a create's provider, model, effort and mode resolve to: what the session's row holds.
@@ -606,9 +623,11 @@ func forkOf(se Session) string {
 	return *se.SpecID
 }
 
-// createFor is create, for a schedule's run target when targetID is not "" (CreateForSchedule): the row holds it.
-func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, parent *parentLink, targetID string) (
+// createFor is create, for the run whose session it makes (runTarget: a schedule's run target or a signal's
+// target): the row holds the target.
+func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, parent *parentLink, target runTarget) (
 	apitypes.Session, error) {
+	started := target.schedule != "" || target.signal != ""
 	// The keys only for a spec: its reviewer's must be stored. Read only then, no store call on every create.
 	var keyed map[string]bool
 	if in.Kind == apitypes.SessionKindSpec && s.Keys != nil {
@@ -617,7 +636,7 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 			return apitypes.Session{}, err
 		}
 	}
-	st, err := s.settings(in, parent != nil || targetID != "", keyed)
+	st, err := s.settings(in, parent != nil || started, keyed)
 	if err != nil {
 		return apitypes.Session{}, err
 	}
@@ -728,12 +747,12 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 			chosen = nil
 		}
 	}
-	// Only a derived title may be replaced by the helper model's (HelperTitle). A schedule's session has its
-	// starter's title as a started session has: the schedule's name, which it follows while the owner has not
-	// renamed it (RetitleForSchedule), so never the owner's and never the helper's to write.
+	// Only a derived title may be replaced by the helper model's (HelperTitle). A run's session has its starter's
+	// title as a started session has: the schedule's name, which it follows while the owner has not renamed it
+	// (RetitleForSchedule), or the title the signal gave it, so never the owner's and never the helper's to write.
 	source := "derived"
 	switch {
-	case targetID != "", title != "" && parent != nil:
+	case started, title != "" && parent != nil:
 		source = "parent"
 	case title != "":
 		source = "owner"
@@ -756,8 +775,11 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 	se := Session{ID: store.NewID(), ProjectID: in.ProjectID, Title: title, TitleSource: source, Provider: string(in.Provider),
 		Model: model, Effort: effort, Role: role, Composition: st.composition, Kind: st.kind, Mode: mode, ModeCap: st.modeCap,
 		Status: string(event.SessionStatusIdle)}
-	if targetID != "" {
-		se.ScheduleTargetID = &targetID
+	if target.schedule != "" {
+		se.ScheduleTargetID = &target.schedule
+	}
+	if target.signal != "" {
+		se.SignalTargetID = &target.signal
 	}
 	if in.SpecID != "" {
 		se.SpecID, se.FromSpec = &in.SpecID, true
@@ -2082,13 +2104,13 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 	return out, nil
 }
 
-// writeRow is Store.Update for Update. The pin of a schedule's session is written with the session's lock held: a
-// later run of the schedule archives the session unless it is pinned, which it reads under that lock
+// writeRow is Store.Update for Update. The pin of a run's session (a schedule's or a signal's) is written with the
+// session's lock held: a later run archives the session unless it is pinned, which it reads under that lock
 // (ArchiveUnlessLossIf). So the pin either keeps the session or finds it archived (session_archived), never lands on
 // one being archived. Only those pins: the lock is held across a host's start, and no other session is archived or
 // set aside unasked with a pin read first (a spec's build sets it aside pinned or not, clearing the pin).
 func (s *Service) writeRow(ctx context.Context, se Session, p Patch) error {
-	if p.Pinned != nil && *p.Pinned && se.ScheduleTargetID != nil {
+	if p.Pinned != nil && *p.Pinned && (se.ScheduleTargetID != nil || se.SignalTargetID != nil) {
 		defer s.Lock(se.ID)()
 		cur, err := s.Store.Get(ctx, se.ID)
 		if errors.Is(err, ErrNotFound) {
@@ -2246,8 +2268,9 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 		ClaudeAuth: event.ClaudeAuth(se.ClaudeAuth), Model: se.Model, Effort: event.Effort(rowEffort(se)),
 		Mode:    event.PermissionMode(se.Mode),
 		ModeCap: event.PermissionMode(se.ModeCap), ProviderSessionID: se.ProviderSessionID,
-		Worktrees: []flowdproto.WorktreeSpec{}, ScheduleRun: se.ScheduleTargetID != nil, Replay: s.Replay,
-		Spec: rowKind(se) == apitypes.SessionKindSpec, FromSpec: se.FromSpec}
+		Worktrees: []flowdproto.WorktreeSpec{}, ScheduleRun: se.ScheduleTargetID != nil || se.SignalTargetID != nil,
+		Replay: s.Replay,
+		Spec:   rowKind(se) == apitypes.SessionKindSpec, FromSpec: se.FromSpec}
 	if s.Limits != nil {
 		spec.Limits = s.Limits()
 	}
@@ -3921,7 +3944,8 @@ func summary(se Session, branch string, wts []Worktree) apitypes.SessionSummary 
 		TurnStartedAt: se.TurnStartedAt, LastSeq: int(se.LastSeq), LastActivityAt: se.LastActivityAt,
 		CreatedAt: se.CreatedAt, Pinned: se.Pinned, Settled: se.SettledAt != nil, ArchivedAt: se.ArchivedAt, EndedAt: se.EndedAt,
 		Recap: se.Recap, RecapAt: se.RecapAt, BackgroundTasks: max(se.BackgroundTasks, 0),
-		ReviewRole: apitypes.ReviewRole(se.ReviewRole), ScheduleID: se.ScheduleID, FromSpec: se.FromSpec}
+		ReviewRole: apitypes.ReviewRole(se.ReviewRole), ScheduleID: se.ScheduleID, SignalID: se.SignalID,
+		FromSpec: se.FromSpec}
 	if se.ParentID != nil {
 		sum.ParentID = *se.ParentID
 	}

@@ -56,7 +56,8 @@ func (s *Service) CreateForSchedule(ctx context.Context, in ScheduleStart) (stri
 	created, err := s.createFor(ctx, apitypes.SessionCreate{ProjectID: in.ProjectID, RepoIds: ids,
 		Provider: apitypes.Provider(in.Provider), ClaudeAuth: apitypes.ClaudeAuth(in.ClaudeAuth), Model: in.Model,
 		Effort: apitypes.Effort(in.Effort), Mode: apitypes.PermissionMode(in.Mode), Title: in.Title,
-		Message: &apitypes.MessageCreate{ClientID: ScheduleClientID(in.TargetID), Text: in.Prompt}}, nil, in.TargetID)
+		Message: &apitypes.MessageCreate{ClientID: ScheduleClientID(in.TargetID), Text: in.Prompt}},
+		nil, runTarget{schedule: in.TargetID})
 	if err != nil {
 		return "", err
 	}
@@ -109,6 +110,9 @@ type RunState struct {
 	// ScheduleTargetID is the run target the session was started for, on its row from its creation; nil for a
 	// session no schedule started.
 	ScheduleTargetID *string
+	// SignalTargetID is the signal target the session was started for, on its row from its creation; nil for a
+	// session no signal started.
+	SignalTargetID *string
 }
 
 // RunState reads a session for a schedule's worker; ErrNotFound for none.
@@ -120,7 +124,7 @@ func (s *Service) RunState(ctx context.Context, id string) (RunState, error) {
 	st := RunState{Status: se.Status, StatusAt: se.StatusAt, Waiting: waitsForOwner(se.Status),
 		TurnOpen: se.TurnStartedAt != nil, BackgroundTasks: se.BackgroundTasks, ScheduledKnown: true,
 		Archived: se.ArchivedAt != nil, OwnerWrote: se.OwnerWrote, Pinned: se.Pinned, LastActivityAt: se.LastActivityAt,
-		ScheduleTargetID: se.ScheduleTargetID}
+		ScheduleTargetID: se.ScheduleTargetID, SignalTargetID: se.SignalTargetID}
 	if st.Archived {
 		return st, nil // its run is over whatever it started or scheduled
 	}

@@ -270,13 +270,13 @@ func (s *Service) control(ctx context.Context, r flowdproto.ControlRequest) (out
 	return out, nil, err
 }
 
-// ErrNoScheduleRun is what ReportRun answers for a session with no open schedule run: its schedule is gone, or the
-// run is over.
+// ErrNoScheduleRun is what ReportRun and SignalReport answer for a session with no open run: its schedule is gone,
+// or the run is over.
 var ErrNoScheduleRun = errors.New("sessions: no open schedule run")
 
-// runReport decides a run.report: what the agent of a session a schedule started says of its run, handed to
-// ReportRun. An archived session's is taken too: the run may still be open. Refused for a session no schedule
-// started, an outcome that is neither of the two, and a session whose run is not open any more.
+// runReport decides a run.report: what the agent of a session a schedule or a signal started says of its run, handed
+// to ReportRun or SignalReport. An archived session's is taken too: the run may still be open. Refused for a session
+// neither started, an outcome that is neither of the two, and a session whose run is not open any more.
 func (s *Service) runReport(ctx context.Context, r flowdproto.ControlRequest) (any, func(bool), error) {
 	var in flowdproto.RunReport
 	if err := decodeData(r.Data, &in); err != nil {
@@ -293,13 +293,18 @@ func (s *Service) runReport(ctx context.Context, r flowdproto.ControlRequest) (a
 	if err != nil {
 		return nil, nil, err
 	}
-	if caller.ScheduleTargetID == nil || s.ReportRun == nil {
-		return nil, nil, apitypes.Fail(apitypes.ErrorCodeForbidden, "no schedule started this session: nothing to report")
+	report := s.ReportRun
+	if caller.SignalTargetID != nil {
+		report = s.SignalReport
 	}
-	err = s.ReportRun(ctx, caller.ID, in.Outcome, in.Summary)
+	if (caller.ScheduleTargetID == nil && caller.SignalTargetID == nil) || report == nil {
+		return nil, nil, apitypes.Fail(apitypes.ErrorCodeForbidden,
+			"no schedule or signal started this session: nothing to report")
+	}
+	err = report(ctx, caller.ID, in.Outcome, in.Summary)
 	if errors.Is(err, ErrNoScheduleRun) {
 		return nil, nil, apitypes.Fail(apitypes.ErrorCodeConflict,
-			"this session's scheduled run is over: nothing more to report")
+			"this session's run is over: nothing more to report")
 	}
 	if err != nil {
 		return nil, nil, err
@@ -627,11 +632,13 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	comp, orchestrates := table.rowComposition(caller)
 	// A spec session starts its plan's review session and nothing else: it builds nothing.
 	spec := rowKind(caller) == apitypes.SessionKindSpec
+	// A signal session checks its plan the way a spec session does.
+	signal := caller.SignalTargetID != nil
 	if spec && in.Role == "" {
 		return flowdproto.ChildInfo{}, refuse("a spec session starts only its plan review session (role plan-reviewer)")
 	}
 	if in.Role != "" {
-		if !orchestrates && !spec {
+		if !orchestrates && !spec && !signal {
 			return flowdproto.ChildInfo{}, refuse("role is for sessions an orchestrator or a spec session starts")
 		}
 		if in.Role != flowdproto.ReviewRolePlan {
@@ -656,7 +663,7 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	// The whole round is checked before any of it is made: its models, an open round, the limit.
 	var reviewers []apitypes.CompositionRole
 	if in.Role != "" {
-		if reviewers, err = s.roundReviewers(table, keyed, spec, caller); err != nil {
+		if reviewers, err = s.roundReviewers(table, keyed, spec || signal, caller); err != nil {
 			return flowdproto.ChildInfo{}, err
 		}
 	}
@@ -665,9 +672,9 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		return flowdproto.ChildInfo{}, err
 	}
 	// A spec session keeps its review round, finished or not, until the owner approves: each session holds the version
-	// it read and its objections, so a further check goes to them. Asked before the limit: an open round is the answer
-	// whatever the count.
-	if spec {
+	// it read and its objections, so a further check goes to them. A signal session's is kept until its target ends
+	// (EndReviews). Asked before the limit: an open round is the answer whatever the count.
+	if spec || signal {
 		var open []string
 		for _, c := range children {
 			if c.ReviewRole != "" && !over(c) {
@@ -867,7 +874,8 @@ func (s *Service) replayRound(ctx context.Context, reqID, callerID string, first
 	}
 	table := s.providers()
 	// None can run now: the round is what was made.
-	reviewers, _ := s.roundReviewers(table, keyed, rowKind(caller) == apitypes.SessionKindSpec, caller)
+	reviewers, _ := s.roundReviewers(table, keyed,
+		rowKind(caller) == apitypes.SessionKindSpec || caller.SignalTargetID != nil, caller)
 	have := map[string]bool{}
 	var made []string
 	for _, r := range rows {
@@ -1044,14 +1052,17 @@ func (s *Service) abandoned(se Session) bool {
 	return !ok || s.now().Sub(at) >= cmp.Or(s.doneQuiet, doneQuiet)
 }
 
-// endSpecReview ends the review session of spec session id once the owner approved its plan, as childEnd ends one
-// working in an orchestrator's worktrees: mid-turn too, whatever its queue holds. It reports nothing, so no report is
-// held or withdrawn. Locks as childEnd's. False: an end failed (logged). A plan no longer approved (a new one was
-// proposed meanwhile), an archived spec session or ctx's end: nothing to do, the new plan's review session goes on.
+// endSpecReview ends the review sessions of session id, as childEnd ends one working in an orchestrator's
+// worktrees: a spec's once the owner approved its plan, a signal's when its target ended. Mid-turn too, whatever
+// its queue holds. It reports nothing, so no report is held or withdrawn. Locks as childEnd's. False: an end failed
+// (logged). A plan no longer approved (a new one was proposed meanwhile), an archived spec session or ctx's end:
+// nothing to do, the new plan's review session goes on. A signal session has no plan approval to lose: its round
+// ends whatever its row holds.
 func (s *Service) endSpecReview(ctx context.Context, id string) bool {
 	defer s.Lock("children-" + id)()
 	spec, err := s.Store.Get(ctx, id)
-	if errors.Is(err, ErrNotFound) || err == nil && (spec.ArchivedAt != nil || spec.SpecApprovedAt == nil) {
+	if errors.Is(err, ErrNotFound) ||
+		err == nil && spec.SignalTargetID == nil && (spec.ArchivedAt != nil || spec.SpecApprovedAt == nil) {
 		return true
 	}
 	var reviews []Session

@@ -37,6 +37,8 @@ const (
 	excerptRunes = 120
 	// titleRunes caps the session's title in a note's body, so the parts after it survive the body's cut.
 	titleRunes = 60
+	// sep parts the parts of a note's title ("Nightly deps · demo", "Radar · trick77/toolkit").
+	sep = "\u2002·\u2002"
 )
 
 // SessionDetail is what a session note says about its session. Excerpt is the agent's text as written: Markdown,
@@ -114,7 +116,7 @@ func ScheduleNote(d ScheduleDetail) Note {
 		title = shorten(d.Name, titleRunes)
 	}
 	if d.Project != "" {
-		title += " · " + d.Project
+		title += sep + d.Project
 	}
 	n := Note{Kind: KindTurnDone, Title: title, Body: excerpt(d.Summary, false),
 		URL: "/schedules/" + url.PathEscape(d.ScheduleID), Tag: "schedule-" + d.ScheduleID}
@@ -132,6 +134,44 @@ func ScheduleNote(d ScheduleDetail) Note {
 		}
 	case n.Body == "":
 		n.Body = "The scheduled run ended without a report."
+	}
+	return n
+}
+
+// SignalDetail is what a signal note says of one target's run. Summary is the agent's reported sentence as written:
+// the note cleans and cuts it.
+type SignalDetail struct {
+	SignalID, Repo, Project string
+	// SessionID is the run's session; "" for a signal that never had one.
+	SessionID string
+	// Failed: the run failed, with Reason in words; else it ended with Summary.
+	Failed  bool
+	Reason  string
+	Summary string
+}
+
+// SignalNote is the note for a signal's run that the owner should look at: it changed something or failed. It
+// stands in for the session's own done or failed note, as ScheduleNote does. The title is Radar's and the
+// repository's, and the project's when it has one; the body the reported sentence, or the failure's. It links to the
+// session, and shares its tag, or to /signals/<id> for a run without one.
+func SignalNote(d SignalDetail) Note {
+	title := "Radar"
+	if d.Repo != "" {
+		title += sep + shorten(d.Repo, titleRunes)
+	}
+	if d.Project != "" {
+		title += sep + d.Project
+	}
+	n := Note{Kind: KindTurnDone, Title: title, Body: excerpt(d.Summary, false),
+		URL: "/signals/" + url.PathEscape(d.SignalID), Tag: "signal-" + d.SignalID}
+	if d.SessionID != "" {
+		n.URL, n.Tag = "/session/"+url.PathEscape(d.SessionID), "session-"+d.SessionID
+	}
+	if d.Failed {
+		n.Kind, n.Body = KindTurnFailed, "The signal run failed."
+		if d.Reason != "" {
+			n.Body = "The signal run failed: " + d.Reason
+		}
 	}
 	return n
 }

@@ -45,6 +45,9 @@ type Store interface {
 	CleanupDone(ctx context.Context, dir string) error
 	Repos(ctx context.Context, projectID string) ([]Repo, error)
 	Repo(ctx context.Context, id string) (Repo, error)
+	// ByRepoFullName is the oldest project that is no scratch project and holds the repository owner/name, with
+	// that repo; ErrNotFound when no project holds it.
+	ByRepoFullName(ctx context.Context, fullName string) (Project, Repo, error)
 	// AddRepo adds a repository last in order and makes a scratch project standard, in one transaction.
 	AddRepo(ctx context.Context, r Repo) error
 	// RemoveRepo removes a project's repository with the archived sessions that have a worktree of it and the archived
