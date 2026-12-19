@@ -1808,6 +1808,16 @@ describe("NewSession", () => {
     it("begins a build on the spec's repositories, and keeps another choice", async () => {
       serve(compCatalog);
       const props = view({
+        // GitHub's spelling; a session names its repositories in lower case.
+        projects: [
+          {
+            ...projects[0],
+            repos: [
+              projects[0].repos[0],
+              { ...projects[0].repos[1], fullName: "dev/Riptide-Docs" },
+            ],
+          },
+        ],
         sessions: sessions.map((x) =>
           x.id === "limits" ? { ...x, repos: ["riptide-docs"] } : x,
         ),
@@ -1816,7 +1826,7 @@ describe("NewSession", () => {
       expect(await screen.findByText(c.startHintFromSpec)).toBeInTheDocument();
       const repo = (name: string) => screen.getByRole("checkbox", { name });
       expect(repo("dev/riptide")).not.toBeChecked();
-      expect(repo("dev/riptide-docs")).toBeChecked();
+      expect(repo("dev/Riptide-Docs")).toBeChecked();
       fireEvent.click(repo("dev/riptide"));
       await waitFor(() => expect(startButton()).toBeEnabled());
       fireEvent.click(startButton());
