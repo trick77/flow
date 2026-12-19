@@ -34,6 +34,9 @@ type API struct {
 	Now func() time.Time
 	// Publish sends egress.unseen; it must not block. nil: none.
 	Publish func(apitypes.AppEvent)
+	// Preview is the proxy's (Proxy.Preview): a preview host it lets through as Flow's own is never unapproved.
+	// nil: none.
+	Preview func(host string) bool
 
 	nudgeOnce sync.Once
 	nudge     chan struct{}
@@ -349,9 +352,40 @@ func (a *API) describe(out []apitypes.EgressLogEntry) {
 	hosts.Want(want...)
 }
 
-// entries is Recent uncut and undescribed: waiting first, then the most recent first.
+// span is a stretch a host:port was seen in: a log row's first and last seen, an open question's time.
+type span struct{ first, last time.Time }
+
+// runStart is where the latest run of spans starts: a gap of more than RecentDays between one span's end and the next
+// one's start begins a new run. Zero times are not counted; zero for none.
+func runStart(spans []span) time.Time {
+	spans = slices.DeleteFunc(spans, func(s span) bool { return s.first.IsZero() && s.last.IsZero() })
+	for i, s := range spans {
+		if s.first.IsZero() {
+			spans[i].first = s.last
+		} else if s.last.IsZero() {
+			spans[i].last = s.first
+		}
+	}
+	if len(spans) == 0 {
+		return time.Time{}
+	}
+	slices.SortFunc(spans, func(x, y span) int { return x.first.Compare(y.first) })
+	start, end := spans[0].first, spans[0].last
+	for _, s := range spans[1:] {
+		if s.first.Sub(end) > RecentDays*24*time.Hour {
+			start = s.first
+		}
+		end = maxTime(end, s.last)
+	}
+	return earliest(time.Time{}, start)
+}
+
+// entries is Recent uncut and undescribed: waiting first, then the most recent first. Which entries there are and their
+// count, last seen and result come from the RecentDays; firstSeen is the start of the latest run over the kept log
+// (runStart), so a host knocking every day keeps its firstSeen while the window moves on.
 func (a *API) entries(ctx context.Context) ([]apitypes.EgressLogEntry, error) {
-	rows, err := a.log(ctx, a.since())
+	since := a.since()
+	rows, err := a.log(ctx, a.now().UTC().Add(-LogKeep).Format(time.DateOnly))
 	if err != nil {
 		return nil, err
 	}
@@ -361,15 +395,19 @@ func (a *API) entries(ctx context.Context) ([]apitypes.EgressLogEntry, error) {
 		projects map[string]bool
 	}
 	byKey := map[hostPort]*agg{}
+	spans := map[hostPort][]span{}
 	for _, row := range rows {
 		k := hostPort{row.Host, row.Port}
+		spans[k] = append(spans[k], span{row.FirstSeen, row.LastSeen})
+		if row.Day < since {
+			continue
+		}
 		g := byKey[k]
 		if g == nil {
 			g = &agg{e: apitypes.EgressLogEntry{Host: row.Host, Port: row.Port}, projects: map[string]bool{}}
 			byKey[k] = g
 		}
 		g.e.Count += row.Count
-		g.e.FirstSeen = earliest(g.e.FirstSeen, row.FirstSeen)
 		if !row.LastSeen.Before(g.e.LastSeen) {
 			g.e.LastSeen, g.last = row.LastSeen, row.Verdict
 		}
@@ -385,7 +423,7 @@ func (a *API) entries(ctx context.Context) ([]apitypes.EgressLogEntry, error) {
 			byKey[k] = &agg{e: apitypes.EgressLogEntry{Host: q.Host, Port: q.Port, LastSeen: q.AskedAt},
 				projects: map[string]bool{q.ProjectID: q.ProjectID != ""}}
 		}
-		byKey[k].e.FirstSeen = earliest(byKey[k].e.FirstSeen, q.AskedAt)
+		spans[k] = append(spans[k], span{q.AskedAt, q.AskedAt})
 	}
 	p := a.Service.Policy()
 	out := make([]apitypes.EgressLogEntry, 0, len(byKey))
@@ -399,7 +437,7 @@ func (a *API) entries(ctx context.Context) ([]apitypes.EgressLogEntry, error) {
 		slices.Sort(g.e.ProjectIds)
 		g.e.Result = result(k, g.last, waiting[k], p)
 		g.e.Ruleable = ValidPattern(k.host)
-		if g.e.FirstSeen.IsZero() {
+		if g.e.FirstSeen = runStart(spans[k]); g.e.FirstSeen.IsZero() {
 			g.e.FirstSeen = earliest(time.Time{}, g.e.LastSeen)
 		}
 		out = append(out, g.e)
@@ -483,8 +521,11 @@ func (a *API) AnswerEgressAsk(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// unapproved is what no rule nor the built-in list decides.
-func unapproved(e apitypes.EgressLogEntry) bool {
+// unapproved is what no rule, the built-in list nor the proxy's own preview hosts decide.
+func (a *API) unapproved(e apitypes.EgressLogEntry) bool {
+	if OwnPreview(a.Preview, e.Host, e.Port) {
+		return false
+	}
 	switch e.Result {
 	case apitypes.EgressResultUnlisted, apitypes.EgressResultRefused, apitypes.EgressResultWaiting:
 		return true
@@ -492,24 +533,27 @@ func unapproved(e apitypes.EgressLogEntry) bool {
 	return false
 }
 
-// snapshot is the unapproved entries in Recent's order, uncut and undescribed, and the owner's mark (ok false: none
-// set yet).
+// snapshot is the unapproved entries in Recent's order, uncut and undescribed, the owner's mark (marked false: none
+// set yet), and its time, a millisecond back (the mark's precision): an entry landing in the read's own millisecond
+// stays unseen when it is posted back.
 type snapshot struct {
 	entries []apitypes.EgressLogEntry
 	seen    time.Time
 	marked  bool
+	at      time.Time
 }
 
 func (a *API) snapshot(ctx context.Context) (snapshot, error) {
+	// Before the reads: what is recorded after them is recorded after this (Entry.At).
+	s := snapshot{at: a.now().UTC().Truncate(time.Millisecond).Add(-time.Millisecond)}
 	all, err := a.entries(ctx)
 	if err != nil {
 		return snapshot{}, err
 	}
-	var s snapshot
 	if s.seen, s.marked, err = a.Service.Store.SeenAt(ctx); err != nil {
 		return snapshot{}, err
 	}
-	s.entries = slices.DeleteFunc(all, func(e apitypes.EgressLogEntry) bool { return !unapproved(e) })
+	s.entries = slices.DeleteFunc(all, func(e apitypes.EgressLogEntry) bool { return !a.unapproved(e) })
 	return s, nil
 }
 
@@ -535,22 +579,14 @@ func (a *API) GetEgressUnapproved(w http.ResponseWriter, r *http.Request) {
 }
 
 // Unapproved is the Unapproved tab: the unapproved entries, at most maxRecent described, the count of all, the
-// unseen ones, and the watermark to post back once shown. With no entry the watermark is the mark, else the window's
-// start: posted back it marks nothing the window holds.
+// unseen ones, and the watermark to post back once shown: the read's time (snapshot.at). An entry's firstSeen can
+// still move after the read (a question's refused row), the read's time does not.
 func (a *API) Unapproved(ctx context.Context) (apitypes.EgressUnapproved, error) {
 	s, err := a.snapshot(ctx)
 	if err != nil {
 		return apitypes.EgressUnapproved{}, err
 	}
-	out := apitypes.EgressUnapproved{Total: len(s.entries), Unseen: s.unseen(), Through: s.seen}
-	if !s.marked {
-		out.Through, _ = time.Parse(time.DateOnly, a.since())
-	}
-	for i, e := range s.entries {
-		if i == 0 || e.FirstSeen.After(out.Through) {
-			out.Through = e.FirstSeen
-		}
-	}
+	out := apitypes.EgressUnapproved{Total: len(s.entries), Unseen: s.unseen(), Through: s.at}
 	out.Entries = s.entries[:min(len(s.entries), maxRecent)]
 	a.describe(out.Entries)
 	return out, nil
@@ -598,14 +634,21 @@ func (a *API) Changed() {
 	}
 }
 
-// Run counts the unseen entries again after each Changed until ctx ends.
+// unseenEvery is how often Run counts again unasked: entries leave the window and an hour's allowance runs out with
+// no event.
+const unseenEvery = time.Minute
+
+// Run counts the unseen entries again after each Changed and every unseenEvery until ctx ends.
 func (a *API) Run(ctx context.Context) {
 	nudge := a.nudges()
+	t := time.NewTicker(unseenEvery)
+	defer t.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-nudge:
+		case <-t.C:
 		}
 		if err := a.refreshUnseen(ctx); err != nil && ctx.Err() == nil {
 			a.Service.log().Warn("egress: unseen targets not counted", "err", err)

@@ -863,7 +863,10 @@ type EgressLogEntry struct {
 	ProjectIds []string `json:"projectIds"`
 	// Connections in the 7 days.
 	Count int64 `json:"count"`
-	// The first connection in the 7 days; the question's time for a host asked about with none logged yet.
+	// Where the host and port's current run of connections began, read over the kept log (30 days): a silence of
+	// more than 7 days starts a new run, so a host knocking every day keeps its firstSeen and one back after a
+	// longer silence gets a new one. A connection held for a question counts from when it came in; the question's
+	// time for a host asked about with none logged yet.
 	FirstSeen time.Time `json:"firstSeen"`
 	LastSeen  time.Time `json:"lastSeen"`
 	// What runs over the host, a few words written by the helper model; absent when the model does not know the host
@@ -879,8 +882,9 @@ type EgressUnapproved struct {
 	Total int `json:"total"`
 	// The entries first seen after the owner last marked them seen.
 	Unseen int `json:"unseen"`
-	// Watermark of what this answer shows: the latest firstSeen of every unapproved entry, the 500 shown and those
-	// beyond; with none, the current mark, else the start of the 7 days. Post it to /api/egress/seen once shown.
+	// Watermark of what this answer shows: the server's time of the read, a millisecond back (the mark's precision),
+	// with no entry too. Every entry shown, the 500 and those beyond, was first seen up to it; one recorded after
+	// the read is first seen after it. Post it to /api/egress/seen once shown.
 	Through time.Time `json:"through"`
 }
 
@@ -892,7 +896,7 @@ type EgressUnseen struct {
 
 // EgressSeen is part of the contract.
 type EgressSeen struct {
-	// Seen up to here: the through of GET /api/egress/unapproved.
+	// Seen up to here: the through of GET /api/egress/unapproved, the time of the read whose entries were shown.
 	Through time.Time `json:"through"`
 }
 

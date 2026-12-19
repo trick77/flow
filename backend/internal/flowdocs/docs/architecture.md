@@ -1737,9 +1737,14 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   queue waits for the oldest call to age out. Hosts over 100 characters are not asked. At start, rows older than the
   log's 30 days whose host is no rule, no log host and not built-in are pruned. `egress.described` (no payload)
   tells clients to re-read the lists; a client re-reads on every stream reopen too (no replay). `egress.unseen`
-  carries the count of unapproved host:ports (unlisted, refused, waiting) first seen after the owner last opened the
-  Unapproved tab (`owner_profile.egress_seen_at`, same on every device), sent when it changes; a client re-reads
-  `GET /api/egress/unseen` on stream reopen. Hostnames go
+  carries the count of unapproved host:ports (unlisted, refused, waiting; a preview host the proxy lets through as
+  Flow's own is none) first seen after the owner last opened the Unapproved tab (`owner_profile.egress_seen_at`, same
+  on every device), counted again at each change and once a minute (entries age out of the 7 days, an hour's allowance
+  ends), sent when it changes; a client re-reads `GET /api/egress/unseen` on stream reopen. First seen is the start of
+  the host:port's current run over the 30-day log (a silence of over 7 days starts a new one), so a host knocking daily
+  stays seen while the window moves; the tab posts back the time of its read, and a row is stamped when handed to the
+  recorder (after the lookup; a held connection from its arrival), so nothing recorded after the read is marked seen.
+  Hostnames go
   to the helper's provider; without `BACKEND_HELPER_MODEL` nothing is asked, stored texts are still served. Whatever the decision, the target check holds: Flow resolves the name itself (IPv4 only) and
   dials exactly the address it checked, over IPv4 only; IP literals are refused (the interception pool
   `198.18.0.0/15` with them), and so is a name with any address that is private, shared, loopback, link-local

@@ -351,6 +351,7 @@ func newEgress(ctx context.Context, cfg config.Config, db *sql.DB, publish func(
 		if d := cfg.PreviewDomain; d != "" {
 			eg.proxy.Preview = func(host string) bool { _, ok := preview.ParseHost(host, d); return ok }
 		}
+		eg.api.Preview = eg.proxy.Preview
 		eg.watch.Listening = eg.proxy.Status
 		eg.watch.OwnKnown = eg.own.Known
 		// Before the proxy listens: a sandbox's first connection must not reach Flow's own address unrefused. The

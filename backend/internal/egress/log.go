@@ -48,7 +48,10 @@ type Entry struct {
 	Port      int
 	Verdict   Verdict
 	ProjectID string
-	At        time.Time
+	// At is when it was recorded, its row's last seen. Since is when it came in, its row's first seen (zero: At):
+	// earlier for a connection held for a question. Decided is when its verdict was made, what a forget compares
+	// (zero: At).
+	At, Since, Decided time.Time
 }
 
 type logKey struct {
@@ -117,14 +120,21 @@ func (r *Recorder) storeForgets(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// Record counts e. An entry a forget since its At takes is dropped.
+// Record counts e. An entry a forget since its decision takes is dropped.
 func (r *Recorder) Record(e Entry) {
 	at := e.At.UTC()
+	first, decided := at, at
+	if !e.Since.IsZero() && e.Since.Before(at) {
+		first = e.Since.UTC()
+	}
+	if !e.Decided.IsZero() {
+		decided = e.Decided
+	}
 	k := logKey{day: at.Format(time.DateOnly), host: e.Host, port: e.Port, verdict: e.Verdict, project: e.ProjectID}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, f := range r.forgets {
-		if !at.After(f.at) && f.match(e.Host, e.Port) {
+		if !decided.After(f.at) && f.match(e.Host, e.Port) {
 			return
 		}
 	}
@@ -133,7 +143,7 @@ func (r *Recorder) Record(e Entry) {
 	}
 	if row, ok := r.pending[k]; ok {
 		row.Count++
-		row.FirstSeen, row.LastSeen = minTime(row.FirstSeen, at), maxTime(row.LastSeen, at)
+		row.FirstSeen, row.LastSeen = minTime(row.FirstSeen, first), maxTime(row.LastSeen, at)
 		return
 	}
 	if len(r.pending) >= maxPending {
@@ -141,7 +151,7 @@ func (r *Recorder) Record(e Entry) {
 		return
 	}
 	r.pending[k] = &LogRow{Day: k.day, Host: e.Host, Port: e.Port, Verdict: e.Verdict, ProjectID: e.ProjectID,
-		Count: 1, FirstSeen: at, LastSeen: at}
+		Count: 1, FirstSeen: first, LastSeen: at}
 }
 
 // Pending is a copy of the rows recorded and not written yet.

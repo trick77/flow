@@ -183,8 +183,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	origin := p.origin(r)
 	intercepted := r.Header.Get(InterceptHeader) != "" && origin.SessionID == ""
 	r.Header.Del(InterceptHeader)
-	// Only the front door's ports: any other port on Flow's own address stays refused.
-	own := (n == 443 || n == 80) && p.Preview != nil && p.Preview(host)
+	own := OwnPreview(p.Preview, host, n)
 	addrs, err := p.check(r.Context(), host, n, origin, intercepted, own)
 	if err != nil {
 		p.Log.Info("egress refused", "host", host, "port", n, "project", origin.ProjectID, "reason", err.Error())
@@ -196,6 +195,12 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.forward(w, r, addrs, port, own)
+}
+
+// OwnPreview reports a preview host the proxy lets through as Flow's own (Proxy.Preview, nil: none). Only the front
+// door's ports: any other port on Flow's own address stays refused.
+func OwnPreview(preview func(host string) bool, host string, port int) bool {
+	return (port == 443 || port == 80) && preview != nil && preview(host)
 }
 
 // check decides host:port and resolves it, recording the outcome; a refusal is the error, its text the 403's. A host
@@ -215,9 +220,12 @@ func (p *Proxy) check(ctx context.Context, host string, port int, o Origin, inte
 		// No rule could ever name it (an address, a single-label name): refused without a question.
 		v = Deny
 	}
+	var since time.Time
 	if v == AskOwner {
 		v = Deny
 		if p.Asker != nil {
+			// Held from here: its row starts where the question did (the Unapproved tab showed it waiting).
+			since = time.Now()
 			wait := cmp.Or(p.Hold, HoldExplicit)
 			if intercepted {
 				wait = cmp.Or(p.HoldIntercepted, HoldIntercepted)
@@ -228,7 +236,7 @@ func (p *Proxy) check(ctx context.Context, host string, port int, o Origin, inte
 			return nil, ctx.Err() // the client went away: nothing to answer, nothing to log
 		}
 	}
-	// Logged at the decision, not after the lookup: a rule removed meanwhile forgets it (Recorder.Forget).
+	// A rule removed after the decision forgets it (Recorder.Forget), the lookup's time included.
 	decided := time.Now()
 	var addrs []netip.Addr
 	var err error
@@ -238,7 +246,9 @@ func (p *Proxy) check(ctx context.Context, host string, port int, o Origin, inte
 		v = Deny
 	}
 	if p.Recorder != nil {
-		p.Recorder.Record(Entry{Host: host, Port: port, Verdict: v, ProjectID: o.ProjectID, At: decided})
+		// At is the hand-over, after the lookup: a read of the log before it never takes this row for one it showed.
+		p.Recorder.Record(Entry{Host: host, Port: port, Verdict: v, ProjectID: o.ProjectID, Since: since,
+			Decided: decided, At: time.Now()})
 	}
 	return addrs, err
 }
