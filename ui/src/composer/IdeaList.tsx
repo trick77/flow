@@ -11,6 +11,7 @@ import type { Idea, IdeaUpdate } from "../api/types.gen";
 import { formatDate, formatNumber } from "../i18n/format";
 import { clear, show, useOwnedSlots } from "../notify";
 import { Icon } from "../shell/Icon";
+import { isComposingKey } from "../shell/composingKey";
 
 export interface Ideas {
   // The project's ideas, newest first; empty until its list has answered.
@@ -133,12 +134,32 @@ export function IdeaList({
 }) {
   const { t } = useTranslation("composer");
   const [doneOpen, setDoneOpen] = useState(false);
-  const [editing, setEditing] = useState<string | null>(null);
+  // The idea edited; focus: the owner opened it (not a failed save).
+  const [editing, setEditing] = useState<{
+    id: string;
+    focus: boolean;
+  } | null>(null);
   // The ideas a request runs for: their buttons wait.
   const [busy, setBusy] = useState<readonly string[]>([]);
   useOwnedSlots(SLOT);
 
-  const run = (idea: Idea, call: Promise<Idea | void>) => {
+  // The new texts whose save failed, by idea: the edit opens on them.
+  const [unsaved, setUnsaved] = useState<ReadonlyMap<string, string>>(
+    () => new Map(),
+  );
+  const keep = (id: string, text: string | null) =>
+    setUnsaved((m) => {
+      const next = new Map(m);
+      if (text === null) next.delete(id);
+      else next.set(id, text);
+      return next;
+    });
+
+  const run = (
+    idea: Idea,
+    call: Promise<Idea | void>,
+    onFailed?: () => void,
+  ) => {
     clear(SLOT);
     setBusy((b) => [...b, idea.id]);
     call
@@ -150,6 +171,7 @@ export function IdeaList({
         const code = errorCode(err);
         // Gone already (deleted in another tab): it leaves the list too.
         if (code === "not_found") ideas.drop(idea);
+        else onFailed?.();
         show(SLOT, {
           title: t("actionFailed", { ns: "notify" }),
           body: t(code, { ns: "errors" }),
@@ -161,6 +183,13 @@ export function IdeaList({
   };
   const update = (idea: Idea, change: IdeaUpdate) =>
     run(idea, updateIdea(idea.id, change));
+  // A failed save opens the field again on the new text, unless the owner
+  // edits another idea by now.
+  const saveText = (idea: Idea, text: string) =>
+    run(idea, updateIdea(idea.id, { text }), () => {
+      keep(idea.id, text);
+      setEditing((e) => e ?? { id: idea.id, focus: false });
+    });
 
   if (ideas.list.length === 0) return null;
   const open = ideas.list.filter((i) => i.doneAt === undefined);
@@ -174,12 +203,15 @@ export function IdeaList({
         <time className="idea-when" dateTime={idea.createdAt}>
           {formatDate(new Date(idea.createdAt))}
         </time>
-        {editing === idea.id ? (
+        {editing?.id === idea.id ? (
           <IdeaEdit
-            text={idea.text}
+            text={unsaved.get(idea.id) ?? idea.text}
+            // Opened by itself after a failure: the focus stays where it is.
+            focus={editing.focus}
             onDone={(text) => {
               setEditing(null);
-              if (text !== null && text !== idea.text) update(idea, { text });
+              keep(idea.id, null);
+              if (text !== null && text !== idea.text) saveText(idea, text);
             }}
           />
         ) : isDone ? (
@@ -196,7 +228,7 @@ export function IdeaList({
             {idea.text}
           </button>
         )}
-        {editing !== idea.id && (
+        {editing?.id !== idea.id && (
           <span className="idea-end">
             {/* Always shown, unlike the actions: the explicit way to take
                 an idea, the text's click being easy to miss. */}
@@ -230,7 +262,7 @@ export function IdeaList({
                     icon="edit"
                     label={t("ideaEdit")}
                     disabled={waits}
-                    onClick={() => setEditing(idea.id)}
+                    onClick={() => setEditing({ id: idea.id, focus: true })}
                   />
                 </>
               )}
@@ -308,9 +340,11 @@ function Act({
 // onDone gets the new text, null for none.
 function IdeaEdit({
   text,
+  focus,
   onDone,
 }: {
   text: string;
+  focus: boolean;
   onDone: (text: string | null) => void;
 }) {
   const { t } = useTranslation("composer");
@@ -325,7 +359,7 @@ function IdeaEdit({
     onDone(save && next !== "" ? next : null);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (e.key === "Enter" && !e.shiftKey && !isComposingKey(e)) {
       e.preventDefault();
       done(true);
     } else if (e.key === "Escape") {
@@ -341,7 +375,7 @@ function IdeaEdit({
       rows={1}
       value={draft}
       maxLength={2000}
-      autoFocus
+      autoFocus={focus}
       onFocus={(e) => e.currentTarget.select()}
       onChange={(e) => setDraft(e.target.value)}
       onKeyDown={onKeyDown}

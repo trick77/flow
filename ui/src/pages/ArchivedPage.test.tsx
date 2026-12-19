@@ -69,6 +69,23 @@ describe("ArchivedPage", () => {
     expect(titles()).toEqual(["Title keyset"]);
   });
 
+  it("keeps the list through a failed reload and says why", async () => {
+    routeFetch({
+      "GET /api/sessions": [
+        json(200, { items: [s("new", "pa", "2026-11-26T14:05:00Z")] }),
+        json(503, { code: "sandbox_unavailable" }),
+      ],
+    });
+    const projects = [proj("pa", "alpha")];
+    const { rerender } = render(<ArchivedPage projects={projects} rev={0} />);
+    await screen.findByRole("list", { name: en.archivedTitle });
+    rerender(<ArchivedPage projects={projects} rev={1} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      resources.en.errors.sandbox_unavailable,
+    );
+    expect(titles()).toEqual(["Title new"]);
+  });
+
   it("says why the list failed", async () => {
     routeFetch({
       "GET /api/sessions": json(503, { code: "sandbox_unavailable" }),

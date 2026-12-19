@@ -132,6 +132,9 @@ export function LogPage({
   // A frame came while nothing was shown yet (a read from the top under way):
   // follow once that read is shown.
   const followShown = useRef(false);
+  // The read from the top failed: the next frame asks for it again.
+  const topFailed = useRef(false);
+  const [topReads, setTopReads] = useState(0);
 
   // followNewer reads everything above the newest shown, page by page: an
   // after read answers oldest first, more says newer records remain. An
@@ -140,7 +143,8 @@ export function LogPage({
   const followNewer = useCallback(async () => {
     const cur = shown.current;
     if (!cur) {
-      followShown.current = true;
+      if (topFailed.current) setTopReads((n) => n + 1);
+      else followShown.current = true;
       return;
     }
     if (cur.records.length === 0) {
@@ -196,10 +200,12 @@ export function LogPage({
     }
   }, [followNewer]);
 
-  // Filters changed (or the page opened): read from the top.
+  // Filters changed (or the page opened, or that read failed and a frame
+  // came): read from the top.
   useEffect(() => {
     let live = true;
     shown.current = null;
+    topFailed.current = false;
     listLogs({ ...query(filters), limit: PAGE }).then(
       (page) => {
         if (!live) return;
@@ -211,13 +217,15 @@ export function LogPage({
         }
       },
       (err: unknown) => {
-        if (live) setFailed({ filters, code: errorCode(err) });
+        if (!live) return;
+        topFailed.current = true;
+        setFailed({ filters, code: errorCode(err) });
       },
     );
     return () => {
       live = false;
     };
-  }, [filters, show, follow]);
+  }, [filters, topReads, show, follow]);
 
   // A log.recorded frame: read what is above the newest shown.
   const lastRev = useRef(logRev);

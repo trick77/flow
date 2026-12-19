@@ -319,6 +319,7 @@ function PanelError({
 // (width, overlay, close) is PanelFrame's.
 export function ReviewPanel({
   sessionId,
+  previewsOf = sessionId,
   branch,
   noRepos,
   worktrees,
@@ -333,7 +334,12 @@ export function ReviewPanel({
   overlay = false,
   narrow = false,
 }: {
+  // The session whose worktrees are shown: the diffs and the files preview
+  // are its own.
   sessionId: string;
+  // The session on screen, whose ports are polled, when that is another one
+  // (it works in sessionId's worktrees).
+  previewsOf?: string;
   branch: string;
   // noRepos: the session has no repository, so it never gets a worktree.
   noRepos: boolean;
@@ -358,7 +364,7 @@ export function ReviewPanel({
   // poll reads the ports (not while the sandbox is stopped; off: not set up
   // on this server).
   const previews = usePreviewSession();
-  const pagesOn = previews?.sessionId === sessionId && previewsOn(previews);
+  const pagesOn = previews?.sessionId === previewsOf && previewsOn(previews);
 
   const content = () => {
     const code = worktreesError ?? state.error;

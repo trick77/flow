@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorCode, sendMessage, type EventSourceCtor } from "./api";
-import type { Session, SessionStatus } from "./api/types.gen";
+import type { AppEvent, Session, SessionStatus } from "./api/types.gen";
 import { ChatButton, ChatProvider, useChats } from "./chat";
 import { NewSession, useKnownCatalog } from "./composer";
 import type { SpecPick } from "./composer/NewSession";
@@ -102,6 +102,29 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const egressUnseen = useEgressUnseen();
   // The Flow chats do too (their list; the panel's own stream is its own).
   const chats = useChats();
+  // First messages with images whose upload or send failed, by session:
+  // the session's composer loads each into its box, whenever it shows.
+  const [drafts, setDrafts] = useState<Readonly<Record<string, FailedDraft>>>(
+    {},
+  );
+  const dropDraft = useCallback((id: string) => {
+    setDrafts((d) => {
+      if (!(id in d)) return d;
+      const next = { ...d };
+      delete next[id];
+      return next;
+    });
+  }, []);
+  // An archived session's sends and failed first message go with it,
+  // whichever tab archived it: from the stream and from our own answers.
+  const forgetRemoved = useCallback(
+    (e: AppEvent) => {
+      if (e.kind !== "session.removed" || !e.sessionId) return;
+      forgetSends(e.sessionId);
+      dropDraft(e.sessionId);
+    },
+    [dropDraft],
+  );
   const follower = useMemo(
     () =>
       joinFollowers(
@@ -109,12 +132,14 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
         egressAsks.follower,
         egressUnseen.follower,
         chats.follower,
+        { onEvent: forgetRemoved, onOpen: () => {} },
       ),
     [
       sched.follower,
       egressAsks.follower,
       egressUnseen.follower,
       chats.follower,
+      forgetRemoved,
     ],
   );
   const {
@@ -139,30 +164,13 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     reload,
     reads,
   } = useSessions(EventSource, follower);
-  // First messages with images whose upload or send failed, by session:
-  // the session's composer loads each into its box, whenever it shows.
-  const [drafts, setDrafts] = useState<Readonly<Record<string, FailedDraft>>>(
-    {},
-  );
-  const dropDraft = useCallback((id: string) => {
-    setDrafts((d) => {
-      if (!(id in d)) return d;
-      const next = { ...d };
-      delete next[id];
-      return next;
-    });
-  }, []);
-  // Every answer the lists take: an archived session's sends and failed
-  // first message go with it.
+  // Every answer the lists take.
   const apply = useCallback(
     (e: Parameters<typeof applyList>[0]) => {
-      if (e.kind === "session.removed" && e.sessionId) {
-        forgetSends(e.sessionId);
-        dropDraft(e.sessionId);
-      }
+      forgetRemoved(e);
       applyList(e);
     },
-    [applyList, dropDraft],
+    [applyList, forgetRemoved],
   );
   // A row's pin, mark done and archive, each undoable from the toast.
   const actions = useSessionActions({ sessions, patch, apply, hide, unhide });

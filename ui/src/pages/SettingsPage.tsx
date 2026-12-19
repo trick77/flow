@@ -279,7 +279,7 @@ export function SettingsPage({
                 <h2 id="set-harnesses">{t("harnesses")}</h2>
                 <p className="sec-hint">{t("harnessesHint")}</p>
               </div>
-              <Harnesses />
+              <Harnesses sandbox={sandbox} />
             </section>
           </div>
           <div hidden={active !== "connections"}>

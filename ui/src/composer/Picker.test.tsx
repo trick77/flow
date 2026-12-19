@@ -96,6 +96,9 @@ describe("Picker", () => {
     const opt = (name: RegExp) => screen.getByRole("option", { name });
     fireEvent.keyDown(field, { key: "ArrowDown" });
     expect(field).toHaveAttribute("aria-activedescendant", opt(/Date/).id);
+    // The Enter that confirms an input method's candidate picks nothing.
+    fireEvent.keyDown(field, { key: "Enter", keyCode: 229 });
+    expect(onChange).not.toHaveBeenCalled();
     // The description is searched too.
     fireEvent.change(field, { target: { value: "dried" } });
     expect(screen.getAllByRole("option")).toHaveLength(1);

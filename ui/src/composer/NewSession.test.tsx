@@ -723,6 +723,53 @@ describe("NewSession", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("sends a new client id after a lost answer when the setup changes, not for the same one", async () => {
+    const ids = ["id-1", "id-2", "id-3"];
+    vi.spyOn(crypto, "randomUUID").mockImplementation(
+      () => ids.shift() as `${string}-${string}-${string}-${string}-${string}`,
+    );
+    const bodies: {
+      repoIds: string[];
+      message: { clientId: string };
+    }[] = [];
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input) === "/api/agents") return json(200, catalog);
+      if (init?.method === "POST") {
+        bodies.push(JSON.parse(String(init.body)));
+        throw new TypeError("network");
+      }
+      return json(404, { code: "not_found" });
+    });
+    view({ onAnswerLost: () => Promise.resolve() });
+    fireEvent.change(await box(), { target: { value: "Go" } });
+    const start = async (n: number) => {
+      await waitFor(() => expect(startButton()).toBeEnabled());
+      fireEvent.click(startButton());
+      await waitFor(() => expect(bodies).toHaveLength(n));
+    };
+    await start(1);
+    await start(2);
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    fireEvent.click(screen.getByRole("checkbox", { name: "dev/riptide-docs" }));
+    await start(3);
+    expect(bodies[1]).toEqual(bodies[0]);
+    expect(bodies[2].message.clientId).toBe("id-2");
+    expect(bodies.map((b) => b.repoIds)).toEqual([
+      ["r1", "r2"],
+      ["r1", "r2"],
+      ["r1"],
+    ]);
+  });
+
+  it("starts nothing on an Enter that confirms an input method's candidate", async () => {
+    serve();
+    view();
+    fireEvent.change(await box(), { target: { value: "東京" } });
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    fireEvent.keyDown(await box(), { key: "Enter", keyCode: 229 });
+    expect(posted()).toBeUndefined();
+  });
+
   it("sends a new client id after a lost answer when the project changes", async () => {
     const ids = ["id-1", "id-2", "id-3"];
     vi.spyOn(crypto, "randomUUID").mockImplementation(
@@ -2181,6 +2228,39 @@ describe("NewSession", () => {
         "true",
       );
       expect(posted()).toBeUndefined();
+    });
+
+    it("keeps an idea's new text when its save fails", async () => {
+      serveIdeas();
+      const base = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation(async (input, init) =>
+        init?.method === "PATCH"
+          ? json(500, { code: "internal" })
+          : base(input, init),
+      );
+      view();
+      const el = await section();
+      const edit = () =>
+        within(el).getByRole("textbox", { name: c.ideaEditLabel });
+      fireEvent.click(
+        within(rowOf(el, "Admin UI for downloads")).getByRole("button", {
+          name: c.ideaEdit,
+        }),
+      );
+      fireEvent.change(edit(), { target: { value: "Admin UI for uploads" } });
+      fireEvent.keyDown(edit(), { key: "Enter" });
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        en.errors.internal,
+      );
+      expect(edit()).toHaveValue("Admin UI for uploads");
+      // Escape drops it: the next edit starts from the stored text.
+      fireEvent.keyDown(edit(), { key: "Escape" });
+      fireEvent.click(
+        within(rowOf(el, "Admin UI for downloads")).getByRole("button", {
+          name: c.ideaEdit,
+        }),
+      );
+      expect(edit()).toHaveValue("Admin UI for downloads");
     });
 
     it("shows the other project's ideas after a switch, never the old one's", async () => {

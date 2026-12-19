@@ -120,8 +120,8 @@ export function ArchivedPage({
     });
 
   useEffect(() => {
-    // A reload keeps the list shown until its answer; only the newest
-    // answer counts.
+    // A reload keeps the list shown until its answer, and through a failed
+    // one; only the newest answer counts.
     let live = true;
     listArchivedSessions().then(
       (list) => {
@@ -183,12 +183,13 @@ export function ArchivedPage({
   };
   return (
     <Page title={t("archivedTitle")} lead={t("archivedLead")} onBack={onBack}>
-      {error ? (
+      {error && (
         <p className="page-error" role="alert">
           {t(error, { ns: "errors" })}
         </p>
-      ) : items === null ? (
-        <p className="page-note">{t("archivedLoading")}</p>
+      )}
+      {items === null ? (
+        !error && <p className="page-note">{t("archivedLoading")}</p>
       ) : items.length === 0 ? (
         <p className="page-note">{t("archivedEmpty")}</p>
       ) : (

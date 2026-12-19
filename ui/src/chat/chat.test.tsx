@@ -596,6 +596,57 @@ describe("Flow chat panel", () => {
     );
   });
 
+  it("keeps a typed draft when a failed question is asked again", async () => {
+    const calls = setup({
+      "GET /api/chats": json(200, [chat({ id: "c1", failed: true })]),
+      "POST /api/chats/c1/messages": json(204),
+    });
+    openPanel();
+    await openChat(QUESTION);
+    send("c1", userEvent(QUESTION, 1));
+    type("And at night?");
+    fireEvent.click(await screen.findByRole("button", { name: en.retry }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === "/api/chats/c1/messages")).toBe(true),
+    );
+    // The answer came: the field takes text again.
+    await waitFor(() => expect(screen.queryByText(en.answerFailed)).toBeNull());
+    expect(field().value).toBe("And at night?");
+  });
+
+  it("stays on the chat picked while a new one was being made", async () => {
+    let answer: (r: Response) => void = () => {};
+    setup({
+      "GET /api/chats": json(200, [chat({ id: "c2", title: "Older" })]),
+      "POST /api/chats": () =>
+        new Promise<Response>((r) => {
+          answer = r;
+        }) as unknown as Response,
+    });
+    openPanel();
+    type(QUESTION);
+    fireEvent.keyDown(field(), { key: "Enter" });
+    await openChat("Older");
+    await waitFor(() =>
+      expect(FakeEventSource.forUrl("/api/chats/c2/events")).toHaveLength(1),
+    );
+    await act(async () => answer(json(201, chat({ id: "c1" }))));
+    // The new chat is listed, but not the one on screen.
+    await waitFor(() =>
+      expect(state!.chats?.some((c) => c.id === "c1")).toBe(true),
+    );
+    expect(FakeEventSource.forUrl("/api/chats/c1/events")).toHaveLength(0);
+  });
+
+  it("leaves an Enter that confirms an input method's candidate alone", () => {
+    const calls = setup();
+    openPanel();
+    type(QUESTION);
+    fireEvent.keyDown(field(), { key: "Enter", keyCode: 229 });
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    expect(field().value).toBe(QUESTION);
+  });
+
   it("takes the failure note down while its retry's answer starts", async () => {
     const calls = setup({
       "GET /api/chats": json(200, [chat({ id: "c1" })]),

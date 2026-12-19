@@ -26,6 +26,7 @@ import { useAgentName, useCompositionName } from "../shell/agents";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { MenuButton } from "../shell/drawer";
 import { Icon } from "../shell/Icon";
+import { isComposingKey } from "../shell/composingKey";
 import type { Echo } from "../shell/SessionView";
 import type { SettingsTab } from "../shell/route";
 import { UserMessage } from "../timeline/Cards";
@@ -245,9 +246,10 @@ export function NewSession({
   };
   const drop = useAttachDrop(!busy, addFiles);
   const attachPicker = useAttachPicker(addFiles);
-  // The project draftId was made for: the server knows a start by its
-  // client id alone, so another project needs another id.
-  const draftProject = useRef<string | null>(null);
+  // The setup last sent with draftId: the server knows a start by its client
+  // id alone, so another setup (model, spec, repositories, ...) needs another
+  // id, or a retry after a lost answer opens the session of the old one.
+  const draftSetup = useRef<string | null>(null);
   const inputId = useId();
   // A "+" while a start runs is dropped, not held: applied after a refusal
   // it would clear that refusal and move the draft away from it; after a
@@ -586,14 +588,27 @@ export function NewSession({
     setLost(false);
     // One client id per draft, kept across retries: the server makes one
     // session per message.clientId, so a retry after a lost answer does not
-    // start a second one. A new text is a new draft.
-    if (draftProject.current !== project.id) draftId.current = null;
-    draftProject.current = project.id;
-    const clientId = (draftId.current ??= crypto.randomUUID());
-    // With images the server makes the session but holds the message: it
-    // takes no images, the app uploads them and sends
-    // the message under the same client id.
+    // start a second one. A new text or another setup is a new draft.
     const items = attach.items;
+    const setup = {
+      projectId: project.id,
+      repoIds,
+      provider: choice.provider.provider,
+      claudeAuth: chosenAuth,
+      model: choice.model.id,
+      mode: sentMode,
+      ...(spec ? { kind: "spec" as const } : {}),
+      ...(fromSpec ? { specId: fromSpec.id } : {}),
+      ...(revised ? { revises: revised.id } : {}),
+      // With images the server makes the session but holds the message: it
+      // takes no images, the app uploads them and sends the message under
+      // the same client id.
+      ...(items.length > 0 ? { holdMessage: true } : {}),
+    };
+    const sent = JSON.stringify(setup);
+    if (draftSetup.current !== sent) draftId.current = null;
+    draftSetup.current = sent;
+    const clientId = (draftId.current ??= crypto.randomUUID());
     const draft: Draft | undefined =
       items.length > 0
         ? {
@@ -641,19 +656,7 @@ export function NewSession({
     setText("");
     // The draft's project stays as started, whatever is opened meanwhile.
     setProjectId(project.id);
-    createSession({
-      projectId: project.id,
-      repoIds,
-      provider: choice.provider.provider,
-      claudeAuth: chosenAuth,
-      model: choice.model.id,
-      mode: sentMode,
-      ...(spec ? { kind: "spec" as const } : {}),
-      ...(fromSpec ? { specId: fromSpec.id } : {}),
-      ...(revised ? { revises: revised.id } : {}),
-      message: { clientId, text: body },
-      ...(draft ? { holdMessage: true } : {}),
-    }).then(
+    createSession({ ...setup, message: { clientId, text: body } }).then(
       (session) => {
         const stored = loadPrefs();
         savePrefs({
@@ -726,7 +729,7 @@ export function NewSession({
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (slash.onKeyDown(e)) return;
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (e.key === "Enter" && !e.shiftKey && !isComposingKey(e)) {
       e.preventDefault();
       start();
       return;

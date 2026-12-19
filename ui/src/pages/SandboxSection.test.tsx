@@ -135,6 +135,26 @@ describe("SandboxSection", () => {
     });
   });
 
+  it("holds the switch while its save is under way", async () => {
+    let answer: (r: Response) => void = () => {};
+    const calls = routeFetch({
+      "PATCH /api/profile": () =>
+        new Promise<Response>((r) => {
+          answer = r;
+        }) as unknown as Response,
+    });
+    render(<SandboxSection sandbox={{ state: "warm" }} profile={profile} />);
+    const on = screen.getByRole("checkbox", { name: en.sandboxAutoUpdate });
+    await act(async () => {
+      fireEvent.click(on);
+    });
+    expect(on).toBeDisabled();
+    expect(calls).toHaveLength(1);
+    await act(async () => answer(json(200, { sandboxAutoUpdate: false })));
+    expect(on).toBeEnabled();
+    expect(on).not.toBeChecked();
+  });
+
   it("puts the switch back and says why when the save fails", async () => {
     routeFetch({ "PATCH /api/profile": json(500, { code: "internal" }) });
     render(<Notifications />);

@@ -6,7 +6,7 @@ import {
   usePreviewSession,
   type PreviewSession,
 } from "./PreviewContext";
-import { IDLE_POLL_MS, POLL_MS } from "./usePreviews";
+import { IDLE_POLL_MS, POLL_MS, retryDelay } from "./usePreviews";
 
 const LIST = "/api/sessions/s1/previews";
 
@@ -61,6 +61,34 @@ describe("PreviewProvider", () => {
     expect(gets()).toBe(2);
     await tick(POLL_MS);
     expect(gets()).toBe(3);
+  });
+
+  it("counts its reads on through an error", async () => {
+    let fail = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        fail
+          ? new Response(JSON.stringify({ code: "internal" }), { status: 500 })
+          : new Response(JSON.stringify({ items: [] }), { status: 200 }),
+      ),
+    );
+    render(
+      <PreviewProvider sessionId="s1" enabled>
+        <Probe />
+      </PreviewProvider>,
+    );
+    await tick(0);
+    act(() => session?.openList());
+    await tick(0);
+    expect(session?.state).toMatchObject({ kind: "ready", reads: 2 });
+    fail = true;
+    await tick(POLL_MS);
+    await tick(retryDelay(1));
+    expect(session?.state.kind).toBe("error");
+    fail = false;
+    await tick(retryDelay(2));
+    expect(session?.state).toMatchObject({ kind: "ready", reads: 3 });
   });
 
   it("shows an ask once: closing the list ends it", async () => {

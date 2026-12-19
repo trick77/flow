@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorCode, listHarnesses } from "../api";
-import type { ErrorCode, Harness } from "../api/types.gen";
+import type { ErrorCode, Harness, Sandbox } from "../api/types.gen";
 import { formatDateTime } from "../i18n/format";
 import { Icon } from "../shell";
 
@@ -13,11 +13,18 @@ type Listed =
 
 // Harnesses is each agent CLI in the sandbox image: the version Flow pins,
 // whether upstream has a newer one, and whether the sandbox still runs an
-// older one than pinned (a Rebuild brings it up to date).
-export function Harnesses() {
+// older one than pinned (a Rebuild brings it up to date). What the app stream
+// says of the sandbox (its state, the versions it reports) reads the list
+// again: a rebuild takes the outdated pill down.
+export function Harnesses({ sandbox }: { sandbox?: Sandbox }) {
   const { t } = useTranslation("settings");
   const [listed, setListed] = useState<Listed>({ kind: "loading" });
 
+  const rev = JSON.stringify([
+    sandbox?.state,
+    sandbox?.outdated,
+    sandbox?.harnesses,
+  ]);
   useEffect(() => {
     let live = true;
     listHarnesses().then(
@@ -25,13 +32,17 @@ export function Harnesses() {
         if (live) setListed({ kind: "ready", harnesses });
       },
       (err: unknown) => {
-        if (live) setListed({ kind: "failed", code: errorCode(err) });
+        // A failed read keeps the list shown.
+        if (live)
+          setListed((l) =>
+            l.kind === "ready" ? l : { kind: "failed", code: errorCode(err) },
+          );
       },
     );
     return () => {
       live = false;
     };
-  }, []);
+  }, [rev]);
 
   if (listed.kind === "failed") {
     return (

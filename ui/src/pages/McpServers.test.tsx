@@ -145,6 +145,29 @@ describe("McpServers", () => {
     expect(await screen.findByText(en.empty)).toBeInTheDocument();
   });
 
+  it("reads the list again for a server added when it never loaded", async () => {
+    routeFetch({
+      "GET /api/mcp/servers": [
+        json(500, { code: "internal" }),
+        json(200, { servers: [github, broken] }),
+      ],
+      "GET /api/projects": json(200, { items: projects }),
+      "POST /api/mcp/servers": json(201, broken),
+    });
+    renderServers();
+    await screen.findByText(resources.en.errors.internal, { exact: false });
+    const form = addForm();
+    fireEvent.change(within(form).getByLabelText(en.name), {
+      target: { value: "docs" },
+    });
+    fireEvent.change(within(form).getByLabelText(en.url), {
+      target: { value: broken.url },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: en.add }));
+    expect(await screen.findByRole("group", { name: "docs" })).toBeVisible();
+    expect(screen.getByRole("group", { name: "github" })).toBeVisible();
+  });
+
   it("adds a server with its token and headers, a new one secret", async () => {
     const created: McpServer = {
       ...github,

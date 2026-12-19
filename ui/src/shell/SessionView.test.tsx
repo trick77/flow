@@ -24,6 +24,7 @@ import type { SendOutcome } from "../composer/Composer";
 import {
   clearSends,
   forgetSends,
+  keepFailed,
   SessionView,
   shownTimeline,
   takeFailed,
@@ -147,6 +148,27 @@ describe("sends across views", () => {
       list: [{ ...second, failed: "session_archived" }],
     });
     act(() => takeFailed("s1", "m2"));
+    expect(back.result.current).toEqual({ list: [] });
+  });
+
+  it("keeps a lost command with all it was, until a composer takes it", () => {
+    keepFailed("s1", {
+      messageId: "m3",
+      text: "ls -la",
+      error: "session_archived",
+      shell: true,
+    });
+    const back = mount();
+    expect(back.result.current.list).toEqual([
+      {
+        messageId: "m3",
+        text: "ls -la",
+        ts: expect.any(String),
+        failed: "session_archived",
+        shell: true,
+      },
+    ]);
+    act(() => takeFailed("s1", "m3"));
     expect(back.result.current).toEqual({ list: [] });
   });
 
@@ -1064,6 +1086,56 @@ describe("SessionView", () => {
       rerender(shown(undefined));
       expect(within(slipOfPage(container)).queryByText(/^shown/)).toBeNull();
     });
+  });
+
+  it("reads the diff of a build forked from its spec in the spec session's worktrees", async () => {
+    const build = {
+      ...session,
+      id: "build-works-in",
+      worksIn: "s-spec",
+    } as SessionSummary;
+    const body = (v: unknown) =>
+      Promise.resolve(new Response(JSON.stringify(v)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url === "/api/sessions/s-spec")
+          return body({
+            summary: session,
+            dir: "/w",
+            worktrees: [
+              {
+                repoId: "r1",
+                repo: "dev/scener",
+                branch: "b",
+                path: "/w/scener",
+                baseRef: "origin/master",
+              },
+            ],
+            lastSeq: 0,
+          });
+        if (url === "/api/sessions/s-spec/repos/r1/diff")
+          return body({
+            repo: "dev/scener",
+            baseRef: "origin/master",
+            baseSha: "a",
+            files: [],
+          });
+        return notFound();
+      }),
+    );
+    render(
+      <SessionView
+        session={build}
+        sandbox={{ state: "warm" }}
+        EventSource={FakeEventSource}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: shellEn.togglePanel }));
+    expect(
+      await screen.findByText("No changes against origin/master yet."),
+    ).toBeInTheDocument();
+    expect(reads()).not.toContain("/api/sessions/build-works-in/repos/r1/diff");
   });
 
   it("shows the lead's worktrees in a child working in them", async () => {

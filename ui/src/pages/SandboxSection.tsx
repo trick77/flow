@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -177,13 +177,28 @@ export function SandboxSection({
     setSawAuto(autoOf);
     setAuto(autoOf);
   }
+  // One save at a time: two answers out of order would leave the switch on
+  // the older one.
+  const savingAuto = useRef(false);
+  const [autoBusy, setAutoBusy] = useState(false);
   const toggleAuto = (value: boolean) => {
+    if (savingAuto.current) return;
     const slot = "sandbox-auto-update";
     clear(slot);
+    savingAuto.current = true;
+    setAutoBusy(true);
     setAuto(value);
+    const done = () => {
+      savingAuto.current = false;
+      setAutoBusy(false);
+    };
     updateProfile({ sandboxAutoUpdate: value }).then(
-      (p) => setAuto(p.sandboxAutoUpdate),
+      (p) => {
+        done();
+        setAuto(p.sandboxAutoUpdate);
+      },
       (err: unknown) => {
+        done();
         setAuto(!value);
         show(slot, {
           title: t("actionFailed", { ns: "notify" }),
@@ -203,7 +218,7 @@ export function SandboxSection({
           <input
             type="checkbox"
             checked={auto ?? false}
-            disabled={profile === undefined}
+            disabled={profile === undefined || autoBusy}
             onChange={(e) => toggleAuto(e.target.checked)}
           />
           <span className="box" aria-hidden="true">

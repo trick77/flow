@@ -31,8 +31,8 @@ import { ChatButton } from "../chat";
 import type { MessageSpec } from "../contract/events.gen";
 import { Composer } from "../composer";
 import { modelLabel } from "../composer/catalog";
-import type { FailedDraft } from "../composer/attachments";
-import type { SendOutcome } from "../composer/Composer";
+import type { AttachmentSource, FailedDraft } from "../composer/attachments";
+import type { FailedSend, SendOutcome } from "../composer/Composer";
 import { PANEL_ID, PlanPanel, ReviewPanel } from "../panel";
 import { formatList, formatNumber } from "../i18n/format";
 import { clear, show, useOwnedSlots } from "../notify";
@@ -430,6 +430,10 @@ export type Sent = Echo & {
   // Its POST failed while the composer that sent it was gone: no echo; the
   // next composer of the session that can takes the text back (failedSend).
   failed?: ErrorCode;
+  // What else a failed send carried, for the composer taking it back.
+  shell?: boolean;
+  questionId?: string;
+  items?: readonly AttachmentSource[];
 };
 
 // Sends is what a session's view needs of its composer's sends across a
@@ -558,6 +562,19 @@ export function trackSend(
     }));
   });
   return !running;
+}
+
+// keepFailed keeps a send that was never tracked (a shell command, an answer,
+// a message with images) and failed after its composer was gone.
+export function keepFailed(sessionId: string, s: FailedSend): void {
+  const { error, ...rest } = s;
+  updateSends(sessionId, (prev) => ({
+    ...prev,
+    list: [
+      ...prev.list.filter((x) => x.messageId !== s.messageId),
+      { ...rest, ts: new Date().toISOString(), failed: error },
+    ],
+  }));
 }
 
 // takeFailed ends a failed send whose text a composer took back.
@@ -1240,7 +1257,14 @@ function MainView({
   // opens share (its header button, timeline cards and links, the review
   // panel).
   const renameSlot = `session-rename-${session.id}`;
-  useOwnedSlots(renameSlot, `preview-open-${session.id}`);
+  // A build forked from its spec session works in that one's worktrees
+  // (worksIn): the review panel reads those and opens pages from them.
+  const diffSession = session.worksIn || session.id;
+  useOwnedSlots(
+    renameSlot,
+    `preview-open-${session.id}`,
+    `preview-open-${diffSession}`,
+  );
   const rename = (title: string) => {
     clear(renameSlot);
     setRenaming(title);
@@ -1290,9 +1314,7 @@ function MainView({
   const liveTurnOrigin = down ? undefined : folded.turnOrigin;
   const warm = sandbox?.state === "warm";
   const diff = useDiffPanel({
-    // A build forked from its spec session works in that one's worktrees
-    // (worksIn): the panel reads those.
-    sessionId: session.worksIn || session.id,
+    sessionId: diffSession,
     sessionRepos: session.repos,
     turnOpen: folded.turnOpen,
     // Its own calls and tasks, and the sessions working in its worktrees
@@ -1646,6 +1668,7 @@ function MainView({
                           <RefusalCard
                             sessionId={session.id}
                             course={steered}
+                            say={say}
                           />
                         </div>
                       )}
@@ -1706,8 +1729,12 @@ function MainView({
                               messageId: failedSend.messageId,
                               text: failedSend.text,
                               error: failedSend.failed,
+                              shell: failedSend.shell,
+                              questionId: failedSend.questionId,
+                              items: failedSend.items,
                             }
                           }
+                          onSendLost={(lost) => keepFailed(session.id, lost)}
                           initialDraft={draft}
                           onDraftTaken={onDraftTaken}
                           firstPending={firstPending}
@@ -1766,7 +1793,8 @@ function MainView({
         )}
         {panelOpen && (
           <ReviewPanel
-            sessionId={session.id}
+            sessionId={diffSession}
+            previewsOf={session.id}
             branch={session.branch}
             noRepos={session.repos.length === 0}
             {...diff.panel}

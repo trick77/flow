@@ -12,6 +12,7 @@ import { errorCode, listGitHubRepos } from "../api";
 import type { ErrorCode, GitHubRepo } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
 import { Icon } from "../shell";
+import { isComposingKey } from "../shell/composingKey";
 import {
   filterRepos,
   isLocked,
@@ -132,6 +133,7 @@ export function RepoPicker({
   onRemove,
   onDisconnected,
   onFailed,
+  busy = false,
   labelId,
   invalid,
 }: {
@@ -140,6 +142,8 @@ export function RepoPicker({
   onRemove?: (fullName: string) => void;
   onDisconnected: () => void;
   onFailed?: (failed: boolean) => void;
+  // A pick is being sent: none is taken meanwhile, the search stays usable.
+  busy?: boolean;
   labelId: string;
   invalid?: boolean;
 }) {
@@ -316,6 +320,7 @@ export function RepoPicker({
   };
 
   const pick = (o: Option) => {
+    if (busy) return;
     if (o.kind === "byName") {
       if (o.clash) return;
       onAdd({ fullName: o.fullName, locked: false });
@@ -356,6 +361,7 @@ export function RepoPicker({
         }
         break;
       case "Enter":
+        if (isComposingKey(e)) return;
         // Never submits the form from the search.
         e.preventDefault();
         if (current >= 0) pick(options[current]);
@@ -558,11 +564,14 @@ export function RepoByName({
   chosen,
   onAdd,
   onPending,
+  busy = false,
   label,
 }: {
   chosen: ChosenRepo[];
   onAdd: (r: ChosenRepo) => void;
   onPending?: (pending: boolean) => void;
+  // One is being sent: the next waits in the field.
+  busy?: boolean;
   label: string;
 }) {
   const { t } = useTranslation("projects");
@@ -577,6 +586,7 @@ export function RepoByName({
     return () => onPending(false);
   }, [pending, onPending]);
   const add = () => {
+    if (busy) return;
     const full = parseRepo(text);
     if (!full) return setWhy(t("byNameInvalid"));
     if (chosen.some((c) => repoKey(c.fullName) === repoKey(full))) {
@@ -610,7 +620,7 @@ export function RepoByName({
             setWhy(null);
           }}
           onKeyDown={(e) => {
-            if (e.key === "Enter") {
+            if (e.key === "Enter" && !isComposingKey(e)) {
               // Adds the repository; the form is submitted by its button.
               e.preventDefault();
               add();
@@ -620,7 +630,7 @@ export function RepoByName({
         <button
           type="button"
           className="btn"
-          disabled={text.trim() === ""}
+          disabled={busy || text.trim() === ""}
           onClick={add}
         >
           {t("byNameAdd")}

@@ -2,6 +2,7 @@ import {
   act,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -22,6 +23,9 @@ import { resetNotices } from "./notify";
 import { AccountContext } from "./shell/AuthGate";
 import { installPush, workerMessage } from "./test/fakePush";
 import { fixtureLines, mk } from "./test/flowEvents";
+import { keepFailed, useSends } from "./shell/SessionView";
+import { foldEvents } from "./timeline/fold";
+import { emptyStream } from "./timeline/state";
 import { clearSessionStreamCache } from "./timeline/useSessionStream";
 
 // The start question splits around the project name's span; match the whole line.
@@ -967,6 +971,27 @@ describe("App: a first message with images", () => {
         name: "Persist the sidebar width",
       }),
     ).toBeInTheDocument();
+  });
+
+  it("forgets a session's kept sends when another tab archives it", async () => {
+    const { server } = images({});
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", { level: 2, name: summary({}).title });
+    keepFailed("s-gone", {
+      messageId: "m1",
+      text: "ls",
+      error: "sandbox_unavailable",
+      shell: true,
+    });
+    const nothing = foldEvents(emptyStream);
+    const kept = renderHook(() => useSends("s-gone", nothing));
+    expect(kept.result.current.list).toHaveLength(1);
+    const es = FakeEventSource.forUrl("/api/events")[0];
+    act(() => {
+      es.emit("app", { kind: "session.removed", sessionId: "s-gone" });
+    });
+    expect(kept.result.current.list).toHaveLength(0);
+    expect(server.calls.some((c) => c.startsWith("DELETE"))).toBe(false);
   });
 
   it("hands a failed upload to the open session's composer, sent by hand once", async () => {

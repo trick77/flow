@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 
 import type {
   AgentCatalog,
@@ -319,6 +326,46 @@ describe("ProjectsPage", () => {
       expect(events).toMatchObject([
         { kind: "project.updated", project: added, projectId: "p1" },
       ]);
+    });
+
+    it("keeps the search usable while a pick by keyboard is sent, and takes no second", async () => {
+      const held: ((r: Response) => void)[] = [];
+      const calls = serve([], [], held);
+      renderPage([project()]);
+      const ed = await openEditor();
+      await act(async () =>
+        held[0](
+          json(200, {
+            github: { state: "connected", available: true, login: "octo" },
+            claude: { signedIn: false },
+            apiKeys: [],
+          }),
+        ),
+      );
+      await act(async () => {
+        fireEvent.click(within(ed).getByText(en.pickMore));
+      });
+      await act(async () =>
+        held[1](
+          json(200, {
+            items: ["octo/app", "octo/docs"].map((fullName) => ({
+              fullName,
+              private: false,
+              defaultBranch: "main",
+            })),
+          }),
+        ),
+      );
+      const search = screen.getByRole("combobox", { name: en.repoSearch });
+      expect(search).toHaveFocus();
+      fireEvent.keyDown(search, { key: "Enter" });
+      await waitFor(() => expect(calls).toHaveLength(3));
+      // A browser takes the focus from a field that gets disabled.
+      expect(search).toBeEnabled();
+      expect(search).toHaveFocus();
+      fireEvent.keyDown(search, { key: "ArrowDown" });
+      fireEvent.keyDown(search, { key: "Enter" });
+      expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
     });
 
     it("removes one after confirmation, naming the archived sessions", async () => {

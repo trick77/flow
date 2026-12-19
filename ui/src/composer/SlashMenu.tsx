@@ -1,6 +1,7 @@
 import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import { isComposingKey } from "../shell/composingKey";
 import { slashCompletion, slashSuggestions, type SlashCommand } from "./slash";
 
 // useSlashMenu is a box's list of Flow's commands (slash.ts), open while its
@@ -45,7 +46,7 @@ export function useSlashMenu(
   const pick = (c: SlashCommand) => complete(slashCompletion(c));
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (!open || e.nativeEvent.isComposing) return false;
+    if (!open || isComposingKey(e)) return false;
     if (e.altKey || e.ctrlKey || e.metaKey) return false;
     switch (e.key) {
       case "ArrowDown":

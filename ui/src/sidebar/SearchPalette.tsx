@@ -15,6 +15,7 @@ import type { Project, SessionSummary } from "../api/types.gen";
 import { formatDateTime, formatNumber } from "../i18n/format";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { Icon } from "../shell/Icon";
+import { isComposingKey } from "../shell/composingKey";
 import { useSessionTitle } from "../shell/sessionTitle";
 import { NARROW, useMediaQuery } from "../shell/useMediaQuery";
 import { isChild } from "./group";
@@ -254,7 +255,7 @@ export function SearchPalette({
         return;
       }
       case "Enter":
-        if (e.nativeEvent.isComposing) return;
+        if (isComposingKey(e)) return;
         e.preventDefault();
         choose(current);
         return;

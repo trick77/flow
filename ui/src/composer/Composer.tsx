@@ -35,10 +35,16 @@ import type {
 } from "../contract/events.gen";
 import { clear, notify, show, useOwnedSlots } from "../notify";
 import { Icon } from "../shell/Icon";
+import { isComposingKey } from "../shell/composingKey";
 import type { BackgroundTask, Compaction } from "../timeline/fold";
 import { DropOverlay, useAttachDrop, useAttachPicker } from "./attachInput";
 import { AttachmentStrip } from "./AttachmentStrip";
-import { uploadAll, useAttachments, type FailedDraft } from "./attachments";
+import {
+  uploadAll,
+  useAttachments,
+  type AttachmentSource,
+  type FailedDraft,
+} from "./attachments";
 import { BackgroundChip, type RunningChild } from "./BackgroundChip";
 import "./composer.css";
 import { ComposerActions } from "./ComposerActions";
@@ -65,6 +71,19 @@ const noTasks: readonly BackgroundTask[] = [];
 // the box of the composer that sent it.
 export type SendOutcome =
   { ok: true } | { ok: false; error: ErrorCode; returned: boolean };
+
+// FailedSend is a send that failed after its composer was gone: what the
+// session's next composer puts back, as it was sent.
+export interface FailedSend {
+  messageId: string;
+  text: string;
+  error: ErrorCode;
+  // A shell command: it must not come back as a message.
+  shell?: boolean;
+  // The question it answered.
+  questionId?: string;
+  items?: readonly AttachmentSource[];
+}
 
 // Composer: the message box of a session. Enter sends, Shift+Enter breaks
 // the line. While a turn runs a message queues (the server decides) and a
@@ -118,6 +137,7 @@ export function Composer({
   onSending,
   failedSend,
   onFailedTaken,
+  onSendLost,
   initialDraft,
   onDraftTaken,
   firstPending = false,
@@ -196,11 +216,15 @@ export function Composer({
   // Any send leaves the box: a message, an answer, a shell command, images.
   onSending?: () => void;
   // A message of this session whose send failed after the composer that
-  // sent it was gone. Taken (text into the box, its error in a notice, then
-  // onFailedTaken) only into an empty, idle box in plain mode; until then
-  // it waits.
-  failedSend?: { messageId: string; text: string; error: ErrorCode };
+  // sent it was gone. Taken (text and images into the box, its error in a
+  // notice, then onFailedTaken) only into an empty, idle box in plain mode;
+  // until then it waits. A shell command turns bash mode on again.
+  failedSend?: FailedSend;
   onFailedTaken?: (messageId: string) => void;
+  // A shell command, an answer or a message with images failed after this
+  // composer was gone: the parent keeps it as the next one's failedSend (a
+  // plain message goes through onSend's outcome).
+  onSendLost?: (lost: FailedSend) => void;
   // A first message whose upload or send failed, to load into the box;
   // onDraftTaken is told once it is loaded, so it is loaded only once.
   initialDraft?: FailedDraft;
@@ -267,34 +291,39 @@ export function Composer({
       alive.current = false;
     };
   }, []);
+  // Images go only with a message: a shell command or an answer carries
+  // none. Images attached before a switch stay, but block the send.
+  const attach = useAttachments();
   // A failed send taken into the box; the parent hears of it once. A first
   // message still being sent, or failed and not loaded yet, goes first: it
   // takes the box, the failed send waits for it to be empty again.
-  const [taken, setTaken] = useState<{
-    messageId: string;
-    error?: ErrorCode;
-  } | null>(null);
+  const [taken, setTaken] = useState<FailedSend | null>(null);
   const told = useRef<object | null>(null);
   if (
     failedSend &&
     failedSend.messageId !== taken?.messageId &&
     text === "" &&
+    attach.items.length === 0 &&
+    !attach.busy &&
     !sending &&
     !firstPending &&
     !initialDraft &&
     !bashOn &&
-    !questionId
+    // An answer may go back to its own question, never to another one.
+    (!questionId || questionId === failedSend.questionId)
   ) {
-    setTaken({ messageId: failedSend.messageId, error: failedSend.error });
+    setTaken(failedSend);
     setText(failedSend.text);
+    if (failedSend.shell) setBashOn(true);
   }
   useEffect(() => {
     if (taken === null || told.current === taken) return;
     told.current = taken;
-    if (taken.error !== undefined) fail(sendSlot, taken.error);
+    fail(sendSlot, taken.error);
     // A retry of the same text is the same message.
     draftId.current = taken.messageId;
-    draftShell.current = false;
+    draftShell.current = taken.shell === true;
+    if (taken.items?.length) attach.reset(taken.items);
     onFailedTaken?.(taken.messageId);
   });
   // Stop ends only the owner's commands in bash mode. Outside it stop goes
@@ -332,9 +361,6 @@ export function Composer({
     setText(value);
   };
 
-  // Images go only with a message: a shell command or an answer carries
-  // none. Images attached before a switch stay, but block the send.
-  const attach = useAttachments();
   // A rejected image is told once, in a notice; the same one again is told
   // again. Another set of images takes it down.
   const attachSlot = `composer-attach-${sessionId}`;
@@ -475,10 +501,12 @@ export function Composer({
     // An answer to the waiting question goes to it, never as a message too.
     // On a refusal (already answered, expired) the draft stays for sending.
     let call: Promise<unknown>;
+    let messageId: string | undefined;
     if (questionId) {
       call = replyQuestion(sessionId, questionId, { text: body });
     } else {
       const clientId = (draftId.current ??= crypto.randomUUID());
+      messageId = clientId;
       const post = (attachments?: Attachment[]) =>
         sendMessage(sessionId, {
           clientId,
@@ -501,7 +529,24 @@ export function Composer({
         // A command sent leaves bash mode, as in the CLI.
         if (shell) switchBash(false);
       })
-      .catch((err: unknown) => fail(sendSlot, errorCode(err)))
+      .catch((err: unknown) => {
+        const error = errorCode(err);
+        if (alive.current) {
+          fail(sendSlot, error);
+          return;
+        }
+        // The box that held it is gone (another session shows).
+        onSendLost?.({
+          messageId: messageId ?? crypto.randomUUID(),
+          text: body,
+          error,
+          ...(shell ? { shell } : {}),
+          ...(questionId ? { questionId } : {}),
+          ...(items.length > 0
+            ? { items: items.map(({ id, name, blob }) => ({ id, name, blob })) }
+            : {}),
+        });
+      })
       .finally(() => setSending(false));
   };
 
@@ -570,7 +615,7 @@ export function Composer({
   const slash = useSlashMenu(text, edit, bash || busy || !project);
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.nativeEvent.isComposing) return;
+    if (isComposingKey(e)) return;
     if (slash.onKeyDown(e)) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();

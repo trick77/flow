@@ -217,15 +217,26 @@ export function ChatProvider({
     );
   }, [open, view, entry, seenKey, apply]);
 
+  // Counts the owner's picks: a chat made meanwhile must not take the panel
+  // back from one picked while its request was out.
+  const picks = useRef(0);
   const openChat = useCallback((id: string | null) => {
+    picks.current++;
     setPicked(id);
     setView("chat");
     setError(null);
   }, []);
 
-  // seq: the stream's last seq when the question is asked.
+  // seq: the stream's last seq when the question is asked. typed: the text is
+  // the draft, which goes once the question landed; a retry leaves the draft.
   const send = useCallback(
-    (text: string, to: string | null, row: Chat | undefined, seq: number) => {
+    (
+      text: string,
+      to: string | null,
+      row: Chat | undefined,
+      seq: number,
+      typed: boolean,
+    ) => {
       if (pendingRef.current) return;
       pendingRef.current = true;
       setPending(true);
@@ -240,12 +251,15 @@ export function ChatProvider({
       };
       if (to === null) {
         // No chat yet: the question starts one and asks it at once.
+        const at = picks.current;
         void createChat({ text }).then((c) => {
           setAskedAt({ chat: c.id, seq: 0 });
           apply(c, true);
-          setPicked(c.id);
-          setView("chat");
-          setDraft("");
+          if (picks.current === at) {
+            setPicked(c.id);
+            setView("chat");
+          }
+          if (typed) setDraft("");
           done();
         }, fail);
         return;
@@ -256,7 +270,7 @@ export function ChatProvider({
         // last failure is over (it must not stand under the new question).
         // The stream's chats.updated brings the row back as it settles.
         if (row) apply({ ...row, running: true, failed: false });
-        setDraft("");
+        if (typed) setDraft("");
         done();
       }, fail);
     },
@@ -267,7 +281,7 @@ export function ChatProvider({
     (text: string) => {
       const q = text.trim();
       if (q === "") return;
-      send(q, chatId, entry, stream.lastSeq);
+      send(q, chatId, entry, stream.lastSeq, true);
     },
     [chatId, entry, send, stream.lastSeq],
   );
@@ -277,7 +291,7 @@ export function ChatProvider({
     // No second asking while one is on its way or an answer runs (the server
     // answers with a conflict).
     if (running || pendingRef.current) return;
-    send(lastQuestion, chatId, entry, stream.lastSeq);
+    send(lastQuestion, chatId, entry, stream.lastSeq, false);
   }, [chatId, entry, lastQuestion, running, send, stream.lastSeq]);
 
   const interrupt = useCallback(() => {

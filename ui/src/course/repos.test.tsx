@@ -12,6 +12,11 @@ import { useSay, WaitLine, waitOf } from "./WaitLine";
 const F = "trick77/flow";
 const S = "trick77/ship";
 
+function Card({ c }: { c: Course }) {
+  const say = useSay("s1", c, true);
+  return <RefusalCard sessionId="s1" course={c} say={say} />;
+}
+
 const step = (
   id: CourseStep["id"],
   state: CourseStep["state"],
@@ -371,7 +376,7 @@ describe("a course over two repositories", () => {
         step("release", "pending", { repo: S }),
       ],
     };
-    render(<RefusalCard sessionId="s1" course={c} />);
+    render(<Card c={c} />);
     expect(
       screen.getByText("Merge in ship refused: 1 stamp missing for bbbbbbb"),
     ).toBeInTheDocument();
@@ -399,7 +404,7 @@ describe("a course over two repositories", () => {
         step("release", "pending", { repo: S }),
       ],
     };
-    render(<RefusalCard sessionId="s1" course={c} />);
+    render(<Card c={c} />);
     expect(
       screen.getByText("Merge in ship refused: 1 stamp missing"),
     ).toBeInTheDocument();

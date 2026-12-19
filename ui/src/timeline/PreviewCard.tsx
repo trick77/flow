@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { formatNumber } from "../i18n/format";
 import { clear, show } from "../notify";
+import { copyText } from "../pages/clipboard";
 import {
   openPreview,
   portStatus,
@@ -90,10 +91,9 @@ export function PreviewCard({
     });
   };
   const copy = (url: string) => {
-    void navigator.clipboard?.writeText(url).then(
-      () => setCopied(url),
-      () => undefined,
-    );
+    void copyText(url).then((ok) => {
+      if (ok) setCopied(url);
+    });
   };
 
   const shown = item.files.slice(0, MAX_FILES);

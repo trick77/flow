@@ -11,7 +11,7 @@ import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
 import { json, routeFetch } from "../test/routeFetch";
 import type { FailedDraft } from "./attachments";
-import { Composer, type SendOutcome } from "./Composer";
+import { Composer, type FailedSend, type SendOutcome } from "./Composer";
 
 const en = resources.en;
 
@@ -125,6 +125,16 @@ describe("Composer", () => {
     await expect(
       (onSend.mock.calls[0] as unknown[])[1] as Promise<unknown>,
     ).resolves.toEqual({ ok: true });
+  });
+
+  it("leaves an Enter that confirms an input method's candidate alone", () => {
+    render(<Composer sessionId="s1" running={false} />);
+    const box = screen.getByLabelText(en.composer.placeholder);
+    fireEvent.change(box, { target: { value: "東京" } });
+    // Safari's: after compositionend, keyCode 229.
+    fireEvent.keyDown(box, { key: "Enter", keyCode: 229 });
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(box).toHaveValue("東京");
   });
 
   it("keeps the text in the locked box when the parent shows no echo", async () => {
@@ -319,6 +329,91 @@ describe("Composer", () => {
         text: "hello",
       });
       await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
+    });
+
+    it("is handed to the parent: a command as a command, an answer as its question's", async () => {
+      vi.spyOn(crypto, "randomUUID").mockReturnValue(
+        "0193a8f2-0000-7000-8000-00000000000b",
+      );
+      const lost = vi.fn<(l: FailedSend) => void>();
+      // failAfterUnmount sends what the box holds and fails it once the
+      // composer is gone.
+      const failAfterUnmount = async (questionId: string | undefined) => {
+        let answer: (r: Response) => void = () => {};
+        fetchMock.mockReturnValueOnce(new Promise((r) => (answer = r)));
+        const { unmount } = render(
+          <Composer
+            sessionId="s1"
+            running={false}
+            questionId={questionId}
+            onSendLost={lost}
+          />,
+        );
+        fireEvent.change(
+          screen.getByLabelText(
+            questionId
+              ? en.composer.answerPlaceholder
+              : en.composer.placeholder,
+          ),
+          { target: { value: questionId ? "On the tree" : "!ls -la" } },
+        );
+        fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+        unmount();
+        await act(async () =>
+          answer(reply(503, { code: "sandbox_unavailable" })),
+        );
+      };
+      await failAfterUnmount(undefined);
+      await failAfterUnmount("req 1");
+      await waitFor(() => expect(lost).toHaveBeenCalledTimes(2));
+      const messageId = "0193a8f2-0000-7000-8000-00000000000b";
+      const error = "sandbox_unavailable";
+      expect(lost.mock.calls.map((c) => c[0])).toEqual([
+        { messageId, text: "ls -la", error, shell: true },
+        { messageId, text: "On the tree", error, questionId: "req 1" },
+      ]);
+    });
+
+    it("takes a lost command back in bash mode, sent as a command", async () => {
+      fetchMock.mockResolvedValueOnce(
+        reply(202, { messageId: "m", queued: false }),
+      );
+      render(
+        <Composer
+          sessionId="s1"
+          running={false}
+          failedSend={{ ...failed, text: "ls -la", shell: true }}
+          onFailedTaken={vi.fn()}
+        />,
+      );
+      const box = screen.getByRole("textbox");
+      expect(box).toHaveValue("ls -la");
+      fireEvent.keyDown(box, { key: "Enter" });
+      expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+        clientId: failed.messageId,
+        text: "ls -la",
+        shell: true,
+      });
+      await waitFor(() => expect(box).toHaveValue(""));
+    });
+
+    it("puts a lost answer back to its own question, never to another", () => {
+      const onTaken = vi.fn();
+      const view = (questionId: string) => (
+        <Composer
+          sessionId="s1"
+          running
+          questionId={questionId}
+          failedSend={{ ...failed, questionId: "q1" }}
+          onFailedTaken={onTaken}
+        />
+      );
+      const { rerender } = render(view("q2"));
+      expect(screen.getByRole("textbox")).toHaveValue("");
+      expect(onTaken).not.toHaveBeenCalled();
+      rerender(view("q1"));
+      expect(screen.getByRole("textbox")).toHaveValue("hello");
+      expect(onTaken).toHaveBeenCalledWith(failed.messageId);
     });
 
     it("waits while the box holds a draft and is taken once it empties", () => {
@@ -709,6 +804,44 @@ describe("Composer attachments", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(box).toHaveValue("Look");
     expect(thumbs()).toEqual(["a.png", "b.png"]);
+  });
+
+  it("hands text and images on when the send fails after the composer is gone", async () => {
+    const lost = vi.fn<(l: FailedSend) => void>();
+    let answer: (r: Response) => void = () => {};
+    fetchMock.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const first = render(
+      <Composer sessionId="s1" running={false} onSendLost={lost} />,
+    );
+    const a = png("a.png");
+    pick(first.container, [a]);
+    await waitFor(() => expect(thumbs()).toHaveLength(1));
+    const box = screen.getByLabelText(c.placeholder);
+    fireEvent.change(box, { target: { value: "Look" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    first.unmount();
+    await act(async () => answer(reply(503, { code: "sandbox_unavailable" })));
+    await waitFor(() => expect(lost).toHaveBeenCalledTimes(1));
+    expect(lost.mock.calls[0][0]).toEqual({
+      messageId: "0193a8f2-0000-7000-8000-000000000002",
+      text: "Look",
+      error: "sandbox_unavailable",
+      items: [
+        { id: "0193a8f2-0000-7000-8000-000000000001", name: "a.png", blob: a },
+      ],
+    });
+
+    // The session's next composer shows both again.
+    render(
+      <Composer
+        sessionId="s1"
+        running={false}
+        failedSend={lost.mock.calls[0][0]}
+        onFailedTaken={vi.fn()}
+      />,
+    );
+    expect(screen.getByLabelText(c.placeholder)).toHaveValue("Look");
+    await waitFor(() => expect(thumbs()).toEqual(["a.png"]));
   });
 
   it("retries a failed send with the same attachment and client ids", async () => {

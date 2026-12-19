@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { errorCode, listPreviews } from "../api";
 import type { ErrorCode, Preview } from "../api/types.gen";
@@ -43,6 +43,9 @@ export function usePreviews(
   const [state, setState] = useState<PreviewsState>({ kind: "loading" });
   const [hidden, setHidden] = useState(() => document.hidden);
   const [tick, setTick] = useState(0);
+  // Counts on through an error: a card compares it with the count it
+  // started at, and would not know the port until the old count is passed.
+  const reads = useRef(0);
 
   useEffect(() => {
     const on = () => setHidden(document.hidden);
@@ -61,11 +64,12 @@ export function usePreviews(
         (list) => {
           if (!live) return;
           fails = 0;
-          setState((s) => ({
+          reads.current++;
+          setState({
             kind: "ready",
             items: list.items,
-            reads: (s.kind === "ready" ? s.reads : 0) + 1,
-          }));
+            reads: reads.current,
+          });
           timer = setTimeout(poll, fast ? POLL_MS : IDLE_POLL_MS);
         },
         (err: unknown) => {
