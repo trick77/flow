@@ -3,7 +3,12 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { Project, SessionSummary } from "../api/types.gen";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { json, routeFetch } from "../test/routeFetch";
-import { applyAnswer, LOG_COMMIT_MS, useSessions } from "./useSessions";
+import {
+  applyAnswer,
+  LOG_COMMIT_MS,
+  RETRY_BASE_MS,
+  useSessions,
+} from "./useSessions";
 
 const s = (id: string): SessionSummary => ({
   id,
@@ -45,6 +50,68 @@ describe("useSessions", () => {
     expect(ids()).toEqual(["b"]);
     act(() => result.current.unhide("a"));
     expect(ids()).toEqual(["a", "b"]);
+  });
+
+  it("loads once on mount though the stream opens while the load is out", async () => {
+    let answer: (r: Response) => void = () => undefined;
+    const calls = routeFetch({
+      "GET /api/sessions": [
+        (() =>
+          new Promise<Response>(
+            (resolve) => (answer = resolve),
+          )) as unknown as () => Response,
+        json(200, { items: [s("a"), s("b")] }),
+      ],
+      "GET /api/projects": json(200, { items: [] }),
+    });
+    const { result } = renderHook(() => useSessions(FakeEventSource));
+    const loads = () => calls.filter((c) => c.url === "/api/sessions").length;
+    await waitFor(() => expect(loads()).toBe(1));
+    act(() => FakeEventSource.forUrl("/api/events")[0].open());
+    await act(async () => answer(json(200, { items: [s("a")] })));
+    await waitFor(() => expect(result.current.reads).toBe(1));
+    expect(loads()).toBe(1);
+    // A later open (a reconnect) loads again.
+    act(() => FakeEventSource.forUrl("/api/events")[0].open());
+    await waitFor(() => expect(result.current.reads).toBe(2));
+    expect(loads()).toBe(2);
+  });
+
+  it("tries a failed load again after a wait, and no more once unmounted", async () => {
+    vi.useFakeTimers();
+    const calls = routeFetch({
+      "GET /api/sessions": [
+        json(500, { error: "internal" }),
+        json(500, { error: "internal" }),
+        json(200, { items: [s("a")] }),
+      ],
+      "GET /api/projects": json(200, { items: [] }),
+    });
+    const loads = () => calls.filter((c) => c.url === "/api/sessions").length;
+    const { result, unmount } = renderHook(() =>
+      useSessions(FakeEventSource),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(result.current.error).not.toBeNull();
+    expect(loads()).toBe(1);
+    await act(() => vi.advanceTimersByTimeAsync(RETRY_BASE_MS));
+    expect(loads()).toBe(2);
+    // The wait doubles.
+    await act(() => vi.advanceTimersByTimeAsync(RETRY_BASE_MS));
+    expect(loads()).toBe(2);
+    await act(() => vi.advanceTimersByTimeAsync(RETRY_BASE_MS));
+    expect(loads()).toBe(3);
+    expect(result.current.error).toBeNull();
+    expect(result.current.sessions.map((x) => x.id)).toEqual(["a"]);
+
+    routeFetch({
+      "GET /api/sessions": json(500, { error: "internal" }),
+      "GET /api/projects": json(200, { items: [] }),
+    });
+    await act(() => result.current.reload());
+    unmount();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("counts log frames once per window", async () => {

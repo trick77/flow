@@ -218,6 +218,10 @@ const empty: Lists = { sessions: [], projects: [] };
 // LOG_COMMIT_MS is how often log.recorded frames reach logRev at most.
 export const LOG_COMMIT_MS = 500;
 
+// The wait before a failed load is tried again, doubling up to the max.
+export const RETRY_BASE_MS = 1000;
+const RETRY_MAX_MS = 30_000;
+
 // A change made while a load is under way, applied again on top of its
 // answer: a stream event, or an answer of the owner's own request.
 type Change = { e: Answer; answer: boolean };
@@ -257,10 +261,18 @@ export function useSessions(
   const generation = useRef(0);
   // Changes since the newest load started; null while no load is under way.
   const during = useRef<Change[] | null>(null);
+  // A failed load is tried again after retryWait (doubling up to
+  // RETRY_MAX_MS): the stream reopens only after a drop, a list that failed
+  // on an open stream would stay empty. Any load cancels the pending retry.
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryWait = useRef(RETRY_BASE_MS);
+  const live = useRef(false);
 
-  const reload = useCallback((): Promise<void> => {
+  const reload = useCallback(function load(): Promise<void> {
     const gen = ++generation.current;
     during.current = [];
+    if (retryTimer.current !== null) clearTimeout(retryTimer.current);
+    retryTimer.current = null;
     // The sidebar works without project names; the failure is kept for the
     // Projects page, which must not show "no projects" for it.
     let projectsFailed: ErrorCode | null = null;
@@ -285,6 +297,7 @@ export function useSessions(
             sandbox: sandboxNow ?? prev.sandbox,
           }),
         );
+        retryWait.current = RETRY_BASE_MS;
         setError(null);
         setProjectsError(projectsFailed);
         setLoaded(true);
@@ -295,6 +308,9 @@ export function useSessions(
         during.current = null;
         setError(errorCode(err));
         setLoaded(true);
+        if (!live.current) return;
+        retryTimer.current = setTimeout(() => void load(), retryWait.current);
+        retryWait.current = Math.min(retryWait.current * 2, RETRY_MAX_MS);
       },
     );
   }, []);
@@ -311,11 +327,17 @@ export function useSessions(
   );
 
   useEffect(() => {
+    live.current = true;
+    const mountGen = generation.current + 1;
     void reload();
-    return streamAppEvents({
+    const close = streamAppEvents({
       EventSource,
       onOpen: () => {
-        void reload();
+        // The first open while the mount's load is still out: that load
+        // replays the frames from here on, a second one would only repeat it.
+        if (!(generation.current === mountGen && during.current !== null)) {
+          void reload();
+        }
         follower.current?.onOpen();
       },
       onEvent: (e) => {
@@ -347,6 +369,12 @@ export function useSessions(
         setHidden((h) => withoutHidden(h, e));
       },
     });
+    return () => {
+      live.current = false;
+      if (retryTimer.current !== null) clearTimeout(retryTimer.current);
+      retryTimer.current = null;
+      close();
+    };
   }, [EventSource, reload, addRemoved]);
 
   const setStatus = useCallback(
