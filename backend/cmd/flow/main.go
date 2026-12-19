@@ -402,11 +402,7 @@ func (eg *egressParts) run(ctx context.Context, cfg config.Config, manager *sand
 		wg.Go(func() { eg.proxy.Run(ctx, cfg.Egress.Listen.String()) })
 	}
 	if cfg.Egress.On {
-		wg.Go(func() {
-			eg.watch.Run(ctx, egressCheckEvery, func(ctx context.Context) (egress.StatusAPI, error) {
-				return manager.Warm(ctx)
-			})
-		})
+		wg.Go(func() { eg.watch.Run(ctx, egressCheckEvery) }) // through Warm, set by attach
 	}
 	go func() {
 		wg.Wait()

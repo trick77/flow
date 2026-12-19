@@ -313,7 +313,7 @@ func (s *Service) suggestLocked(a *ask) string {
 func (s *Service) Hold(ctx context.Context, host string, port int, o Origin, wait time.Duration) Verdict {
 	k := hostPort{host, port}
 	s.mu.Lock()
-	if v := Decide(host, port, o, s.policyLocked()); v != AskOwner {
+	if v := Decide(host, port, s.policyLocked()); v != AskOwner {
 		s.mu.Unlock()
 		return v
 	}
@@ -413,7 +413,7 @@ func (s *Service) resettleLocked() {
 	}
 	p := s.policyLocked()
 	for _, a := range s.asks {
-		v := Decide(a.Host, a.Port, Origin{ProjectID: a.ProjectID, SessionID: a.SessionID}, p)
+		v := Decide(a.Host, a.Port, p)
 		switch {
 		case v == AskOwner:
 		case v.Allowed():

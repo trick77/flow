@@ -61,9 +61,9 @@ type Origin struct {
 }
 
 // Decide is the one decision over host:port (host already normalized: NormalizeHost). Order: denying rules, the
-// built-in list, allowing rules, the hour's allowances, the mode. The origin does not change the outcome: rules hold
-// for the whole sandbox; it is passed so the owner's answer can name who asked.
-func Decide(host string, port int, _ Origin, p Policy) Verdict {
+// built-in list, allowing rules, the hour's allowances, the mode. Who asked does not change the outcome: rules hold
+// for the whole sandbox.
+func Decide(host string, port int, p Policy) Verdict {
 	for _, r := range p.Rules {
 		if !r.Allow && r.matches(host, port) {
 			return Deny

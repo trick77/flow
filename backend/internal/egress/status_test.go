@@ -96,15 +96,16 @@ func TestWatch_runKeepsTheAnswerOnOtherErrors(t *testing.T) {
 		w.Check(t.Context(), &fakeStatus{st: withDirect(flowdproto.DirectRefused)})
 		// One per check: the second answer shows that the first check asked too.
 		answers := []error{errors.New("a bring-up is under way"), notWarm}
+		w.Warm = func(context.Context) (StatusAPI, error) {
+			err := answers[0]
+			answers = answers[1:]
+			return nil, err
+		}
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			w.Run(ctx, time.Minute, func(context.Context) (StatusAPI, error) {
-				err := answers[0]
-				answers = answers[1:]
-				return nil, err
-			})
+			w.Run(ctx, time.Minute)
 		}()
 		for i, want := range []apitypes.EgressState{apitypes.EgressStateLocked, apitypes.EgressStateUnknown} {
 			time.Sleep(time.Minute)

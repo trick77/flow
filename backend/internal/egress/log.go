@@ -358,9 +358,6 @@ func (s SQL) Forget(ctx context.Context, match func(host string, port int) bool,
 	return n, tx.Commit()
 }
 
-// Rows reads the whole log, newest day first.
-func (s SQL) Rows(ctx context.Context) ([]LogRow, error) { return s.rows(ctx, "") }
-
 // rows reads the log rows from day on ("": all), newest day first.
 func (s SQL) rows(ctx context.Context, day string) ([]LogRow, error) {
 	q, err := s.DB.QueryContext(ctx, `SELECT day, host, port, verdict, coalesce(project_id, ''), count, first_seen,

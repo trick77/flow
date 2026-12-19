@@ -89,9 +89,12 @@ type StatusAPI interface {
 	EgressStatus(ctx context.Context, direct string) (flowdproto.EgressStatus, error)
 }
 
-// Run checks flowd's side every every until ctx ends: warm returns the sandbox's flowd, an error while it is not warm
-// (never starting it). An error that does not say the sandbox stopped leaves the last answer standing (NotWarm).
-func (w *Watch) Run(ctx context.Context, every time.Duration, warm func(context.Context) (StatusAPI, error)) {
+// Run checks flowd's side every every until ctx ends, through Warm (nil: Run asks nothing). An error that does not say
+// the sandbox stopped leaves the last answer standing (NotWarm).
+func (w *Watch) Run(ctx context.Context, every time.Duration) {
+	if w.Warm == nil {
+		return
+	}
 	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
@@ -100,7 +103,7 @@ func (w *Watch) Run(ctx context.Context, every time.Duration, warm func(context.
 			return
 		case <-t.C:
 		}
-		if api, err := warm(ctx); err == nil {
+		if api, err := w.Warm(ctx); err == nil {
 			w.Check(ctx, api)
 		} else if w.notWarm(err) {
 			w.Stopped()

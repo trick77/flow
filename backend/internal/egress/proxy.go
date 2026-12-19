@@ -229,7 +229,7 @@ func (p *Proxy) check(ctx context.Context, host string, port int, o Origin, inte
 	}
 	v := Allow
 	if !own {
-		v = Decide(host, port, o, policy)
+		v = Decide(host, port, policy)
 	}
 	if v == AskOwner && !ValidPattern(host) {
 		// No rule could ever name it (an address, a single-label name): refused without a question.
