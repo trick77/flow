@@ -32,6 +32,7 @@ type fakeRepos struct {
 	tagsErr  error
 	tipped   int
 	listed   int
+	ahead    int // the lists read ahead of a message (fresh): told from the watch's own by their short deadline
 	fetched  [][]string
 	runs     map[string]turnfacts.Run // a run by its address
 	runErr   error
@@ -76,10 +77,13 @@ func (r *fakeRepos) Tip(context.Context, string, string) (string, error) {
 	return r.tip, r.tipErr
 }
 
-func (r *fakeRepos) Tags(context.Context, string) ([]turnfacts.Tag, error) {
+func (r *fakeRepos) Tags(ctx context.Context, _ string) ([]turnfacts.Tag, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.listed++
+	if by, ok := ctx.Deadline(); ok && time.Until(by) <= tagFreshWait {
+		r.ahead++
+	}
 	return slices.Clone(r.tags), r.tagsErr
 }
 

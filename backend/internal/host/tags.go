@@ -84,6 +84,9 @@ type stamper struct {
 	runs map[string]*runWatch
 	told map[string]int
 	kick chan struct{}
+	// telling is held from dropping a watch whose tag was found until found has returned: fresh waits for it, so a
+	// message that comes in between has the tag in its course. Never held over a read of origin. Taken before mu.
+	telling sync.Mutex
 }
 
 // runWatch is one dispatched release's run. A waiting one is read every tagEvery; a failed one only when poked (a
@@ -253,14 +256,11 @@ func (s *stamper) poke() {
 
 // fresh reads once for every watch and returns when it is done or ctx ends: ahead of a message, so a release made
 // while the session rested (long after the clocked window) is in the course the agent is told with it. A read the
-// loop runs at the same time only reads twice: found is told a tag once (the host drops the second).
+// loop runs at the same time only reads twice: the first to find a tag tells it, and fresh waits for that.
 func (s *stamper) fresh(ctx context.Context) {
-	s.mu.Lock()
-	n := len(s.watches)
-	s.mu.Unlock()
-	if n > 0 {
-		s.round(ctx, true)
-	}
+	s.round(ctx, true)
+	s.telling.Lock()
+	defer s.telling.Unlock()
 }
 
 // run reads until ctx ends: every watch when poked, the clocked ones also every tagEvery.
@@ -324,6 +324,9 @@ func (s *stamper) round(ctx context.Context, all bool) {
 		rctx, cancel := context.WithTimeout(ctx, tagReadWait)
 		tag, checked, ruled := s.read(rctx, w)
 		cancel()
+		if tag != "" {
+			s.telling.Lock()
+		}
 		s.mu.Lock()
 		cur, ok := s.watches[w.repo]
 		ok = ok && cur.merged.Equal(w.merged) // not a later merge's watch
@@ -338,8 +341,11 @@ func (s *stamper) round(ctx context.Context, all bool) {
 			}
 		}
 		s.mu.Unlock()
-		if ok && tag != "" {
-			s.found(w.repo, tag)
+		if tag != "" {
+			if ok {
+				s.found(w.repo, tag)
+			}
+			s.telling.Unlock()
 		}
 	}
 }
