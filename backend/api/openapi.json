@@ -15,6 +15,7 @@
     { "name": "sandboxes", "description": "The one sandbox all projects run in." },
     { "name": "sessions", "description": "Sessions, their worktrees and the agent catalog." },
     { "name": "schedules", "description": "Sessions the server starts unattended, at a time the owner set." },
+    { "name": "signals", "description": "Findings an outside system pushes in: one unattended session per affected repository." },
     { "name": "timeline", "description": "Event streams, messages, commands and replies to requests." },
     { "name": "usage", "description": "What a session used: turns, tokens and cost from the usage ledger." },
     { "name": "review", "description": "Diffs per repository and the pull-request set." },
@@ -390,6 +391,58 @@
         "tags": ["schedules"], "operationId": "acknowledgeSchedule", "x-flow-area": "schedules",
         "summary": "Mark runs seen", "description": "Marks the schedule's targets that need the owner as seen: the ones that failed before they had a session, and changed runs whose session Flow set aside. unacknowledged is 0 afterwards.",
         "responses": { "204": { "description": "Marked." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/signals/radar": {
+      "post": {
+        "tags": ["signals"], "operationId": "receiveRadarSignal", "x-flow-area": "signals", "security": [],
+        "summary": "Radar push", "description": "What Radar's hook posts. Public: the handler checks its own bearer token (Authorization: Bearer) against the stored hash, and takes the delivery id from the Idempotency-Key header. The body is at most 256 KiB and schema must be 1; too large or malformed is invalid_request, a wrong token unauthenticated, the inbound switched off forbidden. A key Flow has seen is answered 202 and changes nothing. Otherwise Flow stores the delivery, its findings and one target per repository, then starts the sessions in the background: follow signal.updated.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RadarPush" } } } },
+        "responses": { "202": { "description": "Accepted, or already seen." }, "400": { "$ref": "#/components/responses/Error" }, "401": { "$ref": "#/components/responses/Error" }, "403": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/signals": {
+      "get": {
+        "tags": ["signals"], "operationId": "listSignals", "x-flow-area": "signals",
+        "summary": "Signals", "description": "The signals, newest first; Flow keeps them 90 days. filter picks which: open (default) is what runs or needs the owner, done the ended and acknowledged ones, all both.",
+        "parameters": [{ "name": "filter", "in": "query", "required": false, "description": "open, done or all; default open.", "schema": { "type": "string", "enum": ["open", "done", "all"] } }],
+        "responses": { "200": { "description": "The signals.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignalList" } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/signals/{signalId}": {
+      "parameters": [{ "$ref": "#/components/parameters/SignalID" }],
+      "get": {
+        "tags": ["signals"], "operationId": "getSignal", "x-flow-area": "signals",
+        "summary": "A signal", "description": "One signal with the deliveries its findings came with.",
+        "responses": { "200": { "description": "The signal.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignalDetail" } } } }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/signals/{signalId}/acknowledge": {
+      "parameters": [{ "$ref": "#/components/parameters/SignalID" }],
+      "post": {
+        "tags": ["signals"], "operationId": "acknowledgeSignal", "x-flow-area": "signals",
+        "summary": "Mark a signal seen", "description": "Marks the signal as seen: attention is false afterwards and it stops counting on Signals.",
+        "responses": { "204": { "description": "Marked." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/signals/settings": {
+      "get": {
+        "tags": ["signals"], "operationId": "getSignalSettings", "x-flow-area": "signals",
+        "summary": "Signal settings", "description": "The inbound switch, the token's prefix (never the token), the MCP server signal sessions load, the model they run on, and every non-scratch project with its release and deploy switch.",
+        "responses": { "200": { "description": "The settings.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignalSettings" } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      },
+      "put": {
+        "tags": ["signals"], "operationId": "updateSignalSettings", "x-flow-area": "signals",
+        "summary": "Change the settings", "description": "Absent fields stay as they are; only the projects listed change their switch. invalid_request names the field: enabled, mcpServerId (a server that does not exist), projects.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignalSettingsUpdate" } } } },
+        "responses": { "200": { "description": "The settings.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignalSettings" } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/signals/settings/token": {
+      "post": {
+        "tags": ["signals"], "operationId": "createSignalToken", "x-flow-area": "signals",
+        "summary": "Make a token", "description": "Makes the bearer token Radar sends as BACKEND_HOOK_TOKEN, and replaces any earlier one at once. The answer holds it this once; Flow keeps only its hash and prefix.",
+        "responses": { "200": { "description": "The token.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SignalToken" } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
     "/api/events": {
@@ -1022,6 +1075,7 @@
       "RepoID": { "name": "repoId", "in": "path", "required": true, "description": "Project repository id.", "schema": { "type": "string" } },
       "SessionID": { "name": "sessionId", "in": "path", "required": true, "description": "Session id.", "schema": { "type": "string" } },
       "ScheduleID": { "name": "scheduleId", "in": "path", "required": true, "description": "Schedule id.", "schema": { "type": "string" } },
+      "SignalID": { "name": "signalId", "in": "path", "required": true, "description": "Signal id.", "schema": { "type": "string" } },
       "MessageID": { "name": "messageId", "in": "path", "required": true, "description": "Message id.", "schema": { "type": "string" } },
       "AttachmentID": { "name": "attachmentId", "in": "path", "required": true, "description": "Attachment id.", "schema": { "type": "string" } },
       "TaskID": { "name": "taskId", "in": "path", "required": true, "description": "Background task id, the one its task rows carry.", "schema": { "type": "string" } },
@@ -1928,6 +1982,7 @@
           "settled": { "type": "boolean", "description": "Set aside by the owner, by the idle rule, as a schedule's changed run or as a spec once the owner's build is created from it or, a revision, once it is sent to its build (a pinned spec too, its pin cleared; a refusal is logged, the build starts or the revision goes anyway): out of the sidebar's main list, not archived. A session another one started cannot be." },
           "scheduled": { "type": "boolean", "description": "The session's host has prompts scheduled to run later: its last schedule.updated had items." },
           "scheduleId": { "type": "string", "description": "The schedule that started the session. Absent: none did, or that schedule or its run is gone." },
+          "signalId": { "type": "string", "description": "The signal this session was started for. Absent: none did, or that signal is gone." },
           "archivedAt": { "type": "string", "format": "date-time", "description": "Only on an archived session." },
           "endedAt": { "type": "string", "format": "date-time", "description": "Only on a session another one started (parentId): when it was ended for good. It never runs again and takes no message; it stays listed until the session that started it is archived, which takes it along." },
           "recap": { "type": "string", "description": "What was done in the session, in a few sentences, derived from its recap entries. Absent until the first one." },
@@ -2350,9 +2405,153 @@
           "nextRuns": { "type": "array", "items": { "type": "string", "format": "date-time" }, "description": "The next three runs." }
         }
       },
+      "SignalTargetStatus": {
+        "type": "string", "enum": ["pending", "running", "changed", "nothing", "unreported", "failed", "unmatched"],
+        "description": "pending: its session is still to start. running: the session works, or waits for the owner. changed, nothing: what the agent reported at the end. unreported: the session ended without a report. failed: the session failed, could not be started, ran too long, or merged without the deploy the switch asked for. unmatched: no project holds the repository, so no session was started."
+      },
+      "SignalFinding": {
+        "type": "object", "description": "One finding of Radar's push.",
+        "required": ["repo", "image", "productId", "vulnId", "level", "triggers", "ecosystem", "package", "version", "fixedIn", "running", "url"],
+        "properties": {
+          "repo": { "type": "string", "description": "owner/name." },
+          "image": { "type": "string", "description": "The image the finding is in." },
+          "productId": { "type": "string", "description": "Radar's product id." },
+          "vulnId": { "type": "string", "description": "The vulnerability id, as it links to Radar." },
+          "level": { "type": "string", "description": "now or soon: how soon the fix is due." },
+          "triggers": { "type": "array", "items": { "type": "string" }, "description": "Why Radar rates it so: kev, exploit, cvss-high." },
+          "ecosystem": { "type": "string", "description": "npm, Go, Debian:12 and the like." },
+          "package": { "type": "string" },
+          "version": { "type": "string", "description": "The version in use." },
+          "fixedIn": { "type": "string", "description": "The version that fixes it." },
+          "running": { "type": "string", "description": "The version the image runs." },
+          "url": { "type": "string", "description": "The finding in Radar." }
+        }
+      },
+      "SignalProgress": {
+        "type": "object", "description": "The five steps Flow can see; the fifth, the result, is status and summary. The first four are absent until their step happened.",
+        "properties": {
+          "planCheckAt": { "type": "string", "format": "date-time", "description": "A plan-reviewer child session existed." },
+          "buildingAt": { "type": "string", "format": "date-time", "description": "The first commit." },
+          "gateAt": { "type": "string", "format": "date-time", "description": "The first check run." },
+          "deployedAt": { "type": "string", "format": "date-time", "description": "A deploy Flow saw succeed." }
+        }
+      },
+      "Signal": {
+        "type": "object", "description": "One repository's share of a push, and the unattended session Flow started for it.",
+        "required": ["id", "repo", "status", "ship", "waiting", "attention", "findings", "progress", "summary", "error", "sessionArchived", "createdAt"],
+        "properties": {
+          "id": { "type": "string" },
+          "repo": { "type": "string", "description": "owner/name." },
+          "projectId": { "type": "string", "description": "Absent: no project matched the repo, or its project is deleted." },
+          "projectName": { "type": "string", "description": "The project's name when the signal started; empty without one." },
+          "sessionId": { "type": "string", "description": "The session Flow started. Absent: none (unmatched), or it is deleted." },
+          "sessionArchived": { "type": "boolean" },
+          "status": { "$ref": "#/components/schemas/SignalTargetStatus" },
+          "ship": { "type": "boolean", "description": "Release and deploy were allowed when the run started." },
+          "waiting": { "type": "boolean", "description": "Its session waits for the owner (approval, secret, question or plan), or for a session it started that does." },
+          "attention": { "type": "boolean", "description": "Counts on Signals until the owner acknowledges it." },
+          "findings": { "type": "array", "items": { "$ref": "#/components/schemas/SignalFinding" }, "description": "Every finding of the pushes that named this repository." },
+          "progress": { "$ref": "#/components/schemas/SignalProgress" },
+          "summary": { "type": "string", "description": "The sentence the agent reported; empty without a report." },
+          "error": { "type": "string", "description": "Why a failed signal failed. Empty otherwise." },
+          "createdAt": { "type": "string", "format": "date-time", "description": "When the push arrived." },
+          "startedAt": { "type": "string", "format": "date-time", "description": "When its session started." },
+          "finishedAt": { "type": "string", "format": "date-time" },
+          "acknowledgedAt": { "type": "string", "format": "date-time" },
+          "durationMs": { "type": "integer", "format": "int64" },
+          "costUsd": { "type": "number", "description": "What the session cost up to its end. Absent: not known, not zero." }
+        }
+      },
+      "SignalList": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Signal" } } } },
+      "SignalDelivery": {
+        "type": "object", "description": "One push Radar made.",
+        "required": ["id", "receivedAt", "payload"],
+        "properties": {
+          "id": { "type": "string", "description": "Radar's delivery id, its Idempotency-Key." },
+          "receivedAt": { "type": "string", "format": "date-time" },
+          "payload": { "type": "string", "description": "The raw body as a string." }
+        }
+      },
+      "SignalDetail": {
+        "type": "object", "required": ["signal", "deliveries"],
+        "properties": {
+          "signal": { "$ref": "#/components/schemas/Signal" },
+          "deliveries": { "type": "array", "items": { "$ref": "#/components/schemas/SignalDelivery" }, "description": "The pushes its findings came with." }
+        }
+      },
+      "SignalProject": {
+        "type": "object", "description": "A project of the settings, and its release and deploy switch.",
+        "required": ["projectId", "projectName", "ship"],
+        "properties": {
+          "projectId": { "type": "string" },
+          "projectName": { "type": "string" },
+          "ship": { "type": "boolean", "description": "The session may release and deploy after the merge." }
+        }
+      },
+      "SignalSettings": {
+        "type": "object", "required": ["enabled", "hasToken", "tokenPrefix", "model", "projects"],
+        "properties": {
+          "enabled": { "type": "boolean", "description": "The inbound: off, Flow answers every push forbidden." },
+          "hasToken": { "type": "boolean" },
+          "tokenPrefix": { "type": "string", "description": "The token's first characters, to tell tokens apart; empty without one." },
+          "mcpServerId": { "type": "string", "description": "The MCP server signal sessions load. Absent: none chosen." },
+          "model": { "type": "string", "description": "The model id signal sessions run on; empty when the provider table has no Opus." },
+          "lastDeliveryAt": { "type": "string", "format": "date-time", "description": "When the last push arrived. Absent: none yet." },
+          "projects": { "type": "array", "items": { "$ref": "#/components/schemas/SignalProject" }, "description": "Every non-scratch project." }
+        }
+      },
+      "SignalProjectShip": {
+        "type": "object", "description": "One project's switch in an update.",
+        "required": ["projectId", "ship"],
+        "properties": {
+          "projectId": { "type": "string" },
+          "ship": { "type": "boolean" }
+        }
+      },
+      "SignalSettingsUpdate": {
+        "type": "object", "description": "Absent fields stay as they are.",
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "mcpServerId": { "type": "string", "description": "An empty string clears the choice." },
+          "projects": { "type": "array", "items": { "$ref": "#/components/schemas/SignalProjectShip" }, "description": "Only the projects listed change their switch." }
+        }
+      },
+      "SignalToken": {
+        "type": "object", "required": ["token", "tokenPrefix"],
+        "properties": {
+          "token": { "type": "string", "description": "The bearer token; shown in this answer only." },
+          "tokenPrefix": { "type": "string", "description": "Its first characters, kept for the settings." }
+        }
+      },
+      "RadarFinding": {
+        "type": "object", "description": "One finding as Radar's hook sends it, in Radar's snake_case names.",
+        "required": ["repo", "image", "product_id", "vuln_id", "level", "triggers", "ecosystem", "package", "version", "fixed_in", "running", "url"],
+        "properties": {
+          "repo": { "type": "string", "description": "owner/name." },
+          "image": { "type": "string" },
+          "product_id": { "type": "string" },
+          "vuln_id": { "type": "string" },
+          "level": { "type": "string" },
+          "triggers": { "type": "array", "items": { "type": "string" } },
+          "ecosystem": { "type": "string" },
+          "package": { "type": "string" },
+          "version": { "type": "string" },
+          "fixed_in": { "type": "string" },
+          "running": { "type": "string" },
+          "url": { "type": "string" }
+        }
+      },
+      "RadarPush": {
+        "type": "object", "description": "Radar's hook body.",
+        "required": ["schema", "findings"],
+        "properties": {
+          "schema": { "type": "integer", "format": "int64", "description": "The body's format; must be 1." },
+          "findings": { "type": "array", "items": { "$ref": "#/components/schemas/RadarFinding" } }
+        }
+      },
       "AppEventKind": {
         "type": "string",
-        "enum": ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded", "schedule.updated", "schedule.removed", "egress.asked", "egress.settled", "egress.described", "egress.unseen", "chats.updated"]
+        "enum": ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded", "schedule.updated", "schedule.removed", "signal.updated", "signal.removed", "egress.asked", "egress.settled", "egress.described", "egress.unseen", "chats.updated"]
       },
       "AppEvent": {
         "type": "object", "description": "One frame of /api/events; the field named by kind is set. egress.described and chats.updated carry none: hosts got descriptions / the chat list changed, re-read it. egress.unseen carries egressUnseen, the count of unapproved hosts and ports not seen yet, sent when it changes; absent means 0.",
@@ -2366,6 +2565,8 @@
           "sandbox": { "$ref": "#/components/schemas/Sandbox" },
           "schedule": { "$ref": "#/components/schemas/Schedule" },
           "scheduleId": { "type": "string", "description": "Set for schedule.updated and schedule.removed." },
+          "signal": { "$ref": "#/components/schemas/Signal" },
+          "signalId": { "type": "string", "description": "Set for signal.updated and signal.removed." },
           "logId": { "type": "integer", "format": "int64", "description": "Set for log.recorded: the newest id of the records stored in one batch (page past the previous one with GET /api/logs?after=)." },
           "level": { "$ref": "#/components/schemas/LogLevel", "description": "Set for log.recorded: the highest level of the records stored in one batch." },
           "egressAsk": { "$ref": "#/components/schemas/EgressAsk", "description": "Set for egress.asked: a new question." },

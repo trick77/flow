@@ -76,6 +76,14 @@ var Routes = []Route{
 	{"GET", "/api/schedules/{scheduleId}/runs", "listScheduleRuns", "schedules", false, true, func(a *Areas) http.HandlerFunc { return a.Schedules.ListScheduleRuns }},
 	{"POST", "/api/schedules/{scheduleId}/acknowledge", "acknowledgeSchedule", "schedules", false, false, func(a *Areas) http.HandlerFunc { return a.Schedules.AcknowledgeSchedule }},
 
+	{"POST", "/api/signals/radar", "receiveRadarSignal", "signals", true, false, func(a *Areas) http.HandlerFunc { return a.Signals.ReceiveRadarSignal }},
+	{"GET", "/api/signals", "listSignals", "signals", false, false, func(a *Areas) http.HandlerFunc { return a.Signals.ListSignals }},
+	{"GET", "/api/signals/{signalId}", "getSignal", "signals", false, false, func(a *Areas) http.HandlerFunc { return a.Signals.GetSignal }},
+	{"POST", "/api/signals/{signalId}/acknowledge", "acknowledgeSignal", "signals", false, false, func(a *Areas) http.HandlerFunc { return a.Signals.AcknowledgeSignal }},
+	{"GET", "/api/signals/settings", "getSignalSettings", "signals", false, false, func(a *Areas) http.HandlerFunc { return a.Signals.GetSignalSettings }},
+	{"PUT", "/api/signals/settings", "updateSignalSettings", "signals", false, false, func(a *Areas) http.HandlerFunc { return a.Signals.UpdateSignalSettings }},
+	{"POST", "/api/signals/settings/token", "createSignalToken", "signals", false, false, func(a *Areas) http.HandlerFunc { return a.Signals.CreateSignalToken }},
+
 	{"GET", "/api/usage", "getUsage", "usage", false, true, func(a *Areas) http.HandlerFunc { return a.Usage.GetUsage }},
 	{"GET", "/api/usage/limits", "getUsageLimits", "usage", false, true, func(a *Areas) http.HandlerFunc { return a.Usage.GetUsageLimits }},
 	{"GET", "/api/sessions/{sessionId}/usage", "getSessionUsage", "usage", false, true, func(a *Areas) http.HandlerFunc { return a.Usage.GetSessionUsage }},
@@ -191,6 +199,9 @@ func withDefaults(a Areas) *Areas {
 	}
 	if a.Schedules == nil {
 		a.Schedules = n
+	}
+	if a.Signals == nil {
+		a.Signals = n
 	}
 	if a.Usage == nil {
 		a.Usage = n

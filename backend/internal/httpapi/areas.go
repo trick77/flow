@@ -102,6 +102,17 @@ type Schedules interface {
 	AcknowledgeSchedule(w http.ResponseWriter, r *http.Request)
 }
 
+// Signals is the signals area: findings an outside system pushes in, and the sessions they start.
+type Signals interface {
+	ReceiveRadarSignal(w http.ResponseWriter, r *http.Request)
+	ListSignals(w http.ResponseWriter, r *http.Request)
+	GetSignal(w http.ResponseWriter, r *http.Request)
+	AcknowledgeSignal(w http.ResponseWriter, r *http.Request)
+	GetSignalSettings(w http.ResponseWriter, r *http.Request)
+	UpdateSignalSettings(w http.ResponseWriter, r *http.Request)
+	CreateSignalToken(w http.ResponseWriter, r *http.Request)
+}
+
 // Usage is the usage area: what a session used, from the usage ledger.
 type Usage interface {
 	GetSessionUsage(w http.ResponseWriter, r *http.Request)
@@ -237,6 +248,7 @@ type Areas struct {
 	Sessions      Sessions
 	Timeline      Timeline
 	Schedules     Schedules
+	Signals       Signals
 	Usage         Usage
 	Review        Review
 	Terminals     Terminals
@@ -461,6 +473,27 @@ func (n NotImplemented) ListScheduleRuns(w http.ResponseWriter, _ *http.Request)
 
 // AcknowledgeSchedule answers not_implemented.
 func (n NotImplemented) AcknowledgeSchedule(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ReceiveRadarSignal answers not_implemented.
+func (n NotImplemented) ReceiveRadarSignal(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ListSignals answers not_implemented.
+func (n NotImplemented) ListSignals(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// GetSignal answers not_implemented.
+func (n NotImplemented) GetSignal(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// AcknowledgeSignal answers not_implemented.
+func (n NotImplemented) AcknowledgeSignal(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// GetSignalSettings answers not_implemented.
+func (n NotImplemented) GetSignalSettings(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// UpdateSignalSettings answers not_implemented.
+func (n NotImplemented) UpdateSignalSettings(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// CreateSignalToken answers not_implemented.
+func (n NotImplemented) CreateSignalToken(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // GetSessionUsage answers not_implemented.
 func (n NotImplemented) GetSessionUsage(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

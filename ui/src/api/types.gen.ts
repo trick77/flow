@@ -1316,6 +1316,8 @@ export interface SessionSummary {
   scheduled?: boolean;
   /** The schedule that started the session. Absent: none did, or that schedule or its run is gone. */
   scheduleId?: string;
+  /** The signal this session was started for. Absent: none did, or that signal is gone. */
+  signalId?: string;
   /** Only on an archived session. */
   archivedAt?: string;
   /**
@@ -1891,8 +1893,188 @@ export interface SchedulePreview {
   nextRuns: string[];
 }
 
-export type AppEventKind = "session.updated" | "session.removed" | "project.updated" | "project.removed" | "sandbox.updated" | "connections.updated" | "profile.updated" | "log.recorded" | "schedule.updated" | "schedule.removed" | "egress.asked" | "egress.settled" | "egress.described" | "egress.unseen" | "chats.updated";
-export const APP_EVENT_KIND_VALUES: readonly AppEventKind[] = ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded", "schedule.updated", "schedule.removed", "egress.asked", "egress.settled", "egress.described", "egress.unseen", "chats.updated"];
+/**
+ * pending: its session is still to start. running: the session works, or waits for the owner. changed,
+ * nothing: what the agent reported at the end. unreported: the session ended without a report. failed:
+ * the session failed, could not be started, ran too long, or merged without the deploy the switch
+ * asked for. unmatched: no project holds the repository, so no session was started.
+ */
+export type SignalTargetStatus = "pending" | "running" | "changed" | "nothing" | "unreported" | "failed" | "unmatched";
+export const SIGNAL_TARGET_STATUS_VALUES: readonly SignalTargetStatus[] = ["pending", "running", "changed", "nothing", "unreported", "failed", "unmatched"];
+
+/** One finding of Radar's push. */
+export interface SignalFinding {
+  /** owner/name. */
+  repo: string;
+  /** The image the finding is in. */
+  image: string;
+  /** Radar's product id. */
+  productId: string;
+  /** The vulnerability id, as it links to Radar. */
+  vulnId: string;
+  /** now or soon: how soon the fix is due. */
+  level: string;
+  /** Why Radar rates it so: kev, exploit, cvss-high. */
+  triggers: string[];
+  /** npm, Go, Debian:12 and the like. */
+  ecosystem: string;
+  package: string;
+  /** The version in use. */
+  version: string;
+  /** The version that fixes it. */
+  fixedIn: string;
+  /** The version the image runs. */
+  running: string;
+  /** The finding in Radar. */
+  url: string;
+}
+
+/**
+ * The five steps Flow can see; the fifth, the result, is status and summary. The first four are absent
+ * until their step happened.
+ */
+export interface SignalProgress {
+  /** A plan-reviewer child session existed. */
+  planCheckAt?: string;
+  /** The first commit. */
+  buildingAt?: string;
+  /** The first check run. */
+  gateAt?: string;
+  /** A deploy Flow saw succeed. */
+  deployedAt?: string;
+}
+
+/** One repository's share of a push, and the unattended session Flow started for it. */
+export interface Signal {
+  id: string;
+  /** owner/name. */
+  repo: string;
+  /** Absent: no project matched the repo, or its project is deleted. */
+  projectId?: string;
+  /** The project's name when the signal started; empty without one. */
+  projectName?: string;
+  /** The session Flow started. Absent: none (unmatched), or it is deleted. */
+  sessionId?: string;
+  sessionArchived: boolean;
+  status: SignalTargetStatus;
+  /** Release and deploy were allowed when the run started. */
+  ship: boolean;
+  /**
+   * Its session waits for the owner (approval, secret, question or plan), or for a session it started
+   * that does.
+   */
+  waiting: boolean;
+  /** Counts on Signals until the owner acknowledges it. */
+  attention: boolean;
+  /** Every finding of the pushes that named this repository. */
+  findings: SignalFinding[];
+  progress: SignalProgress;
+  /** The sentence the agent reported; empty without a report. */
+  summary: string;
+  /** Why a failed signal failed. Empty otherwise. */
+  error: string;
+  /** When the push arrived. */
+  createdAt: string;
+  /** When its session started. */
+  startedAt?: string;
+  finishedAt?: string;
+  acknowledgedAt?: string;
+  durationMs?: number;
+  /** What the session cost up to its end. Absent: not known, not zero. */
+  costUsd?: number;
+}
+
+export interface SignalList {
+  items: Signal[];
+}
+
+/** One push Radar made. */
+export interface SignalDelivery {
+  /** Radar's delivery id, its Idempotency-Key. */
+  id: string;
+  receivedAt: string;
+  /** The raw body as a string. */
+  payload: string;
+}
+
+export interface SignalDetail {
+  signal: Signal;
+  /** The pushes its findings came with. */
+  deliveries: SignalDelivery[];
+}
+
+/** A project of the settings, and its release and deploy switch. */
+export interface SignalProject {
+  projectId: string;
+  projectName: string;
+  /** The session may release and deploy after the merge. */
+  ship: boolean;
+}
+
+export interface SignalSettings {
+  /** The inbound: off, Flow answers every push forbidden. */
+  enabled: boolean;
+  hasToken: boolean;
+  /** The token's first characters, to tell tokens apart; empty without one. */
+  tokenPrefix: string;
+  /** The MCP server signal sessions load. Absent: none chosen. */
+  mcpServerId?: string;
+  /** The model id signal sessions run on; empty when the provider table has no Opus. */
+  model: string;
+  /** When the last push arrived. Absent: none yet. */
+  lastDeliveryAt?: string;
+  /** Every non-scratch project. */
+  projects: SignalProject[];
+}
+
+/** One project's switch in an update. */
+export interface SignalProjectShip {
+  projectId: string;
+  ship: boolean;
+}
+
+/** Absent fields stay as they are. */
+export interface SignalSettingsUpdate {
+  enabled?: boolean;
+  /** An empty string clears the choice. */
+  mcpServerId?: string;
+  /** Only the projects listed change their switch. */
+  projects?: SignalProjectShip[];
+}
+
+export interface SignalToken {
+  /** The bearer token; shown in this answer only. */
+  token: string;
+  /** Its first characters, kept for the settings. */
+  tokenPrefix: string;
+}
+
+/** One finding as Radar's hook sends it, in Radar's snake_case names. */
+export interface RadarFinding {
+  /** owner/name. */
+  repo: string;
+  image: string;
+  product_id: string;
+  vuln_id: string;
+  level: string;
+  triggers: string[];
+  ecosystem: string;
+  package: string;
+  version: string;
+  fixed_in: string;
+  running: string;
+  url: string;
+}
+
+/** Radar's hook body. */
+export interface RadarPush {
+  /** The body's format; must be 1. */
+  schema: number;
+  findings: RadarFinding[];
+}
+
+export type AppEventKind = "session.updated" | "session.removed" | "project.updated" | "project.removed" | "sandbox.updated" | "connections.updated" | "profile.updated" | "log.recorded" | "schedule.updated" | "schedule.removed" | "signal.updated" | "signal.removed" | "egress.asked" | "egress.settled" | "egress.described" | "egress.unseen" | "chats.updated";
+export const APP_EVENT_KIND_VALUES: readonly AppEventKind[] = ["session.updated", "session.removed", "project.updated", "project.removed", "sandbox.updated", "connections.updated", "profile.updated", "log.recorded", "schedule.updated", "schedule.removed", "signal.updated", "signal.removed", "egress.asked", "egress.settled", "egress.described", "egress.unseen", "chats.updated"];
 
 /**
  * One frame of /api/events; the field named by kind is set. egress.described and chats.updated carry
@@ -1910,6 +2092,9 @@ export interface AppEvent {
   schedule?: Schedule;
   /** Set for schedule.updated and schedule.removed. */
   scheduleId?: string;
+  signal?: Signal;
+  /** Set for signal.updated and signal.removed. */
+  signalId?: string;
   /**
    * Set for log.recorded: the newest id of the records stored in one batch (page past the previous one
    * with GET /api/logs?after=).
