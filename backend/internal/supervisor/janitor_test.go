@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io/fs"
@@ -297,11 +298,17 @@ func TestJanitor_retriesOpenCodeDrops(t *testing.T) {
 		}
 	}
 	units := janitorUnits{openCode: flowdproto.UnitInactive}
-	s := New(Options{Root: root, Units: units, Run: &janitorRunner{}, Log: slog.New(slog.DiscardHandler)})
+	var warned bytes.Buffer
+	s := New(Options{Root: root, Units: units, Run: &janitorRunner{},
+		Log: slog.New(slog.NewTextHandler(&warned, &slog.HandlerOptions{Level: slog.LevelWarn}))})
 	s.procs.procRoot = proc
 	r, err := s.Janitor(context.Background(), flowdproto.JanitorOptions{SkipDocker: true})
 	if err != nil || r.OpenCodeDropped != 0 || len(deleted) != 0 {
 		t.Fatalf("serve down: %+v, %v, %v", r, err, deleted)
+	}
+	// Serve down: the markers wait without a warning each.
+	if strings.Contains(warned.String(), "OpenCode") {
+		t.Errorf("warned while serve is down: %s", warned.String())
 	}
 	units.openCode = flowdproto.UnitActive
 	s = New(Options{Root: root, Units: units, Run: &janitorRunner{}, Log: slog.New(slog.DiscardHandler)})

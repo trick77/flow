@@ -665,6 +665,15 @@ func (s *Supervisor) retryOpenCodeDrops(ctx context.Context) int {
 		}
 		return 0
 	}
+	if len(entries) == 0 {
+		return 0
+	}
+	// Serve down is the usual state between OpenCode sessions: no delete can succeed, and a warning per marker every
+	// pass would say only that.
+	if st, err := s.o.Units.State(ctx, layout.OpenCodeUnit); err == nil && st != flowdproto.UnitActive {
+		s.o.Log.Debug("janitor: opencode serve not running, OpenCode drops wait", "state", st, "markers", len(entries))
+		return 0
+	}
 	n := 0
 	for _, e := range entries {
 		id := e.Name()
