@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -89,6 +90,28 @@ func TestRoutesMatchTheSpec(t *testing.T) {
 		if !slices.Contains(spec, r) {
 			t.Errorf("registered, not in the spec: %s", r)
 		}
+	}
+}
+
+// docs/auth.md lists every operation a token may call, and no other.
+func TestTokenRoutesAreDocumented(t *testing.T) {
+	b, err := os.ReadFile("../../../docs/auth.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, list, _ := strings.Cut(string(b), "backend/api/openapi.json`:")
+	list, _, _ = strings.Cut(list, ".")
+	var want []string
+	for _, r := range Routes {
+		if r.Token {
+			want = append(want, "`"+r.OperationID+"`")
+		}
+	}
+	got := regexp.MustCompile("`\\w+`").FindAllString(list, -1)
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("docs/auth.md lists %v, the routes take a token on %v", got, want)
 	}
 }
 

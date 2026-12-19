@@ -1099,10 +1099,7 @@ logged. An interrupt keeps the turn open until the server's own end frame, the c
 passed; a step or execution the provider failed reports `notice {provider_error}` (`type` or `code`, `message`)
 before the `turn.ended`.
 
-Plan mode: agent `plan`, except for a spec session, the one plan-mode session on agent `build`: it may write a UI
-mock, which the plan agent cannot (its `write` fails outside its plan directory, see below), and it gets shell denies
-for git and `gh` instead of the edit deny (`docs/architecture.md`, "Mode mapping"); its `propose_plan` and approval
-work as below. OpenCode has no plan-approval request of its own; the card comes from the flow tool
+Plan mode: agent `plan` (`docs/architecture.md`, "Mode mapping"). OpenCode has no plan-approval request of its own; the card comes from the flow tool
 `propose_plan {plan}`, whose ask rule turns the call into a permission prompt that carries the plan, so there is a
 card only when the model calls it. The instruction entry `flow-plan` tells it to, in plan mode while the flow tool
 server is registered; a plan written as text stays text. The call arrives inside OpenCode's `execute` tool: the card
