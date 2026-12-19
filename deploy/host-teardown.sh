@@ -129,6 +129,19 @@ if recorded "unit $LISTEN_UNIT" && [ -f "$LISTEN_UNIT_FILE" ]; then
 	run rm -f "$LISTEN_UNIT_FILE"
 	run systemctl daemon-reload
 fi
+# The daily base image build: its timer, then the service. Never systemctl stop of the service: a build that runs
+# keeps running until it ends (it deletes its own builder); the teardown must not cut it off half way.
+if recorded "unit $IMAGE_TIMER" && [ -f "$IMAGE_TIMER_FILE" ]; then
+	log "removing $IMAGE_TIMER"
+	run systemctl disable --now --quiet "$IMAGE_TIMER"
+	run rm -f "$IMAGE_TIMER_FILE"
+	run systemctl daemon-reload
+fi
+if recorded "unit $IMAGE_UNIT" && [ -f "$IMAGE_UNIT_FILE" ]; then
+	log "removing $IMAGE_UNIT"
+	run rm -f "$IMAGE_UNIT_FILE"
+	run systemctl daemon-reload
+fi
 
 reload=0
 for p in $POLICIES $POLICY_EGRESS; do

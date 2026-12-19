@@ -1,10 +1,18 @@
 #!/bin/sh
 # Builds the sandbox base image and publishes it under the alias flow-base (BACKEND_SANDBOX_IMAGE) in Incus' default
 # project, whose images the restricted project shares (features.images=false). Runs as root on the host after
-# host-setup.sh; the restricted certificate cannot publish images, so this is an admin step. Repeatable: every run
-# builds from scratch and replaces the image under the alias. Downloads come from the cache volume
-# flow-image-cache in the pool (made by the first run; what changed is fetched again, the rest is reused); to empty
-# it: incus storage volume delete <pool> flow-image-cache.
+# host-setup.sh; the restricted certificate cannot publish images, so this is an admin step. Every run builds from
+# scratch, but publishes only when the content manifest differs from the published image's (image property
+# user.flow.manifest): the hashes of versions.sh, provision.sh, check.sh and this script, the inventory's tool
+# versions, every installed Debian package's version (so security updates count) and the global npm tree. Not the
+# fingerprint of images:debian/13: new upstream daily, it would force a publish every day (base-image content that
+# changes without a package version change waits for the next real change). FORCE=1 publishes anyway. An unchanged
+# run logs `unchanged (manifest …), nothing published` and leaves the alias and its fingerprint, so no sandbox
+# rebuild follows. host-setup.sh installs the timer flow-sandbox-image.timer (daily, 04:00) that runs this with
+# PULL=1; a run by hand skips an unchanged image too. One build at a time (/run/flow-sandbox-image.lock): a second
+# run stops with `another build is running`. yq on the host reads the published key. Downloads come from the cache
+# volume flow-image-cache in the pool (made by the first run; what changed is fetched again, the rest is reused); to
+# empty it: incus storage volume delete <pool> flow-image-cache.
 #
 #   sh deploy/sandbox-image.sh
 #
@@ -16,7 +24,8 @@
 # versions.sh's Debian list; the agent user flow (uid and gid 65532, never 1000: layout.AgentUID), not in the docker
 # group, Flow's directories, and one environment for units, PAM sessions and shells (/etc/environment,
 # DefaultEnvironment, profile.d). Inside the image,
-# /usr/local/share/flow/ keeps versions.sh, check.sh and the inventory (tool, pinned, reported version).
+# /usr/local/share/flow/ keeps versions.sh, check.sh, the inventory (tool, pinned, reported version) and the
+# manifest (the content the publish key is hashed from).
 # Not in it: flowd and the sidecar, which Flow pushes into the sandbox. No network configuration of its own: Flow
 # writes eth0's before each start (layout.NetworkConfig), and the image's DHCP unit is removed (Docker bridges have
 # no DHCP).
@@ -81,6 +90,8 @@ NETWORK_UNIT=/etc/systemd/network/00-flow-eth0.network
 SHARE=/usr/local/share/flow
 CACHE_VOLUME=flow-image-cache
 CACHE_PATH=/var/cache/flow-image
+# The last published manifest on the host: only the log's diff reads it, the decision is the image property.
+HOST_MANIFEST=/var/lib/flow-image/manifest
 
 check_settings
 BUILDER_ADDRESS="${BUILDER_ADDRESS:-$(builder_address)}"
@@ -89,11 +100,20 @@ ip_in "$BUILDER_ADDRESS" "$RANGE" || die "builder address $BUILDER_ADDRESS is ou
 [ "$(id -u)" -eq 0 ] || die "run as root"
 ip link show "$BRIDGE" >/dev/null 2>&1 || die "bridge $BRIDGE missing: run host-setup.sh first"
 
+# One build at a time, taken before anything is touched: a second run must neither delete the builder under a
+# running build's hands nor publish over it. Held until the script ends (its fd 9 closes then), the incus exec
+# children inherit it and end with the script.
+exec 9>/run/flow-sandbox-image.lock
+flock -n 9 || die "another build is running"
+# The published key is read with yq: without it every run would see no key and publish.
+command -v yq >/dev/null 2>&1 || die "yq is missing on the host: install mikefarah's yq (yq --version names it)"
+
 started="$(date +%s)"
 unit="$(mktemp /tmp/flow-image-net.XXXXXX)"
+manifest="$(mktemp /tmp/flow-image-manifest.XXXXXX)"
 # The builder never outlives the script: not after success, not after a failure or an interrupt.
 cleanup() {
-	rm -f "$unit"
+	rm -f "$unit" "$manifest"
 	incus delete --force "$BUILDER" </dev/null >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -104,6 +124,11 @@ trap 'exit 143' TERM
 incus delete --force "$BUILDER" </dev/null >/dev/null 2>&1 || true
 log "creating $BUILDER from $SOURCE at $BUILDER_ADDRESS"
 incus init -q "$SOURCE" "$BUILDER" --storage "$POOL" --no-profiles </dev/null
+# For the journal only: the source image's fingerprint is new upstream daily and never enters the manifest.
+src_fp="$(incus config get "$BUILDER" volatile.base_image </dev/null 2>/dev/null || true)"
+if [ -n "$src_fp" ]; then
+	log "source image ${src_fp%"${src_fp#????????????}"} (information only)"
+fi
 # The download cache (provision.sh): a custom volume, not a host directory, so Incus maps it like the builder's
 # root filesystem (idmapped mounts are not on every pool). No size: the dir driver refuses one, on btrfs it would
 # switch quotas on for the whole filesystem; provision.sh's prune bounds it to one build.
@@ -145,6 +170,30 @@ incus exec "$BUILDER" -- rm -f "$SHARE/provision.sh" </dev/null
 inventory="$(incus file pull "$BUILDER$SHARE/inventory" - </dev/null)"
 unpinned="$(printf '%s\n' "$inventory" |
 	awk -F '\t' '$1 == "gh" || $1 == "shellcheck" || $1 == "uv" || $1 == "yq" { printf ", %s %s", $1, $2 }')"
+# This build's manifest (provision.sh) with this script appended: its post-processing is part of the content, so
+# the key covers it too. Appended at the end, the file stays as provision.sh sorted it.
+incus file pull "$BUILDER$SHARE/manifest" - </dev/null >"$manifest"
+printf 'script\tsandbox-image.sh\t%s\n' "$(sha256sum "$0" | cut -c1-64)" >>"$manifest"
+key="$(sha256sum "$manifest" | cut -c1-64)"
+# The published key (image property user.flow.manifest): no alias or a failed call reads as empty = changed.
+published="$(incus image show "$ALIAS" </dev/null 2>/dev/null | yq '.properties["user.flow.manifest"] // ""' || true)"
+FORCE="${FORCE:-0}"
+if [ -n "$published" ] && [ "$published" = "$key" ] && [ "$FORCE" != 1 ]; then
+	log "unchanged (manifest $(printf '%.12s' "$key")), nothing published"
+	exit 0
+fi
+# For the journal only: what changed since the last publish (the decision is the image property).
+if [ -f "$HOST_MANIFEST" ]; then
+	changes="$(diff "$HOST_MANIFEST" "$manifest" || true)"
+	if [ -n "$changes" ]; then
+		log "changed since the last published manifest ($HOST_MANIFEST):"
+		printf '%s\n' "$changes" | sed 's/^/    /'
+	else
+		log "no lines differ from the last published manifest, publishing anyway"
+	fi
+else
+	log "no earlier manifest to compare with ($HOST_MANIFEST)"
+fi
 
 log "publishing as $ALIAS"
 incus stop "$BUILDER" </dev/null
@@ -175,10 +224,17 @@ image_fp() { incus image info "$1" </dev/null 2>/dev/null | awk '/^Fingerprint:/
 old_fp="$(image_fp "$ALIAS")"
 incus publish -q "$BUILDER" --alias "$ALIAS" --reuse \
 	description="Flow sandbox base ($(date -u +%Y-%m-%d), Go $GO_VERSION, Node $NODE_VERSION, Claude Code $CLAUDE_VERSION, OpenCode $OPENCODE_VERSION$unpinned)" \
+	user.flow.manifest="$key" \
 	</dev/null
 new_fp="$(image_fp "$ALIAS")"
 if [ -n "$old_fp" ] && [ "$old_fp" != "$new_fp" ] && [ -n "$(image_fp "$old_fp")" ]; then
 	log "deleting the superseded image ${old_fp%"${old_fp#????????????}"}"
 	incus image delete "$old_fp" </dev/null
 fi
+# The manifest of the publish just made, on the host for the next run's log diff. Atomic in its own directory: a
+# half file would fake changes there.
+mkdir -p "$(dirname "$HOST_MANIFEST")"
+cat "$manifest" >"$HOST_MANIFEST.flow-tmp"
+chmod 0644 "$HOST_MANIFEST.flow-tmp"
+mv -f "$HOST_MANIFEST.flow-tmp" "$HOST_MANIFEST"
 log "done in $(($(date +%s) - started)) s: $(incus image list "$ALIAS" --format csv -c lfs </dev/null)"
