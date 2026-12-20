@@ -27,7 +27,7 @@ import type { Money, PassLine, RunLine, RunModel, StepLine } from "./model";
 
 export function moneyText(money: Money | undefined): string {
   if (!money) return "–";
-  return `${money.approx ? "≈" : ""}${money.atLeast ? "≥" : ""}${formatUsd(money.usd)}`;
+  return `${money.atLeast ? "≥" : ""}${formatUsd(money.usd)}`;
 }
 
 export function modelName(
@@ -335,7 +335,6 @@ export function Run({
     <div className="box-card">
       <div className="box-h">
         <span>{t("run")}</span>
-        <span>{t("runMeta")}</span>
       </div>
       <ol className="tline">
         {run.steps.map((st) => (

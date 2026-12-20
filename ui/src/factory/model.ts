@@ -26,12 +26,11 @@ import {
 import { startedLines } from "../sidebar/group";
 import type { Folded, TimelineItem, ToolRow } from "../timeline/fold";
 
-// Money is an amount in US dollars as the factory view shows it. approx: it
-// holds an estimated share (a subagent's share of a turn, marked ≈). atLeast:
-// an unpriced turn is in it (a lower bound, marked ≥).
+// Money is an amount in US dollars as the factory view shows it. atLeast: an
+// unpriced turn is in it (a lower bound, marked ≥). That a subagent's share
+// of a turn is an estimate is not marked: only clutter (owner decision).
 export interface Money {
   usd: number;
-  approx: boolean;
   atLeast: boolean;
 }
 
@@ -306,7 +305,7 @@ function earlierCost(
     addSession(u);
   }
   const cost: Money | undefined =
-    sum !== undefined ? { usd: sum, approx: false, atLeast } : undefined;
+    sum !== undefined ? { usd: sum, atLeast } : undefined;
   return {
     ...(cost !== undefined && { cost }),
     sessionIds,
@@ -318,7 +317,6 @@ function sessionCost(u: UsageStarted | undefined): Money | undefined {
   if (!u || u.totals.costUsd === undefined) return undefined;
   return {
     usd: u.totals.costUsd,
-    approx: false,
     atLeast: u.totals.unreportedTurns > 0,
   };
 }
@@ -433,7 +431,7 @@ function unitSubagentRun(
   const tokens = running ? live.get(unit.id)?.tokens : undefined;
   const cost =
     !running && subagent?.costUsd !== undefined
-      ? { usd: subagent.costUsd, approx: true, atLeast: false }
+      ? { usd: subagent.costUsd, atLeast: false }
       : undefined;
   const title = unit.title ?? (subagent?.agentType || undefined);
   const model = step.model || undefined;
@@ -455,9 +453,7 @@ function unitSubagentRun(
 function placedSubagentRun(sa: UsageSubagent, step: CourseStep): RunLine {
   const state = sa.status === "ok" ? "done" : "failed";
   const cost =
-    sa.costUsd !== undefined
-      ? { usd: sa.costUsd, approx: true, atLeast: false }
-      : undefined;
+    sa.costUsd !== undefined ? { usd: sa.costUsd, atLeast: false } : undefined;
   const model = step.model || undefined;
   return {
     kind: "unit",
@@ -505,14 +501,13 @@ function totalMoney(usage: SessionUsage | undefined): Money | undefined {
   };
   add(usage.totals);
   for (const s of usage.started) add(s.totals);
-  return sum !== undefined ? { usd: sum, approx: false, atLeast } : undefined;
+  return sum !== undefined ? { usd: sum, atLeast } : undefined;
 }
 
 function sumCosts(costs: readonly Money[]): Money | undefined {
   if (costs.length === 0) return undefined;
   return {
     usd: costs.reduce((n, c) => n + c.usd, 0),
-    approx: costs.some((c) => c.approx),
     atLeast: costs.some((c) => c.atLeast),
   };
 }
@@ -533,7 +528,7 @@ function byModel(usage: SessionUsage | undefined): RunModel["byModel"] {
       model,
       ...(row.label !== undefined && { label: row.label }),
       ...(row.usd !== undefined && {
-        cost: { usd: row.usd, approx: false, atLeast: false },
+        cost: { usd: row.usd, atLeast: false },
       }),
     }))
     .sort(
@@ -798,7 +793,6 @@ export function runModel(
     const subtracted = [...stepCosts, ...(ear !== undefined ? [ear] : [])];
     orchestratingCost = {
       usd: total.usd - subtracted.reduce((n, c) => n + c.usd, 0),
-      approx: subtracted.some((c) => c.approx),
       atLeast: total.atLeast || subtracted.some((c) => c.atLeast),
     };
   }

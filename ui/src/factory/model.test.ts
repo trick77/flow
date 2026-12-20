@@ -479,7 +479,7 @@ describe("runModel runs", () => {
       ms: 14 * 60_000,
       added: 412,
       removed: 18,
-      cost: { usd: 1.21, approx: false, atLeast: false },
+      cost: { usd: 1.21, atLeast: false },
     });
 
     const working = units.runs[1];
@@ -490,7 +490,7 @@ describe("runModel runs", () => {
       model: "claude-opus",
       state: "running",
       doing: "editing ui/src/factory/Run.tsx",
-      cost: { usd: 0.7, approx: false, atLeast: true },
+      cost: { usd: 0.7, atLeast: true },
     });
 
     const subDone = units.runs[2];
@@ -503,7 +503,7 @@ describe("runModel runs", () => {
       ms: 16 * 60_000,
       added: 188,
       removed: 9,
-      cost: { usd: 0.58, approx: true, atLeast: false },
+      cost: { usd: 0.58, atLeast: false },
     });
     expect(subDone.sessionId).toBeUndefined();
     expect(subDone.tokens).toBeUndefined();
@@ -524,7 +524,6 @@ describe("runModel runs", () => {
     expect(subNoLive.tokens).toBeUndefined();
 
     expect(units.cost?.usd).toBeCloseTo(2.49, 10);
-    expect(units.cost?.approx).toBe(true);
     expect(units.cost?.atLeast).toBe(true);
 
     expect(fixes.runs).toHaveLength(1);
@@ -533,9 +532,9 @@ describe("runModel runs", () => {
       id: "fix-1",
       sessionId: "fix-1",
       model: "claude-haiku",
-      cost: { usd: 2, approx: false, atLeast: false },
+      cost: { usd: 2, atLeast: false },
     });
-    expect(fixes.cost).toEqual({ usd: 2, approx: false, atLeast: false });
+    expect(fixes.cost).toEqual({ usd: 2, atLeast: false });
   });
 
   it("puts review sessions under their step and places strays by span", () => {
@@ -642,7 +641,7 @@ describe("runModel runs", () => {
       sessionId: "rev",
       model: "plan-rev-model",
       ms: 7 * 60_000,
-      cost: { usd: 0.41, approx: false, atLeast: false },
+      cost: { usd: 0.41, atLeast: false },
     });
     expect(check.runs[1]).toMatchObject({
       kind: "unit",
@@ -652,10 +651,9 @@ describe("runModel runs", () => {
       state: "done",
       at: T("13:25"),
       ms: 60_000,
-      cost: { usd: 0.11, approx: true, atLeast: false },
+      cost: { usd: 0.11, atLeast: false },
     });
     expect(check.cost?.usd).toBeCloseTo(0.52, 10);
-    expect(check.cost?.approx).toBe(true);
 
     expect(review.runs.map((r) => r.id)).toEqual(["cr"]);
     expect(review.runs[0]).toMatchObject({
@@ -664,7 +662,7 @@ describe("runModel runs", () => {
       sessionId: "cr",
       model: "rev-model",
       ms: 5 * 60_000,
-      cost: { usd: 0.33, approx: false, atLeast: false },
+      cost: { usd: 0.33, atLeast: false },
     });
 
     expect(mock.runs.map((r) => r.id)).toEqual(["extra"]);
@@ -675,14 +673,14 @@ describe("runModel runs", () => {
       model: "extra-model",
       at: T("13:03"),
       ms: 2 * 60_000,
-      cost: { usd: 0.2, approx: false, atLeast: false },
+      cost: { usd: 0.2, atLeast: false },
     });
 
     expect(acceptance.runs.map((r) => r.id)).toEqual(["sa-accept"]);
     expect(acceptance.runs[0]).toMatchObject({
       kind: "unit",
       title: "acceptance-agent",
-      cost: { usd: 0.22, approx: true, atLeast: false },
+      cost: { usd: 0.22, atLeast: false },
     });
 
     const placedIds = m.steps.flatMap((s) => s.runs.map((r) => r.id));
@@ -888,12 +886,11 @@ describe("runModel costs", () => {
 
     expect(units.runs.map((r) => r.id)).toEqual(["u1", "toolu_1"]);
     expect(units.cost?.usd).toBeCloseTo(1.79, 10);
-    expect(units.cost?.approx).toBe(true);
     expect(units.cost?.atLeast).toBe(false);
     expect(m.steps[0].cost).toBeUndefined();
     expect(m.steps[2].cost).toBeUndefined();
 
-    expect(m.total).toEqual({ usd: 11.21, approx: false, atLeast: false });
+    expect(m.total).toEqual({ usd: 11.21, atLeast: false });
     expect(m.total?.usd).toBeCloseTo(
       usage.totals.costUsd! +
         usage.started.reduce((n, s) => n + s.totals.costUsd!, 0),
@@ -902,7 +899,7 @@ describe("runModel costs", () => {
     expect(m.earlier).toBeUndefined();
     expect(m.orchestrating).toEqual({
       model: "orch-model",
-      cost: { usd: expect.closeTo(9.42, 10), approx: true, atLeast: false },
+      cost: { usd: expect.closeTo(9.42, 10), atLeast: false },
     });
     const stepCost = m.steps.reduce((n, s) => n + (s.cost?.usd ?? 0), 0);
     expect(stepCost + m.orchestrating.cost!.usd).toBeCloseTo(m.total!.usd, 10);
@@ -913,17 +910,17 @@ describe("runModel costs", () => {
       {
         model: "claude-fable",
         label: "Fable 5.2",
-        cost: { usd: 10, approx: false, atLeast: false },
+        cost: { usd: 10, atLeast: false },
       },
       {
         model: "claude-opus",
         label: "Opus 5.5",
-        cost: { usd: 1.21, approx: false, atLeast: false },
+        cost: { usd: 1.21, atLeast: false },
       },
       {
         model: "gpt-5.2-codex",
         label: "gpt-5.2-codex",
-        cost: { usd: 0.74, approx: false, atLeast: false },
+        cost: { usd: 0.74, atLeast: false },
       },
     ]);
   });
@@ -989,7 +986,7 @@ describe("runModel costs", () => {
 
     expect(m.earlier).toEqual({
       cycles: 2,
-      cost: { usd: expect.closeTo(3.15, 10), approx: false, atLeast: false },
+      cost: { usd: expect.closeTo(3.15, 10), atLeast: false },
     });
     expect(m.total?.usd).toBeCloseTo(12.36, 10);
     expect(m.steps[1].cost?.usd).toBeCloseTo(1.79, 10);
@@ -1004,7 +1001,6 @@ describe("runModel costs", () => {
       stepCost + m.orchestrating.cost!.usd + m.earlier!.cost!.usd,
     ).toBeCloseTo(m.total!.usd, 10);
     expect(m.orchestrating.cost?.usd).toBeCloseTo(7.42, 10);
-    expect(m.orchestrating.cost?.approx).toBe(true);
     expect(m.orchestrating.cost?.atLeast).toBe(false);
   });
 
@@ -1022,15 +1018,13 @@ describe("runModel costs", () => {
       new Map(),
       NOW,
     );
-    expect(m.total).toEqual({ usd: 6, approx: false, atLeast: true });
+    expect(m.total).toEqual({ usd: 6, atLeast: true });
     expect(m.steps[1].cost).toEqual({
       usd: 1,
-      approx: false,
       atLeast: false,
     });
     expect(m.orchestrating.cost).toEqual({
       usd: 5,
-      approx: false,
       atLeast: true,
     });
     expect(m.steps.reduce((n, s) => n + (s.cost?.usd ?? 0), 0) + 5).toBe(6);
@@ -1317,7 +1311,7 @@ describe("runModel live placed subagents", () => {
       title: "plan-review",
       state: "done",
       ms: 2000,
-      cost: { usd: 0.4, approx: true, atLeast: false },
+      cost: { usd: 0.4, atLeast: false },
     });
     expect(rows[0].tokens).toBeUndefined();
     expect(m.steps[0].cost?.usd).toBeCloseTo(0.4, 10);
