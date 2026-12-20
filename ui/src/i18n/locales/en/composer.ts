@@ -5,6 +5,8 @@ const EN = String.fromCharCode(0x2002);
 // the start of a new session. Owned by the composer area.
 export const composer = {
   placeholder: "Describe a task or ask a question",
+  // The factory view: the page shows many agents, this box reaches one.
+  orchestratorPlaceholder: "Message the orchestrator",
   send: "Send message",
   queue: "Queue message",
   // While a turn runs: the message goes into it, or waits until after it.
