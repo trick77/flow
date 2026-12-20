@@ -13,7 +13,7 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 2px;
-  padding: 6px 6px 0;
+  padding: var(--dock-gap) 6px 0;
 }
 /* A picker never grows past the row: a long model label is cut with an
    ellipsis, its pill, effort and chevron stay whole. */
@@ -427,7 +427,7 @@ button.picker[aria-disabled="true"]:hover {
 }
 
 .comp-note {
-  margin: 8px 8px 0;
+  margin: var(--dock-gap) 8px 0;
   color: var(--color-faint);
   font-size: 0.6875rem;
   line-height: 1rem;
@@ -1029,8 +1029,12 @@ button.picker[aria-disabled="true"]:hover {
   display: flex;
   justify-content: center;
   width: 100%;
-  padding-bottom: 16px;
+  padding-bottom: var(--dock-gap);
   background: var(--color-bg);
+}
+/* The specs or ideas below are another group, not a row of the composer. */
+.new-start__dock + .ideas {
+  padding-top: 18px;
 }
 .new-start__comp {
   width: 100%;
@@ -1561,7 +1565,7 @@ button.picker[aria-disabled="true"]:hover {
 }
 /* In line with the pickers above it; it wraps between two roles. */
 .comp-note.who-does {
-  margin: 4px 14px 0;
+  margin: var(--dock-gap) 14px 0;
   color: var(--color-muted);
   text-align: left;
 }
