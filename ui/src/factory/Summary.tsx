@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -8,6 +9,7 @@ import type {
 import type { Now } from "../course/model";
 import { useStepName } from "../course/Marks";
 import { formatDuration, formatNumber, formatTime } from "../i18n/format";
+import { Icon } from "../shell/Icon";
 import { moneyText, modelName } from "./Run";
 import type { RunModel } from "./model";
 
@@ -61,12 +63,16 @@ export function Summary({
   run,
   usage,
   now,
+  roles,
   catalog,
 }: {
   session: SessionSummary;
   run: RunModel;
   usage: { stale: boolean; failed: boolean };
   now: Now | undefined;
+  // Who does what on which model: worth knowing, not worth showing always
+  // (owner decision), so it folds out.
+  roles?: ReactNode;
   catalog: AgentCatalog | undefined;
 }) {
   const { t } = useTranslation("factory");
@@ -117,6 +123,15 @@ export function Summary({
             ))}
           </div>
         </div>
+      )}
+      {roles && (
+        <details className="brk">
+          <summary className="brk-h">
+            {t("roles")}
+            <Icon name="chevRight" className="fchev" />
+          </summary>
+          {roles}
+        </details>
       )}
     </div>
   );

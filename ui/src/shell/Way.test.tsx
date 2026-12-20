@@ -2,7 +2,7 @@ import { fireEvent, render, renderHook, screen } from "@testing-library/react";
 
 import type { AgentCatalog, SessionSummary } from "../api/types.gen";
 import { RecapLine, RecapNote } from "./Recap";
-import { useWayView } from "./Way";
+import { useWayView, WayRoles } from "./Way";
 
 const EN = String.fromCharCode(0x2002);
 const sep = `${EN}·${EN}`;
@@ -193,6 +193,33 @@ describe("useWayView", () => {
       "DeepSeek Flash",
       "MiMo-V2.6-Pro",
     ]);
+  });
+});
+
+describe("WayRoles", () => {
+  it("lists the roles with their costs, and what no role covers", () => {
+    const { result } = renderHook(() =>
+      useWayView(
+        s({
+          fromSpec: true,
+          role: "orchestrator",
+          composition: "orchestrated-opencode",
+        }),
+        catalog,
+        (roles) => ({
+          roles: roles.map((r) => (r.name === "implementer" ? "$0.42" : "–")),
+          other: "$0.05",
+        }),
+      ),
+    );
+    const { container } = render(<WayRoles roles={result.current!.roles} />);
+    expect(container.querySelectorAll(".way-cost")).toHaveLength(8);
+    expect(screen.getByText("Implementer").parentElement).toHaveTextContent(
+      /\$0\.42$/,
+    );
+    expect(screen.getByText("Other").parentElement).toHaveTextContent(
+      "Otheragents without a role$0.05",
+    );
   });
 });
 

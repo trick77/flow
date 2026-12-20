@@ -1,6 +1,7 @@
 export { FactoryView } from "./FactoryView";
 export type { FactoryViewProps } from "./FactoryView";
-export { runModel, liveAgents, latest } from "./model";
+export { moneyText } from "./Run";
+export { runModel, roleCosts, liveAgents, latest } from "./model";
 export type {
   Money,
   RunLine,

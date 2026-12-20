@@ -15,9 +15,18 @@ import { compositionShortKey, ladderOf, wayOf, type Way } from "./wayOf";
 interface WayRole {
   name: string;
   model: string;
-  via: string;
+  via?: string;
   note?: string;
+  // What it cost, ready to show; only where the host knows (the factory).
+  cost?: string;
 }
+
+// WayCosts gives the roles of a composition their costs, in their order, and
+// what no role covers (other), if anything.
+export type WayCosts = (roles: readonly { name: string; model: string }[]) => {
+  roles: string[];
+  other?: string;
+};
 
 // WayView is a session's way as the recap's meta line shows it, its words
 // ready: the line ("Reviewed · DeepSeek"), a sentence, the ladder of what
@@ -71,10 +80,12 @@ function compositionIn(
 }
 
 // useWayView is the session's way, its words and roles from the catalog;
-// undefined for a session another one started.
+// undefined for a session another one started. costs: an orchestrated
+// build's roles carry what they cost.
 export function useWayView(
   session: SessionSummary,
   catalog: AgentCatalog | undefined,
+  costs?: WayCosts,
 ): WayView | undefined {
   const { t } = useTranslation("shell");
   const { t: tc } = useTranslation("common");
@@ -89,6 +100,10 @@ export function useWayView(
     const key = compositionShortKey(session.composition);
     what = key ? tc(key) : (session.composition ?? "");
     const found = compositionIn(catalog, session.composition || ORCHESTRATED);
+    const listed = found
+      ? [found.composition.orchestrator, ...found.composition.subagents]
+      : [{ name: "orchestrator", model: session.model }];
+    const spent = costs?.(listed);
     roles = found
       ? [found.composition.orchestrator, ...found.composition.subagents].map(
           (r, i) => {
@@ -108,6 +123,7 @@ export function useWayView(
                   ? agentName(r.provider ?? found.provider)
                   : t("waySubagent"),
               note: r.session ? t("wayOwnSession") : undefined,
+              cost: spent?.roles[i],
             };
           },
         )
@@ -116,8 +132,15 @@ export function useWayView(
             name: t("wayRoleOrchestrator"),
             model: own,
             via: agentName(session.provider),
+            cost: spent?.roles[0],
           },
         ];
+    if (spent?.other !== undefined)
+      roles.push({
+        name: t("wayRoleOther"),
+        model: t("wayOtherAgents"),
+        cost: spent.other,
+      });
   } else {
     roles = [
       { name: t("wayRoleModel"), model: own, via: agentName(session.provider) },
@@ -159,6 +182,32 @@ export function useWayView(
   };
 }
 
+// WayRoles is who does the work, on which model, and what it cost where
+// known: in the recap's detail, and in the factory's narrow Summary card,
+// where the cost takes the note's room.
+export function WayRoles({ roles }: { roles: readonly WayRole[] }) {
+  const { t } = useTranslation("shell");
+  const costs = roles.some((r) => r.cost !== undefined);
+  return (
+    <dl className={costs ? "way-roles costs" : "way-roles"}>
+      {roles.map((r, i) => (
+        <div key={i}>
+          <dt>{r.name}</dt>
+          <dd>
+            <span className="way-model">{r.model}</span>
+            {r.via && t("waySeparator")}
+            {r.via}
+            {r.note && !costs && (
+              <span className="way-role-note">{r.note}</span>
+            )}
+          </dd>
+          {costs && <dd className="way-cost">{r.cost}</dd>}
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 // WayDetail is what guards the work and who does it.
 function WayDetail({ view }: { view: WayView }) {
   const { t } = useTranslation("shell");
@@ -194,19 +243,7 @@ function WayDetail({ view }: { view: WayView }) {
         ))}
       </ul>
       <div className="way-roles-lbl">{t("wayRoles")}</div>
-      <dl className="way-roles">
-        {view.roles.map((r, i) => (
-          <div key={i}>
-            <dt>{r.name}</dt>
-            <dd>
-              <span className="way-model">{r.model}</span>
-              {t("waySeparator")}
-              {r.via}
-              {r.note && <span className="way-role-note">{r.note}</span>}
-            </dd>
-          </div>
-        ))}
-      </dl>
+      <WayRoles roles={view.roles} />
     </>
   );
 }

@@ -22,12 +22,13 @@ import {
   isToday,
 } from "../i18n/format";
 import { Icon } from "../shell/Icon";
-import { OpenSession, SessionLink } from "../timeline/SessionLink";
+import { MainSession, OpenSession, SessionLink } from "../timeline/SessionLink";
 import type { Money, PassLine, RunLine, RunModel, StepLine } from "./model";
 
 export function moneyText(money: Money | undefined): string {
   if (!money) return "–";
-  return `${money.atLeast ? "≥" : ""}${formatUsd(money.usd)}`;
+  const mark = money.atLeast ? "≥" : money.atMost ? "≤" : "";
+  return `${mark}${formatUsd(money.usd)}`;
 }
 
 export function modelName(
@@ -240,9 +241,21 @@ function StepRow({
     wait: st.key === waitKey && "bare",
   });
   const duration = st.ms !== undefined ? formatDuration(st.ms) : undefined;
-  const meta = [fact, duration].filter(Boolean).join(" · ");
+  // "not yet" is the empty dot's to say (owner decision), in words only to a
+  // screen reader.
+  const notYet = fact === t("state.pending");
+  const meta = [notYet ? undefined : fact, duration]
+    .filter(Boolean)
+    .join(" · ");
   const expandable = st.passes.length > 0 || st.runs.length > 0;
   const model = modelName(catalog, st.model, st.step.provider);
+  // The spec session's link, only while the session is there to open.
+  const mainOf = useContext(MainSession);
+  const spec =
+    st.step.spec &&
+    (mainOf === null || mainOf(st.step.spec.sessionId) !== undefined)
+      ? st.step.spec
+      : undefined;
 
   const line = (
     <>
@@ -269,12 +282,13 @@ function StepRow({
           </span>
         )}
         {expandable && <Icon name="chevRight" className="fchev" />}
-        {(meta || st.step.spec) && (
+        {notYet && <span className="sr-only">{fact}</span>}
+        {(meta || spec) && (
           <div className="s">
             {meta}
-            {meta && st.step.spec && <Sep />}
-            {st.step.spec && (
-              <SessionLink id={st.step.spec.sessionId} className="flnk">
+            {meta && spec && <Sep />}
+            {spec && (
+              <SessionLink id={spec.sessionId} className="flnk">
                 {t("open", { ns: "factory" })}
               </SessionLink>
             )}

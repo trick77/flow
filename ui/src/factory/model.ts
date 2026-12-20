@@ -29,9 +29,12 @@ import type { Folded, TimelineItem, ToolRow } from "../timeline/fold";
 // Money is an amount in US dollars as the factory view shows it. atLeast: an
 // unpriced turn is in it (a lower bound, marked ≥). That a subagent's share
 // of a turn is an estimate is not marked: only clutter (owner decision).
+// atMost: another's share that is not known is in it (an upper bound, marked
+// ≤); never with atLeast.
 export interface Money {
   usd: number;
   atLeast: boolean;
+  atMost?: boolean;
 }
 
 // RunLine is a child session or a subagent unit under a step.
@@ -509,6 +512,96 @@ function sumCosts(costs: readonly Money[]): Money | undefined {
   return {
     usd: costs.reduce((n, c) => n + c.usd, 0),
     atLeast: costs.some((c) => c.atLeast),
+  };
+}
+
+// CostRole is a composition's role as its cost is told apart: a name may come
+// once per model (several plan reviewers).
+export interface CostRole {
+  name: string;
+  model: string;
+}
+
+// roleOf is the role a started session filled, by the composition's names;
+// undefined for a member of the spec and build group and for a session with
+// worktrees of its own, which no role covers.
+function roleOf(s: UsageStarted): string | undefined {
+  if (s.link !== undefined) return undefined;
+  if (s.reviewRole === "plan-reviewer") return "plan-reviewer";
+  if (s.reviewRole === "reviewer") return "code-reviewer";
+  return s.worksIn !== undefined ? "implementer" : undefined;
+}
+
+// RoleCosts is the costs of a composition's roles, in their order, and what
+// no role covers (other): the agents a role's subagent started itself, a
+// call of another kind, a session that fits no role.
+export interface RoleCosts {
+  roles: (Money | undefined)[];
+  other?: Money;
+}
+
+// roleCosts splits the whole session's cost over the roles: a role's are the
+// subagent calls of its kind and the sessions it ran in, the orchestrator's
+// its own turns less their subagents' shares. A call without a share (a
+// background one) leaves its cost in the orchestrator's, then an upper
+// bound. Undefined where the ledger knows nothing of a role.
+export function roleCosts(
+  usage: SessionUsage | undefined,
+  roles: readonly CostRole[],
+): RoleCosts {
+  if (!usage) return { roles: roles.map(() => undefined) };
+  const calls = (usage.turns ?? []).flatMap((t) => t.subagents);
+  // The role's index, -1: none. A name listed once per model is told apart
+  // by the model; a subagent call does not name its own.
+  const indexOf = (name: string | undefined, model?: string) => {
+    const named = roles.flatMap((r, i) =>
+      r.name === name && r.name !== "orchestrator" ? [i] : [],
+    );
+    if (named.length === 1) return named[0];
+    return named.find((i) => roles[i].model === model) ?? -1;
+  };
+  const parts = [
+    ...calls.map((sa) => ({
+      at: indexOf(sa.agentType),
+      usd: sa.costUsd,
+      atLeast: sa.costUsd === undefined,
+    })),
+    ...usage.started
+      .filter((s) => s.link === undefined)
+      .map((s) => ({
+        at: indexOf(roleOf(s), s.model),
+        usd: s.totals.costUsd,
+        atLeast: s.totals.unreportedTurns > 0,
+      })),
+  ];
+  const sumOf = (at: number): Money | undefined => {
+    const mine = parts.filter((p) => p.at === at);
+    if (mine.every((p) => p.usd === undefined)) return undefined;
+    return {
+      usd: mine.reduce((n, p) => n + (p.usd ?? 0), 0),
+      atLeast: mine.some((p) => p.atLeast),
+    };
+  };
+  const orchestrator = (): Money | undefined => {
+    if (usage.totals.costUsd === undefined) return undefined;
+    const atLeast = usage.totals.unreportedTurns > 0;
+    const atMost = calls.some((sa) => sa.costUsd === undefined);
+    // Bounded on neither side: no figure at all.
+    if (atLeast && atMost) return undefined;
+    return {
+      usd:
+        usage.totals.costUsd -
+        calls.reduce((n, sa) => n + (sa.costUsd ?? 0), 0),
+      atLeast,
+      ...(atMost && { atMost }),
+    };
+  };
+  const other = sumOf(-1);
+  return {
+    roles: roles.map((r, i) =>
+      r.name === "orchestrator" ? orchestrator() : sumOf(i),
+    ),
+    ...(other !== undefined && { other }),
   };
 }
 

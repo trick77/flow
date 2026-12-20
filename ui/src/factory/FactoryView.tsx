@@ -30,6 +30,8 @@ export interface FactoryViewProps {
   sending?: boolean;
   conversation: ReactNode;
   composer: ReactNode;
+  // The composition's roles, for the Summary card.
+  roles?: ReactNode;
   catalog?: AgentCatalog;
 }
 
@@ -46,6 +48,7 @@ export function FactoryView({
   sending = false,
   conversation,
   composer,
+  roles,
   catalog: catalogProp,
 }: FactoryViewProps) {
   const { t } = useTranslation("factory");
@@ -158,6 +161,7 @@ export function FactoryView({
                 run={run}
                 usage={usage}
                 now={now}
+                roles={roles}
                 catalog={catalog}
               />
               <div className={nextWaiting ? "box-card card-you" : "box-card"}>

@@ -741,8 +741,16 @@
   gap: 2px 12px;
   margin: 4px 0 0;
 }
+.way-roles.costs {
+  grid-template-columns: auto 1fr auto;
+}
 .way-roles > div {
   display: contents;
+}
+.way-roles .way-cost {
+  color: var(--color-ink);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 .way-roles dt {
   color: var(--color-muted);

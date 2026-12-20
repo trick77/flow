@@ -609,7 +609,7 @@ describe("SessionView", () => {
       const { es } = open(lead({ steps }, "factory-send", { status: "idle" }));
       await screen.findByText("Run");
       const box = screen.getByPlaceholderText(
-        resources.en.composer.placeholder,
+        resources.en.composer.orchestratorPlaceholder,
       );
       fireEvent.change(box, {
         target: { value: "keep the composer on the page" },
@@ -668,6 +668,19 @@ describe("SessionView", () => {
       await screen.findByText(/Stopped at Gate/);
       expect(nextCard()).toHaveTextContent(/Stopped at Gate/);
       expect(screen.getAllByText(/waiting on/i)).toHaveLength(1);
+    });
+
+    it("folds the roles out of the Summary card, not with the recap", async () => {
+      open(lead({ steps }, "way-run", { recap: "Units merged.", recapAt: at }));
+      await screen.findByText("Run");
+      expect(screen.queryByRole("button", { name: /^Reviewed/ })).toBeNull();
+      // The composer's composition is a name, nothing to click.
+      expect(screen.queryByRole("button", { name: /^Model: / })).toBeNull();
+      const roles = screen.getByText("Who does what").closest("details")!;
+      expect(roles.open).toBe(false);
+      expect(within(roles).getByText("Orchestrator")).not.toBeVisible();
+      fireEvent.click(screen.getByText("Who does what"));
+      expect(within(roles).getByText("Orchestrator")).toBeVisible();
     });
 
     it("shows the mock review wait in the Next card", async () => {
@@ -899,8 +912,12 @@ describe("SessionView", () => {
         .mockResolvedValueOnce(usageWith(1, 1, "2026-12-12T09:00:00Z"))
         .mockResolvedValue(usageWith(2, 2.5, asOf));
       const { es } = open(lead({ steps }, "factory-usage"));
+      // The facts alone: the roles folded below them carry costs too.
       const summaryCard = () =>
-        screen.getByText("Summary").closest(".box-card") as HTMLElement;
+        screen
+          .getByText("Summary")
+          .closest(".box-card")!
+          .querySelector(".facts") as HTMLElement;
       await within(summaryCard()).findByText("$1.00");
       expect(api.getSessionUsage).toHaveBeenCalledWith("factory-usage", {
         turns: true,

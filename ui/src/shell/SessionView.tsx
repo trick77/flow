@@ -39,6 +39,8 @@ import {
   FactoryView,
   latest,
   liveAgents,
+  moneyText,
+  roleCosts,
   runModel,
   useRunUsage,
 } from "../factory";
@@ -113,7 +115,7 @@ import {
   type BuildWay,
 } from "../course/BuildChoice";
 import { FrozenBar, SpecMark } from "./SpecBar";
-import { useWayView } from "./Way";
+import { useWayView, WayRoles } from "./Way";
 import type { Recap } from "./Recap";
 import { buildOf, specFrozen, type SpecLinks } from "./specs";
 import { useSay, waitOf, WaitingOn, WaitLine } from "../course/WaitLine";
@@ -958,6 +960,13 @@ function FactoryHost({
     () => runModel(session, started, read.usage, live, nowMs),
     [session, started, read.usage, live, nowMs],
   );
+  const way = useWayView(session, catalog, (roles) => {
+    const costs = roleCosts(read.usage, roles);
+    return {
+      roles: costs.roles.map(moneyText),
+      other: costs.other && moneyText(costs.other),
+    };
+  });
   const latestView = useMemo(() => latest(shown.items), [shown.items]);
   return (
     <FactoryView
@@ -972,6 +981,7 @@ function FactoryHost({
       asks={asks}
       sending={sending}
       conversation={conversation}
+      roles={way && <WayRoles roles={way.roles} />}
       composer={composer}
       catalog={catalog}
     />
@@ -1621,7 +1631,9 @@ function MainView({
     text: session.recap,
     at: session.recapAt,
     pinned: Boolean(downState),
-    way,
+    // The factory view's stations show the way; its roles fold out
+    // of the Summary card (FactoryHost).
+    way: orchestrator ? undefined : way,
   };
   const sandboxNotice = downState ? (
     <SandboxNotice
