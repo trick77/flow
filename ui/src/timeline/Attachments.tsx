@@ -54,7 +54,9 @@ function NameChip({ name }: { name: string }) {
   );
 }
 
-// download hands the bytes over as a file of the attachment's name.
+// download hands the bytes over as a file of the attachment's name. The URL
+// is revoked long after the click: Firefox and Safari start a blob download
+// asynchronously and fail on a URL revoked in the same tick.
 function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -63,7 +65,7 @@ function download(blob: Blob, name: string) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 40_000);
 }
 
 // PdfChip: a PDF named, never shown. A click reads its bytes and downloads
