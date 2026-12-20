@@ -613,6 +613,11 @@
   font-size: 0.9375rem;
 }
 
+/* The card has the colour inline code is usually set off with. */
+.factory .word .answer :not(pre) > code {
+  background: var(--color-bg);
+}
+
 .factory .word .moved > * {
   margin-top: 12px;
 }
