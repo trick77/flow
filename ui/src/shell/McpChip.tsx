@@ -32,10 +32,10 @@ const statusTones: Record<McpServerStatus, string> = {
 const broken = (s: McpServerState) =>
   s.status === "failed" || s.status === "needs-auth";
 
-// McpChip is the session's MCP servers as the agent last reported them
-// (mcp.status): "MCP n/m", n of the m servers besides flow connected, red
-// when one failed or needs sign-in. Its popover lists each server. No
-// report or only flow: no chip.
+// McpChip warns that an MCP server besides flow failed or needs sign-in, as
+// the agent last reported them (mcp.status): "MCP n/m", n of the m servers
+// connected. Its popover lists each server. While none is broken there is
+// no chip: working servers are not worth the header's room (owner decision).
 export function McpChip({ servers }: { servers?: readonly McpServerState[] }) {
   const { t } = useTranslation("shell");
   const { open, setOpen, wrap, menu, button, onKeyDown } = useMenu();
@@ -43,11 +43,10 @@ export function McpChip({ servers }: { servers?: readonly McpServerState[] }) {
   const shown = (servers ?? [])
     .filter((s) => s.name !== OWN)
     .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  if (shown.length === 0) return null;
+  if (!shown.some(broken)) return null;
 
   const m = shown.length;
   const n = shown.filter((s) => s.status === "connected").length;
-  const tone = shown.some(broken) ? "tone-failed" : n === m ? "tone-warm" : "";
   const counts = { n: formatNumber(n), m: formatNumber(m) };
 
   return (
@@ -55,7 +54,7 @@ export function McpChip({ servers }: { servers?: readonly McpServerState[] }) {
       <button
         ref={button}
         type="button"
-        className={`chip chip-btn mcp-chip ${tone}`}
+        className="chip chip-btn mcp-chip tone-failed"
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? popId : undefined}
