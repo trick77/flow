@@ -433,6 +433,14 @@
   display: none;
 }
 
+/* The factory view fills the centre below the header: its page scrolls, its
+   docked composer stays at the foot. */
+.center-body > .factory {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
 /* In place of the history while the session's sandbox does not run. */
 .confirm.sandbox-notice {
   flex: 0 0 auto;

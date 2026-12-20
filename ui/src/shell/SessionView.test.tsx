@@ -10,14 +10,20 @@ import {
 } from "@testing-library/react";
 
 import * as api from "../api";
-import type { Course, CourseStep, SessionSummary } from "../api/types.gen";
+import type {
+  AgentCatalog,
+  Course,
+  CourseStep,
+  SessionSummary,
+  SessionUsage,
+} from "../api/types.gen";
 import type { TypedEvent } from "../contract/events.gen";
+import { formatTime } from "../i18n/format";
 import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { mk } from "../test/flowEvents";
 import { foldEvents, type Folded } from "../timeline/fold";
-import { RevealContext } from "../timeline/reveal";
 import { OpenSession } from "../timeline/SessionLink";
 import { specLinks } from "./specs";
 import { emptyStream, reduceStream } from "../timeline/state";
@@ -38,6 +44,29 @@ import {
 vi.mock("../api", { spy: true });
 
 const shellEn = resources.en.shell;
+const factoryEn = resources.en.factory;
+
+const usageOf = (more: Partial<SessionUsage> = {}): SessionUsage => ({
+  sessionId: "s1",
+  provider: "claude",
+  totals: {
+    turns: 0,
+    unreportedTurns: 0,
+    durationMs: 0,
+    usage: {
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    },
+  },
+  models: [],
+  helpers: { calls: 0, inputTokens: 0, outputTokens: 0 },
+  started: [],
+  linked: [],
+  turns: [],
+  ...more,
+});
 
 function fold(events: TypedEvent[]): Folded {
   return foldEvents(
@@ -212,11 +241,16 @@ describe("SessionView", () => {
     FakeEventSource.reset();
     vi.stubGlobal("fetch", vi.fn(notFound));
     vi.mocked(api.listPreviews).mockResolvedValue({ items: [] });
+    vi.mocked(api.getSessionUsage).mockResolvedValue(usageOf());
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.mocked(api.listPreviews).mockReset();
+    vi.mocked(api.getSessionUsage).mockReset();
+    vi.mocked(api.sendMessage).mockReset();
+    vi.mocked(api.replyPlan).mockReset();
+    vi.mocked(api.overrideCourse).mockReset();
   });
 
   it("says a refused rename only while the view still stands", async () => {
@@ -446,167 +480,402 @@ describe("SessionView", () => {
       round: 1,
     });
     const steps = [pending("plan"), pending("units"), pending("merge")];
-    // Its own id per test: the stream's state outlives a test's mount.
-    const lead = (course: Course, id = "lead") =>
+    const at = "2026-12-12T08:00:00Z";
+    const lead = (
+      course: Course | undefined,
+      id = "lead",
+      more: Partial<SessionSummary> = {},
+    ) =>
       ({
         ...session,
         id,
         role: "orchestrator",
         status: "working",
-        course,
+        ...(course !== undefined ? { course } : {}),
+        ...more,
       }) as SessionSummary;
-    const run = (s: SessionSummary, tool = true, more: TypedEvent[] = []) => {
-      const { container } = render(
-        <SessionView
-          session={s}
-          sandbox={{ state: "warm" }}
-          EventSource={FakeEventSource}
-        />,
-      );
-      const es = FakeEventSource.forUrl(`/api/sessions/${s.id}/events`)[0];
+    const feed = (es: FakeEventSource, ...events: TypedEvent[]) =>
       act(() => {
         es.open();
-        es.emit(
-          "flow",
-          mk(
-            "message.user",
-            { messageId: "m1", text: "Build it", origin: "user" },
-            { seq: 1, ts: "2026-12-12T08:00:00Z" },
-          ),
-        );
-        es.emit(
-          "flow",
-          mk("turn.started", { messageId: "m1" }, { seq: 2, turn: "t1" }),
-        );
-        if (tool)
-          es.emit(
-            "flow",
-            mk(
-              "tool.started",
-              { toolId: "x1", name: "Read", kind: "read", path: "a/b.go" },
-              { seq: 3, turn: "t1" },
-            ),
-          );
-        for (const e of more) es.emit("flow", e);
+        for (const e of events) es.emit("flow", e);
         es.caughtUp();
       });
-      return container;
-    };
-
-    it("lays the course out in the stream: its marker, the result after the talk, the strip", async () => {
-      const units: Course = {
-        steps: [
-          { id: "plan", state: "done", round: 1 },
-          { id: "units", state: "running", round: 1 },
-          pending("merge"),
-        ],
-        spans: [{ step: "units", seq: 1, at: "2026-12-12T08:00:00Z" }],
-        units: [
-          {
-            id: "u1",
-            step: "units",
-            title: "ZH: Zurich",
-            state: "running",
-            at: "2026-12-12T08:00:00Z",
+    const usageWith = (
+      turns: number,
+      costUsd: number,
+      asOf?: string,
+    ): SessionUsage =>
+      usageOf({
+        ...(asOf !== undefined && { asOf }),
+        totals: {
+          turns,
+          unreportedTurns: 0,
+          durationMs: 0,
+          usage: {
+            inputTokens: 0,
+            outputTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
           },
-        ],
-      };
-      const container = run(lead(units, "result"), true, [
-        mk("course.updated", units as never, { seq: 4 }),
-      ]);
-      const table = await screen.findByRole("table");
-      expect(within(table).getByText("Zurich")).toBeInTheDocument();
-      const marker = container.querySelector(".tl .mk") as HTMLElement;
-      const ask = screen.getByText("Build it");
-      expect(marker.compareDocumentPosition(ask)).toBe(
-        Node.DOCUMENT_POSITION_FOLLOWING,
-      );
-      expect(ask.compareDocumentPosition(table)).toBe(
-        Node.DOCUMENT_POSITION_FOLLOWING,
-      );
-      // The slip in the column: a row with a pass opens its marker, one
-      // still to come is no button.
-      const slip = container.querySelector(".wo-col-in > nav") as HTMLElement;
-      expect(slip).toHaveAccessibleName("Work order");
-      expect(
-        [...slip.querySelectorAll(".wo-row .wo-nm")].map((e) => e.textContent),
-      ).toEqual(["Plan", "Units0/1", "Merge"]);
-      expect(within(slip).queryByRole("button", { name: /^Merge/ })).toBeNull();
-      fireEvent.click(within(slip).getByRole("button", { name: /^Units/ }));
-      expect(marker).toHaveAttribute("aria-expanded", "true");
-    });
+          costUsd,
+        },
+      });
+    const nextCard = () =>
+      screen.getByText("Next").closest(".box-card") as HTMLElement;
+    const conversation = () =>
+      screen.getByText("Conversation").closest("details") as HTMLElement;
 
-    it("says in the composer's bar that the agents work, with no status box", async () => {
-      const container = run(lead({ steps }, "bar-working"));
-      await screen.findByText("Build it");
-      const bar = container.querySelector(".comp-bar") as HTMLElement;
-      expect(within(bar).getByText("working")).toHaveClass("who", "who-work");
-      expect(
-        screen.queryByRole("region", { name: "Course status" }),
-      ).not.toBeInTheDocument();
-      expect(container.querySelector(".sb")).toBeNull();
-    });
-
-    it("puts the merge's wait line last and says the course waits on the owner", async () => {
-      const gated: Course = {
-        steps: [
-          { id: "units", state: "done", round: 1 },
-          { id: "gate", state: "done", round: 1 },
-          pending("merge"),
-        ],
-        spans: [
-          {
-            step: "units",
-            seq: 1,
-            at: "2026-12-12T08:00:00Z",
-            end: "2026-12-12T08:30:00Z",
-          },
-        ],
-        pull: { number: 20 },
-      };
-      const s = { ...lead(gated, "bar-you"), status: "idle" } as SessionSummary;
+    function open(
+      s: SessionSummary,
+      more: {
+        sessions?: readonly SessionSummary[];
+        started?: readonly SessionSummary[];
+        catalog?: AgentCatalog;
+      } = {},
+    ) {
+      const openSession = vi.fn();
       const { container } = render(
-        <SessionView
-          session={s}
-          sandbox={{ state: "warm" }}
-          EventSource={FakeEventSource}
-        />,
+        <OpenSession.Provider value={openSession}>
+          <SessionView
+            session={s}
+            sessions={more.sessions ?? [s]}
+            started={more.started}
+            projectName="flow"
+            catalog={more.catalog}
+            sandbox={{ state: "warm" }}
+            EventSource={FakeEventSource}
+          />
+        </OpenSession.Provider>,
       );
-      const es = FakeEventSource.forUrl("/api/sessions/bar-you/events")[0];
+      const es = FakeEventSource.forUrl(`/api/sessions/${s.id}/events`)[0];
+      return { container, openSession, es };
+    }
+
+    it("opens an orchestrator as the factory view, not the slip", async () => {
+      const { container } = open(lead({ steps }, "factory-open"));
+      await screen.findByText("Run");
+      expect(screen.getByText("Summary")).toBeInTheDocument();
+      expect(screen.getByText("Next")).toBeInTheDocument();
+      expect(
+        screen.getByText("Latest from the orchestrator"),
+      ).toBeInTheDocument();
+      expect(container.querySelector(".wo-col-in")).toBeNull();
+      expect(conversation()).not.toHaveAttribute("open");
+    });
+
+    it("shows an empty run card without a course yet", async () => {
+      const { container } = open(lead(undefined, "factory-empty"));
+      await screen.findByText("Run");
+      expect(container.querySelector(".tline .tl-row")).toBeNull();
+      expect(screen.getByText("Summary")).toBeInTheDocument();
+      expect(screen.getByText("Next")).toBeInTheDocument();
+    });
+
+    it("sends from the composer and shows the message and the answer in Latest", async () => {
+      vi.mocked(api.sendMessage).mockResolvedValue({
+        messageId: "m1",
+        queued: false,
+      });
+      const { es } = open(lead({ steps }, "factory-send", { status: "idle" }));
+      await screen.findByText("Run");
+      const box = screen.getByPlaceholderText(
+        resources.en.composer.placeholder,
+      );
+      fireEvent.change(box, {
+        target: { value: "keep the composer on the page" },
+      });
+      await act(async () => {
+        fireEvent.submit(box.closest("form") as HTMLFormElement);
+      });
+      expect(api.sendMessage).toHaveBeenCalledWith(
+        "factory-send",
+        expect.objectContaining({ text: "keep the composer on the page" }),
+      );
+      const latest = () =>
+        screen
+          .getByText("Latest from the orchestrator")
+          .closest(".box-card") as HTMLElement;
+      await waitFor(() =>
+        expect(
+          within(latest()).getByText(/keep the composer on the page/),
+        ).toBeInTheDocument(),
+      );
       act(() => {
-        es.open();
         es.emit(
           "flow",
           mk(
-            "message.user",
-            { messageId: "m1", text: "Build it", origin: "user" },
-            { seq: 1, ts: "2026-12-12T08:00:00Z" },
+            "assistant.text",
+            { blockId: "b", text: "Noted: the composer stays docked." },
+            { seq: 1, ts: at },
           ),
         );
-        es.emit(
-          "flow",
-          mk("turn.started", { messageId: "m1" }, { seq: 2, turn: "t1" }),
+      });
+      await waitFor(() =>
+        expect(
+          within(latest()).getByText("Noted: the composer stays docked."),
+        ).toBeInTheDocument(),
+      );
+    });
+
+    it("shows the mock review wait in the Next card", async () => {
+      const course: Course = {
+        steps: [
+          { id: "mock", state: "done", round: 1, at },
+          { id: "mock_review", state: "running", round: 1, at },
+        ],
+      };
+      const s = lead(course, "wait-mock", { status: "idle" });
+      open(s);
+      const button = await screen.findByRole("button", {
+        name: resources.en.course.act.lookGood,
+      });
+      expect(nextCard()).toContainElement(button);
+    });
+
+    it("shows the plan wait with Show plan and one Approve, conversation closed", async () => {
+      vi.mocked(api.replyPlan).mockResolvedValue(undefined);
+      const course: Course = {
+        steps: [
+          { id: "plan", state: "running", round: 1, version: 1 },
+          pending("plan_check"),
+        ],
+      };
+      const s = lead(course, "wait-plan", { status: "plan" });
+      const { es } = open(s);
+      expect(conversation()).not.toHaveAttribute("open");
+      const plan = {
+        requestId: "p1",
+        plan: "# A careful plan\n\nDo the thing.",
+      };
+      feed(es, mk("plan.proposed", plan, { seq: 1, ts: at }));
+      await screen.findByText(/Waiting on you.*approve the plan/);
+      const card = nextCard();
+      const show = within(card).getByText(factoryEn.showPlan);
+      expect(show.closest("details")).not.toHaveAttribute("open");
+      fireEvent.click(show);
+      expect(show.closest("details")).toHaveAttribute("open");
+      expect(
+        within(
+          card.querySelector("details.factory-plan") as HTMLElement,
+        ).getByRole("heading", { name: "A careful plan" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getAllByRole("button", {
+          name: resources.en.course.act.approve,
+        }),
+      ).toHaveLength(1);
+      expect(
+        screen.getAllByRole("button", {
+          name: resources.en.course.act.askChanges,
+        }),
+      ).toHaveLength(1);
+      expect(conversation()).not.toHaveAttribute("open");
+      fireEvent.click(
+        screen.getByRole("button", { name: resources.en.course.act.approve }),
+      );
+      await waitFor(() =>
+        expect(api.replyPlan).toHaveBeenCalledWith(
+          "wait-plan",
+          "p1",
+          expect.objectContaining({ decision: "approved" }),
+        ),
+      );
+    });
+
+    it("shows the merge wait with How far and Go in the Next card", async () => {
+      vi.mocked(api.sendMessage).mockResolvedValue({
+        messageId: "m1",
+        queued: false,
+      });
+      const course: Course = {
+        steps: [
+          { id: "units", state: "done", round: 1, at },
+          { id: "gate", state: "done", round: 1, at },
+          pending("merge"),
+          pending("release"),
+        ],
+        deployable: true,
+        pull: { number: 20 },
+      };
+      const s = lead(course, "wait-merge", { status: "idle" });
+      open(s);
+      const card = await screen.findByText("Next").then(nextCard);
+      expect(
+        await within(card).findByRole("radiogroup", {
+          name: resources.en.course.go.how,
+        }),
+      ).toBeInTheDocument();
+      const go = within(card).getByRole("button", {
+        name: resources.en.course.go.go,
+      });
+      await act(async () => fireEvent.click(go));
+      await waitFor(() =>
+        expect(api.sendMessage).toHaveBeenCalledWith(
+          "wait-merge",
+          expect.objectContaining({
+            go: expect.objectContaining({ through: "deploy" }),
+          }),
+        ),
+      );
+    });
+
+    it.each([
+      [
+        "release",
+        [
+          { id: "units", state: "done", round: 1, at },
+          { id: "gate", state: "done", round: 1, at },
+          { id: "merge", state: "done", round: 1, at },
+          pending("release"),
+        ] as CourseStep[],
+        resources.en.course.go.go,
+      ],
+      [
+        "deploy",
+        [
+          { id: "units", state: "done", round: 1, at },
+          { id: "gate", state: "done", round: 1, at },
+          { id: "merge", state: "done", round: 1, at },
+          { id: "release", state: "done", round: 1, at },
+          pending("deploy"),
+        ] as CourseStep[],
+        resources.en.course.act.deploy,
+      ],
+    ])(
+      "shows the %s wait in the Next card",
+      async (kind, courseSteps, action) => {
+        const s = lead(
+          { steps: courseSteps, deployable: true },
+          `wait-${kind}`,
+          { status: "idle" },
         );
+        open(s);
+        const button = await screen.findByRole("button", { name: action });
+        expect(nextCard()).toContainElement(button);
+      },
+    );
+
+    it("shows a refused merge in the Next card", async () => {
+      const head = "4f2a9c1bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+      const course: Course = {
+        head,
+        steps: [
+          { id: "units", state: "done", round: 1, count: 3 },
+          { id: "code_review", state: "missing", round: 1 },
+          { id: "gate", state: "done", round: 1, commit: head },
+          { id: "merge", state: "refused", round: 1 },
+        ],
+      };
+      const s = lead(course, "wait-refused", { status: "idle" });
+      open(s);
+      const card = await screen.findByText(/Merge refused: 1 stamp missing/);
+      expect(nextCard()).toContainElement(card);
+      expect(
+        within(nextCard()).getByRole("button", {
+          name: resources.en.course.askReview,
+        }),
+      ).toBeInTheDocument();
+    });
+
+    it("shows a child session's request in the Next card", async () => {
+      const s = lead({ steps }, "wait-child");
+      const kid = {
+        ...session,
+        id: "kid-request",
+        title: "Kid",
+        parentId: "wait-child",
+        status: "approval",
+      } as SessionSummary;
+      open(s, { started: [kid] });
+      const childStream = FakeEventSource.forUrl(
+        "/api/sessions/kid-request/events",
+      )[0];
+      feed(
+        childStream,
+        mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t" }),
+        mk(
+          "permission.requested",
+          {
+            requestId: "perm",
+            tool: "Bash",
+            kind: "command",
+            command: "make check",
+            mode: "auto",
+            canAlwaysAllow: true,
+          },
+          { seq: 2, turn: "t" },
+        ),
+      );
+      const group = await screen.findByRole("group", {
+        name: "Kid waits for you",
+      });
+      expect(nextCard()).toContainElement(group);
+      expect(
+        within(group).getByRole("button", {
+          name: resources.en.timeline.allowOnce,
+        }),
+      ).toBeInTheDocument();
+    });
+
+    it.each(["question", "approval"] as const)(
+      "opens the conversation by itself while status is %s",
+      async (status) => {
+        open(lead({ steps }, `factory-${status}`, { status }));
+        await screen.findByText("Run");
+        expect(conversation()).toHaveAttribute("open");
+        expect(
+          within(nextCard()).getByText(factoryEn.asks),
+        ).toBeInTheDocument();
+      },
+    );
+
+    it("does not open the conversation for status plan", async () => {
+      open(lead({ steps }, "factory-plan-status", { status: "plan" }));
+      await screen.findByText("Run");
+      expect(conversation()).not.toHaveAttribute("open");
+    });
+
+    it("re-reads usage after a turn end and shows the new total with as of", async () => {
+      const asOf = "2026-12-12T09:30:00Z";
+      vi.mocked(api.getSessionUsage)
+        .mockReset()
+        .mockResolvedValueOnce(usageWith(1, 1, "2026-12-12T09:00:00Z"))
+        .mockResolvedValue(usageWith(2, 2.5, asOf));
+      const { es } = open(lead({ steps }, "factory-usage"));
+      const summaryCard = () =>
+        screen.getByText("Summary").closest(".box-card") as HTMLElement;
+      await within(summaryCard()).findByText("$1.00");
+      expect(api.getSessionUsage).toHaveBeenCalledWith("factory-usage", {
+        turns: true,
+      });
+      feed(
+        es,
+        mk(
+          "message.user",
+          { messageId: "m1", text: "Go", origin: "user" },
+          { seq: 1, ts: at },
+        ),
+        mk("turn.started", { messageId: "m1" }, { seq: 2, turn: "t1", ts: at }),
+      );
+      act(() => {
         es.emit(
           "flow",
           mk(
             "turn.ended",
             { outcome: "completed", durationMs: 1000 },
-            { seq: 3, turn: "t1" },
+            { seq: 3, turn: "t1", ts: "2026-12-12T09:30:00Z" },
           ),
         );
-        es.emit("flow", mk("session.status", { status: "idle" }, { seq: 4 }));
-        es.caughtUp();
       });
-      const merge = await screen.findByRole("button", { name: "Merge #20" });
-      expect(screen.getByText("Build it").compareDocumentPosition(merge)).toBe(
-        Node.DOCUMENT_POSITION_FOLLOWING,
-      );
-      const bar = container.querySelector(".comp-bar") as HTMLElement;
-      expect(within(bar).getByText("waiting on: you")).toHaveClass(
-        "who",
-        "who-you",
-      );
+      await within(summaryCard()).findByText("$2.50");
+      expect(
+        within(summaryCard()).getByText(
+          new RegExp(`as of ${formatTime(new Date(asOf))}`),
+        ),
+      ).toBeInTheDocument();
+      expect(
+        vi.mocked(api.getSessionUsage).mock.calls.length,
+      ).toBeGreaterThanOrEqual(2);
     });
   });
 
@@ -724,13 +993,11 @@ describe("SessionView", () => {
     // build's own steps.
     const ROWS = ["Planv3", "Plan check", "Units1/2", "Merge"];
 
-    it("shows a unit session the build's slip marked at its unit, its own recap and the bar to the build", async () => {
+    it("shows an orchestrator's child its stream and recap, without the slip", async () => {
       const openSession = vi.fn();
       const container = child(unitKid, build, sessions, openSession);
       await screen.findByText("On it");
-      const slip = slipOfPage(container);
-      expect(rowNames(slip)).toEqual(ROWS);
-      expect(within(slip).getByText("this session: U2")).toBeInTheDocument();
+      expect(slipOfPage(container)).toBeNull();
       expect(screen.getByText("read-only")).toHaveClass("spec-mark");
       expect(
         screen.getAllByText("The step reads the target now.").length,
@@ -741,18 +1008,12 @@ describe("SessionView", () => {
       ).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Open the build" }));
       expect(openSession).toHaveBeenLastCalledWith("wo-build");
-      // A row goes where its step happened: the plan to the spec, Merge
-      // (still to come) nowhere, the child's own row nowhere else.
-      fireEvent.click(within(slip).getByRole("button", { name: /^Plan ?v3/ }));
-      expect(openSession).toHaveBeenLastCalledWith("wo-spec");
-      expect(within(slip).queryByRole("button", { name: /^Units/ })).toBeNull();
-      expect(within(slip).queryByRole("button", { name: /^Merge/ })).toBeNull();
     });
 
-    it("draws the slip on a child as on its lead's page, but for the mark", async () => {
+    it("shows an orchestrator lead as the factory view while its child has no slip", async () => {
       const kid = child(unitKid, build, sessions);
       await screen.findByText("On it");
-      const onChild = slipOfPage(kid).cloneNode(true) as HTMLElement;
+      expect(slipOfPage(kid)).toBeNull();
       cleanup();
       const { container } = render(
         <SessionView
@@ -764,16 +1025,9 @@ describe("SessionView", () => {
         />,
       );
       live("wo-build");
-      await screen.findByText("On it");
-      const onLead = slipOfPage(container);
-      for (const e of onChild.querySelectorAll(".wo-f.me")) e.remove();
-      for (const e of onChild.querySelectorAll(".here"))
-        e.classList.remove("here");
-      const stamps = (n: HTMLElement) =>
-        [...n.querySelectorAll(".wo-row")].map(
-          (r) => `${r.className}|${r.textContent}`,
-        );
-      expect(stamps(onChild)).toEqual(stamps(onLead));
+      await screen.findByText("Run");
+      expect(container.querySelector(".factory")).not.toBeNull();
+      expect(slipOfPage(container)).toBeNull();
     });
 
     it("leads a plan check of an unbuilt spec to the spec", async () => {
@@ -804,7 +1058,7 @@ describe("SessionView", () => {
       expect(openSession).toHaveBeenCalledWith("wo-spec2");
     });
 
-    it("shows a child the course does not place the slip, unmarked", async () => {
+    it("shows a child of an orchestrator without a slip", async () => {
       const stray = {
         ...session,
         id: "wo-stray",
@@ -813,9 +1067,8 @@ describe("SessionView", () => {
       } as SessionSummary;
       const container = child(stray, build, [...sessions, stray]);
       await screen.findByText("On it");
-      const slip = slipOfPage(container);
-      expect(rowNames(slip)).toContain("Units1/2");
-      expect(slip.querySelector(".wo-f.me, .wo-hm")).toBeNull();
+      expect(slipOfPage(container)).toBeNull();
+      expect(container.querySelector(".factory")).toBeNull();
       expect(
         screen.getByText("Started by the build. Talk to the build session."),
       ).toBeInTheDocument();
@@ -954,7 +1207,7 @@ describe("SessionView", () => {
       });
     });
 
-    describe("a Spec row naming a session", () => {
+    describe("an orchestrator lead's course", () => {
       const course: Course = {
         steps: [
           step("spec", "done", {
@@ -965,108 +1218,31 @@ describe("SessionView", () => {
         ],
         spans: [{ step: "spec", seq: 1, at }],
       };
-      // Its own id per test: the stream's state outlives a test's mount.
-      const leadPage = (id: string, more: readonly SessionSummary[]) => {
-        const lead = { ...build, id, course } as SessionSummary;
+
+      it("shows the spec step in the Run card, not on a work-order slip", async () => {
+        const lead = {
+          ...build,
+          id: "wo-factory-spec",
+          course,
+        } as SessionSummary;
         const openSession = vi.fn();
         const { container } = render(
           <OpenSession.Provider value={openSession}>
             <SessionView
               session={lead}
-              sessions={[lead, ...more]}
+              sessions={[lead]}
               sandbox={{ state: "warm" }}
               EventSource={FakeEventSource}
             />
           </OpenSession.Provider>,
         );
-        const es = FakeEventSource.forUrl(`/api/sessions/${id}/events`)[0];
-        act(() => {
-          es.open();
-          es.emit("flow", mk("course.updated", course as never, { seq: 1 }));
-          es.caughtUp();
-        });
-        return { container, openSession, lead };
-      };
-
-      it("opens its marker here when that session is not listed", async () => {
-        const { container, openSession } = leadPage("wo-unlisted", []);
-        const marker = await waitFor(() => {
-          const m = container.querySelector(".tl .mk");
-          expect(m).not.toBeNull();
-          return m as HTMLElement;
-        });
-        fireEvent.click(
-          within(slipOfPage(container)).getByRole("button", { name: /^Spec/ }),
-        );
-        expect(marker).toHaveAttribute("aria-expanded", "true");
+        await screen.findByText("Run");
+        expect(container.querySelector(".factory")).not.toBeNull();
+        expect(slipOfPage(container)).toBeNull();
+        expect(
+          screen.getByText("Spec", { selector: ".tl-step" }),
+        ).toBeInTheDocument();
         expect(openSession).not.toHaveBeenCalled();
-      });
-
-      it("opens that session when listed", async () => {
-        // Listed without a course: no planning replaces the Spec row.
-        const named = {
-          ...session,
-          id: "wo-named",
-          title: "Named spec",
-          kind: "spec",
-        } as SessionSummary;
-        const { container, openSession } = leadPage("wo-listed", [named]);
-        const slip = slipOfPage(container);
-        fireEvent.click(
-          await within(slip).findByRole("button", { name: /^Spec/ }),
-        );
-        expect(openSession).toHaveBeenCalledWith("wo-named");
-      });
-
-      it("is no button on a child's page when that session is not listed", async () => {
-        const lead = { ...build, id: "wo-unlisted-lead", course };
-        const kid = {
-          ...session,
-          id: "wo-unlisted-kid",
-          title: "Helper",
-          parentId: "wo-unlisted-lead",
-        } as SessionSummary;
-        const container = child(kid, lead, [lead, kid]);
-        await screen.findByText("On it");
-        const slip = slipOfPage(container);
-        expect(rowNames(slip)).toContain("Specv3");
-        expect(
-          within(slip).queryByRole("button", { name: /^Spec/ }),
-        ).toBeNull();
-      });
-
-      it("keeps a step next on the owner's word no button on a child's page", async () => {
-        const lead = {
-          ...build,
-          id: "wo-go-lead",
-          status: "working",
-          course: {
-            steps: [
-              step("units", "done", { at }),
-              step("gate", "done", { at }),
-              step("merge", "pending"),
-            ],
-            deployable: true,
-            go: { through: "deploy" },
-          },
-        } as SessionSummary;
-        const kid = {
-          ...session,
-          id: "wo-go-kid",
-          title: "Helper",
-          parentId: "wo-go-lead",
-        } as SessionSummary;
-        const container = child(kid, lead, [lead, kid], vi.fn());
-        await screen.findByText("On it");
-        const slip = slipOfPage(container);
-        expect(rowNames(slip)).toEqual(["Units", "Gate", "Merge", "Deploy"]);
-        expect(within(slip).getAllByText("next")).toHaveLength(2);
-        expect(
-          within(slip).queryByRole("button", { name: /^(Merge|Deploy)/ }),
-        ).toBeNull();
-        expect(
-          within(slip).getByRole("button", { name: /^Units/ }),
-        ).toBeEnabled();
       });
     });
 
@@ -1099,25 +1275,26 @@ describe("SessionView", () => {
       ).toHaveClass("wo-foot");
     });
 
-    it("marks the unit the sidebar shows in the build, until the ask ends", async () => {
-      const shown = (ask?: { toolId: string; n: number }) => (
-        <RevealContext.Provider value={ask}>
-          <SessionView
-            session={build}
-            sessions={sessions}
-            started={[unitKid]}
-            sandbox={{ state: "warm" }}
-            EventSource={FakeEventSource}
-          />
-        </RevealContext.Provider>
+    it("shows the build's units in the factory view", async () => {
+      const { container } = render(
+        <SessionView
+          session={build}
+          sessions={sessions}
+          started={[unitKid]}
+          sandbox={{ state: "warm" }}
+          EventSource={FakeEventSource}
+        />,
       );
-      const { container, rerender } = render(shown({ toolId: "wo-u1", n: 1 }));
       live("wo-build");
-      await screen.findByText("On it");
-      const slip = slipOfPage(container);
-      expect(within(slip).getByText("shown: U1 · Field")).toBeInTheDocument();
-      rerender(shown(undefined));
-      expect(within(slipOfPage(container)).queryByText(/^shown/)).toBeNull();
+      await screen.findByText("Run");
+      expect(container.querySelector(".factory")).not.toBeNull();
+      expect(slipOfPage(container)).toBeNull();
+      expect(
+        screen.getByText("Units", { selector: ".tl-step" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText("Deploy step reads the target"),
+      ).toBeInTheDocument();
     });
   });
 

@@ -176,12 +176,7 @@ export function FactoryView({
           </div>
         </div>
 
-        <div className="dock">
-          <div className="dock-in">
-            <div className="dock-slot">{composer}</div>
-            <span className="dock-pad" aria-hidden="true" />
-          </div>
-        </div>
+        <div className="dock factory-dock">{composer}</div>
       </div>
     </div>
   );

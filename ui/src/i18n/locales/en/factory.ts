@@ -39,6 +39,7 @@ export const factory = {
   next: "Next",
   asks: "Waiting on you · answer in the conversation",
   openConversation: "Open the conversation",
+  showPlan: "Show plan",
   waitingLine: "waiting on you",
   waitingNobodyLine: "waiting on: nobody",
   workingLine: "working",

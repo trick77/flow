@@ -230,11 +230,13 @@ function StepRow({
             {t("st.version", { n: formatNumber(st.version) })}
           </span>
         )}
-        {st.times !== undefined && st.times > 1 && (
-          <span className="x">
-            {t("st.times", { n: formatNumber(st.times) })}
-          </span>
-        )}
+        {st.times !== undefined &&
+          st.times > 1 &&
+          !(st.step.id === "plan" && st.version !== undefined) && (
+            <span className="x">
+              {t("st.times", { n: formatNumber(st.times) })}
+            </span>
+          )}
         {st.units && (
           <span className="x">
             {t("st.units", {

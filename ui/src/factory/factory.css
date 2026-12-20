@@ -61,6 +61,48 @@
   gap: 16px;
 }
 
+.factory .facts dt {
+  white-space: nowrap;
+}
+
+/* The wait line's chain and actions fit the side column. */
+.factory .d-side .wl {
+  padding: 9px 10px 9px 12px;
+}
+
+.factory .d-side .wl-acts {
+  flex: 1 1 100%;
+  margin-left: 0;
+}
+
+.factory .d-side .go-chain {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.factory .d-side .go-seg {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  padding: 4px 8px 5px 11px;
+  text-align: center;
+  text-overflow: ellipsis;
+}
+
+.factory .d-side .go-seg:first-child {
+  padding-left: 8px;
+}
+
+.factory .d-side .go-seg + .go-seg {
+  margin-left: -4px;
+}
+
+.factory .d-side .wl-acc {
+  padding: 0 4px 0 8px;
+}
+
 .factory .recap-line {
   display: block;
   margin: -8px 0 14px;
@@ -445,7 +487,7 @@
   min-width: 0;
 }
 
-.factory .dock-in {
+.factory .factory-dock .dock-in {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 16px;
@@ -453,19 +495,31 @@
   margin: 0 auto;
 }
 
-.factory .dock-slot {
+.factory .factory-dock .dock-in > * {
+  grid-column: 1;
   min-width: 0;
 }
 
-.factory .dock-pad {
-  display: none;
+.factory .factory-plan {
+  padding: 0 14px 12px;
+}
+
+.factory .factory-plan > summary {
+  cursor: pointer;
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+}
+
+.factory .factory-plan > summary:hover {
+  color: var(--color-ink);
+}
+
+.factory .factory-plan .card.plan {
+  margin-top: 8px;
 }
 
 @media (min-width: 1080px) {
-  .factory .dock-in {
+  .factory .factory-dock .dock-in {
     grid-template-columns: minmax(0, 1fr) 260px;
-  }
-  .factory .dock-pad {
-    display: block;
   }
 }
