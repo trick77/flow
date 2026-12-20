@@ -18,31 +18,33 @@ describe("McpChip", () => {
         servers={[
           flow,
           { name: "github", status: "connected", central: true },
-          { name: "notes", status: "pending", central: false },
+          { name: "notes", status: "failed", central: false },
         ]}
       />,
     );
     expect(chip()).toHaveAccessibleName("MCP servers: 1 of 2 connected");
     expect(chip()).toHaveTextContent("MCP1/2");
-    expect(chip()).not.toHaveClass("tone-failed");
   });
 
-  it("shows no chip without a report or with flow alone", () => {
+  it("shows no chip while no server besides flow is broken", () => {
     const { container, rerender } = render(<McpChip />);
     expect(container).toBeEmptyDOMElement();
     rerender(<McpChip servers={[]} />);
     expect(container).toBeEmptyDOMElement();
-    rerender(<McpChip servers={[flow]} />);
+    rerender(<McpChip servers={[{ ...flow, status: "failed" }]} />);
     expect(container).toBeEmptyDOMElement();
-  });
-
-  it("is green when all are connected", () => {
-    render(
+    rerender(
       <McpChip
-        servers={[flow, { name: "github", status: "connected", central: true }]}
+        servers={[
+          { ...flow, status: "failed" },
+          { name: "github", status: "connected", central: true },
+          { name: "linear", status: "pending", central: true },
+          { name: "notes", status: "disabled", central: false },
+          { name: "wiki", status: "unknown", central: false },
+        ]}
       />,
     );
-    expect(chip()).toHaveClass("tone-warm");
+    expect(container).toBeEmptyDOMElement();
   });
 
   it.each(["failed", "needs-auth"] as const)("is red with %s", (status) => {
@@ -56,18 +58,6 @@ describe("McpChip", () => {
       />,
     );
     expect(chip()).toHaveClass("tone-failed");
-  });
-
-  it("is not red when flow alone failed", () => {
-    render(
-      <McpChip
-        servers={[
-          { ...flow, status: "failed" },
-          { name: "github", status: "connected", central: true },
-        ]}
-      />,
-    );
-    expect(chip()).not.toHaveClass("tone-failed");
   });
 
   it("lists each server sorted, Escape closes and refocuses the chip", () => {

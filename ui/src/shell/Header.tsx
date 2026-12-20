@@ -251,8 +251,8 @@ function ReposMenu({
 }
 
 // Header: the crumb "project / title" (a child's has its main session's title
-// between them), the branch chip, the repos menu, the MCP chip and, at the right, the
-// session toggles (actions). The sandbox serves every
+// between them), the branch chip, the repos menu and, at the right, the MCP
+// chip while a server is broken and the session toggles (actions). The sandbox serves every
 // session: its state is in the sidebar, not here. With onRename the title
 // can be edited in place. On narrow screens the menu button opening the
 // sidebar comes first.
@@ -296,6 +296,9 @@ export function Header({
   onOpenRepo?: (repoId: string) => void;
 }) {
   const { t } = useTranslation("shell");
+  const reposMenu = repos && repos.length > 1 && (
+    <ReposMenu branch={branch} repos={repos} onOpen={onOpenRepo} />
+  );
   return (
     <header className="hdr">
       <MenuButton />
@@ -339,11 +342,12 @@ export function Header({
           <span className="mono">{shortBranch(branch)}</span>
         </span>
       )}
-      {repos && repos.length > 1 && (
-        <ReposMenu branch={branch} repos={repos} onOpen={onOpenRepo} />
-      )}
-      <McpChip servers={mcp} />
+      {branchChip && reposMenu}
       <span className="hdr-spacer" />
+      {/* Right of the spacer: a popover that opens to the left would be cut
+          off beside a short title. */}
+      {!branchChip && reposMenu}
+      <McpChip servers={mcp} />
       {actions}
     </header>
   );

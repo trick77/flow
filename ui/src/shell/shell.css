@@ -300,9 +300,6 @@
   position: relative;
   flex: 0 0 auto;
 }
-.mcp-chip.tone-warm {
-  color: var(--color-ink-warm);
-}
 .mcp-chip.tone-failed,
 .mcp-chip.tone-failed .mono {
   color: var(--color-danger);
