@@ -269,14 +269,6 @@ function RunRow({
                 <span>{formatDuration(run.ms)}</span>
               </>
             )}
-            {sessionId && (
-              <>
-                <Sep />
-                <span className="flnk" aria-hidden="true">
-                  {t("open")}
-                </span>
-              </>
-            )}
           </div>
         </div>
         <span className="tl-plain">
@@ -375,15 +367,7 @@ function ReviewerRow({
               {modelName(catalog, run.model) ?? t("unnamedRun")}
             </span>
           </RowName>
-          <div className="s">
-            {said}
-            {said && listed && <Sep />}
-            {listed && (
-              <span className="flnk" aria-hidden="true">
-                {said ? t("open") : sentence(t("open"))}
-              </span>
-            )}
-          </div>
+          {said && <div className="s">{said}</div>}
         </div>
         {run.cost && <span className="tl-plain">{moneyText(run.cost)}</span>}
       </div>
@@ -478,7 +462,15 @@ function StepRow({
   const line = (
     <>
       <div className="tl-step">
-        {st.breakdown ? tf("breakdown") : name(st.step.id, st.step.repo)}
+        {spec ? (
+          <SessionLink id={spec.sessionId} className="row-open">
+            {name(st.step.id)}
+          </SessionLink>
+        ) : st.breakdown ? (
+          tf("breakdown")
+        ) : (
+          name(st.step.id, st.step.repo)
+        )}
         {st.version !== undefined && (
           <span className="x">
             {t("st.version", { n: formatNumber(st.version) })}
@@ -502,19 +494,13 @@ function StepRow({
         {tag && <span className={`ftag ${tone}`}>{tag}</span>}
         {expandable && <Icon name="chevRight" className="fchev" />}
         {notYet && <span className="sr-only">{fact}</span>}
-        {(meta || spec) && (
+        {meta && (
           <div className="s">
             {said !== undefined && (
               <span className={tag && `ffact ${tone}`}>{said}</span>
             )}
             {said !== undefined && rest.length > 0 && SEP}
             {rest.join(SEP)}
-            {meta && spec && <Sep />}
-            {spec && (
-              <SessionLink id={spec.sessionId} className="flnk">
-                {t("open", { ns: "factory" })}
-              </SessionLink>
-            )}
           </div>
         )}
       </div>

@@ -293,10 +293,11 @@
   padding: 4px 0 4px 16px;
 }
 
-/* A run with a session: its name is the button, its ::after the whole row. The
+/* A row with a session: its name opens it, its ::after is the whole row. The
    fill reaches past the text on both sides, the text stays in its column. */
 .factory .row-open {
   padding: 0;
+  text-decoration: none;
   border: 0;
   background: none;
   color: inherit;
@@ -326,9 +327,13 @@
   outline: 2px solid var(--color-accent-strong);
 }
 
-.factory .subs > li:has(.row-open:hover) .flnk {
-  color: var(--color-ink);
-  text-decoration: underline;
+/* The spec's: its own line, without a word card under it. */
+.factory .tl-body > .tl-line {
+  position: relative;
+}
+
+.factory .tl-body > .tl-line .row-open::after {
+  inset: -4px -8px;
 }
 
 .factory .subs .tl-step {
@@ -398,20 +403,6 @@
 
 .factory .del {
   color: var(--color-danger);
-}
-
-.factory .flnk {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--color-ink-dim);
-  font: inherit;
-  cursor: pointer;
-}
-
-.factory .flnk:hover {
-  color: var(--color-ink);
-  text-decoration: underline;
 }
 
 /* The Run card's foot: Orchestrating, Earlier, Total. */

@@ -1444,7 +1444,7 @@ describe("SessionView", () => {
         await screen.findByText("Run");
         expect(container.querySelector(".factory")).not.toBeNull();
         expect(
-          screen.getByText("Spec", { selector: ".tl-step" }),
+          screen.getByText("Spec", { selector: ".tl-step *" }),
         ).toBeInTheDocument();
         expect(openSession).not.toHaveBeenCalled();
       });

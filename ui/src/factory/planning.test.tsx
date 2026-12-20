@@ -210,8 +210,8 @@ describe("a build's planning", () => {
     expect(r).toHaveTextContent("2 models");
     const runs = within(r).getAllByRole("listitem");
     expect(runs).toHaveLength(2);
-    expect(runs[0]).toHaveTextContent(/^DeepSeekNo objections·open$/);
-    expect(runs[1]).toHaveTextContent(/^MiMo5 objections·open$/);
+    expect(runs[0]).toHaveTextContent(/^DeepSeekNo objections$/);
+    expect(runs[1]).toHaveTextContent(/^MiMo5 objections$/);
   });
 
   it("gives every pass its counts by model", () => {
@@ -247,7 +247,7 @@ describe("a build's planning", () => {
       ]),
     );
     expect(within(row(c, 0)).getByRole("listitem")).toHaveTextContent(
-      /^DeepSeekOpen$/,
+      /^DeepSeek$/,
     );
   });
 
