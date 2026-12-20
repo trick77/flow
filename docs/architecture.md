@@ -79,8 +79,10 @@ against targeted escapes.
   subagent policy (an SDK hook, `PreToolUse`, refuses or rewrites a call before it runs); cost and usage
   baselines (the SDK reports running totals, a turn is the difference); the todo list (the Task tools report single
   items, the event is the whole list); schedules (the Stop hook and tool results each tell a part); the running
-  background tasks (the SDK lists them, stopping all means stopping each on the query); attachments (images go inline
-  into the SDK's message, the command carries only ids); the size caps (the host drops a line over `MaxLine`, so it
+  background tasks (the SDK lists them, stopping all means stopping each on the query); attachments (an image goes
+  into the SDK's message as an image block, a PDF as a `document` block — base64, `media_type` `application/pdf`,
+  `title` the file name — before the text of the user message, the model API reading the PDF's text and page images
+  itself, Flow extracting no text; the command carries only ids); the size caps (the host drops a line over `MaxLine`, so it
   must fit before it is written). Rule: nothing both harnesses need lives only in the sidecar; it has a host-side home
   or a Go twin held to it by a shared fixture (`limits.jsonl`, `pullrequest.jsonl`, `agenttype.jsonl`,
   `secretrequest.jsonl`, `attachments.jsonl`, `names.jsonl`).
@@ -404,7 +406,7 @@ against targeted escapes.
   before any host start: `message.send` of any origin (the owner's, a peer's `send_message`, a report), `send_now`,
   `shell.run`, `plan.reply`, `question.reply`, `settings.set` (`Update`'s model, effort, mode; `changeSettings`
   again under the lock,
-  a held change too) and an image upload. Open: reading, the title, flags, an interrupt, a queued message's removal,
+  a held change too) and an attachment upload. Open: reading, the title, flags, an interrupt, a queued message's removal,
   permission replies (they end what runs), archive. A peer's reply to it counts as delivered, a report
   to it as told, unsent. The create also stops the spec session's host unless a turn of it runs: a cron or wake-up
   the agent scheduled dies with it (the idle stop keeps a host with scheduled work). The owner's build (not a child's)
@@ -848,7 +850,7 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
 | work volume `/srv/flow-work/work/<project-dir>/.sessions/<name>/<repo>` | worktrees; agent cwd = the one worktree, or the session dir with several or none; an implementer session's `<name>` is empty, its cwd is its orchestrator's | spec; "Agent working directory"; unpushed work survives a rebuild |
 | work volume `/srv/flow-work/sessions/<id>/events.jsonl` | logs | outside work trees: no git noise, survives worktree removal and a rebuild |
 | work volume `/srv/flow-work/sessions/<id>/spec.json`, `/srv/flow-work/session-dirs/<project-dir>/<name>` | host spec; which session id owns a session directory | the log is served with no host running; no session adopts another's worktrees; a session resumes after a rebuild |
-| work volume `/srv/flow-work/sessions/<id>/attachments/<att>`, `attachments/.pending/<att>` | a session's image attachments (agent 0640 in agent 0750) | beside the log they belong to; kept on archive like it, removed with it (`DELETE /v1/sessions/{id}/log`) |
+| work volume `/srv/flow-work/sessions/<id>/attachments/<att>`, `attachments/.pending/<att>` | a session's attachments, an image or a PDF (agent 0640 in agent 0750) | beside the log they belong to; kept on archive like it, removed with it (`DELETE /v1/sessions/{id}/log`) |
 | work volume `/srv/flow-work/work/<project-dir>/.history/<yyyy-mm-dd>-<slug>-<id>.md` | an archived session's thread as text (agent 0640 in agent 0750), written by the log drop just before the log goes: head with title, project, branch, recap; then messages, the agent's texts, plans, questions and answers; no tool output, thinking or subagent text; over 1 MiB the middle is left out | provider-neutral, so Claude and OpenCode agents of the project grep it alike (the flow note names it); no search tool whose description would cost on every request; goes with the project directory |
 | root fs `/var/lib/flow/jobs/<id>.{log,json}` (root 0700) | setup scripts' logs and results | the result is the marker that a script ran; root's, so no planted link is followed |
 | root fs `/var/lib/flow/janitor/docker.json` (root 0600 in root 0700) | per named Docker volume since when no container references it and the live session directory a referencing container belonged to; per network since when no container is attached | Docker keeps no last use of either; on the root filesystem like Docker's objects, so a rebuild loses both together |
@@ -857,22 +859,43 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
 | image `/opt/ms-playwright` | Playwright's browsers | the volume is not mounted when the image is built |
 | tmpfs `/run/flow/` | sockets, `credentials/` (gh hosts.yml, provider env), `session-env/<id>.env` (root 0700: each host unit's EnvironmentFile), `secrets/<id>/<name>` and `secrets/<id>/.pending/<key>` (agent 0600 in agent 0700 directories, root 0711 above: a session's secrets and the values staged for its open secret requests, see 5), `projects.json` (the project list for `list_projects`), `preview.json` (root 0644: scheme, domain, port of preview addresses for `preview`; absent while previews are off, see 6), `preview-log/<id>.json` (root 0644 in root 0711: a session's preview request log for `preview`'s `requests`, see 6) | gone at reboot, never on disk |
 
-- **Attachments.** `PUT /v1/sessions/{id}/attachments/{att}` stores an image (PNG, JPEG, GIF or WebP by its bytes,
-  `flowdproto.AttachmentType`; at most 3.7 MB, which base64 keeps under the model API's 5 MB per image) as
-  pending; a `message.send` naming its id commits it (rename to
+- **Attachments.** `PUT /v1/sessions/{id}/attachments/{att}` stores an attachment: an image (PNG, JPEG, GIF or WebP)
+  or a PDF (`%PDF-`), by its bytes only — `flowdproto.AttachmentType`, a claimed type or extension is never trusted
+  (browser, server, flowd and the sidecar each check). At most 3.7 MB an image (`MaxAttachment`, which base64 keeps
+  under the model API's 5 MB per image), 15 MB a PDF (`MaxAttachmentPDF` = 15_000_000); server and flowd buffer up to
+  15 MB per upload before its type is known. It lands as pending; a `message.send` naming its id commits it (rename to
   `attachments/<att>`) before the command reaches the host, and one naming an id never uploaded is refused, so the
-  host and the log only ever see committed ones. A committed image is never replaced: a later put of its id keeps the
+  host and the log only ever see committed ones. A committed attachment is never replaced: a later put of its id keeps the
   bytes. A message takes at most 10, 20 MiB together (the files' real sizes, checked before anything moves). Pending
   ones older than 24 h go on the next put and on every stop; an archive drops `.pending` whole, and a session holds at
   most 40 pending ones (a re-put of one is fine). Events carry only references (id, name,
   type, size); `GET .../attachments/{att}` serves the committed bytes with no host running, an archived session's
-  too, since an archive keeps `attachments/` with `events.jsonl` and `spec.json`; `DELETE /v1/sessions/{id}/log`
+  too, since an archive keeps `attachments/` with `events.jsonl` and `spec.json`, so a PDF stays downloadable there
+  with no host; `DELETE /v1/sessions/{id}/log`
   removes them together later. flowd writes there through an
   `os.Root` and never follows a link the agent planted. The server's `uploadAttachment` checks the bytes itself
-  (too large, empty or no image: `invalid_request`) and starts a stopped sandbox, as a message does;
+  (too large, empty or neither an image nor a PDF: `invalid_request`) and starts a stopped sandbox, as a message does;
   `readAttachment` reads like the log (never starts one: `sandbox_unavailable`), detects the type again (bytes from
-  the sandbox are untrusted: no image is `not_found`) and serves them `nosniff`, sandboxed by CSP, cached immutable.
-  A first message at session create takes no attachments: the UI uploads and sends them after the create.
+  the sandbox are untrusted: neither an image nor a PDF is `not_found`) and serves them `nosniff`, sandboxed by CSP,
+  cached immutable: an image inline as before, a PDF as `application/pdf` with `Content-Disposition: attachment`, so
+  it is never rendered in Flow's origin. The browser may re-encode or scale an image; a PDF goes through unchanged.
+  A first message at session create takes no attachments: the UI uploads and sends them after the create. To OpenCode
+  the file goes with the prompt as it does for an image (`promptFiles`, a `file:` URI plus the name; the server
+  detects `application/pdf` from the bytes although the stored file has no extension); what the model then gets is
+  OpenCode's and the chosen model's business. Measured (OpenCode 2.6.5): for a model without PDF input the server does
+  not fail and puts no error or warning in the event stream; it tells the model
+  `Cannot read "<name>" (this model does not support pdf input)` together with the file's path, and the agent may then
+  read the file with its tools (it did: `pdftotext`, `pdfimages`), so such a model does not answer as if no PDF were
+  there, but the PDF is then not inline. Flow extracts no text as a substitute and does not block the attachment per
+  model. A PDF-capable OpenCode model could not be measured (the free tier's quota answered 429). Measured with the
+  Claude Agent SDK 0.3.353: a 14.7 MB PDF carries in one turn, a second 14.85 MB one in a follow-up message of the
+  same session too, and later turns still ran with the content known. Limits by design: base64 turns 15 MB into about
+  20 MB and the model API takes about 32 MB per request, so a large PDF can still fail a turn with the model's error,
+  which the owner sees in the timeline; the model API refuses very long PDFs (around 100 pages, more for some models)
+  and Flow counts no pages; after a compaction the agent knows only the summary, so the owner attaches the PDF again
+  for the exact wording (Flow does not replay it and names the agent no file path); a build session started from a
+  spec gets the plan, not the spec session's PDF; a message with an attachment cannot steer into a running turn (as
+  with images, it waits).
 - **Project namespace.** Every project's checkouts, worktrees and directory claims sit below its `<project-dir>`:
   session names are unique only per project, and the repository directory drops the owner (`owner1/foo` and
   `owner2/foo` are both `foo`). Within one project a second repository of the same name is refused when it is
