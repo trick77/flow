@@ -134,12 +134,16 @@ export function FactoryView({
                 {t("started", {
                   at: formatDateTime(new Date(session.createdAt)),
                 })}
-                {SEP}
-                <span className="lead-branch">
-                  <Icon name="branch" />
-                  <span className="sr-only">{t("branch")} </span>
-                  <span className="mono">{session.branch}</span>
-                </span>
+                {session.branch !== "" && (
+                  <>
+                    {SEP}
+                    <span className="lead-branch">
+                      <Icon name="branch" />
+                      <span className="sr-only">{t("branch")} </span>
+                      <span className="mono">{session.branch}</span>
+                    </span>
+                  </>
+                )}
               </p>
             </div>
             <span
