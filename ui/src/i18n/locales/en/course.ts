@@ -134,6 +134,15 @@ export const course = {
     deployOffer: "Released · deploy when you want",
     deployOfferMerged: "Merged · deploy when you want",
   },
+  // The same in the factory's Next card, whose page says already that it
+  // waits on the owner: the task alone.
+  waitBare: {
+    mockReview: "Look at the mock",
+    plan: "Approve the plan",
+    merge: "Merge next",
+    release: "Release next",
+    deploy: "Deploy next",
+  },
   // How far the owner's word goes from a merge or release wait: the steps
   // still to come as one chain, a Go that sends it. The sub-line says in
   // words what will happen; plain spaces around its middot (small text).
@@ -313,6 +322,11 @@ export const course = {
     planWait: "waiting on you · approve the plan",
     mergeWait: "waiting on you · #{{pr}} ready",
     mergeWaitNoPr: "waiting on you · merge next",
+    // The same at a station of the factory's run.
+    mockReviewBare: "look at the mock",
+    planBare: "approve the plan",
+    mergeBare: "#{{pr}} ready",
+    mergeBareNoPr: "merge next",
     // The plan version the last check read; stale: a newer one came since.
     read: "read v{{v}}",
     readStale: "read v{{read}} · the plan is v{{v}}",

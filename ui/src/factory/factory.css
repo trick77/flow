@@ -436,27 +436,25 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 0 14px 4px;
-  color: var(--color-ink-bright);
-  font-size: 0.875rem;
+  padding: 0 14px 12px;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
   overflow-wrap: anywhere;
 }
 
-.factory .next-line.run::before,
+/* Only a task is worth the bright ink, and its button follows close. */
+.factory .next-line.you {
+  padding-bottom: 4px;
+  color: var(--color-ink-bright);
+  font-size: 0.875rem;
+}
+
 .factory .next-line.you::before {
   content: "";
   flex: 0 0 auto;
   width: 7px;
   height: 7px;
   border-radius: 50%;
-}
-
-.factory .next-line.run::before {
-  background: var(--color-rain);
-  animation: status-pulse 1.4s ease-in-out infinite;
-}
-
-.factory .next-line.you::before {
   background: var(--color-sun);
 }
 

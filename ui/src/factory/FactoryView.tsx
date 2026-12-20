@@ -26,6 +26,8 @@ export interface FactoryViewProps {
   latest: ReturnType<typeof latest>;
   next?: ReactNode;
   asks?: boolean;
+  // sending: the owner's message is on its way; the run waits on them no more.
+  sending?: boolean;
   conversation: ReactNode;
   composer: ReactNode;
   catalog?: AgentCatalog;
@@ -41,6 +43,7 @@ export function FactoryView({
   latest,
   next,
   asks,
+  sending = false,
   conversation,
   composer,
   catalog: catalogProp,
@@ -49,7 +52,7 @@ export function FactoryView({
   const name = useStepName();
   const loadedCatalog = useLoadedCatalog();
   const catalog = catalogProp ?? loadedCatalog;
-  const status = useRunStatus(session, now);
+  const status = useRunStatus(session, now, sending);
   const asksOn = asks === true;
   const [conversationOpen, setConversationOpen] = useState(asksOn);
   const [wasAsks, setWasAsks] = useState(asksOn);
@@ -73,33 +76,18 @@ export function FactoryView({
     now?.mode === "you" && now.step ? stepKey(now.step) : undefined;
   const step = now?.step ? name(now.step.id, now.step.repo) : undefined;
   const hasNext = next !== undefined && next !== null && next !== false;
-  const nextWaiting = asksOn || now?.mode === "you";
+  // A failed run goes on with the owner's reply only, whatever its course.
+  const failed = session.status === "failed";
+  const nextWaiting = !sending && (asksOn || failed || now?.mode === "you");
 
-  let nextBody: ReactNode;
-  if (hasNext) {
-    nextBody = next;
-  } else if (asksOn) {
-    nextBody = (
-      <>
-        <p className="next-line you">{t("asks")}</p>
-        <div className="side-acts">
-          <button type="button" className="btn" onClick={openConversation}>
-            {t("openConversation")}
-          </button>
-        </div>
-      </>
-    );
-  } else if (now?.mode === "work" || now?.mode === "machine") {
-    nextBody = (
-      <p className="next-line run">
-        {step ? t("workingThrough", { step }) : t("workingLine")}
-      </p>
-    );
-  } else if (now?.mode === "you") {
-    nextBody = <p className="next-line you">{t("waitingLine")}</p>;
-  } else {
-    nextBody = <p className="next-line">{t("waitingNobodyLine")}</p>;
-  }
+  // What the owner can do, never that they are waited on: the pill says that.
+  const task = !nextWaiting
+    ? undefined
+    : asksOn || (now?.why !== "stopped" && !failed)
+      ? t("asks")
+      : step
+        ? t("stoppedAt", { step })
+        : t("stopped");
 
   return (
     <div className="factory">
@@ -132,7 +120,10 @@ export function FactoryView({
                 </span>
               </p>
             </div>
-            <span className={`label-pill sig-pill pill-${status.tone}`}>
+            <span
+              className={`label-pill sig-pill pill-${status.tone}`}
+              role="status"
+            >
               {status.label}
             </span>
           </div>
@@ -175,8 +166,21 @@ export function FactoryView({
                 </div>
                 {hasNext ? (
                   <div className="factory-next-slot">{next}</div>
+                ) : task !== undefined ? (
+                  <>
+                    <p className="next-line you">{task}</p>
+                    <div className="side-acts">
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={openConversation}
+                      >
+                        {t("openConversation")}
+                      </button>
+                    </div>
+                  </>
                 ) : (
-                  nextBody
+                  <p className="next-line">{t("nothingToDo")}</p>
                 )}
               </div>
               <Latest latest={latest} />

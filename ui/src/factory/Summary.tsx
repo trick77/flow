@@ -20,12 +20,20 @@ function waitsOnOwner(status: SessionStatus): boolean {
   return status === "plan" || status === "question" || status === "approval";
 }
 
+// useRunStatus is the page's one word on whom the run waits, the pill beside
+// the title: the Next card says for what, nothing else repeats it (owner
+// decision). Working, it names how far the owner's word goes while one
+// stands (the course's go), else the step. sending: the owner's message is
+// on its way, so the run no longer waits on the owner.
 export function useRunStatus(
   session: SessionSummary,
   now: Now | undefined,
+  sending = false,
 ): StatusView {
   const { t } = useTranslation("factory");
   const name = useStepName();
+  const working = now?.mode === "work" || now?.mode === "machine";
+  if (sending && !working) return { tone: "run", label: t("statusWorking") };
   if (session.status === "failed")
     return { tone: "err", label: t("statusFailed") };
   if (
@@ -33,13 +41,13 @@ export function useRunStatus(
     (now === undefined && waitsOnOwner(session.status))
   )
     return { tone: "sun", label: t("statusWaiting") };
-  if (
-    now?.mode === "work" ||
-    now?.mode === "machine" ||
-    session.status === "working" ||
-    session.status === "queued"
-  ) {
-    const step = now?.step ? name(now.step.id, now.step.repo) : undefined;
+  if (working || session.status === "working" || session.status === "queued") {
+    const through = now && session.course?.go?.through;
+    const step = through
+      ? name(through)
+      : now?.step
+        ? name(now.step.id, now.step.repo)
+        : undefined;
     return {
       tone: "run",
       label: step ? t("workingThrough", { step }) : t("statusWorking"),
@@ -63,13 +71,6 @@ export function Summary({
 }) {
   const { t } = useTranslation("factory");
   const name = useStepName();
-  const status = useRunStatus(session, now);
-  const waiting =
-    now?.mode === "you" || (now === undefined && waitsOnOwner(session.status))
-      ? t("waitingYou")
-      : now?.mode === "machine"
-        ? t("waitingMachine")
-        : t("waitingNobody");
   const step = now?.step ? name(now.step.id, now.step.repo) : "–";
   const from = Date.parse(session.createdAt);
   const to = Date.parse(session.endedAt ?? session.lastActivityAt);
@@ -82,14 +83,6 @@ export function Summary({
         <span>{t("summary")}</span>
       </div>
       <dl className="facts">
-        <dt>{t("state")}</dt>
-        <dd>
-          <span className={`label-pill sig-pill pill-${status.tone}`}>
-            {status.label}
-          </span>
-        </dd>
-        <dt>{t("waitingOn")}</dt>
-        <dd>{waiting}</dd>
         <dt>{t("step")}</dt>
         <dd>{step}</dd>
         <dt>{t("sessions")}</dt>

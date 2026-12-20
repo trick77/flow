@@ -403,8 +403,6 @@ describe("FactoryView", () => {
     const summary = screen
       .getByText("Summary")
       .closest(".box-card") as HTMLElement;
-    expect(within(summary).getByText("State")).toBeInTheDocument();
-    expect(within(summary).getByText("Waiting on")).toBeInTheDocument();
     expect(within(summary).getByText("Step")).toBeInTheDocument();
     expect(within(summary).getByText("Sessions")).toBeInTheDocument();
     expect(within(summary).getByText("Duration")).toBeInTheDocument();
@@ -428,29 +426,57 @@ describe("FactoryView", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows the Next slot, or the working/nobody line without one", () => {
-    const { rerender } = render(
-      view({ next: <div>Wait card slot</div>, asks: false }),
+  it.each([
+    ["working", { mode: "work", why: "working", step: course.steps[2] }],
+    ["nobody is waited on", undefined],
+  ] as const)("has nothing for the owner to do when %s", (_, now) => {
+    render(view({ now }));
+    const next = screen.getByText("Next").closest(".box-card") as HTMLElement;
+    const line = within(next).getByText("Nothing for you to do");
+    expect(line).not.toHaveClass("you");
+    expect(next).not.toHaveClass("card-you");
+    expect(within(next).queryByRole("button")).toBeNull();
+  });
+
+  it("says where the run stopped and opens the conversation to reply", () => {
+    const stopped = {
+      mode: "you",
+      why: "stopped",
+      step: course.steps[3],
+    } as const;
+    const { rerender } = render(view({ now: stopped }));
+    const next = () =>
+      screen.getByText("Next").closest(".box-card") as HTMLElement;
+    expect(next()).toHaveTextContent(/Stopped at Gate\s·\sreply to go on/);
+    expect(screen.getAllByText(/waiting on/i)).toHaveLength(1);
+    fireEvent.click(
+      within(next()).getByRole("button", { name: "Open the conversation" }),
     );
-    expect(screen.getByText("Wait card slot")).toBeInTheDocument();
+    expect(screen.getByText("Conversation").closest("details")).toHaveAttribute(
+      "open",
+    );
 
-    rerender(view({ next: undefined, asks: false }));
-    const nextCard = screen
-      .getByText("Next")
-      .closest(".box-card") as HTMLElement;
-    expect(
-      within(nextCard).getByText("working, through Units"),
-    ).toBeInTheDocument();
+    // The reply is on its way: it waits on the owner no more.
+    rerender(view({ now: stopped, sending: true }));
+    expect(within(next()).getByText("Nothing for you to do")).toBeVisible();
+    expect(screen.queryByText(/waiting on/i)).toBeNull();
+  });
 
-    rerender(
+  it("names how far the owner's word goes while the run works", () => {
+    render(
       view({
-        next: undefined,
-        asks: false,
-        now: undefined,
+        session: session({ course: { ...course, go: { through: "release" } } }),
       }),
     );
-    const nobody = screen.getByText("Next").closest(".box-card") as HTMLElement;
-    expect(within(nobody).getByText("waiting on: nobody")).toBeInTheDocument();
+    expect(document.querySelector(".page-top .label-pill")).toHaveTextContent(
+      "working, through Release",
+    );
+  });
+
+  it("shows the Next slot in place of its own line", () => {
+    render(view({ next: <div>Wait card slot</div>, asks: false }));
+    expect(screen.getByText("Wait card slot")).toBeInTheDocument();
+    expect(screen.queryByText("Nothing for you to do")).toBeNull();
   });
 
   it("opens the conversation by itself when asks turns true", () => {
@@ -466,7 +492,7 @@ describe("FactoryView", () => {
       .getByText("Next")
       .closest(".box-card") as HTMLElement;
     expect(
-      within(nextCard).getByText("Waiting on you · answer in the conversation"),
+      within(nextCard).getByText("Answer in the conversation"),
     ).toBeInTheDocument();
     fireEvent.click(
       within(nextCard).getByRole("button", {
@@ -584,14 +610,10 @@ describe("FactoryView", () => {
     );
     const headline = () =>
       document.querySelector(".page-top .label-pill") as HTMLElement;
-    const summary = () =>
-      screen.getByText("Summary").closest(".box-card") as HTMLElement;
     expect(headline()).toHaveTextContent("waiting on you");
-    expect(within(summary()).getByText("you")).toBeInTheDocument();
 
     rerender(view({ session: session({ status: "working" }), now: undefined }));
     expect(headline()).toHaveTextContent("working");
-    expect(within(summary()).getByText("nobody")).toBeInTheDocument();
   });
 
   it("opens the spec session from the Spec station", () => {

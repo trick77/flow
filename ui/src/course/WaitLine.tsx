@@ -279,7 +279,11 @@ export function WaitLine({
   spec = false,
   reviewer,
   busy = false,
+  bare = false,
 }: {
+  // bare: the task alone, where the page says already that it waits on the
+  // owner (the factory's Next card).
+  bare?: boolean;
   kind: WaitKind;
   // The deploy is offered, nothing waits on it (Wait's offer): worded so.
   offer?: boolean;
@@ -520,7 +524,7 @@ export function WaitLine({
       ? recheck
       : kind === "deploy" && offer
         ? offered
-        : t(`wait.${kind}`);
+        : t(bare ? `waitBare.${kind}` : `wait.${kind}`);
 
   return (
     <div className="wl-wrap">
