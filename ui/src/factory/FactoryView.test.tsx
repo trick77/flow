@@ -386,9 +386,25 @@ describe("FactoryView", () => {
       within(units).getByText("Running go test ./internal/course/"),
     ).toBeInTheDocument();
 
-    const open = within(units).getByRole("button", { name: "open" });
-    fireEvent.click(open);
+    // The one with a session of its own; a subagent has none to open.
+    const row = within(units).getByRole("button");
+    expect(row).toHaveAccessibleName(
+      /U1\s*Run card: stations, rows and their states/,
+    );
+    fireEvent.click(row);
     expect(onOpen).toHaveBeenCalledWith("u1");
+  });
+
+  it("opens no unit whose session is gone", () => {
+    render(
+      <MainSession.Provider value={() => undefined}>
+        {view()}
+      </MainSession.Provider>,
+    );
+    const units = stepRow("Units");
+    expect(within(units).getByText("U1")).toBeInTheDocument();
+    expect(within(units).queryByRole("button")).toBeNull();
+    expect(within(units).queryByText("open")).toBeNull();
   });
 
   it("shows Orchestrating, Earlier only with earlier cycles, and Total", () => {

@@ -171,6 +171,37 @@ function PassRow({
   );
 }
 
+// useListed tells whether a session is there to open: listed, or nothing is
+// known of the list.
+function useListed() {
+  const mainOf = useContext(MainSession);
+  return (id: string | undefined): id is string =>
+    id !== undefined && (mainOf === null || mainOf(id) !== undefined);
+}
+
+// RowName is a row's name; with a session it is the button the whole row
+// answers to (factory.css, .row-open). No SessionLink: a child's address is
+// its main session's, this very page, so a new tab would not show the child.
+function RowName({
+  sessionId,
+  children,
+}: {
+  sessionId: string | undefined;
+  children: ReactNode;
+}) {
+  const open = useContext(OpenSession);
+  if (sessionId === undefined) return children;
+  return (
+    <button
+      type="button"
+      className="row-open"
+      onClick={() => open?.(sessionId)}
+    >
+      {children}
+    </button>
+  );
+}
+
 function RunRow({
   run,
   catalog,
@@ -179,7 +210,8 @@ function RunRow({
   catalog: AgentCatalog | undefined;
 }) {
   const { t } = useTranslation("factory");
-  const open = useContext(OpenSession);
+  const listed = useListed();
+  const sessionId = listed(run.sessionId) ? run.sessionId : undefined;
   const label = unitLabel(run.title);
   const title = label.title || t("unnamedRun");
   const model = modelName(catalog, run.model);
@@ -216,8 +248,10 @@ function RunRow({
     <li className="kid run">
       <div className="tl-line">
         <div className="tl-step">
-          {label.code && <span className="kid-id">{label.code}</span>}
-          {title}
+          <RowName sessionId={sessionId}>
+            {label.code && <span className="kid-id">{label.code}</span>}
+            {title}
+          </RowName>
           <div className="s">
             {state}
             {hasCounts && (
@@ -235,16 +269,12 @@ function RunRow({
                 <span>{formatDuration(run.ms)}</span>
               </>
             )}
-            {run.sessionId && (
+            {sessionId && (
               <>
                 <Sep />
-                <button
-                  type="button"
-                  className="flnk"
-                  onClick={() => open?.(run.sessionId!)}
-                >
+                <span className="flnk" aria-hidden="true">
                   {t("open")}
-                </button>
+                </span>
               </>
             )}
           </div>
@@ -301,7 +331,7 @@ function ReviewerRow({
 }) {
   const { t } = useTranslation("factory");
   const { t: tc } = useTranslation("course");
-  const open = useContext(OpenSession);
+  const listed = useListed()(run.id);
   const answer = st.passes.length === 0 ? run.answers?.[0] : undefined;
   // Only a check that failed misses an answer for certain, and a course logged
   // before answers were has none at all. A further pass may ask some of the
@@ -340,19 +370,19 @@ function ReviewerRow({
     <li className="kid run">
       <div className="tl-line">
         <div className="tl-step">
-          <span className="kid-id">
-            {modelName(catalog, run.model) ?? t("unnamedRun")}
-          </span>
+          <RowName sessionId={listed ? run.id : undefined}>
+            <span className="kid-id">
+              {modelName(catalog, run.model) ?? t("unnamedRun")}
+            </span>
+          </RowName>
           <div className="s">
             {said}
-            {said && <Sep />}
-            <button
-              type="button"
-              className="flnk"
-              onClick={() => open?.(run.id)}
-            >
-              {said ? t("open") : sentence(t("open"))}
-            </button>
+            {said && listed && <Sep />}
+            {listed && (
+              <span className="flnk" aria-hidden="true">
+                {said ? t("open") : sentence(t("open"))}
+              </span>
+            )}
           </div>
         </div>
         {run.cost && <span className="tl-plain">{moneyText(run.cost)}</span>}

@@ -289,7 +289,46 @@
 }
 
 .factory .subs > li {
+  position: relative;
   padding: 4px 0 4px 16px;
+}
+
+/* A run with a session: its name is the button, its ::after the whole row. The
+   fill reaches past the text on both sides, the text stays in its column. */
+.factory .row-open {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Above the pulsing dot, whose animation stacks it over the row. */
+.factory .row-open::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  inset: 0 -8px 0 8px;
+  border-radius: 6px;
+}
+
+.factory .row-open:hover::after {
+  background: color-mix(in srgb, var(--color-ink) 6%, transparent);
+}
+
+.factory .row-open:focus-visible {
+  outline: none;
+}
+
+.factory .row-open:focus-visible::after {
+  outline: 2px solid var(--color-accent-strong);
+}
+
+.factory .subs > li:has(.row-open:hover) .flnk {
+  color: var(--color-ink);
+  text-decoration: underline;
 }
 
 .factory .subs .tl-step {
