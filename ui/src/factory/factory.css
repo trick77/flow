@@ -43,6 +43,20 @@
   font-size: 0.8125rem;
 }
 
+.factory .lead-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  vertical-align: bottom;
+}
+
+.factory .lead-branch svg.i {
+  width: 13px;
+  height: 13px;
+  color: var(--color-faint);
+}
+
 .factory .d-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

@@ -125,7 +125,11 @@ export function FactoryView({
                   at: formatDateTime(new Date(session.createdAt)),
                 })}
                 {" · "}
-                {t("branch")} <span className="mono">{session.branch}</span>
+                <span className="lead-branch">
+                  <Icon name="branch" />
+                  <span className="sr-only">{t("branch")} </span>
+                  <span className="mono">{session.branch}</span>
+                </span>
               </p>
             </div>
             <span className={`label-pill sig-pill pill-${status.tone}`}>
