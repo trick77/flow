@@ -568,15 +568,25 @@ export const BREAKDOWN = "breakdown";
 // the work, from the spec to the first step that begins. The course has no
 // step for it: its units are pending until the first one starts, and the page
 // would stand still meanwhile. Only in a build's first cycle, the one the
-// spec begins.
-function breakdownLine(c: Course, now: number): StepLine | undefined {
+// spec begins. now is undefined while nobody works: an open breakdown then
+// has no duration, the owner's time is not the orchestrator's.
+function breakdownLine(
+  c: Course,
+  now: number | undefined,
+): StepLine | undefined {
   const at = c.steps.find((s) => s.id === "spec" && s.state === "done")?.at;
   const units = c.steps.find((s) => s.id === "units");
   if (at === undefined || !units || c.earlier?.length) return undefined;
   const from = Date.parse(at);
-  const begun = shownSteps(c)
-    .filter((s) => s.id !== "spec")
-    .map((s) => spansOf(c, s)[0]?.at ?? (s.state === "pending" ? "" : s.at))
+  // A push before the first unit (a shared contract, say) runs the gate in
+  // the middle of the split: it ends nothing. The units tell their own start
+  // too: the host drops the oldest spans of a long cycle.
+  const begun = [
+    ...c.steps
+      .filter((s) => s.id !== "spec" && s.id !== "gate")
+      .map((s) => spansOf(c, s)[0]?.at ?? (s.state === "pending" ? "" : s.at)),
+    ...(c.units ?? []).map((u) => u.at),
+  ]
     .filter((x): x is string => !Number.isNaN(Date.parse(x ?? "")))
     .sort((a, b) => Date.parse(a) - Date.parse(b));
   const end = begun[0];
@@ -904,8 +914,11 @@ export function runModel(
     if (!stepById.has(line.step.id)) stepById.set(line.step.id, line);
   }
 
+  const works = [session, ...started].some(
+    (s) => s.status === "working" || s.status === "queued",
+  );
+  const breakdown = breakdownLine(c, works ? now : undefined);
   // In no step's span, but begun during the breakdown: its runs.
-  const breakdown = breakdownLine(c, now);
   const lineAt = (at: string): StepLine | undefined => {
     const line = stepAtStart(c, stepLines, at);
     if (line || !breakdown?.at) return line;

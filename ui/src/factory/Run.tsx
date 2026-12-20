@@ -10,6 +10,7 @@ import type {
 import { modelLabel } from "../composer/catalog";
 import { summary, timeOf, unitLabel } from "../course/model";
 import { useStepName } from "../course/Marks";
+import { covered, isGoStep } from "../course/order";
 import {
   calendarDay,
   formatCompact,
@@ -579,8 +580,24 @@ export function Run({
     hold && heldAt !== undefined && run.steps.some((s) => s.key === heldAt);
   if (!stay && heldAt !== wordNow) setHeldAt(wordNow);
   const wordAt = stay ? heldAt : wordNow;
-  // No station to stand at: the work is the orchestrator's own.
-  const between = working && !run.steps.some((s) => s.key === here);
+  // Shipping begins on the owner's word only: without it the work is not on
+  // the merge that comes next, nor on a deploy whose release CI still cuts.
+  const at = run.steps.find((s) => s.key === here);
+  const liveKey =
+    working &&
+    at &&
+    !(
+      at.step.state === "pending" &&
+      isGoStep(at.step.id) &&
+      !(course && covered(course, at.step))
+    )
+      ? at.key
+      : undefined;
+  // No station pulses: the work is the orchestrator's own.
+  const between =
+    working &&
+    liveKey === undefined &&
+    !run.steps.some((s) => stepClass(s) === "run");
   const earlier = run.earlier;
   const earlierLabel = earlier
     ? tc("wo.earlier", { count: earlier.cycles })
@@ -598,7 +615,7 @@ export function Run({
             course={course}
             st={st}
             waitKey={waitKey}
-            live={working && st.key === here}
+            live={st.key === liveKey}
             word={st.key === wordAt ? word : undefined}
             catalog={catalog}
           />
