@@ -332,7 +332,20 @@ function OrderDiagram({ selected, onSelect, detailId }: KindDiagramProps) {
         markerEnd={headOrch}
       />
 
+      <path
+        className="kd-line kd-line-orch"
+        d="M344 192 V208 A8 8 0 0 1 336 216 H96 A8 8 0 0 1 88 208 V192"
+        markerEnd={headOrch}
+      />
+
       <Tag x={96} y={86} width={64} text={t("kindDiaOrderSpecFirst")} />
+      <Tag
+        x={172}
+        y={224}
+        width={88}
+        text={t("kindDiaOrderScope")}
+        way="orch"
+      />
       <Tag x={254} y={22} width={48} text={t("kindDiaOrderDirect")} way="one" />
       <Tag
         x={432}
@@ -483,7 +496,7 @@ function SpecDiagram({ selected, onSelect, detailId }: KindDiagramProps) {
   return (
     <Frame
       ids={ids}
-      height={200}
+      height={232}
       title={t("kindDiaSpecTitle")}
       desc={t("kindDiaSpecDesc")}
     >
@@ -525,7 +538,20 @@ function SpecDiagram({ selected, onSelect, detailId }: KindDiagramProps) {
         markerEnd={head}
       />
 
+      <path
+        className="kd-line"
+        d="M612 60 V44 A8 8 0 0 0 604 36 H436 A8 8 0 0 0 428 44 V60"
+        markerEnd={head}
+      />
+      <path
+        className="kd-line"
+        d="M788 140 V156 A8 8 0 0 1 780 164 H436 A8 8 0 0 1 428 156 V140"
+        markerEnd={head}
+      />
+
       <Tag x={160} y={16} width={44} text={t("kindDiaSpecRevise")} />
+      <Tag x={484} y={16} width={72} text={t("kindDiaSpecObjections")} />
+      <Tag x={568} y={172} width={80} text={t("kindDiaSpecChanges")} />
 
       <Node
         ctx={ctx}
@@ -560,8 +586,9 @@ function SpecDiagram({ selected, onSelect, detailId }: KindDiagramProps) {
         box={{ x: 356, y: 60, width: 144, height: 80, rx: 6 }}
         look="step"
       >
-        <Label x={428} y={97} text={t("kindDiaSpecPlan")} />
-        <Sub x={428} y={116} text={t("kindDiaSpecPlanSub")} />
+        <Label x={428} y={90} text={t("kindDiaSpecPlan")} />
+        <Sub x={428} y={110} text={t("kindDiaSpecPlan1")} />
+        <Sub x={428} y={125} text={t("kindDiaSpecPlan2")} />
       </Node>
 
       <Node
@@ -588,19 +615,19 @@ function SpecDiagram({ selected, onSelect, detailId }: KindDiagramProps) {
         <Sub x={788} y={116} text={t("kindDiaSpecReadySpecSub")} dim />
       </Node>
 
-      <line className="kd-rule" x1="28" y1="164" x2="852" y2="164" />
-      <text className="kd-legend" x="28" y="182">
+      <line className="kd-rule" x1="28" y1="196" x2="852" y2="196" />
+      <text className="kd-legend" x="28" y="214">
         {t("kindDiaSpecLegend")}
       </text>
       <rect
         className="kd-legend-opt"
         x="88"
-        y="172"
+        y="204"
         width="24"
         height="12"
         rx="3"
       />
-      <text className="kd-legend-text" x="120" y="182">
+      <text className="kd-legend-text" x="120" y="214">
         {t("kindDiaSpecOptional")}
       </text>
     </Frame>
@@ -707,7 +734,16 @@ function OrchDiagram({ selected, onSelect, detailId }: KindDiagramProps) {
         markerEnd={head}
       />
 
+      <path
+        className="kd-line"
+        d="M804 324 H816 A8 8 0 0 0 824 316 V220 A8 8 0 0 0 816 212 H696"
+        markerEnd={head}
+      />
+      <path className="kd-line" d="M660 140 V172" markerEnd={head} />
+
       <Tag x={434} y={16} width={68} text={t("kindDiaOrchNextUnit")} />
+      <Tag x={744} y={194} width={56} text={t("kindDiaOrchNotMet")} />
+      <Tag x={624} y={150} width={30} text={t("kindDiaOrchRed")} />
       <Tag x={504} y={234} width={60} text={t("kindDiaOrchLastUnit")} />
 
       <Node
