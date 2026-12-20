@@ -289,10 +289,12 @@ const SHIP_STATIONS: readonly Station[] = ["inspection", "shipping"];
 // GO_STEPS are the steps the owner's word goes through, in order.
 const GO_STEPS: readonly CourseStepId[] = ["merge", "release", "deploy"];
 
+export const isGoStep = (id: CourseStepId) => GO_STEPS.includes(id);
+
 // covered: the owner's word (go) reaches the row's step: a step up to its
 // through, in its repository (the first one without; a deploy is the
 // session's).
-function covered(c: Course, r: Pick<SlipRow, "id" | "repo">): boolean {
+export function covered(c: Course, r: Pick<SlipRow, "id" | "repo">): boolean {
   const go = c.go;
   if (!go) return false;
   const n = GO_STEPS.indexOf(r.id);

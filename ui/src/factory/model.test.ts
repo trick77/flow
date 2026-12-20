@@ -1561,14 +1561,54 @@ describe("runModel breakdown", () => {
     course: Course,
     live: LiveAgent[] = [],
     usage?: SessionUsage,
+    status: SessionSummary["status"] = "working",
   ) =>
     runModel(
-      ses({ id: "orch", role: "orchestrator", course }),
+      ses({ id: "orch", role: "orchestrator", status, course }),
       [],
       usage,
       new Map(live.map((a) => [a.toolId, a])),
       NOW,
     );
+
+  it("counts no time while it waits on the owner", () => {
+    const course = { steps: [spec, step("units", "pending")] };
+    const line = build(course, [], undefined, "question").steps[1];
+    expect(line).toMatchObject({
+      key: "breakdown",
+      step: { state: "pending" },
+    });
+    expect(line.ms).toBeUndefined();
+  });
+
+  it("goes on over a push before the first unit", () => {
+    const gate = step("gate", "done", { at: T("13:03") });
+    const push = span("gate", 4, T("13:02"), T("13:03"));
+    const open = build({
+      steps: [spec, step("units", "pending"), gate],
+      spans: [push],
+    });
+    expect(open.steps[1]).toMatchObject({
+      key: "breakdown",
+      ms: 60 * 60_000,
+      step: { state: "pending" },
+    });
+
+    const begun = build({
+      steps: [spec, step("units", "running", { at: T("13:10") }), gate],
+      spans: [push, span("units", 9, T("13:10"))],
+    });
+    expect(begun.steps[1]).toMatchObject({ ms: 10 * 60_000 });
+  });
+
+  it("keeps its end once the host dropped the first unit's span", () => {
+    const m = build({
+      steps: [spec, step("units", "running", { at: T("13:40") })],
+      spans: [span("units", 90, T("13:40"))],
+      units: [{ id: "u1", step: "units", state: "done", at: T("13:04") }],
+    });
+    expect(m.steps[1]).toMatchObject({ key: "breakdown", ms: 4 * 60_000 });
+  });
 
   it("stands open between the spec and the units, with the agents that read for it", () => {
     const m = build(

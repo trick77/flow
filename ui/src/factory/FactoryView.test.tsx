@@ -772,6 +772,33 @@ describe("FactoryView", () => {
       expect(document.querySelector(".tl-row.live")).toBeNull();
     });
 
+    it("prepares a merge on the owner's word only", () => {
+      const merge = step("merge", "pending");
+      const run = { ...builtRun(), steps: [stepLine(merge)] };
+      const now = { mode: "work", why: "working", step: merge } as const;
+      const { rerender } = render(view({ run, now }));
+      expect(stepRow("Merge")).toHaveClass("skip");
+      expect(stepRow("Merge")).not.toHaveClass("live");
+      expect(orchestratingDot()).toBeInTheDocument();
+
+      const go = session({ course: { ...course, go: { through: "merge" } } });
+      rerender(view({ run, now, session: go }));
+      expect(stepRow("Merge")).toHaveClass("run", "live");
+      expect(orchestratingDot()).toBeNull();
+    });
+
+    it("leaves the pulse to the release CI cuts, not to the deploy after it", () => {
+      const deploy = step("deploy", "pending");
+      const run = {
+        ...builtRun(),
+        steps: [stepLine(step("release", "ci")), stepLine(deploy)],
+      };
+      render(view({ run, now: { mode: "machine", why: "ci", step: deploy } }));
+      expect(stepRow("Release")).toHaveClass("run");
+      expect(stepRow("Deploy")).toHaveClass("skip");
+      expect(orchestratingDot()).toBeNull();
+    });
+
     it("stands at the breakdown, not the units, while the work is split", () => {
       const run = fresh();
       const line = (state: CourseStep["state"]) =>
