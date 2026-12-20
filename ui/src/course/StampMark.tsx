@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import {
+  calendarDay,
   formatDateTime,
   formatDayShort,
   formatTime,
@@ -8,11 +9,6 @@ import {
 } from "../i18n/format";
 import type { Stamp } from "./order";
 import "./course.css";
-
-// dayOf is a time's calendar day in the browser's zone, as formatDayShort
-// reads it.
-const dayOf = (d: Date) =>
-  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 // StampMark is a row's stamp. Done prints its time, the day instead when it
 // is not today (a stamp from yesterday must not read as today's), the whole
@@ -35,7 +31,7 @@ export function StampMark({ stamp, at }: { stamp: Stamp; at?: string }) {
     const d = new Date(at);
     return (
       <span className="wo-stamp s-done" title={formatDateTime(d)}>
-        {isToday(d) ? formatTime(d) : formatDayShort(dayOf(d))}
+        {isToday(d) ? formatTime(d) : formatDayShort(calendarDay(d))}
       </span>
     );
   }

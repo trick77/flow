@@ -11,10 +11,15 @@ import { modelLabel } from "../composer/catalog";
 import { summary, timeOf, unitLabel } from "../course/model";
 import { useStepName } from "../course/Marks";
 import {
+  calendarDay,
   formatCompact,
+  formatDateTime,
+  formatDayShort,
   formatDuration,
   formatNumber,
+  formatTime,
   formatUsd,
+  isToday,
 } from "../i18n/format";
 import { Icon } from "../shell/Icon";
 import { OpenSession } from "../timeline/SessionLink";
@@ -48,6 +53,22 @@ function stepClass(state: StepLine["step"]["state"]): string {
 
 function Sep() {
   return <span className="fsep">·</span>;
+}
+
+// StepTime is a step's start in the narrow time column: the time of day, under
+// its day when that is not today (both on one line do not fit), the whole date
+// on hover.
+function StepTime({ at }: { at: string | undefined }) {
+  if (!at) return <span className="tl-time">–</span>;
+  const d = new Date(at);
+  return (
+    <span className="tl-time" title={formatDateTime(d)}>
+      {!isToday(d) && (
+        <span className="tl-day">{formatDayShort(calendarDay(d))}</span>
+      )}
+      {formatTime(d)}
+    </span>
+  );
 }
 
 function PassRow({ stepId, pass }: { stepId: CourseStepId; pass: PassLine }) {
@@ -221,7 +242,6 @@ function StepRow({
   const duration = st.ms !== undefined ? formatDuration(st.ms) : undefined;
   const meta = [fact, duration].filter(Boolean).join(" · ");
   const expandable = st.passes.length > 0 || st.runs.length > 0;
-  const time = timeOf(st.at);
   const model = modelName(catalog, st.model, st.step.provider);
 
   const line = (
@@ -260,7 +280,7 @@ function StepRow({
   return (
     <li className={`tl-row ${stepClass(st.step.state)}`}>
       <span className="tl-dot" />
-      <span className="tl-time">{time || "–"}</span>
+      <StepTime at={st.at} />
       <div className="tl-body">
         {expandable ? (
           <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
