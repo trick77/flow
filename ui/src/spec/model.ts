@@ -75,7 +75,8 @@ export interface Reader {
 
 export interface CheckView {
   readers: Reader[];
-  // Objections nobody is named for (a reviewer that is no session).
+  // Objections nobody is named for (a reviewer that is no session, counts
+  // that do not add up).
   unnamed: readonly CourseObjection[];
   // The plan version the last check read, and that a newer one came since.
   read?: number;
@@ -97,12 +98,17 @@ export function checkView(
   const answers = course.answers ?? [];
   const objections = course.objections ?? [];
   // A pass's objections stand in the order its reviewers answered: each
-  // takes its count. Counts that do not add up (a pass cut from the course)
-  // tell nobody's.
+  // takes its count. Counts that do not add up (a pass cut from the course, a
+  // failed reviewer's objections) tell nobody's: the pass's stay unnamed.
+  const matesOf = (n: number) => answers.filter((x) => x.pass === n);
+  const passOf = (n: number) =>
+    objections.filter((o) => (o.pass ?? pass) === n);
+  const addsUp = (n: number) =>
+    matesOf(n).reduce((sum, x) => sum + x.count, 0) === passOf(n).length;
   const shareOf = (a: (typeof answers)[number]) => {
-    const mates = answers.filter((x) => x.pass === a.pass);
-    const all = objections.filter((o) => (o.pass ?? pass) === a.pass);
-    if (mates.reduce((n, x) => n + x.count, 0) !== all.length) return [];
+    if (!addsUp(a.pass)) return [];
+    const mates = matesOf(a.pass);
+    const all = passOf(a.pass);
     const from = mates
       .slice(0, mates.indexOf(a))
       .reduce((n, x) => n + x.count, 0);
@@ -126,6 +132,7 @@ export function checkView(
     ...listed.map((s) => s.id),
     ...answers.map((a) => a.session),
   ]);
+  const told = new Set<number>();
   const readers = [...ids].map((id): Reader => {
     const last = answers
       .filter((a) => a.session === id)
@@ -133,6 +140,7 @@ export function checkView(
         (best, a) => (best && best.pass > a.pass ? best : a),
         undefined,
       );
+    if (last) told.add(last.pass);
     const session = listed.find((s) => s.id === id);
     return {
       id,
@@ -143,11 +151,12 @@ export function checkView(
   });
   // A host from before answers were counted names nobody: a lone reviewer's
   // objections are its own, several stay unnamed.
-  const loose =
-    answers.length === 0
-      ? objections.filter((o) => (o.pass ?? pass) === pass)
-      : [];
-  const lone = loose.length > 0 && readers.length === 1 && !running;
+  const counted = answers.length > 0;
+  const loose = counted
+    ? [...told].filter((n) => !addsUp(n)).flatMap(passOf)
+    : passOf(pass);
+  const nameless = !counted && loose.length > 0 && !running;
+  const lone = nameless && readers.length === 1;
   return {
     readers: lone
       ? [
@@ -156,7 +165,7 @@ export function checkView(
             answer: { count: loose.length, objections: loose },
           },
         ]
-      : loose.length > 0 && !running
+      : nameless
         ? []
         : readers,
     unnamed: lone ? [] : loose,

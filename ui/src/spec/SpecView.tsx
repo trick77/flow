@@ -34,10 +34,12 @@ export interface SpecViewProps {
   // What the owner can do now, filled by the timeline (Moved).
   next?: ReactNode;
   // waits: the session waits on the owner; asks: for an answer only the
-  // conversation holds; works: a turn runs or the owner's message is on its
+  // conversation holds; stopped: the session goes on only with the owner's
+  // reply; works: a turn runs or the owner's message is on its
   // way.
   waits: boolean;
   asks: boolean;
+  stopped: boolean;
   works: boolean;
   // talking: the conversation shows in place of the page. Both stay mounted.
   talking: boolean;
@@ -96,7 +98,8 @@ function useStatus({ session, links, waits, asks, works }: SpecViewProps): {
 
 function SpecPage(props: SpecViewProps & { doc: SpecDoc }) {
   const { session, sessions, links, projectName, catalog, course } = props;
-  const { doc, recap, next, waits, asks, works, talking, onTalk } = props;
+  const { doc, recap, next, waits, asks, stopped, works } = props;
+  const { talking, onTalk } = props;
   const { t } = useTranslation("spec");
   const status = useStatus(props);
   const text = doc.plan.request.plan;
@@ -134,6 +137,10 @@ function SpecPage(props: SpecViewProps & { doc: SpecDoc }) {
   ].filter((s) => s !== "");
   const frozen = specFrozen(session);
   const build = links.build;
+  const yours = (waits || asks || stopped) && !works;
+  // What the owner can do that the timeline fills no line for.
+  const reply = !next && yours && stopped && !asks;
+  const answer = asks || (!next && yours && !reply);
   return (
     <div className="page" hidden={talking}>
       <div className="page-in">
@@ -152,7 +159,19 @@ function SpecPage(props: SpecViewProps & { doc: SpecDoc }) {
               )}
             </span>
             <h1 className="page-title">{session.title}</h1>
-            <p className="page-lead">{lead.join(SEP)}</p>
+            <p className="page-lead">
+              {lead.join(SEP)}
+              {session.branch && (
+                <>
+                  {SEP}
+                  <span className="lead-branch">
+                    <Icon name="branch" />
+                    <span className="sr-only">{t("branch")} </span>
+                    <span className="mono">{session.branch}</span>
+                  </span>
+                </>
+              )}
+            </p>
           </div>
           <span
             className={`label-pill sig-pill${status.tone ? ` pill-${status.tone}` : ""}`}
@@ -183,17 +202,12 @@ function SpecPage(props: SpecViewProps & { doc: SpecDoc }) {
             {/* A frozen spec asks nothing; a request of a session it started
                 still shows. */}
             {(!frozen || next) && (
-              <div
-                className={
-                  (waits || asks) && !works ? "box-card card-you" : "box-card"
-                }
-              >
+              <div className={yours ? "box-card card-you" : "box-card"}>
                 <div className="box-h">
                   <span>{t("next")}</span>
                 </div>
-                {next ? (
-                  <div className="factory-next-slot">{next}</div>
-                ) : asks ? (
+                {next && <div className="factory-next-slot">{next}</div>}
+                {answer && (
                   <>
                     <p className="next-line you">{t("asks")}</p>
                     <div className="side-acts">
@@ -202,7 +216,9 @@ function SpecPage(props: SpecViewProps & { doc: SpecDoc }) {
                       </button>
                     </div>
                   </>
-                ) : (
+                )}
+                {reply && <p className="next-line you">{t("stopped")}</p>}
+                {!next && !answer && !reply && (
                   <p className="next-line">{t("nothingToDo")}</p>
                 )}
               </div>

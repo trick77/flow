@@ -18,6 +18,7 @@ import type { TypedEvent } from "../contract/events.gen";
 import { SessionView } from "../shell/SessionView";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { mk } from "../test/flowEvents";
+import { json, routeFetch } from "../test/routeFetch";
 import { checkView, planCounts } from "./model";
 
 vi.mock("../api", { spy: true });
@@ -168,6 +169,7 @@ describe("the spec view", () => {
       within(doc()).getByRole("heading", { name: "Limits" }),
     ).toBeVisible();
     expect(screen.getByText(/^Version 1, /)).toHaveTextContent("Opus 5.5");
+    expect(screen.getByText("flow/limits")).toBeVisible();
     expect(document.querySelector(".hdr .spec-mark")).toBeNull();
     expect(screen.getByText("Plan the limits")).not.toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Approve" }));
@@ -309,6 +311,93 @@ describe("the spec view", () => {
   });
 });
 
+describe("a long spec session", () => {
+  it("opens on the plan its log's end does not hold", async () => {
+    FakeEventSource.reset();
+    vi.mocked(api.listPreviews).mockResolvedValue({ items: [] });
+    const s = spec({ status: "idle", lastSeq: 5001 });
+    routeFetch({
+      [`GET /api/sessions/${s.id}/log`]: json(200, {
+        events: [
+          mk("turn.started", {}, { seq: 5000, turn: "t9", ts: AT }),
+          mk(
+            "assistant.text",
+            { blockId: "b1", text: "The last answer" },
+            { seq: 5001, turn: "t9", ts: AT },
+          ),
+        ],
+        lastSeq: 5001,
+      }),
+    });
+    render(
+      <SessionView
+        session={s}
+        sandbox={{ state: "warm" }}
+        EventSource={FakeEventSource}
+        catalog={catalog}
+      />,
+    );
+    expect(await screen.findByText("The last answer")).toBeVisible();
+    expect(side("Spec")).toBeNull();
+    const es = FakeEventSource.forUrl(`/api/sessions/${s.id}/events`)[0];
+    act(() => {
+      es.open();
+      [...opened, proposed(3, "p1", PLAN)].forEach((e) => es.emit("flow", e));
+      es.caughtUp();
+    });
+    await waitFor(() => expect(side("Spec")).toBeChecked());
+    vi.unstubAllGlobals();
+    vi.mocked(api.listPreviews).mockReset();
+  });
+});
+
+describe("the Next card", () => {
+  const log = [...opened, proposed(3, "p1", PLAN)];
+  beforeEach(() => {
+    FakeEventSource.reset();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(new Response("{}", { status: 404 }))),
+    );
+    vi.mocked(api.listPreviews).mockResolvedValue({ items: [] });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.mocked(api.listPreviews).mockReset();
+  });
+
+  it("says a stopped or failed session goes on with a reply", async () => {
+    const stopped = [
+      ...log,
+      answered(4, "p1", "Name the store."),
+      mk(
+        "turn.ended",
+        { outcome: "interrupted", durationMs: 1 },
+        { seq: 5, turn: "t1", ts: AT },
+      ),
+    ];
+    const { now } = mount(spec({ status: "idle" }), stopped);
+    expect(await screen.findByText(/reply to go on/)).toBeVisible();
+    expect(screen.queryByText("Nothing for you to do")).toBeNull();
+    now({ status: "failed" });
+    expect(screen.getByText(/reply to go on/)).toBeVisible();
+  });
+
+  it("names a question beside the check that can run again", async () => {
+    const stale = waiting(2);
+    stale.steps[1] = step("plan_check", "stale", { at: AT, read: 1, count: 1 });
+    mount(spec({ status: "question", course: stale }), log);
+    await waitFor(() => expect(side("Spec")).not.toBeNull());
+    fireEvent.click(side(/^Spec/)!);
+    expect(
+      await screen.findByRole("button", { name: "Check again" }),
+    ).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Open the conversation" }),
+    ).toBeVisible();
+  });
+});
+
 describe("planCounts", () => {
   it("counts unit headings and each criterion once", () => {
     expect(planCounts(PLAN)).toEqual({ units: 2, criteria: 2 });
@@ -375,6 +464,9 @@ describe("checkView", () => {
       objections: [{ claim: "a", pass: 1 }],
     });
     expect(claims(c, [reviewer("ds")])).toEqual([["ds", 3, []]]);
+    expect(checkView(c, "s", [reviewer("ds")])?.unnamed).toEqual([
+      { claim: "a", pass: 1 },
+    ]);
   });
 
   it("says who still reads, and who gave no answer", () => {

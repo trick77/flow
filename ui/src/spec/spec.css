@@ -13,6 +13,12 @@
   padding-bottom: 24px;
 }
 
+/* Before the first plan the recap's line is its only place, at any width. */
+.spec-view .rf-top .recap-line {
+  display: block;
+  margin: 0;
+}
+
 /* A passage the version changed: a bar left of it, in one line for the whole
    document whatever the passage's own indent (a list's 1.35rem a level). */
 .spec-view .chg {
