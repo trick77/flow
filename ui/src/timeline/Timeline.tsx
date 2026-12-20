@@ -49,6 +49,7 @@ import type {
   Thinking,
   TimelineItem,
 } from "./fold";
+import { Moved } from "./Moved";
 import { PermissionCard } from "./PermissionCard";
 import { PlanCard } from "./PlanCard";
 import { PreviewCard } from "./PreviewCard";
@@ -82,6 +83,26 @@ export function waits(item: TimelineItem): boolean {
     default:
       return false;
   }
+}
+
+// waitingItems are the requests the owner is waited on for now. A request
+// from a turn that went on (an undecided permission) is no wait of ours.
+export function waitingItems(
+  status: Folded["status"],
+  items: readonly TimelineItem[],
+): TimelineItem[] {
+  if (status !== "approval" && status !== "question" && status !== "plan")
+    return [];
+  // A user message or a turn the agent began opens the current turn; only
+  // the requests after it wait now.
+  let from = 0;
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item.type === "user" || (item.type === "fold" && item.selfStarted)) {
+      from = i + 1;
+    }
+  }
+  return items.slice(from).filter(waits);
 }
 
 // Item is one timeline item. Memoized: the fold hands out the same object for
@@ -465,6 +486,8 @@ function useFollow(
     });
     ro.observe(el);
     if (hasDock && dock.current) ro.observe(dock.current);
+    // A composer outside the scroller takes its height as it grows.
+    else if (scroller.current) ro.observe(scroller.current);
     return () => ro.disconnect();
   }, [follow, hasDock, restore, evaluate]);
 
@@ -483,6 +506,8 @@ function useFollow(
   const onClickCapture = useCallback((e: MouseEvent<HTMLDivElement>) => {
     const target = e.target as Element;
     if (dock.current?.contains(target)) return;
+    // Hidden: a click in a card shown elsewhere (cardSlot).
+    if (scroller.current?.clientHeight === 0) return;
     // Toggles that open content in the flow; a picker's popover does not.
     if (target.closest(OPENS)) {
       stick.current = false;
@@ -664,6 +689,8 @@ export function Timeline({
   preview,
   waitsAt,
   rests = false,
+  cardSlot,
+  afterSlot,
   ...ctx
 }: {
   sessionId: string;
@@ -688,6 +715,11 @@ export function Timeline({
   // view rests at its start by the same rules as the session's own waiting
   // cards.
   after?: ReactNode;
+  // Where the waiting cards and after show while another view stands in for
+  // this one (Moved); null shows them here, absent they never move. A plan
+  // the wait line decides (planBelow) stays.
+  cardSlot?: HTMLElement | null;
+  afterSlot?: HTMLElement | null;
   // The step key (stepKey) the course waits on the owner at: its newest
   // marker says so.
   waitsAt?: string;
@@ -728,6 +760,9 @@ export function Timeline({
   const [previewed, setPreviewed] = useState(false);
   if (previewing && !previewed) setPreviewed(true);
   const visible = shown || previewing || previewed;
+  // Not before the timeline shows: a log read half holds requests long decided.
+  const cardsTo = visible ? cardSlot : cardSlot && null;
+  const cardsAway = cardsTo != null;
   // What the items and the working row show.
   const view = previewing ? preview : folded;
   // A preview's waiting cards are answered there: the owner's gates
@@ -787,28 +822,10 @@ export function Timeline({
   }, [askReady, askKey, askN, content, show]);
   const askBelow = ask !== undefined && askDone !== ask.n ? ask : undefined;
   // The first request of the turn that waits now: its card opens at the view's
-  // top; a second card arriving moves nothing while the first holds. A request
-  // from a turn that went on (an undecided permission) is no wait of ours.
-  const ownerWaits =
-    view.status === "approval" ||
-    view.status === "question" ||
-    view.status === "plan";
-  const waitingKeys: string[] = [];
-  if (ownerWaits) {
-    // A user message or a turn the agent began opens the current turn; only
-    // the requests after it wait now.
-    let from = 0;
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      if (item.type === "user" || (item.type === "fold" && item.selfStarted)) {
-        from = i + 1;
-      }
-    }
-    for (let i = from; i < items.length; i++) {
-      if (waits(items[i])) waitingKeys.push(items[i].key);
-    }
-  }
-  const waitingSig = waitingKeys.join("\n");
+  // top; a second card arriving moves nothing while the first holds.
+  const waitingSig = waitingItems(view.status, items)
+    .map((item) => item.key)
+    .join("\n");
   // The same keys for the parent's layout; one set per change.
   const waitingSet = useMemo(
     () => new Set(waitingSig === "" ? [] : waitingSig.split("\n")),
@@ -823,7 +840,8 @@ export function Timeline({
     (reveal: boolean) => {
       if (!visible) return;
       const box = content.current;
-      const own = waitingSig === "" ? [] : waitingSig.split("\n");
+      // Cards shown elsewhere are new to this view once they are back.
+      const own = waitingSig === "" || cardsAway ? [] : waitingSig.split("\n");
       const groups = box
         ? [...box.querySelectorAll<HTMLElement>("[data-waits]")]
         : [];
@@ -877,6 +895,7 @@ export function Timeline({
     [
       visible,
       waitingSig,
+      cardsAway,
       content,
       scroller,
       waitingRef,
@@ -1082,6 +1101,8 @@ export function Timeline({
     if (it.type === "marker") section = it;
     else if (section && (it.seq ?? spoke) >= spoke) recent.add(section);
   }
+  const stays = (it: TimelineItem) =>
+    it.type === "plan" && ctx.planBelow === true;
   const stream: ReactNode[] = [];
   const asks: TimelineItem[] = [];
   let hidden = false;
@@ -1128,11 +1149,28 @@ export function Timeline({
             <SandboxWarm.Provider value={sandboxWarm}>
               {stream}
               {indicator}
-              {asks.map((it) => renderItem(it))}
+              {cardsTo === undefined ? (
+                asks.map((it) => renderItem(it))
+              ) : (
+                <>
+                  {asks.filter(stays).map((it) => renderItem(it))}
+                  <Moved to={cardsTo}>
+                    {asks
+                      .filter((it) => !stays(it))
+                      .map((it) => renderItem(it))}
+                  </Moved>
+                </>
+              )}
             </SandboxWarm.Provider>
           </ShownCall.Provider>
         </RevealContext.Provider>
-        {!previewing && after}
+        {afterSlot === undefined ? (
+          !previewing && after
+        ) : (
+          <Moved to={afterSlot}>
+            {(!previewing || afterSlot !== null) && after}
+          </Moved>
+        )}
       </div>
       {/* The state of work for screen readers, once per change: the steps
           stay in the log, read on demand. */}

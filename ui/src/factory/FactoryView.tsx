@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { AgentCatalog, SessionSummary } from "../api/types.gen";
@@ -10,9 +10,9 @@ import { SEP } from "../i18n/middot";
 import { RecapLine, RecapNote, type Recap } from "../shell/Recap";
 import { Icon } from "../shell/Icon";
 import { ProjectBadge } from "../shell/ProjectBadge";
-import { Latest } from "./Latest";
 import { Run } from "./Run";
 import { Summary, useRunStatus } from "./Summary";
+import { Word } from "./Word";
 import type { RunModel, latest } from "./model";
 import "../signals/signals.css";
 import "./factory.css";
@@ -29,6 +29,15 @@ export interface FactoryViewProps {
   asks?: boolean;
   // sending: the owner's message is on its way; the run waits on them no more.
   sending?: boolean;
+  // The orchestrator's requests that wait on the owner, for its word.
+  cards?: ReactNode;
+  // ready: the log is read back, the latest word is the latest.
+  ready?: boolean;
+  // talking: the conversation shows in place of the run. Both stay mounted.
+  talking?: boolean;
+  // bar: a row above both views (a phone's switch between them).
+  bar?: ReactNode;
+  onTalk?: () => void;
   conversation: ReactNode;
   composer: ReactNode;
   // The composition's roles, for the Summary card.
@@ -47,6 +56,11 @@ export function FactoryView({
   next,
   asks,
   sending = false,
+  cards,
+  ready = false,
+  talking = false,
+  bar,
+  onTalk,
   conversation,
   composer,
   roles,
@@ -58,26 +72,8 @@ export function FactoryView({
   const catalog = catalogProp ?? loadedCatalog;
   const status = useRunStatus(session, now, sending);
   const asksOn = asks === true;
-  const [conversationOpen, setConversationOpen] = useState(asksOn);
-  const [wasAsks, setWasAsks] = useState(asksOn);
-  const details = useRef<HTMLDetailsElement>(null);
-
-  if (asksOn !== wasAsks) {
-    setWasAsks(asksOn);
-    if (asksOn) setConversationOpen(true);
-  }
-
-  useEffect(() => {
-    if (asksOn) details.current?.scrollIntoView?.({ block: "nearest" });
-  }, [asksOn]);
-
-  const openConversation = () => {
-    setConversationOpen(true);
-    details.current?.scrollIntoView?.({ block: "nearest" });
-  };
-
-  const waitKey =
-    now?.mode === "you" && now.step ? stepKey(now.step) : undefined;
+  const here = now?.step ? stepKey(now.step) : undefined;
+  const waitKey = now?.mode === "you" && !sending ? here : undefined;
   const step = now?.step ? name(now.step.id, now.step.repo) : undefined;
   const hasNext = next !== undefined && next !== null && next !== false;
   // A failed run goes on with the owner's reply only, whatever its course.
@@ -93,9 +89,31 @@ export function FactoryView({
         ? t("stoppedAt", { step })
         : t("stopped");
 
+  // Opened, the page shows the orchestrator's word, once: when the log is
+  // read back, unless the owner has scrolled already. Hidden (another page,
+  // the conversation) it has no layout: then as soon as it shows.
+  const page = useRef<HTMLDivElement>(null);
+  const brought = useRef(false);
+  useEffect(() => {
+    const el = page.current;
+    if (!ready || brought.current || !el) return;
+    if (typeof ResizeObserver === "undefined") return;
+    // Its first call comes after layout, with the waiting cards in the word.
+    const ro = new ResizeObserver(() => {
+      if (el.clientHeight === 0) return;
+      ro.disconnect();
+      brought.current = true;
+      if (el.scrollTop === 0)
+        el.querySelector(".word")?.scrollIntoView({ block: "nearest" });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [ready]);
+
   return (
     <div className="factory">
-      <div className="page">
+      {bar && <div className="factory-bar">{bar}</div>}
+      <div className="page" ref={page} hidden={talking}>
         <div className="page-in">
           <div className="page-top">
             <div className="page-head">
@@ -139,21 +157,21 @@ export function FactoryView({
               <Run
                 course={session.course}
                 run={run}
+                here={here}
                 waitKey={waitKey}
+                word={
+                  latest.you || latest.said || cards ? (
+                    <Word
+                      latest={latest}
+                      cards={cards}
+                      you={nextWaiting}
+                      working={status.tone === "run"}
+                    />
+                  ) : undefined
+                }
+                hold={Boolean(cards)}
                 catalog={catalog}
               />
-              <details
-                ref={details}
-                className="raw"
-                open={conversationOpen}
-                onToggle={(e) => setConversationOpen(e.currentTarget.open)}
-              >
-                <summary>
-                  <Icon name="chevRight" />
-                  {t("conversation")}
-                </summary>
-                <div className="factory-conversation">{conversation}</div>
-              </details>
             </div>
             <div className="d-side">
               <RecapNote recap={recap} />
@@ -174,26 +192,30 @@ export function FactoryView({
                 ) : task !== undefined ? (
                   <>
                     <p className="next-line you">{task}</p>
-                    <div className="side-acts">
-                      <button
-                        type="button"
-                        className="btn"
-                        onClick={openConversation}
-                      >
-                        {t("openConversation")}
-                      </button>
-                    </div>
+                    {/* A request from before the owner's last message has no
+                        card at the station: the thread holds it. */}
+                    {asksOn && !cards && (
+                      <div className="side-acts">
+                        <button type="button" className="btn" onClick={onTalk}>
+                          {t("openConversation")}
+                        </button>
+                      </div>
+                    )}
                   </>
                 ) : (
                   <p className="next-line">{t("nothingToDo")}</p>
                 )}
               </div>
-              <Latest latest={latest} />
             </div>
           </div>
         </div>
-
-        <div className="dock factory-dock">{composer}</div>
+      </div>
+      <div className="factory-talk" hidden={!talking}>
+        {conversation}
+      </div>
+      {/* Under both views, never mounted anew: a switch keeps the draft. */}
+      <div className={talking ? "dock factory-dock talk" : "dock factory-dock"}>
+        {composer}
       </div>
     </div>
   );
