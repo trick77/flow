@@ -77,8 +77,8 @@ export const composer = {
   ideaNotSaved: "This idea was not saved",
   // The project's ideas under the new session's box.
   ideasOf: "Ideas for {{project}}",
-  ideasHint: "click one to put it into the box",
-  ideasHintSpec: "the start of a spec",
+  ideasHint: "Click one to put it into the box",
+  ideasHintSpec: "The start of a spec",
   ideasDone: "Done",
   ideaUse: "Put into the box",
   // An open idea's button: into the box, for a build or a spec session.
@@ -418,7 +418,7 @@ export const composer = {
   // A build's ready specs under the box: the project's approved spec
   // sessions, one picked goes into the box as the session's spec.
   readySpecs: "Ready specs",
-  readySpecsHint: "approved, to build from",
+  readySpecsHint: "Approved, to build from",
   specBuild: "Build from this",
   specInBox: "In the box",
   fromSpecChip: "From spec: {{title}}",

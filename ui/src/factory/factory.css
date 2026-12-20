@@ -494,10 +494,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.factory .asof {
-  color: var(--color-muted);
-}
-
 .factory .stale-hint {
   display: block;
   color: var(--color-muted-2);

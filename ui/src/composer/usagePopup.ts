@@ -1,4 +1,6 @@
 import {
+  createContext,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -182,8 +184,18 @@ export function useUsagePopup({ ends, endedAt }: TurnEnded): {
 export type UsageState =
   | { state: "loading" }
   | { state: "failed"; error: ErrorCode }
-  // stale: a turn ended and the figures could not be read since.
+  // stale: the figures could not be read since a turn ended or a refresh.
   | { state: "ready"; usage: SessionUsage; stale: boolean };
+
+// UsageReading is the figures read so far; refresh reads them once more.
+export type UsageReading = { state: UsageState; refresh: () => void };
+
+// SharedUsage is the reading of a page that shows the session's cost itself:
+// the popover over it shows the same reading, never one of its own, so the
+// two cannot differ.
+export const SharedUsage = createContext<
+  (UsageReading & { sessionId: string }) | undefined
+>(undefined);
 
 // useUsageRead reads the usage on mount and again when a turn ends, the
 // figures so far staying until the new ones are in (or the read failed). The
@@ -192,13 +204,14 @@ export type UsageState =
 // once more, then on until an answer has more turns than the figures before
 // the end, RETRIES times in all. With no such figures to tell by, once more is
 // all. ends: the turn ends seen, before the mount too. justEnded: a turn ended
-// right before the mount. The caller keys it by session.
+// right before the mount. The caller keys it by session. Of two reads on their
+// way (a refresh beside a retry) the later one's answer stands.
 export function useUsageRead(
   sessionId: string,
   ends: number,
   justEnded: boolean,
   opts?: { turns?: boolean; tail?: number },
-): UsageState {
+): UsageReading {
   const [state, setState] = useState<UsageState>({ state: "loading" });
   const [endsBefore] = useState(ends);
   const afterEnd = justEnded || ends !== endsBefore;
@@ -206,6 +219,49 @@ export function useUsageRead(
   const tail = opts?.tail;
   // The turns of the figures in state.
   const held = useRef<number | undefined>(undefined);
+  // The reads by number: the last one sent, the newest with figures.
+  const sent = useRef(0);
+  const answered = useRef(0);
+
+  // readOnce puts a read's answer in state, unless the caller dropped it or a
+  // later read answered first; it returns the turns read. last: no read
+  // follows a failed one.
+  const readOnce = useCallback(
+    async (dropped: () => boolean, last: boolean) => {
+      const n = ++sent.current;
+      const old = () => dropped() || n < answered.current;
+      try {
+        const usage = await getSessionUsage(sessionId, { turns, tail });
+        if (old()) return undefined;
+        answered.current = n;
+        held.current = usage.totals.turns;
+        setState({ state: "ready", usage, stale: false });
+        return usage.totals.turns;
+      } catch (err) {
+        // Not an answer: an earlier read still on its way may bring figures.
+        if (old()) return undefined;
+        setState((s) =>
+          s.state === "ready"
+            ? { ...s, stale: s.stale || last }
+            : { state: "failed", error: errorCode(err) },
+        );
+        return undefined;
+      }
+    },
+    [sessionId, turns, tail],
+  );
+
+  // The reader mounted now: a refresh's answer after it is dropped.
+  const reader = useRef<object | undefined>(undefined);
+  useEffect(() => {
+    reader.current = readOnce;
+    return () => {
+      reader.current = undefined;
+    };
+  }, [readOnce]);
+  const refresh = useCallback(() => {
+    void readOnce(() => reader.current !== readOnce, true);
+  }, [readOnce]);
 
   useEffect(() => {
     let cancelled = false;
@@ -215,22 +271,10 @@ export function useUsageRead(
 
     // read is the sequence's nth read, the first being 0.
     const read = async (n: number) => {
-      let bringsTurn = false;
-      try {
-        const usage = await getSessionUsage(sessionId, { turns, tail });
-        if (cancelled) return;
-        bringsTurn = before !== undefined && usage.totals.turns > before;
-        held.current = usage.totals.turns;
-        setState({ state: "ready", usage, stale: false });
-      } catch (err) {
-        if (cancelled) return;
-        const last = n === retries;
-        setState((s) =>
-          s.state === "ready"
-            ? { ...s, stale: s.stale || last }
-            : { state: "failed", error: errorCode(err) },
-        );
-      }
+      const got = await readOnce(() => cancelled, n === retries);
+      if (cancelled) return;
+      const bringsTurn =
+        before !== undefined && got !== undefined && got > before;
       if (n < retries && !(n > 0 && bringsTurn)) {
         timer = setTimeout(() => void read(n + 1), RETRY_MS);
       }
@@ -240,7 +284,7 @@ export function useUsageRead(
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [sessionId, ends, afterEnd, turns, tail]);
+  }, [readOnce, ends, afterEnd]);
 
-  return state;
+  return { state, refresh };
 }

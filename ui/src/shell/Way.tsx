@@ -22,10 +22,12 @@ interface WayRole {
 }
 
 // WayCosts gives the roles of a composition their costs, in their order, and
-// what no role covers (other), if anything.
+// what the spec sessions (specWriter) and what no role covers (other) cost, if
+// anything.
 export type WayCosts = (roles: readonly { name: string; model: string }[]) => {
   roles: string[];
   other?: string;
+  specWriter?: { cost: string; model?: string };
 };
 
 // WayView is a session's way as the recap's meta line shows it, its words
@@ -135,6 +137,15 @@ export function useWayView(
             cost: spent?.roles[0],
           },
         ];
+    if (spent?.specWriter !== undefined) {
+      const { cost, model } = spent.specWriter;
+      roles.push({
+        name: t("wayRoleSpecWriter"),
+        model: model ? anyModelLabel(catalog, model) : t("waySpecSession"),
+        via: model ? t("waySpecSession") : undefined,
+        cost,
+      });
+    }
     if (spent?.other !== undefined)
       roles.push({
         name: t("wayRoleOther"),

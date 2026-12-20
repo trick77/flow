@@ -6,14 +6,15 @@ import type {
   CourseStep,
   CourseStepId,
   CourseUnit,
+  Provider,
   SessionSummary,
   SessionUsage,
-  UsageModel,
   UsageStarted,
   UsageSubagent,
   UsageTotals,
   UsageTurn,
 } from "../api/types.gen";
+import { modelRows, money, others } from "../composer/usage";
 import {
   checkPass,
   planVersion,
@@ -119,16 +120,17 @@ export interface StepLine {
 
 // RunModel is the factory view's row model: the course's steps with their
 // passes and runs, the orchestration outside them, earlier cycles, the total,
-// and the cost broken down by model. planningCost is the spec sessions' and
-// their reviewers', not in the total.
+// and the cost broken down by model. total and byModel are the cost popover's
+// figures (composer/usage.ts), never sums of their own: the two stand side by
+// side. planningCost is the part of the total the spec sessions and their
+// reviewers cost.
 export interface RunModel {
   steps: StepLine[];
   planningCost?: Money;
   orchestrating: { model: string; cost?: Money };
   earlier?: { cycles: number; cost?: Money };
   total?: Money;
-  asOf?: string;
-  byModel: { model: string; label?: string; cost?: Money }[];
+  byModel: { provider: Provider; model: string; cost?: Money }[];
   sessions: number;
 }
 
@@ -569,6 +571,14 @@ export function sumTotals(all: readonly UsageTotals[]): Money | undefined {
 
 function totalMoney(usage: SessionUsage | undefined): Money | undefined {
   if (!usage) return undefined;
+  const { total, lowerBound } = money(usage);
+  return total === undefined ? undefined : { usd: total, atLeast: lowerBound };
+}
+
+// buildMoney is the total without the planning: what the steps and the
+// orchestrating share.
+function buildMoney(usage: SessionUsage | undefined): Money | undefined {
+  if (!usage) return undefined;
   return sumTotals([usage.totals, ...usage.started.map((s) => s.totals)]);
 }
 
@@ -599,15 +609,19 @@ function roleOf(s: UsageStarted): string | undefined {
 
 // RoleCosts is the costs of a composition's roles, in their order, and what
 // no role covers (other): the agents a role's subagent started itself, a
-// call of another kind, a session that fits no role.
+// call of another kind, a session that fits no role. specWriter is the spec
+// sessions' own, without their reviewers (the Run's planning has both), with
+// the model the first of them runs on.
 export interface RoleCosts {
   roles: (Money | undefined)[];
   other?: Money;
+  specWriter?: { cost: Money; model?: string };
 }
 
-// roleCosts splits the whole session's cost over the roles: a role's are the
-// subagent calls of its kind and the sessions it ran in, the orchestrator's
-// its own turns less their subagents' shares. A call without a share (a
+// roleCosts splits the run's total over the roles, so that all of it together
+// is the total again: a role's are the subagent calls of its kind and the
+// sessions it ran in, the spec's reviewers too, the orchestrator's its own
+// turns less their subagents' shares. A call without a share (a
 // background one) leaves its cost in the orchestrator's, then an upper
 // bound. Undefined where the ledger knows nothing of a role.
 export function roleCosts(
@@ -616,23 +630,28 @@ export function roleCosts(
 ): RoleCosts {
   if (!usage) return { roles: roles.map(() => undefined) };
   const calls = (usage.turns ?? []).flatMap((t) => t.subagents);
-  // The role's index, -1: none. A name listed once per model is told apart
-  // by the model; a subagent call does not name its own.
+  // The role's index, -1: none. A plan reviewer's session counts on its role's
+  // model only: the spec's may have run on others than this composition's. A
+  // role listed once takes its other sessions whatever their model, as the
+  // catalog may name another by now. A subagent call does not name its model.
   const indexOf = (name: string | undefined, model?: string) => {
     const named = roles.flatMap((r, i) =>
       r.name === name && r.name !== "orchestrator" ? [i] : [],
     );
-    if (named.length === 1) return named[0];
+    const anyModel = model === undefined || name !== "plan-reviewer";
+    if (named.length === 1 && anyModel) return named[0];
     return named.find((i) => roles[i].model === model) ?? -1;
   };
+  const isSpec = (s: UsageStarted) =>
+    s.link === "spec" || s.link === "revision";
   const parts = [
     ...calls.map((sa) => ({
       at: indexOf(sa.agentType),
       usd: sa.costUsd,
       atLeast: sa.costUsd === undefined,
     })),
-    ...usage.started
-      .filter((s) => s.link === undefined)
+    ...others(usage)
+      .filter((s) => !isSpec(s))
       .map((s) => ({
         at: indexOf(roleOf(s), s.model),
         usd: s.totals.costUsd,
@@ -662,38 +681,28 @@ export function roleCosts(
     };
   };
   const other = sumOf(-1);
+  const specs = others(usage).filter(isSpec);
+  const written = sumTotals(specs.map((s) => s.totals));
   return {
     roles: roles.map((r, i) =>
       r.name === "orchestrator" ? orchestrator() : sumOf(i),
     ),
     ...(other !== undefined && { other }),
+    ...(written !== undefined && {
+      specWriter: { cost: written, model: specs[0].model },
+    }),
   };
 }
 
 function byModel(usage: SessionUsage | undefined): RunModel["byModel"] {
   if (!usage) return [];
-  const rows = new Map<string, { label?: string; usd?: number }>();
-  const add = (m: UsageModel) => {
-    const row = rows.get(m.model) ?? {};
-    if (row.label === undefined && m.label !== undefined) row.label = m.label;
-    if (m.costUsd !== undefined) row.usd = (row.usd ?? 0) + m.costUsd;
-    rows.set(m.model, row);
-  };
-  for (const m of usage.models) add(m);
-  for (const s of usage.started) for (const m of s.models) add(m);
-  return [...rows.entries()]
-    .map(([model, row]) => ({
-      model,
-      ...(row.label !== undefined && { label: row.label }),
-      ...(row.usd !== undefined && {
-        cost: { usd: row.usd, atLeast: false },
-      }),
-    }))
-    .sort(
-      (a, b) =>
-        (b.cost?.usd ?? -Infinity) - (a.cost?.usd ?? -Infinity) ||
-        a.model.localeCompare(b.model),
-    );
+  return modelRows(usage).map((r) => ({
+    provider: r.provider as Provider,
+    model: r.model,
+    ...(r.costUsd !== undefined && {
+      cost: { usd: r.costUsd, atLeast: false },
+    }),
+  }));
 }
 
 // liveAgents maps each running subagent tool call to what the stream knows
@@ -946,16 +955,17 @@ export function runModel(
   }
 
   const total = totalMoney(usage);
+  const buildCost = buildMoney(usage);
   const ear = earlierInfo?.cost;
   let orchestratingCost: Money | undefined;
-  if (total !== undefined) {
+  if (buildCost !== undefined) {
     const stepCosts = stepLines.flatMap((l) =>
       l.cost !== undefined ? [l.cost] : [],
     );
     const subtracted = [...stepCosts, ...(ear !== undefined ? [ear] : [])];
     orchestratingCost = {
-      usd: total.usd - subtracted.reduce((n, c) => n + c.usd, 0),
-      atLeast: total.atLeast || subtracted.some((c) => c.atLeast),
+      usd: buildCost.usd - subtracted.reduce((n, c) => n + c.usd, 0),
+      atLeast: buildCost.atLeast || subtracted.some((c) => c.atLeast),
     };
   }
 
@@ -972,7 +982,6 @@ export function runModel(
       },
     }),
     ...(total !== undefined && { total }),
-    ...(usage?.asOf !== undefined && { asOf: usage.asOf }),
     byModel: byModel(usage),
     sessions,
   };

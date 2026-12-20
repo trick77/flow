@@ -42,7 +42,7 @@ export const mcp = {
     "A letter first, then letters, 0-9, _ or -; not flow. Agents see it in lower case.",
   url: "URL",
   urlPlaceholder: "https://api.example.com/mcp",
-  urlHint: "https; http only to localhost or a private address.",
+  urlHint: "HTTPS; HTTP only to localhost or a private address.",
   token: "Bearer token",
   tokenHint:
     "Sent as Authorization: Bearer …, stored sealed. Another scheme: type it in full, e.g. Basic ….",
@@ -67,14 +67,15 @@ export const mcp = {
   saving: "Saving…",
   nameTaken: "Another MCP server has this name.",
   invalidNameFormat: "A letter first, then up to 47 letters, 0-9, _ or -.",
-  invalidNameReserved: "flow, in any case, is Flow's own MCP server.",
+  invalidNameReserved:
+    "The name flow, in any case, is Flow's own MCP server's.",
   invalidUrlFormat: "Not a URL.",
   invalidUrlScheme: "The URL must start with https://.",
   invalidUrlHost: "The URL needs a plain host name, no wildcard.",
   invalidUrlUserinfo: "No user or password in the URL; use a header.",
   invalidUrlQuery: "No query or fragment in the URL; put a token in a header.",
   invalidUrlPublicIp: "A host name, not a public IP address.",
-  invalidUrlHttp: "http only to localhost or a private address; use https.",
+  invalidUrlHttp: "HTTP only to localhost or a private address; use HTTPS.",
   invalidUrlEgress:
     "The network rules cannot allow this host: it needs a full host name, and no deny rule may cover it.",
   invalidHeaderName: "A header name is not valid.",

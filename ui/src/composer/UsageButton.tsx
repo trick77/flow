@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -37,9 +37,11 @@ import {
   type ModelRow,
 } from "./usage";
 import {
+  SharedUsage,
   useUsagePopup,
   useUsageRead,
   type TurnEnded,
+  type UsageState,
   type UsageTurn,
 } from "./usagePopup";
 
@@ -147,15 +149,7 @@ export function UsageButton({
   );
 }
 
-// UsagePanel reads the usage as it opens and again when a turn ends.
-function UsagePanel({
-  sessionId,
-  role,
-  turn,
-  ends,
-  justEnded,
-  catalog,
-}: {
+interface PanelProps {
   sessionId: string;
   role?: SessionRole;
   turn: UsageTurn;
@@ -164,9 +158,42 @@ function UsagePanel({
   // A turn ended right before the panel opened.
   justEnded: boolean;
   catalog?: AgentCatalog;
-}) {
+}
+
+// UsagePanel shows the page's own reading of the session's usage where it has
+// one (SharedUsage), else one it reads itself.
+function UsagePanel(props: PanelProps) {
+  const shared = useContext(SharedUsage);
+  return shared?.sessionId === props.sessionId ? (
+    <SharedPanel {...props} state={shared.state} refresh={shared.refresh} />
+  ) : (
+    <OwnPanel {...props} />
+  );
+}
+
+// OwnPanel reads the usage as it opens and again when a turn ends.
+function OwnPanel(props: PanelProps) {
+  const { state } = useUsageRead(props.sessionId, props.ends, props.justEnded);
+  return <PanelState {...props} state={state} />;
+}
+
+// SharedPanel has the page read anew as it opens; the page reads on a turn's
+// end.
+function SharedPanel({
+  refresh,
+  ...props
+}: PanelProps & { state: UsageState; refresh: () => void }) {
+  useEffect(() => refresh(), [refresh]);
+  return <PanelState {...props} />;
+}
+
+function PanelState({
+  state,
+  role,
+  turn,
+  catalog,
+}: Pick<PanelProps, "role" | "turn" | "catalog"> & { state: UsageState }) {
   const { t } = useTranslation("composer");
-  const state = useUsageRead(sessionId, ends, justEnded);
 
   if (state.state === "loading") {
     return <p className="usage-note">{t("usageLoading")}</p>;

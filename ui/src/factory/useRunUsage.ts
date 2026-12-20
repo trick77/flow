@@ -5,15 +5,17 @@ import type {
   SessionUsage,
   SessionStatus,
 } from "../api/types.gen";
-import { useUsageRead } from "../composer/usagePopup";
+import { useUsageRead, type UsageReading } from "../composer/usagePopup";
 
 // RunUsage is the usage the factory view works from: the last figures read,
 // whether they are stale (the latest read failed and the old figures stay),
-// and whether the latest read failed.
+// and whether the latest read failed. reading is what it all comes from, for
+// the cost popover to share.
 export interface RunUsage {
   usage?: SessionUsage;
   stale: boolean;
   failed: boolean;
+  reading: UsageReading;
 }
 
 // useRunUsage reads the session's usage with its turns on mount, after each
@@ -48,17 +50,19 @@ export function useRunUsage(
     if (left) setChildEnds((n) => n + 1);
   }
 
-  const state = useUsageRead(sessionId, ends + childEnds, justEnded, {
+  const reading = useUsageRead(sessionId, ends + childEnds, justEnded, {
     turns: true,
   });
+  const { state } = reading;
 
   if (state.state === "loading") {
-    return { stale: false, failed: false };
+    return { reading, stale: false, failed: false };
   }
   if (state.state === "failed") {
-    return { stale: false, failed: true };
+    return { reading, stale: false, failed: true };
   }
   return {
+    reading,
     usage: state.usage,
     stale: state.stale,
     failed: state.stale,

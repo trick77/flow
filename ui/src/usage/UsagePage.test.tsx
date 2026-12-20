@@ -293,7 +293,7 @@ describe("UsagePage", () => {
     expect(screen.getAllByText("4 h 11 min")).toHaveLength(3);
     expect(screen.getByText("5 h 41 min")).toBeInTheDocument();
     expect(screen.getByText("2 min 40 s")).toBeInTheDocument();
-    expect(screen.getByText("session time 1 h 11 min")).toBeInTheDocument();
+    expect(screen.getByText("Session time 1 h 11 min")).toBeInTheDocument();
     expect(
       // getByText folds the en spaces around the middot into plain ones.
       screen.getByText(
@@ -333,7 +333,7 @@ describe("UsagePage", () => {
     const tile = screen.getByText(en.tileSessionAgent).parentElement!;
     expect(within(tile).getByText(en.none)).toBeInTheDocument();
     expect(within(tile).getByText(en.tileSessionNone)).toBeInTheDocument();
-    expect(within(tile).queryByText(/session time/)).toBeNull();
+    expect(within(tile).queryByText(/session time/i)).toBeNull();
   });
 
   it("restores a stored Time tab and falls back to Overview for an unknown one", async () => {

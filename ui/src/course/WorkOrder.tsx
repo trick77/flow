@@ -9,7 +9,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
-import { formatNumber } from "../i18n/format";
+import { formatNumber, sentence } from "../i18n/format";
 import { RecapLine, RecapNote, type Recap } from "../shell/Recap";
 import { usePopup } from "../shell/useMenu";
 import { useStepName } from "./Marks";
@@ -171,9 +171,11 @@ function SlipView({
                           <UnitsCount row={r} />
                         </span>
                         <StampMark stamp={r.stamp} at={r.at} />
-                        {at && fact && <span className="wo-f">{fact}</span>}
+                        {at && fact && (
+                          <span className="wo-f">{sentence(fact)}</span>
+                        )}
                         {r.here && mark && (
-                          <span className="wo-f me">{mark}</span>
+                          <span className="wo-f me">{sentence(mark)}</span>
                         )}
                       </>
                     );

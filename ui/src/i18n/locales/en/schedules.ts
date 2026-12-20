@@ -121,7 +121,7 @@ export const schedules = {
     "Runs unattended. If it asks for something, the session waits under “Needs you”.",
   promptCount: "{{n}} / {{max}}",
   when: "When",
-  whenPlaceholder: "once a day, early in the morning",
+  whenPlaceholder: "Once a day, early in the morning",
   anotherSlot: "Another slot",
   previewLoading: "Reading…",
   previewNext: "Next: {{runs}}",

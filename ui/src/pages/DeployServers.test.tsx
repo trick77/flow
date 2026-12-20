@@ -193,18 +193,18 @@ describe("DeployServers", () => {
     expect(within(row).getByText("running · healthy")).toBeInTheDocument();
     expect(
       within(row).getByText(
-        `last deploy done, ${formatDateTime(new Date("2026-12-10T08:01:00Z"))}`,
+        `Last deploy done, ${formatDateTime(new Date("2026-12-10T08:01:00Z"))}`,
       ),
     ).toBeInTheDocument();
     expect(within(row).getByText("shop/stage")).toBeInTheDocument();
     expect(within(row).getByText("–")).toBeInTheDocument();
     expect(
-      within(row).getByText("not deployable: outside the stacks directory"),
+      within(row).getByText("Not deployable: outside the stacks directory"),
     ).toBeInTheDocument();
     // A stopped service that was deployed stays: its failed deploy in sight.
     expect(within(row).getByText("shop/worker")).toBeInTheDocument();
     expect(
-      within(row).getByText("not deployable: not running · last deploy failed"),
+      within(row).getByText("Not deployable: not running · last deploy failed"),
     ).toBeInTheDocument();
     for (const hidden of ["tools/cron", "tools/backup", "ship/agent"]) {
       expect(within(row).queryByText(hidden)).not.toBeInTheDocument();

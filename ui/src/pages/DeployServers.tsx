@@ -14,7 +14,7 @@ import type {
   DeployTarget,
   ErrorCode,
 } from "../api/types.gen";
-import { formatDateTime } from "../i18n/format";
+import { formatDateTime, sentence } from "../i18n/format";
 import { clear, showFailure } from "../notify";
 import { Icon } from "../shell";
 
@@ -323,7 +323,7 @@ function TargetRow({ target }: { target: DeployTarget }) {
       </span>
       <span className="dep-t-st">{state}</span>
       {notes.length > 0 && (
-        <span className="dep-t-note">{notes.join(sep)}</span>
+        <span className="dep-t-note">{sentence(notes.join(sep))}</span>
       )}
     </li>
   );

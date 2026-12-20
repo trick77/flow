@@ -18,7 +18,6 @@ import type {
   SessionUsage,
 } from "../api/types.gen";
 import type { TypedEvent } from "../contract/events.gen";
-import { formatTime } from "../i18n/format";
 import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
 import { FakeEventSource } from "../test/fakeEventSource";
@@ -500,13 +499,8 @@ describe("SessionView", () => {
         for (const e of events) es.emit("flow", e);
         es.caughtUp();
       });
-    const usageWith = (
-      turns: number,
-      costUsd: number,
-      asOf?: string,
-    ): SessionUsage =>
+    const usageWith = (turns: number, costUsd: number): SessionUsage =>
       usageOf({
-        ...(asOf !== undefined && { asOf }),
         totals: {
           turns,
           unreportedTurns: 0,
@@ -734,9 +728,9 @@ describe("SessionView", () => {
         plan: "# A careful plan\n\nDo the thing.",
       };
       feed(es, mk("plan.proposed", plan, { seq: 1, ts: at }));
-      await screen.findByText("Approve the plan");
-      expect(screen.getAllByText(/waiting on/i)).toHaveLength(1);
       const card = nextCard();
+      await within(card).findByText("Approve the plan");
+      expect(screen.getAllByText(/waiting on/i)).toHaveLength(1);
       const show = within(card).getByText(factoryEn.showPlan);
       expect(show.closest("details")).not.toHaveAttribute("open");
       fireEvent.click(show);
@@ -1026,12 +1020,11 @@ describe("SessionView", () => {
       expect(within(nextCard()).getByText(factoryEn.asks)).toBeInTheDocument();
     });
 
-    it("re-reads usage after a turn end and shows the new total with as of", async () => {
-      const asOf = "2026-12-12T09:30:00Z";
+    it("re-reads usage after a turn end and shows the new total", async () => {
       vi.mocked(api.getSessionUsage)
         .mockReset()
-        .mockResolvedValueOnce(usageWith(1, 1, "2026-12-12T09:00:00Z"))
-        .mockResolvedValue(usageWith(2, 2.5, asOf));
+        .mockResolvedValueOnce(usageWith(1, 1))
+        .mockResolvedValue(usageWith(2, 2.5));
       const { es } = open(lead({ steps }, "factory-usage"));
       // The facts alone: the roles folded below them carry costs too.
       const summaryCard = () =>
@@ -1064,13 +1057,65 @@ describe("SessionView", () => {
       });
       await within(summaryCard()).findByText("$2.50");
       expect(
-        within(summaryCard()).getByText(
-          new RegExp(`as of ${formatTime(new Date(asOf))}`),
-        ),
-      ).toBeInTheDocument();
-      expect(
         vi.mocked(api.getSessionUsage).mock.calls.length,
       ).toBeGreaterThanOrEqual(2);
+    });
+
+    it("takes the page's slow first read after the popover's own failed", async () => {
+      let answer!: (u: SessionUsage) => void;
+      vi.mocked(api.getSessionUsage)
+        .mockReset()
+        .mockReturnValueOnce(new Promise((resolve) => (answer = resolve)))
+        .mockRejectedValueOnce(new Error("down"));
+      open(lead({ steps }, "factory-slow-cost"));
+      await waitFor(() => expect(api.getSessionUsage).toHaveBeenCalledTimes(1));
+      fireEvent.click(screen.getByRole("button", { name: "Session cost" }));
+      const popover = screen.getByRole("dialog", { name: "Session cost" });
+      await within(popover).findByRole("alert");
+      expect(api.getSessionUsage).toHaveBeenCalledTimes(2);
+      await act(async () => answer(usageWith(1, 1)));
+      expect(popover.querySelector(".usage-hero-n")).toHaveTextContent("$1.00");
+    });
+
+    it("shows one cost in the Summary and the popover over it", async () => {
+      vi.mocked(api.getSessionUsage)
+        .mockReset()
+        .mockResolvedValueOnce(usageWith(1, 1));
+      open(lead({ steps }, "factory-one-cost"));
+      const summaryCost = () =>
+        screen
+          .getByText("Summary")
+          .closest(".box-card")!
+          .querySelector(".facts dd:last-of-type")!;
+      await waitFor(() => expect(summaryCost()).toHaveTextContent("$1.00"));
+
+      // Opening reads anew; until the answer both show the figure so far.
+      let answer!: (u: SessionUsage) => void;
+      vi.mocked(api.getSessionUsage).mockReturnValueOnce(
+        new Promise((resolve) => (answer = resolve)),
+      );
+      const button = screen.getByRole("button", { name: "Session cost" });
+      fireEvent.click(button);
+      const hero = () =>
+        screen
+          .getByRole("dialog", { name: "Session cost" })
+          .querySelector(".usage-hero-n")!;
+      expect(hero()).toHaveTextContent("$1.00");
+      expect(api.getSessionUsage).toHaveBeenCalledTimes(2);
+      await act(async () => answer(usageWith(2, 2.5)));
+      expect(hero()).toHaveTextContent("$2.50");
+      expect(summaryCost()).toHaveTextContent("$2.50");
+
+      // A failed read leaves both at the same figure, both saying so.
+      fireEvent.click(button);
+      vi.mocked(api.getSessionUsage).mockRejectedValueOnce(new Error("down"));
+      fireEvent.click(button);
+      await waitFor(() =>
+        expect(summaryCost()).toHaveTextContent("Could not refresh"),
+      );
+      expect(summaryCost()).toHaveTextContent("$2.50");
+      expect(hero()).toHaveTextContent("$2.50");
+      expect(api.getSessionUsage).toHaveBeenCalledTimes(3);
     });
   });
 
@@ -1242,7 +1287,7 @@ describe("SessionView", () => {
       const container = child(check, own, [own, check], openSession);
       await screen.findByText("On it");
       expect(
-        within(slipOfPage(container)).getByText("this session"),
+        within(slipOfPage(container)).getByText("This session"),
       ).toBeInTheDocument();
       expect(
         screen.getByText("Started by the spec. Talk to the spec session."),
@@ -1395,7 +1440,7 @@ describe("SessionView", () => {
         await screen.findByText("On it");
         const slip = slipOfPage(container);
         expect(rowNames(slip)).toEqual(["Planv3", "Plan check"]);
-        expect(within(slip).getByText("this session")).toBeInTheDocument();
+        expect(within(slip).getByText("This session")).toBeInTheDocument();
         expect(screen.getByText(shellEn.childSpecBuilt)).toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: "Open the build" }));
         expect(openSession).toHaveBeenLastCalledWith("wo-simple");

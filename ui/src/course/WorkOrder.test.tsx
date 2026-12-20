@@ -146,7 +146,7 @@ describe("WorkOrder", () => {
     });
     const first = render(<WorkOrder {...of(waits)} recap={{}} />);
     expect(rowOf(margin(first.container), /^Merge/)).toHaveTextContent(
-      /^Mergeyouwaiting on you/,
+      /^MergeyouWaiting on you/,
     );
     first.unmount();
     const passed = ses({
@@ -176,7 +176,7 @@ describe("WorkOrder", () => {
     // The Deploy row stands for no step yet: nothing to open.
     expect(rowOf(nav, /^Deploy/).tagName).toBe("DIV");
     expect(rowOf(nav, /^Merge/).querySelector(".wo-f")).toHaveTextContent(
-      "on your word, through Deploy",
+      "On your word, through Deploy",
     );
     expect(station(nav, "Shipping")).toHaveClass("s-next");
   });
@@ -188,7 +188,7 @@ describe("WorkOrder", () => {
     expect(station(nav, "Shipping")).toHaveClass("current");
     const merge = rowOf(nav, /^Merge/);
     expect(merge.querySelector(".wo-f")).toHaveTextContent(
-      /^waiting on you\s·\s#372 ready$/,
+      /^Waiting on you\s·\s#372 ready$/,
     );
     expect(rowOf(nav, /^Code review/)).toHaveTextContent(/^Code review×2/);
     expect(nav.querySelectorAll(".wo-f")).toHaveLength(1);
@@ -209,7 +209,7 @@ describe("WorkOrder", () => {
     const shown = render(<WorkOrder {...of(lead, [lead], "u1")} recap={{}} />);
     const units = rowOf(margin(shown.container), /^Units/);
     expect(units).toHaveClass("here");
-    expect(units.querySelector(".wo-f.me")).toHaveTextContent("shown: U1");
+    expect(units.querySelector(".wo-f.me")).toHaveTextContent("Shown: U1");
     // The lead's own stations row carries no mark.
     expect(
       shown.container.querySelector(".wo-stc.here, .wo-stc .wo-hm"),
@@ -220,7 +220,7 @@ describe("WorkOrder", () => {
     const own = render(<WorkOrder {...of(child, [lead, child])} recap={{}} />);
     expect(
       rowOf(margin(own.container), /^Units/).querySelector(".wo-f.me"),
-    ).toHaveTextContent("this session: U2");
+    ).toHaveTextContent("This session: U2");
   });
 
   it("marks the station of a built spec", () => {
