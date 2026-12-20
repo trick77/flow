@@ -178,6 +178,10 @@
 .factory .tl-row.run .tl-dot::after {
   border-color: var(--color-rain);
   background: var(--color-rain);
+}
+
+.factory .tl-row.run .tl-dot::after,
+.factory .tl-row.live .tl-dot::after {
   animation: status-pulse 1.4s ease-in-out infinite;
 }
 
@@ -328,6 +332,18 @@
 .factory .fdot.run {
   background: var(--color-rain);
   animation: status-pulse 1.4s ease-in-out infinite;
+}
+
+.factory .sumrow .tl-step .fdot {
+  margin: 0 0 1px 7px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .factory .tl-row.run .tl-dot::after,
+  .factory .tl-row.live .tl-dot::after,
+  .factory .fdot.run {
+    animation: none;
+  }
 }
 
 .factory .bad {

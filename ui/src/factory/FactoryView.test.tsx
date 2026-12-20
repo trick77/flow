@@ -717,6 +717,96 @@ describe("FactoryView", () => {
     expect(merge.querySelector(".s")).toBeNull();
   });
 
+  describe("where the run works", () => {
+    const units = step("units", "pending");
+    const fresh = (): RunModel => ({
+      ...builtRun(),
+      steps: [
+        stepLine(step("spec", "done")),
+        stepLine(units),
+        stepLine(step("code_review", "pending")),
+      ],
+    });
+    const orchestratingDot = () =>
+      screen
+        .getByText("Orchestrating", { selector: ".tl-step" })
+        .querySelector(".fdot.run");
+
+    it("pulses at a step whose first pass is still to begin", () => {
+      const now = { mode: "work", why: "working", step: units } as const;
+      render(view({ run: fresh(), now }));
+      expect(stepRow("Units")).toHaveClass("run", "live");
+      expect(within(stepRow("Units")).getByText("Preparing")).toBeVisible();
+      expect(within(stepRow("Units")).queryByText("not yet")).toBeNull();
+      expect(stepRow("Code review")).toHaveClass("skip");
+      expect(stepRow("Code review")).not.toHaveClass("live");
+      expect(orchestratingDot()).toBeNull();
+    });
+
+    it("stands still while it waits on the owner, until the reply is sent", () => {
+      const now = { mode: "you", why: "stopped", step: units } as const;
+      const { rerender } = render(view({ run: fresh(), now }));
+      expect(stepRow("Units")).toHaveClass("you", "skip");
+      expect(stepRow("Units")).not.toHaveClass("live");
+      expect(screen.queryByText("Preparing")).toBeNull();
+
+      rerender(view({ run: fresh(), now, sending: true }));
+      expect(stepRow("Units")).toHaveClass("run", "live");
+      expect(stepRow("Units")).not.toHaveClass("you");
+    });
+
+    it("keeps the color and tag of a stamp that does not hold", () => {
+      const review = step("code_review", "stale");
+      const run = fresh();
+      run.steps[2] = stepLine(review);
+      const now = { mode: "work", why: "working", step: review } as const;
+      render(view({ run, now }));
+      const row = stepRow("Code review");
+      expect(row).toHaveClass("hint", "live");
+      expect(row.querySelector(".ftag.hint")).toBeInTheDocument();
+    });
+
+    it("pulses at Orchestrating without a step to stand at", () => {
+      render(view({ run: fresh(), now: undefined }));
+      expect(orchestratingDot()).toBeInTheDocument();
+      expect(document.querySelector(".tl-row.live")).toBeNull();
+    });
+
+    it("stands at the breakdown, not the units, while the work is split", () => {
+      const run = fresh();
+      const line = (state: CourseStep["state"]) =>
+        stepLine(step("units", state), {
+          key: "breakdown",
+          breakdown: true,
+          at: at(13, 2),
+          ms: 4 * 60_000,
+        });
+      run.steps.splice(1, 0, line("pending"));
+      const work = { mode: "work", why: "working", step: units } as const;
+      const { rerender } = render(view({ run, now: work }));
+      expect(stepRow("Breakdown")).toHaveClass("run", "live");
+      expect(stepRow("Breakdown")).toHaveTextContent(
+        /Splitting the work into units\s·\s4m/,
+      );
+      expect(stepRow("Units")).toHaveClass("skip");
+      expect(word().closest("li")).toBe(stepRow("Breakdown"));
+      expect(document.querySelector(".page-top .label-pill")).toHaveTextContent(
+        "working, through Breakdown",
+      );
+
+      rerender(view({ run, now: { ...work, mode: "you", why: "stopped" } }));
+      expect(stepRow("Breakdown")).toHaveClass("you");
+      expect(screen.getByText(/^Stopped at Breakdown/)).toBeVisible();
+
+      const running = step("units", "running");
+      run.steps.splice(1, 2, line("done"), stepLine(running));
+      rerender(view({ run: { ...run }, now: { ...work, step: running } }));
+      expect(stepRow("Breakdown")).toHaveClass("ok");
+      expect(stepRow("Breakdown")).toHaveTextContent(/Done\s·\s4m/);
+      expect(stepRow("Units")).toHaveClass("run", "live");
+    });
+  });
+
   it("opens the spec session from the Spec station", () => {
     const run = builtRun();
     run.steps.unshift(

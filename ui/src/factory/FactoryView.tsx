@@ -13,7 +13,7 @@ import { ProjectBadge } from "../shell/ProjectBadge";
 import { Run } from "./Run";
 import { Summary, useRunStatus } from "./Summary";
 import { Word } from "./Word";
-import type { RunModel, latest } from "./model";
+import { BREAKDOWN, type RunModel, type latest } from "./model";
 import "../signals/signals.css";
 import "./factory.css";
 
@@ -70,11 +70,23 @@ export function FactoryView({
   const name = useStepName();
   const loadedCatalog = useLoadedCatalog();
   const catalog = catalogProp ?? loadedCatalog;
-  const status = useRunStatus(session, now, sending);
+  // The course stands at the units while the work is still being split.
+  const splitting =
+    now?.step?.id === "units" &&
+    run.steps.some((s) => s.breakdown && s.step.state === "pending");
+  const here = splitting
+    ? BREAKDOWN
+    : now?.step
+      ? stepKey(now.step)
+      : undefined;
+  const step = splitting
+    ? t("breakdown")
+    : now?.step
+      ? name(now.step.id, now.step.repo)
+      : undefined;
+  const status = useRunStatus(session, now, step, sending);
   const asksOn = asks === true;
-  const here = now?.step ? stepKey(now.step) : undefined;
   const waitKey = now?.mode === "you" && !sending ? here : undefined;
-  const step = now?.step ? name(now.step.id, now.step.repo) : undefined;
   const hasNext = next !== undefined && next !== null && next !== false;
   // A failed run goes on with the owner's reply only, whatever its course.
   const failed = session.status === "failed";
@@ -163,6 +175,7 @@ export function FactoryView({
                 run={run}
                 here={here}
                 waitKey={waitKey}
+                working={status.tone === "run"}
                 word={
                   latest.you || latest.said || cards ? (
                     <Word
@@ -183,7 +196,7 @@ export function FactoryView({
                 session={session}
                 run={run}
                 usage={usage}
-                now={now}
+                at={step}
                 roles={roles}
                 catalog={catalog}
               />

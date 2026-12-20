@@ -142,6 +142,7 @@ describe("a build's planning", () => {
       "spec:plan_check",
       "spec:plan",
       "spec",
+      "breakdown",
       "units",
     ]);
     const c = show(run);
@@ -157,7 +158,7 @@ describe("a build's planning", () => {
       undefined,
       NOW,
     );
-    expect(run.steps.map((s) => s.key)).toEqual(["spec", "units"]);
+    expect(run.steps.map((s) => s.key)).toEqual(["spec", "breakdown", "units"]);
     expect(run.planningCost).toBeUndefined();
   });
 

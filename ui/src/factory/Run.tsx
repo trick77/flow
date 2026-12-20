@@ -266,6 +266,8 @@ function useFact(
   const { t } = useTranslation("course");
   const { t: tf } = useTranslation("factory");
   if (st.step.id === "spec") return tf("specStarts");
+  if (st.breakdown)
+    return st.step.state === "done" ? tf("done") : t("state.pending");
   if (st.unchecked !== undefined)
     return t("sm.checkNone", { v: formatNumber(st.unchecked) });
   if (st.approvedUnchecked)
@@ -363,12 +365,16 @@ function StepRow({
   course,
   st,
   waitKey,
+  live,
   word,
   catalog,
 }: {
   course: Course | undefined;
   st: StepLine;
   waitKey: string | undefined;
+  // The run stands here and works, whatever the step's own state: a step is
+  // pending until its first pass begins, well after the work on it.
+  live: boolean;
   word: ReactNode;
   catalog: AgentCatalog | undefined;
 }) {
@@ -376,8 +382,10 @@ function StepRow({
   const { t: tf } = useTranslation("factory");
   const name = useStepName();
   const tag = useTag(st);
-  const tone = stepClass(st);
-  const running = st.step.state === "running" || st.step.state === "ci";
+  const preparing = live && st.step.state === "pending";
+  const tone = preparing ? "run" : stepClass(st);
+  const running =
+    preparing || st.step.state === "running" || st.step.state === "ci";
   // Who checked the spec shows without a click (owner decision).
   const [open, setOpen] = useState(
     running || (st.planning === true && st.step.id === "plan_check"),
@@ -388,7 +396,11 @@ function StepRow({
     if (running) setOpen(true);
   }
 
-  const fact = useFact(st, course, st.key === waitKey);
+  const stated = useFact(st, course, st.key === waitKey);
+  const fact =
+    preparing && stated === t("state.pending")
+      ? tf(st.breakdown ? "splitting" : "preparing")
+      : stated;
   // "not yet" is the empty dot's to say (owner decision), in words only to a
   // screen reader.
   const notYet = fact === t("state.pending");
@@ -436,7 +448,7 @@ function StepRow({
   const line = (
     <>
       <div className="tl-step">
-        {name(st.step.id, st.step.repo)}
+        {st.breakdown ? tf("breakdown") : name(st.step.id, st.step.repo)}
         {st.version !== undefined && (
           <span className="x">
             {t("st.version", { n: formatNumber(st.version) })}
@@ -483,7 +495,9 @@ function StepRow({
   );
 
   return (
-    <li className={`tl-row ${tone}${st.key === waitKey ? " you" : ""}`}>
+    <li
+      className={`tl-row ${tone}${live ? " live" : ""}${st.key === waitKey ? " you" : ""}`}
+    >
       <span className="tl-dot" />
       <StepTime at={st.at} />
       <div className="tl-body">
@@ -537,6 +551,7 @@ export function Run({
   run,
   here,
   waitKey,
+  working = false,
   word,
   hold = false,
   catalog,
@@ -546,6 +561,8 @@ export function Run({
   // The key of the step the run stands at.
   here?: string;
   waitKey?: string;
+  // The run works, as the status pill says: something here pulses with it.
+  working?: boolean;
   // The orchestrator's latest word (Word).
   word?: ReactNode;
   // The word holds a card the owner may be filling in: it stays at its
@@ -562,6 +579,8 @@ export function Run({
     hold && heldAt !== undefined && run.steps.some((s) => s.key === heldAt);
   if (!stay && heldAt !== wordNow) setHeldAt(wordNow);
   const wordAt = stay ? heldAt : wordNow;
+  // No station to stand at: the work is the orchestrator's own.
+  const between = working && !run.steps.some((s) => s.key === here);
   const earlier = run.earlier;
   const earlierLabel = earlier
     ? tc("wo.earlier", { count: earlier.cycles })
@@ -579,6 +598,7 @@ export function Run({
             course={course}
             st={st}
             waitKey={waitKey}
+            live={working && st.key === here}
             word={st.key === wordAt ? word : undefined}
             catalog={catalog}
           />
@@ -591,6 +611,7 @@ export function Run({
             <div className="tl-line">
               <div className="tl-step">
                 {t("orchestrating")}
+                {between && <i className="fdot run" aria-hidden="true" />}
                 <div className="s">{t("orchestratingHint")}</div>
               </div>
               <span className="tl-plain">
