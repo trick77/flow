@@ -488,17 +488,14 @@
   line-clamp: 6;
   margin: 0;
   padding: 0 14px 12px;
-  color: var(--color-ink-warm);
-  font-family: var(--font-serif);
-  font-size: 0.875rem;
-  line-height: 1.45;
+  color: var(--color-ink-dim);
+  /* The recap's type (.recap-note .recap-text), above it in the column. */
+  font: 400 0.8125rem/1.25rem var(--font-sans);
   overflow-wrap: anywhere;
 }
 
 .factory .said.quiet {
   color: var(--color-muted);
-  font-family: var(--font-sans);
-  font-size: 0.8125rem;
 }
 
 /* Conversation and docked composer. */
