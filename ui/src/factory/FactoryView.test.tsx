@@ -485,6 +485,39 @@ describe("FactoryView", () => {
     ).toBeInTheDocument();
   });
 
+  it("prints tokens or – for a running placed subagent row", () => {
+    const run = builtRun();
+    run.steps[1].runs = [
+      {
+        kind: "unit",
+        id: "agent-1",
+        title: "plan-review",
+        model: "gpt-codex",
+        state: "running",
+        at: at(13, 25),
+        tokens: 500,
+      },
+      {
+        kind: "unit",
+        id: "agent-2",
+        title: "plan-review-2",
+        model: "gpt-codex",
+        state: "running",
+        at: at(13, 26),
+      },
+    ];
+    render(view({ run }));
+    const check = stepRow("Plan check");
+    const withTokens = within(check)
+      .getByText("plan-review")
+      .closest("li.kid") as HTMLElement;
+    expect(within(withTokens).getByText(/500 tokens/)).toBeInTheDocument();
+    const noTokens = within(check)
+      .getByText("plan-review-2")
+      .closest("li.kid") as HTMLElement;
+    expect(within(noTokens).getByText("gpt-5.2-codex · –")).toBeInTheDocument();
+  });
+
   it("words a waiting session with its wait text or waiting on you", () => {
     const run = builtRun();
     run.steps[2].runs.push(

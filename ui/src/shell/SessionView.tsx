@@ -38,7 +38,7 @@ import { useTurnEnded } from "../composer/usagePopup";
 import {
   FactoryView,
   latest,
-  liveTokens,
+  liveAgents,
   runModel,
   useRunUsage,
 } from "../factory";
@@ -951,7 +951,7 @@ function FactoryHost({
   const lastEnd = settled.ends === ended.ends ? settled.at : nowMs;
   const justEnded = ended.ends > 0 && nowMs - lastEnd < JUST_ENDED_MS;
   const read = useRunUsage(session.id, ended.ends, justEnded, started);
-  const live = useMemo(() => liveTokens(folded), [folded]);
+  const live = useMemo(() => liveAgents(folded), [folded]);
   const run = useMemo(
     () => runModel(session, started, read.usage, live, nowMs),
     [session, started, read.usage, live, nowMs],

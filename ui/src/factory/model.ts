@@ -56,6 +56,14 @@ export interface RunLine {
   tokens?: number;
 }
 
+// LiveAgent is a subagent tool row of the stream whose task has not ended.
+export interface LiveAgent {
+  toolId: string;
+  agentType?: string;
+  startedAt?: string;
+  tokens?: number;
+}
+
 // PassLine is one run-through of a step that ran more than once.
 export interface PassLine {
   n: number;
@@ -419,10 +427,10 @@ function unitSubagentRun(
   unit: CourseUnit,
   step: CourseStep,
   subagent: UsageSubagent | undefined,
-  live: ReadonlyMap<string, number>,
+  live: ReadonlyMap<string, LiveAgent>,
 ): RunLine {
   const running = unit.state === "running";
-  const tokens = running ? live.get(unit.id) : undefined;
+  const tokens = running ? live.get(unit.id)?.tokens : undefined;
   const cost =
     !running && subagent?.costUsd !== undefined
       ? { usd: subagent.costUsd, approx: true, atLeast: false }
@@ -535,11 +543,14 @@ function byModel(usage: SessionUsage | undefined): RunModel["byModel"] {
     );
 }
 
-// liveTokens maps each running subagent tool call to the tokens its task
-// reported so far. A background call returns at once while its task runs on:
-// the task's status decides, not the call's finish.
-export function liveTokens(folded: Pick<Folded, "items">): Map<string, number> {
-  const out = new Map<string, number>();
+// liveAgents maps each running subagent tool call to what the stream knows
+// of it: its kind, start and tokens so far. A background call returns at once
+// while its task runs on: the task's status decides, not the call's finish;
+// a foreground call without a task yet counts while the call runs.
+export function liveAgents(
+  folded: Pick<Folded, "items">,
+): Map<string, LiveAgent> {
+  const out = new Map<string, LiveAgent>();
   for (const item of folded.items) {
     if (item.type !== "fold") continue;
     for (const row of item.rows) {
@@ -552,11 +563,35 @@ export function liveTokens(folded: Pick<Folded, "items">): Map<string, number> {
           ? task.status !== undefined
           : tool.finished !== undefined;
       if (ended) continue;
+      const startedAt = tool.startedAt ?? task?.startedAt;
       const tokens = task?.usage?.tokens;
-      if (tokens !== undefined) out.set(tool.toolId, tokens);
+      out.set(tool.toolId, {
+        toolId: tool.toolId,
+        ...(tool.agentType !== undefined &&
+          tool.agentType !== "" && { agentType: tool.agentType }),
+        ...(startedAt !== undefined && { startedAt }),
+        ...(tokens !== undefined && { tokens }),
+      });
     }
   }
   return out;
+}
+
+// liveAgentRun is a running subagent call placed under a step by its span.
+function liveAgentRun(agent: LiveAgent, step: CourseStep, at: string): RunLine {
+  const model = step.model || undefined;
+  return {
+    kind: "unit",
+    id: agent.toolId,
+    ...(agent.agentType !== undefined &&
+      agent.agentType !== "" && {
+        title: agent.agentType,
+      }),
+    ...(model !== undefined && { model }),
+    state: "running",
+    at,
+    ...(agent.tokens !== undefined && { tokens: agent.tokens }),
+  };
 }
 
 // latest is the last owner message and the last assistant text of the log.
@@ -601,7 +636,7 @@ export function runModel(
   session: SessionSummary,
   started: readonly SessionSummary[],
   usage: SessionUsage | undefined,
-  live: ReadonlyMap<string, number>,
+  live: ReadonlyMap<string, LiveAgent>,
   now: number,
 ): RunModel {
   const c: Course = session.course ?? { steps: [] };
@@ -619,8 +654,10 @@ export function runModel(
     (usage?.started ?? []).map((s) => [s.sessionId, s]),
   );
   const subagents = new Map<string, UsageSubagent>();
+  const finishedSubagents = new Set<string>();
   for (const turn of usage?.turns ?? []) {
     for (const sa of turn.subagents) {
+      finishedSubagents.add(sa.toolId);
       if (!sa.background && !subagents.has(sa.toolId))
         subagents.set(sa.toolId, sa);
     }
@@ -728,6 +765,19 @@ export function runModel(
       line.runs.push(placedSubagentRun(sa, line.step));
       placedSubagents.add(sa.toolId);
     }
+  }
+
+  // A running subagent call that is no unit and not yet finished in the
+  // ledger belongs to the step whose span contains its start.
+  for (const agent of live.values()) {
+    if (unitIds.has(agent.toolId) || finishedSubagents.has(agent.toolId))
+      continue;
+    if (placedSubagents.has(agent.toolId) || agent.startedAt === undefined)
+      continue;
+    const line = stepAtStart(c, stepLines, agent.startedAt);
+    if (!line) continue;
+    line.runs.push(liveAgentRun(agent, line.step, agent.startedAt));
+    placedSubagents.add(agent.toolId);
   }
 
   for (const line of stepLines) {
