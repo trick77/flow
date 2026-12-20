@@ -38,6 +38,7 @@ import {
   showFailure,
   useSandboxNotice,
   useSandboxUpdateNotice,
+  useStaleBuild,
 } from "./notify";
 import { ArchivedPage, ProjectsPage, SettingsPage } from "./pages";
 import {
@@ -567,6 +568,8 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   );
   // The sticky "Sandbox updated" while its rebuild by itself is unseen.
   useSandboxUpdateNotice(sandbox);
+  // A deploy leaves an open tab on the old code: it reloads.
+  useStaleBuild();
   // The sticky "New signal" while signals the owner has not been told of
   // are in the list.
   useSignalNotice(

@@ -133,6 +133,7 @@ export {
 } from "./sandbox";
 export {
   onStreamGaveUp,
+  onStreamOpened,
   streamAppEvents,
   streamChatEvents,
   streamSessionEvents,

@@ -85,6 +85,12 @@ export const shell = {
   sandboxUpdatedVersion: "{{name}} {{from}} → {{to}}",
   sandboxUpdatedRebuilt: "Rebuilt from the new base image",
   sandboxUpdatedBody: "{{what}} · {{time}}",
+  // The server runs a newer build than the page's code, and text in a box or
+  // an open dialog holds the reload back.
+  staleBuild: "Flow was updated",
+  staleBuildBody:
+    "Reload to run the new version; this page still shows the old one's figures.",
+  staleBuildReload: "Reload",
   sandboxUpdateSeenFailed: "Could not mark the update as seen",
   // The header's repositories menu of a session in several repositories.
   repoCount_one: "{{n}} repo",
