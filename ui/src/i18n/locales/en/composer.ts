@@ -201,10 +201,11 @@ export const composer = {
   // Overview: the two ways from a message to shipped.
   kindDiaOrderTitle: "From your message to shipped",
   kindDiaOrderDesc:
-    "Planned first, your message goes to Planning, a spec session that ends in a ready spec you approve. From there an orchestrated build passes three more stations: Workshop, Inspection, whose findings go back to the Workshop as fixes, and Shipping. A build with one model, straight from your message or from a ready spec, is one conversation without stations, in which you ask for review, merge and release.",
+    "Planned first, your message goes to Planning, a spec session that ends in a ready spec you approve. From there an orchestrated build passes three more stations: Workshop, Inspection, whose findings go back to the Workshop as fixes, and Shipping; a change of scope goes back to Planning. A build with one model, straight from your message or from a ready spec, is one conversation without stations, in which you ask for review, merge and release.",
   kindDiaOrderSpecFirst: "SPEC FIRST",
   kindDiaOrderDirect: "AD HOC",
   kindDiaOrderFixes: "FIXES",
+  kindDiaOrderScope: "SCOPE CHANGE",
   kindDiaOrderStation: "STATION",
   kindDiaOrderMessage: "Your message",
   kindDiaOrderPlanning1: "a spec session: mock,",
@@ -226,15 +227,18 @@ export const composer = {
   // Planning: inside a spec session.
   kindDiaSpecTitle: "Planning: inside a spec session",
   kindDiaSpecDesc:
-    "The Planning station is a spec session: an optional mock and your review of it, which can send the mock back for a revision, then the plan written by the session's model and one check by other models, ending in a ready spec once you approve.",
+    "The Planning station is a spec session: an optional mock and your review of it, which can send the mock back for a revision, then the plan written by the session's model and one check by other models, whose objections go back into the plan. It ends in a ready spec once you approve; your changes send the plan back before that.",
   kindDiaSpecRevise: "REVISE",
+  kindDiaSpecObjections: "OBJECTIONS",
+  kindDiaSpecChanges: "YOUR CHANGES",
   kindDiaSpecMock: "Mock",
   kindDiaSpecMock1: "only when the",
   kindDiaSpecMock2: "spec needs one",
   kindDiaSpecMockReview: "Mock review",
   kindDiaSpecMockReviewSub: "you",
   kindDiaSpecPlan: "Plan",
-  kindDiaSpecPlanSub: "the session's model",
+  kindDiaSpecPlan1: "split into units,",
+  kindDiaSpecPlan2: "what runs at once",
   kindDiaSpecPlanCheck: "Plan check",
   kindDiaSpecPlanCheckSub: "other models, once",
   kindDiaSpecReadySpec: "Ready spec",
@@ -244,12 +248,14 @@ export const composer = {
   // Factory floor: an orchestrated build, lanes by who works.
   kindDiaOrchTitle: "The factory floor: an orchestrated build",
   kindDiaOrchDesc:
-    "The orchestrator takes the ready spec, reads from it which units there are and which run at once, and briefs a builder in the Workshop for each unit, independent units at the same time, checks and commits each result, and after the last unit hands the whole change to the inspector for one code review. A builder writes the fixes, then an inspector checks the result against the spec's acceptance criteria. The gate runs on push; merge, release and deploy follow on your go.",
+    "The orchestrator takes the ready spec, reads from it which units there are and which run at once, and briefs a builder in the Workshop for each unit, independent units at the same time, checks and commits each result, and after the last unit hands the whole change to the inspector for one code review. A builder writes the fixes, then an inspector checks the result against the spec's acceptance criteria; what is not met goes back to a builder once. The gate runs on push, a red one needs a fix; merge, release and deploy follow on your go.",
   kindDiaOrchLaneOrchestrator: "ORCHESTRATOR",
   kindDiaOrchLaneBuilders: "BUILDERS",
   kindDiaOrchLaneInspector: "INSPECTOR",
   kindDiaOrchNextUnit: "NEXT UNITS",
   kindDiaOrchLastUnit: "LAST UNIT",
+  kindDiaOrchNotMet: "NOT MET",
+  kindDiaOrchRed: "RED",
   kindDiaOrchReadySpec: "Ready spec",
   kindDiaOrchBreakdown: "Breakdown",
   kindDiaOrchBreakdown1: "which units,",
@@ -381,7 +387,7 @@ export const composer = {
   kindInfoSpecReadySpecWhat:
     "Approved, the plan is a ready spec under the Build composer: Build from this. The session has committed and pushed nothing. A spec can be revised later.",
   kindInfoSpecReadySpecYou:
-    "Approve. Then build it: with one model, or orchestrated.",
+    "Approve, or say what to change: the plan is revised and comes back to you. Approved, build it: with one model, or orchestrated.",
   // Factory floor: the boxes' details. The compositions' names come from
   // the common namespace.
   kindInfoOrchReadySpecName: "Ready spec",
@@ -419,7 +425,7 @@ export const composer = {
   kindInfoOrchFixesName: "Fixes",
   kindInfoOrchFixesWho: "A builder writes them; the orchestrator commits them.",
   kindInfoOrchFixesWhat:
-    "The findings go to a builder in one brief. No second review.",
+    "The findings go to a builder in one brief. No second review. What the acceptance check finds not met and what a red gate shows is fixed here too.",
   kindInfoOrchAcceptanceName: "Acceptance",
   kindInfoOrchAcceptanceWho:
     "A second inspector, who has seen none of the work.",
