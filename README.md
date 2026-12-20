@@ -4,7 +4,7 @@ Flow is a coding environment where AI agents do the work and are steered from th
 
 Flow is built to spec for one person's needs: one owner, one server, one workflow. Other people have other needs, so this is not a general-purpose product. Above all, it is a software factory: a task becomes a work order that passes planning, workshop, inspection and shipping, staffed by several models, and ships on the owner's go.
 
-![An orchestrated build in Flow, its work order beside the stream](docs/images/flow.png)
+![The factory view of an orchestrated build: every step with its model and cost, the orchestrator's latest word, and the merge waiting for the owner's go](docs/images/flow.png)
 
 ## Why Flow
 
@@ -26,12 +26,12 @@ Flow is built to spec for one person's needs: one owner, one server, one workflo
 
 A task is a work order. It passes four stations, and Flow keeps its slip.
 
-- **Planning.** A spec session reads the code and asks, writes a UI mock when the spec needs one, then the plan; a second model reads the plan once and objects. It commits nothing. Approved by the owner, the plan is a ready spec.
-- **Workshop.** A build starts from a ready spec or straight from a message. With one model, the session builds on its own and goes on to shipping without a code review. Orchestrated, which takes a ready spec, an orchestrator cuts the spec into units, briefs a builder per unit, checks each result and commits it. The builders are Claude subagents, or cheaper DeepSeek or MiMo sessions through OpenCode; they never commit.
+- **Planning.** A spec session reads the code and asks, writes a UI mock when the spec needs one, then the plan. Other models read the plan before the owner does, each in a session of its own, and object; what holds is worked in. A spec session commits nothing. Approved by the owner, the plan is a ready spec.
+- **Workshop.** A build starts from a ready spec or straight from a message. With one model, the session builds on its own and goes on to shipping without a code review. Orchestrated, which takes a ready spec, an orchestrator cuts the spec into units, briefs a builder per unit, checks each result and commits it. Units that do not touch each other are built at the same time. The builders are Claude subagents, or cheaper DeepSeek or MiMo sessions through OpenCode; they never commit.
 - **Inspection.** In an orchestrated build an inspector reviews the whole change once; its findings go back to the workshop as one brief. Then a fresh pair of eyes checks the result against the spec's acceptance criteria, one by one; what is not met goes back once, and the owner sees every criterion with its evidence before the merge.
 - **Shipping.** Merge, release and deploy run on the owner's go; one control says how far it reaches.
 
-Flow stamps each step on the slip from what it saw, not from what the agent says, and every session of the order shows the same slip beside its stream. In an orchestrated build a merge guard refuses the merge while the code review or the repository's gate is missing; the owner can let a single commit through. The acceptance check is a model's judgement: it informs the owner and never holds the merge.
+Flow stamps each step on the slip from what it saw, not from what the agent says, and every session of the order shows the same slip beside its stream. An orchestrated build opens as the factory view instead: the whole run step by step, who did what at which cost, and what waits on the owner; the conversation with the orchestrator is one click away. In such a build a merge guard refuses the merge while the code review or the repository's gate is missing; the owner can let a single commit through. The acceptance check is a model's judgement: it informs the owner and never holds the merge.
 
 ![A spec session: the checked plan waits for the owner's approval, the work order beside it](docs/images/spec.png)
 
@@ -47,7 +47,9 @@ Flow stamps each step on the slip from what it saw, not from what the agent says
 - **Preview of dev servers.** Whatever the agent starts in the sandbox is reachable under its own address, and so are the files a session produced; the agent can read what the preview received.
 - **A terminal in the browser** for direct access to the sandbox.
 - **Schedules.** Prompts that run on their own, with the interval written in plain words ("once a day, early in the morning").
-- **Flow chat.** One chat across all projects and about Flow itself. It reads the code, the archived sessions and Flow's own state, changes nothing, and can answer with a diagram.
+- **Signals.** A vulnerability scanner reports a finding, and Flow fixes it unattended: one session per affected repository, from the version bump to the merge, and on to release and deploy where the project allows it.
+- **MCP servers.** Entered once in the settings, switched on per project.
+- **Flow chat.** One chat across all projects and about Flow itself. It reads the code, the archived sessions and Flow's own state, and can answer with a diagram. It changes nothing itself: it proposes, say, archiving all finished sessions, and the owner applies it with a click.
 - **Titles and recaps.** A small helper model names sessions and keeps a short recap of each, every 15 minutes while a turn runs long.
 - **Usage.** Tokens and API cost per model, project, session and day, and the agents' working time apart from the time spent waiting for the owner.
 - **A sandbox that updates itself.** When a new base image is out, the sandbox rebuilds on its own; a switch in the settings turns that off.

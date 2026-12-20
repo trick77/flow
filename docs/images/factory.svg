@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg viewBox="0 0 1040 624" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="factory-title factory-desc" id="factory-root">
   <title id="factory-title">From idea to deploy: an orchestrated work order</title>
-  <desc id="factory-desc">The owner's idea goes to a spec session: an optional mock the owner reviews, a plan, and a plan check by a second model. The owner approves the ready spec. The orchestrator briefs one unit at a time to a builder, checks and commits it; after the last unit an inspector reviews the whole change, a builder writes the fixes, and the result is checked against the spec's acceptance criteria. Gate, merge, release and deploy follow on the owner's go. Flow stamps every step on the slip, and its merge guard holds a merge whose steps are missing.</desc>
+  <desc id="factory-desc">The owner's idea goes to a spec session: an optional mock the owner reviews, a plan, and a plan check by other models. The owner approves the ready spec. The orchestrator briefs one unit at a time to a builder, checks and commits it; after the last unit an inspector reviews the whole change, a builder writes the fixes, and the result is checked against the spec's acceptance criteria. Gate, merge, release and deploy follow on the owner's go. Flow stamps every step on the slip, and its merge guard holds a merge whose steps are missing.</desc>
   <defs>
     <marker id="factory-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f4b44"/></marker>
     <marker id="factory-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#a2572c"/></marker>
@@ -63,7 +63,7 @@
   <rect x="356" y="140" width="92" height="48" rx="6" fill="#f3f1ec"/>
   <rect x="356" y="140" width="92" height="48" rx="6" fill="#ffffff" stroke="#1c1b19" stroke-width="1"/>
   <text x="402" y="162" fill="#1c1b19" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Plan check</text>
-  <text x="402" y="177" fill="#4f4b44" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">a second model</text>
+  <text x="402" y="177" fill="#4f4b44" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">other models</text>
   <rect x="356" y="52" width="92" height="48" rx="6" fill="#f3f1ec"/>
   <rect x="356" y="52" width="92" height="48" rx="6" fill="#1c1b19" stroke="#1c1b19" fill-opacity="0.05" stroke-opacity="0.35" stroke-width="1"/>
   <text x="402" y="74" fill="#1c1b19" font-size="11" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Ready spec</text>
