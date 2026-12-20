@@ -56,10 +56,12 @@ vi.mock("./attachments.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("./attachments.js")>();
   return {
     ...real,
-    loadImages: async (...args: Parameters<typeof real.loadImages>) => {
+    loadAttachments: async (
+      ...args: Parameters<typeof real.loadAttachments>
+    ) => {
       if (attachmentReads.gate !== undefined) attachmentReads.held++;
       await attachmentReads.gate;
-      return real.loadImages(...args);
+      return real.loadAttachments(...args);
     },
   };
 });
@@ -1331,6 +1333,60 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(readFileSync(recordPath, "utf8")).not.toContain(b64);
   });
 
+  it("sends a message's PDF attachment as a document block before its text, its bytes kept out of the logs", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "flow-att-"));
+    const pdf = Buffer.from("%PDF-1.7 spec");
+    writeFileSync(join(dir, "doc-1"), pdf);
+    const recordPath = join(mkdtempSync(join(tmpdir(), "flow-rec-")), "r");
+    const got: SDKUserMessage[] = [];
+    const sdk = fakeSDK([
+      async (ctx) => {
+        for (;;) {
+          const u = await ctx.next();
+          if (u === undefined) return;
+          got.push(u);
+          ctx.emit(result(u));
+        }
+      },
+    ]);
+    const h = harness(sdk.query, { recordPath });
+    h.start({ attachmentsDir: dir });
+    h.send("message.send", {
+      messageId: "m1",
+      text: "read",
+      origin: "user",
+      attachments: [
+        {
+          id: "doc-1",
+          name: "spec.pdf",
+          // The declared type is wrong on purpose: it is never trusted.
+          mediaType: "text/plain",
+          size: pdf.length,
+        },
+      ],
+    });
+    await h.kind("turn.ended");
+    await h.close();
+    expect(got.map(messageText)).toEqual([
+      [
+        {
+          type: "document",
+          source: {
+            type: "base64",
+            media_type: "application/pdf",
+            data: pdf.toString("base64"),
+          },
+          title: "spec.pdf",
+        },
+        { type: "text", text: "read" },
+      ],
+    ]);
+    const b64 = pdf.toString("base64");
+    expect(h.lines.join("\n")).not.toContain(b64);
+    expect(h.stderr()).not.toContain(b64);
+    expect(readFileSync(recordPath, "utf8")).not.toContain(b64);
+  });
+
   it("a message whose turn ended while its files were read is dropped with a notice", async () => {
     const dir = mkdtempSync(join(tmpdir(), "flow-att-"));
     writeFileSync(
@@ -1387,7 +1443,7 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(sdk.calls).toHaveLength(1);
   });
 
-  it("fails the turn of a message whose attachment cannot be read, with no image dropped silently", async () => {
+  it("fails the turn of a message whose attachment cannot be read, with no attachment dropped silently", async () => {
     const dir = mkdtempSync(join(tmpdir(), "flow-att-"));
     writeFileSync(join(dir, "doc"), "not an image");
     const got: SDKUserMessage[] = [];

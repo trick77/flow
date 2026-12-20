@@ -16,7 +16,7 @@ import type {
 
 import { Admission } from "./admit.js";
 import { BashCwds } from "./cwds.js";
-import { loadImages, type ImageBlock } from "./attachments.js";
+import { loadAttachments, type AttachmentBlock } from "./attachments.js";
 import type {
   Attachment,
   Effort,
@@ -646,7 +646,7 @@ export class Session {
         this.handBack(messageId);
         return;
       }
-      // One with images is not pushed into a turn: it waits as queued.
+      // One with attachments is not pushed into a turn: it waits as queued.
       if (attachments.length === 0)
         this.steer(this.turn, messageId, text, owner);
       else this.handBack(messageId);
@@ -989,12 +989,12 @@ export class Session {
     return dropped !== false;
   }
 
-  // deliver pushes the message into the prompt stream, its images first. The
-  // files are read before; messages leave in the order they came, so one
+  // deliver pushes the message into the prompt stream, its attachments first.
+  // The files are read before; messages leave in the order they came, so one
   // without attachments waits for the reads of those before it. A message
-  // whose images cannot be read, or whose turn was stopped meanwhile, is not
-  // sent and its turn ends here. The pushed message is neither
-  // logged nor recorded: it carries the image bytes.
+  // whose attachments cannot be read, or whose turn was stopped meanwhile, is
+  // not sent and its turn ends here. The pushed message is neither
+  // logged nor recorded: it carries the attachment bytes.
   private deliver(
     turn: RunningTurn,
     cmd: string,
@@ -1004,16 +1004,16 @@ export class Session {
     attachments: Attachment[],
     merged: boolean,
   ): void {
-    const push = (images: ImageBlock[]) => {
+    const push = (blocks: AttachmentBlock[]) => {
       this.ensureQuery();
-      this.push(uuid, text, images);
+      this.push(uuid, text, blocks);
     };
     if (attachments.length === 0 && this.deliveries === 0) {
       push([]);
       return;
     }
-    const loaded = loadImages(this.spec.attachmentsDir, attachments).then(
-      (images) => ({ images }),
+    const loaded = loadAttachments(this.spec.attachmentsDir, attachments).then(
+      (blocks) => ({ blocks }),
       (err: unknown) => ({ err }),
     );
     this.deliveries++;
@@ -1046,7 +1046,7 @@ export class Session {
           await this.undeliverable(turn, cmd, messageId, r.err, merged);
           return;
         }
-        push(r.images);
+        push(r.blocks);
       } catch (err) {
         this.deps.log(`message ${messageId} not delivered: ${errorText(err)}`);
       } finally {
@@ -1055,13 +1055,13 @@ export class Session {
     });
   }
 
-  private push(uuid: string, text: string, images: ImageBlock[]): void {
+  private push(uuid: string, text: string, blocks: AttachmentBlock[]): void {
     this.input?.push({
       type: "user",
       message: {
         role: "user",
         content:
-          images.length === 0 ? text : [...images, { type: "text", text }],
+          blocks.length === 0 ? text : [...blocks, { type: "text", text }],
       },
       parent_tool_use_id: null,
       uuid: uuid as SDKUserMessage["uuid"],
