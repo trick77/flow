@@ -116,6 +116,8 @@ export interface StepLine {
   objections?: number;
   // A plan approved with no check at all, or in a version none read.
   approvedUnchecked?: "plan" | "version";
+  // No step of the course (breakdownLine): pending while it lasts, then done.
+  breakdown?: boolean;
 }
 
 // RunModel is the factory view's row model: the course's steps with their
@@ -559,6 +561,46 @@ function stepAtStart(
   return undefined;
 }
 
+// BREAKDOWN is the key of the breakdown's line.
+export const BREAKDOWN = "breakdown";
+
+// breakdownLine is the time a build's orchestrator reads the spec and splits
+// the work, from the spec to the first step that begins. The course has no
+// step for it: its units are pending until the first one starts, and the page
+// would stand still meanwhile. Only in a build's first cycle, the one the
+// spec begins.
+function breakdownLine(c: Course, now: number): StepLine | undefined {
+  const at = c.steps.find((s) => s.id === "spec" && s.state === "done")?.at;
+  const units = c.steps.find((s) => s.id === "units");
+  if (at === undefined || !units || c.earlier?.length) return undefined;
+  const from = Date.parse(at);
+  const begun = shownSteps(c)
+    .filter((s) => s.id !== "spec")
+    .map((s) => spansOf(c, s)[0]?.at ?? (s.state === "pending" ? "" : s.at))
+    .filter((x): x is string => !Number.isNaN(Date.parse(x ?? "")))
+    .sort((a, b) => Date.parse(a) - Date.parse(b));
+  const end = begun[0];
+  // A revised spec came in while the build was under way.
+  if (Number.isNaN(from) || Date.parse(end ?? "") < from) return undefined;
+  const ms = took(
+    [{ step: "units", seq: 0, at, ...(end !== undefined && { end }) }],
+    now,
+  );
+  return {
+    step: {
+      id: "units",
+      state: end === undefined ? "pending" : "done",
+      round: units.round,
+    },
+    key: BREAKDOWN,
+    breakdown: true,
+    at,
+    ...(ms !== undefined && { ms }),
+    passes: [],
+    runs: [],
+  };
+}
+
 export function sumTotals(all: readonly UsageTotals[]): Money | undefined {
   let sum: number | undefined;
   let atLeast = false;
@@ -862,6 +904,18 @@ export function runModel(
     if (!stepById.has(line.step.id)) stepById.set(line.step.id, line);
   }
 
+  // In no step's span, but begun during the breakdown: its runs.
+  const breakdown = breakdownLine(c, now);
+  const lineAt = (at: string): StepLine | undefined => {
+    const line = stepAtStart(c, stepLines, at);
+    if (line || !breakdown?.at) return line;
+    const since = Date.parse(at) - Date.parse(breakdown.at);
+    const open = breakdown.step.state === "pending";
+    return since >= 0 && (open || since <= (breakdown.ms ?? 0))
+      ? breakdown
+      : undefined;
+  };
+
   const unitIds = new Set((c.units ?? []).map((u) => u.id));
   const placedSessions = new Set<string>();
   const placedSubagents = new Set<string>();
@@ -913,7 +967,7 @@ export function runModel(
     if (earlierInfo?.sessionIds.has(s.id)) continue;
     if (placedSessions.has(s.id) || unitIds.has(s.id)) continue;
     if (s.reviewRole !== undefined) continue;
-    const line = stepAtStart(c, stepLines, s.createdAt);
+    const line = lineAt(s.createdAt);
     if (!line) continue;
     line.runs.push(sessionRun(s, s.createdAt, usageStarted.get(s.id)));
     placedSessions.add(s.id);
@@ -926,7 +980,7 @@ export function runModel(
       if (sa.background) continue;
       if (earlierInfo?.turnSubagentIds.has(sa.toolId)) continue;
       if (unitIds.has(sa.toolId) || placedSubagents.has(sa.toolId)) continue;
-      const line = stepAtStart(c, stepLines, sa.startedAt);
+      const line = lineAt(sa.startedAt);
       if (!line) continue;
       line.runs.push(placedSubagentRun(sa, line.step));
       placedSubagents.add(sa.toolId);
@@ -940,10 +994,15 @@ export function runModel(
       continue;
     if (placedSubagents.has(agent.toolId) || agent.startedAt === undefined)
       continue;
-    const line = stepAtStart(c, stepLines, agent.startedAt);
+    const line = lineAt(agent.startedAt);
     if (!line) continue;
     line.runs.push(liveAgentRun(agent, line.step, agent.startedAt));
     placedSubagents.add(agent.toolId);
+  }
+
+  if (breakdown) {
+    const spec = stepLines.findIndex((l) => l.step.id === "spec");
+    stepLines.splice(spec + 1, 0, breakdown);
   }
 
   for (const line of stepLines) {

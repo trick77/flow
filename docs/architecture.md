@@ -3255,6 +3255,8 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   started session's parent, a built spec's build (`builtBy`, or the build a sent revision went to), and on a build
   the spec session its spec step names, whose plan steps fill Planning. An orchestrator's build shows the factory view
   in place of the slip: there the same plan steps stand before its spec step, with each reviewer's model and objections.
+  After the spec step the view puts a Breakdown of its own, no step of the course: from the spec to the first step that begins,
+  while the orchestrator reads and splits the work and the units are still pending.
   A check that read an older version ("stale") holds nothing up, after the approval either; a plan approved though its
   reviewers could not be started reads "missing". What the planning cost is a figure of its own and part of the
   total: the view's costs are the cost popover's, one reading for both. The session the owner talks to is the lead

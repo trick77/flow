@@ -1555,6 +1555,89 @@ describe("runModel live placed subagents", () => {
   });
 });
 
+describe("runModel breakdown", () => {
+  const spec = step("spec", "done", { at: T("13:00") });
+  const build = (
+    course: Course,
+    live: LiveAgent[] = [],
+    usage?: SessionUsage,
+  ) =>
+    runModel(
+      ses({ id: "orch", role: "orchestrator", course }),
+      [],
+      usage,
+      new Map(live.map((a) => [a.toolId, a])),
+      NOW,
+    );
+
+  it("stands open between the spec and the units, with the agents that read for it", () => {
+    const m = build(
+      { steps: [spec, step("units", "pending"), step("gate", "pending")] },
+      [{ toolId: "x", agentType: "Explore", startedAt: T("13:01") }],
+    );
+    expect(m.steps.map((s) => s.key)).toEqual([
+      "spec",
+      "breakdown",
+      "units",
+      "gate",
+    ]);
+    expect(m.steps[1]).toMatchObject({
+      at: T("13:00"),
+      ms: 60 * 60_000,
+      step: { state: "pending" },
+      runs: [{ id: "x", title: "Explore", state: "running" }],
+    });
+  });
+
+  it("ends where the first step begins and keeps its cost", () => {
+    const usage = usageOf({
+      totals: totals({ costUsd: 5 }),
+      turns: [
+        turn({
+          seq: 1,
+          costUsd: 5,
+          subagents: [
+            subagent({ toolId: "x", startedAt: T("13:01"), costUsd: 0.4 }),
+          ],
+        }),
+      ],
+    });
+    const m = build(
+      {
+        steps: [spec, step("units", "running", { at: T("13:04") })],
+        spans: [span("units", 5, T("13:04"))],
+      },
+      [],
+      usage,
+    );
+    expect(m.steps[1]).toMatchObject({
+      key: "breakdown",
+      ms: 4 * 60_000,
+      step: { state: "done" },
+      runs: [{ id: "x" }],
+      cost: { usd: 0.4 },
+    });
+    expect(m.steps[2].runs).toEqual([]);
+    expect(m.orchestrating.cost?.usd).toBeCloseTo(4.6, 10);
+  });
+
+  it("is absent without a spec, in a later cycle and for a spec revised under way", () => {
+    const units = step("units", "running", { at: T("13:04") });
+    const keys = (course: Course) => build(course).steps.map((s) => s.key);
+    expect(keys({ steps: [units] })).toEqual(["units"]);
+    expect(keys({ steps: [{ ...spec, at: T("13:30") }, units] })).toEqual([
+      "spec",
+      "units",
+    ]);
+    expect(
+      keys({
+        steps: [spec, step("units", "pending")],
+        earlier: [{ seq: 9 }],
+      }),
+    ).toEqual(["spec", "units"]);
+  });
+});
+
 describe("latest", () => {
   const userItem = (
     over: Partial<UserItem> & Pick<UserItem, "text">,

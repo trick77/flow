@@ -16,6 +16,10 @@ export const factory = {
   done: "Done",
   doneAt: "Done {{at}}",
   running: "Running",
+  preparing: "Preparing",
+  // The orchestrator reads the spec and decides on the units.
+  breakdown: "Breakdown",
+  splitting: "Splitting the work into units",
   failed: "Failed",
   tokens: "{{n}} tokens",
   open: "open",

@@ -26,10 +26,12 @@ function waitsOnOwner(status: SessionStatus): boolean {
 // the title: the Next card says for what, nothing else repeats it (owner
 // decision). Working, it names how far the owner's word goes while one
 // stands (the course's go), else the step. sending: the owner's message is
-// on its way, so the run no longer waits on the owner.
+// on its way, so the run no longer waits on the owner. at: the name of the
+// station the run stands at.
 export function useRunStatus(
   session: SessionSummary,
   now: Now | undefined,
+  at: string | undefined,
   sending = false,
 ): StatusView {
   const { t } = useTranslation("factory");
@@ -45,11 +47,7 @@ export function useRunStatus(
     return { tone: "sun", label: t("statusWaiting") };
   if (working || session.status === "working" || session.status === "queued") {
     const through = now && session.course?.go?.through;
-    const step = through
-      ? name(through)
-      : now?.step
-        ? name(now.step.id, now.step.repo)
-        : undefined;
+    const step = through ? name(through) : at;
     return {
       tone: "run",
       label: step ? t("workingThrough", { step }) : t("statusWorking"),
@@ -62,22 +60,21 @@ export function Summary({
   session,
   run,
   usage,
-  now,
+  at,
   roles,
   catalog,
 }: {
   session: SessionSummary;
   run: RunModel;
   usage: { stale: boolean; failed: boolean };
-  now: Now | undefined;
+  // The name of the station the run stands at.
+  at: string | undefined;
   // Who does what on which model: worth knowing, not worth showing always
   // (owner decision), so it folds out.
   roles?: ReactNode;
   catalog: AgentCatalog | undefined;
 }) {
   const { t } = useTranslation("factory");
-  const name = useStepName();
-  const step = now?.step ? name(now.step.id, now.step.repo) : "–";
   const from = Date.parse(session.createdAt);
   const to = Date.parse(session.endedAt ?? session.lastActivityAt);
   const elapsed =
@@ -90,7 +87,7 @@ export function Summary({
       </div>
       <dl className="facts">
         <dt>{t("step")}</dt>
-        <dd>{step}</dd>
+        <dd>{at ?? "–"}</dd>
         <dt>{t("sessions")}</dt>
         <dd>{formatNumber(run.sessions)}</dd>
         <dt>{t("duration")}</dt>
