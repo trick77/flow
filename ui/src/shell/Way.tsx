@@ -219,9 +219,12 @@ export function WayRoles({ roles }: { roles: readonly WayRole[] }) {
   );
 }
 
-// WayDetail is what guards the work and who does it.
+// WayDetail is what guards the work and who does it. A build on one model
+// shows no ladder: its review runs when the owner asks, which the session's
+// facts do not tell.
 function WayDetail({ view }: { view: WayView }) {
   const { t } = useTranslation("shell");
+  const oneModel = view.way === "adhoc" || view.way === "planned";
   const steps = [
     { key: "plan", label: t("wayPlan"), done: view.ladder.plan },
     {
@@ -241,18 +244,22 @@ function WayDetail({ view }: { view: WayView }) {
     <>
       <div className="way-title">{view.line}</div>
       <div className="way-text">{view.text}</div>
-      <ul className="way-ladder">
-        {steps.map((s) => (
-          <li key={s.key} className={s.done ? "done" : undefined}>
-            <span className="way-mark" aria-hidden="true">
-              {s.done ? "✓" : "–"}
-            </span>
-            <span className="sr-only">{t(s.done ? "wayYes" : "wayNo")}: </span>
-            <span>{s.label}</span>
-            {s.note && <span className="way-note">{s.note}</span>}
-          </li>
-        ))}
-      </ul>
+      {!oneModel && (
+        <ul className="way-ladder">
+          {steps.map((s) => (
+            <li key={s.key} className={s.done ? "done" : undefined}>
+              <span className="way-mark" aria-hidden="true">
+                {s.done ? "✓" : "–"}
+              </span>
+              <span className="sr-only">
+                {t(s.done ? "wayYes" : "wayNo")}:{" "}
+              </span>
+              <span>{s.label}</span>
+              {s.note && <span className="way-note">{s.note}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="way-roles-lbl">{t("wayRoles")}</div>
       <WayRoles roles={view.roles} />
     </>
