@@ -77,6 +77,13 @@ function Sep() {
   return <span className="fsep">·</span>;
 }
 
+// useSpan words how long something took, or has taken so far.
+function useSpan() {
+  const { t } = useTranslation("factory");
+  return (ms: number, running: boolean) =>
+    t(running ? "soFar" : "took", { span: formatDuration(ms) });
+}
+
 // StepTime is a step's start in the narrow time column: the time of day, under
 // its day when that is not today (both on one line do not fit), the whole date
 // on hover.
@@ -104,6 +111,7 @@ function PassRow({
   by?: string;
 }) {
   const { t } = useTranslation("course");
+  const span = useSpan();
   const label =
     stepId === "plan" && pass.version !== undefined
       ? t("st.version", { n: formatNumber(pass.version) })
@@ -155,7 +163,7 @@ function PassRow({
                 {(time ||
                   pass.read !== undefined ||
                   pass.level !== undefined) && <Sep />}
-                <span>{formatDuration(pass.ms)}</span>
+                <span>{span(pass.ms, pass.running === true)}</span>
               </>
             )}
             {by && (
@@ -210,6 +218,7 @@ function RunRow({
   catalog: AgentCatalog | undefined;
 }) {
   const { t } = useTranslation("factory");
+  const span = useSpan();
   const listed = useListed();
   const sessionId = listed(run.sessionId) ? run.sessionId : undefined;
   const label = unitLabel(run.title);
@@ -266,7 +275,7 @@ function RunRow({
             {run.ms !== undefined && (
               <>
                 <Sep />
-                <span>{formatDuration(run.ms)}</span>
+                <span>{span(run.ms, run.state === "running")}</span>
               </>
             )}
           </div>
@@ -421,6 +430,7 @@ function StepRow({
   const { t } = useTranslation("course");
   const { t: tf } = useTranslation("factory");
   const name = useStepName();
+  const span = useSpan();
   const tag = useTag(st);
   const preparing = live && st.step.state === "pending";
   const tone = preparing ? "run" : stepClass(st);
@@ -452,7 +462,9 @@ function StepRow({
   const notYet = fact === t("state.pending");
   const rest = [
     st.objections ? t("sm.objections", { count: st.objections }) : undefined,
-    st.ms !== undefined ? formatDuration(st.ms) : undefined,
+    st.ms !== undefined
+      ? span(st.ms, running || st.step.state === "pending")
+      : undefined,
   ].filter((x) => x !== undefined);
   // Nor the state's word when the tag beside the name says it.
   const said =
@@ -532,7 +544,7 @@ function StepRow({
               <span className={tag && `ffact ${tone}`}>{said}</span>
             )}
             {said !== undefined && rest.length > 0 && SEP}
-            {rest.join(SEP)}
+            {said === undefined ? sentence(rest.join(SEP)) : rest.join(SEP)}
           </div>
         )}
       </div>

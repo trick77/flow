@@ -336,7 +336,7 @@ describe("FactoryView", () => {
       within(plan).getByText(formatTime(new Date(at(13, 14)))),
     ).toBeInTheDocument();
     expect(within(plan).getByText(/^Approved/)).toBeInTheDocument();
-    expect(within(plan).getByText(/11m/)).toBeInTheDocument();
+    expect(within(plan).getByText(/took 11m$/)).toBeInTheDocument();
     expect(within(plan).getByText("Fable 5.2 · –")).toBeInTheDocument();
     expect(
       within(plan.querySelector("summary") as HTMLElement).getByText("v2"),
@@ -344,7 +344,7 @@ describe("FactoryView", () => {
 
     const gate = stepRow("Gate");
     expect(within(gate).getByText(/^Passed/)).toBeInTheDocument();
-    expect(within(gate).getByText(/2m/)).toBeInTheDocument();
+    expect(within(gate).getByText(/took 2m$/)).toBeInTheDocument();
     expect(within(gate).getByText("Sonnet 5.5 · –")).toBeInTheDocument();
   });
 
@@ -360,6 +360,31 @@ describe("FactoryView", () => {
     expect(within(check).getByText("No objections.")).toBeInTheDocument();
     expect(within(check).getByText("read v1")).toBeInTheDocument();
     expect(within(check).getByText("read v2")).toBeInTheDocument();
+  });
+
+  it("words a duration as one, beside the times of day", () => {
+    const run = builtRun();
+    run.steps[2].passes = [
+      pass(1),
+      pass(2, { end: undefined, ms: 24 * 60_000, running: true }),
+    ];
+    run.steps[2].runs[2].ms = 9 * 60_000;
+    // The tag says the state: the duration opens the line.
+    run.steps.push(
+      stepLine(step("acceptance", "missing"), { ms: 5 * 60_000 }),
+      stepLine(step("code_review", "stale"), { ms: 5 * 60_000 }),
+    );
+    render(view({ run }));
+    const units = stepRow("Units");
+    expect(units.querySelector("summary")).toHaveTextContent(/29m so far/);
+    const kid = (text: string) => within(units).getByText(text).closest("li");
+    expect(kid("Pass 1")).toHaveTextContent(/13:19·took 4m$/);
+    expect(kid("Pass 2")).toHaveTextContent(/13:29·24m so far$/);
+    expect(kid("U1")).toHaveTextContent(/Done 13:51.*·took 14m/);
+    expect(kid("U3")).toHaveTextContent(/·9m so far/);
+    expect(stepRow("Code review").querySelector(".s")).toHaveTextContent(
+      /^Took 5m$/,
+    );
   });
 
   it("expands Units into child sessions and subagent runs with costs and tokens", () => {
@@ -914,7 +939,7 @@ describe("FactoryView", () => {
       const { rerender } = render(view({ run, now: work }));
       expect(stepRow("Breakdown")).toHaveClass("run", "live");
       expect(stepRow("Breakdown")).toHaveTextContent(
-        /Splitting the work into units\s·\s4m/,
+        /Splitting the work into units\s·\s4m so far/,
       );
       expect(stepRow("Units")).toHaveClass("skip");
       expect(word().closest("li")).toBe(stepRow("Breakdown"));
@@ -930,7 +955,7 @@ describe("FactoryView", () => {
       run.steps.splice(1, 2, line("done"), stepLine(running));
       rerender(view({ run: { ...run }, now: { ...work, step: running } }));
       expect(stepRow("Breakdown")).toHaveClass("ok");
-      expect(stepRow("Breakdown")).toHaveTextContent(/Done\s·\s4m/);
+      expect(stepRow("Breakdown")).toHaveTextContent(/Done\s·\stook 4m/);
       expect(stepRow("Units")).toHaveClass("run", "live");
     });
   });

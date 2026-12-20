@@ -24,6 +24,7 @@ import type {
 import {
   latest,
   liveAgents,
+  passRows,
   roleCosts,
   runModel,
   type LiveAgent,
@@ -391,6 +392,22 @@ describe("runModel steps and passes", () => {
       NOW,
     );
     expect(m.steps[0].ms).toBe(24 * 60_000);
+  });
+
+  it("marks the pass without an end as running, none of a course at rest", () => {
+    const units = step("units", "running");
+    const spans = [
+      span("units", 1, T("13:10"), T("13:30")),
+      span("units", 2, T("13:36")),
+    ];
+    const course: Course = { steps: [units], spans };
+    const [ended, open] = passRows(course, units, spans, NOW);
+    expect(ended.running).toBeUndefined();
+    expect(open).toMatchObject({ ms: 24 * 60_000, running: true });
+
+    const resting = passRows(course, units, spans, undefined)[1];
+    expect(resting.ms).toBeUndefined();
+    expect(resting.running).toBeUndefined();
   });
 
   it("expands plan, plan check, code review and gate runs into passes", () => {

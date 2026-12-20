@@ -76,6 +76,8 @@ export interface PassLine {
   at: string;
   end?: string;
   ms?: number;
+  // Without an end yet: ms counts up to now.
+  running?: boolean;
   // The plan version of a plan pass, or the version a plan check read.
   version?: number;
   read?: number;
@@ -224,7 +226,10 @@ function spanLine(
           ],
           now,
         );
-  if (ms !== undefined) line.ms = ms;
+  if (ms !== undefined) {
+    line.ms = ms;
+    if ((sp ? sp.end : end) === undefined) line.running = true;
+  }
   if (sp?.repo !== undefined) line.repo = sp.repo;
   else if (step.repo !== undefined) line.repo = step.repo;
   return line;

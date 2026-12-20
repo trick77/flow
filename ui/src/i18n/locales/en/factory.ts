@@ -15,6 +15,9 @@ export const factory = {
   waitingOnYou: "Waiting on you",
   done: "Done",
   doneAt: "Done {{at}}",
+  // A bare "33m" beside a time of day reads as 33 minutes ago.
+  took: "took {{span}}",
+  soFar: "{{span}} so far",
   running: "Running",
   preparing: "Preparing",
   // The orchestrator reads the spec and decides on the units.
