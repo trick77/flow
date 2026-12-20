@@ -16,7 +16,7 @@ const titles: Record<KindTab, string> = {
   orch: en.kindDiaOrchTitle,
 };
 
-const counts: Record<KindTab, number> = { order: 7, spec: 5, orch: 8 };
+const counts: Record<KindTab, number> = { order: 8, spec: 5, orch: 9 };
 
 describe("KindDiagram", () => {
   it.each(KIND_TABS)("%s renders its boxes in a named group", (tab) => {

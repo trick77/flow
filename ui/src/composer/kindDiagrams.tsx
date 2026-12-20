@@ -1,7 +1,7 @@
 import { useId, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-// The kind diagrams: how a task moves through the stations (order),
+// The kind diagrams: the two ways from a message to shipped (order),
 // inside a spec session (spec), and on an orchestrated build's floor (orch).
 // Every box is a toggle button; the parent holds the selection and the
 // detail area the boxes control. Geometry is fixed to the texts' widths.
@@ -15,6 +15,7 @@ export const KIND_NODES: Record<KindTab, readonly string[]> = {
     "message",
     "planning",
     "readyspec",
+    "onemodel",
     "workshop",
     "inspection",
     "shipping",
@@ -28,8 +29,9 @@ export const KIND_NODES: Record<KindTab, readonly string[]> = {
     "check",
     "review",
     "fixes",
-    "merge",
-    "release",
+    "acceptance",
+    "gate",
+    "ship",
   ],
 };
 
@@ -243,14 +245,22 @@ function OrderDiagram({ selected, onSelect, detailId }: KindDiagramProps) {
         y2="112"
         markerEnd={head}
       />
-      <path
+      <line
         className="kd-line kd-line-rain"
-        d="M148 48 H352 A8 8 0 0 1 360 56 V112"
+        x1="148"
+        y1="40"
+        x2="408"
+        y2="40"
         markerEnd={headRain}
       />
       <path
         className="kd-line kd-line-rain"
-        d="M400 112 V88 A8 8 0 0 1 408 80 H672 A8 8 0 0 1 680 88 V112"
+        d="M240 112 V72 A8 8 0 0 1 248 64 H408"
+        markerEnd={headRain}
+      />
+      <path
+        className="kd-line kd-line-rain"
+        d="M664 48 H812 A8 8 0 0 1 820 56 V128"
         markerEnd={headRain}
       />
       <line
@@ -300,14 +310,7 @@ function OrderDiagram({ selected, onSelect, detailId }: KindDiagramProps) {
       />
 
       <Tag x={96} y={86} width={64} text={t("kindDiaOrderSpecFirst")} />
-      <Tag x={228} y={28} width={48} text={t("kindDiaOrderDirect")} rain />
-      <Tag
-        x={496}
-        y={60}
-        width={88}
-        text={t("kindDiaOrderNoInspection")}
-        rain
-      />
+      <Tag x={254} y={22} width={48} text={t("kindDiaOrderDirect")} rain />
       <Tag x={432} y={224} width={40} text={t("kindDiaOrderFixes")} />
 
       <Node
@@ -349,6 +352,18 @@ function OrderDiagram({ selected, onSelect, detailId }: KindDiagramProps) {
 
       <Node
         ctx={ctx}
+        node="onemodel"
+        label={t("kindDiaOrderOneModel")}
+        ring={{ x: 404, y: 16, width: 264, height: 64, rx: 10 }}
+        box={{ x: 408, y: 20, width: 256, height: 56, rx: 6 }}
+        look="step"
+      >
+        <Label x={536} y={44} text={t("kindDiaOrderOneModel")} />
+        <Sub x={536} y={62} text={t("kindDiaOrderOneModelSub")} />
+      </Node>
+
+      <Node
+        ctx={ctx}
         node="workshop"
         label={tc("station.workshop")}
         ring={{ x: 316, y: 108, width: 128, height: 88, rx: 10 }}
@@ -369,8 +384,9 @@ function OrderDiagram({ selected, onSelect, detailId }: KindDiagramProps) {
         look="step"
       >
         <Mark x={472} y={118} width={56} text={station} />
-        <Label x={524} y={154} text={tc("station.inspection")} />
-        <Sub x={524} y={173} text={t("kindDiaOrderInspectionSub")} />
+        <Label x={524} y={148} text={tc("station.inspection")} />
+        <Sub x={524} y={166} text={t("kindDiaOrderInspection1")} />
+        <Sub x={524} y={181} text={t("kindDiaOrderInspection2")} />
       </Node>
 
       <Node
@@ -616,14 +632,22 @@ function OrchDiagram({ selected, onSelect, detailId }: KindDiagramProps) {
       />
       <path
         className="kd-line"
-        d="M560 324 H640 A8 8 0 0 0 648 316 V252"
+        d="M560 324 H576 A8 8 0 0 0 584 316 V252"
         markerEnd={head}
       />
       <line
         className="kd-line"
-        x1="648"
-        y1="172"
-        x2="648"
+        x1="640"
+        y1="252"
+        x2="640"
+        y2="284"
+        markerEnd={head}
+      />
+      <line
+        className="kd-line"
+        x1="688"
+        y1="284"
+        x2="688"
         y2="140"
         markerEnd={head}
       />
@@ -636,8 +660,8 @@ function OrchDiagram({ selected, onSelect, detailId }: KindDiagramProps) {
         markerEnd={head}
       />
 
-      <Tag x={358} y={16} width={60} text={t("kindDiaOrchNextUnit")} />
-      <Tag x={504} y={206} width={60} text={t("kindDiaOrchLastUnit")} />
+      <Tag x={354} y={16} width={68} text={t("kindDiaOrchNextUnit")} />
+      <Tag x={428} y={234} width={60} text={t("kindDiaOrchLastUnit")} />
 
       <Node
         ctx={ctx}
@@ -678,28 +702,28 @@ function OrchDiagram({ selected, onSelect, detailId }: KindDiagramProps) {
 
       <Node
         ctx={ctx}
-        node="merge"
-        label={`${t("kindDiaOrchMerge")}, ${shipping}`}
+        node="gate"
+        label={`${t("kindDiaOrchGate")}, ${inspection}`}
         ring={{ x: 580, y: 56, width: 136, height: 88, rx: 10 }}
         box={{ x: 584, y: 60, width: 128, height: 80, rx: 6 }}
         look="step"
       >
-        <Mark x={592} y={66} width={64} text={shipping} />
-        <Label x={648} y={102} text={t("kindDiaOrchMerge")} />
-        <Sub x={648} y={121} text={t("kindDiaOrchMergeSub")} />
+        <Mark x={592} y={66} width={76} text={inspection} />
+        <Label x={648} y={102} text={t("kindDiaOrchGate")} />
+        <Sub x={648} y={121} text={t("kindDiaOrchGateSub")} />
       </Node>
 
       <Node
         ctx={ctx}
-        node="release"
-        label={`${t("kindDiaOrchRelease")}, ${shipping}`}
+        node="ship"
+        label={`${t("kindDiaOrchShip")} ${t("kindDiaOrchShipSub")}, ${shipping}`}
         ring={{ x: 732, y: 56, width: 136, height: 88, rx: 10 }}
         box={{ x: 736, y: 60, width: 128, height: 80, rx: 6 }}
         look="step"
       >
         <Mark x={744} y={66} width={64} text={shipping} />
-        <Label x={800} y={102} text={t("kindDiaOrchRelease")} />
-        <Sub x={800} y={121} text={t("kindDiaOrchReleaseSub")} dim />
+        <Label x={800} y={102} text={t("kindDiaOrchShip")} />
+        <Sub x={800} y={121} text={t("kindDiaOrchShipSub")} dim />
       </Node>
 
       <Node
@@ -720,14 +744,14 @@ function OrchDiagram({ selected, onSelect, detailId }: KindDiagramProps) {
         ctx={ctx}
         node="fixes"
         label={`${t("kindDiaOrchFixes")}, ${workshop}`}
-        ring={{ x: 580, y: 168, width: 136, height: 88, rx: 10 }}
-        box={{ x: 584, y: 172, width: 128, height: 80, rx: 6 }}
+        ring={{ x: 524, y: 168, width: 136, height: 88, rx: 10 }}
+        box={{ x: 528, y: 172, width: 128, height: 80, rx: 6 }}
         look="step"
       >
-        <Mark x={592} y={178} width={64} text={workshop} />
-        <Label x={648} y={210} text={t("kindDiaOrchFixes")} />
-        <Sub x={648} y={227} text={t("kindDiaOrchFixes1")} />
-        <Sub x={648} y={242} text={t("kindDiaOrchFixes2")} />
+        <Mark x={536} y={178} width={64} text={workshop} />
+        <Label x={592} y={210} text={t("kindDiaOrchFixes")} />
+        <Sub x={592} y={227} text={t("kindDiaOrchFixes1")} />
+        <Sub x={592} y={242} text={t("kindDiaOrchFixes2")} />
       </Node>
 
       <Node
@@ -741,6 +765,19 @@ function OrchDiagram({ selected, onSelect, detailId }: KindDiagramProps) {
         <Mark x={440} y={290} width={76} text={inspection} />
         <Label x={496} y={326} text={t("kindDiaOrchReview")} />
         <Sub x={496} y={345} text={t("kindDiaOrchReviewSub")} />
+      </Node>
+
+      <Node
+        ctx={ctx}
+        node="acceptance"
+        label={`${t("kindDiaOrchAcceptance")}, ${inspection}`}
+        ring={{ x: 612, y: 280, width: 136, height: 88, rx: 10 }}
+        box={{ x: 616, y: 284, width: 128, height: 80, rx: 6 }}
+        look="step"
+      >
+        <Mark x={624} y={290} width={76} text={inspection} />
+        <Label x={680} y={326} text={t("kindDiaOrchAcceptance")} />
+        <Sub x={680} y={345} text={t("kindDiaOrchAcceptanceSub")} />
       </Node>
     </Frame>
   );

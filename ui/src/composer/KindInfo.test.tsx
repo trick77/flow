@@ -41,7 +41,7 @@ describe("KindInfo", () => {
     });
     expect(order).toHaveAttribute("aria-selected", "true");
     expect(order).toHaveFocus();
-    expect(panel()).toHaveTextContent("becomes a task");
+    expect(panel()).toHaveTextContent("Plan first in a spec session");
   });
 
   it("changes tabs by click and by the arrows", () => {
@@ -64,22 +64,21 @@ describe("KindInfo", () => {
   it("selects a box, Back and Escape clear it, a second Escape closes", () => {
     render(<KindSwitch kind="build" onChange={vi.fn()} />);
     const dialog = open();
-    const area = () => document.getElementById(detail("workshop"))!;
+    const area = () => document.getElementById(detail("onemodel"))!;
     const shown = () =>
       area().querySelector<HTMLElement>(':scope > :not([aria-hidden="true"])')!;
 
-    fireEvent.click(box("workshop"));
-    expect(box("workshop")).toHaveAttribute("aria-pressed", "true");
-    expect(shown()).toHaveTextContent(en.kindInfoOrderWorkshopWho);
-    expect(shown()).toHaveTextContent(
-      "With one model, pick the mode: Plan (read and propose",
-    );
+    fireEvent.click(box("onemodel"));
+    expect(box("onemodel")).toHaveAttribute("aria-pressed", "true");
+    expect(shown()).toHaveTextContent(en.kindInfoOrderOneModelWho);
+    expect(shown()).toHaveTextContent("Pick the mode: Plan (read and propose");
+    expect(shown().querySelector(".kd-station")).toBeNull();
     fireEvent.click(
       within(shown()).getByRole("button", { name: en.kindInfoBackLabel }),
     );
-    expect(box("workshop")).toHaveAttribute("aria-pressed", "false");
-    expect(box("workshop")).toHaveFocus();
-    expect(shown()).toHaveTextContent("Your message becomes a task");
+    expect(box("onemodel")).toHaveAttribute("aria-pressed", "false");
+    expect(box("onemodel")).toHaveFocus();
+    expect(shown()).toHaveTextContent("Plan first in a spec session");
 
     fireEvent.keyDown(box("inspection"), { key: "Enter" });
     expect(box("inspection")).toHaveAttribute("aria-pressed", "true");
