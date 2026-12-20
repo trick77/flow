@@ -1912,7 +1912,7 @@ describe("NewSession", () => {
         ),
       );
       expect(who()).toHaveTextContent(
-        "Opus 5.5 builds and ships · no code review",
+        "Opus 5.5 builds · review, merge and release when you ask",
       );
       fireEvent.click(modelButton());
       fireEvent.click(screen.getByRole("menuitemradio", { name: /Fable 5.2/ }));

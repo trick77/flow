@@ -24,6 +24,7 @@ export const KIND_NODES: Record<KindTab, readonly string[]> = {
   spec: ["mock", "mockreview", "plan", "plancheck", "readyspec"],
   orch: [
     "readyspec",
+    "breakdown",
     "brief",
     "build",
     "check",
@@ -52,7 +53,17 @@ export function KindDiagram(props: KindDiagramProps) {
   );
 }
 
-type Ids = { title: string; desc: string; head: string; headRain: string };
+// Way is one of the two ways to build, each in a colour of its own; a line
+// without one belongs to neither alone.
+type Way = "one" | "orch";
+
+type Ids = {
+  title: string;
+  desc: string;
+  head: string;
+  headOne: string;
+  headOrch: string;
+};
 
 // useSvgIds: ids unique per instance, without the colons useId puts in,
 // so url(#…) references resolve.
@@ -62,7 +73,8 @@ function useSvgIds(): Ids {
     title: `${base}-title`,
     desc: `${base}-desc`,
     head: `${base}-head`,
-    headRain: `${base}-head-rain`,
+    headOne: `${base}-head-one`,
+    headOrch: `${base}-head-orch`,
   };
 }
 
@@ -96,14 +108,24 @@ function Frame(props: {
           <polygon className="kd-head" points="0 0, 8 3, 0 6" />
         </marker>
         <marker
-          id={ids.headRain}
+          id={ids.headOne}
           markerWidth="8"
           markerHeight="6"
           refX="7"
           refY="3"
           orient="auto"
         >
-          <polygon className="kd-head-rain" points="0 0, 8 3, 0 6" />
+          <polygon className="kd-head-one" points="0 0, 8 3, 0 6" />
+        </marker>
+        <marker
+          id={ids.headOrch}
+          markerWidth="8"
+          markerHeight="6"
+          refX="7"
+          refY="3"
+          orient="auto"
+        >
+          <polygon className="kd-head-orch" points="0 0, 8 3, 0 6" />
         </marker>
       </defs>
       <rect className="kd-bg" width="100%" height="100%" />
@@ -199,7 +221,7 @@ function Tag(props: {
   y: number;
   width: number;
   text: string;
-  rain?: boolean;
+  way?: Way;
 }) {
   return (
     <>
@@ -212,7 +234,7 @@ function Tag(props: {
         rx="2"
       />
       <text
-        className={props.rain ? "kd-tag kd-tag-rain" : "kd-tag"}
+        className={props.way ? `kd-tag kd-tag-${props.way}` : "kd-tag"}
         x={props.x + props.width / 2}
         y={props.y + 9}
       >
@@ -228,7 +250,8 @@ function OrderDiagram({ selected, onSelect, detailId }: KindDiagramProps) {
   const ids = useSvgIds();
   const ctx = { selected, onSelect, detailId };
   const head = `url(#${ids.head})`;
-  const headRain = `url(#${ids.headRain})`;
+  const headOne = `url(#${ids.headOne})`;
+  const headOrch = `url(#${ids.headOrch})`;
   const station = t("kindDiaOrderStation");
   return (
     <Frame
@@ -246,22 +269,22 @@ function OrderDiagram({ selected, onSelect, detailId }: KindDiagramProps) {
         markerEnd={head}
       />
       <line
-        className="kd-line kd-line-rain"
+        className="kd-line kd-line-one"
         x1="148"
         y1="40"
         x2="408"
         y2="40"
-        markerEnd={headRain}
+        markerEnd={headOne}
       />
       <path
-        className="kd-line kd-line-rain"
+        className="kd-line kd-line-one"
         d="M240 112 V72 A8 8 0 0 1 248 64 H408"
-        markerEnd={headRain}
+        markerEnd={headOne}
       />
       <path
-        className="kd-line kd-line-rain"
+        className="kd-line kd-line-one"
         d="M664 48 H812 A8 8 0 0 1 820 56 V128"
-        markerEnd={headRain}
+        markerEnd={headOne}
       />
       <line
         className="kd-line"
@@ -272,46 +295,52 @@ function OrderDiagram({ selected, onSelect, detailId }: KindDiagramProps) {
         markerEnd={head}
       />
       <line
-        className="kd-line"
+        className="kd-line kd-line-orch"
         x1="296"
         y1="152"
         x2="320"
         y2="152"
-        markerEnd={head}
+        markerEnd={headOrch}
       />
       <line
-        className="kd-line"
+        className="kd-line kd-line-orch"
         x1="440"
         y1="152"
         x2="464"
         y2="152"
-        markerEnd={head}
+        markerEnd={headOrch}
       />
       <line
-        className="kd-line"
+        className="kd-line kd-line-orch"
         x1="584"
         y1="152"
         x2="608"
         y2="152"
-        markerEnd={head}
+        markerEnd={headOrch}
       />
       <line
-        className="kd-line"
+        className="kd-line kd-line-orch"
         x1="752"
         y1="152"
         x2="776"
         y2="152"
-        markerEnd={head}
+        markerEnd={headOrch}
       />
       <path
-        className="kd-line"
+        className="kd-line kd-line-orch"
         d="M524 192 V208 A8 8 0 0 1 516 216 H388 A8 8 0 0 1 380 208 V192"
-        markerEnd={head}
+        markerEnd={headOrch}
       />
 
       <Tag x={96} y={86} width={64} text={t("kindDiaOrderSpecFirst")} />
-      <Tag x={254} y={22} width={48} text={t("kindDiaOrderDirect")} rain />
-      <Tag x={432} y={224} width={40} text={t("kindDiaOrderFixes")} />
+      <Tag x={254} y={22} width={48} text={t("kindDiaOrderDirect")} way="one" />
+      <Tag
+        x={432}
+        y={224}
+        width={40}
+        text={t("kindDiaOrderFixes")}
+        way="orch"
+      />
 
       <Node
         ctx={ctx}
@@ -419,7 +448,7 @@ function OrderDiagram({ selected, onSelect, detailId }: KindDiagramProps) {
         {t("kindDiaOrderLegend")}
       </text>
       <line
-        className="kd-line kd-line-rain"
+        className="kd-line kd-line-one"
         x1="76"
         y1="266"
         x2="100"
@@ -428,9 +457,19 @@ function OrderDiagram({ selected, onSelect, detailId }: KindDiagramProps) {
       <text className="kd-legend-text" x="108" y="270">
         {t("kindDiaOrderLegendOneModel")}
       </text>
-      <line className="kd-line" x1="236" y1="266" x2="260" y2="266" />
-      <text className="kd-legend-text" x="268" y="270">
+      <line
+        className="kd-line kd-line-orch"
+        x1="204"
+        y1="266"
+        x2="228"
+        y2="266"
+      />
+      <text className="kd-legend-text" x="236" y="270">
         {t("kindDiaOrderLegendOrchestrated")}
+      </text>
+      <line className="kd-line" x1="340" y1="266" x2="364" y2="266" />
+      <text className="kd-legend-text" x="372" y="270">
+        {t("kindDiaOrderLegendShared")}
       </text>
     </Frame>
   );
@@ -586,198 +625,220 @@ function OrchDiagram({ selected, onSelect, detailId }: KindDiagramProps) {
     >
       <line className="kd-lane" x1="16" y1="156" x2="864" y2="156" />
       <line className="kd-lane" x1="16" y1="268" x2="864" y2="268" />
-      <text className="kd-lane-label" x="16" y="103">
+      <text className="kd-lane-label" x="16" y="68">
         {t("kindDiaOrchLaneOrchestrator")}
       </text>
-      <text className="kd-lane-label" x="16" y="215">
+      <text className="kd-lane-label" x="16" y="180">
         {t("kindDiaOrchLaneBuilders")}
       </text>
-      <text className="kd-lane-label" x="16" y="327">
+      <text className="kd-lane-label" x="16" y="292">
         {t("kindDiaOrchLaneInspector")}
       </text>
 
       <line
         className="kd-line"
-        x1="216"
+        x1="188"
         y1="100"
-        x2="240"
+        x2="208"
         y2="100"
         markerEnd={head}
       />
       <line
         className="kd-line"
-        x1="304"
+        x1="320"
+        y1="100"
+        x2="340"
+        y2="100"
+        markerEnd={head}
+      />
+      <line
+        className="kd-line"
+        x1="396"
         y1="140"
-        x2="304"
+        x2="396"
         y2="172"
         markerEnd={head}
       />
       <path
         className="kd-line"
-        d="M368 212 H440 A8 8 0 0 0 448 204 V140"
+        d="M452 212 H508 A8 8 0 0 0 516 204 V140"
         markerEnd={head}
       />
       <path
         className="kd-line"
-        d="M472 60 V44 A8 8 0 0 0 464 36 H312 A8 8 0 0 0 304 44 V60"
+        d="M540 60 V44 A8 8 0 0 0 532 36 H404 A8 8 0 0 0 396 44 V60"
         markerEnd={head}
       />
       <line
         className="kd-line"
-        x1="496"
+        x1="572"
         y1="140"
-        x2="496"
+        x2="572"
         y2="284"
         markerEnd={head}
       />
       <path
         className="kd-line"
-        d="M560 324 H576 A8 8 0 0 0 584 316 V252"
+        d="M636 324 H640 A8 8 0 0 0 648 316 V252"
         markerEnd={head}
       />
       <line
         className="kd-line"
-        x1="640"
+        x1="686"
         y1="252"
-        x2="640"
+        x2="686"
         y2="284"
-        markerEnd={head}
-      />
-      <line
-        className="kd-line"
-        x1="688"
-        y1="284"
-        x2="688"
-        y2="140"
         markerEnd={head}
       />
       <line
         className="kd-line"
         x1="712"
+        y1="284"
+        x2="712"
+        y2="140"
+        markerEnd={head}
+      />
+      <line
+        className="kd-line"
+        x1="728"
         y1="100"
-        x2="736"
+        x2="752"
         y2="100"
         markerEnd={head}
       />
 
-      <Tag x={354} y={16} width={68} text={t("kindDiaOrchNextUnit")} />
-      <Tag x={428} y={234} width={60} text={t("kindDiaOrchLastUnit")} />
+      <Tag x={434} y={16} width={68} text={t("kindDiaOrchNextUnit")} />
+      <Tag x={504} y={234} width={60} text={t("kindDiaOrchLastUnit")} />
 
       <Node
         ctx={ctx}
         node="readyspec"
         label={t("kindDiaOrchReadySpec")}
-        ring={{ x: 108, y: 72, width: 112, height: 56, rx: 24 }}
-        box={{ x: 112, y: 76, width: 104, height: 48, rx: 20 }}
+        ring={{ x: 100, y: 72, width: 92, height: 56, rx: 24 }}
+        box={{ x: 104, y: 76, width: 84, height: 48, rx: 20 }}
         look="focal"
       >
-        <Label x={164} y={104} text={t("kindDiaOrchReadySpec")} />
+        <Label x={146} y={104} text={t("kindDiaOrchReadySpec")} />
+      </Node>
+
+      <Node
+        ctx={ctx}
+        node="breakdown"
+        label={t("kindDiaOrchBreakdown")}
+        ring={{ x: 204, y: 56, width: 120, height: 88, rx: 10 }}
+        box={{ x: 208, y: 60, width: 112, height: 80, rx: 6 }}
+        look="step"
+      >
+        <Label x={264} y={90} text={t("kindDiaOrchBreakdown")} />
+        <Sub x={264} y={110} text={t("kindDiaOrchBreakdown1")} />
+        <Sub x={264} y={125} text={t("kindDiaOrchBreakdown2")} />
       </Node>
 
       <Node
         ctx={ctx}
         node="brief"
         label={`${t("kindDiaOrchBrief")}, ${workshop}`}
-        ring={{ x: 236, y: 56, width: 136, height: 88, rx: 10 }}
-        box={{ x: 240, y: 60, width: 128, height: 80, rx: 6 }}
+        ring={{ x: 336, y: 56, width: 120, height: 88, rx: 10 }}
+        box={{ x: 340, y: 60, width: 112, height: 80, rx: 6 }}
         look="step"
       >
-        <Mark x={248} y={66} width={64} text={workshop} />
-        <Label x={304} y={102} text={t("kindDiaOrchBrief")} />
-        <Sub x={304} y={121} text={t("kindDiaOrchBriefSub")} />
+        <Mark x={348} y={66} width={64} text={workshop} />
+        <Label x={396} y={102} text={t("kindDiaOrchBrief")} />
+        <Sub x={396} y={121} text={t("kindDiaOrchBriefSub")} />
       </Node>
 
       <Node
         ctx={ctx}
         node="check"
         label={`${t("kindDiaOrchCheck")}, ${workshop}`}
-        ring={{ x: 404, y: 56, width: 136, height: 88, rx: 10 }}
-        box={{ x: 408, y: 60, width: 128, height: 80, rx: 6 }}
+        ring={{ x: 480, y: 56, width: 120, height: 88, rx: 10 }}
+        box={{ x: 484, y: 60, width: 112, height: 80, rx: 6 }}
         look="step"
       >
-        <Mark x={416} y={66} width={64} text={workshop} />
-        <Label x={472} y={102} text={t("kindDiaOrchCheck")} />
-        <Sub x={472} y={121} text={t("kindDiaOrchCheckSub")} />
+        <Mark x={492} y={66} width={64} text={workshop} />
+        <Label x={540} y={102} text={t("kindDiaOrchCheck")} />
+        <Sub x={540} y={121} text={t("kindDiaOrchCheckSub")} />
       </Node>
 
       <Node
         ctx={ctx}
         node="gate"
         label={`${t("kindDiaOrchGate")}, ${inspection}`}
-        ring={{ x: 580, y: 56, width: 136, height: 88, rx: 10 }}
-        box={{ x: 584, y: 60, width: 128, height: 80, rx: 6 }}
+        ring={{ x: 620, y: 56, width: 112, height: 88, rx: 10 }}
+        box={{ x: 624, y: 60, width: 104, height: 80, rx: 6 }}
         look="step"
       >
-        <Mark x={592} y={66} width={76} text={inspection} />
-        <Label x={648} y={102} text={t("kindDiaOrchGate")} />
-        <Sub x={648} y={121} text={t("kindDiaOrchGateSub")} />
+        <Mark x={632} y={66} width={76} text={inspection} />
+        <Label x={676} y={102} text={t("kindDiaOrchGate")} />
+        <Sub x={676} y={121} text={t("kindDiaOrchGateSub")} />
       </Node>
 
       <Node
         ctx={ctx}
         node="ship"
-        label={`${t("kindDiaOrchShip")} ${t("kindDiaOrchShipSub")}, ${shipping}`}
-        ring={{ x: 732, y: 56, width: 136, height: 88, rx: 10 }}
-        box={{ x: 736, y: 60, width: 128, height: 80, rx: 6 }}
+        label={`${t("kindDiaOrchShip")} ${t("kindDiaOrchShip1")}, ${shipping}`}
+        ring={{ x: 748, y: 56, width: 120, height: 88, rx: 10 }}
+        box={{ x: 752, y: 60, width: 112, height: 80, rx: 6 }}
         look="step"
       >
-        <Mark x={744} y={66} width={64} text={shipping} />
-        <Label x={800} y={102} text={t("kindDiaOrchShip")} />
-        <Sub x={800} y={121} text={t("kindDiaOrchShipSub")} dim />
+        <Mark x={760} y={66} width={64} text={shipping} />
+        <Label x={808} y={98} text={t("kindDiaOrchShip")} />
+        <Sub x={808} y={115} text={t("kindDiaOrchShip1")} dim />
+        <Sub x={808} y={130} text={t("kindDiaOrchShip2")} dim />
       </Node>
 
       <Node
         ctx={ctx}
         node="build"
         label={`${t("kindDiaOrchBuild")}, ${workshop}`}
-        ring={{ x: 236, y: 168, width: 136, height: 88, rx: 10 }}
-        box={{ x: 240, y: 172, width: 128, height: 80, rx: 6 }}
+        ring={{ x: 336, y: 168, width: 120, height: 88, rx: 10 }}
+        box={{ x: 340, y: 172, width: 112, height: 80, rx: 6 }}
         look="step"
       >
-        <Mark x={248} y={178} width={64} text={workshop} />
-        <Label x={304} y={210} text={t("kindDiaOrchBuild")} />
-        <Sub x={304} y={227} text={t("kindDiaOrchBuild1")} />
-        <Sub x={304} y={242} text={t("kindDiaOrchBuild2")} />
+        <Mark x={348} y={178} width={64} text={workshop} />
+        <Label x={396} y={210} text={t("kindDiaOrchBuild")} />
+        <Sub x={396} y={227} text={t("kindDiaOrchBuild1")} />
+        <Sub x={396} y={242} text={t("kindDiaOrchBuild2")} />
       </Node>
 
       <Node
         ctx={ctx}
         node="fixes"
         label={`${t("kindDiaOrchFixes")}, ${workshop}`}
-        ring={{ x: 524, y: 168, width: 136, height: 88, rx: 10 }}
-        box={{ x: 528, y: 172, width: 128, height: 80, rx: 6 }}
+        ring={{ x: 588, y: 168, width: 112, height: 88, rx: 10 }}
+        box={{ x: 592, y: 172, width: 104, height: 80, rx: 6 }}
         look="step"
       >
-        <Mark x={536} y={178} width={64} text={workshop} />
-        <Label x={592} y={210} text={t("kindDiaOrchFixes")} />
-        <Sub x={592} y={227} text={t("kindDiaOrchFixes1")} />
-        <Sub x={592} y={242} text={t("kindDiaOrchFixes2")} />
+        <Mark x={600} y={178} width={64} text={workshop} />
+        <Label x={644} y={210} text={t("kindDiaOrchFixes")} />
+        <Sub x={644} y={227} text={t("kindDiaOrchFixes1")} />
+        <Sub x={644} y={242} text={t("kindDiaOrchFixes2")} />
       </Node>
 
       <Node
         ctx={ctx}
         node="review"
         label={`${t("kindDiaOrchReview")}, ${inspection}`}
-        ring={{ x: 428, y: 280, width: 136, height: 88, rx: 10 }}
-        box={{ x: 432, y: 284, width: 128, height: 80, rx: 6 }}
+        ring={{ x: 504, y: 280, width: 136, height: 88, rx: 10 }}
+        box={{ x: 508, y: 284, width: 128, height: 80, rx: 6 }}
         look="step"
       >
-        <Mark x={440} y={290} width={76} text={inspection} />
-        <Label x={496} y={326} text={t("kindDiaOrchReview")} />
-        <Sub x={496} y={345} text={t("kindDiaOrchReviewSub")} />
+        <Mark x={516} y={290} width={76} text={inspection} />
+        <Label x={572} y={326} text={t("kindDiaOrchReview")} />
+        <Sub x={572} y={345} text={t("kindDiaOrchReviewSub")} />
       </Node>
 
       <Node
         ctx={ctx}
         node="acceptance"
         label={`${t("kindDiaOrchAcceptance")}, ${inspection}`}
-        ring={{ x: 612, y: 280, width: 136, height: 88, rx: 10 }}
-        box={{ x: 616, y: 284, width: 128, height: 80, rx: 6 }}
+        ring={{ x: 672, y: 280, width: 136, height: 88, rx: 10 }}
+        box={{ x: 676, y: 284, width: 128, height: 80, rx: 6 }}
         look="step"
       >
-        <Mark x={624} y={290} width={76} text={inspection} />
-        <Label x={680} y={326} text={t("kindDiaOrchAcceptance")} />
-        <Sub x={680} y={345} text={t("kindDiaOrchAcceptanceSub")} />
+        <Mark x={684} y={290} width={76} text={inspection} />
+        <Label x={740} y={326} text={t("kindDiaOrchAcceptance")} />
+        <Sub x={740} y={345} text={t("kindDiaOrchAcceptanceSub")} />
       </Node>
     </Frame>
   );

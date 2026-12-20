@@ -43,7 +43,7 @@ export function WhoDoes({
         t("whoChecksPlan", { models: formatList(model.specReviewers) }),
       );
   } else {
-    parts.push(t("whoShips", { model: model.label }), t("whoNoReview"));
+    parts.push(t("whoBuilds", { model: model.label }), t("whoOnRequest"));
   }
   return (
     <p className="comp-note who-does">
