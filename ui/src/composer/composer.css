@@ -1119,14 +1119,22 @@ button.picker[aria-disabled="true"]:hover {
   stroke: var(--color-muted);
   stroke-width: 1.2;
 }
-.kd-line-rain {
-  stroke: var(--color-rain);
+/* The two ways to build: equal weights, neither a status colour nor the
+   accent, so that none reads as the default. */
+.kd-line-one {
+  stroke: var(--color-series-7);
+}
+.kd-line-orch {
+  stroke: var(--color-series-4);
 }
 .kd-head {
   fill: var(--color-muted);
 }
-.kd-head-rain {
-  fill: var(--color-rain);
+.kd-head-one {
+  fill: var(--color-series-7);
+}
+.kd-head-orch {
+  fill: var(--color-series-4);
 }
 .kd-tag {
   fill: var(--color-muted);
@@ -1135,8 +1143,11 @@ button.picker[aria-disabled="true"]:hover {
   text-anchor: middle;
   letter-spacing: 0.06em;
 }
-.kd-tag-rain {
-  fill: var(--color-rain);
+.kd-tag-one {
+  fill: var(--color-series-7);
+}
+.kd-tag-orch {
+  fill: var(--color-series-4);
 }
 /* Boxes: start and end (term), a step, the ready spec (focal), an
    optional step (dashed). */

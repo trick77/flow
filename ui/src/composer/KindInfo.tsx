@@ -57,6 +57,7 @@ const DETAILS: Record<KindTab, Record<string, Detail>> = {
   },
   orch: {
     readyspec: { key: "ReadySpec", station: "planning", you: true },
+    breakdown: { key: "Breakdown", station: null, you: false },
     brief: { key: "Brief", station: "workshop", you: true },
     build: { key: "Build", station: "workshop", you: true },
     check: { key: "Check", station: "workshop", you: false },

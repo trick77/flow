@@ -222,6 +222,7 @@ export const composer = {
   kindDiaOrderLegend: "LEGEND",
   kindDiaOrderLegendOneModel: "one model",
   kindDiaOrderLegendOrchestrated: "orchestrated",
+  kindDiaOrderLegendShared: "planning, for either",
   // Planning: inside a spec session.
   kindDiaSpecTitle: "Planning: inside a spec session",
   kindDiaSpecDesc:
@@ -243,13 +244,16 @@ export const composer = {
   // Factory floor: an orchestrated build, lanes by who works.
   kindDiaOrchTitle: "The factory floor: an orchestrated build",
   kindDiaOrchDesc:
-    "The orchestrator takes the ready spec and briefs a builder in the Workshop for each unit, independent units at the same time, checks and commits each result, and after the last unit hands the whole change to the inspector for one code review. A builder writes the fixes, then an inspector checks the result against the spec's acceptance criteria. The gate runs on push; merge, release and deploy follow on your go.",
+    "The orchestrator takes the ready spec, reads from it which units there are and which run at once, and briefs a builder in the Workshop for each unit, independent units at the same time, checks and commits each result, and after the last unit hands the whole change to the inspector for one code review. A builder writes the fixes, then an inspector checks the result against the spec's acceptance criteria. The gate runs on push; merge, release and deploy follow on your go.",
   kindDiaOrchLaneOrchestrator: "ORCHESTRATOR",
   kindDiaOrchLaneBuilders: "BUILDERS",
   kindDiaOrchLaneInspector: "INSPECTOR",
   kindDiaOrchNextUnit: "NEXT UNITS",
   kindDiaOrchLastUnit: "LAST UNIT",
   kindDiaOrchReadySpec: "Ready spec",
+  kindDiaOrchBreakdown: "Breakdown",
+  kindDiaOrchBreakdown1: "which units,",
+  kindDiaOrchBreakdown2: "what runs at once",
   kindDiaOrchBrief: "Brief the units",
   kindDiaOrchBriefSub: "one brief each",
   kindDiaOrchCheck: "Check, commit",
@@ -257,7 +261,8 @@ export const composer = {
   kindDiaOrchGate: "Gate",
   kindDiaOrchGateSub: "checks on push",
   kindDiaOrchShip: "Merge, release",
-  kindDiaOrchShipSub: "and deploy, on your go",
+  kindDiaOrchShip1: "and deploy",
+  kindDiaOrchShip2: "on your go",
   kindDiaOrchBuild: "Build the units",
   kindDiaOrchBuild1: "independent ones",
   kindDiaOrchBuild2: "at the same time",
@@ -361,7 +366,7 @@ export const composer = {
   kindInfoSpecPlanName: "Plan",
   kindInfoSpecPlanWho: "The session's model.",
   kindInfoSpecPlanWhat:
-    "Reads the code and asks you, then writes the plan: the spec.",
+    "Reads the code and asks you, then writes the plan: the spec. Larger work it splits into units and says which can be built at the same time.",
   kindInfoSpecPlanYou:
     "Answer its questions. The model is the one choice you make here.",
   kindInfoSpecPlanCheckName: "Plan check",
@@ -386,11 +391,15 @@ export const composer = {
     "An orchestrated build starts only from a ready spec. The spec is its plan: no planning and no plan check again. Its mocks come along.",
   kindInfoOrchReadySpecYou:
     "Pick it under the composer (Build from this) and staff the factory: Orchestrated · Claude only, Mixed (DeepSeek) or Mixed (MiMo).",
+  kindInfoOrchBreakdownName: "Breakdown",
+  kindInfoOrchBreakdownWho: "The orchestrator.",
+  kindInfoOrchBreakdownWhat:
+    "Reads the spec and lays out the work. A plan of several units lists them in a table, checked along with the plan: which files each touches, what it needs, so which can run at once. Without a table the orchestrator decides that itself.",
   kindInfoOrchBriefName: "Brief the units",
   kindInfoOrchBriefWho:
     "The orchestrator: Claude, with one context for the whole build.",
   kindInfoOrchBriefWhat:
-    "Cuts the spec into units and writes one brief per unit; units that do not touch each other go out together. A read-only scout searches the code for it. A fix or the next unit on the same code goes to the same builder.",
+    "Writes one brief per unit; units that do not touch each other go out together. A read-only scout searches the code for it. A fix or the next unit on the same code goes to the same builder.",
   kindInfoOrchBriefYou:
     "A small correction you give is followed. A change of scope comes back to you as a spec revision.",
   kindInfoOrchBuildName: "Build the units",
@@ -451,14 +460,13 @@ export const composer = {
   compositionsNeedSpec: "Orchestrating starts from a ready spec",
   // An orchestrated build was asked for, and no composition can run.
   compositionNone:
-    "No composition is available. Connect its agents in Settings, or pick a model that builds without review.",
+    "No composition is available. Connect its agents in Settings, or pick one model and ask for the review yourself.",
   // Under the pickers: which model does what in the session chosen.
   whoOrchestrates: "{{model}} orchestrates",
   whoBuilds: "{{model}} builds",
   whoReviews: "{{model}} reviews the code",
   whoAccepts: "{{model}} checks acceptance",
-  whoShips: "{{model}} builds and ships",
-  whoNoReview: "no code review",
+  whoOnRequest: "review, merge and release when you ask",
   whoPlans: "{{model}} writes the plan",
   whoChecksPlan: "checked by {{models}}",
   specQuestion: "What needs a spec in <name>{{project}}</name>?",
