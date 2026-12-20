@@ -1,7 +1,7 @@
 # Lessons learned
 
 What went wrong while Flow was built, what was tried and dropped, and what follows from it. Period: 26.11. to
-20.12.2026, releases 0.1.0 to 0.1.324. Dates are 2026, numbers are pull requests of this repository.
+20.12.2026, releases 0.1.0 to 0.1.325. Dates are 2026, numbers are pull requests of this repository.
 
 ## Summary
 
@@ -18,23 +18,25 @@ source that proves it. The UI comes second, almost only through rebuilds.
    owner had asked for a deploy.
 8. **Fix the siblings too.** A plan survived the idle stop from 16.12., an open question only from 18.12.,
    although the cause was the same.
+9. **A view under iteration is one branch and one release.** The factory view went out in 13 pull requests and 13
+   releases in five hours, each behind its own gate.
 
 | Area | Incidents | of which reversed or rebuilt |
 | --- | --- | --- |
-| 1. Course and orchestration | 54 | 10 |
-| 2. UI and session view | 39 | 23 |
-| 3. Sandbox, image, gate | 28 | 2 |
-| 4. Provider adapters and turns | 25 | 3 |
-| 5. Tests under load | 17 | 0 |
+| 1. Course and orchestration | 57 | 11 |
+| 2. UI and session view | 45 | 25 |
+| 3. Sandbox, image, gate | 34 | 2 |
+| 4. Provider adapters and turns | 28 | 3 |
+| 5. Tests under load | 22 | 0 |
 | 6. Speed | 7 | 0 |
-| 7. Egress and secrets | 15 | 2 |
-| 8. Cost, figures, diffs | 9 | 0 |
-| 9. Release and deploy chain | 7 | 0 |
-| 10. Unattended runs and GitHub | 5 | 0 |
-| 11. Working with the owner | 13 | 0 |
+| 7. Egress and secrets | 17 | 2 |
+| 8. Cost, figures, diffs | 10 | 0 |
+| 9. Release and deploy chain | 10 | 0 |
+| 10. Unattended runs and GitHub | 8 | 0 |
+| 11. Working with the owner | 20 | 0 |
 
 One incident per cause, even when several pull requests belong to it; picked and sorted by hand, so the figures are
-approximate. First place depends on the grouping: course (28) and roles (26) count as one area. Apart, the UI leads.
+approximate. First place depends on the grouping: course (29) and roles (28) count as one area. Apart, the UI leads.
 
 ## Tried and dropped
 
@@ -72,6 +74,9 @@ Solutions that were merged and then taken out or replaced. Read this before prop
 | Work order beside the stream | 16. to 20.12. | The factory view shows the run, and for a spec the plan is what matters | Factory view for builds, the plan as a page for specs | #389, #403, #459, #475 |
 | Step markers in an orchestrator's conversation | hours, 20.12. | Repeated what the factory view shows | The conversation is the talk alone. Accepted loss: the wording of findings and objections is no longer listed there | #473 |
 | Pull request list of a session | until 19.12. | Event, command, two routes and columns existed, nothing ever filled them | Removed | #453 |
+| "Is this spec built?" worked out in the UI from the builds still listed | about 12 h, 13.12. | Archiving the build brought back the spec pill, "4 of 4" and "Ready" | A frozen field on the server | #355, #358 |
+| "Continue here" starting the build turn at once | about 5 h, 14.12. | Released while a parallel session was already planning to remove "Continue here"; it merged that 5 h later | The build forks the spec session | #357, #358 |
+| A simple build's spec as its own main row | 14. to 15.12. | The owner had picked it in the mock; a day later asked "welchen sinn macht das?" and no session had written the reason down | Every build nests its specs | #358, #372, #386 |
 | `BACKEND_EGRESS_DENY` in `.env` | hours, 11.12. | The owner had to look up the server's own address and could not see why it belongs in a deny list | Flow resolves and blocks its own address, more go into the network page | #288, #296, #456 |
 
 ### Dropped before the merge
@@ -86,6 +91,9 @@ Never merged, but proposed or built inside a session first.
 | The ship course as its own type | Estimated in hours; reading the code turned it into days, about 2000 lines of state hang on the step logic | Withdrawn a minute after the owner approved it |
 | Merging dependency updates only on an unchanged master, `@dependabot rebase` otherwise | Dependabot refuses a rebase request from GitHub Actions | An overlap check on the changed files |
 | Previews on a registered domain of their own | Safest against shared cookies, but a second domain, DNS and certificate to run; the owner wanted a subdomain | A subdomain, with a list of cookies that are dropped (#74) |
+| The image builder at the lowest CPU and disk priority | The CPU priority is only a tie-breaker in the container manager's share computation; the disk priority writes a weight nothing reads on a default host, and set on a stopped instance it can make the start fail. The agent: "Mein Vorschlag war in dem Punkt falsch." | A soft CPU allowance of 10 %, disk not limited; a build takes 250 s on an idle host (#452) |
+| MCP header secrets on the agent's command line, "with a doc sentence" | Readable in the process list; both plan reviewers objected | Handed over at session start (#438) |
+| Measuring the prompt cache only for a fork with identical options, then building | The owner: "ich dachte du wolltest noch das caching problem prüfen". The real case lost the cache: 39'642 cached tokens on an identical fork, 11'991 with changed role text or working directory, 0 with one tool removed; a mode change keeps it | Spec sessions carry the build's tools, deploy included, so the fork keeps the cache; the owner: "(leider)" (#358) |
 | Letting the egress lock only log for some days first | With "ask" the list grows while working | Locked at once, unknown hosts ask |
 
 ## 1. Course and orchestration
@@ -122,6 +130,7 @@ every deviation was patched on its own, until the state came from git, tags and 
 | 19.12. | Two reviews at once, one per worktree: the second overwrote the first, so the merge could open too early | Each is kept; the step ends with the last one, a failed one holds the merge | #451 |
 | 19.12. | The merge guard let pushes to master through in ordinary spelling: quoted refspec, `-R` before the verb, a bare `git push`. The first fix had seven more gaps, found by its review | Unclear pushes are refused. Text matching stays open to `sh -c`, variables and API calls; only branch protection on GitHub would be tight | #453 |
 | 19.12. | Rebase, push and merge in one turn: after a replay of the log the gate stamp was bound to the commit before the rebase and dropped | The commit comes from the gate run itself | #457 |
+| 19.12. | The guards see only shell calls; a merge or push through an MCP tool passes both | Open | #438 |
 
 ### Roles, spec and build
 
@@ -147,6 +156,8 @@ Reversals are listed under [Tried and dropped](#tried-and-dropped).
 | 19.12. | The owner was asked whether a mock is fine before it could be opened. The provider's plan mode wants every turn to end in a question or a plan, and the address stood only in the question | Refused while the mock is written; Preview lists the page by itself | #440, #443 |
 | 19.12. | Units that could run at once ran one after the other: the rule was one sentence | The plan lists units in waves, the plan reviewer checks them | #437 |
 | 20.12. | Asked whether a plan can be approved unchecked, the agent said no, then found the case: the reviewer cannot be started, the guard counts the attempt | Shown in red | #471 |
+| 14.12. | One session extended "Continue here" and released it while another was removing it | The removal won; see [Tried and dropped](#tried-and-dropped) | #357, #358 |
+| 15./16.12. | The mandatory second review hit the weekly model limit; the session sat about 8 h until the owner wrote "resume". By then master had rebuilt the sidebar: 4 conflicts, no screenshot after the rebase | Merged as 0.1.246 | #386 |
 
 **From now on:**
 
@@ -157,10 +168,12 @@ Reversals are listed under [Tried and dropped](#tried-and-dropped).
 - Never pipe a push or a gate; its exit code decides the next step.
 - A guard that reads shell text is a help against oversight, not a lock. What must be tight is enforced at the remote.
 - Derived state must come out the same live and from a replay of the log; test both.
+- A guard covers every way to the guarded action: a new tool surface is checked against it before it ships.
+- Before extending a feature, look whether a running session is rebuilding or removing it.
 
 ## 2. UI and session view
 
-23 of the 39 incidents are rebuilds, not bugs. Much was built and merged before it was judged on a real session. Besides
+25 of the 45 incidents are rebuilds, not bugs. Much was built and merged before it was judged on a real session. Besides
 the rows under [Tried and dropped](#tried-and-dropped):
 
 | Date | What | PR |
@@ -191,6 +204,12 @@ the rows under [Tried and dropped](#tried-and-dropped):
 | 20.12. | A fresh build read "working" while nothing on the page moved: the minutes in which the orchestrator splits the work had no step | #478 |
 | 20.12. | About 80 separators were set too tight, noticed by the owner again and again | #471 |
 | 20.12. | README screenshots, help texts and diagrams still showed the view before | #475, #481 |
+| 14.12. | Sidebar redesign: seven mock versions in 45 min. The mock ignored code merged hours before ("Die spec pille haben wir erst gerade wegoptimiert … schaue dir den code an"), showed one of two sidebar views, and invented a parent row ("Ein einfacher build darf kein parent haben.") | #358 |
+| 14.12. | A build from a spec demanded a typed message, which then became the session's title. The owner: "which is stupid. Why would you do that?" A leftover, not a decision | #357 |
+| 15.12. | Nesting a simple build's specs hid state: an ended or failed revision under a folded build showed nowhere, a pinned spec could no longer be unpinned | #372, #386 |
+| 19.12. | The MCP form allowed only lower-case names and wanted "Bearer" typed into the secret field. Neither had a reason ("Das war keine bewusste Idee"); a second pull request and release followed | #438, #444 |
+| 19.12. | "Mark done" is hidden, not disabled, on a busy session; the UI and the server judge busy differently | Open |
+| 20.12. | The factory's branch went word → icon → removed → chip in 2.5 h; the run card's 40 px time column cut an earlier day to "18.1…" | #467, #468, #470, #474 |
 
 **From now on:**
 
@@ -204,6 +223,9 @@ the rows under [Tried and dropped](#tried-and-dropped):
 - Replacing a view: list what the old one showed, and decide for each item whether it moves or goes.
 - Say a thing once per page. A step that takes minutes needs a sign of life.
 - A repeated remark on style becomes a test, as the separators did. README, help and diagrams belong to the change.
+- A shape the owner picks gets its reason written beside the code; otherwise the next session reverses it.
+- Folding children away lifts their unseen end or failure onto the parent.
+- An option the owner did not ask for needs a reason, or it stays out.
 
 ## 3. Sandbox, image and gate
 
@@ -237,6 +259,12 @@ one shared sandbox cost the most.
 | 19.12. | The backup held 9.4 GB, almost all of it rebuildable: dependencies and gate output | Left out; git objects stay, unpushed branches live only there | #454 |
 | 19.12. | Parallel sessions share one test server. A build without another branch's migrations ran on its database and no session could be created | Agree who installs; only builds that hold every migration applied there | |
 | 20.12. | A new rule in ship (the weekday of dependency updates) blocked every push again | Every repository follows by hand | #468 |
+| 15./16.12. | Parallel sidebar sessions collided: a rebase and a second gate (5m5s, then 6m36s), the next day 4 conflicts | Rebase each time | #372, #386 |
+| 19.12. | The daily image build named a YAML tool by its command name. The distribution's package of that name is a different program and quotes the value, so every nightly run would have published. The first run on the host then refused: the tool was missing, setup only warns. The owner kept it as vital for a build server | The script accepts only the intended tool; installed by hand | #450 |
+| 19.12. | The same build: the first review found 9 defects (settings missing in the timer unit, a switched-off timer turned on again by setup, no start timeout, a lock held for good). Fix round 1 refused settings setup had accepted before, and only after the host was already changed. Review 10 findings, follow-up 8; the last fixes and a missing manifest line shipped unreviewed | Round 2 narrowed the refusals and moved them first | #450 |
+| 19.12. | A deploy swaps only Flow's image; the timer and host scripts need a root run by hand, and each script change publishes and rebuilds the sandbox once | Known, by design | #450, #452 |
+| 19.12. | Extra gate rounds again: a commit subject of 77 characters; lint and format left out by the review-fix round (two commits); master moved under 3 shared files | Rebase and gate again | #438, #456 |
+| 19./20.12. | Push gate at 6m2s, 6m50s, 7m35s, 8m24s, 9m18s, 9m46s and once over the 10 min push timeout; AGENTS.md still says about 4 min, and an agent quoted that to the owner | Open | #438, #441, #444, #450, #467 |
 
 **From now on:**
 
@@ -245,6 +273,10 @@ one shared sandbox cost the most.
 - Whatever creates an artifact also says who deletes it.
 - A unit brief names the complete check: tests, lint, format, coverage, commit subject.
 - Pin the tools of the gate; a bump in ship must not turn every other repository red.
+- Check an outside tool or setting in its source before proposing it: a package can share a name with another program, a plausible key can do nothing.
+- A change that needs something on the host installs or checks it itself; done is the first run on the host.
+- A fix that tightens validation keeps accepting what was accepted before.
+- Measure the gate again when its time drifts, and size the push timeout from the measurement.
 
 ## 4. Provider adapters and turns
 
@@ -275,6 +307,9 @@ message, one turn, one end" did not hold.
 | 17.12. | The second provider refused a unit midway as "high risk" | The unit resumed | |
 | 17.12. | "The answer no longer streams": in 94 of 189 answers with thinking, the text came less than 0.3 s after the thinking block. Not Flow | A wait indicator | #416 |
 | 19.12. | On the second provider, tool denials did not reach every child session, and withdrawn messages or prompts were lost at a shutdown | Both fixed in the sweep | #453 |
+| 19.12. | MCP servers now reach the agent at start; an older agent version ends every session there, even with no server, and has no fallback | Open | #438 |
+| 19.12. | An MCP server that asks for input or a sign-in mid-call hangs or fails: such requests are handled nowhere | Open | |
+| 19.12. | A running session never picks up a server added later, and cannot see from inside which servers its project has; the agent first looked in the wrong config. The owner: "Warum ist das so? Ich habe es konfiguriert" | Known: a new session after activating | #438 |
 
 **From now on:**
 
@@ -307,6 +342,11 @@ Waiting for the event and a smaller suite did.
 | 17.12. | The flowd fake ended the stream on a kill, the real flowd keeps it open; that hid a chat stuck at running | #405 |
 | 19.12. | Tests failed at random under load or hung for 30 s: the client used the process-wide HTTP connection pool, and another test's server closed its connections | #441 |
 | 19.12. | A red gate, taken for a flaky test, was an old bug: a message sent while a release tag was being read went out without the release | #457 |
+| 19.12. | Tests called a closed server's port; a parallel test's server took it over, and it showed as a data race in an unrelated test | #441 |
+| 19.12. | Three more races found on the way (a row written before the unit stopped, a fake replaying a turn); afterwards 2800 runs green | #441 |
+| 19.12. | One listed flake did not reproduce in over 3000 runs; the old message was not kept, and the path logs its errors where the test throws them away | Open |
+| 19.12. | A push went red after 10 min; the shortened output lost the test's name once more | Open, #444 |
+| 19.12. | Timer and deadline seams in production code were still there 8 days after the owner rejected them | #456 |
 
 Some red tests showed real bugs: lost last lines of output (#166), a missing context limit (#133), a wrong terminal size
 (#301), a message without its release (#457).
@@ -319,6 +359,8 @@ Some red tests showed real bugs: lost last lines of output (#166), a missing con
 - Reproduce under real load before fixing; keep the full output of a red gate.
 - Check origin/master first: several flakes proposed for a fix were already fixed there.
 - A fake behaves like the real thing on the path under test.
+- No process-wide state in a client under test: its own transport, its own port held until the end.
+- A path that only logs its errors gets a test that keeps the log; otherwise the next red leaves no trace.
 
 ## 6. Speed
 
@@ -354,6 +396,8 @@ The network lock came before it was known what Flow itself and the gate need.
 | 17.12. | Sessions started before the lock was switched on have no proxy setting; their traffic shows with no origin | Not fixed, the owner's choice | |
 | 12.12. | The lock stayed off through several rounds. `EGRESS_LOCK` is read from the call's environment, not from `.env`, where the settings before it had gone; the script ran through and did not say that it had set no lock | The complete call in one line | |
 | 19.12. | Listeners that failed on a settings change opened the direct way out, past deny rules, until a retry | Fails closed | #456 |
+| 19.12. | Every session runs as the same user, so any session can read every other's MCP headers; activation per project limits visibility, not access | Known, the owner's choice | #438 |
+| 19.12. | The same sweep: the preview's origin check skipped requests without fetch metadata, a deploy to an unlisted target skipped the ownership check, a terminal env file could mint an MCP token, a rotated refresh token was lost at shutdown | Fixed | #453, #456 |
 | 19.12. | A read-only API token could read secrets in titles, recaps and run reports; only the session log was masked | One place masks the whole answer | #453 |
 
 **From now on:** walk the whole path by hand before building. Let a new lock ask for what it does
@@ -374,6 +418,7 @@ Figures were right in the simple case and wrong as soon as subagents, a resume, 
 | 19.12. | An orchestrated session's spend on the top model was blamed on the orchestrator reading its context again at every wait. Measured on three sessions (35.60 $ on that model): the code review 69 %, writing the orchestrator's cache 18 %, its output 8 %, reading the cache 4 %, waits that ran out about 1 %. The `code-review` skill runs on its caller's model, which nothing showed. It now runs in a subagent on Opus | |
 | 20.12. | Summary and cost popover showed different totals for one build: each read the usage on its own, and the summary left out the planning | #476 |
 | 20.12. | A subagent's share came from one pot over all models, so a search on a small model cost more than everything that model had used | #476 |
+| 13.12. | A merge is recorded only in the course; the pull request metering and the worktree's state never read "merged", so "sessions with a merge" left out implementer sessions | #354 |
 
 What the measurement showed about the prompt cache (Fable 5.2, subscription, from the `costUsd` Claude Code reports; how
 the subscription's limit weighs tokens is not known):
@@ -395,6 +440,8 @@ the subscription's limit weighs tokens is not known):
 - One figure, one function: two places that show it must not compute it twice.
 - Split a cost by who spent it before changing anything; the plausible explanation was 1 % of the bill.
 - A skill, subagent or tool that calls a model: know which one, and show it.
+- Measure the variant that will run, not the cleanest one: the prompt cache needs tools, role text and working
+  directory byte for byte the same.
 
 ## 9. Release and deploy chain
 
@@ -406,13 +453,17 @@ and each time it looked like Flow.
 | 13.12. | Flow's own target read `outside_stacks`; release 0.1.204 was built but not rolled out | Host configuration | |
 | 13. to 17.12. | Every self-deploy answers `flowd_unreachable` while Flow restarts; about 45 s later the status says done. Seen in ten sessions, each explained it anew | Expected, not a bug | #339, #367 |
 | 13. to 17.12. | A deploy without a release restarts the same image; parallel sessions released the same master, numbers jumped and one run went red over another's tag | Known | #352 |
-| 16.12. | Docker Hub refused the runners (authentication, then 429) three times; the release failed | ship pulls from a mirror | #397 |
+| 16.12. | The public image registry refused the runners (authentication, then 429) three times; the release failed | ship pulls from a mirror | #397 |
 | 17.12. | ship's agent kept its image id from start-up; after a prune every deploy failed, Flow stayed on 0.1.209 while 0.1.210 to 0.1.212 were released. A release cannot fix a deploy | ship deploys by digest; the agent restarted by hand | |
 | 14. to 17.12. | Twice the owner saw the old version after a deploy: browser cache | Known | |
 | 18. to 20.12. | ship could not release: the vulnerability scan refused a binary copied from another image, for which no fixed build existed | Findings in copied binaries only warn; own code and base image still block | |
+| 19./20.12. | The auto-mode classifier blocks the deploy tool. The owner said "merge und release": 73 min on the old version until "Deploy". The unattended dependency run released 0.1.310 and deployed 5 h later. Another session stayed blocked after "deploy" and went through only on "deploy, ich verlange es", 22 min after the release | Open | #444, #467 |
+| 20.12. | Four red release runs: ship refuses a release whose head is no longer master. Two pull requests merged a minute apart, and dependency updates auto-merged during a run of about 8 min | Dispatched again; no guard | |
+| 19./20.12. | 42 releases (0.1.284 to 0.1.325) in about 46 h, one per pull request; 13 on 20.12. for factory and spec page changes alone | | |
 
 **From now on:** a deploy is done when the new version answers, not when the call returns. Anything that runs only
-occasionally (a pruned image, a registry limit) is tested before it is relied on.
+occasionally (a pruned image, a registry limit) is tested before it is relied on. Release on a quiet master; a release
+the owner asked for must not depend on a classifier's mood.
 
 ## 10. Unattended runs and GitHub
 
@@ -425,6 +476,9 @@ Scheduled runs act without the owner watching. Whatever they misread goes out.
 | 13.12. | `@dependabot rebase` sent by GitHub Actions is refused; Dependabot rebases at its next scheduled run, up to a week later | An overlap check instead |
 | 13.12. | GitHub reports `mergeable UNKNOWN` right after a merge, not mergeable right after a force-push; the poll intervals were guessed | Known |
 | 13.12. | Template copies in 22 repositories needed a rollout for every change; during the rollout one push went to the wrong default branch | A reusable workflow in ship |
+| 20.12. | The owner read the red release runs as an unmaintained dependency failing every update; three question rounds searched Flow and ship. The cause was lint rule G125 in another of the owner's repositories, four days after it had blocked Flow | Open; the session ended at an unanswered question |
+| 20.12. | The scheduled dependency triage found nothing twice, each run at a full session's base cost; the cost per target cannot be read from inside the sandbox | Known, the owner's choice: build nothing |
+| 19./20.12. | Neither dependency run compared the pinned checksums against upstream, and the base image pins could not be checked at all | Open |
 
 Dependabot also closes and reopens pull requests on its own after a merge; a triage run expects that.
 
@@ -447,6 +501,13 @@ Found only in the archived sessions: what cost the owner time while talking to t
 | Files were changed while the owner was copying them to the server by hand; one setting took three commits | 5.12. |
 | The reason for a fast-filling usage limit changed with every reply, because the figures of two accounts were mixed and parts of the owner's text were passed over. It was never proven | 19.12. |
 | A variant was built while the owner was still choosing between four | #470 |
+| Still after the rule: "Y und release deploy", "merge, release, deploy", "ziel ist deploy" after "Soll ich den Branch pushen …?" | #357, #358, #450 |
+| A bare "ResuME" was read as the option not recommended: merge now, gap later | #355 |
+| In MCP planning the owner overrode three recommendations (document only the manual way, on in every project, two transports); a bare "/mcp" cost a question round. The owner: "Ja also das ist schon sehr unkomfortabel gelöst" | #438 |
+| A plan named an outside product the owner had cited as a model. The owner: never name an outside product anywhere, nor that the owner cited one | #438 |
+| A risk raised about a control the owner no longer has: "Effort ist doch gar nicht mehr wählbar"; the implementer's model had to be named by the owner and was codified five days later | #358, #451 |
+| A plan promised more removal than it delivered; the plan check found it removed a field still needed | #372 |
+| "Dafür verbraten wir immer wieder unnötig viel zeit": mocks had been moved out of the worktree by hand four times before the fix | #361 |
 
 **From now on:**
 
@@ -456,6 +517,9 @@ Found only in the archived sessions: what cost the owner time while talking to t
 - Read code and docs before estimating or diagnosing; ask for the screenshot first.
 - Say what is measured and what is assumed. After a correction, start from the owner's text, not from the old theory.
 - A file handed to the owner is final.
+- Never name an outside product in a plan, a commit, a pull request or the repository.
+- A bare short answer to several options is no choice; ask again.
+- A chore done by hand the second time gets fixed for good.
 
 ## Patterns across areas
 
@@ -473,10 +537,13 @@ Found only in the archived sessions: what cost the owner time while talking to t
 | Half removed, half finished | A sweep after two weeks (#453, #456) found about 45 mostly small bugs, API fields nothing filled, helpers kept twice and drifting apart | Remove the whole path at once; a sweep after a phase of fast changes |
 | Only the success path built | Typed text gone after a failed send, an archive cut short by a reload, clean-up steps skipped when one fails | Walk the failure of each step in the review |
 | One sibling fixed | Plan and question at the idle stop, masking in the log but not in titles | Search for the other users of the mechanism before closing |
+| The last fix round ships unreviewed | #358, #386, #450, #452 | The acceptance check on the host or the app covers it |
+| One release per small pull request | Factory view, sidebar, 42 releases in 46 h | Collect a round of corrections on one branch |
+| Sessions work against each other | "Continue here", sidebar rebases | Look at running sessions before touching a shared feature |
 
 ## Sources
 
-1860 commits and 482 pull requests up to 20.12.2026, plus the 107 archived sessions of 11. to 18.12. in the project's
+1860 commits and 482 pull requests up to 20.12.2026, plus the 141 archived sessions of 11. to 20.12. in the project's
 `.history` and a selection of the local sessions of 29.11. to 20.12. Pull request texts are the main source; commits were searched for fixes and reversals, the sessions for
 what a pull request does not show: corrections, wrong diagnoses, rounds lost. A date is that of the pull request or the
 session, not of the day the bug was made. Bugs found before a merge are covered only where a session records them.
