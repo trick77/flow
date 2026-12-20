@@ -358,11 +358,13 @@ function StepRow({
   course,
   st,
   waitKey,
+  word,
   catalog,
 }: {
   course: Course | undefined;
   st: StepLine;
   waitKey: string | undefined;
+  word: ReactNode;
   catalog: AgentCatalog | undefined;
 }) {
   const { t } = useTranslation("course");
@@ -474,7 +476,7 @@ function StepRow({
   );
 
   return (
-    <li className={`tl-row ${tone}`}>
+    <li className={`tl-row ${tone}${st.key === waitKey ? " you" : ""}`}>
       <span className="tl-dot" />
       <StepTime at={st.at} />
       <div className="tl-body">
@@ -502,25 +504,57 @@ function StepRow({
         ) : (
           <div className="tl-line">{line}</div>
         )}
+        {word}
       </div>
     </li>
   );
 }
 
+// wordKey is the station that shows the orchestrator's latest word: where the
+// run stands (here), else the last one it came to. Undefined without one: the
+// word then stands under the stations.
+export function wordKey(
+  steps: readonly StepLine[],
+  here: string | undefined,
+): string | undefined {
+  if (here !== undefined && steps.some((s) => s.key === here)) return here;
+  return steps
+    .filter(
+      ({ step: { state } }) => !["pending", "off", "none"].includes(state),
+    )
+    .pop()?.key;
+}
+
 export function Run({
   course,
   run,
+  here,
   waitKey,
+  word,
+  hold = false,
   catalog,
 }: {
   course: Course | undefined;
   run: RunModel;
+  // The key of the step the run stands at.
+  here?: string;
   waitKey?: string;
+  // The orchestrator's latest word (Word).
+  word?: ReactNode;
+  // The word holds a card the owner may be filling in: it stays at its
+  // station until that is answered, wherever the run goes on.
+  hold?: boolean;
   catalog?: AgentCatalog;
 }) {
   const { t } = useTranslation("factory");
   const { t: tc } = useTranslation("course");
   const orchestrationModel = modelName(catalog, run.orchestrating.model);
+  const wordNow = wordKey(run.steps, here);
+  const [heldAt, setHeldAt] = useState(wordNow);
+  const stay =
+    hold && heldAt !== undefined && run.steps.some((s) => s.key === heldAt);
+  if (!stay && heldAt !== wordNow) setHeldAt(wordNow);
+  const wordAt = stay ? heldAt : wordNow;
   const earlier = run.earlier;
   const earlierLabel = earlier
     ? tc("wo.earlier", { count: earlier.cycles })
@@ -538,10 +572,12 @@ export function Run({
             course={course}
             st={st}
             waitKey={waitKey}
+            word={st.key === wordAt ? word : undefined}
             catalog={catalog}
           />
         ))}
       </ol>
+      {wordAt === undefined && word && <div className="word-off">{word}</div>}
       <div className="run-foot">
         <div className="sumrow">
           <div className="tl-body">

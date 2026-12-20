@@ -75,6 +75,7 @@ import {
   hostGone,
   ScheduleBar,
   Timeline,
+  waitingItems,
   waits,
   useSessionStream,
 } from "../timeline";
@@ -122,6 +123,7 @@ import type { Recap } from "./Recap";
 import { buildOf, specFrozen, type SpecLinks } from "./specs";
 import { useSay, waitOf, WaitingOn, WaitLine } from "../course/WaitLine";
 import { useRevealAsk } from "../timeline/reveal";
+import { Segment } from "./Segment";
 import { useSessionTitle } from "./sessionTitle";
 import { useMarkSeen } from "./useMarkSeen";
 import { useMenu } from "./useMenu";
@@ -924,8 +926,13 @@ function FactoryHost({
   folded,
   shown,
   next,
+  cards,
+  ready,
+  talking,
   conversation,
   composer,
+  bar,
+  onTalk,
 }: {
   session: SessionSummary;
   sessions: readonly SessionSummary[];
@@ -939,8 +946,13 @@ function FactoryHost({
   folded: Folded;
   shown: Folded;
   next: ReactNode;
+  cards: ReactNode;
+  ready: boolean;
+  talking: boolean;
   conversation: ReactNode;
   composer: ReactNode;
+  bar: ReactNode;
+  onTalk: () => void;
 }) {
   const nowMs = useNow();
   const ended = useTurnEnded({
@@ -995,6 +1007,11 @@ function FactoryHost({
       next={next}
       asks={asks}
       sending={sending}
+      cards={cards}
+      ready={ready}
+      talking={talking}
+      bar={bar}
+      onTalk={onTalk}
       conversation={conversation}
       roles={way && <WayRoles roles={way.roles} />}
       composer={composer}
@@ -1412,6 +1429,15 @@ function MainView({
   const composerInput = useRef<HTMLTextAreaElement>(null);
   // Counts the composer's sends: each takes the timeline to its end.
   const [sent, setSent] = useState(0);
+  // An orchestrator's page shows its run; the conversation takes its place on
+  // the header's switch, and on a message written in the composer (owner
+  // decision). A button (an answer, a go) does not switch, nor does anything
+  // switch back by itself: the owner may be reading.
+  const [talks, setTalks] = useState(false);
+  // Where the factory view shows what waits on the owner: the requests at the
+  // run's station, the course's asks in Next. The timeline owns both.
+  const [cardSlot, setCardSlot] = useState<HTMLElement | null>(null);
+  const [nextSlot, setNextSlot] = useState<HTMLElement | null>(null);
   // A rename under way shows at once; a refusal puts the old title back.
   const [renaming, setRenaming] = useState<string | null>(null);
   // A rename holds one notice slot: another try takes the old failure
@@ -1590,6 +1616,7 @@ function MainView({
   // that build, read from its summary and its own children.
   const shownUnit = useRevealAsk()?.toolId;
   const orchestrator = session.role === "orchestrator";
+  const talking = orchestrator && talks;
   const order = useMemo(
     () => (orchestrator ? undefined : orderOf(session, sessions, shownUnit)),
     [orchestrator, session, sessions, shownUnit],
@@ -1688,10 +1715,25 @@ function MainView({
       EventSource={EventSource}
     />
   ) : undefined;
+  const refusal = steered && refused(steered) && (
+    <RefusalCard
+      key="refusal"
+      sessionId={session.id}
+      course={steered}
+      say={say}
+    />
+  );
   const factoryNext = (() => {
     const nodes: ReactNode[] = [];
-    if (sandboxNotice) nodes.push(sandboxNotice);
-    if (waitLine) nodes.push(waitLine);
+    // In the conversation it stands above the thread.
+    if (sandboxNotice && !talking) nodes.push(sandboxNotice);
+    if (
+      waitLine ||
+      refusal ||
+      choose ||
+      (!down && started.some((s) => sectionOf(s) === "needs"))
+    )
+      nodes.push(<div key="asks" className="moved" ref={setNextSlot} />);
     if (planBelow)
       nodes.push(
         <PlanPeek
@@ -1703,20 +1745,21 @@ function MainView({
           modeCap={modeCap}
         />,
       );
-    if (steered && refused(steered))
-      nodes.push(
-        <RefusalCard
-          key="refusal"
-          sessionId={session.id}
-          course={steered}
-          say={say}
-        />,
-      );
-    if (!down && started.some((s) => sectionOf(s) === "needs"))
-      nodes.push(childRequests);
-    if (choose) nodes.push(choose);
     return nodes.length > 0 ? <>{nodes}</> : undefined;
   })();
+  // In the header, so it never scrolls away; phones have it on a row of its
+  // own, the title keeps the header there.
+  const viewSwitch = orchestrator && (
+    <Segment
+      label={tf("view")}
+      options={[
+        ["factory", tf("viewFactory")],
+        ["conversation", tf("conversation")],
+      ]}
+      value={talking ? "conversation" : "factory"}
+      onChange={(v) => setTalks(v === "conversation")}
+    />
+  );
   const planWait =
     wait?.kind === "plan" ||
     wait?.kind === "recheck" ||
@@ -1770,7 +1813,10 @@ function MainView({
           inputRef={composerInput}
           onUpdated={onUpdated}
           onSend={send}
-          onSending={() => setSent((n) => n + 1)}
+          onSending={() => {
+            setSent((n) => n + 1);
+            setTalks(true);
+          }}
           failedSend={
             failedSend?.failed && {
               messageId: failedSend.messageId,
@@ -1832,10 +1878,23 @@ function MainView({
   const afterSlot = (
     <>
       {waitLine}
+      {orchestrator && refusal}
       {choose}
       {childRequests}
     </>
   );
+  // What the orchestrator's word shows: the timeline's own present, with a
+  // place for the cards that wait there. A plan the wait line decides stands
+  // in Next.
+  const present = previewing ? previewShown : shown;
+  const asked =
+    orchestrator &&
+    waitingItems(present.status, present.items).some(
+      (i) => i.type !== "plan" || !planBelow,
+    );
+  const factoryCards = asked ? (
+    <div className="moved" ref={setCardSlot} />
+  ) : undefined;
   const conversation = (
     <OpenDiff.Provider value={diff.openDiff}>
       <Timeline
@@ -1868,8 +1927,10 @@ function MainView({
           )
             box.form?.requestSubmit();
         }}
-        after={orchestrator ? undefined : afterSlot}
+        after={afterSlot}
         dock={orchestrator ? undefined : dockSlot}
+        cardSlot={orchestrator ? (talking ? null : cardSlot) : undefined}
+        afterSlot={orchestrator ? (talking ? null : nextSlot) : undefined}
       />
     </OpenDiff.Provider>
   );
@@ -1908,6 +1969,7 @@ function MainView({
             mcp={shown.mcp}
             actions={
               <>
+                {!compact && viewSwitch}
                 {!compact && (
                   <PreviewButton
                     sessionId={session.id}
@@ -1992,10 +2054,20 @@ function MainView({
                 asks={factoryAsks}
                 sending={sending}
                 folded={folded}
-                shown={shown}
+                shown={present}
                 next={factoryNext}
-                conversation={conversation}
+                cards={factoryCards}
+                ready={present.ended || previewing}
+                talking={talking}
+                conversation={
+                  <>
+                    {talking && sandboxNotice}
+                    {conversation}
+                  </>
+                }
                 composer={composerSlot}
+                bar={compact && viewSwitch}
+                onTalk={() => setTalks(true)}
               />
             ) : (
               <WorkOrder

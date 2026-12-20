@@ -1,5 +1,5 @@
 // The factory view: an orchestrator session's run, its side column, the
-// latest exchange and the collapsed conversation. Owned by the factory area.
+// latest exchange and the switch to the conversation. Owned by the factory area.
 export const factory = {
   orchestrator: "Orchestrator",
   started: "Started {{at}}",
@@ -42,16 +42,18 @@ export const factory = {
   roles: "Who does what",
   // The Next card and the conversation.
   next: "Next",
-  asks: "Answer in the conversation",
+  asks: "Answer the orchestrator",
   // An en space each side of a middot.
   stoppedAt: "Stopped at {{step}}\u2002·\u2002reply to go on",
   stopped: "Stopped\u2002·\u2002reply to go on",
   nothingToDo: "Nothing for you to do",
   openConversation: "Open the conversation",
   showPlan: "Show plan",
+  // The header's switch between the run and the conversation.
+  view: "View",
+  viewFactory: "Factory",
   conversation: "Conversation",
-  // The Latest card.
+  // The orchestrator's latest word, at the station the run stands at.
   latest: "Latest from the orchestrator",
   youAt: "You, {{at}}:",
-  nothingYet: "Nothing from the orchestrator yet.",
 };

@@ -715,8 +715,13 @@ a.spec-mark:hover {
   flex-direction: column;
   gap: 18px;
 }
-.tl > * {
+.tl > *,
+.tl .moved > * {
   min-width: 0;
+}
+/* Wherever cards move (Moved), they stand as the place's own children. */
+.moved {
+  display: contents;
 }
 /* The read-back of an opened session runs unseen; it appears at the bottom. */
 .tl-pending {

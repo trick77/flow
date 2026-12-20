@@ -522,8 +522,10 @@ describe("SessionView", () => {
       });
     const nextCard = () =>
       screen.getByText("Next").closest(".box-card") as HTMLElement;
-    const conversation = () =>
-      screen.getByText("Conversation").closest("details") as HTMLElement;
+    const viewTab = (name: "Factory" | "Conversation") =>
+      screen.getByRole("radio", { name });
+    const word = () =>
+      screen.getByRole("region", { name: "Latest from the orchestrator" });
 
     function open(
       s: SessionSummary,
@@ -556,11 +558,11 @@ describe("SessionView", () => {
       await screen.findByText("Run");
       expect(screen.getByText("Summary")).toBeInTheDocument();
       expect(screen.getByText("Next")).toBeInTheDocument();
-      expect(
-        screen.getByText("Latest from the orchestrator"),
-      ).toBeInTheDocument();
       expect(container.querySelector(".wo-col-in")).toBeNull();
-      expect(conversation()).not.toHaveAttribute("open");
+      expect(viewTab("Factory")).toBeChecked();
+      fireEvent.click(viewTab("Conversation"));
+      expect(screen.getByRole("log")).toBeVisible();
+      expect(screen.getByText("Run")).not.toBeVisible();
     });
 
     it("leaves the spec and the branch out of its header, a plain build keeps both", async () => {
@@ -601,7 +603,21 @@ describe("SessionView", () => {
       expect(screen.getByText("Next")).toBeInTheDocument();
     });
 
-    it("sends from the composer and shows the message and the answer in Latest", async () => {
+    it("keeps the composer's draft over a switch of the view", async () => {
+      open(lead({ steps }, "factory-draft", { status: "idle" }));
+      await screen.findByText("Run");
+      const box = () =>
+        screen.getByPlaceholderText(
+          resources.en.composer.orchestratorPlaceholder,
+        );
+      fireEvent.change(box(), { target: { value: "half a thought" } });
+      fireEvent.click(viewTab("Conversation"));
+      expect(box()).toHaveValue("half a thought");
+      fireEvent.click(viewTab("Factory"));
+      expect(box()).toHaveValue("half a thought");
+    });
+
+    it("sends from the composer into the conversation, and shows the answer at the station", async () => {
       vi.mocked(api.sendMessage).mockResolvedValue({
         messageId: "m1",
         queued: false,
@@ -621,13 +637,16 @@ describe("SessionView", () => {
         "factory-send",
         expect.objectContaining({ text: "keep the composer on the page" }),
       );
-      const latest = () =>
-        screen
-          .getByText("Latest from the orchestrator")
-          .closest(".box-card") as HTMLElement;
+      expect(viewTab("Conversation")).toBeChecked();
+      expect(
+        within(screen.getByRole("log")).getByText(
+          "keep the composer on the page",
+        ),
+      ).toBeVisible();
+      fireEvent.click(viewTab("Factory"));
       await waitFor(() =>
         expect(
-          within(latest()).getByText(/keep the composer on the page/),
+          within(word()).getByText(/keep the composer on the page/),
         ).toBeInTheDocument(),
       );
       const sent = vi.mocked(api.sendMessage).mock.calls[0][1]?.clientId ?? "";
@@ -655,9 +674,11 @@ describe("SessionView", () => {
       });
       await waitFor(() =>
         expect(
-          within(latest()).getByText("Noted: the composer stays docked."),
+          within(word()).getByText("Noted: the composer stays docked."),
         ).toBeInTheDocument(),
       );
+      // An answer takes the owner nowhere.
+      expect(viewTab("Factory")).toBeChecked();
     });
 
     it("says once that it waits on the owner, Next says for what", async () => {
@@ -708,7 +729,6 @@ describe("SessionView", () => {
       };
       const s = lead(course, "wait-plan", { status: "plan" });
       const { es } = open(s);
-      expect(conversation()).not.toHaveAttribute("open");
       const plan = {
         requestId: "p1",
         plan: "# A careful plan\n\nDo the thing.",
@@ -736,7 +756,7 @@ describe("SessionView", () => {
           name: resources.en.course.act.askChanges,
         }),
       ).toHaveLength(1);
-      expect(conversation()).not.toHaveAttribute("open");
+      expect(viewTab("Factory")).toBeChecked();
       fireEvent.click(
         screen.getByRole("button", { name: resources.en.course.act.approve }),
       );
@@ -785,6 +805,24 @@ describe("SessionView", () => {
             go: expect.objectContaining({ through: "deploy" }),
           }),
         ),
+      );
+      // A button is no message written: the run stays in view.
+      expect(viewTab("Factory")).toBeChecked();
+    });
+
+    it("moves the course's ask from Next to the thread's end in the conversation", async () => {
+      const course: Course = {
+        steps: [
+          { id: "mock", state: "done", round: 1, at },
+          { id: "mock_review", state: "running", round: 1, at },
+        ],
+      };
+      open(lead(course, "wait-talk", { status: "idle" }));
+      const name = resources.en.course.act.lookGood;
+      await screen.findByRole("button", { name });
+      fireEvent.click(viewTab("Conversation"));
+      expect(screen.getByRole("log")).toContainElement(
+        screen.getByRole("button", { name }),
       );
     });
 
@@ -886,22 +924,105 @@ describe("SessionView", () => {
       ).toBeInTheDocument();
     });
 
-    it.each(["question", "approval"] as const)(
-      "opens the conversation by itself while status is %s",
-      async (status) => {
-        open(lead({ steps }, `factory-${status}`, { status }));
-        await screen.findByText("Run");
-        expect(conversation()).toHaveAttribute("open");
-        expect(
-          within(nextCard()).getByText(factoryEn.asks),
-        ).toBeInTheDocument();
-      },
-    );
+    it("asks for a permission at the station, the run in view", async () => {
+      const { es } = open(
+        lead({ steps }, "factory-approval", { status: "approval" }),
+      );
+      feed(
+        es,
+        mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t", ts: at }),
+        mk(
+          "permission.requested",
+          {
+            requestId: "perm",
+            tool: "Bash",
+            kind: "command",
+            command: "make check",
+            mode: "auto",
+            canAlwaysAllow: true,
+          },
+          { seq: 2, turn: "t", ts: at },
+        ),
+        mk("session.status", { status: "approval" }, { seq: 3, ts: at }),
+      );
+      const name = resources.en.timeline.allowOnce;
+      const allow = await screen.findByRole("button", { name });
+      expect(allow).toBeVisible();
+      expect(word()).toContainElement(allow);
+      expect(within(nextCard()).getByText(factoryEn.asks)).toBeInTheDocument();
+      expect(viewTab("Factory")).toBeChecked();
+      // One card, wherever it shows: no second one could answer again.
+      fireEvent.click(viewTab("Conversation"));
+      expect(screen.getByRole("log")).toContainElement(allow);
+      expect(allow).toBeVisible();
+    });
 
-    it("opens the conversation for status plan when no plan wait is in Next", async () => {
-      open(lead(undefined, "factory-plan-status", { status: "plan" }));
+    it("keeps an answer half given over a switch of the view", async () => {
+      const { es } = open(
+        lead({ steps }, "factory-question", { status: "question" }),
+      );
+      feed(
+        es,
+        mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t", ts: at }),
+        mk(
+          "question.asked",
+          {
+            requestId: "q1",
+            questions: [
+              {
+                id: "x",
+                text: "Which one?",
+                multiSelect: false,
+                options: [
+                  { id: "1", label: "Alpha" },
+                  { id: "2", label: "Beta" },
+                ],
+              },
+            ],
+          },
+          { seq: 2, turn: "t", ts: at },
+        ),
+        mk("session.status", { status: "question" }, { seq: 3, ts: at }),
+      );
+      const beta = await screen.findByRole("radio", { name: /Beta/ });
+      expect(word()).toContainElement(beta);
+      fireEvent.click(beta);
+      fireEvent.click(viewTab("Conversation"));
+      expect(screen.getByRole("log")).toContainElement(beta);
+      expect(screen.getByRole("radio", { name: /Beta/ })).toBeChecked();
+      fireEvent.click(viewTab("Factory"));
+      expect(word()).toContainElement(beta);
+      expect(beta).toBeChecked();
+    });
+
+    it("offers the conversation when a request has no card at the station", async () => {
+      open(lead({ steps }, "factory-no-card", { status: "question" }));
       await screen.findByText("Run");
-      expect(conversation()).toHaveAttribute("open");
+      fireEvent.click(
+        within(nextCard()).getByRole("button", {
+          name: factoryEn.openConversation,
+        }),
+      );
+      expect(viewTab("Conversation")).toBeChecked();
+    });
+
+    it("shows a plan no wait line decides at the station", async () => {
+      const { es } = open(
+        lead(undefined, "factory-plan-status", { status: "plan" }),
+      );
+      feed(
+        es,
+        mk(
+          "plan.proposed",
+          { requestId: "p1", plan: "# A careful plan" },
+          { seq: 1, ts: at },
+        ),
+        mk("session.status", { status: "plan" }, { seq: 2, ts: at }),
+      );
+      const heading = await screen.findByRole("heading", {
+        name: "A careful plan",
+      });
+      expect(word()).toContainElement(heading);
       expect(within(nextCard()).getByText(factoryEn.asks)).toBeInTheDocument();
     });
 

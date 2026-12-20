@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type {
   AgentCatalog,
@@ -276,6 +276,9 @@ function view(
   );
 }
 
+const word = () =>
+  screen.getByRole("region", { name: "Latest from the orchestrator" });
+
 function stepRow(name: string): HTMLElement {
   const el = screen.getByText(name, { selector: ".tl-step" });
   return el.closest("li.tl-row") as HTMLElement;
@@ -284,7 +287,9 @@ function stepRow(name: string): HTMLElement {
 describe("FactoryView", () => {
   it("renders the head: kicker, title, lead and status pill", () => {
     render(view());
-    expect(screen.getByText("Orchestrator")).toBeInTheDocument();
+    expect(
+      screen.getByText("Orchestrator", { selector: ".src" }),
+    ).toBeInTheDocument();
     expect(screen.getByText("flow")).toBeInTheDocument();
     expect(
       screen.getByRole("heading", {
@@ -438,7 +443,7 @@ describe("FactoryView", () => {
     expect(within(next).queryByRole("button")).toBeNull();
   });
 
-  it("says where the run stopped and opens the conversation to reply", () => {
+  it("says where the run stopped, with the word at that station", () => {
     const stopped = {
       mode: "you",
       why: "stopped",
@@ -449,17 +454,15 @@ describe("FactoryView", () => {
       screen.getByText("Next").closest(".box-card") as HTMLElement;
     expect(next()).toHaveTextContent(/Stopped at Gate\s·\sreply to go on/);
     expect(screen.getAllByText(/waiting on/i)).toHaveLength(1);
-    fireEvent.click(
-      within(next()).getByRole("button", { name: "Open the conversation" }),
-    );
-    expect(screen.getByText("Conversation").closest("details")).toHaveAttribute(
-      "open",
-    );
+    expect(word().closest("li")).toBe(stepRow("Gate"));
+    expect(stepRow("Gate")).toHaveClass("you");
+    expect(word()).toHaveClass("you");
 
     // The reply is on its way: it waits on the owner no more.
     rerender(view({ now: stopped, sending: true }));
     expect(within(next()).getByText("Nothing for you to do")).toBeVisible();
     expect(screen.queryByText(/waiting on/i)).toBeNull();
+    expect(word()).not.toHaveClass("you");
   });
 
   it("asks for a reply after a failed run without a step left", () => {
@@ -490,48 +493,117 @@ describe("FactoryView", () => {
     expect(screen.queryByText("Nothing for you to do")).toBeNull();
   });
 
-  it("opens the conversation by itself when asks turns true", () => {
-    const { rerender } = render(view({ asks: false }));
-    const convo = () =>
-      screen.getByText("Conversation").closest("details") as HTMLElement;
-    expect(convo()).not.toHaveAttribute("open");
-    expect(screen.getByTestId("conversation")).toBeInTheDocument();
+  it("shows the run or the conversation, the composer under both", () => {
+    const { rerender } = render(view());
+    const composer = screen.getByTestId("composer");
+    const convo = screen.getByTestId("conversation");
+    expect(convo).not.toBeVisible();
+    expect(screen.getByText("Run")).toBeVisible();
 
-    rerender(view({ asks: true }));
-    expect(convo()).toHaveAttribute("open");
-    const nextCard = screen
-      .getByText("Next")
-      .closest(".box-card") as HTMLElement;
-    expect(
-      within(nextCard).getByText("Answer in the conversation"),
-    ).toBeInTheDocument();
-    fireEvent.click(
-      within(nextCard).getByRole("button", {
-        name: "Open the conversation",
-      }),
-    );
-    expect(convo()).toHaveAttribute("open");
+    rerender(view({ talking: true }));
+    expect(convo).toBeVisible();
+    expect(screen.getByText("Run")).not.toBeVisible();
+    // The same element: a switch keeps the draft.
+    expect(screen.getByTestId("composer")).toBe(composer);
+    expect(composer).toBeVisible();
   });
 
-  it("shows the Latest card with the owner's message and the answer", () => {
-    render(view());
-    const latest = screen
-      .getByText("Latest from the orchestrator")
-      .closest(".box-card") as HTMLElement;
+  it("asks at the station, not in the conversation", () => {
+    render(view({ asks: true, cards: <div>Question card</div> }));
+    expect(within(word()).getByText("Question card")).toBeVisible();
+    expect(screen.getByText("Answer the orchestrator")).toBeVisible();
+    expect(screen.getByTestId("conversation")).not.toBeVisible();
+  });
+
+  it("shows the latest word at the running station, whole and as Markdown", () => {
+    const latest = latestView();
+    latest.said.text = "## Built\n\n- one\n- two";
+    render(view({ latest }));
+    expect(word().closest("li")).toBe(
+      screen.getByText("Units", { selector: ".tl-step" }).closest("li.tl-row"),
+    );
+    const of = within(word());
     expect(
-      within(latest).getByText(`You, ${formatTime(new Date(at(13, 58)))}:`),
+      of.getByText(`You, ${formatTime(new Date(at(13, 58)))}:`),
     ).toBeInTheDocument();
+    expect(of.getByText(/keep the composer on the page/)).toBeInTheDocument();
+    expect(of.getByRole("heading", { name: "Built" })).toBeInTheDocument();
+    expect(of.getAllByRole("listitem")).toHaveLength(2);
+    expect(of.getByText(formatTime(new Date(at(13, 59))))).toBeInTheDocument();
+  });
+
+  it("keeps the word at the last station reached once the run is over", () => {
+    const run = builtRun();
+    run.steps.push(stepLine(step("merge", "pending")));
+    render(view({ run, now: undefined, session: session({ status: "idle" }) }));
+    expect(word().closest("li")).toBe(stepRow("Gate"));
+  });
+
+  it("shows the word under the stations while there is none to stand at", () => {
+    const run = { ...builtRun(), steps: [] };
+    render(view({ run, now: undefined }));
+    expect(word().closest("li")).toBeNull();
+    expect(word()).toBeVisible();
+  });
+
+  it("shows dots while the owner's message has no answer yet", () => {
+    const { you } = latestView();
+    render(view({ latest: { you } }));
     expect(
-      within(latest).getByText(/keep the composer on the page/),
+      within(word()).getByRole("img", { name: "working" }),
     ).toBeInTheDocument();
-    expect(
-      within(latest).getByText(
-        "Noted: the composer stays docked at the foot of the page.",
-      ),
-    ).toBeInTheDocument();
-    expect(
-      within(latest).getByText(formatTime(new Date(at(13, 59)))),
-    ).toBeInTheDocument();
+  });
+
+  it("brings the word into view once, when the log is read back", () => {
+    const seen = vi.fn();
+    const before = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = seen;
+    // jsdom lays nothing out: 0 is a page that is not shown.
+    const height = vi
+      .spyOn(Element.prototype, "clientHeight", "get")
+      .mockReturnValue(0);
+    const resized: (() => void)[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          resized.push(cb);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    try {
+      const { rerender } = render(view());
+      rerender(view({ ready: true }));
+      const resize = () => act(() => resized.forEach((cb) => cb()));
+      resize();
+      expect(seen).not.toHaveBeenCalled();
+      height.mockReturnValue(600);
+      resize();
+      expect(seen.mock.contexts).toEqual([word()]);
+      rerender(view({ ready: true, latest: latestView() }));
+      expect(seen).toHaveBeenCalledTimes(1);
+    } finally {
+      Element.prototype.scrollIntoView = before;
+      height.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps a card at its station while it waits, then follows the run", () => {
+    const cards = <div>Question card</div>;
+    const { rerender } = render(view({ asks: true, cards }));
+    const at0 = word().closest("li");
+    const gate: FactoryViewProps["now"] = {
+      mode: "work",
+      why: "working",
+      step: step("gate", "running"),
+    };
+    rerender(view({ asks: true, cards, now: gate }));
+    expect(word().closest("li")).toBe(at0);
+    rerender(view({ now: gate }));
+    expect(word().closest("li")).toBe(stepRow("Gate"));
   });
 
   it("prints tokens or – for a running placed subagent row", () => {
