@@ -730,8 +730,9 @@ export function Timeline({
   // The session runs no more (a frozen spec): a step's pass that never
   // ended rests in its marker, neither running nor waiting.
   rests?: boolean;
-  // The talk alone, without the course's markers and results: an
-  // orchestrator's run shows in the factory view (owner decision).
+  // The talk alone, without the course's markers and results: every session
+  // but a spec. An orchestrator's run shows in the factory view, a build on
+  // one model has no steps to show (owner decision).
   plain?: boolean;
   // The composer, pinned to the scroller's bottom: the scrollbar runs the
   // full height behind it.
