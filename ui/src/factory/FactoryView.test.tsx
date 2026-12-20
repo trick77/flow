@@ -397,6 +397,90 @@ describe("FactoryView", () => {
     expect(onOpen).toHaveBeenCalledWith("u1");
   });
 
+  describe("a step's folding", () => {
+    const kid = (
+      id: string,
+      began: string,
+      state: "running" | "done" | "failed" = "done",
+    ) => ({ kind: "unit" as const, id, title: id, state, at: began });
+    const units = (state: CourseStep["state"], ...runs: StepLine["runs"]) =>
+      stepLine(step("units", state), { runs });
+    const review = (state: CourseStep["state"], ...runs: StepLine["runs"]) =>
+      stepLine(step("code_review", state), { runs });
+    const shown = (...steps: StepLine[]) =>
+      view({ run: { ...builtRun(), steps }, now: undefined });
+    const details = (name: string) => stepRow(name).querySelector("details");
+    const u1 = kid("u1", at(13, 10));
+    const r1 = kid("r1", at(13, 30), "running");
+
+    it("closes a done step once a later one has a run, not before", () => {
+      const { rerender } = render(shown(units("running", u1)));
+      expect(details("Units")).toHaveAttribute("open");
+      rerender(shown(units("done", u1), review("running")));
+      expect(details("Units")).toHaveAttribute("open");
+      rerender(shown(units("done", u1), review("running", r1)));
+      expect(details("Units")).not.toHaveAttribute("open");
+      expect(details("Code review")).toHaveAttribute("open");
+
+      // The run ended and is not in the usage yet: nothing opens again.
+      rerender(shown(units("done", u1), review("running")));
+      expect(details("Units")).not.toHaveAttribute("open");
+    });
+
+    it("keeps a done step open though its newest run is gone from it", () => {
+      const agent = kid("a1", at(13, 20), "running");
+      const { rerender } = render(shown(units("running", u1, agent)));
+      rerender(shown(units("done", u1), review("running")));
+      expect(details("Units")).toHaveAttribute("open");
+      rerender(shown(units("done", u1), review("running", r1)));
+      expect(details("Units")).not.toHaveAttribute("open");
+    });
+
+    it("leaves open what still runs and what failed", () => {
+      const still = kid("u2", at(13, 11), "running");
+      const { rerender } = render(
+        shown(units("done", u1, still), review("running", r1)),
+      );
+      expect(details("Units")).toHaveAttribute("open");
+      const failed = kid("u2", at(13, 11), "failed");
+      rerender(shown(units("done", u1, failed), review("running", r1)));
+      expect(details("Units")).toHaveAttribute("open");
+    });
+
+    it("leaves the owner's own folding alone", async () => {
+      const { rerender } = render(
+        shown(units("done", u1), review("running", r1)),
+      );
+      const click = async (name: string) => {
+        const el = details(name)!;
+        await act(
+          () =>
+            new Promise<void>((done) => {
+              el.addEventListener("toggle", () => done(), { once: true });
+              fireEvent.click(el.querySelector("summary")!);
+            }),
+        );
+      };
+      await click("Units");
+      await click("Code review");
+
+      // The steps' own folding would turn both round, twice.
+      const u2 = kid("u2", at(13, 40));
+      const r2 = kid("r2", at(13, 50));
+      const ended = kid("r1", at(13, 30));
+      rerender(shown(units("done", u1, u2), review("done", ended)));
+      expect(details("Units")).toHaveAttribute("open");
+      expect(details("Code review")).not.toHaveAttribute("open");
+      rerender(shown(units("done", u1, u2), review("done", ended, r2)));
+      expect(details("Units")).toHaveAttribute("open");
+      expect(details("Code review")).not.toHaveAttribute("open");
+
+      // Started again, a step shows its runs.
+      rerender(shown(units("done", u1, u2), review("running", ended, r2)));
+      expect(details("Code review")).toHaveAttribute("open");
+    });
+  });
+
   it("opens no unit whose session is gone", () => {
     render(
       <MainSession.Provider value={() => undefined}>
