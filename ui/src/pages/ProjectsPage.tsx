@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type FormEvent,
@@ -30,10 +31,11 @@ import type {
   Sandbox,
 } from "../api/types.gen";
 import { DeleteRulesNote } from "../egress/DeleteRulesNote";
-import { formatDate, formatNumber } from "../i18n/format";
+import { formatDate, formatNumber, LOCALE } from "../i18n/format";
 import { clear, showFailure } from "../notify";
 import { BADGE_COLORS, badgeColor, Icon, projectBadge } from "../shell";
 import { useSandboxStep } from "../shell/sandboxStep";
+import { isScratch } from "../sidebar/scratch";
 import type { Answer } from "../sidebar/useSessions";
 import { AddProject, useGitHubSource } from "./AddProject";
 import { DefaultModelSelect } from "./DefaultModelField";
@@ -76,6 +78,20 @@ export function ProjectsPage({
   const { t } = useTranslation("projects");
   const [adding, setAdding] = useState(false);
   const mcpServers = useMcpServers();
+  const { standard, scratch } = useMemo(
+    () => projectGroups(projects),
+    [projects],
+  );
+  const card = (p: Project) => (
+    <ProjectCard
+      key={p.id}
+      project={p}
+      open={openSessions[p.id] ?? 0}
+      onEvent={onEvent}
+      sandbox={sandbox}
+      mcpServers={mcpServers}
+    />
+  );
   return (
     <Page
       title={t("title")}
@@ -114,21 +130,48 @@ export function ProjectsPage({
           <p>{t("emptyHint")}</p>
         </div>
       ) : (
+        // One grid and one keyed list for both groups, the divider a full
+        // row: a scratch project given a repository changes group but keeps
+        // its card (an open editor stays open). Keys hold only within one
+        // array, so two maps would remount it.
         <div className="pgrid">
-          {projects.map((p) => (
-            <ProjectCard
-              key={p.id}
-              project={p}
-              open={openSessions[p.id] ?? 0}
-              onEvent={onEvent}
-              sandbox={sandbox}
-              mcpServers={mcpServers}
-            />
-          ))}
+          {[
+            ...standard.map(card),
+            ...(standard.length > 0 && scratch.length > 0
+              ? [<hr key="sep" className="pgrid-sep" />]
+              : []),
+            ...scratch.map(card),
+          ]}
         </div>
       )}
     </Page>
   );
+}
+
+// The locale pinned: the browser's and the tests' default would order
+// differently.
+const byName = new Intl.Collator(LOCALE, {
+  sensitivity: "base",
+  numeric: true,
+});
+
+// projectGroups: the standard projects by name, the scratch projects newest
+// first.
+function projectGroups(projects: readonly Project[]): {
+  standard: Project[];
+  scratch: Project[];
+} {
+  const standard = projects
+    .filter((p) => !isScratch(p))
+    .sort((a, b) => byName.compare(a.name, b.name) || a.id.localeCompare(b.id));
+  const scratch = projects
+    .filter(isScratch)
+    .sort(
+      (a, b) =>
+        Date.parse(b.createdAt) - Date.parse(a.createdAt) ||
+        a.id.localeCompare(b.id),
+    );
+  return { standard, scratch };
 }
 
 const colorKeys = {

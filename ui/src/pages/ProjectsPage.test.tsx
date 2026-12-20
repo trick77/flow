@@ -238,6 +238,85 @@ describe("ProjectsPage", () => {
     expect(onBack).toHaveBeenCalled();
   });
 
+  describe("order", () => {
+    const named = (
+      id: string,
+      name: string,
+      createdAt: string,
+      scratch = false,
+    ) =>
+      project({
+        id,
+        name,
+        createdAt,
+        ...(scratch ? { kind: "scratch" as const, repos: [] } : {}),
+      });
+    const cards = () =>
+      screen.getAllByRole("article").map((a) => a.getAttribute("aria-label"));
+
+    it("orders the projects by name, case and creation aside, numbers by value", () => {
+      renderPage([
+        named("p1", "zeta", "2026-01-01T00:00:00Z"),
+        named("p2", "Beta", "2026-01-02T00:00:00Z"),
+        named("p3", "alpha", "2026-01-03T00:00:00Z"),
+        named("p4", "app 10", "2026-01-04T00:00:00Z"),
+        named("p5", "app 2", "2026-01-05T00:00:00Z"),
+      ]);
+      expect(cards()).toEqual(["alpha", "app 2", "app 10", "Beta", "zeta"]);
+      expect(screen.queryByRole("separator")).toBeNull();
+    });
+
+    it("puts the scratch projects below a divider, newest first", () => {
+      renderPage([
+        named("s1", "a-scratch", "2026-01-01T00:00:00Z", true),
+        named("p1", "zeta", "2026-01-02T00:00:00Z"),
+        named("s2", "z-scratch", "2026-01-03T00:00:00Z", true),
+        named("p2", "beta", "2026-01-04T00:00:00Z"),
+      ]);
+      expect(cards()).toEqual(["beta", "zeta", "z-scratch", "a-scratch"]);
+      expect(screen.getAllByRole("separator")).toHaveLength(1);
+    });
+
+    it("draws no divider with scratch projects alone", () => {
+      renderPage([named("s1", "scratch", "2026-01-01T00:00:00Z", true)]);
+      expect(screen.queryByRole("separator")).toBeNull();
+    });
+
+    it("moves a scratch project given a repository among the projects by name, its editor kept open", async () => {
+      serve([noGitHub()]);
+      const scratch = named("s1", "beta", "2026-01-03T00:00:00Z", true);
+      const { view } = renderPage([
+        named("p1", "alpha", "2026-01-01T00:00:00Z"),
+        named("p2", "gamma", "2026-01-02T00:00:00Z"),
+        scratch,
+      ]);
+      expect(cards()).toEqual(["alpha", "gamma", "beta"]);
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Edit the repositories of beta" }),
+        );
+      });
+      const editor = () =>
+        screen.queryByRole("group", { name: "Repositories in beta" });
+      expect(editor()).not.toBeNull();
+      view.rerender(
+        <ProjectsPage
+          projects={[
+            named("p1", "alpha", "2026-01-01T00:00:00Z"),
+            named("p2", "gamma", "2026-01-02T00:00:00Z"),
+            { ...scratch, kind: "standard" },
+          ]}
+          loaded
+          error={null}
+          onEvent={() => {}}
+        />,
+      );
+      expect(cards()).toEqual(["alpha", "beta", "gamma"]);
+      expect(screen.queryByRole("separator")).toBeNull();
+      expect(editor()).not.toBeNull();
+    });
+  });
+
   it("shows a failed setup and retries it, the state left to the stream", async () => {
     const calls = serve([json(202, project({}, failedSetup))]);
     const { events } = renderPage([project({}, failedSetup)]);
