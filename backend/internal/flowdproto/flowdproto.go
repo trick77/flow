@@ -1088,11 +1088,15 @@ const JournalMaxLines = 2000
 const MaxSecret = 64 << 10
 
 // Attachment limits. MaxAttachment bounds one image (PutAttachment): 3.7 MB stays under the model API's 5 MB per
-// image once base64-encoded; the UI and the sidecar use the same number. MaxAttachments bounds the attachments of
-// one message, MaxAttachmentsTotal their sizes' sum. MaxPendingAttachments bounds a session's uploads no message
-// committed yet.
+// image once base64-encoded; the UI and the sidecar use the same number. MaxAttachmentPDF bounds one PDF, the
+// owner's choice: its base64 is about 20 MB, under the model API's about 32 MB request limit. AttachmentLimit
+// returns the bound of one attachment's media type and MaxAttachmentAny is the largest of them, what a body or a
+// read is bounded by before its type is known. MaxAttachments bounds the attachments of one message,
+// MaxAttachmentsTotal their sizes' sum. MaxPendingAttachments bounds a session's uploads no message committed yet.
 const (
 	MaxAttachment         = 3_700_000
+	MaxAttachmentPDF      = 15_000_000
+	MaxAttachmentAny      = max(MaxAttachment, MaxAttachmentPDF)
 	MaxAttachments        = 10
 	MaxAttachmentsTotal   = 20 << 20
 	MaxPendingAttachments = 4 * MaxAttachments
@@ -1107,14 +1111,23 @@ type AttachmentInfo struct {
 	Size      int64  `json:"size"`
 }
 
-// AttachmentType is an attachment's media type, detected from its bytes; ok only for PNG, JPEG, GIF and WebP. The
-// one place that decides it: a type a client claims is never trusted.
+// AttachmentType is an attachment's media type, detected from its bytes; ok only for PNG, JPEG, GIF, WebP and PDF.
+// The one place that decides it: a type a client claims is never trusted.
 func AttachmentType(data []byte) (mediaType string, ok bool) {
 	switch t := http.DetectContentType(data); t {
-	case "image/png", "image/jpeg", "image/gif", "image/webp":
+	case "image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf":
 		return t, true
 	}
 	return "", false
+}
+
+// AttachmentLimit is one attachment's size bound by its media type: a PDF's MaxAttachmentPDF, an image's
+// MaxAttachment. An unknown type is bounded as an image, since its bytes may be one.
+func AttachmentLimit(mediaType string) int {
+	if mediaType == "application/pdf" {
+		return MaxAttachmentPDF
+	}
+	return MaxAttachment
 }
 
 // TaskOutputPage is the most bytes one TaskOutput read returns, and what a read without an offset returns of the
@@ -1251,12 +1264,12 @@ type API interface {
 	// PutFlakyTests replaces the project's layout.FlakyTestsFile with text (at most MaxFlakyTests), agent-readable. A
 	// project directory not there (yet) is ErrNotFound: flowd never creates it.
 	PutFlakyTests(ctx context.Context, projectDir string, text []byte) error
-	// PutAttachment stores an image (AttachmentType decides; at most MaxAttachment bytes) for a session flowd knows,
-	// pending until a message.send references its id: that command commits it (layout.AttachmentFile) before it
-	// reaches the host, and refuses an id never uploaded. A repeat replaces a pending one; a committed one is never
-	// replaced, its info is returned. Pending ones older than AttachmentPendingAge go; a new one beyond
-	// MaxPendingAttachments is refused, and an archive drops them all. The bytes are the request body as they are,
-	// never JSON.
+	// PutAttachment stores an attachment, an image or a PDF (AttachmentType decides the type, AttachmentLimit its
+	// size), for a session flowd knows, pending until a message.send references its id: that command commits it
+	// (layout.AttachmentFile) before it reaches the host, and refuses an id never uploaded. A repeat replaces a
+	// pending one; a committed one is never replaced, its info is returned. Pending ones older than
+	// AttachmentPendingAge go; a new one beyond MaxPendingAttachments is refused, and an archive drops them all. The
+	// bytes are the request body as they are, never JSON.
 	PutAttachment(ctx context.Context, sessionID, attachmentID string, data []byte) (AttachmentInfo, error)
 	// Attachment returns a committed attachment's bytes, with no host running (an archived session's too);
 	// ErrNotFound for anything else, a pending one included.

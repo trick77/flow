@@ -4512,7 +4512,8 @@ func (r *run) send(c event.Command) {
 }
 
 // promptFiles are a message's attachments as the prompt's files: nil for none, an error when the directory is not
-// configured or an attachment's file is not there, so a turn never runs with its images silently left out.
+// configured or an attachment's file is not there, so a turn never runs with its attachments (images, PDFs)
+// silently left out.
 func (a *Adapter) promptFiles(as []event.Attachment) ([]PromptFile, error) {
 	if len(as) == 0 {
 		return nil, nil

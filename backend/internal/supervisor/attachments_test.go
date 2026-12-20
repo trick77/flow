@@ -21,7 +21,13 @@ import (
 var (
 	testPNG = append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{1}, 56)...)
 	testGIF = append([]byte("GIF89a"), bytes.Repeat([]byte{2}, 42)...)
+	testPDF = append([]byte("%PDF-1.4\n"), bytes.Repeat([]byte{3}, 55)...)
 )
+
+// pdfOf is a PDF fixture of n bytes: the header, padded.
+func pdfOf(n int) []byte {
+	return append([]byte("%PDF-1.4\n"), make([]byte, n-len("%PDF-1.4\n"))...)
+}
 
 func attachmentAt(r *rig, id string) string {
 	return filepath.Join(r.root, layout.AttachmentFile("s1", id))
@@ -55,8 +61,9 @@ func TestPutAttachment_refusals(t *testing.T) {
 		data              []byte
 		want              error
 	}{
-		{"too large", "s1", "a1", append(bytes.Clone(testPNG), make([]byte, flowdproto.MaxAttachment)...),
+		{"png of 4 MB", "s1", "a1", append(bytes.Clone(testPNG), make([]byte, 4_000_000)...),
 			flowdproto.ErrInvalid},
+		{"pdf too large", "s1", "a1", pdfOf(flowdproto.MaxAttachmentPDF + 1), flowdproto.ErrInvalid},
 		{"svg", "s1", "a1", []byte(`<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>`),
 			flowdproto.ErrInvalid},
 		{"bad id", "s1", ".pending", testPNG, flowdproto.ErrInvalid},
@@ -68,6 +75,26 @@ func TestPutAttachment_refusals(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(r.root, layout.AttachmentsDir("s1"))); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a refused put left the attachments directory: %v", err)
+	}
+}
+
+// A PDF is taken up to MaxAttachmentPDF: a 4 MB one is stored pending with its type detected from its bytes, and
+// one of exactly MaxAttachmentPDF bytes is taken.
+func TestPutAttachment_pdf(t *testing.T) {
+	t.Parallel()
+	r, _ := secretRig(t)
+	ctx := context.Background()
+	pdf := pdfOf(4_000_000)
+	info, err := r.api.PutAttachment(ctx, "s1", "a1", pdf)
+	if err != nil || info != (flowdproto.AttachmentInfo{MediaType: "application/pdf", Size: int64(len(pdf))}) {
+		t.Fatalf("put: %+v, %v", info, err)
+	}
+	if !bytes.Equal(fileBytes(t, pendingAt(r, "a1")), pdf) {
+		t.Error("the PDF was not stored pending")
+	}
+	if info, err := r.api.PutAttachment(ctx, "s1", "a2", pdfOf(flowdproto.MaxAttachmentPDF)); err != nil ||
+		info != (flowdproto.AttachmentInfo{MediaType: "application/pdf", Size: flowdproto.MaxAttachmentPDF}) {
+		t.Errorf("put of a PDF of exactly MaxAttachmentPDF: %+v, %v", info, err)
 	}
 }
 
@@ -157,8 +184,9 @@ func TestAttachment_prune(t *testing.T) {
 	}
 }
 
-// A committed attachment stays readable after an archive, with no host and the session's directory gone; the
-// archive drops the pending ones. DropSessionLog then removes the committed ones with the log directory.
+// A committed attachment, an image or a PDF, stays readable after an archive, with no host and the session's
+// directory gone; the archive drops the pending ones. DropSessionLog then removes the committed ones with the log
+// directory.
 func TestAttachment_goneAfterArchive(t *testing.T) {
 	t.Parallel()
 	r, _ := secretRig(t)
@@ -166,7 +194,10 @@ func TestAttachment_goneAfterArchive(t *testing.T) {
 	if _, err := r.api.PutAttachment(ctx, "s1", "a1", testPNG); err != nil {
 		t.Fatal(err)
 	}
-	if err := sendWith(t, r, "m1", "a1"); err != nil {
+	if _, err := r.api.PutAttachment(ctx, "s1", "a2", testPDF); err != nil {
+		t.Fatal(err)
+	}
+	if err := sendWith(t, r, "m1", "a1", "a2"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.api.PutAttachment(ctx, "s1", "unsent", testPNG); err != nil {
@@ -178,6 +209,9 @@ func TestAttachment_goneAfterArchive(t *testing.T) {
 	got, err := r.api.Attachment(ctx, "s1", "a1")
 	if err != nil || !bytes.Equal(got, testPNG) {
 		t.Errorf("read after the archive: %d bytes, %v", len(got), err)
+	}
+	if got, err := r.api.Attachment(ctx, "s1", "a2"); err != nil || !bytes.Equal(got, testPDF) {
+		t.Errorf("read of a PDF after the archive: %d bytes, %v", len(got), err)
 	}
 	if _, err := os.Lstat(filepath.Dir(pendingAt(r, "unsent"))); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("pending directory left after the archive: %v", err)
@@ -228,7 +262,7 @@ func TestAttachment_plantedLinks(t *testing.T) {
 	}
 }
 
-// The GET route answers the detected type, nosniff and no-store.
+// The GET route answers the detected type (an image's or a PDF's), nosniff and no-store.
 func TestAttachment_route(t *testing.T) {
 	t.Parallel()
 	r, _ := secretRig(t)
@@ -236,24 +270,35 @@ func TestAttachment_route(t *testing.T) {
 	if _, err := r.api.PutAttachment(ctx, "s1", "a1", testGIF); err != nil {
 		t.Fatal(err)
 	}
-	if err := sendWith(t, r, "m1", "a1"); err != nil {
+	if _, err := r.api.PutAttachment(ctx, "s1", "p1", testPDF); err != nil {
 		t.Fatal(err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.srv.URL+"/v1/sessions/s1/attachments/a1", nil)
-	if err != nil {
+	if err := sendWith(t, r, "m1", "a1", "p1"); err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer tok")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	body, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/gif" ||
-		resp.Header.Get("X-Content-Type-Options") != "nosniff" || resp.Header.Get("Cache-Control") != "no-store" ||
-		!bytes.Equal(body, testGIF) {
-		t.Errorf("GET: %d, headers %v, %d bytes", resp.StatusCode, resp.Header, len(body))
+	for _, c := range []struct {
+		id, mediaType string
+		body          []byte
+	}{
+		{"a1", "image/gif", testGIF},
+		{"p1", "application/pdf", testPDF},
+	} {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.srv.URL+"/v1/sessions/s1/attachments/"+c.id, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer tok")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != c.mediaType ||
+			resp.Header.Get("X-Content-Type-Options") != "nosniff" || resp.Header.Get("Cache-Control") != "no-store" ||
+			!bytes.Equal(body, c.body) {
+			t.Errorf("GET %s: %d, headers %v, %d bytes", c.id, resp.StatusCode, resp.Header, len(body))
+		}
 	}
 }
 

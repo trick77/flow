@@ -1664,7 +1664,7 @@ export interface SessionCreate {
   message?: MessageCreate;
   /**
    * Make the session from `message` (title, clientId idempotency) but do not send it: the browser sends
-   * it with sendMessage under the same clientId once its images are uploaded. Only with `message`.
+   * it with sendMessage under the same clientId once its attachments are uploaded. Only with `message`.
    */
   holdMessage?: boolean;
 }
@@ -2760,7 +2760,10 @@ export interface MessageCreate {
   whenBusy?: WhenBusy;
   /** Run `text` as a shell command in the session (bash mode) instead of sending it to the agent. */
   shell?: boolean;
-  /** Images uploaded before with uploadAttachment, at most 10 and 20 MiB together. Not with shell. */
+  /**
+   * Attachments (images, PDFs) uploaded before with uploadAttachment, at most 10 and 20 MiB together.
+   * Not with shell.
+   */
   attachments?: Attachment[];
   /**
    * The owner's word to go through merge, release or deploy, recorded on the course for the UI
@@ -2771,15 +2774,18 @@ export interface MessageCreate {
   go?: CourseGo;
 }
 
-/** A reference to an image stored with the session; the bytes never travel in a command or an event. */
+/**
+ * A reference to an image or a PDF stored with the session; the bytes never travel in a command or an
+ * event.
+ */
 export interface Attachment {
   /** UUID the browser picks; names the stored file. */
   id: string;
   /** Original file name, display only. */
   name: string;
   /**
-   * One of image/png, image/jpeg, image/gif, image/webp; display only, readers detect the type from the
-   * bytes.
+   * One of image/png, image/jpeg, image/gif, image/webp, application/pdf; display only, readers detect
+   * the type from the bytes.
    */
   mediaType: string;
   /** Bytes. */

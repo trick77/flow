@@ -536,6 +536,12 @@ func TestChild_refusesOwnerText(t *testing.T) {
 }
 
 var testPNG = append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 24)...)
+var testPDF = append([]byte("%PDF-1.4\n"), make([]byte, 24)...)
+
+// pdfOf is a PDF fixture of n bytes: the header, padded.
+func pdfOf(n int) []byte {
+	return append([]byte("%PDF-1.4\n"), make([]byte, n-len("%PDF-1.4\n"))...)
+}
 
 // put uploads body as attachment id; it returns the status and the answer's body.
 func (r *rig) put(t *testing.T, id, query string, body []byte) (int, []byte) {
@@ -580,7 +586,7 @@ func attachedBody(t *testing.T, clientID string, ids ...string) string {
 }
 
 // An upload is stored pending in the sandbox and answered with the type and size detected from its bytes and the
-// name as given; bytes that are no image never reach the sandbox.
+// name as given; bytes that are no image and no PDF, or too large for the type they are, never reach the sandbox.
 func TestUploadAttachment(t *testing.T) {
 	r := newRig(t)
 	code, b := r.put(t, "a0", "", []byte("<!DOCTYPE html><script>alert(1)</script>"))
@@ -599,11 +605,35 @@ func TestUploadAttachment(t *testing.T) {
 	if data, ok := r.fake.PendingAttachment(r.id, "a1"); !ok || !bytes.Equal(data, testPNG) {
 		t.Errorf("not stored pending: %v", ok)
 	}
+	code, b = r.put(t, "p1", "?name=spec.pdf", testPDF)
+	if code != http.StatusOK || json.Unmarshal(b, &got) != nil {
+		t.Fatalf("upload of a PDF: %d %s", code, b)
+	}
+	want = apitypes.Attachment{ID: "p1", Name: "spec.pdf", MediaType: "application/pdf", Size: int64(len(testPDF))}
+	if got != want {
+		t.Errorf("answer %+v, want %+v", got, want)
+	}
+	for _, c := range []struct {
+		name, id, query string
+		body            []byte
+	}{
+		{"pdf past its limit", "p2", "?name=x.pdf", pdfOf(flowdproto.MaxAttachmentPDF + 1)},
+		{"png past its limit", "a2", "?name=x.png", append(bytes.Clone(testPNG), make([]byte, flowdproto.MaxAttachment)...)},
+		{"text claiming to be a pdf", "p3", "?name=x.pdf", []byte("not a pdf")},
+	} {
+		if code, b := r.put(t, c.id, c.query, c.body); code != http.StatusBadRequest ||
+			!strings.Contains(string(b), `"body"`) {
+			t.Errorf("%s: %d %s", c.name, code, b)
+		}
+	}
+	if r.fake.AttachmentPuts() != 2 {
+		t.Errorf("%d puts, want the two uploads only", r.fake.AttachmentPuts())
+	}
 }
 
 // A message names its uploads and flowd commits them: a committed attachment comes back with its detected type and
-// headers that keep a browser from reading it as anything else; a pending one, or bytes from the sandbox that are no
-// image, are not served.
+// headers that keep a browser from reading it as anything else; a pending one, or bytes from the sandbox that are
+// no image and no PDF, are not served.
 func TestSendMessage_attachments(t *testing.T) {
 	r := newRig(t)
 	if code, b := r.put(t, "a1", "", testPNG); code != http.StatusOK {
@@ -623,6 +653,8 @@ func TestSendMessage_attachments(t *testing.T) {
 		"Content-Type":            "image/png",
 		"X-Content-Type-Options":  "nosniff",
 		"Content-Security-Policy": "default-src 'none'; sandbox",
+		"Content-Disposition":     "inline",
+		"Cache-Control":           "private, max-age=31536000, immutable",
 	} {
 		if got := resp.Header.Get(h); got != want {
 			t.Errorf("%s: %q, want %q", h, got, want)
@@ -633,6 +665,35 @@ func TestSendMessage_attachments(t *testing.T) {
 	r.fake.mu.Unlock()
 	if resp, b := r.get(t, "a1"); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("non-image bytes: %d %s", resp.StatusCode, b)
+	}
+}
+
+// A committed PDF is served as a download of the detected type: application/pdf, nosniff, the sandbox CSP and
+// Content-Disposition attachment, so it is never rendered in Flow's origin.
+func TestSendMessage_attachmentPDF(t *testing.T) {
+	r := newRig(t)
+	if code, b := r.put(t, "p1", "?name=spec.pdf", testPDF); code != http.StatusOK {
+		t.Fatalf("upload: %d %s", code, b)
+	}
+	body := `{"clientId":"m1","text":"look","attachments":[{"id":"p1","name":"spec.pdf","mediaType":"application/pdf",` +
+		`"size":` + strconv.Itoa(len(testPDF)) + `}]}`
+	if c := r.post(t, "/s/"+r.id+"/messages", body); c != http.StatusAccepted {
+		t.Fatalf("message: %d", c)
+	}
+	resp, b := r.get(t, "p1")
+	if resp.StatusCode != http.StatusOK || !bytes.Equal(b, testPDF) {
+		t.Fatalf("read: %d %q", resp.StatusCode, b)
+	}
+	for h, want := range map[string]string{
+		"Content-Type":            "application/pdf",
+		"X-Content-Type-Options":  "nosniff",
+		"Content-Security-Policy": "default-src 'none'; sandbox",
+		"Content-Disposition":     "attachment",
+		"Cache-Control":           "private, max-age=31536000, immutable",
+	} {
+		if got := resp.Header.Get(h); got != want {
+			t.Errorf("%s: %q, want %q", h, got, want)
+		}
 	}
 }
 

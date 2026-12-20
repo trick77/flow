@@ -277,12 +277,12 @@
     "MessageOrigin": { "type": "string", "enum": ["user", "parent_session", "child_report", "peer_session", "plan_reply", "question_reply"] },
     "Attachment": {
       "type": "object",
-      "description": "A reference to an image stored with the session; the bytes never travel in a command or an event.",
+      "description": "A reference to an image or a PDF stored with the session; the bytes never travel in a command or an event.",
       "required": ["id", "name", "mediaType", "size"],
       "properties": {
         "id": { "type": "string", "description": "UUID the browser picks; names the stored file." },
         "name": { "type": "string", "description": "Original file name, display only." },
-        "mediaType": { "type": "string", "description": "One of image/png, image/jpeg, image/gif, image/webp; display only, readers detect the type from the bytes." },
+        "mediaType": { "type": "string", "description": "One of image/png, image/jpeg, image/gif, image/webp, application/pdf; display only, readers detect the type from the bytes." },
         "size": { "type": "integer", "format": "int64", "description": "Bytes." }
       }
     },

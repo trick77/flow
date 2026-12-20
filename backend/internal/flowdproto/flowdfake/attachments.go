@@ -12,14 +12,14 @@ import (
 	"github.com/trick77/flow/internal/layout"
 )
 
-// attachment is one stored image: pending until a message.send commits it.
+// attachment is one stored attachment: pending until a message.send commits it.
 type attachment struct {
 	data      []byte
 	committed bool
 	at        time.Time
 }
 
-// PutAttachment implements flowdproto.API with flowd's checks: the image is kept pending until a message.send
+// PutAttachment implements flowdproto.API with flowd's checks: the attachment is kept pending until a message.send
 // references it (Command commits it), a pending one is replaced, a committed one is kept and its info returned.
 // Pending ones older than AttachmentPendingAge go.
 func (f *Fake) PutAttachment(_ context.Context, sessionID, attachmentID string,
@@ -30,12 +30,14 @@ func (f *Fake) PutAttachment(_ context.Context, sessionID, attachmentID string,
 	if !layout.ValidName(sessionID) || !layout.ValidName(attachmentID) {
 		return flowdproto.AttachmentInfo{}, fmt.Errorf("%w: attachment id", flowdproto.ErrInvalid)
 	}
-	if len(data) == 0 || len(data) > flowdproto.MaxAttachment {
-		return flowdproto.AttachmentInfo{}, fmt.Errorf("%w: attachment of %d bytes", flowdproto.ErrInvalid, len(data))
-	}
 	mediaType, ok := flowdproto.AttachmentType(data)
 	if !ok {
-		return flowdproto.AttachmentInfo{}, fmt.Errorf("%w: attachment not an image", flowdproto.ErrInvalid)
+		return flowdproto.AttachmentInfo{}, fmt.Errorf("%w: attachment not a PNG, JPEG, GIF or WebP image or a PDF",
+			flowdproto.ErrInvalid)
+	}
+	if limit := flowdproto.AttachmentLimit(mediaType); len(data) == 0 || len(data) > limit {
+		return flowdproto.AttachmentInfo{}, fmt.Errorf("%w: attachment of %d bytes, want 1 to %d", flowdproto.ErrInvalid,
+			len(data), limit)
 	}
 	if _, ok := f.sessions[sessionID]; !ok {
 		return flowdproto.AttachmentInfo{}, fmt.Errorf("%w: session %s", flowdproto.ErrNotFound, sessionID)

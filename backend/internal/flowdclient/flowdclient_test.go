@@ -154,8 +154,8 @@ func TestDropSessionLog(t *testing.T) {
 	}
 }
 
-// An attachment goes as the raw body to its route and comes back as the raw response body, not JSON; a body beyond
-// MaxAttachment is refused.
+// An attachment goes as the raw body to its route and comes back as the raw response body, not JSON; a body of
+// MaxAttachmentAny bytes is read and one beyond it is refused.
 func TestAttachment(t *testing.T) {
 	png := append([]byte("\x89PNG\r\n\x1a\n"), bytes.Repeat([]byte{0}, 32)...)
 	var gotPath string
@@ -165,7 +165,9 @@ func TestAttachment(t *testing.T) {
 		gotBody, _ = io.ReadAll(r.Body)
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/v1/sessions/huge/"):
-			_, _ = w.Write(bytes.Repeat([]byte{1}, flowdproto.MaxAttachment+1))
+			_, _ = w.Write(bytes.Repeat([]byte{1}, flowdproto.MaxAttachmentAny+1))
+		case strings.HasPrefix(r.URL.Path, "/v1/sessions/max/"):
+			_, _ = w.Write(bytes.Repeat([]byte{1}, flowdproto.MaxAttachmentAny))
 		case r.Method == http.MethodGet:
 			_, _ = w.Write(png)
 		default:
@@ -185,8 +187,11 @@ func TestAttachment(t *testing.T) {
 	if b, err := c.Attachment(ctx, "s1", "a1"); err != nil || !bytes.Equal(b, png) {
 		t.Fatalf("get: %d bytes, %v", len(b), err)
 	}
+	if b, err := c.Attachment(ctx, "max", "a1"); err != nil || len(b) != flowdproto.MaxAttachmentAny {
+		t.Errorf("get of a body of MaxAttachmentAny: %d bytes, %v", len(b), err)
+	}
 	if _, err := c.Attachment(ctx, "huge", "a1"); err == nil {
-		t.Error("a body beyond MaxAttachment was taken")
+		t.Error("a body beyond MaxAttachmentAny was taken")
 	}
 }
 

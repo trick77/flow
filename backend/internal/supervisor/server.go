@@ -326,9 +326,10 @@ func (s *Supervisor) taskOutputRoute(w http.ResponseWriter, r *http.Request) {
 	reply(w, out, err)
 }
 
-// putAttachmentRoute takes the image as the raw body, bounded by flowdproto.MaxAttachment.
+// putAttachmentRoute takes the attachment as the raw body, bounded by flowdproto.MaxAttachmentAny; its own type's
+// limit is checked in PutAttachment.
 func (s *Supervisor) putAttachmentRoute(w http.ResponseWriter, r *http.Request) {
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, flowdproto.MaxAttachment+1))
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, flowdproto.MaxAttachmentAny+1))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
@@ -355,7 +356,7 @@ func (s *Supervisor) getAttachmentRoute(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Length", strconv.Itoa(len(b)))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write(b) //nolint:gosec // G705: raw image bytes to the server over the unix socket, nosniff, never a page
+	_, _ = w.Write(b) //nolint:gosec // G705: raw attachment bytes to the server over the unix socket, nosniff, never a page
 }
 
 // putPreviewLogRoute takes a flowdproto.PreviewLog as JSON, bounded by flowdproto.MaxPreviewLog.

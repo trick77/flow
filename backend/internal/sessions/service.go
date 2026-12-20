@@ -417,9 +417,9 @@ func ValidMessage(clientID, text string) (field string, ok bool) {
 }
 
 // ValidAttachments checks the attachments of a message the owner sends: at most flowdproto.MaxAttachments, each id
-// a layout.ValidName used once, a name ValidAttachmentName takes, one of the four image types and a size of 1 to
-// flowdproto.MaxAttachment bytes, at most flowdproto.MaxAttachmentsTotal together. flowd checks that each id was
-// uploaded and sums the real sizes again; type and size here are display only.
+// a layout.ValidName used once, a name ValidAttachmentName takes, one of the four image types or a PDF and a size of
+// 1 to that type's flowdproto.AttachmentLimit, at most flowdproto.MaxAttachmentsTotal together. flowd checks that
+// each id was uploaded and sums the real sizes again; type and size here are display only.
 func ValidAttachments(atts []apitypes.Attachment) bool {
 	if len(atts) > flowdproto.MaxAttachments {
 		return false
@@ -432,11 +432,11 @@ func ValidAttachments(atts []apitypes.Attachment) bool {
 		}
 		seen[a.ID] = true
 		switch a.MediaType {
-		case "image/png", "image/jpeg", "image/gif", "image/webp":
+		case "image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf":
 		default:
 			return false
 		}
-		if a.Size < 1 || a.Size > flowdproto.MaxAttachment {
+		if a.Size < 1 || a.Size > int64(flowdproto.AttachmentLimit(a.MediaType)) {
 			return false
 		}
 		total += a.Size // each bounded above, so no overflow
@@ -655,15 +655,15 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 	if in.HoldMessage && in.Message == nil {
 		return apitypes.Session{}, apitypes.Invalid("holdMessage")
 	}
-	// A build from a spec needs no text of the owner's: the approved plan is the task. Not with held images: their
-	// later sendMessage takes no blank text.
+	// A build from a spec needs no text of the owner's: the approved plan is the task. Not with held attachments:
+	// their later sendMessage takes no blank text.
 	bare := in.Message != nil && in.SpecID != "" && !in.HoldMessage && strings.TrimSpace(in.Message.Text) == ""
 	if bare {
 		in.Message.Text = ""
 	}
 	if in.Message != nil {
-		// Images go with a later sendMessage, after their upload: a session has no sandbox to upload into before it is
-		// made.
+		// Attachments go with a later sendMessage, after their upload: a session has no sandbox to upload into before
+		// it is made.
 		text := in.Message.Text
 		if bare {
 			text = "-" // only the clientId is to check
@@ -888,7 +888,7 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 		return undo(err)
 	}
 	s.knownNew(se.ID) // a new session's first host has nothing scheduled
-	// A held message is the browser's to send, once its images are in the new session's sandbox.
+	// A held message is the browser's to send, once its attachments are in the new session's sandbox.
 	if in.Message != nil && !in.HoldMessage {
 		if _, err := s.Command(ctx, se.ID, in.Message.ClientID, event.CmdMessageSend, event.MessageSend{
 			MessageID: in.Message.ClientID, Text: in.Message.Text, Origin: origin, FromSession: from}); err != nil {
@@ -3889,12 +3889,12 @@ func (s *Service) commandSent(ctx context.Context, id, cmdID string, kind event.
 	return res, true, commandError(err)
 }
 
-// PutAttachment stores an image in the session's sandbox, pending until a message references it. Like a message, it
-// starts a stopped sandbox and a host that is not running.
+// PutAttachment stores an attachment in the session's sandbox, pending until a message references it. Like a
+// message, it starts a stopped sandbox and a host that is not running.
 func (s *Service) PutAttachment(ctx context.Context, id, attachmentID string, data []byte) (flowdproto.AttachmentInfo, error) {
 	s.Touch(id) // before Host's lock, as Command does
 	if err := s.refuseFrozen(ctx, id, event.CmdMessageSend); err != nil {
-		return flowdproto.AttachmentInfo{}, err // an image is a message's: a built spec's host is not started for it
+		return flowdproto.AttachmentInfo{}, err // an attachment is a message's: a built spec's host is not started for it
 	}
 	defer s.markSend()() // the upload too, not only the host's start
 	api, err := s.Host(ctx, id)
