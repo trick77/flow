@@ -114,6 +114,12 @@ export function formatDayShort(day: string): string {
   return shortDayFormat.format(dayDate(day));
 }
 
+// calendarDay is a time's YYYY-MM-DD calendar day in the browser's zone, as
+// formatDay and formatDayShort read it.
+export function calendarDay(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 // formatTime is hh:mm on a 24-hour clock.
 export function formatTime(date: Date): string {
   return timeFormat.format(date);

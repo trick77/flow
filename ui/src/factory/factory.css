@@ -160,9 +160,11 @@
 }
 
 .factory .tl-row .tl-time {
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.factory .tl-day {
+  display: block;
 }
 
 .factory .tl-row.run .tl-dot::after {

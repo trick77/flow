@@ -301,6 +301,18 @@ describe("FactoryView", () => {
     ).toBeInTheDocument();
   });
 
+  it("puts an earlier day over a step's time, none over today's", () => {
+    const run = builtRun();
+    run.steps[0] = { ...run.steps[0], at: "2026-01-18T12:05:00Z" };
+    const before = new Date("2026-01-18T12:05:00Z");
+    render(view({ run }));
+    const time = stepRow("Plan").querySelector(".tl-time") as HTMLElement;
+    expect(time).toHaveAttribute("title", formatDateTime(before));
+    expect(time.querySelector(".tl-day")).toHaveTextContent(/^18\.0?1\.?$/);
+    expect(time).toHaveTextContent(formatTime(before));
+    expect(stepRow("Gate").querySelector(".tl-day")).toBeNull();
+  });
+
   it("shows each step's time, fact, duration, model and cost, with own steps as –", () => {
     render(view());
     const plan = stepRow("Plan");
