@@ -143,6 +143,8 @@
   --dur-fast: 0.2s;
   --dur: 0.24s;
   --ease-settle: cubic-bezier(0.2, 0.7, 0.3, 1);
+  /* Above and below each row under the composer, the window's edge included. */
+  --dock-gap: 6px;
 }
 
 html {
@@ -683,7 +685,8 @@ a.spec-mark:hover {
   scrollbar-gutter: stable both-edges;
   padding: 0 16px;
 }
-.timeline::before {
+.timeline::before,
+.factory .page::before {
   content: "";
   position: sticky;
   top: 0;
@@ -2473,7 +2476,7 @@ button.files-open:focus-visible .files-ic {
   z-index: 1;
   flex: 0 0 auto;
   margin: 0 -16px;
-  padding: 0 16px 16px;
+  padding: 0 16px var(--dock-gap);
   background: var(--color-bg);
 }
 .dock::before {
@@ -2575,7 +2578,7 @@ button.files-open:focus-visible .files-ic {
   stroke: none;
 }
 .comp-error {
-  margin: 8px 8px 0;
+  margin: var(--dock-gap) 8px 0;
   color: var(--color-danger);
   font-size: 0.8125rem;
   text-align: center;

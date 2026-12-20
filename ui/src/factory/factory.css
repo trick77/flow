@@ -556,8 +556,8 @@
   border: 1px solid transparent;
   border-radius: 10px;
   background: var(--color-raised);
-  /* Brought into view, it stays clear of the dock's fade. */
-  scroll-margin: 16px 0 40px;
+  /* Brought into view, it stays clear of the fades at both ends. */
+  scroll-margin: 40px 0;
 }
 
 .factory .word.you {
