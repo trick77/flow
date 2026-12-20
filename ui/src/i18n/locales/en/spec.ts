@@ -13,6 +13,7 @@ export const spec = {
   version: "Version {{n}}",
   versionAt: "Version {{n}}, {{at}}",
   approvedAt: "approved {{at}}",
+  branch: "Branch",
   statusWorking: "working",
   statusWaiting: "waiting on you",
   statusApproved: "approved",
@@ -29,6 +30,7 @@ export const spec = {
   next: "Next",
   nothingToDo: "Nothing for you to do",
   asks: "Answer in the conversation",
+  stopped: "Stopped\u2002·\u2002reply to go on",
   openConversation: "Open the conversation",
   // Where the plan went.
   builtBy: "Built by",

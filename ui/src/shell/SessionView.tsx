@@ -1543,9 +1543,12 @@ function MainView({
     () => (spec ? specDoc(present.items, versions) : undefined),
     [spec, present.items, versions],
   );
-  // A spec session opens on its plan when there is one. A plan that comes
-  // while the owner talks leaves them there, the switch says it waits.
-  if (talks === undefined && ready) setTalks(doc === undefined);
+  // A spec session opens on its plan when there is one. The preview holds
+  // only the log's end: that there is none takes the whole log. A
+  // plan that comes while the owner talks leaves them there, the switch says
+  // it waits.
+  if (talks === undefined && (doc ? ready : present.ended))
+    setTalks(doc === undefined);
   const talking = spec
     ? doc === undefined || talks !== false
     : orchestrator && talks === true;
@@ -2018,6 +2021,10 @@ function MainView({
                 next={sideNext}
                 waits={planAsks || courseNow?.mode === "you"}
                 asks={cardAsks}
+                stopped={
+                  status === "failed" ||
+                  (courseNow?.mode === "you" && courseNow.why === "stopped")
+                }
                 works={sending || (!planAsks && !cardAsks && (running || busy))}
                 talking={talking}
                 bar={compact && viewSwitch}
