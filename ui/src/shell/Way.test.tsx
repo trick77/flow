@@ -266,14 +266,27 @@ describe("the way in the recap", () => {
     expect(screen.queryByRole("group")).toBeNull();
   });
 
-  it("marks what an ad hoc build lacks", () => {
-    render(<RecapNote recap={{ text: "Fixed.", way: view({}) }} />);
+  it.each([
+    ["Ad hoc", {}],
+    ["Planned", { fromSpec: true }],
+  ])("%s on one model: a sentence and the model, no ladder", (name, facts) => {
+    render(<RecapNote recap={{ text: "Fixed.", way: view(facts) }} />);
     fireEvent.click(
-      screen.getByRole("button", { name: `Ad hoc${sep}Opus 5.5` }),
+      screen.getByRole("button", { name: `${name}${sep}Opus 5.5` }),
     );
     const pop = screen.getByRole("group");
-    expect(pop).toHaveTextContent("no: Plan up front");
-    expect(pop).toHaveTextContent("no: Plan check");
+    expect(pop).toHaveTextContent("A code review runs when you ask for one.");
+    expect(pop).toHaveTextContent("ModelOpus 5.5");
+    expect(pop.querySelector("ul")).toBeNull();
+  });
+
+  it("keeps a spec session's ladder", () => {
+    render(
+      <RecapNote recap={{ text: "Planned.", way: view({ kind: "spec" }) }} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: `Spec${sep}Opus 5.5` }));
+    const pop = screen.getByRole("group");
+    expect(pop).toHaveTextContent("yes: Plan check");
     expect(pop).toHaveTextContent("no: Code review");
   });
 

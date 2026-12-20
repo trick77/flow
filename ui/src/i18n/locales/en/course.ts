@@ -260,9 +260,11 @@ export const course = {
   // step): the ways to build the approved plan, and where it went.
   build: {
     simple: "One model",
-    simpleText: "Builds on its own, no code review",
+    simpleText:
+      "For smaller changes: one agent, you ask for review, merge and release in the chat",
     orchestrated: "Orchestrated",
-    orchestratedText: "Units, code review, acceptance check",
+    orchestratedText:
+      "For larger changes: split into parts, code review and spec check run by themselves",
     start: "Start build",
     // The choices, for a screen reader.
     choices: "Ways to build it",

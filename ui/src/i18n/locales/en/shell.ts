@@ -173,9 +173,9 @@ export const shell = {
   wayTextSpec:
     "A spec session: writes a plan and has it checked, builds nothing.",
   wayTextAdhoc:
-    "Built straight from your message on one model: no plan up front, no plan check, no code review.",
+    "Built straight from your message on one model. A code review runs when you ask for one.",
   wayTextPlanned:
-    "Built on one model from an approved spec. The plan was checked; the code gets no review.",
+    "Built on one model from an approved spec. The plan was checked. A code review runs when you ask for one.",
   wayTextReviewed:
     "Built from an approved spec by a composition. The plan was checked; a reviewer of its own reads the code.",
   wayTextReviewedNoSpec:
