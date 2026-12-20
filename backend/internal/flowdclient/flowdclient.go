@@ -511,7 +511,7 @@ func previewLogPath(sessionID string) string {
 	return "/v1/sessions/" + url.PathEscape(sessionID) + "/preview-log"
 }
 
-// PutAttachment implements flowdproto.API: the image is the raw body (rawBody).
+// PutAttachment implements flowdproto.API: the attachment is the raw body (rawBody).
 func (c *Client) PutAttachment(ctx context.Context, sessionID, attachmentID string,
 	data []byte) (flowdproto.AttachmentInfo, error) {
 	var info flowdproto.AttachmentInfo
@@ -520,7 +520,7 @@ func (c *Client) PutAttachment(ctx context.Context, sessionID, attachmentID stri
 
 // Attachment implements flowdproto.API: the raw response body.
 func (c *Client) Attachment(ctx context.Context, sessionID, attachmentID string) ([]byte, error) {
-	return c.raw(ctx, http.MethodGet, attachmentPath(sessionID, attachmentID), flowdproto.MaxAttachment)
+	return c.raw(ctx, http.MethodGet, attachmentPath(sessionID, attachmentID), flowdproto.MaxAttachmentAny)
 }
 
 // TaskOutput implements flowdproto.API.

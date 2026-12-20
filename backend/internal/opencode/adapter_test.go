@@ -2979,7 +2979,8 @@ func (r *rig) sendAttachments(id, text string, as []event.Attachment) {
 	}
 }
 
-// A message's attachments go with its prompt as file: URLs into the attachments directory, under their names.
+// A message's attachments (images, PDFs) go with its prompt as file: URLs into the attachments directory, under
+// their names.
 func TestPromptCarriesAttachments(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), "attachments")
@@ -2991,15 +2992,20 @@ func TestPromptCarriesAttachments(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.WriteFile(filepath.Join(dir, "a3"), []byte("%PDF-1.4\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
 	f := newFake(t)
 	r := newRig(t, opts{serve: f, attachmentsDir: dir})
 	r.sendAttachments("m1", "look", []event.Attachment{{ID: "a1", Name: "shot.png", MediaType: "image/png", Size: 3},
-		{ID: "a2", Name: "two.png", MediaType: "image/png", Size: 3}})
+		{ID: "a2", Name: "two.png", MediaType: "image/png", Size: 3},
+		{ID: "a3", Name: "spec.pdf", MediaType: "application/pdf", Size: 9}})
 	if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.Outcome != event.TurnOutcomeCompleted {
 		t.Errorf("turn.ended %+v", te)
 	}
 	want := []opencode.PromptFile{{URI: "file://" + filepath.Join(dir, "a1"), Name: "shot.png"},
-		{URI: "file://" + filepath.Join(dir, "a2"), Name: "two.png"}}
+		{URI: "file://" + filepath.Join(dir, "a2"), Name: "two.png"},
+		{URI: "file://" + filepath.Join(dir, "a3"), Name: "spec.pdf"}}
 	if got := f.promptFiles(); len(got) != 1 || !reflect.DeepEqual(got[0], want) {
 		t.Errorf("prompt files %+v, want %+v", got, want)
 	}

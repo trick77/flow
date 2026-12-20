@@ -472,7 +472,17 @@ func TestValidAttachments(t *testing.T) {
 		"bad id":    {with(func(a *apitypes.Attachment) { a.ID = "../x" }), false},
 		"bad utf-8": {with(func(a *apitypes.Attachment) { a.Name = "\xff.png" }), false},
 		"svg":       {with(func(a *apitypes.Attachment) { a.MediaType = "image/svg+xml" }), false},
+		"zip":       {with(func(a *apitypes.Attachment) { a.MediaType = "application/zip" }), false},
 		"too large": {with(func(a *apitypes.Attachment) { a.Size = flowdproto.MaxAttachment + 1 }), false},
+		"pdf":       {with(func(a *apitypes.Attachment) { a.MediaType = "application/pdf" }), true},
+		"pdf past the image limit": {with(func(a *apitypes.Attachment) {
+			a.MediaType = "application/pdf"
+			a.Size = flowdproto.MaxAttachment + 1
+		}), true},
+		"pdf too large": {with(func(a *apitypes.Attachment) {
+			a.MediaType = "application/pdf"
+			a.Size = flowdproto.MaxAttachmentPDF + 1
+		}), false},
 	} {
 		if got := ValidAttachments(c.atts); got != c.want {
 			t.Errorf("%s: %v, want %v", name, got, c.want)

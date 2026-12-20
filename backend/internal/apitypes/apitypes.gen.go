@@ -1949,7 +1949,7 @@ type SessionCreate struct {
 	Title   string         `json:"title,omitempty"`
 	Message *MessageCreate `json:"message,omitempty"`
 	// Make the session from `message` (title, clientId idempotency) but do not send it: the browser sends it with
-	// sendMessage under the same clientId once its images are uploaded. Only with `message`.
+	// sendMessage under the same clientId once its attachments are uploaded. Only with `message`.
 	HoldMessage bool `json:"holdMessage,omitempty"`
 }
 
@@ -3090,7 +3090,8 @@ type MessageCreate struct {
 	WhenBusy WhenBusy `json:"whenBusy,omitempty"`
 	// Run `text` as a shell command in the session (bash mode) instead of sending it to the agent.
 	Shell bool `json:"shell,omitempty"`
-	// Images uploaded before with uploadAttachment, at most 10 and 20 MiB together. Not with shell.
+	// Attachments (images, PDFs) uploaded before with uploadAttachment, at most 10 and 20 MiB together. Not with
+	// shell.
 	Attachments []Attachment `json:"attachments,omitempty"`
 	// The owner's word to go through merge, release or deploy, recorded on the course for the UI (Course.go); the
 	// agent reads only text. Only for a session whose course has a merge (not a spec session: conflict); head, when
@@ -3099,13 +3100,15 @@ type MessageCreate struct {
 	Go *CourseGo `json:"go,omitempty"`
 }
 
-// Attachment: A reference to an image stored with the session; the bytes never travel in a command or an event.
+// Attachment: A reference to an image or a PDF stored with the session; the bytes never travel in a command or
+// an event.
 type Attachment struct {
 	// UUID the browser picks; names the stored file.
 	ID string `json:"id"`
 	// Original file name, display only.
 	Name string `json:"name"`
-	// One of image/png, image/jpeg, image/gif, image/webp; display only, readers detect the type from the bytes.
+	// One of image/png, image/jpeg, image/gif, image/webp, application/pdf; display only, readers detect the type
+	// from the bytes.
 	MediaType string `json:"mediaType"`
 	// Bytes.
 	Size int64 `json:"size"`

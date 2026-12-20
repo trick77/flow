@@ -1,3 +1,4 @@
 {"case":"bytes of one image","in":"maxBytes","out":3700000}
 {"case":"images of one message","in":"maxCount","out":10}
 {"case":"bytes of one message's images","in":"maxTotalBytes","out":20971520}
+{"case":"bytes of one PDF","in":"maxPdfBytes","out":15000000}

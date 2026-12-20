@@ -514,15 +514,15 @@
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }, { "$ref": "#/components/parameters/AttachmentID" }],
       "put": {
         "tags": ["timeline"], "operationId": "uploadAttachment", "x-flow-area": "timeline",
-        "summary": "Upload an image attachment", "description": "Stores the raw image bytes (PNG, JPEG, GIF or WebP, at most 3.7 MB) with the session under the id, for a later message to reference. A session holds at most 40 uploads no message used yet; one more is invalid_request, and archiving the session drops them. A repeat with the same id is harmless. Like sending a message it starts a stopped sandbox. A body too large, empty or not one of these images is invalid_request. Refused with invalid_request for a session another one started (parentId): the owner writes to that one.",
+        "summary": "Upload an image or PDF attachment", "description": "Stores the raw image or PDF bytes (PNG, JPEG, GIF or WebP at most 3.7 MB, a PDF at most 15 MB; the type is taken from the bytes, never from the request's Content-Type) with the session under the id, for a later message to reference. A session holds at most 40 uploads no message used yet; one more is invalid_request, and archiving the session drops them. A repeat with the same id is harmless. Like sending a message it starts a stopped sandbox. A body too large, empty or neither an image nor a PDF is invalid_request. Refused with invalid_request for a session another one started (parentId): the owner writes to that one.",
         "parameters": [{ "name": "name", "in": "query", "required": false, "description": "Original file name.", "schema": { "type": "string" } }],
-        "requestBody": { "required": true, "description": "The raw image bytes.", "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } } },
+        "requestBody": { "required": true, "description": "The raw image or PDF bytes.", "content": { "application/octet-stream": { "schema": { "type": "string", "format": "binary" } } } },
         "responses": { "200": { "description": "Stored.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Attachment" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       },
       "get": {
         "tags": ["timeline"], "operationId": "readAttachment", "x-flow-area": "timeline",
-        "summary": "Read an image attachment", "description": "The stored image bytes. Never starts a stopped sandbox: there the answer is sandbox_unavailable.",
-        "responses": { "200": { "description": "The image.", "content": { "image/png": { "schema": { "type": "string", "format": "binary" } }, "image/jpeg": { "schema": { "type": "string", "format": "binary" } }, "image/gif": { "schema": { "type": "string", "format": "binary" } }, "image/webp": { "schema": { "type": "string", "format": "binary" } } } }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+        "summary": "Read an image or PDF attachment", "description": "The stored image or PDF bytes. A PDF comes as a download (`Content-Disposition: attachment`), so it is never rendered in Flow's origin. Never starts a stopped sandbox: there the answer is sandbox_unavailable.",
+        "responses": { "200": { "description": "The image or PDF.", "content": { "image/png": { "schema": { "type": "string", "format": "binary" } }, "image/jpeg": { "schema": { "type": "string", "format": "binary" } }, "image/gif": { "schema": { "type": "string", "format": "binary" } }, "image/webp": { "schema": { "type": "string", "format": "binary" } }, "application/pdf": { "schema": { "type": "string", "format": "binary" } } } }, "404": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
     "/api/sessions/{sessionId}/queue/{messageId}/send-now": {
@@ -2251,7 +2251,7 @@
           "revises": { "type": "string", "description": "Only with kind spec: start a revision of a built spec session of the same project (builtBy set, or a revision sent): the new spec session belongs to that build (revisionOf), its first message carries the spec the build works by now as its starting point, and its approved plan is sent to the build session once, as a message. Unknown, another project's or not a spec, or with another kind: invalid_request (field revises). Not built, its build archived, or a revision of that build neither sent nor archived exists: conflict (field revises)." },
           "title": { "type": "string", "description": "Else the spec's title for a build from a spec (specId), with or without a text; else derived from the first message." },
           "message": { "$ref": "#/components/schemas/MessageCreate" },
-          "holdMessage": { "type": "boolean", "description": "Make the session from `message` (title, clientId idempotency) but do not send it: the browser sends it with sendMessage under the same clientId once its images are uploaded. Only with `message`." }
+          "holdMessage": { "type": "boolean", "description": "Make the session from `message` (title, clientId idempotency) but do not send it: the browser sends it with sendMessage under the same clientId once its attachments are uploaded. Only with `message`." }
         }
       },
       "SessionUpdate": {
@@ -2968,16 +2968,16 @@
           "interrupt": { "type": "boolean", "description": "Interrupt a running turn instead of queueing: the same as whenBusy interrupt. Together with another whenBusy: invalid_request." },
           "whenBusy": { "$ref": "#/components/schemas/WhenBusy", "description": "Absent: queue, or interrupt with interrupt set." },
           "shell": { "type": "boolean", "description": "Run `text` as a shell command in the session (bash mode) instead of sending it to the agent." },
-          "attachments": { "type": "array", "items": { "$ref": "#/components/schemas/Attachment" }, "description": "Images uploaded before with uploadAttachment, at most 10 and 20 MiB together. Not with shell." },
+          "attachments": { "type": "array", "items": { "$ref": "#/components/schemas/Attachment" }, "description": "Attachments (images, PDFs) uploaded before with uploadAttachment, at most 10 and 20 MiB together. Not with shell." },
           "go": { "$ref": "#/components/schemas/CourseGo", "description": "The owner's word to go through merge, release or deploy, recorded on the course for the UI (Course.go); the agent reads only text. Only for a session whose course has a merge (not a spec session: conflict); head, when given, a full commit id; through deploy only while the course is deployable (else invalid_request); at is ignored. Not with shell." }
         }
       },
       "Attachment": {
-        "type": "object", "required": ["id", "name", "mediaType", "size"], "description": "A reference to an image stored with the session; the bytes never travel in a command or an event.",
+        "type": "object", "required": ["id", "name", "mediaType", "size"], "description": "A reference to an image or a PDF stored with the session; the bytes never travel in a command or an event.",
         "properties": {
           "id": { "type": "string", "description": "UUID the browser picks; names the stored file." },
           "name": { "type": "string", "description": "Original file name, display only." },
-          "mediaType": { "type": "string", "description": "One of image/png, image/jpeg, image/gif, image/webp; display only, readers detect the type from the bytes." },
+          "mediaType": { "type": "string", "description": "One of image/png, image/jpeg, image/gif, image/webp, application/pdf; display only, readers detect the type from the bytes." },
           "size": { "type": "integer", "format": "int64", "description": "Bytes." }
         }
       },

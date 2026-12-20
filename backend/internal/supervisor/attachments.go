@@ -30,21 +30,22 @@ var (
 func committedRel(id string) string   { return attachmentsRel + "/" + id }
 func pendingFileRel(id string) string { return pendingRel + "/" + id }
 
-// PutAttachment implements flowdproto.API: the image is written to layout.AttachmentPendingFile, agent-owned 0640,
-// replacing a pending one of that id atomically. A committed one (layout.AttachmentFile) is never replaced: its info
-// is returned as it is. The session must be one flowd knows (its spec).
+// PutAttachment implements flowdproto.API: the attachment is written to layout.AttachmentPendingFile, agent-owned
+// 0640, replacing a pending one of that id atomically. A committed one (layout.AttachmentFile) is never replaced: its
+// info is returned as it is. The session must be one flowd knows (its spec).
 func (s *Supervisor) PutAttachment(_ context.Context, sessionID, attachmentID string,
 	data []byte) (flowdproto.AttachmentInfo, error) {
 	if err := checkAttachmentNames(sessionID, attachmentID); err != nil {
 		return flowdproto.AttachmentInfo{}, err
 	}
-	if len(data) == 0 || len(data) > flowdproto.MaxAttachment {
-		return flowdproto.AttachmentInfo{}, invalid("attachment %s: %d bytes, want 1 to %d", attachmentID, len(data),
-			flowdproto.MaxAttachment)
-	}
 	mediaType, ok := flowdproto.AttachmentType(data)
 	if !ok {
-		return flowdproto.AttachmentInfo{}, invalid("attachment %s: not a PNG, JPEG, GIF or WebP image", attachmentID)
+		return flowdproto.AttachmentInfo{}, invalid("attachment %s: not a PNG, JPEG, GIF or WebP image or a PDF",
+			attachmentID)
+	}
+	if limit := flowdproto.AttachmentLimit(mediaType); len(data) == 0 || len(data) > limit {
+		return flowdproto.AttachmentInfo{}, invalid("attachment %s: %d bytes, want 1 to %d", attachmentID, len(data),
+			limit)
 	}
 	defer s.lock(attachmentsLock(sessionID))()
 	if _, err := s.readSpec(sessionID); err != nil {
@@ -156,7 +157,8 @@ func agentDirIn(root *os.Root, dir string, privileged bool) error {
 }
 
 // Attachment implements flowdproto.API: a committed attachment's bytes. It needs no host and no spec, so an archived
-// session's images stay readable. A missing, pending, linked or non-image file is ErrNotFound alike.
+// session's attachments stay readable. A missing, pending or linked file, or one whose bytes are no image and no
+// PDF, is ErrNotFound alike.
 func (s *Supervisor) Attachment(_ context.Context, sessionID, attachmentID string) ([]byte, error) {
 	if err := checkAttachmentNames(sessionID, attachmentID); err != nil {
 		return nil, err
@@ -175,8 +177,8 @@ func (s *Supervisor) Attachment(_ context.Context, sessionID, attachmentID strin
 }
 
 // readAttachment reads the committed attachment id: a regular file with one link, reached through a real
-// directory, at most MaxAttachment bytes, an image by its bytes. The name is checked with Lstat and the opened file
-// must be the one checked, so a link planted at either place is never followed.
+// directory, an image or a PDF by its bytes and at most its type's limit. The name is checked with Lstat and the
+// opened file must be the one checked, so a link planted at either place is never followed.
 func readAttachment(root *os.Root, id string) ([]byte, error) {
 	dir, err := root.Lstat(attachmentsRel)
 	if err != nil {
@@ -208,15 +210,16 @@ func readAttachment(root *os.Root, id string) ([]byte, error) {
 	if st, ok := got.Sys().(*syscall.Stat_t); ok && st.Nlink != 1 {
 		return nil, errors.New("a hard link")
 	}
-	b, err := io.ReadAll(io.LimitReader(f, flowdproto.MaxAttachment+1))
+	b, err := io.ReadAll(io.LimitReader(f, flowdproto.MaxAttachmentAny+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(b) > flowdproto.MaxAttachment {
-		return nil, errors.New("too large")
+	mediaType, ok := flowdproto.AttachmentType(b)
+	if !ok {
+		return nil, errors.New("not an image or a PDF")
 	}
-	if _, ok := flowdproto.AttachmentType(b); !ok {
-		return nil, errors.New("not an image")
+	if len(b) > flowdproto.AttachmentLimit(mediaType) {
+		return nil, errors.New("too large")
 	}
 	return b, nil
 }

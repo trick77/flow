@@ -210,15 +210,18 @@ export interface SessionReported {
 export type MessageOrigin = "user" | "parent_session" | "child_report" | "peer_session" | "plan_reply" | "question_reply";
 export const MESSAGE_ORIGIN_VALUES: readonly MessageOrigin[] = ["user", "parent_session", "child_report", "peer_session", "plan_reply", "question_reply"];
 
-/** A reference to an image stored with the session; the bytes never travel in a command or an event. */
+/**
+ * A reference to an image or a PDF stored with the session; the bytes never travel in a command or an
+ * event.
+ */
 export interface Attachment {
   /** UUID the browser picks; names the stored file. */
   id: string;
   /** Original file name, display only. */
   name: string;
   /**
-   * One of image/png, image/jpeg, image/gif, image/webp; display only, readers detect the type from the
-   * bytes.
+   * One of image/png, image/jpeg, image/gif, image/webp, application/pdf; display only, readers detect
+   * the type from the bytes.
    */
   mediaType: string;
   /** Bytes. */

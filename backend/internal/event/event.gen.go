@@ -320,13 +320,15 @@ const (
 // MessageOriginValues lists every MessageOrigin.
 var MessageOriginValues = []MessageOrigin{MessageOriginUser, MessageOriginParentSession, MessageOriginChildReport, MessageOriginPeerSession, MessageOriginPlanReply, MessageOriginQuestionReply}
 
-// Attachment: A reference to an image stored with the session; the bytes never travel in a command or an event.
+// Attachment: A reference to an image or a PDF stored with the session; the bytes never travel in a command or
+// an event.
 type Attachment struct {
 	// UUID the browser picks; names the stored file.
 	ID string `json:"id"`
 	// Original file name, display only.
 	Name string `json:"name"`
-	// One of image/png, image/jpeg, image/gif, image/webp; display only, readers detect the type from the bytes.
+	// One of image/png, image/jpeg, image/gif, image/webp, application/pdf; display only, readers detect the type
+	// from the bytes.
 	MediaType string `json:"mediaType"`
 	// Bytes.
 	Size int64 `json:"size"`
