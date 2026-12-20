@@ -92,7 +92,9 @@ const view = (over: Partial<SessionSummary>) =>
 describe("useWayView", () => {
   it("names the way and the model or composition", () => {
     expect(view({ kind: "spec" })?.line).toBe(`Spec${sep}Opus 5.5`);
-    expect(view({ kind: "build" })?.line).toBe(`Ad hoc${sep}Opus 5.5`);
+    // Ad hoc: none, its model stands under the composer.
+    expect(view({ kind: "build" })).toBeUndefined();
+    expect(view({})).toBeUndefined();
     expect(view({ fromSpec: true })?.line).toBe(`Planned${sep}Opus 5.5`);
     // Forked from its spec: in the spec's worktrees, no parent, the owner's.
     expect(view({ fromSpec: true, worksIn: "spec" })?.line).toBe(
@@ -266,13 +268,12 @@ describe("the way in the recap", () => {
     expect(screen.queryByRole("group")).toBeNull();
   });
 
-  it.each([
-    ["Ad hoc", {}],
-    ["Planned", { fromSpec: true }],
-  ])("%s on one model: a sentence and the model, no ladder", (name, facts) => {
-    render(<RecapNote recap={{ text: "Fixed.", way: view(facts) }} />);
+  it("planned on one model: a sentence and the model, no ladder", () => {
+    render(
+      <RecapNote recap={{ text: "Fixed.", way: view({ fromSpec: true }) }} />,
+    );
     fireEvent.click(
-      screen.getByRole("button", { name: `${name}${sep}Opus 5.5` }),
+      screen.getByRole("button", { name: `Planned${sep}Opus 5.5` }),
     );
     const pop = screen.getByRole("group");
     expect(pop).toHaveTextContent("A code review runs when you ask for one.");

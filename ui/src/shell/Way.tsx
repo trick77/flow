@@ -34,7 +34,7 @@ export type WayCosts = (roles: readonly { name: string; model: string }[]) => {
 // ready: the line ("Reviewed · DeepSeek"), a sentence, the ladder of what
 // guards the work and the roles with their models.
 export interface WayView {
-  way: Way;
+  way: Exclude<Way, "adhoc">;
   line: string;
   text: string;
   ladder: { plan: boolean; check: boolean; review: boolean };
@@ -44,10 +44,9 @@ export interface WayView {
 
 const wayKeys = {
   spec: "waySpec",
-  adhoc: "wayAdhoc",
   planned: "wayPlanned",
   reviewed: "wayReviewed",
-} as const satisfies Record<Way, string>;
+} as const satisfies Record<Exclude<Way, "adhoc">, string>;
 
 const roleKeys: Partial<
   Record<
@@ -82,7 +81,9 @@ function compositionIn(
 }
 
 // useWayView is the session's way, its words and roles from the catalog;
-// undefined for a session another one started. costs: an orchestrated
+// undefined for a session another one started and for an ad hoc one: its
+// model stands under the composer, the line would only repeat it (owner
+// decision). costs: an orchestrated
 // build's roles carry what they cost.
 export function useWayView(
   session: SessionSummary,
@@ -93,7 +94,7 @@ export function useWayView(
   const { t: tc } = useTranslation("common");
   const agentName = useAgentName();
   const way = wayOf(session);
-  if (!way) return undefined;
+  if (!way || way === "adhoc") return undefined;
   const ladder = ladderOf(session);
   const own = modelLabel(catalog, session.provider, session.model);
   let what = own;
@@ -172,13 +173,11 @@ export function useWayView(
   const text =
     way === "spec"
       ? t("wayTextSpec")
-      : way === "adhoc"
-        ? t("wayTextAdhoc")
-        : way === "planned"
-          ? t("wayTextPlanned")
-          : ladder.plan
-            ? t("wayTextReviewed")
-            : t("wayTextReviewedNoSpec");
+      : way === "planned"
+        ? t("wayTextPlanned")
+        : ladder.plan
+          ? t("wayTextReviewed")
+          : t("wayTextReviewedNoSpec");
   return {
     way,
     line: t("wayLine", {
@@ -224,7 +223,7 @@ export function WayRoles({ roles }: { roles: readonly WayRole[] }) {
 // facts do not tell.
 function WayDetail({ view }: { view: WayView }) {
   const { t } = useTranslation("shell");
-  const oneModel = view.way === "adhoc" || view.way === "planned";
+  const oneModel = view.way === "planned";
   const steps = [
     { key: "plan", label: t("wayPlan"), done: view.ladder.plan },
     {

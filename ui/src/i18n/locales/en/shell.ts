@@ -173,13 +173,10 @@ export const shell = {
   wayLine: "{{way}}{{sep}}{{what}}",
   waySeparator: `${EN}·${EN}`,
   waySpec: "Spec",
-  wayAdhoc: "Ad hoc",
   wayPlanned: "Planned",
   wayReviewed: "Reviewed",
   wayTextSpec:
     "A spec session: writes a plan and has it checked, builds nothing.",
-  wayTextAdhoc:
-    "Built straight from your message on one model. A code review runs when you ask for one.",
   wayTextPlanned:
     "Built on one model from an approved spec. The plan was checked. A code review runs when you ask for one.",
   wayTextReviewed:
