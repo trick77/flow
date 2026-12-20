@@ -455,12 +455,10 @@
   font-size: 0.75rem;
 }
 
-/* The session's recap (Recap.tsx), placed by the work order: on top of the
-   column beside the stream (.recap-note), four lines and "Show more", six
-   where the column has room for them (workorder.css), or two lines above the
-   stream opening a panel that floats over the timeline, pinned in place
-   while the sandbox does not run (.inline). Sans like the rest of the
-   chrome. */
+/* The session's recap (Recap.tsx): a note beside the stream (recapframe.css)
+   or on a page's side, some lines and "Show more", or two lines above the
+   stream opening a panel that floats over it, pinned in place while the
+   sandbox does not run (.inline). Sans like the rest of the chrome. */
 .recap-lbl {
   color: var(--color-muted-2);
   font-size: 0.6875rem;
@@ -468,8 +466,7 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
-/* The note: no card, text on the margin (the work order's .wo-col-in, its
-   only place). Label, scroller and foot stack, so the foot ("Show less")
+/* The note: no card. Label, scroller and foot stack, so the foot ("Show less")
    never scrolls away. */
 .recap-note {
   display: flex;
@@ -490,9 +487,7 @@
   color: var(--color-ink-dim);
   font: 400 0.8125rem/1.25rem var(--font-sans);
 }
-/* --recap-lines: the closed note's lines, read by clamped() (Recap.tsx);
-   the work order's column lowers it on a short pane and raises it to six
-   where the slip has room (workorder.css). */
+/* --recap-lines: the closed note's lines, read by clamped() (Recap.tsx). */
 .recap-note {
   --recap-lines: 4;
 }
@@ -628,14 +623,9 @@
 /* The way a session was started (Way.tsx): a line of the recap's meta,
    low-key, its words dotted. Beside the stream a click floats the detail
    left over the stream, a line below, so the time stays readable; in the
-   narrow panel it folds out below. Alone (no recap yet) on the column's
-   top, in the note's foot look. */
+   narrow panel it folds out below. */
 .recap-way {
   position: relative;
-}
-.recap-way-only .recap-meta {
-  margin: 0;
-  font: 400 0.625rem/1rem var(--font-mono);
 }
 .way-btn {
   display: inline-flex;

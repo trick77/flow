@@ -22,9 +22,8 @@ import { shownStatus } from "./status";
 
 type Waiting = "approval" | "question" | "plan";
 
-// StationLine is the step a steered course stands at in the work order
-// slip's words: its station, the step, and what the slip stamps there: the
-// units done so far, the wait on the owner (a merge's pull request), or the
+// StationLine is the step a steered course stands at: its station,
+// the step, and how it stands there: the units done so far, the wait on the owner (a merge's pull request), or the
 // stamp of a step that wants a look.
 export interface StationLine {
   station: Station;
@@ -148,8 +147,8 @@ const waits = (s: string): s is Waiting =>
 
 const LOOKS = ["refused", "failed", "missing", "stale"] as const;
 
-// stationLine words now()'s step as the slip stamps it: a step that wants a
-// look by its stamp (a refused merge waits on the owner too, the slip says
+// stationLine words now()'s step: a step that wants a
+// look by its stamp (a refused merge waits on the owner too, the line says
 // refused), else the wait on the owner, else the step with its units, or
 // with how far the owner's word goes while it stands (go).
 function stationLine(c: Course, n: Now & { step: CourseStep }): StationLine {
@@ -172,7 +171,7 @@ function stationLine(c: Course, n: Now & { step: CourseStep }): StationLine {
 
 // lineTwo picks the lead of a row's second line: what the session waits
 // for, an approved spec's plan facts, where its steered course stands
-// (steeredNow) as the slip says it, the running child while folded (open:
+// (steeredNow), the running child while folded (open:
 // unfolded), its running turn (in the helper model's few words once there
 // are some), an open revision that ended unseen while folded, where its
 // work stands as its course says (the deploy, else the
@@ -181,7 +180,7 @@ function stationLine(c: Course, n: Now & { step: CourseStep }): StationLine {
 // nothing. Never the recap (the hover card shows it) nor the branch: both
 // mostly repeat the title. A wait the server knows no text for (from before
 // it stored one) still leads, in a word per status; a plan the steered
-// course waits on at its plan step is the slip's. A spec never shows its
+// course waits on at its plan step is its station line's. A spec never shows its
 // course's work. A spec a sent revision replaced says so (row.superseded),
 // as its header does.
 export function lineTwo(row: Row, open: boolean): LineTwo {
@@ -198,8 +197,8 @@ export function lineTwo(row: Row, open: boolean): LineTwo {
   if (isSpec(s) && s.specApprovedAt) {
     return { kind: "spec", spec: s, superseded: row.superseded === true };
   }
-  // The steered course speaks for the session while it stands at a step:
-  // the slip says the same. Once all is through its work lines follow.
+  // The steered course speaks for the session while it stands at a step.
+  // Once all is through its work lines follow.
   if (s.course && atStep) {
     const line = stationLine(s.course, atStep);
     return atStep.mode === "you"

@@ -31,7 +31,7 @@ import type {
 import { ChatButton } from "../chat";
 import type { MessageSpec, PermissionMode } from "../contract/events.gen";
 import { Composer } from "../composer";
-import { modelLabel } from "../composer/catalog";
+import {} from "../composer/catalog";
 import type { AttachmentSource, FailedDraft } from "../composer/attachments";
 import type { FailedSend, SendOutcome } from "../composer/Composer";
 import { SharedUsage, useTurnEnded } from "../composer/usagePopup";
@@ -40,11 +40,14 @@ import {
   latest,
   liveAgents,
   moneyText,
+  planningOf,
   roleCosts,
   runModel,
   useRunUsage,
   withPlanning,
 } from "../factory";
+import { planVersions, specDoc } from "../spec/model";
+import { SpecView } from "../spec/SpecView";
 import { PANEL_ID, PlanPanel, ReviewPanel } from "../panel";
 import { formatList, formatNumber } from "../i18n/format";
 import { clear, showFailure, useOwnedSlots } from "../notify";
@@ -87,13 +90,13 @@ import {
   shownSchedule,
   withPreviews,
   type Folded,
-  type MarkerItem,
   type PlanItem,
   type UserItem,
 } from "../timeline/fold";
 import { OpenDiff } from "../timeline/OpenDiff";
 import { PlanCard } from "../timeline/PlanCard";
-import { MainSession, OpenSession } from "../timeline/SessionLink";
+import { SpecPlans, type SpecPlansView } from "../timeline/SpecPlans";
+import { OpenSession } from "../timeline/SessionLink";
 import { useNow } from "../timeline/time";
 import { useLogPreview } from "../timeline/useLogPreview";
 import { ChildRequests } from "./ChildRequests";
@@ -101,29 +104,14 @@ import { useDiffPanel } from "./diffPanel";
 import { Header } from "./Header";
 import { Icon } from "./Icon";
 import { now as nowOf, refused, stepKey, type Now } from "../course/model";
-import { keyOf, openMarker } from "../course/Marks";
-import {
-  orderOf,
-  planningOf,
-  slipOf,
-  type Order,
-  type Slip,
-  type SlipRow,
-} from "../course/order";
 import { RefusalCard } from "../course/RefusalCard";
-import { WorkOrder } from "../course/WorkOrder";
-import {
-  BuildChoice,
-  buildFoot,
-  buildWaits,
-  type BuildWay,
-} from "../course/BuildChoice";
+import { BuildChoice, buildWaits, type BuildWay } from "../course/BuildChoice";
+import { RecapFrame } from "./RecapFrame";
 import { FrozenBar, SpecMark } from "./SpecBar";
 import { useWayView, WayRoles } from "./Way";
 import type { Recap } from "./Recap";
 import { buildOf, specFrozen, type SpecLinks } from "./specs";
 import { useSay, waitOf, WaitingOn, WaitLine } from "../course/WaitLine";
-import { useRevealAsk } from "../timeline/reveal";
 import { Segment } from "./Segment";
 import { useSessionTitle } from "./sessionTitle";
 import { useMarkSeen } from "./useMarkSeen";
@@ -788,71 +776,8 @@ export function SessionView({
   return main ? <ChildView main={main} {...props} /> : <MainView {...props} />;
 }
 
-// slipFromAfar is the lead's slip on a page other than the lead's: the
-// lead's summary and the sessions it started, as the lead's own page reads
-// them (down: none runs). The same slip on every page of the order, but
-// for where this session works (order.here).
-function slipFromAfar(
-  order: Order,
-  sessions: readonly SessionSummary[],
-  down: boolean,
-): Slip {
-  const leadId = order.lead.id;
-  return slipOf(order, {
-    started: down ? [] : sessions.filter((s) => s.parentId === leadId),
-  });
-}
-
-// useSlipStep is where a slip row goes: the session its step ran in (from;
-// the order's lead for a row without one, listed by construction), or, when
-// that is this page, the step's newest pass in this stream (pass, the lead's
-// page only). A from no longer listed would fall to the app's own pick (as
-// SessionLink's listedOnly): on the lead's page the row opens its own pass,
-// elsewhere it is no button. A row marking this session goes nowhere else.
-function useSlipStep(
-  order: Order | undefined,
-  sessionId: string,
-  sessions: readonly SessionSummary[],
-  pass?: { has: (row: SlipRow) => boolean; open: (row: SlipRow) => void },
-) {
-  const openSession = useContext(OpenSession);
-  const mainOf = useContext(MainSession);
-  const listed = (id: string) =>
-    mainOf !== null
-      ? mainOf(id) !== undefined
-      : sessions.some((s) => s.id === id);
-  const leadId = order?.lead.id ?? sessionId;
-  const homeOf = (row: SlipRow): string | undefined => {
-    const home = row.from ?? leadId;
-    if (home === sessionId || home === leadId || listed(home)) return home;
-    return leadId === sessionId ? sessionId : undefined;
-  };
-  const canStep = (row: SlipRow) => {
-    const home = homeOf(row);
-    if (home === undefined) return false;
-    if (home === sessionId) return pass?.has(row) ?? false;
-    // A step not reached yet (pending, or next on the owner's word) ran
-    // nowhere.
-    return (
-      !row.here &&
-      row.stamp !== "pending" &&
-      row.stamp !== "next" &&
-      openSession !== null
-    );
-  };
-  const onStep = (row: SlipRow) => {
-    if (!canStep(row)) return;
-    const home = homeOf(row);
-    if (home === sessionId) pass?.open(row);
-    else if (home !== undefined) openSession?.(home);
-  };
-  // The row's step ran in this page's stream.
-  const inStream = (row: SlipRow) => (row.from ?? leadId) === sessionId;
-  return { canStep, onStep, inStream };
-}
-
 // childBarKey words a started session's bar: who started it (its main
-// session, a spec or a build) and the session to talk to (the order's lead,
+// session, a spec or a build) and the session to talk to (lead: that one, or
 // the build once the spec is built).
 function childBarKey(main: SessionSummary, lead: SessionSummary) {
   const leadKind =
@@ -1033,8 +958,8 @@ function FactoryHost({
   );
 }
 
-// ChildView is a session another one started: its log, read-only, inside
-// its order's work order with its own recap; the bar in place of the
+// ChildView is a session another one started: its log, read-only,
+// with its own recap; the bar in place of the
 // composer leads to the session to talk to. What it asks is asked in its
 // main session's view (ChildRequests).
 function ChildView({
@@ -1101,36 +1026,21 @@ function ChildView({
   const panelToggle = useRef<HTMLButtonElement>(null);
   const overlay = useMediaQuery(OVERLAY);
   const narrow = useMediaQuery(NARROW);
-  // The order the child works on: the lead's slip, marked where it works.
-  // Without one (its main session steers no course) the main session is
-  // the one to talk to. An orchestrator's child has no slip: its main page
-  // is the factory view.
-  const factoryChild = main.role === "orchestrator";
-  const order = useMemo(
-    () => (factoryChild ? undefined : orderOf(session, sessions)),
-    [factoryChild, session, sessions],
-  );
-  const slip = useMemo(
-    () =>
-      factoryChild || !order ? undefined : slipFromAfar(order, sessions, down),
-    [factoryChild, order, sessions, down],
-  );
-  // The session to talk to: the order's lead, but a spec built simply leads
-  // its own order frozen; its build, when listed, is the one to talk to.
-  const orderLead = order?.lead ?? main;
-  const buildId = specFrozen(orderLead) ? buildOf(orderLead) : undefined;
-  const lead = (buildId && sessions.find((s) => s.id === buildId)) || orderLead;
+  // The session to talk to: its main session, a built spec's build when
+  // listed.
+  const buildId = specFrozen(main) ? buildOf(main) : undefined;
+  const lead = (buildId && sessions.find((s) => s.id === buildId)) || main;
   const barKey = childBarKey(main, lead);
   const leadLabel =
     barKey === "childOther"
       ? t("openMain", { title: titleOf(lead) })
-      : t(lead.kind === "spec" ? "openSpec" : "openBuild");
-  // Every step happened in another session: a row opens it.
-  const { canStep, onStep, inStream } = useSlipStep(
-    order,
-    session.id,
-    sessions,
-  );
+      : t(
+          lead.kind === "spec"
+            ? "openSpec"
+            : lead.role === "orchestrator"
+              ? "openFactory"
+              : "openBuild",
+        );
   return (
     <section
       className={
@@ -1173,11 +1083,8 @@ function ChildView({
             </div>
           }
         />
-        <div className="center-body wo-host">
-          <WorkOrder
-            {...(factoryChild
-              ? {}
-              : { order, slip, onStep, canStep, inStream })}
+        <div className="center-body rf-host">
+          <RecapFrame
             recap={{
               text: session.recap,
               at: session.recapAt,
@@ -1214,7 +1121,7 @@ function ChildView({
                 }
               />
             </OpenDiff.Provider>
-          </WorkOrder>
+          </RecapFrame>
         </div>
       </div>
       {panelOpen && (
@@ -1236,6 +1143,7 @@ function ChildView({
 
 const noSessions: readonly SessionSummary[] = [];
 const NO_LINKS: SpecLinks = { superseded: false };
+const NO_VERSIONS: ReadonlyMap<string, number> = new Map();
 
 // MainView is a main session: header, timeline, composer, terminal drawer.
 function MainView({
@@ -1299,8 +1207,8 @@ function MainView({
   // (and the effort such a change put back to default).
   onUpdated?: (fields: SessionPatch) => void;
   session: SessionSummary;
-  // sessions: every listed session; the work order finds the session's
-  // order among them (its build, its spec).
+  // sessions: every listed session, the spec and the build around this one
+  // among them.
   sessions?: readonly SessionSummary[];
   // started: the session's children. What they ask shows after its timeline,
   // the running ones in the composer's background chip.
@@ -1442,12 +1350,15 @@ function MainView({
   const composerInput = useRef<HTMLTextAreaElement>(null);
   // Counts the composer's sends: each takes the timeline to its end.
   const [sent, setSent] = useState(0);
-  // An orchestrator's page shows its run; the conversation takes its place on
-  // the header's switch, and on a message written in the composer (owner
-  // decision). A button (an answer, a go) does not switch, nor does anything
-  // switch back by itself: the owner may be reading.
-  const [talks, setTalks] = useState(false);
-  // Where the factory view shows what waits on the owner: the requests at the
+  // An orchestrator's page shows its run, a spec session's its plan; the
+  // conversation takes its place on the header's switch, and on a message
+  // written in the composer (owner decision). A button (an answer, a go) does
+  // not switch, nor does anything switch back by itself: the owner may be
+  // reading. Undefined: a spec session whose log is not read back yet.
+  const [talks, setTalks] = useState(
+    session.kind === "spec" ? undefined : false,
+  );
+  // Where these views show what waits on the owner: the requests at the
   // run's station, the course's asks in Next. The timeline owns both.
   const [cardSlot, setCardSlot] = useState<HTMLElement | null>(null);
   const [nextSlot, setNextSlot] = useState<HTMLElement | null>(null);
@@ -1591,17 +1502,12 @@ function MainView({
   const way = useWayView(session, catalog);
   const busy = status === "working" || status === "queued";
   // A spec session's Build step: what builds the approved plan.
-  const { t: tc } = useTranslation("course");
+  const { t: ts } = useTranslation("spec");
   const { t: tf } = useTranslation("factory");
   const frozen = specFrozen(session);
-  const buildTitle = links.build && titleOf(links.build);
-  const buildModel =
-    links.build && modelLabel(catalog, links.build.provider, links.build.model);
   const specState = { ...session, status };
   // A message queued or on its way, too, keeps the server from building.
   const choosing = buildWaits(specState, running || busy || sending);
-  // Where a spec's plan goes, under its slip.
-  const foot = buildFoot(specState, tc, buildTitle, buildModel);
   // What the course asks the owner now: its line shows last, after the
   // cards that wait, right above the composer. A frozen spec asks nothing:
   // courseNow is undefined there, and the asks that do not read it (a stale
@@ -1625,48 +1531,31 @@ function MainView({
     courseNow?.mode === "you" && courseNow.step
       ? stepKey(courseNow.step)
       : undefined;
-  // The work order: the session's order, with the unit the sidebar asked
-  // this page to show. The slip reads the lead as this view shows it when
-  // the session is the lead; the lead of a spec a steered build built is
-  // that build, read from its summary and its own children.
-  const shownUnit = useRevealAsk()?.toolId;
   const orchestrator = session.role === "orchestrator";
-  const talking = orchestrator && talks;
-  const order = useMemo(
-    () => (orchestrator ? undefined : orderOf(session, sessions, shownUnit)),
-    [orchestrator, session, sessions, shownUnit],
+  // What the timeline shows now: the read-back, or the log's end before it.
+  const present = previewing ? previewShown : shown;
+  const ready = present.ended || previewing;
+  const versions = useMemo(
+    () => (spec ? planVersions(present.items, steered) : NO_VERSIONS),
+    [spec, present.items, steered],
   );
-  const slip = useMemo(() => {
-    if (orchestrator || !order) return undefined;
-    if (order.lead.id === session.id)
-      return slipOf(order, { status, started: down ? [] : started });
-    return slipFromAfar(order, sessions, down);
-  }, [orchestrator, order, session.id, status, down, started, sessions]);
-  // Each step's newest pass in the stream: a slip row opens its marker.
-  const newestPass = useMemo(() => {
-    const m = new Map<string, MarkerItem>();
-    if (orchestrator) return m;
-    for (const i of shown.items) {
-      if (i.type !== "marker") continue;
-      const k = keyOf(i);
-      const prev = m.get(k);
-      if (!prev || i.span.seq > prev.span.seq) m.set(k, i);
-    }
-    return m;
-  }, [orchestrator, shown.items]);
-  // A row goes where its step happened: its marker in this stream, or the
-  // session it ran in (the spec's planning, the build seen from its spec).
-  const { canStep, onStep, inStream } = useSlipStep(
-    order,
-    session.id,
-    sessions,
-    {
-      has: (row) => newestPass.has(stepKey(row)),
-      open: (row) => {
-        const pass = newestPass.get(stepKey(row));
-        if (pass) openMarker(pass.key);
-      },
-    },
+  const doc = useMemo(
+    () => (spec ? specDoc(present.items, versions) : undefined),
+    [spec, present.items, versions],
+  );
+  // A spec session opens on its plan when there is one. A plan that comes
+  // while the owner talks leaves them there, the switch says it waits.
+  if (talks === undefined && ready) setTalks(doc === undefined);
+  const talking = spec
+    ? doc === undefined || talks !== false
+    : orchestrator && talks === true;
+  // A view stands beside the conversation: the switch leads between them.
+  const paged = orchestrator || doc !== undefined;
+  const shownKey = doc?.plan.key;
+  const specPlans = useMemo<SpecPlansView | null>(
+    () =>
+      spec ? { versions, shown: shownKey, open: () => setTalks(false) } : null,
+    [spec, versions, shownKey],
   );
   // One poll of the session's ports for the header, the cards and the
   // links (PreviewProvider); phones list them in the More menu.
@@ -1716,7 +1605,7 @@ function MainView({
         spec={spec}
         reviewer={reviewer}
         busy={busy || sending}
-        bare={orchestrator}
+        bare={orchestrator || (spec && !talking)}
       />
     ) : undefined;
   const choose = choosing ? (
@@ -1738,7 +1627,7 @@ function MainView({
       say={say}
     />
   );
-  const factoryNext = (() => {
+  const sideNext = (() => {
     const nodes: ReactNode[] = [];
     // In the conversation it stands above the thread.
     if (sandboxNotice && !talking) nodes.push(sandboxNotice);
@@ -1749,7 +1638,7 @@ function MainView({
       (!down && started.some((s) => sectionOf(s) === "needs"))
     )
       nodes.push(<div key="asks" className="moved" ref={setNextSlot} />);
-    if (planBelow)
+    if (planBelow && orchestrator)
       nodes.push(
         <PlanPeek
           key={`plan:${planBelow.key}`}
@@ -1762,27 +1651,48 @@ function MainView({
       );
     return nodes.length > 0 ? <>{nodes}</> : undefined;
   })();
-  // In the header, so it never scrolls away; phones have it on a row of its
-  // own, the title keeps the header there.
-  const viewSwitch = orchestrator && (
-    <Segment
-      label={tf("view")}
-      options={[
-        ["factory", tf("viewFactory")],
-        ["conversation", tf("conversation")],
-      ]}
-      value={talking ? "conversation" : "factory"}
-      onChange={(v) => setTalks(v === "conversation")}
-    />
-  );
   const planWait =
     wait?.kind === "plan" ||
     wait?.kind === "recheck" ||
     (course !== undefined && course.steps.some((s) => s.id === "plan"));
-  const factoryAsks =
+  // The agent asks something a card in the timeline holds.
+  const cardAsks =
     status === "question" ||
     status === "approval" ||
     (status === "plan" && !planWait);
+  const planAsks = planBelow !== undefined || choosing;
+  // In the header, so it never scrolls away; phones have it on a row of its
+  // own, the title keeps the header there.
+  const viewSwitch = spec
+    ? paged && (
+        <Segment
+          label={ts("view")}
+          options={[
+            ["spec", ts("viewSpec")],
+            ["conversation", ts("conversation")],
+          ]}
+          value={talking ? "conversation" : "spec"}
+          mark={
+            talking && planAsks
+              ? { option: "spec", label: ts("waits") }
+              : !talking && cardAsks && !sending
+                ? { option: "conversation", label: ts("waits") }
+                : undefined
+          }
+          onChange={(v) => setTalks(v === "conversation")}
+        />
+      )
+    : orchestrator && (
+        <Segment
+          label={tf("view")}
+          options={[
+            ["factory", tf("viewFactory")],
+            ["conversation", tf("conversation")],
+          ]}
+          value={talking ? "conversation" : "factory"}
+          onChange={(v) => setTalks(v === "conversation")}
+        />
+      );
   const composerSlot = (
     <>
       {schedule && (
@@ -1795,7 +1705,14 @@ function MainView({
           text={t(links.superseded ? "frozenSuperseded" : "frozenBuilt")}
           lead={
             links.buildId
-              ? { id: links.buildId, label: t("openBuild") }
+              ? {
+                  id: links.buildId,
+                  label: t(
+                    links.build?.role === "orchestrator"
+                      ? "openFactory"
+                      : "openBuild",
+                  ),
+                }
               : undefined
           }
           revisionId={links.openRevision?.id}
@@ -1812,6 +1729,7 @@ function MainView({
           provider={session.provider}
           role={session.role}
           kind={session.kind}
+          specPage={spec && !talking}
           composition={session.composition}
           model={session.model}
           effort={session.effort}
@@ -1850,10 +1768,10 @@ function MainView({
           status={
             // An approved spec at rest waits on the Build
             // step's choice, which says so itself: "nobody"
-            // here would contradict it. The factory view's pill
-            // says it for an orchestrator.
-            !orchestrator &&
+            // here would contradict it. The page's pill says it
+            // while the page shows.
             spec &&
+            talking &&
             !(session.specApprovedAt && !courseNow) &&
             steered ? (
               <WaitingOn now={courseNow} go={steered.go} />
@@ -1898,10 +1816,8 @@ function MainView({
       {childRequests}
     </>
   );
-  // What the orchestrator's word shows: the timeline's own present, with a
-  // place for the cards that wait there. A plan the wait line decides stands
+  // The orchestrator's word has a place for the cards that wait there. A plan the wait line decides stands
   // in Next.
-  const present = previewing ? previewShown : shown;
   const asked =
     orchestrator &&
     waitingItems(present.status, present.items).some(
@@ -1944,9 +1860,11 @@ function MainView({
             box.form?.requestSubmit();
         }}
         after={afterSlot}
-        dock={orchestrator ? undefined : dockSlot}
+        dock={orchestrator || spec ? undefined : dockSlot}
         cardSlot={orchestrator ? (talking ? null : cardSlot) : undefined}
-        afterSlot={orchestrator ? (talking ? null : nextSlot) : undefined}
+        afterSlot={
+          orchestrator || spec ? (talking ? null : nextSlot) : undefined
+        }
       />
     </OpenDiff.Provider>
   );
@@ -1972,14 +1890,12 @@ function MainView({
             title={renaming ?? session.title}
             titlePending={renaming === null && session.titlePending}
             onRename={renaming === null ? rename : undefined}
-            // The factory view names both itself: the Spec station, the lead.
+            // The page beside the conversation says both itself.
             spec={
-              orchestrator ? undefined : (
-                <SpecMark session={session} links={links} />
-              )
+              paged ? undefined : <SpecMark session={session} links={links} />
             }
             branch={session.branch}
-            branchChip={!orchestrator}
+            branchChip={!paged}
             repos={diff.repos}
             onOpenRepo={diff.openRepo}
             mcp={shown.mcp}
@@ -2057,7 +1973,11 @@ function MainView({
               onCancel={onCancelArchive}
             />
           )}
-          <div className={orchestrator ? "center-body" : "center-body wo-host"}>
+          <div
+            className={
+              orchestrator || spec ? "center-body" : "center-body rf-host"
+            }
+          >
             {orchestrator ? (
               <FactoryHost
                 session={session}
@@ -2067,13 +1987,13 @@ function MainView({
                 catalog={catalog}
                 now={courseNow}
                 recap={recap}
-                asks={factoryAsks}
+                asks={cardAsks}
                 sending={sending}
                 folded={folded}
                 shown={present}
-                next={factoryNext}
+                next={sideNext}
                 cards={factoryCards}
-                ready={present.ended || previewing}
+                ready={ready}
                 talking={talking}
                 conversation={
                   <>
@@ -2085,19 +2005,36 @@ function MainView({
                 bar={compact && viewSwitch}
                 onTalk={() => setTalks(true)}
               />
-            ) : (
-              <WorkOrder
-                order={order}
-                slip={slip}
+            ) : spec ? (
+              <SpecView
+                session={session}
+                sessions={sessions}
+                links={links}
+                projectName={projectName}
+                catalog={catalog}
+                course={steered}
+                doc={doc}
                 recap={recap}
-                onStep={onStep}
-                canStep={canStep}
-                inStream={inStream}
-                foot={foot}
-              >
+                next={sideNext}
+                waits={planAsks || courseNow?.mode === "you"}
+                asks={cardAsks}
+                works={sending || (!planAsks && !cardAsks && (running || busy))}
+                talking={talking}
+                bar={compact && viewSwitch}
+                onTalk={() => setTalks(true)}
+                conversation={
+                  <SpecPlans.Provider value={specPlans}>
+                    {talking && sandboxNotice}
+                    {conversation}
+                  </SpecPlans.Provider>
+                }
+                composer={composerSlot}
+              />
+            ) : (
+              <RecapFrame recap={recap}>
                 {sandboxNotice}
                 {conversation}
-              </WorkOrder>
+              </RecapFrame>
             )}
             <TerminalDrawer
               tab={tab}

@@ -103,9 +103,9 @@ export const sidebar = {
   waitsQuestionBare: "Asks a question",
   waitsPlanBare: "Plan ready",
   waitsApprovalBare: "Needs approval",
-  // A steered course's step in the work order slip's words: its station and
+  // A steered course's step: its station and
   // step (course namespace), the units done, the wait on the owner (with the
-  // pull request a merge waits on), the slip's stamp for a step that wants a
+  // pull request a merge waits on), the stamp for a step that wants a
   // look. Plain spaces round the middot: rail text.
   station: "{{station}} · {{step}}",
   stationUnits: "{{station}} · {{step}} {{done}} of {{total}}",

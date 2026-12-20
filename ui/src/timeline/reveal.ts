@@ -17,7 +17,7 @@ export const RevealContext = createContext<Reveal | undefined>(undefined);
 export const useRevealAsk = () => useContext(RevealContext);
 
 // ShownCall is the row key of the call asked for, for as long as the ask
-// stands (the slip says "shown" as long): the timeline's own RevealContext
+// stands: the timeline's own RevealContext
 // lets go of the ask once its row is in view, the mark on the row stays.
 export const ShownCall = createContext<string | undefined>(undefined);
 

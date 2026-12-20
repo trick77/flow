@@ -1,11 +1,9 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 
-import i18n from "../i18n";
+import "../i18n";
 import { course as en } from "../i18n/locales/en/course";
-import { SEP } from "../i18n/middot";
-import { BuildChoice, buildFoot, buildWaits } from "./BuildChoice";
+import { BuildChoice, buildWaits } from "./BuildChoice";
 
-const t = i18n.getFixedT(null, "course");
 const at = "2026-12-13T10:00:00Z";
 const spec = {
   kind: "spec" as const,
@@ -36,55 +34,19 @@ describe("buildWaits", () => {
   });
 });
 
-describe("buildFoot", () => {
-  it("names the build once built", () => {
-    expect(buildFoot({ ...spec, builtBy: "b" }, t, "Merge guard")).toBe(
-      "Built in Merge guard",
-    );
-    expect(buildFoot({ ...spec, builtBy: "b" }, t)).toBe(en.build.built);
-  });
-
-  it("names the model the build runs on after a middot", () => {
-    expect(
-      buildFoot({ ...spec, builtBy: "b" }, t, "Merge guard", "Opus 5.5"),
-    ).toBe(`Built in Merge guard${SEP}Opus 5.5`);
-  });
-
-  it("says where a revision's plan goes, sent or not", () => {
-    expect(buildFoot({ ...spec, revisionOf: "b" }, t)).toBe(en.build.willSend);
-    expect(buildFoot({ ...spec, revisionOf: "b", revisionSentAt: at }, t)).toBe(
-      en.build.sent,
-    );
-  });
-
-  it("says nothing of a spec still to build", () => {
-    expect(buildFoot(spec, t)).toBeUndefined();
-    expect(buildFoot({ ...spec, kind: "build" }, t)).toBeUndefined();
-  });
-});
-
 describe("BuildChoice", () => {
-  it("offers two ways, each starting its own", () => {
+  it("offers two ways, the orchestrated one picked, and starts the pick", () => {
     const onStart = vi.fn();
     render(<BuildChoice onStart={onStart} />);
-    const buttons = screen.getAllByRole("button");
-    expect(buttons).toHaveLength(2);
-    // The orchestrated way comes first and is the default.
-    expect(buttons[0]).toHaveAccessibleName(
-      `${en.build.start}: ${en.build.orchestrated}`,
+    const [first, second] = screen.getAllByRole("radio");
+    expect(first).toHaveAccessibleName(
+      `${en.build.orchestrated}${en.build.orchestratedText}`,
     );
-    expect(buttons[0]).toHaveClass("primary");
-    expect(buttons[1]).not.toHaveClass("primary");
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: `${en.build.start}: ${en.build.simple}`,
-      }),
-    );
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: `${en.build.start}: ${en.build.orchestrated}`,
-      }),
-    );
-    expect(onStart.mock.calls).toEqual([["simple"], ["orchestrated"]]);
+    expect(first).toBeChecked();
+    const start = screen.getByRole("button", { name: en.build.start });
+    fireEvent.click(start);
+    fireEvent.click(second);
+    fireEvent.click(start);
+    expect(onStart.mock.calls).toEqual([["orchestrated"], ["simple"]]);
   });
 });

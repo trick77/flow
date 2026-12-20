@@ -9,11 +9,10 @@ import type {
   SessionSummary,
   SessionUsage,
 } from "../api/types.gen";
-import { planningOf } from "../course/order";
 import { timeOf } from "../course/model";
 import { SEP } from "../i18n/middot";
 import { runModel, type RunModel } from "./model";
-import { withPlanning } from "./planning";
+import { planningOf, withPlanning } from "./planning";
 import { Run } from "./Run";
 
 const T = (hhmm: string) => `2026-12-19T${hhmm}:00Z`;
@@ -119,6 +118,30 @@ const check = (
   state: CourseStep["state"],
   more: Partial<CourseStep> = {},
 ): CourseStep => step("plan_check", state, { at: T("13:40"), ...more });
+
+describe("planningOf", () => {
+  const course: Course = {
+    steps: [plan, check("done", { read: 1 }), step("gate", "off")],
+  };
+
+  it("reads the spec from the spec step, not specId: an approved revision replaces it", () => {
+    const first = ses({ id: "spec", kind: "spec", course });
+    const rev = ses({ id: "rev", kind: "spec", revisionOf: "build", course });
+    const on = (id: string) => ({
+      ...build,
+      course: {
+        steps: [
+          step("spec", "done", { spec: { sessionId: id, title: "Spec" } }),
+        ],
+      },
+    });
+    const of = (id: string) => planningOf(on(id), [first, rev]);
+    expect(of("spec")?.session.id).toBe("spec");
+    expect(of("spec")?.steps.map((s) => s.id)).toEqual(["plan", "plan_check"]);
+    expect(of("rev")?.session.id).toBe("rev");
+    expect(of("gone")).toBeUndefined();
+  });
+});
 
 describe("a build's planning", () => {
   it("stands before the build's own steps, by start", () => {

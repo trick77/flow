@@ -3,15 +3,18 @@ import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import "../logs/logs.css";
 
 // Segment is one row of radio buttons; the arrow keys move between them.
+// mark: a dot on one option, with what it says.
 export function Segment<T extends string | number>({
   label,
   options,
   value,
+  mark,
   onChange,
 }: {
   label: string;
   options: readonly (readonly [T, string])[];
   value: T;
+  mark?: { option: T; label: string };
   onChange: (next: T) => void;
 }) {
   const onKeyDown = (e: ReactKeyboardEvent<HTMLSpanElement>) => {
@@ -48,6 +51,17 @@ export function Segment<T extends string | number>({
           onClick={() => onChange(option)}
         >
           {text}
+          {mark?.option === option && (
+            <>
+              {" "}
+              <i
+                className="seg-dot"
+                role="img"
+                aria-label={mark.label}
+                title={mark.label}
+              />
+            </>
+          )}
         </button>
       ))}
     </span>

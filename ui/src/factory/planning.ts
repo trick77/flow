@@ -1,12 +1,12 @@
 import type {
   Course,
+  CourseSpan,
   CourseStep,
   CourseStepId,
   SessionSummary,
   SessionUsage,
 } from "../api/types.gen";
-import { checkPass, planVersion, took } from "../course/model";
-import type { PlanningFrom } from "../course/order";
+import { checkPass, planVersion, shownSteps, took } from "../course/model";
 import { specFrozen } from "../shell/specs";
 import {
   answersOf,
@@ -21,6 +21,41 @@ import {
   type StepLine,
 } from "./model";
 
+export interface PlanningFrom {
+  session: SessionSummary;
+  steps: CourseStep[];
+  spans: CourseSpan[];
+}
+
+const PLAN_STEPS: readonly CourseStepId[] = [
+  "mock",
+  "mock_review",
+  "plan",
+  "plan_check",
+];
+
+// planningOf is the spec session a build's spec step names, with its plan
+// steps as its marker list shows them: the approved revision when one was
+// sent, so the step, not the build's specId. Undefined while that session is
+// not listed or has no course.
+export function planningOf(
+  lead: SessionSummary,
+  sessions: readonly SessionSummary[],
+): PlanningFrom | undefined {
+  const c = lead.course;
+  if (!c || c.ship) return undefined;
+  const id = c.steps.find((s) => s.id === "spec")?.spec?.sessionId;
+  const spec = id !== lead.id ? sessions.find((s) => s.id === id) : undefined;
+  if (!spec?.course) return undefined;
+  return {
+    session: spec,
+    steps: shownSteps(spec.course).filter((s) => PLAN_STEPS.includes(s.id)),
+    spans: (spec.course.spans ?? []).filter((sp) =>
+      PLAN_STEPS.includes(sp.step),
+    ),
+  };
+}
+
 // ORDER is how planning happens: a check runs before the plan it belongs to
 // is proposed. Steps with a start go by it; one without stands before the
 // next that has one.
@@ -34,7 +69,7 @@ const ORDER: readonly CourseStepId[] = [
 const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 // resting is a step of a spec that is frozen: one it last stood at runs no
-// more, it reads as one that never came (as on the slip).
+// more, it reads as one that never came.
 const resting = (s: CourseStep): CourseStep =>
   s.state === "running" ? { ...s, state: "pending" } : s;
 

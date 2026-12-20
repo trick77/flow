@@ -1,11 +1,15 @@
+import { useContext, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
 import { aboveCap } from "../composer/catalog";
 import { modeKeys } from "../composer/modes";
 import type { PermissionMode } from "../contract/events.gen";
+import { formatList, formatNumber } from "../i18n/format";
 import { Icon } from "../shell/Icon";
+import { planCounts } from "../spec/model";
 import type { PlanItem } from "./fold";
 import { CopyButton, Markdown } from "./Markdown";
+import { SpecPlans, type SpecPlansView } from "./SpecPlans";
 import { usePlanReply } from "./usePlanReply";
 
 // What the card offers until the catalog has loaded: the catalog's own list.
@@ -78,18 +82,7 @@ function Resolved({ item }: { item: PlanItem }) {
   );
 }
 
-// PlanCard shows the plan the agent presents, as Markdown, with Approve (in
-// the mode the session continues in) and Keep planning (with feedback for
-// the agent). It keeps them after its turn ended (a stopped host): the answer
-// starts the session again. Once resolved, or once another turn started
-// with the plan unanswered, it shrinks to one line.
-export function PlanCard({
-  item,
-  sessionId,
-  modes = DEFAULT_MODES,
-  modeCap,
-  bare = false,
-}: {
+interface PlanCardProps {
   item: PlanItem;
   sessionId: string;
   // Decided elsewhere (the course's wait line under it): no buttons.
@@ -97,12 +90,20 @@ export function PlanCard({
   // The catalog's modes, least to most permissive; the cap bounds them.
   modes?: readonly PermissionMode[];
   modeCap?: PermissionMode;
-}) {
-  const { t } = useTranslation("timeline");
-  const reply = usePlanReply(sessionId, item);
-  const { decided, error } = reply;
-  if (!item.open) return <Resolved item={item} />;
+}
 
+// PlanCard shows the plan the agent presents, as Markdown, with Approve (in
+// the mode the session continues in) and Keep planning (with feedback for
+// the agent). It keeps them after its turn ended (a stopped host): the answer
+// starts the session again. Once resolved, or once another turn started
+// with the plan unanswered, it shrinks to one line. In a spec session the
+// plan stands on the Spec page, the card here is short.
+export function PlanCard(props: PlanCardProps) {
+  const plans = useContext(SpecPlans);
+  const { t } = useTranslation("timeline");
+  const { item, bare = false } = props;
+  if (plans) return <PlanBrief {...props} plans={plans} />;
+  if (!item.open) return <Resolved item={item} />;
   return (
     <div className="card plan" data-testid={item.key}>
       <div className="card-h">
@@ -116,12 +117,81 @@ export function PlanCard({
       <div className="card-b answer plan-body">
         <Markdown text={item.request.plan} criteria />
       </div>
+      {!bare && <PlanReply {...props} />}
+    </div>
+  );
+}
+
+const PILLS = {
+  approved: ["planPillApproved", "label-pill pill-ok"],
+  rejected: ["planPillChanges", "label-pill"],
+  expired: ["planPillExpired", "label-pill"],
+} as const;
+
+function PlanBrief({
+  plans,
+  ...props
+}: PlanCardProps & { plans: SpecPlansView }) {
+  const { t } = useTranslation("timeline");
+  const { item, bare = false } = props;
+  const version = plans.versions.get(item.key);
+  const { units, criteria } = useMemo(
+    () => planCounts(item.request.plan),
+    [item.request.plan],
+  );
+  const size = [
+    units > 0 ? t("planUnits", { count: units }) : "",
+    criteria > 0 ? t("planCriteria", { count: criteria }) : "",
+  ].filter((s) => s !== "");
+  const [pill, look] = item.open
+    ? (["awaitingApproval", "label-pill pill-sun"] as const)
+    : PILLS[item.resolved?.decision ?? "expired"];
+  const feedback = item.resolved?.feedback;
+  return (
+    <div className="card plan plan-brief" data-testid={item.key}>
+      <div className="card-h">
+        <Icon name="map" className="file-ic" />
+        <div className="grow">
+          <div className="card-title">
+            {version === undefined
+              ? t("plan")
+              : t("planVersion", { n: formatNumber(version) })}
+          </div>
+          {size.length > 0 && (
+            <div className="plan-size">{formatList(size)}</div>
+          )}
+        </div>
+        <span className={look}>{t(pill)}</span>
+        {plans.shown === item.key && (
+          <button type="button" className="btn sm" onClick={plans.open}>
+            {t("openSpec")}
+          </button>
+        )}
+      </div>
+      {feedback && <p className="plan-said">{feedback}</p>}
+      {item.open && !bare && <PlanReply {...props} />}
+    </div>
+  );
+}
+
+// PlanReply is the card's foot while the plan waits on the owner.
+function PlanReply({
+  item,
+  sessionId,
+  modes = DEFAULT_MODES,
+  modeCap,
+}: PlanCardProps) {
+  const { t } = useTranslation("timeline");
+  const reply = usePlanReply(sessionId, item);
+  const { decided, error } = reply;
+  return (
+    <>
       {error && (
         <p className="card-error q-error" role="alert">
           {t(error, { ns: "errors" })}
         </p>
       )}
-      {bare ? null : reply.asking ? (
+      {reply.asking ? (
         <div className="card-foot plan-feedback">
           <textarea
             className="plan-fb"
@@ -173,6 +243,6 @@ export function PlanCard({
           </button>
         </div>
       )}
-    </div>
+    </>
   );
 }

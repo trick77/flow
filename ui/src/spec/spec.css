@@ -1,0 +1,140 @@
+/* The spec view: the plan as a page. The frame, cards and the conversation's
+   half are the factory view's (.factory); everything here is scoped under
+   .spec-view. */
+
+.spec-view .page-in {
+  max-width: 1020px;
+}
+.spec-view .factory-dock:not(.talk) .dock-in {
+  max-width: 1020px;
+}
+.spec-view .spec-doc {
+  max-width: 720px;
+  padding-bottom: 24px;
+}
+
+/* A passage the version changed: a bar left of it, in one line for the whole
+   document whatever the passage's own indent (a list's 1.35rem a level). */
+.spec-view .chg {
+  --chg-in: 0rem;
+  position: relative;
+}
+.spec-view .chg::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: calc(-14px - var(--chg-in));
+  width: 2px;
+  border-radius: 1px;
+  background: var(--color-sun);
+}
+.spec-view li.chg {
+  --chg-in: 1.35rem;
+}
+.spec-view li li.chg {
+  --chg-in: 2.7rem;
+}
+.spec-view li li li.chg {
+  --chg-in: 4.05rem;
+}
+.spec-view .ac-list > li.chg {
+  --chg-in: 0rem;
+}
+.spec-view .chg-since {
+  position: relative;
+  max-width: 720px;
+  margin: 0 0 16px;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+.spec-view .chg-since.marked::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: -14px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--color-sun);
+}
+
+/* Where the plan went. */
+.spec-view .went {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 14px 12px;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+.spec-view .went a {
+  color: var(--color-ink-bright);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* The plan check, a block per reviewer. */
+.spec-view .rv {
+  padding: 8px 14px;
+  border-top: 1px solid var(--color-border);
+  font-size: 0.8125rem;
+}
+.spec-view .rv-h {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--color-ink-bright);
+}
+.spec-view .rv-h a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.spec-view .rv-h > :last-child,
+.spec-view .rv-foot {
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+}
+.spec-view .rv-h > :last-child {
+  flex: 0 0 auto;
+}
+.spec-view .rv details,
+.spec-view p.rv-claim {
+  margin: 6px 0 0;
+}
+.spec-view .rv-claim {
+  display: flex;
+  gap: 8px;
+  color: var(--color-ink-dim);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.spec-view summary.rv-claim {
+  cursor: pointer;
+  list-style: none;
+}
+.spec-view summary.rv-claim::-webkit-details-marker {
+  display: none;
+}
+.spec-view summary.rv-claim:hover {
+  color: var(--color-ink);
+}
+.spec-view .rv-claim b {
+  color: var(--color-faint);
+  font-weight: 400;
+}
+.spec-view .rv dl {
+  margin: 6px 0 2px 16px;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.spec-view .rv dt {
+  color: var(--color-faint);
+}
+.spec-view .rv dd {
+  margin: 0 0 6px;
+}

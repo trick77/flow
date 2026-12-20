@@ -509,7 +509,7 @@ function LineLead({ lead }: { lead: LineTwo }) {
   }
 }
 
-// stationText is a station line in the slip's words: the station and step
+// stationText is a station line in words: the station and step
 // names and the stamps are the course area's.
 function stationText(
   t: TFunction<"sidebar">,

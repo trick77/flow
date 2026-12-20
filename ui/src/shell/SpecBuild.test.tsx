@@ -158,37 +158,38 @@ describe("a spec session's Build step", () => {
     mount(spec({ status: "plan" }));
     await screen.findByText("Here is the plan.");
     expect(
-      screen.queryByRole("group", { name: "Ways to build it" }),
+      screen.queryByRole("radiogroup", { name: "Ways to build it" }),
     ).toBeNull();
   });
 
   it("offers two ways once approved, each a new session", async () => {
     mount(spec());
-    const ways = await screen.findByRole("group", { name: "Ways to build it" });
-    expect(within(ways).getByText("New session, planned")).toBeVisible();
-    expect(within(ways).getByText("New session, reviewed")).toBeVisible();
-    expect(within(ways).getAllByRole("button")).toHaveLength(2);
+    const ways = await screen.findByRole("radiogroup", {
+      name: "Ways to build it",
+    });
+    expect(
+      within(ways).getByRole("radio", { name: /^Orchestrated/ }),
+    ).toBeChecked();
+    expect(
+      within(ways).getByRole("radio", { name: /^One model/ }),
+    ).not.toBeChecked();
   });
 
-  it("starts a new session on this spec", async () => {
+  it("starts a new session on this spec, the way picked", async () => {
     const onBuild = vi.fn();
     const s = spec();
     mount(s, { onBuild });
-    fireEvent.click(
-      await screen.findByRole("button", {
-        name: "Start: New session, reviewed",
-      }),
-    );
+    const start = await screen.findByRole("button", { name: "Start build" });
+    fireEvent.click(start);
     expect(onBuild).toHaveBeenLastCalledWith(s.id, "orchestrated");
-    fireEvent.click(
-      screen.getByRole("button", { name: "Start: New session, planned" }),
-    );
+    fireEvent.click(screen.getByRole("radio", { name: /^One model/ }));
+    fireEvent.click(start);
     expect(onBuild).toHaveBeenLastCalledWith(s.id, "simple");
   });
 
   it("keeps a spec composer once approved, the header naming its version", async () => {
     const { container } = mount(spec());
-    await screen.findByRole("group", { name: "Ways to build it" });
+    await screen.findByRole("radiogroup", { name: "Ways to build it" });
     expect(container.querySelector(".pick-kind")).toHaveTextContent("Spec");
     expect(container.querySelector(".hdr .spec-mark")).toHaveTextContent(
       /^Spec v2\s·\sapproved$/,
@@ -234,7 +235,7 @@ describe("a built spec", () => {
     );
     await screen.findByText("Here is the plan.");
     expect(
-      screen.queryByRole("group", { name: "Ways to build it" }),
+      screen.queryByRole("radiogroup", { name: "Ways to build it" }),
     ).toBeNull();
     expect(container.querySelector("textarea")).toBeNull();
     expect(container.querySelector(".pick-kind")).toBeNull();
@@ -343,7 +344,7 @@ describe("a revision", () => {
     });
     await screen.findByText("Here is the plan.");
     expect(
-      screen.queryByRole("group", { name: "Ways to build it" }),
+      screen.queryByRole("radiogroup", { name: "Ways to build it" }),
     ).toBeNull();
     expect(container.querySelector("textarea")).not.toBeNull();
     expect(container.querySelector(".hdr .spec-mark")).toHaveTextContent(

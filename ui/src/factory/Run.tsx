@@ -8,9 +8,8 @@ import type {
   Provider,
 } from "../api/types.gen";
 import { modelLabel } from "../composer/catalog";
-import { summary, timeOf, unitLabel } from "../course/model";
+import { covered, isGoStep, summary, timeOf, unitLabel } from "../course/model";
 import { useStepName } from "../course/Marks";
-import { covered, isGoStep } from "../course/order";
 import {
   calendarDay,
   formatCompact,
@@ -62,8 +61,8 @@ function stepClass(st: StepLine): string {
   return "skip";
 }
 
-// useTag is the word beside a step whose stamp does not hold, as the slip
-// prints it; undefined for every other.
+// useTag is the word beside a step whose stamp does not hold;
+// undefined for every other.
 function useTag(st: StepLine): string | undefined {
   const { t } = useTranslation("course");
   const state = st.step.state;
@@ -600,7 +599,7 @@ export function Run({
     !run.steps.some((s) => stepClass(s) === "run");
   const earlier = run.earlier;
   const earlierLabel = earlier
-    ? tc("wo.earlier", { count: earlier.cycles })
+    ? tc("earlier", { count: earlier.cycles })
     : undefined;
 
   return (

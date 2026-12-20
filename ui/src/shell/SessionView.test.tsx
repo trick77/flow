@@ -458,7 +458,7 @@ describe("SessionView", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Fix flaky test" }));
     expect(openSession).toHaveBeenCalledWith("s1");
-    // Its main session steers no course: no slip, the chip and the bar.
+    // Its main session steers no course: the chip and the bar.
     expect(screen.queryByRole("navigation", { name: "Work order" })).toBeNull();
     expect(screen.getByText("read-only")).toBeInTheDocument();
     expect(
@@ -547,12 +547,11 @@ describe("SessionView", () => {
       return { container, openSession, es };
     }
 
-    it("opens an orchestrator as the factory view, not the slip", async () => {
-      const { container } = open(lead({ steps }, "factory-open"));
+    it("opens an orchestrator as the factory view", async () => {
+      open(lead({ steps }, "factory-open"));
       await screen.findByText("Run");
       expect(screen.getByText("Summary")).toBeInTheDocument();
       expect(screen.getByText("Next")).toBeInTheDocument();
-      expect(container.querySelector(".wo-col-in")).toBeNull();
       expect(viewTab("Factory")).toBeChecked();
       fireEvent.click(viewTab("Conversation"));
       expect(screen.getByRole("log")).toBeVisible();
@@ -1153,7 +1152,7 @@ describe("SessionView", () => {
     });
   });
 
-  describe("the work order on every page of it", () => {
+  describe("a task's sessions around each other", () => {
     const at = "2026-12-15T07:31:00Z";
     const step = (
       id: CourseStep["id"],
@@ -1259,19 +1258,10 @@ describe("SessionView", () => {
       live(kid.id);
       return container;
     };
-    const slipOfPage = (c: HTMLElement) =>
-      c.querySelector(".wo-col-in > nav") as HTMLElement;
-    const rowNames = (slip: HTMLElement) =>
-      [...slip.querySelectorAll(".wo-row .wo-nm")].map((e) => e.textContent);
-    // The order's rows by name, a count beside: the spec's planning, the
-    // build's own steps.
-    const ROWS = ["Planv3", "Plan check", "Units1/2", "Merge"];
-
-    it("shows an orchestrator's child its stream and recap, without the slip", async () => {
+    it("shows an orchestrator's child its stream and recap", async () => {
       const openSession = vi.fn();
-      const container = child(unitKid, build, sessions, openSession);
+      child(unitKid, build, sessions, openSession);
       await screen.findByText("On it");
-      expect(slipOfPage(container)).toBeNull();
       expect(screen.getByText("read-only")).toHaveClass("spec-mark");
       expect(
         screen.getAllByText("The step reads the target now.").length,
@@ -1280,28 +1270,8 @@ describe("SessionView", () => {
       expect(
         screen.getByText("Started by the build. Talk to the build session."),
       ).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: "Open the build" }));
+      fireEvent.click(screen.getByRole("button", { name: "Open the factory" }));
       expect(openSession).toHaveBeenLastCalledWith("wo-build");
-    });
-
-    it("shows an orchestrator lead as the factory view while its child has no slip", async () => {
-      const kid = child(unitKid, build, sessions);
-      await screen.findByText("On it");
-      expect(slipOfPage(kid)).toBeNull();
-      cleanup();
-      const { container } = render(
-        <SessionView
-          session={build}
-          sessions={sessions}
-          started={[unitKid]}
-          sandbox={{ state: "warm" }}
-          EventSource={FakeEventSource}
-        />,
-      );
-      live("wo-build");
-      await screen.findByText("Run");
-      expect(container.querySelector(".factory")).not.toBeNull();
-      expect(slipOfPage(container)).toBeNull();
     });
 
     it("leads a plan check of an unbuilt spec to the spec", async () => {
@@ -1318,11 +1288,8 @@ describe("SessionView", () => {
         reviewRole: "plan-reviewer",
       } as SessionSummary;
       const openSession = vi.fn();
-      const container = child(check, own, [own, check], openSession);
+      child(check, own, [own, check], openSession);
       await screen.findByText("On it");
-      expect(
-        within(slipOfPage(container)).getByText("This session"),
-      ).toBeInTheDocument();
       expect(
         screen.getByText("Started by the spec. Talk to the spec session."),
       ).toBeInTheDocument();
@@ -1332,7 +1299,7 @@ describe("SessionView", () => {
       expect(openSession).toHaveBeenCalledWith("wo-spec2");
     });
 
-    it("shows a child of an orchestrator without a slip", async () => {
+    it("words a helper of an orchestrator as any started session", async () => {
       const stray = {
         ...session,
         id: "wo-stray",
@@ -1341,16 +1308,15 @@ describe("SessionView", () => {
       } as SessionSummary;
       const container = child(stray, build, [...sessions, stray]);
       await screen.findByText("On it");
-      expect(slipOfPage(container)).toBeNull();
       expect(container.querySelector(".factory")).toBeNull();
       expect(
         screen.getByText("Started by the build. Talk to the build session."),
       ).toBeInTheDocument();
     });
 
-    it("shows a built spec the build's slip, Planning marked, and where its plan went", async () => {
+    it("leads a built spec to the factory that builds it", async () => {
       const openSession = vi.fn();
-      const { container } = render(
+      render(
         <OpenSession.Provider value={openSession}>
           <SessionView
             session={spec}
@@ -1363,16 +1329,9 @@ describe("SessionView", () => {
       );
       live("wo-spec");
       await screen.findByText("On it");
-      const slip = slipOfPage(container);
-      expect(rowNames(slip)).toEqual(ROWS);
-      const planning = within(slip).getByRole("region", { name: "Planning" });
-      expect(within(planning).getByText("this session")).toBeInTheDocument();
-      expect(
-        within(slip).getByText("Built in Target · claude-opus"),
-      ).toHaveClass("wo-foot");
-      fireEvent.click(within(slip).getByRole("button", { name: /^Units/ }));
-      expect(openSession).toHaveBeenCalledWith("wo-build");
       expect(screen.getByText(shellEn.frozenBuilt)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Open the factory" }));
+      expect(openSession).toHaveBeenCalledWith("wo-build");
     });
 
     describe("a spec built simply: the build only ships", () => {
@@ -1396,27 +1355,6 @@ describe("SessionView", () => {
         id: "wo-sspec",
         builtBy: "wo-simple",
       } as SessionSummary;
-
-      it("keeps its own slip, says where its plan went, and stays frozen", async () => {
-        const list = [own, simple];
-        const { container } = render(
-          <SessionView
-            session={own}
-            sessions={list}
-            links={specLinks(own, list)}
-            sandbox={{ state: "warm" }}
-            EventSource={FakeEventSource}
-          />,
-        );
-        live("wo-sspec");
-        await screen.findByText("On it");
-        const slip = slipOfPage(container);
-        expect(rowNames(slip)).toEqual(["Planv3", "Plan check"]);
-        expect(
-          within(slip).getByText("Built in Simple · claude-opus"),
-        ).toHaveClass("wo-foot");
-        expect(screen.getByText(shellEn.frozenBuilt)).toBeInTheDocument();
-      });
 
       it("waits on nobody where its course last stood: no wait line, no you, nothing runs", async () => {
         const stood: Course[] = [
@@ -1453,15 +1391,12 @@ describe("SessionView", () => {
           await screen.findByText("On it");
           expect(screen.getByText(shellEn.frozenBuilt)).toBeInTheDocument();
           expect(container.querySelector(".wl")).toBeNull();
-          const slip = slipOfPage(container);
-          expect(slip.querySelector(".s-you, .s-running")).toBeNull();
-          expect(slip.querySelector(".current, .at")).toBeNull();
           cleanup();
           FakeEventSource.reset();
         }
       });
 
-      it("leads its plan check to the build to talk to, on the spec's slip", async () => {
+      it("leads its plan check to the build to talk to", async () => {
         const check = {
           ...session,
           id: "wo-scheck",
@@ -1470,11 +1405,8 @@ describe("SessionView", () => {
           reviewRole: "plan-reviewer",
         } as SessionSummary;
         const openSession = vi.fn();
-        const container = child(check, own, [own, simple, check], openSession);
+        child(check, own, [own, simple, check], openSession);
         await screen.findByText("On it");
-        const slip = slipOfPage(container);
-        expect(rowNames(slip)).toEqual(["Planv3", "Plan check"]);
-        expect(within(slip).getByText("This session")).toBeInTheDocument();
         expect(screen.getByText(shellEn.childSpecBuilt)).toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: "Open the build" }));
         expect(openSession).toHaveBeenLastCalledWith("wo-simple");
@@ -1493,7 +1425,7 @@ describe("SessionView", () => {
         spans: [{ step: "spec", seq: 1, at }],
       };
 
-      it("shows the spec step in the Run card, not on a work-order slip", async () => {
+      it("shows the spec step in the Run card", async () => {
         const lead = {
           ...build,
           id: "wo-factory-spec",
@@ -1512,41 +1444,11 @@ describe("SessionView", () => {
         );
         await screen.findByText("Run");
         expect(container.querySelector(".factory")).not.toBeNull();
-        expect(slipOfPage(container)).toBeNull();
         expect(
           screen.getByText("Spec", { selector: ".tl-step" }),
         ).toBeInTheDocument();
         expect(openSession).not.toHaveBeenCalled();
       });
-    });
-
-    it("says under an open revision's slip where its plan goes", async () => {
-      const revision = {
-        ...session,
-        id: "wo-rev",
-        title: "Target v4",
-        kind: "spec",
-        revisionOf: "wo-build",
-        status: "plan",
-        course: specCourse,
-      } as SessionSummary;
-      const list = [...sessions, revision];
-      const { container } = render(
-        <SessionView
-          session={revision}
-          sessions={list}
-          links={specLinks(revision, list)}
-          sandbox={{ state: "warm" }}
-          EventSource={FakeEventSource}
-        />,
-      );
-      live("wo-rev");
-      await screen.findByText("On it");
-      expect(
-        within(slipOfPage(container)).getByText(
-          "Will be sent to the build session when approved",
-        ),
-      ).toHaveClass("wo-foot");
     });
 
     it("shows the build's units in the factory view", async () => {
@@ -1562,7 +1464,6 @@ describe("SessionView", () => {
       live("wo-build");
       await screen.findByText("Run");
       expect(container.querySelector(".factory")).not.toBeNull();
-      expect(slipOfPage(container)).toBeNull();
       expect(
         screen.getByText("Units", { selector: ".tl-step" }),
       ).toBeInTheDocument();

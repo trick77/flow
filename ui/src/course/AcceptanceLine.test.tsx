@@ -2,7 +2,6 @@ import { fireEvent, render, screen } from "@testing-library/react";
 
 import type { Course, CourseStep, SessionSummary } from "../api/types.gen";
 import { now, shownCurrent } from "./model";
-import { orderOf, slipOf } from "./order";
 import { resultData, resultPrint } from "./results/data";
 import { WaitLine, waitOf } from "./WaitLine";
 
@@ -72,24 +71,6 @@ describe("acceptance", () => {
         }),
       ).toEqual({ kind: "merge", repo: undefined });
     }
-  });
-
-  it("stands in Inspection between the code review and the gate", () => {
-    const s = session(build("done"));
-    const slip = slipOf(orderOf(s, [s])!, { started: [] });
-    expect(
-      slip.stations
-        .find((x) => x.station === "inspection")
-        ?.rows.map((r) => r.id),
-    ).toEqual(["code_review", "acceptance", "gate"]);
-  });
-
-  it("stamps a check nobody ran open, no alarm for its station", () => {
-    const s = session(build("missing"));
-    const slip = slipOf(orderOf(s, [s])!, { started: [] });
-    const at = slip.stations.find((x) => x.station === "inspection");
-    expect(at?.rows.find((r) => r.id === "acceptance")?.stamp).toBe("open");
-    expect(at?.stamp).toBe("open");
   });
 
   it("has a result once answered, a further answer is a new one", () => {

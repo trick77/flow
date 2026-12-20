@@ -12,7 +12,7 @@ import { timeOf } from "../course/model";
 import { formatDateTime } from "../i18n/format";
 import { WayMeta, type WayView } from "./Way";
 
-// Recap is a session's own recap as the work order shows it. pinned: the
+// Recap is a session's own recap. pinned: the
 // sandbox is down, the timeline cannot be read, so the narrow form's panel
 // starts open and stands in the page instead of floating over it. way: how
 // the session was started, a line of the meta above the time.
@@ -45,8 +45,7 @@ function Meta({
 }
 
 // The lines the closed note shows: --recap-lines, .recap-text.clamp's
-// line-clamp (4; 1 in a short column, 6 where the column has room); this
-// where the style does not say.
+// line-clamp (6 beside the stream); this where the style does not say.
 const RECAP_LINES = 4;
 
 // clamped says whether the recap's text runs past the closed note's lines:
@@ -65,9 +64,9 @@ export function clamped(el: HTMLElement): boolean | undefined {
   return el.clientHeight > line * lines + 1;
 }
 
-// RecapNote is the recap on top of the column beside the stream, on a pane
-// wide enough for it: four lines (six where the column grants them), "Show
-// more" for the rest when there is any.
+// RecapNote is the recap beside the stream or on a page's side, where there
+// is room for it: four lines (the place can set more), "Show more" for the
+// rest when there is any.
 // It opens by itself when the sandbox goes down (pinned), as the narrow
 // line's panel does: the stream cannot be read then.
 export function RecapNote({ recap }: { recap: Recap }) {
@@ -117,13 +116,7 @@ export function RecapNote({ recap }: { recap: Recap }) {
       fonts?.removeEventListener?.("loadingdone", measure);
     };
   }, [recap.text, open]);
-  // No recap yet, a column already (the slip): the way stands alone on top.
-  if (!recap.text)
-    return recap.way ? (
-      <div className="recap-way-only">
-        <Meta way={recap.way} />
-      </div>
-    ) : null;
+  if (!recap.text) return null;
   const foot = more || recap.at || recap.way;
   return (
     <aside

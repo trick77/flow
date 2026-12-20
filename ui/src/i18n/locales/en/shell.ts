@@ -16,6 +16,7 @@ export const shell = {
   frozenSuperseded:
     "This spec is superseded by a later revision. Talk to its build session.",
   openBuild: "Open the build",
+  openFactory: "Open the factory",
   // A started session's bar in place of the composer: who started it, the
   // session to talk to, and the way there.
   childBuild: "Started by the build. Talk to the build session.",

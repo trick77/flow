@@ -38,7 +38,6 @@ describe("StepMarker", () => {
         wait={o.wait ?? false}
         rest={o.rest}
         newest
-        current
         onToggle={() => {}}
       />,
     );
@@ -186,7 +185,6 @@ const timeOfMarker = (m: MarkerItem, wait = false, newest = false) => {
       open
       wait={wait}
       newest={newest}
-      current
       onToggle={() => {}}
     />,
   );
@@ -196,7 +194,7 @@ const timeOfMarker = (m: MarkerItem, wait = false, newest = false) => {
 describe("StepMarker", () => {
   it("stamps a finished pass with its end, then what it took", () => {
     const t = timeOfMarker(marker({ end: todayAt(7, 45).toISOString() }));
-    const stamp = t.querySelector(".wo-stamp.s-done");
+    const stamp = t.querySelector(".mk-stamp");
     expect(stamp).toHaveTextContent(formatTime(todayAt(7, 45)));
     expect(stamp?.nextElementSibling).toHaveTextContent("14m 00s");
     expect(t).not.toHaveTextContent(formatTime(todayAt(7, 31)));
@@ -210,28 +208,21 @@ describe("StepMarker", () => {
         end: end.toISOString(),
       }),
     );
-    const stamp = t.querySelector(".wo-stamp.s-done");
+    const stamp = t.querySelector(".mk-stamp");
     expect(stamp).toHaveTextContent(formatDayShort("2020-03-04"));
     expect(stamp).not.toHaveTextContent(formatTime(end));
   });
 
   it("shows a running pass's bare start time", () => {
     const t = timeOfMarker(marker({}));
-    expect(t.querySelector(".wo-stamp")).toBeNull();
+    expect(t.querySelector(".mk-stamp")).toBeNull();
     expect(t.textContent).toBe(formatTime(todayAt(7, 31)));
   });
 
   it("names the pass's model after the step, none for a step no model runs", () => {
     const at = (m: MarkerItem) => {
       const { container, unmount } = render(
-        <StepMarker
-          item={m}
-          open
-          wait={false}
-          newest
-          current
-          onToggle={() => {}}
-        />,
+        <StepMarker item={m} open wait={false} newest onToggle={() => {}} />,
       );
       const text = container.querySelector(".mk-m")?.textContent;
       unmount();
@@ -247,37 +238,6 @@ describe("StepMarker", () => {
     expect(at(marker({ step: "gate" }))).toBeUndefined();
   });
 
-  it("carries its step's key, not its pass's, for the slip", () => {
-    const m = marker({ step: "gate", repo: "trick77/flow" });
-    const { container } = render(
-      <StepMarker
-        item={m}
-        open
-        wait={false}
-        newest
-        current
-        onToggle={() => {}}
-      />,
-    );
-    const mk = container.querySelector(".mk") as HTMLElement;
-    expect(mk).toHaveAttribute("data-step", "gate@trick77/flow");
-    expect(mk.id).toBe("mk-m1");
-  });
-
-  it("carries no step key for the slip as an earlier cycle's pass", () => {
-    const { container } = render(
-      <StepMarker
-        item={marker({ step: "release" }, "done")}
-        open
-        wait={false}
-        newest
-        current={false}
-        onToggle={() => {}}
-      />,
-    );
-    expect(container.querySelector(".mk")).not.toHaveAttribute("data-step");
-  });
-
   it("stamps no done on the newest pass of a step that is not done", () => {
     const end = todayAt(7, 45).toISOString();
     for (const state of ["refused", "failed", "missing"] as const) {
@@ -286,7 +246,7 @@ describe("StepMarker", () => {
         false,
         true,
       );
-      expect(t.querySelector(".wo-stamp.s-done")).toBeNull();
+      expect(t.querySelector(".mk-stamp")).toBeNull();
       expect(t).toHaveTextContent(`${formatTime(todayAt(7, 31))} · 14m 00s`);
     }
   });
@@ -294,18 +254,18 @@ describe("StepMarker", () => {
   it("stamps the newest pass of a done step, an earlier one of any", () => {
     const end = todayAt(7, 45).toISOString();
     const done = timeOfMarker(marker({ end }, "done"), false, true);
-    expect(done.querySelector(".wo-stamp.s-done")).toHaveTextContent(
+    expect(done.querySelector(".mk-stamp")).toHaveTextContent(
       formatTime(todayAt(7, 45)),
     );
     const earlier = timeOfMarker(marker({ step: "gate", end }, "failed"));
-    expect(earlier.querySelector(".wo-stamp.s-done")).toHaveTextContent(
+    expect(earlier.querySelector(".mk-stamp")).toHaveTextContent(
       formatTime(todayAt(7, 45)),
     );
   });
 
   it("shows no stamp while the pass waits on the owner", () => {
     const t = timeOfMarker(marker({ end: todayAt(7, 45).toISOString() }), true);
-    expect(t.querySelector(".wo-stamp")).toBeNull();
+    expect(t.querySelector(".mk-stamp")).toBeNull();
     // toHaveTextContent: the duration's spaces may be non-breaking.
     expect(t).toHaveTextContent(`${formatTime(todayAt(7, 31))} · 14m 00s`);
   });

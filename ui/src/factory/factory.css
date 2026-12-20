@@ -139,10 +139,6 @@
   display: none;
 }
 
-.factory .d-side > .recap-way-only {
-  display: none;
-}
-
 @media (min-width: 1080px) {
   .factory .d-grid {
     grid-template-columns: minmax(0, 1fr) 260px;
@@ -152,9 +148,6 @@
   }
   .factory .d-side > .recap-note {
     display: flex;
-  }
-  .factory .d-side > .recap-way-only {
-    display: block;
   }
 }
 

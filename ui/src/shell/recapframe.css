@@ -1,0 +1,92 @@
+/* The recap beside the stream (RecapFrame.tsx). The pane (.rf-host, the
+   session's .center-body) is the container: with room for it, a margin right
+   beside the stream holds the recap, stream and margin centred together; else
+   the recap line stands above the stream. The container sits below the header:
+   the header's phone menu is position: fixed, and a container is the
+   containing block of its fixed descendants. */
+.rf-host {
+  container: rf-host / inline-size;
+}
+/* The band above the stream, the stage and the margin; the terminal drawer
+   stays below it. */
+.rf-frame {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+.rf-stage {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+.rf-top {
+  position: relative;
+  z-index: 3;
+  flex: 0 0 auto;
+  padding: 8px 16px 9px;
+  border-bottom: 1px solid var(--color-border-faint);
+}
+.rf-top-in {
+  position: relative;
+  max-width: 760px;
+  margin: 0 auto;
+}
+.rf-col {
+  display: none;
+}
+
+/* The stream's 760px column, 24px and the 190px margin are one 974px block,
+   centred in the pane: the margin starts 297px right of the pane's centre
+   (784 - 487). The scroller's right padding moves the stream there: its
+   column, the composer's dock and the wait line centre in its content box, at
+   (16px + pane - 230px) / 2. The gutter stays on both edges, so that holds
+   with or without a classic scrollbar, which keeps the pane's right edge.
+   From 15 + 16 + 760 + 24 + 190 + 16 + 15 = 1036px (gutters at 15px). */
+@container rf-host (min-width: 1036px) {
+  .rf-top {
+    display: none;
+  }
+  /* From under the header to above the pane's foot; the empty rest of it lets
+     clicks and the wheel through to the stream. */
+  .rf-col {
+    display: flex;
+    position: absolute;
+    top: 12px;
+    left: calc(50% + 297px);
+    z-index: 2;
+    flex-direction: column;
+    width: 190px;
+    height: calc(100% - 24px);
+    pointer-events: none;
+  }
+  /* Only as high as the recap: its hairline ends with it. */
+  .rf-col-in {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    min-height: 0;
+    padding: 0 4px 0 16px;
+    border-left: 1px solid var(--color-border);
+    pointer-events: auto;
+  }
+  .rf-col .recap-note {
+    --recap-lines: 6;
+  }
+  .rf-stage.columned > .timeline {
+    padding-right: 230px;
+  }
+  /* The notice stands in the stage above the scroller: on the stream's
+     column too. */
+  .rf-stage > .confirm.sandbox-notice {
+    align-self: center;
+    width: 100%;
+    max-width: 760px;
+  }
+  .rf-stage.columned > .confirm.sandbox-notice {
+    margin-right: 230px;
+  }
+}
