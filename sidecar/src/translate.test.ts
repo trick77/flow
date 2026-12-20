@@ -39,6 +39,7 @@ import {
 import { draftErrors, fixtureLines } from "./testing/schema.js";
 import { toolKind } from "./tools.js";
 import {
+  DOCUMENT_DATA_OMITTED,
   IMAGE_DATA_OMITTED,
   MAX_BLOCK_COUNTS,
   Translator,
@@ -1681,6 +1682,48 @@ describe("passed-through messages", () => {
           data: IMAGE_DATA_OMITTED,
           bytes: png.length,
         },
+      },
+      { type: "text", text: "look" },
+    ]);
+  });
+
+  it("carry no document bytes: a replay with a PDF after its turn ended", () => {
+    const pdf = Buffer.from("%PDF-1.4\n1 0 obj\n");
+    const data = pdf.toString("base64");
+    const replay = {
+      ...base,
+      type: "user",
+      parent_tool_use_id: null,
+      isReplay: true,
+      message: {
+        role: "user",
+        content: [
+          {
+            type: "document",
+            source: { type: "base64", media_type: "application/pdf", data },
+            title: "spec.pdf",
+          },
+          { type: "text", text: "look" },
+        ],
+      },
+    } as unknown as SDKMessage;
+    const drafts = valid(translator().translate(replay, undefined).drafts);
+    expect(drafts).toHaveLength(1);
+    expect(drafts[0].kind).toBe("provider.passthrough");
+    // The base64 is not in the emitted event, the user's text is.
+    expect(JSON.stringify(drafts[0])).not.toContain(data);
+    expect(JSON.stringify(drafts[0])).toContain("look");
+    const raw = (drafts[0].data as { raw: SDKUserMessage }).raw;
+    expect(raw.message.content).toEqual([
+      {
+        type: "document",
+        source: {
+          type: "base64",
+          media_type: "application/pdf",
+          data: DOCUMENT_DATA_OMITTED,
+          bytes: pdf.length,
+        },
+        title: "spec.pdf",
       },
       { type: "text", text: "look" },
     ]);
