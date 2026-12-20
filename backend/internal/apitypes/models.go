@@ -16,3 +16,7 @@ const (
 
 // ModelAliasOpus is Claude Code's own alias for its current Opus, not a model id.
 const ModelAliasOpus = "opus"
+
+// InheritingSubagent is the agent type that runs on an orchestrator's own model though its composition does not name
+// it; every other such type runs on ModelAliasOpus. The host sets it, the usage's cost shares follow it.
+const InheritingSubagent = "Plan"

@@ -268,6 +268,41 @@ func TestUsage_subagentShares(t *testing.T) {
 	}
 }
 
+// An orchestrator's roles name their models: a search on Sonnet costs what Sonnet did, though it read more tokens than
+// the review on Opus. One no role names runs on Opus too (the host's policy) and shares that, not the orchestrator's.
+func TestUsage_subagentShares_orchestrator(t *testing.T) {
+	r := newRig(t)
+	r.session(t, "s1", "claude", "api_key")
+	r.exec(t, `UPDATE sessions SET role = 'orchestrator', composition = ? WHERE id = 's1'`, apitypes.Orchestrated)
+	r.turn(t, metering.Turn{SessionID: "s1", Seq: 10, Turn: "t1", Provider: "claude", Model: apitypes.ModelFable,
+		CostUSD: usd(3)})
+	for model, cost := range map[string]float64{apitypes.ModelFable: 1.8, apitypes.ModelOpus: 1, apitypes.ModelSonnet: 0.2} {
+		r.model(t, metering.TurnModel{SessionID: "s1", Seq: 10, Turn: "t1", Provider: "claude", Model: model,
+			InputTokens: 100, CostUSD: usd(cost)})
+	}
+	for i, x := range []metering.Subagent{
+		{AgentType: "Explore", Tokens: intp(900)},
+		{AgentType: "code-reviewer", Tokens: intp(300)},
+		{AgentType: "acceptance-reviewer", Tokens: intp(100)},
+		{AgentType: "general-purpose", Tokens: intp(400)},
+	} {
+		x.ID, x.ToolID, x.Seq, x.Turn, x.DurationMs = x.AgentType, x.AgentType, int64(i+2), "t1", 100
+		x.SessionID, x.ProjectID, x.StartedAt, x.EndedAt, x.Status = "s1", "p1", t0, t0, "ok"
+		if err := r.meter.RecordSubagent(t.Context(), x); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u := r.get(t, "s1")
+	if len(u.Turns) != 1 || len(u.Turns[0].Subagents) != 4 {
+		t.Fatalf("turns %+v", u.Turns)
+	}
+	var got []*float64
+	for _, x := range u.Turns[0].Subagents {
+		got = append(got, x.CostUSD)
+	}
+	sameShares(t, "shares", got, []*float64{usd(0.2), usd(0.375), usd(0.125), usd(0.5)})
+}
+
 // asOf is the latest turn end over the session's own and its started sessions' turns, with or without turns; a
 // session with no turns has none.
 func TestUsage_asOf(t *testing.T) {

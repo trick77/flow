@@ -2177,8 +2177,8 @@ export interface UsageSubagent {
   /** Absent: not reported, not zero. */
   tokens?: number;
   /**
-   * Its share of the turn's cost, split by tokens, by duration where none were reported: an estimate,
-   * never exact. Absent: none.
+   * Its share of the turn's cost, of its own model's where the session's composition names that: split
+   * by tokens, by duration where none were reported, so an estimate. Absent: none.
    */
   costUsd?: number;
   /** The call's status: ok, error, denied or interrupted. */
