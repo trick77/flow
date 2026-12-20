@@ -240,6 +240,20 @@ describe("a build's planning", () => {
     expect(passes[1]).not.toHaveTextContent("MiMo");
   });
 
+  it("shows the check's passes though its reviewers are no longer listed", () => {
+    const c = show(
+      planned({
+        steps: [plan, check("done", { read: 2 })],
+        spans: [
+          { step: "plan_check", seq: 2, at: T("13:20"), end: T("13:25") },
+          { step: "plan_check", seq: 3, at: T("13:30"), end: T("13:40") },
+        ],
+      }),
+    );
+    expect(row(c, 0).querySelector("details")).toHaveAttribute("open");
+    expect(row(c, 0).querySelectorAll(".kid.pass")).toHaveLength(2);
+  });
+
   it("says no counts for a course logged before they were", () => {
     const c = show(
       planned({ steps: [plan, check("done", { read: 1 })] }, [

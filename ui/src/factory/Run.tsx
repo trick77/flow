@@ -375,11 +375,35 @@ function ReviewerRow({
   );
 }
 
+// lastOf is when the last of them began, in ms; -Infinity for none.
+const lastOf = (lines: readonly { at: string }[]) =>
+  Math.max(
+    ...lines.map((l) => Date.parse(l.at)).filter((t) => !Number.isNaN(t)),
+  );
+
+// lastIn is when the last thing under a step began. The rounds of a spec's
+// mock do not count: who checked the spec shows without a click, not they.
+const lastIn = (st: StepLine) =>
+  lastOf(
+    st.planning && st.step.id === "mock" ? st.runs : [...st.runs, ...st.passes],
+  );
+
+// newestRun is when the newest run of all began, and its step.
+function newestRun(steps: readonly StepLine[]) {
+  let newest: { key?: string; at: number } = { at: -Infinity };
+  for (const s of steps) {
+    const at = lastOf(s.runs);
+    if (at > -Infinity && at >= newest.at) newest = { key: s.key, at };
+  }
+  return newest;
+}
+
 function StepRow({
   course,
   st,
   waitKey,
   live,
+  newest,
   word,
   catalog,
 }: {
@@ -389,6 +413,8 @@ function StepRow({
   // The run stands here and works, whatever the step's own state: a step is
   // pending until its first pass begins, well after the work on it.
   live: boolean;
+  // No run of another step began after the last thing in this one.
+  newest: boolean;
   word: ReactNode;
   catalog: AgentCatalog | undefined;
 }) {
@@ -400,14 +426,20 @@ function StepRow({
   const tone = preparing ? "run" : stepClass(st);
   const running =
     preparing || st.step.state === "running" || st.step.state === "ci";
-  // Who checked the spec shows without a click (owner decision).
-  const [open, setOpen] = useState(
-    running || (st.planning === true && st.step.id === "plan_check"),
-  );
+  // A step stands open while it or a run of it works and until a later one has
+  // runs of its own; with a failure in it for good (owner decision). The
+  // owner's own fold holds, a closed one until the step starts again.
+  const unfolded =
+    running ||
+    newest ||
+    tone === "fail" ||
+    st.runs.some((r) => r.state !== "done");
+  const [folded, setFolded] = useState<boolean>();
+  const open = folded === undefined ? unfolded : !folded;
   const [wasRunning, setWasRunning] = useState(running);
   if (running !== wasRunning) {
     setWasRunning(running);
-    if (running) setOpen(true);
+    if (running && folded) setFolded(undefined);
   }
 
   const stated = useFact(st, course, st.key === waitKey);
@@ -518,7 +550,15 @@ function StepRow({
       <StepTime at={st.at} />
       <div className="tl-body">
         {expandable ? (
-          <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+          <details
+            open={open}
+            // It fires for the step's own folding too: only a state the
+            // step did not ask for is the owner's.
+            onToggle={(e) => {
+              const now = e.currentTarget.open;
+              if (now !== open) setFolded(!now);
+            }}
+          >
             <summary className="tl-line">{line}</summary>
             <ul className="subs">
               {st.passes.map((p) => (
@@ -595,6 +635,17 @@ export function Run({
     hold && heldAt !== undefined && run.steps.some((s) => s.key === heldAt);
   if (!stay && heldAt !== wordNow) setHeldAt(wordNow);
   const wordAt = stay ? heldAt : wordNow;
+  // The newest run, never going back: a subagent that ended is gone from its
+  // step until the turn's usage is in, a background one for good. Its step
+  // must not fold for that, nor the one before open again.
+  const runNow = newestRun(run.steps);
+  const [lastRun, setLastRun] = useState(runNow);
+  // At the same time under another step: a run the course counts by now.
+  if (
+    runNow.at > lastRun.at ||
+    (runNow.at === lastRun.at && runNow.key !== lastRun.key)
+  )
+    setLastRun(runNow);
   // Shipping begins on the owner's word only: without it the work is not on
   // the merge that comes next, nor on a deploy whose release CI still cuts.
   const at = run.steps.find((s) => s.key === here);
@@ -631,6 +682,10 @@ export function Run({
             st={st}
             waitKey={waitKey}
             live={st.key === liveKey}
+            newest={
+              st.key === lastRun.key ||
+              (lastIn(st) > -Infinity && lastIn(st) >= lastRun.at)
+            }
             word={st.key === wordAt ? word : undefined}
             catalog={catalog}
           />
