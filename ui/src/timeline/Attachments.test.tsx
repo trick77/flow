@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 
 import type { Attachment } from "../contract/events.gen";
 import { resources } from "../i18n/resources";
@@ -183,7 +189,46 @@ describe("AttachmentThumbs", () => {
       "/api/sessions/s1/attachments/p",
     ]);
     expect(create).toHaveBeenCalledTimes(1);
-    expect(revoke).toHaveBeenCalledWith("blob:test/1");
+  });
+
+  it("keeps the download's URL until a timer revokes it", async () => {
+    vi.useFakeTimers();
+    try {
+      const clicks: string[] = [];
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(
+        function (this: HTMLAnchorElement) {
+          clicks.push(this.download);
+        },
+      );
+      fetchMock.mockImplementation(() => Promise.resolve(pdfRes()));
+      render(
+        <AttachmentThumbs
+          sessionId="s1"
+          attachments={[pdf("p", "spec.pdf")]}
+        />,
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: en.timeline.attachmentDownload.replace("{{name}}", "spec.pdf"),
+        }),
+      );
+      // The read is a promise chain: let it answer, nothing is waited out.
+      const settle = () =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(0);
+        });
+      await settle();
+      await settle();
+      expect(clicks).toEqual(["spec.pdf"]);
+      expect(revoke).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(40_000);
+      });
+      expect(revoke).toHaveBeenCalledWith("blob:test/1");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("downloads a PDF again on a click after a failure that is not not_found", async () => {
