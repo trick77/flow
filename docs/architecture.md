@@ -3222,7 +3222,7 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   `ship.yaml` reads `off` again; it shows in the pull request's diff.
 - A repository whose own CI releases on a push to its default branch (its workflows: such a trigger plus a release
   job) shows release `ci` once merged, no release button: no command of the agent's releases it. Its release step
-  says so (`selfRelease`) as soon as the host read the workflows, before the merge too, so the slip's go never
+  says so (`selfRelease`) as soon as the host read the workflows, before the merge too, so the go never
   promises a release command there. A version tag on
   origin that holds the merged commit stamps it `done`; the host reads tags right after the merge, at turn end and
   every 60 s while one waits, up to 30 min per merge. Every other repository's release closes the same way when no
@@ -3236,34 +3236,35 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   on the HEAD of the repository the command merges in (unknown: the first with commits of its own).
 - The guard is a default, not a setting: the owner's pass is the one way past it, per commit.
 - The session page is one timeline in time. Each pass of a step (`course.spans`) sets a marker where it began: a
-  divider with the step, its model, its fact and, once done, the slip's stamp. A marker folds its section, the items
+  divider with the step, its model, its fact and, once done, its stamp. A marker folds its section, the items
   up to the next marker; open by default are the newest one and those holding something from the owner's last word on.
   A step's result stands where its pass made it, in full only as the step's newest. What waits on the owner leaves a
   trace where it came and shows last. A course without spans (none begun, an older host) sets no markers.
   An orchestrator's conversation, beside its factory view, has neither markers nor results: the talk, the tool groups
   and what waits on the owner.
-- Beside the stream, in its margin, the slip ("The work order" below) lists the stations with their steps, marks the
-  step in view and leads to where a step happened; on a narrow pane the four stations stand in a row above the stream.
+- The session's recap stands in the margin beside the stream, on a narrow pane in a line above it.
+- A spec session with a plan has two views, Spec and Conversation, and opens on Spec: the newest plan as a page, the
+  passages changed since the version before marked, the next step (approve, ask for changes, how to build), the build
+  it went to and each plan reviewer with its objections beside it. The conversation shows every version as a short
+  card. A message sent from the composer switches to the conversation; nothing else switches by itself: a plan that
+  waits while the conversation shows puts a dot on "Spec". Without a plan there is only the conversation.
+- The plan button in the header shows the newest plan in every session that has one; a build shows its spec's.
 - A line at the stream's end says what the course waits on the owner for and sends the next step (merge, release,
   deploy) as a plain message to the orchestrator: the guard still judges the merge.
 - The working row ("Thinking…") sits at the end of the stream, above the open asks; a folded section never hides it.
-- The work order: a task and every session on it (its spec, its build, the units and checks they start) share one
-  slip, the same stamps on each of their pages. Four stations hold the steps: Planning (spec, mock, mock review,
-  plan, plan check), Workshop (units, fixes: built there though they follow the review), Inspection (code review,
-  acceptance, gate: they check the work, a fix pushed after them opens the station again), Shipping (merge, release, deploy: the
-  steps the owner's go carries). The client derives the order from the listed sessions, no server part: a
-  started session's parent, a built spec's build (`builtBy`, or the build a sent revision went to), and on a build
-  the spec session its spec step names, whose plan steps fill Planning. An orchestrator's build shows the factory view
-  in place of the slip: there the same plan steps stand before its spec step, with each reviewer's model and objections.
-  After the spec step the view puts a Breakdown of its own, no step of the course: from the spec to the first step that begins,
-  while the orchestrator reads and splits the work and the units are still pending.
-  A check that read an older version ("stale") holds nothing up, after the approval either; a plan approved though its
-  reviewers could not be started reads "missing". What the planning cost is a figure of its own and part of the
-  total: the view's costs are the cost popover's, one reading for both. The session the owner talks to is the lead
-  (the build; a spec before it is built; a session alone); the others show its slip read-only. The sidebar row of a
-  steered course says the step the course stands at in the slip's words, its wait on the owner as a wait.
+- Four stations hold the steps: Planning (spec, mock, mock review, plan, plan check), Workshop (units, fixes: built
+  there though they follow the review), Inspection (code review, acceptance, gate: they check the work, a fix pushed
+  after them opens the station again), Shipping (merge, release, deploy: the steps the owner's go carries). An
+  orchestrator's build shows them as the factory view: there the spec session's plan steps stand before the build's
+  spec step, with each reviewer's model and objections. After the spec step the view puts a Breakdown of its own, no
+  step of the course: from the spec to the first step that begins, while the orchestrator reads and splits the work
+  and the units are still pending. A check that read an older version ("stale") holds nothing
+  up, after the approval either; a plan approved though its reviewers could not be started reads "missing". What the
+  planning cost is a figure of its own and part of the total: the view's costs are the cost popover's, one
+  reading for both. A started session links to the one that started it.
+  The sidebar row of a steered course says the station and the step it stands at, its wait on the owner as a wait.
 - The owner's go: one control sends "go through merge / release / deploy" as a message whose `go` the course keeps
-  (`course.updated` `go`), so the slip stamps the covered steps still open "next". A record for the UI only: the
+  (`course.updated` `go`), so the covered steps still open read "next". A record for the UI only: the
   agent reads the text, the note and the guard never read it. It holds while the turn begun after its message can
   still carry it out and ends with that turn: nothing starts a turn when a tag lands or a deploy ends, so a go left
   standing after it would promise what nobody does. It ends sooner with its target step done, a covered step failed
