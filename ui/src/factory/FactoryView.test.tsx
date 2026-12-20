@@ -346,6 +346,7 @@ describe("FactoryView", () => {
     ).toBeInTheDocument();
     expect(within(units).getByText("U1")).toBeInTheDocument();
     expect(within(units).getByText("Sonnet 5.5 · $1.21")).toBeInTheDocument();
+    expect(within(units).getByText(/done 13:51/)).toBeInTheDocument();
     expect(within(units).getByText("+412")).toBeInTheDocument();
     expect(within(units).getByText("−18")).toBeInTheDocument();
 
@@ -482,6 +483,70 @@ describe("FactoryView", () => {
     expect(
       within(latest).getByText(formatTime(new Date(at(13, 59)))),
     ).toBeInTheDocument();
+  });
+
+  it("words a waiting session with its wait text or waiting on you", () => {
+    const run = builtRun();
+    run.steps[2].runs.push(
+      {
+        kind: "session",
+        id: "u-wait",
+        sessionId: "u-wait",
+        title: "U5: Waiting without text",
+        state: "running",
+        waiting: true,
+        at: at(13, 45),
+      },
+      {
+        kind: "session",
+        id: "u-wait-doing",
+        sessionId: "u-wait-doing",
+        title: "U6: Waiting with text",
+        state: "running",
+        waiting: true,
+        doing: "Which key?",
+        at: at(13, 46),
+      },
+    );
+    render(view({ run }));
+    const units = stepRow("Units");
+    expect(within(units).getByText("waiting on you")).toBeInTheDocument();
+    expect(within(units).getByText("Which key?")).toBeInTheDocument();
+  });
+
+  it("prints done without a time when a run has no end", () => {
+    const run = builtRun();
+    run.steps[2].runs.push({
+      kind: "unit",
+      id: "u-noend",
+      title: "U5: No end yet",
+      model: "claude-sonnet",
+      state: "done",
+      at: at(13, 50),
+    });
+    render(view({ run }));
+    const units = stepRow("Units");
+    const row = within(units)
+      .getByText("No end yet")
+      .closest("li.kid") as HTMLElement;
+    expect(within(row).getByText("done")).toBeInTheDocument();
+    expect(within(row).queryByText(/done /)).toBeNull();
+  });
+
+  it("reads waiting statuses as waiting on you without a now", () => {
+    const { rerender } = render(
+      view({ session: session({ status: "plan" }), now: undefined }),
+    );
+    const headline = () =>
+      document.querySelector(".page-top .label-pill") as HTMLElement;
+    const summary = () =>
+      screen.getByText("Summary").closest(".box-card") as HTMLElement;
+    expect(headline()).toHaveTextContent("waiting on you");
+    expect(within(summary()).getByText("you")).toBeInTheDocument();
+
+    rerender(view({ session: session({ status: "working" }), now: undefined }));
+    expect(headline()).toHaveTextContent("working");
+    expect(within(summary()).getByText("nobody")).toBeInTheDocument();
   });
 
   it("renders the composer slot", () => {

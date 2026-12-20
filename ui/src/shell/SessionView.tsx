@@ -914,7 +914,7 @@ function FactoryHost({
   catalog,
   now,
   recap,
-  status,
+  asks,
   folded,
   shown,
   next,
@@ -927,7 +927,7 @@ function FactoryHost({
   catalog?: AgentCatalog;
   now: Now | undefined;
   recap: Recap;
-  status: SessionStatus;
+  asks: boolean;
   folded: Folded;
   shown: Folded;
   next: ReactNode;
@@ -967,7 +967,7 @@ function FactoryHost({
       recap={recap}
       latest={latestView}
       next={next}
-      asks={status === "question" || status === "approval"}
+      asks={asks}
       conversation={conversation}
       composer={composer}
       catalog={catalog}
@@ -1686,6 +1686,14 @@ function MainView({
     if (choose) nodes.push(choose);
     return nodes.length > 0 ? <>{nodes}</> : undefined;
   })();
+  const planWait =
+    wait?.kind === "plan" ||
+    wait?.kind === "recheck" ||
+    (course !== undefined && course.steps.some((s) => s.id === "plan"));
+  const factoryAsks =
+    status === "question" ||
+    status === "approval" ||
+    (status === "plan" && !planWait);
   const composerSlot = (
     <>
       {schedule && (
@@ -1941,7 +1949,7 @@ function MainView({
                 catalog={catalog}
                 now={courseNow}
                 recap={recap}
-                status={status}
+                asks={factoryAsks}
                 folded={folded}
                 shown={shown}
                 next={factoryNext}

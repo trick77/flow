@@ -8,10 +8,12 @@ export const factory = {
   statusWaiting: "waiting on you",
   statusDone: "done",
   statusFailed: "failed",
+  waitingOnYou: "waiting on you",
   workingThrough: "working, through {{step}}",
   // The Run card.
   run: "Run",
   runMeta: "model · cost",
+  done: "done",
   doneAt: "done {{at}}",
   running: "running",
   failed: "failed",

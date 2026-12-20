@@ -600,13 +600,26 @@ describe("SessionView", () => {
           within(latest()).getByText(/keep the composer on the page/),
         ).toBeInTheDocument(),
       );
+      const sent = vi.mocked(api.sendMessage).mock.calls[0][1]?.clientId ?? "";
       act(() => {
+        es.emit(
+          "flow",
+          mk(
+            "message.user",
+            {
+              messageId: sent,
+              text: "keep the composer on the page",
+              origin: "user",
+            },
+            { seq: 1, ts: at },
+          ),
+        );
         es.emit(
           "flow",
           mk(
             "assistant.text",
             { blockId: "b", text: "Noted: the composer stays docked." },
-            { seq: 1, ts: at },
+            { seq: 2, ts: at },
           ),
         );
       });
@@ -829,10 +842,11 @@ describe("SessionView", () => {
       },
     );
 
-    it("does not open the conversation for status plan", async () => {
-      open(lead({ steps }, "factory-plan-status", { status: "plan" }));
+    it("opens the conversation for status plan when no plan wait is in Next", async () => {
+      open(lead(undefined, "factory-plan-status", { status: "plan" }));
       await screen.findByText("Run");
-      expect(conversation()).not.toHaveAttribute("open");
+      expect(conversation()).toHaveAttribute("open");
+      expect(within(nextCard()).getByText(factoryEn.asks)).toBeInTheDocument();
     });
 
     it("re-reads usage after a turn end and shows the new total with as of", async () => {

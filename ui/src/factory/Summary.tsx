@@ -1,6 +1,10 @@
 import { useTranslation } from "react-i18next";
 
-import type { AgentCatalog, SessionSummary } from "../api/types.gen";
+import type {
+  AgentCatalog,
+  SessionStatus,
+  SessionSummary,
+} from "../api/types.gen";
 import type { Now } from "../course/model";
 import { useStepName } from "../course/Marks";
 import { formatDuration, formatNumber, formatTime } from "../i18n/format";
@@ -12,6 +16,10 @@ export interface StatusView {
   label: string;
 }
 
+function waitsOnOwner(status: SessionStatus): boolean {
+  return status === "plan" || status === "question" || status === "approval";
+}
+
 export function useRunStatus(
   session: SessionSummary,
   now: Now | undefined,
@@ -20,7 +28,11 @@ export function useRunStatus(
   const name = useStepName();
   if (session.status === "failed")
     return { tone: "err", label: t("statusFailed") };
-  if (now?.mode === "you") return { tone: "sun", label: t("statusWaiting") };
+  if (
+    now?.mode === "you" ||
+    (now === undefined && waitsOnOwner(session.status))
+  )
+    return { tone: "sun", label: t("statusWaiting") };
   if (
     now?.mode === "work" ||
     now?.mode === "machine" ||
@@ -53,7 +65,7 @@ export function Summary({
   const name = useStepName();
   const status = useRunStatus(session, now);
   const waiting =
-    now?.mode === "you"
+    now?.mode === "you" || (now === undefined && waitsOnOwner(session.status))
       ? t("waitingYou")
       : now?.mode === "machine"
         ? t("waitingMachine")

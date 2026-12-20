@@ -129,19 +129,22 @@ function RunRow({
   else amount = "–";
 
   const startMs = Date.parse(run.at);
-  const endAt = Number.isNaN(startMs)
-    ? run.at
-    : new Date(startMs + (run.ms ?? 0)).toISOString();
+  const endAt =
+    run.ms !== undefined && !Number.isNaN(startMs)
+      ? new Date(startMs + run.ms).toISOString()
+      : undefined;
   const state =
     run.state === "running" ? (
       <span className="doing">
         <i className="fdot run" aria-hidden="true" />
-        {run.doing ?? t("running")}
+        {run.doing ?? (run.waiting ? t("waitingOnYou") : t("running"))}
       </span>
     ) : run.state === "failed" ? (
       <span className="bad">{t("failed")}</span>
-    ) : (
+    ) : endAt !== undefined ? (
       t("doneAt", { at: timeOf(endAt) })
+    ) : (
+      t("done")
     );
 
   const hasCounts = run.added !== undefined || run.removed !== undefined;
