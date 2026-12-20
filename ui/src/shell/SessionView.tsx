@@ -1862,8 +1862,14 @@ function MainView({
             title={renaming ?? session.title}
             titlePending={renaming === null && session.titlePending}
             onRename={renaming === null ? rename : undefined}
-            spec={<SpecMark session={session} links={links} />}
+            // The factory view names both itself: the Spec station, the lead.
+            spec={
+              orchestrator ? undefined : (
+                <SpecMark session={session} links={links} />
+              )
+            }
             branch={session.branch}
+            branchChip={!orchestrator}
             repos={diff.repos}
             onOpenRepo={diff.openRepo}
             mcp={shown.mcp}

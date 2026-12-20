@@ -263,6 +263,7 @@ export function Header({
   title,
   titlePending = false,
   branch = "",
+  branchChip = true,
   actions,
   onRename,
   repos,
@@ -285,6 +286,9 @@ export function Header({
   // titlePending: the helper model still names the session (useSessionTitle).
   titlePending?: boolean;
   branch?: string;
+  // branchChip: false where the page below names the branch (the factory
+  // view); the repos menu still says it.
+  branchChip?: boolean;
   actions?: ReactNode;
   onRename?: (title: string) => void;
   // repos: the session's repositories; the menu shows for more than one.
@@ -328,7 +332,7 @@ export function Header({
         <Title title={title} pending={titlePending} onRename={onRename} />
         {spec}
       </div>
-      {branch !== "" && (
+      {branchChip && branch !== "" && (
         <span className="chip branch-chip" title={branch}>
           <Icon name="branch" />
           <span className="sr-only">{t("branch")} </span>

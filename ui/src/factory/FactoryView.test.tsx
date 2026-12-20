@@ -594,6 +594,25 @@ describe("FactoryView", () => {
     expect(within(summary()).getByText("nobody")).toBeInTheDocument();
   });
 
+  it("opens the spec session from the Spec station", () => {
+    const run = builtRun();
+    run.steps.unshift(
+      stepLine(
+        step("spec", "done", {
+          spec: { sessionId: "the-spec", title: "Target", version: 1 },
+        }),
+        { version: 1 },
+      ),
+    );
+    const onOpen = vi.fn();
+    render(view({ run }, onOpen));
+    const spec = stepRow("Spec");
+    expect(within(spec).getByText("v1")).toBeInTheDocument();
+    fireEvent.click(within(spec).getByRole("link", { name: "open" }));
+    expect(onOpen).toHaveBeenCalledWith("the-spec");
+    expect(within(stepRow("Gate")).queryByRole("link")).toBeNull();
+  });
+
   it("renders the composer slot", () => {
     render(view());
     expect(screen.getByTestId("composer")).toBeInTheDocument();
