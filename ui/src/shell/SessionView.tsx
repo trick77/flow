@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ReactNode,
   type RefObject,
 } from "react";
 import { useTranslation } from "react-i18next";
@@ -28,11 +29,19 @@ import type {
   SessionSummary,
 } from "../api/types.gen";
 import { ChatButton } from "../chat";
-import type { MessageSpec } from "../contract/events.gen";
+import type { MessageSpec, PermissionMode } from "../contract/events.gen";
 import { Composer } from "../composer";
 import { modelLabel } from "../composer/catalog";
 import type { AttachmentSource, FailedDraft } from "../composer/attachments";
 import type { FailedSend, SendOutcome } from "../composer/Composer";
+import { useTurnEnded } from "../composer/usagePopup";
+import {
+  FactoryView,
+  latest,
+  liveTokens,
+  runModel,
+  useRunUsage,
+} from "../factory";
 import { PANEL_ID, PlanPanel, ReviewPanel } from "../panel";
 import { formatList, formatNumber } from "../i18n/format";
 import { clear, showFailure, useOwnedSlots } from "../notify";
@@ -51,7 +60,7 @@ import {
 import { useColdRequests } from "../preview/PreviewButton";
 import { PreviewRequestsDialog } from "../preview/PreviewRequests";
 import type { SessionPatch } from "../sidebar";
-import { turnOpen } from "../sidebar/group";
+import { sectionOf, turnOpen } from "../sidebar/group";
 import {
   TerminalDrawer,
   TerminalToggle,
@@ -74,16 +83,19 @@ import {
   withPreviews,
   type Folded,
   type MarkerItem,
+  type PlanItem,
   type UserItem,
 } from "../timeline/fold";
 import { OpenDiff } from "../timeline/OpenDiff";
+import { PlanCard } from "../timeline/PlanCard";
 import { MainSession, OpenSession } from "../timeline/SessionLink";
+import { useNow } from "../timeline/time";
 import { useLogPreview } from "../timeline/useLogPreview";
 import { ChildRequests } from "./ChildRequests";
 import { useDiffPanel } from "./diffPanel";
 import { Header } from "./Header";
 import { Icon } from "./Icon";
-import { now as nowOf, stepKey } from "../course/model";
+import { now as nowOf, refused, stepKey, type Now } from "../course/model";
 import { keyOf, openMarker } from "../course/Marks";
 import {
   orderOf,
@@ -102,6 +114,7 @@ import {
 } from "../course/BuildChoice";
 import { FrozenBar, SpecMark } from "./SpecBar";
 import { useWayView } from "./Way";
+import type { Recap } from "./Recap";
 import { buildOf, specFrozen, type SpecLinks } from "./specs";
 import { useSay, waitOf, WaitingOn, WaitLine } from "../course/WaitLine";
 import { useRevealAsk } from "../timeline/reveal";
@@ -846,6 +859,122 @@ function childBarKey(main: SessionSummary, lead: SessionSummary) {
   return leadKind === "build" ? "childBuild" : "childOther";
 }
 
+// The plan a wait line decides, behind a closed disclosure in the Next card:
+// the wait line carries the buttons, the card stays bare.
+function PlanPeek({
+  label,
+  plan,
+  sessionId,
+  modes,
+  modeCap,
+}: {
+  label: string;
+  plan: PlanItem;
+  sessionId: string;
+  modes?: readonly PermissionMode[];
+  modeCap?: PermissionMode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details
+      className="factory-plan"
+      open={open}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary
+        onClick={(e) => {
+          e.preventDefault();
+          setOpen((o) => !o);
+        }}
+      >
+        {label}
+      </summary>
+      <PlanCard
+        item={plan}
+        sessionId={sessionId}
+        modes={modes}
+        modeCap={modeCap}
+        bare
+      />
+    </details>
+  );
+}
+
+// How long after a turn's end the server may still lack it, as UsageButton's
+// popup (usagePopup.ts SETTLE_MS).
+const JUST_ENDED_MS = 3000;
+
+// FactoryHost is the orchestrator page's factory view: it reads the usage on
+// the session's turns and on a child leaving working, builds the run model
+// and passes the slots MainView built to FactoryView.
+function FactoryHost({
+  session,
+  started,
+  projectName,
+  catalog,
+  now,
+  recap,
+  status,
+  folded,
+  shown,
+  next,
+  conversation,
+  composer,
+}: {
+  session: SessionSummary;
+  started: readonly SessionSummary[];
+  projectName?: string;
+  catalog?: AgentCatalog;
+  now: Now | undefined;
+  recap: Recap;
+  status: SessionStatus;
+  folded: Folded;
+  shown: Folded;
+  next: ReactNode;
+  conversation: ReactNode;
+  composer: ReactNode;
+}) {
+  const nowMs = useNow();
+  const ended = useTurnEnded({
+    open: folded.turnOpen,
+    startedAt: folded.turnStartedAt,
+  });
+  // The turn end just seen: the usage read retries as the composer's popup
+  // does while the server may still lack it (SETTLE_MS in usagePopup.ts).
+  const [settled, setSettled] = useState({
+    ends: ended.ends,
+    at: -Infinity,
+  });
+  if (settled.ends !== ended.ends) {
+    setSettled({ ends: ended.ends, at: nowMs });
+  }
+  const lastEnd = settled.ends === ended.ends ? settled.at : nowMs;
+  const justEnded = ended.ends > 0 && nowMs - lastEnd < JUST_ENDED_MS;
+  const read = useRunUsage(session.id, ended.ends, justEnded, started);
+  const live = useMemo(() => liveTokens(folded), [folded]);
+  const run = useMemo(
+    () => runModel(session, started, read.usage, live, nowMs),
+    [session, started, read.usage, live, nowMs],
+  );
+  const latestView = useMemo(() => latest(shown.items), [shown.items]);
+  return (
+    <FactoryView
+      session={session}
+      projectName={projectName}
+      run={run}
+      usage={{ stale: read.stale, failed: read.failed }}
+      now={now}
+      recap={recap}
+      latest={latestView}
+      next={next}
+      asks={status === "question" || status === "approval"}
+      conversation={conversation}
+      composer={composer}
+      catalog={catalog}
+    />
+  );
+}
+
 // ChildView is a session another one started: its log, read-only, inside
 // its order's work order with its own recap; the bar in place of the
 // composer leads to the session to talk to. What it asks is asked in its
@@ -916,11 +1045,17 @@ function ChildView({
   const narrow = useMediaQuery(NARROW);
   // The order the child works on: the lead's slip, marked where it works.
   // Without one (its main session steers no course) the main session is
-  // the one to talk to.
-  const order = useMemo(() => orderOf(session, sessions), [session, sessions]);
+  // the one to talk to. An orchestrator's child has no slip: its main page
+  // is the factory view.
+  const factoryChild = main.role === "orchestrator";
+  const order = useMemo(
+    () => (factoryChild ? undefined : orderOf(session, sessions)),
+    [factoryChild, session, sessions],
+  );
   const slip = useMemo(
-    () => order && slipFromAfar(order, sessions, down),
-    [order, sessions, down],
+    () =>
+      factoryChild || !order ? undefined : slipFromAfar(order, sessions, down),
+    [factoryChild, order, sessions, down],
   );
   // The session to talk to: the order's lead, but a spec built simply leads
   // its own order frozen; its build, when listed, is the one to talk to.
@@ -982,16 +1117,14 @@ function ChildView({
         />
         <div className="center-body wo-host">
           <WorkOrder
-            order={order}
-            slip={slip}
+            {...(factoryChild
+              ? {}
+              : { order, slip, onStep, canStep, inStream })}
             recap={{
               text: session.recap,
               at: session.recapAt,
               pinned: Boolean(downState),
             }}
-            onStep={onStep}
-            canStep={canStep}
-            inStream={inStream}
           >
             {downState && (
               <SandboxNotice
@@ -1390,6 +1523,7 @@ function MainView({
   const busy = status === "working" || status === "queued";
   // A spec session's Build step: what builds the approved plan.
   const { t: tc } = useTranslation("course");
+  const { t: tf } = useTranslation("factory");
   const frozen = specFrozen(session);
   const buildTitle = links.build && titleOf(links.build);
   const buildModel =
@@ -1427,19 +1561,21 @@ function MainView({
   // the session is the lead; the lead of a spec a steered build built is
   // that build, read from its summary and its own children.
   const shownUnit = useRevealAsk()?.toolId;
+  const orchestrator = session.role === "orchestrator";
   const order = useMemo(
-    () => orderOf(session, sessions, shownUnit),
-    [session, sessions, shownUnit],
+    () => (orchestrator ? undefined : orderOf(session, sessions, shownUnit)),
+    [orchestrator, session, sessions, shownUnit],
   );
   const slip = useMemo(() => {
-    if (!order) return undefined;
+    if (orchestrator || !order) return undefined;
     if (order.lead.id === session.id)
       return slipOf(order, { status, started: down ? [] : started });
     return slipFromAfar(order, sessions, down);
-  }, [order, session.id, status, down, started, sessions]);
+  }, [orchestrator, order, session.id, status, down, started, sessions]);
   // Each step's newest pass in the stream: a slip row opens its marker.
   const newestPass = useMemo(() => {
     const m = new Map<string, MarkerItem>();
+    if (orchestrator) return m;
     for (const i of shown.items) {
       if (i.type !== "marker") continue;
       const k = keyOf(i);
@@ -1447,7 +1583,7 @@ function MainView({
       if (!prev || i.span.seq > prev.span.seq) m.set(k, i);
     }
     return m;
-  }, [shown.items]);
+  }, [orchestrator, shown.items]);
   // A row goes where its step happened: its marker in this stream, or the
   // session it ran in (the spec's planning, the build seen from its spec).
   const { canStep, onStep, inStream } = useSlipStep(
@@ -1477,6 +1613,225 @@ function MainView({
     diff.close(() =>
       (planOpen && !compact ? planToggle : panelToggle).current?.focus(),
     );
+
+  const recap: Recap = {
+    text: session.recap,
+    at: session.recapAt,
+    pinned: Boolean(downState),
+    way,
+  };
+  const sandboxNotice = downState ? (
+    <SandboxNotice
+      key={`${downState}:${sandboxBusy(sandbox)}`}
+      state={downState}
+      busy={sandboxBusy(sandbox)}
+      step={sandbox}
+    />
+  ) : undefined;
+  const waitLine =
+    course && wait ? (
+      <WaitLine
+        key="wait"
+        kind={wait.kind}
+        sessionId={sessionId}
+        course={course}
+        repo={wait.repo}
+        offer={wait.offer}
+        plan={planBelow}
+        modes={modes}
+        modeCap={modeCap}
+        say={say}
+        spec={spec}
+        reviewer={reviewer}
+        busy={busy || sending}
+      />
+    ) : undefined;
+  const choose = choosing ? (
+    <BuildChoice key="choose" onStart={(way) => onBuild?.(sessionId, way)} />
+  ) : undefined;
+  const childRequests = !down ? (
+    <ChildRequests
+      key="children"
+      sessions={started}
+      catalog={catalog}
+      EventSource={EventSource}
+    />
+  ) : undefined;
+  const factoryNext = (() => {
+    const nodes: ReactNode[] = [];
+    if (sandboxNotice) nodes.push(sandboxNotice);
+    if (waitLine) nodes.push(waitLine);
+    if (planBelow)
+      nodes.push(
+        <PlanPeek
+          key={`plan:${planBelow.key}`}
+          label={tf("showPlan")}
+          plan={planBelow}
+          sessionId={sessionId}
+          modes={modes}
+          modeCap={modeCap}
+        />,
+      );
+    if (steered && refused(steered))
+      nodes.push(
+        <RefusalCard
+          key="refusal"
+          sessionId={session.id}
+          course={steered}
+          say={say}
+        />,
+      );
+    if (!down && started.some((s) => sectionOf(s) === "needs"))
+      nodes.push(childRequests);
+    if (choose) nodes.push(choose);
+    return nodes.length > 0 ? <>{nodes}</> : undefined;
+  })();
+  const composerSlot = (
+    <>
+      {schedule && (
+        <div className="dock-in">
+          <ScheduleBar items={schedule} />
+        </div>
+      )}
+      {frozen ? (
+        <FrozenBar
+          text={t(links.superseded ? "frozenSuperseded" : "frozenBuilt")}
+          lead={
+            links.buildId
+              ? { id: links.buildId, label: t("openBuild") }
+              : undefined
+          }
+          revisionId={links.openRevision?.id}
+          sessionId={session.id}
+          running={running}
+          onRevise={
+            onRevise && links.buildId ? () => onRevise(sessionId) : undefined
+          }
+        />
+      ) : (
+        <Composer
+          sessionId={session.id}
+          project={{ id: session.projectId, name: projectName }}
+          provider={session.provider}
+          role={session.role}
+          kind={session.kind}
+          composition={session.composition}
+          model={session.model}
+          effort={session.effort}
+          mode={session.mode}
+          modeCap={session.modeCap}
+          fromSpec={session.fromSpec}
+          catalog={catalog}
+          queue={folded.queue}
+          toolSince={oldestCommandStart(folded.runningTools)}
+          questionId={pendingQuestion?.request.requestId}
+          waiting={
+            status === "approval" || status === "question" || status === "plan"
+          }
+          inputRef={composerInput}
+          onUpdated={onUpdated}
+          onSend={send}
+          onSending={() => setSent((n) => n + 1)}
+          failedSend={
+            failedSend?.failed && {
+              messageId: failedSend.messageId,
+              text: failedSend.text,
+              error: failedSend.failed,
+              shell: failedSend.shell,
+              questionId: failedSend.questionId,
+              items: failedSend.items,
+            }
+          }
+          onSendLost={(lost) => keepFailed(session.id, lost)}
+          initialDraft={draft}
+          onDraftTaken={onDraftTaken}
+          firstPending={firstPending}
+          onFailedTaken={(id) => takeFailed(session.id, id)}
+          status={
+            // An approved spec at rest waits on the Build
+            // step's choice, which says so itself: "nobody"
+            // here would contradict it.
+            (session.role === "orchestrator" ||
+              (spec && !(session.specApprovedAt && !courseNow))) &&
+            steered ? (
+              <WaitingOn now={courseNow} go={steered.go} />
+            ) : undefined
+          }
+          running={running}
+          background={!down && folded.lateWork}
+          shellRunning={shown.shellRunning}
+          context={folded.context}
+          compactions={folded.compactions}
+          compactedNow={folded.compactedNow}
+          backgroundTasks={backgroundTasks}
+          runningChildren={runningChildren}
+          turnOpen={liveTurnOpen}
+          turnOrigin={liveTurnOrigin}
+          turnFrom={down ? undefined : folded.turnFrom}
+          usageTurn={{
+            open: folded.turnOpen,
+            startedAt: folded.turnStartedAt,
+            // No running turn shows while the host is gone.
+            work: down ? undefined : folded.turnWork,
+          }}
+        />
+      )}
+    </>
+  );
+  const dockSlot = (
+    <>
+      {steered && (
+        <div className="dock-in">
+          <RefusalCard sessionId={session.id} course={steered} say={say} />
+        </div>
+      )}
+      {composerSlot}
+    </>
+  );
+  const afterSlot = (
+    <>
+      {waitLine}
+      {choose}
+      {childRequests}
+    </>
+  );
+  const conversation = (
+    <OpenDiff.Provider value={diff.openDiff}>
+      <Timeline
+        sessionId={session.id}
+        folded={shown}
+        working={status === "working" || sentView.working}
+        provider={session.provider}
+        turnOpen={liveTurnOpen}
+        turnOrigin={liveTurnOrigin}
+        sandboxWarm={warm}
+        modes={catalog?.modes}
+        modeCap={session.modeCap}
+        pinAt={sent}
+        preview={previewShown}
+        waitsAt={waitsAt}
+        rests={frozen}
+        planBelow={planBelow !== undefined}
+        questionBare={!questionAnswerable}
+        onAnswerInComposer={(requestId) => {
+          // The box takes the focus; text already typed in it is
+          // the answer, sent as the composer would send it. Only
+          // for the question the composer answers: another card's
+          // click would send the text to the wrong question.
+          const box = composerInput.current;
+          box?.focus();
+          if (
+            box &&
+            box.value.trim() !== "" &&
+            requestId === pendingQuestion?.request.requestId
+          )
+            box.form?.requestSubmit();
+        }}
+        after={orchestrator ? undefined : afterSlot}
+        dock={orchestrator ? undefined : dockSlot}
+      />
+    </OpenDiff.Provider>
+  );
 
   return (
     <PreviewProvider
@@ -1577,205 +1932,36 @@ function MainView({
               onCancel={onCancelArchive}
             />
           )}
-          <div className="center-body wo-host">
-            <WorkOrder
-              order={order}
-              slip={slip}
-              recap={{
-                text: session.recap,
-                at: session.recapAt,
-                pinned: Boolean(downState),
-                way,
-              }}
-              onStep={onStep}
-              canStep={canStep}
-              inStream={inStream}
-              foot={foot}
-            >
-              {downState && (
-                <SandboxNotice
-                  key={`${downState}:${sandboxBusy(sandbox)}`}
-                  state={downState}
-                  busy={sandboxBusy(sandbox)}
-                  step={sandbox}
-                />
-              )}
-              <OpenDiff.Provider value={diff.openDiff}>
-                <Timeline
-                  sessionId={session.id}
-                  folded={shown}
-                  working={status === "working" || sentView.working}
-                  provider={session.provider}
-                  turnOpen={liveTurnOpen}
-                  turnOrigin={liveTurnOrigin}
-                  sandboxWarm={warm}
-                  modes={catalog?.modes}
-                  modeCap={session.modeCap}
-                  pinAt={sent}
-                  preview={previewShown}
-                  waitsAt={waitsAt}
-                  rests={frozen}
-                  planBelow={planBelow !== undefined}
-                  questionBare={!questionAnswerable}
-                  onAnswerInComposer={(requestId) => {
-                    // The box takes the focus; text already typed in it is
-                    // the answer, sent as the composer would send it. Only
-                    // for the question the composer answers: another card's
-                    // click would send the text to the wrong question.
-                    const box = composerInput.current;
-                    box?.focus();
-                    if (
-                      box &&
-                      box.value.trim() !== "" &&
-                      requestId === pendingQuestion?.request.requestId
-                    )
-                      box.form?.requestSubmit();
-                  }}
-                  after={
-                    <>
-                      {course && wait && (
-                        <WaitLine
-                          kind={wait.kind}
-                          sessionId={sessionId}
-                          course={course}
-                          repo={wait.repo}
-                          offer={wait.offer}
-                          plan={planBelow}
-                          modes={modes}
-                          modeCap={modeCap}
-                          say={say}
-                          spec={spec}
-                          reviewer={reviewer}
-                          busy={busy || sending}
-                        />
-                      )}
-                      {choosing && (
-                        <BuildChoice
-                          onStart={(way) => onBuild?.(sessionId, way)}
-                        />
-                      )}
-                      {!down && (
-                        <ChildRequests
-                          sessions={started}
-                          catalog={catalog}
-                          EventSource={EventSource}
-                        />
-                      )}
-                    </>
-                  }
-                  dock={
-                    <>
-                      {steered && (
-                        <div className="dock-in">
-                          <RefusalCard
-                            sessionId={session.id}
-                            course={steered}
-                            say={say}
-                          />
-                        </div>
-                      )}
-                      {schedule && (
-                        <div className="dock-in">
-                          <ScheduleBar items={schedule} />
-                        </div>
-                      )}
-                      {frozen ? (
-                        <FrozenBar
-                          text={t(
-                            links.superseded
-                              ? "frozenSuperseded"
-                              : "frozenBuilt",
-                          )}
-                          lead={
-                            links.buildId
-                              ? { id: links.buildId, label: t("openBuild") }
-                              : undefined
-                          }
-                          revisionId={links.openRevision?.id}
-                          sessionId={session.id}
-                          running={running}
-                          onRevise={
-                            onRevise && links.buildId
-                              ? () => onRevise(sessionId)
-                              : undefined
-                          }
-                        />
-                      ) : (
-                        <Composer
-                          sessionId={session.id}
-                          project={{ id: session.projectId, name: projectName }}
-                          provider={session.provider}
-                          role={session.role}
-                          kind={session.kind}
-                          composition={session.composition}
-                          model={session.model}
-                          effort={session.effort}
-                          mode={session.mode}
-                          modeCap={session.modeCap}
-                          fromSpec={session.fromSpec}
-                          catalog={catalog}
-                          queue={folded.queue}
-                          toolSince={oldestCommandStart(folded.runningTools)}
-                          questionId={pendingQuestion?.request.requestId}
-                          waiting={
-                            status === "approval" ||
-                            status === "question" ||
-                            status === "plan"
-                          }
-                          inputRef={composerInput}
-                          onUpdated={onUpdated}
-                          onSend={send}
-                          onSending={() => setSent((n) => n + 1)}
-                          failedSend={
-                            failedSend?.failed && {
-                              messageId: failedSend.messageId,
-                              text: failedSend.text,
-                              error: failedSend.failed,
-                              shell: failedSend.shell,
-                              questionId: failedSend.questionId,
-                              items: failedSend.items,
-                            }
-                          }
-                          onSendLost={(lost) => keepFailed(session.id, lost)}
-                          initialDraft={draft}
-                          onDraftTaken={onDraftTaken}
-                          firstPending={firstPending}
-                          onFailedTaken={(id) => takeFailed(session.id, id)}
-                          status={
-                            // An approved spec at rest waits on the Build
-                            // step's choice, which says so itself: "nobody"
-                            // here would contradict it.
-                            (session.role === "orchestrator" ||
-                              (spec &&
-                                !(session.specApprovedAt && !courseNow))) &&
-                            steered ? (
-                              <WaitingOn now={courseNow} go={steered.go} />
-                            ) : undefined
-                          }
-                          running={running}
-                          background={!down && folded.lateWork}
-                          shellRunning={shown.shellRunning}
-                          context={folded.context}
-                          compactions={folded.compactions}
-                          compactedNow={folded.compactedNow}
-                          backgroundTasks={backgroundTasks}
-                          runningChildren={runningChildren}
-                          turnOpen={liveTurnOpen}
-                          turnOrigin={liveTurnOrigin}
-                          turnFrom={down ? undefined : folded.turnFrom}
-                          usageTurn={{
-                            open: folded.turnOpen,
-                            startedAt: folded.turnStartedAt,
-                            // No running turn shows while the host is gone.
-                            work: down ? undefined : folded.turnWork,
-                          }}
-                        />
-                      )}
-                    </>
-                  }
-                />
-              </OpenDiff.Provider>
-            </WorkOrder>
+          <div className={orchestrator ? "center-body" : "center-body wo-host"}>
+            {orchestrator ? (
+              <FactoryHost
+                session={session}
+                started={started}
+                projectName={projectName}
+                catalog={catalog}
+                now={courseNow}
+                recap={recap}
+                status={status}
+                folded={folded}
+                shown={shown}
+                next={factoryNext}
+                conversation={conversation}
+                composer={composerSlot}
+              />
+            ) : (
+              <WorkOrder
+                order={order}
+                slip={slip}
+                recap={recap}
+                onStep={onStep}
+                canStep={canStep}
+                inStream={inStream}
+                foot={foot}
+              >
+                {sandboxNotice}
+                {conversation}
+              </WorkOrder>
+            )}
             <TerminalDrawer
               tab={tab}
               open={terminalOpen}
