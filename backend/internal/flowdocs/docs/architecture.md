@@ -3240,6 +3240,8 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   up to the next marker; open by default are the newest one and those holding something from the owner's last word on.
   A step's result stands where its pass made it, in full only as the step's newest. What waits on the owner leaves a
   trace where it came and shows last. A course without spans (none begun, an older host) sets no markers.
+  An orchestrator's conversation, beside its factory view, has neither markers nor results: the talk, the tool groups
+  and what waits on the owner.
 - Beside the stream, in its margin, the slip ("The work order" below) lists the stations with their steps, marks the
   step in view and leads to where a step happened; on a narrow pane the four stations stand in a row above the stream.
 - A line at the stream's end says what the course waits on the owner for and sends the next step (merge, release,

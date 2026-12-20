@@ -51,6 +51,7 @@ import type {
 } from "./fold";
 import { Moved } from "./Moved";
 import { PermissionCard } from "./PermissionCard";
+import { plainItems } from "./plain";
 import { PlanCard } from "./PlanCard";
 import { PreviewCard } from "./PreviewCard";
 import { QuestionCard } from "./QuestionCard";
@@ -689,6 +690,7 @@ export function Timeline({
   preview,
   waitsAt,
   rests = false,
+  plain = false,
   cardSlot,
   afterSlot,
   ...ctx
@@ -726,6 +728,9 @@ export function Timeline({
   // The session runs no more (a frozen spec): a step's pass that never
   // ended rests in its marker, neither running nor waiting.
   rests?: boolean;
+  // The talk alone, without the course's markers and results: an
+  // orchestrator's run shows in the factory view (owner decision).
+  plain?: boolean;
   // The composer, pinned to the scroller's bottom: the scrollbar runs the
   // full height behind it.
   dock?: ReactNode;
@@ -765,11 +770,13 @@ export function Timeline({
   const cardsAway = cardsTo != null;
   // What the items and the working row show.
   const view = previewing ? preview : folded;
+  const told = useMemo(
+    () => (plain ? plainItems(view.items) : view.items),
+    [plain, view.items],
+  );
   // A preview's waiting cards are answered there: the owner's gates
   // (a plan, a permission, a question) are what a long session opens for.
-  const items = readOnly
-    ? view.items.filter((item) => !waits(item))
-    : view.items;
+  const items = readOnly ? told.filter((item) => !waits(item)) : told;
   // A call asked for from outside (a unit's line in the sidebar): once the
   // log holds its row, the marker's section and the group around it open (the
   // group by itself, ActivityFold), and the row comes to the view's top when
@@ -954,7 +961,7 @@ export function Timeline({
   const atWork =
     runs === undefined
       ? undefined
-      : view.items.find(
+      : told.find(
           (i): i is FoldItem =>
             i.type === "fold" &&
             i.rows.some((r) => r.type === "tool" && r.toolId === runs),
@@ -964,7 +971,7 @@ export function Timeline({
   // the step or "Thinking…".
   // Anything below it (the agent's text, a card) hands that to the
   // indicator at the bottom: one live indication, always the lowest.
-  const last = view.items[view.items.length - 1];
+  const last = told[told.length - 1];
   const tail =
     last?.type === "fold" &&
     last.running &&

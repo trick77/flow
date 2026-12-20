@@ -1239,6 +1239,40 @@ describe("Timeline in time", () => {
     expect(screen.getByText("Bern runs.")).toBeInTheDocument();
   });
 
+  it("plain, tells the talk alone: no marker, no result, nothing folded away", () => {
+    const plan = {
+      steps: [
+        { id: "plan", state: "done", round: 1 },
+        { id: "units", state: "running", round: 1 },
+      ],
+      spans: [
+        { step: "plan", seq: 2, at: T, end: T },
+        { step: "units", seq: 4, at: T },
+      ],
+      units: [{ id: "u1", step: "units", title: "Bern", state: "done", at: T }],
+    };
+    const folded = foldEvents(
+      stateOf([
+        mk("message.user", go, { seq: 1 }),
+        mk("assistant.text", { blockId: "a", text: "The plan." }, { seq: 3 }),
+        mk("assistant.text", { blockId: "b", text: "Built." }, { seq: 5 }),
+        mk("message.user", { ...go, messageId: "m2" }, { seq: 6 }),
+        mk("course.updated", plan as never, { seq: 7 }),
+      ]),
+    );
+    const timeline = (plain: boolean) => (
+      <Timeline sessionId="s1" folded={folded} working={false} plain={plain} />
+    );
+    const { container, rerender } = render(timeline(false));
+    expect(order(container)).toContain("marker");
+    expect(order(container)).toContain("result");
+    expect(screen.queryByText("The plan.")).toBeNull();
+    rerender(timeline(true));
+    expect(order(container)).toEqual(["user", "user"]);
+    expect(screen.getByText("The plan.")).toBeInTheDocument();
+    expect(screen.getByText("Built.")).toBeInTheDocument();
+  });
+
   it("folds a section older than the owner's last word, keeps the one holding it open, a click opens", () => {
     const plan = {
       steps: [
