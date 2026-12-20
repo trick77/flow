@@ -146,7 +146,7 @@ describe("a build's planning", () => {
     ]);
     const c = show(run);
     expect(row(c, 0)).toHaveTextContent("a.html");
-    expect(row(c, 4)).toHaveTextContent("approved, this build starts here");
+    expect(row(c, 4)).toHaveTextContent("Approved, this build starts here");
   });
 
   it("is absent while the spec session is not listed", () => {
@@ -186,7 +186,7 @@ describe("a build's planning", () => {
     expect(r).toHaveTextContent("2 models");
     const runs = within(r).getAllByRole("listitem");
     expect(runs).toHaveLength(2);
-    expect(runs[0]).toHaveTextContent(/^DeepSeekno objections·open$/);
+    expect(runs[0]).toHaveTextContent(/^DeepSeekNo objections·open$/);
     expect(runs[1]).toHaveTextContent(/^MiMo5 objections·open$/);
   });
 
@@ -223,7 +223,7 @@ describe("a build's planning", () => {
       ]),
     );
     expect(within(row(c, 0)).getByRole("listitem")).toHaveTextContent(
-      /^DeepSeekopen$/,
+      /^DeepSeekOpen$/,
     );
   });
 
@@ -238,10 +238,10 @@ describe("a build's planning", () => {
     expect(stale).toHaveClass("hint");
     expect(within(stale).getByText("stale")).toHaveClass("ftag", "hint");
     expect(stale.querySelector(".s")?.textContent).toBe(
-      ["read v1", "v2 is not checked", "1 objection"].join(SEP),
+      ["Read v1", "v2 is not checked", "1 objection"].join(SEP),
     );
     expect(row(c, 1)).toHaveTextContent(
-      `approved ${timeOf(plan.at)} without a further check`,
+      `Approved ${timeOf(plan.at)} without a further check`,
     );
   });
 
@@ -280,7 +280,7 @@ describe("a build's planning", () => {
     expect(row(c, 0)).toHaveClass("fail");
     const runs = within(row(c, 0)).getAllByRole("listitem");
     expect(runs[0]).toHaveTextContent("2 objections");
-    expect(runs[1]).toHaveTextContent("no answer");
+    expect(runs[1]).toHaveTextContent("No answer");
   });
 
   const twoPasses = [
@@ -304,8 +304,8 @@ describe("a build's planning", () => {
       ),
     );
     const runs = c.querySelectorAll(".kid.run");
-    expect(runs[0]).not.toHaveTextContent("no answer");
-    expect(runs[1]).toHaveTextContent("no answer");
+    expect(runs[0]).not.toHaveTextContent("No answer");
+    expect(runs[1]).toHaveTextContent("No answer");
     // A pass that failed found nothing out.
     expect(c.querySelectorAll(".kid.pass")[1]).not.toHaveTextContent(
       "No objections",
@@ -367,7 +367,7 @@ describe("a build's planning", () => {
     expect(line?.ms).toBeUndefined();
   });
 
-  it("has a cost of its own, not in the build's total", () => {
+  it("has a cost of its own, part of the total, the foot adding up to it", () => {
     const totals = (costUsd: number) => ({
       turns: 1,
       unreportedTurns: 0,
@@ -401,12 +401,11 @@ describe("a build's planning", () => {
       [reviewer("r1", "ds", T("13:31"))],
       usage,
     );
-    expect(run.total?.usd).toBe(7);
+    expect(run.total?.usd).toBe(9.5);
     expect(run.planningCost?.usd).toBe(2.5);
+    expect(run.orchestrating.cost?.usd).toBe(7);
     expect(run.steps[0].cost?.usd).toBe(0.5);
     show(run);
-    expect(
-      screen.getByText("In the spec session, not in the total"),
-    ).toBeInTheDocument();
+    expect(screen.getByText("In the spec session")).toBeInTheDocument();
   });
 });

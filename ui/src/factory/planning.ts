@@ -72,8 +72,8 @@ function planningPasses(
 
 // withPlanning puts the steps of the spec a build was started from before the
 // build's own: the spec step alone says neither who checked the plan nor
-// whether the approved version was checked. The run's total stays the
-// build's; what the planning cost is a figure of its own.
+// whether the approved version was checked. What the planning cost
+// is a figure of its own, part of the run's total.
 export function withPlanning(
   run: RunModel,
   planning: PlanningFrom | undefined,

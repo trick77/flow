@@ -20,6 +20,7 @@ import {
   formatTime,
   formatUsd,
   isToday,
+  sentence,
 } from "../i18n/format";
 import { SEP } from "../i18n/middot";
 import { Icon } from "../shell/Icon";
@@ -198,7 +199,9 @@ function RunRow({
     run.state === "running" ? (
       <span className="doing">
         <i className="fdot run" aria-hidden="true" />
-        {run.doing ?? (run.waiting ? t("waitingOnYou") : t("running"))}
+        {run.doing !== undefined
+          ? sentence(run.doing)
+          : t(run.waiting ? "waitingOnYou" : "running")}
       </span>
     ) : run.state === "failed" ? (
       <span className="bad">{t("failed")}</span>
@@ -317,7 +320,9 @@ function ReviewerRow({
     said = (
       <span className="doing">
         <i className="fdot run" aria-hidden="true" />
-        {run.doing ?? (run.waiting ? t("waitingOnYou") : t("running"))}
+        {run.doing !== undefined
+          ? sentence(run.doing)
+          : t(run.waiting ? "waitingOnYou" : "running")}
       </span>
     );
   else if (run.state === "failed")
@@ -327,7 +332,7 @@ function ReviewerRow({
     said =
       answer.count > 0
         ? tc("sm.objections", { count: answer.count })
-        : tc("sm.noObjections");
+        : sentence(tc("sm.noObjections"));
 
   return (
     <li className="kid run">
@@ -344,7 +349,7 @@ function ReviewerRow({
               className="flnk"
               onClick={() => open?.(run.id)}
             >
-              {t("open")}
+              {said ? t("open") : sentence(t("open"))}
             </button>
           </div>
         </div>
@@ -393,7 +398,9 @@ function StepRow({
   ].filter((x) => x !== undefined);
   // Nor the state's word when the tag beside the name says it.
   const said =
-    notYet || (tag && fact === t(`state.${st.step.state}`)) ? undefined : fact;
+    notYet || (tag && fact === t(`state.${st.step.state}`))
+      ? undefined
+      : sentence(fact);
   const meta = said !== undefined || rest.length > 0;
   const expandable = st.passes.length > 0 || st.runs.length > 0;
   // A round of reviewers on several models: the step itself names only the

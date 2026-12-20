@@ -3256,8 +3256,8 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   the spec session its spec step names, whose plan steps fill Planning. An orchestrator's build shows the factory view
   in place of the slip: there the same plan steps stand before its spec step, with each reviewer's model and objections.
   A check that read an older version ("stale") holds nothing up, after the approval either; a plan approved though its
-  reviewers could not be started reads "missing". What the planning cost is a figure of its own, not in the build's
-  total. The session the owner talks to is the lead
+  reviewers could not be started reads "missing". What the planning cost is a figure of its own and part of the
+  total: the view's costs are the cost popover's, one reading for both. The session the owner talks to is the lead
   (the build; a spec before it is built; a session alone); the others show its slip read-only. The sidebar row of a
   steered course says the step the course stands at in the slip's words, its wait on the owner as a wait.
 - The owner's go: one control sends "go through merge / release / deploy" as a message whose `go` the course keeps

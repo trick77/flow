@@ -104,8 +104,8 @@ export const projects = {
   // A package or test file that failed without a test named (a panic, a
   // timeout outside a test, a file that did not load).
   flakyWhole: "(whole package)",
-  flakyRed: "red in {{red}} of {{runs}} runs",
-  flakyLast: "last red {{date}}",
+  flakyRed: "Red in {{red}} of {{runs}} runs",
+  flakyLast: "Last red {{date}}",
   colorAuto: "Automatic",
   colorClay: "Clay",
   colorAmber: "Amber",

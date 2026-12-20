@@ -13,6 +13,7 @@ import type {
   UsageTotals,
   UsageTurn,
 } from "../api/types.gen";
+import { modelRows, money } from "../composer/usage";
 import type {
   FoldItem,
   TextItem,
@@ -85,14 +86,9 @@ const totals = (more: Partial<UsageTotals> = {}): UsageTotals => ({
   ...more,
 });
 
-const umodel = (
-  model: string,
-  costUsd: number | undefined,
-  label?: string,
-): UsageModel => ({
+const umodel = (model: string, costUsd: number | undefined): UsageModel => ({
   provider: "claude",
   model,
-  ...(label !== undefined && { label }),
   turns: 1,
   usage: tokens,
   ...(costUsd !== undefined && { costUsd }),
@@ -185,10 +181,12 @@ describe("roleCosts", () => {
       started: [
         startedUsage("u1", {
           worksIn: "orch",
+          model: "deepseek",
           totals: totals({ costUsd: 0.4 }),
         }),
         startedUsage("u2", {
           worksIn: "orch",
+          model: "deepseek",
           totals: totals({ costUsd: 0.2, unreportedTurns: 1 }),
         }),
         startedUsage("pr", {
@@ -214,6 +212,80 @@ describe("roleCosts", () => {
         { usd: 1.5, atLeast: false },
       ],
       other: { usd: 0.25, atLeast: false },
+      specWriter: { cost: { usd: 9, atLeast: false }, model: "child-model" },
+    });
+  });
+
+  it("adds up to the run's total, the spec and its reviewers included", () => {
+    const usage = usageOf({
+      totals: totals({ costUsd: 3 }),
+      turns: [
+        turn({
+          seq: 1,
+          costUsd: 3,
+          subagents: [
+            subagent({ toolId: "a", agentType: "Explore", costUsd: 0.2 }),
+            subagent({ toolId: "b", agentType: "code-reviewer", costUsd: 1 }),
+          ],
+        }),
+      ],
+      linked: [
+        startedUsage("spec", {
+          link: "spec",
+          model: "fable",
+          totals: totals({ costUsd: 2.3 }),
+        }),
+        startedUsage("r1", {
+          reviewRole: "plan-reviewer",
+          model: "mimo",
+          totals: totals({ costUsd: 0.01 }),
+        }),
+      ],
+    });
+    const got = roleCosts(usage, roles);
+    expect(got.specWriter).toEqual({
+      cost: { usd: 2.3, atLeast: false },
+      model: "fable",
+    });
+    expect(got.roles[4]).toEqual({ usd: 0.01, atLeast: false });
+    const all = [...got.roles, got.other, got.specWriter?.cost];
+    expect(all.reduce((n, m) => n + (m?.usd ?? 0), 0)).toBeCloseTo(
+      money(usage).total!,
+      10,
+    );
+  });
+
+  it("gives a plan reviewer no session on another model, the implementer any", () => {
+    const usage = usageOf({
+      totals: totals({ costUsd: 1 }),
+      started: [
+        startedUsage("u1", {
+          worksIn: "orch",
+          model: "an-older-model",
+          totals: totals({ costUsd: 0.4 }),
+        }),
+      ],
+      linked: [
+        startedUsage("r1", {
+          reviewRole: "plan-reviewer",
+          model: "mimo",
+          totals: totals({ costUsd: 0.1 }),
+        }),
+      ],
+    });
+    expect(
+      roleCosts(usage, [
+        { name: "orchestrator", model: "orch-model" },
+        { name: "plan-reviewer", model: "opus" },
+        { name: "implementer", model: "deepseek" },
+      ]),
+    ).toEqual({
+      roles: [
+        { usd: 1, atLeast: false },
+        undefined,
+        { usd: 0.4, atLeast: false },
+      ],
+      other: { usd: 0.1, atLeast: false },
     });
   });
 
@@ -958,6 +1030,46 @@ describe("runModel costs", () => {
       ],
     });
 
+  // The Summary stands beside the cost popover: one figure, whatever the
+  // session is linked to.
+  it("totals what the cost popover totals, the planning included", () => {
+    const usage = usageOf({
+      totals: totals({ costUsd: 2 }),
+      models: [umodel("claude-fable", 1.5), umodel("claude-opus", 0.5)],
+      started: [
+        startedUsage("u1", {
+          totals: totals({ costUsd: 1 }),
+          models: [umodel("claude-opus", 1)],
+        }),
+      ],
+      linked: [
+        startedUsage("spec", {
+          link: "spec",
+          totals: totals({ costUsd: 4, unreportedTurns: 1 }),
+          models: [
+            umodel("claude-fable", 3),
+            { ...umodel("mimo", 1), provider: "opencode" },
+          ],
+        }),
+      ],
+    });
+    const m = runModel(
+      ses({ id: "orch", role: "orchestrator", course: baseCourse() }),
+      [u1Summary()],
+      usage,
+      new Map(),
+      NOW,
+    );
+    expect(m.total).toEqual({ usd: money(usage).total, atLeast: true });
+    expect(m.total?.usd).toBe(7);
+    expect(m.byModel.map((r) => [r.provider, r.model, r.cost?.usd])).toEqual(
+      modelRows(usage).map((r) => [r.provider, r.model, r.costUsd]),
+    );
+    expect(m.byModel[0].cost?.usd).toBe(4.5);
+    // The planning is no orchestrating, nor is its missing cost.
+    expect(m.orchestrating.cost).toEqual({ usd: 2, atLeast: false });
+  });
+
   it("keeps steps + orchestrating + earlier === total without an earlier cycle", () => {
     const course = baseCourse();
     const session = ses({
@@ -969,17 +1081,13 @@ describe("runModel costs", () => {
     const u1 = startedUsage("u1", {
       model: "claude-opus",
       totals: totals({ costUsd: 1.21 }),
-      models: [umodel("claude-opus", 1.21, "Opus 5.5")],
+      models: [umodel("claude-opus", 1.21)],
     });
     const usage = usageOf({
       totals: totals({ turns: 2, costUsd: 10 }),
-      models: [
-        umodel("claude-fable", 10, "Fable 5.2"),
-        umodel("gpt-5.2-codex", 0.74, "gpt-5.2-codex"),
-      ],
+      models: [umodel("claude-fable", 10), umodel("gpt-5.2-codex", 0.74)],
       started: [u1],
       turns: [currentTurn()],
-      asOf: T("13:59"),
     });
     const m = runModel(session, [u1Summary()], usage, new Map(), NOW);
     const units = m.steps[1];
@@ -1005,21 +1113,20 @@ describe("runModel costs", () => {
     expect(stepCost + m.orchestrating.cost!.usd).toBeCloseTo(m.total!.usd, 10);
 
     expect(m.sessions).toBe(1);
-    expect(m.asOf).toBe(T("13:59"));
     expect(m.byModel).toEqual([
       {
+        provider: "claude",
         model: "claude-fable",
-        label: "Fable 5.2",
         cost: { usd: 10, atLeast: false },
       },
       {
+        provider: "claude",
         model: "claude-opus",
-        label: "Opus 5.5",
         cost: { usd: 1.21, atLeast: false },
       },
       {
+        provider: "claude",
         model: "gpt-5.2-codex",
-        label: "gpt-5.2-codex",
         cost: { usd: 0.74, atLeast: false },
       },
     ]);
@@ -1141,7 +1248,6 @@ describe("runModel costs", () => {
     );
     expect(m.total).toBeUndefined();
     expect(m.earlier).toBeUndefined();
-    expect(m.asOf).toBeUndefined();
     expect(m.byModel).toEqual([]);
     expect(m.orchestrating.cost).toBeUndefined();
     expect(m.sessions).toBe(1);

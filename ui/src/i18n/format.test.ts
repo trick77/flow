@@ -11,6 +11,7 @@ import {
   formatShare,
   formatTimeSpan,
   formatUsd,
+  sentence,
 } from "./format";
 
 // Local time on both sides: the same wall clock in every time zone the tests
@@ -32,6 +33,22 @@ describe("format", () => {
     expect(formatDate(new Date(2026, 0, 3))).toBe("03.01.2026");
     // A calendar-day string is read at UTC, so midnight cannot move it.
     expect(formatDay("2026-03-29")).toBe("29.03.2026");
+  });
+
+  it.each([
+    ["read v1", "Read v1"],
+    ["high", "High"],
+    ["last deploy done", "Last deploy done"],
+    ["this session: U2", "This session: U2"],
+    ["übersetzt den Text", "Übersetzt den Text"],
+    // Names and versions keep their spelling.
+    ["v0.38.0 · tag on origin", "v0.38.0 · tag on origin"],
+    ["v1 was not checked", "v1 was not checked"],
+    ["a.html, b.html", "a.html, b.html"],
+    ["#148 merged", "#148 merged"],
+    ["", ""],
+  ])("starts the line %j as %j", (line, want) => {
+    expect(sentence(line)).toBe(want);
   });
 
   it("joins names in a sentence", () => {

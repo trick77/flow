@@ -209,11 +209,15 @@ describe("WayRoles", () => {
         (roles) => ({
           roles: roles.map((r) => (r.name === "implementer" ? "$0.42" : "–")),
           other: "$0.05",
+          specWriter: { cost: "$2.36", model: "claude-opus-5-5" },
         }),
       ),
     );
     const { container } = render(<WayRoles roles={result.current!.roles} />);
-    expect(container.querySelectorAll(".way-cost")).toHaveLength(8);
+    expect(container.querySelectorAll(".way-cost")).toHaveLength(9);
+    expect(screen.getByText("Spec writer").parentElement).toHaveTextContent(
+      /^Spec writerOpus 5\.5\s·\sspec session\$2\.36$/,
+    );
     expect(screen.getByText("Implementer").parentElement).toHaveTextContent(
       /\$0\.42$/,
     );

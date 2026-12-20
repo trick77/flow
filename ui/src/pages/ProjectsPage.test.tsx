@@ -204,8 +204,8 @@ describe("ProjectsPage", () => {
     const items = within(list).getAllByRole("listitem");
     expect(items).toHaveLength(2);
     expect(items[0]).toHaveTextContent("TestServe/slow_client");
-    expect(items[0]).toHaveTextContent("red in 3 of 41 runs");
-    expect(items[0]).toHaveTextContent("last red 11.12.2026");
+    expect(items[0]).toHaveTextContent("Red in 3 of 41 runs");
+    expect(items[0]).toHaveTextContent("Last red 11.12.2026");
     // Two repositories: each test says which.
     expect(items[0]).toHaveTextContent("trick77/toolkit · mcpserver · go test");
     expect(items[1]).toHaveTextContent(en.flakyWhole);

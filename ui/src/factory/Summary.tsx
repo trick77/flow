@@ -8,7 +8,7 @@ import type {
 } from "../api/types.gen";
 import type { Now } from "../course/model";
 import { useStepName } from "../course/Marks";
-import { formatDuration, formatNumber, formatTime } from "../i18n/format";
+import { formatDuration, formatNumber } from "../i18n/format";
 import { Icon } from "../shell/Icon";
 import { moneyText, modelName } from "./Run";
 import type { RunModel } from "./model";
@@ -98,12 +98,6 @@ export function Summary({
         <dt>{t("cost")}</dt>
         <dd>
           <span>{moneyText(run.total)}</span>
-          {run.asOf !== undefined && (
-            <span className="asof">
-              {" "}
-              {t("asOf", { at: formatTime(new Date(run.asOf)) })}
-            </span>
-          )}
           {usage.stale && (
             <span className="stale-hint"> {t("couldNotRefresh")}</span>
           )}
@@ -114,9 +108,9 @@ export function Summary({
           <h3 className="brk-h">{t("costByModel")}</h3>
           <div className="model-rows">
             {run.byModel.map((m) => (
-              <div className="model-row" key={m.model}>
+              <div className="model-row" key={`${m.provider} ${m.model}`}>
                 <span className="nm">
-                  {m.label ?? modelName(catalog, m.model) ?? m.model}
+                  {modelName(catalog, m.model, m.provider)}
                 </span>
                 <span className="amt">{moneyText(m.cost)}</span>
               </div>

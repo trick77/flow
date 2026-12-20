@@ -2,6 +2,16 @@
 // conventions. 1'234'567.5, 26.11.2026, 14:05 (24-hour).
 export const LOCALE = "en-CH";
 
+// sentence gives a line its capital, for text that reads on after a name in
+// one place ("Plan check  read v1") and stands alone in another. Only a first
+// word of small letters alone: a version or a file name (v0.38.0, a.html)
+// stays as it is.
+export function sentence(text: string): string {
+  return /^\p{Ll}+(?=[,:;.]?(\s|$))/u.test(text)
+    ? text[0].toUpperCase() + text.slice(1)
+    : text;
+}
+
 // Explicit fields: the locale's defaults differ between ICU versions, these
 // do not.
 const dateFields: Intl.DateTimeFormatOptions = {

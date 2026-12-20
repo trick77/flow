@@ -222,16 +222,15 @@ const builtRun = (): RunModel => {
       cost: { usd: 0.54, atLeast: false },
     },
     total: { usd: 6.82, atLeast: false },
-    asOf: at(13, 59),
     byModel: [
       {
+        provider: "claude",
         model: "claude-sonnet",
-        label: "Sonnet 5.5",
         cost: { usd: 3.12, atLeast: false },
       },
       {
+        provider: "claude",
         model: "claude-fable",
-        label: "Fable 5.2",
         cost: { usd: 1.58, atLeast: false },
       },
     ],
@@ -334,7 +333,7 @@ describe("FactoryView", () => {
     expect(
       within(plan).getByText(formatTime(new Date(at(13, 14)))),
     ).toBeInTheDocument();
-    expect(within(plan).getByText(/approved/)).toBeInTheDocument();
+    expect(within(plan).getByText(/^Approved/)).toBeInTheDocument();
     expect(within(plan).getByText(/11m/)).toBeInTheDocument();
     expect(within(plan).getByText("Fable 5.2 · –")).toBeInTheDocument();
     expect(
@@ -342,7 +341,7 @@ describe("FactoryView", () => {
     ).toBeInTheDocument();
 
     const gate = stepRow("Gate");
-    expect(within(gate).getByText(/passed/)).toBeInTheDocument();
+    expect(within(gate).getByText(/^Passed/)).toBeInTheDocument();
     expect(within(gate).getByText(/2m/)).toBeInTheDocument();
     expect(within(gate).getByText("Sonnet 5.5 · –")).toBeInTheDocument();
   });
@@ -373,7 +372,7 @@ describe("FactoryView", () => {
     ).toBeInTheDocument();
     expect(within(units).getByText("U1")).toBeInTheDocument();
     expect(within(units).getByText("Sonnet 5.5 · $1.21")).toBeInTheDocument();
-    expect(within(units).getByText(/done 13:51/)).toBeInTheDocument();
+    expect(within(units).getByText(/Done 13:51/)).toBeInTheDocument();
     expect(within(units).getByText("+412")).toBeInTheDocument();
     expect(within(units).getByText("−18")).toBeInTheDocument();
 
@@ -381,10 +380,10 @@ describe("FactoryView", () => {
     expect(within(units).getByText(/1\.2K tokens/)).toBeInTheDocument();
     expect(within(units).getByText("Sonnet 5.5 · –")).toBeInTheDocument();
     expect(
-      within(units).getByText("editing ui/src/factory/Run.tsx"),
+      within(units).getByText("Editing ui/src/factory/Run.tsx"),
     ).toBeInTheDocument();
     expect(
-      within(units).getByText("running go test ./internal/course/"),
+      within(units).getByText("Running go test ./internal/course/"),
     ).toBeInTheDocument();
 
     const open = within(units).getByRole("button", { name: "open" });
@@ -413,7 +412,7 @@ describe("FactoryView", () => {
     expect(screen.getByText("$1.20")).toBeInTheDocument();
   });
 
-  it("shows Summary with as of, stale hint and cost by model", () => {
+  it("shows Summary with stale hint and cost by model, its cost without a time", () => {
     const { rerender } = render(view());
     const summary = screen
       .getByText("Summary")
@@ -422,22 +421,22 @@ describe("FactoryView", () => {
     expect(within(summary).getByText("Sessions")).toBeInTheDocument();
     expect(within(summary).getByText("Duration")).toBeInTheDocument();
     expect(within(summary).getByText("Cost")).toBeInTheDocument();
-    expect(
-      within(summary).getByText(`as of ${formatTime(new Date(at(13, 59)))}`),
-    ).toBeInTheDocument();
+    expect(within(summary).getByText("Cost").nextSibling).toHaveTextContent(
+      /^\$6\.82$/,
+    );
     expect(within(summary).getByText("Cost by model")).toBeInTheDocument();
     expect(within(summary).getByText("Sonnet 5.5")).toBeInTheDocument();
     expect(within(summary).getByText("$3.12")).toBeInTheDocument();
     expect(within(summary).getByText("Fable 5.2")).toBeInTheDocument();
     expect(within(summary).getByText("$1.58")).toBeInTheDocument();
-    expect(within(summary).queryByText(/could not refresh/)).toBeNull();
+    expect(within(summary).queryByText(/could not refresh/i)).toBeNull();
 
     rerender(view({ usage: { stale: true, failed: true } }));
     const staleSummary = screen
       .getByText("Summary")
       .closest(".box-card") as HTMLElement;
     expect(
-      within(staleSummary).getByText(/could not refresh/),
+      within(staleSummary).getByText(/Could not refresh/),
     ).toBeInTheDocument();
   });
 
@@ -674,7 +673,7 @@ describe("FactoryView", () => {
     );
     render(view({ run }));
     const units = stepRow("Units");
-    expect(within(units).getByText("waiting on you")).toBeInTheDocument();
+    expect(within(units).getByText("Waiting on you")).toBeInTheDocument();
     expect(within(units).getByText("Which key?")).toBeInTheDocument();
   });
 
@@ -693,7 +692,7 @@ describe("FactoryView", () => {
     const row = within(units)
       .getByText("No end yet")
       .closest("li.kid") as HTMLElement;
-    expect(within(row).getByText("done")).toBeInTheDocument();
+    expect(within(row).getByText("Done")).toBeInTheDocument();
     expect(within(row).queryByText(/done /)).toBeNull();
   });
 

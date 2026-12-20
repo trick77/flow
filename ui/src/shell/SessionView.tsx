@@ -34,7 +34,7 @@ import { Composer } from "../composer";
 import { modelLabel } from "../composer/catalog";
 import type { AttachmentSource, FailedDraft } from "../composer/attachments";
 import type { FailedSend, SendOutcome } from "../composer/Composer";
-import { useTurnEnded } from "../composer/usagePopup";
+import { SharedUsage, useTurnEnded } from "../composer/usagePopup";
 import {
   FactoryView,
   latest,
@@ -992,31 +992,43 @@ function FactoryHost({
     return {
       roles: costs.roles.map(moneyText),
       other: costs.other && moneyText(costs.other),
+      specWriter: costs.specWriter && {
+        cost: moneyText(costs.specWriter.cost),
+        model: costs.specWriter.model,
+      },
     };
   });
   const latestView = useMemo(() => latest(shown.items), [shown.items]);
+  // The composer's cost popover opens over the Summary's cost.
+  const { state, refresh } = read.reading;
+  const shared = useMemo(
+    () => ({ sessionId: session.id, state, refresh }),
+    [session.id, state, refresh],
+  );
   return (
-    <FactoryView
-      session={session}
-      projectName={projectName}
-      run={run}
-      usage={{ stale: read.stale, failed: read.failed }}
-      now={now}
-      recap={recap}
-      latest={latestView}
-      next={next}
-      asks={asks}
-      sending={sending}
-      cards={cards}
-      ready={ready}
-      talking={talking}
-      bar={bar}
-      onTalk={onTalk}
-      conversation={conversation}
-      roles={way && <WayRoles roles={way.roles} />}
-      composer={composer}
-      catalog={catalog}
-    />
+    <SharedUsage value={shared}>
+      <FactoryView
+        session={session}
+        projectName={projectName}
+        run={run}
+        usage={{ stale: read.stale, failed: read.failed }}
+        now={now}
+        recap={recap}
+        latest={latestView}
+        next={next}
+        asks={asks}
+        sending={sending}
+        cards={cards}
+        ready={ready}
+        talking={talking}
+        bar={bar}
+        onTalk={onTalk}
+        conversation={conversation}
+        roles={way && <WayRoles roles={way.roles} />}
+        composer={composer}
+        catalog={catalog}
+      />
+    </SharedUsage>
   );
 }
 

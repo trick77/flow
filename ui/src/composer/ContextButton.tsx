@@ -174,7 +174,7 @@ function ContextPanel({
   ends: number;
   justEnded: boolean;
 }) {
-  const state = useUsageRead(sessionId, ends, justEnded, {
+  const { state } = useUsageRead(sessionId, ends, justEnded, {
     turns: true,
     tail: CHART_TURNS,
   });

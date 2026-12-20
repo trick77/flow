@@ -93,7 +93,7 @@ export const shell = {
   reposMenu: "Repositories in this session",
   reposOnBranch: "Worktrees on",
   reposHint: "Select a repository to open its diff",
-  repoNoWorktree: "worktree created with the first message",
+  repoNoWorktree: "Worktree created with the first message",
   // The header's MCP chip: the servers besides flow, as the agent last
   // reported them; n of m connected.
   mcpChip: "MCP",
@@ -195,6 +195,8 @@ export const shell = {
   wayRoleCodeReview: "Code review",
   wayRoleAcceptance: "Acceptance",
   wayRoleExplore: "Explore",
+  wayRoleSpecWriter: "Spec writer",
+  waySpecSession: "spec session",
   wayRoleOther: "Other",
   wayOtherAgents: "agents without a role",
   waySubagent: "subagent",
