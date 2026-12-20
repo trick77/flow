@@ -604,7 +604,12 @@ export function NewSession({
         ? {
             clientId,
             text: body,
-            items: items.map(({ id, name, blob }) => ({ id, name, blob })),
+            items: items.map(({ id, name, mediaType, blob }) => ({
+              id,
+              name,
+              mediaType,
+              blob,
+            })),
           }
         : undefined;
     const echo: Echo = {

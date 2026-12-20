@@ -427,7 +427,7 @@ export const timeline = {
     interrupt_failed:
       "The stop did not reach the agent. It is still running: stop again.",
     sidecar_attachment_failed:
-      "An image of the message could not be read. The message was not sent.",
+      "An attachment of the message could not be read. The message was not sent.",
     sidecar_message_dropped:
       "The message did not reach the agent. Send it again.",
     agents_missing:
@@ -450,9 +450,11 @@ export const timeline = {
     },
   },
   noticeUnknown: "Notice: {{code}}",
-  // A message's images: a thumbnail still loading, the large view's close.
+  // A message's files: a thumbnail still loading, the large view's close, a
+  // PDF's download under its name.
   attachmentLoading: "Loading {{name}}",
   imageClose: "Close image",
+  attachmentDownload: "Download {{name}}",
   // A thumbnail that could not be read for now: a click reads it again.
   attachmentRetry: "Load again",
   attachmentRetryName: "Load {{name}} again",

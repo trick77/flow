@@ -530,7 +530,14 @@ export function Composer({
           ...(shell ? { shell } : {}),
           ...(questionId ? { questionId } : {}),
           ...(items.length > 0
-            ? { items: items.map(({ id, name, blob }) => ({ id, name, blob })) }
+            ? {
+                items: items.map(({ id, name, mediaType, blob }) => ({
+                  id,
+                  name,
+                  mediaType,
+                  blob,
+                })),
+              }
             : {}),
         });
       })

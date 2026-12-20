@@ -3,15 +3,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { uploadAttachment } from "../api";
 import type { Attachment, ErrorCode } from "../api/types.gen";
 
-// Images attached to the next message: prepared in the browser (scaled to
-// what the model reads, re-encoded when the type or size will not do),
-// previewed from object URLs, uploaded only when the message is sent.
+// Files attached to the next message: images prepared in the browser (scaled
+// to what the model reads, re-encoded when the type or size will not do) and
+// PDFs taken as they are, previews from object URLs, uploaded only when the
+// message is sent.
 
 export const MAX_ATTACHMENTS = 10;
 // 3.7 MB: under 5 MB once base64-encoded (about 4.93 MB), the strictest
 // per-image limit among the model APIs; the server and the sidecar use the
 // same number.
 export const MAX_BYTES = 3_700_000;
+// A PDF is read whole, not scaled: one of 15 MB at most.
+export const MAX_PDF_BYTES = 15_000_000;
 // All images of one message together (prepared bytes): keeps the base64
 // request under the model APIs' request limit.
 export const MAX_TOTAL_BYTES = 20 << 20;
@@ -22,11 +25,16 @@ export const ACCEPTED_TYPES = [
   "image/jpeg",
   "image/gif",
   "image/webp",
+  "application/pdf",
 ] as const;
 
 // AttachErrorKey: a key of the composer namespace.
 type AttachErrorKey =
-  "attachTooMany" | "attachNotImage" | "attachTooLarge" | "attachTotalTooLarge";
+  | "attachTooMany"
+  | "attachNotImage"
+  | "attachTooLarge"
+  | "attachTotalTooLarge"
+  | "attachPdfTooLarge";
 
 class AttachError extends Error {
   readonly key: AttachErrorKey;
@@ -67,6 +75,13 @@ async function sniff(blob: Blob): Promise<Accepted | null> {
   return null;
 }
 
+// isPdf: the bytes start with %PDF-, whatever the name or type claim.
+async function isPdf(blob: Blob): Promise<boolean> {
+  const b = new Uint8Array(await readHead(blob, 5));
+  const sig = [0x25, 0x50, 0x44, 0x46, 0x2d];
+  return b.length >= sig.length && sig.every((v, i) => b[i] === v);
+}
+
 function encode(
   bitmap: ImageBitmap,
   width: number,
@@ -86,6 +101,19 @@ function encode(
   }
   ctx.drawImage(bitmap, 0, 0, width, height);
   return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
+}
+
+// prepareFile gives the bytes to upload: a PDF as it is (typed as its bytes
+// are, at most MAX_PDF_BYTES), an image as prepareImage prepares it. The
+// bytes decide: no name or type claim.
+export async function prepareFile(file: File): Promise<Blob> {
+  if (await isPdf(file)) {
+    if (file.size > MAX_PDF_BYTES) throw new AttachError("attachPdfTooLarge");
+    return file.type === "application/pdf"
+      ? file
+      : new Blob([file], { type: "application/pdf" });
+  }
+  return prepareImage(file);
 }
 
 // prepareImage gives the bytes to upload: an accepted type by its bytes
@@ -139,6 +167,7 @@ const EXT: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/gif": "gif",
   "image/webp": "webp",
+  "application/pdf": "pdf",
 };
 
 // The server's limit on a name: bytes of UTF-8.
@@ -150,14 +179,19 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;
 
 // fileName: the name shown and stored, as the server takes it: no control
 // characters, at most MAX_NAME_BYTES with its extension kept. A pasted
-// image has none, a converted one gets the extension of its new type.
+// file has none, a converted image and a PDF get the extension of their
+// type: a PDF without a usable name is document.pdf.
 export function fileName(file: File, blob: Blob): string {
   const ext = EXT[blob.type] ?? "jpg";
+  const pdf = blob.type === "application/pdf";
   const name = file.name.replace(CONTROL, "");
   const dot = name.lastIndexOf(".");
-  let base = dot > 0 ? name.slice(0, dot) : name;
-  const tail = blob === file && dot > 0 ? name.slice(dot) : `.${ext}`;
-  if (base.trim() === "") return `image.${ext}`;
+  // A leading dot is not an extension: a PDF named .pdf has no base.
+  let base = dot > 0 ? name.slice(0, dot) : dot === 0 && pdf ? "" : name;
+  // A kept image keeps its extension; a converted one, and a PDF whatever
+  // its name claimed, gets the one its type has.
+  const tail = !pdf && blob === file && dot > 0 ? name.slice(dot) : `.${ext}`;
+  if (base.trim() === "") return pdf ? `document.${ext}` : `image.${ext}`;
   const room = MAX_NAME_BYTES - utf8.encode(tail).length;
   if (utf8.encode(base).length > room) {
     let out = "";
@@ -177,14 +211,19 @@ export function fileName(file: File, blob: Blob): string {
 export interface AttachmentItem {
   id: string;
   name: string;
+  // The prepared blob's type, what the bytes are.
+  mediaType: string;
   blob: Blob;
-  // An object URL for the preview, revoked when the item goes.
-  url: string;
+  // An image's preview URL, revoked when the item goes; a PDF has none.
+  url?: string;
 }
 
-// AttachmentSource: a prepared image without its preview, as one composer
+// AttachmentSource: a prepared file without its preview, as one composer
 // hands it to another.
-export type AttachmentSource = Pick<AttachmentItem, "id" | "name" | "blob">;
+export type AttachmentSource = Pick<
+  AttachmentItem,
+  "id" | "name" | "mediaType" | "blob"
+>;
 
 // Draft: the first message of a session started with images: the server
 // makes the session without sending it, the app uploads the images and
@@ -201,7 +240,7 @@ export interface FailedDraft extends Draft {
   error: ErrorCode;
 }
 
-// uploadAll stores the images one after another, in order; the first
+// uploadAll stores the attachments one after another, in order; the first
 // failure ends it.
 export async function uploadAll(
   sessionId: string,
@@ -214,7 +253,11 @@ export async function uploadAll(
   return stored;
 }
 
-// useAttachments keeps the images of the next message. Each message has
+// A PDF has no preview: no object URL to make or to revoke.
+const previewUrl = (blob: Blob): string | undefined =>
+  blob.type === "application/pdf" ? undefined : URL.createObjectURL(blob);
+
+// useAttachments keeps the files of the next message. Each message has
 // ids of its own: removing a queued message deletes its files by id.
 export function useAttachments() {
   const [items, setItems] = useState<AttachmentItem[]>([]);
@@ -240,17 +283,20 @@ export function useAttachments() {
     const keep = itemsRef.current;
     if (keep.length > 0) {
       commit(
-        keep.map(({ id, name, blob }) => ({
+        keep.map(({ id, name, mediaType, blob }) => ({
           id,
           name,
+          mediaType,
           blob,
-          url: URL.createObjectURL(blob),
+          url: previewUrl(blob),
         })),
       );
     }
     return () => {
       mounted.current = false;
-      itemsRef.current.forEach((it) => URL.revokeObjectURL(it.url));
+      itemsRef.current.forEach((it) => {
+        if (it.url) URL.revokeObjectURL(it.url);
+      });
     };
   }, [commit]);
 
@@ -270,7 +316,7 @@ export function useAttachments() {
             break;
           }
           try {
-            const blob = await prepareImage(file);
+            const blob = await prepareFile(file);
             if (!mounted.current) return;
             const total = itemsRef.current.reduce(
               (sum, it) => sum + it.blob.size,
@@ -284,8 +330,9 @@ export function useAttachments() {
             const item: AttachmentItem = {
               id: crypto.randomUUID(),
               name: fileName(file, blob),
+              mediaType: blob.type,
               blob,
-              url: URL.createObjectURL(blob),
+              url: previewUrl(blob),
             };
             commit([...itemsRef.current, item]);
           } catch (err) {
@@ -308,7 +355,7 @@ export function useAttachments() {
     (id: string) => {
       const gone = itemsRef.current.find((it) => it.id === id);
       if (!gone) return;
-      URL.revokeObjectURL(gone.url);
+      if (gone.url) URL.revokeObjectURL(gone.url);
       commit(itemsRef.current.filter((it) => it.id !== id));
       setError(null);
     },
@@ -316,21 +363,26 @@ export function useAttachments() {
   );
 
   const clear = useCallback(() => {
-    itemsRef.current.forEach((it) => URL.revokeObjectURL(it.url));
+    itemsRef.current.forEach((it) => {
+      if (it.url) URL.revokeObjectURL(it.url);
+    });
     commit([]);
   }, [commit]);
 
-  // reset shows these images instead of the current ones, under URLs of its
+  // reset shows these files instead of the current ones, under URLs of its
   // own.
   const reset = useCallback(
     (next: readonly AttachmentSource[]) => {
-      itemsRef.current.forEach((it) => URL.revokeObjectURL(it.url));
+      itemsRef.current.forEach((it) => {
+        if (it.url) URL.revokeObjectURL(it.url);
+      });
       commit(
-        next.map(({ id, name, blob }) => ({
+        next.map(({ id, name, mediaType, blob }) => ({
           id,
           name,
+          mediaType,
           blob,
-          url: URL.createObjectURL(blob),
+          url: previewUrl(blob),
         })),
       );
       setError(null);
@@ -338,7 +390,7 @@ export function useAttachments() {
     [commit],
   );
 
-  // renewIds gives every image a fresh id, for a new message: same bytes,
+  // renewIds gives every file a fresh id, for a new message: same bytes,
   // same preview.
   const renewIds = useCallback(() => {
     if (itemsRef.current.length === 0) return;

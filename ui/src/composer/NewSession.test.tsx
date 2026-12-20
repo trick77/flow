@@ -902,8 +902,8 @@ describe("NewSession", () => {
         clientId,
         text: "What is this?",
         items: [
-          { id: ia, name: "a.png", blob: a },
-          { id: ib, name: "b c.png", blob: b },
+          { id: ia, name: "a.png", mediaType: "image/png", blob: a },
+          { id: ib, name: "b c.png", mediaType: "image/png", blob: b },
         ],
       });
       expect(revoke).not.toHaveBeenCalled();
