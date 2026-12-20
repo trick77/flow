@@ -18,14 +18,16 @@ const (
 	maxReviewText    = 300 // bytes of an objection's part, a finding's summary
 	maxFindingFile   = 200 // bytes of a finding's file
 	maxObjections    = 20  // Fold.Objections over the cycle's check passes (5 a pass): beyond it the oldest pass's go
+	maxAnswers       = 24  // Fold.Answers: beyond it the oldest go
 )
 
 // reviews is what the fold keeps for Objections and Passes: what the plan check and the code review answered. Nothing
 // here changes a step but a check pass, which ends with its review session's answer.
 type reviews struct {
-	objections []objection  // the cycle's check passes', oldest pass first
-	passes     []reviewPass // the cycle's code review passes, in order of their start
-	sessions   []checkWait  // plan review sessions whose answer is due (Fold.checkChild)
+	objections []objection               // the cycle's check passes', oldest pass first
+	answers    []event.CourseCheckAnswer // the review sessions' readable answers to them, oldest pass first
+	passes     []reviewPass              // the cycle's code review passes, in order of their start
+	sessions   []checkWait               // plan review sessions whose answer is due (Fold.checkChild)
 	// unread: a review session at rest gave the current pass no answer Flow could read (it failed, it is not done,
 	// no OBJECTIONS: line): the pass then ends missing, never reviewed, also when another reviewer of its round
 	// answered (its objections stay); a message to the one that failed checks again.
@@ -59,7 +61,7 @@ type checkWait struct {
 func (f *Fold) checkBegan(pass int) {
 	f.rv.unread = false
 	if pass <= 1 {
-		f.rv.objections = nil
+		f.rv.objections, f.rv.answers = nil, nil
 	}
 }
 
@@ -113,12 +115,12 @@ func (f *Fold) checkAwait(id string, pass int) {
 func (f *Fold) checkSessionsGone() { f.rv.sessions = nil }
 
 // checkAnswered takes plan reviewer by's answer to check pass pass ("": the subagent's): its objections are its share
-// of that pass's, when it is readable (ok); another reviewer's of the same pass stay. The cap drops the oldest pass's
-// first.
-func (f *Fold) checkAnswered(answer string, pass int, by string) (ok bool) {
+// of that pass's, when it is readable (ok, n of them); another reviewer's of the same pass stay. The cap drops the
+// oldest pass's first.
+func (f *Fold) checkAnswered(answer string, pass int, by string) (n int, ok bool) {
 	list, ok := adapterkit.Objections(answer)
 	if !ok {
-		return false
+		return 0, false
 	}
 	f.rv.objections = slices.DeleteFunc(f.rv.objections, func(o objection) bool { return o.Pass == pass && o.by == by })
 	for _, o := range list {
@@ -135,7 +137,20 @@ func (f *Fold) checkAnswered(answer string, pass int, by string) (ok bool) {
 		}
 		f.rv.objections = slices.DeleteFunc(f.rv.objections, func(o objection) bool { return o.Pass == oldest })
 	}
-	return true
+	return len(list), true
+}
+
+// answerCounted keeps that a review session answered a pass with count objections. Only a session at status done: a
+// cut-short one's text may hold a block, yet it did not review the plan.
+func (f *Fold) answerCounted(pass int, by string, count int) {
+	f.rv.answers = slices.DeleteFunc(f.rv.answers, func(a event.CourseCheckAnswer) bool {
+		return a.Pass == pass && a.Session == by
+	})
+	f.rv.answers = append(f.rv.answers, event.CourseCheckAnswer{Session: by, Pass: pass, Count: count})
+	slices.SortStableFunc(f.rv.answers, func(a, b event.CourseCheckAnswer) int { return a.Pass - b.Pass })
+	if n := len(f.rv.answers) - maxAnswers; n > 0 {
+		f.rv.answers = slices.Delete(f.rv.answers, 0, n)
+	}
 }
 
 // checkEnded forgets a plan review session the session ends (end_session): its answer will not come. A hung reviewer
@@ -174,7 +189,9 @@ func (f *Fold) checkWaited(output string, at time.Time) {
 			text = append(text, strings.TrimPrefix(lines[i], "  "))
 		}
 		f.rv.sessions = slices.Delete(f.rv.sessions, w, w+1)
-		if !f.checkAnswered(strings.Join(text, "\n"), pass, m[1]) || event.SessionStatus(m[2]) != event.SessionStatusDone {
+		if n, ok := f.checkAnswered(strings.Join(text, "\n"), pass, m[1]); ok && event.SessionStatus(m[2]) == event.SessionStatusDone {
+			f.answerCounted(pass, m[1], n)
+		} else {
 			f.rv.unread = true
 		}
 		answered = true
@@ -396,7 +413,7 @@ func (f *Fold) countBefore(at time.Time) int {
 func (f *Fold) reviewsNewCycle(keepCheck bool) {
 	f.rv.passes = nil
 	if !keepCheck {
-		f.rv.objections, f.rv.sessions = nil, nil
+		f.rv.objections, f.rv.answers, f.rv.sessions = nil, nil, nil
 	}
 }
 
@@ -455,6 +472,10 @@ func (f *Fold) Objections() []event.CourseObjection {
 	}
 	return out
 }
+
+// Answers is which review session answered which of the cycle's check passes, with how many objections: none raised is
+// an answer too, which Objections cannot tell from a reviewer that failed or was not asked (nil: none).
+func (f *Fold) Answers() []event.CourseCheckAnswer { return slices.Clone(f.rv.answers) }
 
 // Passes is the cycle's code review passes, in order (nil: none).
 func (f *Fold) Passes() []event.CoursePass {

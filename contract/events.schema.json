@@ -1095,6 +1095,16 @@
         "pass": { "type": "integer", "description": "The check pass of the cycle that raised it, from 1 (the plan_check step's count when that pass began): the highest is the last check's, lower ones an earlier pass's; every review session of a round reads the same pass." }
       }
     },
+    "CourseCheckAnswer": {
+      "type": "object",
+      "description": "A plan review session's readable answer to a check pass. One that raised nothing is here with count 0; a reviewer that failed, or was not asked in the pass, is not.",
+      "required": ["session", "pass", "count"],
+      "properties": {
+        "session": { "type": "string", "description": "The review session that answered." },
+        "pass": { "type": "integer", "description": "The check pass it answered, as CourseObjection's." },
+        "count": { "type": "integer", "description": "Its objections in that pass, at most 5." }
+      }
+    },
     "CourseFinding": {
       "type": "object",
       "description": "One finding of a code review pass, read from the skill's JSON result.",
@@ -1235,6 +1245,7 @@
         "units": { "type": "array", "items": { "$ref": "#/$defs/CourseUnit" }, "description": "The runs of the current cycle, in start order; at most 64, the oldest dropped; absent while there is none." },
         "mocks": { "type": "array", "items": { "$ref": "#/$defs/CourseMockFile" }, "description": "The .html files the mock rounds of the current cycle wrote, in write order; at most 32, the oldest dropped; absent while there is none." },
         "objections": { "type": "array", "items": { "$ref": "#/$defs/CourseObjection" }, "description": "The plan check passes' objections of the cycle, oldest pass first, each pass's in the order its reviewers' answers came (pass; the review sessions of a round each answer the same pass, an answer replaces its own reviewer's of that pass); at most 5 per reviewer of a pass; past 20 in all whole passes are dropped, the oldest first, never the latest, which alone may hold more; absent when none had any or their answers were not readable." },
+        "answers": { "type": "array", "items": { "$ref": "#/$defs/CourseCheckAnswer" }, "description": "Which review session answered which plan check pass of the cycle, oldest pass first; at most 24, the oldest dropped; absent while none did (a plan-reviewer subagent is no session)." },
         "passes": { "type": "array", "items": { "$ref": "#/$defs/CoursePass" }, "description": "The code review passes of the current cycle, in order; at most 8, the oldest dropped; absent while there is none." },
         "acceptance": { "$ref": "#/$defs/CourseAcceptance", "description": "What the cycle's last acceptance check answered; absent while none did. Still there while the step is stale or runs again." },
         "gateLine": { "type": "string", "description": "The last non-empty line the pre-push hook of the push that passed the gate printed (the output before git's own report from its To <url> line on, git's progress lines skipped), ANSI escapes stripped, cut to 200 bytes; absent when that push ran in the background, its hook printed nothing, ran other commands after it, or the gate is not done on the current HEAD." },

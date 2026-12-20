@@ -2056,6 +2056,15 @@
           "pass": { "type": "integer" }
         }
       },
+      "CourseCheckAnswer": {
+        "type": "object", "required": ["session", "pass", "count"],
+        "description": "A plan review session's readable answer to a check pass, as course.updated logs it (contract/events.schema.json, CourseCheckAnswer).",
+        "properties": {
+          "session": { "type": "string" },
+          "pass": { "type": "integer" },
+          "count": { "type": "integer" }
+        }
+      },
       "CourseFinding": {
         "type": "object", "required": ["summary"],
         "description": "One finding of a code review pass, as course.updated logs it (contract/events.schema.json, CourseFinding).",
@@ -2173,6 +2182,7 @@
           "units": { "type": "array", "items": { "$ref": "#/components/schemas/CourseUnit" } },
           "mocks": { "type": "array", "items": { "$ref": "#/components/schemas/CourseMockFile" } },
           "objections": { "type": "array", "items": { "$ref": "#/components/schemas/CourseObjection" } },
+          "answers": { "type": "array", "items": { "$ref": "#/components/schemas/CourseCheckAnswer" } },
           "passes": { "type": "array", "items": { "$ref": "#/components/schemas/CoursePass" } },
           "acceptance": { "$ref": "#/components/schemas/CourseAcceptance" },
           "gateLine": { "type": "string" },

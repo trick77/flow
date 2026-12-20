@@ -384,6 +384,38 @@ func TestRound_bothAnswersInOneWait(t *testing.T) {
 	}
 }
 
+// Answers tells a reviewer that raised nothing from one that failed or was not asked, and follows the check: an
+// undelivered further pass leaves it, the next cycle's first check clears it.
+func TestAnswers_perReviewerAndPass(t *testing.T) {
+	answers := func(l *log, want ...event.CourseCheckAnswer) {
+		t.Helper()
+		if got := l.f.Answers(); !slices.Equal(got, want) {
+			t.Fatalf("answers %+v, want %+v", got, want)
+		}
+		wantReplay(t, l)
+	}
+	l := newSpecLog(t).roundStart("c1", []string{"rv1", "rv2"}, []Model{flash, mimo})
+	pcFinished(l, "c1", event.ToolStatusOk)
+	l.waited("w1", "rv1", "OBJECTIONS: 0")
+	one := event.CourseCheckAnswer{Session: "rv1", Pass: 1}
+	answers(l, one)
+	l.waited("w2", "rv2", "I could not read it.")
+	answers(l, one)
+
+	l.proposed().rejected().send("s1", "rv2")
+	l.waited("w3", "rv2", "OBJECTIONS: 2\n  1. a → b\n  2. c → d")
+	two := event.CourseCheckAnswer{Session: "rv2", Pass: 2, Count: 2}
+	answers(l, one, two)
+	// Cut short behind its block: it did not review the plan.
+	l.proposed().rejected().send("s2", "rv1").waitedAt("w4", "rv1", "failed", "OBJECTIONS: 1\n  1. a → b")
+	answers(l, one, two)
+
+	l.proposed().approved()
+	answers(l, one, two)
+	l.session("c2", "rv3", "plan-reviewer")
+	answers(l)
+}
+
 // A create after a round pairs with its own child: a unit started later, and one whose create ran beside the round's.
 func TestRound_laterCreatePairsWithItsChild(t *testing.T) {
 	l := newLog(t).proposed().roundStart("c1", []string{"rv1", "rv2"}, []Model{flash, mimo})

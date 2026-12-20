@@ -1682,6 +1682,14 @@ type CourseObjection struct {
 	Pass   int    `json:"pass,omitempty"`
 }
 
+// CourseCheckAnswer: A plan review session's readable answer to a check pass, as course.updated logs it
+// (contract/events.schema.json, CourseCheckAnswer).
+type CourseCheckAnswer struct {
+	Session string `json:"session"`
+	Pass    int    `json:"pass"`
+	Count   int    `json:"count"`
+}
+
 // CourseFinding: One finding of a code review pass, as course.updated logs it (contract/events.schema.json,
 // CourseFinding).
 type CourseFinding struct {
@@ -1818,26 +1826,27 @@ type CourseEarlier struct {
 
 // Course is part of the contract.
 type Course struct {
-	Steps      []CourseStep      `json:"steps"`
-	Backs      []CourseBack      `json:"backs,omitempty"`
-	Spans      []CourseSpan      `json:"spans,omitempty"`
-	Units      []CourseUnit      `json:"units,omitempty"`
-	Mocks      []CourseMockFile  `json:"mocks,omitempty"`
-	Objections []CourseObjection `json:"objections,omitempty"`
-	Passes     []CoursePass      `json:"passes,omitempty"`
-	Acceptance *CourseAcceptance `json:"acceptance,omitempty"`
-	GateLine   string            `json:"gateLine,omitempty"`
-	Pull       *CoursePull       `json:"pull,omitempty"`
-	Release    *CourseRelease    `json:"release,omitempty"`
-	Pulls      []CoursePull      `json:"pulls,omitempty"`
-	Releases   []CourseRelease   `json:"releases,omitempty"`
-	Earlier    []CourseEarlier   `json:"earlier,omitempty"`
-	Ship       bool              `json:"ship,omitempty"`
-	Work       []CourseWork      `json:"work,omitempty"`
-	Deploy     *CourseDeploy     `json:"deploy,omitempty"`
-	Head       string            `json:"head,omitempty"`
-	Go         *CourseGo         `json:"go,omitempty"`
-	Deployable bool              `json:"deployable,omitempty"`
+	Steps      []CourseStep        `json:"steps"`
+	Backs      []CourseBack        `json:"backs,omitempty"`
+	Spans      []CourseSpan        `json:"spans,omitempty"`
+	Units      []CourseUnit        `json:"units,omitempty"`
+	Mocks      []CourseMockFile    `json:"mocks,omitempty"`
+	Objections []CourseObjection   `json:"objections,omitempty"`
+	Answers    []CourseCheckAnswer `json:"answers,omitempty"`
+	Passes     []CoursePass        `json:"passes,omitempty"`
+	Acceptance *CourseAcceptance   `json:"acceptance,omitempty"`
+	GateLine   string              `json:"gateLine,omitempty"`
+	Pull       *CoursePull         `json:"pull,omitempty"`
+	Release    *CourseRelease      `json:"release,omitempty"`
+	Pulls      []CoursePull        `json:"pulls,omitempty"`
+	Releases   []CourseRelease     `json:"releases,omitempty"`
+	Earlier    []CourseEarlier     `json:"earlier,omitempty"`
+	Ship       bool                `json:"ship,omitempty"`
+	Work       []CourseWork        `json:"work,omitempty"`
+	Deploy     *CourseDeploy       `json:"deploy,omitempty"`
+	Head       string              `json:"head,omitempty"`
+	Go         *CourseGo           `json:"go,omitempty"`
+	Deployable bool                `json:"deployable,omitempty"`
 }
 
 // CourseGoThrough is part of the contract.

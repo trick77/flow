@@ -1337,6 +1337,7 @@ type checkWas struct {
 	child      bool
 	sessions   []checkWait
 	objections []objection
+	answers    []event.CourseCheckAnswer
 	unread     bool
 }
 
@@ -1344,7 +1345,8 @@ type checkWas struct {
 func (f *Fold) checkCall(at time.Time, turn string) checkWas {
 	pc := f.steps[event.CourseStepIdPlanCheck]
 	w := checkWas{step: *pc, ok: f.checkOK, turn: f.checkTurn, check: f.check, child: f.checkChild,
-		sessions: slices.Clone(f.rv.sessions), objections: slices.Clone(f.rv.objections), unread: f.rv.unread}
+		sessions: slices.Clone(f.rv.sessions), objections: slices.Clone(f.rv.objections),
+		answers: slices.Clone(f.rv.answers), unread: f.rv.unread}
 	backs := f.backs[way{event.CourseStepIdPlanCheck, event.CourseStepIdPlan}]
 	if pc.state != event.CourseStateRunning {
 		w.span = f.seq
@@ -1403,7 +1405,7 @@ func (f *Fold) checkUndone(w checkWas) {
 	}
 	*f.steps[event.CourseStepIdPlanCheck] = w.step
 	f.checkOK, f.checkTurn, f.check, f.checkChild = w.ok, w.turn, w.check, w.child
-	f.rv.sessions, f.rv.objections, f.rv.unread = w.sessions, w.objections, w.unread
+	f.rv.sessions, f.rv.objections, f.rv.answers, f.rv.unread = w.sessions, w.objections, w.answers, w.unread
 }
 
 // versionProposed fixes what the latest check read: the plan just proposed (planVersion), when none was proposed

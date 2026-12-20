@@ -358,7 +358,7 @@ end facts, so within the go's own turn it is `course.moved` that tells HEAD move
 
 | Event | Written | Carries |
 |---|---|---|
-| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `units` (the cycle's implementer runs), `mocks` (the mock rounds' pages), `objections` (the cycle's plan check passes', by `pass`), `passes` (the code review passes and their findings), `gateLine` (the passing push hook's last line), `pull` (the cycle's pull request), `release` (the cycle's release), `pulls`/`releases` (per repository, with `repo`, only while more than one is in the cycle), `earlier` (the finished cycles before it), `head`, `ship` (an owner's own session, below), `work`/`deploy` (every course, below), `go` (the owner's go in force, below), `deployable` (the agent is offered the deploy tool and the session's project has a target on a registered deploy server, as Flow read them when it built the host's spec: a target added or gone later counts from the host's next start; a server that could not be asked counts as none; not in a spec session's course); Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
+| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `units` (the cycle's implementer runs), `mocks` (the mock rounds' pages), `objections` (the cycle's plan check passes', by `pass`), `answers` (which review session answered which pass), `passes` (the code review passes and their findings), `gateLine` (the passing push hook's last line), `pull` (the cycle's pull request), `release` (the cycle's release), `pulls`/`releases` (per repository, with `repo`, only while more than one is in the cycle), `earlier` (the finished cycles before it), `head`, `ship` (an owner's own session, below), `work`/`deploy` (every course, below), `go` (the owner's go in force, below), `deployable` (the agent is offered the deploy tool and the session's project has a target on a registered deploy server, as Flow read them when it built the host's spec: a target added or gone later counts from the host's next start; a server that could not be asked counts as none; not in a spec session's course); Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
 | `course.refused` | by the host when its guard denies a merge command | `command`, `missing` (step ids), `head`, `repo` (the repository it merges in, when known); a recap item |
 | `course.overridden` | by the host for the owner's `course.override` | `head`; holds for that commit, never used up; a recap item |
 | `course.repo` | by the host when a shell command names a directory below the session directory whose git toplevel no worktree holds | `path` (the toplevel), `repo` (owner/name from origin's URL), `default` (origin/HEAD, else master, else main); from here on commands there count for it, a push to its default merges |
@@ -572,6 +572,11 @@ own reviewer's objections of its pass, another reviewer's of that pass stay; one
 none. A new cycle keeps them exactly when it keeps the plan check
 step. This is the
 reviewer's word, relayed: no stamp depends on what it says, only a review session's check on whether it could be read.
+
+`answers` says which review session answered which pass, with its `count` of objections: `OBJECTIONS: 0` is an answer
+with count 0, a reviewer that failed or got no message in that pass has none. Kept, cleared and replaced as the
+objections are, but capped on its own (24, the oldest go): a pass whose objections were dropped may still be in it. Only
+sessions: the `plan-reviewer` subagent's answer is in `objections` alone.
 
 Acceptance (step `acceptance`, between fixes and gate): the check of a build against its approved spec. Listed only
 from a spec, where that spec has criteria (lines `- AC-<n>: …` under `## Acceptance criteria`, at most 20) and the
