@@ -195,6 +195,8 @@ export const shell = {
   wayRoleCodeReview: "Code review",
   wayRoleAcceptance: "Acceptance",
   wayRoleExplore: "Explore",
+  wayRoleOther: "Other",
+  wayOtherAgents: "agents without a role",
   waySubagent: "subagent",
   wayOwnSession: "own session per unit",
   // In place of a part that failed to render; the button renders it again.

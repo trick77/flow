@@ -393,6 +393,56 @@
   font-weight: 400;
 }
 
+.factory summary.brk-h {
+  margin: 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.factory summary.brk-h::-webkit-details-marker {
+  display: none;
+}
+
+.factory summary.brk-h:hover {
+  color: var(--color-ink);
+}
+
+/* Each role over its model: the card is too narrow for three columns. */
+.factory .brk .way-roles {
+  display: block;
+  margin: 8px 0 0;
+  font-size: 0.75rem;
+}
+
+.factory .brk .way-roles > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 10px;
+}
+
+.factory .brk .way-roles > div + div {
+  margin-top: 7px;
+}
+
+.factory .brk .way-roles dt {
+  color: var(--color-ink-dim);
+}
+
+.factory .brk .way-roles dd {
+  grid-row: 2;
+  grid-column: 1 / -1;
+}
+
+.factory .brk .way-roles .way-model {
+  color: inherit;
+}
+
+.factory .brk .way-roles .way-cost {
+  grid-row: 1;
+  grid-column: 2;
+  color: var(--color-ink-warm);
+}
+
 .factory .model-rows {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -507,7 +557,8 @@
 .factory .factory-dock .dock-in {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 16px;
+  /* Between the columns only: the rows keep the spacing of any composer. */
+  gap: 0 16px;
   max-width: 920px;
   margin: 0 auto;
 }

@@ -20,7 +20,7 @@ export const factory = {
   open: "open",
   unnamedRun: "run",
   orchestrating: "Orchestrating",
-  orchestratingHint: "coordination and your requests, outside the steps",
+  orchestratingHint: "Coordination and your requests, outside the steps",
   total: "Total",
   // The Summary card.
   summary: "Summary",
@@ -31,6 +31,7 @@ export const factory = {
   asOf: "as of {{at}}",
   couldNotRefresh: "could not refresh",
   costByModel: "Cost by model",
+  roles: "Who does what",
   // The Next card and the conversation.
   next: "Next",
   asks: "Answer in the conversation",

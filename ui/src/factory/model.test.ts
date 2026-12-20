@@ -20,7 +20,13 @@ import type {
   ToolRow,
   UserItem,
 } from "../timeline/fold";
-import { latest, liveAgents, runModel, type LiveAgent } from "./model";
+import {
+  latest,
+  liveAgents,
+  roleCosts,
+  runModel,
+  type LiveAgent,
+} from "./model";
 
 const T = (hhmm: string) => `2026-12-19T${hhmm}:00Z`;
 const NOW = Date.parse(T("14:00"));
@@ -149,6 +155,98 @@ const unit = (
   state: "done",
   at: T("13:36"),
   ...more,
+});
+
+describe("roleCosts", () => {
+  const roles = [
+    { name: "orchestrator", model: "orch-model" },
+    { name: "Explore", model: "sonnet" },
+    { name: "implementer", model: "deepseek" },
+    { name: "plan-reviewer", model: "deepseek" },
+    { name: "plan-reviewer", model: "mimo" },
+    { name: "code-reviewer", model: "opus" },
+  ];
+
+  it("sums each role's subagent calls and sessions, the orchestrator its rest", () => {
+    const usage = usageOf({
+      totals: totals({ costUsd: 5 }),
+      turns: [
+        turn({
+          seq: 1,
+          costUsd: 5,
+          subagents: [
+            subagent({ toolId: "a", agentType: "code-reviewer", costUsd: 1 }),
+            subagent({ toolId: "b", agentType: "code-reviewer", costUsd: 0.5 }),
+            // No role's: its share is still not the orchestrator's.
+            subagent({ toolId: "c", agentType: "other", costUsd: 0.25 }),
+          ],
+        }),
+      ],
+      started: [
+        startedUsage("u1", {
+          worksIn: "orch",
+          totals: totals({ costUsd: 0.4 }),
+        }),
+        startedUsage("u2", {
+          worksIn: "orch",
+          totals: totals({ costUsd: 0.2, unreportedTurns: 1 }),
+        }),
+        startedUsage("pr", {
+          worksIn: "orch",
+          reviewRole: "plan-reviewer",
+          model: "mimo",
+          totals: totals({ costUsd: 0.1 }),
+        }),
+        startedUsage("the-spec", {
+          link: "spec",
+          worksIn: "orch",
+          totals: totals({ costUsd: 9 }),
+        }),
+      ],
+    });
+    expect(roleCosts(usage, roles)).toEqual({
+      roles: [
+        { usd: expect.closeTo(3.25, 10), atLeast: false },
+        undefined,
+        { usd: expect.closeTo(0.6, 10), atLeast: true },
+        undefined,
+        { usd: 0.1, atLeast: false },
+        { usd: 1.5, atLeast: false },
+      ],
+      other: { usd: 0.25, atLeast: false },
+    });
+  });
+
+  it("bounds the orchestrator from above while a background call's share is unknown", () => {
+    const usage = (unreportedTurns: number) =>
+      usageOf({
+        totals: totals({ costUsd: 5, unreportedTurns }),
+        turns: [
+          turn({
+            seq: 1,
+            costUsd: 5,
+            subagents: [
+              subagent({
+                toolId: "a",
+                agentType: "code-reviewer",
+                background: true,
+              }),
+            ],
+          }),
+        ],
+      });
+    const known = roleCosts(usage(0), roles);
+    expect(known.roles[0]).toEqual({ usd: 5, atLeast: false, atMost: true });
+    expect(known.roles[5]).toBeUndefined();
+    // Too low for one reason, too high for the other: no figure.
+    expect(roleCosts(usage(1), roles).roles[0]).toBeUndefined();
+  });
+
+  it("knows nothing without usage", () => {
+    expect(roleCosts(undefined, roles)).toEqual({
+      roles: roles.map(() => undefined),
+    });
+  });
 });
 
 describe("runModel steps and passes", () => {

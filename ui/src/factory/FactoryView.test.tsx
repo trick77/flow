@@ -8,7 +8,7 @@ import type {
   SessionSummary,
 } from "../api/types.gen";
 import { formatDateTime, formatTime } from "../i18n/format";
-import { OpenSession } from "../timeline/SessionLink";
+import { MainSession, OpenSession } from "../timeline/SessionLink";
 import { FactoryView, type FactoryViewProps } from "./FactoryView";
 import type { PassLine, RunModel, StepLine } from "./model";
 
@@ -381,7 +381,7 @@ describe("FactoryView", () => {
     const { rerender } = render(view());
     expect(screen.getByText("Orchestrating")).toBeInTheDocument();
     expect(
-      screen.getByText("coordination and your requests, outside the steps"),
+      screen.getByText("Coordination and your requests, outside the steps"),
     ).toBeInTheDocument();
     expect(screen.getByText("Fable 5.2 · $0.54")).toBeInTheDocument();
     const total = screen.getByText("Total").closest(".sumrow") as HTMLElement;
@@ -460,6 +460,17 @@ describe("FactoryView", () => {
     rerender(view({ now: stopped, sending: true }));
     expect(within(next()).getByText("Nothing for you to do")).toBeVisible();
     expect(screen.queryByText(/waiting on/i)).toBeNull();
+  });
+
+  it("asks for a reply after a failed run without a step left", () => {
+    const failed = { session: session({ status: "failed" }), now: undefined };
+    const { rerender } = render(view(failed));
+    expect(screen.getByRole("status")).toHaveTextContent("failed");
+    expect(screen.getByText(/^Stopped\s·\sreply to go on$/)).toBeVisible();
+
+    rerender(view({ ...failed, sending: true }));
+    expect(screen.getByRole("status")).toHaveTextContent("working");
+    expect(screen.getByText("Nothing for you to do")).toBeVisible();
   });
 
   it("names how far the owner's word goes while the run works", () => {
@@ -616,6 +627,15 @@ describe("FactoryView", () => {
     expect(headline()).toHaveTextContent("working");
   });
 
+  it("leaves a step to come to its empty dot, in words only for a screen reader", () => {
+    const run = builtRun();
+    run.steps.push(stepLine(step("merge", "pending")));
+    render(view({ run }));
+    const merge = stepRow("Merge");
+    expect(within(merge).getByText("not yet")).toHaveClass("sr-only");
+    expect(merge.querySelector(".s")).toBeNull();
+  });
+
   it("opens the spec session from the Spec station", () => {
     const run = builtRun();
     run.steps.unshift(
@@ -627,12 +647,20 @@ describe("FactoryView", () => {
       ),
     );
     const onOpen = vi.fn();
-    render(view({ run }, onOpen));
+    const { rerender } = render(view({ run }, onOpen));
     const spec = stepRow("Spec");
     expect(within(spec).getByText("v1")).toBeInTheDocument();
     fireEvent.click(within(spec).getByRole("link", { name: "open" }));
     expect(onOpen).toHaveBeenCalledWith("the-spec");
     expect(within(stepRow("Gate")).queryByRole("link")).toBeNull();
+
+    // Deleted: nothing to open.
+    rerender(
+      <MainSession.Provider value={() => undefined}>
+        {view({ run }, onOpen)}
+      </MainSession.Provider>,
+    );
+    expect(within(stepRow("Spec")).queryByText("open")).toBeNull();
   });
 
   it("renders the composer slot", () => {
