@@ -1845,7 +1845,7 @@ function MainView({
         preview={previewShown}
         waitsAt={waitsAt}
         rests={frozen}
-        plain={orchestrator}
+        plain={!spec}
         planBelow={planBelow !== undefined}
         questionBare={!questionAnswerable}
         onAnswerInComposer={(requestId) => {

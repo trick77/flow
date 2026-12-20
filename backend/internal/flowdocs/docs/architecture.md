@@ -3235,13 +3235,14 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
 - The owner's pass: `course.override {head}` holds for that commit; a new commit needs the stamps again. It is keyed
   on the HEAD of the repository the command merges in (unknown: the first with commits of its own).
 - The guard is a default, not a setting: the owner's pass is the one way past it, per commit.
-- The session page is one timeline in time. Each pass of a step (`course.spans`) sets a marker where it began: a
-  divider with the step, its model, its fact and, once done, its stamp. A marker folds its section, the items
+- The session page is one timeline in time. In a spec session each pass of a step (`course.spans`) sets a marker where
+  it began: a divider with the step, its model, its fact and, once done, its stamp. A marker folds its section, the items
   up to the next marker; open by default are the newest one and those holding something from the owner's last word on.
   A step's result stands where its pass made it, in full only as the step's newest. What waits on the owner leaves a
   trace where it came and shows last. A course without spans (none begun, an older host) sets no markers.
-  An orchestrator's conversation, beside its factory view, has neither markers nor results: the talk, the tool groups
-  and what waits on the owner.
+  Every other conversation has neither markers nor results: the talk, the tool groups and what waits on the owner. An
+  orchestrator's steps show in its factory view; a session on one model gets no steps at all (owner's rule: guidance
+  is the orchestrated mode's), though its ship course logs spans too.
 - The session's recap stands in the margin beside the stream, on a narrow pane in a line above it.
 - A spec session with a plan has two views, Spec and Conversation, and opens on Spec: the newest plan as a page, the
   passages changed since the version before marked, the next step (approve, ask for changes, how to build), the build

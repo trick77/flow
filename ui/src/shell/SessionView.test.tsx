@@ -1395,6 +1395,50 @@ describe("SessionView", () => {
         }
       });
 
+      it("tells the talk alone, a spec keeps its step markers", async () => {
+        const shipped: Course = {
+          ship: true,
+          steps: [step("merge", "done", { at, pr: 7 })],
+          spans: [{ step: "merge", seq: 2, at, end: at }],
+        };
+        const markers = async (s: SessionSummary, course: Course) => {
+          const { container } = render(
+            <SessionView
+              session={{ ...s, course }}
+              sessions={[s]}
+              sandbox={{ state: "warm" }}
+              EventSource={FakeEventSource}
+            />,
+          );
+          const es = FakeEventSource.forUrl(`/api/sessions/${s.id}/events`)[0];
+          act(() => {
+            es.open();
+            for (const e of [
+              mk(
+                "message.user",
+                { messageId: "m1", text: "Merge it", origin: "user" },
+                { seq: 1 },
+              ),
+              mk(
+                "assistant.text",
+                { blockId: "b1", text: "All in." },
+                { seq: 3 },
+              ),
+              mk("course.updated", course as never, { seq: 4 }),
+            ])
+              es.emit("flow", e);
+            es.caughtUp(4);
+          });
+          await screen.findByText("All in.");
+          const n = container.querySelectorAll(".mk, .res").length;
+          cleanup();
+          FakeEventSource.reset();
+          return n;
+        };
+        expect(await markers(simple, shipped)).toBe(0);
+        expect(await markers(spec, specCourse)).toBeGreaterThan(0);
+      });
+
       it("leads its plan check to the build to talk to", async () => {
         const check = {
           ...session,
