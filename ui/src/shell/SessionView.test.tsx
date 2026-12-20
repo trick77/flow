@@ -763,6 +763,40 @@ describe("SessionView", () => {
       );
     });
 
+    it("shows the spec it builds behind the plan button, a revision once sent", async () => {
+      const { es } = open(lead({ steps }, "spec-plan", { status: "idle" }));
+      const button = screen.getByRole("button", { name: "Toggle plan" });
+      expect(button).toBeDisabled();
+      const msg = (seq: number, plan: string, revision?: "approved") =>
+        mk(
+          "message.user",
+          {
+            messageId: `m${seq}`,
+            text: "",
+            origin: "user",
+            spec: {
+              sessionId: "the-spec",
+              title: "Target",
+              version: 1,
+              plan,
+              ...(revision && { revision }),
+            },
+          },
+          { seq, ts: at },
+        );
+      feed(es, msg(1, "# First target"));
+      await waitFor(() => expect(button).toBeEnabled());
+      fireEvent.click(button);
+      const panel = screen.getByRole("complementary", { name: "Plan" });
+      expect(
+        within(panel).getByRole("heading", { name: "First target" }),
+      ).toBeInTheDocument();
+      feed(es, msg(2, "# Second target", "approved"));
+      expect(
+        await within(panel).findByRole("heading", { name: "Second target" }),
+      ).toBeInTheDocument();
+    });
+
     it("shows the merge wait with How far and Go in the Next card", async () => {
       vi.mocked(api.sendMessage).mockResolvedValue({
         messageId: "m1",

@@ -83,6 +83,7 @@ import {
   chipTasks,
   latestPlan,
   previewFiles,
+  shownPlan,
   shownSchedule,
   withPreviews,
   type Folded,
@@ -1501,12 +1502,14 @@ function MainView({
   );
 
   // The right panel's view: the diff, with the session's worktrees it needs
-  // (repoIds), or the latest plan. When the diff reads again is
+  // (repoIds), or the latest plan: one proposed here, or the spec a build
+  // works by. When the diff reads again is
   // useDiffPanel's. The diff reads nothing while not shown; the plan is the
   // stream's.
   const [view, setView] = useState<"diff" | "plan" | null>(null);
   const plan = useMemo(() => latestPlan(shown.items), [shown.items]);
-  const panelView = view === "plan" && !plan ? null : view;
+  const planShown = useMemo(() => shownPlan(shown.items), [shown.items]);
+  const panelView = view === "plan" && !planShown ? null : view;
   const panelOpen = panelView === "diff";
   const planOpen = panelView === "plan";
   // The turn as the stop controls see it: a sandbox that does not run has
@@ -1674,7 +1677,7 @@ function MainView({
   const planToggle = useRef<HTMLButtonElement>(null);
   const togglePlan = () => {
     diff.forget();
-    setView(planOpen || !plan ? null : "plan");
+    setView(planOpen || !planShown ? null : "plan");
   };
   const closePanel = () =>
     diff.close(() =>
@@ -1998,10 +2001,10 @@ function MainView({
                       type="button"
                       className="icon-btn"
                       aria-label={t("togglePlan")}
-                      title={plan ? t("togglePlan") : t("noPlan")}
+                      title={planShown ? t("togglePlan") : t("noPlan")}
                       aria-pressed={planOpen}
                       aria-controls={planOpen ? PANEL_ID : undefined}
-                      disabled={!plan}
+                      disabled={!planShown}
                       onClick={togglePlan}
                     >
                       <Icon name="map" />
@@ -2017,7 +2020,7 @@ function MainView({
                       panelOpen={panelOpen}
                       onTogglePanel={diff.toggle}
                       planOpen={planOpen}
-                      hasPlan={plan !== undefined}
+                      hasPlan={planShown !== undefined}
                       onTogglePlan={togglePlan}
                       sessionId={session.id}
                       previewsOn={previewsOn}
@@ -2105,9 +2108,9 @@ function MainView({
             />
           </div>
         </div>
-        {planOpen && plan && (
+        {planOpen && planShown && (
           <PlanPanel
-            plan={plan}
+            plan={planShown}
             onClose={closePanel}
             overlay={overlay}
             narrow={narrow}

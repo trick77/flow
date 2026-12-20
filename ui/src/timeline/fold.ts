@@ -2822,8 +2822,32 @@ export function previewFiles(
   return out;
 }
 
-// latestPlan is the newest plan a timeline holds, open or decided: the one
-// the header's plan button shows.
+// ShownPlan is what the header's plan button shows: a plan proposed in this
+// session, or the approved one a message carried into it (a build's spec, a
+// revision sent to it later).
+export interface ShownPlan {
+  key: string;
+  text: string;
+  item?: PlanItem;
+  spec?: MessageSpec;
+}
+
+// shownPlan is the newest of both: a build from a spec never proposes a plan
+// of its own, the one it works by came with a message.
+export function shownPlan(
+  items: readonly TimelineItem[],
+): ShownPlan | undefined {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (item.type === "plan")
+      return { key: item.key, text: item.request.plan, item };
+    if (item.type === "user" && item.spec)
+      return { key: item.key, text: item.spec.plan, spec: item.spec };
+  }
+  return undefined;
+}
+
+// latestPlan is the newest plan this session proposed, open or decided.
 export function latestPlan(
   items: readonly TimelineItem[],
 ): PlanItem | undefined {

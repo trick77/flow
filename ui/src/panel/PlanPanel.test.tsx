@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 
 import { resources } from "../i18n/resources";
-import type { PlanItem } from "../timeline/fold";
+import type { PlanItem, ShownPlan } from "../timeline/fold";
 import { PlanPanel } from "./PlanPanel";
 
 const en = resources.en;
@@ -9,18 +9,43 @@ const en = resources.en;
 const CRIT =
   "## Acceptance criteria\n\n- AC-1: Merge is refused (check: Go-Test gateStep).\n\n## Risks\n\n- AC-2 depends on the sidecar";
 
-function item(over: Partial<PlanItem> = {}): PlanItem {
-  return {
+function item(over: Partial<PlanItem> = {}): ShownPlan {
+  const plan: PlanItem = {
     type: "plan",
     key: "plan:p-1",
     request: { requestId: "p-1", plan: "# Move the job queue\n\n1. Migrate." },
     open: false,
     ...over,
   };
+  return { key: plan.key, text: plan.request.plan, item: plan };
 }
 
 describe("PlanPanel", () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  it("shows the approved spec a build works by, with the way to its session", () => {
+    const spec = {
+      sessionId: "s-spec",
+      title: "Due dates",
+      version: 2,
+      plan: "# Due dates",
+    };
+    render(
+      <PlanPanel
+        plan={{ key: "msg:m-1:1", text: spec.plan, spec }}
+        onClose={() => {}}
+      />,
+    );
+    expect(
+      screen.getByRole("heading", { name: "Due dates" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("complementary", { name: en.panel.planLabel }),
+    ).toHaveTextContent(/v2/);
+    expect(
+      screen.getByRole("link", { name: en.timeline.specCardOpen }),
+    ).toHaveAttribute("href", "/session/s-spec");
+  });
 
   it("shows the plan as Markdown with how it was decided", () => {
     const onClose = vi.fn();
