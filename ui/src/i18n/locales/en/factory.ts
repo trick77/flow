@@ -2,7 +2,7 @@
 // latest exchange and the collapsed conversation. Owned by the factory area.
 export const factory = {
   orchestrator: "Orchestrator",
-  started: "started {{at}}",
+  started: "Started {{at}}",
   branch: "branch",
   statusWorking: "working",
   statusWaiting: "waiting on you",

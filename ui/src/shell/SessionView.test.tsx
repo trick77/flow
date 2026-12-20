@@ -563,6 +563,36 @@ describe("SessionView", () => {
       expect(conversation()).not.toHaveAttribute("open");
     });
 
+    it("leaves the spec and the branch out of its header, a plain build keeps both", async () => {
+      const more = {
+        links: { superseded: false, currentId: "the-spec" },
+      };
+      const show = (s: SessionSummary) =>
+        render(
+          <SessionView
+            session={s}
+            {...more}
+            sandbox={{ state: "warm" }}
+            EventSource={FakeEventSource}
+          />,
+        );
+      const branch = { branch: "flow/some-branch" };
+      const factory = show(lead({ steps }, "factory-header", branch));
+      await screen.findByText("Run");
+      expect(factory.container.querySelector(".hdr .spec-mark")).toBeNull();
+      expect(factory.container.querySelector(".hdr .branch-chip")).toBeNull();
+      expect(factory.container.querySelector(".page-lead")).toHaveTextContent(
+        "flow/some-branch",
+      );
+      factory.unmount();
+
+      const build = show(
+        lead(undefined, "plain-header", { ...branch, role: "standard" }),
+      );
+      expect(build.container.querySelector(".hdr .spec-mark")).not.toBeNull();
+      expect(build.container.querySelector(".hdr .branch-chip")).not.toBeNull();
+    });
+
     it("shows an empty run card without a course yet", async () => {
       const { container } = open(lead(undefined, "factory-empty"));
       await screen.findByText("Run");

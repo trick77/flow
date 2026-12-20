@@ -22,7 +22,7 @@ import {
   isToday,
 } from "../i18n/format";
 import { Icon } from "../shell/Icon";
-import { OpenSession } from "../timeline/SessionLink";
+import { OpenSession, SessionLink } from "../timeline/SessionLink";
 import type { Money, PassLine, RunLine, RunModel, StepLine } from "./model";
 
 export function moneyText(money: Money | undefined): string {
@@ -269,7 +269,17 @@ function StepRow({
           </span>
         )}
         {expandable && <Icon name="chevRight" className="fchev" />}
-        {meta && <div className="s">{meta}</div>}
+        {(meta || st.step.spec) && (
+          <div className="s">
+            {meta}
+            {meta && st.step.spec && <Sep />}
+            {st.step.spec && (
+              <SessionLink id={st.step.spec.sessionId} className="flnk">
+                {t("open", { ns: "factory" })}
+              </SessionLink>
+            )}
+          </div>
+        )}
       </div>
       <span className="tl-plain">
         {[model, moneyText(st.cost)].filter(Boolean).join(" · ")}
