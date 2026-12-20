@@ -198,10 +198,10 @@ export const composer = {
   // The kind diagrams: one key per SVG text line. SVG text does not wrap;
   // the diagrams' geometry is verified for exactly these strings. Changing
   // one means re-fitting and re-verifying the geometry.
-  // Work order: the order's way through the four stations.
-  kindDiaOrderTitle: "A work order's way through the factory",
+  // Overview: a task's way through the four stations.
+  kindDiaOrderTitle: "A task's way through the factory",
   kindDiaOrderDesc:
-    "Your message becomes a work order that, planned first, passes four stations: Planning, a spec session that ends in a ready spec you approve, then Workshop, Inspection, whose findings go back to the Workshop as fixes, and Shipping. A build with one model, straight from your message or from a ready spec, goes from the Workshop to Shipping without the code review; only an orchestrated build passes Inspection's code review.",
+    "Your message becomes a task that, planned first, passes four stations: Planning, a spec session that ends in a ready spec you approve, then Workshop, Inspection, whose findings go back to the Workshop as fixes, and Shipping. A build with one model, straight from your message or from a ready spec, goes from the Workshop to Shipping without the code review; only an orchestrated build passes Inspection's code review.",
   kindDiaOrderSpecFirst: "SPEC FIRST",
   kindDiaOrderDirect: "AD HOC",
   kindDiaOrderNoInspection: "NO INSPECTION",
@@ -270,7 +270,7 @@ export const composer = {
   kindInfoTitle: "Spec or Build",
   kindInfoClose: "Close",
   kindInfoTabs: "What to show",
-  kindInfoTabOrder: "Work order",
+  kindInfoTabOrder: "Overview",
   kindInfoTabSpec: "Planning",
   kindInfoTabOrch: "Factory floor",
   kindInfoHint: "Select a box for more.",
@@ -281,7 +281,7 @@ export const composer = {
   kindInfoBackLabel: "Back to the overview",
   // The general sentences; <b> marks the bold part.
   kindInfoOrderGeneral1:
-    "Your message becomes a <b>work order</b>; Flow stamps each step as it passes the stations.",
+    "Your message becomes a <b>task</b> that passes the stations; Flow stamps each step.",
   kindInfoOrderGeneral2:
     "<b>With one model</b>, straight from your message or from a ready spec, the session builds and ships; it passes no code review.",
   kindInfoOrderGeneral3:
@@ -298,11 +298,11 @@ export const composer = {
     "<b>The builders:</b> Claude subagents (Claude only), or separate DeepSeek or MiMo sessions (Mixed), cheaper.",
   kindInfoOrchGeneral3:
     "<b>You</b> come in for questions, permissions, a change of scope, and the go. Only the orchestrator commits.",
-  // Work order: the boxes' details.
+  // Overview: the boxes' details.
   kindInfoOrderMessageName: "Your message",
   kindInfoOrderMessageWho: "You.",
   kindInfoOrderMessageWhat:
-    "Your message becomes a work order. Flow marks each step as it sees it happen. A spec session shows its plan as a page, an orchestrated build its whole run; the conversation is one click away.",
+    "Your message becomes a task. Flow marks each step as it sees it happen. A spec session shows its plan as a page, an orchestrated build its whole run; the conversation is one click away.",
   kindInfoOrderMessageYou:
     "Pick Spec to plan first, or Build to start in the Workshop straight away. A build with one model goes from the Workshop to Shipping: no code review stands in between.",
   kindInfoOrderPlanningName: "Planning",
@@ -331,13 +331,13 @@ export const composer = {
   kindInfoOrderShippingName: "Shipping",
   kindInfoOrderShippingWho: "The repo's checks, Flow's merge guard, and you.",
   kindInfoOrderShippingWhat:
-    "Gate: the repo's own checks, run on push. Merge: Flow's merge guard looks at the work order first and stops a merge whose steps are missing. Release and deploy run only on your word.",
+    "Gate: the repo's own checks, run on push. Merge: Flow's merge guard looks at the task's steps first and stops a merge whose steps are missing. Release and deploy run only on your word.",
   kindInfoOrderShippingYou:
     "One control gives the go: through merge, release or deploy. Your pass is the way past a stopped merge.",
   kindInfoOrderShippedName: "Shipped",
   kindInfoOrderShippedWho: "Flow stamps the last step.",
   kindInfoOrderShippedWhat:
-    "The order has passed its stations, as far as your go reached. New work after a merge opens a new cycle.",
+    "The task has passed its stations, as far as your go reached. New work after a merge opens a new cycle.",
   // Planning: the boxes' details.
   kindInfoSpecMockName: "Mock",
   kindInfoSpecMockWho: "The spec session.",
@@ -406,7 +406,7 @@ export const composer = {
   kindInfoOrchMergeWho:
     "The repo's checks, the orchestrator, Flow's merge guard.",
   kindInfoOrchMergeWhat:
-    "Gate: the repo's own checks, run on push. Before a merge runs, Flow's merge guard looks at the work order and stops one whose steps are missing.",
+    "Gate: the repo's own checks, run on push. Before a merge runs, Flow's merge guard looks at the task's steps and stops one that misses any.",
   kindInfoOrchMergeYou:
     "Give the go through merge. Your pass is the way past a stopped merge.",
   kindInfoOrchReleaseName: "Release, deploy",

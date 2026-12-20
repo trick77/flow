@@ -157,7 +157,7 @@ describe("ResultRow", () => {
   });
 });
 
-// A local time on today's date, as WorkOrder.test.tsx builds it.
+// A local time on today's date.
 const now = new Date();
 const todayAt = (h: number, m: number) =>
   new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m);

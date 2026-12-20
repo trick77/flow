@@ -459,7 +459,6 @@ describe("SessionView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Fix flaky test" }));
     expect(openSession).toHaveBeenCalledWith("s1");
     // Its main session steers no course: the chip and the bar.
-    expect(screen.queryByRole("navigation", { name: "Work order" })).toBeNull();
     expect(screen.getByText("read-only")).toBeInTheDocument();
     expect(
       screen.getByText("Started by another session. Talk to that session."),
