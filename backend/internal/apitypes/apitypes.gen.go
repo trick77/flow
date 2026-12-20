@@ -2514,8 +2514,8 @@ type UsageSubagent struct {
 	DurationMs int64 `json:"durationMs"`
 	// Absent: not reported, not zero.
 	Tokens int64 `json:"tokens,omitempty"`
-	// Its share of the turn's cost, split by tokens, by duration where none were reported: an estimate, never exact.
-	// Absent: none.
+	// Its share of the turn's cost, of its own model's where the session's composition names that: split by tokens,
+	// by duration where none were reported, so an estimate. Absent: none.
 	CostUSD *float64 `json:"costUsd,omitempty"`
 	// The call's status: ok, error, denied or interrupted.
 	Status string `json:"status"`

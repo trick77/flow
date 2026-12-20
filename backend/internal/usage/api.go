@@ -177,7 +177,7 @@ func (a *API) usage(ctx context.Context, se sessions.Session, withTurns bool, ta
 		if err != nil {
 			return none, err
 		}
-		ans.Turns = turnList(listed, models, subagents, starts)
+		ans.Turns = turnList(listed, models, subagents, starts, a.Sessions.SubagentModels(se))
 	}
 	return ans, nil
 }
@@ -392,7 +392,7 @@ func costDescending(x, y *float64) int {
 // turnList gives each turn its model rows, by seq (both come from its turn.ended), and its subagent calls, by turn
 // id (a call's seq is its own tool.finished); a call without one belongs to none.
 func turnList(turns []metering.Turn, models []metering.TurnModel, subagents []metering.Subagent,
-	starts map[string]string) []apitypes.UsageTurn {
+	starts map[string]string, ranOn func(agentType, sessionModel string) string) []apitypes.UsageTurn {
 	modelsOf, rowsOf := map[int64][]apitypes.UsageTurnModel{}, map[int64][]metering.TurnModel{}
 	for _, m := range models {
 		modelsOf[m.Seq] = append(modelsOf[m.Seq], apitypes.UsageTurnModel{Model: m.Model, Usage: modelTokens(m),
@@ -414,7 +414,7 @@ func turnList(turns []metering.Turn, models []metering.TurnModel, subagents []me
 		if startModel == "" {
 			startModel = t.Model
 		}
-		shares := turnShares(t, startModel, rowsOf[t.Seq], subs)
+		shares := turnShares(t, startModel, rowsOf[t.Seq], subs, ranOn)
 		listed := make([]apitypes.UsageSubagent, 0, len(subs))
 		for i, x := range subs {
 			u := apitypes.UsageSubagent{ToolID: x.ToolID, AgentType: x.AgentType, Background: x.Background,

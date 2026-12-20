@@ -42,6 +42,27 @@ func (t providerTable) rowComposition(se Session) (c apitypes.Composition, ok bo
 	return t.compositionByID(apitypes.Orchestrated)
 }
 
+// SubagentModels names the model an orchestrator's subagent of a type runs on, in a turn on sessionModel: its
+// composition's role in its own process, else what the host's policy gives a type Flow did not define. nil for a
+// standard session, whose subagents' models Flow does not choose.
+func (s *Service) SubagentModels(se Session) func(agentType, sessionModel string) string {
+	c, ok := s.providers().rowComposition(se)
+	if !ok {
+		return nil
+	}
+	return func(agentType, sessionModel string) string {
+		for _, r := range c.Subagents {
+			if !r.Session && r.Model != "" && r.Name == agentType {
+				return r.Model
+			}
+		}
+		if agentType == apitypes.InheritingSubagent {
+			return sessionModel
+		}
+		return apitypes.ModelOpus
+	}
+}
+
 // implementerRole is the composition's implementer role; ok false for a composition without one.
 func implementerRole(c apitypes.Composition) (r apitypes.CompositionRole, ok bool) {
 	i := slices.IndexFunc(c.Subagents, func(r apitypes.CompositionRole) bool { return r.Name == implementerName })

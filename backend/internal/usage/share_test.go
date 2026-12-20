@@ -180,7 +180,63 @@ func TestTurnShares(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			sameShares(t, "shares", turnShares(c.turn, c.start, c.models, c.subs), c.want)
+			sameShares(t, "shares", turnShares(c.turn, c.start, c.models, c.subs, nil), c.want)
+		})
+	}
+}
+
+// Subagents whose model is known share that model's cost alone, whatever their tokens weigh beside another model's: the
+// roles on a model add up to what the model cost.
+func TestTurnShares_knownModels(t *testing.T) {
+	model := func(name string, cost *float64) metering.TurnModel {
+		return metering.TurnModel{Model: name, InputTokens: 1000, CostUSD: cost}
+	}
+	sub := func(agent string, tokens *int64, ms int64) metering.Subagent {
+		return metering.Subagent{AgentType: agent, Tokens: tokens, DurationMs: ms}
+	}
+	known := map[string]string{"Explore": "sonnet", "code-reviewer": "opus", "acceptance-reviewer": "opus",
+		"late": "gone"}
+	ranOn := func(agentType, sessionModel string) string {
+		if agentType == "Plan" {
+			return sessionModel
+		}
+		return known[agentType]
+	}
+	turn := metering.Turn{CostUSD: usd(3.2), DurationMs: 1000}
+	rows := []metering.TurnModel{model("fable", usd(1.8)), model("opus", usd(1.1)), model("sonnet", usd(0.2)),
+		model("haiku", usd(0.1))}
+	for _, c := range []struct {
+		name string
+		turn metering.Turn
+		rows []metering.TurnModel
+		subs []metering.Subagent
+		want []*float64
+	}{
+		{"each its own model's, the helper model's row nobody's", turn, rows,
+			[]metering.Subagent{sub("Explore", intp(900), 1), sub("code-reviewer", intp(800), 1),
+				sub("acceptance-reviewer", intp(300), 1)},
+			[]*float64{usd(0.2), usd(0.8), usd(0.3)}},
+		{"an unknown one and one whose model has no row share what is left", turn, rows,
+			[]metering.Subagent{sub("Explore", intp(900), 1), sub("other", intp(10), 1), sub("late", intp(30), 1)},
+			[]*float64{usd(0.2), usd(1.2 / 4), usd(1.2 * 3 / 4)}},
+		{"a missing count weights only its own model by duration", turn, rows,
+			[]metering.Subagent{sub("Explore", intp(5), 1), sub("Explore", intp(15), 1),
+				sub("code-reviewer", nil, 30), sub("acceptance-reviewer", intp(9), 80)},
+			[]*float64{usd(0.05), usd(0.15), usd(0.3), usd(0.8)}},
+		// Half of the start model's 1000 tokens: half of its 1.8, nothing of the helper model's row.
+		{"one on the start model shares its row alone", turn, rows,
+			[]metering.Subagent{sub("Plan", intp(500), 1), sub("Explore", intp(5), 1)},
+			[]*float64{usd(0.9), usd(0.2)}},
+		{"a row without a cost gives none", metering.Turn{CostUSD: usd(1)},
+			[]metering.TurnModel{model("fable", usd(1)), model("sonnet", nil)},
+			[]metering.Subagent{sub("Explore", intp(5), 1)}, []*float64{nil}},
+		{"never more than the turn cost", metering.Turn{CostUSD: usd(0.5)},
+			[]metering.TurnModel{model("opus", usd(0.4)), model("sonnet", usd(0.4))},
+			[]metering.Subagent{sub("code-reviewer", intp(5), 1), sub("Explore", intp(5), 1)},
+			[]*float64{usd(0.4), usd(0.1)}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			sameShares(t, "shares", turnShares(c.turn, "fable", c.rows, c.subs, ranOn), c.want)
 		})
 	}
 }
@@ -196,7 +252,7 @@ func TestTurnSharesClampAndSum(t *testing.T) {
 					{Tokens: intp(weights[1]), DurationMs: 20}}
 				models := []metering.TurnModel{model("opus", 1000, usd(cost)), model("haiku", 100, usd(other))}
 				turn := metering.Turn{CostUSD: usd(cost), DurationMs: 1000}
-				shares := turnShares(turn, "opus", models, subs)
+				shares := turnShares(turn, "opus", models, subs, nil)
 				sum := 0.0
 				for _, s := range shares {
 					if s != nil {
@@ -225,7 +281,7 @@ func TestTurnSharesClampAndSum(t *testing.T) {
 		turn := metering.Turn{CostUSD: usd(cost), DurationMs: 100}
 		models := []metering.TurnModel{model("opus", 100, usd(cost))}
 		sum := 0.0
-		for _, s := range turnShares(turn, "opus", models, subs) {
+		for _, s := range turnShares(turn, "opus", models, subs, nil) {
 			if s != nil {
 				sum += *s
 			}

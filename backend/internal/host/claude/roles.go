@@ -110,7 +110,7 @@ func Role(role string, agents []flowdproto.AgentSpec, fromSpec bool) (prompt str
 		defs[a.Name] = Agent{Description: ra.description, Prompt: ra.prompt, Model: a.Model, Effort: effort,
 			Tools: slices.Clone(ra.tools), DisallowedTools: slices.Clone(ra.disallowedTools)}
 	}
-	return prompt, defs, &SubagentPolicy{Inherit: []string{"Plan"}, Model: apitypes.ModelAliasOpus}
+	return prompt, defs, &SubagentPolicy{Inherit: []string{apitypes.InheritingSubagent}, Model: apitypes.ModelAliasOpus}
 }
 
 // The parts the orchestrator texts share.
