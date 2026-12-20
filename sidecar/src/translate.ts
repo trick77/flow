@@ -228,24 +228,25 @@ export function passthrough(
   return draft(PASSTHROUGH, data, parentTool);
 }
 
-// IMAGE_DATA_OMITTED stands in for an image's bytes in a passed-through
-// message.
+// IMAGE_DATA_OMITTED and DOCUMENT_DATA_OMITTED stand in for an image's or a
+// document's bytes in a passed-through message.
 export const IMAGE_DATA_OMITTED = "[image data omitted]";
+export const DOCUMENT_DATA_OMITTED = "[document data omitted]";
 
-// withoutImageData copies a message with every image block's data replaced
-// by a placeholder and its byte length, wherever it sits (tool_result
-// content included): image bytes never go into the event log.
-export function withoutImageData<T>(m: T): T {
-  return stripImages(m) as T;
+// withoutFileData copies a message with every image and document block's
+// data replaced by a placeholder and its byte length, wherever it sits
+// (tool_result content included): file bytes never go into the event log.
+export function withoutFileData<T>(m: T): T {
+  return stripFileData(m) as T;
 }
 
-function stripImages(v: unknown): unknown {
-  if (Array.isArray(v)) return v.map(stripImages);
+function stripFileData(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(stripFileData);
   if (v === null || typeof v !== "object") return v;
   const o = v as Record<string, unknown>;
   const src = o.source as Record<string, unknown> | null | undefined;
   if (
-    o.type === "image" &&
+    (o.type === "image" || (o.type === "document" && src?.type === "base64")) &&
     src !== null &&
     typeof src === "object" &&
     typeof src.data === "string"
@@ -254,13 +255,13 @@ function stripImages(v: unknown): unknown {
       ...o,
       source: {
         ...src,
-        data: IMAGE_DATA_OMITTED,
+        data: o.type === "image" ? IMAGE_DATA_OMITTED : DOCUMENT_DATA_OMITTED,
         bytes: base64Bytes(src.data),
       },
     };
   }
   const out: Record<string, unknown> = {};
-  for (const [k, x] of Object.entries(o)) out[k] = stripImages(x);
+  for (const [k, x] of Object.entries(o)) out[k] = stripFileData(x);
   return out;
 }
 
@@ -1184,7 +1185,7 @@ export class Translator {
         turn?.uuids.has(m.uuid)
       )
         return [];
-      return [passthrough("user", withoutImageData(m), m.parent_tool_use_id)];
+      return [passthrough("user", withoutFileData(m), m.parent_tool_use_id)];
     }
     const out: EventDraft[] = [];
     // tool_use_result is the structured output of the message's tool call;
@@ -1207,7 +1208,7 @@ export class Translator {
       out.push(
         passthrough(
           "user",
-          withoutImageData({ ...m, message: { ...m.message, content: rest } }),
+          withoutFileData({ ...m, message: { ...m.message, content: rest } }),
           m.parent_tool_use_id,
         ),
       );

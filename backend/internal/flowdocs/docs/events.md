@@ -95,8 +95,9 @@ name instead is listed under "Pass-through".
 
 - An adapter passes every provider message it does not map through as `provider.passthrough`: `provider`, `name`
   (the provider's own name: Claude `type` or `type/subtype`, OpenCode the event `type`) and `raw`, the message as
-  received. Never dropped, never folded into a notice. The host masks known secrets and token-shaped strings in it
-  (and in every other content event) before it writes or sends it, see architecture.md, session secrets.
+  received (image and document data stripped). Never dropped, never folded into a notice. The host masks known
+  secrets and token-shaped strings in it (and in every other content event) before it writes or sends it, see
+  architecture.md, session secrets.
 - A tool the adapter does not know is a plain `tool.started` with kind `other`, the provider's `name` and the whole
   `input`, and a `tool.finished` with `output` (its text) and `rawResult` (its structured result, when it has one).
   No per-tool schema is needed.
