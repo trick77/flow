@@ -64,6 +64,7 @@ is added before code imports it.
 | sidecar | `sidecar/src` (not `contract/`) | SDK → `EventDraft` on stdout, `Command` from stdin | `sidecar/src/contract/events.gen.ts` |
 | UI shell and sidebar | `ui/src/shell`, `ui/src/sidebar`, `locales/en/shell.ts`, `sidebar.ts` | layout, header, sidebar sections, rail | API client |
 | UI timeline | `ui/src/timeline`, `locales/en/timeline.ts` | folds events into the timeline | `ui/src/contract` |
+| UI spec | `ui/src/spec`, `locales/en/spec.ts` | a spec session's page: its plan with the changes marked, next step, plan check | API client, UI timeline, UI shell |
 | UI composer | `ui/src/composer`, `locales/en/composer.ts` | input, pickers, queue | API client |
 | UI right panel | `ui/src/panel`, `locales/en/panel.ts` | diff with repo picker; the session's latest plan | API client, UI timeline |
 | UI preview | `ui/src/preview`, `locales/en/preview.ts` | header's Preview button and list; opens previews in a new tab | API client |

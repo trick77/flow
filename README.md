@@ -21,19 +21,19 @@ Flow is built to spec for one person's needs: one owner, one server, one workflo
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/factory-dark.svg">
-  <img alt="An orchestrated work order from idea to deploy: the owner's idea goes to a spec session for a mock, a plan and a plan check; from the approved spec the orchestrator briefs builders unit by unit and commits their work; an inspector reviews the whole change, and the result is checked against the spec; gate, merge, release and deploy follow on the owner's go, while Flow stamps the slip and guards the merge." src="docs/images/factory.svg">
+  <img alt="An orchestrated work order from idea to deploy: the owner's idea goes to a spec session for a mock, a plan and a plan check; from the approved spec the orchestrator briefs builders unit by unit and commits their work; an inspector reviews the whole change, and the result is checked against the spec; gate, merge, release and deploy follow on the owner's go, while Flow stamps every step and guards the merge." src="docs/images/factory.svg">
 </picture>
 
-A task is a work order. It passes four stations, and Flow keeps its slip.
+A task is a work order. It passes four stations, and Flow keeps track of each step.
 
-- **Planning.** A spec session reads the code and asks, writes a UI mock when the spec needs one, then the plan. Other models read the plan before the owner does, each in a session of its own, and object; what holds is worked in. A spec session commits nothing. Approved by the owner, the plan is a ready spec.
+- **Planning.** A spec session reads the code and asks, writes a UI mock when the spec needs one, then the plan. Other models read the plan before the owner does, each in a session of its own, and object; what holds is worked in. A spec session commits nothing. The plan opens as a page of its own, with what changed since the last version marked and the reviewers' objections beside it. Approved by the owner, it is a ready spec.
 - **Workshop.** A build starts from a ready spec or straight from a message. With one model, the session builds on its own and goes on to shipping without a code review. Orchestrated, which takes a ready spec, an orchestrator cuts the spec into units, briefs a builder per unit, checks each result and commits it. Units that do not touch each other are built at the same time. The builders are Claude subagents, or cheaper DeepSeek or MiMo sessions through OpenCode; they never commit.
 - **Inspection.** In an orchestrated build an inspector reviews the whole change once; its findings go back to the workshop as one brief. Then a fresh pair of eyes checks the result against the spec's acceptance criteria, one by one; what is not met goes back once, and the owner sees every criterion with its evidence before the merge.
 - **Shipping.** Merge, release and deploy run on the owner's go; one control says how far it reaches.
 
-Flow stamps each step on the slip from what it saw, not from what the agent says, and every session of the order shows the same slip beside its stream. An orchestrated build opens as the factory view instead: the whole run step by step, who did what at which cost, and what waits on the owner; the conversation with the orchestrator is one click away. In such a build a merge guard refuses the merge while the code review or the repository's gate is missing; the owner can let a single commit through. The acceptance check is a model's judgement: it informs the owner and never holds the merge.
+Flow stamps each step from what it saw, not from what the agent says. An orchestrated build opens as the factory view: the whole run step by step, who did what at which cost, and what waits on the owner; the conversation with the orchestrator is one click away. In such a build a merge guard refuses the merge while the code review or the repository's gate is missing; the owner can let a single commit through. The acceptance check is a model's judgement: it informs the owner and never holds the merge.
 
-![A spec session: the checked plan waits for the owner's approval, the work order beside it](docs/images/spec.png)
+![A spec session: the checked plan waits for the owner's approval, the reviewer's objections beside it](docs/images/spec.png)
 
 ## What it does
 
