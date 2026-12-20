@@ -827,7 +827,12 @@ describe("Composer attachments", () => {
       text: "Look",
       error: "sandbox_unavailable",
       items: [
-        { id: "0193a8f2-0000-7000-8000-000000000001", name: "a.png", blob: a },
+        {
+          id: "0193a8f2-0000-7000-8000-000000000001",
+          name: "a.png",
+          mediaType: "image/png",
+          blob: a,
+        },
       ],
     });
 
@@ -887,11 +892,13 @@ describe("Composer attachments", () => {
       {
         id: "0193a8f2-0000-7000-8000-0000000000a1",
         name: "a.png",
+        mediaType: "image/png",
         blob: png("a.png"),
       },
       {
         id: "0193a8f2-0000-7000-8000-0000000000a2",
         name: "b.png",
+        mediaType: "image/png",
         blob: png("b.png"),
       },
     ],

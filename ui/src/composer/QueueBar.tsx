@@ -10,6 +10,7 @@ import type {
 import { formatClock, formatNumber } from "../i18n/format";
 import { clear, showFailure, useOwnedSlots } from "../notify";
 import { Icon } from "../shell/Icon";
+import { PdfChip } from "../timeline/Attachments";
 
 // What the bar shows of a queued message (the timeline's QueuedMessage).
 export interface Queued {
@@ -122,6 +123,13 @@ export function QueueBar({
         const report = q.origin === "child_report";
         const hosts =
           report || q.origin === "plan_reply" || q.origin === "question_reply";
+        // PDFs show by name, each a chip that downloads; only the images
+        // are counted.
+        const atts = q.attachments ?? [];
+        const images = atts.filter(
+          (a) => a.mediaType !== "application/pdf",
+        ).length;
+        const pdfs = atts.filter((a) => a.mediaType === "application/pdf");
         return (
           <Fragment key={q.messageId}>
             <div className="queued">
@@ -151,17 +159,20 @@ export function QueueBar({
                       ? t("queuedReply")
                       : t("queuedReport")}
                 </span>
-                {q.attachments && q.attachments.length > 0 && (
+                {images > 0 && (
                   <>
                     <span aria-hidden="true">·</span>
                     <span>
                       {t("queuedImages", {
-                        count: q.attachments.length,
-                        n: formatNumber(q.attachments.length),
+                        count: images,
+                        n: formatNumber(images),
                       })}
                     </span>
                   </>
                 )}
+                {pdfs.map((a) => (
+                  <PdfChip key={a.id} sessionId={sessionId} attachment={a} />
+                ))}
                 {!hosts && (
                   <>
                     <button

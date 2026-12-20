@@ -10,7 +10,7 @@ import { useTranslation } from "react-i18next";
 import { Icon } from "../shell/Icon";
 import { ACCEPTED_TYPES } from "./attachments";
 
-// The ways images reach a composer: dropped on its form, pasted into its
+// The ways files reach a composer: dropped on its form, pasted into its
 // box, picked with the file dialog its actions menu opens. Both composers
 // use them alike.
 
@@ -53,19 +53,19 @@ export function useAttachDrop(
   };
 
   // A copy from a spreadsheet or word processor carries a picture of it
-  // next to its text and HTML: that paste is text. An image with only its
+  // next to its text and HTML: that paste is text. A file with only its
   // name as text (a file copied in a file manager) or only HTML (a
   // browser's "copy image") attaches.
   const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
     if (!canAttach) return;
     const types = Array.from(e.clipboardData?.types ?? []);
     if (types.includes("text/plain") && types.includes("text/html")) return;
-    const images = Array.from(e.clipboardData?.files ?? []).filter((f) =>
-      f.type.startsWith("image/"),
+    const files = Array.from(e.clipboardData?.files ?? []).filter(
+      (f) => f.type.startsWith("image/") || f.type === "application/pdf",
     );
-    if (images.length === 0) return;
+    if (files.length === 0) return;
     e.preventDefault();
-    onFiles(images);
+    onFiles(files);
   };
 
   return {
@@ -86,10 +86,10 @@ export function DropOverlay() {
   );
 }
 
-// useAttachPicker is the file dialog for images: input is its hidden file
-// input, to be rendered where it stays mounted (a closed menu must not take
-// it away), open shows the dialog. It needs a user gesture: call open inside
-// a click handler. The files picked go to onFiles.
+// useAttachPicker is the file dialog for attachments: input is its hidden
+// file input, to be rendered where it stays mounted (a closed menu must not
+// take it away), open shows the dialog. It needs a user gesture: call open
+// inside a click handler. The files picked go to onFiles.
 export function useAttachPicker(onFiles: (files: File[]) => void): {
   open: () => void;
   input: ReactNode;

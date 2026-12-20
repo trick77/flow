@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import type { Attachment } from "../contract/events.gen";
 import { resources } from "../i18n/resources";
@@ -10,6 +10,13 @@ const att = (id: string): Attachment => ({
   id,
   name: `${id}.png`,
   mediaType: "image/png",
+  size: 3,
+});
+
+const pdf = (id: string, name = `${id}.pdf`): Attachment => ({
+  id,
+  name,
+  mediaType: "application/pdf",
   size: 3,
 });
 
@@ -33,6 +40,12 @@ describe("AttachmentThumbs", () => {
     new Response(new Blob([new Uint8Array([1, 2, 3])]), {
       status: 200,
       headers: { "Content-Type": "image/png" },
+    });
+
+  const pdfRes = () =>
+    new Response(new Blob([new Uint8Array([1, 2, 3])]), {
+      status: 200,
+      headers: { "Content-Type": "application/pdf" },
     });
 
   it("shows a placeholder, then the image, and revokes it on unmount", async () => {
@@ -141,5 +154,82 @@ describe("AttachmentThumbs", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     unmount();
     expect(revoke).toHaveBeenCalledWith("blob:test/1");
+  });
+
+  it("names a PDF without reading it; a click reads once and downloads it", async () => {
+    const clicks: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      clicks.push(this.download);
+    });
+    render(
+      <AttachmentThumbs sessionId="s1" attachments={[pdf("p", "spec.pdf")]} />,
+    );
+    const chip = screen.getByRole("button", {
+      name: en.timeline.attachmentDownload.replace("{{name}}", "spec.pdf"),
+    });
+    expect(chip).toHaveAttribute(
+      "title",
+      en.timeline.attachmentDownload.replace("{{name}}", "spec.pdf"),
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fetchMock.mockImplementation(() => Promise.resolve(pdfRes()));
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute("aria-busy", "true");
+    await waitFor(() => expect(clicks).toEqual(["spec.pdf"]));
+    expect(fetchMock.mock.calls.map((c) => c[0])).toEqual([
+      "/api/sessions/s1/attachments/p",
+    ]);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(revoke).toHaveBeenCalledWith("blob:test/1");
+  });
+
+  it("downloads a PDF again on a click after a failure that is not not_found", async () => {
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ code: "internal" }), { status: 500 }),
+    );
+    render(<AttachmentThumbs sessionId="s1" attachments={[pdf("p")]} />);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: en.timeline.attachmentDownload.replace("{{name}}", "p.pdf"),
+      }),
+    );
+    const chip = await screen.findByRole("button", {
+      name: en.timeline.attachmentRetryName.replace("{{name}}", "p.pdf"),
+    });
+    expect(chip).toHaveAttribute("title", en.timeline.attachmentRetry);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    fetchMock.mockImplementationOnce(() => Promise.resolve(pdfRes()));
+    fireEvent.click(chip);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+  });
+
+  it("leaves only the name of a PDF that is gone", async () => {
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ code: "not_found" }), { status: 404 }),
+    );
+    render(<AttachmentThumbs sessionId="s1" attachments={[pdf("p")]} />);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: en.timeline.attachmentDownload.replace("{{name}}", "p.pdf"),
+      }),
+    );
+    await screen.findByText("p.pdf");
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("names an echo's PDF, without a button or a read", () => {
+    render(<AttachmentThumbs attachments={[pdf("p")]} />);
+    expect(screen.getByText("p.pdf")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

@@ -50,16 +50,18 @@ export const composer = {
   stopShell: "Stop the shell command",
   // The "+" button's menu of what can be added to the message.
   actions: "Add to message",
-  // Images attached to the next message.
-  attach: "Attach images",
-  attachDrop: "Drop images to attach",
+  // Files attached to the next message.
+  attach: "Attach images or PDFs",
+  attachDrop: "Drop images or PDFs to attach",
   attachRemove: "Remove {{name}}",
   attachStranded:
-    "Images can't be sent with a shell command or an answer. Remove them first.",
-  attachTooMany: "At most 10 images per message.",
-  attachNotImage: "That file is not an image this browser can read.",
+    "Attachments can't be sent with a shell command or an answer. Remove them first.",
+  attachTooMany: "At most 10 attachments per message.",
+  attachNotImage:
+    "That file is neither an image this browser can read nor a PDF.",
   attachTooLarge: "That image stays above 3.7 MB even when scaled down.",
-  attachTotalTooLarge: "Images of one message may total 20 MB at most.",
+  attachTotalTooLarge: "Attachments of one message may total 20 MB at most.",
+  attachPdfTooLarge: "That PDF is larger than 15 MB.",
   // The session's first message and its images are still being sent.
   firstSending: "Sending the first message…",
   // The list of Flow's commands, open while the box holds a lone "/…".

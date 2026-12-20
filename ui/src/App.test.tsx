@@ -1084,8 +1084,8 @@ describe("App: a first message with images", () => {
       clientId,
       text: "What is this?",
       items: [
-        { id: ia, name: "a.png", blob: png("a.png") },
-        { id: ib, name: "b.png", blob: png("b.png") },
+        { id: ia, name: "a.png", mediaType: "image/png", blob: png("a.png") },
+        { id: ib, name: "b.png", mediaType: "image/png", blob: png("b.png") },
       ],
     };
     const session = {

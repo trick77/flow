@@ -1640,9 +1640,9 @@ button.picker[aria-disabled="true"]:hover {
   }
 }
 
-/* Images attached to the next message: the thumbnails between the input and
-   the bar, the actions button in the bar, the overlay while files are dragged
-   over the composer. */
+/* Files attached to the next message: the thumbnails and PDF names between
+   the input and the bar, the actions button in the bar, the overlay while
+   files are dragged over the composer. */
 .att-strip {
   display: flex;
   flex-wrap: wrap;
@@ -1662,7 +1662,8 @@ button.picker[aria-disabled="true"]:hover {
   overflow: hidden;
   background: var(--color-card);
 }
-.att[aria-busy="true"] img {
+.att[aria-busy="true"] img,
+.att[aria-busy="true"] .att-doc-in {
   opacity: 0.55;
 }
 .att img {
@@ -1670,6 +1671,32 @@ button.picker[aria-disabled="true"]:hover {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+/* A PDF: its name beside the file icon, as wide as the name needs (the
+   remove button's corner kept clear), as tall as an image tile. */
+.att-doc {
+  width: auto;
+  max-width: 180px;
+}
+.att-doc-in {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 26px 0 10px;
+  color: var(--color-muted);
+}
+.att-doc-in .i {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+}
+.att-doc-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.75rem;
 }
 .att-x {
   position: absolute;

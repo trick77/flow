@@ -5,7 +5,9 @@ import {
   fileName,
   MAX_ATTACHMENTS,
   MAX_BYTES,
+  MAX_PDF_BYTES,
   MAX_TOTAL_BYTES,
+  prepareFile,
   prepareImage,
   useAttachments,
 } from "./attachments";
@@ -17,6 +19,7 @@ const MAGIC: Record<string, number[]> = {
   "image/jpeg": [0xff, 0xd8, 0xff, 0xe0],
   "image/gif": ascii("GIF89a"),
   "image/webp": [...ascii("RIFF"), 0, 0, 0, 0, ...ascii("WEBP")],
+  "application/pdf": ascii("%PDF-"),
 };
 
 // file: a file of the given type whose bytes start as that type's do;
@@ -96,8 +99,46 @@ describe("shared attachment fixtures", () => {
     expect({
       maxBytes: MAX_BYTES,
       maxCount: MAX_ATTACHMENTS,
+      maxPdfBytes: MAX_PDF_BYTES,
       maxTotalBytes: MAX_TOTAL_BYTES,
     }).toEqual(limits);
+  });
+});
+
+describe("prepareFile", () => {
+  it("gives a PDF through unchanged, without decoding it", async () => {
+    const decode = vi.fn();
+    vi.stubGlobal("createImageBitmap", decode);
+    const f = file("spec.pdf", "application/pdf");
+    expect(await prepareFile(f)).toBe(f);
+    expect(decode).not.toHaveBeenCalled();
+  });
+
+  it("takes a PDF by its bytes, whatever its type claims", async () => {
+    const decode = vi.fn();
+    vi.stubGlobal("createImageBitmap", decode);
+    for (const type of ["", "text/plain"]) {
+      const f = file("spec.pdf", type, 16, MAGIC["application/pdf"]);
+      const out = await prepareFile(f);
+      expect(out).not.toBe(f);
+      expect(out.type).toBe("application/pdf");
+    }
+    expect(decode).not.toHaveBeenCalled();
+  });
+
+  it("refuses a PDF above the limit", async () => {
+    const f = file("big.pdf", "application/pdf", MAX_PDF_BYTES + 1);
+    await expect(prepareFile(f)).rejects.toThrow("attachPdfTooLarge");
+  });
+
+  it("leaves text named x.pdf typed application/pdf to the image path", async () => {
+    const decode = vi.fn(async () => {
+      throw new DOMException("no", "InvalidStateError");
+    });
+    vi.stubGlobal("createImageBitmap", decode);
+    const f = file("x.pdf", "application/pdf", 16, []);
+    await expect(prepareFile(f)).rejects.toThrow("attachNotImage");
+    expect(decode).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -135,6 +176,28 @@ describe("prepareImage", () => {
     expect(out.type).toBe("image/jpeg");
     expect(draws).toEqual([{ width: 300, height: 200 }]);
     expect(fileName(f, out)).toBe("shot.jpg");
+  });
+});
+
+describe("fileName", () => {
+  const pdf = (name: string) => file(name, "application/pdf");
+
+  it("keeps a PDF's .pdf, gives one where it is missing, and names a nameless one", () => {
+    const kept = pdf("spec.pdf");
+    expect(fileName(kept, kept)).toBe("spec.pdf");
+    const claimed = pdf("report.txt");
+    expect(fileName(claimed, claimed)).toBe("report.pdf");
+    const bare = pdf("report");
+    expect(fileName(bare, bare)).toBe("report.pdf");
+    const nameless = pdf("");
+    expect(fileName(nameless, nameless)).toBe("document.pdf");
+  });
+
+  it("names a PDF by its bytes whatever the file claims", () => {
+    const f = file("spec.pdf", "text/plain", 16, MAGIC["application/pdf"]);
+    expect(fileName(f, new Blob([f], { type: "application/pdf" }))).toBe(
+      "spec.pdf",
+    );
   });
 });
 
@@ -189,5 +252,31 @@ describe("useAttachments", () => {
     const d = result.current.items[0];
     unmount();
     await waitFor(() => expect(revoke).toHaveBeenCalledWith(d.url));
+  });
+
+  it("counts a PDF into the count and the total, without a preview URL", async () => {
+    stubImages({ width: 10, height: 10 });
+    const { create, revoke } = stubUrls();
+    const { result } = renderHook(() => useAttachments());
+    const pdfs = Array.from({ length: MAX_ATTACHMENTS + 1 }, (_, i) =>
+      file(`${i}.pdf`, "application/pdf"),
+    );
+    await act(() => result.current.add(pdfs));
+    expect(result.current.items).toHaveLength(MAX_ATTACHMENTS);
+    expect(result.current.error).toBe("attachTooMany");
+    expect(result.current.items[0].mediaType).toBe("application/pdf");
+    expect(result.current.items[0].url).toBeUndefined();
+    expect(create).not.toHaveBeenCalled();
+
+    act(() => result.current.clear());
+    expect(revoke).not.toHaveBeenCalled();
+    await act(() =>
+      result.current.add([
+        file("a.pdf", "application/pdf", MAX_PDF_BYTES),
+        file("b.pdf", "application/pdf", MAX_PDF_BYTES),
+      ]),
+    );
+    expect(result.current.items).toHaveLength(1);
+    expect(result.current.error).toBe("attachTotalTooLarge");
   });
 });

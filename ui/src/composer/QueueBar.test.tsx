@@ -131,4 +131,53 @@ describe("QueueBar", () => {
       vi.useRealTimers();
     }
   });
+
+  it("shows a queued PDF by name and counts only the images", () => {
+    fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
+    render(
+      <QueueBar
+        sessionId="s1"
+        queue={[
+          {
+            messageId: "m1",
+            text: "Then look at this",
+            attachments: [
+              { id: "a", name: "shot.png", mediaType: "image/png", size: 3 },
+              {
+                id: "p",
+                name: "spec.pdf",
+                mediaType: "application/pdf",
+                size: 4,
+              },
+            ],
+          },
+          {
+            messageId: "m2",
+            text: "And this",
+            attachments: [
+              {
+                id: "q",
+                name: "brief.pdf",
+                mediaType: "application/pdf",
+                size: 5,
+              },
+            ],
+          },
+        ]}
+      />,
+    );
+    expect(screen.getByText("spec.pdf")).toBeInTheDocument();
+    expect(screen.getByText("brief.pdf")).toBeInTheDocument();
+    // One image counted, the PDF-only message has no count of its own.
+    expect(
+      screen.getAllByText(en.composer.queuedImages_one.replace("{{n}}", "1")),
+    ).toHaveLength(1);
+    // The session is known: the chip downloads on a click, nothing read yet.
+    expect(
+      screen.getByRole("button", {
+        name: en.timeline.attachmentDownload.replace("{{name}}", "spec.pdf"),
+      }),
+    ).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

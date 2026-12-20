@@ -13,9 +13,10 @@ import "./attachments.css";
 // it is warm. Without a provider it counts as warm (nothing to wait for).
 export const SandboxWarm = createContext(true);
 
-// AttachmentThumbs: a message's images, each a thumbnail that opens large.
-// Without a session (the echo of a session not yet created) there is nothing
-// to read them from: only their names show.
+// AttachmentThumbs: a message's files, an image as a thumbnail that opens
+// large, a PDF as a chip that downloads it. Without a session (the echo of a
+// session not yet created) there is nothing to read them from: only their
+// names show.
 export function AttachmentThumbs({
   sessionId,
   attachments,
@@ -26,7 +27,9 @@ export function AttachmentThumbs({
   return (
     <div className="u-atts">
       {attachments.map((a) =>
-        sessionId ? (
+        a.mediaType === "application/pdf" ? (
+          <PdfChip key={a.id} sessionId={sessionId} attachment={a} />
+        ) : sessionId ? (
           // Keyed by session too: another image is a fresh Thumb, its state
           // starts at loading.
           <Thumb
@@ -48,6 +51,85 @@ function NameChip({ name }: { name: string }) {
       <Icon name="image" />
       <span className="u-att-name">{name}</span>
     </span>
+  );
+}
+
+// download hands the bytes over as a file of the attachment's name.
+function download(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+// PdfChip: a PDF named, never shown. A click reads its bytes and downloads
+// them under its name; while it reads, a second click does nothing. A read
+// that failed for now can be clicked again (the sandbox was unreachable); one
+// that failed for good (not_found) is only the name, as is an echo's PDF:
+// without a session there is nothing to read from.
+export function PdfChip({
+  sessionId,
+  attachment,
+}: {
+  sessionId?: string;
+  attachment: Attachment;
+}) {
+  const { t } = useTranslation("timeline");
+  const { id, name } = attachment;
+  const [state, setState] = useState<"idle" | "busy" | "failed" | "gone">(
+    "idle",
+  );
+  const get = () => {
+    if (!sessionId || state === "busy" || state === "gone") return;
+    setState("busy");
+    fetchAttachment(sessionId, id).then(
+      (blob) => {
+        download(blob, name);
+        setState("idle");
+      },
+      (err: unknown) => {
+        setState(errorCode(err) === "not_found" ? "gone" : "failed");
+      },
+    );
+  };
+  if (!sessionId || state === "gone") {
+    return (
+      <span className="u-att-chip" title={name}>
+        <Icon name="file" />
+        <span className="u-att-name">{name}</span>
+      </span>
+    );
+  }
+  if (state === "failed") {
+    return (
+      <button
+        type="button"
+        className="u-att-chip"
+        title={t("attachmentRetry")}
+        aria-label={t("attachmentRetryName", { name })}
+        onClick={get}
+      >
+        <Icon name="file" />
+        <span className="u-att-name">{name}</span>
+      </button>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className="u-att-chip"
+      title={t("attachmentDownload", { name })}
+      aria-label={t("attachmentDownload", { name })}
+      aria-busy={state === "busy" || undefined}
+      onClick={get}
+    >
+      <Icon name="file" />
+      <span className="u-att-name">{name}</span>
+    </button>
   );
 }
 
