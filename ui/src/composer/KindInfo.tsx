@@ -33,7 +33,7 @@ const TAB_KEY: Record<KindTab, string> = {
   orch: "Orch",
 };
 
-// A box's detail: its station (none for the message) and whether it has a
+// A box's detail: its station (null: at none) and whether it has a
 // line for you. Its texts are kindInfo<Tab><Key>Name|Who|What|You.
 type Detail = { key: string; station: Station | null; you: boolean };
 
@@ -42,10 +42,11 @@ const DETAILS: Record<KindTab, Record<string, Detail>> = {
     message: { key: "Message", station: null, you: true },
     planning: { key: "Planning", station: "planning", you: true },
     readyspec: { key: "ReadySpec", station: "planning", you: true },
+    onemodel: { key: "OneModel", station: null, you: true },
     workshop: { key: "Workshop", station: "workshop", you: true },
     inspection: { key: "Inspection", station: "inspection", you: false },
     shipping: { key: "Shipping", station: "shipping", you: true },
-    shipped: { key: "Shipped", station: "shipping", you: false },
+    shipped: { key: "Shipped", station: null, you: false },
   },
   spec: {
     mock: { key: "Mock", station: "planning", you: true },
@@ -61,8 +62,9 @@ const DETAILS: Record<KindTab, Record<string, Detail>> = {
     check: { key: "Check", station: "workshop", you: false },
     review: { key: "Review", station: "inspection", you: false },
     fixes: { key: "Fixes", station: "workshop", you: false },
-    merge: { key: "Merge", station: "shipping", you: true },
-    release: { key: "Release", station: "shipping", you: true },
+    acceptance: { key: "Acceptance", station: "inspection", you: true },
+    gate: { key: "Gate", station: "inspection", you: false },
+    ship: { key: "Ship", station: "shipping", you: true },
   },
 };
 
