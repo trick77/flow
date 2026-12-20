@@ -45,6 +45,8 @@ export interface RunLine {
   model?: string;
   state: "running" | "done" | "failed";
   doing?: string;
+  // The child session waits on the owner (question, approval, plan).
+  waiting?: boolean;
   at: string;
   ms?: number;
   added?: number;
@@ -314,9 +316,38 @@ function sessionCost(u: UsageStarted | undefined): Money | undefined {
 }
 
 function sessionState(status: SessionSummary["status"]): RunLine["state"] {
-  if (status === "working" || status === "queued") return "running";
+  if (
+    status === "working" ||
+    status === "queued" ||
+    status === "question" ||
+    status === "approval" ||
+    status === "plan"
+  )
+    return "running";
   if (status === "failed") return "failed";
   return "done";
+}
+
+// sessionWaits: the session waits on the owner.
+function sessionWaits(s: SessionSummary): boolean {
+  return (
+    s.status === "question" || s.status === "approval" || s.status === "plan"
+  );
+}
+
+// sessionDoing is what a running session does: its own line, or the wait it
+// asks the owner (the text only; the view words one without).
+function sessionDoing(s: SessionSummary): string | undefined {
+  return sessionWaits(s) ? s.waitingFor : s.doing;
+}
+
+// sessionMs is a listed session's duration so far, to its end or last
+// activity.
+function sessionMs(s: SessionSummary): number | undefined {
+  const start = Date.parse(s.createdAt);
+  const end = Date.parse(s.endedAt ?? s.lastActivityAt);
+  if (Number.isNaN(start) || Number.isNaN(end)) return undefined;
+  return Math.max(0, end - start);
 }
 
 // sessionRun is a started session as a run line of a step.
@@ -327,10 +358,12 @@ function sessionRun(
   extra: { title?: string; ms?: number; added?: number; removed?: number } = {},
 ): RunLine {
   const state = sessionState(s.status);
+  const waiting = sessionWaits(s);
   const model = s.model || usage?.model;
   const title = extra.title ?? (s.title || undefined);
   const cost = sessionCost(usage);
-  const doing = state === "running" ? s.doing : undefined;
+  const doing = state === "running" ? sessionDoing(s) : undefined;
+  const ms = extra.ms ?? sessionMs(s);
   return {
     kind: "session",
     id: s.id,
@@ -338,9 +371,10 @@ function sessionRun(
     ...(title !== undefined && { title }),
     ...(model !== undefined && { model }),
     state,
+    ...(waiting && { waiting: true }),
     ...(doing !== undefined && { doing }),
     at,
-    ...(extra.ms !== undefined && { ms: extra.ms }),
+    ...(ms !== undefined && { ms }),
     ...(extra.added !== undefined && { added: extra.added }),
     ...(extra.removed !== undefined && { removed: extra.removed }),
     ...(cost !== undefined && { cost }),
@@ -356,7 +390,11 @@ function unitSessionRun(
   const model = summary?.model || usage?.model;
   const title = unit.title ?? summary?.title;
   const state = unit.state;
-  const doing = state === "running" ? summary?.doing : undefined;
+  const waiting = summary !== undefined && sessionWaits(summary);
+  const doing =
+    state === "running" && summary !== undefined
+      ? sessionDoing(summary)
+      : undefined;
   const cost = sessionCost(usage);
   return {
     kind: "session",
@@ -365,6 +403,7 @@ function unitSessionRun(
     ...(title !== undefined && { title }),
     ...(model !== undefined && { model }),
     state,
+    ...(waiting && { waiting: true }),
     ...(doing !== undefined && { doing }),
     at: unit.at,
     ...(unit.ms !== undefined && { ms: unit.ms }),
@@ -497,7 +536,8 @@ function byModel(usage: SessionUsage | undefined): RunModel["byModel"] {
 }
 
 // liveTokens maps each running subagent tool call to the tokens its task
-// reported so far.
+// reported so far. A background call returns at once while its task runs on:
+// the task's status decides, not the call's finish.
 export function liveTokens(folded: Pick<Folded, "items">): Map<string, number> {
   const out = new Map<string, number>();
   for (const item of folded.items) {
@@ -505,8 +545,14 @@ export function liveTokens(folded: Pick<Folded, "items">): Map<string, number> {
     for (const row of item.rows) {
       if (row.type !== "tool") continue;
       const tool = row as ToolRow;
-      if (tool.kind !== "subagent" || tool.finished !== undefined) continue;
-      const tokens = tool.task?.usage?.tokens;
+      if (tool.kind !== "subagent") continue;
+      const task = tool.task;
+      const ended =
+        task !== undefined
+          ? task.status !== undefined
+          : tool.finished !== undefined;
+      if (ended) continue;
+      const tokens = task?.usage?.tokens;
       if (tokens !== undefined) out.set(tool.toolId, tokens);
     }
   }
@@ -525,6 +571,8 @@ export function latest(items: readonly TimelineItem[]): {
       if (item.origin !== "user" || item.fromSession !== undefined) continue;
       if (item.text.trim() === "") continue;
       you = { text: item.text, ts: item.ts };
+      // An answer older than the newest owner message is not its answer.
+      said = undefined;
     } else if (item.type === "text") {
       if (item.text.trim() === "") continue;
       said = {
@@ -561,14 +609,20 @@ export function runModel(
   const runSessions = lines.flatMap((l) =>
     l.kind === "session" ? [l.session] : [],
   );
-  const sessions = runSessions.length;
+  const sessionIds = new Set(runSessions.map((s) => s.id));
+  for (const unit of c.units ?? []) {
+    if (unit.session) sessionIds.add(unit.id);
+  }
+  for (const s of usage?.started ?? []) sessionIds.add(s.sessionId);
+  const sessions = sessionIds.size;
   const usageStarted = new Map(
     (usage?.started ?? []).map((s) => [s.sessionId, s]),
   );
   const subagents = new Map<string, UsageSubagent>();
   for (const turn of usage?.turns ?? []) {
     for (const sa of turn.subagents) {
-      if (!subagents.has(sa.toolId)) subagents.set(sa.toolId, sa);
+      if (!sa.background && !subagents.has(sa.toolId))
+        subagents.set(sa.toolId, sa);
     }
   }
 
@@ -662,9 +716,11 @@ export function runModel(
     placedSessions.add(s.id);
   }
 
-  // Any other subagent call is placed by the span containing its start.
+  // Any other subagent call is placed by the span containing its start. A
+  // background call reports its launch, not its task: it is no run line.
   for (const turn of usage?.turns ?? []) {
     for (const sa of turn.subagents) {
+      if (sa.background) continue;
       if (earlierInfo?.turnSubagentIds.has(sa.toolId)) continue;
       if (unitIds.has(sa.toolId) || placedSubagents.has(sa.toolId)) continue;
       const line = stepAtStart(c, stepLines, sa.startedAt);

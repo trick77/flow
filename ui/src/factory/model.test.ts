@@ -561,6 +561,7 @@ describe("runModel runs", () => {
         model: "plan-rev-model",
         status: "done",
         createdAt: T("13:20"),
+        endedAt: T("13:27"),
       }),
       ses({
         id: "cr",
@@ -569,6 +570,7 @@ describe("runModel runs", () => {
         model: "rev-model",
         status: "done",
         createdAt: T("13:50"),
+        endedAt: T("13:55"),
       }),
       ses({
         id: "extra",
@@ -576,6 +578,7 @@ describe("runModel runs", () => {
         model: "extra-model",
         status: "done",
         createdAt: T("13:03"),
+        endedAt: T("13:05"),
       }),
       ses({
         id: "stray",
@@ -611,6 +614,13 @@ describe("runModel runs", () => {
               costUsd: 0.22,
             }),
             subagent({
+              toolId: "sa-bg",
+              agentType: "background",
+              background: true,
+              startedAt: T("14:03"),
+              costUsd: 0.05,
+            }),
+            subagent({
               toolId: "sa-stray",
               agentType: "other",
               startedAt: T("15:30"),
@@ -629,6 +639,7 @@ describe("runModel runs", () => {
       id: "rev",
       sessionId: "rev",
       model: "plan-rev-model",
+      ms: 7 * 60_000,
       cost: { usd: 0.41, approx: false, atLeast: false },
     });
     expect(check.runs[1]).toMatchObject({
@@ -650,6 +661,7 @@ describe("runModel runs", () => {
       id: "cr",
       sessionId: "cr",
       model: "rev-model",
+      ms: 5 * 60_000,
       cost: { usd: 0.33, approx: false, atLeast: false },
     });
 
@@ -660,6 +672,7 @@ describe("runModel runs", () => {
       sessionId: "extra",
       model: "extra-model",
       at: T("13:03"),
+      ms: 2 * 60_000,
       cost: { usd: 0.2, approx: false, atLeast: false },
     });
 
@@ -673,6 +686,88 @@ describe("runModel runs", () => {
     const placedIds = m.steps.flatMap((s) => s.runs.map((r) => r.id));
     expect(placedIds).not.toContain("stray");
     expect(placedIds).not.toContain("sa-stray");
+    expect(placedIds).not.toContain("sa-bg");
+  });
+
+  it("keeps a waiting child session running with its wait line", () => {
+    const c: Course = {
+      steps: [step("mock", "done")],
+      spans: [span("mock", 1, T("13:00"), T("13:20"))],
+    };
+    const started = [
+      ses({
+        id: "ask",
+        parentId: "orch",
+        status: "question",
+        waitingFor: "Which key?",
+        createdAt: T("13:03"),
+        lastActivityAt: T("13:04"),
+      }),
+      ses({
+        id: "approve",
+        parentId: "orch",
+        status: "approval",
+        waitingFor: "Run make check?",
+        createdAt: T("13:05"),
+        lastActivityAt: T("13:06"),
+      }),
+      ses({
+        id: "planning",
+        parentId: "orch",
+        status: "plan",
+        createdAt: T("13:07"),
+        lastActivityAt: T("13:08"),
+      }),
+    ];
+    const m = runModel(
+      ses({ id: "orch", role: "orchestrator", course: c }),
+      started,
+      undefined,
+      new Map(),
+      NOW,
+    );
+    const runs = m.steps[0].runs;
+    expect(runs.find((r) => r.id === "ask")).toMatchObject({
+      state: "running",
+      waiting: true,
+      doing: "Which key?",
+      ms: 60_000,
+    });
+    expect(runs.find((r) => r.id === "approve")).toMatchObject({
+      state: "running",
+      waiting: true,
+      doing: "Run make check?",
+    });
+    const planning = runs.find((r) => r.id === "planning");
+    expect(planning).toMatchObject({ state: "running", waiting: true });
+    expect(planning?.doing).toBeUndefined();
+  });
+
+  it("counts sessions known only from units and usage.started", () => {
+    const c: Course = {
+      steps: [step("units", "running")],
+      units: [
+        unit({
+          id: "u-unit",
+          step: "units",
+          state: "running",
+          session: true,
+        }),
+      ],
+    };
+    const usage = usageOf({
+      started: [startedUsage("u-usage", { totals: totals({ costUsd: 1 }) })],
+    });
+    const m = runModel(
+      ses({ id: "orch", role: "orchestrator", course: c }),
+      [],
+      usage,
+      new Map(),
+      NOW,
+    );
+    expect(m.sessions).toBe(2);
+    // A session not listed has no end, so no duration from usage alone.
+    expect(m.steps[0].runs[0].ms).toBeUndefined();
   });
 
   it("leaves a step's own runs without cost", () => {
@@ -979,7 +1074,7 @@ describe("liveTokens", () => {
     rows,
   });
 
-  it("collects live tokens of unfinished subagent tool rows", () => {
+  it("collects live tokens of subagent tasks that have not ended", () => {
     const items: TimelineItem[] = [
       fold([
         toolRow({
@@ -1001,6 +1096,7 @@ describe("liveTokens", () => {
             taskId: "a2",
             background: true,
             ambient: false,
+            status: "completed",
             usage: { tokens: 300 },
           },
           finished: { status: "ok" },
@@ -1037,11 +1133,25 @@ describe("liveTokens", () => {
           task: { taskId: "a5", background: true, ambient: false },
         }),
       ]),
+      fold([
+        toolRow({
+          toolId: "t6",
+          kind: "subagent",
+          task: {
+            taskId: "a6",
+            background: true,
+            ambient: false,
+            usage: { tokens: 250 },
+          },
+          finished: { status: "ok" },
+        }),
+      ]),
     ];
     expect(liveTokens({ items })).toEqual(
       new Map([
         ["t1", 500],
         ["t4", 0],
+        ["t6", 250],
       ]),
     );
   });
@@ -1096,5 +1206,15 @@ describe("latest", () => {
       said: { text: "still writing" },
     });
     expect(latest([])).toEqual({});
+  });
+
+  it("drops an answer that came before the newest owner message", () => {
+    expect(
+      latest([
+        userItem({ text: "first", ts: T("13:00") }),
+        textItem("answer to first", T("13:01")),
+        userItem({ text: "second", ts: T("13:58") }),
+      ]),
+    ).toEqual({ you: { text: "second", ts: T("13:58") } });
   });
 });

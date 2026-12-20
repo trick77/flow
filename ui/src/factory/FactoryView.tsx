@@ -169,7 +169,11 @@ export function FactoryView({
                 <div className="box-h">
                   <span>{t("next")}</span>
                 </div>
-                {nextBody}
+                {hasNext ? (
+                  <div className="factory-next-slot">{next}</div>
+                ) : (
+                  nextBody
+                )}
               </div>
               <Latest latest={latest} />
             </div>
