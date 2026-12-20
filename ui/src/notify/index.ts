@@ -17,3 +17,4 @@ export {
 export { useOwnedSlots } from "./useOwnedSlots";
 export { useSandboxNotice } from "./useSandboxNotice";
 export { useSandboxUpdateNotice } from "./useSandboxUpdateNotice";
+export { useStaleBuild } from "./useStaleBuild";

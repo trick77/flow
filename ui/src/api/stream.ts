@@ -42,6 +42,18 @@ export function onStreamGaveUp(fn: () => void): () => void {
   };
 }
 
+const openedListeners = new Set<() => void>();
+
+// onStreamOpened calls fn whenever a stream opens, its first time and after a
+// reconnect: the server may be another build by then (a deploy restarts it).
+// Returns the unsubscribe.
+export function onStreamOpened(fn: () => void): () => void {
+  openedListeners.add(fn);
+  return () => {
+    openedListeners.delete(fn);
+  };
+}
+
 interface StreamOptions {
   EventSource?: EventSourceCtor;
   // First wait before recreating a closed stream; doubles up to maxBackoffMs.
@@ -117,6 +129,7 @@ function openStream<T>(o: GenericStream<T>): () => void {
       wait = base;
       nudged = false;
       o.onOpen?.();
+      for (const fn of [...openedListeners]) fn();
       for (const other of [...backingOff]) other();
     });
     es.addEventListener(o.eventName, (ev) => {
