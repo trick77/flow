@@ -11,19 +11,6 @@ import { resultData, resultOf } from "./results";
 import { StampMark } from "./StampMark";
 import "./course.css";
 
-// markerId is the element id of a step's marker: the slip scrolls to it.
-function markerId(key: string): string {
-  return `mk-${key}`;
-}
-
-// openMarker shows a step's marker: unfolded, in the middle of the view.
-export function openMarker(key: string) {
-  const el = document.getElementById(markerId(key));
-  if (!el) return;
-  if (el.getAttribute("aria-expanded") === "false") el.click();
-  el.scrollIntoView?.({ block: "center", behavior: "smooth" });
-}
-
 // keyOf is the step key (stepKey) of a marker's pass.
 export function keyOf(item: MarkerItem): string {
   return stepKey({ id: item.span.step, repo: item.span.repo });
@@ -93,8 +80,8 @@ function StepModel({
 }
 
 // StepMarker is where a pass of a step began: a divider in the stream
-// with the step's fact as of that pass, when it began or, once done, the
-// slip's stamp at its end and what it took. It
+// with the step's fact as of that pass, when it began or, once done, a
+// stamp at its end and what it took. It
 // folds its section, the items up to the next marker.
 export function StepMarker({
   item,
@@ -102,7 +89,6 @@ export function StepMarker({
   wait,
   rest = false,
   newest,
-  current,
   onToggle,
 }: {
   item: MarkerItem;
@@ -114,9 +100,6 @@ export function StepMarker({
   rest?: boolean;
   // The stream's newest pass of its step: its step's state is this pass's.
   newest: boolean;
-  // A pass of the current cycle: only these carry the step key the slip
-  // reads (useStepInView); the slip shows the current cycle only.
-  current: boolean;
   onToggle: () => void;
 }) {
   const { t } = useTranslation("course");
@@ -133,11 +116,11 @@ export function StepMarker({
   // An ended pass is done unless it is its step's newest and the step is
   // not (a refused merge, a red gate): that one keeps its bare time.
   const passed = !newest || step?.state === "done";
-  // Done: the slip's stamp at the pass's end, then what it took.
+  // Done: the stamp at the pass's end, then what it took.
   const time =
     state === "done" && passed && ms !== undefined ? (
       <>
-        <StampMark stamp="done" at={sp.end} />
+        <StampMark at={sp.end} />
         <span>{formatClock(ms)}</span>
       </>
     ) : (
@@ -148,8 +131,6 @@ export function StepMarker({
   return (
     <button
       type="button"
-      id={markerId(item.key)}
-      data-step={current ? keyOf(item) : undefined}
       className={`mk ${state}`}
       aria-expanded={open}
       onClick={onToggle}

@@ -758,7 +758,7 @@ describe("Sidebar", () => {
       "title",
       "o/plain: 3 commits not pushed",
     );
-    // A steered course speaks in the slip's words.
+    // A steered course says its station and step.
     expect(row("crs").querySelector(".s-branch")).toHaveTextContent(
       /^Planning · Plan waits on you$/,
     );
@@ -931,7 +931,7 @@ describe("Sidebar", () => {
     );
   });
 
-  it("says where a steered build stands in the slip's words, its waits as a wait", () => {
+  it("says where a steered build stands, its waits as a wait", () => {
     openWorking();
     const started = new Date(Date.now() - 5 * 60_000).toISOString();
     const work = [{ repo: "o/a", ahead: 2, pushed: false }];
@@ -1151,7 +1151,7 @@ describe("Sidebar", () => {
       // A built spec under its build rests: quiet, no status.
       expect(row("spec").querySelector(".s-title")).toHaveClass("quiet");
       expect(row("spec").querySelector(".s-right")).toBeNull();
-      // Folded, one row, led by its course's step: the slip's words.
+      // Folded, one row, led by its course's step.
       fireEvent.click(
         within(wrap("bld")).getByRole("button", { name: en.hideChildren }),
       );

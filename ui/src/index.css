@@ -1209,8 +1209,7 @@ a.spec-mark:hover {
 .trow.nested {
   margin-left: 1.5rem;
 }
-/* The call a unit's line or the units table shows (ShownCall): the blue of
-   the slip's "shown" row, around the row without moving it. */
+/* The call a unit's line or the units table shows (ShownCall), around the row without moving it. */
 .trow.shown {
   border-radius: 6px;
   background: var(--color-rain-tint);
@@ -1755,6 +1754,23 @@ a.spec-mark:hover {
 }
 .card .plan-body {
   --md-h-top: 0.25rem;
+}
+/* A spec session's plan in its conversation: what it is and where it went,
+   the document stands on the Spec page. */
+.plan-brief .card-h {
+  flex-wrap: wrap;
+}
+.plan-size {
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+}
+.plan-said {
+  margin: 0;
+  padding: 0 16px 12px;
+  color: var(--color-ink-dim);
+  font-size: 0.875rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 /* A plan's acceptance criteria (timeline/criteria.ts): rows, the id as a
    badge where the bullet was, the text beside it (wrapped lines under the

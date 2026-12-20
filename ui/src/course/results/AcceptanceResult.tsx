@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 
 import type { CourseAcceptance, CourseCriterion } from "../../api/types.gen";
 import { Mark, type MarkKind } from "../Dot";
+import { Spans } from "./Spans";
 
 const MARK: Record<CourseCriterion["result"], MarkKind> = {
   met: "done",
@@ -9,14 +10,6 @@ const MARK: Record<CourseCriterion["result"], MarkKind> = {
   changed: "wait",
   not_checked: "skip",
 };
-
-// Spans is a plain line whose `code` shows as code. No Markdown: a line of a
-// spec or of the check is not to make links, lists or headings here.
-function Spans({ text }: { text: string }) {
-  return text
-    .split(/`([^`]+)`/)
-    .map((s, i) => (i % 2 ? <code key={i}>{s}</code> : s));
-}
 
 // Criteria are acceptance criteria as the check left them: the criterion in
 // the spec's words, what the check found and where, and its word on it.

@@ -21,6 +21,7 @@ import { useOpenPreview } from "../preview/useOpenPreview";
 import { ErrorBoundary } from "../shell/ErrorBoundary";
 import { Icon } from "../shell/Icon";
 import { markCriteria, type CriteriaNode } from "./criteria";
+import { markChanges } from "./planChanges";
 
 // Link opens an address in a new tab. A preview host of the session, or of
 // another listed one (a started session's report names its own), opens through openPreview instead, on a click and a middle click: signed
@@ -107,7 +108,7 @@ function ListItem({
   children?: ReactNode;
 }) {
   const id = useId();
-  if (className !== "task-list-item") {
+  if (!className?.split(" ").includes("task-list-item")) {
     return <li className={className}>{children}</li>;
   }
   return (
@@ -428,18 +429,35 @@ function acceptanceRows(label: string): Plugin {
   return plugin;
 }
 
+// changeMarks is the plugin that marks the passages of changed lines
+// (planChanges.ts).
+function changeMarks(lines: ReadonlySet<number>): Plugin {
+  const plugin: Plugin = function () {
+    return (tree: CriteriaNode) => markChanges(tree, lines);
+  };
+  return plugin;
+}
+
 // pluginsFor is plugins, with the rewrite told which images a caller takes,
-// and a plan's criteria as rows when criteria holds the check's label.
+// a plan's criteria as rows when criteria holds the check's label, and the
+// passages of changed lines marked.
 function pluginsFor(
   image: ImageHook | undefined,
   criteria: string | undefined,
+  changed: ReadonlySet<number> | undefined,
 ): Options["remarkPlugins"] {
   const base: NonNullable<Options["remarkPlugins"]> = [
     [remarkGfm, { singleTilde: false }],
     image === undefined ? agentText : agentTextWith(image),
   ];
-  if (criteria === undefined) return image === undefined ? plugins : base;
-  return [...base, acceptanceRows(criteria)];
+  if (criteria === undefined && changed === undefined)
+    return image === undefined ? plugins : base;
+  // The marks last: a criterion's row keeps its own class beside theirs.
+  return [
+    ...base,
+    ...(criteria === undefined ? [] : [acceptanceRows(criteria)]),
+    ...(changed === undefined ? [] : [changeMarks(changed)]),
+  ];
 }
 
 // A footnote has no way back: its "#" links are text.
@@ -450,19 +468,25 @@ const rehypeOptions: Options["remarkRehypeOptions"] = {
 // Markdown renders an agent's text, half-written text too; one it cannot
 // render (nested too deeply) shows as written. Raw HTML in it is literal
 // text. Memoized: an unchanged message is not parsed again. criteria: a
-// plan, whose acceptance criteria show as rows.
+// plan, whose acceptance criteria show as rows. changed: the source lines
+// whose passages are marked.
 export const Markdown = memo(function Markdown({
   text,
   criteria = false,
+  changed,
 }: {
   text: string;
   criteria?: boolean;
+  changed?: ReadonlySet<number>;
 }) {
   const { t } = useTranslation("timeline");
   const extras = useContext(MarkdownExtras);
   const image = extras?.image;
   const label = criteria ? t("acCheck") : undefined;
-  const remarkPlugins = useMemo(() => pluginsFor(image, label), [image, label]);
+  const remarkPlugins = useMemo(
+    () => pluginsFor(image, label, changed),
+    [image, label, changed],
+  );
   return (
     <ErrorBoundary
       label="Markdown"

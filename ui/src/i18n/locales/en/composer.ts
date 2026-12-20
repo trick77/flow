@@ -5,6 +5,7 @@ const EN = String.fromCharCode(0x2002);
 // the start of a new session. Owned by the composer area.
 export const composer = {
   placeholder: "Describe a task or ask a question",
+  specPagePlaceholder: "Ask about the spec or say what to change",
   // The factory view: the page shows many agents, this box reaches one.
   orchestratorPlaceholder: "Message the orchestrator",
   send: "Send message",
@@ -222,7 +223,7 @@ export const composer = {
   // Planning: inside a spec session.
   kindDiaSpecTitle: "Planning: inside a spec session",
   kindDiaSpecDesc:
-    "The Planning station is a spec session: an optional mock and your review of it, which can send the mock back for a revision, then the plan written by the session's model and one check by a second model, ending in a ready spec once you approve.",
+    "The Planning station is a spec session: an optional mock and your review of it, which can send the mock back for a revision, then the plan written by the session's model and one check by other models, ending in a ready spec once you approve.",
   kindDiaSpecRevise: "REVISE",
   kindDiaSpecMock: "Mock",
   kindDiaSpecMock1: "only when the",
@@ -232,7 +233,7 @@ export const composer = {
   kindDiaSpecPlan: "Plan",
   kindDiaSpecPlanSub: "the session's model",
   kindDiaSpecPlanCheck: "Plan check",
-  kindDiaSpecPlanCheckSub: "a second model, once",
+  kindDiaSpecPlanCheckSub: "other models, once",
   kindDiaSpecReadySpec: "Ready spec",
   kindDiaSpecReadySpecSub: "you approve",
   kindDiaSpecLegend: "LEGEND",
@@ -280,7 +281,7 @@ export const composer = {
   kindInfoBackLabel: "Back to the overview",
   // The general sentences; <b> marks the bold part.
   kindInfoOrderGeneral1:
-    "Your message becomes a <b>work order</b>; its slip is stamped as the order passes the stations.",
+    "Your message becomes a <b>work order</b>; Flow stamps each step as it passes the stations.",
   kindInfoOrderGeneral2:
     "<b>With one model</b>, straight from your message or from a ready spec, the session builds and ships; it passes no code review.",
   kindInfoOrderGeneral3:
@@ -288,7 +289,7 @@ export const composer = {
   kindInfoSpecGeneral1:
     "A spec session <b>is the Planning station</b>: it reads the code, asks you, writes the plan and has it checked.",
   kindInfoSpecGeneral2:
-    "It commits and pushes nothing; mock files are all it writes. You choose the model; the checker follows.",
+    "It commits and pushes nothing; mock files are all it writes. You choose the model; the checkers follow.",
   kindInfoSpecGeneral3:
     "Approved, the plan is a <b>ready spec</b> to build from. Its mocks go along into the build.",
   kindInfoOrchGeneral1:
@@ -301,16 +302,15 @@ export const composer = {
   kindInfoOrderMessageName: "Your message",
   kindInfoOrderMessageWho: "You.",
   kindInfoOrderMessageWhat:
-    "Your message becomes a work order. Its slip sits beside the session's stream and stamps each step as Flow sees it happen: done, running, not yet, you. Every session on the task shares the one slip.",
+    "Your message becomes a work order. Flow marks each step as it sees it happen. A spec session shows its plan as a page, an orchestrated build its whole run; the conversation is one click away.",
   kindInfoOrderMessageYou:
     "Pick Spec to plan first, or Build to start in the Workshop straight away. A build with one model goes from the Workshop to Shipping: no code review stands in between.",
   kindInfoOrderPlanningName: "Planning",
-  kindInfoOrderPlanningWho:
-    "A spec session: one model writes, a second one checks.",
+  kindInfoOrderPlanningWho: "A spec session: one model writes, others check.",
   kindInfoOrderPlanningWhat:
-    "Reads the code and asks you. Writes a mock when the spec needs one, then the plan; a second model reads the plan once and objects. Commits and pushes nothing.",
+    "Reads the code and asks you. Writes a mock when the spec needs one, then the plan; other models read the plan once and object. Commits and pushes nothing.",
   kindInfoOrderPlanningYou:
-    "Choose the model; the checker follows from it. Review the mock, approve the plan. The Planning tab shows the steps.",
+    "Choose the model; the checkers follow from it. Review the mock, approve the plan. The Planning tab shows the steps.",
   kindInfoOrderReadySpecName: "Ready spec",
   kindInfoOrderReadySpecWho: "You.",
   kindInfoOrderReadySpecWhat:
@@ -335,7 +335,7 @@ export const composer = {
   kindInfoOrderShippingYou:
     "One control gives the go: through merge, release or deploy. Your pass is the way past a stopped merge.",
   kindInfoOrderShippedName: "Shipped",
-  kindInfoOrderShippedWho: "Flow stamps the last step on the slip.",
+  kindInfoOrderShippedWho: "Flow stamps the last step.",
   kindInfoOrderShippedWhat:
     "The order has passed its stations, as far as your go reached. New work after a merge opens a new cycle.",
   // Planning: the boxes' details.
@@ -357,11 +357,11 @@ export const composer = {
     "Answer its questions. The model is the one choice you make here.",
   kindInfoSpecPlanCheckName: "Plan check",
   kindInfoSpecPlanCheckWho:
-    "A second model. It follows from the writer's model and is not a choice.",
+    "Other models. They follow from the writer's model and are not a choice.",
   kindInfoSpecPlanCheckWhat:
-    "Reads the plan once and objects. The writer works in what holds.",
+    "Read the plan once and object. The writer works in what holds.",
   kindInfoSpecPlanCheckYou:
-    "Nothing to do. After a change to the plan you can ask it to check again.",
+    "Nothing to do. After a change to the plan you can ask them to check again.",
   kindInfoSpecReadySpecName: "Ready spec",
   kindInfoSpecReadySpecWho: "You.",
   kindInfoSpecReadySpecWhat:
@@ -412,7 +412,7 @@ export const composer = {
   kindInfoOrchReleaseName: "Release, deploy",
   kindInfoOrchReleaseWho: "The orchestrator, on your word.",
   kindInfoOrchReleaseWhat:
-    "Release and deploy run only on your word. The slip stamps each step as Flow sees it happen.",
+    "Release and deploy run only on your word. Flow stamps each step as it sees it happen.",
   kindInfoOrchReleaseYou:
     "Say how far: one control sends go through merge, release or deploy.",
   // A build's ready specs under the box: the project's approved spec

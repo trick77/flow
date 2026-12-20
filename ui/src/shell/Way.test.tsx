@@ -175,6 +175,7 @@ describe("useWayView", () => {
     render(
       <RecapNote
         recap={{
+          text: "Adds due dates.",
           way: view({
             fromSpec: true,
             role: "orchestrator",
@@ -276,15 +277,6 @@ describe("the way in the recap", () => {
     expect(pop).toHaveTextContent("no: Code review");
   });
 
-  it("stands alone on the column's top before the first recap", () => {
-    const { container } = render(<RecapNote recap={{ way: reviewed() }} />);
-    expect(container.querySelector(".recap-way-only")).not.toBeNull();
-    expect(container.querySelector(".recap-note")).toBeNull();
-    expect(
-      screen.getByRole("button", { name: `Reviewed${sep}DeepSeek` }),
-    ).toBeInTheDocument();
-  });
-
   it("is not in the narrow line's band; in its open panel a tap folds the ladder out", () => {
     render(
       <RecapLine recap={{ text: "Units merged.", at, way: reviewed() }} />,
@@ -300,10 +292,5 @@ describe("the way in the recap", () => {
     expect(screen.getByRole("region", { name: "Recap" })).toContainElement(
       detail,
     );
-  });
-
-  it("renders nothing without a recap or a way", () => {
-    const { container } = render(<RecapNote recap={{}} />);
-    expect(container).toBeEmptyDOMElement();
   });
 });

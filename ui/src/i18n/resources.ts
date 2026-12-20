@@ -21,6 +21,7 @@ import { system } from "./locales/en/system";
 import { terminal } from "./locales/en/terminal";
 import { timeline } from "./locales/en/timeline";
 import { usage } from "./locales/en/usage";
+import { spec } from "./locales/en/spec";
 import { spaced } from "./middot";
 
 // One namespace per UI area (docs/ownership.md): an area edits only its own
@@ -47,6 +48,7 @@ export const resources = {
       settings,
       shell,
       signals,
+      spec,
       system,
       terminal,
       timeline,
@@ -76,6 +78,7 @@ export const namespaces = [
   "shell",
   "sidebar",
   "signals",
+  "spec",
   "system",
   "terminal",
   "timeline",

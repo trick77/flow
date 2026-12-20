@@ -111,6 +111,7 @@ export function Composer({
   role,
   composition,
   kind,
+  specPage = false,
   model,
   effort,
   mode,
@@ -160,6 +161,8 @@ export function Composer({
   composition?: string;
   // A spec session stays in plan: no mode to switch to, only spec models.
   kind?: SessionKind;
+  // The spec's page shows above, not the conversation.
+  specPage?: boolean;
   model?: string;
   // Not shown: a change of model or mode puts another effort back to default.
   effort?: Effort;
@@ -639,7 +642,7 @@ export function Composer({
       ? t("bashPlaceholder")
       : role === "orchestrator"
         ? t("orchestratorPlaceholder")
-        : t("placeholder");
+        : t(specPage ? "specPagePlaceholder" : "placeholder");
   const sendName = questionId
     ? t("answer")
     : bash

@@ -331,6 +331,16 @@ export const timeline = {
   // Plan card.
   plan: "Plan",
   awaitingApproval: "Awaiting approval",
+  // A spec session's plan in its conversation, the document on its page.
+  planVersion: "Plan v{{n}}",
+  planUnits_one: "{{count}} unit",
+  planUnits_other: "{{count}} units",
+  planCriteria_one: "{{count}} acceptance criterion",
+  planCriteria_other: "{{count}} acceptance criteria",
+  openSpec: "Open spec",
+  planPillApproved: "Approved",
+  planPillChanges: "Changes asked",
+  planPillExpired: "Not answered",
   copyPlan: "Copy plan",
   // Leads an acceptance criterion's check in a plan.
   acCheck: "Check",

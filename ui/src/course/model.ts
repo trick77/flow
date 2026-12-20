@@ -153,20 +153,13 @@ export function releaseOf(c: Course, repo?: string): CourseRelease | undefined {
   return repo === firstRepo(c) ? c.release : undefined;
 }
 
-// Station is where the work order slip puts a step: the order is planned,
+// Station is where a step stands on the way: a task is planned,
 // built in the workshop, inspected, shipped. Fixes stand in the workshop
 // though they come after the code review: they are built there. The gate is
 // inspected, not shipped: a check like the review's and the acceptance's, and a fix
 // pushed after it opens the inspection again. Shipping holds the steps the
 // owner's go carries (merge, release, deploy).
 export type Station = "planning" | "workshop" | "inspection" | "shipping";
-
-export const STATIONS: readonly Station[] = [
-  "planning",
-  "workshop",
-  "inspection",
-  "shipping",
-];
 
 const STATION_OF: Record<CourseStepId, Station> = {
   spec: "planning",
@@ -418,8 +411,8 @@ export function unitsOf(
   return (c?.units ?? []).filter((u) => u.step === step);
 }
 
-// unitCount is a units or fixes step's runs done of all, as the slip and the
-// sidebar's line count them; undefined while none ran.
+// unitCount is a units or fixes step's runs done of all, as the
+// sidebar's line counts them; undefined while none ran.
 export function unitCount(
   c: Course | undefined,
   step: "units" | "fixes",
@@ -754,4 +747,22 @@ export function summary(t: T, s: CourseStep, o: FactOf = {}): string {
       return t("sm.deployDone", { at: at(s) });
   }
   return t(`state.${s.state}`);
+}
+
+// GO_STEPS are the steps the owner's word goes through, in order.
+const GO_STEPS: readonly CourseStepId[] = ["merge", "release", "deploy"];
+
+export const isGoStep = (id: CourseStepId) => GO_STEPS.includes(id);
+
+// covered: the owner's word (go) reaches the step: one up to its through, in
+// its repository (the first one without; a deploy is the session's).
+export function covered(
+  c: Course,
+  s: Pick<CourseStep, "id" | "repo">,
+): boolean {
+  const go = c.go;
+  if (!go) return false;
+  const n = GO_STEPS.indexOf(s.id);
+  if (n < 0 || n > GO_STEPS.indexOf(go.through)) return false;
+  return s.repo === undefined || s.repo === (go.repo ?? firstRepo(c));
 }

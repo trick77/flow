@@ -1,4 +1,5 @@
 import {
+  useContext,
   memo,
   useCallback,
   useEffect,
@@ -57,6 +58,7 @@ import { PreviewCard } from "./PreviewCard";
 import { QuestionCard } from "./QuestionCard";
 import { RevealContext, revealKey, ShownCall, useRevealAsk } from "./reveal";
 import { SecretCard } from "./SecretCard";
+import { SpecPlans } from "./SpecPlans";
 
 // What the question and plan cards need of the session besides its id.
 interface CardContext {
@@ -739,6 +741,7 @@ export function Timeline({
   pinAt?: number;
 } & CardContext) {
   const { t } = useTranslation("timeline");
+  const specPlans = useContext(SpecPlans);
   const waitingRef = useRef<WaitingEntry | undefined>(undefined);
   const evaluateRef = useRef<(reveal: boolean) => void>(() => {});
   const {
@@ -1073,20 +1076,12 @@ export function Timeline({
   const newest = new Map<string, TimelineItem>();
   let lastMark: MarkerItem | undefined;
   let spoke = -Infinity;
-  // Where the current cycle began, as the newest snapshot tells: a pass
-  // before it is an earlier cycle's.
-  let cycle = -Infinity;
   for (const it of items) {
     if (it.type === "result")
       newest.set(`result:${stepKey({ id: it.step, repo: it.repo })}`, it);
     if (it.type === "marker") {
       newest.set(`marker:${keyOf(it)}`, it);
       lastMark = it;
-    }
-    if (it.type === "marker" || it.type === "result") {
-      const earlier = it.course.earlier ?? [];
-      if (earlier.length > 0)
-        cycle = Math.max(cycle, earlier[earlier.length - 1].seq);
     }
     const answered =
       (it.type === "plan" ||
@@ -1108,6 +1103,7 @@ export function Timeline({
     if (it.type === "marker") section = it;
     else if (section && (it.seq ?? spoke) >= spoke) recent.add(section);
   }
+  const briefPlans = specPlans !== null;
   const stays = (it: TimelineItem) =>
     it.type === "plan" && ctx.planBelow === true;
   const stream: ReactNode[] = [];
@@ -1125,13 +1121,14 @@ export function Timeline({
           wait={it === waitMark}
           rest={rests}
           newest={newest.get(`marker:${keyOf(it)}`) === it}
-          current={it.span.seq >= cycle}
           onToggle={() => setOpened((o) => ({ ...o, [it.key]: !open }))}
         />,
       );
     } else if (waitingSet.has(it.key)) {
       asks.push(it);
-      if (!hidden) stream.push(<WaitTrace key={`trace:${it.key}`} item={it} />);
+      // A spec session's plan card is as short as its trace.
+      if (!hidden && !(briefPlans && it.type === "plan"))
+        stream.push(<WaitTrace key={`trace:${it.key}`} item={it} />);
     } else if (!hidden || it === tail) {
       // The running group is the live line: a fold never hides it.
       stream.push(renderItem(it, isFull(it)));

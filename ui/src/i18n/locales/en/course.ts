@@ -1,51 +1,30 @@
 // An orchestrator session's course: one stamp per step, from what Flow saw,
 // and the merge guard. Owned by the course area.
 export const course = {
-  // A step's marker in the stream and its row on the slip.
+  // A step's marker in the stream.
   mark: {
     // A step of one repository; an en space each side of the middot.
     inRepo: "{{name}} · {{repo}}",
   },
   st: {
-    // A step's version on the slip (plan, spec).
+    // A step's version (plan, spec).
     version: "v{{n}}",
-    // A step's passes on the slip, when more than one.
+    // A step's passes, when more than one.
     times: "×{{n}}",
     // A units or fixes step's runs done of all, as the sidebar counts.
     units: "{{done}}/{{total}}",
   },
-  // The work order: the slip beside the stream, the stations row above it
-  // on a narrow pane.
-  wo: {
-    label: "Work order",
-    // The mark where this session works on the order (not on the session
-    // the owner talks to).
-    here: "this session",
-    hereUnit: "this session: {{unit}}",
-    // The stations row's short mark.
-    hereShort: "here",
-    // A unit revealed in the lead's own stream.
-    shown: "shown: {{unit}}",
-    shownTitled: "shown: {{unit}} · {{title}}",
-    // The stations row's button, for a screen reader.
-    row: "Work order: {{station}}, {{step}}",
-    rowPlain: "Work order",
-    // The current row's fact while the owner's word carries it.
-    word: "on your word, through {{step}}",
-    // The slip's foot: the order's earlier cycles.
-    earlier_one: "Earlier: {{count}} cycle",
-    earlier_other: "Earlier: {{count}} cycles",
-    earlierReleased_one: "Earlier: {{count}} cycle, released {{version}}",
-    earlierReleased_other: "Earlier: {{count}} cycles, released {{version}}",
-  },
-  // The work order slip's four stations.
+  // An orchestrated session's finished cycles before the current one.
+  earlier_one: "Earlier: {{count}} cycle",
+  earlier_other: "Earlier: {{count}} cycles",
+  // The four stations a step stands at.
   station: {
     planning: "Planning",
     workshop: "Workshop",
     inspection: "Inspection",
     shipping: "Shipping",
   },
-  // A step's stamp on the slip; done prints its time, done without one
+  // A step's stamp; a done marker prints its time, one without a time
   // this word.
   stamp: {
     done: "done",
@@ -280,23 +259,13 @@ export const course = {
   // A spec session's Build step, kept in the UI (the course has no such
   // step): the ways to build the approved plan, and where it went.
   build: {
-    simple: "New session, planned",
-    simpleText:
-      "One model builds from the spec. A Claude model knows this whole conversation when it starts within a day of the last turn. No steps: you ask for release or deploy when you want them.",
-    orchestrated: "New session, reviewed",
-    orchestratedText:
-      "An orchestrator briefs units, has them reviewed and takes them to the merge. Worth it for larger work.",
-    start: "Start",
+    simple: "One model",
+    simpleText: "Builds on its own, no code review",
+    orchestrated: "Orchestrated",
+    orchestratedText: "Units, code review, acceptance check",
+    start: "Start build",
     // The choices, for a screen reader.
     choices: "Ways to build it",
-    // The slip's foot once a session builds the spec, with the model it runs
-    // on when known (plain spaces around the middot: the slip's small text).
-    builtIn: "Built in {{title}}",
-    builtInOn: "Built in {{title}} · {{model}}",
-    built: "Built",
-    // A revision's slip foot: its approved plan goes to the build by itself.
-    willSend: "Will be sent to the build session when approved",
-    sent: "Sent to the build session",
   },
   state: {
     pending: "not yet",

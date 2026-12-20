@@ -28,6 +28,15 @@
 .log-seg button:hover {
   color: var(--color-ink-bright);
 }
+.log-seg .seg-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 2px;
+  border-radius: 50%;
+  background: var(--color-sun);
+  vertical-align: 2px;
+}
 .log-seg button[aria-checked="true"] {
   background: var(--color-active);
   color: var(--color-ink-bright);

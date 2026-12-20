@@ -1,6 +1,5 @@
 /* An orchestrator session's course: its markers and results in the stream
-   (Marks.tsx; the work order has workorder.css), the stamp the slip and a
-   finished marker share (StampMark.tsx), the line that waits on the
+   (Marks.tsx), a finished marker's stamp (StampMark.tsx), the line that waits on the
    owner (WaitLine.tsx),
    the composer's word on whom it waits and the refusal card (RefusalCard.tsx). Colours: done green, stale and
    overridden sun, missing and refused red, running rain. */
@@ -158,8 +157,8 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-/* The marker's letter-spacing must not reach the stamp: as in the slip. */
-.mk-t .wo-stamp {
+/* The marker's letter-spacing must not reach the stamp. */
+.mk-t .mk-stamp {
   letter-spacing: normal;
 }
 .mk-chev {
@@ -184,7 +183,7 @@
 }
 
 /* ---- the stamp ------------------------------------------------------- */
-.wo-stamp {
+.mk-stamp {
   display: inline-grid;
   flex: 0 0 auto;
   place-items: center;
@@ -199,7 +198,7 @@
   white-space: nowrap;
   transform: rotate(-3deg);
 }
-.wo-stamp svg {
+.mk-stamp svg {
   width: 10px;
   height: 10px;
   fill: none;
@@ -207,52 +206,6 @@
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
-}
-.wo-stamp.s-pending {
-  border-style: dashed;
-  border-color: var(--color-border-strong);
-  transform: none;
-}
-/* Covered by the owner's word, not reached yet. */
-.wo-stamp.s-next {
-  border: 1px dashed
-    color-mix(in srgb, var(--color-accent-strong) 45%, transparent);
-  color: var(--color-accent-strong);
-  transform: none;
-}
-.wo-stamp.s-running,
-.wo-stamp.s-ci {
-  border-color: color-mix(in srgb, var(--color-accent-strong) 60%, transparent);
-  color: var(--color-accent-strong);
-  transform: none;
-}
-.wo-stamp.s-you {
-  border-color: color-mix(in srgb, var(--color-sun) 60%, transparent);
-  background: var(--color-sun-tint);
-  color: var(--color-sun);
-  transform: none;
-}
-.wo-stamp.s-stale,
-.wo-stamp.s-open {
-  border: 1px dashed color-mix(in srgb, var(--color-sun) 70%, transparent);
-  color: var(--color-sun);
-  transform: none;
-}
-.wo-stamp.s-overridden {
-  border-color: color-mix(in srgb, var(--color-sun) 60%, transparent);
-  color: var(--color-sun);
-}
-.wo-stamp.s-missing {
-  border: 1px dashed color-mix(in srgb, var(--color-danger) 80%, transparent);
-  background: var(--color-danger-tint);
-  color: var(--color-danger);
-  transform: none;
-}
-.wo-stamp.s-refused,
-.wo-stamp.s-failed {
-  border-color: color-mix(in srgb, var(--color-danger) 70%, transparent);
-  color: var(--color-danger);
-  transform: none;
 }
 /* A step's result: the newest in full as a card, an earlier one a line. */
 .res {
@@ -846,39 +799,29 @@
 /* A spec session's Build step: the ways side by side, each a card with
    its button at the foot, so the buttons line up whatever the text. */
 .bc {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+  line-height: 1.45;
 }
-.bc-card {
+.bc-way {
   display: flex;
-  flex-direction: column;
-  min-width: 0;
-  padding: 10px 12px 12px;
-  border: 1px solid var(--color-border);
-  border-radius: 10px;
-  background: var(--color-panel);
-}
-.bc-h {
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 0;
   color: var(--color-ink-bright);
-  font-size: 0.875rem;
-  font-weight: 560;
-  line-height: 1.35rem;
+  cursor: pointer;
 }
-.bc-d {
-  flex: 1 0 auto;
-  margin: 4px 0 12px;
+.bc-way input {
+  margin-top: 3px;
+  accent-color: var(--color-accent-strong);
+}
+.bc-way small {
+  display: block;
   color: var(--color-muted);
   font-size: 0.75rem;
-  line-height: 1.1rem;
 }
-.bc-a .btn {
-  height: 28px;
-}
-@media (max-width: 720px) {
-  .bc {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.bc > .btn {
+  margin-top: 8px;
 }
 
 /* How far the owner's word goes, in the composer bar: a phone's has room for

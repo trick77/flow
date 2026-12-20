@@ -927,7 +927,7 @@ function CallRowView({
   const refused = row.refused !== undefined;
   const opens = generic || command || exited || refused;
   // The call asked for from outside (a unit's line, the units table) stays
-  // marked while the slip says it is the one shown.
+  // marked while it is the one shown.
   const shown = useShownCall() === row.key;
   // A head that opens the row sits in its toggle button: no links in it.
   const head = <ToolHead row={row} running={running} plain={opens} />;

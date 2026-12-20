@@ -160,7 +160,7 @@ export function spansOf(
   );
 }
 
-// passesOf is the slip's pass count for a step: its spans in its repository;
+// passesOf counts a step's passes: its spans in its repository;
 // a step past pending ran at least once, a host without spans aside.
 export function passesOf(s: CourseStep, spans: readonly CourseSpan[]): number {
   return s.state === "pending" ? spans.length : Math.max(1, spans.length);
