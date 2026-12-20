@@ -509,10 +509,10 @@ a.spec-mark:hover {
    the pickers' own separator after it, up to the model picker's text. */
 .picker.pick-kind {
   flex: 0 0 auto;
-  /* gap 2px + the picker's 9px inset: 5px after the dot, as before it. */
-  margin-right: -6px;
+  /* gap 2px + the picker's 9px inset: 0.5em after the dot, as before it. */
+  margin-right: calc(0.5em - 11px);
   padding-right: 0;
-  gap: 5px;
+  gap: 0.5em;
   color: var(--color-muted);
 }
 .picker.pick-kind::after {

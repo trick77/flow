@@ -728,7 +728,8 @@
   color: var(--color-faint);
 }
 .way-note::before {
-  content: "· ";
+  content: "·";
+  margin-right: 0.5em;
 }
 .way-roles-lbl {
   margin-top: 8px;

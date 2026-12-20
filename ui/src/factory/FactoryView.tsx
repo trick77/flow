@@ -6,6 +6,7 @@ import { useLoadedCatalog } from "../composer/catalog";
 import { stepKey, type Now } from "../course/model";
 import { useStepName } from "../course/Marks";
 import { formatDateTime } from "../i18n/format";
+import { SEP } from "../i18n/middot";
 import { RecapLine, RecapNote, type Recap } from "../shell/Recap";
 import { Icon } from "../shell/Icon";
 import { ProjectBadge } from "../shell/ProjectBadge";
@@ -115,7 +116,7 @@ export function FactoryView({
                 {t("started", {
                   at: formatDateTime(new Date(session.createdAt)),
                 })}
-                {" · "}
+                {SEP}
                 <span className="lead-branch">
                   <Icon name="branch" />
                   <span className="sr-only">{t("branch")} </span>

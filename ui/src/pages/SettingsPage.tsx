@@ -843,7 +843,7 @@ function AgentRows({
             t("notSet")
           ) : (
             <>
-              <span className="mono">{repo}</span>{" "}
+              <span className="mono">{repo}</span>&ensp;
               <span className={`sync${sync.state === "failed" ? " err" : ""}`}>
                 {t(syncShortKeys[sync.state], {
                   commit: sync.commit?.slice(0, 7) ?? "",

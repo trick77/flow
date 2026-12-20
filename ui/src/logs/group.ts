@@ -1,6 +1,7 @@
 import type { LogLevel, LogRecord } from "../api/types.gen";
 import i18n from "../i18n";
 import { formatBytes } from "../i18n/format";
+import { SEP } from "../i18n/middot";
 
 // The janitor's records (backend sandboxes/manager_janitor.go): one per
 // sandbox and pass, "janitor" with what it removed, or "not reached". A
@@ -10,9 +11,6 @@ const JANITOR_AREA = "janitor";
 const JANITOR_MSG = "janitor";
 const NOT_REACHED_MSG = "janitor: sandbox not reached";
 const START_RUN = "start";
-
-// The middot between a pass summary's parts, an en space each side.
-const SEP = `${String.fromCharCode(0x2002)}·${String.fromCharCode(0x2002)}`;
 
 const t = (key: string, options?: Record<string, unknown>): string =>
   i18n.t(key as never, { ns: "logs", ...options }) as string;

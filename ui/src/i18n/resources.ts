@@ -21,35 +21,38 @@ import { system } from "./locales/en/system";
 import { terminal } from "./locales/en/terminal";
 import { timeline } from "./locales/en/timeline";
 import { usage } from "./locales/en/usage";
+import { spaced } from "./middot";
 
 // One namespace per UI area (docs/ownership.md): an area edits only its own
 // file under locales/en. This index is the coordinator's: a new area gets its
 // file and an entry here in one change.
 export const resources = {
   en: {
-    chat,
-    common,
-    composer,
-    course,
-    egress,
-    errors,
-    factory,
-    logs,
-    mcp,
-    notifications,
-    notify,
-    panel,
-    preview,
-    projects,
-    schedules,
-    settings,
-    shell,
+    ...spaced({
+      chat,
+      common,
+      composer,
+      course,
+      egress,
+      errors,
+      factory,
+      logs,
+      mcp,
+      notifications,
+      notify,
+      panel,
+      preview,
+      projects,
+      schedules,
+      settings,
+      shell,
+      signals,
+      system,
+      terminal,
+      timeline,
+      usage,
+    }),
     sidebar,
-    signals,
-    system,
-    terminal,
-    timeline,
-    usage,
   },
 } as const;
 

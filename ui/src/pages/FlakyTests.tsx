@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { listFlakyTests } from "../api";
 import type { FlakyTest } from "../api/types.gen";
 import { formatDate, formatNumber } from "../i18n/format";
+import { SEP } from "../i18n/middot";
 import { Icon } from "../shell/Icon";
 
 type FlakyState =
@@ -92,7 +93,7 @@ export function FlakyList({
           <span className="flaky-where mono" title={f.scope}>
             {[repos ? f.repo : null, inRepo(f.scope, f.repo), f.step]
               .filter(Boolean)
-              .join(" · ")}
+              .join(SEP)}
           </span>
           <span className="flaky-red">
             {t("flakyRed", {

@@ -62,7 +62,7 @@ describe("QueueBar", () => {
     expect(screen.getByText(en.composer.queuedRevision)).toBeInTheDocument();
     expect(
       screen.getByText(
-        `Rate limits${en.common.specSeparator}${en.common.specVersion.replace("{{n}}", "4")}`,
+        `Rate limits · ${en.common.specVersion.replace("{{n}}", "4")}`,
       ),
     ).toBeInTheDocument();
     expect(

@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 
 import i18n from "../i18n";
 import { course as en } from "../i18n/locales/en/course";
+import { SEP } from "../i18n/middot";
 import { BuildChoice, buildFoot, buildWaits } from "./BuildChoice";
 
 const t = i18n.getFixedT(null, "course");
@@ -46,7 +47,7 @@ describe("buildFoot", () => {
   it("names the model the build runs on after a middot", () => {
     expect(
       buildFoot({ ...spec, builtBy: "b" }, t, "Merge guard", "Opus 5.5"),
-    ).toBe("Built in Merge guard · Opus 5.5");
+    ).toBe(`Built in Merge guard${SEP}Opus 5.5`);
   });
 
   it("says where a revision's plan goes, sent or not", () => {
