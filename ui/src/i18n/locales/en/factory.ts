@@ -12,7 +12,6 @@ export const factory = {
   workingThrough: "working, through {{step}}",
   // The Run card.
   run: "Run",
-  runMeta: "model · cost",
   done: "done",
   doneAt: "done {{at}}",
   running: "running",
@@ -25,11 +24,6 @@ export const factory = {
   total: "Total",
   // The Summary card.
   summary: "Summary",
-  state: "State",
-  waitingOn: "Waiting on",
-  waitingYou: "you",
-  waitingMachine: "a machine",
-  waitingNobody: "nobody",
   step: "Step",
   sessions: "Sessions",
   duration: "Duration",
@@ -39,12 +33,13 @@ export const factory = {
   costByModel: "Cost by model",
   // The Next card and the conversation.
   next: "Next",
-  asks: "Waiting on you · answer in the conversation",
+  asks: "Answer in the conversation",
+  // An en space each side of a middot.
+  stoppedAt: "Stopped at {{step}}\u2002·\u2002reply to go on",
+  stopped: "Stopped\u2002·\u2002reply to go on",
+  nothingToDo: "Nothing for you to do",
   openConversation: "Open the conversation",
   showPlan: "Show plan",
-  waitingLine: "waiting on you",
-  waitingNobodyLine: "waiting on: nobody",
-  workingLine: "working",
   conversation: "Conversation",
   // The Latest card.
   latest: "Latest from the orchestrator",

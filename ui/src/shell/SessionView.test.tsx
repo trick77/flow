@@ -660,6 +660,16 @@ describe("SessionView", () => {
       );
     });
 
+    it("says once that it waits on the owner, Next says for what", async () => {
+      const stopped: Course = {
+        steps: [{ id: "gate", state: "running", round: 1, at }],
+      };
+      open(lead(stopped, "wait-once", { status: "idle" }));
+      await screen.findByText(/Stopped at Gate/);
+      expect(nextCard()).toHaveTextContent(/Stopped at Gate/);
+      expect(screen.getAllByText(/waiting on/i)).toHaveLength(1);
+    });
+
     it("shows the mock review wait in the Next card", async () => {
       const course: Course = {
         steps: [
@@ -691,7 +701,8 @@ describe("SessionView", () => {
         plan: "# A careful plan\n\nDo the thing.",
       };
       feed(es, mk("plan.proposed", plan, { seq: 1, ts: at }));
-      await screen.findByText(/Waiting on you.*approve the plan/);
+      await screen.findByText("Approve the plan");
+      expect(screen.getAllByText(/waiting on/i)).toHaveLength(1);
       const card = nextCard();
       const show = within(card).getByText(factoryEn.showPlan);
       expect(show.closest("details")).not.toHaveAttribute("open");
@@ -743,6 +754,8 @@ describe("SessionView", () => {
       const s = lead(course, "wait-merge", { status: "idle" });
       open(s);
       const card = await screen.findByText("Next").then(nextCard);
+      expect(await within(card).findByText("Merge next")).toBeInTheDocument();
+      expect(screen.getAllByText(/waiting on/i)).toHaveLength(1);
       expect(
         await within(card).findByRole("radiogroup", {
           name: resources.en.course.go.how,

@@ -915,6 +915,7 @@ function FactoryHost({
   now,
   recap,
   asks,
+  sending,
   folded,
   shown,
   next,
@@ -928,6 +929,7 @@ function FactoryHost({
   now: Now | undefined;
   recap: Recap;
   asks: boolean;
+  sending: boolean;
   folded: Folded;
   shown: Folded;
   next: ReactNode;
@@ -968,6 +970,7 @@ function FactoryHost({
       latest={latestView}
       next={next}
       asks={asks}
+      sending={sending}
       conversation={conversation}
       composer={composer}
       catalog={catalog}
@@ -1644,6 +1647,7 @@ function MainView({
         spec={spec}
         reviewer={reviewer}
         busy={busy || sending}
+        bare={orchestrator}
       />
     ) : undefined;
   const choose = choosing ? (
@@ -1758,9 +1762,11 @@ function MainView({
           status={
             // An approved spec at rest waits on the Build
             // step's choice, which says so itself: "nobody"
-            // here would contradict it.
-            (session.role === "orchestrator" ||
-              (spec && !(session.specApprovedAt && !courseNow))) &&
+            // here would contradict it. The factory view's pill
+            // says it for an orchestrator.
+            !orchestrator &&
+            spec &&
+            !(session.specApprovedAt && !courseNow) &&
             steered ? (
               <WaitingOn now={courseNow} go={steered.go} />
             ) : undefined
@@ -1956,6 +1962,7 @@ function MainView({
                 now={courseNow}
                 recap={recap}
                 asks={factoryAsks}
+                sending={sending}
                 folded={folded}
                 shown={shown}
                 next={factoryNext}

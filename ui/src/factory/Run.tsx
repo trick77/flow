@@ -237,7 +237,7 @@ function StepRow({
 
   const fact = summary(t, st.step, {
     course,
-    wait: st.key === waitKey,
+    wait: st.key === waitKey && "bare",
   });
   const duration = st.ms !== undefined ? formatDuration(st.ms) : undefined;
   const meta = [fact, duration].filter(Boolean).join(" · ");

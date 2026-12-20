@@ -522,10 +522,11 @@ export function acceptanceFact(
 
 // FactOf is what the fact may read besides the step: the course's results
 // (absent on an older host, then the step's own fact), and whether the
-// course waits on the owner at this step.
+// course waits on the owner at this step ("bare": the fact without saying
+// so, where the page says it already).
 interface FactOf {
   course?: Course;
-  wait?: boolean;
+  wait?: boolean | "bare";
 }
 
 // richer is the fact the course's results give, the wait's included;
@@ -534,10 +535,14 @@ function richer(t: T, s: CourseStep, o: FactOf): string | undefined {
   const c = o.course;
   const sep = t("sm.sep");
   if (o.wait) {
-    if (s.id === "mock_review") return t("sm.mockReviewWait");
-    if (s.id === "plan") return t("sm.planWait");
+    const bare = o.wait === "bare";
+    if (s.id === "mock_review")
+      return t(bare ? "sm.mockReviewBare" : "sm.mockReviewWait");
+    if (s.id === "plan") return t(bare ? "sm.planBare" : "sm.planWait");
     if (s.id === "merge" && s.state !== "done") {
       const p = c && pullOf(c, s.repo);
+      if (bare)
+        return p ? t("sm.mergeBare", { pr: p.number }) : t("sm.mergeBareNoPr");
       return p ? t("sm.mergeWait", { pr: p.number }) : t("sm.mergeWaitNoPr");
     }
   }
