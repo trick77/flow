@@ -152,6 +152,15 @@ export function SessionPickers({
   const known = shownMode in modeKeys && !spec;
   const orchestrated = role === "orchestrator";
   const orchestratedName = useCompositionName()(composition);
+  // "Orchestrated · Mixed (DeepSeek)" set as a model and its agent are: the
+  // second part muted, the dot from the style.
+  const [floor, staff] = orchestratedName.split(/\s·\s/);
+  const orchestratedContent = (
+    <span className="pick-label" title={orchestratedName}>
+      <span className="pick-model">{floor}</span>
+      {staff && <span className="pick-agent">{staff}</span>}
+    </span>
+  );
 
   return (
     <>
@@ -165,7 +174,7 @@ export function SessionPickers({
             agent: agentName(provider),
           })}
         >
-          <span aria-hidden="true">{orchestratedName}</span>
+          <span aria-hidden="true">{orchestratedContent}</span>
         </span>
       ) : modelOptions.length > 0 ? (
         <Picker

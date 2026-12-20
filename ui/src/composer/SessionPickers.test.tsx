@@ -206,8 +206,13 @@ describe("SessionPickers", () => {
     const fixed = screen.getByRole("img", {
       name: `Model: ${en.common.agentOrchestrated}, Claude Code`,
     });
-    // The composition's name alone, no pill.
-    expect(fixed.textContent).toBe(en.common.agentOrchestrated);
+    // The composition's name alone, no pill, set as a model and its agent.
+    expect(fixed.querySelector(".pick-model")?.textContent).toBe(
+      "Orchestrated",
+    );
+    expect(fixed.querySelector(".pick-agent")?.textContent).toBe(
+      "Mixed (DeepSeek)",
+    );
     expect(fixed.querySelector(".prov")).toBeNull();
     fireEvent.click(
       screen.getByRole("button", { name: "Permission mode: Plan" }),

@@ -637,7 +637,9 @@ export function Composer({
     ? t("answerPlaceholder")
     : bash
       ? t("bashPlaceholder")
-      : t("placeholder");
+      : role === "orchestrator"
+        ? t("orchestratorPlaceholder")
+        : t("placeholder");
   const sendName = questionId
     ? t("answer")
     : bash
