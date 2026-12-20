@@ -6,7 +6,7 @@ import type {
   SessionSummary,
   SessionUsage,
 } from "../api/types.gen";
-import { checkPass, planVersion, shownSteps, took } from "../course/model";
+import { checkPass, planVersion, shownSteps } from "../course/model";
 import { specFrozen } from "../shell/specs";
 import {
   answersOf,
@@ -14,6 +14,7 @@ import {
   passRows,
   reviewerRun,
   spansOf,
+  stepTime,
   sumCosts,
   sumTotals,
   type PassLine,
@@ -140,14 +141,13 @@ export function withPlanning(
     const s = frozen ? resting(given) : given;
     const spans = spansOf(c, s);
     const at = spans[0]?.at ?? s.at;
-    const ms = took(spans, now);
     const line: StepLine = {
       step: s,
       key: `spec:${s.id}`,
       planning: true,
       course: c,
       ...(at !== undefined && { at }),
-      ...(ms !== undefined && { ms }),
+      ...stepTime(c, s, spans, now),
       ...(s.model !== undefined && { model: s.model }),
       times: passesOf(s, spans),
       passes: planningPasses(c, s, spans, now),
