@@ -20,7 +20,7 @@ import type {
   ToolRow,
   UserItem,
 } from "../timeline/fold";
-import { latest, liveTokens, runModel } from "./model";
+import { latest, liveAgents, runModel, type LiveAgent } from "./model";
 
 const T = (hhmm: string) => `2026-12-19T${hhmm}:00Z`;
 const NOW = Date.parse(T("14:00"));
@@ -451,7 +451,9 @@ describe("runModel runs", () => {
         }),
       ],
     });
-    const live = new Map([["toolu_live", 1234]]);
+    const live = new Map([
+      ["toolu_live", { toolId: "toolu_live", tokens: 1234 }],
+    ]);
     const m = runModel(session, started, usage, live, NOW);
     const units = m.steps[0];
     const fixes = m.steps[1];
@@ -1040,7 +1042,7 @@ describe("runModel costs", () => {
       ses({ id: "orch", role: "orchestrator", course }),
       [u1Summary()],
       undefined,
-      new Map([["toolu_live", 50]]),
+      new Map([["toolu_live", { toolId: "toolu_live", tokens: 50 }]]),
       NOW,
     );
     expect(m.total).toBeUndefined();
@@ -1056,7 +1058,7 @@ describe("runModel costs", () => {
   });
 });
 
-describe("liveTokens", () => {
+describe("liveAgents", () => {
   const toolRow = (
     over: Partial<ToolRow> & Pick<ToolRow, "toolId" | "kind">,
   ): ToolRow => ({
@@ -1074,12 +1076,14 @@ describe("liveTokens", () => {
     rows,
   });
 
-  it("collects live tokens of subagent tasks that have not ended", () => {
+  it("collects live subagent agents whose task has not ended", () => {
     const items: TimelineItem[] = [
       fold([
         toolRow({
           toolId: "t1",
           kind: "subagent",
+          agentType: "implementer",
+          startedAt: T("13:00"),
           task: {
             taskId: "a1",
             background: true,
@@ -1146,13 +1150,207 @@ describe("liveTokens", () => {
           finished: { status: "ok" },
         }),
       ]),
-    ];
-    expect(liveTokens({ items })).toEqual(
-      new Map([
-        ["t1", 500],
-        ["t4", 0],
-        ["t6", 250],
+      fold([
+        toolRow({
+          toolId: "t7",
+          kind: "subagent",
+          agentType: "plan-review",
+          startedAt: T("13:01"),
+        }),
       ]),
+      fold([
+        toolRow({
+          toolId: "t8",
+          kind: "subagent",
+          finished: { status: "ok" },
+        }),
+      ]),
+    ];
+    expect(liveAgents({ items })).toEqual(
+      new Map<string, LiveAgent>([
+        [
+          "t1",
+          {
+            toolId: "t1",
+            agentType: "implementer",
+            startedAt: T("13:00"),
+            tokens: 500,
+          },
+        ],
+        ["t4", { toolId: "t4", tokens: 0 }],
+        ["t5", { toolId: "t5" }],
+        ["t6", { toolId: "t6", tokens: 250 }],
+        [
+          "t7",
+          {
+            toolId: "t7",
+            agentType: "plan-review",
+            startedAt: T("13:01"),
+          },
+        ],
+      ]),
+    );
+  });
+});
+
+describe("runModel live placed subagents", () => {
+  const course: Course = {
+    steps: [
+      step("plan_check", "running", { model: "gpt-codex" }),
+      step("gate", "pending"),
+    ],
+    spans: [span("plan_check", 1, T("13:19"))],
+  };
+
+  it("shows a running subagent in the plan-check span with its tokens", () => {
+    const live = new Map<string, LiveAgent>([
+      [
+        "sa-run",
+        {
+          toolId: "sa-run",
+          agentType: "plan-review",
+          startedAt: T("13:25"),
+          tokens: 500,
+        },
+      ],
+    ]);
+    const usage = usageOf({
+      totals: totals({ costUsd: 5 }),
+      turns: [turn({ seq: 1, costUsd: 5 })],
+    });
+    const m = runModel(
+      ses({ id: "orch", role: "orchestrator", course }),
+      [],
+      usage,
+      live,
+      NOW,
+    );
+    const check = m.steps[0];
+    const row = check.runs.find((r) => r.id === "sa-run");
+    expect(row).toMatchObject({
+      kind: "unit",
+      id: "sa-run",
+      title: "plan-review",
+      model: "gpt-codex",
+      state: "running",
+      at: T("13:25"),
+      tokens: 500,
+    });
+    expect(row?.cost).toBeUndefined();
+    expect(row?.ms).toBeUndefined();
+    expect(check.cost).toBeUndefined();
+    expect(m.total?.usd).toBe(5);
+    expect(m.orchestrating.cost?.usd).toBeCloseTo(5, 10);
+    const stepCost = m.steps.reduce((n, s) => n + (s.cost?.usd ?? 0), 0);
+    expect(stepCost + m.orchestrating.cost!.usd).toBeCloseTo(m.total!.usd, 10);
+  });
+
+  it("shows a running subagent without reported tokens as a row without tokens", () => {
+    const live = new Map<string, LiveAgent>([
+      [
+        "sa-no-tokens",
+        {
+          toolId: "sa-no-tokens",
+          agentType: "plan-review",
+          startedAt: T("13:26"),
+        },
+      ],
+    ]);
+    const m = runModel(
+      ses({ id: "orch", role: "orchestrator", course }),
+      [],
+      undefined,
+      live,
+      NOW,
+    );
+    const row = m.steps[0].runs.find((r) => r.id === "sa-no-tokens");
+    expect(row).toMatchObject({
+      kind: "unit",
+      state: "running",
+      at: T("13:26"),
+    });
+    expect(row?.tokens).toBeUndefined();
+    expect(row?.cost).toBeUndefined();
+  });
+
+  it("replaces a live agent with its finished row and keeps the cost identity", () => {
+    const live = new Map<string, LiveAgent>([
+      [
+        "sa-done",
+        {
+          toolId: "sa-done",
+          agentType: "plan-review",
+          startedAt: T("13:25"),
+          tokens: 999,
+        },
+      ],
+    ]);
+    const usage = usageOf({
+      totals: totals({ costUsd: 5 }),
+      turns: [
+        turn({
+          seq: 1,
+          costUsd: 5,
+          subagents: [
+            subagent({
+              toolId: "sa-done",
+              agentType: "plan-review",
+              startedAt: T("13:25"),
+              durationMs: 2000,
+              costUsd: 0.4,
+            }),
+          ],
+        }),
+      ],
+    });
+    const m = runModel(
+      ses({ id: "orch", role: "orchestrator", course }),
+      [],
+      usage,
+      live,
+      NOW,
+    );
+    const rows = m.steps[0].runs.filter((r) => r.id === "sa-done");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      kind: "unit",
+      title: "plan-review",
+      state: "done",
+      ms: 2000,
+      cost: { usd: 0.4, approx: true, atLeast: false },
+    });
+    expect(rows[0].tokens).toBeUndefined();
+    expect(m.steps[0].cost?.usd).toBeCloseTo(0.4, 10);
+    expect(m.total?.usd).toBe(5);
+    expect(m.orchestrating.cost?.usd).toBeCloseTo(4.6, 10);
+    const stepCost = m.steps.reduce((n, s) => n + (s.cost?.usd ?? 0), 0);
+    expect(stepCost + m.orchestrating.cost!.usd).toBeCloseTo(m.total!.usd, 10);
+  });
+
+  it("places no row without a matching span or start", () => {
+    const live = new Map<string, LiveAgent>([
+      [
+        "sa-before",
+        {
+          toolId: "sa-before",
+          agentType: "plan-review",
+          startedAt: T("13:00"),
+        },
+      ],
+      ["sa-no-start", { toolId: "sa-no-start", agentType: "plan-review" }],
+    ]);
+    const m = runModel(
+      ses({ id: "orch", role: "orchestrator", course }),
+      [],
+      undefined,
+      live,
+      NOW,
+    );
+    expect(m.steps.flatMap((s) => s.runs.map((r) => r.id))).not.toContain(
+      "sa-before",
+    );
+    expect(m.steps.flatMap((s) => s.runs.map((r) => r.id))).not.toContain(
+      "sa-no-start",
     );
   });
 });
