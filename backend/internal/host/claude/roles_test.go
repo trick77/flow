@@ -304,11 +304,11 @@ func TestRole_deployRules(t *testing.T) {
 	}
 }
 
-// Every orchestrator text ends a finished work order with the same short answer: release notes, own decisions, open
+// Every orchestrator text ends a finished task with the same short answer: release notes, own decisions, open
 // points, the acceptance check's leftovers among the open ones, nothing after it.
 func TestRole_wrapUp(t *testing.T) {
 	t.Parallel()
-	wanted := []string{"when you call a work order that changed code done",
+	wanted := []string{"when you call a task that changed code done",
 		"any deploy, release or merge the owner wanted has passed", "a failed one is not done",
 		"your last answer is three short blocks", "at most 5 each", "Release notes (",
 		"Decisions (what you decided on your own", "Open (what is left", "changed, not_checked and extras, follow-ups), every item",
