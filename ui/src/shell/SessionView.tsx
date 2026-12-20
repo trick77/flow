@@ -43,6 +43,7 @@ import {
   roleCosts,
   runModel,
   useRunUsage,
+  withPlanning,
 } from "../factory";
 import { PANEL_ID, PlanPanel, ReviewPanel } from "../panel";
 import { formatList, formatNumber } from "../i18n/format";
@@ -101,6 +102,7 @@ import { now as nowOf, refused, stepKey, type Now } from "../course/model";
 import { keyOf, openMarker } from "../course/Marks";
 import {
   orderOf,
+  planningOf,
   slipOf,
   type Order,
   type Slip,
@@ -911,6 +913,7 @@ const JUST_ENDED_MS = 3000;
 // and passes the slots MainView built to FactoryView.
 function FactoryHost({
   session,
+  sessions,
   started,
   projectName,
   catalog,
@@ -925,6 +928,7 @@ function FactoryHost({
   composer,
 }: {
   session: SessionSummary;
+  sessions: readonly SessionSummary[];
   started: readonly SessionSummary[];
   projectName?: string;
   catalog?: AgentCatalog;
@@ -956,9 +960,20 @@ function FactoryHost({
   const justEnded = ended.ends > 0 && nowMs - lastEnd < JUST_ENDED_MS;
   const read = useRunUsage(session.id, ended.ends, justEnded, started);
   const live = useMemo(() => liveAgents(folded), [folded]);
+  const planning = useMemo(
+    () => planningOf(session, sessions),
+    [session, sessions],
+  );
   const run = useMemo(
-    () => runModel(session, started, read.usage, live, nowMs),
-    [session, started, read.usage, live, nowMs],
+    () =>
+      withPlanning(
+        runModel(session, started, read.usage, live, nowMs),
+        planning,
+        sessions,
+        read.usage,
+        nowMs,
+      ),
+    [session, sessions, started, planning, read.usage, live, nowMs],
   );
   const way = useWayView(session, catalog, (roles) => {
     const costs = roleCosts(read.usage, roles);
@@ -1968,6 +1983,7 @@ function MainView({
             {orchestrator ? (
               <FactoryHost
                 session={session}
+                sessions={sessions}
                 started={started}
                 projectName={projectName}
                 catalog={catalog}

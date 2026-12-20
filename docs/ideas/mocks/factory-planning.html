@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flow mock: the spec's planning in the factory run</title>
+<style>
+@font-face { font-family: "Flow Sans"; src: url("../../../ui/src/fonts/SansWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 700; }
+:root {
+  --bg: #1f1f1e; --card: #242422; --active: #2c2c2a; --border: #323230; --strong: #4b4a46; --line: #4a4741;
+  --ink: #faf9f5; --bright: #f3f0e8; --dim: #c7c5bd; --muted: #9c9a92; --muted2: #8f8b82; --faint: #6f6d66;
+  --ok: #5fa97a; --bad: #d9534f; --sun: #e0b46a; --clay: #d97757;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/20px "Flow Sans", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+button:focus-visible, summary:focus-visible { outline: 2px solid var(--clay); outline-offset: 1px; }
+
+/* mock controls: not part of the product */
+.mockbar { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 10px 14px; background: #141413; border-bottom: 1px dashed var(--strong); color: var(--muted); font-size: 13px; }
+.mockbar > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.mockbar b { color: var(--dim); font-weight: 560; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--strong); border-radius: 8px; overflow: hidden; }
+.seg button { padding: 3px 9px; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--active); color: var(--bright); }
+#note { flex: 1 1 100%; margin: 0; }
+
+.page { max-width: 660px; margin: 24px auto; padding: 0 16px; }
+.box-card { border: 1px solid var(--border); border-radius: 12px; background: var(--card); }
+.box-h { padding: 10px 14px 8px; color: var(--muted2); font-size: 12px; }
+.tline { margin: 0; padding: 2px 14px 8px; list-style: none; }
+.tl-row { position: relative; display: grid; grid-template-columns: 16px 40px minmax(0, 1fr); column-gap: 12px; padding: 6px 0; }
+.tl-row:not(:last-child)::before { content: ""; position: absolute; left: 7.5px; top: 22px; bottom: -6px; width: 1px; background: var(--line); }
+.tl-dot { display: grid; place-items: center; width: 16px; height: 20px; }
+.tl-dot::after { content: ""; width: 9px; height: 9px; border: 1.5px solid var(--ok); border-radius: 50%; background: var(--card); }
+.ok > .tl-dot::after { background: var(--ok); }
+.skip > .tl-dot::after { border: 1.5px dashed var(--faint); }
+.stale > .tl-dot::after { border-color: var(--sun); }
+.tl-time { color: var(--muted2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.skip > .tl-time { color: var(--faint); }
+.tl-line { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 2px 12px; }
+.tl-step { flex: 1 1 200px; min-width: 0; color: var(--bright); }
+.skip > div > .tl-line .tl-step, .skip summary .tl-step { color: var(--muted); }
+.x { margin-left: 4px; color: var(--muted); font-size: 13px; }
+.s { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.warn { color: var(--sun); }
+.tag { margin-left: 6px; color: var(--sun); font-size: 12px; }
+.miss > .tl-dot::after { border-color: var(--bad); background: var(--bad); }
+.miss .warn, .miss .tag { color: var(--bad); }
+.tl-plain { margin-left: auto; color: var(--muted2); font-size: 12px; font-variant-numeric: tabular-nums; text-align: right; }
+summary { list-style: none; cursor: pointer; border-radius: 6px; }
+summary::-webkit-details-marker { display: none; }
+.chev { display: inline-block; width: 6px; height: 6px; margin: 0 3px 2px 8px; border: solid var(--faint); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+details[open] > summary .chev { transform: rotate(45deg); }
+.subs { margin: 4px 0 0; padding: 0; list-style: none; }
+.subs li { padding: 4px 0 4px 16px; }
+.subs .tl-step { color: var(--dim); font-size: 13px; }
+.subs .s { font-size: 12px; line-height: 18px; }
+.id { margin-right: 4px; color: var(--bright); font-weight: 500; }
+.lnk { color: var(--dim); text-decoration: underline; text-decoration-color: var(--strong); text-underline-offset: 3px; }
+.foot { border-top: 1px solid var(--border); padding: 8px 14px 10px 82px; }
+.foot > div { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; color: var(--dim); }
+.foot span:last-child { color: var(--muted2); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="mockbar">
+  <div><b>Case</b><span class="seg" data-k="sc">
+    <button data-v="one">Your screenshot</button><button data-v="stale">Last version unchecked</button><button data-v="many">Many rounds</button><button data-v="never">Check failed</button></span></div>
+  <div><b>Run card</b><span class="seg" data-k="view">
+    <button data-v="today">Today</button><button data-v="a">A: own rows</button><button data-v="b">B: inside Spec</button></span></div>
+  <div><b>Result per model</b><span class="seg" data-k="per">
+    <button data-v="no">No</button><button data-v="yes">Yes, needs server</button></span></div>
+  <p id="note"></p>
+</div>
+<main class="page"><div class="box-card"><div class="box-h">Run</div><ol class="tline" id="run"></ol><div class="foot" id="foot"></div></div></main>
+
+<script>
+const DS = "DeepSeek Flash", MM = "MiMo-V2.6-Pro";
+const open = '<button class="lnk">open</button>';
+// A step: [class, time, name, extra, fact, model, subs]; a sub: [label, text, fact, model].
+const sub = (label, text, fact, model = "") => ({ label, text, fact, model });
+const step = (cls, time, name, x, fact, model, subs = []) => ({ cls, time, name, x, fact, model, subs });
+const per = (n) => (n === 0 ? "no objections" : n === 1 ? "1 objection" : n + " objections");
+
+const CASES = {
+  one: {
+    note: "Real course of your session: one check, both models, v1 read and approved, no mock.",
+    v: 1, at: "07:52", sum: "checked by 2 models",
+    plan: (p) => [
+      step("ok", "07:41", "Plan check", "", "read v1 · 5 objections · 4m", "2 models", [
+        sub(DS, "", (p ? per(0) + " · " : "") + open), sub(MM, "", (p ? per(5) + " · " : "") + open)]),
+      step("ok", "07:48", "Plan", "v1", "approved 07:51 · 3m", "Fable 5.2"),
+    ],
+    units: "1/1", gate: "ok",
+  },
+  stale: {
+    note: "Real planning of “Flow-Eingang für Radar-Findings entwerfen”: the check read v1, you approved v2. The stale gate is added to show its look.",
+    v: 2, at: "16:19", sum: "v2 not checked", warn: true,
+    plan: (p) => [
+      step("ok", "15:50", "Mock", "", "3 pages · 5m", "Opus 5.5"),
+      step("ok", "15:56", "Mock review", "", "accepted with the plan · 20m", ""),
+      step("stale", "16:13", "Plan check", "", '<span class="warn">read v1 · v2 is not checked</span> · 10 objections · 2m', "2 models", [
+        sub(DS, "", (p ? per(5) + " · " : "") + open), sub(MM, "", (p ? per(5) + " · " : "") + open)]),
+      step("ok", "16:16", "Plan", "v2", "approved 16:19 without a further check · 3m", "Opus 5.5"),
+    ],
+    units: "4/4", gate: "stale",
+  },
+  many: {
+    note: "Composed from real maxima: up to 5 mock rounds and a second check pass exist today. Times are made up.",
+    v: 4, at: "11:08", sum: "checked twice by 2 models",
+    plan: (p) => [
+      step("ok", "09:50", "Mock", "×3", "factory.html, waiting.html · 24m", "Opus 5.5", [
+        sub("Round 1", "factory.html", "09:50 · 11m"), sub("Round 2", "factory.html", "10:12 · 8m"), sub("Round 3", "factory.html, waiting.html", "10:31 · 5m")]),
+      step("ok", "10:01", "Mock review", "×3", "accepted with the plan · 22m", ""),
+      step("ok", "10:57", "Plan check", "×2", "read v4 · 2 objections · 2m", "2 models", [
+        sub("Pass 1", "read v1 · 5 objections", "10:57 · 1m" + (p ? " · " + DS + " 2, " + MM + " 3" : "")),
+        sub("Pass 2", "read v4 · 2 objections", "11:06 · 1m" + (p ? " · " + DS + " 0, " + MM + " 2" : "")),
+        sub(DS, "", "both passes · " + open), sub(MM, "", "both passes · " + open)]),
+      step("ok", "10:59", "Plan", "v4", "approved 11:08 · 9m", "Opus 5.5"),
+    ],
+    units: "3/3", gate: "ok",
+  },
+  never: {
+    note: "The check was tried but no reviewer gave an answer, and you approved anyway. Made-up example.",
+    v: 1, at: "16:40", sum: "v1 not checked", warn: true,
+    plan: () => [
+      step("ok", "16:02", "Mock", "×2", "panel.html · 14m", "Opus 5.5", [sub("Round 1", "panel.html", "16:02 · 9m"), sub("Round 2", "panel.html", "16:25 · 5m")]),
+      step("ok", "16:11", "Mock review", "×2", "accepted with the plan · 18m", ""),
+      step("stale miss", "16:29", "Plan check", "", `<span class="warn">the review gave no answer</span> · 2m`, "2 models"),
+      step("ok", "16:34", "Plan", "v1", "approved 16:40 without a check · 6m", "Opus 5.5"),
+    ],
+    units: "2/2", gate: "ok",
+  },
+};
+
+const tagOf = (s) => (s.cls === "stale miss" ? `<span class="tag">missing</span>` : s.cls === "stale" ? `<span class="tag">stale</span>` : "");
+const subRow = (r) => `<li><div class="tl-line"><div class="tl-step"><span class="id">${r.label}</span>${r.text}<div class="s">${r.fact}</div></div><span class="tl-plain">${r.model}</span></div></li>`;
+function row(s, isOpen) {
+  const line = `<div class="tl-step">${s.name}${s.x ? `<span class="x">${s.x}</span>` : ""}${tagOf(s)}${s.subs.length ? '<i class="chev"></i>' : ""}${s.fact ? `<div class="s">${s.fact}</div>` : ""}</div><span class="tl-plain">${s.model}</span>`;
+  return `<li class="tl-row ${s.cls}"><span class="tl-dot"></span><span class="tl-time">${s.time}</span><div>${
+    s.subs.length ? `<details${isOpen ? " open" : ""}><summary class="tl-line">${line}</summary><ul class="subs">${s.subs.map(subRow).join("")}</ul></details>` : `<div class="tl-line">${line}</div>`}</div></li>`;
+}
+
+const st = { sc: "one", view: "a", per: "yes" };
+for (const k of Object.keys(st)) st[k] = new URLSearchParams(location.search).get(k) ?? st[k];
+
+function draw() {
+  const c = CASES[st.sc], planning = c.plan(st.per === "yes"), today = st.view === "today";
+  const gateStale = c.gate === "stale";
+  let head;
+  if (today) head = [row(step("ok", c.at, "Spec", "v" + c.v, open, ""))];
+  else if (st.view === "a") head = [
+    ...planning.map((s) => row(s, s.name === "Plan check")),
+    row(step("ok", c.at, "Spec", "v" + c.v, "approved, this build starts here · " + open, "")),
+  ];
+  else {
+    // In B the models take their own sub rows only when nothing else tells them.
+    const subs = planning.map((s) => sub(s.name, (s.x ? `<span class="x">${s.x}</span>` : "") + tagOf(s),
+      s.time + " · " + s.fact + (s.name === "Plan check" && s.time !== "–" ? "<br>" + s.subs.filter((r) => r.label === DS || r.label === MM).map((r) => r.label + (st.per === "yes" && /objection/.test(r.fact) ? ": " + r.fact.split(" · ")[0] : "")).join(" · ") : ""), s.name === "Plan check" ? "" : s.model));
+    head = [row(step(c.warn ? "stale" : "ok", c.at, "Spec", "v" + c.v, `${c.warn ? `<span class="warn">${c.sum}</span>` : c.sum} · ${open}`, "", subs), c.warn)];
+    if (c.warn) head[0] = head[0].replace(/<span class="tag">[^<]*<\/span>/, "");
+  }
+  const rest = [
+    step("ok", "", "Units", c.units, "", "DeepSeek Flash"),
+    step("ok", "", "Code review", "", "high · 1 finding", "Opus 5.5"),
+    gateStale ? step(today ? "skip" : "stale", "", "Gate", "", today ? "HEAD moved after the push" : '<span class="warn">HEAD moved after the push</span>', "") : step("ok", "", "Gate", "", "passed", ""),
+    step("skip", "–", "Merge", "", "", ""),
+  ].map((s) => row(s));
+  document.getElementById("run").innerHTML = [...head, ...rest].join("").replaceAll(" · ", "\u2002·\u2002");
+  document.getElementById("foot").innerHTML =
+    (today ? "" : "<div><span>Planning, in the spec session</span><span>$ own amount</span></div>") +
+    "<div><span>Orchestrating</span><span>$ …</span></div><div><span>Total</span><span>$ this build, as today</span></div>";
+  document.getElementById("note").textContent = c.note;
+  for (const b of document.querySelectorAll(".seg button")) b.setAttribute("aria-pressed", String(st[b.parentElement.dataset.k] === b.dataset.v));
+}
+document.querySelector(".mockbar").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-v]");
+  if (!b) return;
+  st[b.parentElement.dataset.k] = b.dataset.v;
+  draw();
+});
+draw();
+</script>
+</body>
+</html>

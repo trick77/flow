@@ -178,6 +178,25 @@
   background: var(--color-danger);
 }
 
+.factory .tl-row.hint .tl-dot::after {
+  border-color: var(--color-sun);
+}
+
+.factory .ftag {
+  margin-left: 6px;
+  font-size: 0.75rem;
+}
+
+.factory .ftag.hint,
+.factory .ffact.hint {
+  color: var(--color-sun);
+}
+
+.factory .ftag.fail,
+.factory .ffact.fail {
+  color: var(--color-danger);
+}
+
 .factory .tl-row.skip .tl-time {
   color: var(--color-faint);
 }
@@ -308,7 +327,7 @@
 }
 
 .factory .fsep {
-  margin: 0 5px;
+  margin: 0 0.5em;
   color: var(--color-faint);
 }
 

@@ -3251,7 +3251,11 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   acceptance, gate: they check the work, a fix pushed after them opens the station again), Shipping (merge, release, deploy: the
   steps the owner's go carries). The client derives the order from the listed sessions, no server part: a
   started session's parent, a built spec's build (`builtBy`, or the build a sent revision went to), and on a build
-  the spec session its spec step names, whose plan steps fill Planning. The session the owner talks to is the lead
+  the spec session its spec step names, whose plan steps fill Planning. An orchestrator's build shows the factory view
+  in place of the slip: there the same plan steps stand before its spec step, with each reviewer's model and objections.
+  A check that read an older version ("stale") holds nothing up, after the approval either; a plan approved though its
+  reviewers could not be started reads "missing". What the planning cost is a figure of its own, not in the build's
+  total. The session the owner talks to is the lead
   (the build; a spec before it is built; a session alone); the others show its slip read-only. The sidebar row of a
   steered course says the step the course stands at in the slip's words, its wait on the owner as a wait.
 - The owner's go: one control sends "go through merge / release / deploy" as a message whose `go` the course keeps

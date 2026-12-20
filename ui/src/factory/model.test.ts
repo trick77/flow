@@ -738,9 +738,11 @@ describe("runModel runs", () => {
       id: "rev",
       sessionId: "rev",
       model: "plan-rev-model",
-      ms: 7 * 60_000,
+      answers: [],
       cost: { usd: 0.41, atLeast: false },
     });
+    // It ends with the approval, not with its answer.
+    expect(check.runs[0].ms).toBeUndefined();
     expect(check.runs[1]).toMatchObject({
       kind: "unit",
       id: "sa-plan",

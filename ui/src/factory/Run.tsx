@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -21,6 +21,7 @@ import {
   formatUsd,
   isToday,
 } from "../i18n/format";
+import { SEP } from "../i18n/middot";
 import { Icon } from "../shell/Icon";
 import { MainSession, OpenSession, SessionLink } from "../timeline/SessionLink";
 import type { Money, PassLine, RunLine, RunModel, StepLine } from "./model";
@@ -44,12 +45,31 @@ export function modelName(
   return p ? modelLabel(catalog, p.provider, model) : model;
 }
 
-function stepClass(state: StepLine["step"]["state"]): string {
+// stepClass is a step's dot. What came since a stamp, or the owner passed
+// over, is a hint, not a failure: neither it nor an acceptance check nobody
+// could read holds anything.
+function stepClass(st: StepLine): string {
+  const state = st.step.state;
+  if (st.unchecked !== undefined) return "fail";
   if (state === "done") return "ok";
   if (state === "running" || state === "ci") return "run";
+  if (state === "stale" || state === "overridden") return "hint";
+  if (state === "missing" && st.step.id === "acceptance") return "hint";
   if (state === "failed" || state === "refused" || state === "missing")
     return "fail";
   return "skip";
+}
+
+// useTag is the word beside a step whose stamp does not hold, as the slip
+// prints it; undefined for every other.
+function useTag(st: StepLine): string | undefined {
+  const { t } = useTranslation("course");
+  const state = st.step.state;
+  if (st.unchecked !== undefined) return t("stamp.missing");
+  if (state === "stale") return t("stamp.stale");
+  if (state === "missing")
+    return t(st.step.id === "acceptance" ? "stamp.open" : "stamp.missing");
+  return undefined;
 }
 
 function Sep() {
@@ -72,15 +92,28 @@ function StepTime({ at }: { at: string | undefined }) {
   );
 }
 
-function PassRow({ stepId, pass }: { stepId: CourseStepId; pass: PassLine }) {
+function PassRow({
+  stepId,
+  pass,
+  by,
+}: {
+  stepId: CourseStepId;
+  pass: PassLine;
+  // Who answered a plan check pass, with how many objections: "MiMo 3".
+  by?: string;
+}) {
   const { t } = useTranslation("course");
   const label =
     stepId === "plan" && pass.version !== undefined
       ? t("st.version", { n: formatNumber(pass.version) })
-      : t("res.checkPass", { n: formatNumber(pass.n) });
+      : t(stepId === "mock" ? "res.round" : "res.checkPass", {
+          n: formatNumber(pass.n),
+        });
 
   let found: string | undefined;
-  if (pass.objections !== undefined) {
+  if (pass.files !== undefined) {
+    found = pass.files.join(", ") || undefined;
+  } else if (pass.objections !== undefined) {
     found =
       pass.objections > 0
         ? t("sm.objections", { count: pass.objections })
@@ -122,6 +155,12 @@ function PassRow({ stepId, pass }: { stepId: CourseStepId; pass: PassLine }) {
                   pass.read !== undefined ||
                   pass.level !== undefined) && <Sep />}
                 <span>{formatDuration(pass.ms)}</span>
+              </>
+            )}
+            {by && (
+              <>
+                <Sep />
+                <span>{by}</span>
               </>
             )}
           </div>
@@ -208,8 +247,108 @@ function RunRow({
           </div>
         </div>
         <span className="tl-plain">
-          {[model, amount].filter(Boolean).join(" · ")}
+          {[model, amount].filter(Boolean).join(SEP)}
         </span>
+      </div>
+    </li>
+  );
+}
+
+// useFact is what a step's row says under its name.
+function useFact(
+  st: StepLine,
+  course: Course | undefined,
+  waits: boolean,
+): string {
+  const { t } = useTranslation("course");
+  const { t: tf } = useTranslation("factory");
+  if (st.step.id === "spec") return tf("specStarts");
+  if (st.unchecked !== undefined)
+    return t("sm.checkNone", { v: formatNumber(st.unchecked) });
+  if (st.approvedUnchecked)
+    return t(
+      st.approvedUnchecked === "plan"
+        ? "sm.planNoCheck"
+        : "sm.planNoFurtherCheck",
+      { at: timeOf(st.step.at) },
+    );
+  // Two names fit the line.
+  if (st.files?.length)
+    return st.files.length > 2
+      ? tf("pages", { count: st.files.length })
+      : st.files.join(", ");
+  return summary(t, st.step, {
+    course: st.course ?? course,
+    wait: waits && "bare",
+  });
+}
+
+// ReviewerRow is a plan review session: its model, what it raised when the
+// check ran once (several passes say it per pass), its log.
+function ReviewerRow({
+  run,
+  st,
+  catalog,
+}: {
+  run: RunLine;
+  st: StepLine;
+  catalog: AgentCatalog | undefined;
+}) {
+  const { t } = useTranslation("factory");
+  const { t: tc } = useTranslation("course");
+  const open = useContext(OpenSession);
+  const answer = st.passes.length === 0 ? run.answers?.[0] : undefined;
+  // Only a check that failed misses an answer for certain, and a course logged
+  // before answers were has none at all. A further pass may ask some of the
+  // reviewers: of several without an answer none is named.
+  const last = st.step.count || 1;
+  const answered = (r: RunLine) => !!r.answers?.some((a) => a.pass === last);
+  const without = st.runs.filter(
+    (r) => r.answers !== undefined && !answered(r),
+  );
+  const silent =
+    st.step.state === "missing" &&
+    !answered(run) &&
+    st.runs.some((r) => r.answers?.length) &&
+    (last === 1 || without.length === 1);
+
+  let said: ReactNode;
+  if (run.state === "running")
+    said = (
+      <span className="doing">
+        <i className="fdot run" aria-hidden="true" />
+        {run.doing ?? (run.waiting ? t("waitingOnYou") : t("running"))}
+      </span>
+    );
+  else if (run.state === "failed")
+    said = <span className="bad">{t("failed")}</span>;
+  else if (silent) said = <span className="bad">{t("noAnswer")}</span>;
+  else if (answer)
+    said =
+      answer.count > 0
+        ? tc("sm.objections", { count: answer.count })
+        : tc("sm.noObjections");
+
+  return (
+    <li className="kid run">
+      <div className="tl-line">
+        <div className="tl-step">
+          <span className="kid-id">
+            {modelName(catalog, run.model) ?? t("unnamedRun")}
+          </span>
+          <div className="s">
+            {said}
+            {said && <Sep />}
+            <button
+              type="button"
+              className="flnk"
+              onClick={() => open?.(run.id)}
+            >
+              {t("open")}
+            </button>
+          </div>
+        </div>
+        {run.cost && <span className="tl-plain">{moneyText(run.cost)}</span>}
       </div>
     </li>
   );
@@ -227,28 +366,56 @@ function StepRow({
   catalog: AgentCatalog | undefined;
 }) {
   const { t } = useTranslation("course");
+  const { t: tf } = useTranslation("factory");
   const name = useStepName();
+  const tag = useTag(st);
+  const tone = stepClass(st);
   const running = st.step.state === "running" || st.step.state === "ci";
-  const [open, setOpen] = useState(running);
+  // Who checked the spec shows without a click (owner decision).
+  const [open, setOpen] = useState(
+    running || (st.planning === true && st.step.id === "plan_check"),
+  );
   const [wasRunning, setWasRunning] = useState(running);
   if (running !== wasRunning) {
     setWasRunning(running);
     if (running) setOpen(true);
   }
 
-  const fact = summary(t, st.step, {
-    course,
-    wait: st.key === waitKey && "bare",
-  });
-  const duration = st.ms !== undefined ? formatDuration(st.ms) : undefined;
+  const fact = useFact(st, course, st.key === waitKey);
   // "not yet" is the empty dot's to say (owner decision), in words only to a
   // screen reader.
   const notYet = fact === t("state.pending");
-  const meta = [notYet ? undefined : fact, duration]
-    .filter(Boolean)
-    .join(" · ");
+  const rest = [
+    st.objections ? t("sm.objections", { count: st.objections }) : undefined,
+    st.ms !== undefined ? formatDuration(st.ms) : undefined,
+  ].filter((x) => x !== undefined);
+  // Nor the state's word when the tag beside the name says it.
+  const said =
+    notYet || (tag && fact === t(`state.${st.step.state}`)) ? undefined : fact;
+  const meta = said !== undefined || rest.length > 0;
   const expandable = st.passes.length > 0 || st.runs.length > 0;
-  const model = modelName(catalog, st.model, st.step.provider);
+  // A round of reviewers on several models: the step itself names only the
+  // first one's.
+  const reviewers = st.runs.filter((r) => r.answers !== undefined);
+  const models = new Set(reviewers.map((r) => r.model)).size;
+  const model =
+    models > 1
+      ? tf("models", { count: models })
+      : modelName(catalog, st.model, st.step.provider);
+  // What a planning step of the spec session's own cost is in no figure of
+  // this page: no dash for it.
+  const amount = st.planning && !st.cost ? undefined : moneyText(st.cost);
+  const byPass = (n: number) =>
+    reviewers
+      .flatMap((r) =>
+        (r.answers ?? [])
+          .filter((a) => a.pass === n)
+          .map(
+            (a) =>
+              `${modelName(catalog, r.model) ?? ""} ${formatNumber(a.count)}`,
+          ),
+      )
+      .join(", ");
   // The spec session's link, only while the session is there to open.
   const mainOf = useContext(MainSession);
   const spec =
@@ -281,11 +448,16 @@ function StepRow({
             })}
           </span>
         )}
+        {tag && <span className={`ftag ${tone}`}>{tag}</span>}
         {expandable && <Icon name="chevRight" className="fchev" />}
         {notYet && <span className="sr-only">{fact}</span>}
         {(meta || spec) && (
           <div className="s">
-            {meta}
+            {said !== undefined && (
+              <span className={tag && `ffact ${tone}`}>{said}</span>
+            )}
+            {said !== undefined && rest.length > 0 && SEP}
+            {rest.join(SEP)}
             {meta && spec && <Sep />}
             {spec && (
               <SessionLink id={spec.sessionId} className="flnk">
@@ -296,13 +468,13 @@ function StepRow({
         )}
       </div>
       <span className="tl-plain">
-        {[model, moneyText(st.cost)].filter(Boolean).join(" · ")}
+        {[model, amount].filter(Boolean).join(SEP)}
       </span>
     </>
   );
 
   return (
-    <li className={`tl-row ${stepClass(st.step.state)}`}>
+    <li className={`tl-row ${tone}`}>
       <span className="tl-dot" />
       <StepTime at={st.at} />
       <div className="tl-body">
@@ -311,11 +483,20 @@ function StepRow({
             <summary className="tl-line">{line}</summary>
             <ul className="subs">
               {st.passes.map((p) => (
-                <PassRow key={`p${p.n}`} stepId={st.step.id} pass={p} />
+                <PassRow
+                  key={`p${p.n}`}
+                  stepId={st.step.id}
+                  pass={p}
+                  by={byPass(p.n)}
+                />
               ))}
-              {st.runs.map((r) => (
-                <RunRow key={`${r.kind}:${r.id}`} run={r} catalog={catalog} />
-              ))}
+              {st.runs.map((r) =>
+                r.answers !== undefined ? (
+                  <ReviewerRow key={r.id} run={r} st={st} catalog={catalog} />
+                ) : (
+                  <RunRow key={`${r.kind}:${r.id}`} run={r} catalog={catalog} />
+                ),
+              )}
             </ul>
           </details>
         ) : (
@@ -372,11 +553,24 @@ export function Run({
               <span className="tl-plain">
                 {[orchestrationModel, moneyText(run.orchestrating.cost)]
                   .filter(Boolean)
-                  .join(" · ")}
+                  .join(SEP)}
               </span>
             </div>
           </div>
         </div>
+        {run.planningCost && (
+          <div className="sumrow">
+            <div className="tl-body">
+              <div className="tl-line">
+                <div className="tl-step">
+                  {t("planning")}
+                  <div className="s">{t("planningHint")}</div>
+                </div>
+                <span className="tl-plain">{moneyText(run.planningCost)}</span>
+              </div>
+            </div>
+          </div>
+        )}
         {earlier && earlierLabel && (
           <details className="earlier">
             <summary className="sumrow">

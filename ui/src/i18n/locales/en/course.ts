@@ -329,7 +329,8 @@ export const course = {
     mergeBareNoPr: "merge next",
     // The plan version the last check read; stale: a newer one came since.
     read: "read v{{v}}",
-    readStale: "read v{{read}} · the plan is v{{v}}",
+    readStale: "read v{{read}} · v{{v}} is not checked",
+    noObjections: "no objections",
     objections_one: "{{count}} objection",
     objections_other: "{{count}} objections",
     unitsOf: "{{done}} of {{total}} done",
@@ -376,6 +377,10 @@ export const course = {
     mockReviewDone: "accepted with the plan",
     checkDone: "reviewed {{at}}",
     checkMissing: "the review gave no answer",
+    // In the build from that spec: approved all the same.
+    checkNone: "v{{v}} was not checked",
+    planNoCheck: "approved {{at}} without a check",
+    planNoFurtherCheck: "approved {{at}} without a further check",
     unitsRunning_one: "{{count}} unit started",
     unitsRunning_other: "{{count}} units started",
     unitsDone_one: "{{count}} unit done",

@@ -1,0 +1,412 @@
+import { render, screen, within } from "@testing-library/react";
+
+import "../i18n";
+import type {
+  AgentCatalog,
+  Course,
+  CourseStep,
+  CourseStepId,
+  SessionSummary,
+  SessionUsage,
+} from "../api/types.gen";
+import { planningOf } from "../course/order";
+import { timeOf } from "../course/model";
+import { SEP } from "../i18n/middot";
+import { runModel, type RunModel } from "./model";
+import { withPlanning } from "./planning";
+import { Run } from "./Run";
+
+const T = (hhmm: string) => `2026-12-19T${hhmm}:00Z`;
+const NOW = Date.parse(T("18:00"));
+
+const step = (
+  id: CourseStepId,
+  state: CourseStep["state"],
+  more: Partial<CourseStep> = {},
+): CourseStep => ({ id, state, round: 1, ...more });
+
+const ses = (
+  over: Partial<SessionSummary> & { id: string },
+): SessionSummary => ({
+  projectId: "p",
+  title: over.id,
+  titlePending: false,
+  provider: "claude",
+  model: "opus",
+  mode: "auto",
+  status: "done",
+  unseen: false,
+  repos: ["flow"],
+  branch: "b",
+  backgroundTasks: 0,
+  lastActivityAt: T("13:00"),
+  createdAt: T("13:00"),
+  ...over,
+});
+
+const build = ses({
+  id: "build",
+  role: "orchestrator",
+  status: "working",
+  specId: "spec",
+  course: {
+    steps: [
+      step("spec", "done", {
+        at: T("14:00"),
+        spec: { sessionId: "spec", title: "Spec", version: 2 },
+      }),
+      step("units", "running", { at: T("14:05") }),
+    ],
+  },
+});
+
+const reviewer = (id: string, model: string, at: string) =>
+  ses({
+    id,
+    parentId: "spec",
+    reviewRole: "plan-reviewer",
+    title: "Check the plan",
+    model,
+    createdAt: at,
+    endedAt: T("13:59"),
+  });
+
+const catalog: AgentCatalog = {
+  providers: [
+    {
+      provider: "claude",
+      available: true,
+      capabilities: {
+        taskStop: true,
+        taskStopInTurn: true,
+        autoAsks: true,
+        planApproval: true,
+        steer: true,
+      },
+      models: [
+        { id: "ds", label: "DeepSeek" },
+        { id: "mimo", label: "MiMo" },
+      ],
+    },
+  ],
+  modes: ["auto"],
+};
+
+function planned(
+  course: Course,
+  others: SessionSummary[] = [],
+  usage?: SessionUsage,
+): RunModel {
+  const spec = ses({ id: "spec", kind: "spec", builtBy: "build", course });
+  const sessions = [build, spec, ...others];
+  return withPlanning(
+    runModel(build, [], usage, new Map(), NOW),
+    planningOf(build, sessions),
+    sessions,
+    usage,
+    NOW,
+  );
+}
+
+const show = (run: RunModel) =>
+  render(<Run course={build.course} run={run} catalog={catalog} />).container;
+
+const row = (container: HTMLElement, n: number) =>
+  container.querySelectorAll<HTMLElement>(".tl-row")[n];
+
+const plan = step("plan", "done", { at: T("13:50"), version: 1 });
+const check = (
+  state: CourseStep["state"],
+  more: Partial<CourseStep> = {},
+): CourseStep => step("plan_check", state, { at: T("13:40"), ...more });
+
+describe("a build's planning", () => {
+  it("stands before the build's own steps, by start", () => {
+    const run = planned({
+      steps: [
+        step("mock", "done", { at: T("13:10") }),
+        step("mock_review", "done", { at: T("13:20") }),
+        plan,
+        check("done", { read: 1 }),
+      ],
+      spans: [
+        { step: "mock", seq: 1, at: T("13:02"), end: T("13:10") },
+        { step: "plan_check", seq: 2, at: T("13:30"), end: T("13:40") },
+        { step: "plan", seq: 3, at: T("13:45"), end: T("13:50") },
+      ],
+      mocks: [{ round: 1, file: "docs/mocks/a.html" }],
+    });
+    expect(run.steps.map((s) => s.key)).toEqual([
+      "spec:mock",
+      "spec:mock_review",
+      "spec:plan_check",
+      "spec:plan",
+      "spec",
+      "units",
+    ]);
+    const c = show(run);
+    expect(row(c, 0)).toHaveTextContent("a.html");
+    expect(row(c, 4)).toHaveTextContent("approved, this build starts here");
+  });
+
+  it("is absent while the spec session is not listed", () => {
+    const run = withPlanning(
+      runModel(build, [], undefined, new Map(), NOW),
+      planningOf(build, [build]),
+      [build],
+      undefined,
+      NOW,
+    );
+    expect(run.steps.map((s) => s.key)).toEqual(["spec", "units"]);
+    expect(run.planningCost).toBeUndefined();
+  });
+
+  it("names each reviewer's model with what it raised, none included", () => {
+    const c = show(
+      planned(
+        {
+          steps: [plan, check("done", { read: 1 })],
+          spans: [
+            { step: "plan_check", seq: 2, at: T("13:30"), end: T("13:40") },
+          ],
+          objections: [{ claim: "a", pass: 1 }],
+          answers: [
+            { session: "r1", pass: 1, count: 0 },
+            { session: "r2", pass: 1, count: 5 },
+          ],
+        },
+        [
+          reviewer("old", "opus", T("13:01")),
+          reviewer("r1", "ds", T("13:31")),
+          reviewer("r2", "mimo", T("13:32")),
+        ],
+      ),
+    );
+    const r = row(c, 0);
+    expect(r).toHaveTextContent("2 models");
+    const runs = within(r).getAllByRole("listitem");
+    expect(runs).toHaveLength(2);
+    expect(runs[0]).toHaveTextContent(/^DeepSeekno objections·open$/);
+    expect(runs[1]).toHaveTextContent(/^MiMo5 objections·open$/);
+  });
+
+  it("gives every pass its counts by model", () => {
+    const c = show(
+      planned(
+        {
+          steps: [{ ...plan, version: 2 }, check("done", { read: 2 })],
+          spans: [
+            { step: "plan_check", seq: 2, at: T("13:20"), end: T("13:25") },
+            { step: "plan_check", seq: 3, at: T("13:30"), end: T("13:40") },
+          ],
+          objections: [{ claim: "a", pass: 1 }],
+          answers: [
+            { session: "r1", pass: 1, count: 1 },
+            { session: "r2", pass: 1, count: 0 },
+            { session: "r1", pass: 2, count: 0 },
+          ],
+        },
+        [reviewer("r1", "ds", T("13:21")), reviewer("r2", "mimo", T("13:21"))],
+      ),
+    );
+    const passes = c.querySelectorAll(".kid.pass");
+    expect(passes).toHaveLength(2);
+    expect(passes[0]).toHaveTextContent("DeepSeek 1, MiMo 0");
+    expect(passes[1]).toHaveTextContent("DeepSeek 0");
+    expect(passes[1]).not.toHaveTextContent("MiMo");
+  });
+
+  it("says no counts for a course logged before they were", () => {
+    const c = show(
+      planned({ steps: [plan, check("done", { read: 1 })] }, [
+        reviewer("r1", "ds", T("13:31")),
+      ]),
+    );
+    expect(within(row(c, 0)).getByRole("listitem")).toHaveTextContent(
+      /^DeepSeekopen$/,
+    );
+  });
+
+  it("marks a stale check, and the plan approved after it", () => {
+    const c = show(
+      planned({
+        steps: [{ ...plan, version: 2 }, check("stale", { read: 1 })],
+        objections: [{ claim: "a", pass: 1 }],
+      }),
+    );
+    const stale = row(c, 0);
+    expect(stale).toHaveClass("hint");
+    expect(within(stale).getByText("stale")).toHaveClass("ftag", "hint");
+    expect(stale.querySelector(".s")?.textContent).toBe(
+      ["read v1", "v2 is not checked", "1 objection"].join(SEP),
+    );
+    expect(row(c, 1)).toHaveTextContent(
+      `approved ${timeOf(plan.at)} without a further check`,
+    );
+  });
+
+  it("says a stale step's word once", () => {
+    const run = planned({ steps: [plan] });
+    run.steps.push({
+      step: step("acceptance", "stale"),
+      key: "acceptance",
+      passes: [],
+      runs: [],
+    });
+    const last = show(run).querySelector(".tl-row:last-child");
+    expect(last).toHaveClass("hint");
+    expect(last?.textContent?.match(/stale/gi)).toHaveLength(1);
+  });
+
+  it("marks a plan approved though its check never began", () => {
+    const c = show(planned({ steps: [plan, step("plan_check", "pending")] }));
+    const none = row(c, 0);
+    expect(none).toHaveClass("fail");
+    expect(none).toHaveTextContent("missing");
+    expect(none).toHaveTextContent("v1 was not checked");
+    expect(row(c, 1)).toHaveTextContent("without a check");
+  });
+
+  it("says which reviewer of a failed check gave no answer", () => {
+    const c = show(
+      planned(
+        {
+          steps: [plan, check("missing")],
+          answers: [{ session: "r1", pass: 1, count: 2 }],
+        },
+        [reviewer("r1", "ds", T("13:31")), reviewer("r2", "mimo", T("13:32"))],
+      ),
+    );
+    expect(row(c, 0)).toHaveClass("fail");
+    const runs = within(row(c, 0)).getAllByRole("listitem");
+    expect(runs[0]).toHaveTextContent("2 objections");
+    expect(runs[1]).toHaveTextContent("no answer");
+  });
+
+  const twoPasses = [
+    { step: "plan_check" as const, seq: 2, at: T("13:20"), end: T("13:25") },
+    { step: "plan_check" as const, seq: 3, at: T("13:30"), end: T("13:40") },
+  ];
+
+  it("names the one that fell silent in a later pass", () => {
+    const c = show(
+      planned(
+        {
+          steps: [plan, check("missing", { count: 2 })],
+          spans: twoPasses,
+          answers: [
+            { session: "r1", pass: 1, count: 0 },
+            { session: "r2", pass: 1, count: 0 },
+            { session: "r1", pass: 2, count: 0 },
+          ],
+        },
+        [reviewer("r1", "ds", T("13:21")), reviewer("r2", "mimo", T("13:21"))],
+      ),
+    );
+    const runs = c.querySelectorAll(".kid.run");
+    expect(runs[0]).not.toHaveTextContent("no answer");
+    expect(runs[1]).toHaveTextContent("no answer");
+    // A pass that failed found nothing out.
+    expect(c.querySelectorAll(".kid.pass")[1]).not.toHaveTextContent(
+      "No objections",
+    );
+  });
+
+  it("counts a pass by its answers where the objections were dropped", () => {
+    const run = planned({
+      steps: [plan, check("done", { read: 3, count: 2 })],
+      spans: twoPasses,
+      answers: [
+        { session: "r1", pass: 1, count: 5 },
+        { session: "r2", pass: 1, count: 4 },
+        { session: "r1", pass: 2, count: 0 },
+      ],
+    });
+    const passes = run.steps.find((s) => s.key === "spec:plan_check")?.passes;
+    expect(passes?.map((p) => p.objections)).toEqual([9, 0]);
+    // Only the last pass's version is known.
+    expect(passes?.map((p) => p.read)).toEqual([undefined, 3]);
+  });
+
+  it("keeps a reviewer from before the check that answered it", () => {
+    const run = planned(
+      {
+        steps: [plan, check("done", { read: 1 })],
+        spans: [twoPasses[1]],
+        answers: [{ session: "r1", pass: 1, count: 3 }],
+      },
+      [reviewer("r1", "ds", T("13:05")), reviewer("old", "ds", T("13:05"))],
+    );
+    expect(
+      run.steps.find((s) => s.key === "spec:plan_check")?.runs.map((r) => r.id),
+    ).toEqual(["r1"]);
+  });
+
+  it("lists a further plan's mock rounds with their own pages", () => {
+    const run = planned({
+      steps: [step("mock", "done", { round: 4 }), plan],
+      spans: [
+        { step: "mock", seq: 1, at: T("13:02"), end: T("13:05") },
+        { step: "mock", seq: 2, at: T("13:06"), end: T("13:10") },
+      ],
+      mocks: [1, 2, 3, 4].map((round) => ({ round, file: `m${round}.html` })),
+    });
+    expect(run.steps[0].passes.map((p) => [p.n, p.files])).toEqual([
+      [3, ["m3.html"]],
+      [4, ["m4.html"]],
+    ]);
+  });
+
+  it("rests with its spec: nothing runs on, no time goes on", () => {
+    const run = planned({
+      steps: [plan, check("running")],
+      spans: [{ step: "plan_check", seq: 2, at: T("13:30") }],
+    });
+    const line = run.steps.find((s) => s.key === "spec:plan_check");
+    expect(line?.step.state).toBe("pending");
+    expect(line?.ms).toBeUndefined();
+  });
+
+  it("has a cost of its own, not in the build's total", () => {
+    const totals = (costUsd: number) => ({
+      turns: 1,
+      unreportedTurns: 0,
+      durationMs: 1,
+      usage: {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      },
+      costUsd,
+    });
+    const of = (sessionId: string, costUsd: number) => ({
+      sessionId,
+      provider: "claude" as const,
+      model: "opus",
+      archived: false,
+      totals: totals(costUsd),
+      models: [],
+    });
+    const usage = {
+      totals: totals(7),
+      models: [],
+      turns: [],
+      subagents: [],
+      started: [],
+      linked: [of("spec", 2), of("r1", 0.5)],
+    } as unknown as SessionUsage;
+    const run = planned(
+      { steps: [plan, check("done", { read: 1 })] },
+      [reviewer("r1", "ds", T("13:31"))],
+      usage,
+    );
+    expect(run.total?.usd).toBe(7);
+    expect(run.planningCost?.usd).toBe(2.5);
+    expect(run.steps[0].cost?.usd).toBe(0.5);
+    show(run);
+    expect(
+      screen.getByText("In the spec session, not in the total"),
+    ).toBeInTheDocument();
+  });
+});
