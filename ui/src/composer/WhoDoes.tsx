@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 
 import type { AgentCatalog, Provider } from "../api/types.gen";
 import { formatList } from "../i18n/format";
+import { SEP } from "../i18n/middot";
 import { anyModelLabel, type Choice, modelLabel } from "./catalog";
 
 // What a composition's subagents do in a build from a spec. The others are
@@ -48,7 +49,7 @@ export function WhoDoes({
     <p className="comp-note who-does">
       {parts.map((p, i) => (
         <span key={p}>
-          {i > 0 && " · "}
+          {i > 0 && SEP}
           <span className="who-part">{p}</span>
         </span>
       ))}

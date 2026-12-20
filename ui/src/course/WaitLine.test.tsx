@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 import type { Course, CourseStep } from "../api/types.gen";
+import { SEP } from "../i18n/middot";
 import { json, routeFetch } from "../test/routeFetch";
 import type { PlanItem } from "../timeline/fold";
 import { now, type Now } from "./model";
@@ -323,7 +324,7 @@ describe("WaitLine", () => {
         ],
         [
           "through Merge",
-          "merges #20, CI releases · deploy is offered after",
+          `merges #20, CI releases${SEP}deploy is offered after`,
           { text: "Merge #20", go: { through: "merge", head: HEAD } },
         ],
       ])("never asks the agent to release, %s", async (pick, line, body) => {
@@ -382,10 +383,10 @@ describe("WaitLine", () => {
         "go-seg",
       ]);
       expect(sub(container)).toBe(
-        "merges #20, releases · deploy is offered after",
+        `merges #20, releases${SEP}deploy is offered after`,
       );
       fireEvent.click(screen.getByRole("radio", { name: "through Merge" }));
-      expect(sub(container)).toBe("merges #20 · release waits on you again");
+      expect(sub(container)).toBe(`merges #20${SEP}release waits on you again`);
     });
 
     it("moves the pick with the arrow keys, as a radio group", () => {

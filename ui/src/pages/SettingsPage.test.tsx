@@ -8,6 +8,7 @@ import type {
   Profile,
 } from "../api/types.gen";
 import { resetCatalog } from "../composer/catalog";
+import { SEP } from "../i18n/middot";
 import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
 import type { SettingsTab } from "../shell/route";
@@ -618,7 +619,7 @@ describe("SettingsPage", () => {
           files: 1234,
           syncedAt: "2026-11-26T13:05:00Z",
         },
-        "Synced 0123456 · 1'234 files · 26.11.2026, 14:05",
+        ["Synced 0123456", "1'234 files", "26.11.2026, 14:05"].join(SEP),
       ],
       [{ state: "failed", errorCode: "upstream" }, en.configSyncUpstream],
     ] as [Profile["configSync"], string][])(

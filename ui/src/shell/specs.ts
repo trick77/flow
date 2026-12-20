@@ -144,8 +144,11 @@ export function useSpecFacts({ lead = false }: { lead?: boolean } = {}): (
   superseded?: boolean,
 ) => string {
   const { t } = useTranslation("common");
+  const { t: ts } = useTranslation("sidebar");
   return useCallback(
     (s, superseded = false) => {
+      // The sidebar's rows are narrow, so is its middot's gap (i18n/middot.ts).
+      const sep = lead ? ts("liveSeparator") : t("specSeparator");
       const v = specVersion(s);
       const cap = lead && v === undefined;
       const state = superseded
@@ -157,8 +160,8 @@ export function useSpecFacts({ lead = false }: { lead?: boolean } = {}): (
           : t(cap ? "specWritingLead" : "specWriting");
       return v === undefined
         ? state
-        : `${t("specVersion", { n: v })}${t("specSeparator")}${state}`;
+        : `${t("specVersion", { n: v })}${sep}${state}`;
     },
-    [t, lead],
+    [t, ts, lead],
   );
 }
