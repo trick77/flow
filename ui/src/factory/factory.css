@@ -43,15 +43,23 @@
   font-size: 0.8125rem;
 }
 
+/* A quiet chip in the line of text. Not .chip: its fixed height cannot wrap a
+   long branch name. The name, not the icon, sets the baseline. */
 .factory .lead-branch {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   gap: 5px;
   min-width: 0;
-  vertical-align: bottom;
+  max-width: 100%;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--color-raised);
+  color: var(--color-ink-warm);
 }
 
 .factory .lead-branch svg.i {
+  flex: none;
+  align-self: center;
   width: 13px;
   height: 13px;
   color: var(--color-faint);

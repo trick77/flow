@@ -306,6 +306,16 @@ describe("FactoryView", () => {
     ).toBeInTheDocument();
   });
 
+  it("shows no branch chip for a session without a repository", () => {
+    const { rerender } = render(view());
+    const lead = document.querySelector(".page-lead") as HTMLElement;
+    expect(lead.querySelector(".lead-branch")).not.toBeNull();
+
+    rerender(view({ session: session({ branch: "", repos: [] }) }));
+    expect(lead.querySelector(".lead-branch")).toBeNull();
+    expect(lead.textContent).not.toContain("·");
+  });
+
   it("puts an earlier day over a step's time, none over today's", () => {
     const run = builtRun();
     run.steps[0] = { ...run.steps[0], at: "2026-01-18T12:05:00Z" };
