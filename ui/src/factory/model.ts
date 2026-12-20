@@ -18,6 +18,7 @@ import { modelRows, money, others } from "../composer/usage";
 import {
   checkPass,
   planVersion,
+  releaseOf,
   shownSteps,
   stepKey,
   took,
@@ -99,6 +100,8 @@ export interface StepLine {
   key: string;
   at?: string;
   ms?: number;
+  // ms counts up to now.
+  running?: boolean;
   model?: string;
   version?: number;
   times?: number;
@@ -201,35 +204,53 @@ function passObjections(c: Course, n: number): number | undefined {
   return c.answers?.length && !answers.length ? undefined : 0;
 }
 
+// Timed is a duration; running: a span of it has no end yet, ms counts up to
+// now.
+interface Timed {
+  ms?: number;
+  running?: boolean;
+}
+
+// timed measures spans. Whether one is open tells what runs, never the step's
+// state: a background push leaves the gate stale while it runs, and a step
+// put back to pending keeps its ended spans.
+function timed(
+  spans: readonly Pick<CourseSpan, "at" | "end">[],
+  now: number | undefined,
+): Timed {
+  const ms = took(spans, now);
+  if (ms === undefined) return {};
+  return now !== undefined && spans.some((sp) => sp.end === undefined)
+    ? { ms, running: true }
+    : { ms };
+}
+
+// stepTime is how long a step took. The spans of a release CI cuts cover the
+// command that started it alone: it counts from there while CI runs, and has
+// no duration after, the course does not say when CI ended.
+export function stepTime(
+  c: Course,
+  s: CourseStep,
+  spans: readonly CourseSpan[],
+  now: number | undefined,
+): Timed {
+  if (s.state === "ci") return s.at ? timed([{ at: s.at }], now) : {};
+  return inCI(c, s) ? {} : timed(spans, now);
+}
+
+const inCI = (c: Course, s: CourseStep) =>
+  s.id === "release" && !!releaseOf(c, s.repo)?.run;
+
 function spanLine(
   n: number,
   at: string,
   end: string | undefined,
   step: CourseStep,
-  now: number | undefined,
+  time: Timed,
   sp: CourseSpan | undefined,
 ): PassLine {
-  const line: PassLine = { n, at };
+  const line: PassLine = { n, at, ...time };
   if (end !== undefined) line.end = end;
-  const ms =
-    sp !== undefined
-      ? took([sp], now)
-      : took(
-          [
-            {
-              step: step.id,
-              seq: 0,
-              at,
-              ...(end !== undefined && { end }),
-              ...(step.repo !== undefined && { repo: step.repo }),
-            },
-          ],
-          now,
-        );
-  if (ms !== undefined) {
-    line.ms = ms;
-    if ((sp ? sp.end : end) === undefined) line.running = true;
-  }
   if (sp?.repo !== undefined) line.repo = sp.repo;
   else if (step.repo !== undefined) line.repo = step.repo;
   return line;
@@ -264,7 +285,11 @@ export function passRows(
     const review = s.id === "code_review" ? reviews[i] : undefined;
     const at = review?.at ?? sp?.at ?? s.at ?? "";
     const end = review?.end ?? sp?.end;
-    const line = spanLine(n, at, end, s, now, review ? undefined : sp);
+    // A plan version proposed again without a check between has no span of its
+    // own: nobody knows how long it took.
+    const measured = review ? { at, end } : sp;
+    const time = measured && !inCI(c, s) ? timed([measured], now) : {};
+    const line = spanLine(n, at, end, s, time, review ? undefined : sp);
     if (s.id === "plan") {
       line.version = n;
       line.objections = passObjections(c, n);
@@ -408,11 +433,14 @@ function sessionDoing(s: SessionSummary): string | undefined {
   return sessionWaits(s) ? s.waitingFor : s.doing;
 }
 
-// sessionMs is a listed session's duration so far, to its end or last
-// activity.
-function sessionMs(s: SessionSummary): number | undefined {
+// sessionMs is a listed session's duration: up to now while it runs or waits
+// on the owner, else to its end or last activity.
+function sessionMs(s: SessionSummary, now: number): number | undefined {
   const start = Date.parse(s.createdAt);
-  const end = Date.parse(s.endedAt ?? s.lastActivityAt);
+  const end =
+    sessionState(s.status) === "running"
+      ? now
+      : Date.parse(s.endedAt ?? s.lastActivityAt);
   if (Number.isNaN(start) || Number.isNaN(end)) return undefined;
   return Math.max(0, end - start);
 }
@@ -422,15 +450,15 @@ function sessionRun(
   s: SessionSummary,
   at: string,
   usage: UsageStarted | undefined,
-  extra: { title?: string; ms?: number; added?: number; removed?: number } = {},
+  now: number,
 ): RunLine {
   const state = sessionState(s.status);
   const waiting = sessionWaits(s);
   const model = s.model || usage?.model;
-  const title = extra.title ?? (s.title || undefined);
+  const title = s.title || undefined;
   const cost = sessionCost(usage);
   const doing = state === "running" ? sessionDoing(s) : undefined;
-  const ms = extra.ms ?? sessionMs(s);
+  const ms = sessionMs(s, now);
   return {
     kind: "session",
     id: s.id,
@@ -442,8 +470,6 @@ function sessionRun(
     ...(doing !== undefined && { doing }),
     at,
     ...(ms !== undefined && { ms }),
-    ...(extra.added !== undefined && { added: extra.added }),
-    ...(extra.removed !== undefined && { removed: extra.removed }),
     ...(cost !== undefined && { cost }),
   };
 }
@@ -456,7 +482,7 @@ export function reviewerRun(
   usage: UsageStarted | undefined,
   answers: { pass: number; count: number }[],
 ): RunLine {
-  const line = sessionRun(s, s.createdAt, usage);
+  const line = sessionRun(s, s.createdAt, usage, 0);
   delete line.title;
   delete line.ms;
   return { ...line, answers };
@@ -597,10 +623,6 @@ function breakdownLine(
   const end = begun[0];
   // A revised spec came in while the build was under way.
   if (Number.isNaN(from) || Date.parse(end ?? "") < from) return undefined;
-  const ms = took(
-    [{ step: "units", seq: 0, at, ...(end !== undefined && { end }) }],
-    now,
-  );
   return {
     step: {
       id: "units",
@@ -610,7 +632,7 @@ function breakdownLine(
     key: BREAKDOWN,
     breakdown: true,
     at,
-    ...(ms !== undefined && { ms }),
+    ...timed([{ at, end }], now),
     passes: [],
     runs: [],
   };
@@ -892,7 +914,6 @@ export function runModel(
   const stepLines: StepLine[] = shownSteps(c).map((s) => {
     const spans = spansOf(c, s);
     const at = spans[0]?.at ?? s.at;
-    const ms = spans.length > 0 ? took(spans, now) : undefined;
     const v =
       s.id === "plan"
         ? (planVersion(c) ?? s.version)
@@ -904,7 +925,7 @@ export function runModel(
       step: s,
       key: stepKey(s),
       ...(at !== undefined && { at }),
-      ...(ms !== undefined && { ms }),
+      ...stepTime(c, s, spans, now),
       ...(s.model !== undefined && { model: s.model }),
       ...(version !== undefined && { version }),
       times: passesOf(s, spans),
@@ -975,7 +996,7 @@ export function runModel(
     line.runs.push(
       stepId === "plan_check"
         ? reviewerRun(s, usageStarted.get(s.id), answersOf(c, s.id))
-        : sessionRun(s, s.createdAt, usageStarted.get(s.id)),
+        : sessionRun(s, s.createdAt, usageStarted.get(s.id), now),
     );
     placedSessions.add(s.id);
   }
@@ -987,7 +1008,7 @@ export function runModel(
     if (s.reviewRole !== undefined) continue;
     const line = lineAt(s.createdAt);
     if (!line) continue;
-    line.runs.push(sessionRun(s, s.createdAt, usageStarted.get(s.id)));
+    line.runs.push(sessionRun(s, s.createdAt, usageStarted.get(s.id), now));
     placedSessions.add(s.id);
   }
 

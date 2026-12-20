@@ -410,6 +410,60 @@ describe("runModel steps and passes", () => {
     expect(resting.running).toBeUndefined();
   });
 
+  describe("what tells that a step runs", () => {
+    const only = (course: Course) =>
+      runModel(
+        ses({ id: "orch", role: "orchestrator", course }),
+        [],
+        undefined,
+        new Map(),
+        NOW,
+      ).steps[0];
+
+    it("is its open span, not a state a background push leaves", () => {
+      const gate = only({
+        steps: [step("gate", "stale")],
+        spans: [span("gate", 1, T("13:57"))],
+      });
+      expect(gate).toMatchObject({ ms: 3 * 60_000, running: true });
+    });
+
+    it("is not a step put back to pending with its spans ended", () => {
+      const merge = only({
+        steps: [step("merge", "pending")],
+        spans: [span("merge", 1, T("13:50"), T("13:51"))],
+      });
+      expect(merge.ms).toBe(60_000);
+      expect(merge.running).toBeUndefined();
+    });
+
+    it("gives a plan version without a span of its own no duration", () => {
+      const plan = only({
+        steps: [step("plan", "done", { version: 2, at: T("13:25") })],
+        spans: [span("plan", 1, T("13:14"), T("13:25"))],
+      });
+      expect(plan.passes[0].ms).toBe(11 * 60_000);
+      expect(plan.passes[1].ms).toBeUndefined();
+      expect(plan.passes[1].running).toBeUndefined();
+    });
+
+    it("counts a release CI cuts from its command, without a duration after", () => {
+      const release = (state: CourseStep["state"]) =>
+        only({
+          steps: [step("release", state, { at: T("13:52") })],
+          spans: [
+            span("release", 1, T("13:40"), T("13:40")),
+            span("release", 2, T("13:52"), T("13:52")),
+          ],
+          release: { at: T("13:52"), run: "https://example.com/runs/1" },
+        });
+      expect(release("ci")).toMatchObject({ ms: 8 * 60_000, running: true });
+      const done = release("done");
+      expect(done.ms).toBeUndefined();
+      expect(done.passes.map((p) => p.ms)).toEqual([undefined, undefined]);
+    });
+  });
+
   it("expands plan, plan check, code review and gate runs into passes", () => {
     const course: Course = {
       steps: [
@@ -920,7 +974,8 @@ describe("runModel runs", () => {
       state: "running",
       waiting: true,
       doing: "Which key?",
-      ms: 60_000,
+      // Up to now, not to its last activity.
+      ms: 57 * 60_000,
     });
     expect(runs.find((r) => r.id === "approve")).toMatchObject({
       state: "running",

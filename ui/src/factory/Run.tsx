@@ -462,9 +462,7 @@ function StepRow({
   const notYet = fact === t("state.pending");
   const rest = [
     st.objections ? t("sm.objections", { count: st.objections }) : undefined,
-    st.ms !== undefined
-      ? span(st.ms, running || st.step.state === "pending")
-      : undefined,
+    st.ms !== undefined ? span(st.ms, st.running === true) : undefined,
   ].filter((x) => x !== undefined);
   // Nor the state's word when the tag beside the name says it.
   const said =

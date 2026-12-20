@@ -389,7 +389,7 @@ const at = (s: CourseStep) => timeOf(s.at);
 // took is the time spans took, in ms: the ended ones, and an open one up to
 // until when given; undefined while none counts.
 export function took(
-  spans: readonly CourseSpan[],
+  spans: readonly Pick<CourseSpan, "at" | "end">[],
   until?: number,
 ): number | undefined {
   let sum: number | undefined;

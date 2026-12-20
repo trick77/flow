@@ -160,6 +160,7 @@ const builtRun = (): RunModel => {
       stepLine(unitsStep, {
         at: at(13, 36),
         ms: 29 * 60_000,
+        running: true,
         model: "claude-sonnet",
         times: 1,
         units: { done: 2, total: 4 },
@@ -371,7 +372,12 @@ describe("FactoryView", () => {
     run.steps[2].runs[2].ms = 9 * 60_000;
     // The tag says the state: the duration opens the line.
     run.steps.push(
-      stepLine(step("acceptance", "missing"), { ms: 5 * 60_000 }),
+      // The open span words it, not the step's state.
+      stepLine(step("acceptance", "missing"), {
+        ms: 3 * 60_000,
+        running: true,
+      }),
+      stepLine(step("merge", "pending"), { ms: 0 }),
       stepLine(step("code_review", "stale"), { ms: 5 * 60_000 }),
     );
     render(view({ run }));
@@ -385,6 +391,8 @@ describe("FactoryView", () => {
     expect(stepRow("Code review").querySelector(".s")).toHaveTextContent(
       /^Took 5m$/,
     );
+    expect(stepRow("Acceptance")).toHaveTextContent(/3m so far/);
+    expect(stepRow("Merge")).toHaveTextContent(/Took 0m/);
   });
 
   it("expands Units into child sessions and subagent runs with costs and tokens", () => {
@@ -933,6 +941,7 @@ describe("FactoryView", () => {
           breakdown: true,
           at: at(13, 2),
           ms: 4 * 60_000,
+          running: state === "pending",
         });
       run.steps.splice(1, 0, line("pending"));
       const work = { mode: "work", why: "working", step: units } as const;
