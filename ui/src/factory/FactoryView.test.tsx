@@ -279,7 +279,9 @@ const word = () =>
   screen.getByRole("region", { name: "Latest from the orchestrator" });
 
 function stepRow(name: string): HTMLElement {
-  const el = screen.getByText(name, { selector: ".tl-step" });
+  const el = screen.getByText(name, {
+    selector: ".tl-step, .row-open",
+  });
   return el.closest("li.tl-row") as HTMLElement;
 }
 
@@ -404,7 +406,6 @@ describe("FactoryView", () => {
     const units = stepRow("Units");
     expect(within(units).getByText("U1")).toBeInTheDocument();
     expect(within(units).queryByRole("button")).toBeNull();
-    expect(within(units).queryByText("open")).toBeNull();
   });
 
   it("shows Orchestrating, Earlier only with earlier cycles, and Total", () => {
@@ -864,7 +865,7 @@ describe("FactoryView", () => {
     const { rerender } = render(view({ run }, onOpen));
     const spec = stepRow("Spec");
     expect(within(spec).getByText("v1")).toBeInTheDocument();
-    fireEvent.click(within(spec).getByRole("link", { name: "open" }));
+    fireEvent.click(within(spec).getByRole("link", { name: "Spec" }));
     expect(onOpen).toHaveBeenCalledWith("the-spec");
     expect(within(stepRow("Gate")).queryByRole("link")).toBeNull();
 
@@ -874,7 +875,7 @@ describe("FactoryView", () => {
         {view({ run }, onOpen)}
       </MainSession.Provider>,
     );
-    expect(within(stepRow("Spec")).queryByText("open")).toBeNull();
+    expect(within(stepRow("Spec")).queryByRole("link")).toBeNull();
   });
 
   it("renders the composer slot", () => {

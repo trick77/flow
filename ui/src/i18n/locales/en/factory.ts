@@ -22,7 +22,6 @@ export const factory = {
   splitting: "Splitting the work into units",
   failed: "Failed",
   tokens: "{{n}} tokens",
-  open: "open",
   unnamedRun: "run",
   orchestrating: "Orchestrating",
   orchestratingHint: "Coordination and your requests, outside the steps",
