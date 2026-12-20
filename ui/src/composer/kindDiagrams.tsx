@@ -1,7 +1,7 @@
 import { useId, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-// The kind diagrams: how a work order moves through the stations (order),
+// The kind diagrams: how a task moves through the stations (order),
 // inside a spec session (spec), and on an orchestrated build's floor (orch).
 // Every box is a toggle button; the parent holds the selection and the
 // detail area the boxes control. Geometry is fixed to the texts' widths.

@@ -29,7 +29,7 @@ describe("KindInfo", () => {
     vi.unstubAllGlobals();
   });
 
-  it("opens on the (i) with Work order selected and the focus on it", () => {
+  it("opens on the (i) with Overview selected and the focus on it", () => {
     render(<KindSwitch kind="build" onChange={vi.fn()} />);
     const info = screen.getByRole("button", { name: en.kindInfoOpen });
     expect(info).toHaveAttribute("aria-expanded", "false");
@@ -41,7 +41,7 @@ describe("KindInfo", () => {
     });
     expect(order).toHaveAttribute("aria-selected", "true");
     expect(order).toHaveFocus();
-    expect(panel()).toHaveTextContent("work order");
+    expect(panel()).toHaveTextContent("becomes a task");
   });
 
   it("changes tabs by click and by the arrows", () => {
@@ -79,7 +79,7 @@ describe("KindInfo", () => {
     );
     expect(box("workshop")).toHaveAttribute("aria-pressed", "false");
     expect(box("workshop")).toHaveFocus();
-    expect(shown()).toHaveTextContent("Your message becomes a work order");
+    expect(shown()).toHaveTextContent("Your message becomes a task");
 
     fireEvent.keyDown(box("inspection"), { key: "Enter" });
     expect(box("inspection")).toHaveAttribute("aria-pressed", "true");
@@ -322,7 +322,7 @@ describe("KindInfo", () => {
     expect(open()).toBeInTheDocument();
   });
 
-  it("starts over at Work order without a selection when reopened", () => {
+  it("starts over at Overview without a selection when reopened", () => {
     render(<KindSwitch kind="spec" onChange={vi.fn()} />);
     open();
     fireEvent.click(tab(en.kindInfoTabOrch));

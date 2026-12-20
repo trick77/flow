@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg viewBox="0 0 1040 624" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="factory-dark-title factory-dark-desc" id="factory-dark-root">
-  <title id="factory-dark-title">From idea to deploy: an orchestrated work order</title>
+  <title id="factory-dark-title">From idea to deploy: an orchestrated task</title>
   <desc id="factory-dark-desc">The owner's idea goes to a spec session: an optional mock the owner reviews, a plan, and a plan check by other models. The owner approves the ready spec. The orchestrator briefs one unit at a time to a builder, checks and commits it; after the last unit an inspector reviews the whole change, a builder writes the fixes, and the result is checked against the spec's acceptance criteria. Gate, merge, release and deploy follow on the owner's go. Flow stamps every step, and its merge guard holds a merge whose steps are missing.</desc>
   <defs>
     <marker id="factory-dark-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#c8c3b8"/></marker>

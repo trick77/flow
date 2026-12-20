@@ -2,7 +2,7 @@
 
 Flow is a coding environment where AI agents do the work and are steered from the browser. Claude Code and OpenCode run side by side in a sandbox on a self-hosted Linux server, a cloud environment of its own, reachable from the desktop or the phone. It is built for agents first, not around an editor: an ADE, an agentic development environment.
 
-Flow is built to spec for one person's needs: one owner, one server, one workflow. Other people have other needs, so this is not a general-purpose product. Above all, it is a software factory: a task becomes a work order that passes planning, workshop, inspection and shipping, staffed by several models, and ships on the owner's go.
+Flow is built to spec for one person's needs: one owner, one server, one workflow. Other people have other needs, so this is not a general-purpose product. Above all, it is a software factory: a task passes planning, workshop, inspection and shipping, staffed by several models, and ships on the owner's go.
 
 ![The factory view of an orchestrated build: every step with its model and cost, the orchestrator's latest word, and the merge waiting for the owner's go](docs/images/flow.png)
 
@@ -21,10 +21,10 @@ Flow is built to spec for one person's needs: one owner, one server, one workflo
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/factory-dark.svg">
-  <img alt="An orchestrated work order from idea to deploy: the owner's idea goes to a spec session for a mock, a plan and a plan check; from the approved spec the orchestrator briefs builders unit by unit and commits their work; an inspector reviews the whole change, and the result is checked against the spec; gate, merge, release and deploy follow on the owner's go, while Flow stamps every step and guards the merge." src="docs/images/factory.svg">
+  <img alt="An orchestrated task from idea to deploy: the owner's idea goes to a spec session for a mock, a plan and a plan check; from the approved spec the orchestrator briefs builders unit by unit and commits their work; an inspector reviews the whole change, and the result is checked against the spec; gate, merge, release and deploy follow on the owner's go, while Flow stamps every step and guards the merge." src="docs/images/factory.svg">
 </picture>
 
-A task is a work order. It passes four stations, and Flow keeps track of each step.
+A task passes four stations, and Flow keeps track of each step.
 
 - **Planning.** A spec session reads the code and asks, writes a UI mock when the spec needs one, then the plan. Other models read the plan before the owner does, each in a session of its own, and object; what holds is worked in. A spec session commits nothing. The plan opens as a page of its own, with what changed since the last version marked and the reviewers' objections beside it. Approved by the owner, it is a ready spec.
 - **Workshop.** A build starts from a ready spec or straight from a message. With one model, the session builds on its own and goes on to shipping without a code review. Orchestrated, which takes a ready spec, an orchestrator cuts the spec into units, briefs a builder per unit, checks each result and commits it. Units that do not touch each other are built at the same time. The builders are Claude subagents, or cheaper DeepSeek or MiMo sessions through OpenCode; they never commit.
