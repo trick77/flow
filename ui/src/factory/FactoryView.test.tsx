@@ -175,7 +175,7 @@ const builtRun = (): RunModel => {
             ms: 14 * 60_000,
             added: 412,
             removed: 18,
-            cost: { usd: 1.21, approx: false, atLeast: false },
+            cost: { usd: 1.21, atLeast: false },
           },
           {
             kind: "unit",
@@ -187,7 +187,7 @@ const builtRun = (): RunModel => {
             ms: 11 * 60_000,
             added: 236,
             removed: 4,
-            cost: { usd: 0.87, approx: true, atLeast: false },
+            cost: { usd: 0.87, atLeast: false },
           },
           {
             kind: "unit",
@@ -209,7 +209,7 @@ const builtRun = (): RunModel => {
             at: at(13, 40),
           },
         ],
-        cost: { usd: 2.08, approx: true, atLeast: false },
+        cost: { usd: 2.08, atLeast: false },
       }),
       stepLine(gateStep, {
         at: at(13, 40),
@@ -219,20 +219,20 @@ const builtRun = (): RunModel => {
     ],
     orchestrating: {
       model: "claude-fable",
-      cost: { usd: 0.54, approx: false, atLeast: false },
+      cost: { usd: 0.54, atLeast: false },
     },
-    total: { usd: 6.82, approx: false, atLeast: false },
+    total: { usd: 6.82, atLeast: false },
     asOf: at(13, 59),
     byModel: [
       {
         model: "claude-sonnet",
         label: "Sonnet 5.5",
-        cost: { usd: 3.12, approx: false, atLeast: false },
+        cost: { usd: 3.12, atLeast: false },
       },
       {
         model: "claude-fable",
         label: "Fable 5.2",
-        cost: { usd: 1.58, approx: false, atLeast: false },
+        cost: { usd: 1.58, atLeast: false },
       },
     ],
     sessions: 5,
@@ -362,7 +362,7 @@ describe("FactoryView", () => {
     expect(within(units).getByText("+412")).toBeInTheDocument();
     expect(within(units).getByText("−18")).toBeInTheDocument();
 
-    expect(within(units).getByText(/≈\$0\.87/)).toBeInTheDocument();
+    expect(within(units).getByText("Opus 5.5 · $0.87")).toBeInTheDocument();
     expect(within(units).getByText(/1\.2K tokens/)).toBeInTheDocument();
     expect(within(units).getByText("Sonnet 5.5 · –")).toBeInTheDocument();
     expect(
@@ -391,7 +391,7 @@ describe("FactoryView", () => {
     const run = builtRun();
     run.earlier = {
       cycles: 2,
-      cost: { usd: 1.2, approx: false, atLeast: false },
+      cost: { usd: 1.2, atLeast: false },
     };
     rerender(view({ run }));
     expect(screen.getByText("Earlier: 2 cycles")).toBeInTheDocument();
