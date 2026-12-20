@@ -6,7 +6,7 @@ require (
 	github.com/coder/websocket v1.8.16
 	github.com/google/nftables v0.3.0
 	github.com/miekg/dns v1.1.74
-	github.com/ncruces/go-sqlite3 v0.38.2
+	github.com/ncruces/go-sqlite3 v0.39.0
 	github.com/trick77/ship/kit v0.25.0
 	github.com/trick77/ship/kit/auth v0.4.7
 	github.com/trick77/toolkit v0.18.0
@@ -20,8 +20,8 @@ require (
 	github.com/go-jose/go-jose/v4 v4.1.9 // indirect
 	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/mdlayher/netlink v1.11.2 // indirect
-	github.com/mdlayher/socket v0.6.0 // indirect
-	github.com/ncruces/go-sqlite3-wasm/v6 v6.7.35401 // indirect
+	github.com/mdlayher/socket v0.8.0 // indirect
+	github.com/ncruces/go-sqlite3-wasm/v6 v6.8.35500 // indirect
 	github.com/ncruces/julianday v1.0.0 // indirect
 	golang.org/x/crypto v0.61.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
