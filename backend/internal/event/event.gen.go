@@ -1543,6 +1543,17 @@ type CourseObjection struct {
 	Pass int `json:"pass,omitempty"`
 }
 
+// CourseCheckAnswer: A plan review session's readable answer to a check pass. One that raised nothing is here
+// with count 0; a reviewer that failed, or was not asked in the pass, is not.
+type CourseCheckAnswer struct {
+	// The review session that answered.
+	Session string `json:"session"`
+	// The check pass it answered, as CourseObjection's.
+	Pass int `json:"pass"`
+	// Its objections in that pass, at most 5.
+	Count int `json:"count"`
+}
+
 // CourseFinding: One finding of a code review pass, read from the skill's JSON result.
 type CourseFinding struct {
 	// The file it is in, cut to 200 bytes; absent when none was given.
@@ -1750,6 +1761,9 @@ type CourseUpdated struct {
 	// oldest first, never the latest, which alone may hold more; absent when none had any or their answers were not
 	// readable.
 	Objections []CourseObjection `json:"objections,omitempty"`
+	// Which review session answered which plan check pass of the cycle, oldest pass first; at most 24, the oldest
+	// dropped; absent while none did (a plan-reviewer subagent is no session).
+	Answers []CourseCheckAnswer `json:"answers,omitempty"`
 	// The code review passes of the current cycle, in order; at most 8, the oldest dropped; absent while there is
 	// none.
 	Passes []CoursePass `json:"passes,omitempty"`

@@ -1284,6 +1284,19 @@ export interface CourseObjection {
   pass?: number;
 }
 
+/**
+ * A plan review session's readable answer to a check pass. One that raised nothing is here with count
+ * 0; a reviewer that failed, or was not asked in the pass, is not.
+ */
+export interface CourseCheckAnswer {
+  /** The review session that answered. */
+  session: string;
+  /** The check pass it answered, as CourseObjection's. */
+  pass: number;
+  /** Its objections in that pass, at most 5. */
+  count: number;
+}
+
 /** One finding of a code review pass, read from the skill's JSON result. */
 export interface CourseFinding {
   /** The file it is in, cut to 200 bytes; absent when none was given. */
@@ -1500,6 +1513,11 @@ export interface CourseUpdated {
    * had any or their answers were not readable.
    */
   objections?: CourseObjection[];
+  /**
+   * Which review session answered which plan check pass of the cycle, oldest pass first; at most 24, the
+   * oldest dropped; absent while none did (a plan-reviewer subagent is no session).
+   */
+  answers?: CourseCheckAnswer[];
   /**
    * The code review passes of the current cycle, in order; at most 8, the oldest dropped; absent while
    * there is none.

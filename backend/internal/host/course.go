@@ -404,7 +404,7 @@ func clears(text string) bool {
 func (h *Host) courseNow() event.CourseUpdated {
 	return event.CourseUpdated{Steps: h.course.Steps(h.courseGit), Backs: h.course.Backs(h.courseGit),
 		Head: h.course.Head(h.courseGit), Spans: h.course.Spans(), Units: h.course.Units(), Mocks: h.course.Mocks(),
-		Objections: h.course.Objections(), Passes: h.course.Passes(), Acceptance: h.course.Acceptance(),
+		Objections: h.course.Objections(), Answers: h.course.Answers(), Passes: h.course.Passes(), Acceptance: h.course.Acceptance(),
 		GateLine: h.course.GateLine(h.courseGit),
 		Pull:     h.course.Pull(), Release: h.course.Release(), Pulls: h.course.Pulls(), Releases: h.course.Releases(),
 		Earlier: h.course.Earlier(), Ship: h.course.Ship(), Work: h.course.Work(h.courseGit),

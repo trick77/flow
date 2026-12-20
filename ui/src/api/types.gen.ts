@@ -1414,6 +1414,16 @@ export interface CourseObjection {
 }
 
 /**
+ * A plan review session's readable answer to a check pass, as course.updated logs it
+ * (contract/events.schema.json, CourseCheckAnswer).
+ */
+export interface CourseCheckAnswer {
+  session: string;
+  pass: number;
+  count: number;
+}
+
+/**
  * One finding of a code review pass, as course.updated logs it (contract/events.schema.json,
  * CourseFinding).
  */
@@ -1535,6 +1545,7 @@ export interface Course {
   units?: CourseUnit[];
   mocks?: CourseMockFile[];
   objections?: CourseObjection[];
+  answers?: CourseCheckAnswer[];
   passes?: CoursePass[];
   acceptance?: CourseAcceptance;
   gateLine?: string;
