@@ -52,7 +52,7 @@ export interface Order {
   member: Member;
 }
 
-interface PlanningFrom {
+export interface PlanningFrom {
   session: S;
   steps: CourseStep[];
   spans: CourseSpan[];
@@ -130,7 +130,10 @@ function childHere(child: S, c: Course): Here | undefined {
 // steps as its marker list shows them: the approved revision when one was
 // sent, so the step, not the build's specId. Undefined while that session is
 // not listed or has no course.
-function planningOf(lead: S, sessions: readonly S[]): PlanningFrom | undefined {
+export function planningOf(
+  lead: S,
+  sessions: readonly S[],
+): PlanningFrom | undefined {
   const c = lead.course;
   if (!c || c.ship) return undefined;
   const id = c.steps.find((s) => s.id === "spec")?.spec?.sessionId;

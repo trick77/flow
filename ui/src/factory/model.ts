@@ -56,6 +56,9 @@ export interface RunLine {
   cost?: Money;
   // Live tokens of a running subagent, never with a cost.
   tokens?: number;
+  // A plan review session, told apart by its model alone: its objections in
+  // each check pass it answered.
+  answers?: { pass: number; count: number }[];
 }
 
 // LiveAgent is a subagent tool row of the stream whose task has not ended.
@@ -83,6 +86,8 @@ export interface PassLine {
   cut?: boolean;
   // A gate pass's repository.
   repo?: string;
+  // A mock round's pages.
+  files?: string[];
 }
 
 // StepLine is one step row of the run.
@@ -98,13 +103,27 @@ export interface StepLine {
   passes: PassLine[];
   runs: RunLine[];
   cost?: Money;
+  // A step of the spec's planning (withPlanning): it ran in the spec session,
+  // whose course its fact reads.
+  planning?: boolean;
+  course?: Course;
+  // The newest mock round's pages.
+  files?: string[];
+  // A plan check that never began, and the version approved without it.
+  unchecked?: number;
+  // A stale plan check's objections, of its last pass.
+  objections?: number;
+  // A plan approved with no check at all, or in a version none read.
+  approvedUnchecked?: "plan" | "version";
 }
 
 // RunModel is the factory view's row model: the course's steps with their
 // passes and runs, the orchestration outside them, earlier cycles, the total,
-// and the cost broken down by model.
+// and the cost broken down by model. planningCost is the spec sessions' and
+// their reviewers', not in the total.
 export interface RunModel {
   steps: StepLine[];
+  planningCost?: Money;
   orchestrating: { model: string; cost?: Money };
   earlier?: { cycles: number; cost?: Money };
   total?: Money;
@@ -127,7 +146,10 @@ const PLACED: readonly CourseStepId[] = [
 const isPlacedStep = (id: CourseStepId) => PLACED.includes(id);
 
 // spansOf are a step's spans in this cycle, in its repository.
-function spansOf(c: Course, s: Pick<CourseStep, "id" | "repo">): CourseSpan[] {
+export function spansOf(
+  c: Course,
+  s: Pick<CourseStep, "id" | "repo">,
+): CourseSpan[] {
   const key = stepKey(s);
   return (c.spans ?? []).filter(
     (sp) => stepKey({ id: sp.step, repo: sp.repo }) === key,
@@ -136,7 +158,7 @@ function spansOf(c: Course, s: Pick<CourseStep, "id" | "repo">): CourseSpan[] {
 
 // passesOf is the slip's pass count for a step: its spans in its repository;
 // a step past pending ran at least once, a host without spans aside.
-function passesOf(s: CourseStep, spans: readonly CourseSpan[]): number {
+export function passesOf(s: CourseStep, spans: readonly CourseSpan[]): number {
   return s.state === "pending" ? spans.length : Math.max(1, spans.length);
 }
 
@@ -147,12 +169,38 @@ function objectionsIn(c: Course, n: number): number {
   return (c.objections ?? []).filter((o) => (o.pass ?? last) === n).length;
 }
 
+// answersOf are a review session's answers in the course's check passes.
+export function answersOf(
+  c: Course,
+  sessionId: string,
+): { pass: number; count: number }[] {
+  return (c.answers ?? [])
+    .filter((a) => a.session === sessionId)
+    .map(({ pass, count }) => ({ pass, count }));
+}
+
+// passObjections is how many objections a plan check pass raised; undefined
+// while nothing says so. Its reviewers' answers know best: the course drops
+// an old pass's objections and keeps none for an answer nobody could read.
+function passObjections(c: Course, n: number): number | undefined {
+  const listed = objectionsIn(c, n);
+  const answers = (c.answers ?? []).filter((a) => a.pass === n);
+  const told = Math.max(
+    listed,
+    answers.reduce((sum, a) => sum + a.count, 0),
+  );
+  if (told > 0) return told;
+  const check = c.steps.find((s) => s.id === "plan_check");
+  if (check?.state === "missing" && n === checkPass(c)) return undefined;
+  return c.answers?.length && !answers.length ? undefined : 0;
+}
+
 function spanLine(
   n: number,
   at: string,
   end: string | undefined,
   step: CourseStep,
-  now: number,
+  now: number | undefined,
   sp: CourseSpan | undefined,
 ): PassLine {
   const line: PassLine = { n, at };
@@ -181,12 +229,13 @@ function spanLine(
 // passRows expands a step that ran more than once into one line per
 // run-through: an ordinary step from its spans, code review from course.passes
 // beside its spans, plan check from checkPass/objections beside its spans, and
-// plan from its version when the spans are fewer.
-function passRows(
+// plan from its version when the spans are fewer. now: none for a course at
+// rest, whose open span has no duration.
+export function passRows(
   c: Course,
   s: CourseStep,
   spans: readonly CourseSpan[],
-  now: number,
+  now: number | undefined,
 ): PassLine[] {
   const reviews: CoursePass[] = c.passes ?? [];
   let count = spans.length;
@@ -209,10 +258,10 @@ function passRows(
     const line = spanLine(n, at, end, s, now, review ? undefined : sp);
     if (s.id === "plan") {
       line.version = n;
-      line.objections = objectionsIn(c, n);
+      line.objections = passObjections(c, n);
     } else if (s.id === "plan_check") {
       line.read = n === count && s.read !== undefined ? s.read : n;
-      line.objections = objectionsIn(c, n);
+      line.objections = passObjections(c, n);
     } else if (s.id === "code_review" && review) {
       if (review.level !== undefined) line.level = review.level;
       if (review.count !== undefined) line.count = review.count;
@@ -390,6 +439,20 @@ function sessionRun(
   };
 }
 
+// reviewerRun is a plan review session as a run line. Its title is the same
+// for every reviewer of a round, and it ends with the approval, long after
+// it answered: neither it nor that time is shown.
+export function reviewerRun(
+  s: SessionSummary,
+  usage: UsageStarted | undefined,
+  answers: { pass: number; count: number }[],
+): RunLine {
+  const line = sessionRun(s, s.createdAt, usage);
+  delete line.title;
+  delete line.ms;
+  return { ...line, answers };
+}
+
 // unitSessionRun is a unit run as a started child session.
 function unitSessionRun(
   unit: CourseUnit,
@@ -494,20 +557,22 @@ function stepAtStart(
   return undefined;
 }
 
-function totalMoney(usage: SessionUsage | undefined): Money | undefined {
-  if (!usage) return undefined;
+export function sumTotals(all: readonly UsageTotals[]): Money | undefined {
   let sum: number | undefined;
   let atLeast = false;
-  const add = (t: UsageTotals) => {
+  for (const t of all) {
     if (t.unreportedTurns > 0) atLeast = true;
     if (t.costUsd !== undefined) sum = (sum ?? 0) + t.costUsd;
-  };
-  add(usage.totals);
-  for (const s of usage.started) add(s.totals);
+  }
   return sum !== undefined ? { usd: sum, atLeast } : undefined;
 }
 
-function sumCosts(costs: readonly Money[]): Money | undefined {
+function totalMoney(usage: SessionUsage | undefined): Money | undefined {
+  if (!usage) return undefined;
+  return sumTotals([usage.totals, ...usage.started.map((s) => s.totals)]);
+}
+
+export function sumCosts(costs: readonly Money[]): Money | undefined {
   if (costs.length === 0) return undefined;
   return {
     usd: costs.reduce((n, c) => n + c.usd, 0),
@@ -826,7 +891,11 @@ export function runModel(
     if (stepId === undefined) continue;
     const line = stepById.get(stepId);
     if (!line) continue;
-    line.runs.push(sessionRun(s, s.createdAt, usageStarted.get(s.id)));
+    line.runs.push(
+      stepId === "plan_check"
+        ? reviewerRun(s, usageStarted.get(s.id), answersOf(c, s.id))
+        : sessionRun(s, s.createdAt, usageStarted.get(s.id)),
+    );
     placedSessions.add(s.id);
   }
 
