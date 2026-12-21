@@ -20,6 +20,7 @@ import (
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/projects"
+	"github.com/trick77/flow/internal/sandboxes"
 )
 
 // childRig is a rig whose control loop and followers run, with a parent session made by the owner; setup changes the
@@ -293,9 +294,9 @@ func TestChildList_all(t *testing.T) {
 		nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.svc.Store.Create(ctx, Session{ID: "here", ProjectID: "p1", Name: "here", Title: "Fix the Login",
-		Provider: "claude", Model: "m", Mode: "auto", Branch: "flow/here"}, []Worktree{{ID: "w1", SessionID: "here",
-		RepoID: "r2", Branch: "flow/wt-branch", Path: "/x"}}); err != nil {
+	if err := r.svc.Store.Create(ctx, Session{ID: "here", ProjectID: "p1", ParentID: &par, Name: "here",
+		Title: "Fix the Login", Provider: "claude", Model: "m", Mode: "auto", Branch: "flow/here"},
+		[]Worktree{{ID: "w1", SessionID: "here", RepoID: "r2", Branch: "flow/wt-branch", Path: "/x"}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, se := range []Session{
@@ -335,6 +336,9 @@ func TestChildList_all(t *testing.T) {
 		var got []string
 		for _, c := range infos(t, rep) {
 			got = append(got, c.Session)
+			if c.Session == "here" && (c.Branch != "flow/here" || c.StartedBy != par) {
+				t.Errorf("%q: here %+v", tc.query, c)
+			}
 			if c.Session == "there" && (c.Project != "other" || c.Task != "Do it" || c.LastText != "" ||
 				len(c.Recap) != listRecapMax || !strings.HasPrefix(c.Recap, "Zebra ")) {
 				t.Errorf("%q: %+v", tc.query, c)
@@ -600,6 +604,128 @@ func TestChildWait_done(t *testing.T) {
 	if len(list) != 1 || list[0].Reason != metering.WaitStartedSessions || list[0].SessionID == nil ||
 		*list[0].SessionID != par || list[0].ProjectID != "p1" || list[0].EndedAt.Before(list[0].StartedAt) {
 		t.Errorf("recorded waits %+v", list)
+	}
+}
+
+// childLookRig is a rig with parent par and child c1 as rows, done already past the quiet time.
+func childLookRig(t *testing.T) *rig {
+	t.Helper()
+	r := newRig(t)
+	r.svc.doneQuiet = -time.Second
+	par := "par"
+	if err := r.svc.Store.Create(t.Context(), Session{ID: par, ProjectID: "p1", Name: par, Provider: "claude",
+		Model: "m", Mode: "auto", Branch: "b"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.Store.Create(t.Context(), Session{ID: "c1", ProjectID: "p1", ParentID: &par, Name: "c1",
+		Provider: "claude", Model: "m", Mode: "auto", Branch: "b-c1", Status: "working"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// lookChild is childLook for c1 with no last info.
+func lookChild(t *testing.T, r *rig) ([]flowdproto.ChildInfo, int, map[string]int64) {
+	t.Helper()
+	got, ready, seqs, err := r.svc.childLook(t.Context(), []string{"c1"}, map[string]flowdproto.ChildInfo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got, ready, seqs
+}
+
+// A finished child whose host is ahead of its row is not ready yet: the row still says done or failed until the
+// follower has mirrored the turn a message started.
+func TestChildWait_laggingHost(t *testing.T) {
+	active := flowdproto.SessionState{Unit: flowdproto.UnitActive, Hello: true}
+	for _, tc := range []struct {
+		name    string
+		st      flowdproto.SessionState
+		sending bool
+		caught  flowdproto.SessionState
+	}{
+		{"last seq ahead", flowdproto.SessionState{Unit: flowdproto.UnitActive, Hello: true, LastSeq: 20}, false,
+			flowdproto.SessionState{Unit: flowdproto.UnitActive, Hello: true, LastSeq: 20}},
+		{"turn ahead", flowdproto.SessionState{Unit: flowdproto.UnitActive, Hello: true, Busy: true, LastSeq: 20},
+			false, flowdproto.SessionState{Unit: flowdproto.UnitActive, Hello: true, Busy: true, LastSeq: 20}},
+		{"activating without hello", flowdproto.SessionState{Unit: flowdproto.UnitActivating}, false, active},
+		{"command under way", active, true, active},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := childLookRig(t)
+			if err := r.svc.Store.ApplyMirror(t.Context(), "c1", Mirror{LastSeq: 10, Status: "done",
+				LastText: "before", SetLastText: true}); err != nil {
+				t.Fatal(err)
+			}
+			r.svc.Sandboxes = &fakeSandboxesAPI{api: stateAPI{API: r.sb.api, st: tc.st}}
+			var stop func()
+			if tc.sending {
+				stop = r.svc.markSending("c1")
+			}
+			got, ready, seqs := lookChild(t, r)
+			if ready != 0 || len(got) != 1 || got[0].Status != event.SessionStatusWorking || got[0].LastText != "" {
+				t.Errorf("lagging look: ready %d %+v", ready, got)
+			}
+			if _, ok := seqs["c1"]; ok {
+				t.Errorf("lagging row in seqs: %v", seqs)
+			}
+			if stop != nil {
+				stop()
+			}
+			if err := r.svc.Store.ApplyMirror(t.Context(), "c1", Mirror{LastSeq: 30, Status: "done",
+				LastText: "after", SetLastText: true}); err != nil {
+				t.Fatal(err)
+			}
+			r.svc.Sandboxes = &fakeSandboxesAPI{api: stateAPI{API: r.sb.api, st: tc.caught}}
+			got, ready, seqs = lookChild(t, r)
+			if ready != 1 || len(got) != 1 || got[0].Status != event.SessionStatusDone || got[0].LastText != "after" {
+				t.Errorf("caught-up look: ready %d %+v", ready, got)
+			}
+			if _, ok := seqs["c1"]; !ok {
+				t.Errorf("caught-up row not in seqs: %v", seqs)
+			}
+		})
+	}
+}
+
+// Waiting for the owner is ready whatever the host does; a cold sandbox, an unanswered host and an inactive unit are
+// no lag.
+func TestChildWait_laggingSkipped(t *testing.T) {
+	ownerWait := stateAPI{st: flowdproto.SessionState{Unit: flowdproto.UnitActive, Hello: true, LastSeq: 20}}
+	for _, tc := range []struct {
+		name   string
+		status string
+		text   string
+		api    flowdproto.API
+		cold   bool
+	}{
+		{"question", "question", "which?", ownerWait, false},
+		{"approval", "approval", "may I?", ownerWait, false},
+		{"cold sandbox", "done", "ok", nil, true},
+		{"session error", "done", "ok", stateAPI{err: flowdproto.ErrNotFound}, false},
+		{"inactive unit", "done", "ok", stateAPI{st: flowdproto.SessionState{Unit: flowdproto.UnitInactive,
+			Hello: true, LastSeq: 20}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := childLookRig(t)
+			if err := r.svc.Store.ApplyMirror(t.Context(), "c1", Mirror{LastSeq: 10, Status: tc.status,
+				LastText: tc.text, SetLastText: true}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.cold {
+				r.sb.warmErr = sandboxes.ErrNotWarm
+			} else {
+				r.svc.Sandboxes = &fakeSandboxesAPI{api: tc.api}
+			}
+			got, ready, seqs := lookChild(t, r)
+			if ready != 1 || len(got) != 1 || got[0].Status != event.SessionStatus(tc.status) ||
+				got[0].LastText != tc.text {
+				t.Errorf("look: ready %d %+v", ready, got)
+			}
+			if _, ok := seqs["c1"]; !ok {
+				t.Errorf("row not in seqs: %v", seqs)
+			}
+		})
 	}
 }
 
@@ -1031,7 +1157,7 @@ func TestChildList_startedQuery(t *testing.T) {
 	}
 	list := infos(t, ask(t, r, "a", par, flowdproto.ControlChildList, flowdproto.ChildList{Query: "DO it"}))
 	if len(list) != 1 || list[0].Session != "c1" || list[0].Task != "Do it" || list[0].Project != "" ||
-		len(list[0].Recap) != listRecapMax {
+		list[0].StartedBy != "" || list[0].Branch != "" || len(list[0].Recap) != listRecapMax {
 		t.Errorf("list %+v", list)
 	}
 	rep := ask(t, r, "n", par, flowdproto.ControlChildList, flowdproto.ChildList{Query: "no such text"})

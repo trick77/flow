@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
@@ -223,6 +224,63 @@ func TestPeerSend_ownerTurn(t *testing.T) {
 	r.svc.Sandboxes = warm
 	if n, err := r.svc.Store.RequestsSince(t.Context(), "par", time.Time{}); err != nil || n != 2 {
 		t.Errorf("%d requests, %v", n, err)
+	}
+}
+
+// A schedule's or signal's session has no owner turn in the turn its creating message starts; a later owner message
+// opens one it may message a foreign session in.
+func TestPeerSend_scheduledRunNotOwnerTurn(t *testing.T) {
+	r := peerRows(t)
+	schedTarget, sigTarget := "t1", "t2"
+	for _, tc := range []struct {
+		name string
+		se   Session
+	}{
+		{"schedule", Session{ID: "sched", ProjectID: "p1", Name: "sched", Provider: "claude", Model: "m",
+			Mode: "auto", ClientID: "say-sched-hold created", ScheduleTargetID: &schedTarget}},
+		{"signal", Session{ID: "sig", ProjectID: "p1", Name: "sig", Provider: "claude", Model: "m",
+			Mode: "auto", ClientID: "say-sig-hold created", SignalTargetID: &sigTarget}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := r.svc.Store.Create(t.Context(), tc.se, nil); err != nil {
+				t.Fatal(err)
+			}
+			say(t, r, tc.se.ID, "hold created", event.MessageOriginUser)
+			_, err := send(t, r, "req-"+tc.se.ID, tc.se.ID, "target", "x")
+			failsWith(t, "creating turn", err, apitypes.ErrorCodeForbidden)
+			if err != nil && !strings.Contains(err.Error(), "tell the owner instead") {
+				t.Errorf("%v", err)
+			}
+			if st := requestState(t, r, "req-"+tc.se.ID); st != "" {
+				t.Errorf("request left behind: %q", st)
+			}
+			release(t, r, tc.se.ID, "hold created")
+			say(t, r, tc.se.ID, "hold later", event.MessageOriginUser)
+			if got, err := send(t, r, "req-"+tc.se.ID+"-later", tc.se.ID, "target", "x"); err != nil || !got.Peer {
+				t.Errorf("later owner turn: %+v %v", got, err)
+			}
+		})
+	}
+}
+
+// A reply over reportSummaryMax bytes is cut at a rune boundary with the cut line inside the limit.
+func TestTurnAnswer_cut(t *testing.T) {
+	line := "\n[Flow: cut here. get_status holds the session's last text in full.]"
+	long := strings.Repeat("x", 3900) + strings.Repeat("é", 100)
+	out, reply := turnAnswer(event.TurnOutcomeCompleted, long)
+	if out != event.ReportOutcomeDone || len(reply) > reportSummaryMax || !utf8.ValidString(reply) ||
+		!strings.HasSuffix(reply, line) {
+		t.Errorf("long reply: %s, %d bytes, valid %v", out, len(reply), utf8.ValidString(reply))
+	}
+	exact := strings.Repeat("y", reportSummaryMax)
+	if out, reply = turnAnswer(event.TurnOutcomeCompleted, exact); out != event.ReportOutcomeDone || reply != exact {
+		t.Errorf("exact reply changed: %s, %d bytes", out, len(reply))
+	}
+	if _, reply = turnAnswer(event.TurnOutcomeCompleted, "short"); reply != "short" {
+		t.Errorf("short reply %q", reply)
+	}
+	if out, reply = turnAnswer(event.TurnOutcomeError, ""); out != event.ReportOutcomeFailed || reply != replyEmpty {
+		t.Errorf("empty reply: %s %q", out, reply)
 	}
 }
 

@@ -372,7 +372,7 @@ func (s *Service) listStarted(ctx context.Context, caller Session, query string)
 		if !ok {
 			continue
 		}
-		info.Project = ""
+		info.Project, info.StartedBy, info.Branch = "", "", ""
 		out = append(out, info)
 	}
 	return out, nil
@@ -541,7 +541,7 @@ func (s *Service) infoOf(ctx context.Context, se Session, worktrees func() ([]Wo
 		Ended: over(se)}, nil
 }
 
-// peerInfo is what any session is told of another: infoOf plus its project, task and recap.
+// peerInfo is what any session is told of another: infoOf plus its project, task, recap, starter and branch.
 func (s *Service) peerInfo(ctx context.Context, se Session, worktrees func() ([]Worktree, error),
 	names nameCache) (flowdproto.ChildInfo, error) {
 	info, err := s.infoOf(ctx, se, worktrees, names)
@@ -553,6 +553,10 @@ func (s *Service) peerInfo(ctx context.Context, se Session, worktrees func() ([]
 		return flowdproto.ChildInfo{}, err
 	}
 	info.Project, info.Task, info.Recap = project, se.TurnPrompt, se.Recap
+	if se.ParentID != nil {
+		info.StartedBy = *se.ParentID
+	}
+	info.Branch = se.Branch
 	return info, nil
 }
 
@@ -1386,8 +1390,10 @@ func (s *Service) checkPeerHost(ctx context.Context, target Session) error {
 }
 
 // ownerTurn reports whether the session's open turn is one the owner's own message started, and since when it runs.
-// Its log decides, not its row: the mirror may lag behind, at an earlier turn. A log that cannot be read is a no.
+// The message a schedule or signal started the session with is not the owner's turn; a later owner message is. Its
+// log decides, not its row: the mirror may lag behind, at an earlier turn. A log that cannot be read is a no.
 func (s *Service) ownerTurn(ctx context.Context, se Session) (since time.Time, ok bool) {
+	startedRun := se.ScheduleTargetID != nil || se.SignalTargetID != nil
 	api, err := s.Sandboxes.Warm(ctx)
 	if err == nil {
 		origins := map[string]event.MessageOrigin{}
@@ -1415,7 +1421,8 @@ func (s *Service) ownerTurn(ctx context.Context, se Session) (since time.Time, o
 					o := origins[ts.MessageID]
 					since, ok = e.TS, ts.Origin != event.TurnOriginProvider && ts.MessageID != "" &&
 						(o == event.MessageOriginUser || o == event.MessageOriginPlanReply ||
-							o == event.MessageOriginQuestionReply)
+							o == event.MessageOriginQuestionReply) &&
+						(!startedRun || ts.MessageID != se.ClientID)
 				}
 			}
 		})
@@ -1824,6 +1831,17 @@ func (s *Service) childLook(ctx context.Context, ids []string, last map[string]f
 	out := make([]flowdproto.ChildInfo, 0, len(ids))
 	ready := 0
 	seqs := map[string]int64{}
+	var api flowdproto.API
+	warmed := false
+	warm := func() flowdproto.API {
+		if !warmed {
+			warmed = true
+			if a, err := s.Sandboxes.Warm(ctx); err == nil {
+				api = a
+			}
+		}
+		return api
+	}
 	for _, id := range ids {
 		se, err := s.Store.Get(ctx, id)
 		if errors.Is(err, ErrNotFound) {
@@ -1842,16 +1860,43 @@ func (s *Service) childLook(ctx context.Context, ids []string, last map[string]f
 		if err != nil {
 			return nil, 0, nil, err
 		}
-		if childReady(se, now, quiet) {
+		rowReady := childReady(se, now, quiet)
+		lagging := rowReady && !over(se) &&
+			(se.Status == string(event.SessionStatusFailed) || se.Status == string(event.SessionStatusDone)) &&
+			s.childLagging(ctx, se, warm)
+		switch {
+		case rowReady && !lagging:
 			ready++
 			seqs[id] = se.StatusSeq
-		} else if se.Status == string(event.SessionStatusWorking) || se.Status == string(event.SessionStatusQueued) {
+		case lagging:
+			info.Status = event.SessionStatusWorking
+			info.LastText = ""
+		case se.Status == string(event.SessionStatusWorking) || se.Status == string(event.SessionStatusQueued):
 			info.LastText = "" // the open turn's text so far is no result
 		}
 		last[id] = info
 		out = append(out, info)
 	}
 	return out, ready, seqs, nil
+}
+
+// childLagging reports whether a finished child's host is ahead of its row: after a send_message the row reads done or
+// failed until the follower has mirrored the new turn. The host logs message.user and turn.started before the command
+// returns, so its LastSeq is above the row's until the mirror catches up; a host of a finished child that runs or
+// starts without hello only starts for a command. A command on its way counts as ahead too.
+func (s *Service) childLagging(ctx context.Context, se Session, warm func() flowdproto.API) bool {
+	if s.isSending(se.ID) {
+		return true
+	}
+	api := warm()
+	if api == nil {
+		return false
+	}
+	st, err := api.Session(ctx, se.ID)
+	if err != nil || (st.Unit != flowdproto.UnitActive && st.Unit != flowdproto.UnitActivating) {
+		return false
+	}
+	return !st.Hello || st.LastSeq > se.LastSeq
 }
 
 // childReady reports whether a parent waiting on the session wakes up for it: archived, ended, failed, waiting for the

@@ -154,10 +154,22 @@ func TestChildTools(t *testing.T) {
 		{"get_status", `{"session":"c1"}`,
 			`{"session":"c1","title":"T","repos":[],"mode":"default","status":"done","lastText":"Done.\nAll green."}`,
 			flowdproto.ControlChildStatus, `{"session":"c1"}`, `c1 "T" status=done mode=default` + "\n  Done.\n  All green."},
+		{"get_status", `{"session":"c1"}`,
+			`{"session":"c1","title":"T","repos":[],"mode":"default","status":"working","project":"demo",` +
+				`"startedBy":"p0","branch":"flow/a"}`,
+			flowdproto.ControlChildStatus, `{"session":"c1"}`,
+			`c1 "T" status=working mode=default project="demo" started_by=p0 branch=flow/a`},
 		{"list_sessions", `{}`, `[{"session":"c1","title":"A","repos":["o/a"],"mode":"plan","status":"working",` +
 			`"lastText":"not shown"},{"session":"c2","title":"B","mode":"default","status":"done"}]`,
 			flowdproto.ControlChildList, `{}`,
 			`c1 "A" status=working mode=plan repos=o/a` + "\n" + `c2 "B" status=done mode=default`},
+		{"list_sessions", `{"scope":"all"}`,
+			`[{"session":"c1","title":"A","repos":[],"mode":"auto","status":"working","project":"demo",` +
+				`"startedBy":"p0","branch":"flow/a"},{"session":"c2","title":"B","repos":[],"mode":"auto",` +
+				`"status":"done","project":"demo","startedBy":"p1","branch":"flow/b"}]`,
+			flowdproto.ControlChildList, `{"scope":"all"}`,
+			`c1 "A" status=working mode=auto project="demo" started_by=p0 branch=flow/a` + "\n" +
+				`c2 "B" status=done mode=auto project="demo" started_by=p1 branch=flow/b`},
 		{"wait_for_sessions", `{"sessions":["c1","c2"],"any":true,"timeout_seconds":30}`,
 			`[{"session":"c1","title":"A","mode":"plan","status":"done","lastText":"ok"},` +
 				`{"session":"c2","title":"B","mode":"plan","status":"working"}]`,
@@ -177,6 +189,23 @@ func TestChildTools(t *testing.T) {
 			t.Errorf("%s: request %s %s", c.tool, req.Kind, req.Data)
 		}
 		wantText(t, c.tool, res, false, c.want)
+	}
+}
+
+// peerLine appends started_by and branch whether or not the project is told.
+func TestPeerLine_startedByAndBranch(t *testing.T) {
+	c := flowdproto.ChildInfo{Session: "c1", Title: "T", Status: event.SessionStatusWorking, Mode: "auto"}
+	base := infoLine(c)
+	if got := peerLine(c); got != base {
+		t.Errorf("no fields: %q, want %q", got, base)
+	}
+	c.StartedBy, c.Branch = "p0", "flow/a"
+	if got, want := peerLine(c), base+" started_by=p0 branch=flow/a"; got != want {
+		t.Errorf("without project: %q, want %q", got, want)
+	}
+	c.Project = "demo"
+	if got, want := peerLine(c), base+` project="demo" started_by=p0 branch=flow/a`; got != want {
+		t.Errorf("with project: %q, want %q", got, want)
 	}
 }
 

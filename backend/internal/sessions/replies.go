@@ -35,7 +35,7 @@ func turnAnswer(outcome event.TurnOutcome, text string) (event.ReportOutcome, st
 	if outcome == event.TurnOutcomeCompleted {
 		out = event.ReportOutcomeDone
 	}
-	return out, cmp.Or(apitypes.CutBytes(text, reportSummaryMax), replyEmpty)
+	return out, cmp.Or(cutSummary(text), replyEmpty)
 }
 
 // turnOutcome is a turn.ended's outcome, "" when it cannot be read.

@@ -179,12 +179,19 @@ func infoBlock(c flowdproto.ChildInfo) string {
 	return b
 }
 
-// peerLine is infoLine followed by the session's project, when told.
+// peerLine is infoLine followed by the session's project, started_by and branch, when told.
 func peerLine(c flowdproto.ChildInfo) string {
-	if c.Project == "" {
-		return infoLine(c)
+	l := infoLine(c)
+	if c.Project != "" {
+		l += " project=" + strconv.Quote(c.Project)
 	}
-	return infoLine(c) + " project=" + strconv.Quote(c.Project)
+	if c.StartedBy != "" {
+		l += " started_by=" + c.StartedBy
+	}
+	if c.Branch != "" {
+		l += " branch=" + c.Branch
+	}
+	return l
 }
 
 // oneLine is text on one line, each run of white space a space.
