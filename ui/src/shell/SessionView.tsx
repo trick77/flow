@@ -1452,6 +1452,8 @@ function MainView({
   // sidebar's line only: no steps, no wait line, no refusal.
   const steered =
     session.course && !session.course.ship ? session.course : undefined;
+  // Its own background tasks go before a reply that asks, as in the sidebar.
+  const asksOwner = session.asksOwner && session.backgroundTasks === 0;
   // Where the course stands, from the status the view shows.
   const courseNow = useMemo(
     () =>
@@ -1464,7 +1466,7 @@ function MainView({
           kind: session.kind,
           builtBy: session.builtBy,
           revisionSentAt: session.revisionSentAt,
-          asksOwner: session.asksOwner,
+          asksOwner,
         },
         down ? [] : started,
       ),
@@ -1476,7 +1478,7 @@ function MainView({
       session.kind,
       session.builtBy,
       session.revisionSentAt,
-      session.asksOwner,
+      asksOwner,
       started,
       down,
     ],

@@ -87,6 +87,13 @@ func TestSettleIdle_skips(t *testing.T) {
 		t.Fatal(err)
 	}
 	ids["unseen"] = unseen
+	asks := newSession(t, r)
+	if err := r.svc.Store.ApplyMirror(t.Context(), asks, Mirror{At: long, LastSeq: 900, TurnEnded: true}); err != nil {
+		t.Fatal(err)
+	}
+	quietSince(t, r, asks, long, "done")
+	r.svc.AsksOwner(t.Context(), asks, 900)
+	ids["asks"] = asks
 	archived := newSession(t, r)
 	quietSince(t, r, archived, long, "idle")
 	if err := r.svc.Archive(t.Context(), archived); err != nil {
