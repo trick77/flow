@@ -26,6 +26,8 @@ export const factory = {
   failed: "Failed",
   tokens: "{{n}} tokens",
   unnamedRun: "run",
+  // More work a message handed to a unit's session.
+  followUp: "Follow-up by message",
   orchestrating: "Orchestrating",
   orchestratingHint: "Coordination and your requests, outside the steps",
   planning: "Planning",

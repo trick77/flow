@@ -419,6 +419,10 @@ describe("runModel steps and passes", () => {
           span(id, 1, T("13:10"), T("13:16")),
           span(id, 2, T("13:17"), T("13:24")),
         ],
+        units: [
+          { id: "a", step: id, state: "done", at: T("13:10"), ms: 360_000 },
+          { id: "b", step: id, state: "done", at: T("13:17"), ms: 420_000 },
+        ],
       };
       const [line] = runModel(
         ses({ id: "orch", role: "orchestrator", course }),
@@ -430,8 +434,44 @@ describe("runModel steps and passes", () => {
       expect(line.passes).toEqual([]);
       expect(line.times).toBeUndefined();
       expect(line.ms).toBe(13 * 60_000);
+      expect(line.runs.map((r) => r.id)).toEqual(["a", "b"]);
     },
   );
+
+  it("shows the work a message handed to a unit's session", () => {
+    const course: Course = {
+      steps: [step("units", "running"), step("fixes", "done")],
+      spans: [
+        span("units", 1, T("13:10"), T("13:24")),
+        span("units", 2, T("13:40")),
+        span("fixes", 3, T("13:30"), T("13:35")),
+      ],
+      units: [
+        {
+          id: "s1",
+          step: "units",
+          session: true,
+          state: "done",
+          at: T("13:10"),
+          ms: 14 * 60_000,
+        },
+      ],
+    };
+    const [units, fixes] = runModel(
+      ses({ id: "orch", role: "orchestrator", course }),
+      [],
+      undefined,
+      new Map(),
+      NOW,
+    ).steps;
+    expect(units.runs).toMatchObject([
+      { id: "s1", state: "done" },
+      { followUp: true, state: "running", at: T("13:40"), ms: 20 * 60_000 },
+    ]);
+    expect(fixes.runs).toMatchObject([
+      { followUp: true, state: "done", at: T("13:30"), ms: 5 * 60_000 },
+    ]);
+  });
 
   describe("what tells that a step runs", () => {
     const only = (course: Course) =>

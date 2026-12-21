@@ -222,11 +222,13 @@ function RunRow({
   const listed = useListed();
   const sessionId = listed(run.sessionId) ? run.sessionId : undefined;
   const label = unitLabel(run.title);
-  const title = label.title || t("unnamedRun");
+  const title = label.title || t(run.followUp ? "followUp" : "unnamedRun");
   const model = modelName(catalog, run.model);
 
   let amount: string;
-  if (run.cost) amount = moneyText(run.cost);
+  // Its cost is in its session's row.
+  if (run.followUp) amount = "";
+  else if (run.cost) amount = moneyText(run.cost);
   else if (run.tokens !== undefined)
     amount = t("tokens", { n: formatCompact(run.tokens) });
   else amount = "–";

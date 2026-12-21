@@ -58,6 +58,8 @@ export interface RunLine {
   cost?: Money;
   // Live tokens of a running subagent, never with a cost.
   tokens?: number;
+  // More work a message handed to a unit's session (followUps).
+  followUp?: true;
   // A plan review session, told apart by its model alone: its objections in
   // each check pass it answered.
   answers?: { pass: number; count: number }[];
@@ -577,6 +579,28 @@ function contains(sp: CourseSpan, at: number): boolean {
   return !Number.isNaN(end) && at <= end;
 }
 
+// followUps are the spans of units or fixes in which no run of theirs began:
+// a message handed a session more work, which the course lists as no unit.
+function followUps(
+  spans: readonly CourseSpan[],
+  line: StepLine,
+  now: number,
+): RunLine[] {
+  return spans
+    .filter((sp) => !line.runs.some((r) => contains(sp, Date.parse(r.at))))
+    .map((sp) => {
+      const { ms } = timed([sp], now);
+      return {
+        kind: "unit",
+        id: `span:${sp.seq}`,
+        followUp: true,
+        state: sp.end === undefined ? "running" : "done",
+        at: sp.at,
+        ...(ms !== undefined && { ms }),
+      };
+    });
+}
+
 // stepAtStart is the step (of PLACED) whose span contains the time, if any.
 function stepAtStart(
   c: Course,
@@ -922,7 +946,8 @@ export function runModel(
     const count =
       s.id === "units" || s.id === "fixes" ? unitCount(c, s.id) : undefined;
     // A span of units or fixes ends whenever no run is open: a second one is
-    // a gap between runs, no repeat. The runs say when they ran themselves.
+    // a gap between runs, no repeat. The runs say when they ran themselves,
+    // followUps what none of them tells.
     const repeats = s.id !== "units" && s.id !== "fixes";
     const line: StepLine = {
       step: s,
@@ -1040,6 +1065,15 @@ export function runModel(
     if (!line) continue;
     line.runs.push(liveAgentRun(agent, line.step, agent.startedAt));
     placedSubagents.add(agent.toolId);
+  }
+
+  // A message needs a session started before it: a unit of this cycle, or of
+  // an earlier one. Without either the course is one that lists no units.
+  const messaged = !!c.units?.length || hasEarlier;
+  for (const stepId of ["units", "fixes"] as const) {
+    const line = stepById.get(stepId);
+    if (line && messaged)
+      line.runs.push(...followUps(spansOf(c, line.step), line, now));
   }
 
   if (breakdown) {
