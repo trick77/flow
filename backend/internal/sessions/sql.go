@@ -777,12 +777,13 @@ func (s SQL) requests(ctx context.Context, q string, args ...any) (int, error) {
 
 // SettleIdle implements Store in one statement, so a mirror or an owner's change between a read and the write cannot
 // be overwritten: the guard is the UPDATE's own. A child is never set aside; its parent stays in the main list while it
-// is busy or waiting.
+// is busy or waiting. The owner_ask_seq arm is asksOwner's.
 func (s SQL) SettleIdle(ctx context.Context, before, now time.Time) ([]string, error) {
 	b := store.Format(before)
 	rows, err := s.DB.QueryContext(ctx, `UPDATE sessions SET settled_at = ?
 		WHERE parent_id IS NULL AND archived_at IS NULL AND settled_at IS NULL AND pinned = 0 AND unseen = 0
 		AND status IN ('idle', 'done', 'failed') AND last_activity_at < ? AND (unsettled_at IS NULL OR unsettled_at < ?)
+		AND NOT (status = 'done' AND owner_ask_seq > 0 AND owner_ask_seq = turn_end_seq AND turn_interrupted = 0)
 		AND NOT EXISTS (SELECT 1 FROM sessions c WHERE c.parent_id = sessions.id AND c.archived_at IS NULL
 			AND c.status NOT IN ('idle', 'done', 'failed'))
 		RETURNING id`, store.Format(now), b, b)

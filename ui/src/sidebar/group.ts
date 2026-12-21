@@ -250,15 +250,29 @@ function courseWaits(row: Row): boolean {
   return n?.mode === "you" && (n.why === "refused" || n.why === "stopped");
 }
 
-// replyAsks: the main session rests on a reply that asks the owner in plain
-// text (asksOwner), which its status does not say. Work that still runs goes
-// first (its own background tasks, a child, a steered course's release in
-// CI), and a spec past its approval waits on the choice of its build alone.
+// restsOnAsk: the session rests on a reply that asks the owner in plain text
+// (asksOwner), which its status does not say. Its own background tasks go
+// first, and a spec past its approval waits on the choice of its build alone.
+const restsOnAsk = (s: SessionSummary): boolean =>
+  s.asksOwner === true &&
+  shownStatus(s) === "done" &&
+  !(isSpec(s) && (s.specApprovedAt || specFrozen(s)));
+
+// revisionAsks: an open revision under the row rests on such a reply. It
+// raises its build as one that waits by its status does (childBusy).
+const revisionAsks = (row: Row) =>
+  row.children.some((c) => isSpec(c) && restsOnAsk(c));
+
+// replyAsks: the row waits on the owner for a reply that asks, a revision's or
+// the main session's own. A status's own wait keeps its word; for the main
+// session's reply work that still runs goes first (a child, a steered
+// course's release in CI).
 function replyAsks(row: Row): boolean {
   const s = row.session;
-  if (!s.asksOwner || shownStatus(s) !== "done") return false;
-  if (isSpec(s) && (s.specApprovedAt || specFrozen(s))) return false;
-  if (row.children.some(childBusy)) return false;
+  const busy = row.children.filter(childBusy);
+  if (revisionAsks(row))
+    return ![s, ...busy].some((x) => sectionOf(x) === "needs");
+  if (!restsOnAsk(s) || busy.length > 0) return false;
   return !s.course || s.course.ship === true || steeredNow(row)?.mode === "you";
 }
 
@@ -299,10 +313,11 @@ export function shownEnded(row: Row, open = false): SessionSummary | undefined {
 }
 
 // rowShelved: the row stands on the Done shelf, its main session settled and
-// no child waiting or working, no open revision's end unseen.
+// no child waiting or working, no open revision asking or its end unseen.
 const rowShelved = (row: Row) =>
   isSettled(row.session) &&
   !row.children.some(childBusy) &&
+  !revisionAsks(row) &&
   endedSpec(row) === undefined;
 
 // shelved tells which sessions stand on the Done shelf: the shelved rows'

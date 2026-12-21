@@ -557,6 +557,30 @@ describe("SessionView", () => {
       expect(screen.getByText("Run")).not.toBeVisible();
     });
 
+    it("asks for an answer once all is through and the last reply asks, not while its tasks run", async () => {
+      const through = [{ id: "merge", state: "done", round: 1 } as const];
+      const asks = (backgroundTasks: number) =>
+        lead({ steps: through }, `asks-${backgroundTasks}`, {
+          status: "done",
+          asksOwner: true,
+          backgroundTasks,
+        });
+      const { unmount } = render(
+        <SessionView
+          session={asks(1)}
+          sessions={[asks(1)]}
+          projectName="flow"
+          sandbox={{ state: "warm" }}
+          EventSource={FakeEventSource}
+        />,
+      );
+      await screen.findByText("Run");
+      expect(screen.queryByText("Answer the orchestrator")).toBeNull();
+      unmount();
+      open(asks(0));
+      expect(await screen.findByText("Answer the orchestrator")).toBeVisible();
+    });
+
     it("leaves the spec and the branch out of its header, a plain build keeps both", async () => {
       const more = {
         links: { superseded: false, currentId: "the-spec" },

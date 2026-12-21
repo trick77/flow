@@ -513,6 +513,29 @@ describe("a reply that asks the owner", () => {
     expect(rowSection(row({ kind: "spec", builtBy: "b" }))).toBe("idle");
   });
 
+  it("raises a build by its open revision's reply, off the shelf too", () => {
+    const rev = (extra: Partial<SessionSummary> = {}) =>
+      s("v", "done", at, {
+        kind: "spec",
+        revisionOf: "b",
+        asksOwner: true,
+        ...extra,
+      });
+    const under = (build: SessionStatus, r = rev()): Row => ({
+      session: s("b", build, at),
+      children: [r],
+    });
+    expect(rowStatus(under("done"))).toBe("waits");
+    expect(rowSection(under("done"))).toBe("needs");
+    expect(rowSection(under("working"))).toBe("needs");
+    expect(rowStatus(under("approval"))).toBe("approval");
+    const sent = rev({ specApprovedAt: at, revisionSentAt: at });
+    expect(rowStatus(under("done", sent))).toBe("done");
+    const settled = s("b", "done", at, { settled: true });
+    expect(shelved([settled, rev()])(settled)).toBe(false);
+    expect(shelved([settled, sent])(settled)).toBe(true);
+  });
+
   it("stays on the shelf once the owner set it aside", () => {
     const p = s("p", "done", at, { asksOwner: true, settled: true });
     expect(shelved([p])(p)).toBe(true);
