@@ -1007,8 +1007,9 @@ func (h *Host) apply(c event.Command, p any) error {
 	cmd := c.ID
 	switch p := p.(type) {
 	case *event.MessageSend:
-		if p.Origin == event.MessageOriginPeerSession {
-			// Masked as a report is: message.queued and message.user stay as written (maskedKind).
+		if p.Origin == event.MessageOriginPeerSession || p.Origin == event.MessageOriginParentSession {
+			// Masked as a report is: another session's text, not the owner's (the parent's create_session prompt
+			// arrives as a message.send too). message.queued and message.user stay as written (maskedKind).
 			m := *p
 			m.Text = h.maskString(m.Text)
 			p = &m
@@ -1781,11 +1782,11 @@ func originText(m event.MessageSend, reports []event.ChildReport) string {
 		}
 		blocks := make([]string, 0, len(reports))
 		for _, r := range reports {
-			b := "[Flow: report from started session \"" + r.Title + "\" (" + r.Session + "), outcome " +
-				string(r.Outcome) + ". " + notOwner
+			name := reportName(r.Title, r.Session)
+			b := "[Flow: report from started session " + name + ", outcome " + string(r.Outcome) + ". " + notOwner
 			if r.Peer {
-				b = "[Flow: reply from session \"" + r.Title + "\" (" + r.Session + ") to your message, outcome " +
-					string(r.Outcome) + ". " + notOwner
+				b = "[Flow: reply from session " + name + " to your message, outcome " + string(r.Outcome) + ". " +
+					notOwner
 			}
 			if r.Outcome == event.ReportOutcomeNeedsUser {
 				b += "\n" + waitsForOwner
@@ -1806,6 +1807,15 @@ func originText(m event.MessageSend, reports []event.ChildReport) string {
 		return specText(m.Spec, m.Text)
 	}
 	return m.Text
+}
+
+// reportName is how a report or reply names its session: its title in quotes and its id in parentheses, or the id
+// alone when the title is gone (the session was deleted).
+func reportName(title, session string) string {
+	if title == "" {
+		return session
+	}
+	return "\"" + title + "\" (" + session + ")"
 }
 
 // specText is the agent's text of the owner's first message in a session started from an approved spec: the plan,
@@ -1839,7 +1849,11 @@ func reportsText(reports []event.ChildReport) string {
 	}
 	blocks := make([]string, 0, len(reports))
 	for _, r := range reports {
-		b := "\"" + r.Title + "\" (" + string(r.Outcome) + ")"
+		name := "\"" + r.Title + "\""
+		if r.Title == "" {
+			name = "session " + r.Session
+		}
+		b := name + " (" + string(r.Outcome) + ")"
 		if r.Summary != "" {
 			b += "\n" + r.Summary
 		}
