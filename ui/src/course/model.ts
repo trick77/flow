@@ -308,6 +308,8 @@ const works = (status: SessionSummary["status"]) =>
 // Undefined without a course, once nothing is left to wait for, and for a
 // frozen spec (specFrozen): the server takes no message there, its build
 // carries on, so its course waits on nobody whatever step it last stood at.
+// So does a spec session at rest in which nothing began yet: it was only
+// talked with, there is no plan to decide.
 export function now(
   session: Pick<
     SessionSummary,
@@ -371,6 +373,8 @@ export function now(
       step,
       since: stepOf(c, "merge", ci.repo)?.at,
     };
+  if (session.kind === "spec" && step?.id === "plan" && !c.steps.some(begins))
+    return undefined;
   return step && { mode: "you", why: "stopped", step, since: idle };
 }
 
@@ -531,7 +535,9 @@ function richer(t: T, s: CourseStep, o: FactOf): string | undefined {
     const bare = o.wait === "bare";
     if (s.id === "mock_review")
       return t(bare ? "sm.mockReviewBare" : "sm.mockReviewWait");
-    if (s.id === "plan") return t(bare ? "sm.planBare" : "sm.planWait");
+    // Still to come: none was proposed, there is nothing to approve.
+    if (s.id === "plan" && s.state !== "pending")
+      return t(bare ? "sm.planBare" : "sm.planWait");
     if (s.id === "merge" && s.state !== "done") {
       const p = c && pullOf(c, s.repo);
       if (bare)

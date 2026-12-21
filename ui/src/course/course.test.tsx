@@ -251,6 +251,9 @@ describe("summary", () => {
     expect(summary(t, step("plan", "running"), { wait: true })).toBe(
       dot("waiting on you", "approve the plan"),
     );
+    // None proposed yet: nothing to approve.
+    for (const wait of [true, "bare"] as const)
+      expect(summary(t, step("plan", "pending"), { wait })).toBe("not yet");
     expect(summary(t, step("merge", "pending"), { course, wait: true })).toBe(
       dot("waiting on you", "#20 ready"),
     );

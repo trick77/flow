@@ -78,6 +78,42 @@ describe("now", () => {
     ).toMatchObject({ mode: "you" });
   });
 
+  it("waits on nobody in a spec session that proposed no plan yet", () => {
+    const talked = course(
+      step("plan", "pending"),
+      step("plan_check", "pending"),
+    );
+    const spec = (...a: Parameters<typeof session>) => ({
+      ...session(...a),
+      kind: "spec" as const,
+    });
+    expect(now(spec("done", talked), [])).toBeUndefined();
+    expect(now(spec("idle", talked), [])).toBeUndefined();
+    expect(now(spec("question", talked), [])).toMatchObject({ mode: "you" });
+    expect(now(spec("working", talked), [])).toMatchObject({ mode: "work" });
+    const proposed = course(
+      step("plan", "running"),
+      step("plan_check", "pending"),
+    );
+    expect(now(spec("plan", proposed), [])).toMatchObject({
+      mode: "you",
+      why: "plan",
+      step: { id: "plan" },
+    });
+    // Stopped after its mock, or an order to build: the owner's reply is due.
+    const mocked = course(
+      step("mock", "done"),
+      step("mock_review", "done"),
+      step("plan", "pending"),
+    );
+    for (const s of [spec("idle", mocked), session("idle", talked)])
+      expect(now(s, [])).toMatchObject({
+        mode: "you",
+        why: "stopped",
+        step: { id: "plan" },
+      });
+  });
+
   it("works while the turn runs", () => {
     expect(now(session("working", building), [])).toMatchObject({
       mode: "work",
