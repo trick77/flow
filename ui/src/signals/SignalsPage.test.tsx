@@ -123,7 +123,7 @@ describe("SignalsPage", () => {
     // Running: the pill is the step the run is at, its session one click away.
     const run = row("trick77/trakk");
     expect(
-      within(run).getByText(en.stepBuilding, { selector: ".sig-pill" }),
+      within(run).getByText(en.stepBuild, { selector: ".sig-pill" }),
     ).toBeInTheDocument();
     expect(
       within(run).getByRole("button", { name: en.openSession }),
