@@ -90,6 +90,11 @@ describe("now", () => {
     expect(now(spec("done", talked), [])).toBeUndefined();
     expect(now(spec("idle", talked), [])).toBeUndefined();
     expect(now(spec("question", talked), [])).toMatchObject({ mode: "you" });
+    // A failed turn goes on with the owner's reply only.
+    expect(now(spec("failed", talked), [])).toMatchObject({
+      mode: "you",
+      why: "stopped",
+    });
     expect(now(spec("working", talked), [])).toMatchObject({ mode: "work" });
     const proposed = course(
       step("plan", "running"),
