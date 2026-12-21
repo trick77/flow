@@ -3767,11 +3767,12 @@ func sessionBranch(b string) bool {
 }
 
 // hostForCommand is Host that marks the session active before it lets the lock go: after a slow start, endStuck
-// waiting for the lock still sees the command that is about to be sent. A message of the owner's is written on the
-// row there too (ownerWrites), for the archive that asks before it stops the host (ArchiveUnlessLossIf), and the
-// first one of a session from a spec gets the approved plan (withSpec), which changes c, or fails while the plan
-// cannot be read.
-func (s *Service) hostForCommand(ctx context.Context, id string, c *event.Command) (flowdproto.API, func(), error) {
+// waiting for the lock still sees the command that is about to be sent. A command that would change the spec counts
+// as under way (markSending) from before its host starts: childLook, which takes no session lock, must see it while
+// the host starts. A message of the owner's is written on the row there too (ownerWrites), for the archive that
+// asks before it stops the host (ArchiveUnlessLossIf), and the first one of a session from a spec gets the approved
+// plan (withSpec), which changes c, or fails while the plan cannot be read.
+func (s *Service) hostForCommand(ctx context.Context, id string, c *event.Command) (api flowdproto.API, done func(), err error) {
 	defer s.Lock(id)()
 	if err := s.refuseFrozen(ctx, id, c.Kind); err != nil {
 		return nil, func() {}, err // before the host: a built spec's is not started for it
@@ -3779,7 +3780,18 @@ func (s *Service) hostForCommand(ctx context.Context, id string, c *event.Comman
 	// The send is under way from here, its host start included, to the caller's answer (its sent): Quiet must not
 	// see the session idle over it.
 	send := s.markSend()
-	api, _, err := s.ensureHost(ctx, id, "", true)
+	// The mark goes on before the host starts and off again here once, on an error; on success the caller's done
+	// releases it with send. markSending hands back a OnceFunc, so a release along both is harmless.
+	var sending func()
+	if changesSpec(c.Kind) {
+		sending = s.markSending(id)
+		defer func() {
+			if err != nil {
+				sending()
+			}
+		}()
+	}
+	api, _, err = s.ensureHost(ctx, id, "", true)
 	if err == nil {
 		s.Touch(id)
 		err = s.ownerWrites(ctx, id, *c)
@@ -3790,7 +3802,6 @@ func (s *Service) hostForCommand(ctx context.Context, id string, c *event.Comman
 	if err != nil || !changesSpec(c.Kind) {
 		return api, send, err
 	}
-	sending := s.markSending(id)
 	return api, func() { sending(); send() }, nil
 }
 

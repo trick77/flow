@@ -688,8 +688,8 @@ func TestChildWait_laggingHost(t *testing.T) {
 	}
 }
 
-// Waiting for the owner is ready whatever the host does; a cold sandbox, an unanswered host and an inactive unit are
-// no lag.
+// Waiting for the owner is ready whatever the host does; a cold sandbox, a host that does not answer, a running one
+// without hello and an inactive unit are no lag.
 func TestChildWait_laggingSkipped(t *testing.T) {
 	ownerWait := stateAPI{st: flowdproto.SessionState{Unit: flowdproto.UnitActive, Hello: true, LastSeq: 20}}
 	for _, tc := range []struct {
@@ -705,6 +705,8 @@ func TestChildWait_laggingSkipped(t *testing.T) {
 		{"session error", "done", "ok", stateAPI{err: flowdproto.ErrNotFound}, false},
 		{"inactive unit", "done", "ok", stateAPI{st: flowdproto.SessionState{Unit: flowdproto.UnitInactive,
 			Hello: true, LastSeq: 20}}, false},
+		{"active without hello", "done", "ok", stateAPI{st: flowdproto.SessionState{Unit: flowdproto.UnitActive}},
+			false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := childLookRig(t)
@@ -724,6 +726,106 @@ func TestChildWait_laggingSkipped(t *testing.T) {
 			}
 			if _, ok := seqs["c1"]; !ok {
 				t.Errorf("row not in seqs: %v", seqs)
+			}
+		})
+	}
+}
+
+// heldStart is a flowd whose host start holds until it is released, then fails with fail or runs the start; Session
+// answers st whatever the host does.
+type heldStart struct {
+	stateAPI
+	entered chan struct{}
+	release chan struct{}
+	fail    error
+}
+
+func (h *heldStart) EnsureSession(ctx context.Context, spec flowdproto.SessionSpec) (flowdproto.SessionState, error) {
+	h.entered <- struct{}{}
+	select {
+	case <-h.release:
+	case <-ctx.Done():
+		return flowdproto.SessionState{}, ctx.Err()
+	}
+	if h.fail != nil {
+		return flowdproto.SessionState{}, h.fail
+	}
+	return h.stateAPI.EnsureSession(ctx, spec)
+}
+
+// The host start of a send counts as a command under way: a wait on a finished child sees working over it, finds the
+// row's result again when the start failed (the mark released), and stays working until the mirror caught up after a
+// start that took the command.
+func TestChildWait_commandUnderWay(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fail error // the host start's failure; nil: it runs and takes the command
+	}{
+		{"failed start", errors.New("host did not come up")},
+		{"started", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := childLookRig(t)
+			if err := r.svc.Store.ApplyMirror(t.Context(), "c1", Mirror{LastSeq: 10, Status: "done",
+				LastText: "before", SetLastText: true}); err != nil {
+				t.Fatal(err)
+			}
+			entered, release := make(chan struct{}, 1), make(chan struct{})
+			r.svc.Sandboxes = &fakeSandboxesAPI{api: &heldStart{stateAPI: stateAPI{API: r.sb.api,
+				st: flowdproto.SessionState{Unit: flowdproto.UnitActive, Hello: true, LastSeq: 10}},
+				entered: entered, release: release, fail: tc.fail}}
+			res := make(chan error, 1)
+			ctx := waittest.Context(t)
+			go func() {
+				_, err := r.svc.Command(ctx, "c1", "m1", event.CmdMessageSend,
+					event.MessageSend{MessageID: "m1", Text: "again", Origin: event.MessageOriginParentSession,
+						FromSession: "par"})
+				res <- err
+			}()
+			waittest.Recv(t, "the host start", entered)
+			got, ready, seqs := lookChild(t, r)
+			if ready != 0 || len(got) != 1 || got[0].Status != event.SessionStatusWorking || got[0].LastText != "" {
+				t.Errorf("send under way: ready %d %+v", ready, got)
+			}
+			if _, ok := seqs["c1"]; ok {
+				t.Errorf("send under way in seqs: %v", seqs)
+			}
+			close(release)
+			if err := waittest.Recv(t, "the send's answer", res); (err != nil) != (tc.fail != nil) {
+				t.Errorf("send answered %v, want error %v", err, tc.fail)
+			}
+			if tc.fail != nil {
+				got, ready, seqs = lookChild(t, r)
+				if ready != 1 || len(got) != 1 || got[0].Status != event.SessionStatusDone ||
+					got[0].LastText != "before" {
+					t.Errorf("after the failed start: ready %d %+v", ready, got)
+				}
+				if _, ok := seqs["c1"]; !ok {
+					t.Errorf("after the failed start not in seqs: %v", seqs)
+				}
+				return
+			}
+			// The host took the command: its log is ahead of the row until the mirror catches up.
+			r.svc.Sandboxes = &fakeSandboxesAPI{api: stateAPI{API: r.sb.api,
+				st: flowdproto.SessionState{Unit: flowdproto.UnitActive, Hello: true, LastSeq: 20}}}
+			got, ready, seqs = lookChild(t, r)
+			if ready != 0 || len(got) != 1 || got[0].Status != event.SessionStatusWorking || got[0].LastText != "" {
+				t.Errorf("host ahead: ready %d %+v", ready, got)
+			}
+			if _, ok := seqs["c1"]; ok {
+				t.Errorf("host ahead in seqs: %v", seqs)
+			}
+			if err := r.svc.Store.ApplyMirror(t.Context(), "c1", Mirror{LastSeq: 20, Status: "done",
+				LastText: "after", SetLastText: true}); err != nil {
+				t.Fatal(err)
+			}
+			got, ready, seqs = lookChild(t, r)
+			if ready != 1 || len(got) != 1 || got[0].Status != event.SessionStatusDone ||
+				got[0].LastText != "after" {
+				t.Errorf("caught up: ready %d %+v", ready, got)
+			}
+			if _, ok := seqs["c1"]; !ok {
+				t.Errorf("caught up not in seqs: %v", seqs)
 			}
 		})
 	}

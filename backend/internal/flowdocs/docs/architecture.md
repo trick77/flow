@@ -1388,9 +1388,11 @@ write the address there.
 - **Decision.** Tools on the same server: `create_session`, `send_message`, `get_status`, `list_sessions`,
   `end_session` (orchestrator sessions only, "Ending" below) and `wait_for_sessions` (default 120 s, at most 600 s; `MCP_TOOL_TIMEOUT` defaults to about 28 hours, so the cap is
   Flow's; a timeout is a normal answer, the sessions go on, and one still working or queued is answered without its open turn's text). A started session whose row reads done or
-  failed is not ready while its host is ahead of the row: a command to it is under way, or its unit is active or
-  activating and the host has not said hello yet or reports a higher last seq than the mirrored row (after a
-  `send_message` to a finished session the row lags until the follower has mirrored the new turn). Such a session is
+  failed is not ready while its host is ahead of the row: a command to it is under way, or its unit is activating
+  without a hello yet, or its host answers hello with a higher last seq than the mirrored row (after a
+  `send_message` to a finished session the row lags until the follower has mirrored the new turn). The whole send,
+  host start included, counts as a command under way, so a running host that does not answer is not ahead (a hung
+  host would otherwise hold the wait to its timeout). Such a session is
   answered as `working` without text and is not marked as reported; with the follower down the wait ends at its
   timeout. A cold sandbox, an unknown or inactive host: the row counts. A session waiting for the owner is ready
   without this look (the host queues a parent's message behind the open question). They relay through flowd as control
