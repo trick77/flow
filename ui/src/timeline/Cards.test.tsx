@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 
 import type { FileChange } from "../contract/events.gen";
 import { resources } from "../i18n/resources";
@@ -326,6 +326,19 @@ describe("UserMessage", () => {
     ).toHaveAttribute("href", "/session/p1");
   });
 
+  it("links a handed-over message to its source session and renders its text", () => {
+    render(
+      <UserMessage
+        item={user({ origin: "handoff", fromSession: "src1" })}
+        sessionId="s1"
+      />,
+    );
+    expect(
+      screen.getByRole("link", { name: en.timeline.fromHandoff }),
+    ).toHaveAttribute("href", "/session/src1");
+    expect(screen.getByText("Look at this")).toBeInTheDocument();
+  });
+
   const markdown = "# Title\n\n- first\n- run `make`";
 
   it("renders another session's message as Markdown", () => {
@@ -462,23 +475,51 @@ describe("UserMessage", () => {
 });
 
 describe("ChildStartedCard", () => {
+  const child = (
+    over: Partial<ComponentProps<typeof ChildStartedCard>["item"]> = {},
+  ): ComponentProps<typeof ChildStartedCard>["item"] => ({
+    type: "child-started",
+    key: "child-started:1",
+    session: "c1",
+    title: "Update loom",
+    repos: ["dev/loom", "dev/toolkit"],
+    mode: "auto",
+    ...over,
+  });
+
   it("links the started session and names its mode and repos", () => {
-    const { container } = render(
-      <ChildStartedCard
-        item={{
-          type: "child-started",
-          key: "child-started:1",
-          session: "c1",
-          title: "Update loom",
-          repos: ["dev/loom", "dev/toolkit"],
-          mode: "auto",
-        }}
-      />,
-    );
+    const { container } = render(<ChildStartedCard item={child()} />);
     const link = screen.getByRole("link", { name: "Update loom" });
     expect(link).toHaveAttribute("href", "/session/c1");
     expect(container.querySelector(".card-sub")).toHaveTextContent(
       `${en.composer.modeAuto} · dev/loom · dev/toolkit`,
+    );
+  });
+
+  it("labels a handed-over spec session", () => {
+    render(<ChildStartedCard item={child({ kind: "spec" })} />);
+    expect(screen.getByText(en.timeline.childStartedSpec)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Update loom" })).toHaveAttribute(
+      "href",
+      "/session/c1",
+    );
+  });
+
+  it("labels a handed-over build session", () => {
+    render(<ChildStartedCard item={child({ kind: "build" })} />);
+    expect(screen.getByText(en.timeline.childStartedBuild)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Update loom" })).toHaveAttribute(
+      "href",
+      "/session/c1",
+    );
+  });
+
+  it("labels a child without a kind as a started session", () => {
+    render(<ChildStartedCard item={child()} />);
+    expect(screen.getByText(en.timeline.childStarted)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Update loom" })).toHaveAttribute(
+      "href",
+      "/session/c1",
     );
   });
 });

@@ -19,6 +19,7 @@ import type {
   QuestionResolved,
   ReportOutcome,
   ScheduleItem,
+  SessionKind,
   SessionStatus,
   TaskEnded,
   TaskKind,
@@ -260,8 +261,8 @@ export interface UserItem extends Placed {
   text: string;
   ts: string;
   origin: MessageOrigin;
-  // The sending session for origin parent_session, child_report and
-  // peer_session.
+  // The sending session for origin parent_session, child_report,
+  // peer_session and handoff.
   fromSession?: string;
   // The images sent along, absent when there are none.
   attachments?: Attachment[];
@@ -278,6 +279,8 @@ export interface ChildStartedItem extends Placed {
   title: string;
   repos: string[];
   mode: PermissionMode;
+  // Set only for a handoff.
+  kind?: SessionKind;
 }
 
 // A session this one started or wrote to reported back (child.reported).
@@ -2444,6 +2447,7 @@ function createFolder(): Folder {
             title: e.data.title,
             repos: e.data.repos,
             mode: e.data.mode,
+            ...(e.data.kind !== undefined ? { kind: e.data.kind } : {}),
           }),
         );
         break;
