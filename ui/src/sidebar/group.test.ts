@@ -35,12 +35,7 @@ function s(
   id: string,
   status: SessionStatus,
   at: string,
-  extra: Partial<
-    Pick<
-      SessionSummary,
-      "parentId" | "pinned" | "settled" | "projectId" | "unseen"
-    >
-  > = {},
+  extra: Partial<SessionSummary> = {},
 ): SessionSummary {
   return {
     id,
@@ -473,6 +468,54 @@ describe("a steered course's wait", () => {
       { ...s("w", "idle", "2026-11-26T08:00:00Z"), course: merge("pending") },
     ];
     expect(ids(layoutByStatus(sessions).sections.needs)).toEqual([["w", []]]);
+  });
+});
+
+describe("a reply that asks the owner", () => {
+  const at = "2026-11-26T08:00:00Z";
+  const row = (
+    extra: Partial<SessionSummary> = {},
+    status: SessionStatus = "done",
+    kids: SessionStatus[] = [],
+  ): Row => ({
+    session: s("p", status, at, { asksOwner: true, ...extra }),
+    children: kids.map((st, i) => s(`c${i}`, st, at, { parentId: "p" })),
+  });
+  const course = (release: "done" | "ci", ship = false): Course => ({
+    steps: [
+      { id: "merge", state: "done", round: 1 },
+      { id: "release", state: release, round: 1 },
+    ],
+    ...(ship && { ship: true }),
+  });
+
+  it("waits under Needs you, seen or not, with a course that is through too", () => {
+    for (const r of [
+      row(),
+      row({ unseen: true }),
+      row({ course: course("done") }),
+      row({ course: course("done", true) }),
+      row({}, "done", ["done"]),
+    ]) {
+      expect(rowStatus(r)).toBe("waits");
+      expect(rowSection(r)).toBe("needs");
+    }
+  });
+
+  it("leaves work that still runs, a failed turn and a spec past its approval", () => {
+    expect(rowStatus(row({ backgroundTasks: 1 }))).toBe("working");
+    expect(rowSection(row({}, "done", ["working"]))).toBe("working");
+    expect(rowStatus(row({}, "done", ["question"]))).toBe("question");
+    expect(rowStatus(row({ course: course("ci") }))).toBe("done");
+    expect(rowStatus(row({}, "failed"))).toBe("failed");
+    expect(rowStatus(row({}, "working"))).toBe("working");
+    expect(rowStatus(row({ kind: "spec", specApprovedAt: at }))).toBe("done");
+    expect(rowSection(row({ kind: "spec", builtBy: "b" }))).toBe("idle");
+  });
+
+  it("stays on the shelf once the owner set it aside", () => {
+    const p = s("p", "done", at, { asksOwner: true, settled: true });
+    expect(shelved([p])(p)).toBe(true);
   });
 });
 

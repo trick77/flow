@@ -89,6 +89,12 @@ describe("now", () => {
     });
     expect(now(spec("done", talked), [])).toBeUndefined();
     expect(now(spec("idle", talked), [])).toBeUndefined();
+    // Unless what it said last asks the owner.
+    expect(now({ ...spec("done", talked), asksOwner: true }, [])).toEqual({
+      mode: "you",
+      why: "asked",
+      since: IDLE,
+    });
     expect(now(spec("question", talked), [])).toMatchObject({ mode: "you" });
     // A failed turn goes on with the owner's reply only.
     expect(now(spec("failed", talked), [])).toMatchObject({
@@ -163,6 +169,28 @@ describe("now", () => {
     expect(now(session("working", refused), [])).toMatchObject({
       mode: "work",
     });
+  });
+
+  it("waits for the owner once all is through and the last reply asks", () => {
+    const through = course(step("merge", "done"), step("release", "done"));
+    const asks = { ...session("done", through), asksOwner: true };
+    expect(now(session("done", through), [])).toBeUndefined();
+    expect(now(asks, [])).toEqual({ mode: "you", why: "asked", since: IDLE });
+    expect(now(asks, [{ status: "working" }])).toMatchObject({ mode: "work" });
+    expect(now({ ...asks, kind: "spec" }, [])).toBeUndefined();
+    const inCI = course(step("merge", "done"), step("release", "ci"));
+    expect(now({ ...asks, course: inCI }, [])).toBeUndefined();
+    // A step still to come keeps its own word.
+    expect(now({ ...asks, course: building }, [])).toMatchObject({
+      why: "stopped",
+    });
+    // The deploy is offered all the same.
+    const offered: Course = { ...through, deployable: true };
+    const o = { idle: true, sending: false };
+    const quiet = now(session("done", offered), []);
+    expect(
+      waitOf(offered, now({ ...asks, course: offered }, []), undefined, o),
+    ).toEqual(waitOf(offered, quiet, undefined, o));
   });
 });
 
