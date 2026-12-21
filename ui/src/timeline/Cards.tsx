@@ -51,7 +51,9 @@ export function UserMessage({
         ? t("fromChild")
         : item.origin === "peer_session"
           ? t("fromPeer")
-          : null;
+          : item.origin === "handoff"
+            ? t("fromHandoff")
+            : null;
   // A build from a spec may send no text: no bubble, the
   // spec card (or a line saying the building started) stands for it.
   const bare = from === null && item.text === "";
@@ -100,6 +102,12 @@ export function ChildStartedCard({ item }: { item: ChildStartedItem }) {
       : []),
     ...item.repos,
   ];
+  const label =
+    item.kind === "spec"
+      ? t("childStartedSpec")
+      : item.kind === "build"
+        ? t("childStartedBuild")
+        : t("childStarted");
   // Label and title share the first line (the title shortens); mode and
   // repos follow on it when they fit, else on a line of their own, each
   // part whole.
@@ -107,7 +115,7 @@ export function ChildStartedCard({ item }: { item: ChildStartedItem }) {
     <div className="card">
       <div className="card-h child-h">
         <span className="child-lead">
-          <span className="child-label">{t("childStarted")}</span>
+          <span className="child-label">{label}</span>
           <SessionLink id={item.session} className="card-title" listedOnly>
             {item.title}
           </SessionLink>

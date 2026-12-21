@@ -115,6 +115,7 @@ export const timeline = {
   fromParent: "From parent session",
   fromChild: "Report from a started session",
   fromPeer: "From another session",
+  fromHandoff: "Handed over from another session",
   // The owner's message without text that starts a build from a spec.
   buildStarted: "Started building the approved spec",
   // The approved spec a session was started from, over its first message;
@@ -126,6 +127,8 @@ export const timeline = {
   specCardOpen: "Open spec session",
   // Cards for sessions this one started and the reports they sent back.
   childStarted: "Started session",
+  childStartedSpec: "Spec session started",
+  childStartedBuild: "Build session started",
   childReported: "Report from",
   startedSession: "a started session",
   // The same card for the reply of a session this one wrote to.

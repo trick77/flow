@@ -950,6 +950,51 @@ describe("foldEvents on started sessions", () => {
     ]);
   });
 
+  it("carries the kind of a handed-over session, none without", () => {
+    const f = foldRaw([
+      mk(
+        "child.started",
+        {
+          session: "c1",
+          title: "Spec",
+          repos: [],
+          mode: "plan",
+          kind: "spec",
+        },
+        { seq: 1 },
+      ),
+      mk(
+        "child.started",
+        { session: "c2", title: "Build", repos: [], mode: "auto" },
+        { seq: 2 },
+      ),
+    ]);
+    expect(f.items[0]).toMatchObject({ type: "child-started", kind: "spec" });
+    expect(f.items[1]).toMatchObject({ type: "child-started", session: "c2" });
+    expect(f.items[1]).not.toHaveProperty("kind");
+  });
+
+  it("keeps the source session of a handed-over message", () => {
+    const f = foldRaw([
+      mk(
+        "message.user",
+        {
+          messageId: "m1",
+          text: "Continue",
+          origin: "handoff",
+          fromSession: "src1",
+        },
+        { seq: 1 },
+      ),
+    ]);
+    expect(f.items).toHaveLength(1);
+    expect(f.items[0]).toMatchObject({
+      type: "user",
+      origin: "handoff",
+      fromSession: "src1",
+    });
+  });
+
   it("folds a report delivery into its cards", () => {
     const q = mk(
       "message.queued",
