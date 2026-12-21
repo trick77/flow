@@ -176,12 +176,15 @@ const (
 	deployRules = "- " + adapterkit.DeployRule + "\n"
 	// wrapUpRules is the owner's fixed last answer of a finished task: short release notes, the decisions the
 	// orchestrator took on its own and what is left, no wall of text. The acceptance check's leftovers go to Open, so
-	// acceptanceRules' "name them when you call the work done" adds no fourth block.
+	// acceptanceRules' "name them when you call the work done" adds no fourth block. Without a merge asked for, the
+	// work is done at the push: release notes there announce what is not in yet, so State takes their place.
 	wrapUpRules = "- Wrap-up: when you call a task that changed code done (any deploy, release or merge the " +
 		"owner wanted has passed; a failed one is not done) → your last answer is three short blocks, one line per " +
-		"item: Release notes (what changed for the user, by area, no file or commit detail) and Decisions (what you " +
-		"decided on your own, with the reason), at most 5 each; Open (what is left: findings not fixed, the " +
-		"acceptance check's changed, not_checked and extras, follow-ups), every item. An empty block says \"none\". " +
+		"item: Release notes (what changed for the user, by area, no file or commit detail; at most 5) only once the change is " +
+		"on the default branch, before that State instead (branch, pushed or not, PR, check result; not what " +
+		"changed); Decisions (what you decided on your own, with the reason; at most 5); Open (what is left: " +
+		"findings not fixed, the acceptance check's changed, not_checked and extras, follow-ups), every item. An " +
+		"empty block says \"none\". Merged later → the wrap-up again, now with the release notes. " +
 		"Nothing after it. An answer to a question is no wrap-up.\n"
 	orchestratorOutro = "- Never set `run_in_background`, `model` or `effort` on a subagent call."
 )
