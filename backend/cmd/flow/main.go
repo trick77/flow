@@ -659,6 +659,12 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 			GitHub: "https://api.github.com", TTL: 6 * time.Hour, ErrorTTL: 15 * time.Minute, Log: areaLog("harnesses")}}
 	sessionsAPI := &sessions.API{Service: svc, Keys: creds, ClaudeSignedIn: manager.ClaudeSignedIn}
 	usageAPI := &usage.API{Sessions: svc, Ledger: usage.SQL{DB: db}, Zone: profileZone{store: profile.SQL{DB: db}}}
+	svc.UsageLimits = usageAPI.Limits
+	svc.OwnerDefaultModel = func(ctx context.Context) (string, error) {
+		p, err := profile.SQL{DB: db}.Get(ctx)
+		return p.DefaultModel, err
+	}
+	svc.ClaudeSignedIn = manager.ClaudeSignedIn
 	systemAPI := &system.API{Version: version.String(), Started: time.Now(), DBPath: cfg.DBPath, Sandbox: manager,
 		States: manager.Runtime, Host: manager.Runtime, Projects: projectStore, Sessions: svc.Store,
 		Store: system.SQL{DB: db}, Ops: system.SQL{DB: db}, Log: areaLog("system")}

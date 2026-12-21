@@ -196,6 +196,13 @@ type Service struct {
 	// the default model the stored keys run, and an orchestrator's implementer or reviewer whose model's key is missing
 	// is refused. nil: keys not known, the catalog's default and no check.
 	Keys Keys
+	// ClaudeSignedIn tells the catalog whether the home volume holds a Claude login (as API.ClaudeSignedIn); nil: never.
+	ClaudeSignedIn func(context.Context) bool
+	// UsageLimits reads the provider limits as the New session form does, for a spec handoff's Fable or Opus; nil or an
+	// error: none known, Fable.
+	UsageLimits func(ctx context.Context) (apitypes.UsageLimits, error)
+	// OwnerDefaultModel reads the owner's stored default model (the profile), for a build handoff; nil or empty: none.
+	OwnerDefaultModel func(ctx context.Context) (string, error)
 	// childWaitTick, reportTick and requestStale override the consts of the same names (tests); 0: the const.
 	childWaitTick, reportTick, requestStale time.Duration
 	// providerTable overrides providerSpecs (tests), set before the service is used; nil: providerSpecs.
@@ -469,6 +476,9 @@ type parentLink struct {
 // Both empty: a session no run started.
 type runTarget struct {
 	schedule, signal string
+	// handoff is the session the owner had this one handed over from (create_session with kind): its first message's
+	// origin. Empty for any other session; not a run, the session is the owner's.
+	handoff string
 }
 
 // create is Create, for the owner (parent nil) or for a session starting another one. A started session's row holds
@@ -801,6 +811,9 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 		se.ClientID = in.Message.ClientID
 	}
 	origin, from := event.MessageOriginUser, ""
+	if target.handoff != "" {
+		origin, from = event.MessageOriginHandoff, target.handoff
+	}
 	if parent != nil {
 		se.ParentID, se.ModeCap = &parent.ID, parent.ModeCap
 		origin, from = event.MessageOriginParentSession, parent.ID

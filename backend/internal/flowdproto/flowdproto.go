@@ -766,6 +766,8 @@ type ChildCreate struct {
 	Mode     event.PermissionMode `json:"mode,omitempty"`
 	// Role makes the session an orchestrator's reviewer (ReviewRolePlan); empty: a normal one.
 	Role string `json:"role,omitempty"`
+	// Kind, set, makes the create a handoff: the owner's own session of that kind (spec or build), with no parent.
+	Kind string `json:"kind,omitempty"`
 }
 
 // ReviewRolePlan is the review role (ChildCreate.Role, SessionSpec.ReviewRole) that checks the orchestrator's plan.

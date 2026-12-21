@@ -260,6 +260,8 @@ func messageFrom(d event.UserMessage) string {
 		from = "Report of a started session"
 	case event.MessageOriginPeerSession:
 		from = "From another session"
+	case event.MessageOriginHandoff:
+		from = "Handed over from session"
 	case event.MessageOriginPlanReply:
 		return "Flow, on the owner's answer to the plan" // Flow's line behind a plan answered after its turn ended
 	case event.MessageOriginQuestionReply:

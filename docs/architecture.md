@@ -1063,9 +1063,9 @@ then sets the spec aside (the Done shelf; marked seen; a pin is cleared, a refus
   `child.started`, `child.reported`, `live.snapshot`, `mcp.status` (a server's error may echo its headers). The
   owner's messages stay as written (`message.user`, `message.queued`: the host rebuilds its queue from the log and
   delivers queued messages from it), as do settings, worktree and status events; a message of origin
-  `parent_session` (the `create_session` prompt included) or `peer_session` the host masks with the receiving
-  session's known secrets and token shapes when its `message.send` arrives, before it is logged as `message.queued`
-  or `message.user` and before the agent gets it. Assistant text deltas are masked as a stream per block: text that may still become a known value or a token
+  `parent_session` (the `create_session` prompt included), `peer_session` or `handoff` the host masks with the
+  receiving session's known secrets and token shapes when its `message.send` arrives, before it is logged as
+  `message.queued` or `message.user` and before the agent gets it. Assistant text deltas are masked as a stream per block: text that may still become a known value or a token
   is held back until it is decided (at most 512 bytes), so the live frames and the live snapshot never carry a split
   secret; the snapshot holds the text shown so far. It guards against mistakes, not against an agent that splits or
   encodes a value on purpose. Limits: a known value longer than 512 bytes that arrives in pieces (only its
@@ -1448,6 +1448,23 @@ write the address there.
   processes run as the same uid and can read each other's environment and files (see 3), the project rule, the
   mode cap, the own-sessions-only rule of waiting and the rules of messaging guard against mistakes, not against a deliberately hostile agent; the
   hard boundary is the sandbox.
+- **Handoff.** `create_session` with `kind` (`spec` or `build`) starts the owner's own session of that kind: no parent,
+  no report, no child limit, its own sidebar row and worktrees, not capped by the caller's mode; only in a turn the
+  owner's own message started (a handed-over session's first turn is not one). Flow picks what the New session form
+  would: the caller's repositories when none are named; provider, Claude credential and mode from the agent catalog's
+  availability and stored keys. A spec runs in plan with its cap on Fable, or Opus from 90 % of Fable's week
+  (`seven_day_overage_included`: rejected or at least 0.9 used; no report or an unreadable one is Fable); when
+  Claude's default credential is `api_key`, the stored defaults restricted to models that write a spec (project, then
+  owner, then the catalog's default or first eligible model). A build runs in the catalog's default mode (plan) on the
+  project's default model, then the owner's, then the catalog's (the first available provider's default), skipping a
+  composition and any model no available provider offers. `role`, `provider`, `model` and `mode` are refused with
+  `kind`, and so are an unknown kind, a blank title or a blank prompt; a turn the owner's own message did not start (a
+  handed-over session's first turn included) is `forbidden`, and a started session cannot hand over at all. The request
+  id is the idempotency key: a repeat answers
+  the same parentless session of the caller's project, also after the turn ended, or `invalid_request` when it is
+  taken. The source session's log gets a `child.started` card carrying `kind`; the new session's first message has
+  origin `handoff`, `fromSession` the source session, and the Flow note that the brief below is that session's
+  agent's. A refusal is an API error code and one sentence, as the other child-session rules.
 - **Implementer sessions.** What an orchestrator of `orchestrated-opencode` or `orchestrated-mimo` starts without
   `role`. The start is refused (`provider_unavailable`, naming the provider) before any row when the key of the
   composition's implementer model is not stored. `provider`, `model` and `repos`

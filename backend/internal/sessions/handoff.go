@@ -1,0 +1,326 @@
+package sessions
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
+)
+
+const (
+	fablePrefix = "claude-fable-"
+	opusPrefix  = "claude-opus-"
+	fableFullAt = 0.9
+	limitWeek   = 7 * 24 * time.Hour
+)
+
+// handoff starts the owner's own session of in.Kind for caller: no parent, no report, no child limit, on what the
+// New session form would pick. Only a turn the owner's own message started may ask for it.
+func (s *Service) handoff(ctx context.Context, reqID string, caller Session, in flowdproto.ChildCreate) (
+	flowdproto.ChildInfo, error) {
+	if in.Role != "" || in.Provider != "" || in.Model != "" || in.Mode != "" {
+		return flowdproto.ChildInfo{}, refuse("leave role, provider, model and mode out: Flow picks them for the " +
+			"owner's session")
+	}
+	if in.Kind != string(apitypes.SessionKindSpec) && in.Kind != string(apitypes.SessionKindBuild) {
+		return flowdproto.ChildInfo{}, refuse("unknown kind %s", in.Kind)
+	}
+	if strings.TrimSpace(in.Title) == "" {
+		return flowdproto.ChildInfo{}, refuse("a title is required")
+	}
+	if strings.TrimSpace(in.Prompt) == "" {
+		return flowdproto.ChildInfo{}, refuse("a prompt is required")
+	}
+	// A request sent again answers the session it made, also once the turn that asked for it has ended.
+	if se, err := s.Store.ByClientID(ctx, reqID); err == nil {
+		if se.ParentID == nil && se.ProjectID == caller.ProjectID {
+			return s.childInfo(ctx, se)
+		}
+		return flowdproto.ChildInfo{}, refuse("request id %s is taken", reqID)
+	} else if !errors.Is(err, ErrNotFound) {
+		return flowdproto.ChildInfo{}, err
+	}
+	// Read again: an archive of the caller may have held the lock (archive).
+	caller, err := s.childCaller(ctx, caller.ID)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	if _, ok := s.ownerTurn(ctx, caller); !ok {
+		return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeForbidden,
+			"only when the owner asks for it in this turn")
+	}
+	repos, err := s.childRepos(ctx, caller, in.Repos)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	_, keyed, err := storedKeys(ctx, s.Keys)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	catalog, err := s.providers().catalog(ctx, s.Keys, s.ClaudeSignedIn)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	project, err := s.Projects.Get(ctx, caller.ProjectID)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	ownerDefault := ""
+	if s.OwnerDefaultModel != nil {
+		if ownerDefault, err = s.OwnerDefaultModel(ctx); err != nil {
+			return flowdproto.ChildInfo{}, err
+		}
+	}
+	kind := apitypes.SessionKind(in.Kind)
+	var chosen handoffChoice
+	if kind == apitypes.SessionKindSpec {
+		chosen, err = s.specChoice(ctx, catalog, project.DefaultModel, ownerDefault)
+	} else {
+		chosen, err = buildChoice(catalog, project.DefaultModel, ownerDefault)
+	}
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	model := chosen.model.ID
+	var claudeAuth apitypes.ClaudeAuth
+	if chosen.provider.Provider == apitypes.ProviderClaude {
+		claudeAuth = defaultClaudeAuth(chosen.provider.ClaudeAuths)
+	}
+	mode := apitypes.PermissionModePlan
+	if kind == apitypes.SessionKindBuild {
+		mode = defaultMode(catalog)
+	}
+	if s.Keys != nil {
+		if via := s.providers().missingKey(chosen.provider.Provider, model, keyed); via != "" {
+			return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,
+				fmt.Sprintf("no key of the provider %s is stored: %s cannot run", via, model))
+		}
+	}
+	create := apitypes.SessionCreate{
+		ProjectID:  caller.ProjectID,
+		RepoIds:    repos,
+		Provider:   chosen.provider.Provider,
+		Model:      model,
+		ClaudeAuth: claudeAuth,
+		Mode:       mode,
+		Kind:       kind,
+		Title:      in.Title,
+		Message:    &apitypes.MessageCreate{ClientID: reqID, Text: in.Prompt},
+	}
+	if err := ctx.Err(); err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	// From here on a drop of the request no longer stops it: the session's row comes next.
+	ctx = undropped(ctx)
+	created, err := s.createFor(ctx, create, nil, runTarget{handoff: caller.ID})
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	se, err := s.Store.Get(ctx, created.Summary.ID)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	info, err := s.childInfo(ctx, se)
+	if err != nil {
+		return flowdproto.ChildInfo{}, err
+	}
+	// The source session's log tells the owner what it handed over; the create stands without it.
+	if _, err := s.Command(ctx, caller.ID, "child-"+se.ID, event.CmdChildStart, event.ChildStart{
+		Session: se.ID, Title: se.Title, Repos: info.Repos, Mode: event.PermissionMode(se.Mode),
+		Provider: event.Provider(se.Provider), Model: se.Model, Kind: event.SessionKind(in.Kind)}); err != nil {
+		s.Log.Warn("control: telling the source of its handed-over session", "session", caller.ID, "child", se.ID,
+			"err", err)
+	}
+	s.Publish(ctx, se.ID)
+	return info, nil
+}
+
+// handoffChoice is the catalog entry a handoff starts on.
+type handoffChoice struct {
+	provider apitypes.ProviderInfo
+	model    apitypes.ModelInfo
+}
+
+// defaultClaudeAuth is the Claude credential a start uses: the stored setup token when offered, else the first.
+func defaultClaudeAuth(auths []apitypes.ClaudeAuth) apitypes.ClaudeAuth {
+	if slices.Contains(auths, apitypes.ClaudeAuthSubscriptionToken) {
+		return apitypes.ClaudeAuthSubscriptionToken
+	}
+	if len(auths) > 0 {
+		return auths[0]
+	}
+	return ""
+}
+
+// specFamily is the family a spec session starts on: opus once Fable's week is nearly used up, fable otherwise, and
+// stored when Claude's default credential is an API key (its limits are not Fable's week).
+func specFamily(auths []apitypes.ClaudeAuth, limit *apitypes.UsageLimit, now time.Time) string {
+	if defaultClaudeAuth(auths) == apitypes.ClaudeAuthAPIKey {
+		return "stored"
+	}
+	if fableFull(limit, now) {
+		return "opus"
+	}
+	return "fable"
+}
+
+// fableFull: the weekly Fable limit is used up to fableFullAt or refuses already. No report, or one without a reset
+// older than a week (the window's length), is room.
+func fableFull(l *apitypes.UsageLimit, now time.Time) bool {
+	if l == nil {
+		return false
+	}
+	if l.ResetsAt == nil && now.Sub(l.ChangedAt) > limitWeek {
+		return false
+	}
+	return l.Status == "rejected" || (l.Utilization != nil && *l.Utilization >= fableFullAt)
+}
+
+// fableLimit is the Claude weekly Fable limit in answer, nil when absent.
+func fableLimit(answer apitypes.UsageLimits) *apitypes.UsageLimit {
+	i := slices.IndexFunc(answer.Limits, func(l apitypes.UsageLimit) bool {
+		return l.Provider == "claude" && l.LimitType == "seven_day_overage_included"
+	})
+	if i < 0 {
+		return nil
+	}
+	return &answer.Limits[i]
+}
+
+// specChoice is the model a spec handoff starts on: Fable or Opus unless Claude's default credential is an API key,
+// then the stored defaults restricted to models that can write a spec.
+func (s *Service) specChoice(ctx context.Context, catalog apitypes.AgentCatalog, projectDefault, ownerDefault string) (
+	handoffChoice, error) {
+	claude, ok := providerInfo(catalog, apitypes.ProviderClaude)
+	var auths []apitypes.ClaudeAuth
+	if ok {
+		auths = claude.ClaudeAuths
+	}
+	var limit *apitypes.UsageLimit
+	if s.UsageLimits != nil {
+		if answer, err := s.UsageLimits(ctx); err == nil {
+			limit = fableLimit(answer)
+		}
+	}
+	family := specFamily(auths, limit, s.now())
+	if family == "fable" || family == "opus" {
+		if c, ok := specFamilyChoice(catalog, family); ok {
+			return c, nil
+		}
+	}
+	if c, ok := storedChoice(catalog, projectDefault, ownerDefault, specEligible); ok {
+		return c, nil
+	}
+	return handoffChoice{}, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,
+		"no model that can write a spec can run: check the stored keys")
+}
+
+// buildChoice is the model a build handoff starts on: the project's default, then the owner's, then the catalog's,
+// skipping compositions and models no available provider offers.
+func buildChoice(catalog apitypes.AgentCatalog, projectDefault, ownerDefault string) (handoffChoice, error) {
+	if c, ok := storedChoice(catalog, projectDefault, ownerDefault, buildEligible); ok {
+		return c, nil
+	}
+	return handoffChoice{}, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,
+		"no agent can run a session: no model of the catalog is available")
+}
+
+// providerInfo is the catalog's entry of provider p.
+func providerInfo(cat apitypes.AgentCatalog, p apitypes.Provider) (apitypes.ProviderInfo, bool) {
+	for _, info := range cat.Providers {
+		if info.Provider == p {
+			return info, true
+		}
+	}
+	return apitypes.ProviderInfo{}, false
+}
+
+// specEligible: a spec session may run on this model now: it writes specs and can be reviewed.
+func specEligible(p apitypes.ProviderInfo, m apitypes.ModelInfo) bool { return p.Available && m.Spec }
+
+// buildEligible: a build session may run on any model of an available provider; compositions are skipped by the lookup.
+func buildEligible(apitypes.ProviderInfo, apitypes.ModelInfo) bool { return true }
+
+// findAvailableModel is the model id offered by an available provider that passes eligible, the first provider in
+// catalog order. Compositions are skipped.
+func findAvailableModel(cat apitypes.AgentCatalog, id string,
+	eligible func(apitypes.ProviderInfo, apitypes.ModelInfo) bool) (handoffChoice, bool) {
+	if id == "" {
+		return handoffChoice{}, false
+	}
+	for _, p := range cat.Providers {
+		if !p.Available {
+			continue
+		}
+		for _, m := range p.Models {
+			if m.ID == id && eligible(p, m) {
+				return handoffChoice{p, m}, true
+			}
+		}
+	}
+	return handoffChoice{}, false
+}
+
+// storedChoice is defaultChoice without the browser's remembered pick: the stored defaults through eligible, else the
+// first available provider's default or first eligible model.
+func storedChoice(cat apitypes.AgentCatalog, projectDefault, ownerDefault string,
+	eligible func(apitypes.ProviderInfo, apitypes.ModelInfo) bool) (handoffChoice, bool) {
+	for _, id := range []string{projectDefault, ownerDefault} {
+		if c, ok := findAvailableModel(cat, id, eligible); ok {
+			return c, true
+		}
+	}
+	for _, p := range cat.Providers {
+		if !p.Available {
+			continue
+		}
+		if p.DefaultModel != "" {
+			for _, m := range p.Models {
+				if m.ID == p.DefaultModel && eligible(p, m) {
+					return handoffChoice{p, m}, true
+				}
+			}
+		}
+		for _, m := range p.Models {
+			if eligible(p, m) {
+				return handoffChoice{p, m}, true
+			}
+		}
+	}
+	return handoffChoice{}, false
+}
+
+// specFamilyChoice is the Claude catalog model of that family that can write a spec now.
+func specFamilyChoice(cat apitypes.AgentCatalog, family string) (handoffChoice, bool) {
+	p, ok := providerInfo(cat, apitypes.ProviderClaude)
+	if !ok || !p.Available {
+		return handoffChoice{}, false
+	}
+	prefix := fablePrefix
+	if family == "opus" {
+		prefix = opusPrefix
+	}
+	for _, m := range p.Models {
+		if strings.HasPrefix(m.ID, prefix) && m.Spec {
+			return handoffChoice{p, m}, true
+		}
+	}
+	return handoffChoice{}, false
+}
+
+// defaultMode is the mode a new session starts in: plan when the catalog offers it, else the first it lists.
+func defaultMode(cat apitypes.AgentCatalog) apitypes.PermissionMode {
+	if slices.Contains(cat.Modes, apitypes.PermissionModePlan) {
+		return apitypes.PermissionModePlan
+	}
+	if len(cat.Modes) > 0 {
+		return cat.Modes[0]
+	}
+	return apitypes.PermissionModePlan
+}

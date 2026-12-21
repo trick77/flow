@@ -684,7 +684,8 @@ func (f *recapFolder) add(e event.Event) {
 	switch p := p.(type) {
 	case *event.UserMessage:
 		switch p.Origin {
-		case event.MessageOriginUser, event.MessageOriginParentSession, event.MessageOriginPeerSession:
+		case event.MessageOriginUser, event.MessageOriginParentSession, event.MessageOriginPeerSession,
+			event.MessageOriginHandoff:
 			spec := ""
 			if p.Spec != nil {
 				spec = strings.TrimSpace(p.Spec.Title + "\n" + p.Spec.Plan)
