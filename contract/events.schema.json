@@ -138,6 +138,11 @@
       "description": "Flow's modes, ordered from least to most permissive: plan, auto.",
       "enum": ["plan", "auto"]
     },
+    "SessionKind": {
+      "type": "string",
+      "description": "A session's kind: build builds code, spec plans a change.",
+      "enum": ["build", "spec"]
+    },
     "Effort": {
       "type": "string",
       "description": "The agent's reasoning effort, least to most: low, medium, high, xhigh, max. default: Flow passes none and the agent uses its own (per model). An absent effort reads as default.",
@@ -274,7 +279,7 @@
         "outcome": { "$ref": "#/$defs/ReportOutcome" }
       }
     },
-    "MessageOrigin": { "type": "string", "enum": ["user", "parent_session", "child_report", "peer_session", "plan_reply", "question_reply"] },
+    "MessageOrigin": { "type": "string", "enum": ["user", "parent_session", "child_report", "peer_session", "plan_reply", "question_reply", "handoff"] },
     "Attachment": {
       "type": "object",
       "description": "A reference to an image or a PDF stored with the session; the bytes never travel in a command or an event.",
@@ -307,7 +312,7 @@
         "messageId": { "type": "string" },
         "text": { "type": "string" },
         "origin": { "$ref": "#/$defs/MessageOrigin" },
-        "fromSession": { "type": "string", "description": "The sending session for origin parent_session, child_report and peer_session." },
+        "fromSession": { "type": "string", "description": "The sending session for origin parent_session, child_report, peer_session and handoff." },
         "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } },
         "spec": { "$ref": "#/$defs/MessageSpec", "description": "The approved spec the agent read in front of text; only on a session's first message." },
         "go": { "$ref": "#/$defs/CourseGo", "description": "The owner's word to go through a step (origin user only; at absent): the course keeps it (CourseUpdated.go)." }
@@ -320,7 +325,7 @@
         "messageId": { "type": "string" },
         "text": { "type": "string" },
         "origin": { "$ref": "#/$defs/MessageOrigin" },
-        "fromSession": { "type": "string", "description": "The sending session for origin parent_session, child_report and peer_session." },
+        "fromSession": { "type": "string", "description": "The sending session for origin parent_session, child_report, peer_session and handoff." },
         "front": { "type": "boolean", "description": "Queued at the head, not the tail: a message that interrupts the turn, or a queued one sent now (logged again under its id, which moves it to the head)." },
         "steer": { "type": "boolean", "description": "Handed to the agent, not read yet." },
         "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } },
@@ -695,6 +700,7 @@
         "title": { "type": "string" },
         "repos": { "type": "array", "items": { "type": "string" } },
         "mode": { "$ref": "#/$defs/PermissionMode" },
+        "kind": { "$ref": "#/$defs/SessionKind", "description": "Set only for a handoff: the owner's own session of this kind, started without a parent; absent for a started (child) session." },
         "provider": { "$ref": "#/$defs/Provider", "description": "The provider the started session runs on; absent in a log from before it was written." },
         "model": { "type": "string", "description": "The model the started session runs on; absent in a log from before it was written." }
       }
@@ -853,7 +859,7 @@
         "messageId": { "type": "string" },
         "text": { "type": "string" },
         "origin": { "$ref": "#/$defs/MessageOrigin" },
-        "fromSession": { "type": "string", "description": "The sending session for origin parent_session, child_report and peer_session." },
+        "fromSession": { "type": "string", "description": "The sending session for origin parent_session, child_report, peer_session and handoff." },
         "whenBusy": { "$ref": "#/$defs/WhenBusy" },
         "attachments": { "type": "array", "items": { "$ref": "#/$defs/Attachment" } },
         "report": { "$ref": "#/$defs/ChildReport", "description": "Set for origin child_report: the report this message delivers." },
@@ -940,6 +946,7 @@
         "title": { "type": "string" },
         "repos": { "type": "array", "items": { "type": "string" } },
         "mode": { "$ref": "#/$defs/PermissionMode" },
+        "kind": { "$ref": "#/$defs/SessionKind", "description": "Set only for a handoff: the owner's own session of this kind, started without a parent; absent for a started (child) session." },
         "provider": { "$ref": "#/$defs/Provider", "description": "The provider the started session runs on; absent in a log from before it was written." },
         "model": { "type": "string", "description": "The model the started session runs on; absent in a log from before it was written." }
       }
