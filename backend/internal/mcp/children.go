@@ -28,7 +28,7 @@ const (
 	childNoSession   = "This session cannot start sessions."
 	childBadReply    = "Flow's answer cannot be read."
 	childCreateArgs  = "The arguments do not fit: `title` and `prompt` are non-empty strings, `repos` an array of " +
-		"strings, `provider`, `model`, `mode` and `role` strings."
+		"strings, `provider`, `model`, `mode`, `role` and `kind` strings."
 	childSendArgs   = "The arguments do not fit: `session` and `text` are non-empty strings."
 	childStatusArgs = "The arguments do not fit: `session` is a non-empty string."
 	childListArgs   = "The arguments do not fit: `scope` is \"started\" or \"all\", `query` a string."
@@ -36,7 +36,8 @@ const (
 		"`timeout_seconds` an integer."
 	childCreated = "It reports back as a message when its turn ends. Do not poll; end your turn when nothing " +
 		"else is left to do."
-	childReviewCreated = "It checks the plan and sends no report. Call `wait_for_sessions` with it in this " +
+	childHandoffCreated = "It is the owner's: no report, do not wait for it. Tell the owner it started."
+	childReviewCreated  = "It checks the plan and sends no report. Call `wait_for_sessions` with it in this " +
 		"turn; the answer holds its result."
 	// childReviewsCreated is childReviewCreated for a round of several review sessions.
 	childReviewsCreated = "They check the plan in parallel and send no report. Call `wait_for_sessions` with all of " +
@@ -256,6 +257,7 @@ func (s *server) createSessionTool() tool {
 				"model":    stringProp(""),
 				"mode":     stringProp("Permission mode, never above yours."),
 				"role":     stringProp("`plan-reviewer`: checks a plan, no tools."),
+				"kind":     stringProp("`spec`/`build`: the owner's own session, no report; only if the owner asks in this turn."),
 			},
 			"required": []string{"title", "prompt"},
 		},
@@ -268,19 +270,23 @@ func (s *server) createSessionTool() tool {
 				Model    string   `json:"model"`
 				Mode     string   `json:"mode"`
 				Role     string   `json:"role"`
+				Kind     string   `json:"kind"`
 			}
 			if !decodeArgs(args, &a) || a.Title == nil || *a.Title == "" || a.Prompt == nil || *a.Prompt == "" {
 				return childCreateArgs, true
 			}
 			reply, text, ok := s.relay(ctx, flowdproto.ControlChildCreate, flowdproto.ChildCreate{Title: *a.Title,
 				Prompt: *a.Prompt, Repos: a.Repos, Provider: event.Provider(a.Provider), Model: a.Model,
-				Mode: event.PermissionMode(a.Mode), Role: a.Role}, createHold)
+				Mode: event.PermissionMode(a.Mode), Role: a.Role, Kind: a.Kind}, createHold)
 			if !ok {
 				return text, true
 			}
 			var info flowdproto.ChildInfo
 			if json.Unmarshal(reply.Data, &info) != nil {
 				return childBadReply, true
+			}
+			if a.Kind != "" {
+				return infoLine(info) + "\n" + childHandoffCreated, false
 			}
 			if a.Role != "" {
 				if len(info.Reviews) == 0 {

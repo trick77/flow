@@ -610,6 +610,9 @@ func roundID(reqID string, i int) string {
 func (s *Service) childCreate(ctx context.Context, reqID string, caller Session, in flowdproto.ChildCreate) (
 	flowdproto.ChildInfo, error) {
 	defer s.Lock("children-" + caller.ID)()
+	if in.Kind != "" {
+		return s.handoff(ctx, reqID, caller, in)
+	}
 	if se, err := s.Store.ByClientID(ctx, reqID); err == nil {
 		if se.ParentID == nil || *se.ParentID != caller.ID {
 			return flowdproto.ChildInfo{}, refuse("request id %s is taken", reqID)
