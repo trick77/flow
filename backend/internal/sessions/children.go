@@ -1882,8 +1882,10 @@ func (s *Service) childLook(ctx context.Context, ids []string, last map[string]f
 
 // childLagging reports whether a finished child's host is ahead of its row: after a send_message the row reads done or
 // failed until the follower has mirrored the new turn. The host logs message.user and turn.started before the command
-// returns, so its LastSeq is above the row's until the mirror catches up; a host of a finished child that runs or
-// starts without hello only starts for a command. A command on its way counts as ahead too.
+// returns, so its LastSeq is above the row's until the mirror catches up; a unit still activating without hello is on
+// its way to that. A command under way counts as ahead too, and covers the start phase (the mark is set before the
+// host starts), so a running host that does not answer is not ahead; a hung host would otherwise hold the wait to its
+// timeout.
 func (s *Service) childLagging(ctx context.Context, se Session, warm func() flowdproto.API) bool {
 	if s.isSending(se.ID) {
 		return true
@@ -1896,7 +1898,10 @@ func (s *Service) childLagging(ctx context.Context, se Session, warm func() flow
 	if err != nil || (st.Unit != flowdproto.UnitActive && st.Unit != flowdproto.UnitActivating) {
 		return false
 	}
-	return !st.Hello || st.LastSeq > se.LastSeq
+	if st.Unit == flowdproto.UnitActivating && !st.Hello {
+		return true
+	}
+	return st.LastSeq > se.LastSeq
 }
 
 // childReady reports whether a parent waiting on the session wakes up for it: archived, ended, failed, waiting for the
