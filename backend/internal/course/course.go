@@ -960,6 +960,10 @@ func (f *Fold) apply(e event.Event) {
 			f.cwdLost = f.lastCwd == ""
 		}
 	case *event.ChildStarted:
+		// A handoff is the owner's own session, not a started one: no unit, no review round.
+		if p.Kind != "" {
+			break
+		}
 		// child.started follows its create_session call: the oldest one still waiting is this child's. A plan
 		// reviewer's call stays first until its round is whole: its call ended, or a child not of its round came.
 		if len(f.creates) > 0 && len(f.creates[0].got) > 0 && !f.creates[0].joins(p) {
@@ -1148,8 +1152,12 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		}
 		var in struct {
 			Role string `json:"role"`
+			Kind string `json:"kind"`
 		}
 		_ = json.Unmarshal(p.Input, &in)
+		if in.Kind != "" {
+			break // a handoff: the owner's own session, not a started unit or review
+		}
 		unit := in.Role != agentPlanReview
 		if !unit && f.fromSpec {
 			// Kept in line so the next child.started is matched to its own call, but no check pass.

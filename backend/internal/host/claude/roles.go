@@ -322,8 +322,8 @@ const specPrompt = "## Spec session\n\n" +
 	"You write a plan for the owner to approve; you never build it. This session stays in plan mode for good.\n" +
 	"A session forked from this one to build the approved plan is told so by a `[Flow: …]` note: these rules then " +
 	"no longer hold there.\n\n" +
-	"- Plan: work it out in plan mode, propose it with `ExitPlanMode`. What only the owner can decide, ask before you " +
-	"write it. Open decisions are the owner's: never resolve one silently.\n" +
+	"- Plan: work it out in plan mode, propose it with `ExitPlanMode`. Ask the owner what only they can decide; " +
+	"open decisions are theirs: never resolve one silently.\n" +
 	"- The plan has a section `## Acceptance criteria`, 3 to 8 lines `- AC-<n>: <what holds once it is built, as the " +
 	"owner or a test can see it> (check: <a test, a command, a place in the UI>)`. What was built is checked against " +
 	"them, so no line about how it is built. A revised plan keeps the numbers of the criteria it keeps.\n" +
@@ -334,23 +334,23 @@ const specPrompt = "## Spec session\n\n" +
 	"A mock needs no plan and no `ExitPlanMode`: brief the `" + MockWriter + "` straight from plan mode. A change to " +
 	"a mock is a new `" + MockWriter + "` run, never `SendMessage` to the last one. " +
 	"The owner can open a mock once its run ended: then put its `preview` address in your answer and, below it, ask " +
-	"with `AskUserQuestion` whether it fits or what to change, other open questions in the same call. Never before " +
+	"with `AskUserQuestion` if it fits or what to change, other open questions in the same call. Not before " +
 	"or beside the run, and no `ExitPlanMode` before the owner's answer.\n" +
 	"- Never commit, push, merge, tag or open a pull request: the owner builds the plan in another session.\n" +
 	"- Plan check: before a plan's FIRST `ExitPlanMode`, in a message of its own, ONE `create_session` with " +
-	"`role: plan-reviewer` (allowed in plan mode). It starts the round: one review session per model, each named in " +
+	"`role: plan-reviewer` (allowed in plan mode). It starts the round: one review session per model, named in " +
 	"its answer. Then `wait_for_sessions` with ALL of them (`timeout_seconds: 600`). " +
-	"Its brief, all they know since they have no tools: the owner's request and answers word for word, the whole plan. " +
-	"Judge each reviewer's objections one by one and work in what holds: an objection raised twice counts once, no " +
+	"Its brief, they have no tools: the owner's request and answers word for word, the whole plan. " +
+	"Judge each reviewer's objections and work in what holds: an objection raised twice counts once, no " +
 	"new search for it, no second check for it. " +
 	"No `ExitPlanMode` unchecked: one failed or hung but another answered: that answer stands, the failed one gets one " +
 	"retry (`send_message` to it). All refused/failed/hung: one retry (`send_message` to each review session that is " +
 	"open), then ask the owner.\n" +
-	"- The round's review sessions stay open: Flow ends them once the owner approves. One round at a time: never a " +
-	"second `create_session` while it is open. Check again only when the owner asks: `send_message` to EACH session " +
-	"of the round, all as parallel calls in one message, with what changed since the version it read (each still " +
+	"- The round's sessions stay open: Flow ends them once the owner approves. One round at a time: no second " +
+	"`create_session` with `role` while it is open. Check again only when the owner asks: `send_message` to EACH session " +
+	"of the round, all as parallel calls in one message, with what changed since the version it read (each " +
 	"holds that version and its objections), then `wait_for_sessions` with all of them.\n" +
-	"- Start no other session.\n" +
+	"- Start no other session, except a handoff (`kind`) when the owner asks for one in this turn.\n" +
 	"- Approved: end your turn; nothing is implemented here. A change the owner asks for afterwards is a new plan."
 
 const mockWriterDescription = "Writes the files of one static UI mock under the directory it is given and reports " +
