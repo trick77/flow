@@ -921,6 +921,9 @@ export function runModel(
     const version = v !== undefined && v > 0 ? v : undefined;
     const count =
       s.id === "units" || s.id === "fixes" ? unitCount(c, s.id) : undefined;
+    // A span of units or fixes ends whenever no run is open: a second one is
+    // a gap between runs, no repeat. The runs say when they ran themselves.
+    const repeats = s.id !== "units" && s.id !== "fixes";
     const line: StepLine = {
       step: s,
       key: stepKey(s),
@@ -928,9 +931,9 @@ export function runModel(
       ...stepTime(c, s, spans, now),
       ...(s.model !== undefined && { model: s.model }),
       ...(version !== undefined && { version }),
-      times: passesOf(s, spans),
+      ...(repeats && { times: passesOf(s, spans) }),
       ...(count !== undefined && { units: count }),
-      passes: passRows(c, s, spans, now),
+      passes: repeats ? passRows(c, s, spans, now) : [],
       runs: [],
     };
     return line;

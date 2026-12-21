@@ -395,20 +395,43 @@ describe("runModel steps and passes", () => {
   });
 
   it("marks the pass without an end as running, none of a course at rest", () => {
-    const units = step("units", "running");
+    const gate = step("gate", "running");
     const spans = [
-      span("units", 1, T("13:10"), T("13:30")),
-      span("units", 2, T("13:36")),
+      span("gate", 1, T("13:10"), T("13:30")),
+      span("gate", 2, T("13:36")),
     ];
-    const course: Course = { steps: [units], spans };
-    const [ended, open] = passRows(course, units, spans, NOW);
+    const course: Course = { steps: [gate], spans };
+    const [ended, open] = passRows(course, gate, spans, NOW);
     expect(ended.running).toBeUndefined();
     expect(open).toMatchObject({ ms: 24 * 60_000, running: true });
 
-    const resting = passRows(course, units, spans, undefined)[1];
+    const resting = passRows(course, gate, spans, undefined)[1];
     expect(resting.ms).toBeUndefined();
     expect(resting.running).toBeUndefined();
   });
+
+  it.each(["units", "fixes"] as const)(
+    "takes a gap between the runs of %s for no repeat",
+    (id) => {
+      const course: Course = {
+        steps: [step(id, "done")],
+        spans: [
+          span(id, 1, T("13:10"), T("13:16")),
+          span(id, 2, T("13:17"), T("13:24")),
+        ],
+      };
+      const [line] = runModel(
+        ses({ id: "orch", role: "orchestrator", course }),
+        [],
+        undefined,
+        new Map(),
+        NOW,
+      ).steps;
+      expect(line.passes).toEqual([]);
+      expect(line.times).toBeUndefined();
+      expect(line.ms).toBe(13 * 60_000);
+    },
+  );
 
   describe("what tells that a step runs", () => {
     const only = (course: Course) =>
