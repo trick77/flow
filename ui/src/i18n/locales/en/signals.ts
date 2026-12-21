@@ -62,9 +62,9 @@ export const signals = {
   todayAt: "Today, {{time}}",
   // The five steps Flow sees of a run
   stepPlan: "Plan check",
-  stepBuilding: "Building",
+  stepBuild: "Build",
   stepGate: "Gate",
-  stepDeployed: "Deployed",
+  stepDeploy: "Deploy",
   stepResult: "Result",
   stepCount: "{{n}} of {{total}}",
   notStarted: "Not started",

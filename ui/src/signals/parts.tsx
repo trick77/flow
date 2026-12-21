@@ -122,9 +122,9 @@ export function FindingShort({
 // the agent reported at the end.
 export const stepKeys = [
   "stepPlan",
-  "stepBuilding",
+  "stepBuild",
   "stepGate",
-  "stepDeployed",
+  "stepDeploy",
   "stepResult",
 ] as const;
 
