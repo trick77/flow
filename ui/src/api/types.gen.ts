@@ -1259,6 +1259,12 @@ export interface SessionSummary {
   queued?: number;
   /** Background tasks of the session that run now; 0 when none or unknown. Never negative. */
   backgroundTasks: number;
+  /**
+   * The session rests (status done) on a reply that leaves something to the owner, a question in plain
+   * text for one, as the decision model read it. Gone with the next turn; never set on a session another
+   * one started.
+   */
+  asksOwner?: boolean;
   turnStartedAt?: string;
   /**
    * While a turn runs: what the agent does, in a few words the helper model made of its latest text (at

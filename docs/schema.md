@@ -1303,6 +1303,7 @@ Go types:
 | `ended_at` | TEXT | yes |  |  |
 | `queued_ids` | TEXT | yes |  |  |
 | `signal_target_id` | TEXT | yes |  |  |
+| `owner_ask_seq` | INTEGER | no | `0` |  |
 
 Foreign keys:
 
@@ -2117,6 +2118,7 @@ erDiagram
         TEXT ended_at
         TEXT queued_ids
         TEXT signal_target_id
+        INTEGER owner_ask_seq
     }
     signal_deliveries {
         TEXT id PK

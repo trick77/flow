@@ -3336,13 +3336,21 @@ question per call: a choice with a confidence, or a predicate's probability; `in
 Shadow phase (now): Flow asks, records what it would do and what the agent did, and steers nothing. The pairs set
 the thresholds before Flow takes a transition itself (then the course-wide guard refuses out-of-order calls).
 
+One answer shows: `open_decision` at 0.8 or more writes the turn's end to `sessions.owner_ask_seq`, and the summary says
+`asksOwner` while that is still the last turn's end, so the sidebar and the factory view call the owner for a question
+asked in plain text. An undecided answer, a refusal or a failed call shows nothing. A display only: no step, guard or
+note hangs on it. The first 444 decisions (15. to 21.12.2026) are why it is this one: 203 of 221 were clear, while of
+the 11 sure answers to `scope_change` 10 read Flow's own merge button as a change of the spec. A session with a pull
+request open and not merged is not called waiting by that alone: Flow does not see a merge made on GitHub, so it
+would wait for good.
+
 - Questions (`internal/coursemachine`): `mock_review_reply`, the owner's message in a spec session while the mock
   review runs, or the question dialog answered first in that round (approve → plan, change → mock, question → stay); `scope_change`, the owner's message in a build from a
-  spec, not the first one that carries the spec (correction → build, scope_change → revision); `unit_report`, an
+  spec, not the first one that carries the spec nor one with a `go` (a button's, its meaning is known) (correction → build, scope_change → revision); `unit_report`, an
   implementer's handback or the report of a started session the course counts as a unit (a review session's verdict
   is none) in a build from a spec (complete → code review, or units while others run; partial, failed → units;
-  blocked → owner); `open_decision`, the agent's last text of a turn in either
-  (does it leave a decision to the owner → owner, else agent).
+  blocked → owner); `open_decision`, the agent's last text of a turn in any
+  session the owner talks to, from a spec or not (does it leave a decision to the owner → owner, else agent).
 - Below the threshold (global 0.8: a choice's confidence; a predicate's probability at least 0.8 or at most 0.2)
   or refused: the owner decides. One mechanism for "when to ask the owner".
 - What the agent did (`actual`): read from the events after the ask. mock: the mock's round went up; plan: the plan
@@ -3354,8 +3362,8 @@ the thresholds before Flow takes a transition itself (then the course-wide guard
 - Server only (`internal/decisions`): one more meter in the follower's fan-out (`sessions.Meters`). Observe never
   fails and never waits: a question is a row (`course_decisions`, unique by session, seq, question, so a replayed
   event asks nothing twice), queued (64, two asked at a time, 60 s each); a full queue records it `failed`
-  `dropped`. Sessions' hosts stay untouched: no key and no OpenAI egress in the sandbox. Workers' sessions and builds
-  not from a spec are not observed.
+  `dropped`. Sessions' hosts stay untouched: no key and no OpenAI egress in the sandbox. Workers' sessions are
+  not observed; a build not from a spec is asked `open_decision` alone.
 - Up to 6000 characters of each text, redacted (`redact.String`), go to OpenAI; a longer one keeps its first 2000
   and its end, where a report or reply puts its conclusion. Every call is a helper call in the ledger (task = the
   question; one past its deadline too, class `timeout`; only one cut off by the shutdown is not), its cost the input

@@ -323,6 +323,9 @@ otherwise; an open revision raises the build's group like a started session, and
 the build's row to Unseen and keeps it off the `settled` one (a done one already approved is being delivered and
 does not); the folded row shows the revision's status only where its own says no more (idle, a seen done; a failed
 revision also over the build's own done); a built spec or sent revision rests whatever its status says.
+A done session whose last reply asks the owner in plain text (`asksOwner`, the decision model's reading: architecture.md,
+"Course decisions") stands in Needs you as "Waiting", seen or not, until the owner writes or sets it aside. Its
+background tasks, a busy child and a release in CI go first; an approved spec waits on the choice of its build alone.
 
 ## Course
 

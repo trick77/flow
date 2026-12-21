@@ -1,7 +1,7 @@
 // Package decisions is the course's shadow phase (docs/architecture.md, "Course decisions"): at the transitions free
 // text decides, Flow asks the decision model (internal/decide), records the transition it would take
 // (internal/coursemachine) and what the agent did, and steers nothing. The pairs calibrate the thresholds before
-// Flow takes the transitions itself.
+// Flow takes the transitions itself. One answer shows already: a reply that leaves something to the owner (AsksOwner).
 package decisions
 
 import (
@@ -73,6 +73,9 @@ type Observer struct {
 	Asker  Asker
 	Lookup func(ctx context.Context, id string) (Info, error)
 	Log    *slog.Logger
+	// AsksOwner is told that the reply a turn ended with leaves something to the owner; seq is that turn.ended's.
+	// Optional, set before Start.
+	AsksOwner func(ctx context.Context, sessionID string, seq int64)
 	// Now is the clock; time.Now by default.
 	Now func() time.Time
 
@@ -89,6 +92,7 @@ type job struct {
 	id        int64
 	sessionID string
 	projectID string
+	seq       int64
 	q         coursemachine.Question
 	input     string
 	facts     coursemachine.Facts
@@ -233,6 +237,10 @@ func (o *Observer) ask(ctx context.Context, j job) {
 	if err := o.Store.Answer(ctx, d); err != nil {
 		o.logger().Warn("decisions: recording an answer", "id", j.id, "err", err)
 	}
+	// Only a sure yes: an undecided answer reads as the owner's in Expect, which here would call them for nothing.
+	if j.q == coursemachine.OpenDecision && !a.Refused && a.Probability >= coursemachine.Threshold && o.AsksOwner != nil {
+		o.AsksOwner(ctx, j.sessionID, j.seq)
+	}
 }
 
 // Forget implements sessions.Meter.
@@ -318,10 +326,9 @@ type run struct {
 	told bool
 }
 
-// observed reports whether the session's course is one the questions are about.
-func (st *state) observed() bool {
-	return !st.info.Worker && (st.info.Kind == "spec" || st.info.FromSpec)
-}
+// steered reports whether the session's course is one the course's questions are about. open_decision is asked of
+// every session the owner talks to.
+func (st *state) steered() bool { return st.info.Kind == "spec" || st.info.FromSpec }
 
 // askNow is a question an event raised.
 type askNow struct {
@@ -332,8 +339,15 @@ type askNow struct {
 
 // apply takes e into st, records the acts it shows, and returns the questions it raises. Under o.mu.
 func (o *Observer) apply(st *state, e event.Event, p any) []askNow {
-	if !st.observed() {
+	if st.info.Worker {
 		return nil
+	}
+	switch p.(type) {
+	case *event.TurnStarted, *event.AssistantText, *event.TurnEnded:
+	default:
+		if !st.steered() {
+			return nil
+		}
 	}
 	var asks []askNow
 	switch p := p.(type) {
@@ -355,7 +369,8 @@ func (o *Observer) apply(st *state, e event.Event, p any) []askNow {
 		if p.Origin == event.MessageOriginUser {
 			o.act(st, e, coursemachine.MockReviewReply, coursemachine.Stay)
 		}
-		if p.Origin != event.MessageOriginUser || p.Spec != nil || strings.TrimSpace(p.Text) == "" {
+		// A go is a button's message: what it means is known, and the model took it for a change of scope.
+		if p.Origin != event.MessageOriginUser || p.Spec != nil || p.Go != nil || strings.TrimSpace(p.Text) == "" {
 			break
 		}
 		switch {
@@ -490,7 +505,8 @@ func (o *Observer) begin(ctx context.Context, st *state, se metering.Session, e 
 	}
 	o.mu.Unlock()
 	select {
-	case o.queue <- job{id: id, sessionID: se.ID, projectID: se.ProjectID, q: a.q, input: a.input, facts: a.facts}:
+	case o.queue <- job{id: id, sessionID: se.ID, projectID: se.ProjectID, seq: e.Seq, q: a.q,
+		input: a.input, facts: a.facts}:
 	default:
 		if err := o.Store.Fail(ctx, id, "dropped", o.now()); err != nil && ctx.Err() == nil {
 			o.logger().Warn("decisions: recording a dropped question", "id", id, "err", err)

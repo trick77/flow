@@ -466,8 +466,8 @@ func TestSpecImplementerNoUnit(t *testing.T) {
 
 func TestNotObserved(t *testing.T) {
 	for name, info := range map[string]Info{
-		"plain build": {Kind: "build"},
-		"worker":      {Kind: "build", FromSpec: true, Worker: true},
+		"worker":       {Kind: "build", FromSpec: true, Worker: true},
+		"plain worker": {Kind: "build", Worker: true},
 	} {
 		f := newFixture(t, info, &asker{})
 		f.send(event.KindMessageUser, event.UserMessage{Origin: event.MessageOriginUser, Text: "do more"})
@@ -475,6 +475,59 @@ func TestNotObserved(t *testing.T) {
 		f.send(event.KindTurnEnded, event.TurnEnded{})
 		if n := f.store.count(); n != 0 {
 			t.Errorf("%s: %d questions", name, n)
+		}
+	}
+}
+
+// A build without a spec is asked about its final reply alone, never about its messages or units.
+func TestPlainBuildAsksOpenDecisionOnly(t *testing.T) {
+	f := newFixture(t, Info{Kind: "build"}, &asker{answers: map[string]decide.Answer{
+		"open_decision": {Probability: 0.1}}})
+	f.send(event.KindMessageUser, event.UserMessage{Origin: event.MessageOriginUser, Text: "do more"})
+	f.send(event.KindTurnStarted, event.TurnStarted{})
+	f.send(event.KindToolStarted, event.ToolStarted{ToolID: "t1", Kind: event.ToolKindSubagent, AgentType: "implementer"})
+	f.send(event.KindToolFinished, event.ToolFinished{ToolID: "t1", Output: "all done"})
+	f.send(event.KindAssistantText, event.AssistantText{Text: "Done."})
+	end := f.send(event.KindTurnEnded, event.TurnEnded{})
+	f.answered(end, coursemachine.OpenDecision)
+	if n := f.store.count(); n != 1 {
+		t.Errorf("%d questions, want the final reply's alone", n)
+	}
+}
+
+// A go is no text to read: its button says what it means.
+func TestGoAsksNothing(t *testing.T) {
+	f := newFixture(t, Info{Kind: "build", FromSpec: true}, &asker{})
+	f.send(event.KindMessageUser, event.UserMessage{Origin: event.MessageOriginUser, Text: "Merge #1, release and deploy.",
+		Go: &event.CourseGo{Through: event.CourseGoThroughDeploy}})
+	if n := f.store.count(); n != 0 {
+		t.Errorf("%d questions about a go", n)
+	}
+}
+
+// Only a sure yes tells that a reply asks the owner: a no, an undecided answer and a refusal do not.
+func TestAsksOwner(t *testing.T) {
+	for name, c := range map[string]struct {
+		a    decide.Answer
+		want bool
+	}{
+		"yes":       {decide.Answer{Probability: 0.8}, true},
+		"undecided": {decide.Answer{Probability: 0.79}, false},
+		"no":        {decide.Answer{Probability: 0.1}, false},
+		"refused":   {decide.Answer{Probability: 0.9, Refused: true}, false},
+	} {
+		o := &Observer{Store: newMem(), Asker: &asker{answers: map[string]decide.Answer{"open_decision": c.a}}}
+		id, _, _ := o.Store.Ask(t.Context(), Decision{SessionID: "s1", Seq: 7, Question: "open_decision"})
+		var got []int64
+		o.AsksOwner = func(_ context.Context, sessionID string, seq int64) {
+			if sessionID != "s1" {
+				t.Errorf("%s: session %q", name, sessionID)
+			}
+			got = append(got, seq)
+		}
+		o.ask(t.Context(), job{id: id, sessionID: "s1", seq: 7, q: coursemachine.OpenDecision, input: "x"})
+		if c.want != (len(got) == 1 && got[0] == 7) || !c.want && len(got) != 0 {
+			t.Errorf("%s: told %v, want %v", name, got, c.want)
 		}
 	}
 }

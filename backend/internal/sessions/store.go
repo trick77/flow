@@ -159,6 +159,8 @@ type Store interface {
 	// RequestDelivered moves a request from answered to delivered; any other id or state is left as it is.
 	RequestDelivered(ctx context.Context, id string) error
 	MarkSeen(ctx context.Context, id string, seq int64) error
+	// OwnerAsked records that the reply of the turn that ended at seq asks the owner; an older seq changes nothing.
+	OwnerAsked(ctx context.Context, id string, seq int64) error
 	// SettleIdle sets aside (settled_at = now) every session quiet since before that nothing keeps in the main
 	// list: no child, not archived, not set aside already, not pinned, seen, idle, done or failed, and not brought
 	// back by the owner since before, and every child not archived idle, done or failed. Returns their ids.

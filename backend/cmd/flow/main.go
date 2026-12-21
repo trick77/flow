@@ -620,6 +620,9 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		}
 	}
 	svc := sessionService(db, projectStore, manager, hub, obs)
+	if obs != nil {
+		obs.AsksOwner = svc.AsksOwner
+	}
 	// Before anything that may call a hook starts (the janitor, Reconcile, the followers, gh.Run).
 	p, err := previews(svc, manager)
 	if err != nil {

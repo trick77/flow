@@ -66,6 +66,7 @@ type Session struct {
 	SeenSeq         int64
 	LastSeq         int64
 	TurnEndSeq      int64      // seq of the last mirrored turn.ended; 0: none yet
+	OwnerAskSeq     int64      // seq of the last turn.ended whose reply asks the owner (asksOwner); 0: none
 	TurnInterrupted bool       // the last turn ended interrupted, none started since
 	Recap           string     // consolidated recap of all entries; "": none yet
 	RecapSeq        int64      // the log is recapped up to this seq
