@@ -831,6 +831,46 @@ func TestChildWait_commandUnderWay(t *testing.T) {
 	}
 }
 
+// A held command that starts its host counts as a command under way too: the wait's look sees working over the start
+// and the row's result again once the start failed.
+func TestChildWait_heldCommandUnderWay(t *testing.T) {
+	r := childLookRig(t)
+	if err := r.svc.Store.ApplyMirror(t.Context(), "c1", Mirror{LastSeq: 10, Status: "done",
+		LastText: "before", SetLastText: true}); err != nil {
+		t.Fatal(err)
+	}
+	entered, release := make(chan struct{}, 1), make(chan struct{})
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: &heldStart{stateAPI: stateAPI{API: r.sb.api,
+		st: flowdproto.SessionState{Unit: flowdproto.UnitActive, Hello: true, LastSeq: 10}},
+		entered: entered, release: release, fail: errors.New("host did not come up")}}
+	res := make(chan error, 1)
+	ctx := waittest.Context(t)
+	go func() {
+		_, _, err := r.svc.CommandHeld(ctx, "c1", "now1", event.CmdMessageSendNow,
+			event.MessageSendNow{MessageID: "m1"}, true, false)
+		res <- err
+	}()
+	waittest.Recv(t, "the host start", entered)
+	got, ready, seqs := lookChild(t, r)
+	if ready != 0 || len(got) != 1 || got[0].Status != event.SessionStatusWorking || got[0].LastText != "" {
+		t.Errorf("held command under way: ready %d %+v", ready, got)
+	}
+	if _, ok := seqs["c1"]; ok {
+		t.Errorf("held command under way in seqs: %v", seqs)
+	}
+	close(release)
+	if err := waittest.Recv(t, "the command's answer", res); err == nil {
+		t.Error("the held command answered without the start's error")
+	}
+	got, ready, seqs = lookChild(t, r)
+	if ready != 1 || len(got) != 1 || got[0].Status != event.SessionStatusDone || got[0].LastText != "before" {
+		t.Errorf("after the failed start: ready %d %+v", ready, got)
+	}
+	if _, ok := seqs["c1"]; !ok {
+		t.Errorf("after the failed start not in seqs: %v", seqs)
+	}
+}
+
 // end has Flow decide a child.end of target asked by caller.
 func end(t *testing.T, r *rig, caller, target string) flowdproto.ControlReply {
 	t.Helper()

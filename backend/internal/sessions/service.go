@@ -2726,6 +2726,11 @@ func (s *Service) commandHeldLocked(ctx context.Context, id string, c event.Comm
 		}
 	}
 	defer s.markSend()() // as hostForCommand: to the host's answer, not only its start
+	// A command that changes the spec counts as under way before its host starts: a wait's look (childLook, takes no
+	// session lock) must see it while the host starts. The lock is held to the answer, so specBusy never sees it.
+	if changesSpec(kind) {
+		defer s.markSending(id)()
+	}
 	api, started, err := s.ensureHost(ctx, id, event.ResumeReasonCommand, mayStart)
 	if !mayStart && (errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrNotFound)) {
 		return flowdproto.CommandResult{}, false, nil
