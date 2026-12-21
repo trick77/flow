@@ -304,14 +304,17 @@ func TestRole_deployRules(t *testing.T) {
 	}
 }
 
-// Every orchestrator text ends a finished task with the same short answer: release notes, own decisions, open
-// points, the acceptance check's leftovers among the open ones, nothing after it.
+// Every orchestrator text ends a finished task with the same short answer: release notes (the state of the
+// work while it is not merged), own decisions, open points, the acceptance check's leftovers among the open ones,
+// nothing after it.
 func TestRole_wrapUp(t *testing.T) {
 	t.Parallel()
 	wanted := []string{"when you call a task that changed code done",
+		"only once the change is on the default branch, before that State instead (",
+		"Merged later → the wrap-up again, now with the release notes.",
 		"any deploy, release or merge the owner wanted has passed", "a failed one is not done",
-		"your last answer is three short blocks", "at most 5 each", "Release notes (",
-		"Decisions (what you decided on your own", "Open (what is left", "changed, not_checked and extras, follow-ups), every item",
+		"your last answer is three short blocks", "no file or commit detail; at most 5)", "Release notes (",
+		"Decisions (what you decided on your own, with the reason; at most 5)", "Open (what is left", "changed, not_checked and extras, follow-ups), every item",
 		"Nothing after it.", "An answer to a question is no wrap-up."}
 	for _, agents := range [][]flowdproto.AgentSpec{{{Name: "implementer", Model: "m"}}, nil} {
 		for _, fromSpec := range []bool{false, true} {
