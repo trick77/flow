@@ -100,7 +100,8 @@ func TestSpecRole(t *testing.T) {
 		"`role: plan-reviewer`", "`wait_for_sessions`", "the owner's request and answers word for word, the whole plan",
 		"Flow ends them once the owner approves", "ONE `create_session`", "`wait_for_sessions` with ALL of them",
 		"an objection raised twice counts once", "that answer stands", "`send_message` to EACH session of the round, " +
-			"all as parallel calls in one message", "never a second `create_session` while it is open", "Start no other session",
+			"all as parallel calls in one message", "no second `create_session` with `role` while it is open",
+		"Start no other session, except a handoff (`kind`) when the owner asks for one in this turn",
 		"`mock-writer`", "in `.scratch/mock/` of the worktrees' parent directory, never in a worktree", "Approved: end your turn",
 		"A mock needs no plan and no `ExitPlanMode`", "a new `mock-writer` run, never `SendMessage` to the last one",
 		"then put its `preview` address in your answer", "no `ExitPlanMode` before the owner's answer",
