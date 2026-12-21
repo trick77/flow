@@ -309,7 +309,8 @@ const works = (status: SessionSummary["status"]) =>
 // frozen spec (specFrozen): the server takes no message there, its build
 // carries on, so its course waits on nobody whatever step it last stood at.
 // So does a spec session at rest in which nothing began yet: it was only
-// talked with, there is no plan to decide.
+// talked with, there is no plan to decide. A failed one goes on with the
+// owner's reply only.
 export function now(
   session: Pick<
     SessionSummary,
@@ -373,7 +374,12 @@ export function now(
       step,
       since: stepOf(c, "merge", ci.repo)?.at,
     };
-  if (session.kind === "spec" && step?.id === "plan" && !c.steps.some(begins))
+  if (
+    session.kind === "spec" &&
+    session.status !== "failed" &&
+    step?.id === "plan" &&
+    !c.steps.some(begins)
+  )
     return undefined;
   return step && { mode: "you", why: "stopped", step, since: idle };
 }
