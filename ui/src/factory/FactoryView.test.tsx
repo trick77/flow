@@ -365,7 +365,7 @@ describe("FactoryView", () => {
 
   it("words a duration as one, beside the times of day", () => {
     const run = builtRun();
-    run.steps[2].passes = [
+    run.steps[1].passes = [
       pass(1),
       pass(2, { end: undefined, ms: 24 * 60_000, running: true }),
     ];
@@ -383,11 +383,13 @@ describe("FactoryView", () => {
     render(view({ run }));
     const units = stepRow("Units");
     expect(units.querySelector("summary")).toHaveTextContent(/29m so far/);
-    const kid = (text: string) => within(units).getByText(text).closest("li");
-    expect(kid("Pass 1")).toHaveTextContent(/13:19·took 4m$/);
-    expect(kid("Pass 2")).toHaveTextContent(/13:29·24m so far$/);
-    expect(kid("U1")).toHaveTextContent(/Done 13:51.*·took 14m/);
-    expect(kid("U3")).toHaveTextContent(/·9m so far/);
+    const kid = (row: HTMLElement, text: string) =>
+      within(row).getByText(text).closest("li");
+    const check = stepRow("Plan check");
+    expect(kid(check, "Pass 1")).toHaveTextContent(/13:19·took 4m$/);
+    expect(kid(check, "Pass 2")).toHaveTextContent(/13:29·24m so far$/);
+    expect(kid(units, "U1")).toHaveTextContent(/Done 13:51.*·took 14m/);
+    expect(kid(units, "U3")).toHaveTextContent(/·9m so far/);
     expect(stepRow("Code review").querySelector(".s")).toHaveTextContent(
       /^Took 5m$/,
     );
