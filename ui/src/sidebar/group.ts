@@ -192,10 +192,10 @@ export function endedSpec(row: Row): SessionSummary | undefined {
 // rowSection is the main session's section, raised by a child that waits for
 // the owner or works; how a child ended counts for nothing, but an open
 // revision's unseen end. A steered course that waits on the owner (the row
-// says waits) asks as a status's wait does: no status carries it, and a
-// quiet limit must never hide it.
+// says waits) asks as a status's wait does, and so does a reply that asks
+// (replyAsks): no status carries them, and a quiet limit must never hide them.
 export function rowSection(row: Row): SectionId {
-  if (courseWaits(row)) return "needs";
+  if (courseWaits(row) || replyAsks(row)) return "needs";
   let best = SECTION_ORDER.indexOf(ownSection(row.session));
   for (const c of row.children) {
     if (!childBusy(c)) continue;
@@ -234,6 +234,7 @@ export function steeredNow(row: Row): Now | undefined {
       kind: s.kind,
       builtBy: s.builtBy,
       revisionSentAt: s.revisionSentAt,
+      asksOwner: s.asksOwner,
     },
     row.children.filter(isChild),
   );
@@ -249,14 +250,27 @@ function courseWaits(row: Row): boolean {
   return n?.mode === "you" && (n.why === "refused" || n.why === "stopped");
 }
 
+// replyAsks: the main session rests on a reply that asks the owner in plain
+// text (asksOwner), which its status does not say. Work that still runs goes
+// first (its own background tasks, a child, a steered course's release in
+// CI), and a spec past its approval waits on the choice of its build alone.
+function replyAsks(row: Row): boolean {
+  const s = row.session;
+  if (!s.asksOwner || shownStatus(s) !== "done") return false;
+  if (isSpec(s) && (s.specApprovedAt || specFrozen(s))) return false;
+  if (row.children.some(childBusy)) return false;
+  return !s.course || s.course.ship === true || steeredNow(row)?.mode === "you";
+}
+
 // rowStatus is the status a main row shows: its own, unless a child's is more
 // urgent. Open, a working child says so on its own line; one that waits for
 // the owner shows on the main row all the same: the main session asks. A
 // folded row with nothing more to say (shownEnded) shows how an open revision
-// ended. A steered course that waits on the owner (courseWaits) says so above
-// all of it but a status's own wait, which now() reports too.
+// ended. A steered course that waits on the owner (courseWaits) and a reply
+// that asks (replyAsks) say so above all of it but a status's own wait, which
+// now() reports too.
 export function rowStatus(row: Row, open = false): RowState {
-  if (courseWaits(row)) return "waits";
+  if (courseWaits(row) || replyAsks(row)) return "waits";
   const own = shownStatus(row.session);
   const busy = busyChild(row)?.child;
   if (busy === undefined) {

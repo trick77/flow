@@ -71,7 +71,8 @@ export function waitOf(
   const planned = stepOf(course, "plan") !== undefined;
   if (asks?.why === "plan" && planned && plan?.open) return { kind: "plan" };
   if (planned && staleCheck(course)) return { kind: "recheck" };
-  if (now === undefined && o.idle && !o.sending && deployOffered(course))
+  const through = now === undefined || now.why === "asked";
+  if (through && o.idle && !o.sending && deployOffered(course))
     return { kind: "deploy", offer: true };
   if (!asks || !o.idle || !asks.step) return undefined;
   const at = asks.step;

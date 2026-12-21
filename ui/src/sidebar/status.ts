@@ -1,8 +1,8 @@
 import type { SessionStatus, SessionSummary } from "../api/types.gen";
 
 // RowState is a status as a row shows it: a session's, or waits: its steered
-// course waits on the owner while no turn runs (rowStatus), which no session
-// status carries.
+// course waits on the owner while no turn runs, or its last reply asks them
+// (rowStatus), which no session status carries.
 export type RowState = SessionStatus | "waits";
 
 const statusKeys = {
