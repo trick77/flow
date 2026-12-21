@@ -3975,6 +3975,24 @@ func (s *Service) workplace(ctx context.Context, se Session) (branch string, wts
 	return se.Branch, wts, nil
 }
 
+// asksOwner reports whether se rests on a reply that asks the owner. A turn the owner interrupted asks nothing, a
+// started session's reply is its parent's.
+func asksOwner(se Session) bool {
+	return se.OwnerAskSeq > 0 && se.OwnerAskSeq == se.TurnEndSeq && se.Status == string(event.SessionStatusDone) &&
+		!se.TurnInterrupted && se.ParentID == nil && se.ArchivedAt == nil
+}
+
+// AsksOwner takes the decision model's word that the reply of the turn that ended at seq asks the owner.
+func (s *Service) AsksOwner(ctx context.Context, id string, seq int64) {
+	if err := s.Store.OwnerAsked(ctx, id, seq); err != nil {
+		if ctx.Err() == nil && !errors.Is(err, ErrNotFound) {
+			s.Log.Warn("recording that a reply asks the owner", "session", id, "seq", seq, "err", err)
+		}
+		return
+	}
+	s.Publish(ctx, id)
+}
+
 // summary is Summary with the branch and worktrees the session works in read already (workplace).
 func summary(se Session, branch string, wts []Worktree) apitypes.SessionSummary {
 	sum := apitypes.SessionSummary{ID: se.ID, ProjectID: se.ProjectID, Title: se.Title, TitlePending: se.TitlePending,
@@ -3986,7 +4004,7 @@ func summary(se Session, branch string, wts []Worktree) apitypes.SessionSummary 
 		CreatedAt: se.CreatedAt, Pinned: se.Pinned, Settled: se.SettledAt != nil, ArchivedAt: se.ArchivedAt, EndedAt: se.EndedAt,
 		Recap: se.Recap, RecapAt: se.RecapAt, BackgroundTasks: max(se.BackgroundTasks, 0),
 		ReviewRole: apitypes.ReviewRole(se.ReviewRole), ScheduleID: se.ScheduleID, SignalID: se.SignalID,
-		FromSpec: se.FromSpec}
+		FromSpec: se.FromSpec, AsksOwner: asksOwner(se)}
 	if se.ParentID != nil {
 		sum.ParentID = *se.ParentID
 	}

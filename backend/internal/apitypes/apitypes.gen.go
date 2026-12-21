@@ -1503,8 +1503,11 @@ type SessionSummary struct {
 	// Messages waiting in the session's queue.
 	Queued int `json:"queued,omitempty"`
 	// Background tasks of the session that run now; 0 when none or unknown. Never negative.
-	BackgroundTasks int        `json:"backgroundTasks"`
-	TurnStartedAt   *time.Time `json:"turnStartedAt,omitempty"`
+	BackgroundTasks int `json:"backgroundTasks"`
+	// The session rests (status done) on a reply that leaves something to the owner, a question in plain text for
+	// one, as the decision model read it. Gone with the next turn; never set on a session another one started.
+	AsksOwner     bool       `json:"asksOwner,omitempty"`
+	TurnStartedAt *time.Time `json:"turnStartedAt,omitempty"`
 	// While a turn runs: what the agent does, in a few words the helper model made of its latest text (at most once
 	// a minute). Absent before the first, after the turn, and without a helper model.
 	Doing string `json:"doing,omitempty"`
