@@ -31,9 +31,9 @@ CLAUDE_SHA256_amd64=6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08d
 CLAUDE_SHA256_arm64=c0a351036fc325af165946ea617f801764388bfa24adf211f778fcbcefb5b75c
 
 # OpenCode v2: GitHub releases of anomalyco/opencode, SHA256SUMS (v2 is not on npm, whose latest is 1.x).
-OPENCODE_VERSION=2.6.5
-OPENCODE_SHA256_amd64=cf5c94301005eb2691aa526a1fb5f2295ad87cea960b8c10af1efa3e0857c668
-OPENCODE_SHA256_arm64=4e0eff937a94ea45a354ad91b8de361893e339b6dd8ee75551f2f4ced71bcb00
+OPENCODE_VERSION=2.6.6
+OPENCODE_SHA256_amd64=66c939505a2f03124afbe472501be419ab12c41458563ae09932c8bc6aa5072e
+OPENCODE_SHA256_arm64=503b9673ef2d38ff0ac9253388b9eb51a239d7d11af2fc8388d9872e0a67bba2
 
 # No pin: gh, shellcheck, uv and yq come as their latest GitHub release at build time (provision.sh latest), checked
 # against GitHub's asset digest, their versions in the inventory. Standalone tools nothing in Flow depends on: a
