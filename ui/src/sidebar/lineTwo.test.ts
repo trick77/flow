@@ -298,6 +298,23 @@ describe("lineTwo", () => {
       ).toEqual({ kind: "waiting", status: "plan", text: "p" });
     });
 
+    it("says no plan waits before one is proposed", () => {
+      const talked: Course = {
+        steps: [
+          { id: "plan", state: "pending", round: 1 },
+          { id: "plan_check", state: "pending", round: 1 },
+        ],
+      };
+      expect(
+        lineTwo(row({ course: talked, kind: "spec", status: "done" }), false),
+      ).toEqual({ kind: "none" });
+      expect(lineTwo(row({ course: talked }), false)).toEqual({
+        kind: "waiting",
+        status: "course",
+        line: { station: "planning", step: "plan", say: "step" },
+      });
+    });
+
     it("says a mock to look at and a release next as waits", () => {
       const mock: Course = {
         steps: [

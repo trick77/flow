@@ -442,6 +442,19 @@ describe("a steered course's wait", () => {
     expect(rowStatus(approved)).toBe("idle");
   });
 
+  it("leaves a spec that proposed no plan to its own word", () => {
+    const r = row("done", {
+      steps: [
+        { id: "plan", state: "pending", round: 1 },
+        { id: "plan_check", state: "pending", round: 1 },
+      ],
+    });
+    const spec = { ...r, session: { ...r.session, kind: "spec" as const } };
+    expect(rowStatus(spec)).toBe("done");
+    expect(rowSection(spec)).not.toBe("needs");
+    expect(rowSection(r)).toBe("needs");
+  });
+
   it("puts a row that waits under Needs you, never behind the quiet limit", () => {
     const waits = row("idle", merge("refused"));
     expect(rowSection(waits)).toBe("needs");

@@ -760,7 +760,7 @@ describe("Sidebar", () => {
     );
     // A steered course says its station and step.
     expect(row("crs").querySelector(".s-branch")).toHaveTextContent(
-      /^Planning · Plan waits on you$/,
+      /^Planning · Plan$/,
     );
     expect(row("crs")).not.toHaveTextContent("flow/crs");
     expect(leadRow().querySelector(".s-branch")).toHaveTextContent(

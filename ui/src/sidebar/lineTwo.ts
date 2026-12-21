@@ -150,12 +150,15 @@ const LOOKS = ["refused", "failed", "missing", "stale"] as const;
 // stationLine words now()'s step: a step that wants a
 // look by its stamp (a refused merge waits on the owner too, the line says
 // refused), else the wait on the owner, else the step with its units, or
-// with how far the owner's word goes while it stands (go).
+// with how far the owner's word goes while it stands (go). A session stopped
+// before it proposed a plan names the step alone: no plan waits.
 function stationLine(c: Course, n: Now & { step: CourseStep }): StationLine {
   const st = n.step;
   const at = { station: stationOf(st.id), step: st.id };
   const look = LOOKS.find((l) => l === st.state);
   if (look) return { ...at, say: look };
+  if (n.why === "stopped" && st.id === "plan" && st.state === "pending")
+    return { ...at, say: "step" };
   if (n.mode === "you") {
     const pull = st.id === "merge" ? pullOf(c, st.repo)?.number : undefined;
     return pull ? { ...at, say: "waits", pull } : { ...at, say: "waits" };
