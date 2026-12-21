@@ -91,6 +91,18 @@ const (
 // PermissionModeValues lists every PermissionMode.
 var PermissionModeValues = []PermissionMode{PermissionModePlan, PermissionModeAuto}
 
+// SessionKind: A session's kind: build builds code, spec plans a change.
+type SessionKind string
+
+// SessionKind values.
+const (
+	SessionKindBuild SessionKind = "build"
+	SessionKindSpec  SessionKind = "spec"
+)
+
+// SessionKindValues lists every SessionKind.
+var SessionKindValues = []SessionKind{SessionKindBuild, SessionKindSpec}
+
 // Effort: The agent's reasoning effort, least to most: low, medium, high, xhigh, max. default: Flow passes none
 // and the agent uses its own (per model). An absent effort reads as default.
 type Effort string
@@ -315,10 +327,11 @@ const (
 	MessageOriginPeerSession   MessageOrigin = "peer_session"
 	MessageOriginPlanReply     MessageOrigin = "plan_reply"
 	MessageOriginQuestionReply MessageOrigin = "question_reply"
+	MessageOriginHandoff       MessageOrigin = "handoff"
 )
 
 // MessageOriginValues lists every MessageOrigin.
-var MessageOriginValues = []MessageOrigin{MessageOriginUser, MessageOriginParentSession, MessageOriginChildReport, MessageOriginPeerSession, MessageOriginPlanReply, MessageOriginQuestionReply}
+var MessageOriginValues = []MessageOrigin{MessageOriginUser, MessageOriginParentSession, MessageOriginChildReport, MessageOriginPeerSession, MessageOriginPlanReply, MessageOriginQuestionReply, MessageOriginHandoff}
 
 // Attachment: A reference to an image or a PDF stored with the session; the bytes never travel in a command or
 // an event.
@@ -372,7 +385,7 @@ type UserMessage struct {
 	MessageID string        `json:"messageId"`
 	Text      string        `json:"text"`
 	Origin    MessageOrigin `json:"origin"`
-	// The sending session for origin parent_session, child_report and peer_session.
+	// The sending session for origin parent_session, child_report, peer_session and handoff.
 	FromSession string       `json:"fromSession,omitempty"`
 	Attachments []Attachment `json:"attachments,omitempty"`
 	// The approved spec the agent read in front of text; only on a session's first message.
@@ -386,7 +399,7 @@ type MessageQueued struct {
 	MessageID string        `json:"messageId"`
 	Text      string        `json:"text"`
 	Origin    MessageOrigin `json:"origin"`
-	// The sending session for origin parent_session, child_report and peer_session.
+	// The sending session for origin parent_session, child_report, peer_session and handoff.
 	FromSession string `json:"fromSession,omitempty"`
 	// Queued at the head, not the tail: a message that interrupts the turn, or a queued one sent now (logged again
 	// under its id, which moves it to the head).
@@ -953,6 +966,9 @@ type ChildStarted struct {
 	Title   string         `json:"title"`
 	Repos   []string       `json:"repos"`
 	Mode    PermissionMode `json:"mode"`
+	// Set only for a handoff: the owner's own session of this kind, started without a parent; absent for a started
+	// (child) session.
+	Kind SessionKind `json:"kind,omitempty"`
 	// The provider the started session runs on; absent in a log from before it was written.
 	Provider Provider `json:"provider,omitempty"`
 	// The model the started session runs on; absent in a log from before it was written.
@@ -1164,7 +1180,7 @@ type MessageSend struct {
 	MessageID string        `json:"messageId"`
 	Text      string        `json:"text"`
 	Origin    MessageOrigin `json:"origin"`
-	// The sending session for origin parent_session, child_report and peer_session.
+	// The sending session for origin parent_session, child_report, peer_session and handoff.
 	FromSession string       `json:"fromSession,omitempty"`
 	WhenBusy    WhenBusy     `json:"whenBusy,omitempty"`
 	Attachments []Attachment `json:"attachments,omitempty"`
@@ -1290,6 +1306,9 @@ type ChildStart struct {
 	Title   string         `json:"title"`
 	Repos   []string       `json:"repos"`
 	Mode    PermissionMode `json:"mode"`
+	// Set only for a handoff: the owner's own session of this kind, started without a parent; absent for a started
+	// (child) session.
+	Kind SessionKind `json:"kind,omitempty"`
 	// The provider the started session runs on; absent in a log from before it was written.
 	Provider Provider `json:"provider,omitempty"`
 	// The model the started session runs on; absent in a log from before it was written.

@@ -66,6 +66,10 @@ export const CLAUDE_AUTH_VALUES: readonly ClaudeAuth[] = ["subscription_token", 
 export type PermissionMode = "plan" | "auto";
 export const PERMISSION_MODE_VALUES: readonly PermissionMode[] = ["plan", "auto"];
 
+/** A session's kind: build builds code, spec plans a change. */
+export type SessionKind = "build" | "spec";
+export const SESSION_KIND_VALUES: readonly SessionKind[] = ["build", "spec"];
+
 /**
  * The agent's reasoning effort, least to most: low, medium, high, xhigh, max. default: Flow passes
  * none and the agent uses its own (per model). An absent effort reads as default.
@@ -207,8 +211,8 @@ export interface SessionReported {
   outcome: ReportOutcome;
 }
 
-export type MessageOrigin = "user" | "parent_session" | "child_report" | "peer_session" | "plan_reply" | "question_reply";
-export const MESSAGE_ORIGIN_VALUES: readonly MessageOrigin[] = ["user", "parent_session", "child_report", "peer_session", "plan_reply", "question_reply"];
+export type MessageOrigin = "user" | "parent_session" | "child_report" | "peer_session" | "plan_reply" | "question_reply" | "handoff";
+export const MESSAGE_ORIGIN_VALUES: readonly MessageOrigin[] = ["user", "parent_session", "child_report", "peer_session", "plan_reply", "question_reply", "handoff"];
 
 /**
  * A reference to an image or a PDF stored with the session; the bytes never travel in a command or an
@@ -262,7 +266,7 @@ export interface UserMessage {
   messageId: string;
   text: string;
   origin: MessageOrigin;
-  /** The sending session for origin parent_session, child_report and peer_session. */
+  /** The sending session for origin parent_session, child_report, peer_session and handoff. */
   fromSession?: string;
   attachments?: Attachment[];
   /** The approved spec the agent read in front of text; only on a session's first message. */
@@ -278,7 +282,7 @@ export interface MessageQueued {
   messageId: string;
   text: string;
   origin: MessageOrigin;
-  /** The sending session for origin parent_session, child_report and peer_session. */
+  /** The sending session for origin parent_session, child_report, peer_session and handoff. */
   fromSession?: string;
   /**
    * Queued at the head, not the tail: a message that interrupts the turn, or a queued one sent now
@@ -742,6 +746,11 @@ export interface ChildStarted {
   title: string;
   repos: string[];
   mode: PermissionMode;
+  /**
+   * Set only for a handoff: the owner's own session of this kind, started without a parent; absent for a
+   * started (child) session.
+   */
+  kind?: SessionKind;
   /** The provider the started session runs on; absent in a log from before it was written. */
   provider?: Provider;
   /** The model the started session runs on; absent in a log from before it was written. */
@@ -922,7 +931,7 @@ export interface MessageSend {
   messageId: string;
   text: string;
   origin: MessageOrigin;
-  /** The sending session for origin parent_session, child_report and peer_session. */
+  /** The sending session for origin parent_session, child_report, peer_session and handoff. */
   fromSession?: string;
   whenBusy?: WhenBusy;
   attachments?: Attachment[];
@@ -1025,6 +1034,11 @@ export interface ChildStart {
   title: string;
   repos: string[];
   mode: PermissionMode;
+  /**
+   * Set only for a handoff: the owner's own session of this kind, started without a parent; absent for a
+   * started (child) session.
+   */
+  kind?: SessionKind;
   /** The provider the started session runs on; absent in a log from before it was written. */
   provider?: Provider;
   /** The model the started session runs on; absent in a log from before it was written. */
