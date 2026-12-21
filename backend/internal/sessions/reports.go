@@ -24,7 +24,7 @@ const (
 	// reportTick is how often RunReports looks besides its wakes: the hub drops events when a subscriber's buffer is
 	// full, and a sandbox coming up is no session.updated.
 	reportTick = 5 * time.Second
-	// reportSummaryMax bounds a report's summary in bytes, cut at a rune boundary.
+	// reportSummaryMax bounds a report's summary in bytes, cut at a rune boundary, the cut line included.
 	reportSummaryMax = 4000
 	// reportSendTimeout bounds one report's send.
 	reportSendTimeout = 30 * time.Second
@@ -394,8 +394,21 @@ func (s *Service) report(ctx context.Context, api flowdproto.API, child Session)
 	return true
 }
 
+// reportCutLine is appended to a cut summary; it counts toward reportSummaryMax.
+const reportCutLine = "\n[Flow: cut here. get_status holds the session's last text in full.]"
+
+// cutSummary returns s unchanged up to reportSummaryMax bytes; longer text is cut at a rune boundary so that text and
+// reportCutLine fit within reportSummaryMax.
+func cutSummary(s string) string {
+	if len(s) <= reportSummaryMax {
+		return s
+	}
+	return apitypes.CutBytes(s, reportSummaryMax-len(reportCutLine)) + reportCutLine
+}
+
 // reportSummary is a report's summary: the child's last_text (childText); for a session waiting for the owner with none, what
-// it waits for; for a plan, the plan the turn proposed after it (a blank line between). Cut to reportSummaryMax.
+// it waits for; for a plan, the plan the turn proposed after it (a blank line between). Cut to reportSummaryMax
+// (cutSummary).
 func (s *Service) reportSummary(ctx context.Context, api flowdproto.API, child Session) string {
 	sum := childText(child)
 	if sum == "" {
@@ -413,7 +426,7 @@ func (s *Service) reportSummary(ctx context.Context, api flowdproto.API, child S
 			sum += "\n\n" + plan
 		}
 	}
-	return apitypes.CutBytes(sum, reportSummaryMax)
+	return cutSummary(sum)
 }
 
 // turnPlan is the plan of the last plan.proposed in child's open turn up to its status event, "" for none or a log

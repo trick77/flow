@@ -818,13 +818,18 @@ type ChildInfo struct {
 	LastText string               `json:"lastText,omitempty"`
 	// ReviewRole is what a review session reviews as (ReviewRolePlan; a past one may hold "reviewer"), "" for any other.
 	ReviewRole string `json:"reviewRole,omitempty"`
-	// Ended: the session is archived.
+	// Ended: the session is archived or ended.
 	Ended bool `json:"ended,omitempty"`
 	// Project is set only for child.status and child.list with scope "all", Task and Recap for child.status and
 	// child.list.
 	Project string `json:"project,omitempty"` // the project's name
 	Task    string `json:"task,omitempty"`    // head of the message that started the current or last turn
 	Recap   string `json:"recap,omitempty"`
+	// StartedBy is the id of the session that started this one, set only for child.status and child.list with scope
+	// "all".
+	StartedBy string `json:"startedBy,omitempty"`
+	// Branch is the session's branch, set only for child.status and child.list with scope "all".
+	Branch string `json:"branch,omitempty"`
 	// Reviews are the further review sessions of the same round, set only in child.create's reply to a create with a
 	// role: one review session per model that can read the plan, this one the first.
 	Reviews []ChildInfo `json:"reviews,omitempty"`

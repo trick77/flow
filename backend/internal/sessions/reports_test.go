@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/trick77/ship/kit/waittest"
 
@@ -471,6 +472,39 @@ func idsOf(list []Session) string {
 		ids = append(ids, se.ID)
 	}
 	return strings.Join(ids, ",")
+}
+
+// A summary over reportSummaryMax bytes is cut at a rune boundary with the cut line inside the limit.
+func TestReportSummary_cut(t *testing.T) {
+	line := "\n[Flow: cut here. get_status holds the session's last text in full.]"
+	long := strings.Repeat("x", 3900) + strings.Repeat("é", 100)
+	for _, tc := range []struct {
+		name string
+		in   string
+		cut  bool
+	}{
+		{"long", long, true},
+		{"exact", strings.Repeat("y", reportSummaryMax), false},
+		{"short", "short", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := cutSummary(tc.in)
+			if len(got) > reportSummaryMax || !utf8.ValidString(got) {
+				t.Errorf("cut summary: %d bytes, valid %v", len(got), utf8.ValidString(got))
+			}
+			if tc.cut && !strings.HasSuffix(got, line) {
+				t.Errorf("cut summary does not end with the cut line: %q", got[max(0, len(got)-80):])
+			}
+			if !tc.cut && got != tc.in {
+				t.Errorf("changed: %q", got)
+			}
+		})
+	}
+	r := newRig(t)
+	got := r.svc.reportSummary(t.Context(), nil, Session{Status: "done", LastText: long})
+	if len(got) > reportSummaryMax || !utf8.ValidString(got) || !strings.HasSuffix(got, line) {
+		t.Errorf("report summary: %d bytes, valid %v", len(got), utf8.ValidString(got))
+	}
 }
 
 // A plan's report carries the plan the turn proposed, not an earlier turn's.
