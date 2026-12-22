@@ -17,7 +17,7 @@ const deployFailed = "failed"
 
 // deployLine is the first line of a deploy answer about one run, as sessions' runText writes it:
 // deploy <id> <state> <server> <project>/<service>[ <before> -> <after>].
-var deployLine = regexp.MustCompile(`^deploy (\S+) (done|failed|running) (.+) (\S*)/(\S*)(?: \S+ -> (\S+))?$`)
+var deployLine = regexp.MustCompile(`^deploy (\S+) (done|failed|running) (.+) (\S*)/(\S*)(?: (\S+) -> (\S+))?$`)
 
 // listedRun is a target's last run in the list of targets (sessions' deployTargets): ... last deploy <id> <state>,
 // the state as the agent sent it (spaces kept).
@@ -62,9 +62,10 @@ func provesTarget(c deployCall, output string) bool {
 // carries no marker; a refusal (busy, not deployable, …) started none either.
 const lostAnswer = "(flowd_unreachable)"
 
-// runLine is a run as the first line of a deploy answer names it; after is "" when the line has no versions.
+// runLine is a run as the first line of a deploy answer names it; before and after are "" when the line has no
+// versions, "?" when one is not known.
 type runLine struct {
-	id, state, server, project, service, after string
+	id, state, server, project, service, before, after string
 }
 
 // deployRun reads the run of a deploy answer, ok only when its first line is a run's.
@@ -74,7 +75,8 @@ func deployRun(output string) (runLine, bool) {
 	if m == nil {
 		return runLine{}, false
 	}
-	return runLine{id: m[1], state: m[2], server: m[3], project: m[4], service: m[5], after: m[6]}, true
+	return runLine{id: m[1], state: m[2], server: m[3], project: m[4], service: m[5], before: m[6],
+		after: m[7]}, true
 }
 
 // deployCall is a deploy or deploy_status call running: whether it is a start, when it began, and whether it is stale (it began
@@ -142,10 +144,12 @@ func (f *Fold) listedClaim(output string) (runLine, bool) {
 // listedHealthy finds in a list of targets the session's last run, reported failed, its target now healthy on the
 // version the start asked for: the agent gives up on a container slower than its health check allows, the container
 // comes up all the same, and nothing ever corrects the run. The run is then done. A rolled back target runs another
-// version; a start that asked for none leaves nothing to compare.
+// version; a start that asked for none leaves nothing to compare. Nor does a run from the asked version, or from one
+// not known: the healthy container may be the old one, never replaced.
 func (f *Fold) listedHealthy(output string) (runLine, bool) {
-	asked := f.deployRuns[f.deployedRun].version
-	if f.deployed == nil || f.deployed.State != event.CourseDeployStateFailed || asked == "" {
+	asked, before := f.deployRuns[f.deployedRun].version, f.deployedBefore
+	if f.deployed == nil || f.deployed.State != event.CourseDeployStateFailed || asked == "" || before == "" ||
+		before == "?" || sameVersion(asked, before) {
 		return runLine{}, false
 	}
 	for l := range strings.Lines(output) {
@@ -201,6 +205,7 @@ func (f *Fold) deployFinished(c deployCall, ok bool, output string, m mark, at t
 	}
 	if !found && !c.start {
 		r, found = f.listedHealthy(output)
+		f.deployLate = found
 	}
 	if !found {
 		if c.start && strings.Contains(output, lostAnswer) {
@@ -236,7 +241,7 @@ func (f *Fold) deployFinished(c deployCall, ok bool, output string, m mark, at t
 			f.deployed.State != event.CourseDeployStateFailed) {
 			f.deployFails++ // a run found failed now, not a later answer on one that was already
 		}
-		f.deployedRun = id
+		f.deployedRun, f.deployedBefore = id, r.before
 		f.deployed = &event.CourseDeploy{State: event.CourseDeployState(state), Version: version, Server: r.server,
 			Target: r.project + "/" + r.service, At: at}
 	}
@@ -272,5 +277,5 @@ func (f *Fold) forgetDeploys() {
 	}
 	f.deployRuns = map[string]deployCall{}
 	f.lostStart = nil
-	f.deployed, f.deployedRun = nil, ""
+	f.deployed, f.deployedRun, f.deployedBefore = nil, "", ""
 }

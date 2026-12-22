@@ -225,7 +225,9 @@ func (s *Service) signalDeployed(ctx context.Context, caller Session, run deploy
 
 // signalHealthy tells the signals area of a signal session's failed deploy whose target turns out healthy on the
 // version it asked for: the agent stopped waiting before the container came up. The same rule as the course's
-// listedHealthy: the target's last run is the session's own, and only a passed health check proves it.
+// listedHealthy: the target's last run is the session's own, only a passed health check proves it, and a run from the
+// asked version (or one not known) proves nothing, as the healthy container may be the old one. The run is read for
+// that; one that cannot be read marks nothing.
 func (s *Service) signalHealthy(ctx context.Context, caller Session, pt deploy.ProjectTarget) {
 	t := pt.Target
 	if s.SignalDeployed == nil || caller.SignalTargetID == nil || t.LastDeploy == nil ||
@@ -233,16 +235,27 @@ func (s *Service) signalHealthy(ctx context.Context, caller Session, pt deploy.P
 		return
 	}
 	in, started := s.ownDeploy(caller.ID, t.LastDeploy.ID)
-	if !started || in.Version == "" || in.Server != pt.Server.ID || in.Project != t.Project || in.Service != t.Service ||
-		strings.TrimPrefix(in.Version, "v") != strings.TrimPrefix(t.Version, "v") {
+	asked := strings.TrimPrefix(in.Version, "v")
+	if !started || asked == "" || in.Server != pt.Server.ID || in.Project != t.Project || in.Service != t.Service ||
+		asked != strings.TrimPrefix(t.Version, "v") {
+		return
+	}
+	_, run, err := s.Deploy.Status(ctx, in.Server, t.LastDeploy.ID)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.Log.Warn("deploy: reading a run", "server", pt.Server.Name, "run", t.LastDeploy.ID, "err", err)
+		}
+		return
+	}
+	if before := strings.TrimPrefix(run.Before.Version, "v"); before == "" || before == asked {
 		return
 	}
 	s.SignalDeployed(ctx, caller.ID)
 }
 
-// startedDeploy records that caller's own deploy request in started run id, so a later read of that run counts
-// as its deploy (signalDeployed, signalHealthy). Signal sessions alone are kept; in memory only, and lost at a restart, where the
-// run then counts as not deployed: the safe side for a run that may not have been this session's.
+// startedDeploy records that caller's own deploy request in started run id, so a later read of that run counts as
+// its deploy (signalDeployed, signalHealthy). Signal sessions alone are kept; in memory only, and lost at a restart,
+// where the run then counts as not deployed: the safe side for a run that may not have been this session's.
 func (s *Service) startedDeploy(caller Session, runID string, in flowdproto.Deploy) {
 	if caller.SignalTargetID == nil || runID == "" {
 		return

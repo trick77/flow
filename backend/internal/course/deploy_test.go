@@ -357,6 +357,33 @@ func TestDeployFailedThenHealthy(t *testing.T) {
 			}
 		})
 	}
+	// The old container may be the healthy one: the run never replaced it, or nobody knows.
+	for name, versions := range map[string]string{"redeploy": " 2 -> ?", "before unknown": " ? -> 2", "no versions": ""} {
+		t.Run(name, func(t *testing.T) {
+			l := released(t)
+			l.add(event.KindToolStarted, event.ToolStarted{ToolID: "d", Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
+				Input: raw(map[string]string{"server": "prod", "project": "app", "service": "web", "version": "2"})})
+			l.add(event.KindToolFinished, event.ToolFinished{ToolID: "d", Status: event.ToolStatusOk,
+				Output: "deploy r1 failed prod app/web" + versions + "\nerror: pull failed"})
+			listed(l, healthy)
+			if d := l.f.Deploy(); d == nil || d.State != event.CourseDeployStateFailed {
+				t.Fatalf("deploy %+v, want failed", d)
+			}
+		})
+	}
+	t.Run("the turn that finds it healthy ships nothing", func(t *testing.T) {
+		l := newShipLog(t)
+		start(l, "2")
+		l.turn = "t2"
+		listed(l, healthy)
+		if d := l.f.Deploy(); d == nil || d.State != event.CourseDeployStateDone {
+			t.Fatalf("deploy %+v, want done", d)
+		}
+		l.commit("c2")
+		if d := l.f.Deploy(); d != nil {
+			t.Fatalf("deploy %+v after new work, want the next cycle without one", d)
+		}
+	})
 	t.Run("a new release forgets", func(t *testing.T) {
 		l := released(t)
 		start(l, "2")

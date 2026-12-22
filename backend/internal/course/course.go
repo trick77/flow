@@ -238,10 +238,13 @@ type Fold struct {
 	// deployed is the last run of the session's deploy starts the deploy tool reported on (Deploy), dropped with them
 	// (forgetDeploys).
 	deployed *event.CourseDeploy
-	// deployedRun is deployed's run id; deployFails counts the runs of the session's found failed, never reset.
-	deployedRun string
-	deployFails int
-	steps       map[event.CourseStepId]*step
+	// deployedRun is deployed's run id, deployedBefore the version its target ran before; deployFails counts the runs
+	// of the session's found failed, never reset.
+	deployedRun, deployedBefore string
+	deployFails                 int
+	// deployLate: the tool call just folded only found an earlier failed run healthy (listedHealthy).
+	deployLate bool
+	steps      map[event.CourseStepId]*step
 	// planVersion: the plans proposed in this cycle; planWaiting: the last one waits for the owner's answer.
 	planVersion int
 	planWaiting bool
@@ -948,11 +951,13 @@ func (f *Fold) apply(e event.Event) {
 	case *event.ToolFinished:
 		cmd := f.bash[p.ToolID]
 		merged, shipped := f.anyMerged(), f.shipped()
+		f.deployLate = false
 		f.toolFinished(at, p)
 		if !merged && f.anyMerged() {
 			f.mergeTurn = e.Turn
 		}
-		if f.shipped() != shipped {
+		// A turn that only found an earlier run healthy shipped nothing: its commits open the next cycle.
+		if f.shipped() != shipped && !f.deployLate {
 			f.shipTurn = e.Turn
 		}
 		if path.IsAbs(p.Cwd) {
