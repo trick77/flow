@@ -776,6 +776,33 @@ func TestSignalDeployed_failedThenHealthy(t *testing.T) {
 	signal := "t1"
 	sig := Session{ID: "sig", ProjectID: "p1", SignalTargetID: &signal}
 	q := flowdproto.ControlRequest{ID: "q1", Created: time.Now()}
+	told := func(t *testing.T, before string, change func(*deploy.ProjectTarget)) int {
+		n := 0
+		svc := &Service{Log: slog.New(slog.DiscardHandler), SignalDeployed: func(context.Context, string) { n++ }}
+		pt := deploy.ProjectTarget{Server: edge, Target: deploy.Target{Project: "app", Service: "web",
+			Image: "ghcr.io/o/app:latest", Version: "1.2.3", State: "running", Health: "healthy", Deployable: true,
+			LastDeploy: &deploy.LastDeploy{ID: "d1", State: deploy.StateFailed}}}
+		change(&pt)
+		failed := run("d1", deploy.StateFailed)
+		failed.Before.Version = before
+		svc.Deploy = &fakeDeployer{started: failed, statuses: []deploy.Run{failed}, targets: []deploy.ProjectTarget{pt}}
+		if _, err := svc.deploy(t.Context(), q, sig, deployWeb); err != nil {
+			t.Fatal(err)
+		}
+		if n != 0 {
+			t.Fatal("the failed run itself was told on")
+		}
+		if _, err := svc.deploy(t.Context(), q, sig, flowdproto.Deploy{}); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// The old container may be the healthy one: the run never replaced it, or nobody knows.
+	for _, before := range []string{"1.2.3", "v1.2.3", ""} {
+		if n := told(t, before, func(*deploy.ProjectTarget) {}); n != 0 {
+			t.Errorf("from version %q: told %d times, want 0", before, n)
+		}
+	}
 	for name, c := range map[string]struct {
 		change func(*deploy.ProjectTarget)
 		want   int
@@ -792,24 +819,8 @@ func TestSignalDeployed_failedThenHealthy(t *testing.T) {
 		"other server":  {func(p *deploy.ProjectTarget) { p.Server.ID = "sv2" }, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
-			told := 0
-			svc := &Service{Log: slog.New(slog.DiscardHandler), SignalDeployed: func(context.Context, string) { told++ }}
-			pt := deploy.ProjectTarget{Server: edge, Target: deploy.Target{Project: "app", Service: "web",
-				Image: "ghcr.io/o/app:latest", Version: "1.2.3", State: "running", Health: "healthy", Deployable: true,
-				LastDeploy: &deploy.LastDeploy{ID: "d1", State: deploy.StateFailed}}}
-			c.change(&pt)
-			svc.Deploy = &fakeDeployer{started: run("d1", deploy.StateFailed), targets: []deploy.ProjectTarget{pt}}
-			if _, err := svc.deploy(t.Context(), q, sig, deployWeb); err != nil {
-				t.Fatal(err)
-			}
-			if told != 0 {
-				t.Fatal("the failed run itself was told on")
-			}
-			if _, err := svc.deploy(t.Context(), q, sig, flowdproto.Deploy{}); err != nil {
-				t.Fatal(err)
-			}
-			if told != c.want {
-				t.Errorf("told %d times, want %d", told, c.want)
+			if n := told(t, "1.2.2", c.change); n != c.want {
+				t.Errorf("told %d times, want %d", n, c.want)
 			}
 		})
 	}
