@@ -224,6 +224,85 @@ func TestRequests_samePromptNotShownTwice(t *testing.T) {
 	}
 }
 
+// The server's pending lists, read after a stream break, name what still waits: a held request that is missing there
+// was settled while no frame could say so. Only the asked session's entries may go, and only the shown one had a card
+// to close.
+func TestRequests_reconcile(t *testing.T) {
+	t.Parallel()
+	const child = "ses_child"
+	cases := []struct {
+		name    string
+		pending []string
+		// resolved and asked are what the owner's view gets; shown and queue are what is held afterwards.
+		resolved, asked, shown string
+		queue                  []string
+	}{
+		{name: "all pending", pending: []string{"per_1", "per_2"}, shown: "per_1", queue: []string{"per_child", "per_2"}},
+		{name: "shown gone", pending: []string{"per_2"}, resolved: "per_1", asked: "per_child", shown: "per_child",
+			queue: []string{"per_2"}},
+		{name: "queued gone", pending: []string{"per_1"}, shown: "per_1", queue: []string{"per_child"}},
+		{name: "both gone", resolved: "per_1", asked: "per_child", shown: "per_child"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			q := newRequests(&fakeReplier{}, nil)
+			q.frame(t.Context(), askedFrame(t, "per_1", "uname", ""), true)
+			q.frame(t.Context(), askedFrameOf(t, child, "per_child", "shell", "ls", ""), true)
+			q.frame(t.Context(), askedFrame(t, "per_2", "make", ""), true)
+			pending := map[string]bool{}
+			for _, id := range c.pending {
+				pending[id] = true
+			}
+			drafts := q.reconcile(requestSID, pending)
+			if c.resolved != "" {
+				if len(drafts) != 2 {
+					t.Fatalf("%d drafts, want the expiry and the next request", len(drafts))
+				}
+				if id, verdict := resolvedID(t, drafts[0]); id != c.resolved || verdict != "expired" {
+					t.Errorf("resolved %s %s, want %s expired", id, verdict, c.resolved)
+				}
+				if p := permissionRequested(t, drafts[1]); p.RequestID != c.asked {
+					t.Errorf("shown next %s, want %s", p.RequestID, c.asked)
+				}
+			} else if len(drafts) != 0 {
+				t.Errorf("drafts %v, want none", drafts)
+			}
+			var queue []string
+			for _, req := range q.queue {
+				queue = append(queue, req.id)
+			}
+			if q.shown == nil || q.shown.id != c.shown || !reflect.DeepEqual(queue, c.queue) {
+				t.Errorf("shown %+v queue %v, want %s and %v", q.shown, queue, c.shown, c.queue)
+			}
+			if again := q.reconcile(requestSID, pending); len(again) != 0 {
+				t.Errorf("the same lists again: %v, want nothing", again)
+			}
+		})
+	}
+}
+
+// A reply still settling keeps what waits back until the server said what it covered: the pending lists drop a stale
+// waiting prompt, but show none.
+func TestRequests_reconcileWhileSettling(t *testing.T) {
+	t.Parallel()
+	q := newRequests(&fakeReplier{}, nil)
+	for _, id := range []string{"per_1", "per_2", "per_3"} {
+		q.frame(t.Context(), askedFrame(t, id, "uname", ""), true)
+	}
+	q.permissionReply(t.Context(), event.PermissionReply{RequestID: "per_1", Decision: event.ReplyDecisionAllowOnce})
+	if drafts := q.reconcile(requestSID, map[string]bool{"per_3": true}); len(drafts) != 0 {
+		t.Errorf("drafts %v while the reply settles, want none", drafts)
+	}
+	drafts := q.settle()
+	if len(drafts) != 1 {
+		t.Fatalf("%d drafts once settled, want the open prompt", len(drafts))
+	}
+	if p := permissionRequested(t, drafts[0]); p.RequestID != "per_3" {
+		t.Errorf("shown %s, want per_3: per_2 is gone", p.RequestID)
+	}
+}
+
 // A shown prompt the server settles without this code: a rule or another prompt's "always". The owner's view closes
 // it as expired and the waiting one takes its place.
 func TestRequests_shownAnsweredElsewhere(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -727,6 +728,35 @@ func (q *requests) settled(data json.RawMessage, key string) []event.EventDraft 
 		}
 	}
 	return nil
+}
+
+// reconcile drops what the session sid no longer waits on: pending are the ids of all its requests the server still
+// holds, read after a stream break, which may have taken the reply frame of any other (settled). A waiting one leaves
+// without a draft, a shown one is closed as expired and the next takes its place. The waiting ones go first, or a
+// stale one would be shown in the shown one's place. While a reply settles nothing is shown, so nothing is promoted
+// here either (settle).
+func (q *requests) reconcile(sid string, pending map[string]bool) []event.EventDraft {
+	stale := func(req *entry) bool { return req.sid == sid && !pending[req.id] }
+	q.queue = slices.DeleteFunc(q.queue, stale)
+	if q.shown == nil || !stale(q.shown) {
+		return nil
+	}
+	return q.next([]event.EventDraft{expired(q.shown)})
+}
+
+// sessions are the sessions with a request held here, each once: the shown one's last, so that a reconcile in this
+// order has dropped every stale waiting request before it shows the next.
+func (q *requests) sessions() []string {
+	var ids []string
+	for _, req := range q.queue {
+		if (q.shown == nil || req.sid != q.shown.sid) && !slices.Contains(ids, req.sid) {
+			ids = append(ids, req.sid)
+		}
+	}
+	if q.shown != nil {
+		ids = append(ids, q.shown.sid)
+	}
+	return ids
 }
 
 // expired is the resolution of a request the owner may no longer answer.

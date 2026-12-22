@@ -5272,6 +5272,171 @@ func TestStreamBreakShowsPendingSubagentPermission(t *testing.T) {
 	}
 }
 
+// shellPrompt is a shell permission prompt of a session, in the shape of its frame's data and of the pending list.
+func shellPrompt(session, id string) map[string]any {
+	return map[string]any{"id": id, "sessionID": session, "action": "shell", "resources": []string{"ls " + id},
+		"save": []string{}, "source": map[string]any{"type": "tool", "messageID": "msg_p", "id": "call_" + id}}
+}
+
+// cardRig is a rig whose open turn's run goes on after a break, with the frames push sends handled: the first
+// permission prompt among them is the card the owner sees.
+func cardRig(t *testing.T, f *fakeServe, push func()) *rig {
+	t.Helper()
+	f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t))))
+	f.active = true
+	f.onPrompt = func(_ int, prompt string) {
+		f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
+		push()
+		childText(f, f.sid, "msg_before", "before the break")
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "probe")
+	waitFor(t, "the prompts handled", func() bool { return blockCount(r.events(), "msg_before:0") == 1 })
+	if asked, _ := cards(t, r.events()); len(asked) != 1 {
+		t.Fatalf("cards %v before the break, want one", asked)
+	}
+	return r
+}
+
+// cards are the permission requests the log shows and the ones it closes as expired, each in order.
+func cards(t *testing.T, evs []event.Event) (asked, expired []string) {
+	t.Helper()
+	for _, e := range evs {
+		switch e.Kind {
+		case event.KindPermissionRequested:
+			var p event.PermissionRequested
+			if err := json.Unmarshal(e.Data, &p); err != nil {
+				t.Fatal(err)
+			}
+			asked = append(asked, p.RequestID)
+		case event.KindPermissionResolved:
+			var p event.PermissionResolved
+			if err := json.Unmarshal(e.Data, &p); err != nil {
+				t.Fatal(err)
+			}
+			if p.Decision != event.PermissionDecisionExpired {
+				t.Errorf("%s resolved %s, want expired", p.RequestID, p.Decision)
+			}
+			expired = append(expired, p.RequestID)
+		}
+	}
+	return asked, expired
+}
+
+// A prompt answered or withdrawn while the stream was down leaves no frame: only the pending lists read after the
+// reconnect say so. The card is closed as expired and the next prompt that is really open is shown; one the lists
+// still hold, or lists that cannot be read, leave the card as it is.
+func TestStreamBreakReconcilesPermissions(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		// queued is a second prompt waiting behind the card before the break; pending is what the server holds after it.
+		queued         bool
+		pending        []string
+		status         int
+		asked, expired []string
+	}{
+		{name: "gone", asked: []string{"per_1"}, expired: []string{"per_1"}},
+		{name: "gone, the queued one pending", queued: true, pending: []string{"per_2"},
+			asked: []string{"per_1", "per_2"}, expired: []string{"per_1"}},
+		{name: "gone with the queued one, a new one pending", queued: true, pending: []string{"per_3"},
+			asked: []string{"per_1", "per_3"}, expired: []string{"per_1"}},
+		{name: "still pending", pending: []string{"per_1"}, asked: []string{"per_1"}},
+		{name: "session deleted", status: http.StatusNotFound, asked: []string{"per_1"}, expired: []string{"per_1"}},
+		{name: "lists unreadable", status: http.StatusInternalServerError, asked: []string{"per_1"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			r := cardRig(t, f, func() {
+				f.push(jsonFrame("permission.asked", shellPrompt(f.sid, "per_1")))
+				if c.queued {
+					f.push(jsonFrame("permission.asked", shellPrompt(f.sid, "per_2")))
+				}
+			})
+			f.mu.Lock()
+			for _, id := range c.pending {
+				f.pendingPermissions = append(f.pendingPermissions, shellPrompt(f.sid, id))
+			}
+			f.pendingStatus = c.status
+			f.mu.Unlock()
+			f.closeStreams()
+			reads := 2
+			if c.status == http.StatusInternalServerError {
+				reads = 4 // the retry's too
+			}
+			waitFor(t, "the pending lists read", func() bool { return len(f.pendingAskedSessions()) >= reads })
+			// Handled after the reads and what they led to.
+			childText(f, f.sid, "msg_after", "after the break")
+			waitFor(t, "the frame after the reads", func() bool { return blockCount(r.events(), "msg_after:0") == 1 })
+			asked, expired := cards(t, r.events())
+			if !slices.Equal(asked, c.asked) || !slices.Equal(expired, c.expired) {
+				t.Errorf("shown %v expired %v, want %v and %v", asked, expired, c.asked, c.expired)
+			}
+		})
+	}
+}
+
+// The card and the prompt behind it come from different sessions and both went in the break: the one behind is never
+// shown, whatever order the sessions are asked in.
+func TestStreamBreakReconcilesAcrossSessions(t *testing.T) {
+	t.Parallel()
+	const child = "ses_child"
+	for _, childFirst := range []bool{false, true} {
+		t.Run(fmt.Sprint("childFirst=", childFirst), func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			f.pendingBySession = map[string][]map[string]any{child: nil}
+			shown, queued := f.sid, child
+			if childFirst {
+				shown, queued = child, f.sid
+			}
+			r := cardRig(t, f, func() {
+				f.push(jsonFrame("session.created", map[string]any{"sessionID": child, "parentID": f.sid}))
+				f.push(jsonFrame("permission.asked", shellPrompt(shown, "per_1")))
+				f.push(jsonFrame("permission.asked", shellPrompt(queued, "per_2")))
+			})
+			f.closeStreams()
+			waitFor(t, "both sessions' lists read", func() bool { return len(f.pendingAskedSessions()) >= 4 })
+			childText(f, f.sid, "msg_after", "after the break")
+			waitFor(t, "the frame after the reads", func() bool { return blockCount(r.events(), "msg_after:0") == 1 })
+			asked, expired := cards(t, r.events())
+			if want := []string{"per_1"}; !slices.Equal(asked, want) || !slices.Equal(expired, want) {
+				t.Errorf("shown %v expired %v, want per_1 alone in both", asked, expired)
+			}
+		})
+	}
+}
+
+// A child whose run ended, or that was deleted, is not asked for its pending requests after a break; one whose card is
+// still shown is, or that card would block every later prompt.
+func TestStreamBreakReconcilesIdleChild(t *testing.T) {
+	t.Parallel()
+	const child = "ses_child"
+	for _, last := range []string{"session.execution.succeeded", "session.deleted"} {
+		t.Run(last, func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			f.pendingBySession = map[string][]map[string]any{child: nil}
+			r := cardRig(t, f, func() {
+				f.push(jsonFrame("session.created", map[string]any{"sessionID": child, "parentID": f.sid}))
+				f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": child}))
+				f.push(jsonFrame("permission.asked", shellPrompt(child, "per_1")))
+				f.push(jsonFrame(last, map[string]any{"sessionID": child}))
+			})
+			f.closeStreams()
+			evs := r.waitKind(event.KindPermissionResolved, 1)
+			if _, expired := cards(t, evs); !slices.Equal(expired, []string{"per_1"}) {
+				t.Errorf("expired %v, want the child's card", expired)
+			}
+			if n := strings.Count(strings.Join(f.pendingAskedSessions(), " "), child); n != 2 {
+				t.Errorf("pending lists asked for %v, want the child's two once", f.pendingAskedSessions())
+			}
+		})
+	}
+}
+
 // A child that ended its run waits on nobody: a stream break reads its pending lists only when the job list holds it
 // running again. Before, every child the run had ever seen cost two calls on the loop at each reconnect.
 func TestStreamBreakSkipsPendingOfEndedChild(t *testing.T) {
