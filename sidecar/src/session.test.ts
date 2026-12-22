@@ -2965,6 +2965,7 @@ describe("lead calls", () => {
   const CREATE = "mcp__flow__create_session";
   const WAIT = "mcp__flow__wait_for_sessions";
   const STATUS = "mcp__flow__get_status";
+  const SEND = "mcp__flow__send_message";
   const END = "mcp__flow__end_session";
   const DEPLOY = "mcp__flow__deploy";
   const DEPLOY_STATUS = "mcp__flow__deploy_status";
@@ -3053,6 +3054,17 @@ describe("lead calls", () => {
     },
   );
 
+  it.each<[string, Record<string, unknown>]>([
+    ["no role", {}],
+    ["a role", ROLE],
+    ["a spec session", { ...ROLE, specSession: true }],
+  ])("a message to any session goes unasked in plan: %s", async (_, over) => {
+    const send = { session: "s1", text: "t" };
+    const c = await call({ ...over, mode: "plan" }, SEND, send);
+    expect(c.asked).toBe(false);
+    expect(c.answer).toEqual({ behavior: "allow", updatedInput: send });
+  });
+
   it("a subagent ends no session", async () => {
     const c = await call(
       { ...ROLE, mode: "auto" },
@@ -3120,10 +3132,11 @@ describe("lead calls", () => {
     ["no role argument", ROLE, CREATE, { prompt: "p" }],
     ["the reviewer role", ROLE, CREATE, { prompt: "p", role: "reviewer" }],
     [
-      "another tool",
+      "a subagent's message",
       ROLE,
-      "mcp__flow__send_message",
-      { role: "plan-reviewer" },
+      SEND,
+      { session: "s1", text: "t" },
+      "agent_1",
     ],
     [
       "a subagent's create",
@@ -3699,266 +3712,5 @@ describe("a spec session's mock-writer", () => {
       ["PostToolUse", "a1", type],
     ]);
     expect(t.modes).toEqual([]);
-  });
-});
-
-describe("a spec session's review session", () => {
-  const CREATE = "mcp__flow__create_session";
-  const SEND = "mcp__flow__send_message";
-  const SPEC = { ...ROLE, specSession: true, mode: "plan" };
-  const REVIEW = { prompt: "p", title: "Review", role: "plan-reviewer" };
-  // LINE is a create's result: one session line per started session, then a
-  // sentence.
-  const LINE = (...ids: string[]) =>
-    `${ids.map((id) => `${id} "Review" status=working mode=plan review=plan-reviewer\n`).join("")}It checks the plan.`;
-
-  interface Call {
-    name: string;
-    input: Record<string, unknown>;
-    // The tool's result text; error marks it failed.
-    text?: string;
-    error?: boolean;
-    agentID?: string;
-  }
-
-  // turn plays the calls in one turn, each with its result. The owner denies
-  // every request; asked lists the tools a request went out for.
-  async function turn(over: Record<string, unknown>, calls: Call[]) {
-    const answers: PermissionResult[] = [];
-    const sdk = fakeSDK([
-      async (ctx) => {
-        const u = await ctx.next();
-        ctx.emit(init());
-        for (const [i, c] of calls.entries()) {
-          const id = `toolu_${i}`;
-          ctx.emit(
-            c.agentID === undefined
-              ? assistant(`msg_${i}`, [
-                  { type: "tool_use", id, name: c.name, input: c.input },
-                ])
-              : {
-                  ...assistant(`msg_${i}`, [
-                    { type: "tool_use", id, name: c.name, input: c.input },
-                  ]),
-                  parent_tool_use_id: "toolu_agent",
-                },
-          );
-          const answer = await ctx.ask(c.name, c.input, {
-            toolUseID: id,
-            requestId: `req_${i}`,
-            ...(c.agentID !== undefined && { agentID: c.agentID }),
-          });
-          answers.push(answer);
-          ctx.emit({
-            ...base,
-            type: "user",
-            parent_tool_use_id: c.agentID === undefined ? null : "toolu_agent",
-            message: {
-              role: "user",
-              content: [
-                {
-                  type: "tool_result",
-                  tool_use_id: id,
-                  content: [{ type: "text", text: c.text ?? "Sent." }],
-                  is_error: c.error === true || answer.behavior === "deny",
-                },
-              ],
-            },
-          });
-        }
-        ctx.emit(result(u));
-        await ctx.next();
-      },
-    ]);
-    const h = harness(sdk.query);
-    h.start(over);
-    h.send("message.send", { messageId: "m", text: "go", origin: "user" });
-    const asked: string[] = [];
-    for (;;) {
-      const d = await h.until(
-        (d) => d.kind === "permission.requested" || d.kind === "turn.ended",
-        "a request or the turn's end",
-      );
-      if (d.kind === "turn.ended") break;
-      const r = d.data as { requestId: string; tool: string };
-      asked.push(r.tool);
-      h.send("permission.reply", { requestId: r.requestId, decision: "deny" });
-    }
-    await h.close();
-    return { asked, answers };
-  }
-
-  it("lets a send_message to its review session through unasked", async () => {
-    const send = { session: "s-rev", text: "What changed: …" };
-    const t = await turn(SPEC, [
-      { name: CREATE, input: REVIEW, text: LINE("s-rev") },
-      { name: SEND, input: send },
-    ]);
-    expect(t.asked).toEqual([]);
-    expect(t.answers[1]).toEqual({ behavior: "allow", updatedInput: send });
-  });
-
-  it("follows the last review session it started", async () => {
-    const t = await turn(SPEC, [
-      { name: CREATE, input: REVIEW, text: LINE("s-old") },
-      { name: CREATE, input: REVIEW, text: LINE("s-new") },
-      { name: SEND, input: { session: "s-old", text: "t" } },
-      { name: SEND, input: { session: "s-new", text: "t" } },
-    ]);
-    expect(t.asked).toEqual([SEND]);
-    expect(t.answers[2]).toMatchObject({ behavior: "deny" });
-    expect(t.answers[3]).toMatchObject({ behavior: "allow" });
-  });
-
-  it("lets a send_message to each review session of a round through unasked", async () => {
-    const t = await turn(SPEC, [
-      { name: CREATE, input: REVIEW, text: LINE("s-ds", "s-mimo") },
-      { name: SEND, input: { session: "s-ds", text: "t" } },
-      { name: SEND, input: { session: "s-mimo", text: "t" } },
-    ]);
-    expect(t.asked).toEqual([]);
-    expect(t.answers[1]).toMatchObject({ behavior: "allow" });
-    expect(t.answers[2]).toMatchObject({ behavior: "allow" });
-  });
-
-  it("replaces a whole round with the next one it started", async () => {
-    const t = await turn(SPEC, [
-      { name: CREATE, input: REVIEW, text: LINE("s-old1", "s-old2") },
-      { name: CREATE, input: REVIEW, text: LINE("s-new") },
-      { name: SEND, input: { session: "s-old1", text: "t" } },
-      { name: SEND, input: { session: "s-old2", text: "t" } },
-      { name: SEND, input: { session: "s-new", text: "t" } },
-    ]);
-    expect(t.asked).toEqual([SEND, SEND]);
-    expect(t.answers[2]).toMatchObject({ behavior: "deny" });
-    expect(t.answers[3]).toMatchObject({ behavior: "deny" });
-    expect(t.answers[4]).toMatchObject({ behavior: "allow" });
-  });
-
-  // Flow's refusals of a further create while the review round is open, as
-  // the tool server prints them (backend/internal/sessions/children.go).
-  const STILL_OPEN = (...ids: string[]) =>
-    ids.length === 1
-      ? `too_many_sessions: your review session ${ids[0]} is still open: send_message to it with what changed, then wait_for_sessions`
-      : `too_many_sessions: your review sessions ${ids.join(", ")} are still open: send_message to each with what changed, then wait_for_sessions with all of them`;
-
-  it("learns every open review session from Flow's refusal of a create", async () => {
-    const t = await turn(SPEC, [
-      {
-        name: CREATE,
-        input: REVIEW,
-        text: STILL_OPEN("s-ds", "s-mimo"),
-        error: true,
-      },
-      { name: SEND, input: { session: "s-ds", text: "t" } },
-      { name: SEND, input: { session: "s-mimo", text: "t" } },
-    ]);
-    expect(t.asked).toEqual([]);
-    expect(t.answers[1]).toMatchObject({ behavior: "allow" });
-    expect(t.answers[2]).toMatchObject({ behavior: "allow" });
-  });
-
-  it("keeps its round when a create is refused with another text", async () => {
-    const t = await turn(SPEC, [
-      { name: CREATE, input: REVIEW, text: LINE("s-ds", "s-mimo") },
-      {
-        name: CREATE,
-        input: REVIEW,
-        text: "too_many_sessions: at most 2 sessions; s-other",
-        error: true,
-      },
-      { name: SEND, input: { session: "s-ds", text: "t" } },
-      { name: SEND, input: { session: "s-other", text: "t" } },
-    ]);
-    expect(t.asked).toEqual([SEND]);
-    expect(t.answers[2]).toMatchObject({ behavior: "allow" });
-    expect(t.answers[3]).toMatchObject({ behavior: "deny" });
-  });
-
-  // Each turn starts a fresh session, as a restarted sidecar: it has seen no
-  // successful create, only the refusal that names the open one.
-  it("learns its open review session from Flow's refusal of a create", async () => {
-    const send = { session: "s-rev", text: "What changed: …" };
-    const t = await turn(SPEC, [
-      { name: CREATE, input: REVIEW, text: STILL_OPEN("s-rev"), error: true },
-      { name: SEND, input: send },
-    ]);
-    expect(t.asked).toEqual([]);
-    expect(t.answers[1]).toEqual({ behavior: "allow", updatedInput: send });
-  });
-
-  it("learns nothing from the refusal of a create without the reviewer role", async () => {
-    const t = await turn(SPEC, [
-      {
-        name: CREATE,
-        input: { prompt: "p", title: "Other" },
-        text: STILL_OPEN("s-rev"),
-        error: true,
-      },
-      { name: SEND, input: { session: "s-rev", text: "t" } },
-    ]);
-    expect(t.asked).toEqual([CREATE, SEND]);
-    expect(t.answers[1]).toMatchObject({ behavior: "deny" });
-  });
-
-  it.each<[string, Record<string, unknown>, Call[]]>([
-    [
-      "a create refused with another text",
-      SPEC,
-      [
-        {
-          name: CREATE,
-          input: REVIEW,
-          text: "too_many_sessions: at most 1 review sessions at a time; s-rev",
-          error: true,
-        },
-        { name: SEND, input: { session: "s-rev", text: "t" } },
-      ],
-    ],
-    [
-      "another session",
-      SPEC,
-      [
-        { name: CREATE, input: REVIEW, text: LINE("s-rev") },
-        { name: SEND, input: { session: "s-other", text: "t" } },
-      ],
-    ],
-    [
-      "no review session yet",
-      SPEC,
-      [{ name: SEND, input: { session: "s-rev", text: "t" } }],
-    ],
-    [
-      "a create that failed",
-      SPEC,
-      [
-        { name: CREATE, input: REVIEW, text: "too_many_sessions", error: true },
-        { name: SEND, input: { session: "too_many_sessions", text: "t" } },
-      ],
-    ],
-    [
-      "a subagent's send",
-      SPEC,
-      [
-        { name: CREATE, input: REVIEW, text: LINE("s-rev") },
-        {
-          name: SEND,
-          input: { session: "s-rev", text: "t" },
-          agentID: "agent_1",
-        },
-      ],
-    ],
-    [
-      "a session that is no spec session",
-      { ...ROLE, mode: "plan" },
-      [
-        { name: CREATE, input: REVIEW, text: LINE("s-rev") },
-        { name: SEND, input: { session: "s-rev", text: "t" } },
-      ],
-    ],
-  ])("asks the owner: %s", async (_, over, calls) => {
-    const t = await turn(over, calls);
-    expect(t.asked).toEqual([SEND]);
-    expect(t.answers.at(-1)).toMatchObject({ behavior: "deny" });
   });
 });
