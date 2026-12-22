@@ -27,11 +27,7 @@ const api: Preview = {
 };
 
 type Answer = { status: number; body: unknown };
-type Handler = (
-  method: string,
-  url: string,
-  body?: unknown,
-) => Answer | Promise<Answer>;
+type Handler = (method: string, url: string) => Answer | Promise<Answer>;
 
 function serve(handler: Handler) {
   const calls: string[] = [];
@@ -41,9 +37,7 @@ function serve(handler: Handler) {
       const method = init?.method ?? "GET";
       const url = String(input);
       calls.push(`${method} ${url}`);
-      const body =
-        typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
-      const a = await handler(method, url, body);
+      const a = await handler(method, url);
       return new Response(JSON.stringify(a.body), { status: a.status });
     }),
   );
@@ -52,11 +46,11 @@ function serve(handler: Handler) {
 
 const list =
   (items: Preview[], more?: Handler): Handler =>
-  (method, url, body) => {
+  (method, url) => {
     if (method === "GET" && url === LIST) {
       return { status: 200, body: { items } };
     }
-    if (more) return more(method, url, body);
+    if (more) return more(method, url);
     throw new Error(`no answer for ${method} ${url}`);
   };
 
@@ -143,6 +137,7 @@ describe("PreviewButton", () => {
       screen.getByRole("menu", { name: en.listLabel }),
     ).getAllByRole("menuitem");
     expect(rows).toHaveLength(2);
+    expect(screen.queryByRole("textbox")).toBeNull();
     fireEvent.click(rows[1]);
     expect(open).toHaveBeenCalledWith("", "_blank");
     expect(win.opener).toBeNull();
@@ -165,43 +160,6 @@ describe("PreviewButton", () => {
     await flush();
     expect(win.close).toHaveBeenCalled();
     expect(screen.getByRole("alert")).toHaveTextContent(en.openFailed);
-  });
-
-  it("checks the typed port, adds it and opens it", async () => {
-    const posted: unknown[] = [];
-    serve(
-      list([vite], (method, url, body) => {
-        if (method === "POST" && url === LIST) {
-          posted.push(body);
-          return {
-            status: 201,
-            body: { port: 8080, url: "https://preview-s1-8080.example.com/" },
-          };
-        }
-        if (method === "POST" && url === ticketURL(8080)) {
-          return ticket("https://t.example/8080");
-        }
-        throw new Error(`no answer for ${method} ${url}`);
-      }),
-    );
-    const win = fakeWindow();
-    const open = vi
-      .spyOn(window, "open")
-      .mockReturnValue(win as unknown as Window);
-    renderButton();
-    await flush();
-    fireEvent.click(previewButton());
-    const field = screen.getByRole("textbox", { name: en.portField });
-    const submit = screen.getByRole("button", { name: en.openPort });
-    fireEvent.change(field, { target: { value: "65536" } });
-    fireEvent.click(submit);
-    expect(screen.getByRole("alert")).toHaveTextContent(en.portInvalid);
-    expect(open).not.toHaveBeenCalled();
-    fireEvent.change(field, { target: { value: "8080" } });
-    fireEvent.click(submit);
-    await flush();
-    expect(posted).toEqual([{ port: 8080 }]);
-    expect(win.location.href).toBe("https://t.example/8080");
   });
 
   it("closes on Escape, focus back on the button", async () => {

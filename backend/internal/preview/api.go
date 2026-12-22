@@ -73,7 +73,7 @@ type Options struct {
 }
 
 // Service is the preview area: the API (API) and the preview hosts (Handler) share its tickets, cookie key and the
-// ports opened.
+// strays opened.
 type Service struct {
 	domain, scheme, port string
 	flowOrigins          []string
@@ -87,7 +87,6 @@ type Service struct {
 	cookies              *Cookies
 
 	mu      sync.Mutex
-	opened  map[string]map[int]bool // session id: ports opened through OpenPreview
 	strays  map[string]map[int]bool // session id: stray listeners' ports opened there (openStray); list prunes the gone
 	touched map[string]time.Time    // session id: last Touch
 	shorts  map[string]lookup       // short id: the session it found, for lookupTTL
@@ -143,7 +142,7 @@ func New(o Options) (*Service, error) {
 	return &Service{domain: o.Domain, scheme: o.Scheme, port: o.Port, flowOrigins: origins,
 		trustLoopback: o.TrustLoopback, dropCookies: drop, sessions: o.Sessions,
 		sandbox: o.Sandbox, activity: o.Activity, log: log, tickets: NewTickets(), cookies: cookies,
-		opened: map[string]map[int]bool{}, strays: map[string]map[int]bool{}, touched: map[string]time.Time{},
+		strays: map[string]map[int]bool{}, touched: map[string]time.Time{},
 		shorts: map[string]lookup{}, forgotten: map[string]uint64{}, reqs: map[string]*requestLog{}, dirty: map[string]bool{},
 		drops: map[string]bool{}, kick: make(chan struct{}, 1), pushDelay: pushDelay, now: time.Now}, nil
 }
@@ -240,7 +239,6 @@ func (s *Service) Forget(id string) {
 
 // forgetLocked is Forget; s.mu is held.
 func (s *Service) forgetLocked(id string) {
-	delete(s.opened, id)
 	delete(s.strays, id)
 	delete(s.touched, id)
 	s.dropLogLocked(id)
@@ -303,8 +301,8 @@ func routineIfGone(r *http.Request) {
 	}
 }
 
-// ListPreviews answers the session's previews: its own listeners, unattributed ones (shared, or flagged a stray
-// until opened here) and the ports opened by hand, by port.
+// ListPreviews answers the session's previews: its own listeners and unattributed ones (shared, or flagged a stray
+// until opened here), by port.
 func (a *API) ListPreviews(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("sessionId")
 	// The list is polled: its flowd comes from the warmTTL cache the proxy uses, dropped when flowd cannot be reached.
@@ -336,52 +334,6 @@ func (a *API) ListPreviews(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpapi.WriteJSON(w, http.StatusOK, apitypes.PreviewList{Items: items})
-}
-
-// OpenPreview adds a port to the session's previews, listening or not.
-func (a *API) OpenPreview(w http.ResponseWriter, r *http.Request) {
-	var in apitypes.PreviewCreate
-	if err := httpapi.Decode(r, &in); err != nil {
-		httpapi.WriteError(w, err)
-		return
-	}
-	if in.Port < 1 || in.Port > 65535 {
-		httpapi.WriteError(w, apitypes.Invalid("port"))
-		return
-	}
-	id := r.PathValue("sessionId")
-	gen, end := a.s.begin()
-	defer end()
-	// Opening is a click, not a poll: it asks Warm uncached, so a sandbox that just stopped answers at once.
-	api, err := a.s.ready(r.Context(), id, a.s.sandbox.Warm)
-	if err != nil {
-		httpapi.WriteError(w, err)
-		return
-	}
-	a.s.mu.Lock()
-	if a.s.forgottenLocked(id, gen) { // archived since ready read it
-		a.s.mu.Unlock()
-		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeSessionArchived, ""))
-		return
-	}
-	if a.s.opened[id] == nil {
-		a.s.opened[id] = map[int]bool{}
-	}
-	a.s.opened[id][in.Port] = true
-	a.s.mu.Unlock()
-	items, err := a.s.list(r.Context(), api, id)
-	if err != nil {
-		httpapi.WriteError(w, scanError(err))
-		return
-	}
-	for _, p := range items {
-		if p.Port == in.Port {
-			httpapi.WriteJSON(w, http.StatusCreated, p)
-			return
-		}
-	}
-	// list always holds an opened port; this is only a guard.
-	httpapi.WriteJSON(w, http.StatusCreated, a.s.item(id, in.Port))
 }
 
 // openStray records a stray listener's port as opened in the session; false when Forget named the session since begin
@@ -420,7 +372,7 @@ func (a *API) CreatePreviewTicket(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("sessionId")
 	gen, end := a.s.begin()
 	defer end()
-	// A click too, uncached as OpenPreview.
+	// A ticket is a click, not a poll: it asks Warm uncached, so a sandbox that just stopped answers at once.
 	api, err := a.s.ready(r.Context(), id, a.s.sandbox.Warm)
 	if err != nil {
 		httpapi.WriteError(w, err)
@@ -528,9 +480,9 @@ func (s *Service) ready(ctx context.Context, id string, warm func(context.Contex
 	return api, nil
 }
 
-// list merges flowd's port scan with the session's opened ports: its own listeners, unattributed ones (shared, or a
-// stray, flagged until opened), and ports opened by hand (listening false while nothing listens). An opened
-// stray the scan no longer holds is dropped: the next one on its port starts unopened. A failed scan is returned as it came, for the caller to tell a flowd gone from one at fault (scanError
+// list is flowd's port scan as the session sees it: its own listeners and unattributed ones (shared, or a stray,
+// flagged until opened). An opened stray the scan no longer holds is dropped: the next one on its port starts
+// unopened. A failed scan is returned as it came, for the caller to tell a flowd gone from one at fault (scanError
 // maps it).
 func (s *Service) list(ctx context.Context, api flowdproto.API, id string) ([]apitypes.Preview, error) {
 	// Only a stray opened before the scan is dropped for missing in it: one opened meanwhile may be newer.
@@ -553,23 +505,18 @@ func (s *Service) list(ctx context.Context, api flowdproto.API, id string) ([]ap
 	if len(s.strays[id]) == 0 {
 		delete(s.strays, id)
 	}
-	opened, strays := maps.Clone(s.opened[id]), maps.Clone(s.strays[id])
+	strays := maps.Clone(s.strays[id])
 	s.mu.Unlock()
 	byPort := map[int]apitypes.Preview{}
 	for _, l := range ls {
-		if l.Session != "" && l.Session != id && !opened[l.Port] {
-			continue // another session's
+		if ownedByOther(l, id) {
+			continue
 		}
 		p := s.item(id, l.Port)
 		p.Listening, p.Process = true, l.Process
 		p.Shared = l.Session == "" && !l.Stray
-		p.Stray = l.Stray && !strays[l.Port] && !opened[l.Port]
+		p.Stray = l.Stray && !strays[l.Port]
 		byPort[l.Port] = p
-	}
-	for port := range opened {
-		if _, ok := byPort[port]; !ok {
-			byPort[port] = s.item(id, port)
-		}
 	}
 	items := slices.Collect(maps.Values(byPort))
 	slices.SortFunc(items, func(a, b apitypes.Preview) int { return a.Port - b.Port })
@@ -583,8 +530,8 @@ func (s *Service) list(ctx context.Context, api flowdproto.API, id string) ([]ap
 // and a page's hundreds of module requests must not each ask it.
 const portsTTL = time.Second
 
-// ownedByOther reports whether l belongs to a session other than id. A shared or stray listener, none at all (a port
-// opened by hand before its server runs) and a scan that failed do not: flowd's proxy still reaches only the ports
+// ownedByOther reports whether l belongs to a session other than id. A shared or stray listener, none at all (a link's
+// port before its server runs) and a scan that failed do not: flowd's proxy still reaches only the ports
 // its scan lists.
 func ownedByOther(l flowdproto.Listener, id string) bool { return l.Session != "" && l.Session != id }
 

@@ -134,7 +134,7 @@ func errCode(t *testing.T, w *httptest.ResponseRecorder) apitypes.ErrorCode {
 	return e.Code
 }
 
-func TestListPreviews_merges(t *testing.T) {
+func TestListPreviews(t *testing.T) {
 	r := newRig(t)
 	api := r.s.API()
 	r.fake.SetPorts([]flowdproto.Listener{
@@ -143,13 +143,6 @@ func TestListPreviews_merges(t *testing.T) {
 		{Port: 5432, Process: "postgres"},
 		{Port: 8000, Session: idB, Process: "python"},
 	})
-	if w := r.call(api.OpenPreview, "POST", idA, "", `{"port":9000}`); w.Code != http.StatusCreated {
-		t.Fatalf("open 9000: %d %s", w.Code, w.Body)
-	}
-	// Opened by hand while another session's listener holds it: listed, listening, not shared.
-	if w := r.call(api.OpenPreview, "POST", idA, "", `{"port":8000}`); w.Code != http.StatusCreated {
-		t.Fatalf("open 8000: %d %s", w.Code, w.Body)
-	}
 	w := r.call(api.ListPreviews, "GET", idA, "", "")
 	if w.Code != http.StatusOK {
 		t.Fatalf("list: %d %s", w.Code, w.Body)
@@ -162,13 +155,11 @@ func TestListPreviews_merges(t *testing.T) {
 	want := []apitypes.Preview{
 		{Port: 3000, URL: u(3000), Listening: true, Process: "node"},
 		{Port: 5432, URL: u(5432), Listening: true, Shared: true, Process: "postgres"},
-		{Port: 8000, URL: u(8000), Listening: true, Process: "python"},
-		{Port: 9000, URL: u(9000)},
 	}
 	if fmt.Sprint(got.Items) != fmt.Sprint(want) {
 		t.Errorf("items\n got %+v\nwant %+v", got.Items, want)
 	}
-	// The other session sees its own and the shared one, never A's opened ports.
+	// The other session sees its own and the shared one, never A's.
 	w = r.call(api.ListPreviews, "GET", idB, "", "")
 	_ = json.Unmarshal(w.Body.Bytes(), &got)
 	if len(got.Items) != 3 || got.Items[0].Port != 4000 || got.Items[1].Port != 5432 || got.Items[2].Port != 8000 {
@@ -216,17 +207,33 @@ func TestListPreviews_refusals(t *testing.T) {
 	}
 }
 
-func TestOpenPreview_port(t *testing.T) {
+// A ticket needs no step before it: the session's own listener and a stray both take one at once, and the stray's
+// port is the session's from then on.
+func TestCreatePreviewTicket_ownAndStray(t *testing.T) {
 	r := newRig(t)
 	api := r.s.API()
-	if w := r.call(api.OpenPreview, "POST", idA, "", `{"port":65536}`); errCode(t, w) != apitypes.ErrorCodeInvalidRequest {
-		t.Errorf("out of range: %d %s", w.Code, w.Body)
+	r.fake.SetPorts([]flowdproto.Listener{
+		{Port: 3000, Session: idA, Process: "node"},
+		{Port: 8765, Process: "python3", Stray: true},
+	})
+	for _, port := range []string{"3000", "8765"} {
+		w := r.call(api.CreatePreviewTicket, "POST", idA, port, "")
+		var tk apitypes.PreviewTicket
+		if err := json.Unmarshal(w.Body.Bytes(), &tk); w.Code != http.StatusOK || err != nil {
+			t.Fatalf("port %s: %d %s", port, w.Code, w.Body)
+		}
+		u, err := url.Parse(tk.URL)
+		if host := "preview-0123456789ab-" + port + ".example.com"; err != nil || u.Host != host {
+			t.Errorf("port %s: ticket for %q, want host %s", port, tk.URL, host)
+		}
 	}
-	w := r.call(api.OpenPreview, "POST", idA, "", `{"port":65535}`)
-	var p apitypes.Preview
-	_ = json.Unmarshal(w.Body.Bytes(), &p)
-	if w.Code != http.StatusCreated || p.Port != 65535 || p.Listening || p.URL != "https://preview-0123456789ab-65535.example.com" {
-		t.Errorf("open: %d %+v", w.Code, p)
+	w := r.call(api.ListPreviews, "GET", idA, "", "")
+	var got apitypes.PreviewList
+	if err := json.Unmarshal(w.Body.Bytes(), &got); w.Code != http.StatusOK || err != nil {
+		t.Fatalf("list: %d %s", w.Code, w.Body)
+	}
+	if len(got.Items) != 2 || got.Items[1].Port != 8765 || !got.Items[1].Listening || got.Items[1].Stray {
+		t.Errorf("after the stray's ticket: %+v", got.Items)
 	}
 }
 
@@ -300,15 +307,22 @@ func TestCreatePreviewTicket_files(t *testing.T) {
 	}
 }
 
-// A session found archived loses its opened ports and Touch record; Touch records older than touchKeep go on the
+// A session found archived loses its opened strays and Touch record; Touch records older than touchKeep go on the
 // next touch.
 func TestService_prunes(t *testing.T) {
 	r := newRig(t)
 	api := r.s.API()
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
 	r.s.now = func() time.Time { return now }
-	if w := r.call(api.OpenPreview, "POST", idA, "", `{"port":9000}`); w.Code != http.StatusCreated {
+	r.fake.SetPorts([]flowdproto.Listener{{Port: 8765, Stray: true}})
+	if w := r.call(api.CreatePreviewTicket, "POST", idA, "8765", ""); w.Code != http.StatusOK {
 		t.Fatal(w.Code)
+	}
+	r.s.mu.Lock()
+	recorded := r.s.strays[idA][8765]
+	r.s.mu.Unlock()
+	if !recorded {
+		t.Fatal("the ticket did not open the stray")
 	}
 	r.s.touch(idA, 0)
 	r.s.touch(idB, 0)
@@ -316,11 +330,11 @@ func TestService_prunes(t *testing.T) {
 	r.store.m[idA] = sessions.Session{ID: idA, ArchivedAt: &archived}
 	r.call(api.ListPreviews, "GET", idA, "", "")
 	r.s.mu.Lock()
-	_, opened := r.s.opened[idA]
+	_, strays := r.s.strays[idA]
 	_, touched := r.s.touched[idA]
 	r.s.mu.Unlock()
-	if opened || touched {
-		t.Errorf("archived session kept: opened %v, touched %v", opened, touched)
+	if strays || touched {
+		t.Errorf("archived session kept: opened strays %v, touched %v", strays, touched)
 	}
 
 	now = now.Add(touchKeep)
@@ -341,7 +355,6 @@ func TestService_Forget(t *testing.T) {
 		t.Fatalf("live session: %d", w.Code)
 	}
 	r.s.mu.Lock()
-	r.s.opened[idA] = map[int]bool{3000: true}
 	r.s.strays[idA] = map[int]bool{8765: true}
 	r.s.mu.Unlock()
 	r.rec(idA, previewRequest{status: 200})
@@ -349,11 +362,10 @@ func TestService_Forget(t *testing.T) {
 	r.store.m[idA] = sessions.Session{ID: idA, ArchivedAt: &archived}
 	r.s.Forget(idA)
 	r.s.mu.Lock()
-	_, opened := r.s.opened[idA]
 	_, strays := r.s.strays[idA]
 	r.s.mu.Unlock()
-	if opened || strays {
-		t.Errorf("kept: opened ports %v, opened strays %v", opened, strays)
+	if strays {
+		t.Error("Forget kept the opened strays")
 	}
 	if logID, _ := r.s.requests(idA, 0, 0, false); logID != "" {
 		t.Error("Forget kept the request log")
@@ -389,8 +401,8 @@ func TestPreview_ended(t *testing.T) {
 	if w := r.call(api.ListPreviews, "GET", idA, "", ""); errCode(t, w) != apitypes.ErrorCodeSessionArchived {
 		t.Errorf("list: %d %s", w.Code, w.Body)
 	}
-	if w := r.call(api.OpenPreview, "POST", idA, "", `{"port":9000}`); errCode(t, w) != apitypes.ErrorCodeSessionArchived {
-		t.Errorf("open: %d %s", w.Code, w.Body)
+	if w := r.call(api.CreatePreviewTicket, "POST", idA, "9000", ""); errCode(t, w) != apitypes.ErrorCodeSessionArchived {
+		t.Errorf("ticket: %d %s", w.Code, w.Body)
 	}
 	if w := r.get(hostA, "/", true, nil); w.Code != http.StatusNotFound {
 		t.Errorf("preview host: %d", w.Code)

@@ -48,8 +48,8 @@
   color: var(--color-ink-warm);
   font-size: 0.6875rem;
 }
-/* A row's action looks like the small "Open port" button: the whole row
-   opens, the action says so. */
+/* A row's action looks like a small button (.btn.sm): the whole row opens,
+   the action says so. */
 .pv-act {
   flex: 0 0 auto;
   display: inline-flex;
@@ -70,39 +70,6 @@
 .pv-note {
   margin: 0 14px 6px;
   color: var(--color-ink-warm);
-  font-size: 0.75rem;
-  line-height: 1rem;
-}
-.pv-add {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 14px 8px;
-}
-.pv-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 26px;
-  padding: 0 8px;
-  border: 1px solid var(--color-border);
-  border-radius: 6px;
-  background: var(--color-bg);
-  color: var(--color-ink-bright);
-  font-size: 0.75rem;
-}
-.pv-input::placeholder {
-  color: var(--color-muted);
-}
-.pv-input:focus {
-  outline: none;
-  border-color: var(--color-accent-strong);
-}
-.pv-input[aria-invalid="true"] {
-  border-color: var(--color-danger);
-}
-.pv-err {
-  margin: 0 14px 8px;
-  color: var(--color-danger);
   font-size: 0.75rem;
   line-height: 1rem;
 }
@@ -147,11 +114,6 @@
 .pv-btn.pv-btn-idle:focus-visible,
 .pv-btn.pv-btn-idle[aria-expanded="true"] {
   color: var(--color-ink-bright);
-}
-.pv-idle {
-  flex: 0 0 auto;
-  color: var(--color-muted);
-  font-size: 0.6875rem;
 }
 .pv-empty {
   display: flex;

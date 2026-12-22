@@ -638,14 +638,8 @@
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
       "get": {
         "tags": ["previews"], "operationId": "listPreviews", "x-flow-area": "previews",
-        "summary": "Previews", "description": "The ports a preview host can serve: listeners in the sandbox started by this session, unattributed ones (shared, or flagged stray until opened in this session), and ports opened by hand (listening false while nothing listens). Only a warm sandbox is read; one that is not is never started for it (sandbox_unavailable). An archived session is session_archived.",
+        "summary": "Previews", "description": "The ports a preview host can serve: listeners in the sandbox started by this session and unattributed ones (shared, or flagged stray until opened in this session). Only a warm sandbox is read; one that is not is never started for it (sandbox_unavailable). An archived session is session_archived.",
         "responses": { "200": { "description": "The previews.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PreviewList" } } } }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
-      },
-      "post": {
-        "tags": ["previews"], "operationId": "openPreview", "x-flow-area": "previews",
-        "summary": "Open a preview", "description": "Adds a port (1-65535) of the session's sandbox to its previews, listening or not; kept in memory until the server restarts. Only a warm sandbox is read (sandbox_unavailable otherwise, never started for it).",
-        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PreviewCreate" } } } },
-        "responses": { "201": { "description": "Opened.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Preview" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
     "/api/sessions/{sessionId}/preview-log": {
@@ -3112,7 +3106,6 @@
         }
       },
       "PreviewList": { "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": { "$ref": "#/components/schemas/Preview" } } } },
-      "PreviewCreate": { "type": "object", "required": ["port"], "properties": { "port": { "type": "integer" } } },
       "PreviewLog": {
         "type": "object", "required": ["log", "items"],
         "properties": {

@@ -134,7 +134,6 @@ type Terminals interface {
 // Previews is the previews area (the API side; the preview hosts are Options.Preview).
 type Previews interface {
 	ListPreviews(w http.ResponseWriter, r *http.Request)
-	OpenPreview(w http.ResponseWriter, r *http.Request)
 	CreatePreviewTicket(w http.ResponseWriter, r *http.Request)
 	ReadPreviewLog(w http.ResponseWriter, r *http.Request)
 }
@@ -513,9 +512,6 @@ func (n NotImplemented) AttachTerminal(w http.ResponseWriter, _ *http.Request) {
 
 // ListPreviews answers not_implemented.
 func (n NotImplemented) ListPreviews(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
-
-// OpenPreview answers not_implemented.
-func (n NotImplemented) OpenPreview(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // CreatePreviewTicket answers not_implemented.
 func (n NotImplemented) CreatePreviewTicket(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

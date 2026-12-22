@@ -51,8 +51,6 @@ import {
   type MessageAccepted,
   type MessageCreate,
   type PlanAnswer,
-  type Preview,
-  type PreviewCreate,
   type PreviewList,
   type PreviewLog,
   type PreviewTicket,
@@ -378,16 +376,6 @@ export function readPreviewLog(
   return request<PreviewLog>(
     "GET",
     `/api/sessions/${seg(sessionId)}/preview-log${qs ? `?${qs}` : ""}`,
-  );
-}
-
-// openPreview opens a port for the session by number, listening or not.
-export function openPreview(sessionId: string, port: number): Promise<Preview> {
-  const body: PreviewCreate = { port };
-  return request<Preview>(
-    "POST",
-    `/api/sessions/${seg(sessionId)}/previews`,
-    body,
   );
 }
 
