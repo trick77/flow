@@ -1443,8 +1443,9 @@ write the address there.
   session's line says so (`review=<role>`). With `scope` `all` and in `get_status`, a started session's line carries
   `started_by=<id>` (it takes no message from a session that did not start it; the id names whom to write instead) and
   a session with a branch `branch=<name>`; the list of the caller's own sessions carries neither. A spec session's
-  `get_status` adds a `build:` line with the session built from it: the spec reads `done` once approved, the work goes
-  on in the build (once read as "spec waits for the owner" while its build had merged and released).
+  `get_status` adds a `build:` line with the build its plan went to (a revision sent: the build it revises): the spec
+  reads `done` once approved, the work goes on in the build (once read as "spec waits for the owner" while its build
+  had merged and released).
 - **Caller identity.** flowd writes `BACKEND_MCP_TOKEN` (random per host start) into the host unit's environment file;
   the host puts it only into the MCP server's `env`, not the agent's; `flowd mcp` sends it with each call; flowd
   compares it with the one in the session's environment file (no table in memory, so a restarted flowd still knows

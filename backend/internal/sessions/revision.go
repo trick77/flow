@@ -18,6 +18,15 @@ import (
 // session as a message (deliverRevision). Its row names the build (revision_of); the build's specs are its spec_id
 // and its revisions.
 
+// buildOf is the build session a spec session's plan went to: a revision sent, the build it revises; else the build
+// started from it; nil: none.
+func buildOf(spec Session) *string {
+	if spec.RevisionSentAt != nil {
+		return spec.RevisionOf
+	}
+	return spec.BuiltBy
+}
+
 // revisedBuild checks that id names a built spec session of the project, the original or a revision sent, and
 // returns its build session's id: the build a revision of it belongs to. Unknown, another project's or no spec is
 // invalid_request (field revises), as specSession answers; not built or its build archived is conflict.
@@ -32,10 +41,7 @@ func (s *Service) revisedBuild(ctx context.Context, projectID, id string) (strin
 	if spec.ProjectID != projectID || rowKind(spec) != apitypes.SessionKindSpec {
 		return "", apitypes.Invalid("revises")
 	}
-	build := spec.BuiltBy
-	if spec.RevisionSentAt != nil {
-		build = spec.RevisionOf
-	}
+	build := buildOf(spec)
 	if build == nil {
 		return "", &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "revises", Detail: "the spec is not built"}
 	}

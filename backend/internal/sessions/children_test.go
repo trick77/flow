@@ -1465,12 +1465,16 @@ func TestEndLocked_followerCatchesUpAndGoes(t *testing.T) {
 // the build. Any other session's status names none.
 func TestChildStatus_specNamesItsBuild(t *testing.T) {
 	r, par := childRig(t, parentAuto)
-	spec := "spec-1"
+	spec, build, sent := "spec-1", "build-1", time.Now()
 	for _, se := range []Session{
 		{ID: spec, ProjectID: "p1", Name: "sp", Title: "Spec", Provider: "claude", Model: "m", Mode: "plan",
 			Kind: "spec", Branch: "flow/spec"},
-		{ID: "build-1", ProjectID: "p1", Name: "bd", Title: "Build", Provider: "claude", Model: "m", Mode: "auto",
+		{ID: build, ProjectID: "p1", Name: "bd", Title: "Build", Provider: "claude", Model: "m", Mode: "auto",
 			SpecID: &spec, FromSpec: true, Branch: "flow/spec-2", Recap: "Merged."},
+		{ID: "rev-1", ProjectID: "p1", Name: "rv", Title: "Revision", Provider: "claude", Model: "m", Mode: "plan",
+			Kind: "spec", Branch: "flow/rev", RevisionOf: &build, RevisionSentAt: &sent},
+		{ID: "rev-2", ProjectID: "p1", Name: "rw", Title: "Draft", Provider: "claude", Model: "m", Mode: "plan",
+			Kind: "spec", Branch: "flow/rev-2", RevisionOf: &build},
 	} {
 		if err := r.svc.Store.Create(t.Context(), se, nil); err != nil {
 			t.Fatal(err)
@@ -1481,8 +1485,15 @@ func TestChildStatus_specNamesItsBuild(t *testing.T) {
 		b.Project != "demo" || b.Recap != "" {
 		t.Errorf("spec's build: %+v", got.Build)
 	}
-	if got := info(t, ask(t, r, "st-build", par, flowdproto.ControlChildStatus,
-		flowdproto.ChildRef{Session: "build-1"})); got.Build != nil {
-		t.Errorf("build's build: %+v", got.Build)
+	// A revision sent names the build it went to; one not sent yet, and a build itself, none.
+	got = info(t, ask(t, r, "st-rev", par, flowdproto.ControlChildStatus, flowdproto.ChildRef{Session: "rev-1"}))
+	if got.Build == nil || got.Build.Session != build {
+		t.Errorf("revision's build: %+v", got.Build)
+	}
+	for _, id := range []string{"rev-2", build} {
+		if got := info(t, ask(t, r, "st-"+id, par, flowdproto.ControlChildStatus,
+			flowdproto.ChildRef{Session: id})); got.Build != nil {
+			t.Errorf("%s's build: %+v", id, got.Build)
+		}
 	}
 }
