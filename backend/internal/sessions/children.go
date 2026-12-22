@@ -27,7 +27,8 @@ import (
 // The child-session rules: flowd raises a session's create_session, send_message, get_status, list_sessions and
 // wait_for_sessions calls, and its child.end, on its control stream, and Flow decides them here. A session starts sessions in its
 // own project, one level deep (a started session starts or manages none), at most MaxChildren neither archived nor
-// finished (done, failed) at a time, never above its own permission mode; an orchestrator's started session runs on
+// finished (done, failed) at a time, never above its own permission mode. The caller picks no provider or model: a
+// started session runs on its caller's provider, model and effort; an orchestrator's on
 // the composition's implementer, in the orchestrator's own worktrees where the composition implements in sessions; one
 // started with a review role reviews there instead, in plan, under every composition; those have a count of
 // their own under the same limit. An orchestrator ends a session it started, working or not, with child.end: archived
@@ -45,10 +46,9 @@ const (
 	// childWaitTick is how often a child.wait reads its sessions' rows besides the hub's session.updated: the hub
 	// drops events when a subscriber's buffer is full.
 	childWaitTick = 2 * time.Second
-	// childWaitDefault and childWaitMax bound a child.wait's timeout in seconds (the tool server's waitDefault and
-	// waitMax).
-	childWaitDefault = 120
-	childWaitMax     = 600
+	// childWaitMax bounds a child.wait's timeout in seconds, and is the timeout of one that names none. The tool
+	// server waits that long in all (its waitMax) and sends the seconds that remain.
+	childWaitMax = 600
 	// listRecapMax bounds the bytes of each session's recap in a child.list.
 	listRecapMax = 300
 )
@@ -518,9 +518,8 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		if in.Role != flowdproto.ReviewRolePlan {
 			return flowdproto.ChildInfo{}, refuse("unknown role %s", in.Role)
 		}
-		if in.Provider != "" || in.Model != "" || len(in.Repos) > 0 {
-			return flowdproto.ChildInfo{}, refuse("leave provider, model and repos out: a reviewer runs on its own " +
-				"model in your worktree")
+		if len(in.Repos) > 0 {
+			return flowdproto.ChildInfo{}, refuse("leave repos out: a reviewer works in your worktree")
 		}
 		in.Mode = event.PermissionModePlan // whatever was asked for: a reviewer never writes
 	}
@@ -599,14 +598,12 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	if in.Role == "" && orchestrates && !known {
 		return flowdproto.ChildInfo{}, refuse("composition %s has no leading provider", comp.ID)
 	}
-	_, composed := table.compositionByID(in.Model)
 	switch {
 	case in.Role != "":
 		// Each reviewer's model, set as its session is made; no effort: the model's default.
 	case inWorktree:
-		if in.Provider != "" || in.Model != "" || len(in.Repos) > 0 {
-			return flowdproto.ChildInfo{}, refuse("leave provider, model and repos out: a session started here " +
-				"implements in your worktree")
+		if len(in.Repos) > 0 {
+			return flowdproto.ChildInfo{}, refuse("leave repos out: a session started here implements in your worktree")
 		}
 		if caller.Mode == string(event.PermissionModePlan) {
 			return flowdproto.ChildInfo{}, refusePlan()
@@ -616,25 +613,14 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 		}
 		create.Provider, create.Model, create.Effort = impl.Provider, impl.Model, impl.Effort
 	case orchestrates:
-		if in.Provider != "" || in.Model != "" {
-			return flowdproto.ChildInfo{}, refuse("leave provider and model out: a session started here runs on " +
-				"the implementer's model")
-		}
 		create.Provider, create.Model, create.Effort = impl.Provider, impl.Model, impl.Effort
 		create.ClaudeAuth = apitypes.ClaudeAuth(caller.ClaudeAuth)
-	case composed:
-		return flowdproto.ChildInfo{}, refuse("a started session cannot orchestrate")
 	default:
-		create.Provider = cmp.Or(apitypes.Provider(in.Provider), apitypes.Provider(caller.Provider))
-		if string(create.Provider) == caller.Provider {
-			create.Model = cmp.Or(in.Model, caller.Model)
-			create.Effort = apitypes.Effort(rowEffort(caller))
-			create.ClaudeAuth = apitypes.ClaudeAuth(caller.ClaudeAuth)
-		} else {
-			create.Model = cmp.Or(in.Model, table.keyedDefault(create.Provider, keyed))
-		}
+		create.Provider, create.Model = apitypes.Provider(caller.Provider), caller.Model
+		create.Effort = apitypes.Effort(rowEffort(caller))
+		create.ClaudeAuth = apitypes.ClaudeAuth(caller.ClaudeAuth)
 	}
-	// The composition's model, not the agent's choice: without its key the session would start (flowd refuses only
+	// The composition's model, not the caller's own: without its key the session would start (flowd refuses only
 	// when no provider key is stored at all) and fail its first turn.
 	if s.Keys != nil && in.Role == "" && (inWorktree || orchestrates) {
 		if via := table.missingKey(create.Provider, create.Model, keyed); via != "" {
@@ -1633,10 +1619,7 @@ func (s *Service) releaseReports(ctx context.Context, ids []string, seen map[str
 func (s *Service) childWaitLoop(ctx context.Context, caller Session, in flowdproto.ChildWait) (
 	[]flowdproto.ChildInfo, map[string]int64, error) {
 	timeout := in.TimeoutSeconds
-	switch {
-	case timeout <= 0:
-		timeout = childWaitDefault
-	case timeout > childWaitMax:
+	if timeout <= 0 || timeout > childWaitMax {
 		timeout = childWaitMax
 	}
 	startedAt := time.Now()

@@ -89,8 +89,8 @@ func TestSpecReview_create(t *testing.T) {
 	_, err := r.svc.childCreate(ctx, "c0", spec, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
 	failsWith(t, "a plain child", err, apitypes.ErrorCodeInvalidRequest)
 	_, err = r.svc.childCreate(ctx, "c0b", spec, flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "plan-reviewer",
-		Model: "m"})
-	failsWith(t, "a reviewer with a model", err, apitypes.ErrorCodeInvalidRequest)
+		Repos: []string{"trick77/toolkit"}})
+	failsWith(t, "a reviewer with repos", err, apitypes.ErrorCodeInvalidRequest)
 	rev := reviewer(t, r, "c1", spec)
 	if rev.Provider != "opencode" || rev.Model != providerSpecs.defaultModel(apitypes.ProviderOpencode) ||
 		rev.Mode != "plan" || rev.ModeCap != "plan" || rev.ReviewRole != "plan-reviewer" || rev.WorksIn == nil ||

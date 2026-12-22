@@ -220,7 +220,7 @@ func TestHandoffNoReport(t *testing.T) {
 	}
 }
 
-// kind refuses role, provider, model and mode; an unknown kind, blank title or prompt; a turn no owner message
+// kind refuses role and mode; an unknown kind, blank title or prompt; a turn no owner message
 // started, a handed-over session's first turn and a started session are forbidden.
 func TestHandoffRefused(t *testing.T) {
 	t.Run("fields with kind", func(t *testing.T) {
@@ -230,8 +230,6 @@ func TestHandoffRefused(t *testing.T) {
 			in   flowdproto.ChildCreate
 		}{
 			{"role", flowdproto.ChildCreate{Title: "t", Prompt: "p", Kind: "spec", Role: "plan-reviewer"}},
-			{"provider", flowdproto.ChildCreate{Title: "t", Prompt: "p", Kind: "spec", Provider: event.ProviderClaude}},
-			{"model", flowdproto.ChildCreate{Title: "t", Prompt: "p", Kind: "spec", Model: "sonnet"}},
 			{"mode", flowdproto.ChildCreate{Title: "t", Prompt: "p", Kind: "spec", Mode: event.PermissionModePlan}},
 			{"unknown kind", flowdproto.ChildCreate{Title: "t", Prompt: "p", Kind: "other"}},
 			{"blank title", flowdproto.ChildCreate{Title: " ", Prompt: "p", Kind: "build"}},

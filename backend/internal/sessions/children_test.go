@@ -406,7 +406,7 @@ func TestChildCreate_mode(t *testing.T) {
 	}
 }
 
-// An orchestrator's started session is a standard one on the implementer's model; it may not pick provider or model.
+// An orchestrator's started session is a standard one on the implementer's model.
 func TestChildCreate_orchestrator(t *testing.T) {
 	r, par := childRig(t, `{"specId":"`+specSlot+`","projectId":"p1","repoIds":["r1"],"provider":"claude",
 		"claudeAuth":"api_key","model":"orchestrated","mode":"plan","title":"lead"}`)
@@ -422,42 +422,26 @@ func TestChildCreate_orchestrator(t *testing.T) {
 		impl.Effort != "" {
 		t.Errorf("implementer %+v, %v", impl, ok)
 	}
-	refused(t, ask(t, r, "c2", par, flowdproto.ControlChildCreate, flowdproto.ChildCreate{Title: "t", Prompt: "p",
-		Provider: event.ProviderClaude}), apitypes.ErrorCodeInvalidRequest)
-	refused(t, ask(t, r, "c3", par, flowdproto.ControlChildCreate, flowdproto.ChildCreate{Title: "t", Prompt: "p",
-		Model: "haiku"}), apitypes.ErrorCodeInvalidRequest)
 }
 
-// Another provider without a model gets that provider's default model and none of the caller's effort or Claude
-// auth; the same provider inherits model, effort and auth.
-func TestChildCreate_providerAndModel(t *testing.T) {
+// A started session inherits the caller's provider, model, effort and Claude auth. So does one asked for with a
+// provider and a model, as the tool server of an older release sends them (a session host that has not restarted).
+func TestChildCreate_inherits(t *testing.T) {
 	r, par := childRig(t, parentAuto)
-	other := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "p",
-		Provider: event.ProviderOpencode})
-	if other.Provider != "opencode" || other.Model != providerSpecs.defaultModel(apitypes.ProviderOpencode) || other.Model == "" ||
-		other.ClaudeAuth != "" || other.Effort != "default" {
-		t.Errorf("other provider %+v", other)
-	}
-	same := startChild(t, r, "c2", par, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
-	if same.Provider != "claude" || same.Model != "sonnet" || same.Effort != "high" ||
-		same.ClaudeAuth != "api_key" {
-		t.Errorf("same provider %+v", same)
-	}
-	picked := startChild(t, r, "c3", par, flowdproto.ChildCreate{Title: "t", Prompt: "p", Model: "haiku"})
-	if picked.Model != "haiku" || picked.Effort != "high" {
-		t.Errorf("picked model %+v", picked)
-	}
-}
-
-// Another provider without a model gets the default of the keys stored: with only the xiaomi key, MiMo.
-func TestChildCreate_keyedDefault(t *testing.T) {
-	r, par := childRig(t, parentAuto, func(s *Service) {
-		s.Keys = keyList{{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "xiaomi"}}
-	})
-	c := startChild(t, r, "c1", par, flowdproto.ChildCreate{Title: "t", Prompt: "p",
-		Provider: event.ProviderOpencode})
-	if c.Provider != "opencode" || c.Model != "xiaomi-token-plan-sgp/mimo-v2.6-pro" {
-		t.Errorf("child %+v", c)
+	for id, data := range map[string]string{
+		"c1": `{"title":"t","prompt":"p","repos":null}`,
+		"c2": `{"title":"t","prompt":"p","repos":null,"provider":"opencode","model":"haiku"}`,
+		"c3": `{"title":"t","prompt":"p","repos":null,"model":"orchestrated"}`,
+	} {
+		got := info(t, ask(t, r, id, par, flowdproto.ControlChildCreate, json.RawMessage(data)))
+		c, err := r.svc.Store.Get(t.Context(), got.Session)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.Provider != "claude" || c.Model != "sonnet" || c.Effort != "high" || c.ClaudeAuth != "api_key" ||
+			c.Role != "standard" {
+			t.Errorf("%s: %+v", data, c)
+		}
 	}
 }
 

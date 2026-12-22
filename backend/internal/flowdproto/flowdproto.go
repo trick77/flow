@@ -756,14 +756,14 @@ type AdmitCanceled struct {
 	Error    string `json:"error,omitempty"`
 }
 
-// ChildCreate is the data of child.create: the create_session tool's input.
+// ChildCreate is the data of child.create: the create_session tool's input. It names no provider or model: Flow
+// decides what the session runs on. The tool server of a session host that has not restarted since an older release
+// may still send "provider" and "model"; they are ignored.
 type ChildCreate struct {
-	Title    string               `json:"title"`
-	Prompt   string               `json:"prompt"`
-	Repos    []string             `json:"repos"`
-	Provider event.Provider       `json:"provider,omitempty"`
-	Model    string               `json:"model,omitempty"`
-	Mode     event.PermissionMode `json:"mode,omitempty"`
+	Title  string               `json:"title"`
+	Prompt string               `json:"prompt"`
+	Repos  []string             `json:"repos"`
+	Mode   event.PermissionMode `json:"mode,omitempty"`
 	// Role makes the session an orchestrator's reviewer (ReviewRolePlan); empty: a normal one.
 	Role string `json:"role,omitempty"`
 	// Kind, set, makes the create a handoff: the owner's own session of that kind (spec or build), with no parent.

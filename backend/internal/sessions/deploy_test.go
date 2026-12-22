@@ -719,7 +719,7 @@ func TestSpec_deploy(t *testing.T) {
 	}
 }
 
-// Only a run the session's own deploy request started marks a signal deployed: `deploy` without arguments lists
+// Only a run the session's own deploy request started marks a signal deployed: `deploy_status` without arguments lists
 // each target's last run, and a status read of a run this session never started must not. A session's runs are
 // forgotten with the session.
 func TestSignalDeployed_ownRunsOnly(t *testing.T) {
