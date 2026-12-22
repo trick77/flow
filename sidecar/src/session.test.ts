@@ -976,14 +976,15 @@ describe("stdio loop against a stand-in SDK", () => {
     // Exactly this: SendMessage stays, it continues the session's subagents.
     expect(o.disallowedTools).toEqual(["ListAgents"]);
     // The irreversible guard's Bash matcher, one PreToolUse matcher for both
-    // names of the subagent tool, and the one that notes where a Bash call
-    // runs, last.
+    // names of the subagent tool, the one that decides deploy_status, and the
+    // one that notes where a Bash call runs, last.
     const pre = o.hooks?.PreToolUse;
-    expect(pre).toHaveLength(3);
+    expect(pre).toHaveLength(4);
     expect(pre?.[0].matcher).toBe("Bash");
     expect(pre?.[1].matcher).toBe("Agent|Task");
     expect(pre?.[1].hooks).toHaveLength(1);
-    expect(pre?.[2].matcher).toBe("Bash");
+    expect(pre?.[2].matcher).toBe("mcp__flow__deploy_status");
+    expect(pre?.[3].matcher).toBe("Bash");
     // A failed hook blocks the call instead of letting it run as the model
     // wrote it.
     expect(pre?.[0].onFailure).toBe("block");
@@ -2963,6 +2964,7 @@ describe("lead calls", () => {
   const STATUS = "mcp__flow__get_status";
   const END = "mcp__flow__end_session";
   const DEPLOY = "mcp__flow__deploy";
+  const DEPLOY_STATUS = "mcp__flow__deploy_status";
 
   // call plays one tool call through to its end. The owner denies a request;
   // asked tells whether there was one.
@@ -3078,6 +3080,35 @@ describe("lead calls", () => {
     });
     expect(c.kinds).toEqual(["tool.started", "tool.finished"]);
     expect(c.finished?.data).toMatchObject({ status: "denied" });
+  });
+
+  it("a subagent reads no deploy", async () => {
+    const c = await call(
+      { ...ROLE, mode: "auto" },
+      DEPLOY_STATUS,
+      {},
+      "agent_1",
+    );
+    expect(c.asked).toBe(false);
+    expect(c.answer).toEqual({
+      behavior: "deny",
+      message: "Only the lead reads deploys.",
+    });
+    expect(c.kinds).toEqual(["tool.started", "tool.finished"]);
+    expect(c.finished?.data).toMatchObject({ status: "denied" });
+  });
+
+  it.each([
+    ["auto", ROLE],
+    ["plan", ROLE],
+    ["auto", {}],
+    ["plan", {}],
+  ])("reads deploys unasked: mode %s, %j", async (mode, over) => {
+    const input = { server: "prod", id: "r1" };
+    const c = await call({ ...over, mode }, DEPLOY_STATUS, input);
+    expect(c.asked).toBe(false);
+    expect(c.answer).toEqual({ behavior: "allow", updatedInput: input });
+    expect(c.kinds).toEqual(["tool.started", "tool.finished"]);
   });
 
   it.each<

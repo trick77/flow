@@ -448,3 +448,52 @@ func TestDeployLostStart(t *testing.T) {
 		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
 	})
 }
+
+// status is a deploy_status call with input, answered out.
+func (l *log) status(tool string, input map[string]string, out string) *log {
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: tool, Name: "mcp__flow__deploy_status", Kind: event.ToolKindMCP,
+		Input: raw(input)})
+	return l.add(event.KindToolFinished, event.ToolFinished{ToolID: tool, Status: event.ToolStatusOk, Output: out})
+}
+
+// A deploy_status call reads: a run of this session's it reports done stamps the step, a lost start is claimed from
+// its list, and it is no start whatever its input names.
+func TestDeployStatus(t *testing.T) {
+	const listed = "prod app/web ghcr.io/o/app:2 version=2 running/healthy last deploy r1 done"
+	start := func(l *log, out string) {
+		l.add(event.KindToolStarted, event.ToolStarted{ToolID: "d", Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
+			Input: raw(map[string]string{"server": "prod", "project": "app", "service": "web", "version": "2"})})
+		l.add(event.KindToolFinished, event.ToolFinished{ToolID: "d", Status: event.ToolStatusError, Output: out})
+	}
+	t.Run("own run", func(t *testing.T) {
+		l := released(t).deploy("d", event.ToolStatusOk, "deploy r1 running prod app/web\nstill running")
+		l.status("q", map[string]string{"server": "prod", "id": "r1"}, "deploy r1 done prod app/web 1 -> 2")
+		s := want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
+		if s.At == nil || !s.At.Equal(l.at) {
+			t.Fatalf("deploy at %v, want the status call's end %v", s.At, l.at)
+		}
+	})
+	t.Run("lost start listed", func(t *testing.T) {
+		l := released(t)
+		start(l, "Flow does not answer (flowd_unreachable): it may be restarting, as when it deploys itself. The "+
+			"deploy may still run: do not repeat it. Wait 45 s, then read it with deploy_status.")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+		l.status("ls", map[string]string{}, listed)
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
+	})
+	t.Run("nothing started", func(t *testing.T) {
+		l := released(t)
+		start(l, "Flow does not answer; nothing was started. Try again in a moment.")
+		l.status("ls", map[string]string{}, listed)
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+	})
+	t.Run("naming a target", func(t *testing.T) {
+		l := released(t)
+		l.status("q", map[string]string{"server": "prod", "project": "app", "service": "web"},
+			"deploy r9 done prod app/web 1 -> 2")
+		if len(l.f.deployRuns) != 0 {
+			t.Fatalf("runs %v, want none of this session's", l.f.deployRuns)
+		}
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+	})
+}

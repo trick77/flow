@@ -43,7 +43,7 @@ func Prompt(in PromptInput) string {
 	b.WriteString("2. Advisory details as needed through the `radar` MCP tools (`get_vulnerability`, " +
 		"`list_findings`, `list_products`), when they are there.\n")
 	b.WriteString("3. Write the plan as plain text, without plan mode. Then `create_session` with " +
-		"`role: plan-reviewer` and the plan as its prompt, `wait_for_sessions` with `timeout_seconds: 600`; work in " +
+		"`role: plan-reviewer` and the plan as its prompt, `wait_for_sessions`; work in " +
 		"the objections that hold. If the review has not answered after the wait, go on without it; never ask " +
 		"anyone.\n")
 	b.WriteString("4. Bump and tests; push (the push runs the gate) and open a PR.\n")
@@ -54,7 +54,7 @@ func Prompt(in PromptInput) string {
 	if in.Ship {
 		b.WriteString("7. The owner's standing word for this project: merge, release and deploy this fix without " +
 			"asking. Then: release by the repository's conventions, `gh run watch` on the release run (a failed run " +
-			"deploys nothing), then the flow tool `deploy` (no arguments lists the targets) on every deployable " +
+			"deploys nothing), then the flow tool `deploy` (`deploy_status` lists the targets) on every deployable " +
 			"target with the released version.\n")
 	} else {
 		b.WriteString("7. Release and deploy are switched off for this project: stop after the merge and say so in " +

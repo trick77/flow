@@ -44,24 +44,26 @@ type roleAgent struct {
 	disallowedTools []string
 }
 
-// endSessionTool and deployTool are what no subagent gets: only the lead ends sessions and deploys.
+// endSessionTool, deployTool and deployStatusTool are what no subagent gets: only the lead ends sessions, deploys and
+// reads deploys.
 const (
-	endSessionTool = "mcp__flow__end_session"
-	deployTool     = "mcp__flow__deploy"
+	endSessionTool   = "mcp__flow__end_session"
+	deployTool       = "mcp__flow__deploy"
+	deployStatusTool = "mcp__flow__deploy_status"
 )
 
 // orchestratorAgents are the subagents an orchestrator session may define, by the name the agent calls them.
 var orchestratorAgents = map[string]roleAgent{
 	"Explore": {description: exploreDescription, prompt: explorePrompt, tools: []string{"Read", "Grep", "Glob", "Bash"},
-		disallowedTools: []string{endSessionTool, deployTool}},
+		disallowedTools: []string{endSessionTool, deployTool, deployStatusTool}},
 	"implementer": {description: implementerDescription, prompt: implementerPrompt,
-		disallowedTools: []string{"Agent", "Task", endSessionTool, deployTool}},
+		disallowedTools: []string{"Agent", "Task", endSessionTool, deployTool, deployStatusTool}},
 	"plan-reviewer": {description: planReviewerDescription, prompt: adapterkit.PlanReviewerPrompt, tools: []string{}},
 	AcceptanceReviewer: {description: acceptanceDescription, prompt: adapterkit.AcceptancePrompt,
-		tools: []string{"Read", "Grep", "Glob", "Bash"}, disallowedTools: []string{endSessionTool, deployTool}},
+		tools: []string{"Read", "Grep", "Glob", "Bash"}, disallowedTools: []string{endSessionTool, deployTool, deployStatusTool}},
 	// No tool list: the skill it runs brings what it needs.
 	CodeReviewer: {description: codeReviewerDescription, prompt: codeReviewerPrompt,
-		disallowedTools: []string{"Edit", "MultiEdit", "Write", "NotebookEdit", endSessionTool, deployTool}},
+		disallowedTools: []string{"Edit", "MultiEdit", "Write", "NotebookEdit", endSessionTool, deployTool, deployStatusTool}},
 }
 
 // Role is what a session's role adds to its start: the role's text, its subagents' definitions (one per entry whose
@@ -193,8 +195,8 @@ const (
 // starts, the implementers working in its own worktree.
 const orchestratorSessionsPrompt = orchestratorIntro +
 	"- Plan check: before a request's `ExitPlanMode`, in a message of its own, ONE `create_session` with " +
-	"`role: plan-reviewer` (allowed in plan mode), then `wait_for_sessions` on ALL its ids " +
-	"(`timeout_seconds: 600`). An objection twice counts once. Answers stand; `send_message` the rest once; " +
+	"`role: plan-reviewer` (allowed in plan mode), then `wait_for_sessions` on ALL its ids. " +
+	"An objection twice counts once. Answers stand; `send_message` the rest once; " +
 	"none: `end_session` each, one retry, then ask the owner. No `ExitPlanMode` unchecked. Then `end_session` each. " +
 	planCheckRules +
 	sessionsWork
@@ -206,7 +208,7 @@ const orchestratorSessionsSpecPrompt = orchestratorSpecIntro + sessionsWork
 const sessionsWork = "- Implementation: a session you start with `create_session` writes the code. It runs on another model, works in " +
 	"YOUR worktree (same files, your uncommitted changes too) and never commits. Its `prompt` is the brief, all it " +
 	"knows: quote what it needs. " + briefRules +
-	"- Never pass `provider`, `model` or `repos` to `create_session`. An implementing session refused with " +
+	"- Never pass `repos` to `create_session`. An implementing session refused with " +
 	"provider_unavailable: stop and tell the user; do not implement yourself.\n" +
 	"- Before a unit note `git rev-parse HEAD`. For one unit call `wait_for_sessions`; do not edit or commit while " +
 	"it runs.\n" +
@@ -246,8 +248,8 @@ const subagentsWork = "- Implementation: the `implementer` subagent writes code.
 	"- Defects you find in a unit's diff go back as ONE follow-up brief, and so do the findings of the code review. " +
 	"Two failed briefs on the same defect: stop and tell the user.\n" +
 	"- A started session (`create_session`) is for a unit that runs on its own while you go on: its own branch, " +
-	"its own turns, visible to the owner. A subagent is for a result you need now. Never pass `provider` or `model` " +
-	"to `create_session`. Its report arrives as a message after your turn ends: do not poll, and use " +
+	"its own turns, visible to the owner. A subagent is for a result you need now. " +
+	"A started session's report arrives as a message after your turn ends: do not poll, and use " +
 	"`wait_for_sessions` only for a result this turn needs. Its work merged or pushed → `end_session`; that is refused while " +
 	"it holds work no remote has.\n" +
 	reviewRules +
@@ -313,7 +315,7 @@ const acceptEdits = "acceptEdits"
 func SpecRole() (prompt string, defs map[string]Agent) {
 	return specPrompt, map[string]Agent{MockWriter: {Description: mockWriterDescription, Prompt: mockWriterPrompt,
 		Model: "inherit", Tools: []string{"Read", "Glob", "Grep", "Write", "Edit"},
-		DisallowedTools: []string{endSessionTool, deployTool}, PermissionMode: acceptEdits}}
+		DisallowedTools: []string{endSessionTool, deployTool, deployStatusTool}, PermissionMode: acceptEdits}}
 }
 
 // specPrompt is the text of a spec session: a checked plan, a mock at most, nothing built. A build forked from the
@@ -339,7 +341,7 @@ const specPrompt = "## Spec session\n\n" +
 	"- Never commit, push, merge, tag or open a pull request: the owner builds the plan in another session.\n" +
 	"- Plan check: before a plan's FIRST `ExitPlanMode`, in a message of its own, ONE `create_session` with " +
 	"`role: plan-reviewer` (allowed in plan mode). It starts the round: one review session per model, named in " +
-	"its answer. Then `wait_for_sessions` with ALL of them (`timeout_seconds: 600`). " +
+	"its answer. Then `wait_for_sessions` with ALL of them. " +
 	"Its brief, they have no tools: the owner's request and answers word for word, the whole plan. " +
 	"Judge each reviewer's objections and work in what holds: an objection raised twice counts once, no " +
 	"new search for it, no second check for it. " +

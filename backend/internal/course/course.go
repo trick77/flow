@@ -35,7 +35,8 @@ const (
 	toolSend         = "mcp__flow__send_message"
 	toolWait         = "mcp__flow__wait_for_sessions"
 	toolEnd          = "mcp__flow__end_session"
-	toolDeploy       = "mcp__flow__deploy"
+	toolDeploy       = "mcp__flow__deploy" // in older logs also the list of targets and a run's status
+	toolDeployStatus = "mcp__flow__deploy_status"
 	agentImplementer = "implementer"
 	agentPlanReview  = "plan-reviewer"
 	agentAcceptance  = "acceptance-reviewer"
@@ -269,11 +270,11 @@ type Fold struct {
 	checkSends map[string]checkWas   // send_message calls to a plan review session, by tool id
 	waits      map[string]bool       // wait_for_sessions calls running, by tool id
 	ends       map[string]string     // end_session calls running, by tool id: the session each ends
-	deploys    map[string]deployCall // deploy calls running, by tool id
+	deploys    map[string]deployCall // deploy and deploy_status calls running, by tool id
 	deployRuns map[string]time.Time  // runs a start call of this session answered first, by run id: the call's begin
 	lostStart  *deployCall           // the last start whose answer named no run (Flow restarted under it), unclaimed
 	runsSeen   map[string]time.Time  // every run id a deploy answer named, by id: when it was first named
-	deploySeen bool                  // the session called deploy, in any form, answered or not (deployShown)
+	deploySeen bool                  // the session called deploy or deploy_status, answered or not (deployShown)
 	targetSeen bool                  // a deploy answer proved a target of the project's: never reset (deployShown)
 	unreleased bool                  // a merge put the done release back to pending: no deploy stamps until a new one
 	heads      map[string]string     // HEAD by repo from commits.added
@@ -1241,11 +1242,15 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		}
 		_ = json.Unmarshal(p.Input, &in)
 		f.ends[p.ToolID] = in.Session // the session is ended once the call ends ok
-	case toolDeploy:
+	case toolDeploy, toolDeployStatus:
 		if f.spec {
 			break
 		}
-		f.deploys[p.ToolID] = deployStarted(p.Input, at)
+		c := deployStarted(p.Input, at)
+		if p.Name == toolDeployStatus {
+			c.start = false // it only reads, whatever its input names
+		}
+		f.deploys[p.ToolID] = c
 		f.deploySeen = true
 	case toolSkill:
 		f.reviewBegan(p, at, "", f.turnModel)

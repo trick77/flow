@@ -60,11 +60,13 @@ func TestRole(t *testing.T) {
 	ex, im := defs["Explore"], defs["implementer"]
 	if ex.Model != "claude-sonnet-5-5" || ex.Effort != event.EffortMedium ||
 		!slices.Equal(ex.Tools, []string{"Read", "Grep", "Glob", "Bash"}) ||
-		!slices.Equal(ex.DisallowedTools, []string{"mcp__flow__end_session", "mcp__flow__deploy"}) {
+		!slices.Equal(ex.DisallowedTools, []string{"mcp__flow__end_session", "mcp__flow__deploy",
+			"mcp__flow__deploy_status"}) {
 		t.Errorf("Explore %+v", ex)
 	}
 	if im.Model != "claude-opus-5-5" || im.Effort != event.EffortHigh || im.Tools != nil ||
-		!slices.Equal(im.DisallowedTools, []string{"Agent", "Task", "mcp__flow__end_session", "mcp__flow__deploy"}) {
+		!slices.Equal(im.DisallowedTools, []string{"Agent", "Task", "mcp__flow__end_session", "mcp__flow__deploy",
+			"mcp__flow__deploy_status"}) {
 		t.Errorf("implementer %+v", im)
 	}
 	if policy == nil || !slices.Equal(policy.Inherit, []string{"Plan"}) || policy.Model != "opus" ||
@@ -77,7 +79,7 @@ func TestRole(t *testing.T) {
 	}
 }
 
-// Only the lead ends sessions and deploys: no subagent gets end_session or deploy.
+// Only the lead ends sessions, deploys and reads deploys: no subagent gets end_session, deploy or deploy_status.
 func TestRole_onlyLeadEnds(t *testing.T) {
 	t.Parallel()
 	for name, a := range orchestratorAgents {
@@ -87,6 +89,24 @@ func TestRole_onlyLeadEnds(t *testing.T) {
 		}
 		if !none && !slices.Contains(a.disallowedTools, "mcp__flow__deploy") {
 			t.Errorf("%s may deploy: %v", name, a.disallowedTools)
+		}
+		if !none && !slices.Contains(a.disallowedTools, "mcp__flow__deploy_status") {
+			t.Errorf("%s may read deploys: %v", name, a.disallowedTools)
+		}
+	}
+}
+
+// The parameters wait_for_sessions and create_session do not take are in no role text: a call naming one fails.
+func TestRole_noRemovedParameters(t *testing.T) {
+	t.Parallel()
+	spec, _ := SpecRole()
+	texts := map[string]string{"sessions": orchestratorSessionsPrompt, "sessions from a spec": orchestratorSessionsSpecPrompt,
+		"subagents": orchestratorPrompt, "subagents from a spec": orchestratorSpecPrompt, "spec": spec}
+	for name, text := range texts {
+		for _, gone := range []string{"timeout_seconds", "`provider`"} {
+			if strings.Contains(text, gone) {
+				t.Errorf("%s: names %s", name, gone)
+			}
 		}
 	}
 }
@@ -120,7 +140,8 @@ func TestSpecRole(t *testing.T) {
 	m, ok := defs["mock-writer"]
 	if !ok || m.Model != "inherit" || m.PermissionMode != "acceptEdits" || m.Effort != "" ||
 		!slices.Equal(m.Tools, []string{"Read", "Glob", "Grep", "Write", "Edit"}) ||
-		!slices.Equal(m.DisallowedTools, []string{"mcp__flow__end_session", "mcp__flow__deploy"}) ||
+		!slices.Equal(m.DisallowedTools, []string{"mcp__flow__end_session", "mcp__flow__deploy",
+			"mcp__flow__deploy_status"}) ||
 		!strings.Contains(m.Prompt, "FILES:") || m.Description == "" {
 		t.Errorf("mock-writer %+v", m)
 	}
@@ -349,7 +370,7 @@ func TestRole_sessionsPlanCheckRound(t *testing.T) {
 func TestRole_deployRules(t *testing.T) {
 	t.Parallel()
 	wanted := []string{"is deployed too, without asking again", "a deploy without a release only on the owner's word",
-		"`gh run watch`", "a failed one deploys nothing", "`deploy` without arguments", "one after another",
+		"`gh run watch`", "a failed one deploys nothing", "`deploy_status` shows what runs where", "one after another",
 		"every deployable target of the released image", "name the others"}
 	for _, agents := range [][]flowdproto.AgentSpec{{{Name: "implementer", Model: "m"}}, nil} {
 		for _, fromSpec := range []bool{false, true} {

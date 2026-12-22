@@ -1,6 +1,8 @@
 // The MCP servers a start line carries: the stdio flow server and the
-// project's central http servers, checked and handed to the SDK.
+// project's central http servers, checked and handed to the SDK. And the hook
+// that decides deploy_status.
 
+import type { HookInput } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -54,6 +56,73 @@ function state(): QueryState {
     stderr: () => {},
   };
 }
+
+describe("deploy_status hook", () => {
+  const STATUS = "mcp__flow__deploy_status";
+
+  function matcher(over: Record<string, unknown> = {}) {
+    return buildOptions(start(over), state()).hooks?.PreToolUse?.find(
+      (m) => m.matcher === STATUS,
+    );
+  }
+
+  function call(tool: string, over: Record<string, unknown>) {
+    const hook = matcher()?.hooks[0];
+    if (hook === undefined) throw new Error("no deploy_status hook");
+    return hook(
+      {
+        session_id: SID,
+        transcript_path: "/t",
+        cwd: "/w",
+        hook_event_name: "PreToolUse",
+        tool_name: tool,
+        tool_input: {},
+        tool_use_id: "toolu_1",
+        ...over,
+      } as HookInput,
+      "toolu_1",
+      { signal: new AbortController().signal },
+    );
+  }
+
+  it.each(["auto", "plan", "default"])(
+    "allows the main thread in mode %s",
+    async (permission_mode) => {
+      expect(await call(STATUS, { permission_mode })).toEqual({
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "allow",
+        },
+      });
+    },
+  );
+
+  it("refuses a subagent", async () => {
+    expect(
+      await call(STATUS, {
+        permission_mode: "auto",
+        agent_id: "agent_1",
+        agent_type: "Explore",
+      }),
+    ).toEqual({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: "Only the lead reads deploys.",
+      },
+    });
+  });
+
+  it("decides no other tool, a deploy least of all", async () => {
+    for (const tool of ["mcp__flow__deploy", "mcp__flow__get_status"]) {
+      expect(await call(tool, { permission_mode: "auto" })).toEqual({});
+    }
+  });
+
+  it("is not in a chat", () => {
+    expect(matcher({ chat: true })).toBeUndefined();
+  });
+});
 
 describe("mcpServers", () => {
   it("hands an http server to the SDK unchanged next to flow, over initialize", () => {
