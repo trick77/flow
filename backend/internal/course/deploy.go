@@ -25,7 +25,11 @@ var listedRun = regexp.MustCompile(` last deploy (\S+)`)
 
 // listedTarget is one line of the list of targets with a last run: <server> <project>/<service> <image>
 // version=<version> <state>[...] last deploy <id> <state>, the version the target runs now.
-var listedTarget = regexp.MustCompile(`^(.+) (\S*)/(\S*) \S+ version=(\S+) .* last deploy (\S+) (.+)$`)
+var listedTarget = regexp.MustCompile(`^(.+) (\S*)/(\S*) \S+ version=(\S+) (.*) last deploy (\S+) (.+)$`)
+
+// listedUp is the state of a listed target that runs and passes its health check. One without a check has no health
+// in its line, which proves nothing.
+const listedUp = "running/healthy"
 
 // targetLine is any target's line in that list, with a last run or without. The list names only the project's own.
 var targetLine = regexp.MustCompile(`^.+ \S*/\S* \S+ version=\S+ `)
@@ -108,7 +112,12 @@ func (f *Fold) claims(c deployCall, r runLine) bool {
 	}
 	return c.version != "" && c.server == r.server && (c.project == "" || c.project == r.project) &&
 		(c.service == "" || c.service == r.service) &&
-		strings.TrimPrefix(c.version, "v") == strings.TrimPrefix(r.after, "v")
+		sameVersion(c.version, r.after)
+}
+
+// sameVersion compares two versions, a leading v aside.
+func sameVersion(a, b string) bool {
+	return strings.TrimPrefix(a, "v") == strings.TrimPrefix(b, "v")
 }
 
 // listedClaim finds in a list of targets the last run the lost start claims, ended done, its target now running the
@@ -119,12 +128,31 @@ func (f *Fold) claims(c deployCall, r runLine) bool {
 func (f *Fold) listedClaim(output string) (runLine, bool) {
 	for _, l := range strings.Split(output, "\n") {
 		m := listedTarget.FindStringSubmatch(strings.TrimRight(l, "\r"))
-		if m == nil || m[6] != deployDone {
+		if m == nil || m[7] != deployDone {
 			continue
 		}
-		r := runLine{id: m[5], state: m[6], server: m[1], project: m[2], service: m[3], after: m[4]}
+		r := runLine{id: m[6], state: m[7], server: m[1], project: m[2], service: m[3], after: m[4]}
 		if f.claims(*f.lostStart, r) {
 			return r, true
+		}
+	}
+	return runLine{}, false
+}
+
+// listedHealthy finds in a list of targets the session's last run, reported failed, its target now healthy on the
+// version the start asked for: the agent gives up on a container slower than its health check allows, the container
+// comes up all the same, and nothing ever corrects the run. The run is then done. A rolled back target runs another
+// version; a start that asked for none leaves nothing to compare.
+func (f *Fold) listedHealthy(output string) (runLine, bool) {
+	asked := f.deployRuns[f.deployedRun].version
+	if f.deployed == nil || f.deployed.State != event.CourseDeployStateFailed || asked == "" {
+		return runLine{}, false
+	}
+	for l := range strings.Lines(output) {
+		m := listedTarget.FindStringSubmatch(strings.TrimRight(l, "\r\n"))
+		if m != nil && m[6] == f.deployedRun && m[7] == deployFailed && m[5] == listedUp &&
+			m[1] == f.deployed.Server && m[2]+"/"+m[3] == f.deployed.Target && sameVersion(asked, m[4]) {
+			return runLine{id: m[6], state: deployDone, server: m[1], project: m[2], service: m[3], after: m[4]}, true
 		}
 	}
 	return runLine{}, false
@@ -155,7 +183,8 @@ func (f *Fold) seeRuns(output string, at time.Time) {
 // A start whose answer names no run may still have started one: Flow deploying itself restarts under the call, the
 // new flowd drops it and the tool answers flowd_unreachable while the run goes on. The next run of its server,
 // target and asked version a later answer reports, no call begun before the start had named, is taken as that
-// start's (claims).
+// start's (claims). A failed run whose target a later list shows healthy on the asked version is done
+// (listedHealthy), and stays done: a status query goes on answering failed.
 func (f *Fold) deployFinished(c deployCall, ok bool, output string, m mark, at time.Time) {
 	defer f.seeRuns(output, c.at) // after the claim: a run first named in this answer is not one seen before
 	if provesTarget(c, output) {
@@ -170,6 +199,9 @@ func (f *Fold) deployFinished(c deployCall, ok bool, output string, m mark, at t
 	if !found && !c.start && claiming {
 		r, found = f.listedClaim(output)
 	}
+	if !found && !c.start {
+		r, found = f.listedHealthy(output)
+	}
 	if !found {
 		if c.start && strings.Contains(output, lostAnswer) {
 			f.lostStart = &c
@@ -177,18 +209,22 @@ func (f *Fold) deployFinished(c deployCall, ok bool, output string, m mark, at t
 		return
 	}
 	id, state := r.id, r.state
+	if state == deployFailed && f.deployedRun == id && f.deployed != nil &&
+		f.deployed.State == event.CourseDeployStateDone {
+		return // found healthy since
+	}
 	_, known := f.deployRuns[id]
 	switch {
 	case c.start:
 		if !known {
-			f.deployRuns[id] = c.at
+			f.deployRuns[id] = c
 		}
 		f.lostStart = nil // a later start answered: the lost one is not looked for any more
 	case !known && claiming && f.claims(*f.lostStart, r):
-		f.deployRuns[id] = f.lostStart.at
+		f.deployRuns[id] = *f.lostStart
 		f.lostStart = nil
 	}
-	began, mine := f.deployRuns[id]
+	start, mine := f.deployRuns[id]
 	if mine {
 		f.targetSeen = true // a lost start's run, claimed from a query
 		// The tool writes a version it does not know as "?": the event leaves it out.
@@ -207,7 +243,7 @@ func (f *Fold) deployFinished(c deployCall, ok bool, output string, m mark, at t
 	if !ok || !mine || state != deployDone || f.anyUnreleased() {
 		return
 	}
-	if rel := f.steps[event.CourseStepIdRelease]; rel.state == event.CourseStateDone && !began.After(rel.at) {
+	if rel := f.steps[event.CourseStepIdRelease]; rel.state == event.CourseStateDone && !start.at.After(rel.at) {
 		return
 	}
 	f.finishFrom(event.CourseStepIdDeploy, m, at)
@@ -234,7 +270,7 @@ func (f *Fold) forgetDeploys() {
 		c.stale = true
 		f.deploys[tool] = c
 	}
-	f.deployRuns = map[string]time.Time{}
+	f.deployRuns = map[string]deployCall{}
 	f.lostStart = nil
 	f.deployed, f.deployedRun = nil, ""
 }

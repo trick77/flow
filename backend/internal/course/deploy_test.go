@@ -303,6 +303,72 @@ func TestDeployLastAndUnguarded(t *testing.T) {
 	}
 }
 
+// A run the agent reported failed because the container was not healthy in time is done once a list of targets shows
+// it healthy on the version the start asked for, and only then.
+func TestDeployFailedThenHealthy(t *testing.T) {
+	start := func(l *log, version string) {
+		l.add(event.KindToolStarted, event.ToolStarted{ToolID: "d", Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
+			Input: raw(map[string]string{"server": "prod", "project": "app", "service": "web", "version": version})})
+		l.add(event.KindToolFinished, event.ToolFinished{ToolID: "d", Status: event.ToolStatusOk,
+			Output: "deploy r1 failed prod app/web 1 -> ?\nerror: up: exit status 1: container app-web-1 is unhealthy"})
+	}
+	listed := func(l *log, out string) {
+		l.add(event.KindToolStarted, event.ToolStarted{ToolID: "ls", Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
+			Input: raw(map[string]string{})})
+		l.add(event.KindToolFinished, event.ToolFinished{ToolID: "ls", Status: event.ToolStatusOk, Output: out})
+	}
+	const healthy = "prod app/web ghcr.io/o/app:latest version=2 running/healthy last deploy r1 failed"
+	t.Run("healthy later", func(t *testing.T) {
+		l := released(t)
+		start(l, "2")
+		listed(l, "prod app/web ghcr.io/o/app:latest version=2 running/unhealthy last deploy r1 failed")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+		if d := l.f.Deploy(); d == nil || d.State != event.CourseDeployStateFailed {
+			t.Fatalf("unhealthy: deploy %+v, want failed", d)
+		}
+		listed(l, "staging app/web ghcr.io/o/app:latest version=1 running/healthy last deploy r7 done\n"+healthy)
+		// The run's own status goes on saying failed.
+		l.query("q", "r1", "deploy r1 failed prod app/web 1 -> ?")
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
+		if d := l.f.Deploy(); d == nil || d.State != event.CourseDeployStateDone || d.Version != "2" ||
+			d.Server != "prod" || d.Target != "app/web" {
+			t.Fatalf("healthy: deploy %+v, want 2 done on prod app/web", d)
+		}
+		if l.f.deployFails != 1 {
+			t.Fatalf("%d fails, want 1", l.f.deployFails)
+		}
+	})
+	for name, c := range map[string]struct{ version, out string }{
+		"other version":    {"3", healthy},
+		"no version asked": {"", healthy},
+		"unknown version":  {"2", "prod app/web ghcr.io/o/app:latest version=? running/healthy last deploy r1 failed"},
+		"other target":     {"2", "prod app/api ghcr.io/o/app:latest version=2 running/healthy last deploy r1 failed"},
+		"other server":     {"2", "staging app/web ghcr.io/o/app:latest version=2 running/healthy last deploy r1 failed"},
+		"other run":        {"2", "prod app/web ghcr.io/o/app:latest version=2 running/healthy last deploy r2 failed"},
+		"no health check":  {"2", "prod app/web ghcr.io/o/app:latest version=2 running last deploy r1 failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := released(t)
+			start(l, c.version)
+			listed(l, c.out)
+			want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+			if d := l.f.Deploy(); d == nil || d.State != event.CourseDeployStateFailed {
+				t.Fatalf("deploy %+v, want failed", d)
+			}
+		})
+	}
+	t.Run("a new release forgets", func(t *testing.T) {
+		l := released(t)
+		start(l, "2")
+		l.bash("rel2", "gh workflow run Release -f bump=patch", event.ToolStatusOk)
+		listed(l, healthy)
+		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
+		if d := l.f.Deploy(); d != nil {
+			t.Fatalf("deploy %+v, want none", d)
+		}
+	})
+}
+
 // lostStart is a start for version whose answer named no run: Flow deployed itself and restarted under the call.
 func (l *log) lostStart(tool, version string) *log {
 	l.add(event.KindToolStarted, event.ToolStarted{ToolID: tool, Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
@@ -323,7 +389,7 @@ func TestDeployLostStart(t *testing.T) {
 		l.add(event.KindToolFinished, event.ToolFinished{ToolID: "ls", Status: event.ToolStatusOk,
 			Output: "prod app/web ghcr.io/o/app:2 version=2 running/healthy last deploy r1 done"})
 		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
-		if b := l.f.deployRuns["r1"]; !b.Before(lost) {
+		if b := l.f.deployRuns["r1"].at; !b.Before(lost) {
 			t.Fatalf("r1 began %v, want the lost start's begin, before its end %v", b, lost)
 		}
 	})
