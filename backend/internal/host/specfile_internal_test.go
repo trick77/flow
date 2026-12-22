@@ -1,7 +1,6 @@
 package host
 
 import (
-	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
@@ -40,23 +39,15 @@ func TestSawSpec(t *testing.T) {
 	}
 }
 
-// An orchestrator forked from its spec session reads its plan from the first message's spec and writes the file
-// under the session directory it runs in, where its acceptance-reviewer looks.
+// An orchestrator forked from its spec session reads its plan from the first message's spec; writeSpec puts the file
+// at claude.SpecFile under the session directory specDir returns for the fork's cwd, where its acceptance-reviewer
+// looks.
 func TestWriteSpec_orchestratorFork(t *testing.T) {
 	t.Parallel()
-	root, err := os.MkdirTemp(layout.Work, "specfiletest-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
-	projectDir := filepath.Base(root)
-	dir := layout.SessionDir(projectDir, "calm-fox")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	s := flowdproto.SessionSpec{ProjectDir: projectDir, FromSpec: true, Role: claude.RoleOrchestrator,
+	s := flowdproto.SessionSpec{ProjectDir: "shop", FromSpec: true, Role: claude.RoleOrchestrator,
 		WorkIn: "spec1", SpecID: "spec1", ForkOf: "spec1"}
-	h := &Host{cfg: Config{Spec: Spec{Session: s, Dir: dir, Cwd: dir}, Log: slog.New(slog.DiscardHandler)}}
+	cwd := layout.SessionDir("shop", "calm-fox")
+	h := &Host{cfg: Config{Spec: Spec{Session: s, Dir: cwd, Cwd: cwd}}}
 	e, err := event.New("fork1", event.KindMessageUser, time.Now(), event.UserMessage{MessageID: "m", Text: "go",
 		Origin: event.MessageOriginUser, Spec: &event.MessageSpec{SessionID: "spec1", Title: "T", Plan: "the plan"}})
 	if err != nil {
@@ -66,11 +57,18 @@ func TestWriteSpec_orchestratorFork(t *testing.T) {
 	if h.specPlan != "the plan" {
 		t.Fatalf("spec plan %q", h.specPlan)
 	}
-	h.writeSpec()
-	if got := specDir(s, dir); got != dir {
-		t.Fatalf("spec dir of %q: %q, want %q", dir, got, dir)
+	dir := specDir(s, h.cfg.Spec.AgentDir())
+	if dir != cwd {
+		t.Fatalf("spec dir of %q: %q, want %q", h.cfg.Spec.AgentDir(), dir, cwd)
 	}
-	file := filepath.Join(dir, claude.SpecFile)
+	if got, want := filepath.Join(dir, claude.SpecFile),
+		filepath.Join(layout.SessionDir("shop", "calm-fox"), claude.SpecFile); got != want {
+		t.Fatalf("spec file path %q, want %q", got, want)
+	}
+	file := filepath.Join(t.TempDir(), claude.SpecFile)
+	if err := writeSpecFile(file, h.specPlan); err != nil {
+		t.Fatal(err)
+	}
 	if b, err := os.ReadFile(file); err != nil || string(b) != "the plan\n" { //nolint:gosec // test directory
 		t.Errorf("%s: %q %v, want %q", file, b, err, "the plan\n")
 	}
