@@ -1460,3 +1460,29 @@ func TestEndLocked_followerCatchesUpAndGoes(t *testing.T) {
 		t.Error("the idle clock stays")
 	}
 }
+
+// A spec session's status names the build started from it: the spec reads done once approved, the work goes on in
+// the build. Any other session's status names none.
+func TestChildStatus_specNamesItsBuild(t *testing.T) {
+	r, par := childRig(t, parentAuto)
+	spec := "spec-1"
+	for _, se := range []Session{
+		{ID: spec, ProjectID: "p1", Name: "sp", Title: "Spec", Provider: "claude", Model: "m", Mode: "plan",
+			Kind: "spec", Branch: "flow/spec"},
+		{ID: "build-1", ProjectID: "p1", Name: "bd", Title: "Build", Provider: "claude", Model: "m", Mode: "auto",
+			SpecID: &spec, FromSpec: true, Branch: "flow/spec-2", Recap: "Merged."},
+	} {
+		if err := r.svc.Store.Create(t.Context(), se, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := info(t, ask(t, r, "st-spec", par, flowdproto.ControlChildStatus, flowdproto.ChildRef{Session: spec}))
+	if b := got.Build; b == nil || b.Session != "build-1" || b.Title != "Build" || b.Branch != "flow/spec-2" ||
+		b.Project != "demo" || b.Recap != "" {
+		t.Errorf("spec's build: %+v", got.Build)
+	}
+	if got := info(t, ask(t, r, "st-build", par, flowdproto.ControlChildStatus,
+		flowdproto.ChildRef{Session: "build-1"})); got.Build != nil {
+		t.Errorf("build's build: %+v", got.Build)
+	}
+}

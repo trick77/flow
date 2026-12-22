@@ -163,6 +163,13 @@ func TestChildTools(t *testing.T) {
 				`"startedBy":"p0","branch":"flow/a"}`,
 			flowdproto.ControlChildStatus, `{"session":"c1"}`,
 			`c1 "T" status=working mode=default project="demo" started_by=p0 branch=flow/a`},
+		{"get_status", `{"session":"s1"}`,
+			`{"session":"s1","title":"Spec","repos":[],"mode":"plan","status":"done","project":"demo",` +
+				`"branch":"flow/a","recap":"Approved.","build":{"session":"b1","title":"Build","repos":[],` +
+				`"mode":"auto","status":"working","project":"demo","branch":"flow/a-2"}}`,
+			flowdproto.ControlChildStatus, `{"session":"s1"}`,
+			`s1 "Spec" status=done mode=plan project="demo" branch=flow/a` + "\n" +
+				`  build: b1 "Build" status=working mode=auto project="demo" branch=flow/a-2` + "\n  recap: Approved."},
 		{"list_sessions", `{}`, `[{"session":"c1","title":"A","repos":["o/a"],"mode":"plan","status":"working",` +
 			`"lastText":"not shown"},{"session":"c2","title":"B","mode":"default","status":"done"}]`,
 			flowdproto.ControlChildList, `{}`,
