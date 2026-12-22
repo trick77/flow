@@ -494,25 +494,30 @@ function subagentMatcher(
 
 // DEPLOY_STATUS reads deploys: the targets, or one run. It starts nothing.
 export const DEPLOY_STATUS = "mcp__flow__deploy_status";
-// DEPLOY_STATUS_LEAD_ONLY is the reason a subagent reads when refused it.
-export const DEPLOY_STATUS_LEAD_ONLY = "Only the lead reads deploys.";
+export const END_SESSION = "mcp__flow__end_session";
 
-// deployStatusHook allows the main thread's deploy_status in every mode. The
-// auto mode's classifier refused the read-only list of targets as
-// "destructive" when it was a deploy call without arguments; canUseTool is
-// not asked for what the classifier decides, so the allow has to come from a
-// hook, which settles the call without the classifier (as a subagent launch,
-// see subagentHook). A subagent is refused here too, for the same reason:
-// canUseTool may never hear of its call.
-export function deployStatusHook(): HookCallback {
+// LEAD_ONLY is the flow tools a subagent of any type, Claude Code's own too,
+// never calls, each with the reason it reads when refused.
+export const LEAD_ONLY: ReadonlyMap<string, string> = new Map([
+  ["mcp__flow__deploy", "Only the lead deploys."],
+  [DEPLOY_STATUS, "Only the lead reads deploys."],
+  [END_SESSION, "Only the lead ends sessions."],
+]);
+
+// leadOnlyHook refuses a subagent the LEAD_ONLY tools and allows the main
+// thread's deploy_status in every mode. A hook, since canUseTool is not asked
+// for what the auto mode's classifier decides: a deploy it let through would
+// run for a subagent Flow gave no disallowedTools (Claude Code's own), and it
+// refused the read-only list of targets as "destructive" when that was a
+// deploy call without arguments. The main thread's deploy and end_session are
+// left undecided: the classifier, the rules and the owner judge them.
+export function leadOnlyHook(): HookCallback {
   return async (input) => {
-    if (
-      input.hook_event_name !== "PreToolUse" ||
-      input.tool_name !== DEPLOY_STATUS
-    ) {
-      return {};
-    }
-    if (input.agent_id !== undefined) return deny(DEPLOY_STATUS_LEAD_ONLY);
+    if (input.hook_event_name !== "PreToolUse") return {};
+    const reason = LEAD_ONLY.get(input.tool_name);
+    if (reason === undefined) return {};
+    if (input.agent_id !== undefined) return deny(reason);
+    if (input.tool_name !== DEPLOY_STATUS) return {};
     return {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
@@ -523,10 +528,10 @@ export function deployStatusHook(): HookCallback {
 }
 
 // onFailure block: a failed hook must not let a subagent's call through.
-function deployStatusMatcher(): HookCallbackMatcher {
+function leadOnlyMatcher(): HookCallbackMatcher {
   return {
-    matcher: DEPLOY_STATUS,
-    hooks: [deployStatusHook()],
+    matcher: [...LEAD_ONLY.keys()].join("|"),
+    hooks: [leadOnlyHook()],
     onFailure: "block",
   };
 }
@@ -900,8 +905,8 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
               : []),
             ...(spec.fromSpec === true ? [fromSpecMatcher()] : []),
             subagentMatcher(spec, st.lostAgents),
-            // A chat has no deploy tools and its own rule above.
-            ...(spec.chat === true ? [] : [deployStatusMatcher()]),
+            // A chat has none of these tools and its own rule above.
+            ...(spec.chat === true ? [] : [leadOnlyMatcher()]),
             ...mockWriter,
             ...mockScope,
           ],

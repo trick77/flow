@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/trick77/ship/kit/waittest"
@@ -1318,6 +1319,142 @@ func TestControl_droppedWait(t *testing.T) {
 	if _, rep := seqs(t, r, "c2"); rep != 0 {
 		t.Errorf("c2 reported_seq %d", rep)
 	}
+}
+
+// The timeout counts from the request's creation in flowd, as flowd's hold does: a wait sent again after a Flow
+// restart answers with the sessions' states before flowd gives up on it, one past its time after a single look.
+func TestChildWait_countsFromCreated(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		age, took time.Duration
+	}{
+		{"590 s old", 590 * time.Second, 10 * time.Second},
+		{"past its time", 700 * time.Second, 0},
+		{"new", 0, 600 * time.Second},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r, par := reportRows(t, "c1")
+				r.svc.childWaitTick = 0 // the real tick: the clock is the bubble's
+				raw, _ := json.Marshal(flowdproto.ChildWait{Sessions: []string{"c1"}, TimeoutSeconds: 600})
+				start := time.Now()
+				rep, _ := decide(t, r.svc, flowdproto.ControlRequest{ID: "w1", Session: par,
+					Kind: flowdproto.ControlChildWait, Data: raw, Created: start.Add(-c.age)})
+				if got := statuses(infos(t, rep)); !slices.Equal(got, []string{"c1=working"}) {
+					t.Errorf("answer %v", got)
+				}
+				if took := time.Since(start); took != c.took {
+					t.Errorf("answered after %v, want %v", took, c.took)
+				}
+			})
+		})
+	}
+}
+
+// deciding reports which of the control requests ids are being decided.
+func deciding(r *rig, ids ...string) []string {
+	r.svc.mu.Lock()
+	defer r.svc.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !r.svc.inflight[id] })
+}
+
+// holdsOn is how many child.waits hold the session's report, and how many are kept by their tool call.
+func holdsOn(r *rig, id string) (holds, waits int) {
+	r.svc.mu.Lock()
+	defer r.svc.mu.Unlock()
+	return r.svc.waitHolds[id], len(r.svc.waits)
+}
+
+// noWaits waits until no wait is kept by its tool call and no report is held: a wait's own end comes after its reply.
+func noWaits(t *testing.T, r *rig) {
+	t.Helper()
+	noHolds(t, r)
+	eventually(t, "a wait stayed kept by its tool call", func() bool { _, waits := holdsOn(r, ""); return waits == 0 })
+}
+
+// A tool call that lost its connection asks again with the same wait id: the older wait, whose drop never reached
+// Flow, ends unanswered, lets its holds go and counts nothing as told; the newer one answers.
+func TestChildWait_askedAgain(t *testing.T) {
+	r, par := reportRig(t, "c1", "c2")
+	in := flowdproto.ChildWait{Sessions: []string{"c1", "c2"}, TimeoutSeconds: 600, Wait: "call-1"}
+	lost := askAsync(t, r, "w1", par, flowdproto.ControlChildWait, in)
+	eventually(t, "w1 never held c1's report", func() bool { n, _ := holdsOn(r, "c1"); return n == 1 })
+	move(t, r, "c1", "failed", 3, "x")
+	again := askAsync(t, r, "w2", par, flowdproto.ControlChildWait, in)
+	eventually(t, "w2 never took w1's place", func() bool {
+		return slices.Equal(deciding(r, "w1", "w2"), []string{"w2"})
+	})
+	if holds, waits := holdsOn(r, "c1"); holds != 1 || waits != 1 {
+		t.Errorf("%d holds on c1 and %d waits kept, want w2's alone", holds, waits)
+	}
+	if _, rep := seqs(t, r, "c1"); rep != 0 {
+		t.Errorf("c1 reported up to %d by a wait nobody heard", rep)
+	}
+	move(t, r, "c2", "failed", 5, "y")
+	if got := statuses(infos(t, <-again)); !slices.Equal(got, []string{"c1=failed", "c2=failed"}) {
+		t.Errorf("w2 answered %v", got)
+	}
+	noWaits(t, r)
+	if !r.sb.api.Drop("w1") {
+		t.Error("w1 was answered")
+	}
+	if rep := <-lost; rep.Error != "request" {
+		t.Errorf("w1 was answered: %+v", rep)
+	}
+	if _, rep := seqs(t, r, "c1"); rep != 3 {
+		t.Errorf("c1 reported up to %d, want 3", rep)
+	}
+	if n := len(reportsIn(t, r, par)); n != 0 {
+		t.Errorf("%d reports of what w2 told", n)
+	}
+}
+
+// flowd sends an open request again on a new stream, an outdated one too: it never takes the place of the newer one
+// of its call.
+func TestChildWait_outdatedRequest(t *testing.T) {
+	r, par := reportRig(t, "c1")
+	in := flowdproto.ChildWait{Sessions: []string{"c1"}, TimeoutSeconds: 600, Wait: "call-1"}
+	ch := askAsync(t, r, "w2", par, flowdproto.ControlChildWait, in)
+	eventually(t, "w2 never held c1's report", func() bool { _, n := holdsOn(r, "c1"); return n == 1 })
+	raw, _ := json.Marshal(in)
+	if rep, _ := decide(t, r.svc, flowdproto.ControlRequest{ID: "w1", Session: par, Kind: flowdproto.ControlChildWait,
+		Data: raw, Created: time.Now().Add(-time.Minute)}); rep.ID != "" {
+		t.Errorf("the outdated request was answered: %+v", rep)
+	}
+	if holds, waits := holdsOn(r, "c1"); holds != 1 || waits != 1 || len(deciding(r, "w2")) != 1 {
+		t.Errorf("%d holds, %d waits, deciding %v: want w2 alone", holds, waits, deciding(r, "w2"))
+	}
+	move(t, r, "c1", "failed", 3, "x")
+	if got := statuses(infos(t, <-ch)); !slices.Equal(got, []string{"c1=failed"}) {
+		t.Errorf("w2 answered %v", got)
+	}
+}
+
+// Two calls wait side by side: another wait id, or none (an older tool server), ends nothing. A dropped one leaves
+// nothing behind.
+func TestChildWait_otherCalls(t *testing.T) {
+	r, par := reportRig(t, "c1")
+	in := flowdproto.ChildWait{Sessions: []string{"c1"}, TimeoutSeconds: 600}
+	var answers []<-chan flowdproto.ControlReply
+	for i, wait := range []string{"call-1", "call-2", "", ""} {
+		in.Wait = wait
+		answers = append(answers, askAsync(t, r, fmt.Sprintf("w%d", i), par, flowdproto.ControlChildWait, in))
+	}
+	in.Wait = "call-3"
+	dropped := askAsync(t, r, "gone", par, flowdproto.ControlChildWait, in)
+	eventually(t, "not all five wait", func() bool { holds, waits := holdsOn(r, "c1"); return holds == 5 && waits == 3 })
+	if !r.sb.api.Drop("gone") {
+		t.Fatal("gone was not pending")
+	}
+	<-dropped
+	eventually(t, "the dropped wait stayed", func() bool { holds, waits := holdsOn(r, "c1"); return holds == 4 && waits == 2 })
+	move(t, r, "c1", "failed", 3, "x")
+	for i, ch := range answers {
+		if got := statuses(infos(t, <-ch)); !slices.Equal(got, []string{"c1=failed"}) {
+			t.Errorf("w%d answered %v", i, got)
+		}
+	}
+	noWaits(t, r)
 }
 
 // A signal session's open review round never blocks its next one: it has no end_session, and a reviewer that hangs

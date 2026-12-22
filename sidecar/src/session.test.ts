@@ -976,14 +976,17 @@ describe("stdio loop against a stand-in SDK", () => {
     // Exactly this: SendMessage stays, it continues the session's subagents.
     expect(o.disallowedTools).toEqual(["ListAgents"]);
     // The irreversible guard's Bash matcher, one PreToolUse matcher for both
-    // names of the subagent tool, the one that decides deploy_status, and the
+    // names of the subagent tool, the one for the lead's own tools, and the
     // one that notes where a Bash call runs, last.
     const pre = o.hooks?.PreToolUse;
     expect(pre).toHaveLength(4);
     expect(pre?.[0].matcher).toBe("Bash");
     expect(pre?.[1].matcher).toBe("Agent|Task");
     expect(pre?.[1].hooks).toHaveLength(1);
-    expect(pre?.[2].matcher).toBe("mcp__flow__deploy_status");
+    expect(pre?.[2].matcher).toBe(
+      "mcp__flow__deploy|mcp__flow__deploy_status|mcp__flow__end_session",
+    );
+    expect(pre?.[2].onFailure).toBe("block");
     expect(pre?.[3].matcher).toBe("Bash");
     // A failed hook blocks the call instead of letting it run as the model
     // wrote it.

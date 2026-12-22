@@ -115,6 +115,7 @@ func (s *Service) controlWait(ctx context.Context, r flowdproto.ControlRequest) 
 	if err := decodeData(r.Data, &in); err != nil {
 		return nil, nil, err
 	}
+	in.Created = r.Created
 	return s.childWait(ctx, r.ID, caller, in)
 }
 
@@ -1533,26 +1534,39 @@ func lossText(id string, c apitypes.ArchiveCheck) string {
 // after, returned with an answer, must be called once the answer was sent: delivered, the parent has seen every
 // session ready in it, so each is marked reported up to the status it was answered with; then the holds go and the
 // reports run. On an error the holds are gone already.
+//
+// A request that names its tool call (in.Wait) first ends an older one of the same call (enterWait).
 func (s *Service) childWait(ctx context.Context, reqID string, caller Session, in flowdproto.ChildWait) (
 	[]flowdproto.ChildInfo, func(delivered bool), error) {
 	if len(in.Sessions) == 0 {
 		return nil, nil, refuse("name at least one session")
 	}
-	// Held before the first read of the rows: a report decided after that read would tell what the answer tells.
+	// Held before the first read of the rows: a report decided after that read would tell what the answer tells. And
+	// before an older wait of the same call lets go: a report it held must not slip out between the two.
 	s.holdReports(in.Sessions)
+	leave := func() {}
 	handed := false
 	defer func() {
 		if !handed {
 			s.releaseReports(ctx, in.Sessions, nil)
+			leave()
 		}
 	}()
+	if in.Wait != "" {
+		var ok bool
+		if leave, ok = s.enterWait(ctx, waitKey{caller: caller.ID, wait: in.Wait}, in.Created); !ok {
+			return nil, nil, context.Canceled
+		}
+	}
 	out, seen, err := s.childWaitLoop(ctx, caller, in)
 	if err != nil {
 		return nil, nil, err
 	}
 	handed = true
 	return out, func(delivered bool) {
-		if !delivered {
+		defer leave()
+		// Dropped while its reply was on the way (enterWait): the call asked again, so it never got this answer.
+		if !delivered || ctx.Err() != nil {
 			seen = nil
 		}
 		// Before the holds go: a newer report waits behind them and is never withdrawn.
@@ -1561,6 +1575,55 @@ func (s *Service) childWait(ctx context.Context, reqID string, caller Session, i
 		}
 		s.releaseReports(ctx, in.Sessions, seen)
 	}, nil
+}
+
+// waitKey names one wait_for_sessions call: the session calling and the id its tool server gave the call.
+type waitKey struct{ caller, wait string }
+
+// runningWait is a child.wait under way (Service.waits).
+type runningWait struct {
+	created time.Time     // its request's
+	drop    func()        // drops its request (control.DropOf)
+	done    chan struct{} // closed once its holds are gone
+}
+
+// enterWait registers the child.wait ctx is the run of as the one running for key. An older one of the same call is
+// dropped, and enterWait returns once that one let its holds go: the tool server asks again only after it lost the
+// connection, and flowd's own drop of the older request may never reach Flow (a flowd restart forgets it), which
+// would hold the sessions' reports to that wait's timeout. leave, called once this wait's holds are gone, ends the
+// entry.
+//
+// Not ok: the one running is of a newer request, so this one is dropped itself. flowd sends its open requests again
+// on every new stream, an outdated one too, and Flow decides them in no particular order.
+func (s *Service) enterWait(ctx context.Context, key waitKey, created time.Time) (leave func(), ok bool) {
+	w := &runningWait{created: created, drop: control.DropOf(ctx), done: make(chan struct{})}
+	s.mu.Lock()
+	old := s.waits[key]
+	if old != nil && !created.IsZero() && old.created.After(created) {
+		s.mu.Unlock()
+		w.drop()
+		return func() {}, false
+	}
+	if s.waits == nil {
+		s.waits = map[waitKey]*runningWait{}
+	}
+	s.waits[key] = w
+	s.mu.Unlock()
+	if old != nil {
+		old.drop()
+		select {
+		case <-old.done:
+		case <-ctx.Done():
+		}
+	}
+	return func() {
+		s.mu.Lock()
+		if s.waits[key] == w {
+			delete(s.waits, key)
+		}
+		s.mu.Unlock()
+		close(w.done)
+	}, true
 }
 
 // withdrawReports drops from parent's queue the reports of children still waiting there (decided while no wait ran,
@@ -1616,6 +1679,9 @@ func (s *Service) releaseReports(ctx context.Context, ids []string, seen map[str
 }
 
 // childWaitLoop is childWait's wait: the answer, and the StatusSeq of each named session ready in it as read for it.
+// The timeout counts from the request's creation in flowd, as flowd's hold (630 s) does: a request sent again after a
+// Flow restart is older than its dispatch, and counted from the dispatch its answer would come after flowd told the
+// caller busy. Past already, it answers after one look.
 func (s *Service) childWaitLoop(ctx context.Context, caller Session, in flowdproto.ChildWait) (
 	[]flowdproto.ChildInfo, map[string]int64, error) {
 	timeout := in.TimeoutSeconds
@@ -1623,6 +1689,11 @@ func (s *Service) childWaitLoop(ctx context.Context, caller Session, in flowdpro
 		timeout = childWaitMax
 	}
 	startedAt := time.Now()
+	end := startedAt
+	if !in.Created.IsZero() && in.Created.Before(startedAt) {
+		end = in.Created
+	}
+	end = end.Add(time.Duration(timeout) * time.Second)
 	// Subscribed before the first read: a change between the read and the subscription is not missed.
 	var updates <-chan apitypes.AppEvent
 	if s.Hub != nil {
@@ -1636,7 +1707,7 @@ func (s *Service) childWaitLoop(ctx context.Context, caller Session, in flowdpro
 			return nil, nil, err
 		}
 	}
-	deadline := time.NewTimer(time.Duration(timeout) * time.Second)
+	deadline := time.NewTimer(time.Until(end))
 	defer deadline.Stop()
 	tick := time.NewTicker(cmp.Or(s.childWaitTick, childWaitTick))
 	defer tick.Stop()
@@ -1652,7 +1723,7 @@ func (s *Service) childWaitLoop(ctx context.Context, caller Session, in flowdpro
 		if ready > 0 && (in.Any || ready == len(in.Sessions)) {
 			break
 		}
-		if !waitChange(ctx, deadline.C, tick.C, updates, in.Sessions) {
+		if time.Until(end) <= 0 || !waitChange(ctx, deadline.C, tick.C, updates, in.Sessions) {
 			break
 		}
 	}

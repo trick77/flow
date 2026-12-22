@@ -1,6 +1,6 @@
 // The MCP servers a start line carries: the stdio flow server and the
 // project's central http servers, checked and handed to the SDK. And the hook
-// that decides deploy_status.
+// that keeps the lead's tools from subagents.
 
 import type { HookInput } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "vitest";
@@ -57,18 +57,18 @@ function state(): QueryState {
   };
 }
 
-describe("deploy_status hook", () => {
+describe("lead only hook", () => {
   const STATUS = "mcp__flow__deploy_status";
 
   function matcher(over: Record<string, unknown> = {}) {
-    return buildOptions(start(over), state()).hooks?.PreToolUse?.find(
-      (m) => m.matcher === STATUS,
+    return buildOptions(start(over), state()).hooks?.PreToolUse?.find((m) =>
+      m.matcher?.split("|").includes(STATUS),
     );
   }
 
   function call(tool: string, over: Record<string, unknown>) {
     const hook = matcher()?.hooks[0];
-    if (hook === undefined) throw new Error("no deploy_status hook");
+    if (hook === undefined) throw new Error("no lead only hook");
     return hook(
       {
         session_id: SID,
@@ -86,7 +86,7 @@ describe("deploy_status hook", () => {
   }
 
   it.each(["auto", "plan", "default"])(
-    "allows the main thread in mode %s",
+    "allows the main thread's deploy_status in mode %s",
     async (permission_mode) => {
       expect(await call(STATUS, { permission_mode })).toEqual({
         hookSpecificOutput: {
@@ -97,26 +97,43 @@ describe("deploy_status hook", () => {
     },
   );
 
-  it("refuses a subagent", async () => {
+  // A type Flow does not define: it has no disallowedTools of Flow's.
+  it.each([
+    ["mcp__flow__deploy", "Only the lead deploys."],
+    [STATUS, "Only the lead reads deploys."],
+    ["mcp__flow__end_session", "Only the lead ends sessions."],
+  ])("refuses a subagent's %s", async (tool, reason) => {
+    expect(matcher()?.matcher?.split("|")).toContain(tool);
     expect(
-      await call(STATUS, {
+      await call(tool, {
         permission_mode: "auto",
         agent_id: "agent_1",
-        agent_type: "Explore",
+        agent_type: "general-purpose",
       }),
     ).toEqual({
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
         permissionDecision: "deny",
-        permissionDecisionReason: "Only the lead reads deploys.",
+        permissionDecisionReason: reason,
       },
     });
   });
 
-  it("decides no other tool, a deploy least of all", async () => {
-    for (const tool of ["mcp__flow__deploy", "mcp__flow__get_status"]) {
+  it.each(["mcp__flow__deploy", "mcp__flow__end_session"])(
+    "leaves the main thread's %s undecided",
+    async (tool) => {
       expect(await call(tool, { permission_mode: "auto" })).toEqual({});
+    },
+  );
+
+  it("decides no other tool", async () => {
+    for (const over of [{}, { agent_id: "agent_1" }]) {
+      expect(await call("mcp__flow__get_status", over)).toEqual({});
     }
+  });
+
+  it("blocks the call when it fails", () => {
+    expect(matcher()?.onFailure).toBe("block");
   });
 
   it("is not in a chat", () => {

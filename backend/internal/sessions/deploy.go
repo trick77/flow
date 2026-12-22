@@ -51,9 +51,12 @@ const (
 )
 
 const (
-	deployNoServer  = "no deploy server is registered"
-	deployNoTarget  = "no target of this project runs on a deploy server"
-	deployStillRuns = "still running: read the result with deploy_status (server and id)"
+	deployNoServer = "no deploy server is registered"
+	deployNoTarget = "no target of this project runs on a deploy server"
+	// deployStillRuns names both tools: a session keeps the tool server its host started with, and an older one's
+	// has no deploy_status, only a deploy that takes server and id.
+	deployStillRuns = "still running: read the result with deploy_status (server and id), or deploy with server and " +
+		"id where that tool is missing"
 )
 
 // deployOffered reports whether the tool server of a session no session started offers deploy: a deploy server is

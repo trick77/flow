@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -139,6 +140,8 @@ func wantText(t *testing.T, what string, res callResult, isError bool, text stri
 	}
 }
 
+var randomWait = regexp.MustCompile(`"wait":"[0-9a-f]{32}"`)
+
 // Each child tool relays one control request of its kind with the arguments as flowd reads them, and renders the
 // answer.
 func TestChildTools(t *testing.T) {
@@ -197,10 +200,11 @@ func TestChildTools(t *testing.T) {
 		{"wait_for_sessions", `{"sessions":["c1","c2"],"any":true,"timeout_seconds":30}`,
 			`[{"session":"c1","title":"A","mode":"plan","status":"done","lastText":"ok"},` +
 				`{"session":"c2","title":"B","mode":"plan","status":"working"}]`,
-			flowdproto.ControlChildWait, `{"sessions":["c1","c2"],"any":true,"timeoutSeconds":600}`,
+			flowdproto.ControlChildWait, `{"sessions":["c1","c2"],"any":true,"timeoutSeconds":600,"wait":"ID"}`,
 			`c1 "A" status=done mode=plan` + "\n  ok\n" + `c2 "B" status=working mode=plan` + "\n" + childStillWorking},
 		{"wait_for_sessions", `{"sessions":["c1"]}`, `[{"session":"c1","title":"A","mode":"plan","status":"done"}]`,
-			flowdproto.ControlChildWait, `{"sessions":["c1"],"timeoutSeconds":600}`, `c1 "A" status=done mode=plan`},
+			flowdproto.ControlChildWait, `{"sessions":["c1"],"timeoutSeconds":600,"wait":"ID"}`,
+			`c1 "A" status=done mode=plan`},
 		{"end_session", `{"session":"c1"}`,
 			`{"session":"c1","title":"T","mode":"plan","status":"idle","ended":true,"lastText":"Done.\nBye."}`,
 			flowdproto.ControlChildEnd, `{"session":"c1"}`,
@@ -211,7 +215,8 @@ func TestChildTools(t *testing.T) {
 			reply = `{"id":"r"}`
 		}
 		res, req := relayed(t, reply, c.tool, c.args)
-		if req.Kind != c.kind || string(req.Data) != c.data {
+		// The wait id is random: 32 hex digits, ID in the table.
+		if req.Kind != c.kind || randomWait.ReplaceAllString(string(req.Data), `"wait":"ID"`) != c.data {
 			t.Errorf("%s: request %s %s", c.tool, req.Kind, req.Data)
 		}
 		wantText(t, c.tool, res, false, c.want)
@@ -232,7 +237,9 @@ func TestWait_reviewStillWorking(t *testing.T) {
 
 // A connection lost before an answer is asked again: the tool returns the second one's result. flowd had the first
 // request in full (it is recorded), so this is the lost answer too: asking twice for the same wait is harmless.
+// Both requests of one call carry the same wait id, another call's its own.
 func TestWait_asksAgainAfterALostConnection(t *testing.T) {
+	calls := map[string]bool{}
 	const answer = `{"id":"r","data":[{"session":"c1","title":"A","mode":"plan","status":"done","lastText":"ok"}]}` + "\n"
 	for _, c := range []struct{ name, first string }{
 		{"closed without an answer", ""},
@@ -245,16 +252,24 @@ func TestWait_asksAgainAfterALostConnection(t *testing.T) {
 		if len(reqs) != 2 {
 			t.Fatalf("%s: %d requests to flowd, want 2", c.name, len(reqs))
 		}
+		ids := map[string]bool{}
 		for i, r := range reqs {
 			var w flowdproto.ChildWait
 			if err := json.Unmarshal(r.Data, &w); err != nil {
 				t.Fatal(err)
 			}
 			if r.Kind != flowdproto.ControlChildWait || !slices.Equal(w.Sessions, []string{"c1"}) || !w.Any ||
-				w.TimeoutSeconds < 1 || w.TimeoutSeconds > 600 {
+				w.TimeoutSeconds < 1 || w.TimeoutSeconds > 600 || w.Wait == "" {
 				t.Errorf("%s: request %d is %s %s", c.name, i+1, r.Kind, r.Data)
 			}
+			ids[w.Wait], calls[w.Wait] = true, true
 		}
+		if len(ids) != 1 {
+			t.Errorf("%s: wait ids %v, want one for both requests", c.name, ids)
+		}
+	}
+	if len(calls) != 2 {
+		t.Errorf("wait ids %v of two calls, want two", calls)
 	}
 }
 

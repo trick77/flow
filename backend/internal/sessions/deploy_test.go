@@ -162,7 +162,9 @@ func TestDeploy_runText(t *testing.T) {
 		{"queued", deploy.Run{ID: "d2", Project: "app", Service: "web", State: deploy.StateQueued,
 			Before: deploy.Snapshot{Version: "1.2.2"}},
 			"deploy d2 running edge app/web 1.2.2 -> ?\n" + deployStillRuns},
-		{"pulling", run("d2", deploy.StatePulling), "deploy d2 running edge app/web\n" + deployStillRuns},
+		// Spelled out: a session on an older tool server has no deploy_status, so the line names deploy too.
+		{"pulling", run("d2", deploy.StatePulling), "deploy d2 running edge app/web\nstill running: read the result " +
+			"with deploy_status (server and id), or deploy with server and id where that tool is missing"},
 		{"failed", deploy.Run{ID: "d3", Project: "app", Service: "web", State: deploy.StateFailed,
 			Error: "health check failed", Log: failedLog},
 			"deploy d3 failed edge app/web\nerror: health check failed\n" +

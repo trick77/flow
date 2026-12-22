@@ -37,7 +37,8 @@ import {
   buildOptions,
   chatPermission,
   DEPLOY_STATUS,
-  DEPLOY_STATUS_LEAD_ONLY,
+  END_SESSION,
+  LEAD_ONLY,
   type StartAgent,
   type StartSpec,
 } from "./options.js";
@@ -244,16 +245,6 @@ interface Trigger {
   trigger: TurnTrigger;
   scheduledFor?: string;
 }
-
-const END_SESSION = "mcp__flow__end_session";
-
-// LEAD_ONLY is the flow tools a subagent of any type, Claude Code's own too,
-// never calls, each with the reason it reads when refused.
-const LEAD_ONLY: ReadonlyMap<string, string> = new Map([
-  [END_SESSION, "Only the lead ends sessions."],
-  ["mcp__flow__deploy", "Only the lead deploys."],
-  [DEPLOY_STATUS, DEPLOY_STATUS_LEAD_ONLY],
-]);
 
 // PLAN_FROM_SUBAGENT is the reason a subagent of a session with a role reads
 // when its ExitPlanMode is refused.
@@ -2225,15 +2216,16 @@ export class Session {
         return;
       }
       // A subagent of any type, Claude Code's own too, ends no session,
-      // deploys nothing and reads no deploy: all are the lead's call.
+      // deploys nothing and reads no deploy: all are the lead's call
+      // (leadOnlyHook refuses it already, as the next one is allowed there).
       const leadOnly = LEAD_ONLY.get(toolName);
       if (!p.main && leadOnly !== undefined) {
         this.turn?.denied.add(opts.toolUseID);
         p.resolve({ behavior: "deny", message: leadOnly });
         return;
       }
-      // The lead's only reads: no click in any mode (deployStatusHook allows
-      // it already; this holds where an ask rule still brings it here).
+      // The lead's only reads: no click in any mode (leadOnlyHook allows it
+      // already; this holds where an ask rule still brings it here).
       if (p.main && toolName === DEPLOY_STATUS) {
         p.resolve({ behavior: "allow", updatedInput: input });
         return;
