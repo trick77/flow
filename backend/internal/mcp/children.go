@@ -212,9 +212,13 @@ func listEntry(c flowdproto.ChildInfo) string {
 	return peerLine(c) + "\n  " + oneLine(about)
 }
 
-// statusBlock is infoBlock with the session's project, task and recap, when told, before its last text.
+// statusBlock is infoBlock with the session's project, its spec's build, task and recap, when told, before its last
+// text.
 func statusBlock(c flowdproto.ChildInfo) string {
 	b := peerLine(c)
+	if c.Build != nil {
+		b += "\n  build: " + peerLine(*c.Build)
+	}
 	if c.Task != "" {
 		b += "\n  task: " + c.Task
 	}
