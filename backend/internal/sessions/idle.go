@@ -1,0 +1,449 @@
+package sessions
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"time"
+
+	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/sandboxwait"
+)
+
+// DefaultSettleTick is how often RunSettle looks when SettleTick is 0: the rule counts days, an hour late is nothing.
+const DefaultSettleTick = time.Hour
+
+// SettleIdle sets aside every session quiet for SettleAfter that nothing keeps in the main list (Store.SettleIdle)
+// and announces each; the count of them. A no-op while SettleAfter is 0.
+func (s *Service) SettleIdle(ctx context.Context) (int, error) {
+	if s.SettleAfter <= 0 {
+		return 0, nil
+	}
+	now := s.now()
+	ids, err := s.Store.SettleIdle(ctx, now.Add(-s.SettleAfter), now)
+	for _, id := range ids {
+		s.Publish(ctx, id)
+	}
+	return len(ids), err
+}
+
+// RunSettle applies the idle rule at once and then every SettleTick until ctx ends; at once returns while SettleAfter
+// is 0. A failed pass is logged and the next one tries again.
+func (s *Service) RunSettle(ctx context.Context) {
+	if s.SettleAfter <= 0 {
+		return
+	}
+	t := time.NewTicker(cmp.Or(s.SettleTick, DefaultSettleTick))
+	defer t.Stop()
+	for {
+		if n, err := s.SettleIdle(ctx); err != nil {
+			if ctx.Err() == nil {
+				s.Log.Error("settle idle sessions", "err", err)
+			}
+		} else if n > 0 {
+			s.Log.Info("settled idle sessions", "count", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// GoSettle runs RunSettle in the background, held for WaitSettle.
+func (s *Service) GoSettle(ctx context.Context) { s.settling.Go(func() { s.RunSettle(ctx) }) }
+
+// WaitSettle waits for the RunSettle that GoSettle started to return (after its ctx ended): no write of it lands
+// after the database closed.
+func (s *Service) WaitSettle() { s.settling.Wait() }
+
+// DefaultIdleTick is how often RunIdle looks when IdleTick is 0.
+const DefaultIdleTick = time.Minute
+
+// Touch marks the session active now, pushing its host's idle stop out by IdleStopAfter: a message, a reply or any
+// other use of the session (a preview request) calls it.
+//
+// Once Start runs only a followed session's clock is kept: its follower's end drops it (forgetSession). Callers touch
+// before the session's lock, so before the row is read: an archived session, an id that names nothing or one whose
+// follower ended would otherwise keep an entry for good. One not followed yet (a create, before its first message's
+// answer) loses nothing: idleClock starts its clock at first sight.
+func (s *Service) Touch(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.base != nil && s.follows[id] == nil {
+		return
+	}
+	if s.lastActive == nil {
+		s.lastActive = map[string]time.Time{}
+	}
+	s.lastActive[id] = s.now()
+}
+
+// idleClock is the session's last activity; a session seen for the first time is active now, so a Flow restart
+// gives every running host a full period.
+func (s *Service) idleClock(id string) time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t, ok := s.lastActive[id]; ok {
+		return t
+	}
+	if s.lastActive == nil {
+		s.lastActive = map[string]time.Time{}
+	}
+	t := s.now()
+	s.lastActive[id] = t
+	return t
+}
+
+func (s *Service) dropClock(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.lastActive, id)
+	delete(s.releaseChecked, id)
+}
+
+// checkedAgainst reports whether the session's host was found not outdated against flowd release rel.
+func (s *Service) checkedAgainst(id, rel string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.releaseChecked[id]
+	return ok && r == rel
+}
+
+func (s *Service) setChecked(id, rel string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.releaseChecked == nil {
+		s.releaseChecked = map[string]string{}
+	}
+	s.releaseChecked[id] = rel
+}
+
+func (s *Service) dropChecked(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.releaseChecked, id)
+}
+
+// IdleStop stops the host of every session without activity for IdleStopAfter (Touch, mirrored events); the
+// sandbox stays up and the next message resumes the session. A turn at work keeps its host (busy), and so does work
+// the agent scheduled (schedule): a wake-up or cron dies with the host. Running background tasks keep it too, for up
+// to backgroundKeep. A sandbox that does not run is never started for it.
+// A host an older flowd release started stops sooner, after upgradeStopAfter, and also while IdleStopAfter is 0
+// (upgradeStopOne). The count of hosts stopped; a session that failed is logged and tried again by the next pass.
+func (s *Service) IdleStop(ctx context.Context) (int, error) {
+	list, err := s.Store.List(ctx, ListFilter{})
+	if err != nil || len(list) == 0 {
+		return 0, err
+	}
+	api, err := s.Sandboxes.Warm(ctx)
+	// ErrMayRun: being brought up, or not yet warm; the next pass looks again, with no warning every minute.
+	if sandboxwait.NotRunning(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	// flowd's release, asked once per pass and only when a host may be outdated; "" turns the upgrade rule off.
+	var release *string
+	flowdRelease := func() string {
+		if release == nil {
+			h, err := api.Hello(ctx)
+			if err != nil {
+				s.Log.Warn("flowd's release for the upgrade stop", "err", err)
+			}
+			release = &h.Release
+		}
+		return *release
+	}
+	for _, se := range list {
+		if ctx.Err() != nil {
+			return n, ctx.Err()
+		}
+		if se.ArchivedAt != nil || busy(se) {
+			continue
+		}
+		idle := s.now().Sub(s.idleClock(se.ID))
+		if se.BackgroundTasks > 0 && idle < backgroundKeep {
+			continue // kept without asking flowd; idleStopOne asks again under the lock
+		}
+		var stopped bool
+		failure := "stopping an idle session host"
+		switch {
+		case s.IdleStopAfter > 0 && idle >= s.IdleStopAfter:
+			stopped, err = s.idleStopOne(ctx, api, se.ID)
+		case se.TurnStartedAt == nil && idle >= upgradeStopAfter && !s.scheduleKeeps(se.ID):
+			rel := flowdRelease()
+			if rel == "" || s.checkedAgainst(se.ID, rel) {
+				continue
+			}
+			failure = "stopping an outdated session host"
+			stopped, err = s.upgradeStopOne(ctx, api, se.ID, rel)
+		default:
+			continue
+		}
+		if err != nil {
+			s.Log.Warn(failure, "session", se.ID, "err", err)
+			continue
+		}
+		if stopped {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// upgradeStopAfter is how long a host an older flowd release started (its host code and sidecar are the old
+// release's) may stay quiet before upgradeStopOne stops it, so the next message runs the new release.
+const upgradeStopAfter = 10 * time.Minute
+
+// upgradeStopOne stops one quiet host that runs an older release than flowd's (rel), under the session's lock, asking
+// the row and the clock again. Stricter than the idle stop: no open turn at all, so a pending approval or question
+// is never expired and no turn waiting on a plan ended for an upgrade. A host that runs with a plan a stop left
+// open (status plan, no turn: started for a command) is stopped like any quiet one: the plan stays open. Scheduled
+// work and background tasks keep the host as there, and so do the
+// owner's open bash-mode runs (flowd's UserRuns), which the idle stop does not look at. Only the host
+// stops; the session's terminals run on, on their own units. A host found current or not running is remembered
+// against rel (releaseChecked) and not asked again until it starts or stops.
+func (s *Service) upgradeStopOne(ctx context.Context, api flowdproto.API, id, rel string) (bool, error) {
+	if _, known := s.schedule(id); !known {
+		s.goRecover(ctx, api, id)
+		return false, nil
+	}
+	defer s.Lock(id)()
+	se, err := s.Store.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if se.ArchivedAt != nil || se.TurnStartedAt != nil {
+		return false, nil
+	}
+	idle := s.now().Sub(s.idleClock(id))
+	if idle < upgradeStopAfter || se.BackgroundTasks > 0 && idle < backgroundKeep {
+		return false, nil
+	}
+	if _, known := s.schedule(id); !known || s.scheduleKeeps(id) {
+		return false, nil // unknown: dropped meanwhile (the follower ended)
+	}
+	st, err := api.Session(ctx, id)
+	if errors.Is(err, flowdproto.ErrNotFound) {
+		s.setChecked(id, rel)
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if st.Unit != flowdproto.UnitActive {
+		s.dropClock(id)
+		s.clearScheduled(ctx, id)
+		s.setChecked(id, rel)
+		return false, nil
+	}
+	if st.Release == rel {
+		s.setChecked(id, rel)
+		return false, nil
+	}
+	if st.Release == "" {
+		return false, nil // flowd could not tell this time (a slow hello, systemctl failed): asked again next pass
+	}
+	// The owner's bash-mode runs (a command still running, a dev server started with &) die with the host as
+	// background tasks do, and keep it as long. Not remembered: asked again next pass.
+	if st.UserRuns > 0 && idle < backgroundKeep {
+		return false, nil
+	}
+	if err := api.StopSession(ctx, id, false); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
+		return false, err
+	}
+	s.hostStopped(ctx, api, id)
+	s.dropClock(id)
+	s.Log.Info("outdated session host stopped", "session", id, "release", st.Release, "current", rel,
+		"idle", idle.Round(time.Second))
+	return true, nil
+}
+
+// scheduleKeeps reports whether the session's scheduled work keeps its host: a snapshot with items, younger than
+// scheduleExpiry.
+func (s *Service) scheduleKeeps(id string) bool {
+	sched, _ := s.schedule(id)
+	return sched.pending && s.now().Sub(sched.at) < scheduleExpiry
+}
+
+// busy: the session's turn is open and not waiting on the owner. A long tool call (a test suite without output) logs
+// no events for its whole run, so the clock alone would stop an agent at work.
+func busy(se Session) bool {
+	if se.TurnStartedAt == nil {
+		return false
+	}
+	switch event.SessionStatus(se.Status) {
+	case event.SessionStatusApproval, event.SessionStatusQuestion, event.SessionStatusPlan:
+		return false
+	}
+	return true
+}
+
+// Quiet reports whether nothing works: no session has an open turn or waits in the queue, and no host start and no send
+// is under way (markSend: a message may start its host for minutes, its row idle until the host logs turn.started; so
+// may a create, a held command or an image). Waiting on the owner,
+// a schedule's keep, background tasks and the owner's own runs are not work and are never looked at; a turn a
+// sandbox stop cut off (status failed, turn_started_at kept) runs nowhere and is not work either, as the summary
+// says. It reads the rows and the service's own state only, never the sandboxes area (an auto-update asks it under
+// the sandbox's lock).
+func (s *Service) Quiet(ctx context.Context) (bool, error) {
+	list, err := s.Store.List(ctx, ListFilter{})
+	if err != nil {
+		return false, err
+	}
+	for _, se := range list {
+		if event.SessionStatus(se.Status) == event.SessionStatusFailed {
+			continue // a turn cut off by a sandbox stop: running nowhere (turnCutOff), as the summary says
+		}
+		if busy(se) || event.SessionStatus(se.Status) == event.SessionStatusQueued {
+			return false, nil
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sends == 0 && len(s.sending) == 0, nil
+}
+
+// idleStopOne stops one idle host under the session's lock, asking the row and the clock again: an archive or a
+// message may have come first. A host that does not run drops the clock, so its next start counts from first sight.
+// A host whose scheduled work is not known yet is left for this pass: its log is never read under the lock (a read
+// takes up to scheduleRecoverWait), recoverScheduled reads it beside the pass.
+func (s *Service) idleStopOne(ctx context.Context, api flowdproto.API, id string) (bool, error) {
+	if _, known := s.schedule(id); !known {
+		s.goRecover(ctx, api, id)
+		return false, nil
+	}
+	defer s.Lock(id)()
+	se, err := s.Store.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if se.ArchivedAt != nil || busy(se) {
+		return false, nil
+	}
+	idle := s.now().Sub(s.idleClock(id))
+	if idle < s.IdleStopAfter {
+		return false, nil
+	}
+	st, err := api.Session(ctx, id)
+	if errors.Is(err, flowdproto.ErrNotFound) {
+		s.dropClock(id)
+		s.clearScheduled(ctx, id)
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if st.Unit != flowdproto.UnitActive {
+		s.dropClock(id)
+		s.clearScheduled(ctx, id)
+		return false, nil
+	}
+	if _, known := s.schedule(id); !known {
+		return false, nil // dropped meanwhile (the follower ended)
+	}
+	if s.scheduleKeeps(id) {
+		return false, nil
+	}
+	// Background tasks (a dev server, a watcher) run in the provider process and die with the host, for up to
+	// backgroundKeep. Asked after the unit: a host that is not active has none, whatever count the row still holds.
+	if se.BackgroundTasks > 0 && idle < backgroundKeep {
+		return false, nil
+	}
+	if err := s.stop(ctx, api, id, false); err != nil {
+		return false, err
+	}
+	s.dropClock(id)
+	s.Log.Info("idle session host stopped", "session", id, "idle", idle.Round(time.Second))
+	return true, nil
+}
+
+// scheduleExpiry: Claude Code drops a recurring session cron 30 days after it was created, without a Stop hook to say
+// so (CronCreate's result text: "Auto-expires after 30 days."; the sidecar's claude-schedules recordings). A snapshot
+// older than that counts as empty for the idle stop: every item in it is at least that old.
+const scheduleExpiry = 30 * 24 * time.Hour
+
+// backgroundKeep bounds how long running background tasks keep a quiet host: a count the provider never brings back
+// to 0 (a lost session.background, a backgrounded workflow that never reports its end) must not keep it for ever.
+// Measured on the idle clock, which every logged event touches, so a dev server nobody looked at for a day is stopped.
+const backgroundKeep = 24 * time.Hour
+
+// SweepEvery is how often RunIdle retries the pending cleanups of archived sessions, and the drops of their logs,
+// while the sandbox is warm: a container an archive could not remove would otherwise run until the next bring-up.
+const SweepEvery = 10 * time.Minute
+
+// RunIdle applies the idle stop (only its upgrade rule while IdleStopAfter is 0) at once and then every IdleTick
+// until ctx ends, retries pending cleanups and due log drops at most every SweepEvery (sweepPending), and sends the
+// approved revisions not sent yet (deliverRevisions).
+func (s *Service) RunIdle(ctx context.Context) {
+	t := time.NewTicker(cmp.Or(s.IdleTick, DefaultIdleTick))
+	defer t.Stop()
+	for {
+		if _, err := s.IdleStop(ctx); err != nil && ctx.Err() == nil {
+			s.Log.Warn("stop idle session hosts", "err", err)
+		}
+		s.sweepPending(ctx)
+		s.deliverRevisions(ctx) // one the approval's send missed (a sandbox away, a restart in between)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// sweepPending runs Sweep when SweepEvery passed since its last look, an archived session's cleanup is pending or
+// its log due (Store.LogsDue), and the sandbox is warm; it never starts the sandbox. The first call only starts the
+// clock: the bring-up swept.
+func (s *Service) sweepPending(ctx context.Context) {
+	now := s.now()
+	if s.sweptAt.IsZero() {
+		s.sweptAt = now
+		return
+	}
+	if now.Sub(s.sweptAt) < SweepEvery || ctx.Err() != nil {
+		return
+	}
+	s.sweptAt = now
+	list, err := s.Store.List(ctx, ListFilter{Archived: true, CleanupPending: true})
+	if err != nil {
+		s.Log.Warn("archived sessions to clean up", "err", err)
+		return
+	}
+	if len(list) == 0 {
+		logs, err := s.Store.LogsDue(ctx, 1)
+		if err != nil {
+			s.Log.Warn("archived sessions whose log is due", "err", err)
+			return
+		}
+		if len(logs) == 0 {
+			return
+		}
+	}
+	api, err := s.Sandboxes.Warm(ctx)
+	if sandboxwait.NotRunning(err) {
+		return // the next bring-up sweeps
+	}
+	if err != nil {
+		s.Log.Warn("archived sessions to clean up", "err", err)
+		return
+	}
+	s.Sweep(ctx, api)
+}
+
+// GoIdle runs RunIdle in the background, held for WaitIdle.
+func (s *Service) GoIdle(ctx context.Context) { s.idling.Go(func() { s.RunIdle(ctx) }) }
+
+// WaitIdle waits for the RunIdle that GoIdle started to return (after its ctx ended).
+func (s *Service) WaitIdle() { s.idling.Wait() }

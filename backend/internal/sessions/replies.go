@@ -11,6 +11,7 @@ import (
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/sandboxwait"
 )
 
 // The replies: a message one session sends another it did not start is a request (session_requests) that its turn's
@@ -251,7 +252,7 @@ func (s *Service) sendReplies(ctx context.Context) {
 		return
 	}
 	if _, err := s.Sandboxes.Warm(ctx); err != nil {
-		if !NotRunning(err) && ctx.Err() == nil {
+		if !sandboxwait.NotRunning(err) && ctx.Err() == nil {
 			s.Log.Debug("replies: reaching the sandbox", "err", err)
 		}
 		return

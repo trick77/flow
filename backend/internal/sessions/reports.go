@@ -12,6 +12,7 @@ import (
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/sandboxwait"
 )
 
 // The reports: a started session that is done, failed or waits for the owner tells its parent once per status
@@ -169,7 +170,7 @@ func (s *Service) kickReports() {
 func (s *Service) reportPass(ctx context.Context, backoff backoffs) time.Duration {
 	api, err := s.Sandboxes.Warm(ctx)
 	if err != nil {
-		if !NotRunning(err) && ctx.Err() == nil {
+		if !sandboxwait.NotRunning(err) && ctx.Err() == nil {
 			s.Log.Debug("reports: reaching the sandbox", "err", err)
 		}
 		return 0
