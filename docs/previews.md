@@ -91,10 +91,9 @@ nothing (owner decision).
   `same-origin`, `none` or no fetch metadata: refused when `Origin`, or a `Referer` without `Sec-Fetch-Site`,
   names anything else than Flow's own origin, a preview host of the same session or the request's own host; neither
   sent passes. Previews of one session share its trust.
-- Listing: `listPreviews` reads flowd's port scan (`Ports`): the session's own listeners, unattributed ones
-  (`shared`), and ports opened with `openPreview` (kept in Flow's memory, dropped once the session is found archived
-  or gone; `listening: false` while nothing listens). A stray (`Listener.stray`) is not `shared`: every
-  session's list flags it `stray` until it was opened there, by `openPreview`, a ticket for it or a request to its
+- Listing: `listPreviews` reads flowd's port scan (`Ports`) and holds only what listens: the session's own listeners
+  and unattributed ones (`shared`). A stray (`Listener.stray`) is not `shared`: every
+  session's list flags it `stray` until it was opened there, by a ticket for it or a request to its
   host (any session's host proxies it). The UI keeps a flagged one out of the Preview button, while the timeline's
   cards and links still open it. A ticket's or request's opening is kept in Flow's memory per session, only while the
   scan shows the stray. flowd's own error answer to the scan is `upstream`; a flowd that cannot be reached is

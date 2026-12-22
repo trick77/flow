@@ -113,8 +113,8 @@ What a session's log looks like, how Flow and flowd talk, and where things lie i
   `child.end` finishes an end it already began. Waiting requests take slots of their own (64), apart from the credential
   helper's 32, so they never hold up a `get`. A Flow restart loses nothing while the caller still waits: the next
   stream carries the request again, and a `child.create` sent twice answers the session the first made. A flowd
-  restart drops the open requests with their callers' connections: the tool call fails and the agent may call
-  again. The kinds: the child-session tools' (`child.*`, see tools.md) and `run.report` (`{outcome, summary}`, the
+  restart drops the open requests with their callers' connections: `wait_for_sessions` asks again by itself, any
+  other tool call fails (see tools.md). The kinds: the child-session tools' (`child.*`, see tools.md) and `run.report` (`{outcome, summary}`, the
   `report_run` tool of a schedule's session; answered with no data, the usual 120 s hold; one sent again after a Flow
   restart stores the same report again), and `chat.tool` (`{tool, args}`, one call of the Flow chat's tools,
   answered with `{text}`, the tool's answer; Flow decides it only for a chat that is running, gives each tool 15 s,
