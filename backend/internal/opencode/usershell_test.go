@@ -290,19 +290,22 @@ func TestUserShells_closedRunsBound(t *testing.T) {
 
 // A host that stops reads the frames it is given for the start of a command it could not kill yet, and ends no row.
 func TestUserShells_stopReadsFrames(t *testing.T) {
-	f := newShellsFixture(t)
-	f.run(t, "r1")
-	frames := make(chan frameMsg, 3)
-	other := shellStart("r1", "sh_other")
-	other.SessionID = "ses_2"
-	frames <- frameMsg{env: other}
-	frames <- frameMsg{env: shellStart("r1", "sh_1")}
-	frames <- frameMsg{env: shellEnd("sh_1", 143)}
-	f.stopShells(frames)
-	if !slices.Equal(f.kills, []string{"sh_1"}) || !slices.Equal(f.signals, []syscall.Signal{syscall.SIGTERM}) {
-		t.Errorf("kills %v, signals %v, want the remove and SIGTERM of sh_1", f.kills, f.signals)
-	}
-	if len(f.rows) != 0 || len(f.drafts) != 0 {
-		t.Errorf("rows %v, drafts %+v, want none", f.rows, f.drafts)
-	}
+	// The bubble's clock stands while frames wait, so ShellStopWait cannot be over before they are read.
+	synctest.Test(t, func(t *testing.T) {
+		f := newShellsFixture(t)
+		f.run(t, "r1")
+		frames := make(chan frameMsg, 3)
+		other := shellStart("r1", "sh_other")
+		other.SessionID = "ses_2"
+		frames <- frameMsg{env: other}
+		frames <- frameMsg{env: shellStart("r1", "sh_1")}
+		frames <- frameMsg{env: shellEnd("sh_1", 143)}
+		f.stopShells(frames)
+		if !slices.Equal(f.kills, []string{"sh_1"}) || !slices.Equal(f.signals, []syscall.Signal{syscall.SIGTERM}) {
+			t.Errorf("kills %v, signals %v, want the remove and SIGTERM of sh_1", f.kills, f.signals)
+		}
+		if len(f.rows) != 0 || len(f.drafts) != 0 {
+			t.Errorf("rows %v, drafts %+v, want none", f.rows, f.drafts)
+		}
+	})
 }

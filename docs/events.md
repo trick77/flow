@@ -1104,8 +1104,10 @@ is, a step counted live stays when the list lacks it, and an entry without an id
 A turn still catching up two minutes after the break ends with `notice {message_may_not_have_run}` and
 `turn.ended {error, adapter_exited}` (`interrupted`, without the notice, when the owner stopped it). That instant
 bounds the catch-up as a whole: its reads share it as their deadline, also when the server accepts requests and never
-answers; the writes that follow (taking the prompt back, stops) share 5 s more. Commands the owner sends
-meanwhile are outside that budget.
+answers. 5 s more are shared by what follows: with the stream connected, one last read of the turn's own record, on
+half of the time left (the subagents' records are read before it and may have taken the whole budget; readable, the
+turn goes on or ends from it), then the writes (taking the prompt back, stops). Commands the owner sends meanwhile are
+outside that budget: one that holds the adapter past that instant moves the start of the 5 s to its own end.
 
 Requests after a break: the server's pending lists (permissions, forms) of the session and its subagent sessions
 decide, since the frame that settled a request may be lost. A shown card its session's lists do not hold is closed as
@@ -1216,13 +1218,14 @@ yet when the first interrupt arrives, and an `interrupted: true` may be the answ
 interrupt that answers `interrupted: false` after the job list no longer holds any of the children ends it early.
 
 Stream break: a running child is caught up from its own message list, from the inbox item its round was last
-delivered with, or, with no such item seen, from the idle entry that ended its previous execution (its whole list in
-its first round); its steps already shown or counted are not again. A record that shows the round's end while the job
+delivered with, or, with no such item seen, from the prompt of its last subagent call (its whole list in its first
+call); its steps already shown or counted are not again. A break may hide several rounds, each woken by a shell's
+result: all of them are read, and the last one says how the child stands. A record whose last round ended while the job
 list still holds the child running ends an earlier round only (the child was woken again in the break): its newest
 execution is read on, and the child goes on running. When the job list cannot be read and a child's
 record shows no end, that child is read again after the reconnect wait until the list or its record answers, or its
-own end frame comes. A subagent the result of its own shell woke is caught up from that result's entry ("Background
-jobs" below); its row starts again when the job list holds it running. A subagent call whose
+own end frame comes. A subagent the result of its own shell woke is caught up from that result's entry, the
+oldest of several ("Background jobs" below); its row starts again when the job list holds it running. A subagent call whose
 frames the break took is found in the record: when exactly one such call and exactly one running subagent job no call
 maps exist, the job (its id is the child's session id) is mapped to the call and caught up like any child. A running
 child no call maps that the job list no longer holds ended in the break. The report wait stops at a break; the
