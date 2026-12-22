@@ -78,6 +78,22 @@
 .up-tab:focus-visible {
   outline-offset: -2px;
 }
+/* A tab's count, the pill the sidebar's sections carry. */
+.up-tab-n {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 16px;
+  margin-left: 2px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--color-active);
+  color: var(--color-muted);
+  font-size: 0.6875rem;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  vertical-align: 1px;
+}
 /* The gold dot marks a tab with an alert, the same dot the sidebar shows on
    its Settings entry: beside the label, without growing the tab. */
 .up-tab-dot {
