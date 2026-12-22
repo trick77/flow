@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -36,19 +37,60 @@ type doing struct {
 	timer         *time.Timer
 }
 
-// doingSaw takes what a mirrored event means for the running turn's words: the agent's text and the tasks it hands to
-// subagents feed them, a turn's end or a status at rest drops them. A subagent's own text does not count.
+// doingTracker sums up the running turns. doer, background and publish are set once, before the first event
+// (Service.doingSaw); doingEnd and doingOf work without them.
+type doingTracker struct {
+	wired sync.Once
+	doer  Doer
+	// background runs call beside the caller, with a context that ends at shutdown, and has the shutdown wait for it;
+	// false: shutting down, call does not run (Service.goTitling).
+	background func(call func(ctx context.Context)) bool
+	// publish tells the browsers a session changed.
+	publish func(ctx context.Context, id string)
+
+	// mu guards byID and what it holds. Never held across background or publish: both take the Service's mutex, which
+	// a summary may hold while it asks doingOf.
+	mu   sync.Mutex
+	byID map[string]*doing
+}
+
+// doingSaw hands a mirrored event to the running turns' words; nothing without Doings.
 func (s *Service) doingSaw(se Session, e event.Event) {
 	if s.Doings == nil {
 		return
 	}
+	s.words.wired.Do(func() {
+		s.words.doer, s.words.background, s.words.publish = s.Doings, s.goTitling, s.Publish
+	})
+	s.words.doingSaw(se, e)
+}
+
+// goTitling runs call in the background with the base context, held for FlushTitles; false once that began: no call
+// is counted after its wait started.
+func (s *Service) goTitling(call func(ctx context.Context)) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.flushing {
+		return false
+	}
+	ctx := s.base
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	s.titling.Go(func() { call(ctx) })
+	return true
+}
+
+// doingSaw takes what a mirrored event means for the running turn's words: the agent's text and the tasks it hands to
+// subagents feed them, a turn's end or a status at rest drops them. A subagent's own text does not count.
+func (w *doingTracker) doingSaw(se Session, e event.Event) {
 	switch e.Kind {
 	case event.KindAssistantText:
 		if e.ParentTool != "" {
 			return
 		}
 		if p, err := e.Payload(); err == nil {
-			s.doingText(se, e.Turn, p.(*event.AssistantText).Text, e.TS)
+			w.doingText(se, e.Turn, p.(*event.AssistantText).Text, e.TS)
 		}
 	case event.KindToolStarted:
 		if e.ParentTool != "" {
@@ -56,38 +98,38 @@ func (s *Service) doingSaw(se Session, e event.Event) {
 		}
 		if p, err := e.Payload(); err == nil {
 			if t := p.(*event.ToolStarted); t.Kind == event.ToolKindSubagent && t.Description != "" {
-				s.doingText(se, e.Turn, "Handed to a helper: "+t.Description, e.TS)
+				w.doingText(se, e.Turn, "Handed to a helper: "+t.Description, e.TS)
 			}
 		}
 	case event.KindTurnEnded:
-		s.doingEnd(se.ID)
+		w.doingEnd(se.ID)
 	case event.KindSessionStatus:
 		if p, err := e.Payload(); err == nil {
 			switch p.(*event.SessionStatusChanged).Status {
 			case event.SessionStatusIdle, event.SessionStatusDone, event.SessionStatusFailed:
-				s.doingEnd(se.ID)
+				w.doingEnd(se.ID)
 			}
 		}
 	}
 }
 
 // doingText adds text of turn and asks for new words when the last call is DoingEvery ago, else once it is.
-func (s *Service) doingText(se Session, turn, text string, at time.Time) {
+func (w *doingTracker) doingText(se Session, turn, text string, at time.Time) {
 	text = strings.TrimSpace(text)
 	if turn == "" || text == "" || time.Since(at) > doingFresh {
 		return
 	}
-	s.doingMu.Lock()
-	if s.doings == nil {
-		s.doings = map[string]*doing{}
+	w.mu.Lock()
+	if w.byID == nil {
+		w.byID = map[string]*doing{}
 	}
-	d := s.doings[se.ID]
+	d := w.byID[se.ID]
 	if d == nil || d.turn != turn {
 		if d != nil && d.timer != nil {
 			d.timer.Stop()
 		}
 		d = &doing{turn: turn, project: se.ProjectID}
-		s.doings[se.ID] = d
+		w.byID[se.ID] = d
 	}
 	d.text = append(d.text, text)
 	for n := 0; len(d.text) > 1; d.text = d.text[1:] {
@@ -99,29 +141,29 @@ func (s *Service) doingText(se Session, turn, text string, at time.Time) {
 			break
 		}
 	}
-	start := s.doingKick(se.ID, d)
-	s.doingMu.Unlock()
+	start := w.doingKick(se.ID, d)
+	w.mu.Unlock()
 	if start != nil {
 		start()
 	}
 }
 
 // doingKick readies a call for d's text when none runs and the last began DoingEvery ago: the returned start (nil:
-// none) runs it, called after doingMu is released (it takes mu, which a summary may hold while it asks doingOf).
-// Else, when none waits, it arms the timer for when it may. Callers hold doingMu.
-func (s *Service) doingKick(id string, d *doing) (start func()) {
+// none) runs it, called after mu is released (it calls background). Else, when none waits, it arms the timer for when
+// it may. Callers hold mu.
+func (w *doingTracker) doingKick(id string, d *doing) (start func()) {
 	if d.busy || d.timer != nil || len(d.text) == 0 {
 		return nil
 	}
 	if wait := time.Until(d.last.Add(DoingEvery)); wait > 0 {
 		d.timer = time.AfterFunc(wait, func() {
-			s.doingMu.Lock()
+			w.mu.Lock()
 			d.timer = nil
 			var start func()
-			if s.doings[id] == d {
-				start = s.doingKick(id, d)
+			if w.byID[id] == d {
+				start = w.doingKick(id, d)
 			}
-			s.doingMu.Unlock()
+			w.mu.Unlock()
 			if start != nil {
 				start()
 			}
@@ -130,65 +172,58 @@ func (s *Service) doingKick(id string, d *doing) (start func()) {
 	}
 	input := strings.Join(d.text, "\n\n")
 	d.text, d.busy, d.last = nil, true, time.Now()
-	return func() { s.doingCall(id, d, input) }
+	return func() { w.doingCall(id, d, input) }
 }
 
-// doingCall asks Doings for d's words in the background and publishes the session when they changed.
-func (s *Service) doingCall(id string, d *doing, input string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.flushing { // shutting down
-		s.doingMu.Lock()
+// doingCall asks doer for d's words in the background and publishes the session when they changed.
+func (w *doingTracker) doingCall(id string, d *doing, input string) {
+	started := w.background(func(ctx context.Context) {
+		words, ok := w.doer.Doing(ctx, id, d.project, input)
+		w.mu.Lock()
 		d.busy = false
-		s.doingMu.Unlock()
-		return
-	}
-	ctx := s.base
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	s.titling.Go(func() {
-		words, ok := s.Doings.Doing(ctx, id, d.project, input)
-		s.doingMu.Lock()
-		d.busy = false
-		current := s.doings[id] == d
+		current := w.byID[id] == d
 		changed := current && ok && words != d.words
 		if changed {
 			d.words = words
 		}
 		var next func()
 		if current {
-			next = s.doingKick(id, d) // text that came meanwhile
+			next = w.doingKick(id, d) // text that came meanwhile
 		}
-		s.doingMu.Unlock()
+		w.mu.Unlock()
 		if next != nil {
 			next()
 		}
 		if changed && ctx.Err() == nil {
-			s.Publish(ctx, id)
+			w.publish(ctx, id)
 		}
 	})
+	if !started { // shutting down
+		w.mu.Lock()
+		d.busy = false
+		w.mu.Unlock()
+	}
 }
 
 // doingEnd drops a session's words and anything waiting for a call: its turn is over. A call still running finds
 // nothing to store.
-func (s *Service) doingEnd(id string) {
-	s.doingMu.Lock()
-	defer s.doingMu.Unlock()
-	if d := s.doings[id]; d != nil {
+func (w *doingTracker) doingEnd(id string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if d := w.byID[id]; d != nil {
 		if d.timer != nil {
 			d.timer.Stop()
 			d.timer = nil
 		}
-		delete(s.doings, id)
+		delete(w.byID, id)
 	}
 }
 
 // doingOf is a session's running turn's words, "" when none.
-func (s *Service) doingOf(id string) string {
-	s.doingMu.Lock()
-	defer s.doingMu.Unlock()
-	if d := s.doings[id]; d != nil {
+func (w *doingTracker) doingOf(id string) string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if d := w.byID[id]; d != nil {
 		return d.words
 	}
 	return ""

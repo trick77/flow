@@ -519,9 +519,9 @@ func TestRecap_failures(t *testing.T) {
 	if n := recapPass(t, r); n != 2 || len(rc.inputs()) != 5 || row(t, r, id).RecapSeq != ends[1] {
 		t.Fatalf("after the pause: stored %d, calls %d", n, len(rc.inputs()))
 	}
-	r.svc.mu.Lock()
-	_, failing := r.svc.recapFails[id]
-	r.svc.mu.Unlock()
+	r.svc.recapWork.mu.Lock()
+	_, failing := r.svc.recapWork.fails[id]
+	r.svc.recapWork.mu.Unlock()
 	if failing {
 		t.Error("failures kept after a success")
 	}
@@ -563,7 +563,7 @@ func TestRecap_skipStuckStage(t *testing.T) {
 	if err != nil || len(es) != 1 || es[0].FromSeq != 3 || es[0].ToSeq != 4 || row(t, r, id).RecapSeq != 4 {
 		t.Errorf("entries %+v %v", es, err)
 	}
-	if _, failing := r.svc.recapFails[id]; failing {
+	if _, failing := r.svc.recapWork.fails[id]; failing {
 		t.Error("failures kept after the skip")
 	}
 }
@@ -585,9 +585,9 @@ func TestRecap_raced(t *testing.T) {
 	if got := entryTexts(t, r, id); !slices.Equal(got, []string{"theirs"}) || row(t, r, id).Recap != "their recap" {
 		t.Errorf("entries %v", got)
 	}
-	r.svc.mu.Lock()
-	_, failing := r.svc.recapFails[id]
-	r.svc.mu.Unlock()
+	r.svc.recapWork.mu.Lock()
+	_, failing := r.svc.recapWork.fails[id]
+	r.svc.recapWork.mu.Unlock()
 	if failing {
 		t.Error("a lost race counted as a failure")
 	}
@@ -628,7 +628,7 @@ func TestRecap_streamError(t *testing.T) {
 	for range 4 {
 		recapPass(t, r)
 	}
-	f := r.svc.recapFails[id]
+	f := r.svc.recapWork.fails[id]
 	if len(rc.inputs()) != 0 || row(t, r, id).RecapSeq != 0 || lg.readCount() != 3 || f.reads != 3 ||
 		f.input != 0 || f.until.Sub(*now) != recapPauses[0] || warns.count() != 1 {
 		t.Fatalf("calls %d, failures %+v, reads %d, warnings %v", len(rc.inputs()), f, lg.readCount(), warns.msgs)
@@ -650,8 +650,8 @@ func TestRecap_logNotFound(t *testing.T) {
 	id := dueSession(t, r, lg, nil, 7, now.Add(-time.Hour))
 	recapPass(t, r)
 	if se := row(t, r, id); se.RecapSeq != 7 || len(rc.inputs()) != 0 || len(entryTexts(t, r, id)) != 0 ||
-		len(r.svc.recapFails) != 0 {
-		t.Errorf("cursor %d, calls %d, failures %v", se.RecapSeq, len(rc.inputs()), r.svc.recapFails)
+		len(r.svc.recapWork.fails) != 0 {
+		t.Errorf("cursor %d, calls %d, failures %v", se.RecapSeq, len(rc.inputs()), r.svc.recapWork.fails)
 	}
 }
 
@@ -824,7 +824,7 @@ func TestRecap_liveRunAtArchive(t *testing.T) {
 		}
 	}
 	for _, se := range seen {
-		if n := r.svc.recapOne(ctx, lg, se); n != 0 {
+		if n := r.svc.recaps().recapOne(ctx, lg, se); n != 0 {
 			t.Errorf("%s: stored %d", se.ID, n)
 		}
 		if got := row(t, r, se.ID); got.RecapSeq != 0 || got.Recap != "" || got.RecapClosed ||
@@ -1040,9 +1040,9 @@ func TestRecap_runningTurnFailure(t *testing.T) {
 	}
 	at(33 * time.Minute)
 	recapPass(t, r)
-	r.svc.mu.Lock()
-	f := r.svc.recapFails[id]
-	r.svc.mu.Unlock()
+	r.svc.recapWork.mu.Lock()
+	f := r.svc.recapWork.fails[id]
+	r.svc.recapWork.mu.Unlock()
 	if len(rc.inputs()) != 1+recapPauseAfter || f.seq != 1 || f.helper != recapPauseAfter || f.input != 0 ||
 		!f.until.Equal(start.Add(32*time.Minute+recapPauses[0])) {
 		t.Fatalf("calls %d, failures %+v", len(rc.inputs()), f)
@@ -1058,9 +1058,9 @@ func TestRecap_runningTurnFailure(t *testing.T) {
 	if got := entryRanges(t, r, id); !slices.Equal(got, [][2]int64{{1, 1}, {2, 2}}) {
 		t.Errorf("entries %v", got)
 	}
-	r.svc.mu.Lock()
-	_, failing := r.svc.recapFails[id]
-	r.svc.mu.Unlock()
+	r.svc.recapWork.mu.Lock()
+	_, failing := r.svc.recapWork.fails[id]
+	r.svc.recapWork.mu.Unlock()
 	if failing {
 		t.Error("failures kept after a success")
 	}
@@ -1196,9 +1196,9 @@ func turnEndAs(t *testing.T, seq int64, o event.TurnOutcome) event.Event {
 
 // recapFailsOf is the session's failure state.
 func recapFailsOf(r *rig, id string) recapFail {
-	r.svc.mu.Lock()
-	defer r.svc.mu.Unlock()
-	return r.svc.recapFails[id]
+	r.svc.recapWork.mu.Lock()
+	defer r.svc.recapWork.mu.Unlock()
+	return r.svc.recapWork.fails[id]
 }
 
 // The short rest of a turn an entry found running gets its own entry, with how the turn ended, also when the session

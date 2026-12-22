@@ -204,8 +204,8 @@ type Service struct {
 	settling sync.WaitGroup
 	// idling holds RunIdle started by GoIdle (WaitIdle waits for it).
 	idling sync.WaitGroup
-	// recapping holds RunRecap started by GoRecap (WaitRecap waits for it).
-	recapping sync.WaitGroup
+	// recapWork is the recap pass with its own state (recap.go); reached through recaps, which wires it.
+	recapWork recapRunner
 	// reporting holds RunReports started by GoReports (WaitReports waits for it).
 	reporting sync.WaitGroup
 	// replyBackoff is the back-off of each session a reply's send to failed, by its id, in memory only; owned by
@@ -217,9 +217,9 @@ type Service struct {
 	revisionBackoff backoffs
 	// titling holds the background title calls and the running turns' words (FlushTitles and tests wait for them).
 	titling sync.WaitGroup
-	// doings are the running turns' words by session (doing.go), guarded by doingMu; never held while taking mu.
-	doingMu sync.Mutex
-	doings  map[string]*doing
+	// words are the running turns' words by session, with their own state (doing.go); fed through doingSaw, which
+	// wires it.
+	words doingTracker
 	// following holds the followers (WaitFollowers waits for them).
 	following sync.WaitGroup
 	// recovering holds the read-backs of the sessions' schedules after Start (tests wait for them); recoverOne lets
@@ -281,10 +281,6 @@ type Service struct {
 	// renames holds, per session, the helper title whose branch rename waits for the running turn's end
 	// (renameWhenIdle); in memory only. Dropped with the session's follower.
 	renames map[string]string
-	// recapFails is each session's failures on its cursor, kept while the owner works on (the session leaves the due
-	// list) and dropped once the cursor moved or it is older than recapStateTTL; in memory only: a restart asks again
-	// with the full budget.
-	recapFails map[string]recapFail
 	// inflight holds the control requests whose handler runs, by request id: a message of one may be on its way to its
 	// session with nothing in that session's log yet (deciding). An entry goes when its handler returns.
 	inflight map[string]bool
@@ -1031,7 +1027,7 @@ func (s *Service) forgetSession(id string) {
 	delete(s.lastActive, id)
 	delete(s.releaseChecked, id)
 	s.mu.Unlock()
-	s.doingEnd(id) // its running turn's words, and a call waiting for its minute
+	s.words.doingEnd(id) // its running turn's words, and a call waiting for its minute
 	s.toolSetsMu.Lock()
 	delete(s.toolSets, id)
 	s.toolSetsMu.Unlock()
@@ -2506,7 +2502,7 @@ func summary(se Session, branch string, wts []Worktree) apitypes.SessionSummary 
 // session has none) and its running turn's words.
 func (s *Service) withScheduled(sum apitypes.SessionSummary) apitypes.SessionSummary {
 	sum.Scheduled = sum.ArchivedAt == nil && s.isScheduled(sum.ID)
-	sum.Doing = s.doingOf(sum.ID)
+	sum.Doing = s.words.doingOf(sum.ID)
 	return sum
 }
 

@@ -52,8 +52,8 @@ func TestDoing_throttledPerTurn(t *testing.T) {
 		}
 		text("t1", "", "Looking at the guard.")
 		synctest.Wait()
-		if got := f.calls(); !slices.Equal(got, []string{"Looking at the guard."}) || s.doingOf("s1") != "Words 1" {
-			t.Fatalf("first call %q, words %q", got, s.doingOf("s1"))
+		if got := f.calls(); !slices.Equal(got, []string{"Looking at the guard."}) || s.words.doingOf("s1") != "Words 1" {
+			t.Fatalf("first call %q, words %q", got, s.words.doingOf("s1"))
 		}
 		text("t1", "", "Found it.")
 		text("t1", "tool-9", "a subagent's own text")
@@ -66,8 +66,8 @@ func TestDoing_throttledPerTurn(t *testing.T) {
 		time.Sleep(DoingEvery)
 		synctest.Wait()
 		want := "Found it.\n\nHanded to a helper: Map the merge paths"
-		if got := f.calls(); len(got) != 2 || got[1] != want || s.doingOf("s1") != "Words 2" {
-			t.Fatalf("calls %q, words %q", got, s.doingOf("s1"))
+		if got := f.calls(); len(got) != 2 || got[1] != want || s.words.doingOf("s1") != "Words 2" {
+			t.Fatalf("calls %q, words %q", got, s.words.doingOf("s1"))
 		}
 		// Nothing new: no call, the timer could have fired.
 		time.Sleep(3 * DoingEvery)
@@ -82,14 +82,14 @@ func TestDoing_throttledPerTurn(t *testing.T) {
 		s.doingSaw(se, doingEvent(t, event.KindTurnEnded, "t1", "", event.TurnEnded{Outcome: event.TurnOutcomeCompleted}))
 		time.Sleep(2 * DoingEvery)
 		synctest.Wait()
-		if n := len(f.calls()); n != 3 || s.doingOf("s1") != "" {
-			t.Fatalf("after the turn: %d calls, words %q", n, s.doingOf("s1"))
+		if n := len(f.calls()); n != 3 || s.words.doingOf("s1") != "" {
+			t.Fatalf("after the turn: %d calls, words %q", n, s.words.doingOf("s1"))
 		}
 		// A new turn starts afresh.
 		text("t2", "", "Next thing.")
 		synctest.Wait()
-		if got := f.calls(); len(got) != 4 || got[3] != "Next thing." || s.doingOf("s1") != "Words 4" {
-			t.Fatalf("new turn %q, words %q", got, s.doingOf("s1"))
+		if got := f.calls(); len(got) != 4 || got[3] != "Next thing." || s.words.doingOf("s1") != "Words 4" {
+			t.Fatalf("new turn %q, words %q", got, s.words.doingOf("s1"))
 		}
 	})
 }
@@ -102,7 +102,7 @@ func TestDoing_oldTextIgnored(t *testing.T) {
 	e.TS = time.Now().Add(-time.Hour)
 	s.doingSaw(Session{ID: "s1"}, e)
 	s.titling.Wait()
-	if len(f.calls()) != 0 || s.doingOf("s1") != "" {
+	if len(f.calls()) != 0 || s.words.doingOf("s1") != "" {
 		t.Fatal("old text summed up")
 	}
 }
