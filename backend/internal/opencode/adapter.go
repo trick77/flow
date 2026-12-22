@@ -13,9 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/trick77/flow/internal/adapterkit"
@@ -294,49 +291,9 @@ type run struct {
 	// connected: server.connected was seen on the open stream, so the prompt may be posted (the stream has no
 	// replay: a prompt sent before it is connected loses its first frames).
 	connected bool
-	// mcpOK: the flow tool server is registered with serve since the last connect (registerMCP, syncMCP); it counts
-	// the connects too, so a registration that answers after a newer connect sets nothing (connFlag); mcpWG holds the
-	// registrations in flight, which Run waits for before it unregisters, and mcpPending is closed once the last
-	// connect's answered (nil before the first). mcpHint is what this run last left the session's tools entry at
-	// (hintUnknown, hintSet, hintRemoved). mcpKeep: something of the session still ran when the host stopped, so the
-	// registration stays (unregisterMCP). planHint is mcpHint for the plan entry (syncPlan).
-	// mcpDoneC is mcpPending until the loop saw it closed.
-	mcpOK      connFlag
-	mcpWG      sync.WaitGroup
-	mcpPending chan struct{}
-	mcpDoneC   <-chan struct{}
-	mcpHint    int
-	planHint   int
-	mcpKeep    bool
-	// remoteOK: every central MCP server is registered since the last connect (registerRemote, syncRemote);
-	// it counts the connects as mcpOK does; remotePending is closed once the last connect's remote
-	// registration answered (nil before the first), held in mcpWG too. remoteDone are the names this run registered,
-	// which unregisterMCP removes; guarded by remoteMu.
-	remoteOK      connFlag
-	remotePending chan struct{}
-	remoteMu      sync.Mutex
-	remoteDone    map[string]bool
-	// staleMCP are the central names the log last reported that Config.RemoteMCP no longer carries (staleNames): an
-	// earlier host's registrations it left behind (mcpKeep, a killed host), removed at a connect before the current
-	// ones are registered (dropStale), each name once it is gone; guarded by remoteMu.
-	staleMCP []string
-	// foreignMCP are the MCP servers serve lists for an implementer's directory (its parent's, flow aside), read when
-	// the session is ensured and again behind each turn's end and on mcp.status.changed: its rules deny their tools
-	// (rules), as they are the parent's, not the brief's. foreignUnset: a grown list's rules did not reach the session
-	// or one of its subagents yet (applyForeign); the next prompt waits for them.
-	foreignMCP   []string
-	foreignUnset bool
-	// mcpAskC wakes the loop to read the MCP servers' status once a registration answered (off the loop);
-	// mcpStateC brings each read's answer back into the loop. mcpStateBusy: a read is in flight; mcpStateAgain: an
-	// ask came meanwhile, so another read follows. mcpSent is the list this run last sent (mcp.status), mcpSentOnce
-	// that it sent one: a new run reports again. mcpStateLogged: a failed read was logged as a warning.
-	mcpAskC        chan struct{}
-	mcpStateC      chan mcpAnswer
-	mcpStateBusy   bool
-	mcpStateAgain  bool
-	mcpSent        []event.McpServerState
-	mcpSentOnce    bool
-	mcpStateLogged bool
+	// mcp are the MCP servers of the session's directory: their registrations, their status and the entries and rules
+	// that go with them.
+	mcp mcpServers
 	// openFailed: the current run of failed opens was already logged.
 	openFailed bool
 	// ensured: EnsureSession succeeded once this life; started: the session.started draft was emitted.
@@ -533,8 +490,10 @@ func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
 		mode: mode, cap: modeCap, model: model, effort: effort,
 		limits: newModelLimits(ctx, a.cfg.Log, func(ctx context.Context) (map[string]int64, error) {
 			return a.cfg.Client.ModelLimits(ctx, a.cfg.Dir)
-		}),
-		mcpAskC: make(chan struct{}, 1), mcpStateC: make(chan mcpAnswer, 1), staleMCP: a.staleNames(central)}
+		})}
+	r.mcp = newMCPServers(ctx, a.cfg.Log, a.cfg.Client, r.sid, mcpConfig{dir: a.cfg.Dir, command: a.cfg.MCPCommand,
+		env: a.cfg.MCPEnv, remote: a.cfg.RemoteMCP, implementer: a.cfg.Implementer, reviewer: a.cfg.Reviewer,
+		toolsText: a.toolsText()}, central, r.emit)
 	r.shells = newUserShells(ctx, a.cfg.Log, a.cfg.Client, r.sid, shellBounds{timeout: a.cfg.ShellTimeout,
 		stopWait: a.cfg.ShellStopWait, killGrace: a.cfg.ShellKillGrace, probe: a.cfg.ShellProbe}, r.emit)
 	// The requests read the mode and cap at each prompt, since a settings.set changes them while the run lives, and
@@ -549,7 +508,7 @@ func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
 		},
 		leavePlan: r.leavePlan, log: a.cfg.Log}
 	r.loop()
-	r.unregisterMCP()
+	r.mcp.unregister()
 	return nil
 }
 
@@ -560,6 +519,7 @@ func (r *run) loop() {
 		for _, c := range r.a.q.Take() {
 			r.command(c)
 		}
+		r.mcpSettled() // the answers a command's prompt waited for
 		r.syncOrphanPoll()
 		select {
 		case <-r.ctx.Done():
@@ -568,7 +528,7 @@ func (r *run) loop() {
 			r.shells.stopShells(r.frames)
 			r.closeStream()
 			// Read before stopTurn clears the turn: what stopTurn interrupts may still be running on serve.
-			r.mcpKeep = r.turn != nil || r.dirty || r.unchecked || len(r.running) > 0
+			r.mcp.keep = r.turn != nil || r.dirty || r.unchecked || len(r.running) > 0
 			// Before the interrupt, which would leave them for the next post: the host sends them again itself.
 			r.dropSteers()
 			r.dropPrompts()
@@ -582,18 +542,11 @@ func (r *run) loop() {
 			if r.limits.answered(a) {
 				r.lateLimit()
 			}
-		case <-r.mcpAskC:
-			r.askMCP()
-		case a := <-r.mcpStateC:
-			r.mcpAnswered(a)
-		case <-r.mcpDoneC:
-			r.mcpDoneC = nil
-			if r.exists() {
-				// A change into plan while the registration was in flight left the plan entry out.
-				ctx, cancel := r.budget()
-				r.syncPlan(ctx)
-				cancel()
-			}
+		case a := <-r.mcp.answers:
+			r.mcp.answered(a)
+			r.mcpSettled()
+		case a := <-r.mcp.states:
+			r.mcp.statusAnswered(a, r.foreignGrown)
 		case <-r.shells.probeC:
 			r.shells.probeDetached()
 		case <-r.a.q.Wake():
@@ -1657,168 +1610,6 @@ func (r *run) endUncaught(ctx context.Context) {
 	r.endOpen(ctx, event.TurnOutcomeError, adapterkit.CodeExited, false)
 }
 
-// mcpName is the name the flow tool server is registered under. Measured on opencode 2.4.2: the model calls a tool
-// through serve's own execute tool as tools.flow.<tool>() (it found list_projects from the session's hint as worded);
-// "flow_<tool>" is only the name in a permission request's action.
-const mcpName = "flow"
-
-const (
-	// mcpRetryTimeout bounds what syncMCP waits before a turn: for the registration in flight, or for its own.
-	mcpRetryTimeout = 5 * time.Second
-	// mcpUnregisterTimeout bounds the removal at the end of Run, whose context is cancelled by then.
-	mcpUnregisterTimeout = 5 * time.Second
-)
-
-// The states of the session's tools and plan entries as this run last left them (run.mcpHint, run.planHint).
-const (
-	hintUnknown = iota // not touched by this run yet, or the last call failed
-	hintSet
-	hintRemoved
-)
-
-// registerMCP registers the flow tool server with serve for the session's directory, off the frame path (the call is
-// bounded by the client's call timeout and ends with the run). Every connect does it: serve keeps the registration in
-// memory only, so a restarted one has forgotten it (mcpOK is cleared first), and a repeat keeps the running process.
-// A failure leaves the session without the tools, never the turn without its prompt: an older opencode answers 404,
-// and syncMCP tries again before the next turn. mcpPending is closed when this registration answered.
-func (r *run) registerMCP() {
-	if r.a.cfg.MCPCommand == nil {
-		return
-	}
-	gen := r.mcpOK.connect()
-	done := make(chan struct{})
-	r.mcpPending, r.mcpDoneC = done, done
-	r.mcpWG.Go(func() {
-		defer close(done)
-		defer r.wakeMCP()
-		if err := r.a.cfg.Client.RegisterMCP(r.ctx, r.a.cfg.Dir, mcpName, r.a.cfg.MCPCommand, r.a.cfg.MCPEnv); err != nil {
-			r.a.cfg.Log.Warn("opencode flow tool server not registered", "err", err)
-			return
-		}
-		r.mcpOK.answered(gen)
-	})
-}
-
-// connFlag is a registration's state across connects: the connect count and whether the current connect's
-// registration answered, in one word, so a registration that answers as a newer connect clears it can not mark the
-// newer one done (a load of the count followed by a store of the flag could).
-type connFlag struct{ v atomic.Uint64 }
-
-// connect clears the flag for a new connect and returns its number.
-func (f *connFlag) connect() uint64 {
-	for {
-		old := f.v.Load()
-		gen := old>>1 + 1
-		if f.v.CompareAndSwap(old, gen<<1) {
-			return gen
-		}
-	}
-}
-
-// answered sets the flag if gen is still the current connect.
-func (f *connFlag) answered(gen uint64) { f.v.CompareAndSwap(gen<<1, gen<<1|1) }
-
-// set sets the flag for the current connect: only on the loop, which is where connects happen.
-func (f *connFlag) set() { f.answered(f.v.Load() >> 1) }
-
-// Load says the current connect's registration answered.
-func (f *connFlag) Load() bool { return f.v.Load()&1 == 1 }
-
-// mcpInFlight says the last connect's registration has not answered yet.
-func (r *run) mcpInFlight() bool {
-	if r.mcpPending == nil {
-		return false
-	}
-	select {
-	case <-r.mcpPending:
-		return false
-	default:
-		return true
-	}
-}
-
-// mcpNeedsSync says the tools or the plan entry may not match the registration before a turn: the server is not
-// registered, or an entry was not left as it should be. A matching state costs no call.
-func (r *run) mcpNeedsSync() bool {
-	return r.a.cfg.MCPCommand != nil && (!r.mcpOK.Load() || r.mcpHint != hintSet || r.planHint != r.planWant())
-}
-
-// planWant is the state the plan entry should have: set in plan mode with the flow tool server registered, which an
-// implementer or a reviewer never has.
-func (r *run) planWant() int {
-	if r.a.cfg.MCPCommand != nil && r.mcpOK.Load() && r.mode == event.PermissionModePlan {
-		return hintSet
-	}
-	return hintRemoved
-}
-
-// syncPlan makes the session's plan entry match the mode and the registration; a matching state costs no call. Only a
-// hint, like the tools entry: a failed call is logged, and the next turn tries again.
-func (r *run) syncPlan(ctx context.Context) {
-	want := r.planWant()
-	if r.planHint == want {
-		return
-	}
-	var err error
-	if want == hintSet {
-		err = r.a.cfg.Client.SetInstruction(writes(ctx), r.sid, planInstructionKey, planInstruction)
-	} else {
-		err = r.a.cfg.Client.RemoveInstruction(writes(ctx), r.sid, planInstructionKey)
-	}
-	r.planHint = want
-	if err != nil {
-		r.planHint = hintUnknown
-		r.a.cfg.Log.Warn("opencode plan instruction not updated", "set", want == hintSet, "err", err)
-	}
-}
-
-// syncMCP makes the session's tools entry match the registration, then the plan entry (syncPlan). One not in place since the last connect is waited
-// for while it is in flight, and tried once more only when none is: never a second registration beside the connect's.
-// Both waits are bounded by mcpRetryTimeout. The model is told of the server only when it is registered, and the entry
-// is touched only when it does not match already (mcpHint). It is only a hint, so neither a failed removal nor a failed
-// set stops the turn: the session then merely lacks it, and the next turn tries again.
-func (r *run) syncMCP() {
-	defer r.syncPlan(r.ctx) // last: it follows the registration as this leaves it
-	if !r.mcpOK.Load() && r.mcpInFlight() {
-		t := time.NewTimer(mcpRetryTimeout)
-		select {
-		case <-r.mcpPending:
-		case <-t.C:
-		case <-r.ctx.Done():
-		}
-		t.Stop()
-	}
-	if !r.mcpOK.Load() && !r.mcpInFlight() {
-		ctx, cancel := context.WithTimeout(r.ctx, mcpRetryTimeout)
-		err := r.a.cfg.Client.RegisterMCP(ctx, r.a.cfg.Dir, mcpName, r.a.cfg.MCPCommand, r.a.cfg.MCPEnv)
-		cancel()
-		if err != nil {
-			r.a.cfg.Log.Warn("opencode flow tool server not registered", "err", err)
-		} else {
-			r.mcpOK.set() // on the loop, like registerMCP's connect: no newer connect came between
-		}
-	}
-	if !r.mcpOK.Load() {
-		if r.mcpHint == hintRemoved {
-			return
-		}
-		r.mcpHint = hintRemoved
-		if err := r.a.cfg.Client.RemoveInstruction(r.ctx, r.sid, toolsInstructionKey); err != nil {
-			r.mcpHint = hintUnknown
-			r.a.cfg.Log.Warn("opencode flow tools instruction not removed", "err", err)
-		}
-		return
-	}
-	if r.mcpHint == hintSet {
-		return
-	}
-	r.mcpHint = hintSet
-	if err := r.a.cfg.Client.SetInstruction(r.ctx, r.sid, toolsInstructionKey, r.a.toolsText()); err != nil {
-		r.mcpHint = hintUnknown
-		r.a.cfg.Log.Warn("opencode flow tools instruction not set", "err", err)
-	}
-}
-
 // toolsText is the tools entry's text: toolsInstruction, followed by the deploy rule while the server offers deploy
 // (Config.Deploy). A session found again gets it set anew (adopt), so a rule an earlier life held does not stay.
 func (a *Adapter) toolsText() string {
@@ -1828,334 +1619,30 @@ func (a *Adapter) toolsText() string {
 	return toolsInstruction
 }
 
-// unregisterMCP removes the flow tool server's registration when the host stops, which ends the directory's flowd mcp
-// process (each session has its own directory); the next host start registers it again. Best effort, on a context
-// of its own: the run's is cancelled by now. The registrations in flight end first, so none lands after the removal.
-// Only an idle session's host removes it (mcpKeep): when the host stops or restarts with something of the session
-// still running on serve, that run goes on until the stop's interrupt lands, and its tool call in flight must not
-// lose the process under it; the next host's connect registers again and finds the process running.
-// The central servers go by the same rule, and only those this run registered: a name it never got through is not
-// its to remove (serve may hold the directory's opencode.json entry under it).
-func (r *run) unregisterMCP() {
-	if r.a.cfg.MCPCommand == nil && len(r.a.cfg.RemoteMCP) == 0 {
-		return
+// mcpSettled does what the registrations' answers applied since the last call leave to do (mcpServers.settled).
+func (r *run) mcpSettled() {
+	ask, plan := r.mcp.settled()
+	if ask {
+		r.mcp.askMCP()
 	}
-	r.mcpWG.Wait()
-	if r.mcpKeep {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), mcpUnregisterTimeout)
-	defer cancel()
-	if r.a.cfg.MCPCommand != nil {
-		if err := r.a.cfg.Client.UnregisterMCP(ctx, r.a.cfg.Dir, mcpName); err != nil {
-			r.a.cfg.Log.Debug("opencode flow tool server not unregistered", "err", err)
-		}
-	}
-	r.remoteMu.Lock()
-	names := slices.Sorted(maps.Keys(r.remoteDone))
-	r.remoteMu.Unlock()
-	for _, name := range names {
-		if err := r.a.cfg.Client.UnregisterMCP(ctx, r.a.cfg.Dir, name); err != nil {
-			r.a.cfg.Log.Debug("opencode MCP server not unregistered", append([]any{"server", name}, remoteErr(err)...)...)
-		}
+	if plan && r.exists() && r.ctx.Err() == nil {
+		ctx, cancel := r.budget()
+		r.mcp.syncPlan(ctx, r.mode)
+		cancel()
 	}
 }
 
-// registerRemote registers the session's central MCP servers with serve for its directory at a connect, beside
-// flow and off the frame path, in a goroutine of their own: a slow or refused one holds up neither flow's
-// registration nor a turn. Serve answers at once and connects behind it (RegisterRemoteMCP), so a server that is down
-// or refuses its headers is no failure here; one is a serve that did not take the registration, tried again before
-// the next turn (syncRemote). The stale ones go first (dropStale), and a connect with only those to remove runs too.
-func (r *run) registerRemote() {
-	if !r.remoteWanted() {
-		return
-	}
-	gen := r.remoteOK.connect()
-	done := make(chan struct{})
-	r.remotePending = done
-	r.mcpWG.Go(func() {
-		defer close(done)
-		if r.registerRemoteAll(r.ctx) {
-			r.remoteOK.answered(gen)
-		}
-		r.wakeMCP()
-	})
-}
-
-// remoteInFlight says the last connect's remote registration has not answered yet.
-func (r *run) remoteInFlight() bool {
-	if r.remotePending == nil {
-		return false
-	}
-	select {
-	case <-r.remotePending:
-		return false
-	default:
-		return true
+// foreignGrown sends the rules again when serve lists a server for the directory they do not deny yet; before the
+// session is ensured nothing holds rules, and the ensure sends them.
+func (r *run) foreignGrown() {
+	if r.ensured {
+		r.applyForeign()
 	}
 }
 
-// syncRemote brings the central servers in before a prompt, the first one of a life included: serve builds a turn's
-// tools from what is registered when the prompt arrives, so a prompt ahead of the connect's registration would run
-// that turn without them. The registration in flight is waited for, and tried once more only when none is, as
-// syncMCP does for flow; each wait bounded by mcpRetryTimeout. A timeout or failure is logged and the prompt goes
-// out all the same: the servers are an addition, never a reason a turn cannot run.
-func (r *run) syncRemote() {
-	if !r.remoteWanted() || r.remoteOK.Load() {
-		return
-	}
-	if r.remoteInFlight() {
-		t := time.NewTimer(mcpRetryTimeout)
-		select {
-		case <-r.remotePending:
-		case <-t.C:
-		case <-r.ctx.Done():
-		}
-		t.Stop()
-		if r.remoteOK.Load() || r.ctx.Err() != nil {
-			return
-		}
-		if r.remoteInFlight() {
-			r.a.cfg.Log.Warn("opencode MCP servers still registering; the turn starts without waiting further")
-			return
-		}
-	}
-	ctx, cancel := context.WithTimeout(r.ctx, mcpRetryTimeout)
-	defer cancel()
-	if r.registerRemoteAll(ctx) {
-		r.remoteOK.set() // on the loop, as syncMCP's: no newer connect came between
-	}
-}
-
-// remoteWanted says a connect has central servers to register or stale ones to remove.
-func (r *run) remoteWanted() bool {
-	if len(r.a.cfg.RemoteMCP) > 0 {
-		return true
-	}
-	r.remoteMu.Lock()
-	defer r.remoteMu.Unlock()
-	return len(r.staleMCP) > 0
-}
-
-// staleNames are the names of central, the ones the log last reported, that this session no longer gets: neither
-// flow nor a name Config.RemoteMCP carries. None for an implementer or a reviewer: the registrations of their
-// directory are the parent's.
-func (a *Adapter) staleNames(central []string) []string {
-	if a.cfg.Implementer || a.cfg.Reviewer != "" {
-		return nil
-	}
-	var out []string
-	for _, n := range central {
-		if n == "" || n == mcpName || slices.Contains(out, n) ||
-			slices.ContainsFunc(a.cfg.RemoteMCP, func(s RemoteMCP) bool { return s.Name == n }) {
-			continue
-		}
-		out = append(out, n)
-	}
-	return out
-}
-
-// dropStale removes the stale central servers from serve's directory (a 404 is gone already), each name off the list
-// once it is; true when none is left. Before the registrations: a server switched off for the project must not reach
-// the next turn because an earlier host left it registered.
-func (r *run) dropStale(ctx context.Context) bool {
-	r.remoteMu.Lock()
-	names := slices.Clone(r.staleMCP)
-	r.remoteMu.Unlock()
-	ok := true
-	for _, name := range names {
-		if err := r.a.cfg.Client.UnregisterMCP(ctx, r.a.cfg.Dir, name); err != nil {
-			ok = false
-			if ctx.Err() == nil {
-				r.a.cfg.Log.Warn("opencode MCP server switched off but not unregistered",
-					append([]any{"server", name}, remoteErr(err)...)...)
-			}
-			continue
-		}
-		r.remoteMu.Lock()
-		r.staleMCP = slices.DeleteFunc(r.staleMCP, func(n string) bool { return n == name })
-		r.remoteMu.Unlock()
-	}
-	return ok
-}
-
-// registerRemoteAll removes the stale central servers (dropStale) and registers every current one, each on its own:
-// one refused leaves the others registered. true when all were taken. A name counts as this run's (remoteDone)
-// unless serve answered with a refusal: a call cut off by the stop may have landed all the same.
-func (r *run) registerRemoteAll(ctx context.Context) bool {
-	ok := r.dropStale(ctx)
-	for _, s := range r.a.cfg.RemoteMCP {
-		err := r.a.cfg.Client.RegisterRemoteMCP(ctx, r.a.cfg.Dir, s.Name, s.URL, s.Headers)
-		var refused *APIError
-		if !errors.As(err, &refused) {
-			r.remoteMu.Lock()
-			if r.remoteDone == nil {
-				r.remoteDone = map[string]bool{}
-			}
-			r.remoteDone[s.Name] = true
-			r.remoteMu.Unlock()
-		}
-		if err != nil {
-			ok = false
-			if ctx.Err() == nil {
-				r.a.cfg.Log.Warn("opencode MCP server not registered",
-					append([]any{"server", s.Name}, remoteErr(err)...)...)
-			}
-		}
-	}
-	return ok
-}
-
-// remoteErr is a registration's error as logged: serve's refusal by status and tag only, as its message may quote the
-// body, headers included.
-func remoteErr(err error) []any {
-	var ae *APIError
-	if errors.As(err, &ae) {
-		return []any{"status", ae.Status, "tag", ae.Tag}
-	}
-	return []any{"err", err}
-}
-
-// mcpAnswer is how an MCPStatus read returned.
-type mcpAnswer struct {
-	states []MCPState
-	err    error
-}
-
-// wakeMCP asks the loop for a status read, from a registration's goroutine; an ask already waiting covers this one.
-func (r *run) wakeMCP() {
-	select {
-	case r.mcpAskC <- struct{}{}:
-	default:
-	}
-}
-
-// askMCP reads the directory's MCP servers' status in the background, held in mcpWG like a registration so none
-// outlives the run; the answer comes back into the loop (mcpAnswered), which never waits for it. Only a run that
-// registers MCP servers reports them: an implementer or a reviewer has none of its own. An implementer reads all the
-// same, for its denies (foreignAnswered). An ask while a read is in flight is kept for once that one answered, since
-// the read in flight may predate what the ask is for.
-func (r *run) askMCP() {
-	if (r.a.cfg.MCPCommand == nil && len(r.a.cfg.RemoteMCP) == 0 && !r.denyForeign()) || r.ctx.Err() != nil {
-		return
-	}
-	if r.mcpStateBusy {
-		r.mcpStateAgain = true
-		return
-	}
-	r.mcpStateBusy = true
-	dir := r.a.cfg.Dir
-	r.mcpWG.Go(func() {
-		states, err := r.a.cfg.Client.MCPStatus(r.ctx, dir)
-		select {
-		case r.mcpStateC <- mcpAnswer{states: states, err: err}:
-		case <-r.ctx.Done(): // the host stops: the loop reads no more
-		}
-	})
-}
-
-// mcpChanged reads the status again on serve's mcp.status.changed for the session's directory while it may still
-// say pending. Measured on 2.6.3: a registration answers 204 with the server pending and connects behind it, and the
-// frames (location.directory, data.server) follow each step of that, so without this read the chip would show
-// pending until the first turn ends. A change once nothing was pending waits for the next registration or turn end,
-// as before.
-func (r *run) mcpChanged(env Envelope) {
-	var f struct {
-		Location struct {
-			Directory string `json:"directory"`
-		} `json:"location"`
-	}
-	if json.Unmarshal(env.Raw, &f) == nil && f.Location.Directory != "" && f.Location.Directory != r.a.cfg.Dir {
-		return
-	}
-	if r.denyForeign() {
-		// Every change: a server the parent registers, or one serve loads late, must be denied before it is used.
-		r.askMCP()
-		return
-	}
-	if r.mcpSentOnce && !r.mcpStateBusy && !slices.ContainsFunc(r.mcpSent, func(s event.McpServerState) bool {
-		return s.Status == event.McpServerStatusPending
-	}) {
-		return
-	}
-	r.askMCP()
-}
-
-// mcpAnswered sends the servers' status as mcp.status when it differs from what this run last sent. A failed read is
-// only logged (a warning once a run): the next registration or turn end reads again.
-func (r *run) mcpAnswered(a mcpAnswer) {
-	r.mcpStateBusy = false
-	if r.mcpStateAgain {
-		r.mcpStateAgain = false
-		defer r.askMCP()
-	}
-	if r.denyForeign() {
-		r.foreignAnswered(a)
-		return
-	}
-	if a.err != nil {
-		if r.ctx.Err() != nil {
-			return
-		}
-		if !r.mcpStateLogged {
-			r.mcpStateLogged = true
-			r.a.cfg.Log.Warn("opencode MCP status not read", remoteErr(a.err)...)
-		} else {
-			r.a.cfg.Log.Debug("opencode MCP status not read", remoteErr(a.err)...)
-		}
-		return
-	}
-	servers := mcpServers(a.states, r.a.cfg.RemoteMCP)
-	if r.mcpSentOnce && slices.Equal(servers, r.mcpSent) {
-		return
-	}
-	if r.emit(adapterkit.Draft(event.KindMCPStatus, event.McpStatus{Servers: servers})) {
-		r.mcpSent, r.mcpSentOnce = servers, true
-	}
-}
-
-// mcpServers is serve's list as mcp.status carries it, sorted by name: every server serve lists, central when the
-// start spec names it, and a central one serve does not list as unknown. Serve counts no tools.
-func mcpServers(states []MCPState, central []RemoteMCP) []event.McpServerState {
-	isCentral := make(map[string]bool, len(central))
-	for _, s := range central {
-		isCentral[s.Name] = true
-	}
-	listed := map[string]bool{}
-	out := make([]event.McpServerState, 0, len(states)+len(central))
-	for _, s := range states {
-		if s.Name == "" || listed[s.Name] {
-			continue
-		}
-		listed[s.Name] = true
-		out = append(out, event.McpServerState{Name: s.Name, Status: mcpStatusOf(s.Status), Central: isCentral[s.Name],
-			Error: s.Error})
-	}
-	for _, s := range central {
-		if !listed[s.Name] {
-			listed[s.Name] = true
-			out = append(out, event.McpServerState{Name: s.Name, Status: event.McpServerStatusUnknown, Central: true})
-		}
-	}
-	slices.SortFunc(out, func(a, b event.McpServerState) int { return strings.Compare(a.Name, b.Name) })
-	return out
-}
-
-// mcpStatusOf maps serve's status word; one it did not have on 2.6.3 is unknown.
-func mcpStatusOf(s string) event.McpServerStatus {
-	switch s {
-	case "connected":
-		return event.McpServerStatusConnected
-	case "pending":
-		return event.McpServerStatusPending
-	case "disabled":
-		return event.McpServerStatusDisabled
-	case "failed":
-		return event.McpServerStatusFailed
-	case "needs_auth":
-		return event.McpServerStatusNeedsAuth
-	}
-	return event.McpServerStatusUnknown
+// applyForeign sends the rules with the current denies to the session and its children (mcpServers.applyForeign).
+func (r *run) applyForeign() bool {
+	return r.mcp.applyForeign(r.rules(r.mode), r.childRules(r.mode), slices.Sorted(maps.Keys(r.children)))
 }
 
 // frame routes one frame: server.connected makes the stream usable; inside a turn, a frame of this session or of a
@@ -2167,8 +1654,8 @@ func (r *run) frame(env Envelope) {
 	if env.Type == "server.connected" {
 		r.connected = true
 		r.delay = r.a.cfg.Reconnect
-		r.registerMCP()
-		r.registerRemote()
+		r.mcp.registerMCP()
+		r.mcp.registerRemote()
 		// One budget for the whole chain below: a server that takes the calls and answers none would otherwise hold the
 		// loop for each call's own timeout, and the catch-up's timer cannot fire while the loop waits.
 		ctx, cancel := r.resync()
@@ -2212,7 +1699,7 @@ func (r *run) frame(env Envelope) {
 		return
 	}
 	if env.Type == "mcp.status.changed" {
-		r.mcpChanged(env)
+		r.mcp.mcpChanged(env)
 		return
 	}
 	// A frame that comes while a turn still catches up (a read that failed is waited out) counts against its budget too.
@@ -4177,7 +3664,7 @@ func (r *run) emitIn(ctx context.Context, d event.EventDraft) bool {
 	case event.KindTurnEnded:
 		// Every turn's end, whichever path built it: a server may have connected, failed or asked for auth during the
 		// turn. Read behind the end, so it never holds it up.
-		r.askMCP()
+		r.mcp.askMCP()
 		return true
 	default:
 		return true
@@ -4348,7 +3835,7 @@ func (r *run) switchMode(from, mode event.PermissionMode) error {
 	}
 	r.mode = mode
 	if r.exists() {
-		r.syncPlan(r.ctx)
+		r.mcp.syncPlan(r.ctx, mode)
 	}
 	r.modeToChildren(mode)
 	return nil
@@ -4516,18 +4003,18 @@ func (r *run) send(c event.Command) {
 	} else {
 		// A legacy entry whose removal failed at adopt is tried again before every turn until it went.
 		r.removeLegacy()
-		if r.mcpNeedsSync() {
+		if r.mcp.mcpNeedsSync(r.mode) {
 			// The tool server is not registered (refused, or serve restarted since), or registered after the entry
 			// was last touched: both brought in line before every turn.
-			r.syncMCP()
+			r.mcp.syncMCP(r.mode)
 		}
 	}
-	if r.foreignUnset && !r.applyForeign() {
+	if r.mcp.foreignUnset && !r.applyForeign() {
 		// An implementer's prompt does not go out while its rules, or a subagent's, leave a server of the directory open.
 		r.sendFailed()
 		return
 	}
-	r.syncRemote()
+	r.mcp.syncRemote()
 	// Decided here, after the wait for the stream: the frames read during it may have opened a run of the server's
 	// own, or ended the one open before.
 	cross := r.crossable()
@@ -4714,7 +4201,7 @@ func refused(err error) bool {
 
 // ensure creates the OpenCode session, or finds the one already under its id.
 func (r *run) ensure() error {
-	if err := r.readForeignMCP(); err != nil {
+	if err := r.mcp.readForeignMCP(); err != nil {
 		// Without the list the rules could not deny the parent's servers: no session, no prompt (fail closed).
 		return fmt.Errorf("MCP servers of the directory not read: %w", err)
 	}
@@ -4742,7 +4229,7 @@ func (r *run) adopt() error {
 	}
 	// The rules just set carry every deny the run knows of, but for this session alone: a subagent known already (an
 	// earlier life's, or one from before the session was created again) still has to take them (applyForeign).
-	r.foreignUnset = len(r.foreignMCP) > 0 && len(r.children) > 0
+	r.mcp.foreignUnset = len(r.mcp.foreign) > 0 && len(r.children) > 0
 	if m, ok := modelValue(r.model, r.effort); ok {
 		if err := r.a.cfg.Client.SetModel(r.ctx, r.sid, m); err != nil {
 			return err
@@ -4775,20 +4262,7 @@ func (r *run) adopt() error {
 			return err
 		}
 	}
-	// What an earlier life left of the plan entry is unknown here: syncPlan sets or removes it.
-	r.planHint = hintUnknown
-	// The same for the tool server's entry: a session without the server registered must not be told of it (syncMCP).
-	// The entry is only a hint, so a failed removal does not stop the turn: the session then merely keeps it.
-	if r.a.cfg.MCPCommand == nil {
-		if err := r.a.cfg.Client.RemoveInstruction(r.ctx, r.sid, toolsInstructionKey); err != nil {
-			r.a.cfg.Log.Warn("opencode flow tools instruction not removed", "err", err)
-		}
-		r.syncPlan(r.ctx)
-		return nil
-	}
-	// A session found again or created again holds whatever entry an earlier life left: this run knows nothing of it.
-	r.mcpHint = hintUnknown
-	r.syncMCP()
+	r.mcp.adopt(r.mode)
 	return nil
 }
 
@@ -4798,7 +4272,7 @@ func (r *run) rules(mode event.PermissionMode) []Rule {
 		return reviewerRules()
 	}
 	if r.a.cfg.Implementer {
-		return withMCPDenies(implementerRulesFor(mode), r.foreignMCP)
+		return withMCPDenies(implementerRulesFor(mode), r.mcp.foreign)
 	}
 	return rulesFor(mode)
 }
@@ -4809,120 +4283,9 @@ func (r *run) childRules(mode event.PermissionMode) []Rule {
 		return reviewerRules()
 	}
 	if r.a.cfg.Implementer {
-		return withMCPDenies(implementerRulesFor(mode), r.foreignMCP)
+		return withMCPDenies(implementerRulesFor(mode), r.mcp.foreign)
 	}
 	return childRulesFor(mode)
-}
-
-// foreignTries bounds the status reads before an implementer's session is ensured, foreignWait spaces them. Measured,
-// serve 2.6.3: the first GET of a directory whose MCP servers serve has not loaded answers an empty list, like a
-// directory without any, and starts the load; about 0.3 s later the list is there. So an empty answer is read again
-// up to the bound, and then taken as none: a server that turns up later comes with mcp.status.changed (foreignChanged).
-const (
-	foreignTries = 6
-	foreignWait  = 150 * time.Millisecond
-)
-
-// denyForeign says the run denies the MCP servers of its directory: an implementer works in its parent's directory,
-// where serve holds the parent's servers (one registration per name and directory). A reviewer's rules deny every
-// tool already.
-func (r *run) denyForeign() bool {
-	return r.a.cfg.Implementer && r.a.cfg.Reviewer == ""
-}
-
-// readForeignMCP reads, for an implementer, the MCP servers serve has for its directory into foreignMCP, which its
-// rules deny (withMCPDenies). A failed read is tried again like an empty one; an error only when no read succeeded,
-// which fails the ensure: the implementer does not run without the denies.
-func (r *run) readForeignMCP() error {
-	if !r.denyForeign() {
-		return nil
-	}
-	var last error
-	read := false
-	for i := range foreignTries {
-		if i > 0 {
-			t := time.NewTimer(foreignWait)
-			select {
-			case <-t.C:
-			case <-r.ctx.Done():
-				t.Stop()
-				return r.ctx.Err()
-			}
-		}
-		states, err := r.a.cfg.Client.MCPStatus(r.ctx, r.a.cfg.Dir)
-		if err != nil {
-			last = err
-			r.a.cfg.Log.Debug("opencode MCP servers of the directory not read", remoteErr(err)...)
-			continue
-		}
-		read = true
-		r.foreignMCP = foreignNames(r.foreignMCP, states)
-		if len(states) > 0 {
-			return nil
-		}
-	}
-	if read {
-		return nil
-	}
-	r.a.cfg.Log.Warn("opencode MCP servers of the directory not read; the implementer does not start",
-		remoteErr(last)...)
-	return last
-}
-
-// foreignNames are the servers an implementer denies, sorted: those it denies already and every one of a status list
-// but flow, whose tools its rules deny or ask already. The list only grows: a deny of a server that went is harmless,
-// and a read that answers after a newer one must not take a deny away.
-func foreignNames(held []string, states []MCPState) []string {
-	names := slices.Clone(held)
-	for _, s := range states {
-		if s.Name != "" && s.Name != mcpName && !slices.Contains(names, s.Name) {
-			names = append(names, s.Name)
-		}
-	}
-	slices.Sort(names)
-	return names
-}
-
-// foreignAnswered takes an implementer's status read behind a turn's end or an mcp.status.changed: a list that names
-// a server the rules do not deny yet (the parent registered one, or serve loaded the directory late) sends the rules
-// again, to the session and its children. A failed send is tried before the next prompt (foreignUnset), which does not
-// go out without it. A failed read keeps the rules as they are.
-func (r *run) foreignAnswered(a mcpAnswer) {
-	if a.err != nil {
-		if r.ctx.Err() == nil {
-			r.a.cfg.Log.Debug("opencode MCP servers of the directory not read", remoteErr(a.err)...)
-		}
-		return
-	}
-	names := foreignNames(r.foreignMCP, a.states)
-	if slices.Equal(names, r.foreignMCP) {
-		return
-	}
-	r.foreignMCP = names
-	if r.ensured {
-		r.foreignUnset = true
-		r.applyForeign()
-	}
-}
-
-// applyForeign sends the rules with the current denies to the session and its children; foreignUnset stays set until
-// each of them took them, since a child left out would keep the tools of a server its parent is denied. A child the
-// server no longer has (404) counts as done: it runs nothing, and waiting for it would hold back every prompt for good.
-func (r *run) applyForeign() bool {
-	if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, r.rules(r.mode)); err != nil {
-		r.a.cfg.Log.Warn("opencode implementer rules with the directory's MCP servers not set", "err", err)
-		return false
-	}
-	taken := true
-	rules := r.childRules(r.mode)
-	for _, id := range slices.Sorted(maps.Keys(r.children)) {
-		if err := r.a.cfg.Client.SetPermissions(r.ctx, id, rules); err != nil && !IsNotFound(err) {
-			r.a.cfg.Log.Warn("opencode subagent rules not set", "session", id, "err", err)
-			taken = false
-		}
-	}
-	r.foreignUnset = !taken
-	return taken
 }
 
 // legacyTries bounds the failed removals of the legacy entry in one adapter's life.
