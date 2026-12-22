@@ -273,7 +273,9 @@ write the address there.
   included): only in a turn the owner's own message started (so no reply, report, schedule or other session's message
   goes on to message a third; the first turn of a session a schedule or signal started, the turn of the message the
   session was created with, is none, while a later owner message in that session starts one; the caller's log decides,
-  as its row may lag behind it, and an unreadable log refuses; messages to its own started sessions are not affected),
+  as its row may lag behind it, and an unreadable log refuses; messages to its own started sessions are not affected,
+  unless one runs in a mode above the caller's, which was switched to plan since: the caller's log decides its mode too,
+  and a request sent again whose message the target holds is answered as sent),
   never a session another one started (its turn's end would also wake its parent: that one takes messages), at most `BACKEND_MAX_PEER_MESSAGES` (default 5, 1
   to 50) per turn, whatever the two modes (a spec session, capped at plan, can ask a build in auto; the target's agent
   reads that the message is not the owner's), never one working in another's worktrees (its

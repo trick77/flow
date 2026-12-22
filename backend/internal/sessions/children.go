@@ -1370,12 +1370,86 @@ func (s *Service) startedSend(ctx context.Context, reqID string, caller Session,
 	if over(target) {
 		return nil, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "session "+target.ID+" has ended")
 	}
+	// A caller switched to plan after it started target: nobody is asked (the sidecar lets send_message through), so
+	// only the owner's own turn sets a session in a broader mode to work.
+	if rank := ModeRank(event.PermissionMode(target.Mode)); rank > ModeRank(event.PermissionModePlan) &&
+		rank > ModeRank(s.modeNow(ctx, caller)) {
+		if _, ok := s.ownerTurn(ctx, caller); !ok {
+			// A request flowd sent again was decided: refused now, the agent would send the same work twice.
+			if took, err := s.tookMessage(ctx, target.ID, reqID); err != nil {
+				return nil, err
+			} else if took {
+				return struct{}{}, nil
+			}
+			return nil, apitypes.Fail(apitypes.ErrorCodeForbidden, "session "+target.ID+" runs in mode "+target.Mode+
+				", above this session's: only a turn the owner's own message started may message it")
+		}
+	}
 	if _, err := s.Command(ctx, target.ID, reqID, event.CmdMessageSend, event.MessageSend{MessageID: reqID,
 		Text: in.Text, Origin: event.MessageOriginParentSession, FromSession: caller.ID,
 		WhenBusy: event.WhenBusyQueue}); err != nil {
 		return nil, err
 	}
 	return struct{}{}, nil
+}
+
+// modeNow is the mode the session runs in: its row's, moved on by what its log holds and the mirror did not bring yet.
+// A log that cannot be read is plan, the narrowest.
+func (s *Service) modeNow(ctx context.Context, se Session) event.PermissionMode {
+	mode := event.PermissionMode(se.Mode)
+	api, err := s.Sandboxes.Warm(ctx)
+	if err == nil {
+		err = readTurn(ctx, api, se.ID, se.LastSeq, math.MaxInt64, func(e event.Event) {
+			if e.Kind != event.KindSessionSettings && e.Kind != event.KindPlanResolved {
+				return
+			}
+			p, err := e.Payload()
+			if err != nil {
+				return
+			}
+			switch p := p.(type) {
+			case *event.SessionSettings:
+				mode = cmp.Or(p.Mode, mode)
+			case *event.PlanResolved:
+				if p.Decision == event.PlanDecisionApproved {
+					mode = cmp.Or(p.Mode, mode)
+				}
+			}
+		})
+	}
+	if err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
+		if ctx.Err() == nil {
+			s.Log.Warn("control: reading the mode from the log", "session", se.ID, "err", err)
+		}
+		return event.PermissionModePlan
+	}
+	return mode
+}
+
+// tookMessage reports whether the session's log holds the message id, read by the agent or still queued.
+func (s *Service) tookMessage(ctx context.Context, session, id string) (took bool, err error) {
+	api, err := s.Sandboxes.Warm(ctx)
+	if err == nil {
+		err = readTurn(ctx, api, session, 0, math.MaxInt64, func(e event.Event) {
+			if e.Kind != event.KindMessageUser && e.Kind != event.KindMessageQueued {
+				return
+			}
+			p, err := e.Payload()
+			if err != nil {
+				return
+			}
+			switch p := p.(type) {
+			case *event.UserMessage:
+				took = took || p.MessageID == id
+			case *event.MessageQueued:
+				took = took || p.MessageID == id
+			}
+		})
+	}
+	if errors.Is(err, flowdproto.ErrNotFound) { // never started
+		return false, nil
+	}
+	return took, apitypes.OrSandboxUnavailable(err)
 }
 
 // childEnd ends a session the orchestrator caller started (endLocked), whatever its turn and its queue hold; one with worktrees
