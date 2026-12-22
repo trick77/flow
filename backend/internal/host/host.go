@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/adapterkit"
+	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/course"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/eventlog"
@@ -741,7 +742,7 @@ func (h *Host) observe(turn string, p any) {
 		}
 	case *event.SessionSettings:
 		if p.Model != "" {
-			h.model = p.Model
+			h.model = apitypes.ClaudeAlias(p.Model)
 		}
 		if p.Effort != "" {
 			h.effort = p.Effort

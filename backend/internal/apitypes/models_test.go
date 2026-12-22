@@ -13,6 +13,17 @@ func TestClaudeFamily(t *testing.T) {
 	}
 }
 
+func TestClaudeAlias(t *testing.T) {
+	for id, want := range map[string]string{
+		"claude-sonnet-5-5": "sonnet", "opus": "opus", "m1": "m1",
+		"xiaomi-token-plan-sgp/mimo-v2.6-pro": "xiaomi-token-plan-sgp/mimo-v2.6-pro", "": "",
+	} {
+		if got := ClaudeAlias(id); got != want {
+			t.Errorf("ClaudeAlias(%q) = %q, want %q", id, got, want)
+		}
+	}
+}
+
 func TestSameModel(t *testing.T) {
 	for _, c := range []struct {
 		requested, reported string

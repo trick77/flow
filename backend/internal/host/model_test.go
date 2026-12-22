@@ -41,7 +41,7 @@ func TestTurnsCarryTheirModel(t *testing.T) {
 	}
 	auto("r1")
 	r.waitKind(event.KindTurnEnded, 1)
-	if _, err := r.h.Command(cmd(t, "s1", event.CmdSettingsSet, event.SettingsSet{Model: "claude-sonnet-4-5"})); err != nil {
+	if _, err := r.h.Command(cmd(t, "s1", event.CmdSettingsSet, event.SettingsSet{Model: "sonnet"})); err != nil {
 		t.Fatal(err)
 	}
 	r.stop()
@@ -53,7 +53,7 @@ func TestTurnsCarryTheirModel(t *testing.T) {
 	evs := r.events()
 	starts := payloads[event.TurnStarted](t, evs, event.KindTurnStarted)
 	if len(starts) != 2 || starts[0].Provider != event.ProviderClaude || starts[0].Model != "claude-opus-5-5" ||
-		starts[1].Provider != event.ProviderClaude || starts[1].Model != "claude-sonnet-4-5" {
+		starts[1].Provider != event.ProviderClaude || starts[1].Model != "sonnet" {
 		t.Errorf("turn.started: %+v", starts)
 	}
 	ends := payloads[event.TurnEnded](t, evs, event.KindTurnEnded)

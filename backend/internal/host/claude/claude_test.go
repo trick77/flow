@@ -365,7 +365,7 @@ func TestStartLine_firstStartAndResume(t *testing.T) {
 		t.Errorf("first start\n got %s\nwant %s", raw(t, starts[0]), raw(t, want))
 	}
 
-	_, _ = r.h.Command(command(t, "s1", event.CmdSettingsSet, event.SettingsSet{Model: "claude-sonnet-5",
+	_, _ = r.h.Command(command(t, "s1", event.CmdSettingsSet, event.SettingsSet{Model: "sonnet",
 		Effort: event.EffortXhigh, Mode: event.PermissionModePlan}))
 	r.send("m2", "exit") // completes, then the sidecar exits between turns
 	r.waitKind(event.KindTurnEnded, 2)
@@ -377,7 +377,7 @@ func TestStartLine_firstStartAndResume(t *testing.T) {
 		t.Fatalf("%d starts after the exit between turns", len(starts))
 	}
 	s := starts[1]
-	if !s.Resume || s.PriorCostUSD == nil || *s.PriorCostUSD != 1.0 || s.Model != "claude-sonnet-5" ||
+	if !s.Resume || s.PriorCostUSD == nil || *s.PriorCostUSD != 1.0 || s.Model != "sonnet" ||
 		s.Effort != event.EffortXhigh || s.Mode != event.PermissionModePlan || s.SessionID != sid {
 		t.Errorf("restart start line %s", raw(t, s))
 	}
@@ -390,7 +390,7 @@ func TestStartLine_firstStartAndResume(t *testing.T) {
 	r2.waitKind(event.KindTurnEnded, 4)
 	starts = r2.starts()
 	s = starts[len(starts)-1]
-	if !s.Resume || s.PriorCostUSD == nil || *s.PriorCostUSD != 1.5 || s.Model != "claude-sonnet-5" {
+	if !s.Resume || s.PriorCostUSD == nil || *s.PriorCostUSD != 1.5 || s.Model != "sonnet" {
 		t.Errorf("start line after a host restart %s", raw(t, s))
 	}
 }

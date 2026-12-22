@@ -93,6 +93,20 @@ func TestAgentState_fromTheLog(t *testing.T) {
 	}
 }
 
+// A log from before the family aliases names a Claude release; the session resumes on the family's alias, not pinned
+// to that release.
+func TestAgentState_releaseResumesOnAlias(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	writeLog(t, path,
+		ev(t, event.KindSessionStarted, "", event.SessionStarted{Provider: "claude", Model: "claude-opus-5-5",
+			Mode: event.PermissionModeAuto, Cwd: "/"}),
+		ev(t, event.KindSessionSettings, "", event.SessionSettings{Model: "claude-sonnet-5-5"}))
+	r := start(t, path, newFake())
+	if got := r.h.AgentState().Model; got != "sonnet" {
+		t.Errorf("Model = %q, want sonnet", got)
+	}
+}
+
 // Every turn.started carries the effort the session is set to, default included (metering reads a turn's effort
 // from it; an absent one would fall back to the last turn's level).
 func TestTurnStarted_effort(t *testing.T) {
