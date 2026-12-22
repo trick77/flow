@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/trick77/flow/internal/runs"
 	"github.com/trick77/flow/internal/store"
 )
 
@@ -24,18 +25,18 @@ var ErrNotDue = errors.New("schedules: not due")
 
 // A target's status. Pending and running are open: the project takes no other target of the schedule meanwhile.
 const (
-	StatusPending    = "pending"
-	StatusRunning    = "running"
-	StatusChanged    = "changed"
-	StatusNothing    = "nothing"
-	StatusUnreported = "unreported"
-	StatusFailed     = "failed"
+	StatusPending    = runs.StatusPending
+	StatusRunning    = runs.StatusRunning
+	StatusChanged    = runs.StatusChanged
+	StatusNothing    = runs.StatusNothing
+	StatusUnreported = runs.StatusUnreported
+	StatusFailed     = runs.StatusFailed
 )
 
 // What an agent reports of its run.
 const (
-	OutcomeChanged = "changed"
-	OutcomeNothing = "nothing"
+	OutcomeChanged = runs.OutcomeChanged
+	OutcomeNothing = runs.OutcomeNothing
 )
 
 // Why Flow disabled a schedule.

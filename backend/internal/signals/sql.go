@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/runs"
 	"github.com/trick77/flow/internal/store"
 )
 
@@ -20,19 +21,19 @@ var ErrNotFound = errors.New("signals: not found")
 // A target's status. Pending and running are open; unmatched is a target no project holds, which never gets a
 // session.
 const (
-	StatusPending    = "pending"
-	StatusRunning    = "running"
-	StatusChanged    = "changed"
-	StatusNothing    = "nothing"
-	StatusUnreported = "unreported"
-	StatusFailed     = "failed"
+	StatusPending    = runs.StatusPending
+	StatusRunning    = runs.StatusRunning
+	StatusChanged    = runs.StatusChanged
+	StatusNothing    = runs.StatusNothing
+	StatusUnreported = runs.StatusUnreported
+	StatusFailed     = runs.StatusFailed
 	StatusUnmatched  = "unmatched"
 )
 
 // What an agent reports of its run.
 const (
-	OutcomeChanged = "changed"
-	OutcomeNothing = "nothing"
+	OutcomeChanged = runs.OutcomeChanged
+	OutcomeNothing = runs.OutcomeNothing
 )
 
 // Which signals List answers.
@@ -368,19 +369,7 @@ func (s SQL) Deployed(ctx context.Context, sessionID string, at time.Time) (stri
 }
 
 // Final is how an open target ended.
-type Final struct {
-	// Status is StatusChanged, StatusNothing, StatusUnreported or StatusFailed.
-	Status string
-	// Error is the error code of a failed one.
-	Error      string
-	At         time.Time
-	DurationMs int64
-	// CostUSD is nil when no cost is known.
-	CostUSD *float64
-	// SessionID is the session of a target that ends while still pending: its session ended before StartTarget
-	// wrote it. "" for a running one, which has its own.
-	SessionID string
-}
+type Final = runs.Final
 
 // Finalize ends an open target, once: it reports whether it did, false for a target that already ended. A nothing
 // target's session is then to be archived (NothingToArchive). A pending target is one whose session (SessionID)

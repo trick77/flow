@@ -7,8 +7,8 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
-	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/notify"
+	"github.com/trick77/flow/internal/runs"
 	"github.com/trick77/flow/internal/sessions"
 )
 
@@ -21,36 +21,20 @@ const (
 	DefaultRunMax = 6 * time.Hour
 	// MaxFailures is how many runs in a row may fail in every project before Flow disables the schedule.
 	MaxFailures = 3
-	// maxArchiveTries is how often the archive of a nothing target's session is tried before the target counts as
-	// changed: its session then follows the changed rule, set aside and counted on Schedules.
-	maxArchiveTries = 5
-	// doneQuiet is how long a session stays done before the reconcile takes its run as over. The host writes done at
-	// every turn's end, also right before it starts a queued message: the sessions' own done note waits the same way
-	// (sessions.doneQuiet, 3 s), and this is above it so the note's fast path comes first.
-	doneQuiet = 5 * time.Second
 	// dueBatch is how many due schedules one pass claims: every schedule there may be.
 	dueBatch = MaxSchedules
 	// pruneEvery is how often old runs are pruned.
 	pruneEvery = 24 * time.Hour
-	// startTimeout bounds one session's creation: a sandbox bring-up with its setup scripts fits, a create that hangs
-	// does not hold the pass for good.
-	startTimeout = 45 * time.Minute
 )
 
 // The error codes of a target that failed for a reason of the schedule's own; a failed create's is the create's
 // (apitypes.ErrorCode), a failed turn's the turn's.
 const (
-	// CodeTimeout: the target ran longer than RunMax.
-	CodeTimeout = "timeout"
-	// CodeSessionFailed: the session's turn failed, or a sandbox stop cut it off, and no code is known.
-	CodeSessionFailed = "session_failed"
-	// CodeSessionRemoved is no failure: the code of an unreported target whose session the owner archived or deleted
-	// before the run was over. Nobody is told, and the run counts as any that did not fail.
-	CodeSessionRemoved = "session_removed"
-	// CodeProjectGone: the project was deleted before the target's session started.
-	CodeProjectGone = "project_gone"
-	// CodeInternal: a create failed with an error that names no code.
-	CodeInternal = "internal"
+	CodeTimeout        = runs.CodeTimeout
+	CodeSessionFailed  = runs.CodeSessionFailed
+	CodeSessionRemoved = runs.CodeSessionRemoved
+	CodeProjectGone    = runs.CodeProjectGone
+	CodeInternal       = runs.CodeInternal
 )
 
 // runSuffix rides every schedule session's first message, after the prompt: the agent learns that nobody answers and
@@ -62,20 +46,7 @@ const runSuffix = "\n\nThis is an unattended scheduled run. Nobody answers quest
 // RunSchedules runs a pass at once and then every Tick, or sooner when RunNow wakes it, until ctx ends. A failed pass
 // is logged and the next one tries again.
 func (s *Service) RunSchedules(ctx context.Context) {
-	t := time.NewTicker(cmp.Or(s.Tick, DefaultTick))
-	defer t.Stop()
-	kick := s.kicks()
-	for {
-		if err := s.pass(ctx); err != nil && ctx.Err() == nil {
-			s.log().Error("schedules pass", "err", err)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-		case <-kick:
-		}
-	}
+	s.loop.Run(ctx, cmp.Or(s.Tick, DefaultTick), s.pass, func(err error) { s.log().Error("schedules pass", "err", err) })
 }
 
 // GoSchedules runs RunSchedules in the background, held for WaitSchedules.
@@ -91,42 +62,32 @@ func (s *Service) WaitSchedules() {
 	s.working.Wait()
 }
 
-func (s *Service) kicks() chan struct{} {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.kick == nil {
-		s.kick = make(chan struct{}, 1)
-	}
-	return s.kick
+// worker is the shared worker on the schedules' settings as they stand.
+func (s *Service) worker() runs.Worker[Target] {
+	return runs.Worker[Target]{Names: runs.Names{Area: "schedules", One: "schedule", ID: "target"}, Area: area{s},
+		Store: s.Store, Sessions: s.Sessions, NotFound: ErrNotFound, Cost: s.Cost, Now: s.now, Log: s.log(),
+		Parallel: cmp.Or(s.Parallel, DefaultParallel), RunMax: cmp.Or(s.RunMax, DefaultRunMax)}
 }
 
-// wake has RunSchedules run its next pass now; one wake is kept while a pass runs.
-func (s *Service) wake() {
-	select {
-	case s.kicks() <- struct{}{}:
-	default:
-	}
-}
-
-// pass is one look of the worker. Each step runs whatever the one before it did: a failing step is reported with
-// the others' and tried again by the next pass.
+// pass is one look of the worker (runs.Loop.Pass).
 //
 // The archives left over (a nothing target's, a replaced one's) come before the reconcile, whose targets get their
 // first try as they end: one try a pass.
 // Running targets are ended before pending ones start, so a slot freed in this pass is taken in it; the runs are
 // ended last, after a start that failed ended its target.
 func (s *Service) pass(ctx context.Context) error {
-	s.passing.Lock()
-	defer s.passing.Unlock()
-	var errs []error
-	for _, step := range []func(context.Context) error{s.claimDue, s.archiveNothing, s.replaceLeft, s.reconcile,
-		s.startPending, s.finishRuns, s.disableProjectless, s.prune} {
-		if ctx.Err() != nil {
-			break
-		}
-		errs = append(errs, step(ctx))
-	}
-	return errors.Join(errs...)
+	w := s.worker()
+	return s.loop.Pass(ctx, s.claimDue, w.ArchiveNothing, s.replaceLeft, w.Reconcile, w.StartPending, s.finishRuns,
+		s.disableProjectless, s.prune)
+}
+
+// Active reports whether a schedule works now (runs.Worker.Active).
+func (s *Service) Active(ctx context.Context) (bool, error) { return s.worker().Active(ctx) }
+
+// SessionEnded takes the sessions' done or failed note of a session: it ends the target the session was started for,
+// and reports whether the note is the schedule's to tell (runs.Worker.SessionEnded).
+func (s *Service) SessionEnded(ctx context.Context, sessionID string, failed bool, code string) (owned bool) {
+	return s.worker().SessionEnded(ctx, sessionID, failed, code)
 }
 
 // claimDue starts a run of every schedule whose slot has come. The next slot counts from now: after a downtime over
@@ -158,91 +119,33 @@ func (s *Service) claimDue(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// startPending starts the sessions of pending targets, oldest run first, while fewer than Parallel targets hold a
-// slot (slotsHeld). Every target it takes ends running or failed, so the loop ends; a create cut off by shutdown
-// leaves its target pending for the next start of Flow, whose create answers the session this one may have made (the
-// message's clientId).
-func (s *Service) startPending(ctx context.Context) error {
-	for ctx.Err() == nil {
-		held, err := s.slotsHeld(ctx)
-		if err != nil {
-			return err
-		}
-		free := cmp.Or(s.Parallel, DefaultParallel) - held
-		if free <= 0 {
-			return nil
-		}
-		pending, err := s.Store.PendingTargets(ctx, free)
-		if err != nil || len(pending) == 0 {
-			return err
-		}
-		for _, t := range pending {
-			if err := s.start(ctx, t); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+// area is what a schedule's run does its own way (runs.Area).
+type area struct{ s *Service }
+
+var _ runs.Area[Target] = area{}
+
+func (a area) Shared(t Target) runs.Target {
+	return runs.Target{ID: t.ID, ProjectID: t.ProjectID, SessionID: t.SessionID, Status: t.Status,
+		ReportedOutcome: t.ReportedOutcome, Error: t.Error, StartedAt: t.StartedAt, WaitedAt: t.WaitedAt,
+		FinishedAt: t.FinishedAt, ArchiveTries: t.ArchiveTries}
 }
 
-// slotsHeld counts the running targets that hold one of the Parallel slots: all but those whose session waits for
-// the owner. Such a session does nothing until it is answered, which may take days; counted, a few of them would
-// keep every schedule from starting anything. Once answered they count again, so more than Parallel targets may
-// work for a while: nothing is stopped for it, only nothing new starts until the count is below Parallel again. A
-// session that cannot be read holds its slot.
-func (s *Service) slotsHeld(ctx context.Context) (int, error) {
-	running, err := s.Store.RunningTargets(ctx)
-	if err != nil {
-		return 0, err
-	}
-	held := 0
-	for _, t := range running {
-		if t.SessionID != nil {
-			if st, err := s.Sessions.RunState(ctx, *t.SessionID); err == nil && waits(st) {
-				continue
-			}
-		}
-		held++
-	}
-	return held, nil
+func (a area) With(t Target, sh runs.Target) Target {
+	t.SessionID, t.Status, t.Error = sh.SessionID, sh.Status, sh.Error
+	return t
 }
 
-// Active reports whether a schedule works now: a target waits for its session or one holds its slot. Read beside
-// the worker's pass and by Flow's auto-update (under the sandbox's lock): the look is a store read and a session's
-// mirrored state, never the sandboxes area.
-func (s *Service) Active(ctx context.Context) (bool, error) {
-	pending, err := s.Store.PendingTargets(ctx, 1)
-	if err != nil {
-		return false, err
-	}
-	if len(pending) > 0 {
-		return true, nil
-	}
-	held, err := s.slotsHeld(ctx)
-	if err != nil {
-		return false, err
-	}
-	return held > 0, nil
+func (a area) TargetID(st sessions.RunState) *string { return st.ScheduleTargetID }
+
+func (a area) AnyPending(ctx context.Context) (bool, error) {
+	pending, err := a.s.Store.PendingTargets(ctx, 1)
+	return len(pending) > 0, err
 }
 
-// waits reports whether the session of a running target waits for the owner: with a request of its own, or for a
-// session it started that has one. It goes on no sooner than that one is answered.
-func waits(st sessions.RunState) bool {
-	return !st.Archived && (st.Waiting || st.ChildrenWaiting)
-}
-
-// parked reports whether the session of a running target waits for the owner's answer to a plan or question with no
-// turn open: Flow stopped its host (idle) or the host died, and the request outlives that, so nothing runs and
-// nothing ends the run until the owner answers, which may be never. Its target is over (finalize, end.parked), or
-// the schedule would claim no later run for the project; the session stays as it is, answerable.
-func parked(st sessions.RunState) bool {
-	return !st.Archived && (event.SessionStatus(st.Status) == event.SessionStatusPlan ||
-		event.SessionStatus(st.Status) == event.SessionStatusQuestion) && !st.TurnOpen
-}
-
-// start makes one pending target's session. A create that fails fails the target with the error's code, and the
+// Start makes one pending target's session. A create that fails fails the target with the error's code, and the
 // owner is told: there is no session to find it in.
-func (s *Service) start(ctx context.Context, t Target) error {
+func (a area) Start(ctx context.Context, t Target) error {
+	s := a.s
 	sch, err := s.Store.Get(ctx, t.ScheduleID)
 	if errors.Is(err, ErrNotFound) {
 		return nil // deleted, its targets with it
@@ -264,17 +167,17 @@ func (s *Service) start(ctx context.Context, t Target) error {
 	if t.ProjectID == nil {
 		return fail(CodeProjectGone)
 	}
-	cctx, cancel := context.WithTimeout(ctx, startTimeout)
-	defer cancel()
-	sessionID, err := s.Sessions.CreateForSchedule(cctx, sessions.ScheduleStart{TargetID: t.ID, ProjectID: *t.ProjectID,
-		Title: sch.Name, Prompt: sch.Prompt + runSuffix, Provider: sch.Provider, Model: sch.Model, Effort: sch.Effort,
-		ClaudeAuth: sch.ClaudeAuth, Mode: sch.Mode})
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err() // shutdown: nothing is known of the create
-		}
+	sessionID, code, err := runs.Create(ctx, func(ctx context.Context) (string, error) {
+		return s.Sessions.CreateForSchedule(ctx, sessions.ScheduleStart{TargetID: t.ID, ProjectID: *t.ProjectID,
+			Title: sch.Name, Prompt: sch.Prompt + runSuffix, Provider: sch.Provider, Model: sch.Model, Effort: sch.Effort,
+			ClaudeAuth: sch.ClaudeAuth, Mode: sch.Mode})
+	})
+	if code != "" {
 		s.log().Warn("schedule session not created", "schedule", sch.ID, "target", t.ID, "err", err)
-		return fail(errorCode(err))
+		return fail(code)
+	}
+	if err != nil {
+		return err
 	}
 	// The name may have changed since it was read above, with the session's row not there yet for that change's own
 	// sync (the helper's answer comes seconds after a save, a create takes that long), or before a restart that cut
@@ -289,258 +192,56 @@ func (s *Service) start(ctx context.Context, t Target) error {
 	return nil
 }
 
-// errorCode is the code a failed create's target shows.
-func errorCode(err error) string {
-	var ae *apitypes.Error
-	if errors.As(err, &ae) && ae.Code != "" {
-		return string(ae.Code)
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return CodeTimeout
-	}
-	return CodeInternal
-}
+func (a area) Progress(context.Context, Target, sessions.RunState) {}
 
-// ended reports whether the session of a running target is over, from its row as the follower mirrored it, and
-// whether it failed. The rule mirrors how sessions decide that a session is done and stays so (the done note):
-//
-//   - failed is over at once: a turn that failed, or one a sandbox stop cut off. Neither goes on by itself.
-//   - done is over when no turn is open, no background task runs, the agent has no timer of its own pending, no
-//     session it started is unfinished and none of their reports is still to come (each starts another turn, in
-//     which the agent may still report: a session that starts others ends its turn to wait for them), and it has
-//     stayed done for doneQuiet: the host writes done between two queued messages too. told waives the wait: the
-//     sessions' done note waited it out already. Timers not looked at since Flow started count as pending: they
-//     live in the agent's process, which a restart of Flow leaves running.
-//   - a session the owner archived is over whatever its status.
-//   - anything else is not: working and queued run, approval, question and plan wait for the owner (the target stays
-//     running, and shows under "Needs you"), idle is a session whose first turn has not started. Such a target ends
-//     by RunMax at the latest, unless it waits for the owner. A plan that waits with no turn open is the one wait
-//     that ends the target (parked): nothing runs any more, and the plan may never be answered.
-func ended(st sessions.RunState, now time.Time, told bool) (over, failed bool) {
-	if st.Archived {
-		return true, st.Status == string(event.SessionStatusFailed)
-	}
-	switch event.SessionStatus(st.Status) {
-	case event.SessionStatusFailed:
-		return true, true
-	case event.SessionStatusDone:
-		if goesOn(st) {
-			return false, false
-		}
-		return told || !now.Before(st.StatusAt.Add(doneQuiet)), false
-	}
-	return false, false
-}
-
-// goesOn reports whether a session whose turn ended starts another by itself: a turn is open, a background task
-// runs, a timer of the agent's is pending or may be (not known since Flow started: whoever asks has them read,
-// RecoverScheduled), a session it started is unfinished or one's report is still to come. The one rule for a run that
-// is not over (ended) and for a session a later run must not stop (keeps).
-func goesOn(st sessions.RunState) bool {
-	return st.TurnOpen || st.BackgroundTasks > 0 || st.Scheduled || !st.ScheduledKnown || st.Children > 0 ||
-		st.Reports > 0
-}
-
-// reconcile ends the running targets whose session is over by the database's state, which also covers the ends Flow
-// was not running for, and fails the ones that ran longer than RunMax without waiting for the owner. Such a session
-// is left alone: it may still finish, only its run counts as failed.
-func (s *Service) reconcile(ctx context.Context) error {
-	running, err := s.Store.RunningTargets(ctx)
+func (a area) Note(ctx context.Context, t Target) (runs.Tell[Target], error) {
+	sch, err := a.s.Store.Get(ctx, t.ScheduleID)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	var errs []error
-	for _, t := range running {
-		if ctx.Err() != nil {
-			break
-		}
-		now := s.now()
-		if t.SessionID == nil {
-			// A running target had a session: deleted, which took it off the target.
-			errs = append(errs, s.finalize(ctx, t, end{removed: true}))
-			continue
-		}
-		st, err := s.Sessions.RunState(ctx, *t.SessionID)
-		if errors.Is(err, sessions.ErrNotFound) {
-			errs = append(errs, s.finalize(ctx, t, end{removed: true}))
-			continue
-		}
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		if !st.ScheduledKnown {
-			// Flow started again and has not read this session's timers yet: read beside the pass, known to a later one.
-			s.Sessions.RecoverScheduled(ctx, *t.SessionID)
-		}
-		switch over, failed := ended(st, now, false); {
-		case over && failed:
-			errs = append(errs, s.finalize(ctx, t, end{failed: true, code: CodeSessionFailed, removed: st.Archived}))
-		case over:
-			errs = append(errs, s.finalize(ctx, t, end{removed: st.Archived}))
-		case parked(st):
-			errs = append(errs, s.finalize(ctx, t, end{parked: true}))
-		case waits(st):
-			// Remembered on the target: the session's row forgets that it waited with its next status.
-			errs = append(errs, s.Store.TargetWaited(ctx, t.ID, now))
-		case stuck(t, now, cmp.Or(s.RunMax, DefaultRunMax)):
-			errs = append(errs, s.finalize(ctx, t, end{failed: true, code: CodeTimeout}))
-		}
-	}
-	return errors.Join(errs...)
+	return func(t Target, status string) { a.s.tell(sch, t, status) }, nil
 }
 
-// stuck reports whether a running target whose session does not wait for the owner has run longer than runMax.
-// Waiting for the owner is not running: the time counts from when the session was last seen waiting, as exact as the
-// passes are apart, else from the target's start. So a session the owner answers after hours has runMax to go on,
-// and one that then never ends is given up runMax after the answer.
-func stuck(t Target, now time.Time, runMax time.Duration) bool {
-	from := t.StartedAt
-	if t.WaitedAt != nil && (from == nil || t.WaitedAt.After(*from)) {
-		from = t.WaitedAt
-	}
-	return from != nil && !now.Before(from.Add(runMax))
-}
+func (a area) ChangedAs(Target) (status, code string) { return StatusChanged, "" }
 
-// SessionEnded is the fast path of the reconcile: the sessions' done or failed note of a session (failed, with the
-// turn's error code when one is known) ends its running target at once, by the same rule and the same statement, so
-// the two together end it once. It reports whether the note is the schedule's to tell: the session was started for a
-// target and has not gone on since that target ended. The caller then sends no note of its own. False for a session
-// no schedule started, one whose schedule or run is gone, and one the owner took further after its run (a later
-// turn's note is the session's own).
-//
-// The target is the one on the session's row, there from the session's creation, not the one that names the session:
-// a target names its session only once the create has answered (StartTarget), and a first turn can fail before
-// that. Such a target, still pending, is the schedule's all the same and ends here, with the session and the turn's
-// error code; StartTarget then finds it ended.
-func (s *Service) SessionEnded(ctx context.Context, sessionID string, failed bool, code string) (owned bool) {
-	st, stErr := s.Sessions.RunState(ctx, sessionID)
-	var t Target
-	var err error
-	switch {
-	case stErr != nil:
-		// Not readable now: only a target that names the session can be told.
-		t, err = s.Store.TargetBySession(ctx, sessionID)
-	case st.ScheduleTargetID == nil:
-		return false
-	default:
-		t, err = s.Store.Target(ctx, *st.ScheduleTargetID)
-	}
-	if err != nil {
-		if !errors.Is(err, ErrNotFound) && ctx.Err() == nil {
-			s.log().Warn("schedules: reading an ended session's target", "session", sessionID, "err", err)
-		}
-		return false
-	}
-	open := t.Status == StatusRunning || t.Status == StatusPending
-	if stErr != nil {
-		// The reconcile ends the target; the note of a target still open is not the session's.
-		return open
-	}
-	if !open {
-		return t.FinishedAt != nil && !st.StatusAt.After(*t.FinishedAt)
-	}
-	over, rowFailed := ended(st, s.now(), true)
-	if !over {
-		return true // background work or a timer goes on: the reconcile ends it once that is over
-	}
-	failed = failed || rowFailed
-	if !failed {
-		code = ""
-	} else if code == "" {
-		code = CodeSessionFailed
-	}
-	how := end{failed: failed, code: code, session: sessionID, removed: st.Archived}
-	if err := s.finalize(ctx, t, how); err != nil && ctx.Err() == nil {
-		s.log().Warn("schedules: ending a target", "target", t.ID, "err", err)
-	}
-	return true
-}
-
-// end is how the session of an open target ended, for finalize.
-type end struct {
-	// failed: the session failed, or the target is given up, with the error code.
-	failed bool
-	code   string
-	// session is the session that ended, for a target that may not name it yet (SessionEnded: a pending one); "" ends
-	// a running target only.
-	session string
-	// removed: the owner archived or deleted the session while its target was open. That is the owner's own doing,
-	// known to the owner: the target ends without a note, and one that had not reported is unreported with
-	// CodeSessionRemoved, which is no failure of the schedule's.
-	removed bool
-	// parked: the session waits for the owner's answer to a plan with no host running (parked). The run is over and
-	// no failure; there is no status of its own for it: changed when the agent reported that, else unreported, as
-	// when the plan still expired with the stop. A reported nothing does not count: that would archive a session
-	// that asks the owner something. The session is not touched, and a later run keeps it (keeps).
-	parked bool
-}
-
-// finalize ends an open target, once: of two calls for it (the fast path and the reconcile) one writes, tells the
-// owner and ends the run, the other does nothing. Its status follows the session and the agent's report: failed for
-// a failed session, else what was reported, unreported for none.
-func (s *Service) finalize(ctx context.Context, t Target, e end) error {
-	sch, err := s.Store.Get(ctx, t.ScheduleID)
-	if err != nil {
-		if errors.Is(err, ErrNotFound) {
-			return nil
-		}
-		return err
-	}
-	// Read again: a report may have come since the caller's list.
-	if t, err = s.Store.Target(ctx, t.ID); err != nil {
-		if errors.Is(err, ErrNotFound) {
-			return nil
-		}
-		return err
-	}
-	now := s.now()
-	f := Final{Status: StatusUnreported, At: now}
-	if t.SessionID == nil && e.session != "" {
-		t.SessionID, f.SessionID = &e.session, e.session
-	}
-	switch {
-	case e.failed:
-		f.Status, f.Error = StatusFailed, e.code
-	case t.ReportedOutcome == OutcomeChanged:
-		f.Status = StatusChanged
-	case e.parked:
-	case t.ReportedOutcome == OutcomeNothing:
-		f.Status = StatusNothing
-	case e.removed:
-		f.Error = CodeSessionRemoved
-	}
-	if t.StartedAt != nil {
-		f.DurationMs = max(now.Sub(*t.StartedAt).Milliseconds(), 0)
-	}
-	if s.Cost != nil && t.SessionID != nil {
-		// The follower meters a turn before it mirrors its end, so an ended session's cost is complete here.
-		if f.CostUSD, err = s.Cost(ctx, *t.SessionID); err != nil {
-			s.log().Warn("schedules: reading a session's cost", "session", *t.SessionID, "err", err)
-		}
-	}
+func (a area) Finalize(ctx context.Context, t Target, f runs.Final, removed bool) (bool, error) {
 	// A session the owner put away while it ran shows nothing: it replaces none, as a nothing target's.
-	f.Replaces = f.Status != StatusNothing && !e.removed
-	ok, err := s.Store.Finalize(ctx, t.ID, f)
+	return a.s.Store.Finalize(ctx, t.ID, Final{Status: f.Status, Error: f.Error, At: f.At, DurationMs: f.DurationMs,
+		CostUSD: f.CostUSD, SessionID: f.SessionID, Replaces: f.Status != StatusNothing && !removed})
+}
+
+// Shown puts the sessions before it away at once, too: the sidebar shows the new session in the old one's place, not
+// beside it.
+func (a area) Shown(ctx context.Context, t Target) error { return a.s.replaceFor(ctx, t) }
+
+func (a area) Closed(ctx context.Context, t Target) error {
+	return a.s.finishRun(ctx, t.ScheduleID, t.RunID)
+}
+
+// LeftWork makes the target changed: the owner is told, and it follows the changed rule: its session is set aside
+// and marked seen, and the target counts on Schedules until its page was opened.
+func (a area) LeftWork(ctx context.Context, t Target, tell runs.Tell[Target], lost bool) error {
+	s := a.s
+	ok, err := s.Store.FlipChanged(ctx, t.ID)
 	if err != nil || !ok {
 		return err
 	}
-	t.Status, t.Error = f.Status, f.Error
-	switch {
-	case f.Status == StatusNothing:
-		// At once, so the session does not sit unseen in the sidebar until the next pass.
-		err = s.archive(ctx, sch, t)
-	case !e.removed:
-		s.tell(sch, t, f.Status)
-		if f.Status == StatusChanged {
-			s.settle(ctx, t)
-		}
-		// At once, too: the sidebar shows the new session in the old one's place, not beside it.
-		err = s.replaceFor(ctx, t)
-	}
-	s.publish(sch.ID)
-	return errors.Join(err, s.finishRun(ctx, sch.ID, t.RunID))
+	s.log().Info("schedule target reported nothing, counts as changed", "target", t.ID, "session", *t.SessionID,
+		"work", lost)
+	tell(t, StatusChanged)
+	s.worker().Settle(ctx, t)
+	s.publish(t.ScheduleID)
+	return s.replaceFor(ctx, t) // its session stays after all
 }
+
+// SetAside counts the target until the schedule's page was opened.
+func (a area) SetAside(ctx context.Context, t Target) {
+	if err := a.s.Store.MarkSetAside(ctx, t.ID); err != nil && ctx.Err() == nil {
+		a.s.log().Warn("schedules: counting a set-aside session", "target", t.ID, "err", err)
+	}
+}
+
+func (a area) Publish(t Target) { a.s.publish(t.ScheduleID) }
 
 // replaceLeft archives the sessions a later run replaces that are still to be archived: the ones an earlier try could
 // not, and the ones marked just before Flow stopped.
@@ -578,10 +279,10 @@ func (s *Service) replaceAll(ctx context.Context, scheduleID, projectID string) 
 // be lost, then marked seen (after the archive, as for a nothing target's: one that stays keeps its unseen mark).
 // Nobody is told.
 //
-// The session stays, for good, when it is the owner's by now (keeps), when the archive's check finds work, and when
-// the archive could not be done in maxArchiveTries passes (the sandbox does not run or cannot be reached). A target
-// is looked at for one later run only (replaceEarlier), so a session that stays is not tried again by the runs
-// after.
+// The session stays, for good, when it is the owner's by now (runs.Keeps), when the archive's check finds work, and
+// when the archive could not be done in runs.MaxArchiveTries passes (the sandbox does not run or cannot be reached).
+// A target is looked at for one later run only (replaceEarlier), so a session that stays is not tried again by the
+// runs after.
 func (s *Service) replace(ctx context.Context, t Target) error {
 	if t.SessionID == nil {
 		return s.Store.ReplaceDone(ctx, t.ID)
@@ -598,7 +299,7 @@ func (s *Service) replace(ctx context.Context, t Target) error {
 		// Flow started again and has not read this session's timers yet: read beside the pass, decided by a later one.
 		s.Sessions.RecoverScheduled(ctx, *t.SessionID)
 		return nil
-	case keeps(st):
+	case runs.Keeps(st):
 		return s.Store.ReplaceDone(ctx, t.ID)
 	}
 	// Asked again by the archive, with the session's lock held: the lock may be waited for as long as a host's start
@@ -607,7 +308,7 @@ func (s *Service) replace(ctx context.Context, t Target) error {
 	unknown := false
 	err = s.Sessions.ArchiveUnlessLossIf(ctx, *t.SessionID, func(st sessions.RunState) bool {
 		unknown = !st.ScheduledKnown
-		return !keeps(st)
+		return !runs.Keeps(st)
 	})
 	var ae *apitypes.Error
 	gone := errors.As(err, &ae) && ae.Code == apitypes.ErrorCodeNotFound
@@ -632,7 +333,7 @@ func (s *Service) replace(ctx context.Context, t Target) error {
 		if terr != nil {
 			return terr
 		}
-		if tries < maxArchiveTries {
+		if tries < runs.MaxArchiveTries {
 			s.log().Info("schedule session not replaced yet", "target", t.ID, "session", *t.SessionID, "tries", tries,
 				"err", err)
 			return nil
@@ -640,127 +341,6 @@ func (s *Service) replace(ctx context.Context, t Target) error {
 		s.log().Info("schedule session not replaced, its archive keeps failing", "target", t.ID, "session", *t.SessionID)
 	}
 	return s.Store.ReplaceDone(ctx, t.ID)
-}
-
-// keeps reports whether the session of an ended target is the owner's by now, and so not a later run's to replace:
-// the owner wrote in it or pinned it, it works or waits again (a message on its way, an answer owed), or it goes on
-// by itself (goesOn: its run may have been given up at RunMax with the session left to finish, and the archive
-// stops the host before it looks for work). A decision alone (an approval, an answer to a question) is no writing.
-func keeps(st sessions.RunState) bool {
-	switch event.SessionStatus(st.Status) {
-	case event.SessionStatusWorking, event.SessionStatusQueued:
-		return true
-	}
-	return st.OwnerWrote || st.Pinned || waits(st) || goesOn(st)
-}
-
-// settle sets the session of a changed run aside (the sidebar's Done shelf) and marks it seen, unless the owner took
-// it over (keeps), and counts the target until the schedule's page was opened. Seen comes after the settle: the
-// status mirror brings a set-aside session with an unseen turn end back into the main list. The note is what tells
-// the owner of the run; the session itself need not stay in the main list. Timers not read yet (Flow started again)
-// are no reason to keep it: a timer that wakes the session brings it back. A kept, gone or archived session is no
-// failure of the schedule's, and neither is a shutdown. It is tried once: a settle that fails leaves the session
-// unseen in the main list, where the owner sees it; there is no retry.
-func (s *Service) settle(ctx context.Context, t Target) {
-	if t.SessionID == nil {
-		return
-	}
-	id := *t.SessionID
-	err := s.Sessions.SettleIf(ctx, id, func(st sessions.RunState) bool {
-		if !st.ScheduledKnown {
-			st.ScheduledKnown, st.Scheduled = true, false
-		}
-		return !keeps(st)
-	})
-	if err == nil {
-		if err := s.Store.MarkSetAside(ctx, t.ID); err != nil && ctx.Err() == nil {
-			s.log().Warn("schedules: counting a set-aside session", "target", t.ID, "err", err)
-		}
-		if err := s.Sessions.MarkAllSeen(ctx, id); err != nil && ctx.Err() == nil {
-			s.log().Warn("schedules: marking a settled session seen", "session", id, "err", err)
-		}
-		return
-	}
-	var ae *apitypes.Error
-	switch {
-	case errors.Is(err, sessions.ErrKept), ctx.Err() != nil:
-	case errors.As(err, &ae) && (ae.Code == apitypes.ErrorCodeNotFound || ae.Code == apitypes.ErrorCodeConflict ||
-		ae.Code == apitypes.ErrorCodeSessionArchived):
-	default:
-		s.log().Warn("schedules: setting a changed run's session aside", "target", t.ID, "session", id, "err", err)
-	}
-}
-
-// archiveNothing archives the sessions of nothing targets that are still to be archived: the ones an earlier try
-// could not.
-func (s *Service) archiveNothing(ctx context.Context) error {
-	list, err := s.Store.NothingToArchive(ctx)
-	if err != nil {
-		return err
-	}
-	var errs []error
-	for _, t := range list {
-		if ctx.Err() != nil {
-			break
-		}
-		sch, err := s.Store.Get(ctx, t.ScheduleID)
-		if err != nil {
-			if !errors.Is(err, ErrNotFound) {
-				errs = append(errs, err)
-			}
-			continue
-		}
-		errs = append(errs, s.archive(ctx, sch, t))
-	}
-	return errors.Join(errs...)
-}
-
-// archive puts away the session of a nothing target: archived unless work would be lost, then marked seen, so it
-// shows in the run history only. An archive whose check finds work proves the report wrong: the target becomes
-// changed, the owner is told, and it follows the changed rule: its session is set aside and marked seen, and the
-// target counts on Schedules until its page was opened. An archive that cannot be done now (the sandbox does not run
-// or cannot be reached, so nothing could be checked) is tried again by later passes, maxArchiveTries times in all,
-// and then counts the same.
-func (s *Service) archive(ctx context.Context, sch Schedule, t Target) error {
-	if t.SessionID == nil {
-		return s.Store.ArchiveDone(ctx, t.ID)
-	}
-	err := s.Sessions.ArchiveUnlessLoss(ctx, *t.SessionID)
-	var ae *apitypes.Error
-	gone := errors.As(err, &ae) && ae.Code == apitypes.ErrorCodeNotFound
-	if err == nil || gone {
-		if !gone {
-			if err := s.Sessions.MarkAllSeen(ctx, *t.SessionID); err != nil && ctx.Err() == nil {
-				s.log().Warn("schedules: marking an archived session seen", "session", *t.SessionID, "err", err)
-			}
-		}
-		return s.Store.ArchiveDone(ctx, t.ID)
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	lost := ae != nil && ae.Code == apitypes.ErrorCodeWorkWouldBeLost && ae.ArchiveCheck != nil && ae.ArchiveCheck.Reachable
-	if !lost {
-		tries, terr := s.Store.IncArchiveTries(ctx, t.ID)
-		if terr != nil {
-			return terr
-		}
-		if tries < maxArchiveTries {
-			s.log().Info("schedule session not archived yet", "target", t.ID, "session", *t.SessionID, "tries", tries,
-				"err", err)
-			return nil
-		}
-	}
-	ok, err := s.Store.FlipChanged(ctx, t.ID)
-	if err != nil || !ok {
-		return err
-	}
-	s.log().Info("schedule target reported nothing, counts as changed", "target", t.ID, "session", *t.SessionID,
-		"work", lost)
-	s.tell(sch, t, StatusChanged)
-	s.settle(ctx, t)
-	s.publish(sch.ID)
-	return s.replaceFor(ctx, t) // its session stays after all
 }
 
 // tell sends the owner the note of a target that ended as status. Never for nothing.
@@ -782,12 +362,12 @@ func (s *Service) tell(sch Schedule, t Target, status string) {
 // finishRuns ends the runs none of whose targets is open: the ones a target's end did not end itself (a start that
 // failed, an end written just before Flow stopped).
 func (s *Service) finishRuns(ctx context.Context) error {
-	runs, err := s.Store.UnfinishedRuns(ctx)
+	unfinished, err := s.Store.UnfinishedRuns(ctx)
 	if err != nil {
 		return err
 	}
 	var errs []error
-	for _, r := range runs {
+	for _, r := range unfinished {
 		errs = append(errs, s.finishRun(ctx, r.ScheduleID, r.ID))
 	}
 	return errors.Join(errs...)

@@ -13,6 +13,7 @@ import (
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/notify"
 	"github.com/trick77/flow/internal/projects"
+	"github.com/trick77/flow/internal/runs"
 	"github.com/trick77/flow/internal/sessions"
 	"github.com/trick77/flow/internal/store"
 )
@@ -22,6 +23,7 @@ const MaxSummaryLength = 500
 
 // Sessions is what the signals need of the sessions area (*sessions.Service is one).
 type Sessions interface {
+	runs.Sessions
 	// CreateForSignal makes a target's session, idempotent by the target: its id.
 	CreateForSignal(ctx context.Context, in sessions.SignalStart) (string, error)
 	// SignalModel is the model signal sessions run on.
@@ -30,16 +32,6 @@ type Sessions interface {
 	EndReviews(ctx context.Context, sessionID string)
 	// SignalFacts are the progress facts Flow sees of a signal session; zero for one that is gone.
 	SignalFacts(ctx context.Context, sessionID string) (sessions.SignalFacts, error)
-	// RunState reads a session; sessions.ErrNotFound for none.
-	RunState(ctx context.Context, id string) (sessions.RunState, error)
-	// RecoverScheduled has the agent's timers of a session read whose RunState does not know them (ScheduledKnown).
-	RecoverScheduled(ctx context.Context, id string)
-	MarkAllSeen(ctx context.Context, id string) error
-	// ArchiveUnlessLoss archives a session unless work would be lost (work_would_be_lost with its check).
-	ArchiveUnlessLoss(ctx context.Context, id string) error
-	// SettleIf sets a session aside (the sidebar's Done shelf) once may, asked of the session with its lock held,
-	// says yes; sessions.ErrKept for a no, the session untouched.
-	SettleIf(ctx context.Context, id string, may func(sessions.RunState) bool) error
 }
 
 var _ Sessions = (*sessions.Service)(nil)
@@ -86,8 +78,8 @@ type Service struct {
 
 	// working holds Run started by Go (Wait waits for it).
 	working sync.WaitGroup
-	// kick wakes Run before its tick (a push that came in); made on first use, under mu.
-	kick chan struct{}
+	// loop is when Run looks, woken before its tick by a push that came in.
+	loop runs.Loop
 	// prunedAt is the last prune (zero: none yet), owned by the pass.
 	prunedAt time.Time
 	// shown is, per running target, the fingerprint of what its page last showed of the run (viewFingerprint): the
@@ -95,10 +87,8 @@ type Service struct {
 	// pruned.
 	shown map[string]string
 
-	// mu guards kick and shown.
+	// mu guards shown.
 	mu sync.Mutex
-	// passing lets one pass run at a time.
-	passing sync.Mutex
 	// ingesting lets one push be stored at a time: the lock per repository the flow takes for all of them, so two
 	// pushes at the same moment cannot make two targets of one repository.
 	ingesting sync.Mutex
@@ -128,7 +118,7 @@ func (s *Service) publish(signalID string) {
 // run and whether its session waits or is archived. Two looks that agree carry no news.
 func viewFingerprint(st sessions.RunState, facts sessions.SignalFacts) string {
 	return strings.Join([]string{factAt(facts.PlanCheckAt), factAt(facts.BuildingAt), factAt(facts.GateAt),
-		strconv.FormatBool(waits(st)), strconv.FormatBool(st.Archived)}, "|")
+		strconv.FormatBool(runs.Waits(st)), strconv.FormatBool(st.Archived)}, "|")
 }
 
 func factAt(t *time.Time) string {
@@ -334,7 +324,7 @@ func (s *Service) view(ctx context.Context, t Target, findings []Finding) apityp
 		return out
 	}
 	out.SessionArchived = st.Archived
-	out.Waiting = t.Status == StatusRunning && waits(st)
+	out.Waiting = t.Status == StatusRunning && runs.Waits(st)
 	facts, err := s.Sessions.SignalFacts(ctx, *t.SessionID)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -399,59 +389,4 @@ func (s *Service) Deployed(ctx context.Context, sessionID string) {
 	if id != "" {
 		s.publish(id)
 	}
-}
-
-// SessionEnded is the fast path of the reconcile: the sessions' done or failed note of a session (failed, with the
-// turn's error code when one is known) ends its running target at once, by the same rule and the same statement, so
-// the two together end it once. It reports whether the note is the signal's to tell: the session was started for a
-// target and has not gone on since that target ended. The caller then sends no note of its own. False for a session
-// no signal started, one whose target is gone, and one the owner took further after its run (a later turn's note is
-// the session's own).
-//
-// The target is the one on the session's row, there from the session's creation, not the one that names the session:
-// a target names its session only once the create has answered (StartTarget), and a first turn can fail before
-// that. Such a target, still pending, is the signal's all the same and ends here, with the session and the turn's
-// error code; StartTarget then finds it ended.
-func (s *Service) SessionEnded(ctx context.Context, sessionID string, failed bool, code string) (owned bool) {
-	st, stErr := s.Sessions.RunState(ctx, sessionID)
-	var t Target
-	var err error
-	switch {
-	case stErr != nil:
-		// Not readable now: only a target that names the session can be told.
-		t, err = s.Store.TargetBySession(ctx, sessionID)
-	case st.SignalTargetID == nil:
-		return false
-	default:
-		t, err = s.Store.Target(ctx, *st.SignalTargetID)
-	}
-	if err != nil {
-		if !errors.Is(err, ErrNotFound) && ctx.Err() == nil {
-			s.log().Warn("signals: reading an ended session's target", "session", sessionID, "err", err)
-		}
-		return false
-	}
-	open := t.Status == StatusRunning || t.Status == StatusPending
-	if stErr != nil {
-		// The reconcile ends the target; the note of a target still open is not the session's.
-		return open
-	}
-	if !open {
-		return t.FinishedAt != nil && !st.StatusAt.After(*t.FinishedAt)
-	}
-	over, rowFailed := ended(st, s.now(), true)
-	if !over {
-		return true // background work or a timer goes on: the reconcile ends it once that is over
-	}
-	failed = failed || rowFailed
-	if !failed {
-		code = ""
-	} else if code == "" {
-		code = CodeSessionFailed
-	}
-	how := end{failed: failed, code: code, session: sessionID, removed: st.Archived}
-	if err := s.finalize(ctx, t, how); err != nil && ctx.Err() == nil {
-		s.log().Warn("signals: ending a target", "target", t.ID, "err", err)
-	}
-	return true
 }
