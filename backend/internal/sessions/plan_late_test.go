@@ -222,6 +222,7 @@ func TestReplyPlan_cappedAtPlanDrainsTheQueue(t *testing.T) {
 			t.Fatal("the second message is not queued behind the plan")
 		}
 	}
+	mirrored(t, r, id) // an event mirrored after the clock moved counts as activity
 	idleStopPlan(t, r, clock, id)
 	before := len(planLog(t, r, id))
 	ran, err := r.svc.ReplyPlan(t.Context(), id, "pl1", event.PlanReply{RequestID: "pl1",
