@@ -1,10 +1,13 @@
+import { claudeFamily } from "../composer/catalog";
+
 // The model series' colours: fixed per model id, never by rank, so a model
-// keeps its hue across ranges, measures and sort orders.
+// keeps its hue across ranges, measures and sort orders. A Claude family keeps
+// one hue over all its releases.
 const SLOTS: readonly (readonly [string, number])[] = [
-  ["claude-fable-5-2", 1],
-  ["claude-opus-5-5", 2],
-  ["claude-sonnet-5-5", 3],
-  ["claude-haiku-5-5", 4],
+  ["fable", 1],
+  ["opus", 2],
+  ["sonnet", 3],
+  ["haiku", 4],
   ["deepseek/deepseek-flash", 5],
   ["xiaomi-token-plan-sgp/mimo-v2.6-pro", 6],
 ];
@@ -12,9 +15,15 @@ const SLOTS: readonly (readonly [string, number])[] = [
 const OTHER = "var(--color-series-other)";
 
 // matches is the model key of a known id whatever its provider; the key is
-// provider/model, and an OpenCode model id carries its own slash.
+// provider/model, and an OpenCode model id carries its own slash. A Claude
+// family's id matches every release of it.
 function matches(key: string, id: string): boolean {
-  return key === id || key.endsWith(`/${id}`);
+  if (key === id || key.endsWith(`/${id}`)) return true;
+  const family = claudeFamily(id);
+  return (
+    family !== undefined &&
+    claudeFamily(key.slice(key.indexOf("/") + 1)) === family
+  );
 }
 
 function slotOf(key: string): number | undefined {
@@ -63,10 +72,10 @@ export function seriesColors(
 // stackOrder is the chart's fixed stack, bottom to top: Sonnet, Haiku, Fable,
 // Opus, DeepSeek, MiMo, then the other models by model key.
 const STACK = [
-  "claude-sonnet-5-5",
-  "claude-haiku-5-5",
-  "claude-fable-5-2",
-  "claude-opus-5-5",
+  "sonnet",
+  "haiku",
+  "fable",
+  "opus",
   "deepseek/deepseek-flash",
   "xiaomi-token-plan-sgp/mimo-v2.6-pro",
 ];

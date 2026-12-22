@@ -171,8 +171,8 @@ describe("UsageButton", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]).toHaveTextContent("Opus 5.5");
     expect(rows[0]).toHaveTextContent("$11.00");
-    // Not in the catalog: its id.
-    expect(rows[1]).toHaveTextContent("claude-haiku-5-5");
+    // Not in the catalog: a release named by its id.
+    expect(rows[1]).toHaveTextContent("Haiku 5.5");
     expect(rows[1]).toHaveTextContent("1 of 3 turns");
     expect(
       screen.getByText(en.usageUnattributed).closest("div"),

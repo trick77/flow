@@ -7,7 +7,7 @@ import type {
   CourseStepId,
   Provider,
 } from "../api/types.gen";
-import { modelLabel } from "../composer/catalog";
+import { modelLabel, releaseLabel } from "../composer/catalog";
 import { covered, isGoStep, summary, timeOf, unitLabel } from "../course/model";
 import { useStepName } from "../course/Marks";
 import {
@@ -43,7 +43,9 @@ export function modelName(
   const p = catalog?.providers.find((x) =>
     x.models.some((m) => m.id === model),
   );
-  return p ? modelLabel(catalog, p.provider, model) : model;
+  return p
+    ? modelLabel(catalog, p.provider, model)
+    : (releaseLabel(model) ?? model);
 }
 
 // stepClass is a step's dot. What came since a stamp, or the owner passed

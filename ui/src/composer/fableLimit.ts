@@ -2,10 +2,8 @@ import { useEffect, useState } from "react";
 
 import { getUsageLimits } from "../api";
 import type { AgentCatalog, ClaudeAuth, UsageLimits } from "../api/types.gen";
-import { type Choice, defaultAuth, specCapable } from "./catalog";
+import { type Choice, claudeFamily, defaultAuth, specCapable } from "./catalog";
 
-const FABLE = "claude-fable-";
-const OPUS = "claude-opus-";
 // From this share of Fable's weekly limit on, a spec begins on Opus.
 const FABLE_FULL = 0.9;
 const WEEK = 7 * 24 * 60 * 60 * 1000;
@@ -83,9 +81,9 @@ export function specDefault(
       ? picked
       : defaultAuth(provider);
   if (auth === "api_key") return undefined;
-  const family = full ? OPUS : FABLE;
+  const family = full ? "opus" : "fable";
   return provider.models
-    .filter((m) => m.id.startsWith(family))
+    .filter((m) => claudeFamily(m.id) === family)
     .map((model) => ({ provider, model }))
     .find(specCapable);
 }
@@ -94,7 +92,7 @@ export function specDefault(
 // plan is built on Opus, which knows the spec session's whole conversation
 // (the server forks it) at half the price. Any other model builds its own.
 export function buildDefault(own: Choice): Choice {
-  if (!own.model.id.startsWith(FABLE)) return own;
-  const model = own.provider.models.find((m) => m.id.startsWith(OPUS));
+  if (claudeFamily(own.model.id) !== "fable") return own;
+  const model = own.provider.models.find((m) => claudeFamily(m.id) === "opus");
   return model ? { provider: own.provider, model } : own;
 }
