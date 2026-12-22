@@ -1625,9 +1625,9 @@ button.picker[aria-disabled="true"]:hover {
   }
 }
 @media (max-width: 420px) {
-  /* The mode shows as its shield alone: the button's name carries it. */
-  .picker .long,
-  .picker .mode-t {
+  /* The agent name goes; the mode keeps its word: the shield alone does not
+     tell plan from auto. */
+  .picker .long {
     display: none;
   }
   .kind-tab {
