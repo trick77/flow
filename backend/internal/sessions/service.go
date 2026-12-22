@@ -26,6 +26,7 @@ import (
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/sandboxes"
+	"github.com/trick77/flow/internal/sandboxwait"
 	"github.com/trick77/flow/internal/store"
 )
 
@@ -82,11 +83,6 @@ type Recapper interface {
 	Recap(ctx context.Context, sessionID, projectID string, in helper.RecapInput) (helper.RecapResult, bool)
 }
 
-// ChatTooler decides a Flow chat's read-only tool calls (*chattools.Service is one).
-type ChatTooler interface {
-	Decide(ctx context.Context, r flowdproto.ControlRequest) (any, error)
-}
-
 // Service is the sessions area's core: creation with worktrees, the host of a session, and following every
 // session's log to mirror its status into the database and onto the app event stream.
 type Service struct {
@@ -96,7 +92,7 @@ type Service struct {
 	Hub       *sse.Hub[apitypes.AppEvent]
 	Log       *slog.Logger
 	// Retry is the wait before a follower dials again, and its first wait for a sandbox that does not run, doubling up
-	// to MaxRetry (FollowWaits' defaults).
+	// to MaxRetry (sandboxwait.FollowWaits' defaults).
 	Retry, MaxRetry time.Duration
 	// Meter, when set, takes every event the follower reads (internal/metering).
 	Meter Meter
@@ -163,9 +159,6 @@ type Service struct {
 	// MCPSeen is told, by the follower, each central server of an mcp.status a session logged, with the event's time
 	// (*mcpservers.Service.Seen). Must not block. nil: nobody.
 	MCPSeen func(sessionID string, at time.Time, st event.McpServerState)
-	// ChatTools decides a Flow chat's read-only tool calls (*chattools.Service is one). nil: every call refused as
-	// not implemented.
-	ChatTools ChatTooler
 	// noteQuiet and doneQuiet override the consts of the same names (tests); 0: the const.
 	noteQuiet, doneQuiet time.Duration
 	// Now is the idle rule's and Notify's clock; nil: time.Now.
@@ -214,8 +207,6 @@ type Service struct {
 	idling sync.WaitGroup
 	// recapping holds RunRecap started by GoRecap (WaitRecap waits for it).
 	recapping sync.WaitGroup
-	// controlling holds RunControl started by GoControl and the control requests it runs (WaitControl waits for them).
-	controlling sync.WaitGroup
 	// reporting holds RunReports started by GoReports (WaitReports waits for it).
 	reporting sync.WaitGroup
 	// replyBackoff is the back-off of each session a reply's send to failed, by its id, in memory only; owned by
@@ -295,8 +286,8 @@ type Service struct {
 	// list) and dropped once the cursor moved or it is older than recapStateTTL; in memory only: a restart asks again
 	// with the full budget.
 	recapFails map[string]recapFail
-	// inflight holds the control requests a run is under way for, by request id: flowd sends an unanswered one again
-	// on every new stream. An entry goes when its run replied.
+	// inflight holds the control requests whose handler runs, by request id: a message of one may be on its way to its
+	// session with nothing in that session's log yet (deciding). An entry goes when its handler returns.
 	inflight map[string]bool
 	// deploys holds, per session, the deploy runs its own deploy requests started (the ones a signal session's
 	// deploy counts for), in memory only: a restart counts such a run as not deployed, the safe side. An entry goes
@@ -1080,7 +1071,7 @@ func (s *Service) renameBranch(ctx context.Context, id, title string) {
 		return // the name's suffix is the slug's next free one already
 	}
 	api, err := s.Sandboxes.Warm(ctx)
-	if NotRunning(err) {
+	if sandboxwait.NotRunning(err) {
 		return
 	}
 	if err != nil {
@@ -1381,7 +1372,7 @@ func (s *Service) IdleStop(ctx context.Context) (int, error) {
 	}
 	api, err := s.Sandboxes.Warm(ctx)
 	// ErrMayRun: being brought up, or not yet warm; the next pass looks again, with no warning every minute.
-	if NotRunning(err) {
+	if sandboxwait.NotRunning(err) {
 		return 0, nil
 	}
 	if err != nil {
@@ -1923,7 +1914,7 @@ func (s *Service) sweepPending(ctx context.Context) {
 		}
 	}
 	api, err := s.Sandboxes.Warm(ctx)
-	if NotRunning(err) {
+	if sandboxwait.NotRunning(err) {
 		return // the next bring-up sweeps
 	}
 	if err != nil {
@@ -4217,7 +4208,7 @@ func (s *Service) WaitFollowers() {
 }
 
 func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSchedule bool) {
-	retry, maxRetry := FollowWaits(s.Retry, s.MaxRetry)
+	retry, maxRetry := sandboxwait.FollowWaits(s.Retry, s.MaxRetry)
 	// Ending frees the place, so a later Follow (a session created again under its id cannot be, but an unarchived
 	// one could) starts a new follower.
 	defer func() {
@@ -4234,14 +4225,14 @@ func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSch
 	}()
 	// A sandbox that does not run is asked again ever more rarely, each time a lock and a look at the instance; a
 	// change of the sandbox (a start) asks at once.
-	changes, unsubscribe := SandboxChanges(s.Hub)
+	changes, unsubscribe := sandboxwait.Changes(s.Hub)
 	defer unsubscribe()
 	wait := retry
 	unknown := map[string]bool{}
 	tools := map[string]toolInfo{} // open tools, kept across stream reconnects
 	notes := &noteState{}          // likewise
 	for ctx.Err() == nil {
-		DrainChanges(changes) // only changes after this look count
+		sandboxwait.Drain(changes) // only changes after this look count
 		next := retry
 		// The pass's stream is cut by an end (cutStream): set up before the row is read, so an end after the read
 		// cuts it and one before shows in the row.
@@ -4281,78 +4272,19 @@ func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSch
 				s.clearScheduled(ctx, id) // a stopped sandbox ended the host and its schedules
 				s.turnCutOff(ctx, se)
 			}
-			if NotRunning(err) {
+			if sandboxwait.NotRunning(err) {
 				next, wait = wait, min(wait*2, maxRetry)
 			} else {
 				wait = retry
 			}
 		}
 		stopStream()
-		WaitForSandbox(ctx, changes, next)
+		sandboxwait.Wait(ctx, changes, next)
 	}
 }
 
-// FollowWaits is a background follower's redial wait and its longest wait for a sandbox that does not run, retry
-// and maxRetry where set: 2 s doubling to 30 s. The redial is slower than a browser stream's (relay's 1 s): nobody
-// waits on a follower's screen, and every session and chat has one dialling at once after a flowd restart.
-func FollowWaits(retry, maxRetry time.Duration) (time.Duration, time.Duration) {
-	return cmp.Or(retry, 2*time.Second), cmp.Or(maxRetry, 30*time.Second)
-}
-
-// NotRunning reports whether a Warm failed because the sandbox does not run as far as Flow knows (not warm, none
-// yet, or not warm while its instance may run): a follower asks again ever more rarely, not at the plain retry.
-func NotRunning(err error) bool {
-	return errors.Is(err, sandboxes.ErrNotWarm) || errors.Is(err, sandboxes.ErrMayRun) ||
-		errors.Is(err, sandboxes.ErrNotFound)
-}
-
-// SandboxChanges subscribes to hub's app events, for WaitForSandbox; nil (the timer alone) without a hub or a place
-// on it.
-func SandboxChanges(hub *sse.Hub[apitypes.AppEvent]) (<-chan apitypes.AppEvent, func()) {
-	if hub != nil {
-		if ch, unsubscribe, ok := hub.Subscribe(""); ok {
-			return ch, unsubscribe
-		}
-	}
-	return nil, func() {}
-}
-
-// DrainChanges drops the changes delivered so far: called before each look at the sandbox, so only changes after
-// it end the next WaitForSandbox early.
-func DrainChanges(ch <-chan apitypes.AppEvent) {
-	for {
-		select {
-		case _, ok := <-ch:
-			if !ok {
-				return
-			}
-		default:
-			return
-		}
-	}
-}
-
-// WaitForSandbox waits up to d, less when the sandbox changes (any sandbox.updated) or ctx ends.
-func WaitForSandbox(ctx context.Context, changes <-chan apitypes.AppEvent, d time.Duration) {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-			return
-		case e, ok := <-changes:
-			if !ok {
-				changes = nil // the hub closed: the timer alone
-				continue
-			}
-			if e.Kind == apitypes.AppEventKindSandboxUpdated {
-				return
-			}
-		}
-	}
-}
+// NotRunning is sandboxwait.NotRunning.
+func NotRunning(err error) bool { return sandboxwait.NotRunning(err) }
 
 // turnCutOff ends the mirrored turn of a session whose sandbox is proven stopped: a stop ends every unit without a
 // turn.ended in the log, so the row would show the session working (or waiting for the owner) until a message

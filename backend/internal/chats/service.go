@@ -100,7 +100,7 @@ type Service struct {
 	Hub *sse.Hub[apitypes.AppEvent]
 	Log *slog.Logger
 	// Now is the clock, time.Now by default. Retry and MaxRetry bound the follower's redial and its wait for a
-	// sandbox that does not run (sessions.FollowWaits' defaults, as the sessions follower). Check is how often a
+	// sandbox that does not run (sandboxwait.FollowWaits' defaults, as the sessions follower). Check is how often a
 	// follower proves the unit of the running chat it follows (a host that died without a turn end leaves nothing
 	// in its log and its stream stays open): 30 s by default.
 	Now             func() time.Time

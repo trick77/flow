@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/control"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/metering"
@@ -52,218 +53,72 @@ const (
 	listRecapMax = 300
 )
 
-// GoControl runs RunControl in the background, held for WaitControl.
-func (s *Service) GoControl(ctx context.Context) { s.controlling.Go(func() { s.RunControl(ctx) }) }
+// ControlHandlers are the control requests this area decides, for the control loop (internal/control). They read the
+// Service's fields when a request comes, not when they are registered.
+func (s *Service) ControlHandlers() map[flowdproto.ControlKind]control.Handler {
+	handlers := map[flowdproto.ControlKind]control.Handler{
+		flowdproto.ControlChildCreate: s.childHandler(s.childCaller),
+		flowdproto.ControlChildEnd:    s.childHandler(s.childCaller),
+		flowdproto.ControlChildSend:   s.childHandler(s.readCaller),
+		flowdproto.ControlChildStatus: s.childHandler(s.readCaller),
+		flowdproto.ControlChildList:   s.childHandler(s.readCaller),
+		flowdproto.ControlChildWait:   s.controlWait,
+		flowdproto.ControlRunReport:   s.runReport,
+		flowdproto.ControlDeploy: func(ctx context.Context, r flowdproto.ControlRequest) (any, func(bool), error) {
+			out, err := s.controlDeploy(ctx, r)
+			return out, nil, err
+		},
+	}
+	for kind, h := range handlers {
+		handlers[kind] = s.marked(h)
+	}
+	return handlers
+}
 
-// WaitControl waits for the RunControl that GoControl started and every request it runs to return (after their ctx
-// ended): no write of them lands after the database closed.
-func (s *Service) WaitControl() { s.controlling.Wait() }
-
-// RunControl reads flowd's control stream until ctx ends and decides each request in its own goroutine. A sandbox
-// that does not run and a stream that fails are asked again ever more rarely (as a follower does), at once when the
-// sandbox changes; a round that yielded a request starts the wait afresh.
-func (s *Service) RunControl(ctx context.Context) {
-	retry := cmp.Or(s.Retry, 2*time.Second)
-	maxRetry := cmp.Or(s.MaxRetry, 30*time.Second)
-	changes, unsubscribe := SandboxChanges(s.Hub)
-	defer unsubscribe()
-	runs := &controlRuns{}
-	wait := retry
-	for ctx.Err() == nil {
-		DrainChanges(changes) // only changes after this look count
-		got := false
-		api, err := s.Sandboxes.Warm(ctx)
-		switch {
-		case err == nil:
-			for r, err := range api.Control(ctx) {
-				if err != nil {
-					if ctx.Err() == nil {
-						s.Log.Debug("control stream", "err", err)
-					}
-					break
-				}
-				got = true
-				if r.Dropped {
-					runs.drop(r.ID)
-					continue
-				}
-				s.dispatchIn(ctx, api, r, runs)
-			}
-		case !NotRunning(err) && ctx.Err() == nil:
-			s.Log.Warn("control: reaching the sandbox", "err", err)
+// marked is h with its request in inflight while it runs.
+func (s *Service) marked(h control.Handler) control.Handler {
+	return func(ctx context.Context, r flowdproto.ControlRequest) (any, func(bool), error) {
+		s.mu.Lock()
+		if s.inflight == nil {
+			s.inflight = map[string]bool{}
 		}
-		if got {
-			wait = retry
-		}
-		next := wait
-		wait = min(wait*2, maxRetry)
-		WaitForSandbox(ctx, changes, next)
-	}
-}
-
-// controlRuns holds the cancel of every request RunControl is deciding, by request id, for flowd's drops.
-type controlRuns struct {
-	mu     sync.Mutex
-	cancel map[string]context.CancelFunc
-}
-
-// start registers the run of request id under cancel; the returned func forgets it again.
-func (c *controlRuns) start(id string, cancel context.CancelFunc) (forget func()) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.cancel == nil {
-		c.cancel = map[string]context.CancelFunc{}
-	}
-	c.cancel[id] = cancel
-	return func() {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		delete(c.cancel, id)
-	}
-}
-
-// drop cancels the run of request id, if one is going: flowd dropped it unanswered. An id no run has is ignored
-// (flowd tells a drop to every stream, also of requests decided already).
-func (c *controlRuns) drop(id string) {
-	c.mu.Lock()
-	cancel := c.cancel[id]
-	c.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-}
-
-// dropBaseKey keys the context a request's run was derived from, in the run's context (droppable).
-type dropBaseKey struct{}
-
-// droppable is a request's run context: canceled when flowd drops the request, or when ctx ends.
-func droppable(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithCancel(context.WithValue(ctx, dropBaseKey{}, ctx))
-}
-
-// undropped is the context a run context came from (droppable): it ends with Flow, not with flowd's drop. Any other
-// context is itself.
-func undropped(ctx context.Context) context.Context {
-	if base, ok := ctx.Value(dropBaseKey{}).(context.Context); ok {
-		return base
-	}
-	return ctx
-}
-
-// dispatchIn runs one request in its own goroutine and replies on the api it was read from. A request flowd sends
-// again on a new stream while its first run is still going starts nothing. The run is registered in runs (when not
-// nil): a drop cancels its context, and a run whose request was dropped sends no reply and counts as not delivered.
-func (s *Service) dispatchIn(ctx context.Context, api flowdproto.API, r flowdproto.ControlRequest, runs *controlRuns) {
-	s.mu.Lock()
-	if s.inflight[r.ID] {
+		s.inflight[r.ID] = true
 		s.mu.Unlock()
-		return
-	}
-	if s.inflight == nil {
-		s.inflight = map[string]bool{}
-	}
-	s.inflight[r.ID] = true
-	s.mu.Unlock()
-	rctx, cancel := droppable(ctx)
-	forget := func() {}
-	if runs != nil {
-		forget = runs.start(r.ID, cancel)
-	}
-	s.controlling.Go(func() {
 		defer func() {
-			forget()
-			cancel()
 			s.mu.Lock()
+			defer s.mu.Unlock()
 			delete(s.inflight, r.ID)
-			s.mu.Unlock()
 		}()
-		reply, after := s.decide(rctx, r)
-		if rctx.Err() != nil && ctx.Err() == nil {
-			// Dropped by flowd: nobody takes the reply.
-			if after != nil {
-				after(false)
-			}
-			return
-		}
-		// Not pending: the caller left. Unavailable: flowd sends the request again on its next stream.
-		err := api.ReplyControl(ctx, reply)
-		if after != nil {
-			after(err == nil && ctx.Err() == nil)
-		}
-		if err != nil && ctx.Err() == nil &&
-			!errors.Is(err, flowdproto.ErrNotPending) && !errors.Is(err, flowdproto.ErrUnavailable) {
-			s.Log.Warn("control: replying", "request", r.ID, "kind", r.Kind, "err", err)
-		}
-	})
+		return h(ctx, r)
+	}
 }
 
-// decide answers one request: its data, or a refusal whose Data is one sentence for the agent as a JSON string (the
-// tool server prints "code: detail"). after, when not nil, must be called once the reply was sent, with whether it
-// was delivered.
-func (s *Service) decide(ctx context.Context, r flowdproto.ControlRequest) (reply flowdproto.ControlReply,
-	after func(delivered bool)) {
-	out, after, err := s.control(ctx, r)
-	if err == nil {
-		raw, merr := json.Marshal(out)
-		if merr == nil {
-			return flowdproto.ControlReply{ID: r.ID, Data: raw}, after
+// childHandler decides a child request other than a child.wait, its caller looked up by callerOf.
+func (s *Service) childHandler(callerOf func(ctx context.Context, id string) (Session, error)) control.Handler {
+	return func(ctx context.Context, r flowdproto.ControlRequest) (any, func(bool), error) {
+		caller, err := callerOf(ctx, r.Session)
+		if err != nil {
+			return nil, nil, err
 		}
-		err = merr
+		out, err := s.controlChild(ctx, caller, r)
+		return out, nil, err
 	}
-	if after != nil {
-		after(false) // a refusal tells nothing of the sessions
-	}
-	code, detail := apitypes.ErrorCodeInternal, "Flow could not decide the request."
-	var ae *apitypes.Error
-	if errors.As(err, &ae) {
-		code, detail = ae.Code, cmp.Or(ae.Detail, ae.Field)
-	} else if ctx.Err() == nil {
-		s.Log.Error("control", "request", r.ID, "kind", r.Kind, "session", r.Session, "err", err)
-	}
-	raw, _ := json.Marshal(detail) // a string always marshals
-	return flowdproto.ControlReply{ID: r.ID, Error: string(code), Data: raw}, nil
 }
 
-// control decides one request by its kind; after as decide's (a child.wait's only).
-func (s *Service) control(ctx context.Context, r flowdproto.ControlRequest) (out any, after func(bool), err error) {
-	switch r.Kind {
-	case flowdproto.ControlChildCreate, flowdproto.ControlChildSend, flowdproto.ControlChildStatus,
-		flowdproto.ControlChildList, flowdproto.ControlChildWait, flowdproto.ControlChildEnd:
-	case flowdproto.ControlRunReport:
-		return s.runReport(ctx, r)
-	case flowdproto.ControlDeploy:
-		out, err := s.controlDeploy(ctx, r)
-		return out, nil, err
-	case flowdproto.ControlChatTool:
-		// A chat's id names no session row: the chat tools check the caller themselves, so this kind answers here,
-		// before readCaller looks for a session.
-		if s.ChatTools == nil {
-			return nil, nil, apitypes.Fail(apitypes.ErrorCodeNotImplemented, "this Flow has no chat tools")
-		}
-		out, err := s.ChatTools.Decide(ctx, r)
-		return out, nil, err
-	default:
-		return nil, nil, apitypes.Fail(apitypes.ErrorCodeNotImplemented, string(r.Kind)+" is not decided by Flow yet")
-	}
-	callerOf := s.readCaller
-	switch r.Kind {
-	case flowdproto.ControlChildCreate, flowdproto.ControlChildWait, flowdproto.ControlChildEnd:
-		callerOf = s.childCaller
-	}
-	caller, err := callerOf(ctx, r.Session)
+// controlWait decides a child.wait.
+func (s *Service) controlWait(ctx context.Context, r flowdproto.ControlRequest) (any, func(bool), error) {
+	caller, err := s.childCaller(ctx, r.Session)
 	if err != nil {
 		return nil, nil, err
 	}
-	if r.Kind == flowdproto.ControlChildWait {
-		var in flowdproto.ChildWait
-		if err := decodeData(r.Data, &in); err != nil {
-			return nil, nil, err
-		}
-		return s.childWait(ctx, r.ID, caller, in)
+	var in flowdproto.ChildWait
+	if err := decodeData(r.Data, &in); err != nil {
+		return nil, nil, err
 	}
-	out, err = s.controlChild(ctx, caller, r)
-	return out, nil, err
+	return s.childWait(ctx, r.ID, caller, in)
 }
+
+func undropped(ctx context.Context) context.Context { return control.Undropped(ctx) }
 
 // ErrNoScheduleRun is what ReportRun and SignalReport answer for a session with no open run: its schedule is gone,
 // or the run is over.
@@ -800,7 +655,7 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	if err := ctx.Err(); err != nil {
 		return flowdproto.ChildInfo{}, err
 	}
-	ctx = undropped(ctx)
+	ctx = control.Undropped(ctx)
 	if in.Role == "" {
 		info, _, err := s.startChild(ctx, caller, create,
 			&parentLink{ID: caller.ID, ModeCap: caller.Mode, WorksIn: inWorktree})
@@ -924,7 +779,7 @@ func (s *Service) replayRound(ctx context.Context, reqID, callerID string, first
 	if err := ctx.Err(); err != nil {
 		return flowdproto.ChildInfo{}, err
 	}
-	ctx = undropped(ctx)
+	ctx = control.Undropped(ctx)
 	create := apitypes.SessionCreate{ProjectID: caller.ProjectID, Mode: apitypes.PermissionMode(event.PermissionModePlan),
 		Title: cmp.Or(in.Title, first.Title)}
 	infos, err := s.startReviews(ctx, caller, create, reviewLink(caller.ID, first.ReviewRole), missing, reqID,
@@ -1592,7 +1447,7 @@ func (s *Service) childEnd(ctx context.Context, reqID string, caller Session, in
 	if err := ctx.Err(); err != nil {
 		return none, err
 	}
-	ctx = undropped(ctx)
+	ctx = control.Undropped(ctx)
 	ids := []string{target.ID}
 	s.holdReports(ids)
 	defer func() { s.releaseReports(ctx, ids, told) }()

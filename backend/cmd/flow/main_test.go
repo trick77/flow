@@ -5,6 +5,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"log/slog"
 	"net"
 	"net/http"
@@ -12,15 +15,18 @@ import (
 	"net/netip"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/chattools"
 	"github.com/trick77/flow/internal/checks"
 	"github.com/trick77/flow/internal/config"
 	"github.com/trick77/flow/internal/decisions"
 	"github.com/trick77/flow/internal/egress"
+	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/github"
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/mcpservers"
@@ -113,6 +119,59 @@ func TestLogDecisionsOff(t *testing.T) {
 		!strings.Contains(out, "LLMWIRE_OPENAI_API_KEY") || !strings.Contains(out, "asks you") {
 		t.Errorf("log = %q", out)
 	}
+}
+
+// The server's control service has a handler for every kind of request flowd can raise: taking a kind again is an
+// error.
+func TestControlServiceHandlesEveryKind(t *testing.T) {
+	ctl, err := controlService(nil, nil, &sessions.Service{}, &chattools.Service{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := controlKinds(t)
+	if !slices.Contains(kinds, flowdproto.ControlChildCreate) || !slices.Contains(kinds, flowdproto.ControlChatTool) {
+		t.Fatalf("kinds read %v", kinds)
+	}
+	for _, kind := range kinds {
+		if ctl.Handle(kind, func(context.Context, flowdproto.ControlRequest) (any, func(bool), error) {
+			return nil, nil, nil
+		}) == nil {
+			t.Errorf("%s had no handler", kind)
+		}
+	}
+}
+
+// controlKinds are the ControlKind constants in flowdproto's source: a new one is found without a list to keep.
+func controlKinds(t *testing.T) []flowdproto.ControlKind {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", "..", "internal", "flowdproto", "flowdproto.go"),
+		nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kinds []flowdproto.ControlKind
+	ast.Inspect(f, func(n ast.Node) bool {
+		v, ok := n.(*ast.ValueSpec)
+		if !ok {
+			return true
+		}
+		if typ, ok := v.Type.(*ast.Ident); !ok || typ.Name != "ControlKind" {
+			return true
+		}
+		for _, value := range v.Values {
+			lit, ok := value.(*ast.BasicLit)
+			if !ok {
+				t.Fatalf("%v is no literal", v.Names)
+			}
+			kind, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			kinds = append(kinds, flowdproto.ControlKind(kind))
+		}
+		return true
+	})
+	return kinds
 }
 
 // sandboxesStub stands for the sandboxes area where only its identity counts.

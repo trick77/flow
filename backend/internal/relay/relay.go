@@ -19,7 +19,7 @@ import (
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/httpapi"
-	"github.com/trick77/flow/internal/sessions"
+	"github.com/trick77/flow/internal/sandboxwait"
 	"github.com/trick77/flow/internal/ssewire"
 )
 
@@ -104,20 +104,20 @@ func (s Stream) Serve(w http.ResponseWriter, r *http.Request, id string) {
 	// A sandbox that does not run (stopped, failed, none: the browser shows its state from the app stream and offers
 	// the start) is asked again ever more rarely, each time a lock and a look at the instance; a change of the
 	// sandbox (a start) asks at once.
-	changes, unsubscribe := sessions.SandboxChanges(s.Hub)
+	changes, unsubscribe := sandboxwait.Changes(s.Hub)
 	defer unsubscribe()
 	wait := s.retry()
 	for ctx.Err() == nil {
-		sessions.DrainChanges(changes) // only changes after this look count
+		sandboxwait.Drain(changes) // only changes after this look count
 		api, err := s.Warm(ctx)
 		if err != nil {
 			next := s.retry() // any other failure (a busy store) is asked again at the plain retry
-			if sessions.NotRunning(err) {
+			if sandboxwait.NotRunning(err) {
 				next, wait = wait, min(wait*2, s.maxRetry())
 			} else {
 				wait = next
 			}
-			sessions.WaitForSandbox(ctx, changes, next)
+			sandboxwait.Wait(ctx, changes, next)
 			continue
 		}
 		wait = s.retry()

@@ -10,6 +10,7 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/chats"
+	"github.com/trick77/flow/internal/control"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/redact"
@@ -135,6 +136,17 @@ type Service struct {
 	Checks    Checks
 	Egress    Egress
 	Projects  Projects
+}
+
+// ControlHandlers is the control request this area decides, for the control loop (internal/control). A chat's id names
+// no session row, so Decide checks the caller itself.
+func (s *Service) ControlHandlers() map[flowdproto.ControlKind]control.Handler {
+	return map[flowdproto.ControlKind]control.Handler{
+		flowdproto.ControlChatTool: func(ctx context.Context, r flowdproto.ControlRequest) (any, func(bool), error) {
+			out, err := s.Decide(ctx, r)
+			return out, nil, err
+		},
+	}
 }
 
 // Decide answers one chat.tool request with flowdproto.ChatToolReply{Text}, the tool's answer as compact JSON, or the

@@ -32,6 +32,7 @@ import (
 	"github.com/trick77/flow/internal/checks"
 	"github.com/trick77/flow/internal/config"
 	"github.com/trick77/flow/internal/configsync"
+	"github.com/trick77/flow/internal/control"
 	"github.com/trick77/flow/internal/credentials"
 	"github.com/trick77/flow/internal/dbbackup"
 	"github.com/trick77/flow/internal/decide"
@@ -204,7 +205,7 @@ func serve(logs *logstore.Store) (err error) {
 			cancel()
 			bg.Wait()
 		}()
-		svc, manager, notes, sched, sig, chatSvc, err := wire(base, cfg, db, hub, eg, obs, &opts.Areas, &bg,
+		svc, ctl, manager, notes, sched, sig, chatSvc, err := wire(base, cfg, db, hub, eg, obs, &opts.Areas, &bg,
 			func(svc *sessions.Service, manager *sandboxes.Manager) (*preview.Service, error) {
 				var err error
 				p, err = wirePreviews(cfg, sessions.SQL{DB: db}, manager, svc, &opts)
@@ -254,7 +255,7 @@ func serve(logs *logstore.Store) (err error) {
 			svc.WaitSettle()
 			svc.WaitIdle()
 			svc.WaitRecap()
-			svc.WaitControl()
+			ctl.Wait()
 			svc.WaitReports()
 			svc.WaitFollowers()
 			chatSvc.Wait()
@@ -585,20 +586,21 @@ func notifyService(cfg config.Config, db *sql.DB, log *slog.Logger) *notify.Serv
 func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apitypes.AppEvent], eg *egressParts,
 	obs *decisions.Observer, areas *httpapi.Areas, bg *sync.WaitGroup,
 	previews func(*sessions.Service, *sandboxes.Manager) (*preview.Service, error),
-) (*sessions.Service, *sandboxes.Manager, *notify.Service, *schedules.Service, *signals.Service, *chats.Service, error) {
+) (*sessions.Service, *control.Service, *sandboxes.Manager, *notify.Service, *schedules.Service, *signals.Service,
+	*chats.Service, error) {
 	key, err := sealKey(cfg)
 	if err != nil {
-		return nil, nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, nil, err
 	}
 	sealer, err := credentials.NewAESSealer(key)
 	if err != nil {
-		return nil, nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, nil, err
 	}
 	runtime, err := incus.New(incus.Config{URL: cfg.IncusURL, Project: cfg.IncusProject, Pool: cfg.IncusPool,
 		CertFile: cfg.IncusCert, KeyFile: cfg.IncusKey, ServerCertFile: cfg.IncusServerCert,
 		ReservedCPUs: cfg.SandboxReservedCPUs})
 	if err != nil {
-		return nil, nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, nil, err
 	}
 	projectStore := projects.SQL{DB: db}
 	creds := &credentials.Service{Store: credentials.SQL{DB: db}, Sealer: sealer, Log: areaLog("credentials"),
@@ -632,7 +634,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	// Before anything that may call a hook starts (the janitor, Reconcile, the followers, gh.Run).
 	p, err := previews(svc, manager)
 	if err != nil {
-		return nil, nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, nil, err
 	}
 	notes := notifyService(cfg, db, areaLog("notifications"))
 	eg.attach(ctx, notes, manager)
@@ -678,18 +680,21 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	// twice (the checks service and the egress watch keep state).
 	checksAPI, ok := areas.Checks.(*checks.API)
 	if !ok {
-		return nil, nil, nil, nil, nil, nil, errors.New("the checks area is not the wired instance")
+		return nil, nil, nil, nil, nil, nil, nil, errors.New("the checks area is not the wired instance")
 	}
 	egressAPI, ok := areas.Egress.(*egress.API)
 	if !ok {
-		return nil, nil, nil, nil, nil, nil, errors.New("the egress area is not the wired instance")
+		return nil, nil, nil, nil, nil, nil, nil, errors.New("the egress area is not the wired instance")
 	}
 	// The ideas a proposal resolves and the owner's apply creates or closes; the service keeps no state.
 	ideaSvc := &ideas.Service{Store: ideas.SQL{DB: db}}
-	svc.ChatTools = &chattools.Service{Chats: chats.SQL{DB: db}, System: systemAPI, Sandbox: manager,
-		Journal: sandboxesAPI, Harnesses: harnessesAPI, Usage: usageAPI, Sessions: sessionsAPI, Schedules: schedulesAPI,
-		Checks: checksAPI.Service, Egress: egressAPI, Projects: projectStore, Ideas: ideaSvc,
-		Proposals: chats.SQL{DB: db}}
+	ctl, err := controlService(manager.Warm, hub, svc, &chattools.Service{Chats: chats.SQL{DB: db}, System: systemAPI,
+		Sandbox: manager, Journal: sandboxesAPI, Harnesses: harnessesAPI, Usage: usageAPI, Sessions: sessionsAPI,
+		Schedules: schedulesAPI, Checks: checksAPI.Service, Egress: egressAPI, Projects: projectStore, Ideas: ideaSvc,
+		Proposals: chats.SQL{DB: db}})
+	if err != nil {
+		return nil, nil, nil, nil, nil, nil, nil, err
+	}
 	svc.ProjectReady = manager.ProjectReady
 	svc.Limits = manager.SessionLimits
 	svc.Replay = cfg.SessionReplay
@@ -699,7 +704,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	svc.IdleStopAfter = cfg.SessionIdleStop
 	svc.Keys = creds
 	if err := attachHelper(svc, sched, eg.hosts, cfg.Helper, os.LookupEnv, meter, areaLog("helper")); err != nil {
-		return nil, nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, nil, err
 	}
 	svc.Preferences = func(ctx context.Context) (flowdproto.Preferences, error) {
 		p, err := profile.SQL{DB: db}.Get(ctx)
@@ -714,7 +719,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	cs := &configsync.Service{Profile: profile.SQL{DB: db}, Jobs: manager, Publish: publish, Log: areaLog("configsync")}
 	// A sync the last process left running never ends: recorded failed before anything serves.
 	if err := cs.Recover(ctx); err != nil {
-		return nil, nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, nil, err
 	}
 	// A host of a provider that syncs the config starts with the owner's synced within hostFreshFor: older (or failed,
 	// or of another repository) it syncs first in a bounded wait; a sync that takes longer finishes on its own, a failed
@@ -784,11 +789,11 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	// Before the followers start: nothing runs yet, so a setup, stop or delete still recorded was cut off. It also
 	// reports the instances without a sandbox row, once per start, whether the janitor runs or not.
 	if err := manager.Reconcile(ctx); err != nil {
-		return nil, nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, nil, err
 	}
-	svc.GoControl(ctx)
+	ctl.Go(ctx)
 	if err := svc.Start(ctx); err != nil {
-		return nil, nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, nil, err
 	}
 	// After the control loop: its first pass waits a tick, so the waits flowd sends again hold their reports first.
 	svc.GoReports(ctx)
@@ -853,7 +858,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		return event.ClaudeAuth(auth), ok
 	}
 	if err := chatSvc.Start(ctx); err != nil {
-		return nil, nil, nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, nil, nil, err
 	}
 	areas.Chats = &chats.API{Service: chatSvc, Hub: hub}
 	areas.Usage = usageAPI
@@ -862,7 +867,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	areas.Terminals = &terminals.API{Sessions: svc.Store, Projects: projectStore, Sandboxes: manager, Lock: svc.Lock,
 		Touch: svc.Touch}
 	areas.Notifications = &notify.API{Service: notes}
-	return svc, manager, notes, sched, sig, chatSvc, nil
+	return svc, ctl, manager, notes, sched, sig, chatSvc, nil
 }
 
 // profileZone reads the owner's time zone for the usage report.
@@ -1104,6 +1109,21 @@ func sessionService(db *sql.DB, projectStore projects.SQL, sb sessions.Sandboxes
 	}
 	return &sessions.Service{Store: sessions.SQL{DB: db}, Projects: projectStore, Sandboxes: sb, Hub: hub,
 		Log: areaLog("sessions"), Meter: meter, RecordWait: rec.RecordWait}
+}
+
+// controlService decides flowd's control requests with the areas' handlers: the sessions' and the Flow chat's tools.
+// Its log lines stay under the sessions area.
+func controlService(warm func(context.Context) (flowdproto.API, error), hub *sse.Hub[apitypes.AppEvent],
+	svc *sessions.Service, tools *chattools.Service) (*control.Service, error) {
+	ctl := &control.Service{Warm: warm, Hub: hub, Log: areaLog("sessions")}
+	for _, handlers := range []map[flowdproto.ControlKind]control.Handler{svc.ControlHandlers(), tools.ControlHandlers()} {
+		for kind, h := range handlers {
+			if err := ctl.Handle(kind, h); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return ctl, nil
 }
 
 // decisionObserver reads every session's events beside the metering ledger and asks the decision model whether a
