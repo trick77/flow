@@ -118,8 +118,6 @@ func (s *Service) controlWait(ctx context.Context, r flowdproto.ControlRequest) 
 	return s.childWait(ctx, r.ID, caller, in)
 }
 
-func undropped(ctx context.Context) context.Context { return control.Undropped(ctx) }
-
 // ErrNoScheduleRun is what ReportRun and SignalReport answer for a session with no open run: its schedule is gone,
 // or the run is over.
 var ErrNoScheduleRun = errors.New("sessions: no open schedule run")

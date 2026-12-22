@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/control"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 )
@@ -115,7 +116,7 @@ func (s *Service) handoff(ctx context.Context, reqID string, caller Session, in 
 		return flowdproto.ChildInfo{}, err
 	}
 	// From here on a drop of the request no longer stops it: the session's row comes next.
-	ctx = undropped(ctx)
+	ctx = control.Undropped(ctx)
 	created, err := s.createFor(ctx, create, nil, runTarget{handoff: caller.ID})
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
