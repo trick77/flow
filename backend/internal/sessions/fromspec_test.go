@@ -30,7 +30,7 @@ func approvedSpec(t *testing.T, r *rig, projectID string, repoIDs ...string) str
 			Path: "/w/" + id + "/" + repo, BaseRef: "origin/master"})
 	}
 	if err := r.svc.Store.Create(t.Context(), Session{ID: id, ProjectID: projectID, Name: "spec-" + id, Title: "The spec",
-		TitleSource: "owner", Provider: "claude", Model: "claude-opus-5-5", Kind: "spec", SpecApprovedAt: &at,
+		TitleSource: "owner", Provider: "claude", Model: "opus", Kind: "spec", SpecApprovedAt: &at,
 		Mode: "plan", ModeCap: "plan"}, wts); err != nil {
 		t.Fatal(err)
 	}
@@ -248,7 +248,7 @@ func TestCreate_fromSpecRefusals(t *testing.T) {
 		{"another project's", foreign, "m", ""},
 		{"a build session", build, "m", ""},
 		{"not approved", unapproved, "m", ""},
-		{"a spec session with one", spec, "claude-opus-5-5", "spec"},
+		{"a spec session with one", spec, "opus", "spec"},
 	} {
 		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"`+tc.model+
 			`","mode":"auto","kind":"`+tc.kind+`","specId":"`+tc.specID+`"}`)

@@ -339,7 +339,7 @@ func TestCommandsAndRefusals(t *testing.T) {
 func TestReplyPlan_specStaysCapped(t *testing.T) {
 	r := newRig(t)
 	spec, err := r.api.Sessions.Create(t.Context(), apitypes.SessionCreate{ProjectID: "p1", RepoIds: []string{"r1"},
-		Provider: "claude", Model: "claude-opus-5-5", Mode: "plan", Kind: apitypes.SessionKindSpec, Title: "s"})
+		Provider: "claude", Model: "opus", Mode: "plan", Kind: apitypes.SessionKindSpec, Title: "s"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestReplyPlan_fromSpecNeverPlan(t *testing.T) {
 	at := time.Now().UTC()
 	spec := store.NewID()
 	if err := r.api.Sessions.Store.Create(t.Context(), sessions.Session{ID: spec, ProjectID: "p1", Name: "spec-" + spec,
-		Title: "s", TitleSource: "owner", Provider: "claude", Model: "claude-opus-5-5", Kind: "spec",
+		Title: "s", TitleSource: "owner", Provider: "claude", Model: "opus", Kind: "spec",
 		SpecApprovedAt: &at, Mode: "plan", ModeCap: "plan"}, nil); err != nil {
 		t.Fatal(err)
 	}

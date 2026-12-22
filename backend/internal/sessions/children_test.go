@@ -53,7 +53,7 @@ func childRig(t *testing.T, parentBody string, setup ...func(*Service)) (*rig, s
 }
 
 const parentAuto = `{"projectId":"p1","repoIds":["r1"],"provider":"claude","claudeAuth":"api_key",
-	"model":"claude-sonnet-5-5","effort":"high","mode":"auto","title":"parent"}`
+	"model":"sonnet","effort":"high","mode":"auto","title":"parent"}`
 
 // ask raises a control request as flowd does and returns Flow's reply.
 func ask(t *testing.T, r *rig, id, session string, kind flowdproto.ControlKind, data any) flowdproto.ControlReply {
@@ -418,14 +418,14 @@ func TestChildCreate_orchestrator(t *testing.T) {
 		child.Effort != "default" || child.ClaudeAuth != "api_key" || child.Mode != "auto" {
 		t.Errorf("child %+v", child)
 	}
-	if !ok || impl.Provider != apitypes.ProviderClaude || impl.Model != "claude-opus-5-5" ||
+	if !ok || impl.Provider != apitypes.ProviderClaude || impl.Model != "opus" ||
 		impl.Effort != "" {
 		t.Errorf("implementer %+v, %v", impl, ok)
 	}
 	refused(t, ask(t, r, "c2", par, flowdproto.ControlChildCreate, flowdproto.ChildCreate{Title: "t", Prompt: "p",
 		Provider: event.ProviderClaude}), apitypes.ErrorCodeInvalidRequest)
 	refused(t, ask(t, r, "c3", par, flowdproto.ControlChildCreate, flowdproto.ChildCreate{Title: "t", Prompt: "p",
-		Model: "claude-haiku-5-5"}), apitypes.ErrorCodeInvalidRequest)
+		Model: "haiku"}), apitypes.ErrorCodeInvalidRequest)
 }
 
 // Another provider without a model gets that provider's default model and none of the caller's effort or Claude
@@ -439,12 +439,12 @@ func TestChildCreate_providerAndModel(t *testing.T) {
 		t.Errorf("other provider %+v", other)
 	}
 	same := startChild(t, r, "c2", par, flowdproto.ChildCreate{Title: "t", Prompt: "p"})
-	if same.Provider != "claude" || same.Model != "claude-sonnet-5-5" || same.Effort != "high" ||
+	if same.Provider != "claude" || same.Model != "sonnet" || same.Effort != "high" ||
 		same.ClaudeAuth != "api_key" {
 		t.Errorf("same provider %+v", same)
 	}
-	picked := startChild(t, r, "c3", par, flowdproto.ChildCreate{Title: "t", Prompt: "p", Model: "claude-haiku-5-5"})
-	if picked.Model != "claude-haiku-5-5" || picked.Effort != "high" {
+	picked := startChild(t, r, "c3", par, flowdproto.ChildCreate{Title: "t", Prompt: "p", Model: "haiku"})
+	if picked.Model != "haiku" || picked.Effort != "high" {
 		t.Errorf("picked model %+v", picked)
 	}
 }

@@ -34,10 +34,10 @@ func TestSpec_role(t *testing.T) {
 	}
 	sp := spec(fromSpec(t, r, "p1",
 		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"auto","title":"o"}`))
-	want := []flowdproto.AgentSpec{{Name: "Explore", Model: "claude-sonnet-5-5"},
-		{Name: "implementer", Model: "claude-opus-5-5"},
-		{Name: "plan-reviewer", Model: "claude-opus-5-5"}, {Name: "code-reviewer", Model: "claude-opus-5-5"},
-		{Name: "acceptance-reviewer", Model: "claude-opus-5-5"}}
+	want := []flowdproto.AgentSpec{{Name: "Explore", Model: "sonnet"},
+		{Name: "implementer", Model: "opus"},
+		{Name: "plan-reviewer", Model: "opus"}, {Name: "code-reviewer", Model: "opus"},
+		{Name: "acceptance-reviewer", Model: "opus"}}
 	if sp.Role != "orchestrator" || !slices.Equal(sp.Agents, want) {
 		t.Errorf("orchestrator: role %q, agents %+v; want %+v", sp.Role, sp.Agents, want)
 	}

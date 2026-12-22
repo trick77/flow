@@ -14,8 +14,6 @@ import (
 )
 
 const (
-	fablePrefix = "claude-fable-"
-	opusPrefix  = "claude-opus-"
 	fableFullAt = 0.9
 	limitWeek   = 7 * 24 * time.Hour
 )
@@ -302,12 +300,8 @@ func specFamilyChoice(cat apitypes.AgentCatalog, family string) (handoffChoice, 
 	if !ok || !p.Available {
 		return handoffChoice{}, false
 	}
-	prefix := fablePrefix
-	if family == "opus" {
-		prefix = opusPrefix
-	}
 	for _, m := range p.Models {
-		if strings.HasPrefix(m.ID, prefix) && m.Spec {
+		if apitypes.ClaudeFamily(m.ID) == family && m.Spec {
 			return handoffChoice{p, m}, true
 		}
 	}

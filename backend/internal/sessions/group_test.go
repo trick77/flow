@@ -61,7 +61,7 @@ func TestGroup_forkFirst(t *testing.T) {
 	for _, from := range []string{"spec", "fork"} {
 		r := newRig(t)
 		spec := ranSpec(t, r)
-		fork := buildFrom(t, r, spec, "claude-opus-5-5")
+		fork := buildFrom(t, r, spec, "opus")
 		var stops []string
 		r.svc.Sandboxes = &fakeSandboxesAPI{api: stopLog{API: r.sb.api, stops: &stops}}
 		id := spec
@@ -85,7 +85,7 @@ func TestGroup_forkFirst(t *testing.T) {
 func TestGroup_lossRefusesAll(t *testing.T) {
 	r := newRig(t)
 	spec := ranSpec(t, r)
-	fork := buildFrom(t, r, spec, "claude-opus-5-5")
+	fork := buildFrom(t, r, spec, "opus")
 	r.sb.api.SetArchiveLoss(spec, flowdproto.ArchiveLoss{Repos: []flowdproto.RepoLoss{{Repo: "trick77/toolkit",
 		ChangedFiles: 2}}})
 	check, err := r.svc.CheckArchive(t.Context(), fork.ID)
@@ -121,7 +121,7 @@ func TestGroup_alone(t *testing.T) {
 func TestGroup_retryArchivesTheRest(t *testing.T) {
 	r := newRig(t)
 	spec := ranSpec(t, r)
-	fork := buildFrom(t, r, spec, "claude-opus-5-5")
+	fork := buildFrom(t, r, spec, "opus")
 	archiveStarted(t, r, fork.ID) // the fork alone, as a failed group archive leaves it
 	if got := archived(t, r, spec, fork.ID); !slices.Equal(got, []bool{false, true}) {
 		t.Fatalf("archived %v", got)

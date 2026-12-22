@@ -194,7 +194,7 @@ func TestUpdateSession_settleRefusedWhileBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := r.svc.Store.Get(t.Context(), id)
-	w := patch(t, r, id, `{"settled":true,"title":"never","model":"claude-sonnet-5-5"}`)
+	w := patch(t, r, id, `{"settled":true,"title":"never","model":"sonnet"}`)
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"field":"settled"`) {
 		t.Errorf("busy: %d %s", w.Code, w.Body)
 	}

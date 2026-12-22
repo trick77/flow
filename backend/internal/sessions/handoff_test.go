@@ -126,12 +126,12 @@ func TestHandoffBuild(t *testing.T) {
 		wantProvider   apitypes.Provider
 		wantModel      string
 	}{
-		{"project default", "claude-sonnet-5-5", "", parentAuto, apitypes.ProviderClaude, "claude-sonnet-5-5"},
-		{"owner default", "", "claude-sonnet-5-5", parentAuto, apitypes.ProviderClaude, "claude-sonnet-5-5"},
+		{"project default", "sonnet", "", parentAuto, apitypes.ProviderClaude, "sonnet"},
+		{"owner default", "", "sonnet", parentAuto, apitypes.ProviderClaude, "sonnet"},
 		{"catalog default", "", "", parentAuto, apitypes.ProviderClaude, apitypes.ModelOpus},
 		{"project composition", apitypes.Orchestrated, "", parentAuto, apitypes.ProviderClaude, apitypes.ModelOpus},
-		{"unoffered then next", "no/such-model", "claude-sonnet-5-5", parentAuto, apitypes.ProviderClaude,
-			"claude-sonnet-5-5"},
+		{"unoffered then next", "no/such-model", "sonnet", parentAuto, apitypes.ProviderClaude,
+			"sonnet"},
 		{"source in plan", "", "", strings.Replace(parentAuto, `"mode":"auto"`, `"mode":"plan"`, 1),
 			apitypes.ProviderClaude, apitypes.ModelOpus},
 	} {
@@ -231,7 +231,7 @@ func TestHandoffRefused(t *testing.T) {
 		}{
 			{"role", flowdproto.ChildCreate{Title: "t", Prompt: "p", Kind: "spec", Role: "plan-reviewer"}},
 			{"provider", flowdproto.ChildCreate{Title: "t", Prompt: "p", Kind: "spec", Provider: event.ProviderClaude}},
-			{"model", flowdproto.ChildCreate{Title: "t", Prompt: "p", Kind: "spec", Model: "claude-sonnet-5-5"}},
+			{"model", flowdproto.ChildCreate{Title: "t", Prompt: "p", Kind: "spec", Model: "sonnet"}},
 			{"mode", flowdproto.ChildCreate{Title: "t", Prompt: "p", Kind: "spec", Mode: event.PermissionModePlan}},
 			{"unknown kind", flowdproto.ChildCreate{Title: "t", Prompt: "p", Kind: "other"}},
 			{"blank title", flowdproto.ChildCreate{Title: " ", Prompt: "p", Kind: "build"}},

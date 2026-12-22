@@ -72,19 +72,19 @@ func TestUpdateSession(t *testing.T) {
 		t.Errorf("title change: %+v, source %s, settings %v", s.Summary, se.TitleSource, settingsOf(t, r, id))
 	}
 
-	w = patch(t, r, id, `{"model":"claude-sonnet-5-5","mode":"plan","effort":"max"}`)
+	w = patch(t, r, id, `{"model":"sonnet","mode":"plan","effort":"max"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("model and mode: %d %s", w.Code, w.Body)
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
-	if s.Summary.Model != "claude-sonnet-5-5" || s.Summary.Mode != "plan" || s.Summary.Effort != "max" {
+	if s.Summary.Model != "sonnet" || s.Summary.Mode != "plan" || s.Summary.Effort != "max" {
 		t.Errorf("answer %+v", s.Summary)
 	}
-	if got := settingsOf(t, r, id); len(got) != 1 || got[0].Model != "claude-sonnet-5-5" || got[0].Mode != "plan" {
+	if got := settingsOf(t, r, id); len(got) != 1 || got[0].Model != "sonnet" || got[0].Mode != "plan" {
 		t.Errorf("session.settings %+v", got)
 	}
 	waitRow(t, r, id, func(se Session) bool {
-		return se.Model == "claude-sonnet-5-5" && se.Mode == "plan" && se.Effort == "max"
+		return se.Model == "sonnet" && se.Mode == "plan" && se.Effort == "max"
 	})
 
 	_ = r.svc.Store.ApplyMirror(t.Context(), id, Mirror{ModeCap: "plan"})
@@ -110,7 +110,7 @@ func TestUpdate_specSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.svc.Keys = keyList{{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "deepseek"}}
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"claude-opus-5-5","mode":"plan",
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"opus","mode":"plan",
 		"kind":"spec","title":"s"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
@@ -118,7 +118,7 @@ func TestUpdate_specSession(t *testing.T) {
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
 	id := s.Summary.ID
-	for _, model := range []string{"claude-haiku-5-5", "orchestrated", "orchestrated-opencode", "m"} {
+	for _, model := range []string{"haiku", "orchestrated", "orchestrated-opencode", "m"} {
 		if w := patch(t, r, id, `{"model":"`+model+`"}`); w.Code != http.StatusConflict {
 			t.Errorf("model %s: %d %s", model, w.Code, w.Body)
 		}
@@ -142,15 +142,15 @@ func TestUpdate_specSession(t *testing.T) {
 		t.Errorf("a refused change reached the agent: %+v", got)
 	}
 	r.svc.Keys = keyList{}
-	if w := patch(t, r, id, `{"model":"claude-sonnet-5-5"}`); !strings.Contains(w.Body.String(), "provider_unavailable") {
+	if w := patch(t, r, id, `{"model":"sonnet"}`); !strings.Contains(w.Body.String(), "provider_unavailable") {
 		t.Errorf("sonnet without a reviewer: %d %s", w.Code, w.Body)
 	}
 	r.svc.Keys = keyList{{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "deepseek"}}
-	if w := patch(t, r, id, `{"model":"claude-sonnet-5-5"}`); w.Code != http.StatusOK {
+	if w := patch(t, r, id, `{"model":"sonnet"}`); w.Code != http.StatusOK {
 		t.Fatalf("sonnet: %d %s", w.Code, w.Body)
 	}
 	waitRow(t, r, id, func(se Session) bool {
-		return se.Model == "claude-sonnet-5-5" && se.Mode == "plan" && se.ModeCap == "plan" && se.Kind == "spec"
+		return se.Model == "sonnet" && se.Mode == "plan" && se.ModeCap == "plan" && se.Kind == "spec"
 	})
 }
 
@@ -229,7 +229,7 @@ func TestUpdate_heldWhileTheHostIsDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := resumes(t, r, id)
-	for _, body := range []string{`{"mode":"plan"}`, `{"model":"claude-sonnet-5-5"}`, `{"mode":"auto"}`} {
+	for _, body := range []string{`{"mode":"plan"}`, `{"model":"sonnet"}`, `{"mode":"auto"}`} {
 		w := patch(t, r, id, body)
 		if w.Code != http.StatusOK {
 			t.Fatalf("%s: %d %s", body, w.Code, w.Body)
@@ -242,8 +242,8 @@ func TestUpdate_heldWhileTheHostIsDown(t *testing.T) {
 	}
 	se, _ := r.svc.Store.Get(t.Context(), id)
 	held, err := r.svc.Store.PendingSettings(t.Context(), id)
-	if err != nil || len(held) != 3 || held[0].Mode != "plan" || held[1].Model != "claude-sonnet-5-5" ||
-		held[1].Mode != "" || held[2].Mode != "auto" || se.Model != "claude-sonnet-5-5" ||
+	if err != nil || len(held) != 3 || held[0].Mode != "plan" || held[1].Model != "sonnet" ||
+		held[1].Mode != "" || held[2].Mode != "auto" || se.Model != "sonnet" ||
 		se.Mode != "auto" {
 		t.Fatalf("held %+v (%v), row %s %s", held, err, se.Model, se.Mode)
 	}
@@ -264,7 +264,7 @@ func TestUpdate_heldWhileTheHostIsDown(t *testing.T) {
 	if rest, err := r.svc.Store.PendingSettings(t.Context(), id); err != nil || len(rest) != 0 {
 		t.Errorf("still held after the start: %+v, %v", rest, err)
 	}
-	waitRow(t, r, id, func(se Session) bool { return se.Model == "claude-sonnet-5-5" && se.Mode == "auto" })
+	waitRow(t, r, id, func(se Session) bool { return se.Model == "sonnet" && se.Mode == "auto" })
 }
 
 // A Stop or a stale reply on a session whose host is down starts it held: the cut-off turn is closed, the queue is
