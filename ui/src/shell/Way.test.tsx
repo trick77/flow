@@ -132,7 +132,7 @@ describe("useWayView", () => {
       {
         name: "Explore",
         model: "Sonnet 5.5",
-        via: "subagent",
+        via: "Subagent",
         note: undefined,
       },
       {
@@ -156,13 +156,13 @@ describe("useWayView", () => {
       {
         name: "Code review",
         model: "Opus 5.5",
-        via: "subagent",
+        via: "Subagent",
         note: undefined,
       },
       {
         name: "Acceptance",
         model: "Opus 5.5",
-        via: "subagent",
+        via: "Subagent",
         note: undefined,
       },
     ]);
@@ -219,13 +219,13 @@ describe("WayRoles", () => {
     const { container } = render(<WayRoles roles={result.current!.roles} />);
     expect(container.querySelectorAll(".way-cost")).toHaveLength(9);
     expect(screen.getByText("Spec writer").parentElement).toHaveTextContent(
-      /^Spec writerOpus 5\.5\s·\sspec session\$2\.36$/,
+      /^Spec writerOpus 5\.5\s·\sSpec session\$2\.36$/,
     );
     expect(screen.getByText("Implementer").parentElement).toHaveTextContent(
       /\$0\.42$/,
     );
     expect(screen.getByText("Other").parentElement).toHaveTextContent(
-      "Otheragents without a role$0.05",
+      "OtherAgents without a role$0.05",
     );
   });
 });
