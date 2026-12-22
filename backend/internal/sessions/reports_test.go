@@ -61,12 +61,13 @@ func reportRows(t *testing.T, children ...string) (*rig, string) {
 func reportRig(t *testing.T, children ...string) (*rig, string) {
 	t.Helper()
 	r, par := reportRows(t, children...)
+	ctl := controlOf(t, r.svc, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(func() {
 		cancel()
-		r.svc.WaitControl()
+		ctl.Wait()
 	})
-	r.svc.GoControl(ctx)
+	ctl.Go(ctx)
 	goReports(t, r.svc)
 	return r, par
 }

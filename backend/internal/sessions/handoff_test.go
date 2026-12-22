@@ -285,7 +285,7 @@ func TestHandoffIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, after := r.svc.decide(t.Context(), flowdproto.ControlRequest{ID: "req-1", Session: par,
+	again, after := decide(t, r.svc, flowdproto.ControlRequest{ID: "req-1", Session: par,
 		Kind: flowdproto.ControlChildCreate, Data: raw})
 	if after != nil {
 		t.Error("a handoff returned an after")
@@ -320,7 +320,7 @@ func TestHandoffIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, after := r.svc.decide(t.Context(), flowdproto.ControlRequest{ID: "req-child", Session: par,
+	rep, after := decide(t, r.svc, flowdproto.ControlRequest{ID: "req-child", Session: par,
 		Kind: flowdproto.ControlChildCreate, Data: raw})
 	if after != nil {
 		t.Error("a taken handoff returned an after")

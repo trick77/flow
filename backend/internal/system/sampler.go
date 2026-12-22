@@ -9,7 +9,7 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/sandbox"
 	"github.com/trick77/flow/internal/sandboxes"
-	"github.com/trick77/flow/internal/sessions"
+	"github.com/trick77/flow/internal/sandboxwait"
 	"github.com/trick77/ship/kit/logging"
 )
 
@@ -103,7 +103,7 @@ func (s *Sampler) sample(ctx context.Context, at time.Time) {
 		// Warm answered after the deadline it ignored: the figures would be late.
 		err = sctx.Err()
 	}
-	if sessions.NotRunning(err) {
+	if sandboxwait.NotRunning(err) {
 		return
 	}
 	if err != nil {

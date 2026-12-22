@@ -409,7 +409,7 @@ func askDeploy(t *testing.T, r *rig, session string, in flowdproto.Deploy) flowd
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, _ := r.svc.decide(t.Context(), flowdproto.ControlRequest{ID: "q-" + session, Session: session,
+	rep, _ := decide(t, r.svc, flowdproto.ControlRequest{ID: "q-" + session, Session: session,
 		Kind: flowdproto.ControlDeploy, Data: raw, Created: time.Now()})
 	return rep
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/control"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
@@ -31,15 +32,16 @@ func childRig(t *testing.T, parentBody string, setup ...func(*Service)) (*rig, s
 	for _, f := range setup {
 		f(r.svc)
 	}
+	ctl := controlOf(t, r.svc, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(func() {
 		cancel()
-		r.svc.WaitControl()
+		ctl.Wait()
 	})
 	if err := r.svc.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.svc.GoControl(ctx)
+	ctl.Go(ctx)
 	if strings.Contains(parentBody, specSlot) {
 		parentBody = strings.ReplaceAll(parentBody, specSlot, approvedSpec(t, r, "p1"))
 	}
@@ -105,49 +107,47 @@ func refused(t *testing.T, rep flowdproto.ControlReply, code apitypes.ErrorCode)
 	}
 }
 
-// fakeChatTools answers Decide with its out or its err and keeps the request it was asked.
-type fakeChatTools struct {
-	out  any
-	err  error
-	seen flowdproto.ControlRequest
-}
-
-func (f *fakeChatTools) Decide(_ context.Context, r flowdproto.ControlRequest) (any, error) {
-	f.seen = r
-	return f.out, f.err
-}
-
-// askChatTool decides a chat.tool request of a chat as the control loop does: a chat's id names no session row.
-func askChatTool(t *testing.T, r *rig, session string) flowdproto.ControlReply {
+// controlOf is a control loop on svc's sandbox and hub, as they are when it asks, with svc's handlers, each through
+// wrap (nil: as is).
+func controlOf(t *testing.T, svc *Service, wrap func(control.Handler) control.Handler) *control.Service {
 	t.Helper()
-	rep, _ := r.svc.decide(t.Context(), flowdproto.ControlRequest{ID: "q-" + session, Session: session,
-		Kind: flowdproto.ControlChatTool, Data: json.RawMessage(`{"tool":"flow_status"}`), Created: time.Now()})
-	return rep
+	ctl := &control.Service{Hub: svc.Hub, Log: svc.Log, Retry: svc.Retry, MaxRetry: svc.MaxRetry,
+		Warm: func(ctx context.Context) (flowdproto.API, error) { return svc.Sandboxes.Warm(ctx) }}
+	for kind, h := range svc.ControlHandlers() {
+		if wrap != nil {
+			h = wrap(h)
+		}
+		if err := ctl.Handle(kind, h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return ctl
 }
 
-// A chat.tool request of a chat (its id has no session row) reaches the chat tools, whose reply text comes back in
-// the data; without them it is not implemented, and their refusal comes back as its code.
-func TestControlChatTool(t *testing.T) {
-	r := newRig(t)
-	refused(t, askChatTool(t, r, "chat-1"), apitypes.ErrorCodeNotImplemented)
-	f := &fakeChatTools{out: flowdproto.ChatToolReply{Text: `{"system":{}}`}}
-	r.svc.ChatTools = f
-	rep := askChatTool(t, r, "chat-1")
-	if rep.Error != "" {
-		t.Fatalf("refused: %s %s", rep.Error, rep.Data)
-	}
-	var out flowdproto.ChatToolReply
-	if err := json.Unmarshal(rep.Data, &out); err != nil {
-		t.Fatal(err)
-	}
-	if out.Text != `{"system":{}}` {
-		t.Errorf("text %q", out.Text)
-	}
-	if f.seen.Kind != flowdproto.ControlChatTool || f.seen.Session != "chat-1" {
-		t.Errorf("asked %+v", f.seen)
-	}
-	f.err = apitypes.Fail(apitypes.ErrorCodeForbidden, "only a live Flow chat may call this tool")
-	refused(t, askChatTool(t, r, "chat-1"), apitypes.ErrorCodeForbidden)
+// replyTaker is a flowd that only takes one reply.
+type replyTaker struct {
+	flowdproto.API
+	got flowdproto.ControlReply
+}
+
+func (f *replyTaker) ReplyControl(_ context.Context, r flowdproto.ControlReply) error {
+	f.got = r
+	return nil
+}
+
+// decide has svc decide one request as the control loop does; after is what its handler returned.
+func decide(t *testing.T, svc *Service, r flowdproto.ControlRequest) (reply flowdproto.ControlReply, after func(bool)) {
+	t.Helper()
+	ctl := controlOf(t, svc, func(h control.Handler) control.Handler {
+		return func(ctx context.Context, r flowdproto.ControlRequest) (out any, _ func(bool), err error) {
+			out, after, err = h(ctx, r)
+			return out, after, err
+		}
+	})
+	api := &replyTaker{}
+	ctl.Dispatch(t.Context(), api, r)
+	ctl.Wait()
+	return api.got, after
 }
 
 func logOf(t *testing.T, r *rig, id string) []event.Event {
@@ -223,7 +223,7 @@ func TestChildCreate(t *testing.T) {
 	}
 	// flowd sends the request again (a new stream): the same session, no second one.
 	raw, _ := json.Marshal(in)
-	again, after := r.svc.decide(t.Context(), flowdproto.ControlRequest{ID: "req-1", Session: par,
+	again, after := decide(t, r.svc, flowdproto.ControlRequest{ID: "req-1", Session: par,
 		Kind: flowdproto.ControlChildCreate, Data: raw})
 	if after != nil {
 		t.Error("a create returned an after")
@@ -527,12 +527,13 @@ func waitRig(t *testing.T, hub bool, children ...string) (*rig, string, *waits) 
 			t.Fatal(err)
 		}
 	}
+	ctl := controlOf(t, r.svc, nil)
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(func() {
 		cancel()
-		r.svc.WaitControl()
+		ctl.Wait()
 	})
-	r.svc.GoControl(ctx)
+	ctl.Go(ctx)
 	return r, par, w
 }
 
@@ -878,7 +879,7 @@ func end(t *testing.T, r *rig, caller, target string) flowdproto.ControlReply {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rep, after := r.svc.decide(t.Context(), flowdproto.ControlRequest{ID: "end-" + target, Session: caller,
+	rep, after := decide(t, r.svc, flowdproto.ControlRequest{ID: "end-" + target, Session: caller,
 		Kind: flowdproto.ControlChildEnd, Data: raw})
 	if after != nil {
 		t.Error("an end returned an after")
@@ -1195,16 +1196,12 @@ func TestControl_deliveredTwiceRunsOnce(t *testing.T) {
 	r, par, w := waitRig(t, true, "c1")
 	raw, _ := json.Marshal(flowdproto.ChildWait{Sessions: []string{"c1"}, TimeoutSeconds: 30})
 	req := flowdproto.ControlRequest{ID: "w1", Session: par, Kind: flowdproto.ControlChildWait, Data: raw}
-	ctx := t.Context()
-	r.svc.dispatchIn(ctx, r.sb.api, req, nil)
-	r.svc.dispatchIn(ctx, r.sb.api, req, nil)
-	r.svc.mu.Lock()
-	n := len(r.svc.inflight)
-	r.svc.mu.Unlock()
-	if n != 1 {
-		t.Errorf("%d in flight", n)
-	}
+	ctl := controlOf(t, r.svc, nil)
+	ctl.Dispatch(t.Context(), r.sb.api, req)
+	ctl.Dispatch(t.Context(), r.sb.api, req)
+	waitInflight(t, r, 1)
 	setStatus(t, r, "c1", "failed", true)
+	ctl.Wait()
 	waitInflight(t, r, 0)
 	if got := len(w.list()); got != 1 {
 		t.Errorf("%d runs", got)
