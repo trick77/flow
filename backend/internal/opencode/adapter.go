@@ -435,8 +435,10 @@ type run struct {
 	stopAcked bool
 	// catchingUp: the stream broke with this turn open, and the message list is where its missing frames come from
 	// until they are read. resyncC ends the turn when that takes too long, resyncRetryC reads the list again;
-	// pendingRetryC asks the pending request lists once more after a read of them failed.
+	// pendingRetryC asks the pending request lists once more after a read of them failed. giveUpAt is the instant resyncC
+	// fires, zero while it is not armed: the calls made meanwhile end with it (resync).
 	catchingUp    bool
+	giveUpAt      time.Time
 	resyncC       <-chan time.Time
 	resyncTimer   *time.Timer
 	resyncRetryC  <-chan time.Time
@@ -651,7 +653,9 @@ func (r *run) loop() {
 			r.mcpDoneC = nil
 			if r.exists() {
 				// A change into plan while the registration was in flight left the plan entry out.
-				r.syncPlan()
+				ctx, cancel := r.budget()
+				r.syncPlan(ctx)
+				cancel()
 			}
 		case <-r.probeC:
 			r.probeDetached()
@@ -676,7 +680,9 @@ func (r *run) loop() {
 			}
 		case <-r.graceC:
 			r.graceC = nil
-			r.grace()
+			ctx, cancel := r.budget()
+			r.grace(ctx)
+			cancel()
 		case <-r.resyncC:
 			r.resyncC = nil
 			r.giveUp()
@@ -685,24 +691,30 @@ func (r *run) loop() {
 			// The stream is what a catch-up starts from, so a read tried while it is still down waits for the
 			// server.connected that starts it.
 			if r.turn != nil && r.catchingUp && r.connected {
-				r.catchUp()
+				ctx, cancel := r.budget()
+				r.catchUp(ctx)
+				cancel()
 			}
 		case <-r.pendingRetryC:
 			r.pendingRetryC = nil
-			r.pendingRequests(false)
+			ctx, cancel := r.budget()
+			r.pendingRequests(ctx, false)
+			cancel()
 		case <-r.childRetryC:
 			r.childRetryC = nil
 			// A stream that broke again leaves the read to its reconnect.
 			if r.connected {
-				r.catchUpChildren()
-				r.coverRunning()
+				ctx, cancel := r.budget()
+				r.catchUpChildren(ctx)
+				r.coverRunning(ctx)
+				cancel()
 			}
 		case <-r.reportC:
 			r.reportC, r.reportTimer = nil, nil
 			r.reportDue()
 		case <-r.orphanC:
 			r.orphanC, r.orphanTimer = nil, nil
-			r.endOrphans()
+			r.endOrphans(r.ctx)
 		case <-r.steerC:
 			r.steerC, r.steerTimer = nil, nil
 			r.steerWaited()
@@ -850,15 +862,18 @@ func (r *run) newTurn(t *turn) *turn {
 func (r *run) open() {
 	// An open stream outlives ctx until closeStream: a host that stops still reads the start frames of the owner's
 	// commands it has to kill (stopShells), and every way out of Run closes it. The connect itself ends with ctx, so a
-	// stop during a connect that hangs does not wait for it.
+	// stop during a connect that hangs does not wait for it; nor does the end of a catch-up, whose timer cannot fire
+	// while the loop sits in the connect.
 	base, cancel := context.WithCancel(context.WithoutCancel(r.ctx))
-	unhook := context.AfterFunc(r.ctx, cancel)
+	dial, dialed := r.budget()
+	unhook := context.AfterFunc(dial, cancel)
 	s, err := r.a.cfg.Client.Events(base)
 	if !unhook() && err == nil {
-		// ctx ended while the stream connected: nothing reads it any more.
+		// The connect was cut off as the stream came: its context is done, and nothing reads it any more.
 		_ = s.Close()
-		err = r.ctx.Err()
+		err = dial.Err()
 	}
+	dialed()
 	if err != nil {
 		cancel()
 		// A host that stops has nothing to report; the retry still goes in, so a wait for the stream sees ctx end.
@@ -961,7 +976,9 @@ func (r *run) broke(err error) {
 		// the record is found by that trigger: nothing can catch the run up.
 		if !t.hasCrossed() {
 			// It ends here as a catch-up that gave out ends, and the next post stops whatever of it still runs.
-			r.endUncaught()
+			ctx, cancel := r.resync()
+			r.endUncaught(ctx)
+			cancel()
 			r.scheduleRetry()
 			return
 		}
@@ -995,9 +1012,9 @@ func (r *run) broke(err error) {
 // hold it means the server still has it queued, unless the turn is live already. A run the server started is found by
 // its anchor, the inbox item it was delivered for, and is live from its start. A failed read is tried again after the
 // reconnect wait, while the catch-up's bound runs.
-func (r *run) catchUp() {
+func (r *run) catchUp(ctx context.Context) {
 	if r.coverBroke && r.coverOpen() {
-		r.coverCatchUp()
+		r.coverCatchUp(ctx)
 		return
 	}
 	if r.turn == nil || r.turn.anchor == "" {
@@ -1006,27 +1023,27 @@ func (r *run) catchUp() {
 		return
 	}
 	t := r.turn
-	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.anchor)
+	msgs, found, err := r.a.cfg.Client.MessagesSince(ctx, r.sid, t.anchor)
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
 		r.resyncRetryC = time.After(r.a.cfg.Reconnect)
 		return
 	}
 	if found {
-		r.fromRecord(msgs)
+		r.fromRecord(ctx, msgs)
 		return
 	}
 	// The prompt is not in the list: the walk hit its page bound, or the server came back without it. A turn that
 	// never went live keeps waiting for its delivery frame, as on a stream that never broke. A live one is asked of
 	// the active list, since a prompt the server no longer holds would leave it waiting for frames that never come.
 	if t.live {
-		runs, ok := r.executeRunning(t)
+		runs, ok := r.executeRunning(ctx, t)
 		if !ok {
 			r.stayCatchingUp()
 			return
 		}
 		if !runs {
-			r.endUncaught()
+			r.endUncaught(ctx)
 			return
 		}
 	}
@@ -1036,7 +1053,7 @@ func (r *run) catchUp() {
 	if !t.live {
 		r.armDelivery()
 	}
-	r.pendingRequests(true)
+	r.pendingRequests(ctx, true)
 }
 
 // coverCatchUp settles a cover turn the stream broke under before its report run was seen delivered, once the stream is
@@ -1050,15 +1067,15 @@ func (r *run) catchUp() {
 // while a child runs: a report run another child's end started in the break would otherwise go unnoticed, and the
 // report wait would end the turn under it. A report run whose trigger is a muted result (a cancelled job's, or a child's
 // the owner stopped) is stopped as on the stream (muteRun), and its end ends the turn.
-func (r *run) coverCatchUp() {
+func (r *run) coverCatchUp(ctx context.Context) {
 	t := r.turn
-	runs, ok := r.executeRunning(t)
+	runs, ok := r.executeRunning(ctx, t)
 	if !ok {
 		r.stayCatchingUp()
 		return
 	}
 	if runs {
-		msgs, found, err := r.a.cfg.Client.MessagesSinceIdle(r.ctx, r.sid)
+		msgs, found, err := r.a.cfg.Client.MessagesSinceIdle(ctx, r.sid)
 		if err != nil {
 			r.a.cfg.Log.Warn("opencode message list not read after a reconnect", "err", err)
 			r.stayCatchingUp()
@@ -1066,7 +1083,7 @@ func (r *run) coverCatchUp() {
 		}
 		r.parentRuns = true
 		r.stopReport()
-		r.coverSettled()
+		r.coverSettled(ctx)
 		// A run whose trigger is the anchor of a turn that ended while it ran on (stale) is that turn's run, shown
 		// already: it is the tail the turn drops (oldTail), not its own, and its end frame ends nothing; a report run
 		// the turn takes starts after it.
@@ -1078,7 +1095,7 @@ func (r *run) coverCatchUp() {
 		}
 		take := found && len(msgs) > 0 && msgs[0].Type == "synthetic" && msgs[0].ID != r.stale
 		if take && r.mutedTrigger(msgs[0]) && !r.steerIn(msgs) {
-			r.muteRun()
+			r.muteRun(ctx)
 			return
 		}
 		// The run that executes is not one muted here, so a muted run ended in the break.
@@ -1088,7 +1105,7 @@ func (r *run) coverCatchUp() {
 			// start frame, and its end frame ends it.
 			t.anchor = msgs[0].ID
 			t.oldTail = false
-			r.applyRecord(msgs)
+			r.applyRecord(ctx, msgs)
 		}
 		return
 	}
@@ -1098,12 +1115,12 @@ func (r *run) coverCatchUp() {
 	r.parentRuns, r.muted = false, nil
 	t.oldTail = false
 	r.dropMuting()
-	trigger, rest, ok := r.reportRecord()
+	trigger, rest, ok := r.reportRecord(ctx)
 	if !ok {
 		r.stayCatchingUp()
 		return
 	}
-	r.coverSettled()
+	r.coverSettled(ctx)
 	if trigger != "" {
 		r.reportTaken = trigger
 	}
@@ -1117,11 +1134,11 @@ func (r *run) coverCatchUp() {
 	}
 	if trigger != "" {
 		t.anchor = trigger
-		if r.applyRecord(rest) {
+		if r.applyRecord(ctx, rest) {
 			return
 		}
 	}
-	r.endCover(time.Now().UnixMilli())
+	r.endCover(ctx, time.Now().UnixMilli())
 }
 
 // dropMuting clears muting once a reconnect found the muted run ended: its end frame was in the break, or still waits
@@ -1134,11 +1151,11 @@ func (r *run) dropMuting() {
 }
 
 // coverSettled ends the catch-up of a cover turn the break left without an anchor.
-func (r *run) coverSettled() {
+func (r *run) coverSettled(ctx context.Context) {
 	r.coverBroke = false
 	r.catchingUp = false
 	r.stopGiveUp()
-	r.pendingRequests(true)
+	r.pendingRequests(ctx, true)
 }
 
 // coverReport takes a report run that began and ended in the break into the open cover turn while a child still runs,
@@ -1163,11 +1180,11 @@ func (r *run) coverReport(rest []Message) {
 // on. A report an earlier catch-up took already (reportTaken) is not one: the search starts after it. An empty trigger
 // is a record without one; false is a list that could not be read. Without a last turn there is nothing to read since,
 // and no report is taken.
-func (r *run) reportRecord() (trigger string, rest []Message, ok bool) {
+func (r *run) reportRecord(ctx context.Context) (trigger string, rest []Message, ok bool) {
 	if r.lastAnchor == "" {
 		return "", nil, true
 	}
-	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, r.lastAnchor)
+	msgs, found, err := r.a.cfg.Client.MessagesSince(ctx, r.sid, r.lastAnchor)
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode message list not read after a reconnect", "err", err)
 		return "", nil, false
@@ -1198,7 +1215,7 @@ func (r *run) reportRecord() (trigger string, rest []Message, ok bool) {
 // live from here; the entries bring the rows the stream lost, and when the record already shows the execution's end,
 // the turn ends the way a frame's end ends it. A record without an end is a turn still running, or one the server
 // restarted over, and the active list is what tells the two apart.
-func (r *run) fromRecord(msgs []Message) {
+func (r *run) fromRecord(ctx context.Context, msgs []Message) {
 	t := r.turn
 	if t == nil {
 		return
@@ -1208,11 +1225,11 @@ func (r *run) fromRecord(msgs []Message) {
 		t.live, t.crossedRun = true, false
 		r.stopDelivery()
 	}
-	if r.applyRecord(msgs) {
+	if r.applyRecord(ctx, msgs) {
 		// The record holds the end: the turn ended there, whatever the stream still holds for it.
 		return
 	}
-	runs, ok := r.executeRunning(t)
+	runs, ok := r.executeRunning(ctx, t)
 	if !ok {
 		// The active list answered nothing, so neither does the turn: it stays in its catch-up, which the bound armed
 		// at the break ends, and the record is read again after the reconnect.
@@ -1223,16 +1240,16 @@ func (r *run) fromRecord(msgs []Message) {
 		// Nothing executes: either the server restarted over this turn, which never gets its end entry, or the
 		// execution ended between the record read and this check. Only the second of the two has an end to end the
 		// turn from, so the list is read once more.
-		again, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.anchor)
+		again, found, err := r.a.cfg.Client.MessagesSince(ctx, r.sid, t.anchor)
 		if err != nil {
 			r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
 			r.stayCatchingUp()
 			return
 		}
-		if found && r.applyRecord(again) {
+		if found && r.applyRecord(ctx, again) {
 			return
 		}
-		r.endUncaught()
+		r.endUncaught(ctx)
 		return
 	}
 	// Still executing: the record was read, so its bound stops here and the stream decides how this turn ends.
@@ -1241,9 +1258,9 @@ func (r *run) fromRecord(msgs []Message) {
 	if !live && t.interrupted {
 		// The first stop may have found nothing yet; now that the prompt runs, ask again, since the server's answer
 		// and the end frame are what the turn waits for.
-		r.stopAgain()
+		r.stopAgain(ctx)
 	}
-	r.pendingRequests(true)
+	r.pendingRequests(ctx, true)
 }
 
 // applyRecord hands the record to the turn and emits the rows the log lost in the break, and when the record holds the
@@ -1255,7 +1272,7 @@ func (r *run) fromRecord(msgs []Message) {
 // whose message the record already shows taken into a later execution goes on from that execution's entries. The
 // record's background results end the jobs they carry, and a shell a call of the record moved to the background is
 // tied to that call, so the job list read at the end names it.
-func (r *run) applyRecord(msgs []Message) bool {
+func (r *run) applyRecord(ctx context.Context, msgs []Message) bool {
 	t := r.turn
 	if t == nil {
 		return false
@@ -1274,7 +1291,7 @@ func (r *run) applyRecord(msgs []Message) bool {
 		// The record holds this session's execution end, which the stream may never bring.
 		r.parentRuns = false
 	}
-	hand := ended && r.settle()
+	hand := ended && r.settle(ctx)
 	drafts, _ := t.resync(msgs)
 	// The record may name a model no step frame showed (the break took its start).
 	r.wantLimit(t.model)
@@ -1287,7 +1304,7 @@ func (r *run) applyRecord(msgs []Message) bool {
 			body, end = drafts[:n-1], drafts[n-1:]
 		}
 		r.emitAll(body)
-		r.mapRecordChildren(calls)
+		r.mapRecordChildren(ctx, calls)
 		if r.turn != t {
 			// The child's catch-up ended the turn on the way (the last-child rule of a turn the owner stopped): the
 			// record's rows are out, and its end would be the turn's second.
@@ -1300,12 +1317,12 @@ func (r *run) applyRecord(msgs []Message) bool {
 		return false
 	}
 	if !hand {
-		r.finish(drafts, true)
+		r.finish(ctx, drafts, true)
 		return true
 	}
-	r.handOver(drafts, true)
+	r.handOver(ctx, drafts, true)
 	if rest, ok := entriesAfter(msgs, t.anchor); ok && r.turn == t {
-		r.fromRecord(rest)
+		r.fromRecord(ctx, rest)
 	}
 	return true
 }
@@ -1348,17 +1365,17 @@ func (r *run) recordJobs(msgs []Message) []event.EventDraft {
 
 // endFromRecord reads the open turn's record and ends the turn from it when the record holds the execution's end, its
 // rows included. False when the record cannot be read or holds no end: the caller then ends the turn its own way.
-func (r *run) endFromRecord() bool {
+func (r *run) endFromRecord(ctx context.Context) bool {
 	t := r.turn
 	if t == nil || t.anchor == "" {
 		// A run the server started whose trigger was never seen delivered has nothing to find its record by.
 		return false
 	}
-	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.anchor)
+	msgs, found, err := r.a.cfg.Client.MessagesSince(ctx, r.sid, t.anchor)
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
 	}
-	return err == nil && found && r.applyRecord(msgs)
+	return err == nil && found && r.applyRecord(ctx, msgs)
 }
 
 // stayCatchingUp puts the turn back into its catch-up after a check that could not answer: the record is read again
@@ -1378,7 +1395,7 @@ func (r *run) stayCatchingUp() {
 // next post first. Frames from here on are seen, so a later execution opens a turn by its own start frame. An
 // execution that began and ended wholly inside the break is not rebuilt: the session is idle by now, and nothing of it
 // is shown or counted.
-func (r *run) checkIdle() {
+func (r *run) checkIdle(ctx context.Context) {
 	if !r.unchecked {
 		return
 	}
@@ -1389,7 +1406,7 @@ func (r *run) checkIdle() {
 	// A muted item whose run the break hid is settled here, by the record of what runs now: one still outstanding
 	// afterwards was delivered unseen, and must not stop a later run of the server's.
 	defer func() { r.muted = nil }()
-	runs, err := r.a.cfg.Client.Running(r.ctx, r.sid)
+	runs, err := r.a.cfg.Client.Running(ctx, r.sid)
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode active list not read after a reconnect", "err", err)
 	}
@@ -1398,10 +1415,10 @@ func (r *run) checkIdle() {
 		// the new stream, and must not end a turn opened for a subagent's work since as the owner's stop (frame).
 		r.parentRuns = false
 		r.dropMuting()
-		r.jobEndsSinceLastTurn()
+		r.jobEndsSinceLastTurn(ctx)
 		return
 	}
-	if err == nil && r.resumeProviderRun() {
+	if err == nil && r.resumeProviderRun(ctx) {
 		return
 	}
 	r.dirty = true
@@ -1411,11 +1428,11 @@ func (r *run) checkIdle() {
 // runs began and ended there too: no frame and no turn of this life shows them, but the record since the last turn's
 // anchor holds their synthetic entries. Read only while jobs are reported running; a read that fails reports nothing,
 // and the job list concludes such a job later.
-func (r *run) jobEndsSinceLastTurn() {
+func (r *run) jobEndsSinceLastTurn(ctx context.Context) {
 	if len(r.reported) == 0 || r.lastAnchor == "" {
 		return
 	}
-	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, r.lastAnchor)
+	msgs, found, err := r.a.cfg.Client.MessagesSince(ctx, r.sid, r.lastAnchor)
 	if err != nil || !found {
 		if err != nil {
 			r.a.cfg.Log.Warn("opencode message list not read after a reconnect", "err", err)
@@ -1444,8 +1461,8 @@ func (r *run) jobEndsSinceLastTurn() {
 // whose trigger is the result of a job a background stop cancelled, or of a subagent a stop interrupted, is not
 // announced: it is stopped at once (mutedTrigger, muteRun), and true says it was settled; unless it took in a held
 // steer, which a stop would leave unanswered (frame): it is announced, and the steer is read in it.
-func (r *run) resumeProviderRun() bool {
-	msgs, found, err := r.a.cfg.Client.MessagesSinceIdle(r.ctx, r.sid)
+func (r *run) resumeProviderRun(ctx context.Context) bool {
+	msgs, found, err := r.a.cfg.Client.MessagesSinceIdle(ctx, r.sid)
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode message list not read after a reconnect", "err", err)
 		return false
@@ -1466,14 +1483,14 @@ func (r *run) resumeProviderRun() bool {
 		return false
 	}
 	if r.mutedTrigger(msgs[0]) && !r.steerIn(msgs) {
-		r.muteRun()
+		r.muteRun(ctx)
 		return true
 	}
 	r.startProviderTurn()
 	r.turn.anchor = msgs[0].ID
 	// The entries stop above the last idle one, so they hold no end: the run goes on live, and its end frame ends it.
-	r.applyRecord(msgs)
-	r.pendingRequests(true)
+	r.applyRecord(ctx, msgs)
+	r.pendingRequests(ctx, true)
 	return true
 }
 
@@ -1497,8 +1514,8 @@ func (r *run) mutedTrigger(m Message) bool {
 // executeRunning reports whether the session executes now. A turn whose record has no end is either still running or
 // was killed with the server; the active list says which. ok is false when the call itself failed: it then answers
 // neither, and the turn stays in its catch-up rather than being ended on a call that said nothing.
-func (r *run) executeRunning(t *turn) (runs, ok bool) {
-	runs, err := r.a.cfg.Client.Running(r.ctx, r.sid)
+func (r *run) executeRunning(ctx context.Context, t *turn) (runs, ok bool) {
+	runs, err := r.a.cfg.Client.Running(ctx, r.sid)
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode active list not read", "message", t.message, "err", err)
 		return false, false
@@ -1516,15 +1533,15 @@ func (r *run) executeRunning(t *turn) (runs, ok bool) {
 // the next waiting request, and a stale one would flash up only to expire. A session whose lists could not be read
 // keeps what it has. retry says whether a failed read may be asked once more after the reconnect wait, since a server
 // the break left may not answer the first time.
-func (r *run) pendingRequests(retry bool) {
+func (r *run) pendingRequests(ctx context.Context, retry bool) {
 	t := r.turn
 	if t == nil {
 		return
 	}
-	ids := r.ownSessions()
+	ids := r.ownSessions(ctx)
 	lists := make(map[string]pendingLists, len(ids))
 	for _, id := range ids {
-		l := r.readPending(id, t)
+		l := r.readPending(ctx, id, t)
 		// A session the server deleted waits on nobody: its lists are read, and empty.
 		if IsNotFound(l.permsErr) {
 			l.permsErr = nil
@@ -1542,7 +1559,7 @@ func (r *run) pendingRequests(retry bool) {
 	}
 	failed := false
 	for _, id := range ids {
-		if !r.routePending(id, lists[id]) {
+		if !r.routePending(ctx, id, lists[id]) {
 			failed = true
 		}
 	}
@@ -1553,8 +1570,8 @@ func (r *run) pendingRequests(retry bool) {
 
 // pendingFor asks one session's two pending lists and routes what they hold (routePending). t is the turn open, nil
 // for none: then what the lists hold is refused, as such a frame would be.
-func (r *run) pendingFor(id string, t *turn) bool {
-	return r.routePending(id, r.readPending(id, t))
+func (r *run) pendingFor(ctx context.Context, id string, t *turn) bool {
+	return r.routePending(ctx, id, r.readPending(ctx, id, t))
 }
 
 // pendingLists is one session's two pending lists as read, each with the error that left it empty.
@@ -1580,16 +1597,16 @@ func (l pendingLists) ids() map[string]bool {
 }
 
 // readPending asks one session's two pending lists; t is the turn open, nil for none.
-func (r *run) readPending(id string, t *turn) (l pendingLists) {
+func (r *run) readPending(ctx context.Context, id string, t *turn) (l pendingLists) {
 	message := ""
 	if t != nil {
 		message = t.message
 	}
-	l.perms, l.permsErr = r.a.cfg.Client.PendingPermissions(r.ctx, id)
+	l.perms, l.permsErr = r.a.cfg.Client.PendingPermissions(ctx, id)
 	if l.permsErr != nil {
 		r.a.cfg.Log.Warn("opencode pending permissions not read", "session", id, "message", message, "err", l.permsErr)
 	}
-	l.forms, l.formsErr = r.a.cfg.Client.PendingForms(r.ctx, id)
+	l.forms, l.formsErr = r.a.cfg.Client.PendingForms(ctx, id)
 	if l.formsErr != nil {
 		r.a.cfg.Log.Warn("opencode pending forms not read", "session", id, "message", message, "err", l.formsErr)
 	}
@@ -1598,26 +1615,26 @@ func (r *run) readPending(id string, t *turn) (l pendingLists) {
 
 // routePending routes what one session's pending lists hold as that session's frames; false when a read failed, or
 // the answer to a plan or question form not to be shown (pendingPlan, pendingForm).
-func (r *run) routePending(id string, l pendingLists) bool {
+func (r *run) routePending(ctx context.Context, id string, l pendingLists) bool {
 	var planErr error
 	for _, p := range l.perms {
 		// Until this life posted something, the run may be an earlier host's, which showed the plan already.
-		if handled, err := r.requests.pendingPlan(r.ctx, id, p, !r.ensured || r.unposted); handled {
+		if handled, err := r.requests.pendingPlan(writes(ctx), id, p, !r.ensured || r.unposted); handled {
 			planErr = errors.Join(planErr, err)
 			continue
 		}
-		r.requestFrame(Envelope{Type: "permission.asked", SessionID: id, Data: p})
+		r.requestFrame(ctx, Envelope{Type: "permission.asked", SessionID: id, Data: p})
 	}
 	var formErr error
 	for _, f := range l.forms {
 		// The same for a question form: an earlier host may have shown it, under an id its owner's answer may have
 		// taken already.
-		if handled, err := r.requests.pendingForm(r.ctx, id, f, !r.ensured || r.unposted); handled {
+		if handled, err := r.requests.pendingForm(writes(ctx), id, f, !r.ensured || r.unposted); handled {
 			formErr = errors.Join(formErr, err)
 			continue
 		}
 		// A form frame carries the form inside its data, where the request code looks for the session it belongs to.
-		r.requestFrame(Envelope{Type: "form.created", Data: json.RawMessage(`{"form":` + string(f) + `}`)})
+		r.requestFrame(ctx, Envelope{Type: "form.created", Data: json.RawMessage(`{"form":` + string(f) + `}`)})
 	}
 	return l.read() && planErr == nil && formErr == nil
 }
@@ -1627,7 +1644,7 @@ func (r *run) routePending(id string, l pendingLists) bool {
 // ago (idle), so an idle child is asked only when the job list holds it running again (woken in the break, its start
 // frame lost); a list that cannot be read asks every idle child too. A session with a request held here is always
 // asked, an idle child or one deleted since: only its lists can say that the request is gone (pendingRequests).
-func (r *run) ownSessions() []string {
+func (r *run) ownSessions(ctx context.Context) []string {
 	ids := []string{r.sid}
 	for _, id := range slices.Sorted(slices.Values(r.requests.sessions())) {
 		if id != r.sid {
@@ -1648,7 +1665,7 @@ func (r *run) ownSessions() []string {
 	if len(idle) == 0 {
 		return ids
 	}
-	ctx, cancel := context.WithTimeout(r.ctx, r.a.cfg.JobListTimeout)
+	ctx, cancel := context.WithTimeout(ctx, r.a.cfg.JobListTimeout)
 	jobs, err := r.a.cfg.Client.Jobs(ctx, r.sid)
 	cancel()
 	if err != nil {
@@ -1676,10 +1693,11 @@ func (r *run) deliveryTimeout() {
 		// The catch-up's own bound decides how this turn ends.
 		return
 	}
-	msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, r.sid, t.anchor)
+	ctx := r.ctx
+	msgs, found, err := r.a.cfg.Client.MessagesSince(ctx, r.sid, t.anchor)
 	if err == nil && !found && t.crossedRun {
 		var runs bool
-		if runs, err = r.a.cfg.Client.Running(r.ctx, r.sid); err == nil && runs {
+		if runs, err = r.a.cfg.Client.Running(ctx, r.sid); err == nil && runs {
 			r.armDelivery()
 			return
 		}
@@ -1692,10 +1710,10 @@ func (r *run) deliveryTimeout() {
 			return
 		}
 	} else if found {
-		r.fromRecord(msgs)
+		r.fromRecord(ctx, msgs)
 		return
 	}
-	cancelled := r.cancelPrompt()
+	cancelled := r.cancelPrompt(ctx)
 	r.a.cfg.Log.Warn("opencode prompt not delivered", "message", t.message)
 	if !cancelled {
 		// The prompt may still be queued, and the turn ends as not started: a run the server starts for it is stopped
@@ -1705,10 +1723,10 @@ func (r *run) deliveryTimeout() {
 	if t.interrupted && cancelled {
 		// The owner stopped it and the prompt is gone: their decision stands. A cancel that failed stopped nothing, so
 		// the prompt may still run and the turn fails as not started.
-		r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
+		r.endTurnWithTools(ctx, event.TurnOutcomeInterrupted, "")
 		return
 	}
-	r.endTurnWithTools(event.TurnOutcomeError, adapterkit.CodeStart)
+	r.endTurnWithTools(ctx, event.TurnOutcomeError, adapterkit.CodeStart)
 }
 
 // unsureOf remembers the prompt of a turn that ended as not started while the server may still hold it queued; the
@@ -1747,21 +1765,27 @@ func (r *run) takeBackAllUnsure() {
 // nobody recording it, so a cancel that fails leaves it remembered (unsureOf). The next post stops whatever else of it
 // may still run. The bound belongs to the catch-up alone: a turn whose record was read goes on without one, and a timer
 // left over from an earlier catch-up must not end it.
+//
+// Every call the end makes shares what is left of giveUpWrites, reads included (coverRunning): the reads' own budget is
+// spent by now.
 func (r *run) giveUp() {
+	ctx, cancel := context.WithDeadline(r.ctx, r.giveUpAt.Add(giveUpWrites))
+	defer cancel()
 	if r.turn == nil || !r.catchingUp {
+		r.stopGiveUp()
 		return
 	}
-	if !r.turn.live && !r.cancelPrompt() {
+	if !r.turn.live && !r.cancelPrompt(ctx) {
 		r.unsureOf(r.turn.prompt)
 	}
-	r.endUncaught()
+	r.endUncaught(ctx)
 }
 
 // endUncaught closes a turn whose execution is gone and whose end frame never came: the rows and sums are what the
 // record gave it, and the owner hears the message may not have run — unless they stopped it, whose decision stands.
 // A turn the server started carries no message of the owner's, so there is none to name; a message that crossed it is
 // settled like at any end of the run (settle). The server may be unreachable here, so the end reads no job list.
-func (r *run) endUncaught() {
+func (r *run) endUncaught(ctx context.Context) {
 	t := r.turn
 	if t == nil {
 		return
@@ -1769,13 +1793,13 @@ func (r *run) endUncaught() {
 	r.catchingUp = false
 	r.stopGiveUp()
 	if t.interrupted {
-		r.endOpen(event.TurnOutcomeInterrupted, "", false)
+		r.endOpen(ctx, event.TurnOutcomeInterrupted, "", false)
 		return
 	}
 	if !t.provider {
 		r.emit(adapterkit.NotRun(t.message))
 	}
-	r.endOpen(event.TurnOutcomeError, adapterkit.CodeExited, false)
+	r.endOpen(ctx, event.TurnOutcomeError, adapterkit.CodeExited, false)
 }
 
 // mcpName is the name the flow tool server is registered under. Measured on opencode 2.4.2: the model calls a tool
@@ -1875,16 +1899,16 @@ func (r *run) planWant() int {
 
 // syncPlan makes the session's plan entry match the mode and the registration; a matching state costs no call. Only a
 // hint, like the tools entry: a failed call is logged, and the next turn tries again.
-func (r *run) syncPlan() {
+func (r *run) syncPlan(ctx context.Context) {
 	want := r.planWant()
 	if r.planHint == want {
 		return
 	}
 	var err error
 	if want == hintSet {
-		err = r.a.cfg.Client.SetInstruction(r.ctx, r.sid, planInstructionKey, planInstruction)
+		err = r.a.cfg.Client.SetInstruction(writes(ctx), r.sid, planInstructionKey, planInstruction)
 	} else {
-		err = r.a.cfg.Client.RemoveInstruction(r.ctx, r.sid, planInstructionKey)
+		err = r.a.cfg.Client.RemoveInstruction(writes(ctx), r.sid, planInstructionKey)
 	}
 	r.planHint = want
 	if err != nil {
@@ -1899,7 +1923,7 @@ func (r *run) syncPlan() {
 // is touched only when it does not match already (mcpHint). It is only a hint, so neither a failed removal nor a failed
 // set stops the turn: the session then merely lacks it, and the next turn tries again.
 func (r *run) syncMCP() {
-	defer r.syncPlan() // last: it follows the registration as this leaves it
+	defer r.syncPlan(r.ctx) // last: it follows the registration as this leaves it
 	if !r.mcpOK.Load() && r.mcpInFlight() {
 		t := time.NewTimer(mcpRetryTimeout)
 		select {
@@ -2290,49 +2314,56 @@ func (r *run) frame(env Envelope) {
 		r.delay = r.a.cfg.Reconnect
 		r.registerMCP()
 		r.registerRemote()
-		r.sweepInbox()
+		// One budget for the whole chain below: a server that takes the calls and answers none would otherwise hold the
+		// loop for each call's own timeout, and the catch-up's timer cannot fire while the loop waits.
+		ctx, cancel := r.resync()
+		defer cancel()
+		r.sweepInbox(ctx)
 		if !r.jobsListed {
 			// A life's start: the server's background jobs outlive a host, so the jobs of the session that still run
 			// are reported running again, and their ends follow as for any job this life reported. A subagent among
 			// them is a child from here (jobDrafts): a prompt it raised before this life waits on the server and no
 			// frame repeats it, so its pending lists are read now, and with no turn open what they hold is refused,
 			// which lets the child go on.
-			r.emitAll(r.jobDrafts())
+			r.emitAll(r.jobDrafts(ctx))
 			if r.jobsListed {
 				for _, id := range slices.Sorted(maps.Keys(r.children)) {
-					r.pendingFor(id, r.turn)
+					r.pendingFor(ctx, id, r.turn)
 				}
 			}
 		}
 		// Before the children: a subagent its shell's result woke is one of them.
-		r.endChildShells()
+		r.endChildShells(ctx)
 		open := r.turn != nil
 		if open {
 			// The children first: their rows and steps belong to the open turn, and whether one still runs decides how a
 			// cover turn goes on (coverCatchUp).
-			r.catchUpChildren()
+			r.catchUpChildren(ctx)
 		}
 		if r.turn != nil && r.catchingUp {
 			// The stream is back: the turn's record is what its missing frames come from.
-			r.catchUp()
+			r.catchUp(ctx)
 		}
-		r.checkIdle()
+		r.checkIdle(ctx)
 		// After the check: a run of the server's own it took up reads the steers it took in from its record.
-		r.settleUnseenSteers()
+		r.settleUnseenSteers(ctx)
 		if !open {
 			// After the check: a run of the server's own it took up is the turn the children's rows go into.
-			r.catchUpChildren()
+			r.catchUpChildren(ctx)
 		}
 		// A child that still works while no turn is open gets its turn now: a turn that ended while the stream was down
 		// could not open one (coverRunning).
-		r.coverRunning()
+		r.coverRunning(ctx)
 		return
 	}
 	if env.Type == "mcp.status.changed" {
 		r.mcpChanged(env)
 		return
 	}
-	if t := r.turn; t != nil && t.unannounced && r.steerRun(env) {
+	// A frame that comes while a turn still catches up (a read that failed is waited out) counts against its budget too.
+	ctx, cancel := r.budget()
+	defer cancel()
+	if t := r.turn; t != nil && t.unannounced && r.steerRun(ctx, env) {
 		return
 	}
 	if env.Type == "session.inbox.delivered" && r.child(env.SessionID) {
@@ -2384,11 +2415,11 @@ func (r *run) frame(env Envelope) {
 		// turn that carries the round.
 		r.startJobRow(env.SessionID)
 	}
-	if r.requestFrame(env) {
+	if r.requestFrame(ctx, env) {
 		return
 	}
 	sub := r.subFrame(env)
-	r.childEnded(env)
+	r.childEnded(ctx, env)
 	r.childJobFrame(env)
 	if sub {
 		return
@@ -2428,14 +2459,14 @@ func (r *run) frame(env Envelope) {
 				return
 			}
 			if len(r.muted) > 0 {
-				r.muteRun()
+				r.muteRun(ctx)
 				return
 			}
 			r.startProviderTurn()
 		}
 		if muted {
 			// The muted run ended: a subagent that still works gets its turn now, not at its next frame.
-			r.coverRunning()
+			r.coverRunning(ctx)
 		}
 		return
 	}
@@ -2453,7 +2484,7 @@ func (r *run) frame(env Envelope) {
 			if endsTurn(env.Type) {
 				// The earlier execution ended: the last-child rule no longer waits for it.
 				r.parentRuns = false
-				r.lastChild("", env.Created)
+				r.lastChild(ctx, "", env.Created)
 			}
 			return
 		}
@@ -2462,14 +2493,14 @@ func (r *run) frame(env Envelope) {
 	if r.coverOpen() && muted {
 		// The run the cover turn took in was woken for a cancelled job's result and stopped before the model was called
 		// (below): its interrupted end is the adapter's stop, and the turn ends as the subagent's work it was opened for.
-		r.endCover(env.Created)
+		r.endCover(ctx, env.Created)
 		return
 	}
 	if r.coverOpen() && env.Type == "session.execution.started" && len(r.muted) > 0 && len(r.steers) == 0 {
 		// A run woken for a cancelled job's result while a cover turn is open: stopped as with no turn open, but the
 		// turn stays, since the subagent's work it carries is not what was muted. Not while a steer is held: the run
 		// takes it in as well, and it is read in the turn (as with no turn open).
-		r.muteRun()
+		r.muteRun(ctx)
 	}
 	if r.turn.hasCrossed() && env.Type == "session.inbox.delivered" && inboxID(env.Data) == r.turn.crossed.prompt {
 		// The server took the crossed message into the run: the run is that message's turn from here (send).
@@ -2478,7 +2509,7 @@ func (r *run) frame(env Envelope) {
 			// The run is one the adapter stopped (selfStop), and its stop went out before this delivery: the message went
 			// into a run that answers nothing. Its turn ends here, and the owner hears it may not have run.
 			r.emit(adapterkit.NotRun(r.turn.message))
-			r.endOpen(event.TurnOutcomeError, adapterkit.CodeExited, true)
+			r.endOpen(ctx, event.TurnOutcomeError, adapterkit.CodeExited, true)
 		}
 		return
 	}
@@ -2491,7 +2522,7 @@ func (r *run) frame(env Envelope) {
 			// The trigger is the prompt of a message the owner was told did not start: the run must not answer it. It
 			// is stopped at once, and ends as an interrupted turn of the provider's.
 			r.a.cfg.Log.Warn("opencode run of a message reported not started is stopped", "inbox", r.turn.anchor)
-			r.selfStop()
+			r.selfStop(ctx)
 			return
 		}
 	}
@@ -2505,29 +2536,29 @@ func (r *run) frame(env Envelope) {
 			if r.turn.interrupted {
 				// The first interrupt may have found nothing yet; now that the prompt runs, ask again, since the
 				// server's answer and the end frame are what the turn waits for.
-				r.stopAgain()
+				r.stopAgain(ctx)
 			}
 		case env.Type == "session.execution.interrupted" && r.turn.interrupted:
 			// The answer to the stop, arriving before the delivery frame: waiting for a delivery that may not
 			// come would leave the turn open for good. The frame may belong to an earlier execution, so the queued
 			// prompt is cancelled first: otherwise the server delivers and runs the stopped message with no turn
 			// open. A cancel that fails leaves the grace and the delivery timeout to decide.
-			if !r.cancelPrompt() {
+			if !r.cancelPrompt(ctx) {
 				r.stopFailed()
 				return
 			}
-			r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
+			r.endTurnWithTools(ctx, event.TurnOutcomeInterrupted, "")
 		}
 		return
 	}
 	// The end frame of a turn whose catch-up still owes the rows the break hid does not end it from the frame alone:
 	// the record holds the end and those rows, and it is read before anything of the frame is used. A record that
 	// cannot be read leaves the frame's end, which is better than a turn left open.
-	if r.catchingUp && endsTurn(env.Type) && r.endFromRecord() {
+	if r.catchingUp && endsTurn(env.Type) && r.endFromRecord(ctx) {
 		return
 	}
 	// A run of the server's own that ends while a message that crossed it waits for its delivery is settled first.
-	handOver := endsTurn(env.Type) && r.settle()
+	handOver := endsTurn(env.Type) && r.settle(ctx)
 	if env.Type == "session.tool.progress" {
 		r.shellProgress(env)
 	}
@@ -2550,9 +2581,9 @@ func (r *run) frame(env Envelope) {
 	}
 	switch {
 	case ended && handOver:
-		r.handOver(drafts, true)
+		r.handOver(ctx, drafts, true)
 	case ended:
-		r.finish(drafts, true)
+		r.finish(ctx, drafts, true)
 	default:
 		r.emitAll(drafts)
 	}
@@ -2562,30 +2593,30 @@ func (r *run) frame(env Envelope) {
 // the owner stopped their turn, the message is taken back and the run ends as their turn; otherwise the message gets a
 // run of its own, and true says its turn takes the run's place (handOver), the run's end being the server's alone. A
 // stop the adapter made by itself (selfStopped) is not the owner's, so it takes nothing back.
-func (r *run) settle() bool {
+func (r *run) settle(ctx context.Context) bool {
 	t := r.turn
 	if t == nil || !t.hasCrossed() {
 		return false
 	}
-	return !t.interrupted || t.selfStopped || !r.takeBack()
+	return !t.interrupted || t.selfStopped || !r.takeBack(ctx)
 }
 
 // finish closes the open turn with its end drafts, its turn.ended last: the job reports the end owes go in front of it
 // when jobs (a server that is unreachable is not asked for them). A subagent that still works opens the next turn at
 // once (coverRunning), unless the owner stopped the turn that ended: what goes on then is the stop winding down.
-func (r *run) finish(ds []event.EventDraft, jobs bool) {
+func (r *run) finish(ctx context.Context, ds []event.EventDraft, jobs bool) {
 	if jobs {
-		ds = r.withJobs(ds)
+		ds = r.withJobs(ctx, ds)
 	}
 	t := r.turn
 	r.endTurnNow()
-	if !r.emitAll(ds) {
+	if !r.emitEnd(ctx, ds) {
 		return
 	}
 	if t != nil && t.interrupted && !t.selfStopped {
 		return
 	}
-	r.coverRunning()
+	r.coverRunning(ctx)
 }
 
 // coverRunning opens a turn of the provider's for the subagents that still work once no turn is open: a child that runs
@@ -2595,7 +2626,7 @@ func (r *run) finish(ds []event.EventDraft, jobs bool) {
 // pending lists are read inside the new turn, so they are shown again. Not while a muted run winds down, while Run
 // stops, before the session was started, or while the stream is down: the reconnect calls it again (frame), and a turn
 // opened then would have nothing to catch up from.
-func (r *run) coverRunning() {
+func (r *run) coverRunning(ctx context.Context) {
 	if r.turn != nil || r.muting || r.ctx.Err() != nil || !r.started || !r.connected {
 		return
 	}
@@ -2606,7 +2637,7 @@ func (r *run) coverRunning() {
 	r.startCover()
 	t := r.turn
 	for _, id := range ids {
-		if !r.pendingFor(id, t) {
+		if !r.pendingFor(ctx, id, t) {
 			r.pendingRetryC = time.After(r.a.cfg.Reconnect)
 		}
 	}
@@ -2648,7 +2679,7 @@ func (r *run) announce() {
 // frame is dropped like any frame before the delivery, as that turn is open and not live. The run's sums carry over
 // into it, since the host showed the run's steps in the message's turn, and the message's record is what a catch-up
 // reads from here (handOff). jobs: the end reads the job list, as finish does.
-func (r *run) handOver(ds []event.EventDraft, jobs bool) {
+func (r *run) handOver(ctx context.Context, ds []event.EventDraft, jobs bool) {
 	t := r.turn
 	r.stopGrace()
 	r.stopGiveUp()
@@ -2658,10 +2689,10 @@ func (r *run) handOver(ds []event.EventDraft, jobs bool) {
 	r.stopReport()
 	r.cover, r.coverBroke = nil, false
 	if jobs {
-		ds = r.withJobs(ds)
+		ds = r.withJobs(ctx, ds)
 	}
 	// The host drops the run's marked end, so it expires no request the run showed: the request is closed here.
-	if !r.emitAll(append(r.requests.expire(), ds...)) {
+	if !r.emitEnd(ctx, append(r.requests.expire(), ds...)) {
 		return
 	}
 	t.handOff()
@@ -2673,9 +2704,9 @@ func (r *run) handOver(ds []event.EventDraft, jobs bool) {
 // takeBack cancels the message that crossed the open run, the owner having stopped their turn, and makes the run that
 // message's turn, so its end is the end of the owner's turn. A cancel that failed leaves the message queued: the owner
 // hears the stop did not take, and false says the run is not the message's.
-func (r *run) takeBack() bool {
+func (r *run) takeBack(ctx context.Context) bool {
 	t := r.turn
-	if err := r.a.cfg.Client.CancelPrompt(r.ctx, r.sid, t.crossed.prompt); err != nil {
+	if err := r.a.cfg.Client.CancelPrompt(writes(ctx), r.sid, t.crossed.prompt); err != nil {
 		r.a.cfg.Log.Warn("opencode prompt not cancelled", "message", t.crossed.message, "err", err)
 		r.stopFailed()
 		return false
@@ -2688,8 +2719,8 @@ func (r *run) takeBack() bool {
 // crossed message is still queued has that message settled first (settle, in endTurnWithTools): taken back, so the end
 // closes the owner's turn, or, when it cannot be taken back, handed the turn instead (the stop did not take for it),
 // and the next post stops whatever of the run still runs.
-func (r *run) endStopped() {
-	r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
+func (r *run) endStopped(ctx context.Context) {
+	r.endTurnWithTools(ctx, event.TurnOutcomeInterrupted, "")
 }
 
 // endsTurn reports whether a frame is one of the execution's ends, the frames that close a turn.
@@ -2706,7 +2737,7 @@ func endsTurn(typ string) bool {
 // then can the host show a request; without one the request code refuses it at once instead of leaving the agent
 // waiting. A subagent session's prompts are this session's too (see childCreated). True when the frame was one of
 // these, this session's or not.
-func (r *run) requestFrame(e Envelope) bool {
+func (r *run) requestFrame(ctx context.Context, e Envelope) bool {
 	switch e.Type {
 	case "permission.asked", "permission.replied":
 		if !r.own(e.SessionID) {
@@ -2733,7 +2764,7 @@ func (r *run) requestFrame(e Envelope) bool {
 		return false
 	}
 	live := r.turn != nil && r.turn.live
-	r.emitAll(r.requests.frame(r.ctx, e, live))
+	r.emitAll(r.requests.frame(writes(ctx), e, live))
 	return true
 }
 
@@ -2773,6 +2804,8 @@ func (r *run) childCreated(e Envelope) bool {
 // Its shells still reported running outlive it (orphanShells): the next read of the job list ends one it misses. With
 // no turn open, no turn's end makes that read, so it happens here, and again while one still runs (syncOrphanPoll).
 func (r *run) childDeleted(id string, now int64) {
+	ctx, cancel := r.budget()
+	defer cancel()
 	// Before the child's end: the turn's end that may come with it reads the list.
 	r.orphanShells(id)
 	if r.running[id] {
@@ -2780,13 +2813,13 @@ func (r *run) childDeleted(id string, now int64) {
 			if !r.emitAll(withParent(s.tr.closeOpenTools(now), s.call)) {
 				return
 			}
-			r.childDone(id, event.TaskEndStatusStopped, now)
+			r.childDone(ctx, id, event.TaskEndStatusStopped, now)
 		} else {
-			r.leaveRunning(id, now)
+			r.leaveRunning(ctx, id, now)
 		}
 	}
 	if len(r.orphans) > 0 && r.turn == nil {
-		r.endOrphans()
+		r.endOrphans(ctx)
 	}
 	delete(r.subs, id)
 	delete(r.children, id)
@@ -2863,12 +2896,12 @@ func (r *run) startJobRow(child string) {
 // subagent job of this session no call is tied to. Anything else is left unmapped, as a wrong guess would put one
 // child's work under another's call. The child is then known as running and caught up from its record
 // (catchUpChild), after the record's own rows and before the turn's end.
-func (r *run) mapRecordChildren(calls []recordCall) {
+func (r *run) mapRecordChildren(ctx context.Context, calls []recordCall) {
 	if len(calls) != 1 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.ctx, r.a.cfg.JobListTimeout)
-	jobs, err := r.a.cfg.Client.Jobs(ctx, r.sid)
+	lctx, cancel := context.WithTimeout(ctx, r.a.cfg.JobListTimeout)
+	jobs, err := r.a.cfg.Client.Jobs(lctx, r.sid)
 	cancel()
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode background jobs not listed for a subagent call of the record", "err", err)
@@ -2900,7 +2933,7 @@ func (r *run) mapRecordChildren(calls []recordCall) {
 	r.mapChild(child, call.id, call.input)
 	// The list holds it, but an end its record shows is taken as its own: the break took the call's frames, so no round's
 	// trigger of the child was seen, and its record is its newest execution (childRecord).
-	r.catchUpChild(child, false, false)
+	r.catchUpChild(ctx, child, false, false)
 }
 
 // recordCall is a subagent call the record holds that no child is tied to: its id and the input it was called with.
@@ -3021,7 +3054,7 @@ func (r *run) startCover() {
 // childEnded follows a subagent's execution end: the child's job row ends (completed, stopped or failed), and when the
 // last running child ended while a cover turn is open and this session does not run, the run that reports the result
 // is due: the wait for it is armed (reportDue). The child's end ends no turn by itself.
-func (r *run) childEnded(env Envelope) {
+func (r *run) childEnded(ctx context.Context, env Envelope) {
 	id := env.SessionID
 	if !endsTurn(env.Type) || !r.child(id) {
 		return
@@ -3033,20 +3066,20 @@ func (r *run) childEnded(env Envelope) {
 	case "session.execution.failed":
 		status = event.TaskEndStatusFailed
 	}
-	r.childDone(id, status, env.Created)
+	r.childDone(ctx, id, status, env.Created)
 }
 
 // childDone is a subagent's end, from its end frame or its record: its job row ends with the status, and the last
 // running child's end applies the last-child rule. A cover turn whose parent does not run waits for the report run
 // (armReport), unless the owner stopped the turn: then nothing more is coming for it, and it ends interrupted here.
 // The child's shells run on: the session still gets the items with their results (childJobFrame).
-func (r *run) childDone(id string, status event.TaskEndStatus, now int64) {
+func (r *run) childDone(ctx context.Context, id string, status event.TaskEndStatus, now int64) {
 	if r.reported[id] {
 		delete(r.reported, id)
 		delete(r.missing, id)
 		r.emitAll(r.endTask(id, status, 0))
 	}
-	r.leaveRunning(id, now)
+	r.leaveRunning(ctx, id, now)
 }
 
 // orphanShells marks the reported shells of a deleted child as outliving it (orphans).
@@ -3064,8 +3097,8 @@ func (r *run) orphanShells(child string) {
 
 // endOrphans reads the job list for the orphans alone and ends those it does not hold running: it concludes nothing
 // about any other job. A list that cannot be read ends none.
-func (r *run) endOrphans() {
-	ctx, cancel := context.WithTimeout(r.ctx, r.a.cfg.JobListTimeout)
+func (r *run) endOrphans(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, r.a.cfg.JobListTimeout)
 	jobs, err := r.a.cfg.Client.Jobs(ctx, r.sid)
 	cancel()
 	if err != nil {
@@ -3101,7 +3134,7 @@ func (r *run) ownsShell(id string) bool {
 }
 
 // leaveRunning takes a child out of the running set and applies the last-child rule (childDone).
-func (r *run) leaveRunning(id string, now int64) {
+func (r *run) leaveRunning(ctx context.Context, id string, now int64) {
 	if !r.running[id] {
 		return
 	}
@@ -3112,17 +3145,17 @@ func (r *run) leaveRunning(id string, now int64) {
 		}
 		r.idle[id] = true
 	}
-	r.lastChild(id, now)
+	r.lastChild(ctx, id, now)
 }
 
 // lastChild is the last-child rule (childDone): with no child running and no run of this session's, a cover turn the
 // owner stopped ends, any other waits for the report run of id, the child that ended last ("" for none).
-func (r *run) lastChild(id string, now int64) {
+func (r *run) lastChild(ctx context.Context, id string, now int64) {
 	if len(r.running) > 0 || !r.coverOpen() || r.parentRuns {
 		return
 	}
 	if r.turn.interrupted {
-		r.endCover(now)
+		r.endCover(ctx, now)
 		return
 	}
 	r.armReport()
@@ -3153,7 +3186,7 @@ func (r *run) reportDue() {
 	if !r.coverOpen() || r.parentRuns || r.catchingUp {
 		return
 	}
-	r.endCover(time.Now().UnixMilli())
+	r.endCover(r.ctx, time.Now().UnixMilli())
 }
 
 // endCover ends the cover turn as completed, its end marked as the provider's: what it carried is a subagent's work,
@@ -3163,18 +3196,18 @@ func (r *run) reportDue() {
 // The message is settled before the end is built, as on every other end path: a stop takes it back and makes the run
 // its turn (takeBack), and an end built before that would still name the provider, which the host drops as stray while
 // it holds the message's turn open.
-func (r *run) endCover(now int64) {
-	hand := r.settle()
+func (r *run) endCover(ctx context.Context, now int64) {
+	hand := r.settle(ctx)
 	outcome := event.TurnOutcomeCompleted
 	if r.turn.interrupted {
 		outcome = event.TurnOutcomeInterrupted
 	}
 	ds := r.turn.endDrafts(outcome, "", now)
 	if hand {
-		r.handOver(ds, true)
+		r.handOver(ctx, ds, true)
 		return
 	}
-	r.finish(ds, true)
+	r.finish(ctx, ds, true)
 }
 
 // subFrame translates a frame of a subagent session a call of this one started (subagentCall), with or without a turn
@@ -3243,7 +3276,7 @@ func (t *turn) markCounted(id string) (known bool) {
 // A child neither the list nor an ended record answered for may have ended in the break: the catch-up stays due and is
 // read again after the reconnect wait (childRetryC), until the list answers, the record shows the end, or the child's
 // own end frame takes it out of the running set.
-func (r *run) catchUpChildren() {
+func (r *run) catchUpChildren(ctx context.Context) {
 	if !r.childrenUnseen {
 		return
 	}
@@ -3253,8 +3286,8 @@ func (r *run) catchUpChildren() {
 		r.childrenUnseen = false
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.ctx, r.a.cfg.JobListTimeout)
-	jobs, listErr := r.a.cfg.Client.Jobs(ctx, r.sid)
+	lctx, cancel := context.WithTimeout(ctx, r.a.cfg.JobListTimeout)
+	jobs, listErr := r.a.cfg.Client.Jobs(lctx, r.sid)
 	cancel()
 	if listErr != nil {
 		r.a.cfg.Log.Warn("opencode background jobs not listed after a reconnect", "err", listErr)
@@ -3272,11 +3305,11 @@ func (r *run) catchUpChildren() {
 		gone := listErr == nil && !listed[id]
 		if r.subs[id] == nil {
 			if gone {
-				r.leaveRunning(id, time.Now().UnixMilli())
+				r.leaveRunning(ctx, id, time.Now().UnixMilli())
 			}
 			continue
 		}
-		if !r.catchUpChild(id, gone, listErr == nil && listed[id]) {
+		if !r.catchUpChild(ctx, id, gone, listErr == nil && listed[id]) {
 			return
 		}
 	}
@@ -3291,13 +3324,13 @@ func (r *run) catchUpChildren() {
 // no longer holds the child, held that it holds it running. A child whose record ends, or that is gone, ended in the
 // break, unless the list holds it: then the end is an earlier round's, the child was woken again in the break, and its
 // newest execution is read on from there (nextRound). False once the host stopped.
-func (r *run) catchUpChild(id string, gone, held bool) bool {
+func (r *run) catchUpChild(ctx context.Context, id string, gone, held bool) bool {
 	s := r.subs[id]
 	if held {
 		// A round whose start frame the break took runs the task again, as that frame would have (childWoken).
 		r.startJobRow(id)
 	}
-	msgs, err := r.childRecord(id)
+	msgs, err := r.childRecord(ctx, id)
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode subagent messages not read after a reconnect", "session", id, "err", err)
 	}
@@ -3307,7 +3340,7 @@ func (r *run) catchUpChild(id string, gone, held bool) bool {
 		return false
 	}
 	if ended && held {
-		return r.nextRound(id, s)
+		return r.nextRound(ctx, id, s)
 	}
 	if !ended && !gone {
 		return true
@@ -3320,7 +3353,7 @@ func (r *run) catchUpChild(id string, gone, held bool) bool {
 			return false
 		}
 	}
-	r.childDone(id, status, time.Now().UnixMilli())
+	r.childDone(ctx, id, status, time.Now().UnixMilli())
 	return true
 }
 
@@ -3329,8 +3362,8 @@ func (r *run) catchUpChild(id string, gone, held bool) bool {
 // stays running; that execution's first entry, its trigger, finds the round's record from here. A newest execution
 // that ended too (the list read before the end) gives its rows, and the child's own end frame or the next catch-up ends
 // it. False once the host stopped.
-func (r *run) nextRound(id string, s *subagent) bool {
-	msgs, err := r.a.cfg.Client.MessagesOfLastExecution(r.ctx, id)
+func (r *run) nextRound(ctx context.Context, id string, s *subagent) bool {
+	msgs, err := r.a.cfg.Client.MessagesOfLastExecution(ctx, id)
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode subagent messages not read after a reconnect", "session", id, "err", err)
 		return true
@@ -3349,14 +3382,14 @@ func (r *run) nextRound(id string, s *subagent) bool {
 // childRecord is a subagent's record since its round's trigger, oldest first; without a known trigger, or one the list
 // no longer reaches, the entries of its newest execution, running or ended in the break, which is the whole list for a
 // child in its first round (no idle entry before it).
-func (r *run) childRecord(id string) ([]Message, error) {
+func (r *run) childRecord(ctx context.Context, id string) ([]Message, error) {
 	if anchor := r.childAnchors[id]; anchor != "" {
-		msgs, found, err := r.a.cfg.Client.MessagesSince(r.ctx, id, anchor)
+		msgs, found, err := r.a.cfg.Client.MessagesSince(ctx, id, anchor)
 		if err != nil || found {
 			return msgs, err
 		}
 	}
-	return r.a.cfg.Client.MessagesOfLastExecution(r.ctx, id)
+	return r.a.cfg.Client.MessagesOfLastExecution(ctx, id)
 }
 
 // countChild counts a subagent's steps into the turn open now, whichever kind it is, or, with none open, into the carry
@@ -3473,10 +3506,10 @@ func (r *run) oddItem(id string, md ItemMetadata) {
 //
 // A stop that found nothing running (interrupted: false, or the session gone) gets no end frame, which is what clears
 // muting: it is cleared here, and a subagent that still works gets its turn (coverRunning).
-func (r *run) muteRun() {
+func (r *run) muteRun(ctx context.Context) {
 	r.muted = nil
 	r.muting = true
-	ok, err := r.interruptSession(r.ctx)
+	ok, err := r.interruptSession(writes(ctx))
 	switch {
 	case err != nil && !IsNotFound(err):
 		r.a.cfg.Log.Warn("opencode run of a cancelled job not stopped", "err", err)
@@ -3489,7 +3522,7 @@ func (r *run) muteRun() {
 		return
 	}
 	r.muting = false
-	r.coverRunning()
+	r.coverRunning(ctx)
 }
 
 // stopJobs is a background stop: it cancels every background job of the session that still runs and remembers the
@@ -3749,11 +3782,11 @@ func (r *run) shellCall(shell, call string) {
 
 // withJobs puts the job reports a turn's end owes in front of its turn.ended, the last of ds: a job the turn sent to
 // the background then shows in that turn.
-func (r *run) withJobs(ds []event.EventDraft) []event.EventDraft {
+func (r *run) withJobs(ctx context.Context, ds []event.EventDraft) []event.EventDraft {
 	if len(ds) == 0 || ds[len(ds)-1].Kind != event.KindTurnEnded {
 		return ds
 	}
-	jobs := r.jobDrafts()
+	jobs := r.jobDrafts(ctx)
 	if len(jobs) == 0 {
 		return ds
 	}
@@ -3777,11 +3810,11 @@ func (r *run) withJobs(ds []event.EventDraft) []event.EventDraft {
 // read's bound), or from this list missing it twice; once the subagent was deleted, from this list missing it once
 // (orphans). The list holds the jobs of this session and its descendants only, so a shell of any other session
 // is a subagent's, one this life does not know included (an idle subagent's at a life's start).
-func (r *run) jobDrafts() []event.EventDraft {
+func (r *run) jobDrafts(ctx context.Context) []event.EventDraft {
 	if !r.shellSeen && len(r.reported) == 0 && r.jobsListed {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(r.ctx, r.a.cfg.JobListTimeout)
+	ctx, cancel := context.WithTimeout(ctx, r.a.cfg.JobListTimeout)
 	defer cancel()
 	jobs, err := r.a.cfg.Client.Jobs(ctx, r.sid)
 	if err != nil {
@@ -3937,7 +3970,7 @@ func (r *run) childWoken(child, entry string) {
 // whose end reads the job list, and a subagent woken by its result is caught up with the others. Only a result found
 // ends a shell here: this read comes on top of the turns' ends, so counting its misses (missing) would conclude jobs
 // stopped earlier. Nothing is asked with no such shell reported.
-func (r *run) endChildShells() {
+func (r *run) endChildShells(ctx context.Context) {
 	var shells []string
 	for _, id := range slices.Sorted(maps.Keys(r.childShells)) {
 		if r.reported[id] && !r.orphans[id] {
@@ -3947,7 +3980,7 @@ func (r *run) endChildShells() {
 	if len(shells) == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.ctx, r.a.cfg.JobListTimeout)
+	ctx, cancel := context.WithTimeout(ctx, r.a.cfg.JobListTimeout)
 	defer cancel()
 	jobs, err := r.a.cfg.Client.Jobs(ctx, r.sid)
 	if err != nil {
@@ -4132,7 +4165,7 @@ func (r *run) stopGrace() {
 //
 // A turn opened for the subagents' work while a child the stop did not reach still runs is not ended here: that child
 // works on, so the turn carries it, and its end ends the turn interrupted (childDone).
-func (r *run) grace() {
+func (r *run) grace(ctx context.Context) {
 	if r.turn == nil || !r.turn.interrupted {
 		return
 	}
@@ -4142,50 +4175,93 @@ func (r *run) grace() {
 	if r.turn.live {
 		if !r.stopAcked {
 			r.a.cfg.Log.Warn("opencode interrupt not confirmed", "message", r.turn.message)
-			r.endStopped()
+			r.endStopped(ctx)
 			return
 		}
-		r.graceLive()
+		r.graceLive(ctx)
 		return
 	}
 	// The prompt is queued but never ran: cancelling it is what stops the turn, and a cancel that fails leaves the
 	// delivery timeout to decide.
-	if !r.cancelPrompt() {
+	if !r.cancelPrompt(ctx) {
 		r.stopFailed()
 		return
 	}
 	r.a.cfg.Log.Warn("opencode interrupt not confirmed", "message", r.turn.message)
-	r.endTurnWithTools(event.TurnOutcomeInterrupted, "")
+	r.endTurnWithTools(ctx, event.TurnOutcomeInterrupted, "")
 }
 
 // graceLive is the grace of a turn the server acknowledged a stop for: the end frame is lost, so the record decides.
 // While the turn is catching up (a stream that is down always means it is), the catch-up reads that record and its own
 // bound ends the turn. A stream that is up asks the active list: a call that fails or a session that still executes
 // leaves the stop winding down, and the frame it ends with is what ends the turn.
-func (r *run) graceLive() {
+func (r *run) graceLive(ctx context.Context) {
 	t := r.turn
 	if r.catchingUp {
 		r.armGrace()
 		return
 	}
-	runs, ok := r.executeRunning(t)
+	runs, ok := r.executeRunning(ctx, t)
 	if !ok || runs {
 		r.armGrace()
 		return
 	}
 	// Nothing executes, so the end frame was lost: the record holds the end and the rows the stream owes the log.
-	if r.endFromRecord() {
+	if r.endFromRecord(ctx) {
 		return
 	}
 	// No end to end the turn from: the owner's stop still stands.
 	r.a.cfg.Log.Warn("opencode interrupt not confirmed", "message", t.message)
-	r.endStopped()
+	r.endStopped(ctx)
 }
 
 func (r *run) armGiveUp() {
 	r.stopGiveUp()
+	r.giveUpAt = time.Now().Add(r.a.cfg.ResyncTimeout)
 	r.resyncTimer = time.NewTimer(r.a.cfg.ResyncTimeout)
 	r.resyncC = r.resyncTimer.C
+}
+
+// giveUpWrites is how long the writes of a catch-up and of its end may take beyond the bound, all of them together: a
+// prompt is worth taking back when the reads gave out, but not once per call.
+const giveUpWrites = 5 * time.Second
+
+// writesKey carries the context of a catch-up's writes inside the one its reads run with (resync).
+type writesKey struct{}
+
+// writes is the context a write made under ctx runs with: a resync's writes outlast its reads (giveUpWrites), any
+// other context is its own.
+func writes(ctx context.Context) context.Context {
+	if w, ok := ctx.Value(writesKey{}).(context.Context); ok {
+		return w
+	}
+	return ctx
+}
+
+// resync is the context every call of one catch-up shares: it ends when the open turn's catch-up gives up, or, with
+// none under way, ResyncTimeout from now. One budget and not one per call, since the calls run on the loop: the timer
+// that ends the catch-up (resyncC) cannot fire while the loop waits in one, so N calls with a bound each would put the
+// turn's end off N times. A call it cuts off is a failed call like any other.
+func (r *run) resync() (context.Context, context.CancelFunc) {
+	end := r.giveUpAt
+	if end.IsZero() {
+		end = time.Now().Add(r.a.cfg.ResyncTimeout)
+	}
+	wctx, stopWrites := context.WithDeadline(r.ctx, end.Add(giveUpWrites))
+	ctx, stopReads := context.WithDeadline(context.WithValue(wctx, writesKey{}, wctx), end)
+	return ctx, func() {
+		stopReads()
+		stopWrites()
+	}
+}
+
+// budget is resync while a turn catches up, and the run's own context otherwise: for what the loop does beside a
+// reconnect (retries, frames, timers), which holds the catch-up's timer back all the same.
+func (r *run) budget() (context.Context, context.CancelFunc) {
+	if r.giveUpAt.IsZero() {
+		return r.ctx, func() {}
+	}
+	return r.resync()
 }
 
 // stopGiveUp ends the catch-up's two waits: the turn ended, or a read found its record.
@@ -4195,6 +4271,7 @@ func (r *run) stopGiveUp() {
 		r.resyncTimer = nil
 	}
 	r.resyncC, r.resyncRetryC = nil, nil
+	r.giveUpAt = time.Time{}
 }
 
 // endTurnNow closes a turn whose own end arrived — from the stream or from the message list: nothing about it runs
@@ -4221,21 +4298,21 @@ func (r *run) endTurnNow() {
 // endTurnWithTools ends the open turn the way an end frame would: the tools it still holds finish as interrupted
 // first, since the frames that would have finished them will not come. Its execution may still run, so the next post
 // stops it first.
-func (r *run) endTurnWithTools(outcome event.TurnOutcome, code string) {
-	r.endOpen(outcome, code, true)
+func (r *run) endTurnWithTools(ctx context.Context, outcome event.TurnOutcome, code string) {
+	r.endOpen(ctx, outcome, code, true)
 }
 
 // endOpen is endTurnWithTools, with jobs saying whether the end reads the job list: an end reached because the server
 // is unreachable does not wait on it. A message that crossed the run is settled before the end is built (settle).
-func (r *run) endOpen(outcome event.TurnOutcome, code string, jobs bool) {
+func (r *run) endOpen(ctx context.Context, outcome event.TurnOutcome, code string, jobs bool) {
 	if r.turn == nil {
 		return
 	}
-	handOver := r.settle()
+	handOver := r.settle(ctx)
 	ds := r.turn.endDrafts(outcome, code, time.Now().UnixMilli())
 	r.dirty = true
 	if handOver {
-		r.handOver(ds, jobs)
+		r.handOver(ctx, ds, jobs)
 		return
 	}
 	if r.turn.anchor != "" {
@@ -4243,15 +4320,18 @@ func (r *run) endOpen(outcome event.TurnOutcome, code string, jobs bool) {
 		// of an earlier turn may still be the one that executes, and stays known.
 		r.stale = r.turn.anchor
 	}
-	r.finish(ds, jobs)
+	r.finish(ctx, ds, jobs)
 }
 
 // emit passes a draft to the host, giving up when the host stops. A task report behind which the number of running
 // background tasks differs from the one last sent is followed by that number (session.background).
-func (r *run) emit(d event.EventDraft) bool {
+func (r *run) emit(d event.EventDraft) bool { return r.emitIn(r.ctx, d) }
+
+// emitIn is emit, with the context of the calls a turn's end makes for the steers still held.
+func (r *run) emitIn(ctx context.Context, d event.EventDraft) bool {
 	if d.Kind == event.KindTurnEnded && len(r.steers) > 0 {
 		// Every turn's end passes here, whichever path built it: the held steers are settled first.
-		r.steersAtEnd(d)
+		r.steersAtEnd(ctx, d)
 	}
 	select {
 	case r.out <- d:
@@ -4278,9 +4358,12 @@ func (r *run) emit(d event.EventDraft) bool {
 }
 
 // emitAll passes the drafts in order; false once the host stopped, and the rest are dropped.
-func (r *run) emitAll(ds []event.EventDraft) bool {
+func (r *run) emitAll(ds []event.EventDraft) bool { return r.emitEnd(r.ctx, ds) }
+
+// emitEnd is emitAll for drafts that end a turn, ctx bounding the calls that end makes (emitIn).
+func (r *run) emitEnd(ctx context.Context, ds []event.EventDraft) bool {
 	for _, d := range ds {
-		if !r.emit(d) {
+		if !r.emitIn(ctx, d) {
 			return false
 		}
 	}
@@ -4294,11 +4377,11 @@ func (r *run) stopFailed() {
 
 // cancelPrompt takes the open turn's queued prompt back from the server; false when the call failed. A turn the server
 // started queued nothing of Flow's, so there is nothing to take back.
-func (r *run) cancelPrompt() bool {
+func (r *run) cancelPrompt(ctx context.Context) bool {
 	if r.turn.provider {
 		return true
 	}
-	if err := r.a.cfg.Client.CancelPrompt(r.ctx, r.sid, r.turn.prompt); err != nil {
+	if err := r.a.cfg.Client.CancelPrompt(writes(ctx), r.sid, r.turn.prompt); err != nil {
 		r.a.cfg.Log.Warn("opencode prompt not cancelled", "err", err)
 		return false
 	}
@@ -4431,7 +4514,7 @@ func (r *run) switchMode(from, mode event.PermissionMode) error {
 	}
 	r.mode = mode
 	if r.exists() {
-		r.syncPlan()
+		r.syncPlan(r.ctx)
 	}
 	r.modeToChildren(mode)
 	return nil
@@ -4579,7 +4662,7 @@ func (r *run) send(c event.Command) {
 		// The host queues a message while a turn runs, so this is a bug in the host; both the open turn and this
 		// message get their own end, since every message.send has one.
 		r.a.cfg.Log.Error("opencode message.send while a turn runs", "message", m.MessageID)
-		r.endTurnWithTools(event.TurnOutcomeError, adapterkit.CodeStart)
+		r.endTurnWithTools(r.ctx, event.TurnOutcomeError, adapterkit.CodeStart)
 		r.emit(adapterkit.TurnEnded(event.TurnOutcomeError, adapterkit.CodeStart))
 		return
 	}
@@ -4620,7 +4703,7 @@ func (r *run) send(c event.Command) {
 	// server's own stops nothing: that run is the one it goes into, and the flags stay for the post after it.
 	if fresh {
 		// A sweep the life's first connect could not make is tried once more before anything is posted.
-		r.sweepInbox()
+		r.sweepInbox(r.ctx)
 	}
 	if !cross && (fresh || r.dirty || r.unchecked) {
 		if _, err := r.interruptSession(r.ctx); err != nil && !IsNotFound(err) {
@@ -5330,7 +5413,7 @@ func (r *run) adopt() error {
 		if err := r.a.cfg.Client.RemoveInstruction(r.ctx, r.sid, toolsInstructionKey); err != nil {
 			r.a.cfg.Log.Warn("opencode flow tools instruction not removed", "err", err)
 		}
-		r.syncPlan()
+		r.syncPlan(r.ctx)
 		return nil
 	}
 	// A session found again or created again holds whatever entry an earlier life left: this run knows nothing of it.
@@ -5682,11 +5765,11 @@ func (r *run) interrupt(p event.TurnInterrupt) {
 			// The owner's own stop, whatever the adapter stopped the turn for before.
 			r.turn.selfStopped = false
 		}
-		if r.stopOpenTurn() && !r.stopAcked && r.coverOpen() && len(r.running) == 0 && !r.parentRuns {
+		if r.stopOpenTurn(r.ctx) && !r.stopAcked && r.coverOpen() && len(r.running) == 0 && !r.parentRuns {
 			// A cover turn with no child running and no run of the parent's: nothing the stop could end is left, and
 			// the wait for a report run is not the owner's to sit through. The report that run would bring is muted.
 			r.muteReport()
-			r.endCover(time.Now().UnixMilli())
+			r.endCover(r.ctx, time.Now().UnixMilli())
 		}
 		return
 	}
@@ -5705,14 +5788,14 @@ func (r *run) turnShown() bool {
 // that is gone ends the turn here. Every successful call arms a grace: after a stop the server answered with nothing
 // running the grace ends the turn itself, after one it acknowledged it looks at the record before ending it (grace).
 // True when the server answered the call and the turn is still open.
-func (r *run) stopOpenTurn() bool {
+func (r *run) stopOpenTurn(ctx context.Context) bool {
 	if r.turn == nil {
 		return false
 	}
 	r.turn.interrupted = true
 	// The grace of an earlier stop stays armed until this call succeeds: a call that fails must not take away the
 	// bound of a stop the server already took, or a lost end frame leaves the turn open for good.
-	ok, err := r.interruptSession(r.ctx)
+	ok, err := r.interruptSession(writes(ctx))
 	if err != nil {
 		if IsNotFound(err) {
 			r.a.cfg.Log.Warn("opencode interrupt: the session is gone", "err", err)
@@ -5721,7 +5804,7 @@ func (r *run) stopOpenTurn() bool {
 				r.turn.adopt()
 			}
 			// The session is gone, so no job list is asked for either.
-			r.endOpen(event.TurnOutcomeInterrupted, "", false)
+			r.endOpen(ctx, event.TurnOutcomeInterrupted, "", false)
 			return false
 		}
 		// The agent may still be working: ending the turn as interrupted would say it stopped when it did not.
@@ -5740,9 +5823,9 @@ func (r *run) stopOpenTurn() bool {
 // (selfStopped marks it as the adapter's), and then waits for its end frame under the grace like any stopped turn. A
 // session that is gone ends the turn there. A call that fails says nothing to the owner, who stopped nothing: the run
 // goes on as the provider turn it is, and the next post stops the session first.
-func (r *run) selfStop() {
+func (r *run) selfStop(ctx context.Context) {
 	t := r.turn
-	ok, err := r.interruptSession(r.ctx)
+	ok, err := r.interruptSession(writes(ctx))
 	if err != nil && !IsNotFound(err) {
 		r.a.cfg.Log.Warn("opencode run of a message reported not started not stopped", "err", err)
 		r.dirty = true
@@ -5750,7 +5833,7 @@ func (r *run) selfStop() {
 	}
 	t.interrupted, t.selfStopped = true, true
 	if err != nil {
-		r.endOpen(event.TurnOutcomeInterrupted, "", false)
+		r.endOpen(ctx, event.TurnOutcomeInterrupted, "", false)
 		return
 	}
 	r.stopAcked = ok
@@ -5762,11 +5845,11 @@ func (r *run) selfStop() {
 // running never got a stop, so that grace goes before the call, and a call that fails leaves no bound that would call
 // the turn interrupted while it runs. The grace of a stop the server took stays until the call succeeds
 // (stopOpenTurn).
-func (r *run) stopAgain() {
+func (r *run) stopAgain(ctx context.Context) {
 	if !r.stopAcked {
 		r.stopGrace()
 	}
-	r.stopOpenTurn()
+	r.stopOpenTurn(ctx)
 }
 
 // dropPrompts takes back, as the host goes away, every ordinary prompt the server may still hold queued: the open
