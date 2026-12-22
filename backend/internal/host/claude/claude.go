@@ -798,7 +798,8 @@ func (a *Adapter) spawn() (*proc, error) {
 	st := a.cfg.State()
 	a.seq++
 	id := "sidecar-start-" + strconv.FormatInt(a.cfg.Now().UnixNano(), 36) + "-" + strconv.Itoa(a.seq)
-	line, err := StartLine(id, NewStartSpec(a.cfg.Session, st))
+	spec := NewStartSpec(a.cfg.Session, st)
+	line, err := StartLine(id, spec)
 	if err != nil {
 		return nil, err
 	}
@@ -846,7 +847,8 @@ func (a *Adapter) spawn() (*proc, error) {
 	_ = outW.Close()
 	_ = errW.Close()
 	stdin := inW
-	a.cfg.Log.Info("sidecar started", "pid", cmd.Process.Pid, "resume", st.Resume, "record", a.cfg.RecordPath != "")
+	a.cfg.Log.Info("sidecar started", "pid", cmd.Process.Pid, "resume", st.Resume, "record", a.cfg.RecordPath != "",
+		"forkOf", spec.ForkOf, "role", startRole(spec, a.cfg.Session), "cacheCold", st.CacheCold)
 	p := &proc{cmd: cmd, stdin: stdin, stdout: outR, stderr: errR, startID: id, session: a.cfg.Session.ID, drafts: make(chan event.EventDraft, 64),
 		exited: make(chan struct{}), quit: make(chan struct{}), inWake: make(chan struct{}, 1),
 		stderrDone: make(chan struct{}), tailWait: a.cfg.StderrTailWait, log: a.cfg.Log}

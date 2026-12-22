@@ -307,12 +307,12 @@ func gitTop(roots []string, dir string) string {
 	}
 }
 
-// gitDirs are the directories whose push state the course reads: the worktrees, then the clones found. A ship
+// gitDirs are the directories whose push state the course reads: the worktrees, then the clones found. A
 // course reads the turn facts' worktrees (factSource): for a build forked from its spec session, which has none of
 // its own, that session's.
 func (h *Host) gitDirs() []event.WorktreeAdded {
 	wts := h.worktrees
-	if h.course != nil && h.course.Ship() {
+	if h.course != nil {
 		wts = h.factSource()
 	}
 	return append(slices.Clone(wts), h.clones...)

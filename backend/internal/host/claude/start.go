@@ -148,8 +148,8 @@ type Session struct {
 	NoteDirs []string
 	// GuardSocket is the host's own socket for the merge guard (StartSpec.GuardSocket); empty: none.
 	GuardSocket string
-	// ForkOf: a build forked from this spec session (SessionSpec.ForkOf): it starts as the spec session does, so its
-	// requests begin with the same prefix and read the spec session's prompt cache (NewStartSpec).
+	// ForkOf: a build forked from this spec session (SessionSpec.ForkOf): its first start continues that conversation.
+	// A standard build starts as the spec session does, for its prompt cache; an orchestrator keeps its own role.
 	ForkOf string
 	// Shared are the worktrees of the session this one works in (host.Spec.Shared), for the worktree note of a
 	// session that logged none of its own.
@@ -286,6 +286,13 @@ func sessionSpec(spec *StartSpec, s Session, st adapterkit.AgentState) {
 	case s.Spec:
 		spec.RolePrompt, spec.Agents = SpecRole()
 		spec.SpecSession = true
+	case s.ForkOf != "" && s.Role == RoleOrchestrator:
+		// An orchestrator's request can never hit the spec session's prompt cache: other role text, other subagents
+		// in the Agent tool, end_session in the tool set. It keeps its own role text, subagents and policy at every
+		// start, cold resume or not, and forks the conversation on its first start.
+		if !st.Resume {
+			spec.ForkOf = s.ForkOf
+		}
 	case s.ForkOf != "" && st.Resume && st.CacheCold:
 		// A fork's resume whose cache cannot be warm any more (its last turn ended over adapterkit.CacheLife ago):
 		// the whole conversation is read anew whatever the prompt, so it runs on a standard session's role text, as
@@ -345,6 +352,21 @@ func sessionSpec(spec *StartSpec, s Session, st adapterkit.AgentState) {
 		}
 		spec.MCPServers[r.Name] = MCPServer{Type: "http", URL: r.URL, Headers: r.Headers}
 	}
+}
+
+// startRole is the role text a start runs on, as the log names it: "spec", "orchestrator", "chat" or "standard".
+func startRole(spec StartSpec, s Session) string {
+	switch {
+	case spec.Chat:
+		return "chat"
+	case spec.SpecSession:
+		return "spec"
+	case s.Role == RoleOrchestrator:
+		return "orchestrator"
+	case spec.RolePrompt != "":
+		return "spec" // a standard fork on the spec session's role text
+	}
+	return "standard"
 }
 
 // StartLine is the start command as one stdin line, the first the sidecar reads.

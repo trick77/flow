@@ -51,11 +51,14 @@ func (s *syncBuffer) String() string {
 }
 
 type opts struct {
-	flags   []string // fake sidecar flags, after the dump
-	auth    event.ClaudeAuth
-	logPath string
-	dump    string
-	argv    []string
+	flags    []string // fake sidecar flags, after the dump
+	auth     event.ClaudeAuth
+	logPath  string
+	dump     string
+	argv     []string
+	role     string
+	forkOf   string
+	fromSpec bool
 }
 
 type rig struct {
@@ -106,12 +109,13 @@ func newRig(t *testing.T, o opts) *rig {
 		Argv: o.argv, Dir: dir, Env: env,
 		Session: claude.Session{ID: sid, Cwd: dir, ClaudeAuth: o.auth, ClaudeExecutable: layout.ClaudeCLI,
 			SettingsPath: layout.Settings, Version: "1.2.3", MCPCommand: "/opt/flow/releases/1.2.3/flowd",
-			MCPToken: "mcp-token"},
+			MCPToken: "mcp-token", Role: o.role, ForkOf: o.forkOf, FromSpec: o.fromSpec},
 		State: func() adapterkit.AgentState { return h.AgentState() },
 		Log:   log,
 	})
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "demo", Provider: event.ProviderClaude,
-		ClaudeAuth: o.auth, Model: "claude-opus-5-5", Mode: event.PermissionModeAuto, ModeCap: event.PermissionModeAuto},
+		ClaudeAuth: o.auth, Model: "claude-opus-5-5", Mode: event.PermissionModeAuto,
+		ModeCap: event.PermissionModeAuto, Role: o.role, ForkOf: o.forkOf, FromSpec: o.fromSpec},
 		Dir: dir}
 	var err error
 	h, err = openHost(t, host.Config{Spec: spec, LogPath: o.logPath, Adapter: a, Version: "1.2.3", Log: log})
@@ -392,6 +396,34 @@ func TestStartLine_firstStartAndResume(t *testing.T) {
 	s = starts[len(starts)-1]
 	if !s.Resume || s.PriorCostUSD == nil || *s.PriorCostUSD != 1.5 || s.Model != "sonnet" {
 		t.Errorf("start line after a host restart %s", raw(t, s))
+	}
+}
+
+// The sidecar-started journal line names the fork sent on the start and the role text the start runs on: an
+// orchestrator fork runs on its own role, a standard fork on the spec session's, a plain session on the standard one.
+func TestStartLog_forksAndRoles(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		o    opts
+		want string
+	}{
+		{"orchestrator fork", opts{role: claude.RoleOrchestrator, fromSpec: true, forkOf: "spec1"},
+			"forkOf=spec1 role=orchestrator cacheCold=false"},
+		{"standard fork", opts{fromSpec: true, forkOf: "spec1"}, "forkOf=spec1 role=spec cacheCold=false"},
+		{"plain session", opts{}, `forkOf="" role=standard cacheCold=false`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, tc.o)
+			r.send("m1", "hello")
+			waittest.For(t, "sidecar started in the journal", func() bool {
+				return strings.Contains(r.journal.String(), tc.want)
+			})
+			if j := r.journal.String(); !strings.Contains(j, tc.want) {
+				t.Errorf("journal lacks %q:\n%s", tc.want, j)
+			}
+		})
 	}
 }
 
