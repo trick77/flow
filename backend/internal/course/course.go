@@ -271,7 +271,7 @@ type Fold struct {
 	waits      map[string]bool       // wait_for_sessions calls running, by tool id
 	ends       map[string]string     // end_session calls running, by tool id: the session each ends
 	deploys    map[string]deployCall // deploy and deploy_status calls running, by tool id
-	deployRuns map[string]time.Time  // runs a start call of this session answered first, by run id: the call's begin
+	deployRuns map[string]deployCall // runs a start call of this session answered first, by run id: that call
 	lostStart  *deployCall           // the last start whose answer named no run (Flow restarted under it), unclaimed
 	runsSeen   map[string]time.Time  // every run id a deploy answer named, by id: when it was first named
 	deploySeen bool                  // the session called deploy or deploy_status, answered or not (deployShown)
@@ -556,7 +556,7 @@ func New() *Fold {
 	f := &Fold{steps: map[event.CourseStepId]*step{}, unitsOpen: map[string]bool{}, children: map[string]bool{},
 		reviewers: map[string]bool{},
 		implement: map[string]Model{}, sends: map[string]send{}, checkSends: map[string]checkWas{}, waits: map[string]bool{}, ends: map[string]string{}, deploys: map[string]deployCall{},
-		deployRuns: map[string]time.Time{}, runsSeen: map[string]time.Time{},
+		deployRuns: map[string]deployCall{}, runsSeen: map[string]time.Time{},
 		bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
 		pushing: map[string]time.Time{}, backs: map[way]int{}, bgPushes: map[string]bool{},
 		mergedHeads: map[string]string{}, checked: map[string]string{}, pushRepos: map[string]string{},
