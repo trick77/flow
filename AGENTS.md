@@ -15,8 +15,8 @@ Self-hosted: runs Claude Code and OpenCode sessions in sandboxes on a Linux serv
   `docs/ownership.md` (who edits what, build order).
 - `docs/schema.md` = `TestSchemaDoc` golden (in `backend/`: `SCHEMADOC_UPDATE=1 go test ./... -run TestSchemaDoc`);
   regen after a migration or model.go change. model.go holds only row types, each with its `Table:` line.
-- A `docs/*.md` change: `FLOWDOCS_UPDATE=1 go test ./internal/flowdocs/` refreshes the copy the chat answers from
-  (embedded in flowd); its test fails without it.
+- The chat answers from `docs/*.md` embedded in flowd: only the image build and `make build` copy them in, a plain
+  `go build` flowd carries none (warns at start, leaves the sandbox's old docs).
 - Event model source `contract/events.schema.json`, API source `backend/api/openapi.json`; `*.gen.go`/`*.gen.ts`
   come from `internal/contractgen` (`CONTRACTGEN_UPDATE=1 go test ./internal/contractgen/`), never by hand.
   The generator reads a JSON Schema subset and refuses the rest on purpose.

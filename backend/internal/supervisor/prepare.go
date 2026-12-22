@@ -153,7 +153,7 @@ func (s *Supervisor) prepare(configPath string) error {
 	if err := s.unpackSidecar(); err != nil {
 		s.o.Log.Error("unpacking the sidecar bundle", "release", filepath.Dir(s.o.Exe), "err", err)
 	}
-	if err := s.writeDocs(); err != nil {
+	if err := s.writeDocs(flowdocs.Files()); err != nil {
 		s.o.Log.Error("writing Flow's docs", "path", layout.FlowDocs, "err", err)
 	}
 	s.homeDirs()
@@ -161,13 +161,22 @@ func (s *Supervisor) prepare(configPath string) error {
 	return nil
 }
 
-// writeDocs writes Flow's own docs (flowdocs) into layout.FlowDocs, root-owned and readable by the agent (the
-// directory 0755, the files 0644, as the settings layer and the OpenCode plugin): the chat answers questions about
-// Flow from them. The set replaces the directory's content entirely: a file the docs no longer have goes, and a
-// write interrupted mid-way is repaired at the next start, which writes the whole set again. The directory's parent
-// is root's (the work volume's root is 0711), so the agent can neither replace it nor write in it.
-func (s *Supervisor) writeDocs() error {
-	files := flowdocs.Files()
+// writeDocs writes Flow's own docs, the top-level *.md of files (flowdocs), into layout.FlowDocs, root-owned and
+// readable by the agent (the directory 0755, the files 0644, as the settings layer and the OpenCode plugin): the chat
+// answers questions about Flow from them. The set replaces the directory's content entirely: a file the docs no longer
+// have goes, and a write interrupted mid-way is repaired at the next start, which writes the whole set again. A set
+// without any *.md (a flowd built without the docs) leaves the directory as it is: an earlier flowd's docs beat none.
+// The directory's parent is root's (the work volume's root is 0711), so the agent can neither replace it nor write in
+// it.
+func (s *Supervisor) writeDocs(files fs.FS) error {
+	names, err := fs.Glob(files, "*.md")
+	if err != nil {
+		return err
+	}
+	if len(names) == 0 {
+		s.o.Log.Warn("this flowd was built without Flow's docs, leaving the directory as it is", "path", layout.FlowDocs)
+		return nil
+	}
 	dir := s.p(layout.FlowDocs)
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // the agent must read Flow's docs
 		return err
@@ -176,19 +185,15 @@ func (s *Supervisor) writeDocs() error {
 		return err
 	}
 	keep := map[string]bool{}
-	err := fs.WalkDir(files, ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		b, err := fs.ReadFile(files, p)
+	for _, name := range names {
+		b, err := fs.ReadFile(files, name)
 		if err != nil {
 			return err
 		}
-		keep[p] = true
-		return writeRootFile(filepath.Join(dir, p), string(b), 0o644)
-	})
-	if err != nil {
-		return err
+		keep[name] = true
+		if err := writeRootFile(filepath.Join(dir, name), string(b), 0o644); err != nil {
+			return err
+		}
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {

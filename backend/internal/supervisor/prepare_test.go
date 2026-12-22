@@ -7,14 +7,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 
-	"github.com/trick77/flow/internal/flowdocs"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/layout"
@@ -80,19 +79,17 @@ func TestPrepare_settingsAndToken(t *testing.T) {
 	}
 }
 
-// prepare writes Flow's docs into layout.FlowDocs, readable by the agent, and replaces the directory's content: a
-// file an earlier version left there goes, and one missing (a write interrupted mid-way) is written again at the
-// next start.
+// writeDocs writes the set's top-level *.md into layout.FlowDocs, readable by the agent, and replaces the directory's
+// content: a file an earlier version left there goes, and one missing (a write interrupted mid-way) is written again
+// at the next start.
 func TestPrepare_writesFlowDocs(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
-	etc := filepath.Join(root, "etc", "flow")
-	if err := os.MkdirAll(etc, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	cfg := filepath.Join(etc, "flowd.json")
-	if err := os.WriteFile(cfg, []byte(`{"token":"tok"}`), 0o600); err != nil {
-		t.Fatal(err)
+	docs := fstest.MapFS{
+		".gitkeep":        {},
+		"architecture.md": {Data: []byte("# Architecture\n")},
+		"events.md":       {Data: []byte("# Events\n")},
+		"ideas/later.md":  {Data: []byte("# Later\n")},
 	}
 	stale := filepath.Join(root, layout.FlowDocs, "gone.md")
 	if err := os.MkdirAll(filepath.Dir(stale), 0o755); err != nil {
@@ -102,14 +99,10 @@ func TestPrepare_writesFlowDocs(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := New(Options{Root: root, Log: slog.New(slog.NewTextHandler(&lockedBuffer{}, nil))})
-	if err := s.prepare(cfg); err != nil {
+	if err := s.writeDocs(docs); err != nil {
 		t.Fatal(err)
 	}
-	names, err := fs.Glob(flowdocs.Files(), "*.md")
-	if err != nil || len(names) == 0 {
-		t.Fatalf("embedded docs %v, %v", names, err)
-	}
-	for _, name := range names {
+	for _, name := range []string{"architecture.md", "events.md"} {
 		p := filepath.Join(root, layout.FlowDocs, name)
 		fi, err := os.Stat(p)
 		if err != nil {
@@ -119,12 +112,13 @@ func TestPrepare_writesFlowDocs(t *testing.T) {
 		if fi.Mode().Perm() != 0o644 {
 			t.Errorf("%s: %v, want 0644", name, fi.Mode().Perm())
 		}
-		want, err := fs.ReadFile(flowdocs.Files(), name)
-		if err != nil {
-			t.Fatal(err)
+		if b, _ := os.ReadFile(p); string(b) != string(docs[name].Data) { //nolint:gosec // test path
+			t.Errorf("%s: %q, want %q", name, b, docs[name].Data)
 		}
-		if b, _ := os.ReadFile(p); string(b) != string(want) { //nolint:gosec // test path
-			t.Errorf("%s: %d bytes, want the embedded %d", name, len(b), len(want))
+	}
+	for _, name := range []string{".gitkeep", "ideas"} {
+		if _, err := os.Lstat(filepath.Join(root, layout.FlowDocs, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s was written, want only the top-level *.md: %v", name, err)
 		}
 	}
 	if fi, err := os.Stat(root + layout.FlowDocs); err != nil || fi.Mode().Perm() != 0o755 {
@@ -133,14 +127,39 @@ func TestPrepare_writesFlowDocs(t *testing.T) {
 	if _, err := os.Lstat(stale); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("a stale file was kept: %v", err)
 	}
-	if err := os.Remove(filepath.Join(root, layout.FlowDocs, names[0])); err != nil {
+	missing := filepath.Join(root, layout.FlowDocs, "architecture.md")
+	if err := os.Remove(missing); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.prepare(cfg); err != nil {
+	if err := s.writeDocs(docs); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Lstat(filepath.Join(root, layout.FlowDocs, names[0])); err != nil {
+	if _, err := os.Lstat(missing); err != nil {
 		t.Errorf("a missing file was not written again: %v", err)
+	}
+}
+
+// A flowd built without the docs leaves what an earlier one wrote and says so once.
+func TestPrepare_keepsFlowDocsWithoutASet(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	earlier := filepath.Join(root, layout.FlowDocs, "architecture.md")
+	if err := os.MkdirAll(filepath.Dir(earlier), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(earlier, []byte("an earlier version"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	logged := &lockedBuffer{}
+	s := New(Options{Root: root, Log: slog.New(slog.NewTextHandler(logged, nil))})
+	if err := s.writeDocs(fstest.MapFS{".gitkeep": {}}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(earlier); err != nil || string(b) != "an earlier version" { //nolint:gosec // test path
+		t.Errorf("the earlier docs are %q, %v; want them untouched", b, err)
+	}
+	if out := logged.String(); strings.Count(out, "level=WARN") != 1 || !strings.Contains(out, layout.FlowDocs) {
+		t.Errorf("logged %q, want one warning naming %s", out, layout.FlowDocs)
 	}
 }
 

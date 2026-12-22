@@ -12,6 +12,11 @@ sidecar/coverage/
 /backend/flow
 /backend/flowd
 
+# The docs flowd embeds, copied in by the image build and make build; .gitkeep stays tracked so go:embed's dir exists
+# in a fresh clone.
+/backend/internal/flowdocs/docs/*
+!/backend/internal/flowdocs/docs/.gitkeep
+
 # Local data and secrets: compose's bind mount and env file.
 /data/
 .env

@@ -22,6 +22,5 @@ Generated files; their own tests check them:
 
 - `*.gen.go`, `*.gen.ts`
 - `docs/schema.md`
-- `backend/internal/flowdocs/docs/` (copy of `docs/`)
 - `backend/web/dist`
 - Lockfiles: `go.sum`, `package-lock.json`
