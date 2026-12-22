@@ -148,7 +148,7 @@ func (s *Service) deploy(ctx context.Context, r flowdproto.ControlRequest, calle
 		}
 		return s.deployAndWait(ctx, r, caller, in)
 	}
-	return s.deployTargets(ctx, caller.ProjectID)
+	return s.deployTargets(ctx, caller)
 }
 
 // deployAndWait starts the deploy and polls its run every deployPoll until it ended or deployWait passed, both
@@ -168,8 +168,9 @@ func (s *Service) deployAndWait(ctx context.Context, r flowdproto.ControlRequest
 	if err != nil {
 		return "", s.deployErr(ctx, in.Server, err)
 	}
-	s.startedDeploy(caller, run.ID)
 	server := cmp.Or(sv.ID, in.Server)
+	s.startedDeploy(caller, run.ID, flowdproto.Deploy{Server: server, Project: in.Project, Service: in.Service,
+		Version: in.Version})
 	bounded, cancel := context.WithDeadline(ctx, start.Add(deployBound))
 	defer cancel()
 	unreadable := func(err error) string {
@@ -211,40 +212,58 @@ func (s *Service) deployAndWait(ctx context.Context, r flowdproto.ControlRequest
 // signalDeployed tells the signals area of a signal session's deploy that ended in StateDone (SignalDeployed). Only
 // a run the session's own deploy request started counts: one deployAndWait followed to its end (own), and one its
 // status call read done when this session started it. `deploy_status` without arguments lists each target's last
-// run, and an old run read there must not mark the signal deployed.
+// run, and an old run read there must not mark the signal deployed (signalHealthy is the exception).
 func (s *Service) signalDeployed(ctx context.Context, caller Session, run deploy.Run, own bool) {
 	if s.SignalDeployed == nil || caller.SignalTargetID == nil || !run.Ended() || run.State != deploy.StateDone {
 		return
 	}
-	if !own && !s.ownDeploy(caller.ID, run.ID) {
+	if _, started := s.ownDeploy(caller.ID, run.ID); !own && !started {
 		return
 	}
 	s.SignalDeployed(ctx, caller.ID)
 }
 
-// startedDeploy records that caller's own deploy request started run id, so a later status read of that run counts
-// as its deploy (signalDeployed). Signal sessions alone are kept; in memory only, and lost at a restart, where the
+// signalHealthy tells the signals area of a signal session's failed deploy whose target turns out healthy on the
+// version it asked for: the agent stopped waiting before the container came up. The same rule as the course's
+// listedHealthy: the target's last run is the session's own, and only a passed health check proves it.
+func (s *Service) signalHealthy(ctx context.Context, caller Session, pt deploy.ProjectTarget) {
+	t := pt.Target
+	if s.SignalDeployed == nil || caller.SignalTargetID == nil || t.LastDeploy == nil ||
+		t.LastDeploy.State != deploy.StateFailed || t.State != "running" || t.Health != "healthy" {
+		return
+	}
+	in, started := s.ownDeploy(caller.ID, t.LastDeploy.ID)
+	if !started || in.Version == "" || in.Server != pt.Server.ID || in.Project != t.Project || in.Service != t.Service ||
+		strings.TrimPrefix(in.Version, "v") != strings.TrimPrefix(t.Version, "v") {
+		return
+	}
+	s.SignalDeployed(ctx, caller.ID)
+}
+
+// startedDeploy records that caller's own deploy request in started run id, so a later read of that run counts
+// as its deploy (signalDeployed, signalHealthy). Signal sessions alone are kept; in memory only, and lost at a restart, where the
 // run then counts as not deployed: the safe side for a run that may not have been this session's.
-func (s *Service) startedDeploy(caller Session, runID string) {
+func (s *Service) startedDeploy(caller Session, runID string, in flowdproto.Deploy) {
 	if caller.SignalTargetID == nil || runID == "" {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.deploys == nil {
-		s.deploys = map[string]map[string]bool{}
+		s.deploys = map[string]map[string]flowdproto.Deploy{}
 	}
 	if s.deploys[caller.ID] == nil {
-		s.deploys[caller.ID] = map[string]bool{}
+		s.deploys[caller.ID] = map[string]flowdproto.Deploy{}
 	}
-	s.deploys[caller.ID][runID] = true
+	s.deploys[caller.ID][runID] = in
 }
 
-// ownDeploy reports whether session's own deploy request started run id.
-func (s *Service) ownDeploy(sessionID, runID string) bool {
+// ownDeploy is the deploy request of session's that started run id; false: none of its own did.
+func (s *Service) ownDeploy(sessionID, runID string) (flowdproto.Deploy, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.deploys[sessionID][runID]
+	in, ok := s.deploys[sessionID][runID]
+	return in, ok
 }
 
 // forgetDeploys drops the runs remembered for a session that was archived, deleted or ended: nothing of a gone
@@ -262,9 +281,9 @@ func pollFinal(err error) bool {
 		errors.Is(err, deploy.ErrTokenUnreadable)
 }
 
-// deployTargets lists the project's targets, then the servers that could not be asked (by their error code).
-func (s *Service) deployTargets(ctx context.Context, projectID string) (string, error) {
-	targets, failed, err := s.Deploy.Targets(ctx, projectID)
+// deployTargets lists the targets of caller's project, then the servers that could not be asked (by their error code).
+func (s *Service) deployTargets(ctx context.Context, caller Session) (string, error) {
+	targets, failed, err := s.Deploy.Targets(ctx, caller.ProjectID)
 	if err != nil {
 		return "", err
 	}
@@ -280,6 +299,7 @@ func (s *Service) deployTargets(ctx context.Context, projectID string) (string, 
 	}
 	lines := make([]string, 0, len(targets)+len(failed))
 	for _, pt := range targets {
+		s.signalHealthy(ctx, caller, pt)
 		t := pt.Target
 		// Image, version and run id stay one word each: the course reads the line (course's listedTarget).
 		l := fmt.Sprintf("%s %s/%s %s version=%s %s", pt.Server.Name, word(t.Project), word(t.Service), field(t.Image),

@@ -761,9 +761,56 @@ func TestSignalDeployed_ownRunsOnly(t *testing.T) {
 	}
 	mu.Unlock()
 	// A gone session's runs are forgotten with it: no run of it marks anything later.
-	svc.startedDeploy(sig, "d-9")
+	svc.startedDeploy(sig, "d-9", deployWeb)
 	svc.forgetDeploys(sig.ID)
-	if svc.ownDeploy(sig.ID, "d-own") || svc.ownDeploy(sig.ID, "d-9") {
-		t.Error("a gone session's runs were kept")
+	for _, id := range []string{"d-own", "d-9"} {
+		if _, ok := svc.ownDeploy(sig.ID, id); ok {
+			t.Errorf("a gone session's run %s was kept", id)
+		}
+	}
+}
+
+// A signal session's own failed run marks the signal deployed once the list of targets shows its target healthy on
+// the version it asked for; anything less marks nothing.
+func TestSignalDeployed_failedThenHealthy(t *testing.T) {
+	signal := "t1"
+	sig := Session{ID: "sig", ProjectID: "p1", SignalTargetID: &signal}
+	q := flowdproto.ControlRequest{ID: "q1", Created: time.Now()}
+	for name, c := range map[string]struct {
+		change func(*deploy.ProjectTarget)
+		want   int
+	}{
+		"healthy":       {func(*deploy.ProjectTarget) {}, 1},
+		"v prefix":      {func(p *deploy.ProjectTarget) { p.Target.Version = "v1.2.3" }, 1},
+		"unhealthy":     {func(p *deploy.ProjectTarget) { p.Target.Health = "unhealthy" }, 0},
+		"no health":     {func(p *deploy.ProjectTarget) { p.Target.Health = "" }, 0},
+		"other version": {func(p *deploy.ProjectTarget) { p.Target.Version = "1.2.2" }, 0},
+		"no version":    {func(p *deploy.ProjectTarget) { p.Target.Version = "" }, 0},
+		"foreign run":   {func(p *deploy.ProjectTarget) { p.Target.LastDeploy.ID = "d-foreign" }, 0},
+		"no run":        {func(p *deploy.ProjectTarget) { p.Target.LastDeploy = nil }, 0},
+		"other service": {func(p *deploy.ProjectTarget) { p.Target.Service = "api" }, 0},
+		"other server":  {func(p *deploy.ProjectTarget) { p.Server.ID = "sv2" }, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			told := 0
+			svc := &Service{Log: slog.New(slog.DiscardHandler), SignalDeployed: func(context.Context, string) { told++ }}
+			pt := deploy.ProjectTarget{Server: edge, Target: deploy.Target{Project: "app", Service: "web",
+				Image: "ghcr.io/o/app:latest", Version: "1.2.3", State: "running", Health: "healthy", Deployable: true,
+				LastDeploy: &deploy.LastDeploy{ID: "d1", State: deploy.StateFailed}}}
+			c.change(&pt)
+			svc.Deploy = &fakeDeployer{started: run("d1", deploy.StateFailed), targets: []deploy.ProjectTarget{pt}}
+			if _, err := svc.deploy(t.Context(), q, sig, deployWeb); err != nil {
+				t.Fatal(err)
+			}
+			if told != 0 {
+				t.Fatal("the failed run itself was told on")
+			}
+			if _, err := svc.deploy(t.Context(), q, sig, flowdproto.Deploy{}); err != nil {
+				t.Fatal(err)
+			}
+			if told != c.want {
+				t.Errorf("told %d times, want %d", told, c.want)
+			}
+		})
 	}
 }
