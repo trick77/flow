@@ -23,12 +23,10 @@ const (
 	// harnessTimeout bounds the harness list alone in flow_status: the upstream check behind it can be slow, and a
 	// slow one leaves the rest of the answer time to come.
 	harnessTimeout = 5 * time.Second
-	// maxText is the longest answer text, well under two caps. The reply rides one line through three of them:
-	// flowd's control line (supervisor socketMaxLine, 256 KiB), the control reply body flowd accepts (event.MaxLine,
-	// 1 MiB) and the answer line the MCP client reads (mcp maxLine, 4 MiB), the JSON string escaping adding bytes.
-	// And Claude Code caps an MCP tool result at MAX_MCP_OUTPUT_TOKENS (25,000 tokens by default) and truncates what
-	// runs over it: 60 KiB of compact JSON stays under that at the worst bytes per token.
-	maxText = 60 << 10
+	// maxText is the longest answer text. Claude Code stored a 54.6 KB answer in a file instead of showing it to the
+	// model, so the cap stays under that. The lines the reply rides allow far more (the control reply body flowd
+	// accepts, event.MaxLine, is the narrowest at 1 MiB), the JSON string escaping included.
+	maxText = 40 << 10
 	// fitShifts is how often the fit loop halves the caps; past it every cap has long reached zero.
 	fitShifts = 16
 )

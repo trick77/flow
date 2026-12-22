@@ -19,8 +19,8 @@ import (
 	"github.com/trick77/flow/internal/layout"
 )
 
-const previewDescription = "Returns the address under which a dev server you started (`port`) or files you " +
-	"wrote (`paths`) open outside this sandbox. Share that address, never a localhost or 127.0.0.1 one."
+const previewDescription = "Returns the address under which a dev server (`port`) or files you wrote " +
+	"(`paths`) open outside this sandbox. Share that one, never localhost."
 
 const (
 	previewOff = "Previews are not set up on this Flow installation; nothing here can be opened from outside " +
@@ -90,15 +90,12 @@ func (s *server) previewTool() tool {
 		inputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"port": map[string]any{"type": "integer", "minimum": 1, "maximum": 65535,
-					"description": "Port your dev server listens on."},
-				"paths": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
-					"description": "Files to open, absolute or relative to the working directory, inside the " +
-						"session's directory."},
+				"port":  map[string]any{"type": "integer", "minimum": 1, "maximum": 65535},
+				"paths": stringsProp("Files inside the session's directory."),
 				"requests": map[string]any{"type": "integer", "minimum": 1, "maximum": maxPreviewRequests,
-					"description": "List the last n requests browsers made to this session's previews."},
+					"description": "The last n requests browsers made to your previews."},
 				"errors": map[string]any{"type": "boolean",
-					"description": "With requests: only those answered 400 or above."},
+					"description": "With `requests`: only status 400 and above."},
 			},
 			// At least one of them, checked by the handler: the Anthropic API refuses anyOf at the schema's top.
 		},

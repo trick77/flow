@@ -97,9 +97,9 @@ func TestChatTools_usageCostsNamesItsWindow(t *testing.T) {
 		if c.name != "usage_costs" {
 			continue
 		}
-		if !strings.Contains(c.description, "`24h` is today") ||
-			!strings.Contains(c.description, "calendar days ending today") {
-			t.Errorf("usage_costs does not name its window: %q", c.description)
+		text, _ := c.properties["range"].(map[string]any)["description"].(string)
+		if !strings.Contains(text, "`24h` (today)") || !strings.Contains(text, "calendar days ending today") {
+			t.Errorf("usage_costs does not name its window: %q", text)
 		}
 		return
 	}

@@ -769,10 +769,9 @@ func TestDecide_egressBlockedFirst(t *testing.T) {
 	t.Errorf("the blocked host is not among the %d kept: %s", len(got), text)
 }
 
-// The answer stays under the tool result cap Claude Code enforces on an MCP call (MAX_MCP_OUTPUT_TOKENS, 25,000
-// tokens by default, the CLI truncating what runs over it): at the worst bytes per token 60 KiB stays under it.
-func TestMaxText_underTheToolResultCap(t *testing.T) {
-	if maxText > 60<<10 {
-		t.Errorf("maxText %d, over the %d the tool result cap allows", maxText, 60<<10)
+// Claude Code stored a 54.6 KB answer in a file instead of showing it: the cap keeps its distance from that.
+func TestMaxText_shownNotStored(t *testing.T) {
+	if maxText > 40<<10 {
+		t.Errorf("maxText %d, over %d: Claude Code may store the answer instead of showing it", maxText, 40<<10)
 	}
 }

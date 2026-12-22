@@ -2,7 +2,9 @@ package mcp
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -10,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/trick77/ship/kit/waittest"
 
@@ -37,12 +41,13 @@ func TestWaitAnswerReadByTheCourse(t *testing.T) {
 	}
 }
 
-// fakeFlowd is a flowd.sock that records each control request and answers it with reply, one line per connection.
+// fakeFlowd is a flowd.sock that records each control request and answers one per connection: the nth with the nth
+// of answers, every later one with the last.
 type fakeFlowd struct {
-	path  string
-	reply string
-	mu    sync.Mutex
-	reqs  []flowdproto.SocketControl
+	path    string
+	answers []string
+	mu      sync.Mutex
+	reqs    []flowdproto.SocketControl
 }
 
 // shortDir is a temporary directory with a short path: unix socket paths are bounded.
@@ -56,10 +61,17 @@ func shortDir(t *testing.T) string {
 	return dir
 }
 
-// startFlowd listens on a short socket path and serves until the test ends.
+// startFlowd is a flowd answering every request with the line reply.
 func startFlowd(t *testing.T, reply string) *fakeFlowd {
 	t.Helper()
-	f := &fakeFlowd{path: filepath.Join(shortDir(t), "f.sock"), reply: reply}
+	return startFlowdLines(t, reply+"\n")
+}
+
+// startFlowdLines listens on a short socket path and serves until the test ends. The answers go out as given, line
+// end included: "" closes the connection without one, as a flowd that stops does.
+func startFlowdLines(t *testing.T, answers ...string) *fakeFlowd {
+	t.Helper()
+	f := &fakeFlowd{path: filepath.Join(shortDir(t), "f.sock"), answers: answers}
 	ln, err := net.Listen("unix", f.path)
 	if err != nil {
 		t.Fatal(err)
@@ -76,9 +88,10 @@ func startFlowd(t *testing.T, reply string) *fakeFlowd {
 				var req flowdproto.SocketControl
 				_ = json.Unmarshal(line, &req)
 				f.mu.Lock()
+				answer := f.answers[min(len(f.reqs), len(f.answers)-1)]
 				f.reqs = append(f.reqs, req)
 				f.mu.Unlock()
-				_, _ = conn.Write([]byte(f.reply + "\n"))
+				_, _ = conn.Write([]byte(answer))
 			}
 			_ = conn.Close()
 		}
@@ -184,8 +197,10 @@ func TestChildTools(t *testing.T) {
 		{"wait_for_sessions", `{"sessions":["c1","c2"],"any":true,"timeout_seconds":30}`,
 			`[{"session":"c1","title":"A","mode":"plan","status":"done","lastText":"ok"},` +
 				`{"session":"c2","title":"B","mode":"plan","status":"working"}]`,
-			flowdproto.ControlChildWait, `{"sessions":["c1","c2"],"any":true,"timeoutSeconds":30}`,
+			flowdproto.ControlChildWait, `{"sessions":["c1","c2"],"any":true,"timeoutSeconds":600}`,
 			`c1 "A" status=done mode=plan` + "\n  ok\n" + `c2 "B" status=working mode=plan` + "\n" + childStillWorking},
+		{"wait_for_sessions", `{"sessions":["c1"]}`, `[{"session":"c1","title":"A","mode":"plan","status":"done"}]`,
+			flowdproto.ControlChildWait, `{"sessions":["c1"],"timeoutSeconds":600}`, `c1 "A" status=done mode=plan`},
 		{"end_session", `{"session":"c1"}`,
 			`{"session":"c1","title":"T","mode":"plan","status":"idle","ended":true,"lastText":"Done.\nBye."}`,
 			flowdproto.ControlChildEnd, `{"session":"c1"}`,
@@ -200,6 +215,215 @@ func TestChildTools(t *testing.T) {
 			t.Errorf("%s: request %s %s", c.tool, req.Kind, req.Data)
 		}
 		wantText(t, c.tool, res, false, c.want)
+	}
+}
+
+// A review session that still works gets its own hint: wait again or treat it as hanging, never end_session, which only
+// some of the sessions that start reviews are offered.
+func TestWait_reviewStillWorking(t *testing.T) {
+	res, _ := relayed(t, `{"id":"r","data":[{"session":"c1","title":"Review","mode":"plan","status":"working",`+
+		`"reviewRole":"plan-reviewer"}]}`, "wait_for_sessions", `{"sessions":["c1"]}`)
+	wantText(t, "review still working", res, false,
+		`c1 "Review" status=working mode=plan review=plan-reviewer`+"\n"+childReviewWorking)
+	if strings.Contains(res.Content[0].Text, "end_session") {
+		t.Errorf("the answer names end_session: %q", res.Content[0].Text)
+	}
+}
+
+// A connection lost before an answer is asked again: the tool returns the second one's result. flowd had the first
+// request in full (it is recorded), so this is the lost answer too: asking twice for the same wait is harmless.
+func TestWait_asksAgainAfterALostConnection(t *testing.T) {
+	const answer = `{"id":"r","data":[{"session":"c1","title":"A","mode":"plan","status":"done","lastText":"ok"}]}` + "\n"
+	for _, c := range []struct{ name, first string }{
+		{"closed without an answer", ""},
+		{"answer lost on the way", answer[:len(answer)/2]},
+	} {
+		f := startFlowdLines(t, c.first, answer)
+		res := callWith(t, childServer(f.path), toolCall("wait_for_sessions", `{"sessions":["c1"],"any":true}`))
+		wantText(t, c.name, res, false, `c1 "A" status=done mode=plan`+"\n  ok")
+		reqs := f.requests()
+		if len(reqs) != 2 {
+			t.Fatalf("%s: %d requests to flowd, want 2", c.name, len(reqs))
+		}
+		for i, r := range reqs {
+			var w flowdproto.ChildWait
+			if err := json.Unmarshal(r.Data, &w); err != nil {
+				t.Fatal(err)
+			}
+			if r.Kind != flowdproto.ControlChildWait || !slices.Equal(w.Sessions, []string{"c1"}) || !w.Any ||
+				w.TimeoutSeconds < 1 || w.TimeoutSeconds > 600 {
+				t.Errorf("%s: request %d is %s %s", c.name, i+1, r.Kind, r.Data)
+			}
+		}
+	}
+}
+
+// Flow's refusal is an answer: it is not asked again.
+func TestWait_refusalNotRepeated(t *testing.T) {
+	res, _ := relayed(t, `{"id":"r","error":"forbidden","data":"not a session you started"}`, "wait_for_sessions",
+		`{"sessions":["c9"]}`)
+	wantText(t, "refused", res, true, "forbidden: not a session you started")
+}
+
+// A message whose answer got lost is not sent again: the first may have arrived.
+func TestSendMessage_notRepeated(t *testing.T) {
+	f := startFlowdLines(t, "", `{"id":"r"}`+"\n")
+	res := callWith(t, childServer(f.path), toolCall("send_message", `{"session":"c1","text":"Go on."}`))
+	wantText(t, "send_message", res, true, childUnreachable)
+	if n := len(f.requests()); n != 1 {
+		t.Errorf("%d requests to flowd, want 1", n)
+	}
+}
+
+// waitAttempt is one scripted attempt of waitRetry: it takes took, then fails (connected or not) or, with ok, answers.
+type waitAttempt struct {
+	took      time.Duration
+	connected bool
+	ok        bool
+}
+
+var errAttempt = errors.New("attempt failed")
+
+// runWaitRetry runs waitRetry against the script, its last entry repeated, in the bubble's fake time. It returns the
+// remaining time each attempt got, how long the whole took, and waitRetry's results.
+func runWaitRetry(ctx context.Context, budget time.Duration, script ...waitAttempt) (remaining []time.Duration,
+	took time.Duration, reply flowdproto.ControlReply, err error) {
+	start := time.Now()
+	reply, err = waitRetry(ctx, budget, func(ctx context.Context, left time.Duration) (flowdproto.ControlReply, bool,
+		error) {
+		a := script[min(len(remaining), len(script)-1)]
+		remaining = append(remaining, left)
+		select {
+		case <-time.After(a.took):
+		case <-ctx.Done():
+			return flowdproto.ControlReply{}, a.connected, ctx.Err()
+		}
+		if a.ok {
+			return flowdproto.ControlReply{ID: "r"}, true, nil
+		}
+		return flowdproto.ControlReply{}, a.connected, errAttempt
+	})
+	return remaining, time.Since(start), reply, err
+}
+
+func TestWaitRetry(t *testing.T) {
+	const s = time.Second
+	drop, refused := waitAttempt{connected: true}, waitAttempt{}
+	for _, c := range []struct {
+		name     string
+		budget   time.Duration
+		script   []waitAttempt
+		took     time.Duration
+		attempts int
+		ok       bool
+	}{
+		{"answers at once", 600 * s, []waitAttempt{{took: 5 * s, ok: true}}, 5 * s, 1, true},
+		{"a drop, then not reachable, then an answer", 600 * s,
+			[]waitAttempt{{took: 30 * s, connected: true}, refused, refused, {took: 7 * s, ok: true}}, 40 * s, 4, true},
+		{"never reachable", 600 * s, []waitAttempt{refused}, 120 * s, 121, false},
+		{"dropped at once every time", 600 * s, []waitAttempt{drop}, 120 * s, 121, false},
+		// Unreachable from second 50 on: the 50 s before do not count.
+		{"unreachable after a long connection", 600 * s, []waitAttempt{{took: 50 * s, connected: true}, refused},
+			170 * s, 121, false},
+		// Failing from 0 to 100 s, then connected for 10 s: the window starts again at 110 s.
+		{"a connection of 10 s restarts the window", 600 * s, slices.Concat(slices.Repeat([]waitAttempt{refused}, 100),
+			[]waitAttempt{{took: 10 * s, connected: true}, refused}), 230 * s, 221, false},
+		// The same with 9 s: the window goes on from 0 s, so it ends at 120 s.
+		{"a shorter one does not", 600 * s, slices.Concat(slices.Repeat([]waitAttempt{refused}, 100),
+			[]waitAttempt{{took: 9 * s, connected: true}, refused}), 120 * s, 112, false},
+		// A dial that hangs for 10 s reached nothing: it does not count as a connection.
+		{"a slow failure to connect does not", 600 * s, []waitAttempt{{took: 10 * s}}, 120 * s, 11, false},
+		{"budget used up while unreachable", 60 * s, []waitAttempt{refused}, 59 * s, 60, false},
+		{"budget used up by one connection", 600 * s, []waitAttempt{{took: 660 * s, connected: true}}, 660 * s, 1,
+			false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				remaining, took, reply, err := runWaitRetry(t.Context(), c.budget, c.script...)
+				if c.ok != (err == nil) || c.ok != (reply.ID == "r") || !c.ok && !errors.Is(err, errAttempt) {
+					t.Errorf("reply %+v, error %v, want ok %v", reply, err, c.ok)
+				}
+				if len(remaining) != c.attempts || took != c.took {
+					t.Errorf("%d attempts in %v, want %d in %v", len(remaining), took, c.attempts, c.took)
+				}
+				if remaining[0] != c.budget {
+					t.Errorf("first attempt got %v, want the whole budget %v", remaining[0], c.budget)
+				}
+				for i, r := range remaining[1:] {
+					if r <= 0 || r >= remaining[i] {
+						t.Errorf("attempt %d got %v after %v: what is left must shrink and stay above 0", i+2, r,
+							remaining[i])
+					}
+				}
+			})
+		})
+	}
+}
+
+// What is left is the budget less the time gone, pauses included.
+func TestWaitRetry_remaining(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const s = time.Second
+		remaining, _, _, err := runWaitRetry(t.Context(), 600*s, waitAttempt{took: 30 * s, connected: true},
+			waitAttempt{}, waitAttempt{ok: true})
+		if want := []time.Duration{600 * s, 569 * s, 568 * s}; err != nil || !slices.Equal(remaining, want) {
+			t.Errorf("remaining %v (error %v), want %v", remaining, err, want)
+		}
+	})
+}
+
+// A refusal is a reply like any other: returned as is, after one attempt.
+func TestWaitRetry_refusal(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		n := 0
+		reply, err := waitRetry(t.Context(), waitMax, func(context.Context, time.Duration) (flowdproto.ControlReply, bool,
+			error) {
+			n++
+			return flowdproto.ControlReply{Error: "forbidden"}, true, nil
+		})
+		if err != nil || reply.Error != "forbidden" || n != 1 {
+			t.Errorf("reply %+v, error %v after %d attempts", reply, err, n)
+		}
+	})
+}
+
+// The end of the call's ctx ends the wait at that moment, within an attempt and within the pause between two.
+func TestWaitRetry_cancelled(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		after    time.Duration
+		script   waitAttempt
+		attempts int
+	}{
+		{"during an attempt", 40 * time.Second, waitAttempt{took: 600 * time.Second, connected: true}, 1},
+		{"during the pause", 2500 * time.Millisecond, waitAttempt{}, 3},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithTimeout(t.Context(), c.after)
+				defer cancel()
+				remaining, took, _, err := runWaitRetry(ctx, waitMax, c.script)
+				if !errors.Is(err, context.DeadlineExceeded) || took != c.after || len(remaining) != c.attempts {
+					t.Errorf("error %v after %v and %d attempts, want the ctx's after %v and %d", err, took,
+						len(remaining), c.after, c.attempts)
+				}
+			})
+		})
+	}
+}
+
+// create_session offers no provider and no model, and one passed anyway is not relayed.
+func TestCreateSession_noProviderOrModel(t *testing.T) {
+	props := childServer("").createSessionTool().inputSchema["properties"].(map[string]any)
+	for _, name := range []string{"provider", "model"} {
+		if _, ok := props[name]; ok {
+			t.Errorf("create_session offers %q", name)
+		}
+	}
+	_, req := relayed(t, `{"id":"r","data":{"session":"c1","title":"T","mode":"plan","status":"idle"}}`,
+		"create_session", `{"title":"T","prompt":"P","provider":"claude","model":"x"}`)
+	if want := `{"title":"T","prompt":"P","repos":null}`; string(req.Data) != want {
+		t.Errorf("request %s, want %s", req.Data, want)
 	}
 }
 
@@ -234,7 +458,7 @@ func TestChildRefused(t *testing.T) {
 }
 
 // A spec session's server has no switch on (its host sets neither LeadVar nor DeployVar): it starts, messages and
-// waits for its review session, and has neither end_session nor deploy.
+// waits for its review session, and has none of end_session, deploy and deploy_status.
 func TestSpecSessionTools(t *testing.T) {
 	var got []string
 	for _, tl := range newServer("/nonexistent", "s1", "p1", "tok", switches{}).tools {
