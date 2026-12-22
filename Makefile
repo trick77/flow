@@ -12,8 +12,11 @@ fe-build:
 	find backend/web/dist -mindepth 1 ! -name .gitkeep -exec rm -rf {} +
 	cd ui && npm ci && npm run build
 
-# The server with the UI embedded, and flowd for this machine.
+# The server with the UI embedded, and flowd for this machine with the docs
+# embedded: go:embed reaches only files inside the module.
 build: fe-build
+	find backend/internal/flowdocs/docs -mindepth 1 ! -name .gitkeep -delete
+	cp docs/*.md backend/internal/flowdocs/docs/
 	cd backend && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/trick77/ship/kit/version.Version=$$(git rev-parse --short HEAD 2>/dev/null || echo dev)" -o ../bin/flow ./cmd/flow
 	cd backend && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/trick77/ship/kit/version.Version=$$(git rev-parse --short HEAD 2>/dev/null || echo dev)" -o ../bin/flowd ./cmd/flowd
 

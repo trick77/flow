@@ -33,6 +33,10 @@ COPY backend/ ./
 # The context leaves the host's web/dist out (.dockerignore): //go:embed all:dist
 # bakes this stage's build into the binary.
 COPY --from=node /app/backend/web/dist ./web/dist
+# The docs flowd embeds (//go:embed all:docs), left out of the context's backend/ the same way.
+COPY docs/*.md ./internal/flowdocs/docs/
+# flowd compiles without them, and the chat would silently lose its source on Flow.
+RUN test -s internal/flowdocs/docs/architecture.md
 # ship release passes the release version; declared late so a new version
 # rebuilds only the link steps.
 ARG VERSION=dev

@@ -20,3 +20,8 @@ backend/web/dist
 sidecar/node_modules
 sidecar/dist
 sidecar/coverage
+
+# flowd embeds the top-level docs, nothing below them. The host's copy (make build) stays out: a doc since deleted
+# would come in with it.
+!docs/*.md
+backend/internal/flowdocs/docs
