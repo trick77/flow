@@ -393,8 +393,8 @@ func New(cfg Config) (*Host, error) {
 	h.loadSecrets()
 	if courseOn(cfg.Spec) || shipOn(cfg.Spec) {
 		h.course = newCourse(cfg.Spec) // default branches from the logged worktree.added events
-		if s := cfg.Spec.Session; h.course.Ship() && s.ForkOf != "" && !s.Worker() {
-			// A build forked from its spec session logs no worktree.added: it works in the spec's (factSource).
+		if s := cfg.Spec.Session; s.ForkOf != "" && !s.Worker() {
+			// A fork of a spec session logs no worktree.added: it works in the spec's (factSource), its course too.
 			for _, wt := range sharedWorktrees(cfg.Spec.Shared) {
 				h.course.Worktree(&wt)
 			}
@@ -1758,8 +1758,8 @@ var errReportInQueue = &CommandError{Code: hostproto.CodeInvalid, Detail: "a rep
 
 // agentText is the text the adapter gets for m: another session's message and a report carry a first line naming the
 // sender; the owner's own text is unchanged. reports are the reports a child_report message delivers. forkFirst: m is
-// the first message of a build forked from its spec session, whoever sent it and with a spec or none: the agent runs on
-// the spec session's role text, so the note that its rules no longer hold heads it (forkText, forkNote).
+// the first message of a session forked from a spec session, whoever sent it and with a spec or none: the plan is in
+// the conversation it continues, so the note saying where it is heads it (forkText, forkNote).
 func agentText(m event.MessageSend, reports []event.ChildReport, forkFirst bool) string {
 	if forkFirst && m.Origin == event.MessageOriginUser && (m.Spec == nil || m.Spec.Revision == "") {
 		if m.Spec == nil {

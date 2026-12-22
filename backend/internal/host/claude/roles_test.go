@@ -257,6 +257,64 @@ func TestNewStartSpec_forkSharesTheSpecPrefix(t *testing.T) {
 	}
 }
 
+// An orchestrator fork keeps its own role text, subagents and policy at every start, cold resume or not: its request
+// can never hit the spec session's prompt cache. Only its first start forks the conversation.
+func TestNewStartSpec_orchestratorForkKeepsItsRole(t *testing.T) {
+	t.Parallel()
+	wts := []event.WorktreeAdded{
+		{Repo: "trick77/flow", Branch: "flow/login", Path: "/p/sessions/login/flow", BaseRef: "origin/master"},
+		{Repo: "trick77/ship", Branch: "flow/login", Path: "/p/sessions/login/ship", BaseRef: "origin/master"},
+	}
+	agents := []flowdproto.AgentSpec{
+		{Name: "Explore", Model: "claude-sonnet-5-5", Effort: event.EffortLow},
+		{Name: "implementer", Model: "claude-opus-5-5", Effort: event.EffortHigh},
+		{Name: "plan-reviewer", Model: "claude-haiku-5-5", Effort: event.EffortMedium},
+	}
+	wantPrompt, wantDefs, wantPolicy := Role(RoleOrchestrator, agents, true)
+	specPrompt, specDefs := SpecRole()
+	if wantPolicy == nil {
+		t.Fatal("Role returned no subagent policy")
+	}
+	fork := Session{ID: "fork1", Cwd: "/p/sessions/login", Role: RoleOrchestrator, Agents: agents, FromSpec: true,
+		ForkOf: "spec1", Shared: wts, MCPCommand: "/opt/flow/bin/flowd", MCPToken: "token", ProjectID: "p1"}
+	model := "claude-opus-5-5"
+	for _, tc := range []struct {
+		name string
+		st   adapterkit.AgentState
+		want string
+	}{
+		{"first start", adapterkit.AgentState{Model: model, Mode: event.PermissionModeAuto}, "spec1"},
+		{"warm resume", adapterkit.AgentState{Resume: true, Model: model, Mode: event.PermissionModeAuto}, ""},
+		{"cold resume", adapterkit.AgentState{Resume: true, CacheCold: true, Model: model, Mode: event.PermissionModeAuto}, ""},
+	} {
+		got := NewStartSpec(fork, tc.st)
+		if got.RolePrompt != wantPrompt || got.RolePrompt == specPrompt ||
+			!reflect.DeepEqual(got.Agents, wantDefs) || reflect.DeepEqual(got.Agents, specDefs) ||
+			!reflect.DeepEqual(got.SubagentPolicy, wantPolicy) || got.SubagentPolicy == nil ||
+			got.SpecSession || got.ForkOf != tc.want {
+			t.Errorf("%s: forkOf %q, spec %v, role matches role %v, role matches spec %v, agents %v, policy %+v",
+				tc.name, got.ForkOf, got.SpecSession, got.RolePrompt == wantPrompt, got.RolePrompt == specPrompt,
+				got.Agents, got.SubagentPolicy)
+		}
+	}
+}
+
+// The text from a spec names the forked case and the spec file in both orchestrator texts.
+func TestRole_fromSpecIntroForkAndSpecFile(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, text string }{
+		{"subagent", orchestratorSpecPrompt},
+		{"sessions", orchestratorSessionsSpecPrompt},
+	} {
+		for _, want := range []string{"IS the plan", "session forked from the spec session", "plan approved above",
+			"`" + SpecFile + "`"} {
+			if !strings.Contains(tc.text, want) {
+				t.Errorf("%s lacks %q", tc.name, want)
+			}
+		}
+	}
+}
+
 // The start of an orchestrator from a spec carries the text without planning; without the flag the planning one.
 func TestNewStartSpec_fromSpec(t *testing.T) {
 	t.Parallel()

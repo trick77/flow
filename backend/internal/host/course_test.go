@@ -421,6 +421,73 @@ func TestCourse_shipSession(t *testing.T) {
 	}
 }
 
+// An orchestrator forked from its spec session has a course from the spec (spec done) and knows the spec session's
+// shared worktrees: its code review and gate stamps hold a merge until both land.
+func TestCourse_orchestratorForkSharedWorktrees(t *testing.T) {
+	s := orchestrator()
+	s.Session.FromSpec = true
+	s.Session.WorkIn, s.Session.SpecID, s.Session.ForkOf = "spec1", "spec1", "spec1"
+	s.Worktrees = nil
+	s.Shared = []flowdproto.WorktreeState{{Repo: "trick77/toolkit", Branch: "flow/x", Path: "/w/toolkit",
+		BaseRef: "origin/master"}}
+	g := &fakeGit{}
+	g.set(turnfacts.PushState{Head: "c1", Hook: true, Ahead: 1})
+	f := newFake()
+	r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f, Push: g.read})
+	r.waitKind(event.KindCourseUpdated, 1)
+	c := lastCourse(t, r.events())
+	if len(c.Steps) == 0 || c.Steps[0].ID != event.CourseStepIdSpec || c.Steps[0].State != event.CourseStateDone {
+		t.Fatalf("steps %+v, want spec done first", c.Steps)
+	}
+	r.h.mu.Lock()
+	repo := r.h.course.MainRepo()
+	r.h.mu.Unlock()
+	if repo != "trick77/toolkit" {
+		t.Fatalf("course repo %q, want the shared worktree's", repo)
+	}
+	v := r.h.courseCheck("gh pr merge 12 --rebase")
+	if !v.Deny || !strings.Contains(v.Reason, "code review") || !strings.Contains(v.Reason, "gate") {
+		t.Fatalf("verdict %+v, want code review and gate missing", v)
+	}
+	refEvs := r.waitKind(event.KindCourseRefused, 1)
+	var ref event.CourseRefused
+	for _, e := range refEvs {
+		if e.Kind == event.KindCourseRefused {
+			_ = json.Unmarshal(e.Data, &ref)
+		}
+	}
+	if !slices.Contains(ref.Missing, event.CourseStepIdCodeReview) || !slices.Contains(ref.Missing, event.CourseStepIdGate) {
+		t.Fatalf("refusal missing %v", ref.Missing)
+	}
+	// The code review stamp lands.
+	f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "r1", Name: "Skill", Kind: event.ToolKindOther,
+		Input: []byte(`{"skill":"code-review","args":"high"}`)})
+	f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "r1", Status: event.ToolStatusOk, Output: "Result: []"})
+	waittest.For(t, "code review done", func() bool {
+		for _, st := range lastCourse(t, r.events()).Steps {
+			if st.ID == event.CourseStepIdCodeReview && st.State == event.CourseStateDone {
+				return true
+			}
+		}
+		return false
+	})
+	// The gate stamp lands: git says HEAD is pushed and the pre-push hook passed.
+	g.set(turnfacts.PushState{Head: "c1", Pushed: "c1", Hook: true, Ahead: 1})
+	f.out <- draft(event.KindCommitsAdded, event.CommitsAdded{Repo: "trick77/toolkit", Count: 1, Ahead: 1, Head: "c1"})
+	r.waitKind(event.KindCommitsAdded, 1)
+	waittest.For(t, "gate done", func() bool {
+		for _, st := range lastCourse(t, r.events()).Steps {
+			if st.ID == event.CourseStepIdGate && st.State == event.CourseStateDone {
+				return true
+			}
+		}
+		return false
+	})
+	if v := r.h.courseCheck("gh pr merge 12 --rebase"); v.Deny {
+		t.Fatalf("merge refused after review and gate: %+v", v)
+	}
+}
+
 // A build forked from its spec session logs no worktree.added: its ship course takes the spec's worktrees, so a push
 // to their default branch is its merge and git is read in them.
 func TestCourse_shipForkSharedWorktrees(t *testing.T) {

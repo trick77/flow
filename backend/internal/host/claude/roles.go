@@ -141,12 +141,12 @@ const (
 	// so no plan or plan check here. A small correction the owner gives here is followed; a change of scope is a
 	// revision of the spec, which reaches this session as a message.
 	orchestratorSpecIntro = orchestratorHead + "brief, check and commit. " + orchestratorContext +
-		"- Spec: the approved spec in the owner's first message IS the plan, checked and approved in its spec session. " +
+		"- Spec: the approved spec IS the plan: the owner's first message, or in a session forked from the spec " +
+		"session, the plan approved above; word for word also in `" + SpecFile + "` in the worktrees' parent directory. " +
 		"Never plan again: no `ExitPlanMode`, no plan proposal, no plan check. Brief its units from it at once, the " +
 		"waves as its unit table has them. Mock files: `.scratch/mock/` in the worktree's parent directory.\n" +
-		"- Spec wrong or incomplete while you build: a small correction the owner gives here, follow it. A change of " +
-		"scope: stop and tell the owner to revise the spec; the revision reaches you as a message with the revised " +
-		"spec. Never re-plan on your own. Open decisions are the owner's: never resolve one silently.\n"
+		"- Spec wrong: follow corrections. A change of scope: stop and tell the owner to revise the spec; revision " +
+		"comes as a message. Never re-plan. Open decisions are the owner's: never resolve one silently.\n"
 	planCheckRules = "Its brief, all it knows since it has no tools: the owner's request and answers word for word, " +
 		"the whole plan, what `Explore` reported. Judge each objection yourself and work in what holds: no new search " +
 		"for it, no second check, none for a plan revised within the same request.\n"
