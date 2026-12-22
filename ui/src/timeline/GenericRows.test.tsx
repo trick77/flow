@@ -31,7 +31,8 @@ const turn = (events: TypedEvent[]): TypedEvent[] => [
   ),
 ];
 
-// Nothing an agent emits is invisible (docs/events.md, "Pass-through").
+// Nothing an agent emits is invisible (docs/events.md,
+// "Pass-through: nothing an agent emits is swallowed").
 describe("generic rows", () => {
   it("shows a provider message nobody maps by its name, its content on demand", () => {
     show(

@@ -5,7 +5,7 @@ import type { SessionSummary } from "../api/types.gen";
 import { formatDate } from "../i18n/format";
 
 // A spec session and the build it belongs to, as the session list tells it
-// (docs/architecture.md, "Session kind": From a spec, Built, Revision). The
+// (docs/processes.md, Session kind: From a spec, Built, Revision). The
 // server's fields are the only source: builtBy says a spec is built,
 // revisionSentAt that a revision reached its build, revisionOf which build a
 // revision is for.
@@ -112,7 +112,7 @@ export function specLinks(s: S, sessions: readonly S[]): SpecLinks {
 }
 
 // archiveGroup is what an archive of the session takes along, as the server
-// does (docs/architecture.md, "Lifecycles"): a build, its spec and its
+// does (docs/lifecycles.md, "Lifecycles"): a build, its spec and its
 // revisions; an open revision goes alone, a spec not built too. The sessions
 // they started go with them (not listed here).
 export function archiveGroup(id: string, sessions: readonly S[]): string[] {

@@ -870,7 +870,7 @@ export interface CheckRan {
   failed?: CheckFailure[];
 }
 
-/** A shell call flowd's load admission holds before it runs (docs/architecture.md, Load admission). */
+/** A shell call flowd's load admission holds before it runs (docs/transport.md, Load admission). */
 export interface GateQueued {
   toolId: string;
   /** Its place in the queue; 1 runs next. */

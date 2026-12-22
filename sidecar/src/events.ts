@@ -1,5 +1,5 @@
-// The sidecar's two streams, both newline-delimited JSON (docs/architecture.md,
-// "Sidecar stdio"): commands arrive on stdin, one Command per line; Flow
+// The sidecar's two streams, both newline-delimited JSON (docs/processes.md,
+// Adapter boundary): commands arrive on stdin, one Command per line; Flow
 // events leave on stdout as EventDraft lines, which the host numbers and logs.
 // The types are generated from contract/events.schema.json.
 

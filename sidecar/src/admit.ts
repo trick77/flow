@@ -1,4 +1,4 @@
-// Load admission (docs/architecture.md, "Load admission"): before a Bash
+// Load admission (docs/transport.md, Load admission): before a Bash
 // call runs, the PreToolUse hook asks flowd over flowd.sock whether it may
 // start, and keeps the connection (the ticket) open while the command runs;
 // closing it is the release, from which flowd learns the command's weight.

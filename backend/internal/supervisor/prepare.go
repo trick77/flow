@@ -22,7 +22,7 @@ import (
 
 // SettingsLayer is the shared part of the Flow settings layer for Claude Code (layout.Settings), claude.BaseSettings:
 // nothing that changes per session. A session's start sends claude.SettingsLayer, this plus its preferences, inline.
-// docs/architecture.md, "Sandbox layout".
+// docs/transport.md, "Sandbox layout".
 const SettingsLayer = claude.BaseSettings + "\n"
 
 // OpenCodeConfig is Flow's OpenCode config (openCodeConfigPath), which OpenCode merges over the owner's global config
@@ -39,7 +39,7 @@ const SettingsLayer = claude.BaseSettings + "\n"
 // Claude session's start or Sync now). OpenCode 2.4.5 collects `plugins` from every config document rather than
 // letting the later layer replace the list (ConfigPluginSource.scan flatMaps each document's plugins; measured on
 // flow-dev: a plugin in the global config and one in OPENCODE_CONFIG both load, each with its own options), so the
-// owner's plugins stay. `providers` sets apiPrices (below). docs/architecture.md, "Sandbox layout".
+// owner's plugins stay. `providers` sets apiPrices (below). docs/transport.md, "Sandbox layout".
 var OpenCodeConfig = openCodeConfig()
 
 func openCodeConfig() string {

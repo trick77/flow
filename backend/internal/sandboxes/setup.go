@@ -21,7 +21,7 @@ import (
 	"github.com/trick77/flow/internal/sandbox"
 )
 
-// Setup scripts run per repository (docs/architecture.md, "Setup scripts"). flowd reads .flow/setup.sh from the
+// Setup scripts run per repository (docs/projects.md, Setup scripts). flowd reads .flow/setup.sh from the
 // fetched default branch and reports its blob (flowdproto.RepoState.SetupBlob); the job id carries the blob's hash
 // and the row's attempt (layout.SetupJobID), so a changed script or a retry is a new job, and the same id is the same
 // job across Flow's and flowd's restarts. The project_repos row keeps hash, attempt and status (projects.Setup*).

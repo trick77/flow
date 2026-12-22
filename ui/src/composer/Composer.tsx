@@ -91,7 +91,7 @@ export interface FailedSend {
 // agent that can (capability steer) a plain message goes into the running
 // turn instead; Alt+Enter or the button next to send queues it. While the
 // agent waits on a question, the message answers it instead (the reply's
-// text, docs/events.md "question with options, Answer in the composer").
+// text, docs/events.md "Mock elements", Answer in the composer).
 // A "!" typed first switches to bash mode, as in the Claude Code CLI: the
 // text runs as a shell command in the sandbox instead of going to the agent;
 // Esc or Backspace on an empty box leaves it, and so does a sent command.

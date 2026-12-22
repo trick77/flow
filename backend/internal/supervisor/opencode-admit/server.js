@@ -1,4 +1,4 @@
-// Flow's load admission for OpenCode (docs/architecture.md, "Load admission"): before a shell call runs, the
+// Flow's load admission for OpenCode (docs/transport.md, Load admission): before a shell call runs, the
 // execute.before hook asks flowd over flowd.sock (op admit, the session named in the request: every OpenCode session
 // runs in the one opencode serve unit) and keeps the connection (the ticket) open while the command runs. A command
 // that finished writes {"done":true} before the close, so flowd learns its weight; any other end just closes.

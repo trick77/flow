@@ -1,5 +1,5 @@
-// Flow's permission modes and the SDK's (docs/architecture.md, "Mode
-// mapping").
+// Flow's permission modes and the SDK's (docs/processes.md, Mode
+// mapping).
 
 import type { PermissionMode as SDKPermissionMode } from "@anthropic-ai/claude-agent-sdk";
 

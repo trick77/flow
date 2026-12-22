@@ -55,7 +55,7 @@ agent's own word. A step the agent only claims gets no stamp.
 
 ## Built: course stamps and merge guard
 
-The stamps without the floor are built (`docs/architecture.md` "Course and merge guard", mock
+The stamps without the floor are built (`docs/course.md` "Course and merge guard", mock
 `mocks/merge-guard.html`): the station list as the session's content, a refusal card.
 Stamps come from the orchestrator's own log (the `code-review` Skill call, plan approval, implementer runs) and from
 git at check time for the gate; no agent declaration, no MCP budget. Mock round = a cycle's first implementer runs
@@ -69,7 +69,7 @@ on whom it waits (the owner, the gate, or agents at work) and lists the stations
 waited on and no turn runs it offers the next step as buttons (mock accepted, merge, release; release asks twice).
 A complete course folds it to one line.
 
-The floor's four stations are built (`docs/architecture.md` "Course and merge guard"): Planning, Workshop,
+The floor's four stations are built (`docs/course.md` "Course and merge guard"): Planning, Workshop,
 Inspection, Shipping. Inspection holds the code review and the gate, Shipping only the steps the owner's go carries
 (merge, release, deploy). The four replace the strip's three phases (Plan, Code, Ship); a station is one of the four,
 what the paragraph above calls one is a step's pass. They first stood on a slip beside every session's stream

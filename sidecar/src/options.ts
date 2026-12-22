@@ -1,5 +1,5 @@
 // The session specification the host starts the sidecar with, and the SDK
-// options it becomes (docs/architecture.md, "Claude SDK settings").
+// options it becomes (docs/processes.md, Claude SDK settings).
 
 import { realpathSync } from "node:fs";
 import { basename, dirname, resolve, sep } from "node:path";
@@ -883,7 +883,7 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
     env: {
       ...st.env,
       // Flow's settings win over the sidecar's environment: the CLI is the
-      // image's, never updated in place (docs/architecture.md, settings).
+      // image's, never updated in place (docs/transport.md, "Sandbox layout").
       DISABLE_AUTOUPDATER: "1",
       // Flow is the only channel to a session: background sessions, agent
       // teams and plugins installed behind the owner's back would act

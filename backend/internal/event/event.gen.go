@@ -1108,7 +1108,7 @@ type CheckRan struct {
 	Failed []CheckFailure `json:"failed,omitempty"`
 }
 
-// GateQueued: A shell call flowd's load admission holds before it runs (docs/architecture.md, Load admission).
+// GateQueued: A shell call flowd's load admission holds before it runs (docs/transport.md, Load admission).
 type GateQueued struct {
 	ToolID string `json:"toolId"`
 	// Its place in the queue; 1 runs next.

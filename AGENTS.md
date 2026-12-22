@@ -11,8 +11,9 @@ Self-hosted: runs Claude Code and OpenCode sessions in sandboxes on a Linux serv
   Not in Dependabot: its deps are bumped by hand.
 
 ## Contracts
-- `docs/architecture.md` (processes, failures, credentials), `docs/events.md` (event model, provider mappings),
-  `docs/ownership.md` (who edits what, build order).
+- `docs/architecture.md` (components, failures; its table says which `docs/*.md` decides what), `docs/events.md`
+  (event model, provider mappings), `docs/ownership.md` (who edits what, build order).
+- Docs refs: `docs/<file>.md, "Heading"` is tested (`internal/flowdocs`); a paragraph's bold lead goes unquoted, unchecked.
 - `docs/schema.md` = `TestSchemaDoc` golden (in `backend/`: `SCHEMADOC_UPDATE=1 go test ./... -run TestSchemaDoc`);
   regen after a migration or model.go change. model.go holds only row types, each with its `Table:` line.
 - The chat answers from `docs/*.md` embedded in flowd: only the image build and `make build` copy them in, a plain

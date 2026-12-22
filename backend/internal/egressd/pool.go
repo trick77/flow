@@ -1,4 +1,4 @@
-// Package egressd is flowd's side of the sandbox's way out (docs/architecture.md, "Sandbox egress"): the sandbox's
+// Package egressd is flowd's side of the sandbox's way out (docs/network.md, Sandbox egress): the sandbox's
 // DNS answering every public name with a fake address from Pool, the nftables rules that redirect TCP to those
 // addresses to flowd's listener, the listener that turns each such connection into a CONNECT name:port at Flow's
 // proxy, and the switch of the sandbox's resolvers.

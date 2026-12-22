@@ -10,7 +10,7 @@ import (
 	"github.com/trick77/flow/internal/layout"
 )
 
-// Network is how the sandbox is networked (docs/architecture.md, "Sandbox network"): one NIC bridged on a host
+// Network is how the sandbox is networked (docs/network.md, "Sandbox network"): one NIC bridged on a host
 // bridge that Docker created and owns, so Docker provides forwarding, masquerading, the firewalld zone and the
 // separation from other Docker networks. The sandbox has one fixed IPv4 address in Range, which also holds the image
 // builder's (BuilderAddress); Docker allocates its own containers, Flow's among them, from the rest of Subnet. No

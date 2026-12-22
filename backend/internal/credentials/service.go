@@ -17,7 +17,7 @@ import (
 	"github.com/trick77/flow/internal/store"
 )
 
-// Environment variables flowd sets for a kind (docs/architecture.md, "Credentials"); an OpenCode provider key is
+// Environment variables flowd sets for a kind (docs/credentials.md); an OpenCode provider key is
 // <PROVIDER>_API_KEY.
 const (
 	ClaudeTokenEnv = "CLAUDE_CODE_OAUTH_TOKEN" //nolint:gosec // a variable's name, not a credential
