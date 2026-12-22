@@ -348,18 +348,18 @@ func TestResync_openTool(t *testing.T) {
 	}
 }
 
-// A resync replaces the sums per model with the list's in the same pass as the sums, so the entries still add up to
-// them and follow the list's order; a step frame the list already counted changes neither.
+// A resync replaces a step its frame brought with the list's, model and all, so the entries per model still add up to
+// the sums and follow the list's order; a step frame the list already counted changes neither.
 func TestResync_modelsRebuilt(t *testing.T) {
 	t.Parallel()
 	var tr turn
 	through(t, &tr,
-		envOf(t, "session.step.started", `{"assistantMessageID":"msg_a","model":{"id":"from-frame","providerID":"p"}}`),
-		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_a","tokens":{"input":100,"output":10,"reasoning":0,`+
+		envOf(t, "session.step.started", `{"assistantMessageID":"msg_1","model":{"id":"from-frame","providerID":"p"}}`),
+		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_1","tokens":{"input":100,"output":10,"reasoning":0,`+
 			`"cache":{"read":0,"write":0}},"cost":5}`),
 	)
-	if len(tr.models) != 1 || tr.models[0].model != "p/from-frame" {
-		t.Fatalf("frames summed %+v", tr.models)
+	if sum := tr.steps.totals(); len(sum.models) != 1 || sum.models[0].model != "p/from-frame" {
+		t.Fatalf("frames summed %+v", sum.models)
 	}
 
 	costs := []float64{0.25, 0.5, 0.125}
@@ -398,16 +398,106 @@ func TestResync_modelsRebuilt(t *testing.T) {
 	testModelsAddUp(t, te)
 
 	// The step's own end frame, buffered while the list was read: it is counted already, in the sums and per model.
-	before := slices.Clone(tr.models)
-	usageBefore, costBefore := tr.usage, tr.cost
+	before := tr.steps.totals()
 	drafts, _ = through(t, &tr, envOf(t, "session.step.ended",
 		`{"assistantMessageID":"msg_1","tokens":{"input":10,"output":1,"reasoning":0,`+
 			`"cache":{"read":0,"write":0}},"cost":0.25}`))
 	if len(drafts) != 0 {
 		t.Errorf("the counted step's frame: %v", kinds(drafts))
 	}
-	if !slices.Equal(tr.models, before) || tr.usage != usageBefore || tr.cost != costBefore {
-		t.Errorf("the counted step's frame changed the sums: %+v %+v %v, want %+v", tr.models, tr.usage, tr.cost,
-			before)
+	if after := tr.steps.totals(); !slices.Equal(after.models, before.models) || after.usage != before.usage ||
+		after.cost != before.cost {
+		t.Errorf("the counted step's frame changed the sums: %+v, want %+v", after, before)
+	}
+}
+
+// stepEntry is a step's entry in the message list, finished with these input tokens and this cost.
+func stepEntry(id string, input int64, cost float64) Message {
+	return Message{ID: id, Type: "assistant", Done: true, Model: Model{ID: "m", ProviderID: "p"},
+		Tokens: &Tokens{Input: input, Output: 1}, Cost: &cost}
+}
+
+// wantSums fails unless the turn, ended now, reports the usage and cost of steps with this input and cost together,
+// one output token a step.
+func wantSums(t *testing.T, what string, tr *turn, steps, input int64, cost float64) {
+	t.Helper()
+	te := endedOf(t, []event.EventDraft{tr.endedDraft(event.TurnOutcomeCompleted, "")})
+	if steps == 0 {
+		if te.Usage != nil || te.CostUSD != nil || te.Models != nil {
+			t.Errorf("%s: turn.ended %+v, want no usage", what, te)
+		}
+		return
+	}
+	want := event.Usage{InputTokens: input, OutputTokens: steps}
+	if te.Usage == nil || *te.Usage != want || te.CostUSD == nil || *te.CostUSD != cost {
+		t.Errorf("%s: turn.ended %+v, want usage %+v cost %v", what, te, want, cost)
+		return
+	}
+	testModelsAddUp(t, te)
+}
+
+// A step its end frame counted stays in the sums when the list holds its entry unfinished: its frame came already and
+// adds it no second time. Once the list has it finished, it counts once, with the list's values.
+func TestResync_liveStepUnfinishedInRecord(t *testing.T) {
+	t.Parallel()
+	var tr turn
+	through(t, &tr,
+		envOf(t, "session.step.started", `{"assistantMessageID":"msg_2","model":{"id":"m","providerID":"p"}}`),
+		envOf(t, "session.step.ended", `{"assistantMessageID":"msg_2","tokens":{"input":100,"output":1},"cost":0.5}`))
+	streaming := Message{ID: "msg_2", Type: "assistant", Model: Model{ID: "m", ProviderID: "p"}}
+	tr.resync([]Message{stepEntry("msg_1", 10, 0.25), streaming})
+	wantSums(t, "unfinished in the list", &tr, 2, 110, 0.75)
+	tr.resync([]Message{stepEntry("msg_1", 10, 0.25), stepEntry("msg_2", 200, 1)})
+	wantSums(t, "finished in the list", &tr, 2, 210, 1.25)
+}
+
+// The same record read twice gives the same sums.
+func TestResync_twiceCountsOnce(t *testing.T) {
+	t.Parallel()
+	var tr turn
+	for _, what := range []string{"first read", "second read"} {
+		tr.resync([]Message{stepEntry("msg_1", 10, 0.25), stepEntry("msg_2", 20, 0.5)})
+		wantSums(t, what, &tr, 2, 30, 0.75)
+	}
+}
+
+// An entry without an id never counts: nothing would keep the next read from adding it again.
+func TestResync_entryWithoutIDNotCounted(t *testing.T) {
+	t.Parallel()
+	var tr turn
+	for _, what := range []string{"first read", "second read"} {
+		tr.resync([]Message{stepEntry("", 10, 0.25)})
+		wantSums(t, what, &tr, 0, 0, 0)
+	}
+	tr.resync([]Message{stepEntry("", 10, 0.25), stepEntry("msg_1", 20, 0.5)})
+	wantSums(t, "beside a step with one", &tr, 1, 20, 0.5)
+}
+
+// A subagent's record read in two turns of its parent counts in the first only, whether the first took the steps in
+// itself or from the carry; a step new in the second read counts in the second.
+func TestResync_childRecordCountsInFirstTurnOnly(t *testing.T) {
+	t.Parallel()
+	for _, carried := range []bool{false, true} {
+		var r run
+		child := &turn{noContext: true}
+		read := func(msgs ...Message) {
+			child.resyncChild(msgs)
+			r.countChild(&child.steps)
+		}
+		one, two, three := stepEntry("msg_1", 10, 0.25), stepEntry("msg_2", 20, 0.5), stepEntry("msg_3", 40, 1)
+		if carried {
+			read(one, two)
+		}
+		r.turn = &turn{}
+		r.takeCarry()
+		read(one, two)
+		wantSums(t, fmt.Sprintf("first turn (carried %v)", carried), r.turn, 2, 30, 0.75)
+
+		r.turn = &turn{}
+		r.takeCarry()
+		read(one, two)
+		wantSums(t, fmt.Sprintf("second turn (carried %v)", carried), r.turn, 0, 0, 0)
+		read(one, two, three)
+		wantSums(t, fmt.Sprintf("second turn, a new step (carried %v)", carried), r.turn, 1, 40, 1)
 	}
 }

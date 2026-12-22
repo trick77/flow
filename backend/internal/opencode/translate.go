@@ -2,7 +2,6 @@ package opencode
 
 import (
 	"encoding/json"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -10,16 +9,17 @@ import (
 	"github.com/trick77/flow/internal/event"
 )
 
-// turn is what one turn of this session has summed up so far: its usage and cost over the model steps, how many
-// steps reported, and the model the last step ran; models holds the same sums per model. prompt is the id its
-// message was posted under and message is Flow's message id; live turns false until the server delivers that prompt,
-// and interrupted records that the owner asked a stop. tools are the tool calls it started and has not seen finish,
-// cwd is the session's working directory. emitted and finished are what the log already holds of the turn: a frame or
-// a resync that brings the same block or the same call's end again adds nothing.
+// turn is what one turn of this session holds so far: the model steps it counts, whose totals are its usage and cost,
+// and the model the last step ran. prompt is the id its message was posted under and message is Flow's message id; live
+// turns false until the server delivers that prompt, and interrupted records that the owner asked a stop. tools are the
+// tool calls it started and has not seen finish, cwd is the session's working directory. emitted and finished are what
+// the log already holds of the turn: a frame or a resync that brings the same block or the same call's end again adds
+// nothing.
 type turn struct {
-	// sums are the turn's usage, cost and steps; its models one entry per model in the order the models first
-	// appeared.
-	sums
+	// steps are the steps the turn counts: its own, from the step frames and the message list alike, and its
+	// subagents' (countChild, takeCarry). What is in it counts, wherever the record is read from (anchor). A
+	// subagent's translator keeps in it every step it ever saw, across the parent's turns, and hands the new ones on.
+	steps stepLedger
 	model string
 	// stepModels is the model each step reported at its start, by the step's assistant message id: the step's end
 	// frame names no model, so only its start knows which model ran it.
@@ -30,7 +30,8 @@ type turn struct {
 	prompt string
 	// anchor is the inbox id the record finds the turn by: the posted message's, or, in a run the server started, the
 	// id of the synthetic item that set it off (empty until that item's delivery is seen). A run a crossed message went
-	// into keeps its trigger as the anchor, so the record still covers the whole run.
+	// into keeps its trigger as the anchor, so the record still covers the whole run. It says only where the record is
+	// read from, never which steps count.
 	anchor      string
 	message     string
 	live        bool
@@ -55,9 +56,6 @@ type turn struct {
 	// unannounced: a run the server started while steers were held, not announced yet: the first frame that tells says
 	// whether it is a held steer's own turn or a run of the server's (steerRun). Always with provider.
 	unannounced bool
-	// base is what the turn summed before its anchor moved to a later entry (rebase): the record since the new anchor
-	// holds none of those steps, so a resync adds to it instead of starting from nothing.
-	base sums
 
 	tools map[string]*openTool
 	// order is the call ids in the order the tools were started: a map has none, and a turn's open tools finish in
@@ -68,9 +66,6 @@ type turn struct {
 	// finished is the tool calls whose end the log holds. A call leaves tools once it closes, so without this set a
 	// resync could not tell a call it started and ended from one it never saw.
 	finished map[string]bool
-	// counted is the assistant message of every step whose usage the turn took from the message list or a step frame:
-	// that step's end frame, repeated or arriving after the list, must not count the same tokens again.
-	counted map[string]bool
 	// failed is the assistant message of every step whose error the log holds as a notice: the step's frame and the
 	// message list both carry it, and the list is read again at every resync.
 	failed map[string]bool
@@ -96,65 +91,16 @@ type crossing struct {
 	message string
 }
 
-// sums is a turn's usage, cost, step count and sums per model.
-type sums struct {
-	usage  event.Usage
-	cost   float64
-	steps  int
-	models []modelTotal
-}
-
-// add adds o to the sums, o's models merged into the entries of the same model, a model new to the list appended.
-func (s *sums) add(o sums) {
-	addUsage(&s.usage, o.usage)
-	s.cost += o.cost
-	s.steps += o.steps
-	for _, m := range o.models {
-		at := slices.IndexFunc(s.models, func(x modelTotal) bool { return x.model == m.model })
-		if at < 0 {
-			s.models = append(s.models, m)
-			continue
-		}
-		addUsage(&s.models[at].usage, m.usage)
-		s.models[at].cost += m.cost
-		s.models[at].costed = s.models[at].costed || m.costed
-	}
-}
-
-// clone is a copy of the sums whose models list is its own.
-func (s sums) clone() sums {
-	s.models = slices.Clone(s.models)
-	return s
-}
-
-// takeSums is what the turn summed so far, its sums emptied: a subagent's translator hands each step's sums on to the
-// turn that counts them, and keeps none itself.
-func (t *turn) takeSums() sums {
-	s := t.sums
-	t.sums = sums{}
-	return s
-}
-
-// addSums takes sums that ran outside the turn's own session (a subagent's steps) into the turn: into its sums, and
-// into the base a resync adds to, since the record of this session holds none of those steps.
-func (t *turn) addSums(o sums) {
-	if o.steps == 0 {
-		return
-	}
-	t.add(o)
-	t.base.add(o)
-}
-
 // hasCrossed reports whether a message that crossed this run is still waiting for its delivery.
 func (t *turn) hasCrossed() bool { return t.crossed.prompt != "" }
 
 // adopt makes the run the crossed message's own turn: from here it is an ordinary turn of that message, its end is
-// not marked, and its sums so far stay, since the host showed those steps in the message's turn already. The record
-// still finds the run by its trigger, which covers the steps before the message went in too; a run whose trigger was
-// never seen is found by the message from here, and what it summed before is the base the record adds to.
+// not marked, and its steps so far stay, since the host showed them in the message's turn already. The record still
+// finds the run by its trigger, which covers the steps before the message went in too; a run whose trigger was never
+// seen is found by the message from here, and the steps it counted before go on counting.
 func (t *turn) adopt() {
 	if t.anchor == "" {
-		t.rebase(t.crossed.prompt)
+		t.anchor = t.crossed.prompt
 	}
 	t.provider = false
 	t.prompt, t.message = t.crossed.prompt, t.crossed.message
@@ -162,23 +108,16 @@ func (t *turn) adopt() {
 }
 
 // handOff makes the crossed message's turn take the place of a run that ended before it took the message in: the
-// message waits for a run of its own, which the record finds by the message, and the run's sums carry over as the base,
-// since the host showed the run's steps in the message's turn.
+// message waits for a run of its own, which the record finds by the message, and the run's steps stay counted, since the
+// host showed them in the message's turn.
 func (t *turn) handOff() {
-	t.rebase(t.crossed.prompt)
+	t.anchor = t.crossed.prompt
 	t.adopt()
 	t.live = false
 	if t.selfStopped {
 		// The stop was the adapter's, for the run: the message's own run is nothing anyone stopped.
 		t.interrupted, t.selfStopped = false, false
 	}
-}
-
-// rebase moves the record's anchor to a later entry and keeps what the turn summed so far as the base a resync adds
-// to; the same anchor keeps it where it is and only takes the sums in.
-func (t *turn) rebase(anchor string) {
-	t.anchor = anchor
-	t.base = t.clone()
 }
 
 // openTool is one tool call of the turn: the name from the frame that carries it, the input the call was made with,
@@ -188,17 +127,6 @@ type openTool struct {
 	input     json.RawMessage
 	startedMs int64
 	started   bool
-}
-
-// modelTotal is one model's share of a turn's sums: the tokens and cost of the steps that ran on it. A model no step
-// named is the entry with an empty model, which the turn's final model takes over when it lists its models. costed is
-// whether any of the model's steps reported a cost: a model the provider reported none for carries no cost at all, and
-// that is not the same as a cost of zero.
-type modelTotal struct {
-	model  string
-	usage  event.Usage
-	cost   float64
-	costed bool
 }
 
 // translate maps one frame of the turn's session to drafts. ended is true once the frame ends the turn. A frame
@@ -706,17 +634,14 @@ func (t *turn) stepModel(messageID string) string {
 	return t.model
 }
 
-// countStep adds the step a step frame reports to the sums, once: a step the list or an earlier frame already summed
-// adds nothing, as a frame the new stream buffered while the list was read, or the same frame twice, would count its
-// step twice, in the sums and in its model's entry alike. The step is then marked counted. False when the step was
-// counted before: a repeated frame of an older step must not move the context window back either.
+// countStep takes the step a step frame reports into the ledger. A step the list or an earlier frame brought already
+// stays as it is: the frame is one the new stream buffered while the list was read, or the same one twice. False then:
+// a repeated frame of an older step must not move the context window back either.
 func (t *turn) countStep(messageID string, tokens Tokens, cost *float64) bool {
-	if t.counted[messageID] {
+	if t.steps.has(messageID) {
 		return false
 	}
-	t.addStep(t.stepModel(messageID), tokens, cost)
-	t.markCounted(messageID)
-	return true
+	return t.steps.put(messageID, t.stepModel(messageID), tokens, cost)
 }
 
 // limit is the context limit of the model, 0 when unknown.
@@ -748,27 +673,12 @@ func (t *turn) noteContext(step, model string, tokens Tokens) []event.EventDraft
 	return []event.EventDraft{adapterkit.Draft(event.KindContextUpdated, c)}
 }
 
-// addStep adds one step's tokens and cost to the turn's sums and to the entry of the model that ran it, opening that
-// entry at the end of the list the first time the model appears. cost is nil when the provider reported none for the
-// step: it then adds nothing to either cost, and the model's entry stays without one until another step reports one.
-func (t *turn) addStep(model string, tokens Tokens, cost *float64) {
-	step := sums{usage: stepUsage(tokens), steps: 1}
-	total := modelTotal{model: model, usage: step.usage}
-	if cost != nil {
-		step.cost = *cost
-		total.cost, total.costed = *cost, true
-	}
-	step.models = []modelTotal{total}
-	t.add(step)
-}
-
-// modelUsage is the turn's sums per model as turn.ended lists them: one entry per model, in the order the models first
-// appeared, the entries adding up to the turn's own usage and cost. A step that ended before any model was known sits
-// in the empty model's entry, which the turn's final model takes over here: the list covers the turn whole, and only a
-// turn that names no model at all leaves those steps out. A model none of whose steps reported a cost carries none.
-func (t *turn) modelUsage() []event.ModelUsage {
-	totals := make([]modelTotal, len(t.models))
-	copy(totals, t.models)
+// modelUsage is the turn's totals per model as turn.ended lists them: one entry per model, in the order the models
+// first appeared, the entries adding up to the turn's own usage and cost. A step that ended before any model was known
+// sits in the empty model's entry, which the turn's final model takes over here: the list covers the turn whole, and
+// only a turn that names no model at all leaves those steps out. A model none of whose steps reported a cost carries
+// none. totals is changed in place.
+func (t *turn) modelUsage(totals []modelTotal) []event.ModelUsage {
 	var loose modelTotal
 	found := false
 	for i := range totals {
@@ -828,10 +738,9 @@ func (t *turn) endedDraft(outcome event.TurnOutcome, code string) event.EventDra
 	if t.provider {
 		te.Origin = event.TurnOriginProvider
 	}
-	if t.steps > 0 {
-		usage, cost := t.usage, t.cost
-		te.Usage, te.CostUSD = &usage, &cost
-		te.Models = t.modelUsage()
+	if sum := t.steps.totals(); sum.steps > 0 {
+		te.Usage, te.CostUSD = &sum.usage, &sum.cost
+		te.Models = t.modelUsage(sum.models)
 	}
 	if t.context != nil {
 		c := *t.context

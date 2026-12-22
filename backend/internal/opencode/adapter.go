@@ -360,8 +360,8 @@ type run struct {
 	// subs are the subagent sessions a call of this session started, by their ids: the call the child's work nests
 	// under, and the child's own translator (subagentCall, subFrame). nil until a call names one.
 	subs map[string]*subagent
-	// carry is what subagents' steps summed while no turn was open: the next turn the adapter opens takes it in.
-	carry sums
+	// carry is the subagents' steps that came while no turn was open: the next turn the adapter opens takes them in.
+	carry stepLedger
 	// running are the subagent sessions whose execution runs now, by their own start and end frames; parentRuns says
 	// the same of this session's. A child goes on working after the turn that launched it ended, so its work needs a
 	// turn of its own (coverChild).
@@ -569,7 +569,8 @@ type shellAnswer struct {
 
 // subagent is one child session's work as this session shows it: call is the tool call of this session that started
 // the child's current round, and tr translates the child's frames as a turn's are translated. It is a translator only:
-// it opens, ends and anchors nothing, and the sums of its steps go on to the turn that counts them (countChild).
+// it opens, ends and anchors nothing, and its steps go on to the turn that counts them (countChild). It lives across
+// this session's turns, so its ledger knows a step whose record is read again in a later one.
 type subagent struct {
 	call string
 	tr   *turn
@@ -1160,18 +1161,16 @@ func (r *run) coverSettled(ctx context.Context) {
 
 // coverReport takes a report run that began and ended in the break into the open cover turn while a child still runs,
 // so the turn goes on: rest is the run's record from its trigger on (reportRecord), and only the entries before its end
-// are the run's. Its rows and the job ends it holds are emitted, its steps go into the turn's sums, and the sums become
-// the base a later resync adds to, since the turn keeps no anchor that record could be found by.
+// are the run's. Its rows and the job ends it holds are emitted, and its steps go into the turn's ledger, where they
+// stay although the turn keeps no anchor that record could be found by.
 func (r *run) coverReport(rest []Message) {
 	t := r.turn
 	if end := slices.IndexFunc(rest, func(m Message) bool { return m.Type == "idle" }); end >= 0 {
 		rest = rest[:end]
 	}
-	t.rebase(t.anchor)
 	jobs := r.recordJobs(rest)
 	drafts, _ := t.resync(rest)
 	r.wantLimit(t.model)
-	t.rebase(t.anchor)
 	r.emitAll(append(jobs, drafts...))
 }
 
@@ -3232,8 +3231,7 @@ func (r *run) subFrame(env Envelope) bool {
 		// The child's execution ended, not a turn of this session's.
 		drafts = drafts[:len(drafts)-1]
 	}
-	// The translator marked the step counted (countStep), so the record a break makes it read adds it no second time.
-	r.countChild(s.tr.takeSums())
+	r.countChild(&s.tr.steps)
 	r.emitAll(withParent(withoutThinking(drafts), s.call))
 	return true
 }
@@ -3249,19 +3247,6 @@ func withParent(ds []event.EventDraft, call string) []event.EventDraft {
 		ds[i].ParentTool = call
 	}
 	return ds
-}
-
-// markCounted marks a step as summed, so the record adds it no second time; known says it was marked already.
-func (t *turn) markCounted(id string) (known bool) {
-	if id == "" {
-		return false
-	}
-	if t.counted == nil {
-		t.counted = map[string]bool{}
-	}
-	known = t.counted[id]
-	t.counted[id] = true
-	return known
 }
 
 // catchUpChildren reads, after a stream break, the record of every mapped subagent that ran at the break: its rows and
@@ -3335,7 +3320,7 @@ func (r *run) catchUpChild(ctx context.Context, id string, gone, held bool) bool
 		r.a.cfg.Log.Warn("opencode subagent messages not read after a reconnect", "session", id, "err", err)
 	}
 	drafts, ended, outcome := s.tr.resyncChild(msgs)
-	r.countChild(s.tr.takeSums())
+	r.countChild(&s.tr.steps)
 	if !r.emitAll(withParent(withoutThinking(drafts), s.call)) {
 		return false
 	}
@@ -3369,7 +3354,7 @@ func (r *run) nextRound(ctx context.Context, id string, s *subagent) bool {
 		return true
 	}
 	drafts, ended, _ := s.tr.resyncChild(msgs)
-	r.countChild(s.tr.takeSums())
+	r.countChild(&s.tr.steps)
 	if !ended && len(msgs) > 0 {
 		if r.childAnchors == nil {
 			r.childAnchors = map[string]string{}
@@ -3392,24 +3377,25 @@ func (r *run) childRecord(ctx context.Context, id string) ([]Message, error) {
 	return r.a.cfg.Client.MessagesOfLastExecution(ctx, id)
 }
 
-// countChild counts a subagent's steps into the turn open now, whichever kind it is, or, with none open, into the carry
-// the next turn the adapter opens takes in (takeCarry). A run not announced yet (steerRun) takes the carry once it is,
-// and one dropped as empty leaves it for the next.
-func (r *run) countChild(s sums) {
-	if s.steps == 0 {
+// countChild counts the steps new to a subagent's ledger into the turn open now, whichever kind it is, or, with none
+// open, into the carry the next turn the adapter opens takes in (takeCarry). A step handed on once never is again, so
+// the child's record read in a later turn adds nothing there. A run not announced yet (steerRun) takes the carry once it
+// is, and one dropped as empty leaves it for the next.
+func (r *run) countChild(child *stepLedger) {
+	if !child.hasNew() {
 		return
 	}
 	if r.turn != nil && !r.turn.unannounced {
-		r.turn.addSums(s)
+		child.moveNew(&r.turn.steps)
 		return
 	}
-	r.carry.add(s)
+	child.moveNew(&r.carry)
 }
 
 // takeCarry hands the subagents' steps counted while no turn was open to the turn just opened.
 func (r *run) takeCarry() {
-	r.turn.addSums(r.carry)
-	r.carry = sums{}
+	r.carry.moveNew(&r.turn.steps)
+	r.carry = stepLedger{}
 }
 
 // inboxID is the prompt id a session.inbox.delivered frame names.

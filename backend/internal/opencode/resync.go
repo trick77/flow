@@ -21,7 +21,7 @@ import (
 // The record's last step is the context window's value: when that changed it, its context.updated follows the
 // entries' rows, before the turn's end.
 func (t *turn) resync(msgs []Message) (drafts []event.EventDraft, ended bool) {
-	window := t.sumUp(msgs)
+	window := t.recordSteps(msgs)
 	for _, m := range msgs {
 		switch m.Type {
 		case "assistant":
@@ -37,47 +37,30 @@ func (t *turn) resync(msgs []Message) (drafts []event.EventDraft, ended bool) {
 	return append(drafts, window...), false
 }
 
-// sumUp replaces the turn's sums with the message list's: its assistant entries are the steps the turn ran since its
-// anchor, so its usage, cost, step count, model and sums per model are read off them whole, on top of the base the turn
-// summed before its anchor moved (rebase), which the list since the anchor does not hold. What frames summed since the
-// anchor is a subset of the same steps and must not be counted again. A step the turn's interrupt cut off reports no tokens: it
-// counts for nothing, as on the stream. An entry the list has not finished still streams its tokens: it is left to
-// its own session.step.ended frame, which brings the step whole once it ends. The sums stop at the execution's end, as
-// the drafts do: a later turn's entries in the list belong to that turn, not to this one.
+// recordSteps takes the record's finished steps into the turn's ledger, up to the execution's end, as the drafts stop
+// there: a later turn's entries in the list belong to that turn, not to this one. The list's value of a step replaces
+// the one its frame brought. An entry that is not finished, or reports no tokens (a step the turn's interrupt cut off),
+// leaves the ledger alone: the step's own session.step.ended frame brings it whole, or did already, and then it goes on
+// counting. An entry without an id is not counted: the ledger could not tell it from a new step at the next resync
+// (none seen in a recording).
 //
 // An entry that names no model of its own is the model the frames named for that step at its start, else the model the
 // turn runs on at that point, which it was on before the resync at the first entry: the entry does not empty the
 // turn's model. Whichever way an entry's model is found, it is the turn's model from there on: the turn is attributed
 // to its last step, so the sums per model and the turn's own model name the same step as the one that ended it.
 //
-// The returned draft is the context.updated of the record's last step, when that changed the value (recordSteps).
-func (t *turn) sumUp(msgs []Message) []event.EventDraft {
-	t.sums = t.base.clone()
-	return t.recordSteps(msgs, false)
-}
-
-// sumNew adds the record's finished steps the turn has not counted yet to its sums, and leaves the ones it has: a
-// subagent's translator hands every step on as it comes (takeSums), so it holds no sums the record could replace, and a
-// step its frames or an earlier read counted is in its counted set. The models are found as sumUp finds them.
-func (t *turn) sumNew(msgs []Message) {
-	// A subagent's translator reports no context window: there is no draft to keep.
-	_ = t.recordSteps(msgs, true)
-}
-
-// recordSteps walks the record's assistant entries up to the execution's end and adds each finished step to the sums,
-// marking it counted; onlyNew skips a step already counted. The turn's model follows the entries (sumUp). The last step
-// it counted is the context window's value, as a step frame's is (noteContext): its context.updated comes back when
-// that changed the value. The record never moves the value back: its last step is taken when it is the step the value
-// came from or a later one, or when it is new to the turn (counted for the first time here) and the step the value came
-// from does not follow it in the record. A record whose last finished step is older than that step (the newer one
-// still streams there, its frame already counted) leaves the value alone.
-func (t *turn) recordSteps(msgs []Message, onlyNew bool) []event.EventDraft {
+// The record's last finished step is the context window's value, as a step frame's is (noteContext): its
+// context.updated comes back when that changed the value. The record never moves the value back: its last step is taken
+// when it is the step the value came from or a later one, or when it is new to the turn (not in the ledger before) and
+// the step the value came from does not follow it in the record. A record whose last finished step is older than that
+// step (the newer one still streams there, its frame already counted) leaves the value alone.
+func (t *turn) recordSteps(msgs []Message) []event.EventDraft {
 	model := t.model
 	var last *Tokens
 	lastModel, lastID := "", ""
 	// setterSeen: the walk has reached the step the value came from (or the value has none). lastOK is what it was at
-	// the last step, lastKnown whether that step was counted before this walk, and setterLater whether the setter came
-	// after it (still streaming in the record).
+	// the last step, lastKnown whether the ledger held that step before this walk, and setterLater whether the setter
+	// came after it (still streaming in the record).
 	setterSeen := t.contextStep == ""
 	lastOK, lastKnown, setterLater := false, false, false
 	for _, m := range msgs {
@@ -98,14 +81,11 @@ func (t *turn) recordSteps(msgs []Message, onlyNew bool) []event.EventDraft {
 			// stream, where that start advanced it.
 			model = named
 		}
-		if !m.Done || m.Tokens == nil || (onlyNew && t.counted[m.ID]) {
+		if !m.Done || m.Tokens == nil {
 			continue
 		}
-		// The same sum the step frames make, per model too: the entry's model is what the step ran on, which is
-		// the turn's model at that point.
-		t.addStep(model, *m.Tokens, m.Cost)
-		// The step's own end frame may still come: the turn keeps its id so that frame adds nothing.
-		known := t.markCounted(m.ID)
+		// The entry's model is what the step ran on, which is the turn's model at that point.
+		known := m.ID != "" && !t.steps.put(m.ID, model, *m.Tokens, m.Cost)
 		if n := m.Tokens; n.Input+n.Cache.Read+n.Cache.Write > 0 {
 			last, lastModel, lastID = n, model, m.ID
 			lastOK, lastKnown, setterLater = setterSeen, known, false
@@ -119,11 +99,12 @@ func (t *turn) recordSteps(msgs []Message, onlyNew bool) []event.EventDraft {
 }
 
 // resyncChild maps a subagent's record to the drafts the log is missing, as resync does for a turn: msgs are the
-// child's entries since its round's trigger, oldest first. The steps the translator has not counted yet are added to
-// its sums (sumNew), for the caller to hand on. The child's end ends no turn: an idle entry closes the calls the child
-// left open and says the round ended, with the outcome the entry carries.
+// child's entries since its round's trigger, oldest first. Its steps go into the translator's own ledger, whose new ones
+// the caller hands on (countChild). The child's end ends no turn: an idle entry closes the calls the child left open and
+// says the round ended, with the outcome the entry carries.
 func (t *turn) resyncChild(msgs []Message) (drafts []event.EventDraft, ended bool, outcome string) {
-	t.sumNew(msgs)
+	// A subagent's translator reports no context window: there is no draft to keep.
+	_ = t.recordSteps(msgs)
 	for _, m := range msgs {
 		switch m.Type {
 		case "assistant":
