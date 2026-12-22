@@ -199,14 +199,14 @@ export function NetworkPage({
   const blocked = data.rules.filter((r) => r.verdict === "deny");
   const own = data.overview.own;
   const tabs = [
+    [
+      "unapproved",
+      `${t("tabUnapproved")} ${formatNumber(data.unapproved.total)}`,
+    ],
     ["allowed", `${t("tabAllowed")} ${formatNumber(allowed.length)}`],
     [
       "blocked",
       `${t("tabBlocked")} ${formatNumber(blocked.length + own.length)}`,
-    ],
-    [
-      "unapproved",
-      `${t("tabUnapproved")} ${formatNumber(data.unapproved.total)}`,
     ],
     ["recent", `${t("tabRecent")} ${formatNumber(data.log.length)}`],
     [
