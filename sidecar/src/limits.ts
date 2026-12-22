@@ -1,4 +1,4 @@
-// Size limits of the contract (docs/architecture.md, "Crash safety"; the
+// Size limits of the contract (docs/transport.md, Crash safety; the
 // capped fields in contract/events.schema.json). Every size is in UTF-8
 // bytes, never in UTF-16 code units.
 

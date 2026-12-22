@@ -1,7 +1,7 @@
 // Package flowdproto is the Flow↔flowd protocol: HTTP/1.1 with JSON bodies and server-sent events, Flow always the
 // client, over the Incus bridge to the sandbox's flowd on Port. API is the one interface both ends implement: the
 // HTTP client in Flow (flowd runtime area), flowd's core behind its HTTP server, and flowdfake for Flow's tests.
-// docs/architecture.md explains the rules; this file holds the wire names. The control stream (RouteControl,
+// docs/transport.md explains the rules; this file holds the wire names. The control stream (RouteControl,
 // ControlRequest and its data types): flowd raises requests from flowd.sock and serves them, Flow decides them.
 //
 // Authentication: every request carries "Authorization: Bearer <token>", the sandbox's token Flow generated and

@@ -9,7 +9,7 @@ import (
 	"github.com/trick77/flow/internal/mcp"
 )
 
-// Credential variables, one per Claude mode (docs/architecture.md, "Credentials"). flowd puts the session's one
+// Credential variables, one per Claude mode (docs/credentials.md). flowd puts the session's one
 // into the host unit's EnvironmentFile; Env passes exactly that one on.
 const (
 	OAuthTokenVar = "CLAUDE_CODE_OAUTH_TOKEN" //nolint:gosec // a variable's name, not a credential

@@ -4,7 +4,7 @@
 // the agent's word. The session host keeps one Fold per orchestrator session (a spec session's: NewSpec, its first
 // part up to the plan check; an orchestrator's from an approved spec: NewFromSpec, the spec in place of that part),
 // writes course.updated when a stamp
-// changes and asks CheckIn before a merge command runs (docs/architecture.md, "Course and merge guard").
+// changes and asks CheckIn before a merge command runs (docs/course.md, "Course and merge guard").
 //
 // The course is not a line: the owner's look at a mock asks for another round, a plan check's objections send the
 // plan back, a new plan approval after units opens a new cycle, and so does a unit that starts after the merge (a

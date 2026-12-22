@@ -10,7 +10,7 @@ import (
 	"github.com/trick77/flow/internal/sandbox"
 )
 
-// Sandbox network defaults, the layout measured in the lab (docs/architecture.md, "Sandbox network"): the Docker
+// Sandbox network defaults, the layout measured in the lab (docs/network.md, "Sandbox network"): the Docker
 // network flow on bridge flowbr0, Docker's own allocations in 172.30.0.0/24, the sandbox range in the upper half.
 // They must match what deploy/host-setup.sh created, which reads the same variables.
 const (

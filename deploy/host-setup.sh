@@ -6,7 +6,7 @@
 #   sh deploy/host-setup.sh              applies, then verifies
 #   sh deploy/host-teardown.sh           the reverse (see there)
 #
-# What it adds (docs/architecture.md, "Sandbox network"; measured in the lab, flow-net-findings):
+# What it adds (docs/network.md, "Sandbox network"; measured in the lab, flow-net-findings):
 #   1. Docker network $DOCKER_NETWORK on bridge $BRIDGE ($SUBNET, Docker allocating only from $DOCKER_RANGE): Docker
 #      provides forwarding, masquerading, the firewalld zone `docker` and the separation from other Docker networks.
 #   2. firewalld policies flow-sb-host (the sandbox range may not reach the host), flow-sb-docker (nor other

@@ -5,7 +5,7 @@
 //
 // Calls are short: no method holds a connection beyond its own operation. Exec is for bounded administrative
 // commands only (bootstrap, systemctl); every long-lived process runs as a systemd unit inside the sandbox, started
-// by flowd (docs/architecture.md).
+// by flowd (docs/processes.md).
 package sandbox
 
 import (

@@ -1,4 +1,4 @@
-// Package egress is Flow's side of the sandbox's way out (docs/architecture.md, "Sandbox egress"): the one decision
+// Package egress is Flow's side of the sandbox's way out (docs/network.md, Sandbox egress): the one decision
 // over a target host, the proxy every sandbox connection goes through, and the target log.
 package egress
 

@@ -1,5 +1,5 @@
 // Package decisions asks the decision model (internal/decide) one question at the end of a turn: does the agent's
-// final reply leave a decision to the owner (docs/architecture.md, "Course decisions"). A sure yes marks the session
+// final reply leave a decision to the owner (docs/course.md, "Course decisions"). A sure yes marks the session
 // as asking the owner (AsksOwner); every answer is kept, to check the model against the texts it read.
 package decisions
 

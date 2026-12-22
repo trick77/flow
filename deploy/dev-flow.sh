@@ -6,7 +6,7 @@
 #   sh deploy/dev-flow.sh /tmp/flowup     (holds flow, flowd-linux-amd64 and/or flowd-linux-arm64, and sidecar/:
 #                                          package.json, dist/ and the production node_modules)
 #
-# Sandbox egress through Flow (docs/architecture.md, "Sandbox egress"): Flow runs on the host here, so its proxy
+# Sandbox egress through Flow (docs/network.md, Sandbox egress): Flow runs on the host here, so its proxy
 # listens on the bridge's gateway. Add to $ENV_FILE BACKEND_EGRESS_PROXY=1 and BACKEND_EGRESS_LISTEN=172.30.0.1:3128,
 # and let the sandbox reach the gateway's port (flow-sb-host rejects the range):
 #   firewall-cmd --policy=flow-sb-host --add-rich-rule='rule priority="-100" family="ipv4" source

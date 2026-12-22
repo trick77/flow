@@ -1,4 +1,4 @@
-// Merge guard (docs/architecture.md, "Course and merge guard"): before a
+// Merge guard (docs/course.md, "Course and merge guard"): before a
 // Bash call that may merge runs, the PreToolUse hook asks the session host
 // over its own socket (op course_check) and denies the call with the host's
 // sentence when a stamp is missing. Only an orchestrator or spec session's
@@ -148,7 +148,7 @@ export function guardHook(socket: string): HookCallback {
   };
 }
 
-// Spec guard (docs/architecture.md, "Session kind"): a spec session writes a
+// Spec guard (docs/processes.md, Session kind): a spec session writes a
 // checked plan and never commits; its Bash calls that commit, push, merge,
 // tag, rewrite or set aside history, or run `gh pr`/`gh release` are denied,
 // in every mode and for its subagents, without asking anyone. In spirit the
@@ -416,7 +416,7 @@ export function irreversibleMatcher(): HookCallbackMatcher {
   return { matcher: "Bash", hooks: [irreversibleHook()], onFailure: "block" };
 }
 
-// The spec guard's two course rules (docs/architecture.md, "Course and merge
+// The spec guard's two course rules (docs/course.md, "Course and merge
 // guard"), both broken in production while they were role text only: an
 // ExitPlanMode with no ended plan reviewer session call in the course's
 // current cycle (a short

@@ -2367,7 +2367,7 @@ function createFolder(): Folder {
         break;
       case "notice":
         // provider_session is the host's marker that the provider has the
-        // session (docs/architecture.md, "Claude sidecar"), nothing to read.
+        // session (docs/processes.md, Claude sidecar), nothing to read.
         if (e.data.code === "provider_session") break;
         // The agent warns again at every further percent.
         if (e.data.code === "rate_limit_warning") {

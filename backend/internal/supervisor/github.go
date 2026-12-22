@@ -22,7 +22,7 @@ import (
 	"github.com/trick77/flow/internal/layout"
 )
 
-// GitHub delivery in the sandbox (docs/architecture.md, "Credentials, one place in flowd"): git asks flowd for the
+// GitHub delivery in the sandbox (docs/credentials.md, "Credentials, one place in flowd"): git asks flowd for the
 // token on every use through the credential helper (layout.GitCredentialHelper, configured system-wide); gh reads
 // the hosts.yml flowd rewrites on every push. flowd never dials Flow: a renewed token arrives with Flow's next push,
 // and a helper meeting a token that is about to end waits a little for it.

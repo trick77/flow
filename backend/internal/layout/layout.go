@@ -1,5 +1,5 @@
 // Package layout names every path and systemd unit inside the sandbox, so Flow, flowd, the session hosts and the
-// terminals agree on them. docs/architecture.md ("Sandbox layout") gives the reasons.
+// terminals agree on them. docs/transport.md ("Sandbox layout") gives the reasons.
 //
 // Four storage classes, never mixed:
 //   - the sandbox's own root filesystem (lost on a rebuild): flowd state, job logs and results; setup reruns;

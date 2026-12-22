@@ -3,7 +3,7 @@
 // sidecar; stdout carries event drafts, which the host numbers and logs; stderr goes to the unit's journal, capped.
 // The sidecar is started on the first message and again on the next message after it ended, resuming the session;
 // whether to resume, the cost to continue from, model and modes come from the host's log, never from the sidecar.
-// docs/architecture.md ("Process ownership", "Claude SDK settings", "Failures") gives the rules.
+// docs/processes.md (Claude sidecar, Claude SDK settings) and docs/architecture.md ("Failures") give the rules.
 package claude
 
 import (
@@ -161,7 +161,7 @@ type Session struct {
 // BaseSettings is the part of the Flow settings layer every session shares, also written to layout.Settings by flowd:
 // Claude Code's own sandbox off, since the Flow sandbox is the boundary; messages from other sessions refused and
 // Remote Control never started, since Flow is the only channel to a session: anything arriving or steering from
-// elsewhere is invisible to the owner. docs/architecture.md, "Sandbox layout".
+// elsewhere is invisible to the owner. docs/transport.md, "Sandbox layout".
 const BaseSettings = `{"sandbox": {"enabled": false}, "crossSessionInbound": "refuse", "remoteControlAtStartup": false}`
 
 // noAttribution empties both attribution texts and drops the claude.ai session link, what the type definitions say

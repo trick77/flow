@@ -10,8 +10,8 @@ import (
 	"github.com/trick77/flow/internal/sandbox"
 )
 
-// Egress is BACKEND_EGRESS_*: the sandbox reaches the internet through Flow's proxy (docs/architecture.md, "Sandbox
-// egress"). The proxy listens whenever Listen is set, so units started while the switch was on keep their way out
+// Egress is BACKEND_EGRESS_*: the sandbox reaches the internet through Flow's proxy (docs/network.md, Sandbox
+// egress). The proxy listens whenever Listen is set, so units started while the switch was on keep their way out
 // after it went off; On only tells flowd to route the sandbox through it (proxy environment, DNS, interception). Both
 // unset (the default): nothing at all.
 type Egress struct {
