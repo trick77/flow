@@ -492,6 +492,45 @@ function subagentMatcher(
   };
 }
 
+// DEPLOY_STATUS reads deploys: the targets, or one run. It starts nothing.
+export const DEPLOY_STATUS = "mcp__flow__deploy_status";
+// DEPLOY_STATUS_LEAD_ONLY is the reason a subagent reads when refused it.
+export const DEPLOY_STATUS_LEAD_ONLY = "Only the lead reads deploys.";
+
+// deployStatusHook allows the main thread's deploy_status in every mode. The
+// auto mode's classifier refused the read-only list of targets as
+// "destructive" when it was a deploy call without arguments; canUseTool is
+// not asked for what the classifier decides, so the allow has to come from a
+// hook, which settles the call without the classifier (as a subagent launch,
+// see subagentHook). A subagent is refused here too, for the same reason:
+// canUseTool may never hear of its call.
+export function deployStatusHook(): HookCallback {
+  return async (input) => {
+    if (
+      input.hook_event_name !== "PreToolUse" ||
+      input.tool_name !== DEPLOY_STATUS
+    ) {
+      return {};
+    }
+    if (input.agent_id !== undefined) return deny(DEPLOY_STATUS_LEAD_ONLY);
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "allow",
+      },
+    };
+  };
+}
+
+// onFailure block: a failed hook must not let a subagent's call through.
+function deployStatusMatcher(): HookCallbackMatcher {
+  return {
+    matcher: DEPLOY_STATUS,
+    hooks: [deployStatusHook()],
+    onFailure: "block",
+  };
+}
+
 // MOCK_WRITER is a spec session's mock subagent (claude.MockWriter).
 export const MOCK_WRITER = "mock-writer";
 
@@ -861,6 +900,8 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
               : []),
             ...(spec.fromSpec === true ? [fromSpecMatcher()] : []),
             subagentMatcher(spec, st.lostAgents),
+            // A chat has no deploy tools and its own rule above.
+            ...(spec.chat === true ? [] : [deployStatusMatcher()]),
             ...mockWriter,
             ...mockScope,
           ],

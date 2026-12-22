@@ -21,6 +21,6 @@ const FlowNote = "`flow` MCP: `list_projects` when a task spans other repositori
 // text carries it as one of its rules, any other session gets it beside FlowNote while it has the tool.
 const DeployRule = "Deploy (the `deploy` tool, when you have it): a release the owner asked for is deployed too, " +
 	"without asking again; a deploy without a release only on the owner's word. Wait for the release's " +
-	"run (`gh run watch`), a failed one deploys nothing; `deploy` without arguments shows what runs " +
+	"run (`gh run watch`), a failed one deploys nothing; `deploy_status` shows what runs " +
 	"where; then `deploy`, one after another, every deployable target of the released image with the " +
 	"released version, name the others."

@@ -36,6 +36,8 @@ import type {
 import {
   buildOptions,
   chatPermission,
+  DEPLOY_STATUS,
+  DEPLOY_STATUS_LEAD_ONLY,
   type StartAgent,
   type StartSpec,
 } from "./options.js";
@@ -250,6 +252,7 @@ const END_SESSION = "mcp__flow__end_session";
 const LEAD_ONLY: ReadonlyMap<string, string> = new Map([
   [END_SESSION, "Only the lead ends sessions."],
   ["mcp__flow__deploy", "Only the lead deploys."],
+  [DEPLOY_STATUS, DEPLOY_STATUS_LEAD_ONLY],
 ]);
 
 // PLAN_FROM_SUBAGENT is the reason a subagent of a session with a role reads
@@ -2221,12 +2224,18 @@ export class Session {
         p.resolve({ behavior: "deny", message: BAD_SECRET_REQUEST });
         return;
       }
-      // A subagent of any type, Claude Code's own too, ends no session and
-      // deploys nothing: both are the lead's call.
+      // A subagent of any type, Claude Code's own too, ends no session,
+      // deploys nothing and reads no deploy: all are the lead's call.
       const leadOnly = LEAD_ONLY.get(toolName);
       if (!p.main && leadOnly !== undefined) {
         this.turn?.denied.add(opts.toolUseID);
         p.resolve({ behavior: "deny", message: leadOnly });
+        return;
+      }
+      // The lead's only reads: no click in any mode (deployStatusHook allows
+      // it already; this holds where an ask rule still brings it here).
+      if (p.main && toolName === DEPLOY_STATUS) {
+        p.resolve({ behavior: "allow", updatedInput: input });
         return;
       }
       // With a role, the plan the owner sees is the main thread's alone.

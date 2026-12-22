@@ -53,8 +53,9 @@ func provesTarget(c deployCall, output string) bool {
 	return false
 }
 
-// lostAnswer is in the deploy tool's answer when flowd dropped the call unanswered (mcp's childUnreachable): the
-// start may have started a run all the same. A refusal (busy, not deployable, …) started none.
+// lostAnswer is in the deploy tool's answer when the connection to flowd stood and the answer was lost: the start may
+// have started a run all the same. When flowd could not be reached at all, the answer says nothing was started and
+// carries no marker; a refusal (busy, not deployable, …) started none either.
 const lostAnswer = "(flowd_unreachable)"
 
 // runLine is a run as the first line of a deploy answer names it; after is "" when the line has no versions.
@@ -72,7 +73,7 @@ func deployRun(output string) (runLine, bool) {
 	return runLine{id: m[1], state: m[2], server: m[3], project: m[4], service: m[5], after: m[6]}, true
 }
 
-// deployCall is a deploy tool call running: whether it is a start, when it began, and whether it is stale (it began
+// deployCall is a deploy or deploy_status call running: whether it is a start, when it began, and whether it is stale (it began
 // before a release, merge or new cycle that came while it ran). A start keeps the target and version it named.
 type deployCall struct {
 	start                             bool
@@ -81,8 +82,9 @@ type deployCall struct {
 	server, project, service, version string
 }
 
-// deployStarted reads a deploy call's input. A start is a call without id that names a project or a service: the
-// same decision as the server's switch in sessions.(*Service).deploy (an id is a status query, whatever else is set).
+// deployStarted reads a deploy call's input. A start is a call without id that names a project or a service. The
+// targets and a run are read with deploy_status, never a start (its caller clears start); older logs carry both as a
+// deploy call, without arguments and with an id (a status query, whatever else is set).
 func deployStarted(input json.RawMessage, at time.Time) deployCall {
 	var in struct {
 		ID      string `json:"id"`
@@ -211,15 +213,15 @@ func (f *Fold) deployFinished(c deployCall, ok bool, output string, m mark, at t
 	f.finishFrom(event.CourseStepIdDeploy, m, at)
 }
 
-// deployShown reports whether the course lists the deploy step: once the session called deploy in a project with a
-// target. The call alone says nothing: the agent lists the targets after every release, in a project that deploys
-// nowhere too. An answer that proves a target counts without Deployable, which stays false for the host's life when a
+// deployShown reports whether the course lists the deploy step: once the session called deploy or deploy_status in a
+// project with a target. The call alone says nothing: the agent lists the targets (deploy_status, in older logs deploy
+// without arguments) after every release, in a project that deploys nowhere too. An answer that proves a target counts without Deployable, which stays false for the host's life when a
 // deploy server did not answer at its start or the target came later.
 func (f *Fold) deployShown() bool {
 	return f.deploySeen && (f.Deployable || f.targetSeen)
 }
 
-// deploying reports whether tool is a deploy call running.
+// deploying reports whether tool is a deploy or deploy_status call running.
 func (f *Fold) deploying(tool string) bool {
 	_, ok := f.deploys[tool]
 	return ok
