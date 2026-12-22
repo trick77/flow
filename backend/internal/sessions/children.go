@@ -1214,9 +1214,6 @@ func (s *Service) peerSend(ctx context.Context, reqID string, caller, target Ses
 		// Its turn's end is reported to its parent too: a third session woken.
 		return none, apitypes.Fail(apitypes.ErrorCodeForbidden, "session "+target.ID+" was started by session "+
 			*target.ParentID+": message that session")
-	case ModeRank(event.PermissionMode(target.Mode)) > ModeRank(event.PermissionMode(caller.Mode)):
-		return none, apitypes.Fail(apitypes.ErrorCodeForbidden, "session "+target.ID+" runs in mode "+target.Mode+
-			", above this session's")
 	}
 	if field, ok := ValidMessage(reqID, text); !ok {
 		return none, refuse("the message's %s is blank or too long", field)
