@@ -63,16 +63,16 @@ const (
 	// ReportVar, set to anything, adds report_run to the tools. Both adapters set it for a session a schedule
 	// started (SessionSpec.ScheduleRun). LeadVar wins over it: the two are never offered together.
 	ReportVar = "BACKEND_MCP_REPORT"
-	// DeployVar, set to anything, adds deploy to the tools. Both adapters set it for a session no session started,
+	// DeployVar, set to anything, adds deploy and deploy_status to the tools. Both adapters set it for a session no session started,
 	// while a deploy server is registered (SessionSpec.Deploy).
 	DeployVar = "BACKEND_MCP_DEPLOY"
 	// ChildVar, set to anything, marks a session another session started (SessionSpec.ParentID): Flow refuses it
-	// create_session, wait_for_sessions, end_session, report_run and deploy (childCaller), so it is offered none of
-	// them; send_message, get_status and list_sessions stay. Both adapters set it; it wins over LeadVar, ReportVar and
-	// DeployVar.
+	// create_session, wait_for_sessions, end_session, report_run, deploy and deploy_status (childCaller), so it is
+	// offered none of them; send_message, get_status and list_sessions stay. Both adapters set it; it wins over
+	// LeadVar, ReportVar and DeployVar.
 	ChildVar = "BACKEND_MCP_CHILD"
-	// ChatVar, set only for the Flow chat, marks its server: it then serves only the chat's read-only tools and none
-	// of the others.
+	// ChatVar, set only for the Flow chat, marks its server: it then serves only the chat's tools and none of the
+	// others. They read, except propose_action, which stores a proposal only the owner applies.
 	ChatVar = "BACKEND_MCP_CHAT"
 )
 
@@ -122,10 +122,11 @@ func serverFromEnv(projectsFile string, getenv func(string) string) *server {
 }
 
 // newServer builds the server; plan adds propose_plan to its tools, lead end_session, report report_run, deploy
-// deploy. With lead, report adds nothing: a schedule starts no orchestrator, and every switch at once would pass the
-// tool count agreed. child leaves out what Flow refuses a started session: create_session, wait_for_sessions,
-// end_session, report_run and deploy; it may still message and read sessions. chat replaces the tools with the chat's
-// read-only ones (chatTools) and wins over every other switch: no base tools.
+// deploy and deploy_status. With lead, report adds nothing: a schedule starts no orchestrator, and every switch at once
+// would pass the tool count agreed. child leaves out what Flow refuses a started session: create_session,
+// wait_for_sessions, end_session, report_run, deploy and deploy_status; it may still message and read sessions. chat
+// replaces the tools with the chat's (chatTools: they read, except propose_action, which stores a proposal only the
+// owner applies) and wins over every other switch: no base tools.
 func newServer(projectsFile, sessionID, projectID, token string, sw switches) *server {
 	s := &server{projectsFile: projectsFile, secretFile: layout.SecretFile, previewFile: layout.PreviewFile,
 		specFile: layout.SessionSpecFile, socket: layout.FlowdSocket, sessionID: sessionID, projectID: projectID,
@@ -148,7 +149,7 @@ func newServer(projectsFile, sessionID, projectID, token string, sw switches) *s
 			s.tools = append(s.tools, s.reportRunTool())
 		}
 		if sw.deploy {
-			s.tools = append(s.tools, s.deployTool())
+			s.tools = append(s.tools, s.deployTool(), s.deployStatusTool())
 		}
 	}
 	if sw.plan {

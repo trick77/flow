@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"slices"
@@ -28,13 +29,12 @@ const (
 	childNoSession   = "This session cannot start sessions."
 	childBadReply    = "Flow's answer cannot be read."
 	childCreateArgs  = "The arguments do not fit: `title` and `prompt` are non-empty strings, `repos` an array of " +
-		"strings, `provider`, `model`, `mode`, `role` and `kind` strings."
+		"strings, `mode`, `role` and `kind` strings."
 	childSendArgs   = "The arguments do not fit: `session` and `text` are non-empty strings."
 	childStatusArgs = "The arguments do not fit: `session` is a non-empty string."
 	childListArgs   = "The arguments do not fit: `scope` is \"started\" or \"all\", `query` a string."
-	childWaitArgs   = "The arguments do not fit: `sessions` is a non-empty array of strings, `any` a boolean, " +
-		"`timeout_seconds` an integer."
-	childCreated = "It reports back as a message when its turn ends. Do not poll; end your turn when nothing " +
+	childWaitArgs   = "The arguments do not fit: `sessions` is a non-empty array of strings, `any` a boolean."
+	childCreated    = "It reports back as a message when its turn ends. Do not poll; end your turn when nothing " +
 		"else is left to do."
 	childHandoffCreated = "It is the owner's: no report, do not wait for it. Tell the owner it started."
 	childReviewCreated  = "It checks the plan and sends no report. Call `wait_for_sessions` with it in this " +
@@ -52,28 +52,38 @@ const (
 	childNoneAll      = "No sessions found."
 	childStillWorking = "Still working: wait again, or end your turn and the report arrives by itself."
 	// childReviewWorking is childStillWorking for review sessions.
-	childReviewWorking = "A review session reports only in this answer. Waited less than 600 s: wait again. Still " +
-		"working after a 600 s wait: it hangs, `end_session`, one retry, then ask the owner."
+	childReviewWorking = "A review session reports only in this answer. Returned early (any): wait again. Still " +
+		"working after a full wait: it hangs, go on as your plan check rule says."
 )
 
 const (
-	// waitDefault is wait_for_sessions' timeout in seconds when none (or none above 0) is given.
-	waitDefault = 120
-	// waitMax is the longest wait_for_sessions timeout in seconds; Flow takes no more.
-	waitMax = 600
+	// waitMax is how long wait_for_sessions waits; Flow takes no more.
+	waitMax = 600 * time.Second
+	// waitPause is the pause before wait_for_sessions asks again after its connection to flowd failed.
+	waitPause = time.Second
+	// waitUnreachable is how long flowd may stay unreachable in a row before wait_for_sessions gives up: a deploy of
+	// Flow itself restarts flowd and is over well within it.
+	waitUnreachable = 120 * time.Second
+	// waitHeld is how long a connection must have held to count as flowd being back, not as one more failure of a
+	// flowd that keeps falling over.
+	waitHeld = 10 * time.Second
 	// controlHold bounds a control call that does not wait.
 	controlHold = 150 * time.Second
 	// createHold bounds a create_session call: flowd holds it up to 300 s while Flow makes the session, plus the way.
 	// An end_session call too: it waits for a create under way.
 	createHold = 300*time.Second + waitSlack
-	// waitSlack is added to a wait's timeout to bound its control call: Flow answers at the timeout, plus the way.
+	// waitSlack is added to a wait's remaining time to bound its control call: Flow answers at the timeout, plus the way.
 	waitSlack = 60 * time.Second
 	// dialTimeout bounds reaching flowd.sock.
 	dialTimeout = 5 * time.Second
 )
 
+// errNotConnected marks a control call that never reached flowd.sock: nothing was asked. Any other failure leaves open
+// whether the request arrived.
+var errNotConnected = errors.New("flowd not reached")
+
 // control sends one request to flowd and returns Flow's reply. hold bounds the whole call; ctx's end closes the
-// connection at once (flowd then drops the request) and is the error.
+// connection at once (flowd then drops the request) and is the error. A failed dial is errNotConnected.
 func (s *server) control(ctx context.Context, kind flowdproto.ControlKind, data any, hold time.Duration) (
 	flowdproto.ControlReply, error) {
 	raw, err := json.Marshal(data)
@@ -89,7 +99,7 @@ func (s *server) control(ctx context.Context, kind flowdproto.ControlKind, data 
 	defer cancel()
 	conn, err := (&net.Dialer{}).DialContext(dctx, "unix", s.socket)
 	if err != nil {
-		return flowdproto.ControlReply{}, err
+		return flowdproto.ControlReply{}, fmt.Errorf("%w: %w", errNotConnected, err)
 	}
 	defer func() { _ = conn.Close() }()
 	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
@@ -130,14 +140,60 @@ func (s *server) relay(ctx context.Context, kind flowdproto.ControlKind, data an
 	if err != nil {
 		return reply, childUnreachable, false
 	}
-	if reply.Error != "" {
-		var detail string
-		if json.Unmarshal(reply.Data, &detail) == nil && detail != "" {
-			return reply, reply.Error + ": " + detail, false
-		}
-		return reply, reply.Error, false
+	if text, refused := refusal(reply); refused {
+		return reply, text, false
 	}
 	return reply, "", true
+}
+
+// refusal is Flow's refusal as the tool's error text, "code: detail"; refused is false for an answer.
+func refusal(reply flowdproto.ControlReply) (text string, refused bool) {
+	if reply.Error == "" {
+		return "", false
+	}
+	var detail string
+	if json.Unmarshal(reply.Data, &detail) == nil && detail != "" {
+		return reply.Error + ": " + detail, true
+	}
+	return reply.Error, true
+}
+
+// waitRetry calls attempt until it gets a reply, a refusal included, and hands it what is left of budget each time.
+// An attempt that failed is repeated after waitPause: flowd keeps its open requests in memory only, so its restart cuts
+// every waiting call off. It gives up with the last error once flowd was unreachable for waitUnreachable in a row or
+// budget is used up, and at once when ctx ends. connected tells whether the attempt reached flowd.
+//
+// Only wait_for_sessions repeats itself: it reads, so asking twice changes nothing. create_session, send_message and
+// deploy would act twice when only the answer got lost.
+func waitRetry(ctx context.Context, budget time.Duration, attempt func(ctx context.Context, remaining time.Duration) (
+	reply flowdproto.ControlReply, connected bool, err error)) (flowdproto.ControlReply, error) {
+	start := time.Now()
+	var down time.Time // since when flowd is unreachable; zero: it was not yet
+	for {
+		asked := time.Now()
+		reply, connected, err := attempt(ctx, budget-asked.Sub(start))
+		if err == nil {
+			return reply, nil
+		}
+		if ctx.Err() != nil {
+			return flowdproto.ControlReply{}, ctx.Err()
+		}
+		now := time.Now()
+		switch {
+		case connected && now.Sub(asked) >= waitHeld:
+			down = now
+		case down.IsZero():
+			down = asked
+		}
+		if now.Sub(down) >= waitUnreachable || now.Sub(start)+waitPause >= budget {
+			return flowdproto.ControlReply{}, err
+		}
+		select {
+		case <-time.After(waitPause):
+		case <-ctx.Done():
+			return flowdproto.ControlReply{}, ctx.Err()
+		}
+	}
 }
 
 // decodeArgs decodes the tool's arguments into v as preview does; false when they do not fit.
@@ -246,6 +302,13 @@ func stringProp(desc string) map[string]any {
 	return p
 }
 
+// enumProp is a string property that takes one of values.
+func enumProp[T ~string](desc string, values []T) map[string]any {
+	p := stringProp(desc)
+	p["enum"] = values
+	return p
+}
+
 func (s *server) createSessionTool() tool {
 	return tool{
 		name:        "create_session",
@@ -257,31 +320,28 @@ func (s *server) createSessionTool() tool {
 				"prompt": stringProp("The first message; the session knows nothing else."),
 				"repos": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
 					"description": "Repositories of this project; default yours."},
-				"provider": stringProp(""),
-				"model":    stringProp(""),
-				"mode":     stringProp("Permission mode, never above yours."),
-				"role":     stringProp("`plan-reviewer`: checks a plan, no tools."),
-				"kind":     stringProp("`spec`/`build`: the owner's own session, no report; only if the owner asks in this turn."),
+				"mode": enumProp("Permission mode, never above yours.", event.PermissionModeValues),
+				"role": enumProp("`plan-reviewer`: checks a plan, no tools.", []string{flowdproto.ReviewRolePlan}),
+				"kind": enumProp("`spec`/`build`: the owner's own session, no report; only if the owner asks in this turn.",
+					[]string{"spec", "build"}),
 			},
 			"required": []string{"title", "prompt"},
 		},
 		call: func(ctx context.Context, args, _ json.RawMessage) (string, bool) {
 			var a struct {
-				Title    *string  `json:"title"`
-				Prompt   *string  `json:"prompt"`
-				Repos    []string `json:"repos"`
-				Provider string   `json:"provider"`
-				Model    string   `json:"model"`
-				Mode     string   `json:"mode"`
-				Role     string   `json:"role"`
-				Kind     string   `json:"kind"`
+				Title  *string  `json:"title"`
+				Prompt *string  `json:"prompt"`
+				Repos  []string `json:"repos"`
+				Mode   string   `json:"mode"`
+				Role   string   `json:"role"`
+				Kind   string   `json:"kind"`
 			}
 			if !decodeArgs(args, &a) || a.Title == nil || *a.Title == "" || a.Prompt == nil || *a.Prompt == "" {
 				return childCreateArgs, true
 			}
 			reply, text, ok := s.relay(ctx, flowdproto.ControlChildCreate, flowdproto.ChildCreate{Title: *a.Title,
-				Prompt: *a.Prompt, Repos: a.Repos, Provider: event.Provider(a.Provider), Model: a.Model,
-				Mode: event.PermissionMode(a.Mode), Role: a.Role, Kind: a.Kind}, createHold)
+				Prompt: *a.Prompt, Repos: a.Repos, Mode: event.PermissionMode(a.Mode), Role: a.Role, Kind: a.Kind},
+				createHold)
 			if !ok {
 				return text, true
 			}
@@ -310,8 +370,8 @@ func (s *server) createSessionTool() tool {
 func (s *server) sendMessageTool() tool {
 	return tool{
 		name: "send_message",
-		description: "Sends a message to a session. One you started: any time. Any other: only in a turn the owner " +
-			"started; it answers by itself with a message when its turn ends. Do not poll.",
+		description: "Sends a message to a session. One you did not start: only in a turn the owner started; its " +
+			"answer arrives as a message.",
 		inputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -382,8 +442,8 @@ func (s *server) getStatusTool() tool {
 func (s *server) listSessionsTool() tool {
 	return tool{
 		name: "list_sessions",
-		description: "Lists sessions with status and what each works on. Default: the ones you started. " +
-			"`scope:\"all\"`: every session of every project; `query` filters by text.",
+		description: "Lists sessions with status and what each works on. Default: the ones you started; " +
+			"`scope:\"all\"`: every other open session of every project. `query` filters by text.",
 		inputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -440,8 +500,8 @@ func (s *server) listSessionsTool() tool {
 func (s *server) waitForSessionsTool() tool {
 	return tool{
 		name: "wait_for_sessions",
-		description: "Blocks until sessions you started are done, failed or need the owner, or the timeout " +
-			"passes. Only for a result needed within this turn. A timeout is a normal result; the sessions go on.",
+		description: "Blocks until sessions you started are done, failed or need the owner, at most 600 s. Only for " +
+			"a result needed within this turn.",
 		inputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -449,37 +509,32 @@ func (s *server) waitForSessionsTool() tool {
 					"minItems": 1},
 				"any": map[string]any{"type": "boolean",
 					"description": "Return when one is ready; default all."},
-				"timeout_seconds": map[string]any{"type": "integer",
-					"description": "Default " + strconv.Itoa(waitDefault) + ", at most " + strconv.Itoa(waitMax) + "."},
 			},
 			"required": []string{"sessions"},
 		},
 		call: func(ctx context.Context, args, _ json.RawMessage) (string, bool) {
 			var a struct {
-				Sessions []string     `json:"sessions"`
-				Any      *bool        `json:"any"`
-				Timeout  *json.Number `json:"timeout_seconds"`
+				Sessions []string `json:"sessions"`
+				Any      bool     `json:"any"`
 			}
 			if !decodeArgs(args, &a) || len(a.Sessions) == 0 || slices.Contains(a.Sessions, "") {
 				return childWaitArgs, true
 			}
-			timeout := waitDefault
-			if a.Timeout != nil {
-				n, err := strconv.Atoi(a.Timeout.String())
-				if err != nil {
-					return childWaitArgs, true
-				}
-				switch {
-				case n > waitMax:
-					timeout = waitMax
-				case n > 0:
-					timeout = n
-				}
+			if s.token == "" || s.sessionID == "" {
+				return childNoSession, true
 			}
-			reply, text, ok := s.relay(ctx, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: a.Sessions,
-				Any: a.Any != nil && *a.Any, TimeoutSeconds: timeout},
-				time.Duration(timeout)*time.Second+waitSlack)
-			if !ok {
+			reply, err := waitRetry(ctx, waitMax, func(ctx context.Context, remaining time.Duration) (
+				flowdproto.ControlReply, bool, error) {
+				// Rounded up: 0 seconds would not be a wait.
+				seconds := int((remaining + time.Second - 1) / time.Second)
+				reply, err := s.control(ctx, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: a.Sessions,
+					Any: a.Any, TimeoutSeconds: seconds}, remaining+waitSlack)
+				return reply, !errors.Is(err, errNotConnected), err
+			})
+			if err != nil {
+				return childUnreachable, true
+			}
+			if text, refused := refusal(reply); refused {
 				return text, true
 			}
 			var infos []flowdproto.ChildInfo

@@ -12,33 +12,34 @@ import (
 // nothing twice. An approved size above its slack, a higher ceiling and a new tool only on the owner's word.
 const (
 	toolTextCeiling  = 500 // per tool: description + every schema description; "chars" are bytes (len), the texts are ASCII
-	toolCountCeiling = 11
+	toolCountCeiling = 12  // 8 base tools, deploy, deploy_status, end_session or report_run, propose_plan
 	toolTextSlack    = 100 // a tool may grow to min(approved+slack, ceiling) without asking: near the ceiling less than 100 is left
 )
 
 // approved pins each tool's text size as last agreed.
 var approved = map[string]int{
 	"list_projects":     194,
-	"request_secret":    350,
-	"preview":           416,
+	"request_secret":    265,
+	"preview":           273,
 	"create_session":    344,
-	"send_message":      170,
+	"send_message":      119,
 	"get_status":        77,
-	"list_sessions":     153,
-	"wait_for_sessions": 248,
+	"list_sessions":     164,
+	"wait_for_sessions": 165,
 	"end_session":       109,
 	"propose_plan":      111,
 	"report_run":        88,
-	"deploy":            210,
+	"deploy":            160,
+	"deploy_status":     99,
 	"flow_status":       141,
-	"system_load":       200,
-	"usage_costs":       230,
+	"system_load":       144,
+	"usage_costs":       159,
 	"list_activity":     167,
-	"sandbox_log":       152,
+	"sandbox_log":       85,
 	"schedules":         77,
-	"flaky_tests":       134,
+	"flaky_tests":       52,
 	"egress":            91,
-	"propose_action":    480,
+	"propose_action":    367,
 }
 
 // No one session is offered every tool (end_session and report_run exclude each other), so the count is held per
@@ -83,9 +84,9 @@ func TestToolTextBudget(t *testing.T) {
 }
 
 // The lead switch adds end_session after wait_for_sessions, the report switch report_run in its place, the deploy
-// switch deploy after either, the plan switch propose_plan last; the child switch leaves the base tools, the reading
-// and messaging session tools and propose_plan. The chat switch replaces the set with the chat's read-only tools,
-// whatever else is set. With every switch on the tools stay within the ceiling.
+// switch deploy and deploy_status after either, the plan switch propose_plan last; the child switch leaves the base
+// tools, the reading and messaging session tools and propose_plan. The chat switch replaces the set with the chat's
+// tools, whatever else is set. With every switch on the tools stay within the ceiling.
 func TestEndSession_onlyWithTheSwitch(t *testing.T) {
 	base := []string{"list_projects", "request_secret", "preview"}
 	sessions := []string{"create_session", "send_message", "get_status", "list_sessions", "wait_for_sessions"}
@@ -100,11 +101,13 @@ func TestEndSession_onlyWithTheSwitch(t *testing.T) {
 		{"1", "", "", "", "", "", slices.Concat(base, sessions, []string{"propose_plan"})},
 		{"", "1", "", "", "", "", slices.Concat(base, sessions, []string{"end_session"})},
 		{"1", "1", "", "", "", "", slices.Concat(base, sessions, []string{"end_session", "propose_plan"})},
-		{"", "", "", "1", "", "", slices.Concat(base, sessions, []string{"deploy"})},
-		{"1", "", "", "1", "", "", slices.Concat(base, sessions, []string{"deploy", "propose_plan"})},
-		{"", "1", "", "1", "", "", slices.Concat(base, sessions, []string{"end_session", "deploy"})},
-		{"1", "1", "", "1", "", "", slices.Concat(base, sessions, []string{"end_session", "deploy", "propose_plan"})},
-		{"1", "", "1", "1", "", "", slices.Concat(base, sessions, []string{"report_run", "deploy", "propose_plan"})},
+		{"", "", "", "1", "", "", slices.Concat(base, sessions, []string{"deploy", "deploy_status"})},
+		{"1", "", "", "1", "", "", slices.Concat(base, sessions, []string{"deploy", "deploy_status", "propose_plan"})},
+		{"", "1", "", "1", "", "", slices.Concat(base, sessions, []string{"end_session", "deploy", "deploy_status"})},
+		{"1", "1", "", "1", "", "", slices.Concat(base, sessions, []string{"end_session", "deploy", "deploy_status",
+			"propose_plan"})},
+		{"1", "", "1", "1", "", "", slices.Concat(base, sessions, []string{"report_run", "deploy", "deploy_status",
+			"propose_plan"})},
 		{"", "", "", "", "1", "", child},
 		{"1", "1", "1", "1", "1", "", slices.Concat(child, []string{"propose_plan"})},
 		{"", "", "", "", "", "1", chatNames},

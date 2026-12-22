@@ -8,9 +8,8 @@ import (
 	"github.com/trick77/flow/internal/layout"
 )
 
-const requestSecretDescription = "Opens a field in Flow where a secret you cannot get yourself (password, " +
-	"token, key, PIN) is typed in. Returns the path of a file holding the value: use it by reference, never print " +
-	"the value."
+const requestSecretDescription = "Asks the owner for a secret you cannot get yourself (password, token, " +
+	"key, PIN). Returns the path of a file with the value; never print it."
 
 const (
 	secretBadName    = "The name must be lowercase letters, digits, `.`, `_` or `-`, at most 63 characters."
@@ -41,10 +40,8 @@ func (s *server) requestSecretTool() tool {
 		inputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"name": map[string]any{"type": "string", "description": "File name for the secret: " +
-					"lowercase letters, digits, `.`, `_`, `-`, e.g. `npm-token`."},
-				"purpose": map[string]any{"type": "string", "description": "One sentence shown with " +
-					"the field: what the secret is and why you need it."},
+				"name":    stringProp("File name, e.g. `npm-token`: lowercase letters, digits, `.`, `_`, `-`."),
+				"purpose": stringProp("One sentence for the owner: what it is, why you need it."),
 			},
 			"required": []string{"name", "purpose"},
 		},

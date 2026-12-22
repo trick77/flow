@@ -6,10 +6,11 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/flowdproto"
 )
 
-// The Flow chat's tools: read-only views of what Flow keeps of the sandbox, and propose_action, whose proposal only
+// The Flow chat's tools: they read what Flow keeps of the sandbox, except propose_action, which stores a proposal only
 // the owner applies. Every call is relayed to flowd over layout.FlowdSocket as one chat.tool control request and
 // answered with the text of Flow's reply; the arguments go along as they came, what they may ask is Flow's to decide.
 
@@ -29,46 +30,45 @@ type chatTool struct {
 	properties        map[string]any
 }
 
-// chatTable is the chat's read-only tools in the order they are offered.
+// chatTable is the chat's tools in the order they are offered. They read, except propose_action, which stores a
+// proposal only the owner applies.
 var chatTable = []chatTool{
 	{name: "flow_status", description: "Reports the running Flow version, its start time, the database size, " +
 		"the sandbox state and the harness versions installed against the latest."},
-	{name: "system_load", description: "Reports the live CPU, memory, disk, directory sizes and host memory; with " +
-		"`range` the history and the operations of `1h`, `24h` or `7d`.",
+	{name: "system_load", description: "Reports CPU, memory, disk, directory sizes and host memory, live or as " +
+		"history.",
 		properties: map[string]any{
-			"range": stringProp("`1h`, `24h` or `7d` for the history; absent for the live values."),
+			"range": enumProp("`1h`, `24h` or `7d`: history and operations; absent: live values.",
+				[]string{"1h", "24h", "7d"}),
 		}},
-	{name: "usage_costs", description: "Reports costs per project, model and day for `range` (default `7d`), with " +
-		"the Claude plan limits (the 5 h window and the week). `24h` is today's calendar day; `7d` and `30d` are " +
-		"the calendar days ending today.",
+	{name: "usage_costs", description: "Reports costs per project, model and day, with the Claude plan limits (5 h " +
+		"window and week).",
 		properties: map[string]any{
-			"range": stringProp("`24h`, `7d` or `30d`."),
+			"range": enumProp("`24h` (today), `7d` (default) or `30d`: calendar days ending today.",
+				[]string{"24h", "7d", "30d"}),
 		}},
 	{name: "list_activity", description: "Lists the sessions not archived, per project, with their status " +
 		"(working, waiting for approval, question or plan, idle); `project` narrows to one.",
 		properties: map[string]any{
 			"project": stringProp("Project to narrow to."),
 		}},
-	{name: "sandbox_log", description: "Reports the last lines of the sandbox's setup log or its journal; `lines` " +
-		"counts (default 50, at most 200).",
+	{name: "sandbox_log", description: "Reports the last lines of the sandbox's setup log or journal.",
 		properties: map[string]any{
-			"source": stringProp("`setup` or `journal`."),
+			"source": enumProp("", []string{"setup", "journal"}),
 			"lines":  map[string]any{"type": "integer", "description": "Default 50, at most 200."},
 		}},
 	{name: "schedules", description: "Lists the schedules with their next run and their last runs with the outcome."},
-	{name: "flaky_tests", description: "Lists the flaky tests per project (all Flow keeps under checks; it holds " +
-		"no gate runs); `project` narrows to one.",
+	{name: "flaky_tests", description: "Lists the flaky tests per project.",
 		properties: map[string]any{
-			"project": stringProp("Project to narrow to."),
+			"project": stringProp("Only this project."),
 		}},
 	{name: "egress", description: "Reports the egress mode, the hosts recently blocked, the open asks and the " +
 		"number of rules."},
 	{name: "propose_action", description: "Proposes one action for the owner to apply with a click; does " +
-		"nothing itself. Sessions: archive, settle, unsettle, seen, pin, unpin by `ids` or a filter (`project`, " +
-		"`status`, `settled`, `idleDays`). Schedules: schedule_run, schedule_enable, schedule_disable, " +
-		"schedule_acknowledge by `ids`. Ideas: idea_create (`project`, `texts`), idea_done, idea_reopen by `ids`.",
+		"nothing itself. Session actions take `ids` or a filter (`project`, `status`, `settled`, `idleDays`; no " +
+		"`project`: every project), schedule and idea actions `ids`, `idea_create` `project` and `texts`.",
 		properties: map[string]any{
-			"action":   stringProp("The action."),
+			"action":   enumProp("", apitypes.ChatProposalActionValues),
 			"ids":      stringsProp("Ids."),
 			"project":  stringProp("Project name or id."),
 			"status":   stringProp("Run status; `done` = last turn ended."),
@@ -83,9 +83,9 @@ func stringsProp(desc string) map[string]any {
 	return map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": desc}
 }
 
-// chatTools are the chat's tools: one per row of chatTable, every call built alike (chatCall). All are read-only to
-// the client (readOnlyHint): propose_action writes only a proposal, which changes nothing of the owner's until the
-// owner applies it through Flow's API; the agent has no way to apply it.
+// chatTools are the chat's tools: one per row of chatTable, every call built alike (chatCall). All carry
+// readOnlyHint, propose_action too: it stores only a proposal, which changes nothing of the owner's until the owner
+// applies it through Flow's API; the agent has no way to apply it.
 func (s *server) chatTools() []tool {
 	tools := make([]tool, 0, len(chatTable))
 	for _, c := range chatTable {
