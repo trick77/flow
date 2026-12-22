@@ -199,20 +199,11 @@ export function NetworkPage({
   const blocked = data.rules.filter((r) => r.verdict === "deny");
   const own = data.overview.own;
   const tabs = [
-    [
-      "unapproved",
-      `${t("tabUnapproved")} ${formatNumber(data.unapproved.total)}`,
-    ],
-    ["allowed", `${t("tabAllowed")} ${formatNumber(allowed.length)}`],
-    [
-      "blocked",
-      `${t("tabBlocked")} ${formatNumber(blocked.length + own.length)}`,
-    ],
-    ["recent", `${t("tabRecent")} ${formatNumber(data.log.length)}`],
-    [
-      "builtin",
-      `${t("tabBuiltin")} ${formatNumber(data.overview.builtin.length)}`,
-    ],
+    ["unapproved", t("tabUnapproved"), undefined, data.unapproved.total],
+    ["allowed", t("tabAllowed"), undefined, allowed.length],
+    ["blocked", t("tabBlocked"), undefined, blocked.length + own.length],
+    ["recent", t("tabRecent"), undefined, data.log.length],
+    ["builtin", t("tabBuiltin"), undefined, data.overview.builtin.length],
   ] as const;
 
   const logMatches = (e: EgressLogEntry) =>

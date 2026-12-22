@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { formatNumber } from "../i18n/format";
 
 // tabId and panelId tie the tabs to their panel. Only the selected tab's
 // content is rendered, so all tabs share the one panel and its label follows
@@ -9,7 +10,8 @@ export const panelId = (idBase: string) => `${idBase}-panel`;
 
 // Tabs is an underline tab bar: one tab focusable at a time, the arrow keys
 // move and activate (wrapping), Home and End jump to the ends. A tab whose
-// tuple carries alert text shows a dot and the text for screen readers.
+// tuple carries alert text shows a dot and the text for screen readers; one
+// with a count shows it as a pill after the label, like the sidebar's.
 export function Tabs<T extends string>({
   label,
   idBase,
@@ -19,7 +21,7 @@ export function Tabs<T extends string>({
 }: {
   label: string;
   idBase: string;
-  tabs: readonly (readonly [T, string, string?])[];
+  tabs: readonly (readonly [T, string, string?, number?])[];
   value: T;
   onChange: (next: T) => void;
 }) {
@@ -67,7 +69,7 @@ export function Tabs<T extends string>({
       aria-label={label}
       onKeyDown={onKeyDown}
     >
-      {tabs.map(([tab, text, alert]) => (
+      {tabs.map(([tab, text, alert, count]) => (
         <button
           key={tab}
           type="button"
@@ -81,6 +83,12 @@ export function Tabs<T extends string>({
           onClick={() => onChange(tab)}
         >
           {text}
+          {count !== undefined && (
+            <>
+              {" "}
+              <span className="up-tab-n">{formatNumber(count)}</span>
+            </>
+          )}
           {alert && (
             <>
               <span className="up-tab-dot" aria-hidden="true" />
