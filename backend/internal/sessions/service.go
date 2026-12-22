@@ -600,19 +600,34 @@ func (s *Service) specSession(ctx context.Context, projectID, id string) (Sessio
 	return spec, nil
 }
 
-// forks reports whether a build of st from spec session spec forks the spec session's conversation (works_in = its
-// id, no worktrees of its own): it then knows all the spec session read, ruled out and settled with the owner, where a
-// cold build has the plan alone. On another model, or past the prompt cache's life, its first request writes the whole
-// conversation into the cache anew; that is worth it (a large model plans, a cheaper one builds). Only one Claude
-// session forks (a composition's orchestrator has its own role text and subagents; OpenCode cannot read a Claude
-// conversation), from a spec session whose agent ran (its provider session is known and a turn ended) and whose
-// directory is still there (not archived, its log not dropped), its last turn ended less than forkMaxAge before now.
-// Any other build starts cold, in worktrees of its own; so does one on other repositories than the spec session's
-// (sameRepos, createFor).
-func forks(st settings, provider apitypes.Provider, spec Session, now time.Time) bool {
-	return st.composition == "" && provider == apitypes.ProviderClaude && spec.Provider == string(apitypes.ProviderClaude) &&
-		spec.ProviderSessionID != "" && spec.TurnEndSeq > 0 && spec.ArchivedAt == nil &&
-		!spec.LogDropped && spec.TurnStartedAt == nil && now.Sub(spec.StatusAt) < forkMaxAge
+// forkRefusal reports why a build of provider from spec session spec does not fork the spec session's conversation
+// (works_in = its id, no worktrees of its own): "" when it forks. A fork knows all the spec session read, ruled out
+// and settled with the owner, where a cold build has the plan alone. Any Claude build from a spec forks, a
+// composition's orchestrator included: it keeps its own role text and subagents, so it never reads the spec session's
+// prompt cache, and forks for what the conversation knows. On another model, or past the prompt cache's life, its
+// first request writes the whole conversation into the cache anew; that is worth it (a large model plans, a cheaper
+// one builds). OpenCode cannot read a Claude conversation. A fork needs a spec session whose agent ran (its provider
+// session is known and a turn ended) and whose directory is still there (not archived, its log not dropped), its last
+// turn ended less than forkMaxAge before now. Any other build starts cold, in worktrees of its own; so does one on
+// other repositories than the spec session's (sameRepos, createFor).
+func forkRefusal(provider apitypes.Provider, spec Session, now time.Time) string {
+	switch {
+	case provider != apitypes.ProviderClaude || spec.Provider != string(apitypes.ProviderClaude):
+		return "provider"
+	case spec.ProviderSessionID == "":
+		return "no_provider_session"
+	case spec.TurnEndSeq == 0:
+		return "no_turn"
+	case spec.ArchivedAt != nil:
+		return "archived"
+	case spec.LogDropped:
+		return "log_dropped"
+	case spec.TurnStartedAt != nil:
+		return "turn_running"
+	case now.Sub(spec.StatusAt) >= forkMaxAge:
+		return "too_old"
+	}
+	return ""
 }
 
 // sameRepos reports whether chosen are the repositories of the worktrees wts, in any order; chosen has none twice.
@@ -629,7 +644,8 @@ func sameRepos(chosen []projects.Repo, wts []Worktree) bool {
 // before the next turn.
 const forkMaxAge = 24 * time.Hour
 
-// forkOf is the spec session a build forked from (forks): its works_in is its spec_id and nobody started it. "": none.
+// forkOf is the spec session a build forked from (forkRefusal): its works_in is its spec_id and nobody started it.
+// "": none.
 func forkOf(se Session) string {
 	if se.WorksIn == nil || se.SpecID == nil || *se.WorksIn != *se.SpecID || se.ParentID != nil {
 		return ""
@@ -696,7 +712,7 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 		}
 	}
 	// After the retry's answer: a spec planned anew since the first call, or built by it, does not refuse its repeat.
-	specTitle, fork := "", false
+	specTitle, fork, reason := "", false, ""
 	unlockLink := func() {}
 	defer func() { unlockLink() }()
 	if in.SpecID != "" {
@@ -714,7 +730,9 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 		if s.specBusy(ctx, spec) {
 			return apitypes.Session{}, errSpecBusy()
 		}
-		specTitle, fork = spec.Title, forks(st, in.Provider, spec, s.now())
+		specTitle = spec.Title
+		reason = forkRefusal(in.Provider, spec, s.now())
+		fork = reason == ""
 	}
 	revisionOf := ""
 	if in.Revises != "" {
@@ -759,6 +777,8 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 		}
 		if fork = sameRepos(chosen, wts); fork {
 			chosen = nil
+		} else {
+			reason = "other_repos"
 		}
 	}
 	// Only a derived title may be replaced by the helper model's (HelperTitle). A run's session has its starter's
@@ -862,6 +882,10 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 	}
 	unlockLink()
 	unlockLink = func() {}
+	if in.SpecID != "" {
+		s.Log.Info("build from spec", "session", se.ID, "spec", in.SpecID, "composition", st.composition,
+			"fork", fork, "reason", reason)
+	}
 	if se.SpecID != nil {
 		s.Publish(ctx, *se.SpecID) // built: open browsers show it frozen
 	}
@@ -1128,7 +1152,7 @@ func (s *Service) renameBranch(ctx context.Context, id, title string) {
 }
 
 // publishBranch is Publish after the session's branch changed: the sessions working in its worktrees show it too,
-// those it started and a build forked from it.
+// those it started, a build forked from it and the sessions working in that fork's worktrees.
 func (s *Service) publishBranch(ctx context.Context, id string) {
 	s.Publish(ctx, id)
 	se, err := s.Store.Get(ctx, id)
@@ -1139,8 +1163,14 @@ func (s *Service) publishBranch(ctx context.Context, id string) {
 	if err != nil {
 		return
 	}
+	forks := map[string]bool{}
 	for _, c := range list {
-		if c.WorksIn != nil && *c.WorksIn == id {
+		if forkOf(c) == id {
+			forks[c.ID] = true
+		}
+	}
+	for _, c := range list {
+		if c.WorksIn != nil && (*c.WorksIn == id || forks[*c.WorksIn]) {
 			s.Publish(ctx, c.ID)
 		}
 	}
@@ -2564,7 +2594,11 @@ func (s *Service) beforeHost(ctx context.Context, api flowdproto.API, se Session
 // usesNoRepo reports whether the session works in no repository: neither it nor, for one that works in another
 // session, that one has worktrees. A read that fails counts as working in one.
 func (s *Service) usesNoRepo(ctx context.Context, se Session) bool {
-	wts, err := s.Store.Worktrees(ctx, workplaceID(se))
+	id, err := s.workplaceOf(ctx, se)
+	if err != nil {
+		return false
+	}
+	wts, err := s.Store.Worktrees(ctx, id)
 	return err == nil && len(wts) == 0
 }
 
@@ -3985,11 +4019,37 @@ func workplaceID(se Session) string {
 	return se.ID
 }
 
+// workplaceOf is the session whose directory and worktrees se works in: its own, or the session it works in; for a
+// session working in a fork's workplace (a worker an orchestrator fork started) that fork's spec session. Never
+// further than that one extra hop. A missing works_in session answers its id.
+func (s *Service) workplaceOf(ctx context.Context, se Session) (string, error) {
+	id := workplaceID(se)
+	if id == se.ID {
+		return id, nil
+	}
+	lead, err := s.Store.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return id, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if forkOf(lead) != "" {
+		return *lead.WorksIn, nil
+	}
+	return id, nil
+}
+
 // workplace is the branch and the worktrees the session works in: its own, or those of the session it works in as
 // they are now (gone: none). Both are empty for one made without a repository and for one working in such a session.
 func (s *Service) workplace(ctx context.Context, se Session) (branch string, wts []Worktree, err error) {
-	if se.WorksIn != nil {
-		se, err = s.Store.Get(ctx, *se.WorksIn)
+	id, err := s.workplaceOf(ctx, se)
+	if err != nil {
+		return "", nil, err
+	}
+	at := se
+	if id != se.ID {
+		at, err = s.Store.Get(ctx, id)
 		if errors.Is(err, ErrNotFound) {
 			return "", nil, nil
 		}
@@ -3997,11 +4057,11 @@ func (s *Service) workplace(ctx context.Context, se Session) (branch string, wts
 			return "", nil, err
 		}
 	}
-	wts, err = s.Store.Worktrees(ctx, se.ID)
+	wts, err = s.Store.Worktrees(ctx, id)
 	if err != nil {
 		return "", nil, err
 	}
-	return se.Branch, wts, nil
+	return at.Branch, wts, nil
 }
 
 // asksOwner reports whether se rests on a reply that asks the owner. A turn the owner interrupted asks nothing, a

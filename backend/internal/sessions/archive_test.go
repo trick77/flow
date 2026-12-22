@@ -343,6 +343,32 @@ func TestArchive_startedGoAlong(t *testing.T) {
 	}
 }
 
+// Archiving the spec session of an orchestrator fork takes the fork and the workers it started along: the fork's
+// directory and the workers' go before the spec session's, and all rows are archived.
+func TestArchive_orchestratorFork(t *testing.T) {
+	r := newRig(t)
+	spec := ranSpec(t, r)
+	fork := buildFrom(t, r, spec, "orchestrated-opencode")
+	a, b := worker(t, r, "a", fork), worker(t, r, "b", fork)
+	var stops []string
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: stopLog{API: r.sb.api, stops: &stops}}
+	if err := r.svc.ArchiveUnlessLoss(t.Context(), spec); err != nil {
+		t.Fatal(err)
+	}
+	removed := slices.DeleteFunc(slices.Clone(stops), func(s string) bool { return s[0] != '-' })
+	if want := []string{"-" + fork.ID, "-" + a.ID, "-" + b.ID, "-" + spec}; !slices.Equal(removed, want) {
+		t.Errorf("removed %v, want %v", removed, want)
+	}
+	if len(removed) == 0 || removed[len(removed)-1] != "-"+spec {
+		t.Errorf("spec session not removed last: %v", removed)
+	}
+	for _, id := range []string{spec, fork.ID, a.ID, b.ID} {
+		if se := row(t, r, id); se.ArchivedAt == nil || se.CleanupPending {
+			t.Errorf("%+v", se)
+		}
+	}
+}
+
 // removeFails is a flowd whose StopSession with remove stops the host and then answers err.
 type removeFails struct {
 	flowdproto.API

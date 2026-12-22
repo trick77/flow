@@ -439,7 +439,13 @@ func newNameCache() nameCache {
 // worktreesOnce reads the worktrees the session works in at its first call, its parent's for one that works in those;
 // later calls answer the same.
 func (s *Service) worktreesOnce(ctx context.Context, se Session) func() ([]Worktree, error) {
-	return sync.OnceValues(func() ([]Worktree, error) { return s.Store.Worktrees(ctx, workplaceID(se)) })
+	return sync.OnceValues(func() ([]Worktree, error) {
+		id, err := s.workplaceOf(ctx, se)
+		if err != nil {
+			return nil, err
+		}
+		return s.Store.Worktrees(ctx, id)
+	})
 }
 
 // peerMatches reports whether query is in the session's texts, branches, project or repository names, whatever the case; an empty one always is. What is not on the row is read only when the row does not match.
@@ -1267,7 +1273,11 @@ func unfinishedReviews(children []Session) int {
 // session's).
 func (s *Service) childRepos(ctx context.Context, caller Session, names []string) ([]string, error) {
 	if len(names) == 0 {
-		wts, err := s.Store.Worktrees(ctx, workplaceID(caller))
+		id, err := s.workplaceOf(ctx, caller)
+		if err != nil {
+			return nil, err
+		}
+		wts, err := s.Store.Worktrees(ctx, id)
 		if err != nil {
 			return nil, err
 		}
