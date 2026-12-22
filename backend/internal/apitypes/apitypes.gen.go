@@ -348,22 +348,6 @@ type Idea struct {
 	DoneAt *time.Time `json:"doneAt,omitempty"`
 }
 
-// CourseQuestion: A transition the decision model reads: the owner's reply to a mock (spec session), a unit's
-// report, the owner's message in a build from a spec (correction or change of scope), the agent's final reply
-// (does it leave a decision to the owner).
-type CourseQuestion string
-
-// CourseQuestion values.
-const (
-	CourseQuestionMockReviewReply CourseQuestion = "mock_review_reply"
-	CourseQuestionUnitReport      CourseQuestion = "unit_report"
-	CourseQuestionScopeChange     CourseQuestion = "scope_change"
-	CourseQuestionOpenDecision    CourseQuestion = "open_decision"
-)
-
-// CourseQuestionValues lists every CourseQuestion.
-var CourseQuestionValues = []CourseQuestion{CourseQuestionMockReviewReply, CourseQuestionUnitReport, CourseQuestionScopeChange, CourseQuestionOpenDecision}
-
 // CourseDecisionKind: The session's kind.
 type CourseDecisionKind string
 
@@ -395,31 +379,19 @@ type CourseDecision struct {
 	ProjectID string `json:"projectId"`
 	// The session whose event asked it; it may be archived.
 	SessionID string `json:"sessionId"`
-	// The event that asked it.
-	Seq      int64               `json:"seq"`
-	Question CourseQuestion      `json:"question"`
-	Kind     CourseDecisionKind  `json:"kind"`
-	State    CourseDecisionState `json:"state"`
+	// The turn.ended event that asked it.
+	Seq   int64               `json:"seq"`
+	Kind  CourseDecisionKind  `json:"kind"`
+	State CourseDecisionState `json:"state"`
 	// The text the model read, redacted and cut; absent once 90 days old.
 	Input      string `json:"input,omitempty"`
 	ErrorClass string `json:"errorClass,omitempty"`
-	// A choice question's answer.
-	Choice string `json:"choice,omitempty"`
-	// A choice's confidence, 0 to 1.
-	Confidence *float64 `json:"confidence,omitempty"`
-	// A predicate's probability that it holds (open_decision).
+	// How likely the reply leaves a decision to the owner, 0 to 1; absent without an answer.
 	Probability *float64 `json:"probability,omitempty"`
-	// A choice's probability per value; empty for a predicate.
-	Probabilities map[string]float64 `json:"probabilities"`
 	// The model declined to answer.
-	Refused bool `json:"refused"`
-	// The transition Flow would take: mock, plan, stay, units, code_review, build, revision, owner, agent.
-	Expected string `json:"expected,omitempty"`
-	// What the agent did, in the same words; absent until seen (a server restart in between leaves it absent).
-	Actual     string     `json:"actual,omitempty"`
+	Refused    bool       `json:"refused"`
 	AskedAt    time.Time  `json:"askedAt"`
 	AnsweredAt *time.Time `json:"answeredAt,omitempty"`
-	ActedAt    *time.Time `json:"actedAt,omitempty"`
 }
 
 // FlakyTest is part of the contract.
@@ -1505,7 +1477,8 @@ type SessionSummary struct {
 	// Background tasks of the session that run now; 0 when none or unknown. Never negative.
 	BackgroundTasks int `json:"backgroundTasks"`
 	// The session rests (status done) on a reply that leaves something to the owner, a question in plain text for
-	// one, as the decision model read it. Gone with the next turn; never set on a session another one started.
+	// one, as the decision model read it. Gone with the next turn; never set on a session another one started, nor
+	// on a new turn without the decision model's key.
 	AsksOwner     bool       `json:"asksOwner,omitempty"`
 	TurnStartedAt *time.Time `json:"turnStartedAt,omitempty"`
 	// While a turn runs: what the agent does, in a few words the helper model made of its latest text (at most once

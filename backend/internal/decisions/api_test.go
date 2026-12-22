@@ -13,16 +13,14 @@ import (
 
 type listStore struct {
 	memStore
-	question string
-	limit    int
+	limit int
 }
 
-func (s *listStore) List(_ context.Context, question string, limit int) ([]Decision, error) {
-	s.question, s.limit = question, limit
-	conf := 0.9
-	return []Decision{{ID: 1, ProjectID: "p", SessionID: "s", Seq: 3, Question: "unit_report", Kind: "build",
-		State: StateAnswered, Choice: "complete", Confidence: &conf, Expected: "code_review",
-		AskedAt: time.Unix(10, 0).UTC()}}, nil
+func (s *listStore) List(_ context.Context, limit int) ([]Decision, error) {
+	s.limit = limit
+	p := 0.9
+	return []Decision{{ID: 1, ProjectID: "p", SessionID: "s", Seq: 3, Kind: "build", State: StateAnswered,
+		Input: "A or B?", Probability: &p, AskedAt: time.Unix(10, 0).UTC()}}, nil
 }
 
 func TestListCourseDecisions(t *testing.T) {
@@ -34,26 +32,24 @@ func TestListCourseDecisions(t *testing.T) {
 		return w
 	}
 	w := get("")
-	if w.Code != http.StatusOK || s.question != "" || s.limit != defaultLimit {
-		t.Fatalf("default: %d, question %q, limit %d", w.Code, s.question, s.limit)
+	if w.Code != http.StatusOK || s.limit != defaultLimit {
+		t.Fatalf("default: %d, limit %d", w.Code, s.limit)
 	}
 	var out []apitypes.CourseDecision
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || len(out) != 1 {
 		t.Fatalf("body %s: %v", w.Body, err)
 	}
-	if d := out[0]; d.Question != apitypes.CourseQuestionUnitReport || d.State != apitypes.CourseDecisionStateAnswered ||
-		*d.Confidence != 0.9 || d.Probabilities == nil {
+	if d := out[0]; d.ID != 1 || d.Seq != 3 || d.Kind != apitypes.CourseDecisionKindBuild ||
+		d.State != apitypes.CourseDecisionStateAnswered || d.Input != "A or B?" || *d.Probability != 0.9 {
 		t.Errorf("decision = %+v", d)
 	}
-	if get("?question=scope_change&limit=5000"); s.question != "scope_change" || s.limit != maxLimit {
-		t.Errorf("question %q limit %d", s.question, s.limit)
+	if get("?limit=5000"); s.limit != maxLimit {
+		t.Errorf("limit 5000 → %d", s.limit)
 	}
 	if get("?limit=0"); s.limit != 1 {
 		t.Errorf("limit 0 → %d", s.limit)
 	}
-	for _, q := range []string{"?question=nope", "?limit=x"} {
-		if w := get(q); w.Code != http.StatusBadRequest {
-			t.Errorf("%s: %d", q, w.Code)
-		}
+	if w := get("?limit=x"); w.Code != http.StatusBadRequest {
+		t.Errorf("limit x: %d", w.Code)
 	}
 }

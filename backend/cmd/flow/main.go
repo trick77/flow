@@ -134,6 +134,9 @@ func serve(logs *logstore.Store) (err error) {
 	if cfg.Helper.Model == "" {
 		logHelperOff(slog.Default())
 	}
+	if !cfg.DecisionModel {
+		logDecisionsOff(slog.Default())
+	}
 	// Streams (SSE) end with this context when the server shuts down, instead of holding the drain.
 	base, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -190,7 +193,7 @@ func serve(logs *logstore.Store) (err error) {
 		}
 		opts.Areas.Egress = eg.api
 		var p *preview.Service
-		obs, err := decisionObserver(db)
+		obs, err := decisionObserver(db, cfg.DecisionModel)
 		if err != nil {
 			return err
 		}
@@ -429,6 +432,11 @@ func logHelperOff(log *slog.Logger) {
 	log.Info("helper model off: BACKEND_HELPER_MODEL unset, session titles are the first message's first line")
 }
 
+// logDecisionsOff says at start that the decision model has no key; logged with or without Incus.
+func logDecisionsOff(log *slog.Logger) {
+	log.Info("decision model off: " + decide.KeyEnv + " unset, no session shows \"asks you\"")
+}
+
 // attachHelper builds the helper service for h and hands it the session titles and recaps, and to sched (when not
 // nil) the reading of interval text and the naming of a schedule from its prompt, and to hosts (when not nil) the
 // egress host descriptions; without a model it does nothing.
@@ -620,9 +628,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		}
 	}
 	svc := sessionService(db, projectStore, manager, hub, obs)
-	if obs != nil {
-		obs.AsksOwner = svc.AsksOwner
-	}
+	obs.AsksOwner = svc.AsksOwner
 	// Before anything that may call a hook starts (the janitor, Reconcile, the followers, gh.Run).
 	p, err := previews(svc, manager)
 	if err != nil {
@@ -1088,37 +1094,42 @@ func serialChanges(lookup func(context.Context) (apitypes.Sandbox, error), publi
 }
 
 // sessionService is the sessions area, its follower and its started sessions' waits feeding the metering ledger and
-// the checks area's gate runs on the same database.
+// the checks area's gate runs on the same database, and obs when it has a decision model to ask.
 func sessionService(db *sql.DB, projectStore projects.SQL, sb sessions.Sandboxes,
 	hub *sse.Hub[apitypes.AppEvent], obs *decisions.Observer) *sessions.Service {
 	rec := &metering.Recorder{Store: metering.SQL{DB: db}}
-	meter := sessions.Meters{rec, &checks.Recorder{Store: checks.SQL{DB: db}, Sandbox: sb, Log: areaLog("checks")}, obs}
+	meter := sessions.Meters{rec, &checks.Recorder{Store: checks.SQL{DB: db}, Sandbox: sb, Log: areaLog("checks")}}
+	if obs.Asker != nil {
+		meter = append(meter, obs)
+	}
 	return &sessions.Service{Store: sessions.SQL{DB: db}, Projects: projectStore, Sandboxes: sb, Hub: hub,
 		Log: areaLog("sessions"), Meter: meter, RecordWait: rec.RecordWait}
 }
 
-// decisionObserver is the course's shadow phase: it reads every session's events beside the metering ledger and asks
-// the decision model at the transitions free text decides (internal/decisions). The key is required (config.Load);
-// its calls are metered as helper calls.
-func decisionObserver(db *sql.DB) (*decisions.Observer, error) {
+// decisionObserver reads every session's events beside the metering ledger and asks the decision model whether a
+// turn's final reply leaves a decision to the owner (internal/decisions); its calls are metered as helper calls. on:
+// the model's key is set (config.Config.DecisionModel). Without it the observer has no Asker and only looks after the
+// rows an earlier run left.
+func decisionObserver(db *sql.DB, on bool) (*decisions.Observer, error) {
 	log := areaLog("decisions")
-	client, err := decide.New(os.Getenv(decide.KeyEnv), &metering.Recorder{Store: metering.SQL{DB: db}}, log)
-	if err != nil {
-		return nil, err
-	}
 	rows := sessions.SQL{DB: db}
-	return &decisions.Observer{Store: decisions.SQL{DB: db}, Asker: client, Log: log,
+	obs := &decisions.Observer{Store: decisions.SQL{DB: db}, Log: log,
 		Lookup: func(ctx context.Context, id string) (decisions.Info, error) {
 			se, err := rows.Get(ctx, id)
 			if err != nil {
 				return decisions.Info{}, err
 			}
-			info := decisions.Info{Kind: se.Kind, FromSpec: se.FromSpec, Worker: se.ParentID != nil, Course: se.Course}
-			if se.RevisionOf != nil {
-				info.RevisionOf = *se.RevisionOf
-			}
-			return info, nil
-		}}, nil
+			return decisions.Info{Kind: se.Kind, Worker: se.ParentID != nil}, nil
+		}}
+	if !on {
+		return obs, nil
+	}
+	client, err := decide.New(os.Getenv(decide.KeyEnv), &metering.Recorder{Store: metering.SQL{DB: db}}, log)
+	if err != nil {
+		return nil, err
+	}
+	obs.Asker = client
+	return obs, nil
 }
 
 // areaLog is the default logger with the area its records are filed under in the server's log.

@@ -27,7 +27,7 @@
     { "name": "tokens", "description": "Read-only API tokens for clients without the session cookie." },
     { "name": "ideas", "description": "Thoughts the owner keeps for a project, never sent to an agent." },
     { "name": "checks", "description": "ship's gate runs in a project's sessions and the flaky tests they show." },
-    { "name": "decisions", "description": "The decision model's readings at the course's transitions (shadow phase)." },
+    { "name": "decisions", "description": "The decision model's readings of the final replies of turns: does one leave a decision to the owner." },
     { "name": "deploy", "description": "Deploy servers (Docker hosts running the deploy agent) and what runs on each." },
     { "name": "mcp", "description": "http MCP servers the owner defines once and activates per project." },
     { "name": "notifications", "description": "Push notifications to the owner's browsers." },
@@ -762,9 +762,8 @@
     "/api/course-decisions": {
       "get": {
         "tags": ["decisions"], "operationId": "listCourseDecisions", "x-flow-area": "decisions", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
-        "summary": "Course decisions", "description": "The decision model's readings at the course's transitions, all projects, newest first: the question, the answer, the transition Flow expects from it and what the agent did (the shadow phase: Flow records, it steers nothing). For calibrating the thresholds.",
+        "summary": "Course decisions", "description": "The decision model's readings of the final reply of each turn, all projects, newest first: the text it read and how likely that leaves a decision to the owner. A sure yes sets the session's asksOwner. None are added without the decision model's key. For checking the model against the texts.",
         "parameters": [
-          { "name": "question", "in": "query", "required": false, "description": "Only this question.", "schema": { "$ref": "#/components/schemas/CourseQuestion" } },
           { "name": "limit", "in": "query", "required": false, "description": "At most this many, default 200; clamped to 1 to 1000.", "schema": { "type": "integer" } }
         ],
         "responses": { "200": { "description": "The decisions.", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/CourseDecision" } } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
@@ -1285,34 +1284,23 @@
           "doneAt": { "type": "string", "format": "date-time", "description": "When it was marked done; absent: open." }
         }
       },
-      "CourseQuestion": {
-        "type": "string", "description": "A transition the decision model reads: the owner's reply to a mock (spec session), a unit's report, the owner's message in a build from a spec (correction or change of scope), the agent's final reply (does it leave a decision to the owner).",
-        "enum": ["mock_review_reply", "unit_report", "scope_change", "open_decision"]
-      },
       "CourseDecisionKind": { "type": "string", "description": "The session's kind.", "enum": ["spec", "build"] },
       "CourseDecisionState": { "type": "string", "description": "failed: no answer, errorClass says why (dropped: the queue was full).", "enum": ["pending", "answered", "failed"] },
       "CourseDecision": {
-        "type": "object", "required": ["id", "projectId", "sessionId", "seq", "question", "kind", "state", "probabilities", "refused", "askedAt"],
+        "type": "object", "required": ["id", "projectId", "sessionId", "seq", "kind", "state", "refused", "askedAt"],
         "properties": {
           "id": { "type": "integer", "format": "int64" },
           "projectId": { "type": "string" },
           "sessionId": { "type": "string", "description": "The session whose event asked it; it may be archived." },
-          "seq": { "type": "integer", "format": "int64", "description": "The event that asked it." },
-          "question": { "$ref": "#/components/schemas/CourseQuestion" },
+          "seq": { "type": "integer", "format": "int64", "description": "The turn.ended event that asked it." },
           "kind": { "$ref": "#/components/schemas/CourseDecisionKind" },
           "state": { "$ref": "#/components/schemas/CourseDecisionState" },
           "input": { "type": "string", "description": "The text the model read, redacted and cut; absent once 90 days old." },
           "errorClass": { "type": "string" },
-          "choice": { "type": "string", "description": "A choice question's answer." },
-          "confidence": { "type": "number", "description": "A choice's confidence, 0 to 1." },
-          "probability": { "type": "number", "description": "A predicate's probability that it holds (open_decision)." },
-          "probabilities": { "type": "object", "additionalProperties": { "type": "number" }, "description": "A choice's probability per value; empty for a predicate." },
+          "probability": { "type": "number", "description": "How likely the reply leaves a decision to the owner, 0 to 1; absent without an answer." },
           "refused": { "type": "boolean", "description": "The model declined to answer." },
-          "expected": { "type": "string", "description": "The transition Flow would take: mock, plan, stay, units, code_review, build, revision, owner, agent." },
-          "actual": { "type": "string", "description": "What the agent did, in the same words; absent until seen (a server restart in between leaves it absent)." },
           "askedAt": { "type": "string", "format": "date-time" },
-          "answeredAt": { "type": "string", "format": "date-time" },
-          "actedAt": { "type": "string", "format": "date-time" }
+          "answeredAt": { "type": "string", "format": "date-time" }
         }
       },
       "FlakyTest": {
@@ -1944,7 +1932,7 @@
           "branch": { "type": "string", "description": "The session's branch; empty for a session without a repository." },
           "queued": { "type": "integer", "description": "Messages waiting in the session's queue." },
           "backgroundTasks": { "type": "integer", "description": "Background tasks of the session that run now; 0 when none or unknown. Never negative." },
-          "asksOwner": { "type": "boolean", "description": "The session rests (status done) on a reply that leaves something to the owner, a question in plain text for one, as the decision model read it. Gone with the next turn; never set on a session another one started." },
+          "asksOwner": { "type": "boolean", "description": "The session rests (status done) on a reply that leaves something to the owner, a question in plain text for one, as the decision model read it. Gone with the next turn; never set on a session another one started, nor on a new turn without the decision model's key." },
           "turnStartedAt": { "type": "string", "format": "date-time" },
           "doing": { "type": "string", "description": "While a turn runs: what the agent does, in a few words the helper model made of its latest text (at most once a minute). Absent before the first, after the turn, and without a helper model." },
           "waitingFor": { "type": "string", "description": "While the status is approval, question or plan: what the session waits for, on one line and cut (the permission's tool and command or path, a secret's name only, the first question, the plan's first line). Absent at any other status, or when not known (a wait from before Flow stored it)." },

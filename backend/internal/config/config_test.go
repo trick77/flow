@@ -10,21 +10,17 @@ import (
 	"github.com/trick77/flow/internal/decide"
 )
 
-// lookup reads vars; the decision model's required key has a value unless vars names it.
+// lookup reads vars.
 func lookup(vars map[string]string) func(string) string {
-	return func(name string) string {
-		if v, ok := vars[name]; ok || name != decide.KeyEnv {
-			return v
-		}
-		return "fixture-key"
-	}
+	return func(name string) string { return vars[name] }
 }
 
-func TestLoad_decisionKeyRequired(t *testing.T) {
-	for _, v := range []string{"", "  "} {
-		_, err := Load(lookup(oidcVars(map[string]string{decide.KeyEnv: v})))
-		if err == nil || !strings.Contains(err.Error(), decide.KeyEnv) {
-			t.Errorf("key %q: err %v, want one naming %s", v, err, decide.KeyEnv)
+// The decision model's key switches it on; without one, or with a blank one, the server starts without the model.
+func TestLoad_decisionKeyOptional(t *testing.T) {
+	for v, want := range map[string]bool{"": false, "  ": false, "fixture-key": true} {
+		cfg, err := Load(lookup(oidcVars(map[string]string{decide.KeyEnv: v})))
+		if err != nil || cfg.DecisionModel != want {
+			t.Errorf("key %q: on %t, %v; want %t", v, cfg.DecisionModel, err, want)
 		}
 	}
 }
@@ -39,7 +35,6 @@ func oidcVars(extra map[string]string) map[string]string {
 		"BACKEND_OIDC_ALLOWED_SUBJECT": "owner-sub",
 		"BACKEND_SESSION_SECRET":       strings.Repeat("s", 32),
 		"BACKEND_SEAL_KEY":             "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
-		decide.KeyEnv:                  "fixture-key",
 	}
 	maps.Copy(vars, extra)
 	return vars

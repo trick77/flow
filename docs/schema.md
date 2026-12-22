@@ -123,7 +123,7 @@ Checks:
 
 Go types:
 
-- `decisions.Decision` (internal/decisions): Decision is one question the decision model was asked at a transition of a session's course, its answer, the transition Flow expects from it and what the agent did.
+- `decisions.Decision` (internal/decisions): Decision is the decision model's reading of the final reply of a session's turn: does it leave a decision to the owner.
 
 | Column | Type | Null | Default | PK |
 | --- | --- | --- | --- | --- |
@@ -131,21 +131,14 @@ Go types:
 | `project_id` | TEXT | no |  |  |
 | `session_id` | TEXT | no |  |  |
 | `seq` | INTEGER | no |  |  |
-| `question` | TEXT | no |  |  |
 | `kind` | TEXT | no |  |  |
 | `state` | TEXT | no |  |  |
 | `input` | TEXT | no | `''` |  |
 | `error_class` | TEXT | no | `''` |  |
-| `choice` | TEXT | no | `''` |  |
-| `confidence` | REAL | yes |  |  |
 | `probability` | REAL | yes |  |  |
-| `probabilities` | TEXT | no | `'{}'` |  |
 | `refused` | INTEGER | no | `0` |  |
-| `expected` | TEXT | no | `''` |  |
-| `actual` | TEXT | no | `''` |  |
 | `asked_at` | TEXT | no |  |  |
 | `answered_at` | TEXT | yes |  |  |
-| `acted_at` | TEXT | yes |  |  |
 
 Foreign keys:
 
@@ -154,11 +147,10 @@ Foreign keys:
 Indexes:
 
 - `course_decisions_time` (`asked_at`)
-- `sqlite_autoindex_course_decisions_1` (`session_id`, `seq`, `question`) unique
+- `sqlite_autoindex_course_decisions_1` (`session_id`, `seq`) unique
 
 Checks:
 
-- `CHECK (question IN ('mock_review_reply', 'unit_report', 'scope_change', 'open_decision'))`
 - `CHECK (kind IN ('spec', 'build'))`
 - `CHECK (state IN ('pending', 'answered', 'failed'))`
 - `CHECK (refused IN (0, 1))`
@@ -1561,21 +1553,14 @@ erDiagram
         TEXT project_id FK
         TEXT session_id
         INTEGER seq
-        TEXT question
         TEXT kind
         TEXT state
         TEXT input
         TEXT error_class
-        TEXT choice
-        REAL confidence
         REAL probability
-        TEXT probabilities
         INTEGER refused
-        TEXT expected
-        TEXT actual
         TEXT asked_at
         TEXT answered_at
-        TEXT acted_at
     }
     credentials {
         TEXT id PK

@@ -59,24 +59,32 @@ func TestNewEgress_describer(t *testing.T) {
 }
 
 // The running server's session service feeds the metering ledger, the checks area's gate runs on Flow's database and
-// the decisions' observer.
+// with the decision model's key the decisions' observer. Without the key the observer is there for the rows of earlier
+// runs, but takes no events.
 func TestSessionServiceFeedsTheLedger(t *testing.T) {
 	db := testDB(t)
 	sb := sandboxesStub{}
-	obs, err := decisionObserver(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := sessionService(db, projects.SQL{DB: db}, sb, nil, obs)
-	ms, ok := svc.Meter.(sessions.Meters)
-	if !ok || len(ms) != 3 {
-		t.Fatalf("Meter = %T %v, want the ledger, the gate runs and the decisions", svc.Meter, svc.Meter)
-	}
-	if ms[2] != sessions.Meter(obs) {
-		t.Errorf("Meter[2] = %T, want the decisions' observer", ms[2])
-	}
-	if st, ok := obs.Store.(decisions.SQL); !ok || st.DB != db {
-		t.Errorf("decisions store %T, not the server's database", obs.Store)
+	var ms sessions.Meters
+	for _, on := range []bool{true, false} {
+		obs, err := decisionObserver(db, on)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st, ok := obs.Store.(decisions.SQL); !ok || st.DB != db {
+			t.Errorf("key %t: decisions store %T, not the server's database", on, obs.Store)
+		}
+		svc := sessionService(db, projects.SQL{DB: db}, sb, nil, obs)
+		want := 2
+		if on {
+			want = 3
+		}
+		var ok bool
+		if ms, ok = svc.Meter.(sessions.Meters); !ok || len(ms) != want {
+			t.Fatalf("key %t: Meter = %T %v, want %d meters", on, svc.Meter, svc.Meter, want)
+		}
+		if on && ms[2] != sessions.Meter(obs) {
+			t.Errorf("Meter[2] = %T, want the decisions' observer", ms[2])
+		}
 	}
 	rec, ok := ms[0].(*metering.Recorder)
 	if !ok || rec == nil {
@@ -94,6 +102,16 @@ func TestSessionServiceFeedsTheLedger(t *testing.T) {
 	}
 	if runs.Sandbox != sb || runs.Log == nil {
 		t.Errorf("checks sandbox %v, log %v: the gate runs write no flaky tests file", runs.Sandbox, runs.Log)
+	}
+}
+
+// The start without the decision model's key names the variable to set and what is missing without it.
+func TestLogDecisionsOff(t *testing.T) {
+	var buf bytes.Buffer
+	logDecisionsOff(slog.New(slog.NewTextHandler(&buf, nil)))
+	if out := buf.String(); strings.Count(out, "\n") != 1 || !strings.Contains(out, "level=INFO") ||
+		!strings.Contains(out, "LLMWIRE_OPENAI_API_KEY") || !strings.Contains(out, "asks you") {
+		t.Errorf("log = %q", out)
 	}
 }
 
@@ -265,7 +283,7 @@ func TestAttachNotes(t *testing.T) {
 func TestScheduleService_publishesFromTheStart(t *testing.T) {
 	db := testDB(t)
 	var events []apitypes.AppEvent
-	obs, err := decisionObserver(db)
+	obs, err := decisionObserver(db, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +313,7 @@ func TestScheduleService_publishesFromTheStart(t *testing.T) {
 func TestSignalService_publishesFromTheStart(t *testing.T) {
 	db := testDB(t)
 	var events []apitypes.AppEvent
-	obs, err := decisionObserver(db)
+	obs, err := decisionObserver(db, false)
 	if err != nil {
 		t.Fatal(err)
 	}

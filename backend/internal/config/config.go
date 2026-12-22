@@ -1,6 +1,6 @@
 // Package config reads the server's configuration from BACKEND_* environment variables. The helper model's host and
 // key are llmwire's own LLMWIRE_* variables: Load has llmwire judge them, it never keeps their values. The decision
-// model's key (LLMWIRE_OPENAI_API_KEY) is required; Load checks it is set and keeps it neither.
+// model's key (LLMWIRE_OPENAI_API_KEY) is optional and switches that model on; Load only notes that it is set.
 package config
 
 import (
@@ -120,6 +120,9 @@ type Config struct {
 	// Helper is the helper model (internal/helper): session titles. Zero: off, titles stay derived from the first
 	// message.
 	Helper Helper
+	// DecisionModel: the decision model's key is set (decide.KeyEnv). False: no reply is read, so no session shows
+	// that it asks the owner.
+	DecisionModel bool
 }
 
 // Helper configures the helper model, through llmwire. Flow's setting is only which model; host and key are
@@ -325,7 +328,7 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 	}
 	cfg.Helper = loadHelper(r, getenv)
-	loadDecide(r, getenv)
+	cfg.DecisionModel = loadDecide(getenv)
 	if err := r.Err(); err != nil {
 		return Config{}, err
 	}
@@ -354,13 +357,10 @@ func loadHelper(r *env.Reader, getenv func(string) string) Helper {
 	return Helper{Model: model}
 }
 
-// loadDecide requires the decision model's key (internal/decide): the decision model is no option, a start without
-// it fails naming the variable. Its value is not kept: cmd/flow reads it once to build the client.
-func loadDecide(r *env.Reader, getenv func(string) string) {
-	if strings.TrimSpace(getenv(decide.KeyEnv)) == "" {
-		r.Fail("%s is required: the key of the decision model (OpenAI's Decisions API, %s) that reads the course's "+
-			"free text", decide.KeyEnv, decide.Model)
-	}
+// loadDecide reports whether the decision model's key is set (internal/decide); a blank one is unset, as compose hands
+// on an empty line of .env. Its value is not kept: cmd/flow reads it once to build the client.
+func loadDecide(getenv func(string) string) bool {
+	return strings.TrimSpace(getenv(decide.KeyEnv)) != ""
 }
 
 // loadPreviewDomain reads BACKEND_PREVIEW_DOMAIN, a bare host name of at least two labels (localhost aside),
