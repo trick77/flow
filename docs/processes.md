@@ -250,9 +250,9 @@ Who owns which process in the sandbox, what a session's start carries, and how a
   stash, tag, cherry-pick, revert, am or update-ref, or `gh pr`/`gh release`, the implementer's git denies in spirit
   (tools.md, Implementer sessions); a slip guard, no boundary (`sh -c`, a variable, `gh api` pass). With it an `ExitPlanMode`
   without a plan check in the cycle and Claude Code's `SendMessage` are denied (course.md, "Course and merge guard"). Its tool server is a
-  standard session's, `deploy` and its rule included, for the prompt cache alone: a fork that is no orchestrator must
+  standard session's, `deploy`, `deploy_status` and their rule included, for the prompt cache alone: a fork that is no orchestrator must
   start with the same tool list and system prompt, one tool less loses the whole cache (measured). The control request
-  `deploy` is refused `forbidden`. Its review sessions: tools.md, Review sessions.
+  `deploy`, which both tools send, is refused `forbidden`. Its review sessions: tools.md, Review sessions.
   **From a spec.** The owner starts a build session from an approved spec session (`SessionCreate.specId`, row
   `sessions.spec_id`): same project, kind spec, `spec_approved_at` set, archived or not; anything else is
   `invalid_request` (field `specId`), an unknown id and another project's alike. A spec session, a started session and

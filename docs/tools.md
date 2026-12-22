@@ -7,27 +7,28 @@ What Flow gives an agent to call, and the chat that answers through the same ser
 - **Decision.** One MCP stdio server, `flowd mcp` (`internal/mcp`: newline-delimited JSON-RPC on stdin/stdout, a
   tool table), configured identically for every session of a provider, orchestrators aside (stable tool list: eight
   tools, plus `propose_plan` under OpenCode only and `end_session`, 109 B of text, in orchestrator sessions only, or
-  `report_run`, 88 B, in sessions a schedule or a signal started only; no session is offered both, so 11 stay the ceiling, held
-  per reachable combination, `mcp/budget_test.go`). Why stdio: it survives flowd restarts
+  `report_run`, 88 B, in sessions a schedule or a signal started only, and `deploy` with `deploy_status` while a deploy
+  server is registered; no session is offered both `end_session` and `report_run`, so 12 is the ceiling, held
+  per reachable combination, `mcp/budget_test.go`). A parameter with a fixed set of values carries it as an `enum` in
+  the schema (`role`, `kind`, `mode`, the chat tools' `range`, `source`, `action`), not in its text. Why stdio: it survives flowd restarts
   (a tool that needs flowd reconnects to `flowd.sock` per call) and needs no port. Rejected: an HTTP MCP endpoint in
   flowd (a flowd restart breaks the MCP session). The house `toolkit/mcpserver` is not used: it serves HTTP only,
   with a short tool timeout; the stdio subset is served in-house. A `tools/call` runs in its own goroutine, so a call
   that waits (`wait_for_sessions`) holds back no other request. `notifications/cancelled` cancels the call it names
   and the end of stdin cancels every running one: a canceled call closes its `flowd.sock` connection at once (flowd
-  drops the request) and writes no result. `create_session` and `end_session` wait up to 360 s (flowd's 300 s hold
-  plus the way), the other non-waiting tools 150 s.
+  drops the request) and writes no result. `create_session`, `end_session`, `deploy` and `deploy_status` wait up to
+  360 s (flowd's 300 s hold plus the way), the other non-waiting tools 150 s.
 - **Caller.** Each adapter puts `BACKEND_SESSION_ID` (the Flow session), `BACKEND_PROJECT_ID` (its project,
   `SessionSpec.projectId`) and `BACKEND_MCP_TOKEN` (the session's token, when the host has one) into the server's own
   process environment (Claude: the start spec's `env`; OpenCode: the registration's `environment`), never the
   session's; `flowd mcp` reads these three once at start, and `BACKEND_MCP_PLAN`, set for OpenCode sessions only, which
   offers `propose_plan`, `BACKEND_MCP_LEAD`, set for orchestrator sessions only, which offers `end_session`,
   `BACKEND_MCP_DEPLOY`, set by both adapters while a deploy server is registered (`SessionSpec.deploy`, never for a
-  spec session), which offers
-  `deploy` (Flow asks the server's agent; its token stays in the server, never in a sandbox; a Claude subagent's call
-  is refused by the sidecar), `BACKEND_MCP_REPORT`, set by both adapters for a session a schedule or a signal started
+  started session), which offers
+  `deploy` and `deploy_status` (below), `BACKEND_MCP_REPORT`, set by both adapters for a session a schedule or a signal started
   (`SessionSpec.scheduleRun`), which offers `report_run` unless `BACKEND_MCP_LEAD` is set too, and
   `BACKEND_MCP_CHILD`, set by both adapters for a started session (`SessionSpec.parentId`), which leaves out what Flow
-  refuses it: `create_session`, `wait_for_sessions`, `end_session`, `report_run` and `deploy`, and
+  refuses it: `create_session`, `wait_for_sessions`, `end_session`, `report_run`, `deploy` and `deploy_status`, and
   `BACKEND_MCP_CHAT`, set for the Flow chat only (`SessionSpec.chat`), which makes the server serve the nine
   chat tools alone — `flow_status`, `system_load`, `usage_costs`, `list_activity`, `sandbox_log`,
   `schedules`, `flaky_tests`, `egress`, which read, and `propose_action` (see Flow chat) — and none of the others
@@ -74,6 +75,22 @@ What Flow gives an agent to call, and the chat that answers through the same ser
   message's suffix, so the tool list and the system prompt note stay as budgeted. Sidecar: the call is allowed
   without asking the owner, in every mode; a report that asked first would wait for nobody, and it changes only what
   Flow shows of the run.
+- **`deploy`** (`server`, `project`, `service`, all required; `version` to expect) starts a deploy and follows its
+  run; **`deploy_status`** reads: without arguments the project's targets with version and last run, with `server` and
+  `id` one run. Flow asks the server's agent; its token stays in the server, never in a sandbox. Both relay the control
+  request `deploy`: an `id` is a status query, a `project` or `service` a start, neither the list of targets. The tool
+  `deploy` refuses anything but a full target before it reaches Flow, so a mistaken question starts nothing. A tool
+  server of an older release, whose `deploy` takes all three forms, sends the same request.
+  Why two tools: Claude Code's auto-mode classifier refused the list of targets as destructive while it was a `deploy`
+  call without arguments (15 of 106 calls, measured). `deploy_status` carries `readOnlyHint`, and a sidecar PreToolUse
+  hook (`deployStatusHook`) allows the main thread's call in every mode without asking the owner and denies a
+  subagent's. Not measured: that the hook's allow overrides the classifier for an MCP tool; it is proven for `Agent`
+  only. Subagents get neither tool: the ones Flow defines through `disallowedTools` (or no tools at all), any other's
+  call is denied by the sidecar (`LEAD_ONLY`).
+  A lost answer: Flow deploying itself restarts flowd under the call (41 of 44 self-deploys, measured). When the
+  connection to flowd stood, `deploy` answers with `(flowd_unreachable)`: the run may still go on, do not repeat it,
+  wait 45 s and read it with `deploy_status`. When flowd could not be reached at all, it answers that nothing was
+  started, without that marker: the course takes only the marker for a lost start (docs/events.md).
 - **`preview`** (`port` 1-65535 and/or `paths`, absolute or relative to the session's `cwd`, else `dir`): the owner
   cannot reach the sandbox's loopback, so an agent that says "open localhost:5173" hands out a dead link. The tool
   answers one line per item, `<port>: <origin>` and `<path>: <port-0 origin>/<worktree dir name>/<path in it>`, for a
@@ -209,8 +226,14 @@ write the address there.
 **Child-session tools:**
 
 - **Decision.** Tools on the same server: `create_session`, `send_message`, `get_status`, `list_sessions`,
-  `end_session` (orchestrator sessions only, "Ending" below) and `wait_for_sessions` (default 120 s, at most 600 s; `MCP_TOOL_TIMEOUT` defaults to about 28 hours, so the cap is
-  Flow's; a timeout is a normal answer, the sessions go on, and one still working or queued is answered without its open turn's text). A started session whose row reads done or
+  `end_session` (orchestrator sessions only, "Ending" below) and `wait_for_sessions` (600 s in all, no parameter for it; a `child.wait` without a timeout gets the same from Flow; `MCP_TOOL_TIMEOUT` defaults to about 28 hours, so the cap is
+  Flow's; a timeout is a normal answer, the sessions go on, and one still working or queued is answered without its open turn's text).
+  When its connection to flowd breaks (a refusal is an answer, a cancel ends the call), `wait_for_sessions` asks again
+  after 1 s with the time that is left. It gives up once flowd was unreachable for 120 s in a row (a connection that
+  held 10 s or more restarts that count) or the 600 s are over. Asking again loses nothing: the wait reads each
+  session's state fresh. No other tool repeats itself: a second create, send or deploy would act twice when only the
+  answer got lost. When a review session is still working after the wait, the answer points to the plan check rule and
+  names no tool: spec and signal sessions have no `end_session`. A started session whose row reads done or
   failed is not ready while its host is ahead of the row: a command to it is under way, or its unit is activating
   without a hello yet, or its host answers hello with a higher last seq than the mirrored row (after a
   `send_message` to a finished session the row lags until the follower has mirrored the new turn). The whole send,
@@ -254,14 +277,13 @@ write the address there.
   is refused when those neither archived, finished nor waiting for the owner plus its whole round would pass the limit
   (a round larger than the limit itself still starts when none of those is left). A missing title or
   prompt is refused before the limit, and so is what `role` refuses (below). The child's mode is `min(requested, caller's mode)`, the caller's mode as it is at the
-  call, and that mode is stored as `mode_cap`; later mode changes above the cap are `mode_above_cap`. Provider, model, effort, `ClaudeAuth`
-  and repositories come from the caller unless the call names them (repositories by id, `owner/name` or bare name,
-  in the caller's project); another provider without a model takes that provider's default model and inherits no
-  effort or `ClaudeAuth`. A composition's id is refused for a started session. A session started by an orchestrator
+  call, and that mode is stored as `mode_cap`; later mode changes above the cap are `mode_above_cap`. Provider, model, effort and `ClaudeAuth`
+  come from the caller, the tool has no parameter for them; so do the repositories unless the call names them (by id,
+  `owner/name` or bare name, in the caller's project). A session started by an orchestrator
   always has session role `standard` and runs on its composition's implementer (`implementer()`, read from the composition's
-  table); the orchestrator may name neither provider nor model. Exception: `role` on `create_session` (only
+  table). Exception: `role` on `create_session` (only
   `plan-reviewer`), refused unless an orchestrator, a spec session or a signal session calls ("Review sessions"), and with it
-  `provider`, `model` and `repos`. Such a create starts a round: one review session per OpenCode model whose key is
+  `repos`. Such a create starts a round: one review session per OpenCode model whose key is
   stored (`planReviewers`, every composition alike; none stored → `provider_unavailable`, or OpenCode's default
   alone when Flow has no key store), all on the same title and prompt, made one after another under the caller's
   lock (milliseconds; their turns then run at once). The whole round is checked first (keys, a spec session's open
@@ -286,7 +308,7 @@ write the address there.
   Claude's default credential is `api_key`, the stored defaults restricted to models that write a spec (project, then
   owner, then the catalog's default or first eligible model). A build runs in the catalog's default mode (plan) on the
   project's default model, then the owner's, then the catalog's (the first available provider's default), skipping a
-  composition and any model no available provider offers. `role`, `provider`, `model` and `mode` are refused with
+  composition and any model no available provider offers. `role` and `mode` are refused with
   `kind`, and so are an unknown kind, a blank title or a blank prompt; a turn the owner's own message did not start (a
   handed-over session's first turn included) is `forbidden`, and a started session cannot hand over at all. The request
   id is the idempotency key: a repeat answers
@@ -296,8 +318,8 @@ write the address there.
   agent's. A refusal is an API error code and one sentence, as the other child-session rules.
 - **Implementer sessions.** What an orchestrator of `orchestrated-opencode` or `orchestrated-mimo` starts without
   `role`. The start is refused (`provider_unavailable`, naming the provider) before any row when the key of the
-  composition's implementer model is not stored. `provider`, `model` and `repos`
-  are refused, and so are mode `plan` and, while the orchestrator is in plan, every start and message, the owner's
+  composition's implementer model is not stored. `repos`
+  is refused, and so are mode `plan` and, while the orchestrator is in plan, every start and message, the owner's
   own too: an implementer cannot write there. The owner's own text never goes to a started session
   (`parent_id`), with worktrees of its own or not: a message, an upload, a shell command, and sending now or removing
   what its queue holds are `invalid_request`; the owner writes to the session that started it. Replies to its questions,
@@ -509,8 +531,8 @@ list changed (a create, an answer's end or failure, seen, an eviction, an applie
   the areas' API values as compact JSON, `range` naming the window (`system_load`: the live values without it, `1h`,
   `24h` or `7d` with; `usage_costs`: `24h`, `7d` or `30d`, default `7d`); every list is capped before it is
   marshalled — the newest or most important entries kept, `omitted` beside it saying how many went — and a text past
-  60 KiB, under the tool result cap Claude Code truncates at, sheds entries by halving the caps again, never by
-  cutting bytes. The log's and the journal's lines and what the egress log and its asks quote come back with their
+  40 KiB sheds entries by halving the caps again, never by cutting bytes. Why 40: Claude Code stored a 54.6 KB answer
+  in a file instead of showing it to the model (measured). The log's and the journal's lines and what the egress log and its asks quote come back with their
   secrets masked (redact). Like everything the chat reads, the answers go to Anthropic with the conversation. Why
   the shape: no tool changes anything (`propose_action` stores a proposal, nothing more) and none runs a model
   behind it (no API inference), so Opus stays the only model an answer comes from and a question costs reads

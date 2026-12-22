@@ -591,7 +591,7 @@ these sessions load the MCP server the signal settings name (entered under Setti
 project — there its tools would sit in sessions that have no radar findings): `get_vulnerability`, `list_findings`,
 `list_products` tell the agent what Radar knows. Only these sessions may start a plan-reviewer round
 (`create_session` `role: plan-reviewer`, one at a time as a spec session's; the prompt has them wait for it with
-`wait_for_sessions` 600 s), and the
+`wait_for_sessions`), and the
 target's end ends those review sessions with it. Its rounds run one after the other instead of a second one being
 refused: a signal session has no `end_session`, and a reviewer that hangs would hold every round after it, so a
 create with `role` while one is open ends the open round's sessions as a failed round's do and starts the new one.
@@ -614,7 +614,7 @@ runs the gate) and a PR, a `code-review` at level high
 the project's switch says. The switch (Settings → Signals, per project, default off) is the owner's standing word
 in the prompt: on, the prompt says "The owner's standing word for this project: merge, release and deploy this fix
 without asking." and has the agent release by the repository's conventions, watch the release run (a failed run
-deploys nothing) and call `deploy` with the released version on every deployable target; off, "Release and deploy
+deploys nothing) and call `deploy` with the released version on every deployable target (`deploy_status` lists them); off, "Release and deploy
 are switched off for this project: stop after the merge and say so in your report." Without that sentence the
 owner's standing rule ("release in private repositories only on the owner's word") would hold a session that must
 not be asked back.
@@ -658,8 +658,8 @@ own between passes: everything a run knows is on the row, so nothing is lost to 
   `nothing`, or none → `unreported`. One more rule sits above the report: a run under the project's standing word
   that reports `changed` without a deploy Flow saw on its target ends `failed` "merged, not deployed", whatever the
   agent says — the tool's call is what `deployed_at` records, the first one kept, and only a run the session's own
-  deploy request started counts: the one `deploy` followed to its end, and a later `deploy` with its id. A run read
-  as one of the project's targets' last (`deploy` without arguments lists them) marks nothing: an old run found
+  deploy request started counts: the one `deploy` followed to its end, and a later `deploy_status` with its id. A run read
+  as one of the project's targets' last (`deploy_status` without arguments lists them) marks nothing: an old run found
   there must not make a signal look deployed. Duration (from the target's
   start) and cost (the session's metered turns) go with the end, and the target's plan-reviewer sessions end with
   it. A `changed` target's session is set aside at once (the sidebar's Done shelf) and marked seen, and one note
