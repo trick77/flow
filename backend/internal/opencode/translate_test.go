@@ -716,17 +716,17 @@ func TestUserShellsClosedForgotten(t *testing.T) {
 		})
 		a := New(Config{Client: client, Session: "s1", Log: slog.New(slog.DiscardHandler)})
 		out := make(chan event.EventDraft, 1024)
-		r := &run{a: a, ctx: t.Context(), out: out, sid: sessionID("s1"), delay: time.Hour,
-			shellAnswers: make(chan shellAnswer, 16)}
+		r := &run{a: a, ctx: t.Context(), out: out, sid: sessionID("s1"), delay: time.Hour}
+		r.shells = newUserShells(t.Context(), a.cfg.Log, client, r.sid, shellBounds{}, r.emit)
 		defer r.closeStream()
 		for i := range maxClosedRuns + 8 {
 			run := "run-" + strconv.Itoa(i)
 			data, _ := json.Marshal(event.ShellRun{RunID: run, Command: "!cmd"})
 			r.command(event.Command{ID: run, Kind: event.CmdShellRun, Data: data})
 		}
-		if len(r.userShells) != 0 || len(r.shellRows) != 0 || len(r.closedRuns) != maxClosedRuns {
-			t.Errorf("userShells %d, shellRows %d, closedRuns %d (want 0, 0, %d)", len(r.userShells), len(r.shellRows),
-				len(r.closedRuns), maxClosedRuns)
+		if len(r.shells.open) != 0 || len(r.shells.rows) != 0 || len(r.shells.closedRuns) != maxClosedRuns {
+			t.Errorf("open %d, rows %d, closedRuns %d (want 0, 0, %d)", len(r.shells.open), len(r.shells.rows),
+				len(r.shells.closedRuns), maxClosedRuns)
 		}
 		if n := len(out); n != 2*(maxClosedRuns+8) {
 			t.Errorf("%d drafts, want a start and an error end per command", n)
