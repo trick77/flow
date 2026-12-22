@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -33,6 +34,33 @@ func ensure(t *testing.T, r *rig, specs ...flowdproto.SessionSpec) {
 			t.Fatalf("session %s: %v", sp.ID, err)
 		}
 	}
+}
+
+// startedLogFields returns the fields of the host started log line of session id.
+func startedLogFields(t *testing.T, logs *syncBuffer, id string) []string {
+	t.Helper()
+	for line := range strings.SplitSeq(logs.String(), "\n") {
+		if !strings.Contains(line, `msg="host started"`) {
+			continue
+		}
+		fields := strings.Fields(line)
+		for _, f := range fields {
+			if f == "session="+id {
+				return fields
+			}
+		}
+	}
+	t.Fatalf("no host started log line for session %s: %s", id, logs.String())
+	return nil
+}
+
+func hasLogField(fields []string, want string) bool {
+	for _, f := range fields {
+		if f == want {
+			return true
+		}
+	}
+	return false
 }
 
 // The agent runs where the other session's does, its one worktree or its session directory with several or none; the
@@ -132,20 +160,97 @@ func TestWorkIn_fork(t *testing.T) {
 	}
 }
 
+// A worker of an orchestrator that is a fork of its spec session runs in the spec session's directory with its
+// worktrees for the note; the fork and its worker have no working directory of their own, and host started names whose
+// directory each session got.
+func TestWorkIn_workerOfFork(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	logs := &syncBuffer{}
+	r.log = slog.New(slog.NewTextHandler(logs, nil))
+	r.flowd()
+	ctx := context.Background()
+	if err := r.api.PutEnv(ctx, flowdproto.Env{Revision: 1}); err != nil {
+		t.Fatal(err)
+	}
+	ensure(t, r, sessionSpec("s1", "lead", "trick77/toolkit"))
+	fork := workIn("s2", "orch", "s1")
+	fork.ForkOf, fork.SpecID, fork.FromSpec = "s1", "s1", true
+	worker := workIn("s3", "impl", "s2")
+	worker.ParentID = "s2"
+	ensure(t, r, fork, worker)
+
+	kept := sessionSpecOf(t, r, "s1")
+	got := sessionSpecOf(t, r, "s3")
+	if got.Cwd != kept.AgentDir() || got.Cwd != layout.Worktree(testPD, "lead", "toolkit") || len(got.Worktrees) != 0 {
+		t.Errorf("worker cwd %q, worktrees %+v; spec session's agent dir %q", got.Cwd, got.Worktrees, kept.AgentDir())
+	}
+	if !reflect.DeepEqual(got.Shared, kept.Worktrees) || len(got.Shared) != 1 {
+		t.Errorf("worker shared %+v, spec session's worktrees %+v", got.Shared, kept.Worktrees)
+	}
+	if _, err := os.Stat(filepath.Join(r.root, layout.Worktree(testPD, "impl", "toolkit"))); !os.IsNotExist(err) {
+		t.Errorf("worker's worktree made (%v)", err)
+	}
+	if ents, err := os.ReadDir(filepath.Join(r.root, got.Dir)); err != nil || len(ents) != 0 {
+		t.Errorf("own directory: %v, %v; want it empty", ents, err)
+	}
+	for _, tc := range []struct {
+		id     string
+		workIn string
+		forkOf string
+		cwdOf  string
+	}{
+		{"s1", "", "", "s1"},
+		{"s2", "s1", "s1", "s1"},
+		{"s3", "s2", "", "s1"},
+	} {
+		fields := startedLogFields(t, logs, tc.id)
+		workIn, forkOf := `workIn=""`, `forkOf=""`
+		if tc.workIn != "" {
+			workIn = "workIn=" + tc.workIn
+		}
+		if tc.forkOf != "" {
+			forkOf = "forkOf=" + tc.forkOf
+		}
+		for _, want := range []string{workIn, forkOf, "cwdOf=" + tc.cwdOf} {
+			if !hasLogField(fields, want) {
+				t.Errorf("host started of %s: %v lacks %s", tc.id, fields, want)
+			}
+		}
+	}
+}
+
 // A session that cannot lend a directory fails the start before anything of the new one is made.
 func TestWorkIn_refused(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	ensure(t, r, sessionSpec("s1", "lead", "trick77/toolkit"), workIn("s2", "impl", "s1"))
+	fork := workIn("s2fork", "orch", "s1")
+	fork.ForkOf, fork.SpecID, fork.FromSpec = "s1", "s1", true
+	ensure(t, r, fork)
+	worker := workIn("s2worker", "worker", "s2fork")
+	worker.ParentID = "s2fork"
+	ensure(t, r, worker)
 	otherProject := workIn("x", "x", "s1")
 	otherProject.ProjectDir = "other-abc123"
+	notWorker := workIn("x", "x", "s2fork")
+	otherParent := workIn("x", "x", "s2fork")
+	otherParent.ParentID = "s1"
+	thirdHop := workIn("x", "x", "s2worker")
+	thirdHop.ParentID = "s2worker"
+	plainWorker := workIn("x", "x", "s2")
+	plainWorker.ParentID = "s2"
 	for name, tc := range map[string]struct {
 		sp   flowdproto.SessionSpec
 		want string
 	}{
-		"unknown":         {workIn("x", "x", "nope"), "does not know"},
-		"other project":   {otherProject, "another project"},
-		"a third session": {workIn("x", "x", "s2"), "of its own"},
+		"unknown":                     {workIn("x", "x", "nope"), "does not know"},
+		"other project":               {otherProject, "another project"},
+		"a third session":             {workIn("x", "x", "s2"), "of its own"},
+		"in a fork, not its worker":   {notWorker, "of its own"},
+		"in a fork, another's worker": {otherParent, "of its own"},
+		"worker of a worker":          {thirdHop, "of its own"},
+		"worker of a plain worker":    {plainWorker, "of its own"},
 	} {
 		_, err := r.api.EnsureSession(context.Background(), tc.sp)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -153,6 +258,31 @@ func TestWorkIn_refused(t *testing.T) {
 		}
 		if _, err := os.Lstat(filepath.Join(r.root, layout.SessionDir(tc.sp.ProjectDir, "x"))); !os.IsNotExist(err) {
 			t.Errorf("%s: session directory made (%v)", name, err)
+		}
+	}
+	// A worker of the fork is refused once the spec session's directory or its claim is gone.
+	if err := os.RemoveAll(filepath.Join(r.root, sessionSpecOf(t, r, "s1").AgentDir())); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, remove, want string
+	}{
+		{"spec directory gone", "", "whose directory"},
+		{"spec claim gone", layout.SessionClaim(testPD, "lead"), "no longer holds its directory"},
+	} {
+		if tc.remove != "" {
+			if err := os.Remove(filepath.Join(r.root, tc.remove)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		sp := workIn("x", "x", "s2fork")
+		sp.ParentID = "s2fork"
+		_, err := r.api.EnsureSession(context.Background(), sp)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+		}
+		if _, err := os.Lstat(filepath.Join(r.root, layout.SessionDir(testPD, "x"))); !os.IsNotExist(err) {
+			t.Errorf("%s: session directory made (%v)", tc.name, err)
 		}
 	}
 }
