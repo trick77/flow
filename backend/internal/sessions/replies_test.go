@@ -227,6 +227,22 @@ func TestPeerSend_ownerTurn(t *testing.T) {
 	}
 }
 
+// A session in plan, a spec session say, messages one in auto: the modes are not compared.
+func TestPeerSend_planToAuto(t *testing.T) {
+	r := peerRows(t)
+	if _, err := r.svc.Store.(SQL).DB.ExecContext(t.Context(),
+		`UPDATE sessions SET mode = 'plan', mode_cap = 'plan' WHERE id = 'par'`); err != nil {
+		t.Fatal(err)
+	}
+	say(t, r, "par", "hold", event.MessageOriginUser)
+	if got, err := send(t, r, "req-1", "par", "target", "x"); err != nil || !got.Peer {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if ms := messagesIn(t, r, "target", "req-1"); len(ms) != 1 || ms[0].Origin != event.MessageOriginPeerSession {
+		t.Errorf("messages %+v", ms)
+	}
+}
+
 // A schedule's or signal's session has no owner turn in the turn its creating message starts; a later owner message
 // opens one it may message a foreign session in.
 func TestPeerSend_scheduledRunNotOwnerTurn(t *testing.T) {
@@ -292,7 +308,6 @@ func TestPeerSend_target(t *testing.T) {
 		{ID: "gone", Mode: "auto"},
 		{ID: "started", Mode: "auto", ParentID: &other},
 		{ID: "worker", Mode: "auto", ParentID: &other, WorksIn: &other},
-		{ID: "broad", Mode: "auto"},
 	} {
 		se.ProjectID, se.Name, se.Provider, se.Model = "p1", se.ID, "claude", "m"
 		if err := r.svc.Store.Create(t.Context(), se, nil); err != nil {
@@ -302,14 +317,6 @@ func TestPeerSend_target(t *testing.T) {
 	if err := r.svc.Store.Archive(t.Context(), "gone", false); err != nil {
 		t.Fatal(err)
 	}
-	// The caller in plan, so that a session in auto runs above it.
-	setMode := func(mode string) {
-		if _, err := r.svc.Store.(SQL).DB.ExecContext(t.Context(), `UPDATE sessions SET mode = ? WHERE id = ?`,
-			mode, par); err != nil {
-			t.Fatal(err)
-		}
-	}
-	setMode("plan")
 	for id, want := range map[string]struct {
 		code apitypes.ErrorCode
 		text string
@@ -318,7 +325,6 @@ func TestPeerSend_target(t *testing.T) {
 		"gone":    {apitypes.ErrorCodeSessionArchived, "is archived"},
 		"started": {apitypes.ErrorCodeForbidden, "session started was started by session " + target + ": message that session"},
 		"worker":  {apitypes.ErrorCodeForbidden, "works in another session's worktrees"},
-		"broad":   {apitypes.ErrorCodeForbidden, "runs in mode auto"},
 		"nope":    {apitypes.ErrorCodeNotFound, "no session nope"},
 	} {
 		rep := sendTo(t, r, "t-"+id, par, id, "x")
@@ -327,7 +333,6 @@ func TestPeerSend_target(t *testing.T) {
 			t.Errorf("%s: %s", id, rep.Data)
 		}
 	}
-	setMode("auto")
 	refused(t, sendTo(t, r, "blank", par, target, " "), apitypes.ErrorCodeInvalidRequest)
 	if n, err := r.svc.Store.RequestsSince(t.Context(), par, time.Time{}); err != nil || n != 0 {
 		t.Errorf("%d requests, %v", n, err)
