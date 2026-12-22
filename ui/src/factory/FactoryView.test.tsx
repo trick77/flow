@@ -303,7 +303,7 @@ describe("FactoryView", () => {
     expect(lead).toHaveTextContent("flow/factory-view");
     expect(
       within(document.querySelector(".page-top") as HTMLElement).getByText(
-        "working, through Units",
+        "working, through Build",
       ),
     ).toBeInTheDocument();
   });
@@ -381,7 +381,7 @@ describe("FactoryView", () => {
       stepLine(step("code_review", "stale"), { ms: 5 * 60_000 }),
     );
     render(view({ run }));
-    const units = stepRow("Units");
+    const units = stepRow("Build");
     expect(units.querySelector("summary")).toHaveTextContent(/29m so far/);
     const kid = (row: HTMLElement, text: string) =>
       within(row).getByText(text).closest("li");
@@ -397,10 +397,10 @@ describe("FactoryView", () => {
     expect(stepRow("Merge")).toHaveTextContent(/Took 0m/);
   });
 
-  it("expands Units into child sessions and subagent runs with costs and tokens", () => {
+  it("expands Build into child sessions and subagent runs with costs and tokens", () => {
     const onOpen = vi.fn();
     render(view({}, onOpen));
-    const units = stepRow("Units");
+    const units = stepRow("Build");
     expect(units.querySelector("details")).toHaveAttribute("open");
     expect(within(units).getByText("2/4")).toBeInTheDocument();
 
@@ -450,25 +450,25 @@ describe("FactoryView", () => {
 
     it("closes a done step once a later one has a run, not before", () => {
       const { rerender } = render(shown(units("running", u1)));
-      expect(details("Units")).toHaveAttribute("open");
+      expect(details("Build")).toHaveAttribute("open");
       rerender(shown(units("done", u1), review("running")));
-      expect(details("Units")).toHaveAttribute("open");
+      expect(details("Build")).toHaveAttribute("open");
       rerender(shown(units("done", u1), review("running", r1)));
-      expect(details("Units")).not.toHaveAttribute("open");
+      expect(details("Build")).not.toHaveAttribute("open");
       expect(details("Code review")).toHaveAttribute("open");
 
       // The run ended and is not in the usage yet: nothing opens again.
       rerender(shown(units("done", u1), review("running")));
-      expect(details("Units")).not.toHaveAttribute("open");
+      expect(details("Build")).not.toHaveAttribute("open");
     });
 
     it("keeps a done step open though its newest run is gone from it", () => {
       const agent = kid("a1", at(13, 20), "running");
       const { rerender } = render(shown(units("running", u1, agent)));
       rerender(shown(units("done", u1), review("running")));
-      expect(details("Units")).toHaveAttribute("open");
+      expect(details("Build")).toHaveAttribute("open");
       rerender(shown(units("done", u1), review("running", r1)));
-      expect(details("Units")).not.toHaveAttribute("open");
+      expect(details("Build")).not.toHaveAttribute("open");
     });
 
     it("leaves open what still runs and what failed", () => {
@@ -476,10 +476,10 @@ describe("FactoryView", () => {
       const { rerender } = render(
         shown(units("done", u1, still), review("running", r1)),
       );
-      expect(details("Units")).toHaveAttribute("open");
+      expect(details("Build")).toHaveAttribute("open");
       const failed = kid("u2", at(13, 11), "failed");
       rerender(shown(units("done", u1, failed), review("running", r1)));
-      expect(details("Units")).toHaveAttribute("open");
+      expect(details("Build")).toHaveAttribute("open");
     });
 
     it("leaves the owner's own folding alone", async () => {
@@ -496,7 +496,7 @@ describe("FactoryView", () => {
             }),
         );
       };
-      await click("Units");
+      await click("Build");
       await click("Code review");
 
       // The steps' own folding would turn both round, twice.
@@ -504,10 +504,10 @@ describe("FactoryView", () => {
       const r2 = kid("r2", at(13, 50));
       const ended = kid("r1", at(13, 30));
       rerender(shown(units("done", u1, u2), review("done", ended)));
-      expect(details("Units")).toHaveAttribute("open");
+      expect(details("Build")).toHaveAttribute("open");
       expect(details("Code review")).not.toHaveAttribute("open");
       rerender(shown(units("done", u1, u2), review("done", ended, r2)));
-      expect(details("Units")).toHaveAttribute("open");
+      expect(details("Build")).toHaveAttribute("open");
       expect(details("Code review")).not.toHaveAttribute("open");
 
       // Started again, a step shows its runs.
@@ -522,7 +522,7 @@ describe("FactoryView", () => {
         {view()}
       </MainSession.Provider>,
     );
-    const units = stepRow("Units");
+    const units = stepRow("Build");
     expect(within(units).getByText("U1")).toBeInTheDocument();
     expect(within(units).queryByRole("button")).toBeNull();
   });
@@ -665,7 +665,7 @@ describe("FactoryView", () => {
     latest.said.text = "## Built\n\n- one\n- two";
     render(view({ latest }));
     expect(word().closest("li")).toBe(
-      screen.getByText("Units", { selector: ".tl-step" }).closest("li.tl-row"),
+      screen.getByText("Build", { selector: ".tl-step" }).closest("li.tl-row"),
     );
     const of = within(word());
     expect(
@@ -808,7 +808,7 @@ describe("FactoryView", () => {
       },
     );
     render(view({ run }));
-    const units = stepRow("Units");
+    const units = stepRow("Build");
     expect(within(units).getByText("Waiting on you")).toBeInTheDocument();
     expect(within(units).getByText("Which key?")).toBeInTheDocument();
   });
@@ -824,7 +824,7 @@ describe("FactoryView", () => {
       at: at(13, 50),
     });
     render(view({ run }));
-    const units = stepRow("Units");
+    const units = stepRow("Build");
     const row = within(units)
       .getByText("No end yet")
       .closest("li.kid") as HTMLElement;
@@ -871,9 +871,9 @@ describe("FactoryView", () => {
     it("pulses at a step whose first pass is still to begin", () => {
       const now = { mode: "work", why: "working", step: units } as const;
       render(view({ run: fresh(), now }));
-      expect(stepRow("Units")).toHaveClass("run", "live");
-      expect(within(stepRow("Units")).getByText("Preparing")).toBeVisible();
-      expect(within(stepRow("Units")).queryByText("not yet")).toBeNull();
+      expect(stepRow("Build")).toHaveClass("run", "live");
+      expect(within(stepRow("Build")).getByText("Preparing")).toBeVisible();
+      expect(within(stepRow("Build")).queryByText("not yet")).toBeNull();
       expect(stepRow("Code review")).toHaveClass("skip");
       expect(stepRow("Code review")).not.toHaveClass("live");
       expect(orchestratingDot()).toBeNull();
@@ -882,13 +882,13 @@ describe("FactoryView", () => {
     it("stands still while it waits on the owner, until the reply is sent", () => {
       const now = { mode: "you", why: "stopped", step: units } as const;
       const { rerender } = render(view({ run: fresh(), now }));
-      expect(stepRow("Units")).toHaveClass("you", "skip");
-      expect(stepRow("Units")).not.toHaveClass("live");
+      expect(stepRow("Build")).toHaveClass("you", "skip");
+      expect(stepRow("Build")).not.toHaveClass("live");
       expect(screen.queryByText("Preparing")).toBeNull();
 
       rerender(view({ run: fresh(), now, sending: true }));
-      expect(stepRow("Units")).toHaveClass("run", "live");
-      expect(stepRow("Units")).not.toHaveClass("you");
+      expect(stepRow("Build")).toHaveClass("run", "live");
+      expect(stepRow("Build")).not.toHaveClass("you");
     });
 
     it("keeps the color and tag of a stamp that does not hold", () => {
@@ -952,7 +952,7 @@ describe("FactoryView", () => {
       expect(stepRow("Breakdown")).toHaveTextContent(
         /Splitting the work into units\s·\s4m so far/,
       );
-      expect(stepRow("Units")).toHaveClass("skip");
+      expect(stepRow("Build")).toHaveClass("skip");
       expect(word().closest("li")).toBe(stepRow("Breakdown"));
       expect(document.querySelector(".page-top .label-pill")).toHaveTextContent(
         "working, through Breakdown",
@@ -967,7 +967,7 @@ describe("FactoryView", () => {
       rerender(view({ run: { ...run }, now: { ...work, step: running } }));
       expect(stepRow("Breakdown")).toHaveClass("ok");
       expect(stepRow("Breakdown")).toHaveTextContent(/Done\s·\stook 4m/);
-      expect(stepRow("Units")).toHaveClass("run", "live");
+      expect(stepRow("Build")).toHaveClass("run", "live");
     });
   });
 
