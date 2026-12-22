@@ -258,8 +258,9 @@ then the model that worked, not one that happens to lie above its old value). Ot
 not counted, its growth is 0 for the turn, and a model a result does not list keeps its baseline. A numeric `costUSD` is reported even at no growth, as `0`; a missing or non-numeric one leaves
 `costUsd` out. The entries can differ from `usage`, which the SDK reports per turn on its own. OpenCode: the steps'
 tokens and cost grouped by each step's model (the model of the `session.step.started` with the same
-`assistantMessageID`), and there the entries add up to `usage` and `costUsd`. A subagent's steps count into the turn
-open when the step ends, else into the next turn ("Subagents" below).
+`assistantMessageID`), in the order the models first appeared, and there the entries add up to
+`usage` and `costUsd`. A subagent's steps count into the turn open when the step ends, else into the next turn
+("Subagents" below).
 
 The effort goes the same way (`effort`, `Effort`): `turn.started` always carries it, `default` included, so a turn
 back on the agent's own effort is never read as the last turn's level; an absent one (logs from before) reads as
@@ -1023,7 +1024,7 @@ to the session's `sessionID`; envelope `{id, type, location, data}`.
 | `session.step.ended` (`cost`, `tokens`) | summed into `turn.ended.usage`, `costUsd`, and per model into `models`; for a step of the main session also `context.updated`: `tokens` = `tokens.input` + `tokens.cache.read` + `tokens.cache.write`, `limit` = the step model's `limit.input`, else `limit.context`, from the server's model list (`GET /api/model`, scoped to the session's directory; absent when the list or the model is missing); `turn.ended.context` = the last one. Subagent sessions' steps produce none |
 | `session.retry.scheduled`, `session.compaction.ended` | no mapping yet: neither was seen in a recording, so they travel like any other `session.*` frame (`provider.passthrough`) |
 | any other event type | `provider.passthrough` (`name` = `type`, `raw` = the whole envelope) |
-| reconnect | the turn stays open; `GET /api/session/{id}/message`, paged by cursor, read from the turn's prompt on: drafts for what the stream missed, the turn's usage and cost from the list, and its end when an idle entry is there |
+| reconnect | the turn stays open; `GET /api/session/{id}/message`, paged by cursor, read from the turn's prompt on: drafts for what the stream missed, the list's finished steps into the turn's usage and cost (each step once), and its end when an idle entry is there; with the turn still open, then the pending permissions and forms (`GET /api/session/{id}/permission`, `…/form`): a card settled in the break is closed as `expired`, a new one shown (stream break below) |
 
 A tool call arrives in pieces: `session.tool.input.started` names it, `session.tool.input.ended` carries the input as
 written, `session.tool.called` the parsed input, `session.tool.progress` optional metadata, and
@@ -1089,14 +1090,34 @@ These frames carry nothing for the log and produce no draft (bar the inbox and s
 The event stream (`GET /api/event`) has no replay, so the adapter opens it and waits for its `server.connected`
 frame before it posts the prompt; no frame of the turn can be lost that way. A stream that breaks mid-turn leaves
 the turn open: once it is back the adapter reads the message list from the turn's prompt on, emits the parts and
-calls the log does not hold yet (no deltas, no progress), takes the turn's usage and cost from the list and ends the
-turn if the list shows its end. Without that list for two minutes the turn ends with
-`notice {message_may_not_have_run}` and `turn.ended {error, adapter_exited}`. `tokens.input` excludes the cache
-reads (the recorded cost only adds up that way), so it maps to `usage.inputTokens` and `cache.read` to
-`usage.cacheReadTokens` as they are; the reasoning tokens count as output, since Flow's `Usage` has no field of
-their own. `turn.ended.provider` is `opencode`, and `turn.ended.model` is `<providerID>/<modelID>` of the turn's
-last step. The OpenCode session id is `ses_` + Flow's session id, and creating it again under that id returns the
-one already there, which is how a host that restarted finds its session.
+calls the log does not hold yet (no deltas, no progress), counts the steps the list holds and ends the turn if the
+list shows its end. A call taken from the list starts at the record's `time.ran` (`time.created` without one), which
+equals the `created` of its `session.tool.called` frame, so its `durationMs` is the live one. An assistant entry's
+`error` becomes the `notice {provider_error}` its `session.step.failed` frame would have been, once per step (by the
+assistant message id), none for `aborted`; measured for `aborted` only, how the list holds a provider's failure is
+unmeasured.
+
+Steps count once, by their assistant message id, whether a frame or the list brings them: the list's finished entry
+replaces the values of the turn's own step, an entry not finished (or without tokens) leaves a step counted live as it
+is, a step counted live stays when the list lacks it, and an entry without an id is not counted.
+
+A turn still catching up two minutes after the break ends with `notice {message_may_not_have_run}` and
+`turn.ended {error, adapter_exited}` (`interrupted`, without the notice, when the owner stopped it). That instant
+bounds the catch-up as a whole: its reads share it as their deadline, also when the server accepts requests and never
+answers; the writes that follow (taking the prompt back, stops) share 5 s more. Commands the owner sends
+meanwhile are outside that budget.
+
+Requests after a break: the server's pending lists (permissions, forms) of the session and its subagent sessions
+decide, since the frame that settled a request may be lost. A shown card its session's lists do not hold is closed as
+`expired`, a queued one is dropped unseen; only then is what is new shown. A session is reconciled only when both its
+lists were read (a 404 is an empty list), else it keeps its cards. An idle subagent is asked too while one of its
+requests is held here.
+
+`tokens.input` excludes the cache reads (the recorded cost only adds up that way), so it maps to `usage.inputTokens`
+and `cache.read` to `usage.cacheReadTokens` as they are; the reasoning tokens count as output, since Flow's
+`Usage` has no field of their own. `turn.ended.provider` is `opencode`, and `turn.ended.model` is
+`<providerID>/<modelID>` of the turn's last step. The OpenCode session id is `ses_` + Flow's session id, and creating
+it again under that id returns the one already there, which is how a host that restarted finds its session.
 
 The prompt is posted under `msg_` + Flow's message id: the server refuses a bare id, and the same id again is
 answered with the same message without running it twice. A turn runs only from the `session.inbox.delivered` frame
@@ -1200,15 +1221,16 @@ its first round); its steps already shown or counted are not again. A record tha
 list still holds the child running ends an earlier round only (the child was woken again in the break): its newest
 execution is read on, and the child goes on running. When the job list cannot be read and a child's
 record shows no end, that child is read again after the reconnect wait until the list or its record answers, or its
-own end frame comes. A subagent call whose frames the break took is found
-in the record: when exactly one such call and exactly one running subagent job no call maps exist, the job (its id is
-the child's session id) is mapped to the call and caught up like any child. A running child no call maps that the job
-list no longer holds ended in the break. The report wait stops at a break; the reconnect decides. A turn opened for a
-child and broken before its report run was seen delivered asks on reconnect whether the parent runs, also while a child
-still runs: a report run going on is taken up from its record, one that began and ended in the break ends the turn from
-its record (while another child still runs, its rows and steps go into the turn, which goes on, and a later catch-up
-looks for a report only after that one), and with nothing running and no report it ends `completed` (`interrupted`
-when stopped). Adapter restart: a
+own end frame comes. A subagent the result of its own shell woke is caught up from that result's entry ("Background
+jobs" below); its row starts again when the job list holds it running. A subagent call whose
+frames the break took is found in the record: when exactly one such call and exactly one running subagent job no call
+maps exist, the job (its id is the child's session id) is mapped to the call and caught up like any child. A running
+child no call maps that the job list no longer holds ended in the break. The report wait stops at a break; the
+reconnect decides. A turn opened for a child and broken before its report run was seen delivered asks on reconnect
+whether the parent runs, also while a child still runs: a report run going on is taken up from its record, one
+that began and ended in the break ends the turn from its record (while another child still runs, its rows and steps go
+into the turn, which goes on, and a later catch-up looks for a report only after that one), and with nothing running
+and no report it ends `completed` (`interrupted` when stopped). Adapter restart: a
 child that still runs is listed as a job (`task.started` with no parent call) and ends as any listed job; its steps are
 neither shown nor counted. It is a child from there: its prompts are routed (shown in a turn, refused outside one), and
 a prompt it raised before the restart is read from its pending list at the life's start and refused.
@@ -1270,14 +1292,19 @@ call. The adapter reports jobs through its task table as `task.*` (Background ta
   `session.inbox.enqueued` frame or its entry in a record a catch-up or a resume reads (`state: completed` with no
   `exit` or `0` → `completed`, with another `exit` or one that cannot be read → `failed`, `cancelled` → `stopped`, any other state → `failed`;
   `exit` when the item has one other than 0), or `stopped` at a turn's end for a reported job two list reads in a row
-  no longer hold with no result in between: a job that just completed is missing too while its result is on its way.
-  A job never reported started is not reported ended.
+  no longer hold with no result in between: a job that just completed is missing too while its result is on its way
+  (a subagent's own shell is looked up first, below). A job never reported started is not reported ended.
 
 A subagent's own shell job (a job of a child session the adapter knows) is reported too, under the subagent's call,
 with `noStop`: announced at the child's `session.tool.success` as above, or by the job list; counted in
-`session.background`; ended by the inbox item the server enqueues for the child with its result, or by the list
-missing it twice. Once its subagent was deleted no such item comes: the first read that misses it ends it `stopped`,
-and with no turn open the list is read for it at the deletion and every 30 s until it is gone. The list holds this
+`session.background`; ended by the inbox item the server enqueues for the child with its result. That frame may be
+lost in a stream break, so a shell the list does not hold is looked up in its subagent's message list (the synthetic
+entry with its `jobID` or `shellID`), at every reconnect and at every read that misses it: found → `task.ended` with
+the result's status and `exit`; not found → `stopped` once two reads in a row missed it, as above (the look at a
+reconnect does not count as one); unreadable → no conclusion. A result still undelivered in the subagent's inbox is in
+no message list: the next read of the job list finds it. Once its subagent was deleted no such item comes: the first
+read that misses it ends it `stopped`, and with no turn open the list is read for it at the deletion and every 30 s
+until it is gone. The list holds this
 session's and its descendants' jobs only, so a shell of any other session is a subagent's, also one the adapter does
 not know in this life (an idle subagent's at a life's start: no `parentTool`); a subagent's own subagent jobs are not
 reported. The background stop never cancels it (below). Logs
