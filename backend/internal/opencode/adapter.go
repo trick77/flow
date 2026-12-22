@@ -392,9 +392,11 @@ type run struct {
 	// catchingUp: the stream broke with this turn open, and the message list is where its missing frames come from
 	// until they are read. resyncC ends the turn when that takes too long, resyncRetryC reads the list again;
 	// pendingRetryC asks the pending request lists once more after a read of them failed. giveUpAt is the instant resyncC
-	// fires, zero while it is not armed: the calls made meanwhile end with it (resync).
+	// fires, zero while it is not armed: the calls made meanwhile end with it (resync). giveUpLeft is what the catch-up's
+	// writes have left of giveUpWrites beyond that instant (writesEnd).
 	catchingUp    bool
 	giveUpAt      time.Time
+	giveUpLeft    time.Duration
 	resyncC       <-chan time.Time
 	resyncTimer   *time.Timer
 	resyncRetryC  <-chan time.Time
@@ -1574,19 +1576,35 @@ func (r *run) takeBackAllUnsure() {
 // may still run. The bound belongs to the catch-up alone: a turn whose record was read goes on without one, and a timer
 // left over from an earlier catch-up must not end it.
 //
-// Every call the end makes shares what is left of giveUpWrites, reads included (coverRunning): the reads' own budget is
-// spent by now.
+// The turn's own record is asked for once more first (lastCatchUp). Every call from here on shares what is left of
+// giveUpWrites, reads included (coverRunning): the reads' own budget is spent by now.
 func (r *run) giveUp() {
-	ctx, cancel := context.WithDeadline(r.ctx, r.giveUpAt.Add(giveUpWrites))
-	defer cancel()
 	if r.turn == nil || !r.catchingUp {
 		r.stopGiveUp()
+		return
+	}
+	end := r.writesEnd()
+	ctx, cancel := context.WithDeadline(r.ctx, end)
+	defer cancel()
+	if r.connected && r.lastCatchUp(ctx, end) {
 		return
 	}
 	if !r.turn.live && !r.cancelPrompt(ctx) {
 		r.unsureOf(r.turn.prompt)
 	}
 	r.endUncaught(ctx)
+}
+
+// lastCatchUp is one more catch-up before giveUp ends the turn, ctx being the one its writes share until end: the
+// subagents' records are read before the turn's own and may have taken the whole budget (frame), so a record the server
+// would give was perhaps never asked for. It gets half of the time left, as a list that hangs must not cost the
+// take-backs that follow it. True when the catch-up settled the turn, or left it in another one with its own bound.
+func (r *run) lastCatchUp(ctx context.Context, end time.Time) bool {
+	t, at := r.turn, r.giveUpAt
+	rctx, cancel := context.WithTimeout(context.WithValue(ctx, writesKey{}, ctx), time.Until(end)/2)
+	defer cancel()
+	r.catchUp(rctx)
+	return r.turn != t || !r.catchingUp || !r.giveUpAt.Equal(at)
 }
 
 // endUncaught closes a turn whose execution is gone and whose end frame never came: the rows and sums are what the
@@ -2270,7 +2288,7 @@ func (r *run) mapRecordChildren(ctx context.Context, calls []recordCall) {
 	delete(r.missing, child)
 	r.mapChild(child, call.id, call.input)
 	// The list holds it, but an end its record shows is taken as its own: the break took the call's frames, so no round's
-	// trigger of the child was seen, and its record is its newest execution (childRecord).
+	// trigger of the child was seen, and its record is everything since the call (childRecord).
 	r.catchUpChild(ctx, child, false, false)
 }
 
@@ -2643,9 +2661,10 @@ func (r *run) catchUpChildren(ctx context.Context) {
 }
 
 // catchUpChild reads one mapped subagent's record and emits what the break hid (catchUpChildren); gone says the job list
-// no longer holds the child, held that it holds it running. A child whose record ends, or that is gone, ended in the
-// break, unless the list holds it: then the end is an earlier round's, the child was woken again in the break, and its
-// newest execution is read on from there (nextRound). False once the host stopped.
+// no longer holds the child, held that it holds it running. The record may hold several rounds, the last of which says
+// how the child stands (resyncChild). A child whose record ends, or that is gone, ended in the break, unless the list
+// holds it: then the end is an earlier round's, the child was woken again in the break, and its newest execution is read
+// on from there (nextRound). False once the host stopped.
 func (r *run) catchUpChild(ctx context.Context, id string, gone, held bool) bool {
 	s := r.subs[id]
 	if held {
@@ -2701,9 +2720,11 @@ func (r *run) nextRound(ctx context.Context, id string, s *subagent) bool {
 	return r.emitAll(withParent(withoutThinking(drafts), s.call))
 }
 
-// childRecord is a subagent's record since its round's trigger, oldest first; without a known trigger, or one the list
-// no longer reaches, the entries of its newest execution, running or ended in the break, which is the whole list for a
-// child in its first round (no idle entry before it).
+// childRecord is a subagent's record since the trigger of its oldest unread round, oldest first. Without a known
+// trigger, or one the list no longer reaches, it is everything since the subagent's call: its newest execution, running
+// or ended in the break, and the ones before it as long as the later one was woken by a job's result, which only the
+// subagent's own work brings; the round a call starts has the call's prompt first. That is the whole list for a child
+// in its first call, and what of it is shown already adds nothing.
 func (r *run) childRecord(ctx context.Context, id string) ([]Message, error) {
 	if anchor := r.childAnchors[id]; anchor != "" {
 		msgs, found, err := r.a.cfg.Client.MessagesSince(ctx, id, anchor)
@@ -2711,7 +2732,15 @@ func (r *run) childRecord(ctx context.Context, id string) ([]Message, error) {
 			return msgs, err
 		}
 	}
-	return r.a.cfg.Client.MessagesOfLastExecution(ctx, id)
+	// The walk goes from the newest entry back: newer is the entry that follows the one it is at.
+	var newer *Message
+	msgs, _, err := r.a.cfg.Client.walk(ctx, id, func(m Message) bool {
+		stop := m.Type == "idle" && newer != nil &&
+			(newer.Type != "synthetic" || (newer.Metadata.JobID == "" && newer.Metadata.ShellID == ""))
+		newer = &m
+		return stop
+	})
+	return msgs, err
 }
 
 // countChild counts the steps new to a subagent's ledger into the turn open now, whichever kind it is, or, with none
@@ -3264,7 +3293,7 @@ func (r *run) childShellResult(ctx context.Context, shell string) (ended []event
 	if !ok {
 		return nil, false, nil
 	}
-	r.childWoken(child, m.ID)
+	r.childWoken(ctx, child, m.ID)
 	return ended, true, nil
 }
 
@@ -3272,9 +3301,29 @@ func (r *run) childShellResult(ctx context.Context, shell string) (ended []event
 // started a round whose start frame may be lost, so its record is read from the entry on and says whether the round
 // goes on (catchUpChildren). A round seen live or read before adds nothing again, and a task that ended ends no second
 // time: only a round the job list still holds starts it again.
-func (r *run) childWoken(child, entry string) {
-	if r.subs[child] == nil || r.running[child] {
+//
+// A child known to run already, from before the break or by another shell's result, keeps its anchor unless the entry is
+// older: the results are found in the order of their shells' ids, not of the rounds they started, and what the read has
+// to start from is the oldest unread round.
+func (r *run) childWoken(ctx context.Context, child, entry string) {
+	if r.subs[child] == nil {
 		return
+	}
+	if r.running[child] {
+		anchor := r.childAnchors[child]
+		if anchor == "" || anchor == entry {
+			// Without an anchor the read starts at the subagent's call, before any result (childRecord).
+			return
+		}
+		msgs, found, err := r.a.cfg.Client.MessagesSince(ctx, child, anchor)
+		switch {
+		case err == nil && found && slices.ContainsFunc(msgs, func(m Message) bool { return m.ID == entry }):
+			return
+		case err != nil || !found:
+			// Nothing says which is older: the read starts at the subagent's call.
+			r.a.cfg.Log.Warn("opencode subagent messages not compared for its shell's result", "session", child, "err", err)
+			entry = ""
+		}
 	}
 	if r.childAnchors == nil {
 		r.childAnchors = map[string]string{}
@@ -3539,6 +3588,7 @@ func (r *run) graceLive(ctx context.Context) {
 func (r *run) armGiveUp() {
 	r.stopGiveUp()
 	r.giveUpAt = time.Now().Add(r.a.cfg.ResyncTimeout)
+	r.giveUpLeft = giveUpWrites
 	r.resyncTimer = time.NewTimer(r.a.cfg.ResyncTimeout)
 	r.resyncC = r.resyncTimer.C
 }
@@ -3546,6 +3596,18 @@ func (r *run) armGiveUp() {
 // giveUpWrites is how long the writes of a catch-up and of its end may take beyond the bound, all of them together: a
 // prompt is worth taking back when the reads gave out, but not once per call.
 const giveUpWrites = 5 * time.Second
+
+// writesEnd is when the writes of the catch-up under way have to be done: what is left for them counts from giveUpAt,
+// or from now when the loop comes to them later. A command of the owner's may hold the loop past the bound, and a
+// deadline gone by then would fail every take-back without asking the server, which keeps the message and runs it
+// beside the host's resend.
+func (r *run) writesEnd() time.Time {
+	from := r.giveUpAt
+	if now := time.Now(); now.After(from) {
+		from = now
+	}
+	return from.Add(r.giveUpLeft)
+}
 
 // writesKey carries the context of a catch-up's writes inside the one its reads run with (resync).
 type writesKey struct{}
@@ -3562,17 +3624,25 @@ func writes(ctx context.Context) context.Context {
 // resync is the context every call of one catch-up shares: it ends when the open turn's catch-up gives up, or, with
 // none under way, ResyncTimeout from now. One budget and not one per call, since the calls run on the loop: the timer
 // that ends the catch-up (resyncC) cannot fire while the loop waits in one, so N calls with a bound each would put the
-// turn's end off N times. A call it cuts off is a failed call like any other.
+// turn's end off N times. A call it cuts off is a failed call like any other. What its writes take beyond giveUpAt is
+// gone from giveUpLeft, so the end that follows has only the rest.
 func (r *run) resync() (context.Context, context.CancelFunc) {
-	end := r.giveUpAt
-	if end.IsZero() {
+	at := r.giveUpAt
+	end, wend := at, r.writesEnd()
+	if at.IsZero() {
 		end = time.Now().Add(r.a.cfg.ResyncTimeout)
+		wend = end.Add(giveUpWrites)
 	}
-	wctx, stopWrites := context.WithDeadline(r.ctx, end.Add(giveUpWrites))
+	left := r.giveUpLeft
+	wctx, stopWrites := context.WithDeadline(r.ctx, wend)
 	ctx, stopReads := context.WithDeadline(context.WithValue(wctx, writesKey{}, wctx), end)
 	return ctx, func() {
 		stopReads()
 		stopWrites()
+		if !at.IsZero() && r.giveUpAt.Equal(at) {
+			// Still the same catch-up: wend is left after the instant its writes counted from.
+			r.giveUpLeft = min(left, max(0, time.Until(wend)))
+		}
 	}
 }
 

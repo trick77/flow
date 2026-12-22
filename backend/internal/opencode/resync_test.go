@@ -501,3 +501,33 @@ func TestResync_childRecordCountsInFirstTurnOnly(t *testing.T) {
 		wantSums(t, fmt.Sprintf("second turn, a new step (carried %v)", carried), r.turn, 1, 40, 1)
 	}
 }
+
+// A subagent's record is read through every round it holds, and the last one says whether the child still runs: what
+// starts a round reopens it, any other entry behind an end does not.
+func TestResync_childRounds(t *testing.T) {
+	t.Parallel()
+	idle := func(outcome string) Message { return Message{Type: "idle", Outcome: outcome} }
+	result := Message{ID: "msg_res", Type: "synthetic"}
+	one, two := stepEntry("msg_1", 10, 0.25), stepEntry("msg_2", 20, 0.5)
+	for _, c := range []struct {
+		name    string
+		msgs    []Message
+		ended   bool
+		outcome string
+		steps   int64
+	}{
+		{"two rounds ended", []Message{one, idle("succeeded"), result, two, idle("failed")}, true, "failed", 2},
+		{"the second runs", []Message{one, idle("succeeded"), result, two}, false, "", 2},
+		{"the second just started", []Message{one, idle("succeeded"), result}, false, "", 1},
+		{"no round behind the end", []Message{one, idle("succeeded"), {ID: "msg_x", Type: "system"}}, true, "succeeded", 1},
+		{"nothing", nil, false, "", 0},
+	} {
+		tr := &turn{noContext: true}
+		_, ended, outcome := tr.resyncChild(c.msgs)
+		if ended != c.ended || outcome != c.outcome {
+			t.Errorf("%s: ended %v %q, want %v %q", c.name, ended, outcome, c.ended, c.outcome)
+		}
+		sums := [][2]float64{{}, {10, 0.25}, {30, 0.75}}[c.steps]
+		wantSums(t, c.name, tr, c.steps, int64(sums[0]), sums[1])
+	}
+}

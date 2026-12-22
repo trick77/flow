@@ -410,3 +410,113 @@ func TestSubagentShellWokenStillRunning(t *testing.T) {
 		t.Errorf("the subagent's task.ended %+v, want one per round", ends)
 	}
 }
+
+// Two background shells of an idle subagent end in one break and each result woke it for a round of its own: both
+// rounds are shown and counted once, whichever shell's id sorts first, as the shells are asked about in that order.
+func TestSubagentShellsWakeTwoRounds(t *testing.T) {
+	t.Parallel()
+	for _, first := range []string{"sh_a", "sh_z"} {
+		t.Run(first+" before sh_child", func(t *testing.T) {
+			t.Parallel()
+			r := idleChildShellRig(t, opts{})
+			r.f.push(jsonFrame("session.tool.success", map[string]any{"sessionID": shellChild, "id": "call_child_bash2",
+				"content":  []any{map[string]any{"type": "text", "text": "running in the background"}},
+				"metadata": map[string]any{"shellID": first, "status": "running"}}))
+			r.waitLog("the second shell", func(evs []event.Event) bool {
+				return slices.ContainsFunc(jobReports(t, evs, event.KindTaskStarted),
+					func(s jobReport) bool { return s.raw["id"] == first })
+			})
+			result := map[string]any{"id": "msg_first", "type": "synthetic", "metadata": map[string]any{"source": "shell",
+				"shellID": first, "jobID": first, "state": "completed", "exit": 0}}
+			breakWith(r.f, nil,
+				idleEntry("msg_cidle3", "succeeded"), recordStep("msg_c3", "the second is done", 300, 30), shellEntry(0),
+				idleEntry("msg_cidle2", "succeeded"), recordStep("msg_c2", "the first is done", 200, 20), result)
+			r.waitLog("the last round's answer", func(evs []event.Event) bool { return blockCount(evs, "msg_c3:0") > 0 })
+			r.send("m2", "two")
+			evs := r.waitKind(event.KindTurnEnded, 3)
+			for _, block := range []string{"msg_c1:0", "msg_c2:0", "msg_c3:0"} {
+				if parent, _, _ := parentOf(evs, block); parent != "call_sub" || blockCount(evs, block) != 1 {
+					t.Errorf("text %s logged %d times, parent %q, want once under call_sub", block, blockCount(evs, block), parent)
+				}
+			}
+			if te := lastTurnEnded(t, evs); te.Usage == nil || *te.Usage != (event.Usage{InputTokens: 500, OutputTokens: 50}) {
+				t.Errorf("turn.ended usage %+v, want both rounds' steps carried into it", te.Usage)
+			}
+			for _, task := range []string{first, "sh_child", shellChild} {
+				if ends := endsOf(t, evs, task); len(ends) != 1 {
+					t.Errorf("%s ended %+v, want once", task, ends)
+				}
+			}
+		})
+	}
+}
+
+// A subagent that ran at the break ended its round there, was woken by its shell's result and ended that round too:
+// both rounds are shown and counted, and its row ends once, with the last round's outcome. The same when its round's
+// delivery was not seen, so no trigger is known to read from.
+func TestSubagentRoundsInBreak(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name            string
+		delivered, runs bool
+	}{
+		{"delivery seen", true, false},
+		{"delivery not seen", false, false},
+		{"last round still runs", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			f.active = false
+			f.dropJobOnStop()
+			r := subagentRigWith(t, opts{serve: f, reportTimeout: 50 * time.Millisecond}, func(f *fakeServe) {
+				launch(f, "call_sub", shellChild)
+				if tc.delivered {
+					f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": shellChild, "inboxID": "msg_cp"}))
+				}
+				f.push(jsonFrame("session.tool.success", map[string]any{"sessionID": shellChild, "id": "call_child_bash",
+					"content":  []any{map[string]any{"type": "text", "text": "running in the background"}},
+					"metadata": map[string]any{"shellID": "sh_child", "status": "running"}}))
+			})
+			childStep(f, shellChild, "msg_c1", "started a shell", 100, 10)
+			coverText(t, r, "msg_c1:0")
+			newest := []map[string]any{recordStep("msg_c3", "the shell is done", 300, 30), shellEntry(0),
+				idleEntry("msg_cidle2", "succeeded"), recordStep("msg_c2", "waiting for it", 200, 20)}
+			var jobs []map[string]any
+			if tc.runs {
+				jobs = []map[string]any{{"kind": "subagent", "id": shellChild, "sessionID": f.sid, "status": "running"}}
+			} else {
+				newest = append([]map[string]any{idleEntry("msg_cidle3", "failed")}, newest...)
+			}
+			f.mu.Lock()
+			f.jobs = jobs
+			f.messageBySession = map[string][]map[string]any{shellChild: append(newest,
+				recordStep("msg_c1", "started a shell", 100, 10), childPrompt())}
+			f.messageList = []map[string]any{idleEntry("msg_lidle", "succeeded"), {"id": firstPrompt, "type": "user"}}
+			f.mu.Unlock()
+			f.closeStreams()
+			evs := r.waitLog("the last round's answer", func(evs []event.Event) bool { return blockCount(evs, "msg_c3:0") > 0 })
+			status := "failed"
+			if tc.runs {
+				if ends := endsOf(t, evs, shellChild); len(ends) != 0 {
+					t.Errorf("the subagent's task.ended %+v while it runs", ends)
+				}
+				waitFor(t, "the new stream", func() bool { return f.connectedCount() == 2 })
+				f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": shellChild}))
+				status = "completed"
+			}
+			evs = r.waitKind(event.KindTurnEnded, 2)
+			for _, block := range []string{"msg_c1:0", "msg_c2:0", "msg_c3:0"} {
+				if n := blockCount(evs, block); n != 1 {
+					t.Errorf("text %s logged %d times, want once", block, n)
+				}
+			}
+			if ends := endsOf(t, evs, shellChild); len(ends) != 1 || ends[0].raw["status"] != status {
+				t.Errorf("the subagent's task.ended %+v, want one, %s", ends, status)
+			}
+			if te := lastTurnEnded(t, evs); te.Usage == nil || *te.Usage != (event.Usage{InputTokens: 600, OutputTokens: 60}) {
+				t.Errorf("turn.ended usage %+v, want every round's step once", te.Usage)
+			}
+		})
+	}
+}

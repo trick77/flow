@@ -99,23 +99,40 @@ func (t *turn) recordSteps(msgs []Message) []event.EventDraft {
 }
 
 // resyncChild maps a subagent's record to the drafts the log is missing, as resync does for a turn: msgs are the
-// child's entries since its round's trigger, oldest first. Its steps go into the translator's own ledger, whose new ones
-// the caller hands on (countChild). The child's end ends no turn: an idle entry closes the calls the child left open and
-// says the round ended, with the outcome the entry carries.
+// child's entries since the trigger of its oldest unread round, oldest first. Its steps go into the translator's own
+// ledger, whose new ones the caller hands on (countChild). The child's end ends no turn: an idle entry closes the calls
+// the child left open and says the round ended, with the outcome the entry carries. The entries after it are a round the
+// child was woken for since, read the same way: no frame brings its rows either, and the last round decides what the
+// child does now.
 func (t *turn) resyncChild(msgs []Message) (drafts []event.EventDraft, ended bool, outcome string) {
-	// A subagent's translator reports no context window: there is no draft to keep.
-	_ = t.recordSteps(msgs)
-	for _, m := range msgs {
-		switch m.Type {
-		case "assistant":
-			drafts = append(drafts, t.resyncParts(m)...)
-			drafts = append(drafts, t.resyncError(m)...)
-		case "idle":
-			// No time to measure an open call's duration from, as in resync.
-			return append(drafts, t.closeOpenTools(0)...), true, m.Outcome
+	for len(msgs) > 0 {
+		round := msgs
+		end := slices.IndexFunc(msgs, func(m Message) bool { return m.Type == "idle" })
+		if end >= 0 {
+			round = msgs[:end]
 		}
+		// A subagent's translator reports no context window: there is no draft to keep.
+		_ = t.recordSteps(round)
+		for _, m := range round {
+			switch m.Type {
+			case "assistant":
+				ended, outcome = false, ""
+				drafts = append(drafts, t.resyncParts(m)...)
+				drafts = append(drafts, t.resyncError(m)...)
+			case "user", "synthetic":
+				// What a round starts with; an entry of any other type after an end starts none.
+				ended, outcome = false, ""
+			}
+		}
+		if end < 0 {
+			break
+		}
+		// No time to measure an open call's duration from, as in resync.
+		drafts = append(drafts, t.closeOpenTools(0)...)
+		ended, outcome = true, msgs[end].Outcome
+		msgs = msgs[end+1:]
 	}
-	return drafts, false, ""
+	return drafts, ended, outcome
 }
 
 // resyncParts is one assistant entry: its parts in order, each the block or the call it is. The ordinal of a text or
