@@ -7,7 +7,7 @@ require (
 	github.com/google/nftables v0.3.0
 	github.com/miekg/dns v1.1.74
 	github.com/ncruces/go-sqlite3 v0.39.0
-	github.com/trick77/ship/kit v0.25.0
+	github.com/trick77/ship/kit v0.26.0
 	github.com/trick77/ship/kit/auth v0.4.7
 	github.com/trick77/toolkit v0.19.0
 	go.yaml.in/yaml/v3 v3.0.6
