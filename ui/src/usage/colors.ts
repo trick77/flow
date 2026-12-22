@@ -42,13 +42,22 @@ export function seriesColors(
 ): Map<string, string> {
   const keys = [...new Set(modelKeys)].sort();
   const used = new Set<number>();
-  const seen = new Set<string>();
+  // The provider that holds each known id's slot. A Claude family's releases
+  // and its alias (a turn that reported no model rows) are one model: every
+  // key of it from that provider shares the slot.
+  const holder = new Map<string, string>();
   const out = new Map<string, string>();
   const rest: string[] = [];
   for (const key of keys) {
     const known = SLOTS.find(([id]) => matches(key, id));
-    if (known && !seen.has(known[0])) {
-      seen.add(known[0]);
+    const provider = key.slice(0, key.indexOf("/"));
+    const held = known && holder.get(known[0]);
+    if (
+      known &&
+      (held === undefined ||
+        (held === provider && claudeFamily(known[0]) !== undefined))
+    ) {
+      holder.set(known[0], provider);
       out.set(key, series(known[1]));
       used.add(known[1]);
     } else {
