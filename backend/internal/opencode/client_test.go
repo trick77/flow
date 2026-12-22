@@ -467,6 +467,38 @@ func TestMessagesSinceIdle_pages(t *testing.T) {
 	}
 }
 
+// A job's result is the newest synthetic entry that names the job, by its job id or its shell's, on whatever page.
+func TestJobResult(t *testing.T) {
+	t.Parallel()
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("cursor") {
+		case "":
+			_, _ = io.WriteString(w, `{"data":[{"id":"msg_5","type":"assistant"},`+
+				`{"id":"msg_4","type":"synthetic","metadata":{"jobID":"job_1","shellID":"sh_1","state":"completed","exit":3}},`+
+				`{"id":"msg_x","type":"assistant","metadata":{"jobID":"job_2"}}],"cursor":{"next":"p2"}}`)
+		case "p2":
+			_, _ = io.WriteString(w, `{"data":[`+
+				`{"id":"msg_3","type":"synthetic","metadata":{"jobID":"job_2","shellID":"sh_2","state":"cancelled"}},`+
+				`{"id":"msg_2","type":"synthetic","metadata":{"jobID":"job_1","shellID":"sh_1","state":"completed","exit":0}},`+
+				`{"id":"msg_1","type":"synthetic"}],"cursor":{}}`)
+		}
+	})
+	for job, want := range map[string]string{"job_1": "msg_4", "sh_1": "msg_4", "job_2": "msg_3", "sh_2": "msg_3",
+		"sh_none": "", "": ""} {
+		m, found, err := c.JobResult(t.Context(), "ses_1", job)
+		if err != nil || found != (want != "") || m.ID != want {
+			t.Errorf("job %q: entry %q, found %v, %v, want %q", job, m.ID, found, err, want)
+		}
+		if want == "msg_4" && (m.Metadata.State != "completed" || m.Metadata.Exit == nil || *m.Metadata.Exit != 3) {
+			t.Errorf("job %q: metadata %+v, want the newest result's", job, m.Metadata)
+		}
+	}
+	c = testClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) })
+	if _, found, err := c.JobResult(t.Context(), "ses_1", "job_1"); err == nil || found {
+		t.Errorf("refused list: found %v, %v, want an error", found, err)
+	}
+}
+
 func TestInterrupt(t *testing.T) {
 	t.Parallel()
 	var got request
