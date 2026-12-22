@@ -327,8 +327,9 @@ func TestRun_dialsAgain(t *testing.T) {
 	asked := make(chan struct{}, 64)
 	var warm atomic.Bool
 	s.Warm = func(context.Context) (flowdproto.API, error) {
+		up := warm.Load() // before the signal: the test sets it on receiving
 		asked <- struct{}{}
-		if !warm.Load() {
+		if !up {
 			return nil, sandboxes.ErrNotWarm
 		}
 		return api, nil
