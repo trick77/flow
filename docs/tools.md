@@ -410,16 +410,9 @@ write the address there.
   either, and a reviewer that hangs would hold every round after it, so its next create with `role` ends an open
   round's sessions as the approval does and starts the new one. Its create without `role` is an ordinary child and
   checks nothing of a round. A waiting one is still ended by the loop above. The sidecar's unasked calls hold for it (it has role
-  text). Its main thread's `send_message` to one of its own review sessions is allowed unasked too ("Check again"), any other
-  target asked like any session's in plan, since it can reach the owner's other sessions. The sidecar keeps a set of
-  ids: the session lines of the last successful `create_session` with `role: plan-reviewer` it saw in the message
-  stream (one line per session of the round), or Flow's `too_many_sessions` refusal of such a create, which names the
-  open ones in either wording, one session or several (matched on the
-  server's wording, nothing taken from another error); a request asked before that result came through waits for its
-  tool row and is checked again then. Held in the sidecar's memory alone: after a sidecar restart (host idle stop,
-  resume) no create succeeds while the round is open, so only a refused create teaches the ids again. The
-  agent tries one only on its own: the role text sends it straight to `send_message` with the ids from its context, so
-  after a restart that `send_message` usually asks the owner, until the approval.
+  text). The main thread's `send_message` is allowed unasked in every session and mode, whatever the target: Flow
+  decides whom it may reach (the messaging rules above), and only after the click, which so decided nothing: two were
+  approved in a spec session and both refused. A subagent's is asked where the mode asks.
 - **Ending.** `end_session` (`session`; control request `child.end`) stops a session for good (`sessions.ended_at`, `endLocked`).
   It is no archive: only the owner archives, only a main session, and that takes every child along (a schedule archives
   its own runs as a whole). An ended session keeps its log, directory and worktrees and stays listed under its parent

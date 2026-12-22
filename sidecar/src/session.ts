@@ -265,80 +265,6 @@ function isLeadCall(toolName: string, input: Record<string, unknown>): boolean {
 
 const SEND_MESSAGE = "mcp__flow__send_message";
 
-// reviewCreates: the main thread's create_session calls with role
-// plan-reviewer in m, by tool use id. Main thread only: a subagent's call is
-// one the session itself never made.
-function reviewCreates(m: SDKMessage): string[] {
-  if (m.type !== "assistant" || m.parent_tool_use_id !== null) return [];
-  const content = obj(m.message)?.content;
-  if (!Array.isArray(content)) return [];
-  const ids: string[] = [];
-  for (const v of content as unknown[]) {
-    const b = obj(v);
-    if (b?.type !== "tool_use" || b.name !== "mcp__flow__create_session")
-      continue;
-    const id = str(b.id);
-    if (id !== undefined && obj(b.input)?.role === "plan-reviewer")
-      ids.push(id);
-  }
-  return ids;
-}
-
-// STILL_OPEN and STILL_OPEN_MANY are Flow's refusals of a spec session's
-// further plan-reviewer create while its review round is open, as the tool
-// server prints them (backend/internal/sessions/children.go, childCreate;
-// "code: detail"): they name the open review sessions, one or several
-// separated by ", ".
-const STILL_OPEN =
-  /\btoo_many_sessions: your review session (\S+) is still open: send_message to it with what changed, then wait_for_sessions/;
-const STILL_OPEN_MANY =
-  /\btoo_many_sessions: your review sessions (\S+(?:, \S+)+) are still open: send_message to each with what changed, then wait_for_sessions with all of them/;
-
-// SESSION_LINE is a session line backend/internal/mcp writes (infoLine):
-// the id, then the quoted title.
-const SESSION_LINE = /^(\S+) "/;
-
-// createResult is the result m carries for the create_session call callId:
-// undefined when it carries none, else the review sessions it names: those
-// it started, the first word of each leading session line, or, for an
-// error, the open ones STILL_OPEN or STILL_OPEN_MANY name; empty for any
-// other error or a text of another shape.
-function createResult(m: SDKMessage, callId: string): string[] | undefined {
-  if (m.type !== "user" || m.parent_tool_use_id !== null) return undefined;
-  const content = obj(m.message)?.content;
-  if (!Array.isArray(content)) return undefined;
-  for (const v of content as unknown[]) {
-    const b = obj(v);
-    if (b?.type !== "tool_result" || b.tool_use_id !== callId) continue;
-    let text = str(b.content);
-    if (Array.isArray(b.content)) {
-      const first = obj(b.content[0]);
-      if (first?.type === "text") text = str(first.text);
-    }
-    if (b.is_error === true) {
-      const one = STILL_OPEN.exec(text ?? "")?.[1];
-      if (one !== undefined) return [one];
-      return STILL_OPEN_MANY.exec(text ?? "")?.[1].split(", ") ?? [];
-    }
-    return startedSessions(text ?? "");
-  }
-  return undefined;
-}
-
-// startedSessions: the ids of the session lines a successful create's text
-// starts with; for a text that starts with none, its first word.
-function startedSessions(text: string): string[] {
-  const ids: string[] = [];
-  for (const line of text.trimStart().split("\n")) {
-    const id = SESSION_LINE.exec(line)?.[1];
-    if (id === undefined) break;
-    ids.push(id);
-  }
-  if (ids.length > 0) return ids;
-  const first = text.trimStart().split(/\s/, 1)[0];
-  return first ? [first] : [];
-}
-
 // REPORT_RUN is offered only to a session a schedule started
 // (backend/internal/mcp).
 const REPORT_RUN = "mcp__flow__report_run";
@@ -494,13 +420,6 @@ export class Session {
   // schedules: what the session has scheduled, as the last Stop hook and the
   // tool results since tell.
   private readonly schedules: Schedules;
-  // A spec session's review sessions: reviewCalls its open plan-reviewer
-  // creates, reviewSessions the ones the last successful create started (one
-  // per reviewer model) or the last refused one named. Kept by this process
-  // alone: a restarted sidecar knows none until such a create, so its
-  // send_message asks the owner again.
-  private readonly reviewCalls = new Set<string>();
-  private reviewSessions = new Set<string>();
   // trigger: the schedule command_lifecycle said fired a command, until the
   // turn Claude Code begins for it takes it or the command completes.
   private trigger: Trigger | undefined;
@@ -1438,7 +1357,6 @@ export class Session {
     // A server connects or fails while the turn runs: its end is where the
     // status is asked again. Beside the pump: no event waits for the answer.
     if (turnEnded) void this.refreshMcpStatus();
-    if (this.spec.specSession === true) this.observeReview(m);
     if (
       m.type === "system" &&
       (m.subtype === "init" || m.subtype === "compact_boundary")
@@ -2242,7 +2160,10 @@ export class Session {
         p.resolve({ behavior: "allow", updatedInput: input });
         return;
       }
-      if (this.toReviewSession(p)) {
+      // Flow decides which session a message may reach, and when
+      // (backend/internal/sessions/children.go, childSend): a click before
+      // that decides nothing.
+      if (p.main && toolName === SEND_MESSAGE) {
         p.resolve({ behavior: "allow", updatedInput: input });
         return;
       }
@@ -2263,35 +2184,6 @@ export class Session {
   private toolStarted(toolId: string): void {
     this.startedTools.add(toolId);
     if (this.holding?.req.toolUseID === toolId) this.showRequest();
-  }
-
-  // observeReview follows a spec session's plan-reviewer creates to the
-  // sessions the last successful one started: Flow keeps one round at a
-  // time, so a later create that succeeds replaces them. A create Flow
-  // refuses because the round is still open names its sessions: after a
-  // restart the only way to learn them again, since no create succeeds
-  // while it is open.
-  private observeReview(m: SDKMessage): void {
-    for (const id of reviewCreates(m)) this.reviewCalls.add(id);
-    for (const id of this.reviewCalls) {
-      const started = createResult(m, id);
-      if (started === undefined) continue;
-      this.reviewCalls.delete(id);
-      if (started.length > 0) this.reviewSessions = new Set(started);
-    }
-  }
-
-  // toReviewSession: a spec session's further check, sent by the main thread
-  // to its own review session, which needs no click. Any other target can
-  // reach the owner's other sessions, and is asked.
-  private toReviewSession(p: Pending): boolean {
-    return (
-      p.main &&
-      this.spec.specSession === true &&
-      p.req.toolName === SEND_MESSAGE &&
-      typeof p.req.input.session === "string" &&
-      this.reviewSessions.has(p.req.input.session)
-    );
   }
 
   private nextRequest(): void {
@@ -2321,14 +2213,6 @@ export class Session {
     this.unhold();
     const p = this.active;
     if (p === undefined || p.shown) return;
-    // The create's result may have come through the message stream only
-    // after this request was asked: by its tool row it has.
-    if (this.toReviewSession(p)) {
-      this.active = undefined;
-      p.resolve({ behavior: "allow", updatedInput: p.req.input });
-      this.nextRequest();
-      return;
-    }
     p.shown = true;
     void this.emit(
       requestDraft(p.req, {
