@@ -71,10 +71,12 @@ if [ "${PULL:-1}" = 1 ] && [ -z "${SANDBOX_IMAGE_PULLED:-}" ]; then
 		as_owner() {
 			# HOME from the passwd database on both branches: a root system service has none, and git under the
 			# timer would then read no ~/.gitconfig while a run by hand reads root's.
+			# Without fd 9: a pull may leave git's maintenance running in the background, which would hold the lock
+			# past the pull, and the re-exec below would be refused as a second build.
 			if [ "$owner" = "$(id -un)" ]; then
-				HOME="$(getent passwd "$owner" | cut -d: -f6)" "$@"
+				HOME="$(getent passwd "$owner" | cut -d: -f6)" "$@" 9>&-
 			else
-				runuser -u "$owner" -- env HOME="$(getent passwd "$owner" | cut -d: -f6)" "$@"
+				runuser -u "$owner" -- env HOME="$(getent passwd "$owner" | cut -d: -f6)" "$@" 9>&-
 			fi
 		}
 		before="$(as_owner git -C "$repo" rev-parse HEAD </dev/null)" || die "git rev-parse failed in $repo"
